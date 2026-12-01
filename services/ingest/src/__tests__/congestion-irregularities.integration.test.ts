@@ -735,7 +735,7 @@ describe("congestion irregularities, typical baselines, and corridors (end-to-en
     }
   }, 60_000);
 
-  it("upgrades a populated 0001 store through 0002+0003, revokes tile SELECT on speed tables, and backfills road_segment adjacency", async () => {
+  it("upgrades a populated 0001 store through 0002, revokes tile SELECT on speed tables, and backfills road_segment adjacency", async () => {
     const upgradeDb = await createTestDatabase({ empty: true });
     try {
       const uSql = upgradeDb.sql;
@@ -779,7 +779,7 @@ describe("congestion irregularities, typical baselines, and corridors (end-to-en
           ('401:f', 401, 'f', ST_SetSRID(ST_GeomFromText('LINESTRING(5.100 52.100, 5.110 52.100)'), 4326), 'motorway', 'A 2', 700, 5, 100, ${tLegacy}),
           ('402:f', 402, 'f', ST_SetSRID(ST_GeomFromText('LINESTRING(5.110 52.100, 5.120 52.100)'), 4326), 'motorway', 'A2',  700, 5, 100, ${tLegacy})`;
 
-      // Now upgrade through runMigrations (applies 0002 + 0003 + grant_consumer_roles).
+      // Now upgrade through runMigrations (applies 0002 + grant_consumer_roles).
       await runMigrations(upgradeDb.url);
 
       // Verify tile role lost direct SELECT on both segment_speed and segment_speed_public.

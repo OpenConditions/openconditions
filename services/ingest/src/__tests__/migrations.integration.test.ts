@@ -18,7 +18,7 @@ async function journalLength(): Promise<number> {
 
 /** The latest body a function of the custom migrations is written with, between its dollar quotes. */
 async function customFunctionBody(name: string): Promise<string> {
-  for (const file of ["0003_congestion_irregularities_objects.sql", "0001_database_objects.sql"]) {
+  for (const file of ["0002_congestion_irregularities.sql", "0001_database_objects.sql"]) {
     const sql = await readFile(new URL(file, folder), "utf8");
     const body = new RegExp(
       `FUNCTION "?conditions"?\\.${name}\\([^$]*\\$\\$([\\s\\S]*?)\\$\\$`,
