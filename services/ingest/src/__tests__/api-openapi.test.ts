@@ -64,6 +64,8 @@ describe("the OpenAPI document", () => {
       "/feeds/status",
       "/segments.geojson",
       "/segments/conditions.json",
+      "/segments/corridors.geojson",
+      "/segments/irregularities.geojson",
       "/segments/profiles.json",
       "/segments/speed.csv",
       "/valhalla/exclusions.json",

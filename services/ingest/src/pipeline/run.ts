@@ -38,7 +38,7 @@ import {
 import type { MapMatchClient } from "@openconditions/openlr";
 import { createResolverClient } from "@openconditions/openlr";
 import type { FlowOutput } from "@openconditions/roads";
-import { enrichReadings } from "@openconditions/roads";
+import { enrichCongestionWithTypicals, enrichReadings } from "@openconditions/roads";
 import { isDbTimeout, noteShrink, type WriteSummary } from "@openconditions/storage";
 import type postgres from "postgres";
 import { domainOf, formatOf } from "../domains.js";
@@ -47,7 +47,7 @@ import type { RawArchive } from "../raw/archive.js";
 import { archivingTee, digestOnlyTee, type StreamTeeFactory } from "../raw/stream-tee.js";
 import { rawTierFor } from "../raw/tiers.js";
 import { acquisitionBudget } from "./acquisition-budget.js";
-import { loadBaselineMap } from "./baseline-store.js";
+import { loadBaselineMap, loadTypicalBaselineMap } from "./baseline-store.js";
 import { bindRecords } from "./bind-records.js";
 import { bodyStreamFrom } from "./body-stream.js";
 import { runGeonet } from "./geonet.js";
@@ -1593,6 +1593,21 @@ async function finishFlowPoll(
   } catch (err) {
     baselinesLoaded = false;
     console.warn(`[ingest] ${src.id}: baseline-map load failed, skipping enrichment:`, err);
+  }
+  // Same-source typical-speed enrichment for derived congestion@1.1 situations.
+  // Isolated in its own try/catch so a failure never flips `baselinesLoaded` or
+  // withholds queue clearance. Can be disabled via OPENCONDITIONS_CONGESTION_V11_EMIT=false
+  // during staged federation upgrades.
+  if (
+    process.env.OPENCONDITIONS_CONGESTION_V11_EMIT !== "false" &&
+    output.situations.some((s) => s["kind"] === "congestion")
+  ) {
+    try {
+      const typicals = await loadTypicalBaselineMap(deps.sql, src.id, new Date(deps.now()));
+      if (typicals.size > 0) output = enrichCongestionWithTypicals(output, typicals);
+    } catch (err) {
+      console.warn(`[ingest] ${src.id}: typical-baseline enrichment failed:`, err);
+    }
   }
   if (output.observations.length === 0 && mayBeEmpty) {
     await poll.recordStatus({

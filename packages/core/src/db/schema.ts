@@ -24,7 +24,18 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import {
+  ANOMALY_STATES,
+  CONGESTION_TRENDS,
+  CORRIDOR_TRENDS,
+  IRREGULARITY_CAUSES,
+  IRREGULARITY_LEVELS,
+  ROAD_CLASS_TIERS,
+} from "../congestion-irregularity.js";
 import { bytea, conditionsSchema, geometry, sealedSecretCheck, xid8 } from "./columns.js";
+
+/** Access scope of a derived congestion surface. */
+export const SEGMENT_ANOMALY_SCOPES = ["public", "operator"] as const;
 
 /** A segment's level of service, worst last but `unknown`. */
 export const SEGMENT_LOS = [
@@ -217,12 +228,26 @@ export const roadSegment = conditionsSchema.table(
     minZoom: smallint("min_zoom").notNull(),
     freeFlowKph: doublePrecision("free_flow_kph"),
     openlr: text("openlr"),
+    /** True when the underlying OSM way is explicitly one-way (directed anomalies/corridors require this). */
+    oneway: boolean("oneway").notNull().default(false),
+    /** Rounded 1e-7 lon/lat key of `ST_StartPoint(geom)` for directed adjacency construction. */
+    startKey: text("start_key"),
+    /** Rounded 1e-7 lon/lat key of `ST_EndPoint(geom)` for directed adjacency construction. */
+    endKey: text("end_key"),
+    /** Local outgoing tangent bearing (degrees 0..360) at the start of the directed geometry. */
+    startBearingDeg: doublePrecision("start_bearing_deg"),
+    /** Local incoming tangent bearing (degrees 0..360) at the end of the directed geometry. */
+    endBearingDeg: doublePrecision("end_bearing_deg"),
+    /** Normalized uppercase route ref tokens (e.g. `['A9','E45']`) for corridor continuity. */
+    refTokens: text("ref_tokens").array(),
     computedAt: timestamp("computed_at", { withTimezone: true }).notNull(),
   },
   (t) => [
     index("road_segment_geom_idx").using("gist", t.geom),
     index("road_segment_way_id_idx").on(t.wayId),
     index("road_segment_min_zoom_idx").on(t.minZoom),
+    index("road_segment_start_key_idx").on(t.startKey),
+    index("road_segment_end_key_idx").on(t.endKey),
   ],
 );
 
@@ -292,6 +317,20 @@ export const segmentObservation = conditionsSchema.table(
     fieldLineageComplete: jsonb("field_lineage_complete"),
     /** Exact captured permission IDs; null means missing evidence and is never public. */
     permissionLicenses: text("permission_licenses").array(),
+    /** Speed-only observation timestamp (excludes LOS-only co-observers). */
+    speedObservedAt: timestamp("speed_observed_at", { withTimezone: true }),
+    /** Stable cohort identifier (`source|site1,site2`) for speed trend continuity. */
+    speedCohortKey: text("speed_cohort_key"),
+    /** Reading digest of the contributing speed sites for same-timestamp correction detection. */
+    speedReadingDigest: text("speed_reading_digest"),
+    /** Exact sorted `subject_key` array backing `current_kph` so typical baselines match 1:1. */
+    speedSiteKeys: text("speed_site_keys").array(),
+    /** Contributor receipt IDs backing `current_kph`. */
+    speedReceiptIds: text("speed_receipt_ids").array(),
+    /** True when all speed sites have complete contributor receipts. */
+    speedLineageComplete: boolean("speed_lineage_complete"),
+    /** Exact captured permission IDs backing `current_kph` alone. */
+    speedPermissionLicenses: text("speed_permission_licenses").array(),
     observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
   },
@@ -350,6 +389,20 @@ export const segmentSpeed = conditionsSchema.table(
     fieldLineageComplete: jsonb("field_lineage_complete"),
     /** Exact captured permission IDs; null means missing evidence and is never public. */
     permissionLicenses: text("permission_licenses").array(),
+    /** Speed-only observation timestamp (excludes LOS-only co-observers). */
+    speedObservedAt: timestamp("speed_observed_at", { withTimezone: true }),
+    /** Stable cohort identifier (`source|site1,site2`) for speed trend continuity. */
+    speedCohortKey: text("speed_cohort_key"),
+    /** Reading digest of the contributing speed sites for same-timestamp correction detection. */
+    speedReadingDigest: text("speed_reading_digest"),
+    /** Exact sorted `subject_key` array backing `current_kph` so typical baselines match 1:1. */
+    speedSiteKeys: text("speed_site_keys").array(),
+    /** Contributor receipt IDs backing `current_kph`. */
+    speedReceiptIds: text("speed_receipt_ids").array(),
+    /** True when all speed sites have complete contributor receipts. */
+    speedLineageComplete: boolean("speed_lineage_complete"),
+    /** Exact captured permission IDs backing `current_kph` alone. */
+    speedPermissionLicenses: text("speed_permission_licenses").array(),
     observedAt: timestamp("observed_at", { withTimezone: true }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   },
@@ -358,6 +411,274 @@ export const segmentSpeed = conditionsSchema.table(
     check(
       "segment_speed_confidence_check",
       sql.raw(enumCheckSql("confidence", SEGMENT_SPEED_CONFIDENCES)),
+    ),
+  ],
+);
+
+/**
+ * Public-eligible fused + propagated live speed surface (one row per segment).
+ * Built from `segment_observation` rows whose sources are unrestricted and whose
+ * captured permission licences satisfy `public_license_policy`, so a restricted
+ * higher-tier winner never eclipses a public runner-up on public endpoints or
+ * vector tiles.
+ */
+export const segmentSpeedPublic = conditionsSchema.table(
+  "segment_speed_public",
+  {
+    segmentId: text("segment_id").primaryKey(),
+    currentKph: doublePrecision("current_kph"),
+    freeFlowKph: doublePrecision("free_flow_kph"),
+    speedRatio: doublePrecision("speed_ratio"),
+    los: text("los").notNull(),
+    confidence: text("confidence").notNull(),
+    sourceTier: text("source_tier"),
+    contributing: text("contributing").array(),
+    isEstimated: boolean("is_estimated").notNull().default(false),
+    nativeFieldSources: jsonb("native_field_sources"),
+    fieldSources: jsonb("field_sources"),
+    fieldContributors: jsonb("field_contributors"),
+    fieldLineageComplete: jsonb("field_lineage_complete"),
+    permissionLicenses: text("permission_licenses").array(),
+    speedObservedAt: timestamp("speed_observed_at", { withTimezone: true }),
+    speedCohortKey: text("speed_cohort_key"),
+    speedReadingDigest: text("speed_reading_digest"),
+    speedSiteKeys: text("speed_site_keys").array(),
+    speedReceiptIds: text("speed_receipt_ids").array(),
+    speedLineageComplete: boolean("speed_lineage_complete"),
+    speedPermissionLicenses: text("speed_permission_licenses").array(),
+    observedAt: timestamp("observed_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  () => [
+    check("segment_speed_public_los_check", sql.raw(enumCheckSql("los", SEGMENT_LOS))),
+    check(
+      "segment_speed_public_confidence_check",
+      sql.raw(enumCheckSql("confidence", SEGMENT_SPEED_CONFIDENCES)),
+    ),
+  ],
+);
+
+/**
+ * Directed downstream adjacency between `road_segment` rows (`from -> to`),
+ * rebuilt atomically after `buildRegion` + orphan sweep using rounded 1e-7
+ * endpoint keys and local vertex tangent alignment (<= 60 deg).
+ */
+export const segmentAdjacency = conditionsSchema.table(
+  "segment_adjacency",
+  {
+    fromSegmentId: text("from_segment_id").notNull(),
+    toSegmentId: text("to_segment_id").notNull(),
+    isLinkTransition: boolean("is_link_transition").notNull().default(false),
+    bearingDeltaDeg: doublePrecision("bearing_delta_deg").notNull(),
+    sameRef: boolean("same_ref").notNull().default(false),
+    sameHighway: boolean("same_highway").notNull().default(false),
+  },
+  (t) => [
+    primaryKey({
+      name: "segment_adjacency_pkey",
+      columns: [t.fromSegmentId, t.toSegmentId],
+    }),
+    index("segment_adjacency_to_segment_id_idx").on(t.toSegmentId),
+  ],
+);
+
+/**
+ * Per-site recency-weighted, holiday-aware typical speed baseline (`p50` + `p25`)
+ * keyed by `(subject_key, dow, tod_hour)` in the site's local timezone (0=Sun..6=Sat).
+ * Independent of `road_segment` graph rebuilds and shared by segment anomaly
+ * detection and same-source `congestion@1.1` situation enrichment.
+ */
+export const sensorTypicalBaseline = conditionsSchema.table(
+  "sensor_typical_baseline",
+  {
+    subjectKey: text("subject_key").notNull(),
+    dow: smallint("dow").notNull(),
+    todHour: smallint("tod_hour").notNull(),
+    source: text("source").notNull(),
+    speedP50Kph: doublePrecision("speed_p50_kph").notNull(),
+    speedP25Kph: doublePrecision("speed_p25_kph").notNull(),
+    dayCount: integer("day_count").notNull(),
+    sampleCount: integer("sample_count").notNull(),
+    holidayFingerprint: text("holiday_fingerprint").notNull(),
+    contributing: text("contributing").array().notNull().default(sql`'{}'::text[]`),
+    contributorReceiptIds: text("contributor_receipt_ids").array(),
+    lineageComplete: boolean("lineage_complete").notNull().default(false),
+    permissionLicenses: text("permission_licenses").array(),
+    computedAt: timestamp("computed_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({
+      name: "sensor_typical_baseline_pkey",
+      columns: [t.subjectKey, t.dow, t.todHour],
+    }),
+    index("sensor_typical_baseline_source_idx").on(t.source),
+    check("sensor_typical_baseline_dow_check", sql`${t.dow} >= 0 AND ${t.dow} <= 6`),
+    check("sensor_typical_baseline_tod_hour_check", sql`${t.todHour} >= 0 AND ${t.todHour} <= 23`),
+  ],
+);
+
+/**
+ * Rolling trend sample buffer and anomaly confirmation state machine per
+ * `(segment_id, scope)`. Persists across 5-minute sweeps and restarts.
+ */
+export const segmentAnomalyState = conditionsSchema.table(
+  "segment_anomaly_state",
+  {
+    segmentId: text("segment_id").notNull(),
+    scope: text("scope").notNull(),
+    cohortKey: text("cohort_key").notNull(),
+    samples: jsonb("samples").notNull().default([]),
+    state: text("state").notNull(),
+    pendingCount: smallint("pending_count").notNull().default(0),
+    firstQualifyingAt: timestamp("first_qualifying_at", { withTimezone: true }),
+    irregularitySince: timestamp("irregularity_since", { withTimezone: true }),
+    lastTrend: text("last_trend"),
+    lastSpeedAt: timestamp("last_speed_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "segment_anomaly_state_pkey", columns: [t.segmentId, t.scope] }),
+    index("segment_anomaly_state_updated_at_idx").on(t.updatedAt),
+    check(
+      "segment_anomaly_state_scope_check",
+      sql.raw(enumCheckSql("scope", SEGMENT_ANOMALY_SCOPES)),
+    ),
+    check("segment_anomaly_state_state_check", sql.raw(enumCheckSql("state", ANOMALY_STATES))),
+    check(
+      "segment_anomaly_state_last_trend_check",
+      sql.raw(enumCheckSql("last_trend", CONGESTION_TRENDS)),
+    ),
+  ],
+);
+
+/**
+ * Derived per-segment typical baseline comparison, congestion trend, and active
+ * unusual-traffic irregularity state per `(segment_id, scope)`. Carries per-group
+ * rights evidence (`typical_*`, `trend_*`, `cause_*`) so public readers can mask
+ * revoked fields immediately at read time without reading `contributor_receipt`.
+ */
+export const segmentAnomaly = conditionsSchema.table(
+  "segment_anomaly",
+  {
+    segmentId: text("segment_id").notNull(),
+    scope: text("scope").notNull(),
+    typicalKph: doublePrecision("typical_kph"),
+    typicalP25Kph: doublePrecision("typical_p25_kph"),
+    typicalRatio: doublePrecision("typical_ratio"),
+    projectedDelaySec: doublePrecision("projected_delay_sec"),
+    delayRateSecPerKm: doublePrecision("delay_rate_sec_per_km"),
+    holidayAdjusted: boolean("holiday_adjusted").notNull().default(false),
+    congestionTrend: text("congestion_trend"),
+    irregularityLevel: text("irregularity_level"),
+    irregularityCause: text("irregularity_cause"),
+    irregularitySince: timestamp("irregularity_since", { withTimezone: true }),
+    corridorId: text("corridor_id"),
+    closureWitness: jsonb("closure_witness"),
+    evaluatedSpeedDigest: text("evaluated_speed_digest"),
+    evaluatedSpeedAt: timestamp("evaluated_speed_at", { withTimezone: true }),
+    causeValidUntil: timestamp("cause_valid_until", { withTimezone: true }),
+    validUntil: timestamp("valid_until", { withTimezone: true }).notNull(),
+    typicalContributing: text("typical_contributing").array(),
+    typicalLineageComplete: boolean("typical_lineage_complete").notNull().default(false),
+    typicalPermissionLicenses: text("typical_permission_licenses").array(),
+    trendContributing: text("trend_contributing").array(),
+    trendLineageComplete: boolean("trend_lineage_complete").notNull().default(false),
+    trendPermissionLicenses: text("trend_permission_licenses").array(),
+    causeContributing: text("cause_contributing").array(),
+    causeLineageComplete: boolean("cause_lineage_complete").notNull().default(false),
+    causePermissionLicenses: text("cause_permission_licenses").array(),
+    fieldSources: jsonb("field_sources"),
+    fieldContributors: jsonb("field_contributors"),
+    fieldLineageComplete: jsonb("field_lineage_complete"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "segment_anomaly_pkey", columns: [t.segmentId, t.scope] }),
+    index("segment_anomaly_scope_irregularity_level_idx").on(t.scope, t.irregularityLevel),
+    index("segment_anomaly_corridor_id_idx").on(t.corridorId),
+    check("segment_anomaly_scope_check", sql.raw(enumCheckSql("scope", SEGMENT_ANOMALY_SCOPES))),
+    check(
+      "segment_anomaly_congestion_trend_check",
+      sql.raw(enumCheckSql("congestion_trend", CONGESTION_TRENDS)),
+    ),
+    check(
+      "segment_anomaly_irregularity_level_check",
+      sql.raw(enumCheckSql("irregularity_level", IRREGULARITY_LEVELS)),
+    ),
+    check(
+      "segment_anomaly_irregularity_cause_check",
+      sql.raw(enumCheckSql("irregularity_cause", IRREGULARITY_CAUSES)),
+    ),
+  ],
+);
+
+/**
+ * Stitched multi-segment unusual-traffic corridors per `(corridor_id, scope)`,
+ * anchored at the downstream head segment (`${scope}:${headSegmentId}`).
+ */
+export const segmentCorridorAnomaly = conditionsSchema.table(
+  "segment_corridor_anomaly",
+  {
+    corridorId: text("corridor_id").notNull(),
+    scope: text("scope").notNull(),
+    headSegmentId: text("head_segment_id").notNull(),
+    segmentIds: text("segment_ids").array().notNull(),
+    activeSegmentIds: text("active_segment_ids").array().notNull(),
+    segmentCount: integer("segment_count").notNull(),
+    geom: geometry("geom").notNull(),
+    highway: text("highway").notNull(),
+    ref: text("ref"),
+    roadClassTier: text("road_class_tier").notNull(),
+    lengthM: doublePrecision("length_m").notNull(),
+    currentKph: doublePrecision("current_kph").notNull(),
+    typicalKph: doublePrecision("typical_kph").notNull(),
+    typicalRatio: doublePrecision("typical_ratio").notNull(),
+    projectedDelaySec: doublePrecision("projected_delay_sec").notNull(),
+    delayRateSecPerKm: doublePrecision("delay_rate_sec_per_km").notNull(),
+    congestionTrend: text("congestion_trend"),
+    irregularityLevel: text("irregularity_level").notNull(),
+    irregularityCause: text("irregularity_cause").notNull(),
+    holidayAdjusted: boolean("holiday_adjusted").notNull().default(false),
+    detectedAt: timestamp("detected_at", { withTimezone: true }).notNull(),
+    causeValidUntil: timestamp("cause_valid_until", { withTimezone: true }),
+    validUntil: timestamp("valid_until", { withTimezone: true }).notNull(),
+    contributing: text("contributing").array().notNull().default(sql`'{}'::text[]`),
+    lineageComplete: boolean("lineage_complete").notNull().default(false),
+    permissionLicenses: text("permission_licenses").array(),
+    trendContributing: text("trend_contributing").array(),
+    trendLineageComplete: boolean("trend_lineage_complete").notNull().default(false),
+    trendPermissionLicenses: text("trend_permission_licenses").array(),
+    causeContributing: text("cause_contributing").array(),
+    causeLineageComplete: boolean("cause_lineage_complete").notNull().default(false),
+    causePermissionLicenses: text("cause_permission_licenses").array(),
+    fieldSources: jsonb("field_sources"),
+    fieldContributors: jsonb("field_contributors"),
+    fieldLineageComplete: jsonb("field_lineage_complete"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "segment_corridor_anomaly_pkey", columns: [t.corridorId, t.scope] }),
+    index("segment_corridor_anomaly_geom_idx").using("gist", t.geom),
+    index("segment_corridor_anomaly_scope_irregularity_level_idx").on(t.scope, t.irregularityLevel),
+    check(
+      "segment_corridor_anomaly_scope_check",
+      sql.raw(enumCheckSql("scope", SEGMENT_ANOMALY_SCOPES)),
+    ),
+    check(
+      "segment_corridor_anomaly_road_class_tier_check",
+      sql.raw(enumCheckSql("road_class_tier", ROAD_CLASS_TIERS)),
+    ),
+    check(
+      "segment_corridor_anomaly_congestion_trend_check",
+      sql.raw(enumCheckSql("congestion_trend", CORRIDOR_TRENDS)),
+    ),
+    check(
+      "segment_corridor_anomaly_irregularity_level_check",
+      sql.raw(enumCheckSql("irregularity_level", IRREGULARITY_LEVELS)),
+    ),
+    check(
+      "segment_corridor_anomaly_irregularity_cause_check",
+      sql.raw(enumCheckSql("irregularity_cause", IRREGULARITY_CAUSES)),
     ),
   ],
 );

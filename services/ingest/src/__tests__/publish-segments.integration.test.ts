@@ -61,6 +61,19 @@ beforeAll(async () => {
 
   await syncSources(sql, [
     {
+      id: "test-source",
+      domain: "roads",
+      format: "datex2",
+      product: "flow",
+      tier: "authoritative",
+      operator: "test-source",
+      license: "CC0-1.0",
+      attribution: "test-source",
+      restricted: false,
+      cadenceSec: 60,
+      freshnessWindowSec: 600,
+    },
+    {
       id: RESTRICTED_FLOW,
       domain: "roads",
       format: "datex2",
@@ -131,6 +144,13 @@ beforeAll(async () => {
     VALUES (${NIGHT_ONLY_SEGMENT_ID}, 0, 2, 60, 30, ${NOW}, ARRAY['test-source'])`;
   // This fixture explicitly models acquired CC0 measurements, separate from source policy.
   await sql`UPDATE conditions.segment_speed SET permission_licenses=ARRAY['CC0-1.0']`;
+  await sql`
+    INSERT INTO conditions.segment_speed_public
+      (segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier,
+       contributing, is_estimated, observed_at, updated_at, permission_licenses)
+    SELECT segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier,
+           contributing, is_estimated, observed_at, updated_at, permission_licenses
+    FROM conditions.segment_speed`;
   await sql`INSERT INTO conditions.contributor_receipt(id,version,contributors,provenance)
     VALUES ('test-profile-acquisition',${CONTRIBUTOR_RECEIPT_VERSION},'[{"sourceId":"test-source","name":"Captured profile supplier"}]'::jsonb,
     '{"sourceId":"test-source","attribution":{"provider":"Captured profile supplier","license":"CC0-1.0"},"upstream":[]}'::jsonb)`;

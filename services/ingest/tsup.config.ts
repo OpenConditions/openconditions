@@ -16,6 +16,8 @@ const bundledDrizzle = fileURLToPath(new URL("./dist/drizzle", import.meta.url))
 // turbo dist/** cache and the Docker `COPY dist`.
 const repoFeeds = fileURLToPath(new URL("../../feeds", import.meta.url));
 const bundledFeeds = fileURLToPath(new URL("./dist/feeds", import.meta.url));
+const holidaysNotice = fileURLToPath(new URL("./src/pipeline/holidays/NOTICE", import.meta.url));
+const bundledHolidaysNotice = fileURLToPath(new URL("./dist/holidays-NOTICE", import.meta.url));
 
 export default defineConfig({
   // The parse child process runs from a file of its own, next to the entry, as
@@ -40,5 +42,6 @@ export default defineConfig({
     await cp(coreDrizzle, bundledDrizzle, { recursive: true });
     await rm(bundledFeeds, { recursive: true, force: true });
     await cp(repoFeeds, bundledFeeds, { recursive: true });
+    await cp(holidaysNotice, bundledHolidaysNotice, { force: true });
   },
 });

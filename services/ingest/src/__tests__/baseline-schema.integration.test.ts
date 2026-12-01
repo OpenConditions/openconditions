@@ -78,6 +78,62 @@ const VOCABULARY_CHECKS: Record<string, { table: string; values: string[] }> = {
     values: ["free_flow", "heavy", "queuing", "stationary", "blocked", "unknown"],
   },
   segment_speed_confidence_check: { table: "segment_speed", values: ["measured", "estimated"] },
+  segment_speed_public_los_check: {
+    table: "segment_speed_public",
+    values: ["free_flow", "heavy", "queuing", "stationary", "blocked", "unknown"],
+  },
+  segment_speed_public_confidence_check: {
+    table: "segment_speed_public",
+    values: ["measured", "estimated"],
+  },
+  segment_anomaly_state_scope_check: {
+    table: "segment_anomaly_state",
+    values: ["public", "operator"],
+  },
+  segment_anomaly_state_state_check: {
+    table: "segment_anomaly_state",
+    values: ["normal", "pending", "active"],
+  },
+  segment_anomaly_state_last_trend_check: {
+    table: "segment_anomaly_state",
+    values: ["improving", "constant", "worsening"],
+  },
+  segment_anomaly_scope_check: {
+    table: "segment_anomaly",
+    values: ["public", "operator"],
+  },
+  segment_anomaly_congestion_trend_check: {
+    table: "segment_anomaly",
+    values: ["improving", "constant", "worsening"],
+  },
+  segment_anomaly_irregularity_level_check: {
+    table: "segment_anomaly",
+    values: ["minor", "moderate", "major", "severe"],
+  },
+  segment_anomaly_irregularity_cause_check: {
+    table: "segment_anomaly",
+    values: ["closure_associated", "unattributed"],
+  },
+  segment_corridor_anomaly_scope_check: {
+    table: "segment_corridor_anomaly",
+    values: ["public", "operator"],
+  },
+  segment_corridor_anomaly_road_class_tier_check: {
+    table: "segment_corridor_anomaly",
+    values: ["highway", "highway_link", "urban"],
+  },
+  segment_corridor_anomaly_congestion_trend_check: {
+    table: "segment_corridor_anomaly",
+    values: ["improving", "constant", "worsening", "mixed"],
+  },
+  segment_corridor_anomaly_irregularity_level_check: {
+    table: "segment_corridor_anomaly",
+    values: ["minor", "moderate", "major", "severe"],
+  },
+  segment_corridor_anomaly_irregularity_cause_check: {
+    table: "segment_corridor_anomaly",
+    values: ["closure_associated", "unattributed"],
+  },
   record_binding_status_check: {
     table: "record_binding",
     values: [

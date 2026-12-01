@@ -63,3 +63,12 @@ export interface FlowBaseline {
   /** Exact captured suppliers of an admitted historical-derived denominator. */
   upstream?: import("@openconditions/model").MergedSource["upstream"];
 }
+
+/** A stored recency-weighted, holiday-aware typical speed for a site's current local hour. */
+export interface TypicalSiteBaseline {
+  speedP50Kph: number;
+  speedP25Kph: number;
+  holidayAdjusted: boolean;
+  /** Exact captured suppliers of the same-source typical baseline bucket. */
+  upstream?: import("@openconditions/model").MergedSource["upstream"];
+}

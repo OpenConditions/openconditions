@@ -1,4 +1,6 @@
 export * from "./canonical.js";
+export * from "./congestion-irregularity.js";
+export * from "./corridor-stitch.js";
 export * from "./coverage.js";
 export * from "./evidence.js";
 export * from "./feature-expand.js";

@@ -216,16 +216,29 @@ function refusals(sql: string): string[] {
   return refused;
 }
 
+const CUSTOM_MIGRATION_TAGS = [
+  "0001_database_objects",
+  "0003_congestion_irregularities_objects",
+] as const;
+
 describe("migration files", () => {
-  it("are one generated baseline and one custom file", () => {
-    expect(journal.entries.map((e) => e.tag)).toEqual(["0000_baseline", "0001_database_objects"]);
+  it("keep the shipped baseline prefix intact followed by incremental migrations", () => {
+    expect(journal.entries.map((e) => e.tag)).toEqual([
+      "0000_baseline",
+      "0001_database_objects",
+      "0002_congestion_irregularities",
+      "0003_congestion_irregularities_objects",
+    ]);
   });
 
-  it("the custom migration holds only allowed statement kinds", () => {
-    const raw = readFileSync(new URL("0001_database_objects.sql", folder), "utf8");
-    expect(raw.split("--> statement-breakpoint").length).toBeGreaterThan(1);
-    expect(refusals(raw)).toEqual([]);
-  });
+  it.each(CUSTOM_MIGRATION_TAGS)(
+    "custom migration %s holds only allowed statement kinds",
+    (tag) => {
+      const raw = readFileSync(new URL(`${tag}.sql`, folder), "utf8");
+      expect(raw.split("--> statement-breakpoint").length).toBeGreaterThan(1);
+      expect(refusals(raw)).toEqual([]);
+    },
+  );
 
   it.each([
     ["an UPDATE", 'UPDATE "conditions"."source" SET restricted = true;'],

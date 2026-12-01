@@ -92,6 +92,20 @@
         "default": "",
         "x-openmapx-secret": false
       },
+      "OPENCONDITIONS_HOLIDAY_OVERRIDES": {
+        "type": "string",
+        "title": "Public holiday calendar overrides",
+        "description": "Optional per-source or per-region public holiday calendar overrides for typical-speed baselines (comma-separated key=CODE pairs or JSON object, e.g. de-by=DE-BY,my-source=GB-SCT). Invalid entries are ignored per key without interrupting ingest.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
+      "OPENCONDITIONS_CONGESTION_V11_EMIT": {
+        "type": "string",
+        "title": "Emit congestion@1.1 typical-speed details",
+        "description": "\"false\" omits additive congestion@1.1 details (typicalSpeed, irregularityLevel, holidayAdjusted) on derived congestion situations during staged federation upgrades. Empty: on.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
       "SEGMENT_HIGHWAY_CLASSES": {
         "type": "string",
         "title": "Road graph highway classes",

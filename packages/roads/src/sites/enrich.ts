@@ -1,5 +1,11 @@
+import {
+  classifySegmentSeverity,
+  computeNetDelay,
+  type IrregularityLevel,
+  quantizeTypicalSpeedKph,
+} from "@openconditions/core";
 import { type DirectionRef, subjectKey } from "@openconditions/model";
-import type { FlowBaseline, FlowOutput } from "../flow-output.js";
+import type { FlowBaseline, FlowOutput, TypicalSiteBaseline } from "../flow-output.js";
 import { type FlowGeometry, LOS, losFromSpeedRatio, QUEUING_LOS, SPEED } from "../flow-reading.js";
 import type { SourceDescriptor } from "../types.js";
 import { congestionDrafts } from "./assemble.js";
@@ -99,4 +105,109 @@ export function enrichDrafts(
     observations,
     situations: [...output.situations.filter((s) => !ids.has(s["id"])), ...derived],
   };
+}
+
+function dedupeSortedUpstream(
+  existing: NonNullable<FlowBaseline["upstream"]>,
+  added: NonNullable<FlowBaseline["upstream"]>,
+): NonNullable<FlowBaseline["upstream"]> {
+  const byKey = new Map<string, NonNullable<FlowBaseline["upstream"]>[number]>();
+  for (const item of [...existing, ...added]) {
+    const key = JSON.stringify(item);
+    if (!byKey.has(key)) byKey.set(key, item);
+  }
+  return [...byKey.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, v]) => v);
+}
+
+/**
+ * Enriches derived `congestion@1.1` situation drafts (both parser-native queues
+ * and `enrichDrafts` fallback queues) with low-churn same-source typical speed
+ * context (`typicalSpeed` quantized to 5 km/h, conservative `irregularityLevel`,
+ * and `holidayAdjusted`). Returns `output` unchanged when no congestion draft
+ * matches a site in `typicals`.
+ */
+export function enrichCongestionDraftsWithTypicals(
+  output: FlowOutput,
+  typicals: ReadonlyMap<string, TypicalSiteBaseline>,
+): FlowOutput {
+  if (typicals.size === 0 || output.situations.length === 0) return output;
+
+  const liveSpeedByKey = new Map<string, number>();
+  for (const o of output.observations) {
+    const subject = o["subject"] as Subject | undefined;
+    const result = o["result"] as { type?: string; value?: number } | undefined;
+    if (
+      o["property"] === SPEED &&
+      subject?.componentKey === undefined &&
+      result?.type === "quantity" &&
+      typeof result.value === "number" &&
+      Number.isFinite(result.value)
+    ) {
+      const key = subjectKey(o as Parameters<typeof subjectKey>[0]);
+      liveSpeedByKey.set(key, result.value);
+    }
+  }
+
+  let changed = false;
+  const situations = output.situations.map((s) => {
+    if (s["kind"] !== "congestion") return s;
+    const details = s["details"] as Draft | undefined;
+    const derivedFrom = details?.["derivedFrom"] as { class?: string; id?: string } | undefined;
+    if (derivedFrom?.class !== "feature" || typeof derivedFrom.id !== "string") return s;
+
+    const key = `feature:${derivedFrom.id}`;
+    const typ = typicals.get(key);
+    if (!typ || !Number.isFinite(typ.speedP50Kph) || typ.speedP50Kph <= 0) return s;
+
+    const quantizedKph = quantizeTypicalSpeedKph(typ.speedP50Kph);
+    const quantizedP25Kph =
+      Number.isFinite(typ.speedP25Kph) && typ.speedP25Kph > 0
+        ? quantizeTypicalSpeedKph(typ.speedP25Kph)
+        : null;
+    const liveKph = liveSpeedByKey.get(key);
+    let irregularityLevel: IrregularityLevel | undefined;
+    if (liveKph !== undefined && quantizedKph >= 15) {
+      const delay = computeNetDelay(liveKph, quantizedKph, 1000);
+      const belowP25 = quantizedP25Kph === null || liveKph < quantizedP25Kph;
+      if (
+        delay !== null &&
+        delay.typicalRatio <= 0.65 &&
+        quantizedKph - liveKph >= 15 &&
+        delay.delayRateSecPerKm >= 45 &&
+        belowP25
+      ) {
+        irregularityLevel = classifySegmentSeverity(
+          "highway",
+          liveKph,
+          1000,
+          delay.projectedDelaySec,
+          delay.delayRateSecPerKm,
+        );
+      }
+    }
+
+    const nextDetails: Draft = {
+      ...details,
+      typicalSpeed: { value: quantizedKph, unit: "km/h" },
+      ...(irregularityLevel !== undefined ? { irregularityLevel } : {}),
+      ...(typ.holidayAdjusted ? { holidayAdjusted: true } : {}),
+    };
+
+    const provenance = (s["provenance"] as Draft | undefined) ?? {};
+    const existingUpstream =
+      (provenance["upstream"] as NonNullable<FlowBaseline["upstream"]> | undefined) ?? [];
+    const nextUpstream =
+      typ.upstream && typ.upstream.length > 0
+        ? dedupeSortedUpstream(existingUpstream, typ.upstream)
+        : existingUpstream;
+
+    changed = true;
+    return {
+      ...s,
+      details: nextDetails,
+      ...(nextUpstream.length > 0 ? { provenance: { ...provenance, upstream: nextUpstream } } : {}),
+    };
+  });
+
+  return changed ? { ...output, situations } : output;
 }

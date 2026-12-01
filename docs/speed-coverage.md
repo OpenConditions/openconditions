@@ -54,6 +54,18 @@ Priority is native > derived > osm_maxspeed. Thresholds (share of free-flow):
 situation is derived at queuing or worse; it is stored and bound to the segment
 spine like any other road situation.
 
+## Unusual traffic (irregularities), trends & corridors
+
+Beyond free-flow level-of-service, OpenConditions derives a recency- and holiday-aware typical speed baseline (`conditions.sensor_typical_baseline`, `p50` + `p25`) per measurement site and local `(dow, tod_hour)` bucket from finalized hourly speed rollups (`>= 21` days retention, 14-day exponential half-life after per-day histogram normalization). Weekday public holidays from the MIT-licensed offline `vacanza/holidays` dataset (`scripts/gen-holidays.py`, optional overrides via `OPENCONDITIONS_HOLIDAY_OVERRIDES`) are excluded from weekday buckets before lineage and histogram aggregation, and weekday public holidays fall back to Sunday (`dow = 0`) typicals at evaluation time with `holiday_adjusted: true`. Fractional-hour UTC offsets fail closed.
+
+Every 5-minute segment refresh writes both operator (`conditions.segment_speed`) and public-only (`conditions.segment_speed_public`) fused speed surfaces so a restricted higher-tier winner never eclipses a public runner-up. An independent single-flight anomaly sweep (`refreshSegmentAnomalies`) evaluates directed one-way segments (`road_segment.oneway = true`) per scope:
+
+- **Trends (`congestion_trend`):** Robust Theil-Sen median pairwise slope normalized to a 15-minute rate over `>= 4` distinct speed readings spanning `>= 10` minutes (30-min preferred window, 60-min buffer for 15-min feeds), with cohort-change resets, >20-min gap suffixing, and direction-specific hysteresis (`improving | constant | worsening`).
+- **Irregularities (`irregularity_level`, `irregularity_cause`):** Road-class-aware (`highway`, `highway_link`, `urban`) ratio, speed-drop, delay-rate, and `p25` lower-tail checks requiring 2 consecutive readings (or immediate standstill confirmation `< 5 km/h` once valid baseline evidence holds) and recovery hysteresis. Causes are classified honestly as `closure_associated` (verified active car-applicable carriageway closure on the segment or 1-hop non-link downstream) or `unattributed`.
+- **Corridors (`GET /segments/corridors.geojson`):** Adjacent active segments sharing route ref tokens and road-class tier are stitched along `conditions.segment_adjacency` (excluding `*_link` transitions from mainline degree so motorways do not split at ramps, and bridging at most one unmeasured/estimated segment `<= 500 m`), anchored at the downstream head (`${scope}:${headSegmentId}`) with strict net-delay severity tiers (`7/15/30/60 min` highway; `5/10/20/60 min` urban).
+- **HTTP & MVT surfaces:** Additive typical, trend, irregularity, and `corridor_id` fields appear on `GET /segments.geojson` and `conditions.segment_flow` MVT (via the `SECURITY DEFINER` helper `conditions.segment_flow_public_anomalies`), alongside dedicated `GET /segments/irregularities.geojson` and `GET /segments/corridors.geojson` endpoints with read-time rights revocation via `conditions.flow_evidence_public`.
+- **Canonical `congestion@1.1` enrichment:** Derived congestion situations are enriched in-process with same-source quantized 5 km/h `details.typicalSpeed`, conservative `details.irregularityLevel`, and `details.holidayAdjusted` (controlled by `OPENCONDITIONS_CONGESTION_V11_EMIT`, default enabled) while preserving byte-for-byte parity on CIFS, TraFF, and DATEX II exports.
+
 ## Keyed sources
 
 Some speed feeds need a free credential and stay dormant until it is set; the
