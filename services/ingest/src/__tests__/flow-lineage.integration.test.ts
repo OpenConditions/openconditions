@@ -175,7 +175,7 @@ it("tracks native, OSM-enriched and graph-fallback sensor denominators from stor
   }
 });
 
-it("GeoJSON and decoded MVT expose matching receipts and withhold restricted legacy/new speeds", async () => {
+it("GeoJSON and decoded MVT expose matching receipts, separate public fusion from restricted sources, and withhold revoked speeds", async () => {
   const { mvtProperties } = await import("./helpers/mvt-properties.js");
   const { registerPublishRoutes } = await import("../publish-routes.js");
   const { FeedStatusStore } = await import("../feed-status.js");
@@ -200,20 +200,43 @@ it("GeoJSON and decoded MVT expose matching receipts and withhold restricted leg
       expect(JSON.parse(t.field_contributors as string)).toEqual(g.field_contributors);
       expect(JSON.parse(t.field_lineage_complete as string)).toEqual(g.field_lineage_complete);
       if (segment === "1:f") {
-        expect(t.current_kph).toBeUndefined();
-        expect(g.current_kph).toBeUndefined();
-        expect(g.field_sources).toEqual({ geometry: ["openstreetmap"] });
+        // segment_speed_public excludes restricted sensor-b before public fusion,
+        // so public child-a (20 km/h) serves cleanly with zero restricted influence.
+        expect(t.current_kph).toBe(20);
+        expect(g.current_kph).toBe(20);
       }
     }
-    // Legacy row remains valid internally, without falsely exact measurement lineage.
-    await sql`UPDATE conditions.segment_speed SET field_sources=NULL,field_contributors=NULL WHERE segment_id='1:f'`;
-    const [legacy] = await sql`SELECT conditions.segment_flow(8,131,84,'{}'::json) AS mvt`;
-    const held = mvtProperties(legacy!.mvt).find((f) => f.segment_id === "1:f")!;
-    expect(held.current_kph).toBeUndefined();
-    expect(JSON.parse(held.field_sources as string)).toEqual({ geometry: ["openstreetmap"] });
-    // Public routing continues to withhold by all live contributing IDs, including losing speeds.
-    const csv = await app.inject({ method: "GET", url: "/segments/speed.csv?bbox=5,52,5.2,52.2" });
-    expect(csv.body).not.toContain("1,f,20");
+    const [pub1] =
+      await sql`SELECT contributing FROM conditions.segment_speed_public WHERE segment_id='1:f'`;
+    expect(pub1!.contributing).not.toContain("sensor-b");
+
+    // Revoking child-a post-fusion immediately withholds 1:f across GeoJSON, MVT, and CSV,
+    // including when legacy metadata columns are NULL.
+    await sql`UPDATE conditions.source SET restricted=true WHERE id='child-a'`;
+    try {
+      const revokedGeo = (
+        await app.inject({ method: "GET", url: "/segments.geojson?bbox=5,52,5.2,52.2" })
+      )
+        .json()
+        .features.map((f: { properties: Record<string, unknown> }) => f.properties)
+        .find((f: Record<string, unknown>) => f.segment_id === "1:f")!;
+      expect(revokedGeo.current_kph).toBeUndefined();
+      expect(revokedGeo.field_sources).toEqual({ geometry: ["openstreetmap"] });
+
+      await sql`UPDATE conditions.segment_speed_public SET field_sources=NULL,field_contributors=NULL WHERE segment_id='1:f'`;
+      const [legacy] = await sql`SELECT conditions.segment_flow(8,131,84,'{}'::json) AS mvt`;
+      const held = mvtProperties(legacy!.mvt).find((f) => f.segment_id === "1:f")!;
+      expect(held.current_kph).toBeUndefined();
+      expect(JSON.parse(held.field_sources as string)).toEqual({ geometry: ["openstreetmap"] });
+
+      const csv = await app.inject({
+        method: "GET",
+        url: "/segments/speed.csv?bbox=5,52,5.2,52.2",
+      });
+      expect(csv.body).not.toContain("1,f,20");
+    } finally {
+      await sql`UPDATE conditions.source SET restricted=false WHERE id='child-a'`;
+    }
   } finally {
     await app.close();
   }

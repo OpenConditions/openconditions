@@ -371,6 +371,28 @@
             "osm_maxspeed",
             "typical_profile"
           ]
+        },
+        "typicalSpeed": {
+          "$ref": "#/$defs/Quantity"
+        },
+        "irregularityLevel": {
+          "type": "string",
+          "enum": [
+            "minor",
+            "moderate",
+            "major",
+            "severe"
+          ]
+        },
+        "causeType": {
+          "type": "string",
+          "enum": [
+            "closure_associated",
+            "unattributed"
+          ]
+        },
+        "holidayAdjusted": {
+          "type": "boolean"
         }
       },
       "required": [

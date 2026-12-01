@@ -590,7 +590,7 @@
   {
     "class": "situation",
     "code": "congestion",
-    "version": "1.0",
+    "version": "1.1",
     "file": "situation/congestion@1.json"
   },
   {

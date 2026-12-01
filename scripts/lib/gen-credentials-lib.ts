@@ -220,6 +220,18 @@ export const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
       "Complete JSON array of {id,bbox,tz,pbfUrls?,highwayClasses?}. Used by import, binding coverage and speed profiles. Unset or [] means no configured graph coverage. See graph-binding documentation.",
     default: "",
   },
+  OPENCONDITIONS_HOLIDAY_OVERRIDES: {
+    title: "Public holiday calendar overrides",
+    description:
+      "Optional per-source or per-region public holiday calendar overrides for typical-speed baselines (comma-separated key=CODE pairs or JSON object, e.g. de-by=DE-BY,my-source=GB-SCT). Invalid entries are ignored per key without interrupting ingest.",
+    default: "",
+  },
+  OPENCONDITIONS_CONGESTION_V11_EMIT: {
+    title: "Emit congestion@1.1 typical-speed details",
+    description:
+      '"false" omits additive congestion@1.1 details (typicalSpeed, irregularityLevel, holidayAdjusted) on derived congestion situations during staged federation upgrades. Empty: on.',
+    default: "",
+  },
   SEGMENT_HIGHWAY_CLASSES: {
     title: "Road graph highway classes",
     description:

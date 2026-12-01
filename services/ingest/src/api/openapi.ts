@@ -290,9 +290,37 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
     path: "/segments.geojson",
     operationId: "listSegmentsGeoJson",
     summary:
-      "The directed road segments inside `bbox` (at most 20,000) as a GeoJSON FeatureCollection, each with its current fused speed, level of service and confidence where it has one, and per field the sources and contributors behind it. In the public scope a speed any restricted source contributed to is withheld: the segment keeps its geometry without speed properties." +
+      "The directed road segments inside `bbox` (at most 20,000) as a GeoJSON FeatureCollection, each with its current fused speed, level of service, confidence, and optional typical-speed comparison, congestion trend, and unusual-traffic irregularity fields where available, plus per-field lineage. In the public scope speeds come from public-eligible sources (`segment_speed_public`) so a restricted winner does not eclipse a public runner-up, and revoked evidence is masked at read time." +
       LICENSE_HEADER,
     query: z.object({ bbox: PublishBbox }),
+    produces: ["application/geo+json"],
+  },
+  {
+    path: "/segments/irregularities.geojson",
+    operationId: "listSegmentIrregularitiesGeoJson",
+    summary:
+      "Active per-segment unusual-traffic irregularities as a GeoJSON FeatureCollection, ordered by severity then projected delay. Each feature carries live speed, recency- and holiday-aware typical speed, projected net delay, congestion trend, irregularity level, cause (`closure_associated` or `unattributed`), corridor membership, and per-field lineage." +
+      LICENSE_HEADER,
+    query: z.object({
+      bbox: PublishBbox.optional(),
+      min_level: z.enum(["minor", "moderate", "major", "severe"]).optional(),
+      cause: z.enum(["closure_associated", "unattributed"]).optional(),
+      limit: z.coerce.number().int().min(1).max(20000).optional(),
+    }),
+    produces: ["application/geo+json"],
+  },
+  {
+    path: "/segments/corridors.geojson",
+    operationId: "listSegmentCorridorsGeoJson",
+    summary:
+      "Stitched multi-segment unusual-traffic corridors anchored at the downstream head segment (`${scope}:${headSegmentId}`), ordered by severity then total projected net delay. Carries stitched LineString/MultiLineString geometry, harmonic mean live and typical speeds, total projected delay, consensus trend, cause, and per-field lineage." +
+      LICENSE_HEADER,
+    query: z.object({
+      bbox: PublishBbox.optional(),
+      min_level: z.enum(["minor", "moderate", "major", "severe"]).optional(),
+      cause: z.enum(["closure_associated", "unattributed"]).optional(),
+      limit: z.coerce.number().int().min(1).max(5000).optional(),
+    }),
     produces: ["application/geo+json"],
   },
   {

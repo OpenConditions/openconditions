@@ -22,6 +22,7 @@ export type {
   FlowOutput,
   FlowSite,
   FlowSites,
+  TypicalSiteBaseline,
 } from "./flow-output.js";
 export { ABSURD_SPEED_KPH } from "./flow-reading.js";
 export * from "./gddkia.js";

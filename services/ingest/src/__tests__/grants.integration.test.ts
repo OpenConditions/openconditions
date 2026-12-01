@@ -47,13 +47,16 @@ async function privileges(sql: postgres.Sql, role: string): Promise<string[]> {
 }
 
 const TILE_GRANTS = [
+  "function flow_evidence_public(contributing text[], lineage_complete boolean, permission_licenses text[]) EXECUTE",
   "function flow_osm_credit() EXECUTE",
   "function flow_public_licenses(licenses text[]) EXECUTE",
+  "function flow_speed_public(contributing text[], permission_licenses text[]) EXECUTE",
   "function segment_flow(z integer, x integer, y integer, query_params json) EXECUTE",
+  "function segment_flow_public_anomalies(p_segment_ids text[]) EXECUTE",
+  "function segment_flow_public_speeds(p_segment_ids text[]) EXECUTE",
   "schema conditions USAGE",
   "table public_license_policy SELECT",
   "table road_segment SELECT",
-  "table segment_speed SELECT",
   "table source SELECT",
 ].sort();
 
@@ -173,19 +176,46 @@ describe("roles created before the first migrate", () => {
   });
 
   it("segment_flow renders as a role holding only the tile grants", async () => {
-    // A segment with a measurement under a public licence, written as ingest writes it.
-    await syncSources(ingest, []);
+    // A segment with a measurement and anomaly under a public licence, written as ingest writes it.
+    await syncSources(ingest, [
+      {
+        id: "test-source",
+        domain: "roads",
+        format: "native",
+        product: "flow",
+        tier: "authoritative",
+        operator: "Test",
+        license: "CC0-1.0",
+        attribution: "Test",
+        restricted: false,
+        cadenceSec: 60,
+        freshnessWindowSec: 900,
+      },
+    ]);
     await ingest`
       INSERT INTO conditions.road_segment
         (segment_id, way_id, dir, geom, highway, length_m, min_zoom, free_flow_kph, computed_at)
       VALUES ('500:f', 500, 'f', ST_SetSRID(ST_GeomFromText('LINESTRING(5.1 52.1, 5.11 52.1)'), 4326),
         'motorway', 1000, 5, 100, now())`;
     await ingest`
-      INSERT INTO conditions.segment_speed
+      INSERT INTO conditions.segment_speed_public
         (segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier,
          contributing, is_estimated, observed_at, updated_at, permission_licenses)
       VALUES ('500:f', 50, 100, 0.5, 'heavy', 'measured', 'sensor', ARRAY['test-source'], false,
         now(), now(), ARRAY['CC0-1.0'])`;
+    await ingest`
+      INSERT INTO conditions.segment_anomaly
+        (segment_id, scope, typical_kph, typical_p25_kph, typical_ratio, projected_delay_sec,
+         delay_rate_sec_per_km, holiday_adjusted, congestion_trend, irregularity_level,
+         irregularity_cause, irregularity_since, corridor_id, valid_until,
+         typical_contributing, typical_lineage_complete, typical_permission_licenses,
+         trend_contributing, trend_lineage_complete, trend_permission_licenses,
+         cause_contributing, cause_lineage_complete, cause_permission_licenses, updated_at)
+      VALUES ('500:f', 'public', 100, 85, 0.5, 36, 36, false, 'worsening', 'minor',
+        'unattributed', now(), 'public:500:f', now() + interval '1 hour',
+        ARRAY['test-source'], true, ARRAY['CC0-1.0'],
+        ARRAY['test-source'], true, ARRAY['CC0-1.0'],
+        ARRAY['test-source'], true, ARRAY['CC0-1.0'], now())`;
     // As OpenMapX serves the tile: Martin's login may call only a function in
     // the schema tiles, which runs as the tile owner and calls segment_flow.
     // PostGIS stays in public here, as in the plain image.
@@ -207,15 +237,27 @@ describe("roles created before the first migrate", () => {
     const [direct] = await db.sql<{ tile: Buffer }[]>`
       SELECT conditions.segment_flow(8, 131, 84, '{}') AS tile`;
     expect(direct!.tile.includes("speed_ratio")).toBe(true);
+    expect(direct!.tile.includes("irregularity_level")).toBe(true);
     expect(served!.tile).toEqual(direct!.tile);
 
-    // Nothing outside the contract is readable to the tile owner.
-    await expect(
-      db.sql.begin(async (tx) => {
-        await tx.unsafe(`SET LOCAL ROLE ${TILES_OWNER_ROLE}`);
-        await tx`SELECT count(*) FROM conditions.reporter`;
-      }),
-    ).rejects.toMatchObject({ code: "42501" });
+    // Nothing outside the contract is readable to the tile owner (including
+    // operator-capable speed/anomaly/receipt tables).
+    for (const table of [
+      "reporter",
+      "segment_speed",
+      "segment_speed_public",
+      "segment_anomaly",
+      "segment_anomaly_state",
+      "segment_corridor_anomaly",
+      "contributor_receipt",
+    ]) {
+      await expect(
+        db.sql.begin(async (tx) => {
+          await tx.unsafe(`SET LOCAL ROLE ${TILES_OWNER_ROLE}`);
+          await tx.unsafe(`SELECT count(*) FROM conditions.${table}`);
+        }),
+      ).rejects.toMatchObject({ code: "42501" });
+    }
   }, 60_000);
 });
 

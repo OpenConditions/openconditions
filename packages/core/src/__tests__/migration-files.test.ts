@@ -216,15 +216,30 @@ function refusals(sql: string): string[] {
   return refused;
 }
 
+const CUSTOM_OBJECTS_MARKER = "-- Custom database objects";
+
 describe("migration files", () => {
-  it("are one generated baseline and one custom file", () => {
-    expect(journal.entries.map((e) => e.tag)).toEqual(["0000_baseline", "0001_database_objects"]);
+  it("keep the shipped baseline prefix intact followed by incremental migrations", () => {
+    expect(journal.entries.map((e) => e.tag)).toEqual([
+      "0000_baseline",
+      "0001_database_objects",
+      "0002_congestion_irregularities",
+    ]);
   });
 
-  it("the custom migration holds only allowed statement kinds", () => {
+  it("custom migration 0001_database_objects holds only allowed statement kinds", () => {
     const raw = readFileSync(new URL("0001_database_objects.sql", folder), "utf8");
     expect(raw.split("--> statement-breakpoint").length).toBeGreaterThan(1);
     expect(refusals(raw)).toEqual([]);
+  });
+
+  it("custom objects section of 0002_congestion_irregularities holds only allowed statement kinds", () => {
+    const raw = readFileSync(new URL("0002_congestion_irregularities.sql", folder), "utf8");
+    const markerIdx = raw.indexOf(CUSTOM_OBJECTS_MARKER);
+    expect(markerIdx).toBeGreaterThan(0);
+    const customSection = raw.slice(markerIdx);
+    expect(customSection.split("--> statement-breakpoint").length).toBeGreaterThan(1);
+    expect(refusals(customSection)).toEqual([]);
   });
 
   it.each([

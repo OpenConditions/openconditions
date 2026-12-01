@@ -11,7 +11,13 @@ import { parseDigitraffic, parseDigitrafficSnapshot } from "./digitraffic.js";
 import type { RoadFeed } from "./feed-schema.js";
 import { type DescribedFeed, feedToSourceDescriptor } from "./feeds.js";
 import { parseFlatJson } from "./flatjson.js";
-import type { FlowBaseline, FlowContext, FlowOutput, FlowSites } from "./flow-output.js";
+import type {
+  FlowBaseline,
+  FlowContext,
+  FlowOutput,
+  FlowSites,
+  TypicalSiteBaseline,
+} from "./flow-output.js";
 import { flowParserOf } from "./flow-parsers.js";
 import { parseGddkia } from "./gddkia.js";
 import { parseGeoJson } from "./geojson.js";
@@ -21,7 +27,7 @@ import { createMeasuredDataParser } from "./measuredData.js";
 import { parseOhgoEvents } from "./ohgo-events.js";
 import { parseOpen511 } from "./open511.js";
 import { flowOutput } from "./sites/assemble.js";
-import { enrichDrafts } from "./sites/enrich.js";
+import { enrichCongestionDraftsWithTypicals, enrichDrafts } from "./sites/enrich.js";
 import { situationDrafts } from "./situation/assemble.js";
 import {
   type ReconciledRoadSnapshot,
@@ -270,4 +276,16 @@ export function enrichReadings(
     source: feedToSourceDescriptor(feed),
     format: feed.format,
   });
+}
+
+/**
+ * Enriches derived `congestion@1.1` situations with same-source typical speed
+ * context (`typicalSpeed` quantized to 5 km/h, `irregularityLevel`, and
+ * `holidayAdjusted`). Pure wrapper over `enrichCongestionDraftsWithTypicals`.
+ */
+export function enrichCongestionWithTypicals(
+  output: FlowOutput,
+  typicals: ReadonlyMap<string, TypicalSiteBaseline>,
+): FlowOutput {
+  return enrichCongestionDraftsWithTypicals(output, typicals);
 }

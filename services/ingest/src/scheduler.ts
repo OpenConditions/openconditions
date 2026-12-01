@@ -34,9 +34,12 @@ import {
   runSource as defaultRunSource,
   pollTickSec,
 } from "./pipeline/run.js";
+import { refreshSegmentAnomalies } from "./pipeline/segment-anomalies.js";
+import { ensureSegmentAdjacencyBackfilled } from "./pipeline/segment-build.js";
 import { deriveSegmentProfiles } from "./pipeline/segment-profile.js";
 import { runSegmentRebuild } from "./pipeline/segment-rebuild.js";
 import { refreshSegmentSpeed } from "./pipeline/segment-speed.js";
+import { deriveSensorTypicalBaselines } from "./pipeline/sensor-typical-baseline.js";
 import { pruneSourcePollAttempts, upsertSourceStatus } from "./pipeline/source-status.js";
 import { createRawArchive, rawArchiveOptionsFromEnv } from "./raw/archive.js";
 import type { InFlight } from "./shutdown.js";
@@ -373,13 +376,32 @@ export function startScheduler(
   const overpassUrl = overpassInterpreterUrl(catalog.credentials);
 
   // Fuses the latest site readings onto the segment spine. Expired and
-  // orphaned records are swept by the record jobs.
+  // orphaned records are swept by the record jobs. Anomaly/corridor sweeps run
+  // under their own single-flight guard so a slow anomaly pass never starves
+  // the 5-minute segment-speed refresh.
   let refreshingSegments = false;
+  let refreshingAnomalies = false;
+  const triggerSegmentAnomalies = (asOf: string): void => {
+    if (refreshingAnomalies) return;
+    refreshingAnomalies = true;
+    void (async () => {
+      try {
+        await refreshSegmentAnomalies(sql, () => asOf, {
+          onWarning: (msg) => console.warn("[scheduler] segment-anomalies:", msg),
+        });
+      } catch (err) {
+        console.error("[scheduler] segment-anomalies refresh failed", err);
+      } finally {
+        refreshingAnomalies = false;
+      }
+    })();
+  };
   const segmentSpeedJob = new Cron(SEGMENT_SPEED_CRON, { catch: true }, async () => {
     if (refreshingSegments) return;
     refreshingSegments = true;
     try {
-      await refreshSegmentSpeed(sql, () => new Date().toISOString());
+      const res = await refreshSegmentSpeed(sql, () => new Date().toISOString());
+      if (res.ok) triggerSegmentAnomalies(res.asOf);
     } catch (err) {
       console.error("[scheduler] segment-speed refresh failed", err);
     } finally {
@@ -432,6 +454,19 @@ export function startScheduler(
         overpassUrl,
       });
       console.info(`[scheduler] osm-maxspeed fallback: ${osm.updated} baseline(s)`);
+
+      try {
+        const typical = await deriveSensorTypicalBaselines(
+          maintenanceSql,
+          () => new Date().toISOString(),
+          { onWarning: (msg) => console.warn("[scheduler] typical-baselines:", msg) },
+        );
+        console.info(
+          `[scheduler] typical baselines: upserted ${typical.upserted}, deleted ${typical.deleted} (${typical.sitesProcessed} sites${typical.skippedReason ? `, skipped: ${typical.skippedReason}` : ""})`,
+        );
+      } catch (typicalErr) {
+        console.error("[scheduler] typical baseline derivation failed", typicalErr);
+      }
     } catch (err) {
       console.error("[scheduler] baseline derivation failed", err);
     } finally {
@@ -531,6 +566,20 @@ export function startScheduler(
       if (r.rebound > 0) console.info(`[scheduler] startup rebind: ${r.rebound} bindings`);
     })
     .catch((err: unknown) => console.warn("[scheduler] startup rebind failed", err));
+
+  // One-time backfill for upgraded stores whose `road_segment` rows predate
+  // `0002_congestion_irregularities` (`start_key IS NULL`). Fire-and-forget.
+  void ensureSegmentAdjacencyBackfilled(maintenanceSql)
+    .then((r) => {
+      if (r.segmentsUpdated > 0) {
+        console.info(
+          `[scheduler] startup segment adjacency backfill: ${r.segmentsUpdated} segments, ${r.adjacencyEdges} edges`,
+        );
+      }
+    })
+    .catch((err: unknown) =>
+      console.warn("[scheduler] startup segment adjacency backfill failed", err),
+    );
 
   return stop;
 }

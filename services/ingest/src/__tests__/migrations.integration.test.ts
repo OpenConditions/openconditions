@@ -16,14 +16,16 @@ async function journalLength(): Promise<number> {
   return journal.entries.length;
 }
 
-/** The body a function of the custom migration is written with, between its dollar quotes. */
+/** The latest body a function of the custom migrations is written with, between its dollar quotes. */
 async function customFunctionBody(name: string): Promise<string> {
-  const sql = await readFile(new URL("0001_database_objects.sql", folder), "utf8");
-  const body = new RegExp(`FUNCTION "?conditions"?\\.${name}\\([^$]*\\$\\$([\\s\\S]*?)\\$\\$`).exec(
-    sql,
-  )?.[1];
-  if (body === undefined) throw new Error(`no function ${name} in the custom migration`);
-  return body;
+  for (const file of ["0002_congestion_irregularities.sql", "0001_database_objects.sql"]) {
+    const sql = await readFile(new URL(file, folder), "utf8");
+    const body = new RegExp(
+      `FUNCTION "?conditions"?\\.${name}\\([^$]*\\$\\$([\\s\\S]*?)\\$\\$`,
+    ).exec(sql)?.[1];
+    if (body !== undefined) return body;
+  }
+  throw new Error(`no function ${name} in the custom migrations`);
 }
 
 it("serializes bootstrap and migrations on a fresh database", async () => {
@@ -121,6 +123,7 @@ it("after a fresh migrate, segment_flow, the helper functions, the four capture 
       "flow_credit",
       "flow_credit_licensing",
       "flow_credit_union",
+      "flow_evidence_public",
       "flow_field_sources",
       "flow_known_fields",
       "flow_native_field_sources",
@@ -129,11 +132,15 @@ it("after a fresh migrate, segment_flow, the helper functions, the four capture 
       "flow_public_licenses",
       "flow_receipt_permissions",
       "flow_source_credit",
+      "flow_speed_public",
       "grant_consumer_roles",
       "observation_fusion_provenance",
       "observation_record",
+      "ref_tokens",
       "reporter_strip_key",
       "segment_flow",
+      "segment_flow_public_anomalies",
+      "segment_flow_public_speeds",
     ]);
     // OpenMapX renders traffic tiles through this signature.
     const [tile] = await db.sql<{ body: string }[]>`

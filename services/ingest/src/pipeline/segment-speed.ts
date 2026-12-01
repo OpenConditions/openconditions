@@ -21,46 +21,21 @@ const READING_LIFETIME_MIN = 15;
 /**
  * Writes one `segment_observation` row per (segment, feed source), tier
  * `'sensor'` — the multi-source/crowd/federation fusion seam (see the
- * `segmentObservation` schema doc comment). A segment routinely carries
- * several sites from the same source (NDW spacing is ~500 m, so a segment
- * typically sees 2-4 stations); freshest-only would arbitrarily discard the
- * rest, so this averages `current_kph`/`free_flow_kph` across every site of
- * that source bound to the segment via `sensor_segment` and feeds the count
- * into `sample_count`.
- *
- * A site contributes its `traffic.speed` and `traffic.los` readings younger
- * than 15 minutes (`observation_latest`, site level), aged from the end of a
- * reading's period, so a 15-minute mean still counts when it is published.
- * A level of service is written only when it changes: it is aged from its
- * source's last successful poll, which restated it, when that is later.
- * The LOS ladder mirrors the flow parsers' `losFromSpeedRatio` exactly,
- * computed on the aggregated means so a segment's classification reflects
- * its overall condition rather than any single site. `free_flow_kph` prefers
- * the free-flow speed of the reading's own baseline and falls back to the
- * segment's `road_segment.free_flow_kph`; when neither is known (e.g. a
- * Trafikverket-style feed with no baseline, on a segment OSM never gave a
- * maxspeed) the ratio and LOS are left `NULL`/`'unknown'`. `expires_at` is
- * the freshest reading's time plus 15 minutes, so the fusion step can drop a
- * source that has gone stale.
+ * `segmentObservation` schema doc comment). Also records speed-only cohort,
+ * reading digest, site keys, timestamp, and speed-only receipt/permission
+ * metadata so downstream trend & anomaly tracking never conflates declared-LOS
+ * co-observers with measured speeds.
  */
 export async function writeSensorObservations(
   sql: Sql,
   now: () => string,
 ): Promise<WriteSensorObservationsResult> {
-  // A site contributes either a measured speed or, for a declared-LoS feed
-  // (Autobahn Verkehrslage), only the level of service it states. Both are
-  // admitted; a speed-less site writes NULL current_kph/speed_ratio and takes
-  // its los straight from the declared status, aggregated worst-first across
-  // the sites in a (segment, source) group (a mix of blocked+queuing fuses to
-  // blocked, not the alphabetical max). The declared los, when present, wins
-  // over the ratio ladder — and the ladder's ELSE 'stationary' arm is only
-  // reached when there is a real mean speed, so an all-declared group never
-  // misfuses free_flow to stationary.
   const rows = await sql`
     WITH raw AS (
       SELECT l.subject_key, l.source_id, l.property, l.value_num, l.value_text,
         (l.reading #>> '{baseline,freeFlow,value}')::double precision AS free_flow,
         l.reading #>> '{baseline,source}' AS baseline_source,
+        receipt.id AS receipt_id,
         receipt.contributors AS credit, receipt.id IS NOT NULL AS receipt_complete,
         CASE WHEN receipt.provenance #>> '{attribution,license}' IS NOT NULL
           THEN ARRAY[receipt.provenance #>> '{attribution,license}'] || ARRAY(
@@ -93,7 +68,12 @@ export async function writeSensorObservations(
         max(free_flow) FILTER (WHERE property = 'traffic.speed') AS free_flow,
         max(value_text) FILTER (WHERE property = 'traffic.los') AS los,
         max(at) AS observed_at,
+        max(input_at) FILTER (WHERE property = 'traffic.speed' AND value_num = selected_speed) AS speed_observed_at,
         conditions.flow_permission_union(jsonb_agg(to_jsonb(permission_licenses))) AS permission_licenses,
+        conditions.flow_permission_union(
+          jsonb_agg(to_jsonb(permission_licenses)) FILTER (WHERE property = 'traffic.speed' AND value_num = selected_speed)
+        ) AS speed_permission_licenses,
+        array_agg(DISTINCT receipt_id ORDER BY receipt_id) FILTER (WHERE property = 'traffic.speed' AND value_num = selected_speed AND receipt_id IS NOT NULL) AS speed_receipt_ids,
         bool_and(receipt_complete) FILTER (WHERE property = 'traffic.speed' AND value_num = selected_speed) AS speed_complete,
         bool_and(receipt_complete) FILTER (WHERE property = 'traffic.speed' AND free_flow = selected_free_flow) AS free_flow_complete,
         bool_and(receipt_complete) FILTER (WHERE property = 'traffic.los' AND value_text = selected_los) AS los_complete,
@@ -116,7 +96,9 @@ export async function writeSensorObservations(
       WHERE site.speed IS NOT NULL OR site.los <> 'unknown'
     )
     INSERT INTO conditions.segment_observation
-      (segment_id, source, source_tier, current_kph, free_flow_kph, speed_ratio, los, confidence_score, sample_count, observed_at, expires_at, native_field_sources, field_sources, field_contributors, field_lineage_complete, permission_licenses)
+      (segment_id, source, source_tier, current_kph, free_flow_kph, speed_ratio, los, confidence_score, sample_count,
+       observed_at, expires_at, native_field_sources, field_sources, field_contributors, field_lineage_complete, permission_licenses,
+       speed_observed_at, speed_cohort_key, speed_reading_digest, speed_site_keys, speed_receipt_ids, speed_lineage_complete, speed_permission_licenses)
     SELECT agg.segment_id, agg.source, 'sensor',
       agg.current_kph, agg.free_flow_kph, agg.speed_ratio,
       CASE
@@ -134,7 +116,9 @@ export async function writeSensorObservations(
       0.9, agg.sample_count, agg.observed_at,
       agg.observed_at + make_interval(mins => ${READING_LIFETIME_MIN}),
       conditions.flow_native_field_sources(agg.field_contributors, agg.source),
-      conditions.flow_field_sources(agg.field_contributors), agg.field_contributors, agg.completeness, agg.permission_licenses
+      conditions.flow_field_sources(agg.field_contributors), agg.field_contributors, agg.completeness, agg.permission_licenses,
+      agg.speed_observed_at, agg.speed_cohort_key, agg.speed_reading_digest, agg.speed_site_keys,
+      agg.speed_receipt_ids, agg.speed_complete, agg.speed_permission_licenses
     FROM (
       SELECT base.*, jsonb_build_object(
         'speed', COALESCE(speed_complete, current_kph IS NULL),
@@ -165,6 +149,40 @@ export async function writeSensorObservations(
         count(*) AS sample_count,
         conditions.flow_permission_union(jsonb_agg(to_jsonb(site.permission_licenses))) AS permission_licenses,
         max(site.observed_at) AS observed_at,
+        max(site.speed_observed_at) FILTER (WHERE site.speed IS NOT NULL) AS speed_observed_at,
+        CASE WHEN count(*) FILTER (WHERE site.speed IS NOT NULL) > 0 THEN
+          site.source || '|' || string_agg(site.subject_key, ',' ORDER BY site.subject_key) FILTER (WHERE site.speed IS NOT NULL)
+        END AS speed_cohort_key,
+        CASE WHEN count(*) FILTER (WHERE site.speed IS NOT NULL) > 0 THEN
+          encode(
+            sha256(convert_to(
+              string_agg(
+                site.subject_key || '=' || round(site.speed::numeric, 3)::text || '@' ||
+                  to_char(site.speed_observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                '|' ORDER BY site.subject_key
+              ) FILTER (WHERE site.speed IS NOT NULL),
+              'UTF8'
+            )),
+            'hex'
+          )
+        END AS speed_reading_digest,
+        array_agg(site.subject_key ORDER BY site.subject_key) FILTER (WHERE site.speed IS NOT NULL) AS speed_site_keys,
+        CASE WHEN count(*) FILTER (WHERE site.speed IS NOT NULL) > 0 THEN
+          ARRAY(
+            SELECT DISTINCT rid
+            FROM jsonb_array_elements_text(
+              jsonb_path_query_array(
+                COALESCE(jsonb_agg(site.speed_receipt_ids) FILTER (WHERE site.speed IS NOT NULL), '[]'::jsonb),
+                '$[*][*]'
+              )
+            ) rid
+            WHERE rid IS NOT NULL
+            ORDER BY rid
+          )
+        END AS speed_receipt_ids,
+        conditions.flow_permission_union(
+          jsonb_agg(to_jsonb(site.speed_permission_licenses)) FILTER (WHERE site.speed IS NOT NULL)
+        ) AS speed_permission_licenses,
         bool_and(site.speed_complete) FILTER (WHERE site.speed IS NOT NULL) AS speed_complete,
         bool_and(CASE WHEN site.free_flow IS NULL THEN true ELSE site.free_flow_complete END)
           FILTER (WHERE site.ff_kph IS NOT NULL) AS free_flow_complete,
@@ -190,7 +208,11 @@ export async function writeSensorObservations(
       los=EXCLUDED.los, confidence_score=EXCLUDED.confidence_score, sample_count=EXCLUDED.sample_count,
       observed_at=EXCLUDED.observed_at, expires_at=EXCLUDED.expires_at,
       native_field_sources=EXCLUDED.native_field_sources, field_lineage_complete=EXCLUDED.field_lineage_complete,
-      field_contributors=EXCLUDED.field_contributors, field_sources=EXCLUDED.field_sources, permission_licenses=EXCLUDED.permission_licenses
+      field_contributors=EXCLUDED.field_contributors, field_sources=EXCLUDED.field_sources, permission_licenses=EXCLUDED.permission_licenses,
+      speed_observed_at=EXCLUDED.speed_observed_at, speed_cohort_key=EXCLUDED.speed_cohort_key,
+      speed_reading_digest=EXCLUDED.speed_reading_digest, speed_site_keys=EXCLUDED.speed_site_keys,
+      speed_receipt_ids=EXCLUDED.speed_receipt_ids, speed_lineage_complete=EXCLUDED.speed_lineage_complete,
+      speed_permission_licenses=EXCLUDED.speed_permission_licenses
     RETURNING segment_id`;
 
   return { written: rows.length };
@@ -199,67 +221,52 @@ export async function writeSensorObservations(
 export interface FuseSegmentSpeedResult {
   /** Measured `segment_speed` rows written this run. */
   measured: number;
+  /** Measured `segment_speed_public` rows written this run. */
+  measuredPublic: number;
 }
 
-/**
- * Reduces every unexpired `segment_observation` row per segment to a single
- * measured `segment_speed` row — the multi-source fusion seam: a second
- * source (TomTom/HERE), a crowd aggregate, or a federation peer is a new
- * `segment_observation` row with its own tier, not a rearchitect of this
- * step. v1 reducer = **highest tier, then freshest** (tier order
- * `authoritative > sensor > peer > crowd`); the weighted/Kalman-per-segment
- * upgrade is a later drop-in replacement for this one query only. Estimated
- * rows (written by the propagation step) are left untouched —
- * only `is_estimated = false` rows are cleared and rewritten here, so measured
- * always wins over estimated by construction. `contributing` lists every
- * still-live source id on the segment (not just the winning tier's), so a
- * fused estimate stays auditable and re-fusable by a peer.
- */
-export async function fuseSegmentSpeed(
+async function fuseIntoTable(
   sql: FuseSql,
-  now: () => string,
-): Promise<FuseSegmentSpeedResult> {
-  const nowIso = now();
+  target: "segment_speed" | "segment_speed_public",
+  publicOnly: boolean,
+  nowIso: string,
+): Promise<number> {
+  const tableRef =
+    target === "segment_speed"
+      ? sql`conditions.segment_speed`
+      : sql`conditions.segment_speed_public`;
+  await sql`DELETE FROM ${tableRef} WHERE is_estimated = false`;
 
-  // NULL legacy receipts remain unknown. Non-sensor writers must capture
-  // their proven field origins with the measurement, before it reaches fusion.
-  await sql`DELETE FROM conditions.segment_speed WHERE is_estimated = false`;
+  const publicFilter = publicOnly
+    ? sql`
+        AND conditions.flow_public_licenses(o.permission_licenses)
+        AND EXISTS (
+          SELECT 1 FROM conditions.source src
+          WHERE src.id = o.source
+            AND NOT src.restricted
+            AND src.license IS NOT NULL
+            AND EXISTS (SELECT 1 FROM conditions.public_license_policy p WHERE p.license = src.license)
+        )`
+    : sql``;
 
-  // Confidence is a producer-derived class, not segment_observation.confidence_score:
-  // measured credits the selected speed input when present, otherwise the
-  // selected declared LOS ties. Estimated confidence also depends on the OSM
-  // geometry used to bind/propagate that donor, even with no target baseline.
-  // A column-level merge, not a single-row winner. The speed fields
-  // (current_kph/free_flow_kph/speed_ratio) come from the best speed-bearing
-  // observation on the segment (highest tier, then freshest); `los` is
-  // overridden by a declared-LoS observation when one covers the segment
-  // (worst-first across declared sites), else it falls back to the speed row's
-  // los. This keeps a co-located measured speed alive on a both-covered segment
-  // (so /segments/speed.csv still routes it) while letting the operator's own
-  // congestion state paint the overlay. A declared-only segment emits a row with
-  // NULL current_kph — filtered out of the routing CSV downstream but coloured
-  // by los on the overlay.
-  //
-  // Deliberate consequence: a declared-only row (is_estimated=false, NULL kph)
-  // blocks propagateSegmentSpeed from lending an adjacent measured segment's
-  // speed onto it (propagate skips any segment that already has a row). So a
-  // segment with only a declared jam is coloured by that jam and does NOT route,
-  // rather than showing a neighbour's (possibly free-flow) estimate — the
-  // operator's authoritative los wins over an inferred speed. Revisit only if a
-  // declared-los + propagated-speed hybrid is ever wanted.
   const rows = await sql`
     WITH live AS (
-      SELECT * FROM conditions.segment_observation o
-      WHERE o.expires_at IS NULL OR o.expires_at > ${nowIso}::timestamptz
+      SELECT o.* FROM conditions.segment_observation o
+      WHERE (o.expires_at IS NULL OR o.expires_at > ${nowIso}::timestamptz)
+      ${publicFilter}
     ),
     permissions AS (
-      SELECT segment_id, conditions.flow_permission_union(jsonb_agg(to_jsonb(permission_licenses))) AS licenses
+      SELECT segment_id,
+        conditions.flow_permission_union(jsonb_agg(to_jsonb(permission_licenses))) AS licenses,
+        array_agg(DISTINCT source ORDER BY source) AS contributing
       FROM live GROUP BY segment_id
     ),
     speed AS (
       SELECT DISTINCT ON (segment_id)
         segment_id, source, current_kph, free_flow_kph, speed_ratio, los AS speed_los, source_tier, observed_at,
-        field_contributors, native_field_sources, field_lineage_complete
+        field_contributors, native_field_sources, field_lineage_complete,
+        speed_observed_at, speed_cohort_key, speed_reading_digest, speed_site_keys,
+        speed_receipt_ids, speed_lineage_complete, speed_permission_licenses
       FROM live
       WHERE current_kph IS NOT NULL
       ORDER BY segment_id,
@@ -290,8 +297,10 @@ export async function fuseSegmentSpeed(
       UNION
       SELECT segment_id FROM declared
     )
-    INSERT INTO conditions.segment_speed
-      (segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at, native_field_sources, field_sources, field_contributors, field_lineage_complete, permission_licenses)
+    INSERT INTO ${tableRef}
+      (segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated,
+       observed_at, updated_at, native_field_sources, field_sources, field_contributors, field_lineage_complete, permission_licenses,
+       speed_observed_at, speed_cohort_key, speed_reading_digest, speed_site_keys, speed_receipt_ids, speed_lineage_complete, speed_permission_licenses)
     SELECT
       segs.segment_id, sp.current_kph, sp.free_flow_kph, sp.speed_ratio,
       COALESCE(
@@ -301,11 +310,12 @@ export async function fuseSegmentSpeed(
       ),
       CASE WHEN sp.segment_id IS NOT NULL THEN 'measured'
            WHEN d.segment_id IS NOT NULL THEN 'measured' END, COALESCE(sp.source_tier, d.source_tier),
-      ARRAY(SELECT DISTINCT source FROM conditions.segment_observation o2
-            WHERE o2.segment_id = segs.segment_id AND (o2.expires_at IS NULL OR o2.expires_at > ${nowIso}::timestamptz)),
+      permissions.contributing,
       false, COALESCE(sp.observed_at, d.observed_at), ${nowIso},
       lineage.native_fields, conditions.flow_field_sources(lineage.fields), lineage.fields, lineage.completeness,
-      permissions.licenses
+      permissions.licenses,
+      sp.speed_observed_at, sp.speed_cohort_key, sp.speed_reading_digest, sp.speed_site_keys,
+      sp.speed_receipt_ids, sp.speed_lineage_complete, sp.speed_permission_licenses
     FROM segs
     JOIN permissions ON permissions.segment_id = segs.segment_id
     LEFT JOIN speed sp ON sp.segment_id = segs.segment_id
@@ -345,70 +355,75 @@ export async function fuseSegmentSpeed(
       los=EXCLUDED.los, confidence='measured', source_tier=EXCLUDED.source_tier, contributing=EXCLUDED.contributing,
       is_estimated=false, observed_at=EXCLUDED.observed_at, updated_at=EXCLUDED.updated_at,
       native_field_sources=EXCLUDED.native_field_sources, field_sources=EXCLUDED.field_sources,
-      field_contributors=EXCLUDED.field_contributors, field_lineage_complete=EXCLUDED.field_lineage_complete, permission_licenses=EXCLUDED.permission_licenses
+      field_contributors=EXCLUDED.field_contributors, field_lineage_complete=EXCLUDED.field_lineage_complete,
+      permission_licenses=EXCLUDED.permission_licenses,
+      speed_observed_at=EXCLUDED.speed_observed_at, speed_cohort_key=EXCLUDED.speed_cohort_key,
+      speed_reading_digest=EXCLUDED.speed_reading_digest, speed_site_keys=EXCLUDED.speed_site_keys,
+      speed_receipt_ids=EXCLUDED.speed_receipt_ids, speed_lineage_complete=EXCLUDED.speed_lineage_complete,
+      speed_permission_licenses=EXCLUDED.speed_permission_licenses
     RETURNING segment_id`;
 
-  return { measured: rows.length };
+  return rows.length;
+}
+
+/**
+ * Reduces every unexpired `segment_observation` row per segment to measured
+ * rows in both `segment_speed` (operator scope, all sources) and
+ * `segment_speed_public` (public-eligible sources only, so a restricted
+ * higher-tier winner never eclipses a public runner-up).
+ *
+ * Uses a column-level merge rather than a single-row winner: speed fields
+ * (`current_kph`/`free_flow_kph`/`speed_ratio`) come from the best speed-bearing
+ * observation (highest tier `authoritative > sensor > peer > crowd`, then
+ * freshest), while `los` is overridden by a declared-LoS observation when one
+ * covers the segment (worst-first across declared sites), else falls back to
+ * the speed row's `los`. Estimated rows (written by `propagateSegmentSpeed`)
+ * are left untouched (`DELETE ... WHERE is_estimated = false`).
+ *
+ * Deliberate consequence: a declared-only row (`is_estimated = false`, NULL
+ * `current_kph`) blocks `propagateSegmentSpeed` from lending an adjacent
+ * measured segment's speed onto it, so a segment with only a declared jam stays
+ * coloured by that jam and does not route an inferred neighbor speed.
+ */
+export async function fuseSegmentSpeed(
+  sql: FuseSql,
+  now: () => string,
+): Promise<FuseSegmentSpeedResult> {
+  const nowIso = now();
+  const measured = await fuseIntoTable(sql, "segment_speed", false, nowIso);
+  const measuredPublic = await fuseIntoTable(sql, "segment_speed_public", true, nowIso);
+  return { measured, measuredPublic };
 }
 
 export interface PropagateSegmentSpeedOptions {
   /** Endpoint-adjacency tolerance in meters for treating a neighbor as a continuation. Defaults to 50. */
   withinM?: number;
-  /** Longest neighbor a single measured segment may lend its speed onto, in meters. Defaults to 3000 (see the module doc comment for the FHWA/PeMS grounding). */
+  /** Longest neighbor a single measured segment may lend its speed onto, in meters. Defaults to 3000. */
   maxNeighborM?: number;
 }
 
 export interface PropagateSegmentSpeedResult {
   /** Estimated `segment_speed` rows written this run. */
   estimated: number;
+  /** Estimated `segment_speed_public` rows written this run. */
+  estimatedPublic: number;
 }
 
-/**
- * Fills same-`ref`/`highway` gap segments one hop out from a measured
- * neighbor, run AFTER `fuseSegmentSpeed`. A measured segment lends its
- * absolute `current_kph` onward; the ratio and LOS are recomputed against
- * the *target's own* `free_flow_kph`, not the source's. Every estimated row
- * is deleted and rewritten from scratch each sweep — `ON CONFLICT DO
- * NOTHING` alone would let a stale estimate outlive the measurement that
- * produced it, since nothing else would ever refresh or clear that row. A
- * neighbor only qualifies as a continuation when its start touches the
- * measured segment's end (or vice versa) via `ST_DWithin` on the endpoints
- * specifically — checking the whole geometries would also reach the
- * opposite carriageway of a divided highway, which sits a lane-width away
- * under the same `ref`+`highway`. An endpoint-adjacent neighbor whose
- * overall bearing runs opposite (within a 360°-wraparound-aware 60°) is
- * rejected too, since a junction can still let the opposite-direction
- * segment (or the reversed twin of the same bidirectional way) share an
- * endpoint. Neighbors longer than `maxNeighborM` are excluded so one sensor
- * reading is never stretched across a long, likely-heterogeneous stretch of
- * road. A segment that already has any `segment_speed` row — measured or
- * estimated — is left alone; measured rows always win. An estimate keeps its
- * measurement's `contributing` sources, so the public scope withholds it
- * wherever it withholds the measurement.
- *
- * Runs its DELETE and INSERT directly against whatever `sql` it is given,
- * rather than wrapping them in an internal `sql.begin` — when called from
- * `refreshSegmentSpeed` that `sql` is already an open transaction
- * (`postgres.TransactionSql`), which exposes `savepoint`, not `begin`, so a
- * second top-level transaction can't be opened there; the outer transaction
- * already gives the DELETE+INSERT here the atomicity it needs. Its own
- * standalone tests call it with the top-level pool instead, where the two
- * statements just run sequentially, which is fine since those tests only
- * assert on state after the call returns, not on interleaving.
- */
-export async function propagateSegmentSpeed(
+async function propagateTable(
   sql: FuseSql,
-  now: () => string,
-  opts?: PropagateSegmentSpeedOptions,
-): Promise<PropagateSegmentSpeedResult> {
-  const withinM = opts?.withinM ?? 50;
-  const maxNeighborM = opts?.maxNeighborM ?? 3000;
-  const nowIso = now();
-
-  await sql`DELETE FROM conditions.segment_speed WHERE is_estimated = true`;
+  target: "segment_speed" | "segment_speed_public",
+  withinM: number,
+  maxNeighborM: number,
+  nowIso: string,
+): Promise<number> {
+  const tableRef =
+    target === "segment_speed"
+      ? sql`conditions.segment_speed`
+      : sql`conditions.segment_speed_public`;
+  await sql`DELETE FROM ${tableRef} WHERE is_estimated = true`;
 
   const rows = await sql`
-    INSERT INTO conditions.segment_speed
+    INSERT INTO ${tableRef}
       (segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at, native_field_sources, field_sources, field_contributors, field_lineage_complete, permission_licenses)
     SELECT DISTINCT ON (nb.segment_id)
       nb.segment_id, m.current_kph, nb.free_flow_kph,
@@ -420,7 +435,7 @@ export async function propagateSegmentSpeed(
            ELSE 'stationary' END,
       'estimated', 'sensor', m.contributing, true, m.observed_at, ${nowIso},
       lineage.native_fields, conditions.flow_field_sources(lineage.fields), lineage.fields, lineage.completeness, m.permission_licenses
-    FROM conditions.segment_speed m
+    FROM ${tableRef} m
     JOIN conditions.road_segment ms ON ms.segment_id = m.segment_id
     JOIN conditions.road_segment nb
       ON nb.ref = ms.ref AND nb.highway = ms.highway AND nb.segment_id <> ms.segment_id
@@ -455,55 +470,107 @@ export async function propagateSegmentSpeed(
         'los', CASE WHEN nb.free_flow_kph > 0 THEN m.native_field_sources->'speed' || jsonb_build_array('openstreetmap') ELSE '[]'::jsonb END)
         ELSE '{}'::jsonb END AS native_fields
     ) lineage
-    LEFT JOIN conditions.segment_speed ex ON ex.segment_id = nb.segment_id
+    LEFT JOIN ${tableRef} ex ON ex.segment_id = nb.segment_id
     WHERE m.is_estimated = false AND ex.segment_id IS NULL AND m.current_kph IS NOT NULL
       AND least(bearing.d, 360 - bearing.d) <= 60
     ORDER BY nb.segment_id, ST_Distance(nb.geom::geography, ms.geom::geography)
     ON CONFLICT (segment_id) DO NOTHING
     RETURNING segment_id`;
 
-  return { estimated: rows.length };
+  return rows.length;
+}
+
+/**
+ * Fills same-`ref`/`highway` gap segments one hop out from a measured
+ * neighbor, run AFTER `fuseSegmentSpeed`, independently on `segment_speed` and
+ * `segment_speed_public`. A measured segment lends its absolute `current_kph`
+ * onward; the ratio and LOS are recomputed against the *target's own*
+ * `free_flow_kph`, not the source's. Every estimated row is deleted and
+ * rewritten from scratch each sweep — `ON CONFLICT DO NOTHING` alone would let
+ * a stale estimate outlive the measurement that produced it, since nothing else
+ * would ever refresh or clear that row. A neighbor only qualifies as a
+ * continuation when its start touches the measured segment's end (or vice
+ * versa) via `ST_DWithin` on the endpoints specifically — checking the whole
+ * geometries would also reach the opposite carriageway of a divided highway,
+ * which sits a lane-width away under the same `ref`+`highway`. An
+ * endpoint-adjacent neighbor whose overall bearing runs opposite (within a
+ * 360°-wraparound-aware 60°) is rejected too, since a junction can still let
+ * the opposite-direction segment (or the reversed twin of the same
+ * bidirectional way) share an endpoint. Neighbors longer than `maxNeighborM`
+ * are excluded so one sensor reading is never stretched across a long,
+ * likely-heterogeneous stretch of road. A segment that already has any row in
+ * the target table — measured, declared-LOS-only, or estimated — is left alone;
+ * measured and declared-only rows always win over inferred neighbor speeds.
+ *
+ * Runs its DELETE and INSERT directly against whatever `sql` it is given,
+ * rather than wrapping them in an internal `sql.begin` — when called from
+ * `refreshSegmentSpeed` that `sql` is already an open transaction
+ * (`postgres.TransactionSql`), which exposes `savepoint`, not `begin`.
+ */
+export async function propagateSegmentSpeed(
+  sql: FuseSql,
+  now: () => string,
+  opts?: PropagateSegmentSpeedOptions,
+): Promise<PropagateSegmentSpeedResult> {
+  const withinM = opts?.withinM ?? 50;
+  const maxNeighborM = opts?.maxNeighborM ?? 3000;
+  const nowIso = now();
+
+  const estimated = await propagateTable(sql, "segment_speed", withinM, maxNeighborM, nowIso);
+  const estimatedPublic = await propagateTable(
+    sql,
+    "segment_speed_public",
+    withinM,
+    maxNeighborM,
+    nowIso,
+  );
+
+  return { estimated, estimatedPublic };
 }
 
 export interface RefreshSegmentSpeedResult {
+  /** True when write -> fuse -> propagate all succeeded. */
+  ok: boolean;
   /** `segment_observation` rows written by writeSensorObservations. */
   written: number;
   /** Measured `segment_speed` rows written by fuseSegmentSpeed. */
   measured: number;
   /** Estimated `segment_speed` rows written by propagateSegmentSpeed. */
   estimated: number;
+  /** Timestamp used for this refresh sweep. */
+  asOf: string;
 }
 
 /**
  * The scheduled entry point for the whole segment-speed surface: write fresh
  * sensor observations, then run fuse and propagate together inside one
- * transaction. fuseSegmentSpeed and propagateSegmentSpeed each start with a
- * DELETE before their INSERT/SELECT, so without one enclosing transaction
- * here a tile request landing between one stage's DELETE and its matching
- * INSERT would see a momentarily empty `segment_speed` table. The whole
- * sequence is one try/catch — a failure anywhere (a bad feed row, a
- * transient DB error) is logged and yields all-zero counts for that cycle
- * rather than throwing, so one bad sweep can never take the scheduler
- * process down with it. On success the counts are logged at info level —
- * the ops signal that the surface is still alive.
+ * transaction (populating both `segment_speed` and `segment_speed_public`).
+ * `fuseSegmentSpeed` and `propagateSegmentSpeed` each start with a DELETE
+ * before their INSERT/SELECT, so without one enclosing transaction here a tile
+ * or HTTP request landing between one stage's DELETE and its matching INSERT
+ * would see a momentarily empty speed table. The whole sequence is one
+ * try/catch — a failure anywhere (a bad feed row, a transient DB error) is
+ * logged and yields all-zero counts for that cycle rather than throwing, so one
+ * bad sweep can never take the scheduler process down with it.
  */
 export async function refreshSegmentSpeed(
   sql: Sql,
   now: () => string,
 ): Promise<RefreshSegmentSpeedResult> {
+  const asOf = now();
   try {
-    const { written } = await writeSensorObservations(sql, now);
+    const { written } = await writeSensorObservations(sql, () => asOf);
     const { measured, estimated } = await sql.begin(async (tx) => {
-      const fused = await fuseSegmentSpeed(tx, now);
-      const propagated = await propagateSegmentSpeed(tx, now);
+      const fused = await fuseSegmentSpeed(tx, () => asOf);
+      const propagated = await propagateSegmentSpeed(tx, () => asOf);
       return { measured: fused.measured, estimated: propagated.estimated };
     });
     console.info(
       `[ingest] segment-speed refresh: written ${written}, measured ${measured}, estimated ${estimated}`,
     );
-    return { written, measured, estimated };
+    return { ok: true, written, measured, estimated, asOf };
   } catch (err) {
     console.error("[ingest] segment-speed refresh failed:", err);
-    return { written: 0, measured: 0, estimated: 0 };
+    return { ok: false, written: 0, measured: 0, estimated: 0, asOf };
   }
 }

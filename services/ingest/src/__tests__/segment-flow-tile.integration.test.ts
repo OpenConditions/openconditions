@@ -36,7 +36,21 @@ const NOSPEED_Y = 368;
 beforeAll(async () => {
   db = await createTestDatabase({ pool: { max: 3 } });
   sql = db.sql;
-  await syncSources(sql, []);
+  await syncSources(sql, [
+    {
+      id: "test-source",
+      domain: "roads",
+      format: "datex2",
+      product: "flow",
+      tier: "authoritative",
+      operator: "test-source",
+      license: "CC0-1.0",
+      attribution: "test-source",
+      restricted: false,
+      cadenceSec: 60,
+      freshnessWindowSec: 600,
+    },
+  ]);
 
   await sql`
     INSERT INTO conditions.road_segment
@@ -49,6 +63,13 @@ beforeAll(async () => {
       (segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
     VALUES (${SEGMENT_ID}, 50, 100, 0.5, 'heavy', 'measured', 'sensor', ARRAY['test-source'], false, ${NOW}, ${NOW})`;
   await sql`UPDATE conditions.segment_speed SET permission_licenses=ARRAY['CC0-1.0']`;
+  await sql`
+    INSERT INTO conditions.segment_speed_public
+      (segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier,
+       contributing, is_estimated, observed_at, updated_at, permission_licenses)
+    SELECT segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier,
+           contributing, is_estimated, observed_at, updated_at, permission_licenses
+    FROM conditions.segment_speed`;
 });
 
 afterAll(async () => {

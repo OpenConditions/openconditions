@@ -1,6 +1,10 @@
 import {
   CONTRIBUTOR_RECEIPT_VERSION,
   type Contributor,
+  IRREGULARITY_CAUSES,
+  IRREGULARITY_LEVELS,
+  type IrregularityCause,
+  type IrregularityLevel,
   readSegmentConditionRows,
   type Scope,
   type SegmentConditionRow,
@@ -15,6 +19,8 @@ import {
 } from "@openconditions/ingest-framework";
 import type { RoutingRights } from "@openconditions/model";
 import {
+  type CorridorAnomalyRow,
+  corridorsToGeoJSON,
   flowToSegmentSpeedCsv,
   type SegmentSpeedCsvRow,
   type SegmentSpeedRow,
@@ -156,18 +162,105 @@ async function storedRestrictedOf(
   return new Set(found.map((r) => r.id));
 }
 
+function speedTableForScope(scope: Scope): string {
+  return scope === "operator" ? "conditions.segment_speed" : "conditions.segment_speed_public";
+}
+
+const LEVEL_RANK_SQL =
+  "CASE irregularity_level WHEN 'severe' THEN 4 WHEN 'major' THEN 3 WHEN 'moderate' THEN 2 WHEN 'minor' THEN 1 ELSE 0 END";
+
+function allowedLevelsFromMin(minLevel: IrregularityLevel): IrregularityLevel[] {
+  const idx = IRREGULARITY_LEVELS.indexOf(minLevel);
+  return [...IRREGULARITY_LEVELS.slice(idx)];
+}
+
+function parseMinLevel(raw: string | undefined): IrregularityLevel | null | "invalid" {
+  if (raw == null || raw === "") return null;
+  if ((IRREGULARITY_LEVELS as readonly string[]).includes(raw)) {
+    return raw as IrregularityLevel;
+  }
+  return "invalid";
+}
+
+function parseCause(raw: string | undefined): IrregularityCause | null | "invalid" {
+  if (raw == null || raw === "") return null;
+  if ((IRREGULARITY_CAUSES as readonly string[]).includes(raw)) {
+    return raw as IrregularityCause;
+  }
+  return "invalid";
+}
+
+function parseLimit(
+  raw: string | undefined,
+  defaultLimit: number,
+  maxLimit: number,
+): number | "invalid" {
+  if (raw == null || raw === "") return defaultLimit;
+  if (!/^\d+$/.test(raw)) return "invalid";
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) return "invalid";
+  return Math.min(parsed, maxLimit);
+}
+
 /**
  * The SQL condition, over a table with a `contributing` source-id array
- * (`segment_speed` aliased `sp`, or whichever `alias` names), under which
+ * (`segment_speed` / `segment_speed_public` aliased `sp`), under which
  * `scope` may read a derived value: the operator any, the public none a
- * restricted source contributed to, and all captured measurement licences are public.
+ * restricted, missing, or non-public-licensed source contributed to, and all
+ * captured measurement licences are public.
  */
 function speedScopeClause(scope: Scope, alias = "sp"): string {
   return scope === "operator"
     ? "true"
-    : `conditions.flow_public_licenses(${alias}.permission_licenses)
-       AND NOT EXISTS (SELECT 1 FROM conditions.source scope_source
-                    WHERE scope_source.id = ANY(${alias}.contributing) AND scope_source.restricted)`;
+    : `conditions.flow_speed_public(${alias}.contributing, ${alias}.permission_licenses)`;
+}
+
+/**
+ * Caps HTTP `Cache-Control` `max-age` to the earliest served expiry deadline so
+ * proxies never serve anomaly or corridor payloads past `valid_until` or
+ * `cause_valid_until`.
+ */
+function cacheMaxAgeSeconds(
+  deadlines: ReadonlyArray<string | Date | null | undefined>,
+  capSec = 60,
+): number {
+  const nowMs = Date.now();
+  let minSec = capSec;
+  for (const d of deadlines) {
+    if (d == null) continue;
+    const ms = d instanceof Date ? d.getTime() : Date.parse(d);
+    if (!Number.isFinite(ms)) continue;
+    const remainingSec = Math.max(0, Math.floor((ms - nowMs) / 1000));
+    if (remainingSec < minSec) minSec = remainingSec;
+  }
+  return minSec;
+}
+
+/**
+ * SQL predicate verifying that every active constituent segment of corridor `c`
+ * still has a live measured speed row in `speedTable` matching its evaluated
+ * anomaly digest/timestamp.
+ */
+function corridorConstituentsFreshSql(scope: Scope, speedTable: string): string {
+  return `NOT EXISTS (
+    SELECT 1
+    FROM unnest(c.active_segment_ids) AS cid
+    LEFT JOIN ${speedTable} csp
+      ON csp.segment_id = cid AND ${speedScopeClause(scope, "csp")}
+    LEFT JOIN conditions.segment_anomaly ca
+      ON ca.segment_id = cid AND ca.scope = c.scope AND ca.valid_until > now()
+    WHERE csp.segment_id IS NULL
+       OR csp.is_estimated IS TRUE
+       OR ca.segment_id IS NULL
+       OR (
+         ca.evaluated_speed_digest IS NOT NULL
+         AND (
+           csp.speed_reading_digest IS DISTINCT FROM ca.evaluated_speed_digest
+           OR date_trunc('milliseconds', csp.speed_observed_at)
+             IS DISTINCT FROM date_trunc('milliseconds', ca.evaluated_speed_at)
+         )
+       )
+  )`;
 }
 
 /**
@@ -465,14 +558,37 @@ export function registerPublishRoutes(
     const bbox = parseBbox(q.bbox);
     if (!bbox) return reply.status(400).send({ error: "bbox required: west,south,east,north" });
     const [west, south, east, north] = bbox;
-    // postgres-js returns `timestamptz` as a JS `Date`, not a string (same as
-    // the observations readers) -- coerce to ISO before handing rows to
-    // segmentsToGeoJSON, which expects SegmentSpeedRow.observedAt as a string.
+    const scope = scopeOf(req);
+    const speedTable = speedTableForScope(scope);
+    const typicalOkExpr =
+      scope === "operator"
+        ? "a.segment_id IS NOT NULL"
+        : "a.segment_id IS NOT NULL AND conditions.flow_evidence_public(a.typical_contributing, a.typical_lineage_complete, a.typical_permission_licenses)";
+    const trendOkExpr =
+      scope === "operator"
+        ? "a.segment_id IS NOT NULL"
+        : "a.segment_id IS NOT NULL AND conditions.flow_evidence_public(a.trend_contributing, a.trend_lineage_complete, a.trend_permission_licenses)";
+    const causeOkExpr =
+      scope === "operator"
+        ? "a.segment_id IS NOT NULL AND (a.cause_valid_until IS NULL OR a.cause_valid_until > now())"
+        : "a.segment_id IS NOT NULL AND (a.cause_valid_until IS NULL OR a.cause_valid_until > now()) AND conditions.flow_evidence_public(a.typical_contributing, a.typical_lineage_complete, a.typical_permission_licenses) AND conditions.flow_evidence_public(a.cause_contributing, a.cause_lineage_complete, a.cause_permission_licenses)";
+    const corridorPublicExpr =
+      scope === "operator"
+        ? "true"
+        : "conditions.flow_evidence_public(c.contributing, c.lineage_complete, c.permission_licenses)";
+    const corridorFreshExpr = corridorConstituentsFreshSql(scope, speedTable);
+
     const rawRows = await db.execute<
       Array<
-        Omit<SegmentSpeedRow, "observedAt"> & {
+        Omit<SegmentSpeedRow, "observedAt" | "irregularitySince"> & {
           observedAt?: string | Date | null;
+          irregularitySince?: string | Date | null;
+          anomalyValidUntil?: string | Date | null;
+          causeValidUntil?: string | Date | null;
           permissionLicenses: string[] | null;
+          typicalPermissionLicenses: string[] | null;
+          trendPermissionLicenses: string[] | null;
+          causePermissionLicenses: string[] | null;
         }
       >
     >(
@@ -480,46 +596,431 @@ export function registerPublishRoutes(
               ST_AsGeoJSON(s.geom) AS geojson,
               sp.speed_ratio AS "speedRatio", sp.los, sp.confidence,
               sp.current_kph AS "currentKph", sp.free_flow_kph AS "freeFlowKph",
-              sp.observed_at AS "observedAt",sp.permission_licenses AS "permissionLicenses",
-              COALESCE(sp.field_sources, jsonb_build_object('geometry', jsonb_build_array('openstreetmap'))) AS "fieldSources",
-              COALESCE(sp.field_contributors, jsonb_build_object('geometry', conditions.flow_osm_credit())) AS "fieldContributors",
-              COALESCE(sp.field_lineage_complete, jsonb_build_object('geometry',true,'speed',sp.current_kph IS NULL,'freeFlow',sp.free_flow_kph IS NULL,'ratio',sp.speed_ratio IS NULL,'los',sp.los IS NULL,'confidence',sp.confidence IS NULL)) AS "fieldLineageComplete"
+              sp.observed_at AS "observedAt", sp.permission_licenses AS "permissionLicenses",
+              CASE WHEN g.typical_ok THEN a.typical_kph END AS "typicalKph",
+              CASE WHEN g.typical_ok THEN a.typical_ratio END AS "typicalRatio",
+              CASE WHEN g.typical_ok THEN a.projected_delay_sec END AS "projectedDelaySec",
+              CASE WHEN g.typical_ok THEN a.delay_rate_sec_per_km END AS "delayRateSecPerKm",
+              CASE WHEN g.typical_ok THEN a.holiday_adjusted END AS "holidayAdjusted",
+              CASE WHEN g.trend_ok THEN a.congestion_trend END AS "congestionTrend",
+              CASE WHEN g.typical_ok THEN a.irregularity_level END AS "irregularityLevel",
+              CASE WHEN g.cause_ok THEN a.irregularity_cause END AS "irregularityCause",
+              CASE WHEN g.typical_ok THEN a.irregularity_since END AS "irregularitySince",
+              CASE WHEN g.typical_ok AND c.corridor_id IS NOT NULL THEN a.corridor_id END AS "corridorId",
+              CASE WHEN g.typical_ok THEN a.valid_until END AS "anomalyValidUntil",
+              CASE WHEN g.cause_ok THEN a.cause_valid_until END AS "causeValidUntil",
+              CASE WHEN g.typical_ok THEN a.typical_permission_licenses END AS "typicalPermissionLicenses",
+              CASE WHEN g.trend_ok THEN a.trend_permission_licenses END AS "trendPermissionLicenses",
+              CASE WHEN g.cause_ok THEN a.cause_permission_licenses END AS "causePermissionLicenses",
+              COALESCE(sp.field_sources, jsonb_build_object('geometry', jsonb_build_array('openstreetmap')))
+                || CASE WHEN sp.segment_id IS NOT NULL THEN jsonb_strip_nulls(jsonb_build_object(
+                     'typical', CASE WHEN g.typical_ok THEN a.field_sources -> 'typical' END,
+                     'anomaly', CASE WHEN g.typical_ok THEN a.field_sources -> 'anomaly' END,
+                     'trend', CASE WHEN g.trend_ok THEN a.field_sources -> 'trend' END,
+                     'cause', CASE WHEN g.cause_ok THEN a.field_sources -> 'cause' END
+                   )) ELSE '{}'::jsonb END AS "fieldSources",
+              COALESCE(sp.field_contributors, jsonb_build_object('geometry', conditions.flow_osm_credit()))
+                || CASE WHEN sp.segment_id IS NOT NULL THEN jsonb_strip_nulls(jsonb_build_object(
+                     'typical', CASE WHEN g.typical_ok THEN a.field_contributors -> 'typical' END,
+                     'anomaly', CASE WHEN g.typical_ok THEN a.field_contributors -> 'anomaly' END,
+                     'trend', CASE WHEN g.trend_ok THEN a.field_contributors -> 'trend' END,
+                     'cause', CASE WHEN g.cause_ok THEN a.field_contributors -> 'cause' END
+                   )) ELSE '{}'::jsonb END AS "fieldContributors",
+              COALESCE(sp.field_lineage_complete, jsonb_build_object('geometry',true,'speed',sp.current_kph IS NULL,'freeFlow',sp.free_flow_kph IS NULL,'ratio',sp.speed_ratio IS NULL,'los',sp.los IS NULL,'confidence',sp.confidence IS NULL))
+                || CASE WHEN sp.segment_id IS NOT NULL THEN jsonb_strip_nulls(jsonb_build_object(
+                     'typical', CASE WHEN g.typical_ok THEN a.field_lineage_complete -> 'typical' END,
+                     'anomaly', CASE WHEN g.typical_ok THEN a.field_lineage_complete -> 'anomaly' END,
+                     'trend', CASE WHEN g.trend_ok THEN a.field_lineage_complete -> 'trend' END,
+                     'cause', CASE WHEN g.cause_ok THEN a.field_lineage_complete -> 'cause' END
+                   )) ELSE '{}'::jsonb END AS "fieldLineageComplete"
        FROM conditions.road_segment s
-       LEFT JOIN conditions.segment_speed sp
-         ON sp.segment_id = s.segment_id AND ${speedScopeClause(scopeOf(req))}
+       LEFT JOIN ${speedTable} sp
+         ON sp.segment_id = s.segment_id AND ${speedScopeClause(scope)}
+       LEFT JOIN conditions.segment_anomaly a
+         ON a.segment_id = s.segment_id
+        AND a.scope = $5
+        AND a.valid_until > now()
+        AND (
+          a.evaluated_speed_digest IS NULL
+          OR (
+            sp.speed_reading_digest = a.evaluated_speed_digest
+            AND date_trunc('milliseconds', sp.speed_observed_at)
+              = date_trunc('milliseconds', a.evaluated_speed_at)
+          )
+        )
+       LEFT JOIN conditions.segment_corridor_anomaly c
+         ON c.corridor_id = a.corridor_id
+        AND c.scope = $5
+        AND c.valid_until > now()
+        AND (${corridorPublicExpr})
+        AND (${corridorFreshExpr})
+       CROSS JOIN LATERAL (
+         SELECT
+           (sp.segment_id IS NOT NULL AND (${typicalOkExpr})) AS typical_ok,
+           (sp.segment_id IS NOT NULL AND (${trendOkExpr})) AS trend_ok,
+           (sp.segment_id IS NOT NULL AND (${causeOkExpr})) AS cause_ok
+       ) g
        WHERE s.geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
+       ORDER BY s.segment_id
        LIMIT 20000`,
-      [west, south, east, north],
+      [west, south, east, north, scope],
     );
     const rows: SegmentSpeedRow[] = rawRows.map((row) => ({
       ...row,
       observedAt: row.observedAt instanceof Date ? row.observedAt.toISOString() : row.observedAt,
+      irregularitySince:
+        row.irregularitySince instanceof Date
+          ? row.irregularitySince.toISOString()
+          : row.irregularitySince,
     }));
+    const permissionLists: Array<string[] | null> = [];
+    const deadlines: Array<string | Date | null | undefined> = [];
+    for (const r of rawRows) {
+      if (r.currentKph != null || r.los != null || r.freeFlowKph != null) {
+        permissionLists.push(r.permissionLicenses);
+      }
+      if (r.typicalKph != null) permissionLists.push(r.typicalPermissionLicenses);
+      if (r.congestionTrend != null) permissionLists.push(r.trendPermissionLicenses);
+      if (r.irregularityCause != null) permissionLists.push(r.causePermissionLicenses);
+      if (r.anomalyValidUntil != null) deadlines.push(r.anomalyValidUntil);
+      if (r.causeValidUntil != null) deadlines.push(r.causeValidUntil);
+    }
     reply.header("Content-Type", "application/geo+json");
-    reply.header("Cache-Control", "public, max-age=60");
-    reply.header(
-      "X-Data-License",
-      capturedPermissionHeader(
-        rawRows
-          .filter((r) => r.currentKph != null || r.los != null || r.freeFlowKph != null)
-          .map((r) => r.permissionLicenses),
-        rawRows.length > 0,
-      ),
-    );
+    reply.header("Cache-Control", `public, max-age=${cacheMaxAgeSeconds(deadlines, 60)}`);
+    reply.header("X-Data-License", capturedPermissionHeader(permissionLists, rawRows.length > 0));
     return reply.send(segmentsToGeoJSON(rows));
   });
 
+  // Active unusual-traffic segment anomalies (subset of `/segments.geojson`
+  // filtered to confirmed active irregularities, sorted by severity + delay).
+  app.get("/segments/irregularities.geojson", async (req, reply) => {
+    const q = req.query as Record<string, string | undefined>;
+    const bbox = q.bbox ? parseBbox(q.bbox) : null;
+    if (q.bbox && !bbox) {
+      return reply.status(400).send({ error: "bbox invalid: west,south,east,north" });
+    }
+    const minLevel = parseMinLevel(q.min_level);
+    if (minLevel === "invalid") {
+      return reply
+        .status(400)
+        .send({ error: `min_level must be one of: ${IRREGULARITY_LEVELS.join(", ")}` });
+    }
+    const cause = parseCause(q.cause);
+    if (cause === "invalid") {
+      return reply
+        .status(400)
+        .send({ error: `cause must be one of: ${IRREGULARITY_CAUSES.join(", ")}` });
+    }
+    const limit = parseLimit(q.limit, 5000, 20000);
+    if (limit === "invalid") {
+      return reply.status(400).send({ error: "limit must be a positive integer" });
+    }
+
+    const scope = scopeOf(req);
+    const speedTable = speedTableForScope(scope);
+    const typicalOkExpr =
+      scope === "operator"
+        ? "true"
+        : "conditions.flow_evidence_public(a.typical_contributing, a.typical_lineage_complete, a.typical_permission_licenses)";
+    const trendOkExpr =
+      scope === "operator"
+        ? "true"
+        : "conditions.flow_evidence_public(a.trend_contributing, a.trend_lineage_complete, a.trend_permission_licenses)";
+    const causeOkExpr =
+      scope === "operator"
+        ? "(a.cause_valid_until IS NULL OR a.cause_valid_until > now())"
+        : "(a.cause_valid_until IS NULL OR a.cause_valid_until > now()) AND conditions.flow_evidence_public(a.cause_contributing, a.cause_lineage_complete, a.cause_permission_licenses)";
+    const corridorPublicExpr =
+      scope === "operator"
+        ? "true"
+        : "conditions.flow_evidence_public(c.contributing, c.lineage_complete, c.permission_licenses)";
+    const corridorFreshExpr = corridorConstituentsFreshSql(scope, speedTable);
+
+    const params: unknown[] = [scope];
+    const wheres: string[] = [
+      "a.scope = $1",
+      "a.irregularity_level IS NOT NULL",
+      "a.valid_until > now()",
+      "(a.evaluated_speed_digest IS NULL OR (sp.speed_reading_digest = a.evaluated_speed_digest AND date_trunc('milliseconds', sp.speed_observed_at) = date_trunc('milliseconds', a.evaluated_speed_at)))",
+      typicalOkExpr,
+    ];
+    if (bbox) {
+      params.push(...bbox);
+      const base = params.length - 3;
+      wheres.push(
+        `s.geom && ST_MakeEnvelope($${base}, $${base + 1}, $${base + 2}, $${base + 3}, 4326)`,
+      );
+    }
+    if (minLevel) {
+      params.push(allowedLevelsFromMin(minLevel));
+      wheres.push(`a.irregularity_level = ANY($${params.length}::text[])`);
+    }
+    if (cause) {
+      params.push(cause);
+      wheres.push(`g.cause_ok AND a.irregularity_cause = $${params.length}`);
+    }
+    params.push(limit);
+    const limitParam = params.length;
+
+    const rawRows = await db.execute<
+      Array<
+        Omit<SegmentSpeedRow, "observedAt" | "irregularitySince"> & {
+          observedAt?: string | Date | null;
+          irregularitySince?: string | Date | null;
+          anomalyValidUntil?: string | Date | null;
+          causeValidUntil?: string | Date | null;
+          permissionLicenses: string[] | null;
+          typicalPermissionLicenses: string[] | null;
+          trendPermissionLicenses: string[] | null;
+          causePermissionLicenses: string[] | null;
+        }
+      >
+    >(
+      `SELECT s.segment_id AS "segmentId", s.dir, s.highway, s.ref,
+              ST_AsGeoJSON(s.geom) AS geojson,
+              sp.speed_ratio AS "speedRatio", sp.los, sp.confidence,
+              sp.current_kph AS "currentKph", sp.free_flow_kph AS "freeFlowKph",
+              sp.observed_at AS "observedAt", sp.permission_licenses AS "permissionLicenses",
+              a.typical_kph AS "typicalKph",
+              a.typical_ratio AS "typicalRatio",
+              a.projected_delay_sec AS "projectedDelaySec",
+              a.delay_rate_sec_per_km AS "delayRateSecPerKm",
+              a.holiday_adjusted AS "holidayAdjusted",
+              CASE WHEN g.trend_ok THEN a.congestion_trend END AS "congestionTrend",
+              a.irregularity_level AS "irregularityLevel",
+              CASE WHEN g.cause_ok THEN a.irregularity_cause END AS "irregularityCause",
+              a.irregularity_since AS "irregularitySince",
+              CASE WHEN c.corridor_id IS NOT NULL THEN a.corridor_id END AS "corridorId",
+              a.valid_until AS "anomalyValidUntil",
+              CASE WHEN g.cause_ok THEN a.cause_valid_until END AS "causeValidUntil",
+              a.typical_permission_licenses AS "typicalPermissionLicenses",
+              CASE WHEN g.trend_ok THEN a.trend_permission_licenses END AS "trendPermissionLicenses",
+              CASE WHEN g.cause_ok THEN a.cause_permission_licenses END AS "causePermissionLicenses",
+              COALESCE(sp.field_sources, jsonb_build_object('geometry', jsonb_build_array('openstreetmap')))
+                || jsonb_strip_nulls(jsonb_build_object(
+                     'typical', a.field_sources -> 'typical',
+                     'anomaly', a.field_sources -> 'anomaly',
+                     'trend', CASE WHEN g.trend_ok THEN a.field_sources -> 'trend' END,
+                     'cause', CASE WHEN g.cause_ok THEN a.field_sources -> 'cause' END
+                   )) AS "fieldSources",
+              COALESCE(sp.field_contributors, jsonb_build_object('geometry', conditions.flow_osm_credit()))
+                || jsonb_strip_nulls(jsonb_build_object(
+                     'typical', a.field_contributors -> 'typical',
+                     'anomaly', a.field_contributors -> 'anomaly',
+                     'trend', CASE WHEN g.trend_ok THEN a.field_contributors -> 'trend' END,
+                     'cause', CASE WHEN g.cause_ok THEN a.field_contributors -> 'cause' END
+                   )) AS "fieldContributors",
+              COALESCE(sp.field_lineage_complete, jsonb_build_object('geometry',true))
+                || jsonb_strip_nulls(jsonb_build_object(
+                     'typical', a.field_lineage_complete -> 'typical',
+                     'anomaly', a.field_lineage_complete -> 'anomaly',
+                     'trend', CASE WHEN g.trend_ok THEN a.field_lineage_complete -> 'trend' END,
+                     'cause', CASE WHEN g.cause_ok THEN a.field_lineage_complete -> 'cause' END
+                   )) AS "fieldLineageComplete"
+       FROM conditions.segment_anomaly a
+       JOIN conditions.road_segment s ON s.segment_id = a.segment_id
+       JOIN ${speedTable} sp ON sp.segment_id = a.segment_id AND ${speedScopeClause(scope)}
+       LEFT JOIN conditions.segment_corridor_anomaly c
+         ON c.corridor_id = a.corridor_id
+        AND c.scope = $1
+        AND c.valid_until > now()
+        AND (${corridorPublicExpr})
+        AND (${corridorFreshExpr})
+       CROSS JOIN LATERAL (
+         SELECT
+           (${trendOkExpr}) AS trend_ok,
+           (${causeOkExpr}) AS cause_ok
+       ) g
+       WHERE ${wheres.join(" AND ")}
+       ORDER BY ${LEVEL_RANK_SQL.replace("irregularity_level", "a.irregularity_level")} DESC,
+                a.projected_delay_sec DESC NULLS LAST,
+                a.segment_id ASC
+       LIMIT $${limitParam}`,
+      params,
+    );
+
+    const rows: SegmentSpeedRow[] = rawRows.map((row) => ({
+      ...row,
+      observedAt: row.observedAt instanceof Date ? row.observedAt.toISOString() : row.observedAt,
+      irregularitySince:
+        row.irregularitySince instanceof Date
+          ? row.irregularitySince.toISOString()
+          : row.irregularitySince,
+    }));
+    const permissionLists: Array<string[] | null> = [];
+    const deadlines: Array<string | Date | null | undefined> = [];
+    for (const r of rawRows) {
+      permissionLists.push(r.permissionLicenses, r.typicalPermissionLicenses);
+      if (r.congestionTrend != null) permissionLists.push(r.trendPermissionLicenses);
+      if (r.irregularityCause != null) permissionLists.push(r.causePermissionLicenses);
+      if (r.anomalyValidUntil != null) deadlines.push(r.anomalyValidUntil);
+      if (r.causeValidUntil != null) deadlines.push(r.causeValidUntil);
+    }
+    reply.header("Content-Type", "application/geo+json");
+    reply.header("Cache-Control", `public, max-age=${cacheMaxAgeSeconds(deadlines, 60)}`);
+    reply.header("X-Data-License", capturedPermissionHeader(permissionLists, rawRows.length > 0));
+    return reply.send(segmentsToGeoJSON(rows));
+  });
+
+  // Stitched multi-segment unusual-traffic corridors anchored at the downstream head.
+  app.get("/segments/corridors.geojson", async (req, reply) => {
+    const q = req.query as Record<string, string | undefined>;
+    const bbox = q.bbox ? parseBbox(q.bbox) : null;
+    if (q.bbox && !bbox) {
+      return reply.status(400).send({ error: "bbox invalid: west,south,east,north" });
+    }
+    const minLevel = parseMinLevel(q.min_level);
+    if (minLevel === "invalid") {
+      return reply
+        .status(400)
+        .send({ error: `min_level must be one of: ${IRREGULARITY_LEVELS.join(", ")}` });
+    }
+    const cause = parseCause(q.cause);
+    if (cause === "invalid") {
+      return reply
+        .status(400)
+        .send({ error: `cause must be one of: ${IRREGULARITY_CAUSES.join(", ")}` });
+    }
+    const limit = parseLimit(q.limit, 2000, 5000);
+    if (limit === "invalid") {
+      return reply.status(400).send({ error: "limit must be a positive integer" });
+    }
+
+    const scope = scopeOf(req);
+    const speedTable = speedTableForScope(scope);
+    const corridorOkExpr =
+      scope === "operator"
+        ? "true"
+        : "conditions.flow_evidence_public(c.contributing, c.lineage_complete, c.permission_licenses)";
+    const trendOkExpr =
+      scope === "operator"
+        ? "true"
+        : "conditions.flow_evidence_public(c.trend_contributing, c.trend_lineage_complete, c.trend_permission_licenses)";
+    const causeOkExpr =
+      scope === "operator"
+        ? "(c.cause_valid_until IS NULL OR c.cause_valid_until > now())"
+        : "(c.cause_valid_until IS NULL OR c.cause_valid_until > now()) AND conditions.flow_evidence_public(c.cause_contributing, c.cause_lineage_complete, c.cause_permission_licenses)";
+    const corridorFreshExpr = corridorConstituentsFreshSql(scope, speedTable);
+
+    const params: unknown[] = [scope];
+    const wheres: string[] = [
+      "c.scope = $1",
+      "c.valid_until > now()",
+      corridorOkExpr,
+      corridorFreshExpr,
+    ];
+    if (bbox) {
+      params.push(...bbox);
+      const base = params.length - 3;
+      wheres.push(
+        `c.geom && ST_MakeEnvelope($${base}, $${base + 1}, $${base + 2}, $${base + 3}, 4326)`,
+      );
+    }
+    if (minLevel) {
+      params.push(allowedLevelsFromMin(minLevel));
+      wheres.push(`c.irregularity_level = ANY($${params.length}::text[])`);
+    }
+    if (cause) {
+      params.push(cause);
+      wheres.push(`(${causeOkExpr}) AND c.irregularity_cause = $${params.length}`);
+    }
+    params.push(limit);
+    const limitParam = params.length;
+
+    const rawRows = await db.execute<
+      Array<
+        Omit<CorridorAnomalyRow, "detectedAt" | "validUntil"> & {
+          detectedAt: string | Date;
+          validUntil: string | Date;
+          causeValidUntil?: string | Date | null;
+          permissionLicenses: string[] | null;
+          trendPermissionLicenses: string[] | null;
+          causePermissionLicenses: string[] | null;
+        }
+      >
+    >(
+      `SELECT c.corridor_id AS "corridorId",
+              c.head_segment_id AS "headSegmentId",
+              c.segment_ids AS "segmentIds",
+              c.active_segment_ids AS "activeSegmentIds",
+              c.segment_count AS "segmentCount",
+              ST_AsGeoJSON(c.geom) AS geojson,
+              c.highway, c.ref,
+              c.road_class_tier AS "roadClassTier",
+              c.length_m AS "lengthM",
+              c.current_kph AS "currentKph",
+              c.typical_kph AS "typicalKph",
+              c.typical_ratio AS "typicalRatio",
+              c.projected_delay_sec AS "projectedDelaySec",
+              c.delay_rate_sec_per_km AS "delayRateSecPerKm",
+              CASE WHEN (${trendOkExpr}) THEN c.congestion_trend END AS "congestionTrend",
+              c.irregularity_level AS "irregularityLevel",
+              CASE WHEN (${causeOkExpr}) THEN c.irregularity_cause END AS "irregularityCause",
+              c.holiday_adjusted AS "holidayAdjusted",
+              c.detected_at AS "detectedAt",
+              c.valid_until AS "validUntil",
+              CASE WHEN (${causeOkExpr}) THEN c.cause_valid_until END AS "causeValidUntil",
+              c.permission_licenses AS "permissionLicenses",
+              CASE WHEN (${trendOkExpr}) THEN c.trend_permission_licenses END AS "trendPermissionLicenses",
+              CASE WHEN (${causeOkExpr}) THEN c.cause_permission_licenses END AS "causePermissionLicenses",
+              jsonb_strip_nulls(jsonb_build_object(
+                'geometry', c.field_sources -> 'geometry',
+                'anomaly', c.field_sources -> 'anomaly',
+                'trend', CASE WHEN (${trendOkExpr}) THEN c.field_sources -> 'trend' END,
+                'cause', CASE WHEN (${causeOkExpr}) THEN c.field_sources -> 'cause' END
+              )) AS "fieldSources",
+              jsonb_strip_nulls(jsonb_build_object(
+                'geometry', c.field_contributors -> 'geometry',
+                'anomaly', c.field_contributors -> 'anomaly',
+                'trend', CASE WHEN (${trendOkExpr}) THEN c.field_contributors -> 'trend' END,
+                'cause', CASE WHEN (${causeOkExpr}) THEN c.field_contributors -> 'cause' END
+              )) AS "fieldContributors",
+              jsonb_strip_nulls(jsonb_build_object(
+                'geometry', c.field_lineage_complete -> 'geometry',
+                'anomaly', c.field_lineage_complete -> 'anomaly',
+                'trend', CASE WHEN (${trendOkExpr}) THEN c.field_lineage_complete -> 'trend' END,
+                'cause', CASE WHEN (${causeOkExpr}) THEN c.field_lineage_complete -> 'cause' END
+              )) AS "fieldLineageComplete"
+       FROM conditions.segment_corridor_anomaly c
+       WHERE ${wheres.join(" AND ")}
+       ORDER BY ${LEVEL_RANK_SQL.replace("irregularity_level", "c.irregularity_level")} DESC,
+                c.projected_delay_sec DESC,
+                c.corridor_id ASC
+       LIMIT $${limitParam}`,
+      params,
+    );
+
+    const rows: CorridorAnomalyRow[] = rawRows.map((r) => ({
+      ...r,
+      detectedAt: r.detectedAt instanceof Date ? r.detectedAt.toISOString() : r.detectedAt,
+      validUntil: r.validUntil instanceof Date ? r.validUntil.toISOString() : r.validUntil,
+    }));
+    const permissionLists: Array<string[] | null> = [];
+    const deadlines: Array<string | Date | null | undefined> = [];
+    for (const r of rawRows) {
+      permissionLists.push(r.permissionLicenses);
+      if (r.congestionTrend != null) permissionLists.push(r.trendPermissionLicenses);
+      if (r.irregularityCause != null) permissionLists.push(r.causePermissionLicenses);
+      deadlines.push(r.validUntil);
+      if (r.causeValidUntil != null) deadlines.push(r.causeValidUntil);
+    }
+    reply.header("Content-Type", "application/geo+json");
+    reply.header("Cache-Control", `public, max-age=${cacheMaxAgeSeconds(deadlines, 60)}`);
+    reply.header("X-Data-License", capturedPermissionHeader(permissionLists, rawRows.length > 0));
+    return reply.send(corridorsToGeoJSON(rows));
+  });
+
   // Routing feed for the OpenMapX `traffic.tar` writer: one row per directed
-  // segment that HAS a measured/fused speed (unlike `/segments.geojson`,
-  // segments with no `segment_speed` row are omitted rather than LEFT-JOINed
-  // in as nulls — a routing consumer has no use for a speed-less row).
+  // segment that HAS a measured/fused speed (public scope reads segment_speed_public).
   app.get("/segments/speed.csv", async (req, reply) => {
+    const scope = scopeOf(req);
+    const speedTable = speedTableForScope(scope);
     const rows = await db.execute<(SegmentSpeedCsvRow & { permissionLicenses: string[] | null })[]>(
       `SELECT rs.way_id AS "wayId", rs.dir, sp.current_kph AS "currentKph",
-              sp.free_flow_kph AS "freeFlowKph", sp.los,sp.permission_licenses AS "permissionLicenses"
-       FROM conditions.segment_speed sp
+              sp.free_flow_kph AS "freeFlowKph", sp.los, sp.permission_licenses AS "permissionLicenses"
+       FROM ${speedTable} sp
        JOIN conditions.road_segment rs USING (segment_id)
-       WHERE sp.current_kph IS NOT NULL AND ${speedScopeClause(scopeOf(req))}`,
+       WHERE sp.current_kph IS NOT NULL AND ${speedScopeClause(scope)}`,
     );
     reply.header("Content-Type", "text/csv");
     reply.header("Cache-Control", "public, max-age=60");
