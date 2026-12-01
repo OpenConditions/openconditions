@@ -11,8 +11,15 @@ import { rfc7946Geometry } from "./rfc7946.js";
 
 /**
  * One row of `road_segment LEFT JOIN segment_speed[_public] LEFT JOIN segment_anomaly` —
- * a directed road segment plus fused live speed and optional derived typical/trend/
- * irregularity attributes. Mirrors `publish-routes.ts` and `conditions.segment_flow`.
+ * a directed road segment plus whatever fused speed the tiered-fusion pipeline
+ * (`segment-speed.ts`) and optional unusual-traffic / trend / corridor pipeline
+ * (`segment-anomalies.ts`) have produced for it. Mirrors the reader queries in
+ * `publish-routes.ts` and the attribute set on `conditions.segment_flow` MVT (C4).
+ *
+ * Speed and anomaly fields are `?: T | null`: a segment with no matching
+ * `segment_speed[_public]` or `segment_anomaly` row comes back from the LEFT JOIN
+ * with SQL `NULL`, which the postgres driver surfaces as JS `null` (not `undefined`),
+ * so the emitter must treat both the same when deciding whether to omit a property.
  */
 export interface SegmentSpeedRow {
   segmentId: string;
@@ -25,7 +32,9 @@ export interface SegmentSpeedRow {
   confidence?: string | null;
   currentKph?: number | null;
   freeFlowKph?: number | null;
-  /** ISO timestamp; caller coerces driver `Date` to ISO string. */
+  /** ISO timestamp; the caller is responsible for coercing the driver's raw
+   * `Date` (postgres-js returns `timestamptz` as `Date`) before this row is
+   * built — see the `/segments.geojson` and `/segments/irregularities.geojson` routes. */
   observedAt?: string | null;
   typicalKph?: number | null;
   typicalRatio?: number | null;
@@ -43,9 +52,17 @@ export interface SegmentSpeedRow {
 }
 
 /**
- * Projects segment-speed rows into a GeoJSON FeatureCollection for
- * `GET /segments.geojson` and `GET /segments/irregularities.geojson`.
- * Null/undefined optional fields are omitted rather than emitted as JSON `null`.
+ * Projects segment-speed rows into a GeoJSON FeatureCollection for the
+ * colored-segment overlay (`GET /segments.geojson`), active irregularities
+ * (`GET /segments/irregularities.geojson`), and the OpenMapX `getFlow` provider
+ * source. A base segment with no fused speed yet (no `segment_speed[_public]`
+ * row) arrives with every speed-related field null/undefined; those are dropped
+ * from `properties` entirely (never sent as `null`) so the consumer's own "no
+ * speed row -> los: unknown, confidence: typical" mapping (C4) stays the single
+ * place that invents a default, rather than this emitter guessing one. The
+ * `!= null` guard omits both `null` (real LEFT-JOIN miss from the driver) and
+ * `undefined` (an in-memory row that never set it). A segment drawn across the
+ * antimeridian is cut there into a MultiLineString (`rfc7946Geometry`).
  */
 export function segmentsToGeoJSON(rows: SegmentSpeedRow[]): {
   type: "FeatureCollection";

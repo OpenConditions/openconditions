@@ -256,7 +256,8 @@ function corridorConstituentsFreshSql(scope: Scope, speedTable: string): string 
          ca.evaluated_speed_digest IS NOT NULL
          AND (
            csp.speed_reading_digest IS DISTINCT FROM ca.evaluated_speed_digest
-           OR csp.speed_observed_at IS DISTINCT FROM ca.evaluated_speed_at
+           OR date_trunc('milliseconds', csp.speed_observed_at)
+             IS DISTINCT FROM date_trunc('milliseconds', ca.evaluated_speed_at)
          )
        )
   )`;
@@ -596,41 +597,41 @@ export function registerPublishRoutes(
               sp.speed_ratio AS "speedRatio", sp.los, sp.confidence,
               sp.current_kph AS "currentKph", sp.free_flow_kph AS "freeFlowKph",
               sp.observed_at AS "observedAt", sp.permission_licenses AS "permissionLicenses",
-              CASE WHEN sp.segment_id IS NOT NULL AND (${typicalOkExpr}) THEN a.typical_kph END AS "typicalKph",
-              CASE WHEN sp.segment_id IS NOT NULL AND (${typicalOkExpr}) THEN a.typical_ratio END AS "typicalRatio",
-              CASE WHEN sp.segment_id IS NOT NULL AND (${typicalOkExpr}) THEN a.projected_delay_sec END AS "projectedDelaySec",
-              CASE WHEN sp.segment_id IS NOT NULL AND (${typicalOkExpr}) THEN a.delay_rate_sec_per_km END AS "delayRateSecPerKm",
-              CASE WHEN sp.segment_id IS NOT NULL AND (${typicalOkExpr}) THEN a.holiday_adjusted END AS "holidayAdjusted",
-              CASE WHEN sp.segment_id IS NOT NULL AND (${trendOkExpr}) THEN a.congestion_trend END AS "congestionTrend",
-              CASE WHEN sp.segment_id IS NOT NULL AND (${typicalOkExpr}) THEN a.irregularity_level END AS "irregularityLevel",
-              CASE WHEN sp.segment_id IS NOT NULL AND (${causeOkExpr}) THEN a.irregularity_cause END AS "irregularityCause",
-              CASE WHEN sp.segment_id IS NOT NULL AND (${typicalOkExpr}) THEN a.irregularity_since END AS "irregularitySince",
-              CASE WHEN sp.segment_id IS NOT NULL AND (${typicalOkExpr}) AND c.corridor_id IS NOT NULL THEN a.corridor_id END AS "corridorId",
-              CASE WHEN sp.segment_id IS NOT NULL AND (${typicalOkExpr}) THEN a.valid_until END AS "anomalyValidUntil",
-              CASE WHEN sp.segment_id IS NOT NULL AND (${causeOkExpr}) THEN a.cause_valid_until END AS "causeValidUntil",
-              CASE WHEN sp.segment_id IS NOT NULL AND (${typicalOkExpr}) THEN a.typical_permission_licenses END AS "typicalPermissionLicenses",
-              CASE WHEN sp.segment_id IS NOT NULL AND (${trendOkExpr}) THEN a.trend_permission_licenses END AS "trendPermissionLicenses",
-              CASE WHEN sp.segment_id IS NOT NULL AND (${causeOkExpr}) THEN a.cause_permission_licenses END AS "causePermissionLicenses",
+              CASE WHEN g.typical_ok THEN a.typical_kph END AS "typicalKph",
+              CASE WHEN g.typical_ok THEN a.typical_ratio END AS "typicalRatio",
+              CASE WHEN g.typical_ok THEN a.projected_delay_sec END AS "projectedDelaySec",
+              CASE WHEN g.typical_ok THEN a.delay_rate_sec_per_km END AS "delayRateSecPerKm",
+              CASE WHEN g.typical_ok THEN a.holiday_adjusted END AS "holidayAdjusted",
+              CASE WHEN g.trend_ok THEN a.congestion_trend END AS "congestionTrend",
+              CASE WHEN g.typical_ok THEN a.irregularity_level END AS "irregularityLevel",
+              CASE WHEN g.cause_ok THEN a.irregularity_cause END AS "irregularityCause",
+              CASE WHEN g.typical_ok THEN a.irregularity_since END AS "irregularitySince",
+              CASE WHEN g.typical_ok AND c.corridor_id IS NOT NULL THEN a.corridor_id END AS "corridorId",
+              CASE WHEN g.typical_ok THEN a.valid_until END AS "anomalyValidUntil",
+              CASE WHEN g.cause_ok THEN a.cause_valid_until END AS "causeValidUntil",
+              CASE WHEN g.typical_ok THEN a.typical_permission_licenses END AS "typicalPermissionLicenses",
+              CASE WHEN g.trend_ok THEN a.trend_permission_licenses END AS "trendPermissionLicenses",
+              CASE WHEN g.cause_ok THEN a.cause_permission_licenses END AS "causePermissionLicenses",
               COALESCE(sp.field_sources, jsonb_build_object('geometry', jsonb_build_array('openstreetmap')))
                 || CASE WHEN sp.segment_id IS NOT NULL THEN jsonb_strip_nulls(jsonb_build_object(
-                     'typical', CASE WHEN (${typicalOkExpr}) THEN a.field_sources -> 'typical' END,
-                     'anomaly', CASE WHEN (${typicalOkExpr}) THEN a.field_sources -> 'anomaly' END,
-                     'trend', CASE WHEN (${trendOkExpr}) THEN a.field_sources -> 'trend' END,
-                     'cause', CASE WHEN (${causeOkExpr}) THEN a.field_sources -> 'cause' END
+                     'typical', CASE WHEN g.typical_ok THEN a.field_sources -> 'typical' END,
+                     'anomaly', CASE WHEN g.typical_ok THEN a.field_sources -> 'anomaly' END,
+                     'trend', CASE WHEN g.trend_ok THEN a.field_sources -> 'trend' END,
+                     'cause', CASE WHEN g.cause_ok THEN a.field_sources -> 'cause' END
                    )) ELSE '{}'::jsonb END AS "fieldSources",
               COALESCE(sp.field_contributors, jsonb_build_object('geometry', conditions.flow_osm_credit()))
                 || CASE WHEN sp.segment_id IS NOT NULL THEN jsonb_strip_nulls(jsonb_build_object(
-                     'typical', CASE WHEN (${typicalOkExpr}) THEN a.field_contributors -> 'typical' END,
-                     'anomaly', CASE WHEN (${typicalOkExpr}) THEN a.field_contributors -> 'anomaly' END,
-                     'trend', CASE WHEN (${trendOkExpr}) THEN a.field_contributors -> 'trend' END,
-                     'cause', CASE WHEN (${causeOkExpr}) THEN a.field_contributors -> 'cause' END
+                     'typical', CASE WHEN g.typical_ok THEN a.field_contributors -> 'typical' END,
+                     'anomaly', CASE WHEN g.typical_ok THEN a.field_contributors -> 'anomaly' END,
+                     'trend', CASE WHEN g.trend_ok THEN a.field_contributors -> 'trend' END,
+                     'cause', CASE WHEN g.cause_ok THEN a.field_contributors -> 'cause' END
                    )) ELSE '{}'::jsonb END AS "fieldContributors",
               COALESCE(sp.field_lineage_complete, jsonb_build_object('geometry',true,'speed',sp.current_kph IS NULL,'freeFlow',sp.free_flow_kph IS NULL,'ratio',sp.speed_ratio IS NULL,'los',sp.los IS NULL,'confidence',sp.confidence IS NULL))
                 || CASE WHEN sp.segment_id IS NOT NULL THEN jsonb_strip_nulls(jsonb_build_object(
-                     'typical', CASE WHEN (${typicalOkExpr}) THEN a.field_lineage_complete -> 'typical' END,
-                     'anomaly', CASE WHEN (${typicalOkExpr}) THEN a.field_lineage_complete -> 'anomaly' END,
-                     'trend', CASE WHEN (${trendOkExpr}) THEN a.field_lineage_complete -> 'trend' END,
-                     'cause', CASE WHEN (${causeOkExpr}) THEN a.field_lineage_complete -> 'cause' END
+                     'typical', CASE WHEN g.typical_ok THEN a.field_lineage_complete -> 'typical' END,
+                     'anomaly', CASE WHEN g.typical_ok THEN a.field_lineage_complete -> 'anomaly' END,
+                     'trend', CASE WHEN g.trend_ok THEN a.field_lineage_complete -> 'trend' END,
+                     'cause', CASE WHEN g.cause_ok THEN a.field_lineage_complete -> 'cause' END
                    )) ELSE '{}'::jsonb END AS "fieldLineageComplete"
        FROM conditions.road_segment s
        LEFT JOIN ${speedTable} sp
@@ -643,7 +644,8 @@ export function registerPublishRoutes(
           a.evaluated_speed_digest IS NULL
           OR (
             sp.speed_reading_digest = a.evaluated_speed_digest
-            AND sp.speed_observed_at = a.evaluated_speed_at
+            AND date_trunc('milliseconds', sp.speed_observed_at)
+              = date_trunc('milliseconds', a.evaluated_speed_at)
           )
         )
        LEFT JOIN conditions.segment_corridor_anomaly c
@@ -652,6 +654,12 @@ export function registerPublishRoutes(
         AND c.valid_until > now()
         AND (${corridorPublicExpr})
         AND (${corridorFreshExpr})
+       CROSS JOIN LATERAL (
+         SELECT
+           (sp.segment_id IS NOT NULL AND (${typicalOkExpr})) AS typical_ok,
+           (sp.segment_id IS NOT NULL AND (${trendOkExpr})) AS trend_ok,
+           (sp.segment_id IS NOT NULL AND (${causeOkExpr})) AS cause_ok
+       ) g
        WHERE s.geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
        ORDER BY s.segment_id
        LIMIT 20000`,
@@ -733,7 +741,7 @@ export function registerPublishRoutes(
       "a.scope = $1",
       "a.irregularity_level IS NOT NULL",
       "a.valid_until > now()",
-      "(a.evaluated_speed_digest IS NULL OR (sp.speed_reading_digest = a.evaluated_speed_digest AND sp.speed_observed_at = a.evaluated_speed_at))",
+      "(a.evaluated_speed_digest IS NULL OR (sp.speed_reading_digest = a.evaluated_speed_digest AND date_trunc('milliseconds', sp.speed_observed_at) = date_trunc('milliseconds', a.evaluated_speed_at)))",
       typicalOkExpr,
     ];
     if (bbox) {
@@ -749,7 +757,7 @@ export function registerPublishRoutes(
     }
     if (cause) {
       params.push(cause);
-      wheres.push(`(${causeOkExpr}) AND a.irregularity_cause = $${params.length}`);
+      wheres.push(`g.cause_ok AND a.irregularity_cause = $${params.length}`);
     }
     params.push(limit);
     const limitParam = params.length;
@@ -778,36 +786,36 @@ export function registerPublishRoutes(
               a.projected_delay_sec AS "projectedDelaySec",
               a.delay_rate_sec_per_km AS "delayRateSecPerKm",
               a.holiday_adjusted AS "holidayAdjusted",
-              CASE WHEN (${trendOkExpr}) THEN a.congestion_trend END AS "congestionTrend",
+              CASE WHEN g.trend_ok THEN a.congestion_trend END AS "congestionTrend",
               a.irregularity_level AS "irregularityLevel",
-              CASE WHEN (${causeOkExpr}) THEN a.irregularity_cause END AS "irregularityCause",
+              CASE WHEN g.cause_ok THEN a.irregularity_cause END AS "irregularityCause",
               a.irregularity_since AS "irregularitySince",
               CASE WHEN c.corridor_id IS NOT NULL THEN a.corridor_id END AS "corridorId",
               a.valid_until AS "anomalyValidUntil",
-              CASE WHEN (${causeOkExpr}) THEN a.cause_valid_until END AS "causeValidUntil",
+              CASE WHEN g.cause_ok THEN a.cause_valid_until END AS "causeValidUntil",
               a.typical_permission_licenses AS "typicalPermissionLicenses",
-              CASE WHEN (${trendOkExpr}) THEN a.trend_permission_licenses END AS "trendPermissionLicenses",
-              CASE WHEN (${causeOkExpr}) THEN a.cause_permission_licenses END AS "causePermissionLicenses",
+              CASE WHEN g.trend_ok THEN a.trend_permission_licenses END AS "trendPermissionLicenses",
+              CASE WHEN g.cause_ok THEN a.cause_permission_licenses END AS "causePermissionLicenses",
               COALESCE(sp.field_sources, jsonb_build_object('geometry', jsonb_build_array('openstreetmap')))
                 || jsonb_strip_nulls(jsonb_build_object(
                      'typical', a.field_sources -> 'typical',
                      'anomaly', a.field_sources -> 'anomaly',
-                     'trend', CASE WHEN (${trendOkExpr}) THEN a.field_sources -> 'trend' END,
-                     'cause', CASE WHEN (${causeOkExpr}) THEN a.field_sources -> 'cause' END
+                     'trend', CASE WHEN g.trend_ok THEN a.field_sources -> 'trend' END,
+                     'cause', CASE WHEN g.cause_ok THEN a.field_sources -> 'cause' END
                    )) AS "fieldSources",
               COALESCE(sp.field_contributors, jsonb_build_object('geometry', conditions.flow_osm_credit()))
                 || jsonb_strip_nulls(jsonb_build_object(
                      'typical', a.field_contributors -> 'typical',
                      'anomaly', a.field_contributors -> 'anomaly',
-                     'trend', CASE WHEN (${trendOkExpr}) THEN a.field_contributors -> 'trend' END,
-                     'cause', CASE WHEN (${causeOkExpr}) THEN a.field_contributors -> 'cause' END
+                     'trend', CASE WHEN g.trend_ok THEN a.field_contributors -> 'trend' END,
+                     'cause', CASE WHEN g.cause_ok THEN a.field_contributors -> 'cause' END
                    )) AS "fieldContributors",
               COALESCE(sp.field_lineage_complete, jsonb_build_object('geometry',true))
                 || jsonb_strip_nulls(jsonb_build_object(
                      'typical', a.field_lineage_complete -> 'typical',
                      'anomaly', a.field_lineage_complete -> 'anomaly',
-                     'trend', CASE WHEN (${trendOkExpr}) THEN a.field_lineage_complete -> 'trend' END,
-                     'cause', CASE WHEN (${causeOkExpr}) THEN a.field_lineage_complete -> 'cause' END
+                     'trend', CASE WHEN g.trend_ok THEN a.field_lineage_complete -> 'trend' END,
+                     'cause', CASE WHEN g.cause_ok THEN a.field_lineage_complete -> 'cause' END
                    )) AS "fieldLineageComplete"
        FROM conditions.segment_anomaly a
        JOIN conditions.road_segment s ON s.segment_id = a.segment_id
@@ -818,6 +826,11 @@ export function registerPublishRoutes(
         AND c.valid_until > now()
         AND (${corridorPublicExpr})
         AND (${corridorFreshExpr})
+       CROSS JOIN LATERAL (
+         SELECT
+           (${trendOkExpr}) AS trend_ok,
+           (${causeOkExpr}) AS cause_ok
+       ) g
        WHERE ${wheres.join(" AND ")}
        ORDER BY ${LEVEL_RANK_SQL.replace("irregularity_level", "a.irregularity_level")} DESC,
                 a.projected_delay_sec DESC NULLS LAST,

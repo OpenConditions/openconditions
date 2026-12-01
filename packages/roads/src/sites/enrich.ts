@@ -167,18 +167,21 @@ export function enrichCongestionDraftsWithTypicals(
     const liveKph = liveSpeedByKey.get(key);
     let irregularityLevel: IrregularityLevel | undefined;
     if (liveKph !== undefined && quantizedKph >= 15) {
-      const delay = computeNetDelay(liveKph, quantizedKph, 1000);
-      const belowP25 = quantizedP25Kph === null || liveKph < quantizedP25Kph;
+      // Quantize live speed to 5 km/h buckets (preserving true <5 km/h standstill)
+      // so 1–2 km/h jitter around a threshold does not churn situation revisions.
+      const evalLiveKph = liveKph < 5 ? liveKph : quantizeTypicalSpeedKph(liveKph);
+      const delay = computeNetDelay(evalLiveKph, quantizedKph, 1000);
+      const belowP25 = quantizedP25Kph === null || evalLiveKph < quantizedP25Kph;
       if (
         delay !== null &&
         delay.typicalRatio <= 0.65 &&
-        quantizedKph - liveKph >= 15 &&
+        quantizedKph - evalLiveKph >= 15 &&
         delay.delayRateSecPerKm >= 45 &&
         belowP25
       ) {
         irregularityLevel = classifySegmentSeverity(
           "highway",
-          liveKph,
+          evalLiveKph,
           1000,
           delay.projectedDelaySec,
           delay.delayRateSecPerKm,

@@ -176,6 +176,7 @@ export async function writeSensorObservations(
                 '$[*][*]'
               )
             ) rid
+            WHERE rid IS NOT NULL
             ORDER BY rid
           )
         END AS speed_receipt_ids,
@@ -370,6 +371,19 @@ async function fuseIntoTable(
  * rows in both `segment_speed` (operator scope, all sources) and
  * `segment_speed_public` (public-eligible sources only, so a restricted
  * higher-tier winner never eclipses a public runner-up).
+ *
+ * Uses a column-level merge rather than a single-row winner: speed fields
+ * (`current_kph`/`free_flow_kph`/`speed_ratio`) come from the best speed-bearing
+ * observation (highest tier `authoritative > sensor > peer > crowd`, then
+ * freshest), while `los` is overridden by a declared-LoS observation when one
+ * covers the segment (worst-first across declared sites), else falls back to
+ * the speed row's `los`. Estimated rows (written by `propagateSegmentSpeed`)
+ * are left untouched (`DELETE ... WHERE is_estimated = false`).
+ *
+ * Deliberate consequence: a declared-only row (`is_estimated = false`, NULL
+ * `current_kph`) blocks `propagateSegmentSpeed` from lending an adjacent
+ * measured segment's speed onto it, so a segment with only a declared jam stays
+ * coloured by that jam and does not route an inferred neighbor speed.
  */
 export async function fuseSegmentSpeed(
   sql: FuseSql,
@@ -467,9 +481,31 @@ async function propagateTable(
 }
 
 /**
- * Fills same-`ref`/`highway` gap segments one hop out from a measured neighbor,
- * run AFTER `fuseSegmentSpeed`, independently on `segment_speed` and
- * `segment_speed_public`.
+ * Fills same-`ref`/`highway` gap segments one hop out from a measured
+ * neighbor, run AFTER `fuseSegmentSpeed`, independently on `segment_speed` and
+ * `segment_speed_public`. A measured segment lends its absolute `current_kph`
+ * onward; the ratio and LOS are recomputed against the *target's own*
+ * `free_flow_kph`, not the source's. Every estimated row is deleted and
+ * rewritten from scratch each sweep — `ON CONFLICT DO NOTHING` alone would let
+ * a stale estimate outlive the measurement that produced it, since nothing else
+ * would ever refresh or clear that row. A neighbor only qualifies as a
+ * continuation when its start touches the measured segment's end (or vice
+ * versa) via `ST_DWithin` on the endpoints specifically — checking the whole
+ * geometries would also reach the opposite carriageway of a divided highway,
+ * which sits a lane-width away under the same `ref`+`highway`. An
+ * endpoint-adjacent neighbor whose overall bearing runs opposite (within a
+ * 360°-wraparound-aware 60°) is rejected too, since a junction can still let
+ * the opposite-direction segment (or the reversed twin of the same
+ * bidirectional way) share an endpoint. Neighbors longer than `maxNeighborM`
+ * are excluded so one sensor reading is never stretched across a long,
+ * likely-heterogeneous stretch of road. A segment that already has any row in
+ * the target table — measured, declared-LOS-only, or estimated — is left alone;
+ * measured and declared-only rows always win over inferred neighbor speeds.
+ *
+ * Runs its DELETE and INSERT directly against whatever `sql` it is given,
+ * rather than wrapping them in an internal `sql.begin` — when called from
+ * `refreshSegmentSpeed` that `sql` is already an open transaction
+ * (`postgres.TransactionSql`), which exposes `savepoint`, not `begin`.
  */
 export async function propagateSegmentSpeed(
   sql: FuseSql,
@@ -509,6 +545,13 @@ export interface RefreshSegmentSpeedResult {
  * The scheduled entry point for the whole segment-speed surface: write fresh
  * sensor observations, then run fuse and propagate together inside one
  * transaction (populating both `segment_speed` and `segment_speed_public`).
+ * `fuseSegmentSpeed` and `propagateSegmentSpeed` each start with a DELETE
+ * before their INSERT/SELECT, so without one enclosing transaction here a tile
+ * or HTTP request landing between one stage's DELETE and its matching INSERT
+ * would see a momentarily empty speed table. The whole sequence is one
+ * try/catch — a failure anywhere (a bad feed row, a transient DB error) is
+ * logged and yields all-zero counts for that cycle rather than throwing, so one
+ * bad sweep can never take the scheduler process down with it.
  */
 export async function refreshSegmentSpeed(
   sql: Sql,

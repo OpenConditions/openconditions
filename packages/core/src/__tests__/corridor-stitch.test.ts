@@ -317,4 +317,18 @@ describe("stitchAnomalousCorridors", () => {
     expect(corridors).toHaveLength(2);
     expect(corridors.map((c) => c.segmentIds)).toEqual([["s1", "b", "s2"], ["s3"]]);
   });
+
+  it("never downgrades corridor severity below its highest constituent segment severity", () => {
+    const standstill = makeNode({
+      segmentId: "standstill-300m",
+      lengthM: 300,
+      currentKph: 2,
+      typicalKph: 100,
+      projectedDelaySec: 350, // delay alone would be 'minor', but constituent is 'severe' standstill
+      irregularityLevel: "severe",
+    });
+    const corridors = stitchAnomalousCorridors("public", [standstill], []);
+    expect(corridors).toHaveLength(1);
+    expect(corridors[0]!.irregularityLevel).toBe("severe");
+  });
 });

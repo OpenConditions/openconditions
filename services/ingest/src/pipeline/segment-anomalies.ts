@@ -80,7 +80,6 @@ interface MeasuredSegmentRow {
   ref_tokens: string[] | null;
   length_m: number;
   road_region: string | null;
-  geom_json: GeoLineString;
   lat: number;
   lng: number;
   current_kph: number;
@@ -323,9 +322,8 @@ async function refreshScopeAnomalies(
       rs.ref_tokens,
       rs.length_m,
       r.region AS road_region,
-      ST_AsGeoJSON(rs.geom)::jsonb AS geom_json,
-      ST_Y(ST_PointOnSurface(rs.geom)) AS lat,
-      ST_X(ST_PointOnSurface(rs.geom)) AS lng,
+      ST_Y(pt.g) AS lat,
+      ST_X(pt.g) AS lng,
       sp.current_kph,
       sp.free_flow_kph,
       sp.contributing,
@@ -344,6 +342,7 @@ async function refreshScopeAnomalies(
       src.subdivision AS source_subdivision
     FROM ${speedTable} sp
     JOIN conditions.road_segment rs ON rs.segment_id = sp.segment_id
+    CROSS JOIN LATERAL (SELECT ST_PointOnSurface(rs.geom) AS g) pt
     LEFT JOIN conditions.osm_road r ON r.way_id = rs.way_id
     LEFT JOIN conditions.source src
       ON src.id = COALESCE(sp.native_field_sources -> 'speed' ->> 0, sp.contributing[1])
@@ -1000,8 +999,10 @@ async function refreshScopeAnomalies(
       }
     }
 
-    // 6d. Compute full-graph non-link physical degrees for all candidate nodes so
-    // mainline forks/merges into normal or unbridged branches stop stitching cleanly.
+    // 6d. Compute full-graph same-class, same-ref (or both-unref same-highway)
+    // non-link physical degrees for candidate nodes so mainline forks/merges into
+    // normal or unbridged branches stop stitching without splitting at service roads
+    // or cross-class branches.
     const physicalDegrees = new Map<string, { out: number; in: number }>();
     const candidateNodeIds = [...new Set([...activeSegIds, ...validBridgeIds])];
     if (candidateNodeIds.length > 0) {
@@ -1009,20 +1010,49 @@ async function refreshScopeAnomalies(
         WITH nodes(segment_id) AS (
           SELECT unnest(${candidateNodeIds}::text[])
         ),
+        eligible_edges AS (
+          SELECT e.from_segment_id, e.to_segment_id
+          FROM conditions.segment_adjacency e
+          JOIN conditions.road_segment a ON a.segment_id = e.from_segment_id
+          JOIN conditions.road_segment b ON b.segment_id = e.to_segment_id
+          WHERE (
+              e.from_segment_id = ANY(${candidateNodeIds}::text[])
+              OR e.to_segment_id = ANY(${candidateNodeIds}::text[])
+            )
+            AND NOT e.is_link_transition
+            AND e.bearing_delta_deg <= 60.0
+            AND (
+              CASE
+                WHEN a.highway IN ('motorway', 'trunk', 'motorway_link', 'trunk_link') THEN 'highway'
+                WHEN a.highway IN ('primary', 'secondary', 'primary_link', 'secondary_link') THEN 'arterial'
+                ELSE 'urban'
+              END
+            ) = (
+              CASE
+                WHEN b.highway IN ('motorway', 'trunk', 'motorway_link', 'trunk_link') THEN 'highway'
+                WHEN b.highway IN ('primary', 'secondary', 'primary_link', 'secondary_link') THEN 'arterial'
+                ELSE 'urban'
+              END
+            )
+            AND (
+              e.same_ref IS TRUE
+              OR (
+                COALESCE(cardinality(a.ref_tokens), 0) = 0
+                AND COALESCE(cardinality(b.ref_tokens), 0) = 0
+                AND e.same_highway IS TRUE
+              )
+            )
+        ),
         out_counts AS (
           SELECT from_segment_id AS segment_id, count(*)::int AS deg
-          FROM conditions.segment_adjacency
+          FROM eligible_edges
           WHERE from_segment_id = ANY(${candidateNodeIds}::text[])
-            AND NOT is_link_transition
-            AND bearing_delta_deg <= 60.0
           GROUP BY from_segment_id
         ),
         in_counts AS (
           SELECT to_segment_id AS segment_id, count(*)::int AS deg
-          FROM conditions.segment_adjacency
+          FROM eligible_edges
           WHERE to_segment_id = ANY(${candidateNodeIds}::text[])
-            AND NOT is_link_transition
-            AND bearing_delta_deg <= 60.0
           GROUP BY to_segment_id
         )
         SELECT
@@ -1037,6 +1067,13 @@ async function refreshScopeAnomalies(
       }
     }
 
+    // Fetch full LineString GeoJSON only for active anomalous segments (not all measured segments).
+    const activeGeomRows = await sql<Array<{ segment_id: string; geom_json: GeoLineString }>>`
+      SELECT segment_id, ST_AsGeoJSON(geom)::jsonb AS geom_json
+      FROM conditions.road_segment
+      WHERE segment_id = ANY(${activeSegIds}::text[])`;
+    const activeGeomBySeg = new Map(activeGeomRows.map((r) => [r.segment_id, r.geom_json]));
+
     // 6e. Build CorridorSegmentNode list (active anomalous segments + eligible <=500 m bridges).
     const corridorNodes: CorridorSegmentNode[] = [...bridgeNodes];
     for (const segId of activeSegIds) {
@@ -1048,12 +1085,13 @@ async function refreshScopeAnomalies(
         ref: ctx.row.ref,
         refTokens: ctx.row.ref_tokens ?? [],
         lengthM: ctx.row.length_m,
-        coordinates: ctx.row.geom_json?.coordinates ?? [],
+        coordinates: activeGeomBySeg.get(segId)?.coordinates ?? [],
         isActive: true,
         currentKph: ctx.row.current_kph,
         typicalKph: draft.typicalKph,
         projectedDelaySec: draft.projectedDelaySec ?? 0,
         congestionTrend: draft.congestionTrend,
+        irregularityLevel: draft.irregularityLevel,
         irregularityCause: draft.irregularityCause,
         irregularitySince: draft.irregularitySince ?? asOfIso,
         validUntil: draft.validUntil,

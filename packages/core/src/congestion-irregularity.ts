@@ -439,24 +439,26 @@ export function advanceAnomalyState(
   let stateChanged = prev === null;
 
   if (prev === null || cohortChanged || gapExceeded) {
-    samples =
-      !isFuture && !isStale
-        ? [
-            {
-              at: input.speedObservedAt,
-              kph: input.currentKph,
-              ...(input.readingDigest ? { digest: input.readingDigest } : {}),
-            },
-          ]
-        : [];
+    const validReading = !isFuture && !isStale;
+    samples = validReading
+      ? [
+          {
+            at: input.speedObservedAt,
+            kph: input.currentKph,
+            ...(input.readingDigest ? { digest: input.readingDigest } : {}),
+          },
+        ]
+      : [];
     state = "normal";
     pendingCount = 0;
     firstQualifyingAt = null;
     irregularitySince = null;
     lastTrend = null;
-    lastSpeedAt = input.speedObservedAt;
-    isNewTimestamp = !isFuture && !isStale;
-    stateChanged = true;
+    // Never poison `lastSpeedAt` with a future or stale reading on reset, or
+    // subsequent valid readings would be ignored as out-of-order.
+    lastSpeedAt = validReading ? input.speedObservedAt : new Date(0).toISOString();
+    isNewTimestamp = validReading;
+    stateChanged = validReading || prev !== null;
   } else {
     samples = prev.samples.filter((s) => {
       const ms = Date.parse(s.at);

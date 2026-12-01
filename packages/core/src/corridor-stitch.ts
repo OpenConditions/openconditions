@@ -31,6 +31,7 @@ export interface CorridorSegmentNode {
   /** Positive projected delay (s); 0 for unmeasured bridge segments. */
   projectedDelaySec: number;
   congestionTrend: CongestionTrend | null;
+  irregularityLevel?: IrregularityLevel | null;
   irregularityCause: IrregularityCause | null;
   irregularitySince: string | null;
   validUntil: string | null;
@@ -116,6 +117,21 @@ export function stitchCorridorGeometry(
     return { type: "LineString", coordinates: parts[0]! };
   }
   return { type: "MultiLineString", coordinates: parts };
+}
+
+const LEVEL_RANK: Record<IrregularityLevel, number> = {
+  minor: 1,
+  moderate: 2,
+  major: 3,
+  severe: 4,
+};
+
+function maxLevel(
+  a: IrregularityLevel,
+  b: IrregularityLevel | null | undefined,
+): IrregularityLevel {
+  if (!b) return a;
+  return LEVEL_RANK[b] > LEVEL_RANK[a] ? b : a;
 }
 
 /**
@@ -332,6 +348,7 @@ export function stitchAnomalousCorridors(
     let totalDelaySec = 0;
     let cause: IrregularityCause = "unattributed";
     let holidayAdjusted = false;
+    let maxConstituentLevel: IrregularityLevel | null = null;
     let detectedAt = head.irregularitySince ?? new Date(0).toISOString();
     let validUntil = head.validUntil ?? new Date(0).toISOString();
 
@@ -342,6 +359,11 @@ export function stitchAnomalousCorridors(
       liveTimeHours += lenKm / effLive;
       typicalTimeHours += lenKm / effTypical;
       totalDelaySec += Math.max(0, seg.projectedDelaySec);
+      if (seg.irregularityLevel) {
+        maxConstituentLevel = maxConstituentLevel
+          ? maxLevel(maxConstituentLevel, seg.irregularityLevel)
+          : seg.irregularityLevel;
+      }
       if (seg.irregularityCause === "closure_associated") cause = "closure_associated";
       if (seg.holidayAdjusted) holidayAdjusted = true;
       if (seg.irregularitySince && Date.parse(seg.irregularitySince) < Date.parse(detectedAt)) {
@@ -358,6 +380,10 @@ export function stitchAnomalousCorridors(
       typicalTimeHours > 0 ? activeLenKm / typicalTimeHours : DELAY_SPEED_FLOOR_KPH;
     const tier = roadClassTierOf(head.highway);
     const delayRateSecPerKm = totalLengthM > 0 ? totalDelaySec / (totalLengthM / 1000) : 0;
+    const corridorLevel = maxLevel(
+      classifyCorridorSeverity(tier, totalDelaySec),
+      maxConstituentLevel,
+    );
 
     corridors.push({
       corridorId: `${scope}:${head.segmentId}`,
@@ -373,7 +399,7 @@ export function stitchAnomalousCorridors(
       typicalRatio: typicalKph > 0 ? currentKph / typicalKph : 0,
       projectedDelaySec: totalDelaySec,
       delayRateSecPerKm,
-      irregularityLevel: classifyCorridorSeverity(tier, totalDelaySec),
+      irregularityLevel: corridorLevel,
       congestionTrend: computeCorridorTrend(activeChain),
       irregularityCause: cause,
       holidayAdjusted,

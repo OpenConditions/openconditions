@@ -410,6 +410,53 @@ describe("advanceAnomalyState", () => {
     expect(late.irregularityLevel).not.toBeNull();
     expect(late.irregularitySince).toBe(iso(0));
   });
+
+  it("does not freeze the state machine when the first reading is future-dated", () => {
+    // Bad clock reading 30 minutes in the future must not poison lastSpeedAt.
+    const badFirst = advanceAnomalyState(null, {
+      asOfMs: t0,
+      speedObservedAt: iso(30),
+      cohortKey: "src-a|site-1",
+      readingDigest: "d-future",
+      currentKph: 30,
+      typicalKph: 100,
+      typicalP25Kph: 85,
+      freeFlowKph: 110,
+      lengthM: 1000,
+      highway: "motorway",
+    });
+    expect(badFirst.stateChanged).toBe(false);
+    expect(badFirst.nextState.samples).toHaveLength(0);
+
+    // Subsequent valid readings at t0 and t0+5min must advance normally to active.
+    const valid1 = advanceAnomalyState(badFirst.nextState, {
+      asOfMs: t0 + 60_000,
+      speedObservedAt: iso(1),
+      cohortKey: "src-a|site-1",
+      readingDigest: "d1",
+      currentKph: 30,
+      typicalKph: 100,
+      typicalP25Kph: 85,
+      freeFlowKph: 110,
+      lengthM: 1000,
+      highway: "motorway",
+    });
+    expect(valid1.nextState.state).toBe("pending");
+    const valid2 = advanceAnomalyState(valid1.nextState, {
+      asOfMs: t0 + 6 * 60_000,
+      speedObservedAt: iso(6),
+      cohortKey: "src-a|site-1",
+      readingDigest: "d2",
+      currentKph: 25,
+      typicalKph: 100,
+      typicalP25Kph: 85,
+      freeFlowKph: 110,
+      lengthM: 1000,
+      highway: "motorway",
+    });
+    expect(valid2.nextState.state).toBe("active");
+    expect(valid2.irregularityLevel).not.toBeNull();
+  });
 });
 
 describe("quantizeTypicalSpeedKph", () => {

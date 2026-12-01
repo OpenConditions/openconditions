@@ -13,6 +13,7 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { registerScope } from "../api/scope.js";
 import { FeedStatusStore } from "../feed-status.js";
+import { loadTypicalBaselineMap } from "../pipeline/baseline-store.js";
 import { refreshSegmentAnomalies } from "../pipeline/segment-anomalies.js";
 import { buildSegments, ensureSegmentAdjacencyBackfilled } from "../pipeline/segment-build.js";
 import {
@@ -147,6 +148,7 @@ describe("congestion irregularities, typical baselines, and corridors (end-to-en
     //    - 101 (oneway motorway A2, ~400m bridge, unmeasured): 5.114 -> 5.120
     //    - 102 (oneway motorway A2, ~1000m): 5.120 -> 5.134
     //    - 103 (oneway motorway_link off-ramp from 100 end): 5.114 -> 5.118,52.102 (~30 deg)
+    //    - 104 (oneway service road rest-area branch from 100 end, <= 60 deg — must NOT split A2!)
     //    - 200 (two-way secondary road, oneway=false): 5.100,52.12 -> 5.114,52.12
     const tBuild = "2027-05-11T06:00:00.000Z";
     await sql`
@@ -156,10 +158,11 @@ describe("congestion irregularities, typical baselines, and corridors (end-to-en
         (101, 'nl', 'motorway', 'A2',        true, false, 100, ST_SetSRID(ST_GeomFromText('LINESTRING(5.114 52.100, 5.120 52.100)'), 4326), ${tBuild}),
         (102, 'nl', 'motorway', 'A2',        true, false, 100, ST_SetSRID(ST_GeomFromText('LINESTRING(5.120 52.100, 5.134 52.100)'), 4326), ${tBuild}),
         (103, 'nl', 'motorway_link', NULL,   true, false, 70,  ST_SetSRID(ST_GeomFromText('LINESTRING(5.114 52.100, 5.118 52.102)'), 4326), ${tBuild}),
+        (104, 'nl', 'service', NULL,         true, false, 30,  ST_SetSRID(ST_GeomFromText('LINESTRING(5.114 52.100, 5.118 52.099)'), 4326), ${tBuild}),
         (200, 'nl', 'secondary', 'N200',     false, false, 80, ST_SetSRID(ST_GeomFromText('LINESTRING(5.100 52.120, 5.114 52.120)'), 4326), ${tBuild})`;
 
     const built = await buildSegments(sql, () => tBuild);
-    expect(built.built).toBe(6); // 4 oneway + 2 directions for two-way 200
+    expect(built.built).toBe(7); // 5 oneway + 2 directions for two-way 200
     expect(built.adjacencyEdges).toBeGreaterThanOrEqual(3);
 
     const adj = await sql<
@@ -540,6 +543,40 @@ describe("congestion irregularities, typical baselines, and corridors (end-to-en
       expect(mvt102["congestion_trend"]).toBe("worsening");
       expect(mvt102["corridor_id"]).toBe("public:102:f");
 
+      // 7g. Sub-millisecond microsecond precision on speed_observed_at still matches
+      //     millisecond-precision evaluated_speed_at across HTTP and MVT!
+      await sql`
+        UPDATE conditions.segment_speed_public
+        SET speed_observed_at = speed_observed_at + interval '456 microseconds'
+        WHERE segment_id = '102:f'`;
+      const subMsCor = (await app.inject(`/segments/corridors.geojson?bbox=${BBOX}`)).json() as {
+        features: unknown[];
+      };
+      expect(subMsCor.features).toHaveLength(1);
+      const [subMsTile] = await sql<{ mvt: Buffer }[]>`
+        SELECT conditions.segment_flow(${TILE_Z}, ${TILE_X}, ${TILE_Y}, '{}'::json) AS mvt`;
+      const subMsMvt102 = mvtProperties(subMsTile!.mvt).find((p) => p["segment_id"] === "102:f")!;
+      expect(subMsMvt102["irregularity_level"]).not.toBeUndefined();
+      expect(subMsMvt102["corridor_id"]).toBe("public:102:f");
+
+      // 7h. Expired cause_valid_until masks irregularity_cause while keeping the speed anomaly visible!
+      await sql`
+        UPDATE conditions.segment_anomaly
+        SET cause_valid_until = now() - interval '1 minute'
+        WHERE segment_id = '102:f' AND scope = 'public'`;
+      const expiredCauseGeo = (await app.inject(`/segments.geojson?bbox=${BBOX}`)).json() as {
+        features: Array<{ properties: Record<string, unknown> }>;
+      };
+      const expCause102 = expiredCauseGeo.features.find(
+        (f) => f.properties["segment_id"] === "102:f",
+      )!.properties;
+      expect(expCause102["irregularity_level"]).not.toBeUndefined();
+      expect(expCause102["irregularity_cause"]).toBeUndefined();
+      await sql`
+        UPDATE conditions.segment_anomaly
+        SET cause_valid_until = '2027-05-11T10:00:00.000Z'
+        WHERE segment_id = '102:f' AND scope = 'public'`;
+
       // 8a. Partial post-sweep corridor revocation (NO sweep re-run!): revoke ONLY head source
       //     `public-sensor-head` (102:f). Corridor `public:102:f` must disappear AND surviving
       //     tail segment `100:f` must NOT leak stale `corridor_id: "public:102:f"` on HTTP or MVT!
@@ -768,6 +805,210 @@ describe("congestion irregularities, typical baselines, and corridors (end-to-en
       expect(seg401?.start_key).not.toBeNull();
     } finally {
       await upgradeDb.close();
+    }
+  }, 60_000);
+
+  it("enforces license-policy revocation, refuses non-public captured closures, and filters loadTypicalBaselineMap by subjectKeys", async () => {
+    const licDb = await createTestDatabase({ pool: { max: 3 } });
+    try {
+      const lSql = licDb.sql;
+      await syncSources(lSql, [
+        {
+          id: "cc-by-flow",
+          domain: "roads",
+          format: "datex2",
+          product: "flow",
+          tier: "authoritative",
+          country: "NL",
+          operator: "CC-BY Flow",
+          license: "CC-BY-4.0",
+          attribution: "CC-BY Flow",
+          restricted: false,
+          cadenceSec: 300,
+          freshnessWindowSec: 900,
+        },
+        {
+          id: "events-mixed",
+          domain: "roads",
+          format: "datex2",
+          product: "events",
+          tier: "authoritative",
+          country: "NL",
+          operator: "Events Mixed",
+          license: "CC0-1.0",
+          attribution: "Events Mixed",
+          restricted: false,
+          cadenceSec: 300,
+          freshnessWindowSec: 900,
+        },
+      ]);
+      const rId = "receipt-cc-by";
+      await lSql`
+        INSERT INTO conditions.contributor_receipt (id, version, contributors, provenance)
+        VALUES (
+          ${rId}, ${CONTRIBUTOR_RECEIPT_VERSION},
+          '[{"sourceId":"cc-by-flow","name":"CC-BY Flow"}]'::jsonb,
+          '{"sourceId":"cc-by-flow","attribution":{"provider":"CC-BY Flow","license":"CC-BY-4.0"},"upstream":[]}'::jsonb
+        )`;
+
+      const tBuild = "2027-05-11T06:00:00.000Z";
+      await lSql`
+        INSERT INTO conditions.osm_road (way_id, region, highway, ref, oneway, oneway_reversed, maxspeed_kph, geom, imported_at)
+        VALUES (501, 'nl', 'motorway', 'A2', true, false, 100,
+          ST_SetSRID(ST_GeomFromText('LINESTRING(5.100 52.100, 5.114 52.100)'), 4326), ${tBuild})`;
+      await buildSegments(lSql, () => tBuild);
+
+      const t0 = "2027-05-11T08:00:00.000Z";
+      await writeSiteReadings(
+        lSql,
+        "cc-by-flow",
+        [
+          {
+            site: "s1",
+            speed: 25,
+            at: t0,
+            geometry: { type: "Point", coordinates: [5.107, 52.1] },
+          },
+          {
+            site: "s2",
+            speed: 95,
+            at: t0,
+            geometry: { type: "Point", coordinates: [5.108, 52.1] },
+          },
+        ],
+        t0,
+      );
+      await lSql`
+        INSERT INTO conditions.sensor_segment (subject_key, segment_id, fraction, offset_m, matched_at)
+        VALUES (${siteKey("cc-by-flow", "s1")}, '501:f', 0.5, 0, ${t0})`;
+
+      const seriesRows = await lSql<{ series_id: number }[]>`
+        SELECT series_id FROM conditions.observation_latest WHERE property = 'traffic.speed' AND component_key IS NULL`;
+      for (const s of seriesRows) {
+        for (const day of ["2027-04-13", "2027-04-20", "2027-05-04"]) {
+          await lSql`
+            INSERT INTO conditions.observation_rollup_hourly
+              (series_id, hour_utc, min, max, mean, bins, counts, sample_count, contributor_receipt_ids, lineage_complete)
+            VALUES (${s.series_id}, ${`${day}T08:00:00.000Z`}::timestamptz,
+              101, 101, 101, ARRAY[50]::smallint[], ARRAY[10]::integer[], 10, ARRAY[${rId}], true)`;
+        }
+      }
+      await deriveSensorTypicalBaselines(lSql, () => "2027-05-11T09:00:00.000Z", {
+        windowDays: 35,
+      });
+
+      // loadTypicalBaselineMap filtered by subjectKeys returns only requested key!
+      const filtered = await loadTypicalBaselineMap(lSql, "cc-by-flow", new Date(t0), {
+        subjectKeys: [siteKey("cc-by-flow", "s1")],
+        windowDays: 35,
+      });
+      expect([...filtered.keys()]).toEqual([siteKey("cc-by-flow", "s1")]);
+
+      // Seed active anomaly (2 readings 5 min apart) + a closure whose captured license is PROPRIETARY!
+      await lSql`
+        INSERT INTO conditions.road_graph_state (singleton, generation, status, regions, highway_classes, pbf_provenance, imported_at, activated_at)
+        VALUES (true, 'gen-1', 'ready', '["nl"]'::jsonb, '["motorway"]'::jsonb, '{}'::jsonb, ${tBuild}, ${tBuild})
+        ON CONFLICT (singleton) DO UPDATE SET generation = 'gen-1'`;
+      const badSitId = "oc:situation:events-mixed:prop-closure";
+      await lSql`
+        INSERT INTO conditions.situation (
+          id, canonical_id, domain, kind, type, temporality, source_id, source_record_id,
+          origin, access_mode, privacy_class, instance_id, revision, recorded_at, content_hash,
+          fetched_at, expires_at, severity, certainty, planned, validity_status, routing_eligible, record
+        ) VALUES (
+          ${badSitId}, ${badSitId}, 'roads', 'closure', 'closure', 'live', 'events-mixed', 'prop-closure',
+          'feed', 'bulk', 'authoritative', 'test-inst', 1, ${t0}, 'hash-prop-closure',
+          ${t0}, '2027-05-11T10:00:00.000Z', 'major', 'observed', false, 'active', false,
+          ${lSql.json({
+            id: badSitId,
+            validity: {
+              status: "active",
+              start: "2027-05-11T07:00:00.000Z",
+              end: "2027-05-11T10:00:00.000Z",
+            },
+            provenance: {
+              sourceId: "events-mixed",
+              attribution: { provider: "Proprietary Closure", license: "PROPRIETARY" },
+              upstream: [],
+            },
+          })}
+        )`;
+      await lSql`
+        INSERT INTO conditions.situation_effect (
+          situation_id, effect_id, phase_id, kind, applicability_kind, normalization, compliance, value
+        ) VALUES (
+          ${badSitId}, 'eff-1', '', 'closure', 'all', 'complete', 'mandatory',
+          ${lSql.json({
+            id: "eff-1",
+            kind: "closure",
+            scope: "carriageway",
+            applicability: { kind: "all" },
+            normalization: "complete",
+            compliance: "mandatory",
+            actionStatus: "implemented",
+          })}
+        )`;
+      await lSql`
+        INSERT INTO conditions.record_binding (
+          record_class, record_id, effect_id, graph_generation, resolver_version, geom_hash,
+          status, direction_mode, record_revision, bound_at
+        ) VALUES (
+          'situation', ${badSitId}, '', 'gen-1', ${RESOLVER_VERSION}, 'hash-geom-501', 'exact', 'single', 1, ${t0}
+        )`;
+      await lSql`
+        INSERT INTO conditions.record_segment (
+          record_class, record_id, effect_id, seq, segment_id, way_id, dir, start_fraction, end_fraction
+        ) VALUES ('situation', ${badSitId}, '', 0, '501:f', 501, 'f', 0.0, 1.0)`;
+
+      for (const ts of ["2027-05-11T08:05:00.000Z", "2027-05-11T08:10:00.000Z"]) {
+        await writeSiteReadings(
+          lSql,
+          "cc-by-flow",
+          [
+            {
+              site: "s1",
+              speed: 25,
+              at: ts,
+              geometry: { type: "Point", coordinates: [5.107, 52.1] },
+            },
+          ],
+          ts,
+        );
+        await writeSensorObservations(lSql, () => ts);
+        await fuseSegmentSpeed(lSql, () => ts);
+        await propagateSegmentSpeed(lSql, () => ts);
+        await refreshSegmentAnomalies(lSql, () => ts, { windowDays: 35 });
+      }
+
+      // Public scope refuses the PROPRIETARY captured closure (stays 'unattributed'), while operator accepts it!
+      const [pubRow] = await lSql<{ irregularity_cause: string }[]>`
+        SELECT irregularity_cause FROM conditions.segment_anomaly WHERE segment_id = '501:f' AND scope = 'public'`;
+      const [opRow] = await lSql<{ irregularity_cause: string }[]>`
+        SELECT irregularity_cause FROM conditions.segment_anomaly WHERE segment_id = '501:f' AND scope = 'operator'`;
+      expect(pubRow?.irregularity_cause).toBe("unattributed");
+      expect(opRow?.irregularity_cause).toBe("closure_associated");
+
+      // Removing CC-BY-4.0 from public_license_policy revokes public visibility WITHOUT setting restricted!
+      await lSql`DELETE FROM conditions.public_license_policy WHERE license = 'CC-BY-4.0'`;
+      const afterPolicyRemoval = await loadTypicalBaselineMap(lSql, "cc-by-flow", new Date(t0), {
+        subjectKeys: [siteKey("cc-by-flow", "s1")],
+        windowDays: 35,
+      });
+      expect(afterPolicyRemoval.size).toBe(0);
+
+      const app = Fastify();
+      registerPublishRoutes(app, lSql, new FeedStatusStore(), REPO_CATALOG);
+      await app.ready();
+      try {
+        const irr = (await app.inject(`/segments/irregularities.geojson?bbox=${BBOX}`)).json() as {
+          features: unknown[];
+        };
+        expect(irr.features).toHaveLength(0);
+      } finally {
+        await app.close();
+      }
+    } finally {
+      await licDb.close();
     }
   }, 60_000);
 });

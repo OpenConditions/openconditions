@@ -98,11 +98,19 @@ export async function loadTypicalBaselineMap(
   sql: Sql,
   source: string,
   at: Date,
-  opts?: { holidayOverrides?: HolidayOverrides; windowDays?: number; minWindowDays?: number },
+  opts?: {
+    subjectKeys?: readonly string[];
+    holidayOverrides?: HolidayOverrides;
+    windowDays?: number;
+    minWindowDays?: number;
+  },
 ): Promise<Map<string, TypicalSiteBaseline>> {
   const windowDays = opts?.windowDays ?? rollupRetentionDaysFromEnv().hourly;
   const minWindowDays = opts?.minWindowDays ?? TYPICAL_MIN_WINDOW_DAYS;
   if (windowDays < minWindowDays) return new Map();
+
+  const filterKeys = opts?.subjectKeys ? [...new Set(opts.subjectKeys)] : null;
+  if (filterKeys !== null && filterKeys.length === 0) return new Map();
 
   const sites = await sql<
     {
@@ -134,7 +142,8 @@ export async function loadTypicalBaselineMap(
       AND l.property = 'traffic.speed'
       AND l.component_key IS NULL
       AND l.geom IS NOT NULL
-      AND NOT src.restricted`;
+      AND NOT src.restricted
+      ${filterKeys !== null ? sql`AND l.subject_key = ANY(${filterKeys}::text[])` : sql``}`;
   if (sites.length === 0) return new Map();
 
   const overrides =

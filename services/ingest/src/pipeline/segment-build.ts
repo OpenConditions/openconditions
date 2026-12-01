@@ -100,14 +100,17 @@ async function buildRegion(sql: Sql, region: string, now: () => string): Promise
  */
 export async function rebuildSegmentAdjacency(sql: Sql): Promise<number> {
   return sql.begin(async (tx) => {
-    await tx`TRUNCATE conditions.segment_adjacency`;
+    // Use DELETE rather than TRUNCATE so concurrent MVCC readers (such as the
+    // 5-minute anomaly sweep) keep reading the previous snapshot without
+    // blocking on an ACCESS EXCLUSIVE lock while the whole-graph join runs.
+    await tx`DELETE FROM conditions.segment_adjacency`;
     const rows = await tx`
       INSERT INTO conditions.segment_adjacency
         (from_segment_id, to_segment_id, is_link_transition, bearing_delta_deg, same_ref, same_highway)
       SELECT
         a.segment_id,
         b.segment_id,
-        ((a.highway LIKE '%_link') <> (b.highway LIKE '%_link')),
+        ((right(a.highway, 5) = '_link') <> (right(b.highway, 5) = '_link')),
         delta.deg,
         COALESCE(a.ref_tokens && b.ref_tokens, false),
         (a.highway = b.highway)

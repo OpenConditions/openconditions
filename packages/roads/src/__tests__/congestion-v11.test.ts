@@ -119,5 +119,27 @@ describe("congestion@1.1 same-source typical enrichment", () => {
       new Map([[siteKey, { speedP50Kph: 91.2, speedP25Kph: 76.1, holidayAdjusted: false }]]),
     );
     expect(low.situations[0]!["details"]).toEqual(high.situations[0]!["details"]);
+
+    // Minor live-speed jitter inside one 5 km/h bucket (44 vs 46 -> both 45 km/h)
+    // must keep identical irregularityLevel so situation revisions do not churn.
+    const liveLow = enrichCongestionWithTypicals(
+      enrichReadings(
+        feed,
+        makeFlowOutput(44),
+        new Map([[siteKey, { freeFlowKph: 100, method: "derived" }]]),
+      ),
+      new Map([[siteKey, { speedP50Kph: 90, speedP25Kph: 75, holidayAdjusted: false }]]),
+    );
+    const liveHigh = enrichCongestionWithTypicals(
+      enrichReadings(
+        feed,
+        makeFlowOutput(46),
+        new Map([[siteKey, { freeFlowKph: 100, method: "derived" }]]),
+      ),
+      new Map([[siteKey, { speedP50Kph: 90, speedP25Kph: 75, holidayAdjusted: false }]]),
+    );
+    expect(
+      (liveLow.situations[0]!["details"] as Record<string, unknown>)["irregularityLevel"],
+    ).toEqual((liveHigh.situations[0]!["details"] as Record<string, unknown>)["irregularityLevel"]);
   });
 });

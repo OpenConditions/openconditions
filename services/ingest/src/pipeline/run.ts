@@ -1598,15 +1598,26 @@ async function finishFlowPoll(
   // Isolated in its own try/catch so a failure never flips `baselinesLoaded` or
   // withholds queue clearance. Can be disabled via OPENCONDITIONS_CONGESTION_V11_EMIT=false
   // during staged federation upgrades.
-  if (
-    process.env.OPENCONDITIONS_CONGESTION_V11_EMIT !== "false" &&
-    output.situations.some((s) => s["kind"] === "congestion")
-  ) {
-    try {
-      const typicals = await loadTypicalBaselineMap(deps.sql, src.id, new Date(deps.now()));
-      if (typicals.size > 0) output = enrichCongestionWithTypicals(output, typicals);
-    } catch (err) {
-      console.warn(`[ingest] ${src.id}: typical-baseline enrichment failed:`, err);
+  if (process.env.OPENCONDITIONS_CONGESTION_V11_EMIT !== "false") {
+    const congestionSubjectKeys: string[] = [];
+    for (const s of output.situations) {
+      if (s["kind"] !== "congestion") continue;
+      const derivedFrom = (s["details"] as Record<string, unknown> | undefined)?.["derivedFrom"] as
+        | { class?: string; id?: string }
+        | undefined;
+      if (derivedFrom?.class === "feature" && typeof derivedFrom.id === "string") {
+        congestionSubjectKeys.push(`feature:${derivedFrom.id}`);
+      }
+    }
+    if (congestionSubjectKeys.length > 0) {
+      try {
+        const typicals = await loadTypicalBaselineMap(deps.sql, src.id, new Date(deps.now()), {
+          subjectKeys: congestionSubjectKeys,
+        });
+        if (typicals.size > 0) output = enrichCongestionWithTypicals(output, typicals);
+      } catch (err) {
+        console.warn(`[ingest] ${src.id}: typical-baseline enrichment failed:`, err);
+      }
     }
   }
   if (output.observations.length === 0 && mayBeEmpty) {

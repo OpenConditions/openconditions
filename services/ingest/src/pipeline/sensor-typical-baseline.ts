@@ -426,18 +426,21 @@ export async function deriveSensorTypicalBaselines(
     }
 
     // Prune baseline rows for sites that have vanished from observation_latest
-    // or moved into a fractional-hour timezone.
+    // or moved into a fractional-hour timezone. Skip pruning when `sites` is
+    // empty so a transient empty read cannot wipe all derived baselines.
     const activeList = [...activeSubjectKeys];
-    const pruned =
-      activeList.length > 0
-        ? await lockConn<{ subject_key: string }[]>`
-            DELETE FROM conditions.sensor_typical_baseline b
-            WHERE NOT (b.subject_key = ANY(${activeList}::text[]))
-            RETURNING b.subject_key`
-        : await lockConn<{ subject_key: string }[]>`
-            DELETE FROM conditions.sensor_typical_baseline
-            RETURNING subject_key`;
-    deleted += pruned.length;
+    if (sites.length > 0) {
+      const pruned =
+        activeList.length > 0
+          ? await lockConn<{ subject_key: string }[]>`
+              DELETE FROM conditions.sensor_typical_baseline b
+              WHERE NOT (b.subject_key = ANY(${activeList}::text[]))
+              RETURNING b.subject_key`
+          : await lockConn<{ subject_key: string }[]>`
+              DELETE FROM conditions.sensor_typical_baseline
+              RETURNING subject_key`;
+      deleted += pruned.length;
+    }
 
     return {
       upserted,

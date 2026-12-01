@@ -172,7 +172,8 @@ SET search_path = pg_catalog, pg_temp AS $$
           ca.evaluated_speed_digest IS NOT NULL
           AND (
             csp.speed_reading_digest IS DISTINCT FROM ca.evaluated_speed_digest
-            OR csp.speed_observed_at IS DISTINCT FROM ca.evaluated_speed_at
+            OR pg_catalog.date_trunc('milliseconds', csp.speed_observed_at)
+              IS DISTINCT FROM pg_catalog.date_trunc('milliseconds', ca.evaluated_speed_at)
           )
         )
    )
@@ -269,7 +270,8 @@ BEGIN
        a.evaluated_speed_digest IS NULL
        OR (
          sp.speed_reading_digest = a.evaluated_speed_digest
-         AND sp.speed_observed_at = a.evaluated_speed_at
+         AND pg_catalog.date_trunc('milliseconds', sp.speed_observed_at)
+           = pg_catalog.date_trunc('milliseconds', a.evaluated_speed_at)
        )
      )
   ) t WHERE t.geom IS NOT NULL;
