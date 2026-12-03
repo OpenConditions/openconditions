@@ -850,6 +850,46 @@
       "$schema": "../schema/roads.schema.json",
       "feeds": [
         {
+          "subdivision": "nw",
+          "operator": "sevas",
+          "product": "conditions",
+          "name": "SEVAS NRW weight, height and truck-access restrictions",
+          "format": "sevas",
+          "tier": "authoritative",
+          "endpoints": {
+            "main": {
+              "url": "https://sevas.nrw.de/osm/sevas?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=ms:restriktionen_segmente&COUNT=100000&SRSNAME=urn:ogc:def:crs:EPSG::4326",
+              "cadenceSec": 21600,
+              "timeoutSec": 120
+            }
+          },
+          "snapshot": {
+            "completeness": "complete"
+          },
+          "freshnessWindowSec": 172800,
+          "acquisitionLimits": {
+            "requests": 1,
+            "bytes": 134217728,
+            "deadlineSec": 180
+          },
+          "license": "DL-DE-ZERO-2.0",
+          "licenseUrl": "https://www.govdata.de/dl-de/zero-2-0",
+          "attribution": "NRW.Mobidrom / SEVAS",
+          "terms": {
+            "url": "https://open.nrw/dataset/sevas___daten_zur_navigation_von_lkw_ab_3_5_tonnen_1580828998",
+            "reviewedAt": "2026-11-27",
+            "note": "The official Open.NRW dataset explicitly licenses the SEVAS WFS distribution under Datenlizenz Deutschland – Zero – Version 2.0. Corroborating distribution metadata: https://www.mobilitaetsdaten.nrw/api/ckan/de/dataset/sevas-nrw. Native parser scope: signs 253, 262 and 265; other source members are accounted separately. Six-hour polling and 48-hour retrieval freshness are operator choices; see docs/sevas.md."
+          },
+          "privacyUrl": "https://sevas.nrw.de/datenschutz",
+          "homepage": "https://sevas.nrw.de",
+          "coverage": {
+            "countries": [
+              "DE-NW"
+            ]
+          },
+          "timezone": "Europe/Berlin"
+        },
+        {
           "operator": "autobahn",
           "product": "events",
           "name": "Autobahn GmbH (Germany)",
@@ -7114,6 +7154,75 @@
       },
       "cadenceSec": 600,
       "country": "CA"
+    },
+    {
+      "subdivision": "nw",
+      "operator": "sevas",
+      "product": "conditions",
+      "name": "SEVAS NRW weight, height and truck-access restrictions",
+      "format": "sevas",
+      "tier": "authoritative",
+      "endpoints": {
+        "main": {
+          "url": "https://sevas.nrw.de/osm/sevas?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=ms:restriktionen_segmente&COUNT=100000&SRSNAME=urn:ogc:def:crs:EPSG::4326",
+          "cadenceSec": 21600,
+          "timeoutSec": 120
+        }
+      },
+      "snapshot": {
+        "completeness": "complete"
+      },
+      "freshnessWindowSec": 172800,
+      "acquisitionLimits": {
+        "requests": 1,
+        "bytes": 134217728,
+        "deadlineSec": 180
+      },
+      "license": "DL-DE-ZERO-2.0",
+      "licenseUrl": "https://www.govdata.de/dl-de/zero-2-0",
+      "attribution": "NRW.Mobidrom / SEVAS",
+      "terms": {
+        "url": "https://open.nrw/dataset/sevas___daten_zur_navigation_von_lkw_ab_3_5_tonnen_1580828998",
+        "reviewedAt": "2026-11-27",
+        "note": "The official Open.NRW dataset explicitly licenses the SEVAS WFS distribution under Datenlizenz Deutschland – Zero – Version 2.0. Corroborating distribution metadata: https://www.mobilitaetsdaten.nrw/api/ckan/de/dataset/sevas-nrw. Native parser scope: signs 253, 262 and 265; other source members are accounted separately. Six-hour polling and 48-hour retrieval freshness are operator choices; see docs/sevas.md."
+      },
+      "privacyUrl": "https://sevas.nrw.de/datenschutz",
+      "homepage": "https://sevas.nrw.de",
+      "coverage": {
+        "countries": [
+          "DE-NW"
+        ]
+      },
+      "timezone": "Europe/Berlin",
+      "id": "de-nw-sevas-conditions",
+      "domain": "roads",
+      "region": "de",
+      "file": "feeds/roads/de.jsonc",
+      "maintainers": [],
+      "rights": {
+        "display": true,
+        "redistribution": true,
+        "derivedRedistribution": true,
+        "commercialUse": true,
+        "attributionRequired": false,
+        "changeNotice": false,
+        "retention": true,
+        "shareAlike": false
+      },
+      "evidence": {
+        "url": "https://open.nrw/dataset/sevas___daten_zur_navigation_von_lkw_ab_3_5_tonnen_1580828998",
+        "reviewedAt": "2026-11-27"
+      },
+      "permissions": {
+        "display": "yes",
+        "redistribute": "yes",
+        "derive": "yes",
+        "retain": "yes",
+        "commercial": "yes"
+      },
+      "restricted": false,
+      "cadenceSec": 21600,
+      "country": "DE"
     },
     {
       "operator": "autobahn",
@@ -20049,201 +20158,6 @@
     {
       "operator": "autobahn",
       "product": "events",
-      "name": "Autobahn A113 — warning",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A113/services/warning",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a113-warning-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "retention": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "DE",
-      "qualifier": "a113-warning",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a113-warning-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
-      "name": "Autobahn A113 — closure",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A113/services/closure",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a113-closure-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "retention": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "DE",
-      "qualifier": "a113-closure",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a113-closure-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
-      "name": "Autobahn A113 — roadworks",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A113/services/roadworks",
-          "cadenceSec": 900
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a113-roadworks-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "retention": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 900,
-      "country": "DE",
-      "qualifier": "a113-roadworks",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a113-roadworks-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
       "name": "Autobahn A115 — warning",
       "format": "autobahn",
       "tier": "authoritative",
@@ -23949,201 +23863,6 @@
     {
       "operator": "autobahn",
       "product": "events",
-      "name": "Autobahn A524 — warning",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A524/services/warning",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a524-warning-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "retention": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "DE",
-      "qualifier": "a524-warning",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a524-warning-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
-      "name": "Autobahn A524 — closure",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A524/services/closure",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a524-closure-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "retention": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "DE",
-      "qualifier": "a524-closure",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a524-closure-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
-      "name": "Autobahn A524 — roadworks",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A524/services/roadworks",
-          "cadenceSec": 900
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a524-roadworks-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "retention": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 900,
-      "country": "DE",
-      "qualifier": "a524-roadworks",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a524-roadworks-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
       "name": "Autobahn A535 — warning",
       "format": "autobahn",
       "tier": "authoritative",
@@ -24924,201 +24643,6 @@
     {
       "operator": "autobahn",
       "product": "events",
-      "name": "Autobahn A559 — warning",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A559/services/warning",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a559-warning-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "retention": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "DE",
-      "qualifier": "a559-warning",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a559-warning-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
-      "name": "Autobahn A559 — closure",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A559/services/closure",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a559-closure-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "retention": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "DE",
-      "qualifier": "a559-closure",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a559-closure-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
-      "name": "Autobahn A559 — roadworks",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A559/services/roadworks",
-          "cadenceSec": 900
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a559-roadworks-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "retention": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 900,
-      "country": "DE",
-      "qualifier": "a559-roadworks",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a559-roadworks-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
       "name": "Autobahn A560 — warning",
       "format": "autobahn",
       "tier": "authoritative",
@@ -25894,201 +25418,6 @@
       "policyIds": [
         "de-autobahn-events",
         "de-autobahn-a571-roadworks-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
-      "name": "Autobahn A602 — warning",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A602/services/warning",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a602-warning-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "retention": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "DE",
-      "qualifier": "a602-warning",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a602-warning-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
-      "name": "Autobahn A602 — closure",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A602/services/closure",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a602-closure-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "retention": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "DE",
-      "qualifier": "a602-closure",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a602-closure-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
-      "name": "Autobahn A602 — roadworks",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A602/services/roadworks",
-          "cadenceSec": 900
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a602-roadworks-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "retention": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 900,
-      "country": "DE",
-      "qualifier": "a602-roadworks",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a602-roadworks-events"
       ]
     },
     {
@@ -28234,201 +27563,6 @@
       "policyIds": [
         "de-autobahn-events",
         "de-autobahn-a671-roadworks-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
-      "name": "Autobahn A861 — warning",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A861/services/warning",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a861-warning-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "retention": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "DE",
-      "qualifier": "a861-warning",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a861-warning-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
-      "name": "Autobahn A861 — closure",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A861/services/closure",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a861-closure-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "retention": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "DE",
-      "qualifier": "a861-closure",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a861-closure-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
-      "name": "Autobahn A861 — roadworks",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A861/services/roadworks",
-          "cadenceSec": 900
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a861-roadworks-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "retention": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 900,
-      "country": "DE",
-      "qualifier": "a861-roadworks",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a861-roadworks-events"
       ]
     },
     {
@@ -37224,84 +36358,6 @@
     {
       "operator": "wzdx",
       "product": "events",
-      "name": "WZDx — New York DOT (new york)",
-      "format": "wzdx",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://511ny.org/api/wzdx",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "NOASSERTION",
-      "attribution": "New York DOT",
-      "attributionPolicy": {
-        "placement": "visible",
-        "surfaces": [
-          "map",
-          "content",
-          "image"
-        ],
-        "basis": "unresolved",
-        "reviewedAt": "2026-10-14",
-        "evidenceUrls": [
-          "https://datahub.transportation.gov/resource/69qe-yiui.json",
-          "https://github.com/usdot-jpo-ode/wzdx"
-        ],
-        "reason": "Exact source rights/placement remain unresolved; generic licence label is not collapse permission"
-      },
-      "terms": {
-        "note": "WZDx registry metadata (no dataset grant verified)"
-      },
-      "privacyUrl": "https://www.transportation.gov/privacy",
-      "homepage": "https://datahub.transportation.gov",
-      "id": "us-wzdx-159a484f7bdf80b1-events",
-      "domain": "roads",
-      "region": "us",
-      "file": "feeds/roads/us.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": null,
-        "redistribution": null,
-        "derivedRedistribution": null,
-        "commercialUse": null,
-        "attributionRequired": null,
-        "changeNotice": null,
-        "retention": null,
-        "shareAlike": false
-      },
-      "evidence": null,
-      "permissions": {
-        "display": "unknown",
-        "redistribute": "unknown",
-        "derive": "unknown",
-        "retain": "unknown",
-        "commercial": "unknown"
-      },
-      "restricted": true,
-      "coverage": {
-        "countries": [
-          "US"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "US",
-      "qualifier": "159a484f7bdf80b1",
-      "snapshot": {
-        "completeness": "complete",
-        "recordsPath": "features"
-      },
-      "selectionState": "discovered",
-      "parentSourceId": "us-wzdx-events",
-      "policyIds": [
-        "us-wzdx-events",
-        "us-wzdx-159a484f7bdf80b1-events"
-      ]
-    },
-    {
-      "operator": "wzdx",
-      "product": "events",
       "name": "WZDx — Washington State DOT (washington)",
       "format": "wzdx",
       "tier": "authoritative",
@@ -37458,84 +36514,6 @@
     {
       "operator": "wzdx",
       "product": "events",
-      "name": "WZDx — New Jersey Institute of Technology (new jersey)",
-      "format": "wzdx",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://smartworkzones.njit.edu/nj/wzdx",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "NOASSERTION",
-      "attribution": "New Jersey Institute of Technology",
-      "attributionPolicy": {
-        "placement": "visible",
-        "surfaces": [
-          "map",
-          "content",
-          "image"
-        ],
-        "basis": "unresolved",
-        "reviewedAt": "2026-10-14",
-        "evidenceUrls": [
-          "https://datahub.transportation.gov/resource/69qe-yiui.json",
-          "https://github.com/usdot-jpo-ode/wzdx"
-        ],
-        "reason": "Exact source rights/placement remain unresolved; generic licence label is not collapse permission"
-      },
-      "terms": {
-        "note": "WZDx registry metadata (no dataset grant verified)"
-      },
-      "privacyUrl": "https://www.transportation.gov/privacy",
-      "homepage": "https://datahub.transportation.gov",
-      "id": "us-wzdx-e59bcc8615abf686-events",
-      "domain": "roads",
-      "region": "us",
-      "file": "feeds/roads/us.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": null,
-        "redistribution": null,
-        "derivedRedistribution": null,
-        "commercialUse": null,
-        "attributionRequired": null,
-        "changeNotice": null,
-        "retention": null,
-        "shareAlike": false
-      },
-      "evidence": null,
-      "permissions": {
-        "display": "unknown",
-        "redistribute": "unknown",
-        "derive": "unknown",
-        "retain": "unknown",
-        "commercial": "unknown"
-      },
-      "restricted": true,
-      "coverage": {
-        "countries": [
-          "US"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "US",
-      "qualifier": "e59bcc8615abf686",
-      "snapshot": {
-        "completeness": "complete",
-        "recordsPath": "features"
-      },
-      "selectionState": "discovered",
-      "parentSourceId": "us-wzdx-events",
-      "policyIds": [
-        "us-wzdx-events",
-        "us-wzdx-e59bcc8615abf686-events"
-      ]
-    },
-    {
-      "operator": "wzdx",
-      "product": "events",
       "name": "WZDx — Kentucky Transportation Cabinet (kentucky)",
       "format": "wzdx",
       "tier": "authoritative",
@@ -37609,6 +36587,84 @@
       "policyIds": [
         "us-wzdx-events",
         "us-wzdx-d16873081377dbe4-events"
+      ]
+    },
+    {
+      "operator": "wzdx",
+      "product": "events",
+      "name": "WZDx — New Jersey Institute of Technology (new jersey)",
+      "format": "wzdx",
+      "tier": "authoritative",
+      "endpoints": {
+        "main": {
+          "url": "https://smartworkzones.njit.edu/nj/wzdx",
+          "cadenceSec": 300
+        }
+      },
+      "freshnessWindowSec": 900,
+      "license": "NOASSERTION",
+      "attribution": "New Jersey Institute of Technology",
+      "attributionPolicy": {
+        "placement": "visible",
+        "surfaces": [
+          "map",
+          "content",
+          "image"
+        ],
+        "basis": "unresolved",
+        "reviewedAt": "2026-10-14",
+        "evidenceUrls": [
+          "https://datahub.transportation.gov/resource/69qe-yiui.json",
+          "https://github.com/usdot-jpo-ode/wzdx"
+        ],
+        "reason": "Exact source rights/placement remain unresolved; generic licence label is not collapse permission"
+      },
+      "terms": {
+        "note": "WZDx registry metadata (no dataset grant verified)"
+      },
+      "privacyUrl": "https://www.transportation.gov/privacy",
+      "homepage": "https://datahub.transportation.gov",
+      "id": "us-wzdx-e59bcc8615abf686-events",
+      "domain": "roads",
+      "region": "us",
+      "file": "feeds/roads/us.jsonc",
+      "maintainers": [],
+      "rights": {
+        "display": null,
+        "redistribution": null,
+        "derivedRedistribution": null,
+        "commercialUse": null,
+        "attributionRequired": null,
+        "changeNotice": null,
+        "retention": null,
+        "shareAlike": false
+      },
+      "evidence": null,
+      "permissions": {
+        "display": "unknown",
+        "redistribute": "unknown",
+        "derive": "unknown",
+        "retain": "unknown",
+        "commercial": "unknown"
+      },
+      "restricted": true,
+      "coverage": {
+        "countries": [
+          "US"
+        ]
+      },
+      "cadenceSec": 300,
+      "country": "US",
+      "qualifier": "e59bcc8615abf686",
+      "snapshot": {
+        "completeness": "complete",
+        "recordsPath": "features"
+      },
+      "selectionState": "discovered",
+      "parentSourceId": "us-wzdx-events",
+      "policyIds": [
+        "us-wzdx-events",
+        "us-wzdx-e59bcc8615abf686-events"
       ]
     },
     {
