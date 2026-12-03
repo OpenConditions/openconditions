@@ -180,26 +180,6 @@
     "selectionState": "discovered"
   },
   {
-    "qualifier": "159a484f7bdf80b1",
-    "name": "WZDx — New York DOT (new york)",
-    "endpoints": {
-      "main": {
-        "url": "https://511ny.org/api/wzdx",
-        "cadenceSec": 300
-      }
-    },
-    "snapshot": {
-      "completeness": "complete",
-      "recordsPath": "features"
-    },
-    "license": "NOASSERTION",
-    "attribution": "New York DOT",
-    "terms": {
-      "note": "WZDx registry metadata (no dataset grant verified)"
-    },
-    "selectionState": "discovered"
-  },
-  {
     "qualifier": "3586d042d6855f24",
     "name": "WZDx — Washington State DOT (washington)",
     "endpoints": {
@@ -240,26 +220,6 @@
     "selectionState": "discovered"
   },
   {
-    "qualifier": "e59bcc8615abf686",
-    "name": "WZDx — New Jersey Institute of Technology (new jersey)",
-    "endpoints": {
-      "main": {
-        "url": "https://smartworkzones.njit.edu/nj/wzdx",
-        "cadenceSec": 300
-      }
-    },
-    "snapshot": {
-      "completeness": "complete",
-      "recordsPath": "features"
-    },
-    "license": "NOASSERTION",
-    "attribution": "New Jersey Institute of Technology",
-    "terms": {
-      "note": "WZDx registry metadata (no dataset grant verified)"
-    },
-    "selectionState": "discovered"
-  },
-  {
     "qualifier": "d16873081377dbe4",
     "name": "WZDx — Kentucky Transportation Cabinet (kentucky)",
     "endpoints": {
@@ -274,6 +234,26 @@
     },
     "license": "NOASSERTION",
     "attribution": "Kentucky Transportation Cabinet",
+    "terms": {
+      "note": "WZDx registry metadata (no dataset grant verified)"
+    },
+    "selectionState": "discovered"
+  },
+  {
+    "qualifier": "e59bcc8615abf686",
+    "name": "WZDx — New Jersey Institute of Technology (new jersey)",
+    "endpoints": {
+      "main": {
+        "url": "https://smartworkzones.njit.edu/nj/wzdx",
+        "cadenceSec": 300
+      }
+    },
+    "snapshot": {
+      "completeness": "complete",
+      "recordsPath": "features"
+    },
+    "license": "NOASSERTION",
+    "attribution": "New Jersey Institute of Technology",
     "terms": {
       "note": "WZDx registry metadata (no dataset grant verified)"
     },
