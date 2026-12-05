@@ -123,6 +123,9 @@ it("pins every portable dependency the reviewed contract lists", () => {
     "esbuild",
     "typescript",
   ]);
+  expect(pinned.filter(([, pin]) => !pin.treeSha256).map(([name]) => name)).toEqual([
+    "@esbuild/linux-x64",
+  ]);
   const packages = Object.values(contract.packages) as { version: string; archiveSha256: string }[];
   expect(packages.length).toBeGreaterThan(0);
   for (const pin of packages) expect(pin.archiveSha256).toMatch(/^[a-f0-9]{64}$/);
@@ -174,17 +177,54 @@ it("derives the dependency pins from the installed CLI manifest and its platform
   });
   expect(installed["@tool/this-host"]).toEqual({ version: "2.0.0" });
   expect(dependencyPinMismatch(structuredClone(installed), installed)).toBeUndefined();
-  for (const pins of [
-    { ...installed, lib: { ...installed.lib, treeSha256: "0".repeat(64) } },
-    { ...installed, lib: { ...installed.lib, version: "1.1.0" } },
-    { ...installed, "@tool/this-host": { version: "1.9.0" } },
-    { lib: installed.lib, tool: installed.tool },
-    { ...installed, extra: { version: "1.0.0", treeSha256: "0".repeat(64) } },
-  ]) {
+  for (const [pins, expectedDiffers] of [
+    [{ ...installed, lib: { ...installed.lib, treeSha256: "0".repeat(64) } }, ["lib"]],
+    [{ ...installed, lib: { ...installed.lib, version: "1.1.0" } }, ["lib"]],
+    [{ ...installed, "@tool/this-host": { version: "1.9.0" } }, ["@tool/this-host"]],
+    [{ lib: installed.lib, tool: installed.tool }, ["@tool/this-host"]],
+    [{ ...installed, extra: { version: "1.0.0", treeSha256: "0".repeat(64) } }, ["extra"]],
+  ] as const) {
     const message = dependencyPinMismatch(pins, installed);
     expect(message).toMatch(/^Resolved portable dependencies differ from reviewed pins: /);
-    expect(JSON.parse(message.slice(message.indexOf("{")))).toEqual(installed);
+    expect(JSON.parse(message.slice(message.indexOf("{")))).toEqual({
+      differs: expectedDiffers,
+      dependencies: installed,
+    });
   }
+});
+it("refuses portable dependencies that are missing or resolve outside the owned consumer", async () => {
+  const { installedDependencies } = await import(
+    new URL("../validate-product-manifests.mjs", import.meta.url).href
+  );
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "oc-dependency-boundary-")));
+  owned.push(dir);
+  const put = (path: string, text: string) => {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  };
+  put(
+    "consumer/node_modules/cli/package.json",
+    JSON.stringify({ name: "cli", version: "0.1.0", dependencies: { escaped: "^1.0.0" } }),
+  );
+  put("consumer/node_modules/cli/dist/cli.js", "");
+  put("node_modules/escaped/package.json", JSON.stringify({ name: "escaped", version: "1.0.0" }));
+  expect(() =>
+    installedDependencies(
+      join(dir, "consumer/node_modules/cli/dist/cli.js"),
+      join(dir, "consumer"),
+    ),
+  ).toThrow("Portable dependency escaped resolves outside the owned consumer");
+
+  put(
+    "consumer/node_modules/cli/package.json",
+    JSON.stringify({ name: "cli", version: "0.1.0", dependencies: { "missing-dep": "^1.0.0" } }),
+  );
+  expect(() =>
+    installedDependencies(
+      join(dir, "consumer/node_modules/cli/dist/cli.js"),
+      join(dir, "consumer"),
+    ),
+  ).toThrow("Portable dependency missing-dep is not installed");
 });
 it("native preparation CLI rejects non-workflow contexts before token or provider access", () => {
   const r = spawnSync("python3", ["scripts/prepare-product-release.py"], {

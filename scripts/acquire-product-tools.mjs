@@ -1,6 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,24 +53,48 @@ export function ledgerPackages(ledger, pins) {
     file: name.replace(/^@/, "").replace("/", "-") + ".tgz",
   }));
 }
-// One message lists every built value in the contract's shape, so a single run fills all pins.
+// One message lists differing pins and every built value in the contract's shape, so a single run fills all pins.
 export function pinMismatch(pins, built) {
   const same = (pin, value) =>
-    pin?.version === value.version && pin?.archiveSha256 === value.archiveSha256;
-  if (
-    same(pins.portable, built.portable) &&
-    pins.admission.entrySha256 === built.admission &&
-    Object.entries(built.packages).every(([name, value]) => same(pins.packages[name], value))
-  )
-    return undefined;
+    Boolean(pin && value) &&
+    pin.version === value.version &&
+    pin.archiveSha256 === value.archiveSha256;
+  const differs = [];
+  if (!same(pins.portable, built.portable)) differs.push("portable");
+  if (pins.admission?.entrySha256 !== built.admission?.entrySha256)
+    differs.push("admission.entrySha256");
+  const packageNames = new Set([
+    ...Object.keys(pins.packages ?? {}),
+    ...Object.keys(built.packages ?? {}),
+  ]);
+  for (const name of [...packageNames].sort()) {
+    if (!same(pins.packages?.[name], built.packages?.[name])) differs.push(name);
+  }
+  if (differs.length === 0) return undefined;
   return (
     "Built OpenMapX bytes differ from reviewed pins: " +
     JSON.stringify({
-      tarball: built.portable,
+      differs,
+      portable: built.portable,
       admission: built.admission,
       packages: built.packages,
     })
   );
+}
+export function tarballVersion(archivePath) {
+  const manifest = execFileSync("tar", ["-xzOf", archivePath, "package/package.json"], {
+    encoding: "utf8",
+    maxBuffer: 1024 * 1024,
+  });
+  return JSON.parse(manifest).version;
+}
+export function writeRejectedArchives(rejected, tarball, bundle, packed, packages) {
+  rmSync(rejected, { recursive: true, force: true });
+  mkdirSync(join(rejected, "sdk"), { recursive: true });
+  copyFileSync(tarball, join(rejected, "portable.tgz"));
+  copyFileSync(bundle, join(rejected, "admission.mjs"));
+  for (const item of packages)
+    copyFileSync(join(packed, item.file), join(rejected, "sdk", item.file));
 }
 export function acquireProductTools(output, cachedRepository) {
   const scratch = mkdtempSync(join(tmpdir(), "oc-contract-build-"));
@@ -105,8 +137,10 @@ export function acquireProductTools(output, cachedRepository) {
       PNPM_HOME: process.env.PNPM_HOME,
     });
     run(manager, ["install", "--frozen-lockfile", "--ignore-scripts"], source);
+    const cliPacked = join(packed, "cli");
+    mkdirSync(cliPacked);
     run(manager, ["run", "build"], pkg);
-    run(manager, ["pack", "--ignore-scripts", "--pack-destination", packed], pkg);
+    run(manager, ["pack", "--ignore-scripts", "--pack-destination", cliPacked], pkg);
     run(
       process.execPath,
       [
@@ -120,34 +154,31 @@ export function acquireProductTools(output, cachedRepository) {
     // and drops the private workspace dependencies from the packed manifest.
     for (const item of packages)
       run(manager, ["--filter", item.name, "pack", "--out", join(packed, item.file)], source);
-    const versionOf = (directory) =>
-      JSON.parse(readFileSync(join(source, directory, "package.json"), "utf8")).version;
-    const version = versionOf("packages/extension-cli");
-    // pnpm names the archive after the version it packed; a version other than the pin is
-    // reported with the other built values instead of failing on a missing file.
-    const tarball = join(packed, `openmapx-extension-cli-${version}.tgz`),
+    const cliArchives = readdirSync(cliPacked).filter((name) => name.endsWith(".tgz"));
+    if (cliArchives.length !== 1)
+      throw Error(`Expected one packed CLI archive, found ${cliArchives.length}`);
+    const tarball = join(cliPacked, cliArchives[0]),
       bundle = join(packed, "community-manifest.js");
     const built = {
-      portable: { version, archiveSha256: sha(readFileSync(tarball)) },
-      admission: sha(readFileSync(bundle)),
+      portable: { version: tarballVersion(tarball), archiveSha256: sha(readFileSync(tarball)) },
+      admission: { entrySha256: sha(readFileSync(bundle)) },
       packages: Object.fromEntries(
-        packages.map((item) => [
-          item.name,
-          {
-            version: versionOf(item.directory),
-            archiveSha256: sha(readFileSync(join(packed, item.file))),
-          },
-        ]),
+        packages.map((item) => {
+          const archivePath = join(packed, item.file);
+          return [
+            item.name,
+            {
+              version: tarballVersion(archivePath),
+              archiveSha256: sha(readFileSync(archivePath)),
+            },
+          ];
+        }),
       ),
     };
     const mismatch = pinMismatch(contract, built);
     if (mismatch) {
       const rejected = output + ".rejected";
-      mkdirSync(join(rejected, "sdk"), { recursive: true });
-      copyFileSync(tarball, join(rejected, "portable.tgz"));
-      copyFileSync(bundle, join(rejected, "admission.mjs"));
-      for (const item of packages)
-        copyFileSync(join(packed, item.file), join(rejected, "sdk", item.file));
+      writeRejectedArchives(rejected, tarball, bundle, packed, packages);
       throw Error(`${mismatch} Built archives: ${rejected}`);
     }
     mkdirSync(output);

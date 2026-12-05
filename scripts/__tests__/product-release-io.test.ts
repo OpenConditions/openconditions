@@ -1,10 +1,20 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { run } from "./docker-context-fixtures.js";
 import { setupRelease } from "./product-release-fixtures.js";
 
-const { ledgerPackages, pinMismatch } = await import(
+const { ledgerPackages, pinMismatch, tarballVersion, writeRejectedArchives } = await import(
   new URL("../acquire-product-tools.mjs", import.meta.url).href
 );
 
@@ -49,19 +59,23 @@ describe("OpenMapX public packages", () => {
   const hex = (digit: string) => digit.repeat(64);
   const built = {
     portable: { version: "0.1.0", archiveSha256: hex("a") },
-    admission: hex("b"),
+    admission: { entrySha256: hex("b") },
     packages: Object.fromEntries(
       sdkNames.map((name, i) => [name, { version: "1.0.0", archiveSha256: hex(String(i)) }]),
     ),
   };
   const pins = {
     portable: { name: cli, ...built.portable },
-    admission: { entrySha256: built.admission },
+    admission: { ...built.admission },
     packages: built.packages,
   };
   const withAlteredPin = (name: string) => ({
     ...pins,
     packages: { ...pins.packages, [name]: { version: "1.0.0", archiveSha256: hex("f") } },
+  });
+  const owned: string[] = [];
+  afterEach(() => {
+    for (const p of owned.splice(0)) rmSync(p, { recursive: true, force: true });
   });
 
   it("packs every ledger package of the pinned commit beside the CLI", () => {
@@ -81,35 +95,55 @@ describe("OpenMapX public packages", () => {
     ]);
   });
 
-  it("names every built hash when a pin differs", () => {
+  it("names every built hash and differing pin when a pin differs", () => {
     expect(pinMismatch(pins, built)).toBeUndefined();
     const message = pinMismatch(withAlteredPin("@openmapx/web-sdk"), built);
     expect(message).toMatch(
       /^Built OpenMapX bytes differ from reviewed pins: .*"@openmapx\/web-sdk":\{"version":"1\.0\.0","archiveSha256":"2{64}"\}/,
     );
     expect(JSON.parse(message.slice(message.indexOf("{")))).toEqual({
-      tarball: built.portable,
+      differs: ["@openmapx/web-sdk"],
+      portable: built.portable,
       admission: built.admission,
       packages: built.packages,
     });
   });
 
-  it("refuses built bytes whose CLI version, admission entry or package version differs", () => {
-    for (const reviewed of [
-      { ...pins, portable: { ...pins.portable, version: "0.2.0" } },
-      { ...pins, admission: { entrySha256: hex("e") } },
-      {
-        ...pins,
-        packages: {
-          ...pins.packages,
-          "@openmapx/web-sdk": { ...built.packages["@openmapx/web-sdk"], version: "1.0.1" },
+  it("refuses built bytes whose CLI version, archive hash, admission entry, package version or package set differs", () => {
+    const { "@openmapx/integration-sdk": _, ...withoutIntegrationSdk } = pins.packages;
+    for (const [reviewed, expectedDiffers] of [
+      [{ ...pins, portable: { ...pins.portable, version: "0.2.0" } }, ["portable"]],
+      [{ ...pins, portable: { ...pins.portable, archiveSha256: hex("d") } }, ["portable"]],
+      [{ ...pins, admission: { entrySha256: hex("e") } }, ["admission.entrySha256"]],
+      [
+        {
+          ...pins,
+          packages: {
+            ...pins.packages,
+            "@openmapx/web-sdk": { ...built.packages["@openmapx/web-sdk"], version: "1.0.1" },
+          },
         },
-      },
-    ])
-      expect(pinMismatch(reviewed, built)).toMatch(/^Built OpenMapX bytes differ/);
+        ["@openmapx/web-sdk"],
+      ],
+      [{ ...pins, packages: withoutIntegrationSdk }, ["@openmapx/integration-sdk"]],
+      [
+        {
+          ...pins,
+          packages: {
+            ...pins.packages,
+            "@openmapx/never-built": { version: "1.0.0", archiveSha256: hex("9") },
+          },
+        },
+        ["@openmapx/never-built"],
+      ],
+    ] as const) {
+      const message = pinMismatch(reviewed, built);
+      expect(message).toMatch(/^Built OpenMapX bytes differ from reviewed pins: /);
+      expect(JSON.parse(message.slice(message.indexOf("{"))).differs).toEqual(expectedDiffers);
+    }
   });
 
-  it("refuses a ledger that lists a package the contract does not pin", () => {
+  it("refuses a ledger that lists a package the contract does not pin or duplicates a name", () => {
     const extra = {
       ...ledger,
       packages: [...ledger.packages, { name: "@openmapx/extra", directory: "packages/extra" }],
@@ -121,5 +155,48 @@ describe("OpenMapX public packages", () => {
     expect(() => ledgerPackages(withoutCli, pins)).toThrow(
       "ledger and contract package sets differ",
     );
+    const duplicate = { ...ledger, packages: [...ledger.packages, ledger.packages[0]] };
+    expect(() => ledgerPackages(duplicate, pins)).toThrow(
+      "ledger and contract package sets differ",
+    );
+  });
+
+  it("reads the reported package version from the packed tarball manifest", () => {
+    const dir = mkdtempSync(join(tmpdir(), "oc-tarball-version-"));
+    owned.push(dir);
+    mkdirSync(join(dir, "package"));
+    writeFileSync(
+      join(dir, "package/package.json"),
+      JSON.stringify({ name: "@openmapx/example", version: "2.3.4" }),
+    );
+    const archive = join(dir, "example.tgz");
+    execFileSync("tar", ["-czf", archive, "-C", dir, "package"]);
+    expect(tarballVersion(archive)).toBe("2.3.4");
+  });
+
+  it("removes a stale rejected directory before writing new rejected archives", () => {
+    const dir = mkdtempSync(join(tmpdir(), "oc-rejected-clean-"));
+    owned.push(dir);
+    const rejected = join(dir, "tools.rejected");
+    const packed = join(dir, "packed");
+    mkdirSync(join(rejected, "sdk"), { recursive: true });
+    mkdirSync(packed, { recursive: true });
+    writeFileSync(join(rejected, "stale.txt"), "old");
+    writeFileSync(join(rejected, "sdk/stale.tgz"), "old-sdk");
+    const tarball = join(packed, "portable.tgz");
+    const bundle = join(packed, "community-manifest.js");
+    writeFileSync(tarball, "new-cli");
+    writeFileSync(bundle, "new-admission");
+    writeFileSync(join(packed, "openmapx-web-sdk.tgz"), "new-sdk");
+
+    writeRejectedArchives(rejected, tarball, bundle, packed, [
+      { name: "@openmapx/web-sdk", directory: "packages/web-sdk", file: "openmapx-web-sdk.tgz" },
+    ]);
+
+    expect(existsSync(join(rejected, "stale.txt"))).toBe(false);
+    expect(readdirSync(join(rejected, "sdk"))).toEqual(["openmapx-web-sdk.tgz"]);
+    expect(readFileSync(join(rejected, "portable.tgz"), "utf8")).toBe("new-cli");
+    expect(readFileSync(join(rejected, "admission.mjs"), "utf8")).toBe("new-admission");
+    expect(readFileSync(join(rejected, "sdk/openmapx-web-sdk.tgz"), "utf8")).toBe("new-sdk");
   });
 });

@@ -64,6 +64,7 @@ export function installedDependencies(entry, owned) {
     if (!directory) throw Error(`Portable dependency ${name} is not installed`);
     const manifest = manifestOf(directory);
     installed[name] = { version: manifest.version, treeSha256: tree(directory) };
+    // Optional dependencies are pinned by version only; transitive dependencies rely on the frozen lock's integrity.
     for (const optional of Object.keys(manifest.optionalDependencies ?? {})) {
       const platform = resolve(join(directory, "package.json"), optional);
       if (platform) installed[optional] = { version: manifestOf(platform).version };
@@ -71,17 +72,16 @@ export function installedDependencies(entry, owned) {
   }
   return installed;
 }
-const canonical = (value) =>
-  JSON.stringify(
-    Object.fromEntries(
-      Object.entries(value)
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .map(([name, pin]) => [name, { version: pin.version, treeSha256: pin.treeSha256 }]),
-    ),
-  );
 export function dependencyPinMismatch(pins, installed) {
-  if (canonical(pins) === canonical(installed)) return undefined;
-  return "Resolved portable dependencies differ from reviewed pins: " + JSON.stringify(installed);
+  const same = (pin, value) =>
+    Boolean(pin && value) && pin.version === value.version && pin.treeSha256 === value.treeSha256;
+  const names = new Set([...Object.keys(pins ?? {}), ...Object.keys(installed ?? {})]);
+  const differs = [...names].sort().filter((name) => !same(pins?.[name], installed?.[name]));
+  if (differs.length === 0) return undefined;
+  return (
+    "Resolved portable dependencies differ from reviewed pins: " +
+    JSON.stringify({ differs, dependencies: installed })
+  );
 }
 function run(command, args, cwd, env) {
   const r = spawnSync(command, args, {
