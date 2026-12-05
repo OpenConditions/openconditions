@@ -3,11 +3,11 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { describe, expect, it } from "vitest";
 import { canonicalClaimBytes, keyIdFromJwk, type ReportClaim } from "../index.js";
 
-// Cross-repo parity anchor. These EXACT pins are also asserted by the OpenMapX
-// client mirror @openmapx/openconditions-contrib-client in
-// packages/openconditions-contrib-client/src/conformance.test.ts. The two
-// implementations are independent; if either side's canonicalization or RFC 7638
-// thumbprint drifts, one of the two suites fails. Keep the pins identical.
+// Client/verifier parity anchor. These EXACT pins are also asserted by the
+// browser signing client @openconditions/contrib-client, whose counterpart
+// lives in packages/contrib-client/src/conformance.test.ts of this repository.
+// The two implementations are independent; if either side's canonicalization or
+// RFC 7638 thumbprint drifts, one of the two suites fails. Keep the pins identical.
 
 // A FIXED P-256 public JWK (thumbprint members only).
 const FIXED_PUBLIC_JWK: JsonWebKey = {
@@ -57,7 +57,7 @@ function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-describe("cross-repo conformance with @openmapx/openconditions-contrib-client", () => {
+describe("conformance with @openconditions/contrib-client (packages/contrib-client)", () => {
   it("keyIdFromJwk matches the pinned RFC 7638 thumbprint", async () => {
     expect(await keyIdFromJwk(FIXED_PUBLIC_JWK)).toBe(PINNED_KEY_ID);
   });
