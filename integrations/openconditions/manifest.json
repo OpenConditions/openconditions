@@ -1,0 +1,36 @@
+{
+  "id": "openconditions",
+  "version": "0.9.0",
+  "platform": "1.0",
+  "author": "OpenConditions",
+  "license": "AGPL-3.0-or-later",
+  "documentation": "https://github.com/OpenConditions/openconditions/blob/main/integrations/README.md",
+  "quality": "community",
+  "domains": [
+    "road-conditions",
+    "fuel-stations",
+    "parking-sites",
+    "charging-sites",
+    "cameras",
+    "message-signs",
+    "road-weather",
+    "service-vehicles",
+    "border-crossings",
+    "hazards"
+  ],
+  "requires": [{ "service": "openconditions-ingest" }],
+  "healthCheck": { "type": "custom" },
+  "backend": { "entry": "dist/backend/index.mjs", "routes": false },
+  "runtimeDataSources": true,
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "operatorToken": {
+        "type": "string",
+        "title": "Operator token",
+        "description": "Set by the extension; the ingest service holds the same value.",
+        "x-openmapx-secret": true
+      }
+    }
+  }
+}

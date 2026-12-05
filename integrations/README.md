@@ -1,0 +1,30 @@
+# OpenMapX integrations
+
+This directory is a separate pnpm workspace for the OpenMapX integrations that OpenConditions ships alongside its services. Keeping it outside the root workspace and outside every container build context keeps the service images and root lockfile independent of the OpenMapX SDK and CLI packages.
+
+## Packages
+
+- [`openconditions`](openconditions/) — Backend adapter integration for the ten OpenConditions record domains (road conditions, fuel stations, parking sites, EV charging sites, cameras, message signs, road weather, service vehicles, border crossings, and hazards). Licensed under `AGPL-3.0-or-later`.
+
+## Acquiring the pinned OpenMapX SDK and CLI
+
+The workspace installs `@openmapx/*` packages from tarballs packed from the pinned OpenMapX commit in [`scripts/openmapx-product-contracts.json`](../scripts/openmapx-product-contracts.json) and placed in `integrations/.sdk/` (gitignored):
+
+```bash
+TOOLS="$(mktemp -d)/omx-tools"
+node scripts/acquire-product-tools.mjs "$TOOLS"
+mkdir -p integrations/.sdk
+cp "$TOOLS"/sdk/*.tgz "$TOOLS"/portable.tgz integrations/.sdk/
+```
+
+## Installing, checking, and building
+
+Run these commands from the repository root after populating `integrations/.sdk/`:
+
+```bash
+pnpm integrations:install
+pnpm integrations:check
+pnpm integrations:build
+```
+
+`pnpm integrations:build` writes the installable integration archive to `integrations/dist/openconditions.tar.gz`.
