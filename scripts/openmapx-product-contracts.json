@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "repository": "https://github.com/OpenMapX/openmapx",
-  "sourceSha": "7e93fde301c7e2541b717c935d84b9144d479416",
+  "sourceSha": "535d6ee3345b1d80f3685a496c67f02301fa8646",
   "portable": {
     "name": "@openmapx/extension-cli",
     "version": "0.1.0",
@@ -26,7 +26,7 @@
   "packages": {
     "@openmapx/extension-contracts": {
       "version": "0.1.0",
-      "archiveSha256": "18ed45fc6343396d3751e59579f12e07cac19c9e8ffa9e3a78d746d689623d83"
+      "archiveSha256": "256d9643eed97c06f499ce1aabd0384744553a4682b0a665e44ea4781be88cc8"
     },
     "@openmapx/integration-sdk": {
       "version": "1.0.0",
