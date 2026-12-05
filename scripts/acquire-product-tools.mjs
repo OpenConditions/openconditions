@@ -24,6 +24,46 @@ function command(command, args, cwd, home) {
     },
   });
 }
+// The pinned commit's ledger decides which packages exist; the contract only reviews their bytes.
+export function ledgerPackages(ledger, pins) {
+  const names = ledger.packages.map((item) => item.name);
+  const packages = ledger.packages.filter((item) => item.name !== pins.portable.name);
+  const listed = packages.map((item) => item.name).sort(),
+    pinned = Object.keys(pins.packages).sort();
+  if (
+    !names.includes(pins.portable.name) ||
+    new Set(names).size !== names.length ||
+    JSON.stringify(listed) !== JSON.stringify(pinned)
+  )
+    throw Error(
+      "OpenMapX ledger and contract package sets differ: " +
+        JSON.stringify({ ledger: names, contract: [pins.portable.name, ...pinned] }),
+    );
+  return packages.map(({ name, directory }) => ({
+    name,
+    directory,
+    file: name.replace(/^@/, "").replace("/", "-") + ".tgz",
+  }));
+}
+// One message lists every built value in the contract's shape, so a single run fills all pins.
+export function pinMismatch(pins, built) {
+  const same = (pin, value) =>
+    pin?.version === value.version && pin?.archiveSha256 === value.archiveSha256;
+  if (
+    same(pins.portable, built.portable) &&
+    pins.admission.entrySha256 === built.admission &&
+    Object.entries(built.packages).every(([name, value]) => same(pins.packages[name], value))
+  )
+    return undefined;
+  return (
+    "Built OpenMapX bytes differ from reviewed pins: " +
+    JSON.stringify({
+      tarball: built.portable,
+      admission: built.admission,
+      packages: built.packages,
+    })
+  );
+}
 export function acquireProductTools(output, cachedRepository) {
   const scratch = mkdtempSync(join(tmpdir(), "oc-contract-build-"));
   try {
@@ -51,6 +91,10 @@ export function acquireProductTools(output, cachedRepository) {
       maxBuffer: 256 * 1024 * 1024,
     });
     execFileSync("tar", ["-xf", "-", "-C", source], { input: archive });
+    const packages = ledgerPackages(
+      JSON.parse(readFileSync(join(source, "scripts/public-packages.json"), "utf8")),
+      contract,
+    );
     const pkg = join(source, "packages/extension-cli"),
       admission = join(source, contract.admission.sourceFile);
     if (sha(readFileSync(admission)) !== contract.admission.sourceSha256)
@@ -72,28 +116,46 @@ export function acquireProductTools(output, cachedRepository) {
       ],
       pkg,
     );
-    const tarball = join(packed, "openmapx-extension-cli-0.1.0.tgz"),
+    // The same pack procedure the pinned commit's packed-package check uses: prepack builds
+    // and drops the private workspace dependencies from the packed manifest.
+    for (const item of packages)
+      run(manager, ["--filter", item.name, "pack", "--out", join(packed, item.file)], source);
+    const versionOf = (directory) =>
+      JSON.parse(readFileSync(join(source, directory, "package.json"), "utf8")).version;
+    const version = versionOf("packages/extension-cli");
+    // pnpm names the archive after the version it packed; a version other than the pin is
+    // reported with the other built values instead of failing on a missing file.
+    const tarball = join(packed, `openmapx-extension-cli-${version}.tgz`),
       bundle = join(packed, "community-manifest.js");
-    if (
-      sha(readFileSync(tarball)) !== contract.portable.archiveSha256 ||
-      sha(readFileSync(bundle)) !== contract.admission.entrySha256
-    ) {
+    const built = {
+      portable: { version, archiveSha256: sha(readFileSync(tarball)) },
+      admission: sha(readFileSync(bundle)),
+      packages: Object.fromEntries(
+        packages.map((item) => [
+          item.name,
+          {
+            version: versionOf(item.directory),
+            archiveSha256: sha(readFileSync(join(packed, item.file))),
+          },
+        ]),
+      ),
+    };
+    const mismatch = pinMismatch(contract, built);
+    if (mismatch) {
       const rejected = output + ".rejected";
-      mkdirSync(rejected);
+      mkdirSync(join(rejected, "sdk"), { recursive: true });
       copyFileSync(tarball, join(rejected, "portable.tgz"));
       copyFileSync(bundle, join(rejected, "admission.mjs"));
-      throw Error(
-        "Built OpenMapX bytes differ from reviewed pins: " +
-          JSON.stringify({
-            tarball: sha(readFileSync(tarball)),
-            admission: sha(readFileSync(bundle)),
-            diagnostics: rejected,
-          }),
-      );
+      for (const item of packages)
+        copyFileSync(join(packed, item.file), join(rejected, "sdk", item.file));
+      throw Error(`${mismatch} Built archives: ${rejected}`);
     }
     mkdirSync(output);
+    mkdirSync(join(output, "sdk"));
     copyFileSync(tarball, join(output, "portable.tgz"));
     copyFileSync(bundle, join(output, "admission.mjs"));
+    for (const item of packages)
+      copyFileSync(join(packed, item.file), join(output, "sdk", item.file));
     writeFileSync(
       join(output, "build.json"),
       JSON.stringify({

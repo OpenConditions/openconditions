@@ -6,6 +6,8 @@ node_modules/
 # Build output
 dist/
 build/
+# OpenMapX packages packed from the pinned commit for the integrations
+integrations/.sdk/
 *.tsbuildinfo
 .turbo/
 

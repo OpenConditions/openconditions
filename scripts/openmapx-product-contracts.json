@@ -1,19 +1,46 @@
 {
   "schemaVersion": 1,
   "repository": "https://github.com/OpenMapX/openmapx",
-  "sourceSha": "19754a18a752b9a6df1369007764fd44020bd195",
+  "sourceSha": "7e93fde301c7e2541b717c935d84b9144d479416",
   "portable": {
     "name": "@openmapx/extension-cli",
     "version": "0.1.0",
-    "archiveSha256": "e5be5897e3f2e948eeaeb915934f5c49c89fbeae59133b8aaae967dce632fa41",
-    "packageTreeSha256": "1695734d404b82713a03f42345e0a6af27153848d83ddeb1ecc97a44b3e09f4d",
-    "commanderVersion": "15.0.0",
-    "commanderTreeSha256": "8e2b1532b97a272ae20c51916cb938e66b78b74150a39d6b086a5d357d0e05c0"
+    "archiveSha256": "ceda3ed4671570421313d4b3161093643b45f7f1cb40e452788fe0db594f4349",
+    "packageTreeSha256": "caa2cc257b07cf56b3c3d948f8670489ec1334b5fb2b7ca706de8d949e73fe4d",
+    "dependencies": {
+      "commander": {
+        "version": "15.1.0",
+        "treeSha256": "e5e4544c31304a221d3e28f78faeb478f576640aa8043908b4bcadab4333204c"
+      },
+      "esbuild": {
+        "version": "0.28.2",
+        "treeSha256": "4c4ecc316be8eb9fecbbdc39eb3fc392bfdf5fc93dd9bee90a547815c9914432"
+      },
+      "@esbuild/linux-x64": { "version": "0.28.2" },
+      "typescript": {
+        "version": "6.0.3",
+        "treeSha256": "15788a4b9a85fcf12dae5c90fca7453f6b61316ac78fc9b9b39896845e2c1202"
+      }
+    }
+  },
+  "packages": {
+    "@openmapx/extension-contracts": {
+      "version": "0.1.0",
+      "archiveSha256": "18ed45fc6343396d3751e59579f12e07cac19c9e8ffa9e3a78d746d689623d83"
+    },
+    "@openmapx/integration-sdk": {
+      "version": "1.0.0",
+      "archiveSha256": "77e1ced22837ceee363adeb0b399c2e60a01b802cb8435ff87936a9ac7c29efa"
+    },
+    "@openmapx/web-sdk": {
+      "version": "1.0.0",
+      "archiveSha256": "a49306d9015e3a5fcca78c627cc1f8e49fcf1d0c13706d52397badb09d7a3acd"
+    }
   },
   "admission": {
-    "entrySha256": "82824fbd7f2f792ce903b71c6f542fdfa4c089a107dde05c0bd22381ea01983d",
+    "entrySha256": "f3ca7a5a8fe097958d3e4f221e3f3e5759be8cd907ca72cbebc0c886b29cc965",
     "sourceFile": "packages/core/src/services/community-manifest.ts",
-    "sourceSha256": "a16d7072bead0938188efb6211bb570ecf55cd75088764f9805efee5d2da10a4",
+    "sourceSha256": "0b837904c6654a7eaf92360c7457166c3b899065c3cb1e69c85e62574e1e65e7",
     "export": "communityServiceManifestProblems"
   },
   "scope": "Local portable extension/service and community admission contract validation only; not deployed host acceptance"

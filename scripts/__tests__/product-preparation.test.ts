@@ -2,14 +2,16 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import { setupRelease } from "./product-release-fixtures.js";
@@ -102,6 +104,87 @@ it("refuses substituted actual-tool bytes before any tool execution; no fallback
     readFileSync(new URL("../openmapx-product-contracts.json", import.meta.url), "utf8"),
   );
   expect(contract.sourceSha).toMatch(/^[a-f0-9]{40}$/);
+});
+it("pins every portable dependency the reviewed contract lists", () => {
+  const contract = JSON.parse(
+    readFileSync(new URL("../openmapx-product-contracts.json", import.meta.url), "utf8"),
+  );
+  const pinned = Object.entries(contract.portable.dependencies) as [
+    string,
+    { version: string; treeSha256?: string },
+  ][];
+  expect(pinned.length).toBeGreaterThan(0);
+  for (const [, pin] of pinned) {
+    expect(pin.version).toMatch(/^\d+\.\d+\.\d+$/);
+    if ("treeSha256" in pin) expect(pin.treeSha256).toMatch(/^[a-f0-9]{64}$/);
+  }
+  expect(pinned.filter(([, pin]) => pin.treeSha256).map(([name]) => name)).toEqual([
+    "commander",
+    "esbuild",
+    "typescript",
+  ]);
+  const packages = Object.values(contract.packages) as { version: string; archiveSha256: string }[];
+  expect(packages.length).toBeGreaterThan(0);
+  for (const pin of packages) expect(pin.archiveSha256).toMatch(/^[a-f0-9]{64}$/);
+});
+it("derives the dependency pins from the installed CLI manifest and its platform packages", async () => {
+  const { dependencyPinMismatch, installedDependencies } = await import(
+    new URL("../validate-product-manifests.mjs", import.meta.url).href
+  );
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "oc-dependency-pins-")));
+  owned.push(dir);
+  const put = (path: string, text: string) => {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  };
+  const store = "node_modules/.store";
+  put(
+    "node_modules/cli/package.json",
+    JSON.stringify({
+      name: "cli",
+      version: "0.1.0",
+      dependencies: { lib: "^1.0.0", tool: "^2.0.0" },
+    }),
+  );
+  put("node_modules/cli/dist/cli.js", "");
+  // A package that exports no ./package.json still has a package root.
+  put(
+    "node_modules/lib/package.json",
+    JSON.stringify({ name: "lib", version: "1.2.0", exports: { ".": "./index.js" } }),
+  );
+  put("node_modules/lib/index.js", "export {};");
+  put(
+    `${store}/tool/node_modules/tool/package.json`,
+    JSON.stringify({
+      name: "tool",
+      version: "2.0.0",
+      optionalDependencies: { "@tool/this-host": "2.0.0", "@tool/other-host": "2.0.0" },
+    }),
+  );
+  put(
+    `${store}/tool/node_modules/@tool/this-host/package.json`,
+    JSON.stringify({ name: "@tool/this-host", version: "2.0.0" }),
+  );
+  symlinkSync(join(dir, store, "tool/node_modules/tool"), join(dir, "node_modules/tool"));
+  const installed = installedDependencies(join(dir, "node_modules/cli/dist/cli.js"), dir);
+  expect(Object.keys(installed)).toEqual(["lib", "tool", "@tool/this-host"]);
+  expect(installed.lib).toEqual({
+    version: "1.2.0",
+    treeSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+  });
+  expect(installed["@tool/this-host"]).toEqual({ version: "2.0.0" });
+  expect(dependencyPinMismatch(structuredClone(installed), installed)).toBeUndefined();
+  for (const pins of [
+    { ...installed, lib: { ...installed.lib, treeSha256: "0".repeat(64) } },
+    { ...installed, lib: { ...installed.lib, version: "1.1.0" } },
+    { ...installed, "@tool/this-host": { version: "1.9.0" } },
+    { lib: installed.lib, tool: installed.tool },
+    { ...installed, extra: { version: "1.0.0", treeSha256: "0".repeat(64) } },
+  ]) {
+    const message = dependencyPinMismatch(pins, installed);
+    expect(message).toMatch(/^Resolved portable dependencies differ from reviewed pins: /);
+    expect(JSON.parse(message.slice(message.indexOf("{")))).toEqual(installed);
+  }
 });
 it("native preparation CLI rejects non-workflow contexts before token or provider access", () => {
   const r = spawnSync("python3", ["scripts/prepare-product-release.py"], {

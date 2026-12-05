@@ -38,6 +38,51 @@ function tree(dir) {
   walk(dir);
   return sha(JSON.stringify(entries));
 }
+// Node's package lookup without the "exports" map: commander exports no ./package.json.
+function packageRoot(from, name) {
+  for (const directory of createRequire(from).resolve.paths(name) ?? []) {
+    const candidate = join(directory, name);
+    if (existsSync(join(candidate, "package.json"))) return realpathSync(candidate);
+  }
+  return undefined;
+}
+const manifestOf = (directory) => JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
+// Every runtime dependency of the installed CLI is measured by version and file tree. Optional
+// dependencies are platform packages (esbuild's binary): only the one this host installed beside
+// its parent is present, and it is measured by version.
+export function installedDependencies(entry, owned) {
+  const cli = dirname(dirname(realpathSync(entry))),
+    installed = {};
+  const resolve = (from, name) => {
+    const directory = packageRoot(from, name);
+    if (directory && !directory.startsWith(owned + sep))
+      throw Error(`Portable dependency ${name} resolves outside the owned consumer`);
+    return directory;
+  };
+  for (const name of Object.keys(manifestOf(cli).dependencies ?? {})) {
+    const directory = resolve(entry, name);
+    if (!directory) throw Error(`Portable dependency ${name} is not installed`);
+    const manifest = manifestOf(directory);
+    installed[name] = { version: manifest.version, treeSha256: tree(directory) };
+    for (const optional of Object.keys(manifest.optionalDependencies ?? {})) {
+      const platform = resolve(join(directory, "package.json"), optional);
+      if (platform) installed[optional] = { version: manifestOf(platform).version };
+    }
+  }
+  return installed;
+}
+const canonical = (value) =>
+  JSON.stringify(
+    Object.fromEntries(
+      Object.entries(value)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([name, pin]) => [name, { version: pin.version, treeSha256: pin.treeSha256 }]),
+    ),
+  );
+export function dependencyPinMismatch(pins, installed) {
+  if (canonical(pins) === canonical(installed)) return undefined;
+  return "Resolved portable dependencies differ from reviewed pins: " + JSON.stringify(installed);
+}
 function run(command, args, cwd, env) {
   const r = spawnSync(command, args, {
     cwd,
@@ -134,13 +179,17 @@ export function validateProductManifests(directory, tools) {
       throw Error("Frozen contract-consumer lock changed");
     const entry = realpathSync(join(scratch, "node_modules/@openmapx/extension-cli/dist/cli.js")),
       pkg = dirname(dirname(entry)),
-      dep = dirname(createRequire(entry).resolve("commander"));
-    if (
-      ![pkg, dep].every((p) => p.startsWith(realpathSync(scratch) + sep)) ||
-      tree(pkg) !== contract.portable.packageTreeSha256 ||
-      tree(dep) !== contract.portable.commanderTreeSha256
-    )
-      throw Error("Resolved portable installation differs from qualified artifact/dependencies");
+      owned = realpathSync(scratch);
+    if (!pkg.startsWith(owned + sep) || tree(pkg) !== contract.portable.packageTreeSha256)
+      throw Error(
+        "Resolved portable installation differs from qualified artifact: " +
+          JSON.stringify({ packageTreeSha256: tree(pkg) }),
+      );
+    const dependencies = dependencyPinMismatch(
+      contract.portable.dependencies,
+      installedDependencies(entry, owned),
+    );
+    if (dependencies) throw Error(dependencies);
     const paths = [
       "extension.json",
       ...["ingest", "ingest-heavy", "contributions-api", "federation"].map(
@@ -167,6 +216,7 @@ export function validateProductManifests(directory, tools) {
       [
         join(root, "scripts/run-openmapx-admission.mjs"),
         join(scratch, "admission.mjs"),
+        contract.admission.export,
         ...paths.slice(1).map((p) => join(directory, p)),
       ],
       scratch,
