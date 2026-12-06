@@ -1,7 +1,7 @@
 {
   "id": "openconditions",
   "name": "OpenConditions: Road & Traffic Conditions",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "platform": "1.0",
   "webPlatform": "1.0",
   "description": "Road and traffic conditions as data: ingests public feeds (DATEX II, OpenLR, Open511, WZDx and others) into PostGIS and serves OpenMapX's road-conditions, fuel, parking, charging, camera, message-sign, road-weather, service-vehicle, border-crossing and hazard providers, live traffic for routing, and crowd reports with their map UI.",
@@ -11,23 +11,23 @@
   "services": [
     {
       "repo": "https://github.com/OpenConditions/openconditions",
-      "ref": "v0.8.2",
+      "ref": "v0.9.0",
       "service": "openconditions-ingest"
     },
     {
       "repo": "https://github.com/OpenConditions/openconditions",
-      "ref": "v0.8.2",
+      "ref": "v0.9.0",
       "service": "openconditions-contributions-api"
     },
     {
       "repo": "https://github.com/OpenConditions/openconditions",
-      "ref": "v0.8.2",
+      "ref": "v0.9.0",
       "service": "openconditions-ingest-heavy",
       "optional": true
     },
     {
       "repo": "https://github.com/OpenConditions/openconditions",
-      "ref": "v0.8.2",
+      "ref": "v0.9.0",
       "service": "openconditions-federation",
       "optional": true
     }
@@ -35,26 +35,35 @@
   "integrations": [
     {
       "id": "openconditions",
-      "artifact": "https://github.com/OpenConditions/openconditions/releases/download/v0.8.2/openconditions.integration.tar.gz",
-      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      "artifact": "https://github.com/OpenConditions/openconditions/releases/download/v0.9.0/openconditions.integration.tar.gz",
+      "sha256": "30c3a75e53a6b7ead4b93df1e2a458f2d2ac77b20a5dea79f284b02922d2e6bb"
     },
     {
       "id": "crowd-reports",
-      "artifact": "https://github.com/OpenConditions/openconditions/releases/download/v0.8.2/crowd-reports.integration.tar.gz",
-      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      "artifact": "https://github.com/OpenConditions/openconditions/releases/download/v0.9.0/crowd-reports.integration.tar.gz",
+      "sha256": "d11dfbc04af14f7c0cabf1bc03df05df6084af43563eeebb0655a9ed3809ee90"
     }
   ],
   "config": [
     {
       "key": "instanceId",
       "targets": [
-        { "component": "service:openconditions-ingest", "key": "OPENCONDITIONS_INSTANCE_ID" },
+        {
+          "component": "service:openconditions-ingest",
+          "key": "OPENCONDITIONS_INSTANCE_ID"
+        },
         {
           "component": "service:openconditions-contributions-api",
           "key": "OPENCONDITIONS_INSTANCE_ID"
         },
-        { "component": "service:openconditions-ingest-heavy", "key": "OPENCONDITIONS_INSTANCE_ID" },
-        { "component": "service:openconditions-federation", "key": "OPENCONDITIONS_INSTANCE_ID" }
+        {
+          "component": "service:openconditions-ingest-heavy",
+          "key": "OPENCONDITIONS_INSTANCE_ID"
+        },
+        {
+          "component": "service:openconditions-federation",
+          "key": "OPENCONDITIONS_INSTANCE_ID"
+        }
       ]
     },
     {
@@ -62,13 +71,22 @@
       "secret": true,
       "generated": true,
       "targets": [
-        { "component": "service:openconditions-ingest", "key": "OPENCONDITIONS_SECRETS_KEY" },
+        {
+          "component": "service:openconditions-ingest",
+          "key": "OPENCONDITIONS_SECRETS_KEY"
+        },
         {
           "component": "service:openconditions-contributions-api",
           "key": "OPENCONDITIONS_SECRETS_KEY"
         },
-        { "component": "service:openconditions-ingest-heavy", "key": "OPENCONDITIONS_SECRETS_KEY" },
-        { "component": "service:openconditions-federation", "key": "OPENCONDITIONS_SECRETS_KEY" }
+        {
+          "component": "service:openconditions-ingest-heavy",
+          "key": "OPENCONDITIONS_SECRETS_KEY"
+        },
+        {
+          "component": "service:openconditions-federation",
+          "key": "OPENCONDITIONS_SECRETS_KEY"
+        }
       ]
     },
     {
@@ -102,7 +120,10 @@
           "component": "service:openconditions-contributions-api",
           "key": "OPENCONDITIONS_RELAY_TOKEN"
         },
-        { "component": "integration:crowd-reports", "key": "relayToken" }
+        {
+          "component": "integration:crowd-reports",
+          "key": "relayToken"
+        }
       ]
     },
     {
@@ -110,20 +131,31 @@
       "secret": true,
       "generated": true,
       "targets": [
-        { "component": "service:openconditions-ingest", "key": "OPENCONDITIONS_OPERATOR_TOKEN" },
+        {
+          "component": "service:openconditions-ingest",
+          "key": "OPENCONDITIONS_OPERATOR_TOKEN"
+        },
         {
           "component": "service:openconditions-ingest-heavy",
           "key": "OPENCONDITIONS_OPERATOR_TOKEN"
         },
-        { "component": "integration:openconditions", "key": "operatorToken" },
-        { "capability": "road-conditions-feed" }
+        {
+          "component": "integration:openconditions",
+          "key": "operatorToken"
+        },
+        {
+          "capability": "road-conditions-feed"
+        }
       ]
     },
     {
       "key": "crowdLicense",
       "default": "",
       "targets": [
-        { "component": "service:openconditions-ingest", "key": "OPENCONDITIONS_CROWD_LICENSE" },
+        {
+          "component": "service:openconditions-ingest",
+          "key": "OPENCONDITIONS_CROWD_LICENSE"
+        },
         {
           "component": "service:openconditions-ingest-heavy",
           "key": "OPENCONDITIONS_CROWD_LICENSE"
@@ -138,7 +170,10 @@
       "key": "crowdSourceUri",
       "default": "",
       "targets": [
-        { "component": "service:openconditions-ingest", "key": "OPENCONDITIONS_CROWD_SOURCE_URI" },
+        {
+          "component": "service:openconditions-ingest",
+          "key": "OPENCONDITIONS_CROWD_SOURCE_URI"
+        },
         {
           "component": "service:openconditions-ingest-heavy",
           "key": "OPENCONDITIONS_CROWD_SOURCE_URI"
@@ -153,7 +188,10 @@
       "key": "ingestFeeds",
       "default": "",
       "targets": [
-        { "component": "service:openconditions-ingest", "key": "OPENCONDITIONS_INGEST_FEEDS" }
+        {
+          "component": "service:openconditions-ingest",
+          "key": "OPENCONDITIONS_INGEST_FEEDS"
+        }
       ]
     }
   ]
