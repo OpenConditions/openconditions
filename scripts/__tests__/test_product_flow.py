@@ -44,15 +44,28 @@ class FlowTests(T.ProductTests):
     def test_flow_composes_native_review_and_complete_assets(self):
         original = subprocess.run
         portable = []
+        boundary = {
+            "ownedPortableBoundary": True,
+            "integrations": [
+                {"id": i, "exit": 0, "stdout": "", "stderr": ""}
+                for i in ["openconditions", "crowd-reports"]
+            ],
+        }
 
         def command(args, **kwargs):
             if len(args) > 1 and args[1].endswith("validate-product-manifests.mjs"):
                 portable.append(args)
+                archives = T.Path(args[4])
+                # The archives A's run built, as the native validation left them.
+                self.assertEqual(
+                    {p.name for p in archives.iterdir()},
+                    {*T.F.ARCHIVES, "integration-archives.json"},
+                )
                 # Controlled external portable boundary only. Existing actual
                 # pinned-tool tests prove that contract; native/Git/context and
                 # asset/recovery orchestration here execute their real paths.
                 return subprocess.CompletedProcess(
-                    args, 0, b'{"ownedPortableBoundary":true}', b""
+                    args, 0, T.json.dumps(boundary).encode(), b""
                 )
             return original(args, **kwargs)
 
@@ -90,8 +103,10 @@ class FlowTests(T.ProductTests):
         self.assertEqual(len(portable), 1)
         self.assertEqual((self.repo / ".git/index").read_bytes(), before)
         self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(T.json.loads(files["portable.json"]), boundary)
         self.assertEqual(
-            T.json.loads(files["portable.json"]), {"ownedPortableBoundary": True}
+            files["crowd-reports.integration.tar.gz"],
+            T.F.ARCHIVES["crowd-reports.tar.gz"],
         )
 
         def failed(*args, **kwargs):

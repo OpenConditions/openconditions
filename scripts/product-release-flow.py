@@ -155,6 +155,7 @@ def execute(
                 str(P.TOOLS / "scripts/validate-product-manifests.mjs"),
                 str(staged),
                 str(tools),
+                str(work / "images" / "integrations"),
             ],
             capture_output=True,
             timeout=900,

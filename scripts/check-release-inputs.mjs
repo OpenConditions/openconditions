@@ -6,6 +6,11 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { parseDocument } from "yaml";
 import { compareDockerContexts, images } from "./check-docker-contexts.mjs";
+import {
+  INTEGRATION_IDS,
+  integrationArtifactUrl,
+  releaseDownloadBase,
+} from "./write-archive-index.mjs";
 
 // Reuse the installed, lock-pinned Changesets SemVer implementation, not a second engine.
 const semver = createRequire(import.meta.resolve("@changesets/cli/package.json"))("semver");
@@ -117,7 +122,15 @@ export function checkReleaseMetadata({
   )
     fail("missing release notes");
   const c = read(repo, releaseSource, candidatePath);
-  keys(c, ["schemaVersion", "version", "imageSourceSha", "producer", "images"]);
+  keys(c, [
+    "schemaVersion",
+    "version",
+    "imageSourceSha",
+    "producer",
+    "images",
+    "integrations",
+    "acceptance",
+  ]);
   equal(
     [c.schemaVersion, c.version, c.imageSourceSha],
     [1, version, imageSource],
@@ -150,11 +163,26 @@ export function checkReleaseMetadata({
     for (const k of ["qualificationArtifactId", "sbomArtifactId", "provenanceArtifactId"])
       positive(i[k]);
   }
+  keys(c.integrations, INTEGRATION_IDS);
+  for (const built of [...INTEGRATION_IDS.map((id) => c.integrations[id]), c.acceptance]) {
+    keys(built, ["sha256", "buildSourceSha", "archiveArtifactId"]);
+    equal(built.buildSourceSha, imageSource, "older/different archive source not approved");
+    if (typeof built.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(built.sha256))
+      fail("invalid archive hash");
+    positive(built.archiveArtifactId);
+  }
   equal(c, producerInputs, "candidate differs from separately supplied producer inputs");
   const extension = "extension.json",
     old = read(repo, imageSource, extension),
     next = read(repo, releaseSource, extension);
-  const extensionMutable = ["/version", ...services.map((_, i) => `/services/${i}/ref`)];
+  const extensionMutable = [
+    "/version",
+    ...services.map((_, i) => `/services/${i}/ref`),
+    ...INTEGRATION_IDS.flatMap((_, i) => [
+      `/integrations/${i}/artifact`,
+      `/integrations/${i}/sha256`,
+    ]),
+  ];
   equal(
     [next.version, next.services?.length, ...(next.services ?? []).map((s) => s?.ref)],
     [version, services.length, ...services.map(() => `v${version}`)],
@@ -164,6 +192,15 @@ export function checkReleaseMetadata({
     without(old, extensionMutable),
     without(next, extensionMutable),
     "frozen extension field changed",
+  );
+  equal(
+    next.integrations.map((i) => [i.id, i.artifact, i.sha256]),
+    INTEGRATION_IDS.map((id) => [
+      id,
+      integrationArtifactUrl(releaseDownloadBase(version), id),
+      c.integrations[id].sha256,
+    ]),
+    "integration artifact/hash mismatch",
   );
   for (const name of services) {
     const path = `services/${name}/service.json`,

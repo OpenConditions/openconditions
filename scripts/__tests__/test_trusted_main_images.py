@@ -45,10 +45,40 @@ ENV = {
     "GITHUB_WORKFLOW_SHA": SHA,
     "GITHUB_WORKFLOW_REF": M.REPO + "/.github/workflows/ci.yml@refs/heads/main",
 }
+ARCHIVES = {
+    "openconditions.tar.gz": b"openconditions integration archive fixture\n",
+    "crowd-reports.tar.gz": b"crowd-reports integration archive fixture\n",
+    "openmapx-acceptance.mjs": b"// OpenMapX acceptance program fixture\n",
+}
 
 
 def encoded(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def measured(data):
+    return {"sha256": Q.sha(data), "size": len(data)}
+
+
+def archive_index(source=None):
+    """The index the CI job writes beside the archives of the commit it built."""
+    return {
+        "sourceSha": SHA if source is None else source,
+        "archives": {
+            identity: measured(ARCHIVES[identity + ".tar.gz"])
+            for identity in ["openconditions", "crowd-reports"]
+        },
+        "acceptance": measured(ARCHIVES["openmapx-acceptance.mjs"]),
+    }
+
+
+def archive_bundle(root, index=None):
+    root.mkdir()
+    for name, data in ARCHIVES.items():
+        (root / name).write_bytes(data)
+    (root / "integration-archives.json").write_bytes(
+        encoded(archive_index() if index is None else index)
+    )
 
 
 def image_bundle(root, role):
@@ -257,6 +287,16 @@ class CandidateTests(unittest.TestCase):
                         "completed_at": "2026-10-27T12:12:00Z",
                     },
                 ]
+            if name == "integration archives":
+                steps = [
+                    {
+                        "name": "Retain integration archives",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "started_at": "2026-10-27T12:09:00Z",
+                        "completed_at": "2026-10-27T12:12:00Z",
+                    }
+                ]
             self.jobs.append(
                 {
                     "id": i + 1000,
@@ -288,6 +328,10 @@ class CandidateTests(unittest.TestCase):
             directory = self.root / role
             image_bundle(directory, role)
             self.add_artifact(200 + i, f"image-{role}-2", packed(directory))
+        archive_bundle(self.root / "integrations")
+        self.add_artifact(
+            250, "integration-archives-2", packed(self.root / "integrations")
+        )
         self.calls = []
         owner = self
 
@@ -447,6 +491,87 @@ class CandidateTests(unittest.TestCase):
         self.assertTrue(
             all(auth is None for path, auth in self.calls if path.startswith("/blob/"))
         )
+
+    def replace_archives(self, name, index):
+        archive_bundle(self.root / name, index)
+        value = packed(self.root / name)
+        self.zips[250] = value
+        artifact = next(a for a in self.artifacts if a["id"] == 250)
+        artifact.update(digest="sha256:" + Q.sha(value), size_in_bytes=len(value))
+
+    def test_candidate_binds_the_archives_built_by_the_same_run(self):
+        self.complete()
+        candidate = json.loads((self.root / "candidate/candidate.json").read_text())
+        crowd = candidate["integrations"]["crowd-reports"]
+        self.assertEqual(crowd["sha256"], Q.sha(ARCHIVES["crowd-reports.tar.gz"]))
+        self.assertEqual(crowd["sizeBytes"], len(ARCHIVES["crowd-reports.tar.gz"]))
+        self.assertEqual(crowd["buildSourceSha"], SHA)
+        self.assertEqual(crowd["archiveArtifactId"], 250)
+        self.assertEqual(crowd["archiveArtifact"]["name"], "integration-archives-2")
+        self.assertEqual(
+            candidate["acceptance"]["sha256"],
+            Q.sha(ARCHIVES["openmapx-acceptance.mjs"]),
+        )
+        directory = self.root / "validated"
+        result = M.validate(self.api, SHA, 123, 2, now=NOW, directory=directory)
+        self.assertEqual(
+            result["integrations"],
+            {
+                identity: {
+                    "sha256": Q.sha(ARCHIVES[identity + ".tar.gz"]),
+                    "buildSourceSha": SHA,
+                    "archiveArtifactId": 250,
+                }
+                for identity in ["openconditions", "crowd-reports"]
+            },
+        )
+        self.assertEqual(
+            result["acceptance"],
+            {
+                "sha256": Q.sha(ARCHIVES["openmapx-acceptance.mjs"]),
+                "buildSourceSha": SHA,
+                "archiveArtifactId": 250,
+            },
+        )
+        self.assertEqual(result["integrationArtifact"]["id"], 250)
+        self.assertEqual(
+            {p.name for p in (directory / "integrations").iterdir()},
+            {*ARCHIVES, "integration-archives.json"},
+        )
+
+    def test_refuses_a_run_without_the_archive_artifact(self):
+        artifact = next(a for a in self.artifacts if a["id"] == 250)
+        self.artifacts.remove(artifact)
+        with self.assertRaisesRegex(
+            ValueError, "missing/duplicate integration archive artifact"
+        ):
+            self.assemble()
+        self.artifacts.append(artifact)
+        self.add_artifact(251, "integration-archives-2", self.zips[250])
+        with self.assertRaisesRegex(
+            ValueError, "missing/duplicate integration archive artifact"
+        ):
+            self.assemble()
+        self.assertFalse((self.root / "candidate/candidate.json").exists())
+
+    def test_refuses_archives_whose_index_names_another_commit_or_hash(self):
+        other_source = archive_index(source="b" * 40)
+        other_hash = archive_index()
+        other_hash["archives"]["openconditions"]["sha256"] = "f" * 64
+        other_size = archive_index()
+        other_size["acceptance"]["size"] += 1
+        for name, index in [
+            ("source", other_source),
+            ("hash", other_hash),
+            ("size", other_size),
+        ]:
+            with self.subTest(name=name):
+                self.replace_archives("integrations-" + name, index)
+                with self.assertRaisesRegex(
+                    ValueError, "integration archive index mismatch"
+                ):
+                    self.assemble()
+        self.assertFalse((self.root / "candidate/candidate.json").exists())
 
     def test_wrong_authority(self):
         for key, value in [

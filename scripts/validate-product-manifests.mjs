@@ -13,9 +13,10 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { regular as readRegular } from "./check-docker-contexts.mjs";
+import { INTEGRATION_IDS } from "./write-archive-index.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 export const contract = JSON.parse(
@@ -113,7 +114,12 @@ export function consumerPackageManager(cwd, env) {
     );
   return manager;
 }
-export function validateProductManifests(directory, tools) {
+/**
+ * With `archives` (a directory holding `<id>.tar.gz` for every integration), each archive also
+ * passes the pinned CLI's `check-install`: the host installer's admission, the installed
+ * directory's validation and the backend bundle's imports, without executing the bundle.
+ */
+export function validateProductManifests(directory, tools, archives) {
   if (Number(process.versions.node.split(".")[0]) < 24)
     throw Error("Node24 or newer required for actual contract tool");
   const archive = join(tools, "portable.tgz"),
@@ -228,13 +234,28 @@ export function validateProductManifests(directory, tools) {
       path: paths[i + 1],
       problems: record.problems,
     }));
+    const integrations =
+      archives === undefined
+        ? undefined
+        : INTEGRATION_IDS.map((id) => {
+            const r = run(
+              process.execPath,
+              [entry, "check-install", resolve(archives, `${id}.tar.gz`)],
+              scratch,
+              env,
+            );
+            return { id, exit: r.status, stdout: r.stdout, stderr: r.stderr };
+          });
     if (
       results.some((r) => r.exit !== 0) ||
+      integrations?.some(
+        (r) => r.exit !== 0 || !r.stdout.includes(`Install check passed: ${r.id}\n`),
+      ) ||
       records.length !== 4 ||
       records.some((r) => !Array.isArray(r.problems) || r.problems.length)
     )
       throw Object.assign(Error("Portable/community contract rejected prepared metadata"), {
-        results: { portable: results, admission: records },
+        results: { portable: results, admission: records, integrations },
       });
     if (
       sha(regular(archive)) !== contract.portable.archiveSha256 ||
@@ -246,6 +267,7 @@ export function validateProductManifests(directory, tools) {
       contract,
       portable: results,
       admission: records,
+      ...(integrations && { integrations }),
       runtime: { node: process.version, platform: process.platform, arch: process.arch },
       scope:
         "Actual local exported contracts only; no deployed host, provider, secret resolution or readiness acceptance",
@@ -260,11 +282,11 @@ if (
   realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
 ) {
   try {
-    if (process.argv.length !== 4)
+    if (process.argv.length !== 4 && process.argv.length !== 5)
       throw Error(
-        "Usage: node scripts/validate-product-manifests.mjs METADATA_DIRECTORY QUALIFIED_TOOLS_DIRECTORY",
+        "Usage: node scripts/validate-product-manifests.mjs METADATA_DIRECTORY QUALIFIED_TOOLS_DIRECTORY [ARCHIVES_DIRECTORY]",
       );
-    console.log(JSON.stringify(validateProductManifests(process.argv[2], process.argv[3])));
+    console.log(JSON.stringify(validateProductManifests(...process.argv.slice(2))));
   } catch (error) {
     console.error(JSON.stringify({ error: error.message, results: error.results ?? null }));
     process.exitCode = 1;

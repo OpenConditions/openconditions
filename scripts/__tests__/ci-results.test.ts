@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 const jobs = {
   source: { result: "success" },
@@ -7,6 +9,7 @@ const jobs = {
   "python-ci": { result: "success" },
   interop: { result: "success" },
   images: { result: "success" },
+  integrations: { result: "success" },
   "production-audit": { result: "success" },
 };
 function run(
@@ -50,6 +53,51 @@ describe("required CI command", () => {
     expect(run("results", { CI_NEEDS: "not JSON" }).status).toBe(1);
     expect(run("results", { GITHUB_EVENT_NAME: "workflow_run" }).status).toBe(1);
   });
+  it("requires the integration archives job", () => {
+    const { integrations: _integrations, ...without } = jobs;
+    const result = run("results", { GITHUB_EVENT_NAME: "push" }, without);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("missing or unexpected CI job");
+  });
+  it("lets the workflow's aggregates wait for exactly the jobs the command checks", () => {
+    const w = parse(readFileSync(".github/workflows/ci.yml", "utf8"));
+    expect([...w.jobs["required-ci"].needs].sort()).toEqual(Object.keys(jobs).sort());
+    expect([...w.jobs["full-main-qualification"].needs].sort()).toEqual(
+      [...Object.keys(jobs), "required-ci"].sort(),
+    );
+    const archives = w.jobs.integrations;
+    expect(archives).toMatchObject({
+      name: "integration archives",
+      needs: "source",
+      if: "github.event_name != 'schedule'",
+      "timeout-minutes": 30,
+    });
+    const runs = archives.steps.map((s: { run?: string }) => s.run).filter(Boolean);
+    for (const command of [
+      "node scripts/acquire-product-tools.mjs",
+      "pnpm integrations:install",
+      "pnpm integrations:check",
+      "pnpm integrations:build",
+      "node scripts/write-archive-index.mjs integrations/dist",
+    ])
+      expect(runs.some((r: string) => r.startsWith(command))).toBe(true);
+    const upload = archives.steps.find(
+      (s: { name?: string }) => s.name === "Retain integration archives",
+    );
+    expect(upload.with).toMatchObject({
+      name: `integration-archives-\${{ github.run_attempt }}`,
+      "if-no-files-found": "error",
+      "retention-days": 3,
+    });
+    expect(upload.with.path.trim().split("\n")).toEqual(
+      [
+        "openconditions.tar.gz",
+        "crowd-reports.tar.gz",
+        "openmapx-acceptance.mjs",
+        "integration-archives.json",
+      ].map((file) => `integrations/dist/${file}`),
+    );
+  });
   it("accepts the weekly audit only when ordinary jobs deliberately skipped", () => {
     const scheduled = {
       ...jobs,
@@ -57,6 +105,7 @@ describe("required CI command", () => {
       "python-ci": { result: "skipped" },
       interop: { result: "skipped" },
       images: { result: "skipped" },
+      integrations: { result: "skipped" },
     };
     expect(run("results", { GITHUB_EVENT_NAME: "schedule" }, scheduled).status).toBe(0);
     expect(

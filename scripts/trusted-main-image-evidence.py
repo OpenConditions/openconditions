@@ -41,9 +41,14 @@ GATES = [
     "production dependency audit",
     *[f"image ({role})" for role in Q.IMAGES],
     "container image qualification",
+    "integration archives",
     "required CI",
     "full main qualification",
 ]
+INTEGRATIONS = ["openconditions", "crowd-reports"]
+ACCEPTANCE = "openmapx-acceptance.mjs"
+ARCHIVE_INDEX = "integration-archives.json"
+ARCHIVE_FILES = {*(i + ".tar.gz" for i in INTEGRATIONS), ACCEPTANCE, ARCHIVE_INDEX}
 MAX_BYTES = 2 * 1024**3
 IMAGE_FILES = {
     "image.oci.tar",
@@ -453,6 +458,46 @@ def recheck_artifacts(api, artifacts, clock):
         )
 
 
+def retrieve(api, artifact, upload, directory, members, check, clock):
+    """Reference, download and unpack one artifact, check its members, then reread it.
+
+    `upload` is (producer, job, upload step name); `members` is (required, optional).
+    """
+    reference = artifact_reference(api, artifact, *upload, clock())
+    archive = directory.with_name(directory.name + ".zip")
+    api.download(artifact, archive)
+    require(
+        timestamp(reference["expiresAt"]) > clock(),
+        "artifact expired during transfer",
+    )
+    unpack(archive, directory, *members)
+    result = check(directory)
+    require(
+        api.json(f"{PREFIX}/actions/artifacts/{artifact['id']}") == artifact,
+        "artifact changed during validation",
+    )
+    return reference, result
+
+
+def archive_evidence(directory, source):
+    """The archives' index must name this commit and the bytes that were unpacked."""
+    measured = {
+        name: {"sha256": Q.sha(data), "size": len(data)}
+        for name in ARCHIVE_FILES - {ARCHIVE_INDEX}
+        for data in [Q.regular(directory / name)]
+    }
+    require(
+        Q.json_file(directory / ARCHIVE_INDEX)
+        == {
+            "sourceSha": source,
+            "archives": {i: measured[i + ".tar.gz"] for i in INTEGRATIONS},
+            "acceptance": measured[ACCEPTANCE],
+        },
+        "integration archive index mismatch",
+    )
+    return measured
+
+
 def documents(api, source, run_id, attempt, work, clock, completed):
     producer, jobs = inspect_run(api, source, run_id, attempt, clock(), completed)
     artifacts = api.pages(f"{PREFIX}/actions/runs/{run_id}/artifacts", "artifacts")
@@ -470,6 +515,10 @@ def documents(api, source, run_id, attempt, work, clock, completed):
         len(selected) == 4 and {a["name"] for a in selected} == expected,
         "missing/duplicate/unexpected image artifact set",
     )
+    archives = [
+        a for a in artifacts if a.get("name") == f"integration-archives-{attempt}"
+    ]
+    require(len(archives) == 1, "missing/duplicate integration archive artifact")
     coverage = [
         {
             k: jobs[name][k]
@@ -482,34 +531,33 @@ def documents(api, source, run_id, attempt, work, clock, completed):
         artifact = next(a for a in selected if a["name"] == f"image-{role}-{attempt}")
         job = jobs[f"image ({role})"]
         step(job, "Build, smoke, scan and bind image evidence")
-        reference = artifact_reference(
+        directory = work / role
+
+        def verified(directory, role=role):
+            result = Q.verify_reports(
+                directory,
+                role,
+                source,
+                {"kind": "github", "runId": run_id, "attempt": attempt},
+            )
+            require(
+                Q.json_file(directory / "qualified.json") == result,
+                "forged qualification receipt",
+            )
+            return result
+
+        reference, result = retrieve(
             api,
             artifact,
-            {**producer, "source": source},
-            job,
-            "Retain qualification or failure evidence",
-            clock(),
-        )
-        archive, directory = work / f"{role}.zip", work / role
-        api.download(artifact, archive)
-        require(
-            timestamp(reference["expiresAt"]) > clock(),
-            "artifact expired during transfer",
-        )
-        unpack(archive, directory, IMAGE_FILES, OPTIONAL_FILES)
-        result = Q.verify_reports(
+            (
+                {**producer, "source": source},
+                job,
+                "Retain qualification or failure evidence",
+            ),
             directory,
-            role,
-            source,
-            {"kind": "github", "runId": run_id, "attempt": attempt},
-        )
-        require(
-            Q.json_file(directory / "qualified.json") == result,
-            "forged qualification receipt",
-        )
-        require(
-            api.json(f"{PREFIX}/actions/artifacts/{artifact['id']}") == artifact,
-            "artifact changed during validation",
+            (IMAGE_FILES, OPTIONAL_FILES),
+            verified,
+            clock,
         )
         provenance = {
             "schemaVersion": 1,
@@ -536,7 +584,34 @@ def documents(api, source, run_id, attempt, work, clock, completed):
             "provenanceSha256": Q.sha(files[name]),
         }
         expiries.append(reference["expiresAt"])
-    recheck_artifacts(api, selected, clock)
+    archive = archives[0]
+    reference, measured = retrieve(
+        api,
+        archive,
+        (
+            {**producer, "source": source},
+            jobs["integration archives"],
+            "Retain integration archives",
+        ),
+        work / "integrations",
+        (ARCHIVE_FILES, set()),
+        lambda directory: archive_evidence(directory, source),
+        clock,
+    )
+
+    def built(name):
+        return {
+            "sha256": measured[name]["sha256"],
+            "sizeBytes": measured[name]["size"],
+            "buildSourceSha": source,
+            "archiveArtifactId": archive["id"],
+            "archiveArtifact": reference,
+        }
+
+    integrations = {i: built(i + ".tar.gz") for i in INTEGRATIONS}
+    acceptance = built(ACCEPTANCE)
+    expiries.append(reference["expiresAt"])
+    recheck_artifacts(api, [*selected, archive], clock)
     stable, stable_jobs = inspect_run(api, source, run_id, attempt, clock(), completed)
     require(
         stable == producer and all(stable_jobs[n] == jobs[n] for n in GATES),
@@ -551,6 +626,8 @@ def documents(api, source, run_id, attempt, work, clock, completed):
             "coverage": coverage,
             "eligibleUntil": min(expiries, key=timestamp),
             "images": images,
+            "integrations": integrations,
+            "acceptance": acceptance,
             "releaseAuthority": False,
         }
     )
@@ -599,24 +676,27 @@ def validate(api, source, run_id, attempt, *, now=None, directory=None):
         ]
         require(len(selected) == 1, "missing/duplicate candidate artifact")
         artifact = selected[0]
-        reference = artifact_reference(
+
+        def independent(directory):
+            require(
+                all(
+                    Q.regular(directory / name) == data for name, data in files.items()
+                ),
+                "candidate/provenance does not match independent evidence",
+            )
+
+        reference, _ = retrieve(
             api,
             artifact,
-            {**producer, "source": source},
-            jobs[PRODUCER_JOB],
-            "Retain trusted-main candidate evidence",
-            clock(),
-        )
-        archive, directory = work / "candidate.zip", work / "candidate"
-        api.download(artifact, archive)
-        unpack(archive, directory, set(files), set())
-        require(
-            all(Q.regular(directory / name) == data for name, data in files.items()),
-            "candidate/provenance does not match independent evidence",
-        )
-        require(
-            api.json(f"{PREFIX}/actions/artifacts/{artifact['id']}") == artifact,
-            "candidate artifact changed during validation",
+            (
+                {**producer, "source": source},
+                jobs[PRODUCER_JOB],
+                "Retain trusted-main candidate evidence",
+            ),
+            work / "candidate",
+            (set(files), set()),
+            independent,
+            clock,
         )
         # Recheck the current attempt after the final candidate transfer too.
         recheck_artifacts(
@@ -624,7 +704,11 @@ def validate(api, source, run_id, attempt, *, now=None, directory=None):
             [
                 a
                 for a in artifacts
-                if a["name"] in {f"image-{role}-{attempt}" for role in Q.IMAGES}
+                if a["name"]
+                in {
+                    *(f"image-{role}-{attempt}" for role in Q.IMAGES),
+                    f"integration-archives-{attempt}",
+                }
             ],
             clock,
         )
@@ -653,6 +737,12 @@ def validate(api, source, run_id, attempt, *, now=None, directory=None):
         }
         for image in images.values():
             image["provenanceArtifactId"] = artifact["id"]
+
+        def released(built):
+            return {
+                k: built[k] for k in ("sha256", "buildSourceSha", "archiveArtifactId")
+            }
+
         return {
             "schemaVersion": 1,
             "buildSourceSha": source,
@@ -663,6 +753,11 @@ def validate(api, source, run_id, attempt, *, now=None, directory=None):
                 for role, image in candidate["images"].items()
             },
             "images": images,
+            "integrationArtifact": candidate["acceptance"]["archiveArtifact"],
+            "integrations": {
+                i: released(built) for i, built in candidate["integrations"].items()
+            },
+            "acceptance": released(candidate["acceptance"]),
             "eligibleUntil": min(
                 candidate["eligibleUntil"], reference["expiresAt"], key=timestamp
             ),

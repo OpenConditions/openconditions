@@ -126,9 +126,35 @@ def policy(repo, tool_source, image_source):
     )
 
 
+def artifact_references(native):
+    """Every artifact of image source A that the release evidence rests on."""
+    return [
+        native["candidateArtifact"],
+        *native["imageArtifacts"].values(),
+        native["integrationArtifact"],
+    ]
+
+
+def producer_inputs(native, version, image_source, run_id, attempt):
+    """The candidate `docs/release-notes/<version>.json` that preparation commits."""
+    return {
+        "schemaVersion": 1,
+        "version": version,
+        "imageSourceSha": image_source,
+        "producer": {
+            "workflowFile": N.WORKFLOW,
+            "runId": run_id,
+            "runAttempt": attempt,
+        },
+        "images": native["images"],
+        "integrations": native["integrations"],
+        "acceptance": native["acceptance"],
+    }
+
+
 def snapshot_image_artifacts(api, native, source, run_id):
     snapshots = {}
-    for ref in [native["candidateArtifact"], *native["imageArtifacts"].values()]:
+    for ref in artifact_references(native):
         fresh = api.json(f"{N.PREFIX}/actions/artifacts/{ref['id']}")
         require(
             all(
@@ -233,17 +259,7 @@ def qualify(
     )
     omit = "v" + version if resume else None
     versions = history(api, omit)
-    candidate = {
-        "schemaVersion": 1,
-        "version": version,
-        "imageSourceSha": image_source,
-        "producer": {
-            "workflowFile": N.WORKFLOW,
-            "runId": image_run,
-            "runAttempt": image_attempt,
-        },
-        "images": native["images"],
-    }
+    candidate = producer_inputs(native, version, image_source, image_run, image_attempt)
     with tempfile.TemporaryDirectory(prefix="oc-product-inputs-") as temporary:
         inputs = Path(temporary) / "inputs.json"
         inputs.write_bytes(
@@ -292,8 +308,7 @@ def qualify(
         and history(api, omit) == versions,
         "main/history changed",
     )
-    refs = [native["candidateArtifact"], *native["imageArtifacts"].values()]
-    for ref in refs:
+    for ref in artifact_references(native):
         fresh = api.json(f"{N.PREFIX}/actions/artifacts/{ref['id']}")
         require(
             fresh == artifact_before[ref["id"]]

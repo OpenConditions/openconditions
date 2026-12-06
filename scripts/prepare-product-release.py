@@ -76,17 +76,7 @@ def prepare(
     native = N.validate(api, image_source, run_id, attempt, now=now)
     clock = (lambda: now) if now is not None else (lambda: datetime.now(timezone.utc))
     versions = P.history(api)
-    producer = {
-        "schemaVersion": 1,
-        "version": version,
-        "imageSourceSha": image_source,
-        "producer": {
-            "workflowFile": N.WORKFLOW,
-            "runId": run_id,
-            "runAttempt": attempt,
-        },
-        "images": native["images"],
-    }
+    producer = P.producer_inputs(native, version, image_source, run_id, attempt)
     artifacts = P.snapshot_image_artifacts(api, native, image_source, run_id)
     with tempfile.TemporaryDirectory(prefix="oc-native-preparation-") as temporary:
         work = Path(temporary)

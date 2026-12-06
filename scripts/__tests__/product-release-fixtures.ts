@@ -30,6 +30,7 @@ export function setupRelease(fullSource = false) {
     put(f.repo, p, readFileSync(join(root, p)));
   const a = commit(f.repo),
     version = "0.8.0-alpha.1";
+  const built = (sha256: string) => ({ sha256, buildSourceSha: a, archiveArtifactId: 40 });
   const candidate = {
     schemaVersion: 1,
     version,
@@ -49,12 +50,18 @@ export function setupRelease(fullSource = false) {
         },
       ]),
     ),
+    integrations: { openconditions: built("c".repeat(64)), "crowd-reports": built("d".repeat(64)) },
+    acceptance: built("e".repeat(64)),
   };
   put(f.repo, "docs/release-notes/" + version + ".json", JSON.stringify(candidate));
   put(f.repo, "docs/release-notes/" + version + ".md", "Owned synthetic release communication.\n");
   const extension = JSON.parse(readFileSync(join(f.repo, "extension.json"), "utf8"));
   extension.version = version;
   for (const s of extension.services) s.ref = "v" + version;
+  for (const i of extension.integrations) {
+    i.artifact = `https://github.com/OpenConditions/openconditions/releases/download/v${version}/${i.id}.integration.tar.gz`;
+    i.sha256 = candidate.integrations[i.id as keyof typeof candidate.integrations].sha256;
+  }
   put(f.repo, "extension.json", JSON.stringify(extension));
   for (const x of ["ingest", "ingest-heavy", "contributions-api", "federation"]) {
     const p = `services/${x}/service.json`,

@@ -2,6 +2,7 @@ import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { integrationArtifactUrl } from "./write-archive-index.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** The services built from this repository's images; federation keeps its published one. */
@@ -58,7 +59,7 @@ export function rehearsalExtensionManifest(extension, o) {
         throw Error(`The archive index has no SHA-256 for ${integration.id}`);
       return {
         ...integration,
-        artifact: `${releaseBase}/${integration.id}.integration.tar.gz`,
+        artifact: integrationArtifactUrl(releaseBase, integration.id),
         sha256: archive.sha256,
       };
     }),

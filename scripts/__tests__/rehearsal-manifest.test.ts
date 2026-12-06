@@ -92,10 +92,8 @@ test("writes no service manifest when one image lacks a digest", () => {
   const dir = mkdtempSync(join(tmpdir(), "rehearsal-services-"));
   temporary.push(dir);
   mkdirSync(join(dir, "scripts"));
-  copyFileSync(
-    join(root, "scripts/rehearsal-manifest.mjs"),
-    join(dir, "scripts/rehearsal-manifest.mjs"),
-  );
+  for (const script of ["rehearsal-manifest.mjs", "write-archive-index.mjs"])
+    copyFileSync(join(root, "scripts", script), join(dir, "scripts", script));
   for (const service of ["ingest", "ingest-heavy", "contributions-api"]) {
     mkdirSync(join(dir, "services", service), { recursive: true });
     copyFileSync(

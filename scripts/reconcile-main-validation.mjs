@@ -9,6 +9,7 @@ const coverage = [
   "interop (libtraff, python-tuf)",
   "production dependency audit",
   "container image qualification",
+  "integration archives",
   "required CI",
   "full main qualification",
 ];

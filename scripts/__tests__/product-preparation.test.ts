@@ -65,6 +65,19 @@ it("generates exactly seven data paths without touching index/worktree and keeps
     true,
     true,
   ]);
+  const release = `https://github.com/OpenConditions/openconditions/releases/download/v${f.version}`;
+  expect(extension.integrations).toEqual([
+    {
+      id: "openconditions",
+      artifact: `${release}/openconditions.integration.tar.gz`,
+      sha256: f.candidate.integrations.openconditions.sha256,
+    },
+    {
+      id: "crowd-reports",
+      artifact: `${release}/crowd-reports.integration.tar.gz`,
+      sha256: f.candidate.integrations["crowd-reports"].sha256,
+    },
+  ]);
   expect(JSON.parse(files["services/ingest/service.json"]).container.digest).toBe(
     JSON.parse(files["services/ingest-heavy/service.json"]).container.digest,
   );
@@ -77,6 +90,74 @@ it("generates exactly seven data paths without touching index/worktree and keeps
     b = JSON.parse(files["services/ingest/service.json"]);
   expect(b.configSchema).toEqual(a.configSchema);
   expect(b.container.environment).toEqual(a.container.environment);
+});
+it("binds the preparation receipt to the integration archives of the image source", () => {
+  const f = setupRelease(),
+    tree = "b".repeat(40);
+  const contract = JSON.parse(
+    readFileSync(new URL("../openmapx-product-contracts.json", import.meta.url), "utf8"),
+  );
+  const manifests = [
+    "extension.json",
+    ...["ingest", "ingest-heavy", "contributions-api", "federation"].map(
+      (x) => `services/${x}/service.json`,
+    ),
+  ];
+  const receipt = {
+    schemaVersion: 1,
+    kind: "Owned product preparation only",
+    imageSourceSha: f.a,
+    version: f.version,
+    preparedTreeOid: tree,
+    metadataSha256: Object.fromEntries(
+      [
+        ...manifests,
+        `docs/release-notes/${f.version}.json`,
+        `docs/release-notes/${f.version}.md`,
+      ].map((p) => [p, "0".repeat(64)]),
+    ),
+    producerInputsSha256: "1".repeat(64),
+    historySha256: "2".repeat(64),
+    contextProof: {
+      schemaVersion: 1,
+      imageSource: f.a,
+      preparedTreeOid: tree,
+      equal: true,
+      images: [1, 2, 3, 4],
+    },
+    portable: {
+      schemaVersion: 1,
+      contract,
+      portable: manifests.map((path) => ({ path, exit: 0, stdout: "", stderr: "" })),
+      admission: manifests.slice(1).map((path) => ({ path, problems: [] })),
+      runtime: { node: "v24", platform: "linux", arch: "x64" },
+      scope: "fixture",
+    },
+    images: f.candidate.images,
+    integrations: f.candidate.integrations,
+    nativeAuthority: false,
+    releaseAuthority: false,
+    downstream: {
+      nativeBQualification: "NOT_QUALIFIED",
+      liveHost: "NOT_QUALIFIED",
+      readiness: "NOT_QUALIFIED",
+      approval: "NOT_QUALIFIED",
+      publication: "NOT_IMPLEMENTED",
+    },
+  };
+  const check = (value: unknown) =>
+    invoke("prepare-product-release.mjs", "validatePreparationReceipt", [value]);
+  const accepted = check(receipt);
+  expect(accepted.status, accepted.stderr).toBe(0);
+  const { integrations: _integrations, ...missing } = receipt;
+  expect(check(missing).stderr).toContain("Invalid preparation receipt authority/schema");
+  const { "crowd-reports": _crowd, ...partial } = receipt.integrations;
+  const older = structuredClone(receipt.integrations);
+  older.openconditions.buildSourceSha = "c".repeat(40);
+  for (const integrations of [partial, older])
+    expect(check({ ...receipt, integrations }).stderr).toContain(
+      "Invalid prepared integration archive binding",
+    );
 });
 it("rejects unsupported input/version/history without pretending metadata generation is qualification", () => {
   const f = setupRelease();
@@ -112,6 +193,21 @@ it("refuses substituted actual-tool bytes before any tool execution; no fallback
     readFileSync(new URL("../openmapx-product-contracts.json", import.meta.url), "utf8"),
   );
   expect(contract.sourceSha).toMatch(/^[a-f0-9]{40}$/);
+});
+it("takes the integration archives as an optional third argument and checks tool pins first", () => {
+  const dir = mkdtempSync(join(tmpdir(), "oc-tool-pin-"));
+  owned.push(dir);
+  writeFileSync(join(dir, "portable.tgz"), "wrong bytes");
+  writeFileSync(join(dir, "admission.mjs"), 'throw Error("must not execute")');
+  const script = fileURLToPath(new URL("../validate-product-manifests.mjs", import.meta.url));
+  const cli = (...args: string[]) =>
+    spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+  const archives = cli(dir, dir, join(dir, "archives"));
+  expect(archives.status).toBe(1);
+  expect(archives.stderr).toContain("artifact pin mismatch");
+  const extra = cli(dir, dir, dir, dir);
+  expect(extra.status).toBe(1);
+  expect(extra.stderr).toContain("[ARCHIVES_DIRECTORY]");
 });
 it("pins every portable dependency the reviewed contract lists", () => {
   const contract = JSON.parse(

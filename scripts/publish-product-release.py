@@ -3,8 +3,10 @@
 
 from datetime import datetime, timezone
 import importlib.util
+import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import urllib.parse
@@ -20,7 +22,16 @@ P = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(P)
 N, Q = P.N, P.N.Q
 ROLES = list(Q.IMAGES)
+
+
+def integration_asset(identity):
+    """The release asset an integration's archive is published as."""
+    return identity + ".integration.tar.gz"
+
+
 ASSETS = {
+    *[integration_asset(i) for i in N.INTEGRATIONS],
+    N.ACCEPTANCE,
     "extension.json",
     "candidate.json",
     "release-notes.md",
@@ -40,6 +51,31 @@ ASSETS = {
 }
 
 
+def release_extension_manifest(committed: bytes, tag_target: str) -> bytes:
+    """The committed manifest with every service pinned to the release commit, nothing else."""
+    N.require(
+        isinstance(tag_target, str) and re.fullmatch(r"[a-f0-9]{40}", tag_target),
+        "release service ref must be a full commit SHA",
+    )
+    manifest = Q.decode(committed)
+    for service in manifest["services"]:
+        N.require("ref" in service, "service without a ref")
+        service["ref"] = tag_target
+    return (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode()
+
+
+def require_release_extension(repo, files):
+    """The release manifest differs from the tag target's committed file in service refs only."""
+    tag_target = Q.decode(files["qualification.json"])["tagTargetSha"]
+    N.require(
+        files["extension.json"]
+        == release_extension_manifest(
+            P.git(repo, "show", f"{tag_target}:extension.json"), tag_target
+        ),
+        "release extension.json differs from the tag target's beyond the service refs",
+    )
+
+
 def assets(repo, q, images, rehearsal, rights, portable):
     """Copy verified bytes, keeping the original A provenance and bounded results."""
     N.require(
@@ -55,10 +91,23 @@ def assets(repo, q, images, rehearsal, rights, portable):
         and rights.get("numPassedTests", 0) > 0,
         "rights/privacy tests failed or missing",
     )
+    N.require(
+        sorted((r.get("id"), r.get("exit")) for r in portable.get("integrations", []))
+        == sorted((i, 0) for i in N.INTEGRATIONS),
+        "integration archive validation failed or missing",
+    )
     source = q["manifestSourceSha"]
     version = q["version"]
+    archives = images / "integrations"
     files = {
-        "extension.json": P.git(repo, "show", f"{source}:extension.json"),
+        "extension.json": release_extension_manifest(
+            P.git(repo, "show", f"{source}:extension.json"), q["tagTargetSha"]
+        ),
+        **{
+            integration_asset(i): Q.regular(archives / (i + ".tar.gz"))
+            for i in N.INTEGRATIONS
+        },
+        N.ACCEPTANCE: Q.regular(archives / N.ACCEPTANCE),
         "candidate.json": P.git(
             repo, "show", f"{source}:docs/release-notes/{version}.json"
         ),
@@ -135,6 +184,23 @@ def verify(files):
         and manifest["images"] == q["imageEvidence"]["images"]
         and manifest["expiresAt"] == q["eligibleUntil"],
         "release identity mismatch",
+    )
+    evidence = q["imageEvidence"]
+    N.require(
+        all(
+            Q.sha(files[integration_asset(i)]) == evidence["integrations"][i]["sha256"]
+            for i in N.INTEGRATIONS
+        )
+        and Q.sha(files[N.ACCEPTANCE]) == evidence["acceptance"]["sha256"],
+        "integration archive bytes changed",
+    )
+    extension = Q.decode(files["extension.json"])
+    N.require(
+        re.fullmatch(r"[a-f0-9]{40}", q["tagTargetSha"])
+        and all(s.get("ref") == q["tagTargetSha"] for s in extension["services"])
+        and [(i["id"], i["sha256"]) for i in extension["integrations"]]
+        == [(i, evidence["integrations"][i]["sha256"]) for i in N.INTEGRATIONS],
+        "release extension.json must pin the tag target and the original archives",
     )
     return q
 
@@ -569,6 +635,7 @@ def main():
             clock,
         )
         q = verify(files)
+        require_release_extension(Path.cwd(), files)
 
         def fence():
             P.final_fences(api, Path.cwd(), q, source, clock, resume=True)
