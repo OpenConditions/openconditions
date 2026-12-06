@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { DEADLINE_MS, type Instance, installSettings, runChecks } from "../src/checks.js";
+import {
+  CHECK_MIN_RETRY_MS,
+  DEADLINE_MS,
+  type Instance,
+  installSettings,
+  RETRY_MS,
+  RUN_LIMIT_MS,
+  runChecks,
+} from "../src/checks.js";
 
 const START = Date.parse("2026-12-06T10:00:00Z");
 
@@ -32,6 +40,8 @@ interface FakeOptions {
   }[];
   /** How long each read takes. */
   latencyMs?: number;
+  /** The status of a tile read; by default 204 when installed and 502 after removal. */
+  tileStatus?: number;
   registeredStatus?: string;
   acquisition?: { state: string; reason: string | null };
 }
@@ -84,7 +94,7 @@ function installedCompose(): Record<string, unknown> {
   };
 }
 
-type FakeInstance = Instance & { posted: unknown[]; sleeps: number };
+type FakeInstance = Instance & { posted: unknown[]; sleeps: number; tileReads: string[] };
 
 function fakeInstance(options: FakeOptions = {}): FakeInstance {
   const posted: unknown[] = [];
@@ -120,6 +130,7 @@ function fakeInstance(options: FakeOptions = {}): FakeInstance {
   const instance: FakeInstance = {
     posted,
     sleeps: 0,
+    tileReads: [],
     composeFile: JSON.stringify(options.compose ?? installedCompose()),
     now: () => clock,
     sleep: (ms) => {
@@ -130,8 +141,8 @@ function fakeInstance(options: FakeOptions = {}): FakeInstance {
     get(path) {
       const url = new URL(path, "https://omx.test");
       if (url.pathname === "/api/integrations") return reply(200, { integrations });
-      if (url.pathname === "/martin/segment_flow/6/36/18")
-        return reply(options.removed ? 502 : 204, "");
+      // Martin refuses a tile to a JSON read, before it looks for the source.
+      if (url.pathname.startsWith("/martin/")) return reply(406, "");
       if (options.removed) return reply(404, { error: "Not found" });
       if (url.pathname === "/api/integrations/road-conditions/events") {
         if (!url.searchParams.get("bbox")) return reply(400, { error: "bbox required" });
@@ -161,6 +172,11 @@ function fakeInstance(options: FakeOptions = {}): FakeInstance {
         return reply(200, { keys: [] });
       }
       return reply(404, { error: "Not found" });
+    },
+    getTile(path) {
+      instance.tileReads.push(path);
+      if (path !== "/martin/segment_flow/6/36/18") return reply(404, undefined);
+      return reply(options.tileStatus ?? (options.removed ? 502 : 204), undefined);
     },
     adminGet(path) {
       const url = new URL(path, "https://omx.test");
@@ -324,6 +340,75 @@ describe("runChecks", () => {
     const instance = fakeInstance({ emptyDomains: ["parking"], latencyMs: 10_000 });
     await runChecks(instance, "install");
     expect(instance.now() - START).toBeLessThan(DEADLINE_MS + 5 * 60_000);
+  });
+
+  it("reads the segment flow tile as a tile after install and after removal", async () => {
+    const installed = fakeInstance();
+    expect((await runChecks(installed, "install")).find((r) => r.id === 7)).toMatchObject({
+      ok: true,
+    });
+    expect(installed.tileReads).toEqual(["/martin/segment_flow/6/36/18"]);
+
+    const removed = fakeInstance({ removed: true });
+    expect((await runChecks(removed, "removed")).find((r) => r.id === 7)).toMatchObject({
+      ok: true,
+    });
+    expect(removed.tileReads).toEqual(["/martin/segment_flow/6/36/18"]);
+  });
+
+  it("still fails the removed phase when the tile renders", async () => {
+    const results = await runChecks(fakeInstance({ removed: true, tileStatus: 204 }), "removed");
+    expect(results.find((r) => r.id === 7)).toMatchObject({
+      ok: false,
+      detail: expect.stringContaining("204"),
+    });
+  });
+
+  it("gives live traffic its own retries after an earlier check used up the deadline", async () => {
+    const results = await runChecks(
+      fakeInstance({ emptyDomains: ["parking"], trafficJobs: [{ fromRead: 3 }] }),
+      "install",
+    );
+    expect(results.find((r) => r.id === 4)).toMatchObject({ ok: false });
+    expect(results.find((r) => r.id === 8)).toMatchObject({ ok: true });
+  });
+
+  it("gives live traffic its own retries after two earlier checks kept failing", async () => {
+    const instance = fakeInstance({
+      emptyDomains: ["parking"],
+      tileStatus: 406,
+      trafficJobs: [{ fromRead: 3 }],
+    });
+    const results = await runChecks(instance, "install");
+    expect(results.find((r) => r.id === 7)).toMatchObject({ ok: false });
+    expect(results.find((r) => r.id === 8)).toMatchObject({ ok: true });
+  });
+
+  it("gives every retrying check at least its own minimum window", async () => {
+    const instance = fakeInstance({ emptyDomains: ["parking"], tileStatus: 406 });
+    const tileReadsAt: number[] = [];
+    const getTile = instance.getTile.bind(instance);
+    instance.getTile = (path) => {
+      tileReadsAt.push(instance.now());
+      return getTile(path);
+    };
+    await runChecks(instance, "install");
+    const first = tileReadsAt[0] ?? Number.NaN;
+    const last = tileReadsAt.at(-1) ?? Number.NaN;
+    expect(first - START).toBeGreaterThanOrEqual(DEADLINE_MS);
+    expect(last - first).toBeGreaterThanOrEqual(CHECK_MIN_RETRY_MS - RETRY_MS);
+  });
+
+  it("keeps the whole run within its limit when every check keeps failing", async () => {
+    const instance = fakeInstance({
+      removed: true,
+      compose: {},
+      trafficJobs: [],
+      latencyMs: 10_000,
+    });
+    const results = await runChecks(instance, "install");
+    expect(results.every((r) => !r.ok)).toBe(true);
+    expect(instance.now() - START).toBeLessThanOrEqual(RUN_LIMIT_MS + 60_000);
   });
 });
 

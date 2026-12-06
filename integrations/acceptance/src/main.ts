@@ -1,16 +1,9 @@
 import { readFileSync } from "node:fs";
-import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import {
-  type Instance,
-  type InstanceResponse,
-  installSettings,
-  type Phase,
-  runChecks,
-} from "./checks.js";
+import { installSettings, type Phase, runChecks } from "./checks.js";
+import { httpInstance } from "./http.js";
 
 const PHASES: readonly Phase[] = ["install", "reinstall", "removed"];
-const REQUEST_TIMEOUT_MS = 60_000;
 const USAGE = `Usage:
   openmapx-acceptance.mjs --settings
   openmapx-acceptance.mjs --api <base URL> --admin-cookie-file <file> --compose-file <file> --phase install|reinstall|removed
@@ -19,49 +12,6 @@ const USAGE = `Usage:
 function refuse(message: string): never {
   process.stderr.write(`${message}\n${USAGE}`);
   process.exit(2);
-}
-
-async function response(res: Response): Promise<InstanceResponse> {
-  const text = await res.text();
-  if (!(res.headers.get("content-type") ?? "").includes("json")) {
-    return { status: res.status, body: text };
-  }
-  try {
-    return { status: res.status, body: JSON.parse(text) };
-  } catch {
-    return { status: res.status, body: text };
-  }
-}
-
-/**
- * The instance over HTTP. TLS trust is Node's: a caller that serves a private
- * certificate authority sets `NODE_EXTRA_CA_CERTS`.
- */
-function httpInstance(api: URL, cookie: string, composeFile: string): Instance {
-  const request = async (path: string, init: RequestInit) =>
-    response(
-      await fetch(new URL(path, api), {
-        ...init,
-        redirect: "manual",
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      }),
-    );
-  return {
-    get: (path) => request(path, { headers: { Accept: "application/json" } }),
-    adminGet: (path) =>
-      request(path, {
-        headers: { Accept: "application/json", Cookie: cookie },
-      }),
-    post: (path, body) =>
-      request(path, {
-        method: "POST",
-        headers: { Accept: "application/json", "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      }),
-    composeFile,
-    now: () => Date.now(),
-    sleep: (ms) => delay(ms),
-  };
 }
 
 function readText(path: string, what: string): string {
