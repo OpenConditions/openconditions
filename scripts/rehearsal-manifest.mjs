@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -84,19 +84,19 @@ function services(args) {
   });
   required(values, ["image-prefix", "tag", "digests"]);
   const digests = readJson(values.digests);
-  for (const service of REHEARSED_SERVICES) {
+  // Every manifest is built before any is written, so a bad input leaves none rewritten.
+  const outputs = REHEARSED_SERVICES.map((service) => {
     // Heavy ingest runs the ingest image.
     const image = service === "ingest-heavy" ? "ingest" : service;
     const path = join(root, "services", service, "service.json");
-    writeJson(
-      path,
-      rehearsalServiceManifest(readJson(path), {
-        repository: `${values["image-prefix"]}/${image}`,
-        tag: values.tag,
-        digest: digests[image],
-      }),
-    );
-  }
+    const manifest = rehearsalServiceManifest(readJson(path), {
+      repository: `${values["image-prefix"]}/${image}`,
+      tag: values.tag,
+      digest: Object.hasOwn(digests, image) ? digests[image] : undefined,
+    });
+    return [path, manifest];
+  });
+  for (const [path, manifest] of outputs) writeJson(path, manifest);
 }
 
 function extension(args) {
@@ -126,7 +126,8 @@ function extension(args) {
   );
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// Node resolves the module through symlinks (macOS's /var is one), the argument may not.
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   const [command, ...args] = process.argv.slice(2);
   try {
     if (command === "services") services(args);

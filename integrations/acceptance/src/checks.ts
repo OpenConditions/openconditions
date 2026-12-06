@@ -31,6 +31,8 @@ export interface Instance {
   post(path: string, body: unknown): Promise<InstanceResponse>;
   /** The text of the compose file of the active configuration generation. */
   composeFile: string;
+  /** The current time in milliseconds since the epoch, on the clock `sleep` waits by. */
+  now(): number;
   sleep(ms: number): Promise<void>;
 }
 
@@ -58,15 +60,14 @@ const GRANTED_NETWORKS = new Set([
 ]);
 const COMMUNITY_NETWORK_PREFIX = "openmapx-community-";
 const SEGMENT_FLOW_TILE = "/martin/segment_flow/6/36/18";
-/** What data-manager logs when no road-conditions feed reaches it. */
-const NO_FEED_LOG =
-  /traffic-live: (?:disabled|skipped) \(no road-conditions feed service installed\)/;
 
 type Outcome = { ok: true } | { ok: false; detail: string };
 
 interface Check {
   id: number;
   name: string;
+  /** False when another attempt would read the same input, so waiting cannot help. */
+  retry?: false;
   run(): Promise<Outcome>;
 }
 
@@ -145,6 +146,9 @@ function servicesHealthy(instance: Instance): Check {
       const res = await instance.adminGet("/api/admin/services");
       if (res.status !== 200) return fail(`/api/admin/services answered ${res.status}`);
       const services = records(record(res.body)?.services);
+      // Without the operations agent every service reads `unknown`, which
+      // says nothing about whether one is stopped.
+      const observed = record(record(res.body)?.acquisition)?.state === "available";
       const problems: string[] = [];
       for (const id of RUNNING_SERVICES) {
         const service = services.find((entry) => entry.id === id);
@@ -155,7 +159,11 @@ function servicesHealthy(instance: Instance): Check {
       for (const id of REGISTERED_SERVICES) {
         const service = services.find((entry) => entry.id === id);
         if (!service) problems.push(`${id} is not registered`);
-        else if (service.status === "running") problems.push(`${id} is running`);
+        else if (
+          service.status !== "not-running" &&
+          (!observed || service.status === "running" || service.status === "unknown")
+        )
+          problems.push(`${id} is ${String(service.status)}`);
       }
       return outcomeOf(problems);
     },
@@ -304,18 +312,28 @@ function segmentFlowTile(instance: Instance): Check {
   };
 }
 
-function liveTrafficScheduled(instance: Instance): Check {
+/**
+ * Data-manager schedules live traffic only when a road-conditions feed reaches
+ * it, every two minutes, and records each cycle as a job. A cycle that
+ * succeeded since this run started proves the feed is wired now, not before a
+ * reinstall.
+ */
+function liveTrafficRan(instance: Instance, started: number): Check {
   return {
     id: 8,
-    name: "live traffic scheduled",
+    name: "live traffic ran",
     async run() {
-      const res = await instance.adminGet(
-        "/api/admin/services/data-manager/logs?lines=1000&follow=false",
+      const res = await instance.adminGet("/api/admin/jobs?limit=200");
+      if (res.status !== 200) return fail(`/api/admin/jobs answered ${res.status}`);
+      const ran = records(record(res.body)?.jobs).some(
+        (job) =>
+          job.source === "data-manager" &&
+          job.type === "traffic-live" &&
+          job.status === "succeeded" &&
+          typeof job.createdAt === "string" &&
+          Date.parse(job.createdAt) >= started,
       );
-      if (res.status !== 200) return fail(`data-manager logs answered ${res.status}`);
-      if (typeof res.body !== "string") return fail("data-manager logs are not text");
-      const line = res.body.split("\n").find((entry) => NO_FEED_LOG.test(entry));
-      return line === undefined ? pass : fail(`data-manager reports: ${line.trim()}`);
+      return ran ? pass : fail("no traffic-live job of data-manager succeeded since the run began");
     },
   };
 }
@@ -363,6 +381,8 @@ function composeIsolation(instance: Instance): Check {
   return {
     id: 9,
     name: "compose isolation",
+    // The compose file was read once, before the run.
+    retry: false,
     async run() {
       let services: Record<string, Record<string, unknown>>;
       try {
@@ -421,6 +441,12 @@ function integrationsRemoved(instance: Instance): Check {
   };
 }
 
+/**
+ * The removal this phase follows drops the extension's data, so PostGIS no
+ * longer has the provider function behind the tile and Martin answers 5xx.
+ * After a removal that keeps the data the tile would still render. Martin's
+ * own cache can answer from the reinstall for a few minutes; retries wait it out.
+ */
 function segmentFlowTileRemoved(instance: Instance): Check {
   return {
     id: 7,
@@ -432,7 +458,7 @@ function segmentFlowTileRemoved(instance: Instance): Check {
   };
 }
 
-function checksOf(instance: Instance, phase: Phase): Check[] {
+function checksOf(instance: Instance, phase: Phase, started: number): Check[] {
   if (phase === "removed") return [integrationsRemoved(instance), segmentFlowTileRemoved(instance)];
   return [
     integrationsInstalled(instance),
@@ -442,7 +468,7 @@ function checksOf(instance: Instance, phase: Phase): Check[] {
     hazardsServed(instance),
     crowdReportServed(instance),
     segmentFlowTile(instance),
-    liveTrafficScheduled(instance),
+    liveTrafficRan(instance, started),
     composeIsolation(instance),
   ];
 }
@@ -456,18 +482,18 @@ async function attempt(check: Check): Promise<Outcome> {
 }
 
 /**
- * Runs the checks of a phase in order. A failing check is tried again while
- * the run's shared deadline lasts, since the first poll of a feed can take
- * minutes after an install; once it is spent, each check runs once.
+ * Runs the checks of a phase in order. A failing check is tried again until
+ * the run's deadline, counted from its start, since the first poll of a feed
+ * can take minutes after an install; once it has passed, each check runs once.
  */
 export async function runChecks(instance: Instance, phase: Phase): Promise<CheckResult[]> {
-  let remaining = DEADLINE_MS;
+  const started = instance.now();
+  const deadline = started + DEADLINE_MS;
   const results: CheckResult[] = [];
-  for (const check of checksOf(instance, phase)) {
+  for (const check of checksOf(instance, phase, started)) {
     let outcome = await attempt(check);
-    while (!outcome.ok && remaining >= RETRY_MS) {
+    while (!outcome.ok && check.retry !== false && instance.now() + RETRY_MS <= deadline) {
       await instance.sleep(RETRY_MS);
-      remaining -= RETRY_MS;
       outcome = await attempt(check);
     }
     results.push(

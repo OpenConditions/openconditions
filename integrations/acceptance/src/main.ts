@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -51,13 +50,7 @@ function httpInstance(api: URL, cookie: string, composeFile: string): Instance {
     get: (path) => request(path, { headers: { Accept: "application/json" } }),
     adminGet: (path) =>
       request(path, {
-        headers: {
-          Accept: "application/json",
-          Cookie: cookie,
-          // The service log route runs an operation of the operations agent and
-          // asks for a fresh key; the other administrator reads ignore it.
-          "Idempotency-Key": `openmapx-acceptance-${randomUUID()}`,
-        },
+        headers: { Accept: "application/json", Cookie: cookie },
       }),
     post: (path, body) =>
       request(path, {
@@ -66,6 +59,7 @@ function httpInstance(api: URL, cookie: string, composeFile: string): Instance {
         body: JSON.stringify(body),
       }),
     composeFile,
+    now: () => Date.now(),
     sleep: (ms) => delay(ms),
   };
 }

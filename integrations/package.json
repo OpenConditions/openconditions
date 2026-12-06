@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "check": "tsc -b && vitest run && openmapx-ext lint openconditions && openmapx-ext lint crowd-reports",
-    "build": "openmapx-ext build openconditions && openmapx-ext package openconditions --out dist/openconditions.tar.gz && openmapx-ext build crowd-reports && openmapx-ext package crowd-reports --out dist/crowd-reports.tar.gz && esbuild acceptance/src/main.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/openmapx-acceptance.mjs"
+    "build": "openmapx-ext build openconditions && openmapx-ext package openconditions --out dist/openconditions.tar.gz && openmapx-ext build crowd-reports && openmapx-ext package crowd-reports --out dist/crowd-reports.tar.gz && node acceptance/build.mjs"
   },
   "devDependencies": {
     "@openmapx/extension-cli": "file:.sdk/portable.tgz",

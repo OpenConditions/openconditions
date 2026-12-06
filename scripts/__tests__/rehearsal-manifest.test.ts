@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -66,6 +66,66 @@ test("pins every service to the rehearsal commit and every integration to its ar
     [`${BASE}/crowd-reports.integration.tar.gz`, archives["crowd-reports"].sha256],
   ]);
   expect(out.config).toEqual(extension.config);
+  expect(out).toEqual({
+    ...extension,
+    services: extension.services.map((service: Record<string, unknown>) => ({
+      ...service,
+      repo: REPO,
+      ref: "b".repeat(40),
+    })),
+    integrations: [
+      {
+        id: "openconditions",
+        artifact: `${BASE}/openconditions.integration.tar.gz`,
+        sha256: archives.openconditions.sha256,
+      },
+      {
+        id: "crowd-reports",
+        artifact: `${BASE}/crowd-reports.integration.tar.gz`,
+        sha256: archives["crowd-reports"].sha256,
+      },
+    ],
+  });
+});
+
+test("writes no service manifest when one image lacks a digest", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rehearsal-services-"));
+  temporary.push(dir);
+  mkdirSync(join(dir, "scripts"));
+  copyFileSync(
+    join(root, "scripts/rehearsal-manifest.mjs"),
+    join(dir, "scripts/rehearsal-manifest.mjs"),
+  );
+  for (const service of ["ingest", "ingest-heavy", "contributions-api"]) {
+    mkdirSync(join(dir, "services", service), { recursive: true });
+    copyFileSync(
+      join(root, "services", service, "service.json"),
+      join(dir, "services", service, "service.json"),
+    );
+  }
+  const digests = join(dir, "digests.json");
+  writeFileSync(digests, JSON.stringify({ ingest: `sha256:${"a".repeat(64)}` }));
+  const run = spawnSync(
+    process.execPath,
+    [
+      join(dir, "scripts/rehearsal-manifest.mjs"),
+      "services",
+      "--image-prefix",
+      "ghcr.io/x",
+      "--tag",
+      "a-1234567",
+      "--digests",
+      digests,
+    ],
+    { encoding: "utf8" },
+  );
+  expect(run.status).toBe(1);
+  expect(run.stderr).toMatch(/digest/);
+  for (const service of ["ingest", "ingest-heavy", "contributions-api"]) {
+    expect(readFileSync(join(dir, "services", service, "service.json"), "utf8")).toBe(
+      readFileSync(join(root, "services", service, "service.json"), "utf8"),
+    );
+  }
 });
 
 test("refuses a ref that is not a full commit", () => {

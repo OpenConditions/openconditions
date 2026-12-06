@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { type Instance, installSettings, runChecks } from "../src/checks.js";
+import { DEADLINE_MS, type Instance, installSettings, runChecks } from "../src/checks.js";
+
+const START = Date.parse("2026-12-06T10:00:00Z");
 
 const SITE_DOMAINS = [
   "fuel",
@@ -15,8 +17,13 @@ const SITE_DOMAINS = [
 interface FakeOptions {
   emptyDomains?: string[];
   removed?: boolean;
-  dataManagerLog?: string;
   compose?: Record<string, unknown>;
+  /** Data-manager jobs, created this long after the run starts (negative: before it). */
+  trafficJobs?: { afterStartMs: number; type?: string; status?: string }[];
+  /** How long each read takes. */
+  latencyMs?: number;
+  registeredStatus?: string;
+  acquisition?: { state: string; reason: string | null };
 }
 
 const featureCollection = (features: unknown[]) => ({ type: "FeatureCollection", features });
@@ -67,10 +74,23 @@ function installedCompose(): Record<string, unknown> {
   };
 }
 
-function fakeInstance(options: FakeOptions = {}): Instance & { posted: unknown[] } {
+type FakeInstance = Instance & { posted: unknown[]; sleeps: number };
+
+function fakeInstance(options: FakeOptions = {}): FakeInstance {
   const posted: unknown[] = [];
   let reported = false;
-  const reply = (status: number, body: unknown) => Promise.resolve({ status, body });
+  let clock = START;
+  const trafficJobs = (options.trafficJobs ?? [{ afterStartMs: 60_000 }]).map((job, index) => ({
+    source: "data-manager",
+    id: `job-${index}`,
+    type: job.type ?? "traffic-live",
+    status: job.status ?? "succeeded",
+    createdAt: new Date(START + job.afterStartMs).toISOString(),
+  }));
+  const reply = (status: number, body: unknown) => {
+    clock += options.latencyMs ?? 0;
+    return Promise.resolve({ status, body });
+  };
   const integrations = options.removed
     ? [{ id: "road-conditions", enabled: true, isBuiltIn: true }]
     : [
@@ -83,10 +103,16 @@ function fakeInstance(options: FakeOptions = {}): Instance & { posted: unknown[]
         },
         { id: "crowd-reports", enabled: true, isBuiltIn: false },
       ];
-  return {
+  const instance: FakeInstance = {
     posted,
+    sleeps: 0,
     composeFile: JSON.stringify(options.compose ?? installedCompose()),
-    sleep: () => Promise.resolve(),
+    now: () => clock,
+    sleep: (ms) => {
+      instance.sleeps += 1;
+      clock += ms;
+      return Promise.resolve();
+    },
     get(path) {
       const url = new URL(path, "https://omx.test");
       if (url.pathname === "/api/integrations") return reply(200, { integrations });
@@ -126,20 +152,24 @@ function fakeInstance(options: FakeOptions = {}): Instance & { posted: unknown[]
       const url = new URL(path, "https://omx.test");
       if (url.pathname === "/api/admin/services") {
         const service = (id: string, status: string, health: string) => ({ id, status, health });
+        const registered = options.registeredStatus ?? "not-running";
         return reply(200, {
+          acquisition: options.acquisition ?? { state: "available", reason: null },
           services: options.removed
             ? [service("api", "running", "healthy")]
             : [
                 service("api", "running", "healthy"),
                 service("openconditions-ingest", "running", "healthy"),
                 service("openconditions-contributions-api", "running", "healthy"),
-                service("openconditions-ingest-heavy", "not-running", "unknown"),
-                service("openconditions-federation", "not-running", "unknown"),
+                service("openconditions-ingest-heavy", registered, "unknown"),
+                service("openconditions-federation", registered, "unknown"),
               ],
         });
       }
-      if (url.pathname === "/api/admin/services/data-manager/logs") {
-        return reply(200, options.dataManagerLog ?? "traffic-live: scheduled\n");
+      if (url.pathname === "/api/admin/jobs") {
+        if (url.searchParams.get("limit") !== "200") return reply(400, { error: "limit" });
+        const jobs = trafficJobs.filter((job) => Date.parse(job.createdAt) <= clock).reverse();
+        return reply(200, { jobs, total: jobs.length });
       }
       return reply(404, { error: "Not found" });
     },
@@ -162,7 +192,11 @@ function fakeInstance(options: FakeOptions = {}): Instance & { posted: unknown[]
       return reply(404, { error: "Not found" });
     },
   };
+  return instance;
 }
+
+const resultOf = async (id: number, options: FakeOptions, phase: "install" | "reinstall") =>
+  (await runChecks(fakeInstance(options), phase)).find((r) => r.id === id);
 
 describe("runChecks", () => {
   it("fails the run when one domain returns no record", async () => {
@@ -201,21 +235,68 @@ describe("runChecks", () => {
     expect((await runChecks(fakeInstance(), "removed")).some((r) => !r.ok)).toBe(true);
   });
 
-  it("fails while data-manager reports no road-conditions feed", async () => {
-    const log = "traffic-live: disabled (no road-conditions feed service installed)\n";
-    const results = await runChecks(fakeInstance({ dataManagerLog: log }), "install");
-    expect(results.find((r) => r.id === 8)).toMatchObject({ ok: false });
+  it("fails when data-manager never ran live traffic", async () => {
+    expect(await resultOf(8, { trafficJobs: [] }, "install")).toMatchObject({ ok: false });
+  });
+
+  it("fails when the only live traffic run predates the run", async () => {
+    const trafficJobs = [{ afterStartMs: -60_000 }];
+    expect(await resultOf(8, { trafficJobs }, "reinstall")).toMatchObject({ ok: false });
+  });
+
+  it("fails when the live traffic runs since the start did not succeed", async () => {
+    const trafficJobs = [
+      { afterStartMs: 60_000, status: "failed" },
+      { afterStartMs: 90_000, type: "transit-sync" },
+    ];
+    expect(await resultOf(8, { trafficJobs }, "install")).toMatchObject({ ok: false });
+  });
+
+  it("passes on a live traffic run that succeeded after the start", async () => {
+    expect(await resultOf(8, { trafficJobs: [{ afterStartMs: 120_000 }] }, "install")).toEqual({
+      id: 8,
+      name: "live traffic ran",
+      ok: true,
+    });
   });
 
   it("fails when a built-in service joins a community network", async () => {
     const compose = installedCompose();
     const services = compose.services as Record<string, { networks: Record<string, unknown> }>;
     services.api.networks["openmapx-community-openconditions-ingest"] = {};
-    const results = await runChecks(fakeInstance({ compose }), "reinstall");
-    expect(results.find((r) => r.id === 9)).toMatchObject({
+    expect(await resultOf(9, { compose }, "reinstall")).toMatchObject({
       ok: false,
       detail: expect.stringContaining("api"),
     });
+  });
+
+  it("does not wait for a compose file that cannot change", async () => {
+    const compose = installedCompose();
+    delete (compose.services as Record<string, unknown>)["data-manager"];
+    const instance = fakeInstance({ compose, trafficJobs: [{ afterStartMs: 0 }] });
+    const results = await runChecks(instance, "install");
+    expect(results.find((r) => r.id === 9)).toMatchObject({ ok: false });
+    expect(instance.sleeps).toBe(0);
+  });
+
+  it("does not count services as stopped when their state is unknown", async () => {
+    const unknown = {
+      registeredStatus: "unknown",
+      acquisition: { state: "unavailable", reason: "ops_unavailable" },
+    };
+    expect(await resultOf(2, unknown, "install")).toMatchObject({ ok: false });
+    expect(await resultOf(2, { registeredStatus: "unknown" }, "install")).toMatchObject({
+      ok: false,
+    });
+    expect(await resultOf(2, { registeredStatus: "exited" }, "install")).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it("stops retrying at the deadline, however long the reads take", async () => {
+    const instance = fakeInstance({ emptyDomains: ["parking"], latencyMs: 10_000 });
+    await runChecks(instance, "install");
+    expect(instance.now() - START).toBeLessThan(DEADLINE_MS + 5 * 60_000);
   });
 });
 
