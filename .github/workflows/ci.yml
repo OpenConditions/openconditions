@@ -407,6 +407,11 @@ jobs:
       - name: Install the integrations workspace
         run: pnpm integrations:install
 
+      # Its lockfile resolves the runtime code bundled into the released
+      # archives, outside the root audit; the same zero-findings policy applies.
+      - name: Audit the integrations' production dependencies
+        run: node scripts/check-production-audits.ts --integrations
+
       - name: Check the integrations and extension.json
         run: pnpm integrations:check
 

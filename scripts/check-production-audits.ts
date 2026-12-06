@@ -17,7 +17,8 @@ export type AuditRunner = (
 ) => AuditCommandResult;
 
 export interface AuditSummary {
-  ecosystem: "javascript" | "python";
+  /** `integrations` is the separate pnpm workspace whose lockfile resolves the shipped archives. */
+  ecosystem: "javascript" | "python" | "integrations";
   dependencies: number | undefined;
   vulnerabilities: number;
 }
@@ -27,6 +28,7 @@ type JsonObject = Record<string, unknown>;
 
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const resolverRoot = path.join(repoRoot, "services/openlr-resolver");
+const integrationsRoot = path.join(repoRoot, "integrations");
 
 const defaultRunner: AuditRunner = (command, args, cwd) => {
   const result = spawnSync(command, args, {
@@ -54,19 +56,19 @@ function json(text: string, ecosystem: string): unknown {
   }
 }
 
-function javascriptVulnerabilities(text: string): number {
-  const value = json(text, "JavaScript");
+function javascriptVulnerabilities(text: string, label: string): number {
+  const value = json(text, label);
   if (!object(value) || !object(value.advisories) || !object(value.metadata)) {
-    throw new Error("malformed JavaScript production audit output");
+    throw new Error(`malformed ${label} production audit output`);
   }
   const vulnerabilities = value.metadata.vulnerabilities;
   if (!object(vulnerabilities)) {
-    throw new Error("malformed JavaScript production audit output");
+    throw new Error(`malformed ${label} production audit output`);
   }
   const severities = ["info", "low", "moderate", "high", "critical"];
   const counts = severities.map((severity) => vulnerabilities[severity]);
   if (counts.some((count) => !Number.isInteger(count) || (count as number) < 0)) {
-    throw new Error("malformed JavaScript production audit output");
+    throw new Error(`malformed ${label} production audit output`);
   }
   return Math.max(
     Object.keys(value.advisories).length,
@@ -100,23 +102,29 @@ function plural(count: number): string {
   return count === 1 ? "vulnerability" : "vulnerabilities";
 }
 
-/** Runs the repository's two production dependency scanners and accepts only zero findings. */
+/**
+ * Runs the repository's production dependency scanners and accepts only zero
+ * findings. By default the root workspace and the resolver; the integrations
+ * workspace has a lockfile of its own and is audited where it is installed.
+ */
 export function checkProductionAudits(
   runner: AuditRunner = defaultRunner,
   ecosystems: readonly Ecosystem[] = ["javascript", "python"],
 ): AuditSummary[] {
   const summaries: AuditSummary[] = [];
   for (const ecosystem of ecosystems) {
-    if (ecosystem === "javascript") {
-      const result = runner("pnpm", ["audit", "--prod", "--json"], repoRoot);
-      if (result.status === null || result.error) commandFailure("JavaScript", result);
-      const vulnerabilities = javascriptVulnerabilities(result.stdout);
+    if (ecosystem === "javascript" || ecosystem === "integrations") {
+      const label = ecosystem === "javascript" ? "JavaScript" : "Integrations";
+      const cwd = ecosystem === "javascript" ? repoRoot : integrationsRoot;
+      const result = runner("pnpm", ["audit", "--prod", "--json"], cwd);
+      if (result.status === null || result.error) commandFailure(label, result);
+      const vulnerabilities = javascriptVulnerabilities(result.stdout, label);
       if (vulnerabilities > 0) {
         throw new Error(
-          `JavaScript production audit found ${vulnerabilities} ${plural(vulnerabilities)}`,
+          `${label} production audit found ${vulnerabilities} ${plural(vulnerabilities)}`,
         );
       }
-      if (result.status !== 0) commandFailure("JavaScript", result);
+      if (result.status !== 0) commandFailure(label, result);
       summaries.push({ ecosystem, dependencies: undefined, vulnerabilities });
       continue;
     }
@@ -144,7 +152,8 @@ function selectedEcosystems(args: readonly string[]): Ecosystem[] {
   if (args.length === 0) return ["javascript", "python"];
   if (args.length === 1 && args[0] === "--javascript") return ["javascript"];
   if (args.length === 1 && args[0] === "--python") return ["python"];
-  throw new Error("usage: check-production-audits [--javascript|--python]");
+  if (args.length === 1 && args[0] === "--integrations") return ["integrations"];
+  throw new Error("usage: check-production-audits [--javascript|--python|--integrations]");
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

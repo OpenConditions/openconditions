@@ -84,4 +84,29 @@ describe("production dependency audits", () => {
       "Python production audit failed with exit code 2",
     );
   });
+
+  it("audits the integrations workspace's own lockfile under the same policy", () => {
+    const run = vi.fn<AuditRunner>(() => result(cleanPnpm));
+
+    expect(checkProductionAudits(run, ["integrations"])).toEqual([
+      { ecosystem: "integrations", dependencies: undefined, vulnerabilities: 0 },
+    ]);
+    expect(run).toHaveBeenCalledTimes(1);
+    const [command, args, cwd] = run.mock.calls[0] ?? [];
+    expect([command, args]).toEqual(["pnpm", ["audit", "--prod", "--json"]]);
+    expect(cwd?.replaceAll("\\", "/").replace(/\/$/, "")).toMatch(/\/integrations$/);
+
+    const vulnerable = JSON.stringify({
+      advisories: { "GHSA-test": { severity: "moderate" } },
+      metadata: {
+        vulnerabilities: { info: 0, low: 0, moderate: 1, high: 0, critical: 0 },
+      },
+    });
+    expect(() => checkProductionAudits(() => result(vulnerable), ["integrations"])).toThrow(
+      "Integrations production audit found 1 vulnerability",
+    );
+    expect(() => checkProductionAudits(() => result("{}"), ["integrations"])).toThrow(
+      "malformed Integrations production audit output",
+    );
+  });
 });
