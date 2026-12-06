@@ -23,9 +23,19 @@ export interface InstanceResponse {
   body: unknown;
 }
 
+export interface TileResponse {
+  status: number;
+}
+
 /** A running OpenMapX instance, as the checks reach it. */
 export interface Instance {
+  /** A JSON read. */
   get(path: string): Promise<InstanceResponse>;
+  /**
+   * A vector tile read. Martin refuses a tile to a request that accepts only
+   * JSON, so this asks for the tile's own type; only the status is kept.
+   */
+  getTile(path: string): Promise<TileResponse>;
   /** A read with the administrator's session. */
   adminGet(path: string): Promise<InstanceResponse>;
   post(path: string, body: unknown): Promise<InstanceResponse>;
@@ -43,8 +53,23 @@ export interface CheckResult {
   detail?: string;
 }
 
-/** How long a run waits, in all, for the feeds to be polled for the first time. */
+/**
+ * How long the checks of a run may keep retrying, counted from its start: the
+ * first poll of a feed can take minutes after an install.
+ */
 export const DEADLINE_MS = 20 * 60_000;
+/**
+ * How long each retrying check may keep retrying from its own first attempt,
+ * even past the deadline, so an earlier check that used the deadline up cannot
+ * leave a later one a single attempt. Two of data-manager's two-minute
+ * traffic-live cycles.
+ */
+export const CHECK_MIN_RETRY_MS = 4 * 60_000;
+/**
+ * No check retries past this, counted from the start of the run: the deadline
+ * plus the minimum windows of two checks after one that used it up.
+ */
+export const RUN_LIMIT_MS = DEADLINE_MS + 2 * CHECK_MIN_RETRY_MS;
 /** The pause before a failing check is tried again. */
 export const RETRY_MS = 15_000;
 
@@ -304,7 +329,7 @@ function segmentFlowTile(instance: Instance): Check {
     id: 7,
     name: "segment flow tile",
     async run() {
-      const res = await instance.get(SEGMENT_FLOW_TILE);
+      const res = await instance.getTile(SEGMENT_FLOW_TILE);
       return res.status === 200 || res.status === 204
         ? pass
         : fail(`${SEGMENT_FLOW_TILE} answered ${res.status}`);
@@ -480,7 +505,7 @@ function segmentFlowTileRemoved(instance: Instance): Check {
     id: 7,
     name: "segment flow tile removed",
     async run() {
-      const res = await instance.get(SEGMENT_FLOW_TILE);
+      const res = await instance.getTile(SEGMENT_FLOW_TILE);
       return res.status >= 500 ? pass : fail(`${SEGMENT_FLOW_TILE} answered ${res.status}`);
     },
   };
@@ -519,15 +544,18 @@ async function attempt(check: Check): Promise<Outcome> {
 
 /**
  * Runs the checks of a phase in order. A failing check is tried again until
- * the run's deadline, counted from its start, since the first poll of a feed
- * can take minutes after an install; once it has passed, each check runs once.
+ * the run's deadline, or until its own minimum window from its first attempt
+ * ends if that is later, but never past the run's limit.
  */
 export async function runChecks(instance: Instance, phase: Phase): Promise<CheckResult[]> {
-  const deadline = instance.now() + DEADLINE_MS;
+  const start = instance.now();
+  const deadline = start + DEADLINE_MS;
+  const limit = start + RUN_LIMIT_MS;
   const results: CheckResult[] = [];
   for (const check of await checksOf(instance, phase)) {
+    const until = Math.min(Math.max(deadline, instance.now() + CHECK_MIN_RETRY_MS), limit);
     let outcome = await attempt(check);
-    while (!outcome.ok && check.retry !== false && instance.now() + RETRY_MS <= deadline) {
+    while (!outcome.ok && check.retry !== false && instance.now() + RETRY_MS <= until) {
       await instance.sleep(RETRY_MS);
       outcome = await attempt(check);
     }
