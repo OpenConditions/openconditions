@@ -78,16 +78,21 @@ it.each(["mode", "symlink"])("rejects %s descriptor", (kind) => {
   }
   expect(f.check().status).toBe(1);
 });
-it.each(["platform", "membership", "ref"])("rejects extension %s drift", (kind) => {
-  const f = setupRelease(),
-    p = "extension.json",
-    e = JSON.parse(readFileSync(join(f.repo, p), "utf8"));
-  if (kind === "platform") e.platform = "2.0";
-  if (kind === "membership") e.services.push(e.services[0]);
-  if (kind === "ref") e.services[0].ref = "main";
-  put(f.repo, p, JSON.stringify(e));
-  expect(f.check().status).toBe(1);
-});
+it.each(["platform", "membership", "ref", "optional-ref", "optional-flag"])(
+  "rejects extension %s drift",
+  (kind) => {
+    const f = setupRelease(),
+      p = "extension.json",
+      e = JSON.parse(readFileSync(join(f.repo, p), "utf8"));
+    if (kind === "platform") e.platform = "2.0";
+    if (kind === "membership") e.services.push(e.services[0]);
+    if (kind === "ref") e.services[0].ref = "main";
+    if (kind === "optional-ref") e.services[2].ref = "main";
+    if (kind === "optional-flag") e.services[2].optional = false;
+    put(f.repo, p, JSON.stringify(e));
+    expect(f.check().status).toBe(1);
+  },
+);
 it("rejects a structurally valid environment edit before context checks", () => {
   const f = setupRelease(),
     p = "services/ingest/service.json",

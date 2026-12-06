@@ -125,8 +125,12 @@ describe("gen-credentials", () => {
     const p = paths();
     expect(applyOrCheck(catalog, p, true).drift).toEqual([]);
     const props = JSON.parse(readFileSync(p.serviceJson, "utf8")).configSchema.properties;
-    expect(props.DATABASE_URL).toMatchObject({ type: "string", "x-openmapx-secret": true });
-    expect(props.DATABASE_URL).not.toHaveProperty("default");
+    expect(props.DATABASE_URL).toBeUndefined();
+    expect(props.OPENCONDITIONS_SECRETS_KEY).toMatchObject({
+      type: "string",
+      "x-openmapx-secret": true,
+    });
+    expect(props.OPENCONDITIONS_SECRETS_KEY).not.toHaveProperty("default");
     expect(props.OPENCONDITIONS_OPERATOR_TOKEN).toMatchObject({ "x-openmapx-secret": true });
     expect(props.RATE_LIMIT_MAX).toMatchObject({ default: "120", "x-openmapx-secret": false });
     expect(props.SEGMENT_REGIONS).toMatchObject({ default: "", "x-openmapx-secret": false });
@@ -136,9 +140,9 @@ describe("gen-credentials", () => {
 
   it("an environment entry naming a service field is an error too", () => {
     const p = paths();
-    setEnvironment(p, { PORT: "4100", DATABASE_URL: "postgresql://x" });
+    setEnvironment(p, { PORT: "4100", OPENCONDITIONS_SECRETS_KEY: "0".repeat(64) });
     expect(() => applyOrCheck(catalog, p, false)).toThrow(
-      /container\.environment DATABASE_URL is a config field/,
+      /container\.environment OPENCONDITIONS_SECRETS_KEY is a config field/,
     );
   });
 

@@ -7,7 +7,7 @@ import {
   SUBSCRIPTION_LEASE_SEC,
   signMessage,
 } from "@openconditions/federation";
-import { TEST_SECRETS_KEY } from "@openconditions/test-database";
+import { ensurePostgis, TEST_SECRETS_KEY } from "@openconditions/test-database";
 import {
   assertPostgisProfile,
   POSTGIS_IMAGES,
@@ -89,6 +89,7 @@ beforeAll(async () => {
     fixture: "subscription-route.integration.test",
     containerId: container.getId(),
   });
+  await ensurePostgis(url);
   await runMigrations(url);
 
   const now = new Date().toISOString();

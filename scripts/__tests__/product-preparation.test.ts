@@ -56,6 +56,14 @@ it("generates exactly seven data paths without touching index/worktree and keeps
   expect(extension.services.map((s: { service: string }) => s.service)).toEqual([
     "openconditions-ingest",
     "openconditions-contributions-api",
+    "openconditions-ingest-heavy",
+    "openconditions-federation",
+  ]);
+  expect(extension.services.map((s: { optional?: boolean }) => s.optional === true)).toEqual([
+    false,
+    false,
+    true,
+    true,
   ]);
   expect(JSON.parse(files["services/ingest/service.json"]).container.digest).toBe(
     JSON.parse(files["services/ingest-heavy/service.json"]).container.digest,

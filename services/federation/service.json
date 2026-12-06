@@ -54,6 +54,21 @@
   "provides": [
     "openconditions/federation"
   ],
+  "requests": {
+    "platformServices": [
+      "postgis"
+    ],
+    "database": {
+      "roles": [
+        {
+          "name": "openconditions_ingest",
+          "privileges": [
+            "create-schema:conditions"
+          ]
+        }
+      ]
+    }
+  },
   "ownsSchema": "conditions",
   "ui": {
     "category": "data"
@@ -61,16 +76,9 @@
   "configSchema": {
     "type": "object",
     "required": [
-      "DATABASE_URL",
       "OPENCONDITIONS_INSTANCE_ID"
     ],
     "properties": {
-      "DATABASE_URL": {
-        "type": "string",
-        "title": "Database URL",
-        "description": "Required. PostgreSQL/PostGIS connection URL of the shared database the ingest service writes, for the ingest service's role, e.g. postgresql://openconditions_ingest:<password>@openmapx-postgis:5432/openmapx. Never use the PostgreSQL superuser; create the role as OpenMapX's community extensions guide describes. The service refuses to start without it.",
-        "x-openmapx-secret": true
-      },
       "OPENCONDITIONS_FEDERATION_ENABLED": {
         "type": "string",
         "title": "Federation enabled",
@@ -81,13 +89,13 @@
       "OPENCONDITIONS_SECRETS_KEY": {
         "type": "string",
         "title": "Secrets key",
-        "description": "Required when enabled. Copy the value of openconditions-ingest's Secrets key; never generate a new one. The instance's federation private keys are encrypted with it; without it a new instance key must be made, which changes this instance's federation identity and has every peer pin it again. Enabled, the service refuses to start with a key other than the one the ingest service holds, or one that cannot decrypt the stored instance keys. It is not recoverable from the OpenConditions tables: the copy in your recovery set is the ingest service's.",
+        "description": "Required when enabled. Under OpenMapX the extension generates and sets this same value on every OpenConditions service; standalone, copy the value of openconditions-ingest's Secrets key and never generate a new one. The instance's federation private keys are encrypted with it; without it a new instance key must be made, which changes this instance's federation identity and has every peer pin it again. Enabled, the service refuses to start with a key other than the one the ingest service holds, or one that cannot decrypt the stored instance keys. It is not recoverable from the OpenConditions tables: keep a copy in your recovery set.",
         "x-openmapx-secret": true
       },
       "OPENCONDITIONS_INSTANCE_ID": {
         "type": "string",
         "title": "Instance id",
-        "description": "Required. Copy the value of openconditions-ingest's Instance id, a lower-case DNS name such as maps.example.org; enabled, the actor's instanceId must equal it too. The service refuses to start without it, with a value that is not a DNS name, or with another id than the one the ingest service sealed in the database.",
+        "description": "Required. A lower-case DNS name such as maps.example.org. Under OpenMapX the extension sets this same value on every OpenConditions service; standalone, set the same value as openconditions-ingest's Instance id. Enabled, the actor's instanceId must equal it too. The service refuses to start without it, with a value that is not a DNS name, or with another id than the one the ingest service sealed in the database.",
         "default": "",
         "x-openmapx-secret": false
       },

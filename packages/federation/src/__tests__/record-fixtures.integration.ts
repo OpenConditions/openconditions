@@ -18,6 +18,7 @@ import {
   retentionClasses,
   writeRecord,
 } from "@openconditions/storage";
+import { ensurePostgis } from "@openconditions/test-database";
 import {
   assertPostgisProfile,
   POSTGIS_IMAGES,
@@ -62,6 +63,7 @@ export async function startDatabase(): Promise<{
       fixture: "record-fixtures.integration.ts",
       containerId: container.getId(),
     });
+    await ensurePostgis(url);
     await runMigrations(url);
     await ensureObservationPartitions(sql, {
       classes: retentionClasses(registry),

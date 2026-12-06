@@ -483,13 +483,7 @@ For a peer that requires mutual TLS of this instance, set `OPENCONDITIONS_FEDERA
 
 ### Deploying it
 
-The image is `ghcr.io/openconditions/federation`, built from
-`services/federation/Dockerfile` and published with every release. It is not
-part of the OpenMapX extension (`extension.json`): OpenMapX would start it on
-every install, and gives a community service no public route, so it could
-reach no peer and no peer could reach it. An operator who federates runs it
-beside the extension's services, on the same database, and routes three
-public paths of the actor's `baseUrl` to it and to the archive:
+The image is `ghcr.io/openconditions/federation`, built from `services/federation/Dockerfile` and published with every release. It is registered in the OpenMapX extension (`extension.json`) with `"optional": true`: OpenMapX reviews its grants at install time (access to `postgis` and the shared `openconditions_ingest` database role) and projects `OPENCONDITIONS_INSTANCE_ID` and `OPENCONDITIONS_SECRETS_KEY` onto it, without starting it on install. Because OpenMapX gives a community service no public route, an operator who federates either enables `openconditions-federation` under OpenMapX and proxies its port, or runs it beside the extension's services on the same database, and routes three public paths of the actor's `baseUrl` to it and to the archive:
 
 | Public path                    | Served by                                                                                |
 | ------------------------------ | ---------------------------------------------------------------------------------------- |

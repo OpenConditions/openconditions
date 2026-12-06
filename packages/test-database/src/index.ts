@@ -138,6 +138,15 @@ export function contributionsRoleUrl(database: TestDatabase): string {
   return url.toString();
 }
 
+/**
+ * Installs the PostGIS extension on a disposable test database before
+ * `runMigrations()` runs. Production deployments get PostGIS from the platform
+ * or a superuser ahead of time; the migrator never runs `CREATE EXTENSION`.
+ */
+export async function ensurePostgis(url: string): Promise<void> {
+  await administer(url, (sql) => sql`CREATE EXTENSION IF NOT EXISTS postgis`);
+}
+
 async function administer<T>(adminUrl: string, run: (admin: postgres.Sql) => Promise<T>) {
   const admin = postgres(adminUrl, { max: 1, onnotice: () => {} });
   try {

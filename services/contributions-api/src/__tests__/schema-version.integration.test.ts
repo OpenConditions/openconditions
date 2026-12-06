@@ -7,6 +7,7 @@ import {
   contributionsRoleUrl,
   createTestDatabase,
   createTestRole,
+  ensurePostgis,
   type TestDatabase,
   type TestRole,
 } from "@openconditions/test-database";
@@ -48,6 +49,7 @@ function connect(url: string): postgres.Sql {
 /** A database the ingest service migrated while the contributions role existed. */
 async function migrated(): Promise<TestDatabase> {
   const db = await database({ empty: true });
+  await ensurePostgis(db.url);
   await runMigrations(db.url);
   return db;
 }
@@ -85,6 +87,7 @@ describe("waitForSchemaVersion", () => {
       onWait: (found) => told.push(found),
     });
     await vi.waitFor(() => expect(told).toHaveLength(1), { timeout: 10_000 });
+    await ensurePostgis(db.url);
     await runMigrations(db.url);
     await expect(waiting).resolves.toBeUndefined();
     // The schema exists a moment before the migration that grants the read commits.

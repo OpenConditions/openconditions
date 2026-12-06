@@ -153,23 +153,12 @@ interface ServiceField {
 }
 
 /**
- * The descriptions the heavy-feeds ingest manifest gives in place of the
- * ingest service's: it holds the key the ingest service generated and never
- * generates its own.
- */
-export const FEEDS_PROCESS_DESCRIPTIONS: Readonly<Record<string, string>> = {
-  OPENCONDITIONS_SECRETS_KEY:
-    "Required. Copy the value of openconditions-ingest's Secrets key; never generate a new one. The OAuth grant tokens this process refreshes are encrypted with it, and it refuses to start with any other key. It is not recoverable from the OpenConditions tables: the copy in your recovery set is the ingest service's.",
-};
-
-/**
  * The fields the ingest service refuses to start without, which its
  * manifest lists as `configSchema.required`: OpenMapX then applies a
  * configuration only once an enabled service has a value or a stored secret
  * for each, and names the ones it lacks.
  */
 export const REQUIRED_SERVICE_FIELDS: readonly string[] = [
-  "DATABASE_URL",
   "OPENCONDITIONS_SECRETS_KEY",
   "OPENCONDITIONS_INSTANCE_ID",
 ];
@@ -196,22 +185,16 @@ export const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
       "Shared persistent writable directory for all acquiring Cruscotto Italia clients under this operator. Empty uses cruscotto-italia-client beneath OPENCONDITIONS_STATE_DIR, or ~/.cache/openconditions for local CLI use. Preserve budget.json across restarts and container replacement.",
     default: "",
   },
-  DATABASE_URL: {
-    title: "Database URL",
-    description:
-      "Required. PostgreSQL/PostGIS connection URL of the shared OpenMapX database for a dedicated role, e.g. postgresql://openconditions_ingest:<password>@openmapx-postgis:5432/openmapx. Never use the PostgreSQL superuser; create the role as OpenMapX's community extensions guide describes. The service refuses to start without it.",
-    secret: true,
-  },
   OPENCONDITIONS_SECRETS_KEY: {
     title: "Secrets key",
     description:
-      "Required. The key the OAuth grant tokens and the instance's private keys are encrypted with in the OpenConditions tables: 64 hexadecimal characters. Generate it here, once, with openssl rand -hex 32, then copy this same value into the Secrets key of every other OpenConditions service of this instance (the heavy-feeds ingest, contributions API and federation); each refuses to start with another key. It is not recoverable from the OpenConditions tables: keep a copy in your recovery set. Under OpenMapX this vault stores it encrypted with OpenMapX's own secrets key, so a database backup protects it only while that key stays out of the backup, and both keys belong in the recovery set. Losing it means logging in to every OAuth grant again and making new issuer and federation keys, which changes the federation identity. The service refuses to start without it, or with a key that cannot decrypt what is stored.",
+      "Required. The key the OAuth grant tokens and the instance's private keys are encrypted with in the OpenConditions tables: 64 hexadecimal characters. Under OpenMapX the extension generates and sets this same value on every OpenConditions service; standalone, generate it once with openssl rand -hex 32 and set the same value on every OpenConditions service of this instance (the heavy-feeds ingest, contributions API and federation); each refuses to start with another key. It is not recoverable from the OpenConditions tables: keep a copy in your recovery set. Under OpenMapX this vault stores it encrypted with OpenMapX's own secrets key, so a database backup protects it only while that key stays out of the backup, and both keys belong in the recovery set. Losing it means logging in to every OAuth grant again and making new issuer and federation keys, which changes the federation identity. The service refuses to start without it, or with a key that cannot decrypt what is stored.",
     secret: true,
   },
   OPENCONDITIONS_OPERATOR_TOKEN: {
     title: "Operator token",
     description:
-      "Bearer token granting the operator scope (restricted sources, no rate limit); at least 32 characters, or the service fails boot. Must equal OpenMapX's own OPENCONDITIONS_OPERATOR_TOKEN, which OpenMapX's api and data-manager services send. Unset, OpenMapX reads in the public scope and serves none of the restricted sources, those whose licence or terms keep their records from public redistribution: Tankerkönig (DE), E-Control (AT) and OpenStreetMap fuel stations, OpenStreetMap, BNLS (FR) and Mobidrom Park+Ride (DE) car parks, and OpenStreetMap, Open Charge Map and NAP Slovenija charge points.",
+      "Bearer token granting the operator scope (restricted sources, no rate limit); at least 32 characters, or the service fails boot. Under OpenMapX the extension generates and shares this value with the OpenConditions integration and data-manager's road-conditions-feed capability; standalone, set the same token on every operator client. Unset, callers read in the public scope and receive none of the restricted sources, those whose licence or terms keep their records from public redistribution: Tankerkönig (DE), E-Control (AT) and OpenStreetMap fuel stations, OpenStreetMap, BNLS (FR) and Mobidrom Park+Ride (DE) car parks, and OpenStreetMap, Open Charge Map and NAP Slovenija charge points.",
     secret: true,
   },
   SEGMENT_REGIONS: {
@@ -350,19 +333,19 @@ export const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
   OPENCONDITIONS_INSTANCE_ID: {
     title: "Instance id",
     description:
-      "Required. This instance's stable id, the namespace of every record it originates and its name to federation peers: a lower-case DNS name, e.g. maps.example.org. Set it before the first start; it can never change afterwards. The first ingest process to start seals it in the database, and every OpenConditions service of the instance (the heavy-feeds ingest, contributions API and federation) needs this same value. The service refuses to start without it, with a value that is not a DNS name, or with another id than the sealed one.",
+      "Required. This instance's stable id, the namespace of every record it originates and its name to federation peers: a lower-case DNS name, e.g. maps.example.org. Set it before the first start; it can never change afterwards. Under OpenMapX the extension sets this same value on every OpenConditions service; standalone, set the same value on every OpenConditions service of this instance (the heavy-feeds ingest, contributions API and federation). The first ingest process to start seals it in the database, and every service refuses to start without it, with a value that is not a DNS name, or with another id than the sealed one.",
     default: "",
   },
   OPENCONDITIONS_CROWD_LICENSE: {
     title: "Crowd licence",
     description:
-      "The licence /sources states for this instance's crowd reports: an SPDX id or LicenseRef-<name> of the licence registry, case exact. Set it to the same value as the contributions API's. An unknown id fails boot. Empty: ODbL-1.0.",
+      "The licence /sources states for this instance's crowd reports: an SPDX id or LicenseRef-<name> of the licence registry, case exact. Under OpenMapX the extension sets this value on every OpenConditions service; standalone, set it to the same value as the contributions API's. An unknown id fails boot. Empty: ODbL-1.0.",
     default: "",
   },
   OPENCONDITIONS_CROWD_SOURCE_URI: {
     title: "Crowd credit URL",
     description:
-      "The link /sources states for this instance's crowd reports, an http(s) URL. Set it to the same value as the contributions API's. Empty: none.",
+      "The link /sources states for this instance's crowd reports, an http(s) URL. Under OpenMapX the extension sets this value on every OpenConditions service; standalone, set it to the same value as the contributions API's. Empty: none.",
     default: "",
   },
   OPENCONDITIONS_ARCHIVE_KEEP_NIGHTS: {

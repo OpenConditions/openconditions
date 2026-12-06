@@ -27,7 +27,7 @@ import {
   tombstoneRecords,
   writeSnapshot,
 } from "@openconditions/storage";
-import { TEST_SECRETS_KEY } from "@openconditions/test-database";
+import { ensurePostgis, TEST_SECRETS_KEY } from "@openconditions/test-database";
 import {
   assertPostgisProfile,
   POSTGIS_IMAGES,
@@ -310,6 +310,8 @@ beforeAll(async () => {
   } finally {
     await admin.end();
   }
+  await ensurePostgis(`${server}/a`);
+  await ensurePostgis(`${server}/d`);
   await runMigrations(`${server}/a`);
   await runMigrations(`${server}/d`);
   sqlA = postgres(`${server}/a`, { max: 4, onnotice: () => {} });

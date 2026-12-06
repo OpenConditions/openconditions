@@ -6,6 +6,7 @@ import {
   pruneOutbox,
   readOutbox,
 } from "@openconditions/federation";
+import { ensurePostgis } from "@openconditions/test-database";
 import {
   assertPostgisProfile,
   POSTGIS_IMAGES,
@@ -94,6 +95,7 @@ beforeAll(async () => {
     fixture: "backfill.integration.test",
     containerId: container.getId(),
   });
+  await ensurePostgis(url);
   await runMigrations(url);
   await subscribeAll(sql, "sub-backfill");
 }, 120_000);

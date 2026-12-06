@@ -154,14 +154,15 @@ export function checkReleaseMetadata({
   const extension = "extension.json",
     old = read(repo, imageSource, extension),
     next = read(repo, releaseSource, extension);
+  const extensionMutable = ["/version", ...services.map((_, i) => `/services/${i}/ref`)];
   equal(
-    [next.version, next.services?.length, next.services?.[0]?.ref, next.services?.[1]?.ref],
-    [version, 2, `v${version}`, `v${version}`],
+    [next.version, next.services?.length, ...(next.services ?? []).map((s) => s?.ref)],
+    [version, services.length, ...services.map(() => `v${version}`)],
     "extension version/ref/membership mismatch",
   );
   equal(
-    without(old, ["/version", "/services/0/ref", "/services/1/ref"]),
-    without(next, ["/version", "/services/0/ref", "/services/1/ref"]),
+    without(old, extensionMutable),
+    without(next, extensionMutable),
     "frozen extension field changed",
   );
   for (const name of services) {

@@ -7,6 +7,20 @@ interface Property {
   "x-openmapx-secret"?: boolean;
 }
 
+interface DatabaseRoleRequest {
+  name: string;
+  privileges: string[];
+  connectionKey?: string;
+}
+
+interface ServiceRequests {
+  hostPaths?: string[];
+  platformServices?: string[];
+  reachableByPlatform?: boolean;
+  peerServices?: string[];
+  database?: { roles: DatabaseRoleRequest[] };
+}
+
 interface Manifest {
   id: string;
   container: {
@@ -15,9 +29,31 @@ interface Manifest {
     memory?: string;
     dependsOn?: { service: string; condition?: string }[];
   };
+  provides?: (string | { capability: string })[];
+  requests?: ServiceRequests;
   configSchema?: { type?: string; required?: string[]; properties?: Record<string, Property> };
   volumes?: { name: string; mountAt: string }[];
   exposure?: { proxy?: { enabled?: boolean } };
+}
+
+interface ExtensionConfigTarget {
+  component?: string;
+  key?: string;
+  capability?: string;
+}
+
+interface ExtensionConfigEntry {
+  key: string;
+  secret?: boolean;
+  generated?: boolean;
+  default?: string;
+  targets: ExtensionConfigTarget[];
+}
+
+interface ExtensionManifest extends Record<string, unknown> {
+  services: { repo: string; ref: string; service: string; optional?: boolean }[];
+  integrations?: { id: string; artifact: string; sha256: string }[];
+  config?: ExtensionConfigEntry[];
 }
 
 const servicesDir = new URL("../../services/", import.meta.url);
@@ -116,6 +152,49 @@ function manifest(dir: string): Manifest {
   return found[1];
 }
 
+function requestsOf(dir: string): ServiceRequests | undefined {
+  return manifest(dir).requests;
+}
+
+const extension = JSON.parse(
+  readFileSync(new URL("extension.json", repo), "utf8"),
+) as ExtensionManifest;
+
+function configTargets(serviceId: string): string[] {
+  const component = `service:${serviceId}`;
+  return (extension.config ?? []).flatMap((entry) =>
+    entry.targets
+      .filter((t) => t.component === component && typeof t.key === "string")
+      .map((t) => t.key!),
+  );
+}
+
+function declaresSetting(target: ExtensionConfigTarget, isSecret: boolean): boolean {
+  const keys = Object.keys(target);
+  if (keys.length === 1 && keys[0] === "capability") {
+    return target.capability === "road-conditions-feed" && isSecret;
+  }
+  if (typeof target.component !== "string" || typeof target.key !== "string") return false;
+  if (target.component.startsWith("service:")) {
+    const serviceId = target.component.slice("service:".length);
+    const found = manifests.find(([, m]) => m.id === serviceId);
+    if (!found) return false;
+    const prop = properties(found[1])[target.key];
+    return prop !== undefined && (prop["x-openmapx-secret"] === true) === isSecret;
+  }
+  if (target.component.startsWith("integration:")) {
+    const integrationId = target.component.slice("integration:".length);
+    const manifestPath = new URL(`integrations/${integrationId}/manifest.json`, repo);
+    if (!existsSync(manifestPath)) return false;
+    const integration = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      configSchema?: { properties?: Record<string, Property> };
+    };
+    const prop = integration.configSchema?.properties?.[target.key];
+    return prop !== undefined && (prop["x-openmapx-secret"] === true) === isSecret;
+  }
+  return false;
+}
+
 describe("service manifests on OpenMapX's config model", () => {
   test("the ingest and contributions-api manifests are found", () => {
     expect(manifests.map(([dir]) => dir)).toEqual(
@@ -163,13 +242,37 @@ describe("service manifests on OpenMapX's config model", () => {
     for (const key of secrets(m)) expect(properties(m)[key]?.default, key).toBeUndefined();
   });
 
-  test("ingest: the database URL, the secrets key and the operator token are vault secrets", () => {
+  test("no manifest asks the operator for a database URL", () => {
+    for (const [, m] of manifests) expect(properties(m)).not.toHaveProperty("DATABASE_URL");
+  });
+
+  test("the three services that share the ingest role declare it identically", () => {
+    const ingestRole = { name: "openconditions_ingest", privileges: ["create-schema:conditions"] };
+    for (const dir of ["ingest", "ingest-heavy", "federation"]) {
+      expect(requestsOf(dir)?.database?.roles).toEqual([ingestRole]);
+    }
+    expect(requestsOf("contributions-api")?.database?.roles).toEqual([
+      { name: "openconditions_contributions", privileges: ["use-schema:conditions"] },
+    ]);
+    expect(requestsOf("ingest")).toMatchObject({
+      platformServices: ["postgis", "overpass"],
+      reachableByPlatform: true,
+    });
+    expect(requestsOf("ingest-heavy")).toMatchObject({
+      platformServices: ["postgis", "overpass"],
+    });
+    expect(requestsOf("ingest-heavy")?.reachableByPlatform).toBeUndefined();
+    expect(requestsOf("contributions-api")).toMatchObject({
+      platformServices: ["postgis"],
+      reachableByPlatform: true,
+    });
+    expect(requestsOf("federation")).toMatchObject({ platformServices: ["postgis"] });
+    expect(requestsOf("federation")?.reachableByPlatform).toBeUndefined();
+  });
+
+  test("ingest: the secrets key and the operator token are vault secrets", () => {
     expect(secrets(manifest("ingest"))).toEqual(
-      expect.arrayContaining([
-        "DATABASE_URL",
-        "OPENCONDITIONS_SECRETS_KEY",
-        "OPENCONDITIONS_OPERATOR_TOKEN",
-      ]),
+      expect.arrayContaining(["OPENCONDITIONS_SECRETS_KEY", "OPENCONDITIONS_OPERATOR_TOKEN"]),
     );
   });
 
@@ -235,6 +338,7 @@ describe("service manifests on OpenMapX's config model", () => {
       const set = new Set([
         ...Object.keys(properties(m)),
         ...Object.keys(m.container.environment ?? {}),
+        ...(m.requests?.database?.roles.map((r) => r.connectionKey ?? "DATABASE_URL") ?? []),
       ]);
       const read = variablesRead(sourceRoots(dir));
       // An operator's mounted catalogue: OpenMapX mounts no such directory.
@@ -289,16 +393,7 @@ describe("service manifests on OpenMapX's config model", () => {
       service: "openconditions-ingest",
       condition: "service_healthy",
     });
-    // The same fields, but the secrets key is copied from the ingest service, never generated.
-    const { OPENCONDITIONS_SECRETS_KEY: heavyKey, ...heavyRest } = properties(m);
-    const { OPENCONDITIONS_SECRETS_KEY: ingestKey, ...ingestRest } = properties(ingest);
-    expect(heavyRest).toEqual(ingestRest);
-    expect({ ...heavyKey, description: undefined }).toEqual({
-      ...ingestKey,
-      description: undefined,
-    });
-    expect(heavyKey?.description).toMatch(/^Required\. Copy the value of openconditions-ingest's/);
-    expect(heavyKey?.description).not.toContain("openssl rand");
+    expect(properties(m)).toEqual(properties(ingest));
     expect(
       defaults(m, ["OPENCONDITIONS_INGEST_FEEDS", "OPENCONDITIONS_INGEST_FEEDS_EXCLUDE"]),
     ).toEqual({ OPENCONDITIONS_INGEST_FEEDS: "", OPENCONDITIONS_INGEST_FEEDS_EXCLUDE: "" });
@@ -334,11 +429,10 @@ describe("service manifests on OpenMapX's config model", () => {
     }
   });
 
-  test("contributions-api: its database URL, secrets key, grant secret, reviewer token and relay token are vault secrets", () => {
+  test("contributions-api: its secrets key, grant secret, reviewer token and relay token are vault secrets", () => {
     const m = manifest("contributions-api");
     expect(m.container.environment).toEqual({ PORT: "4200", HOST: "0.0.0.0" });
     expect(secrets(m).sort()).toEqual([
-      "DATABASE_URL",
       "OPENCONDITIONS_GRANT_SECRET",
       "OPENCONDITIONS_RELAY_TOKEN",
       "OPENCONDITIONS_REVIEWER_TOKEN",
@@ -357,7 +451,7 @@ describe("service manifests on OpenMapX's config model", () => {
     expect(defaults(m, Object.keys(expected))).toEqual(expected);
   });
 
-  test("federation: off by default, its database URL, secrets key and client certificate key the only secrets", () => {
+  test("federation: off by default, its secrets key and client certificate key the only secrets", () => {
     const m = manifest("federation");
     // Its registry cache and a peer's archive files while they land live on its volume.
     expect(m.container.environment).toEqual({
@@ -367,7 +461,6 @@ describe("service manifests on OpenMapX's config model", () => {
       TMPDIR: "/data",
     });
     expect(secrets(m)).toEqual([
-      "DATABASE_URL",
       "OPENCONDITIONS_SECRETS_KEY",
       "OPENCONDITIONS_FEDERATION_CLIENT_KEY",
     ]);
@@ -375,19 +468,57 @@ describe("service manifests on OpenMapX's config model", () => {
     expect(properties(m)["OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS"]?.default).toBe("");
   });
 
-  test("federation: not in the extension, which would start it on every install unreachable", () => {
-    const extension = JSON.parse(readFileSync(new URL("extension.json", repo), "utf8")) as {
-      services: { service: string }[];
-    };
-    expect(extension.services.map((s) => s.service)).not.toContain(manifest("federation").id);
+  test("heavy ingest and federation are optional members: reviewed, not started by the install", () => {
+    expect(extension.services.map((s) => [s.service, s.optional === true])).toEqual([
+      ["openconditions-ingest", false],
+      ["openconditions-contributions-api", false],
+      ["openconditions-ingest-heavy", true],
+      ["openconditions-federation", true],
+    ]);
+  });
+
+  test("every config target names a declared setting", () => {
+    const config = extension.config ?? [];
+    expect(config.length).toBeGreaterThan(0);
+    for (const entry of config) {
+      expect(entry.targets.length, entry.key).toBeGreaterThan(0);
+      for (const target of entry.targets) {
+        expect(
+          declaresSetting(target, entry.secret === true),
+          `${entry.key}: ${JSON.stringify(target)}`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  test("every secret shared between components is generated", () => {
+    const config = extension.config ?? [];
+    expect(config.length).toBeGreaterThan(0);
+    const shared = config.filter((e) => e.secret && e.targets.length > 1);
+    expect(shared.length).toBeGreaterThan(0);
+    expect(shared.every((e) => e.generated === true)).toBe(true);
+  });
+
+  test("every required setting of a service the install starts is set by a config entry", () => {
+    expect((extension.config ?? []).length).toBeGreaterThan(0);
+    for (const dir of ["ingest", "contributions-api"]) {
+      const requiredKeys = manifest(dir).configSchema?.required ?? [];
+      expect(requiredKeys.length, dir).toBeGreaterThan(0);
+      for (const key of requiredKeys) {
+        expect(configTargets(manifest(dir).id), key).toContain(key);
+      }
+    }
+  });
+
+  test("the ingest service provides the feed data-manager reads, and the token travels with it", () => {
+    expect(manifest("ingest").provides).toContain("road-conditions-feed");
+    const operatorToken = (extension.config ?? []).find((e) => e.key === "operatorToken");
+    expect(operatorToken).toBeDefined();
+    expect(operatorToken!.targets).toContainEqual({ capability: "road-conditions-feed" });
   });
 });
 
 describe("OpenMapX's community manifest rules", () => {
-  const extension = JSON.parse(readFileSync(new URL("extension.json", repo), "utf8")) as Record<
-    string,
-    unknown
-  > & { services: { service: string }[] };
   const ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
   const SEMVER =
     /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -414,19 +545,25 @@ describe("OpenMapX's community manifest rules", () => {
   });
 
   test.each(manifests)(
-    "services/%s/service.json names its capabilities and data types under the openconditions vendor",
+    "services/%s/service.json names its capabilities and data types under the openconditions vendor or well-known capabilities",
     (_dir, m) => {
       const raw = m as unknown as {
         provides?: (string | { capability: string })[];
         produces?: { type: string }[];
         consumes?: { type: string }[];
       };
-      const names = [
-        ...(raw.provides ?? []).map((p) => (typeof p === "string" ? p : p.capability)),
+      const wellKnownCapabilities = new Set(["road-conditions-feed"]);
+      for (const provided of raw.provides ?? []) {
+        const name = typeof provided === "string" ? provided : provided.capability;
+        if (wellKnownCapabilities.has(name)) continue;
+        expect(name).toMatch(/^openconditions\/[a-z0-9]+(-[a-z0-9]+)*$/);
+      }
+      const dataTypes = [
         ...(raw.produces ?? []).map((p) => p.type),
         ...(raw.consumes ?? []).map((c) => c.type),
       ];
-      for (const name of names) expect(name).toMatch(/^openconditions\/[a-z0-9]+(-[a-z0-9]+)*$/);
+      for (const name of dataTypes)
+        expect(name).toMatch(/^openconditions\/[a-z0-9]+(-[a-z0-9]+)*$/);
     },
   );
 
@@ -444,22 +581,20 @@ describe("OpenMapX's community manifest rules", () => {
   // missing ones; a service not enabled is not held to them. Each list is
   // exactly what the service refuses to start without.
   const required: Record<string, string[]> = {
-    ingest: ["DATABASE_URL", "OPENCONDITIONS_SECRETS_KEY", "OPENCONDITIONS_INSTANCE_ID"],
+    ingest: ["OPENCONDITIONS_SECRETS_KEY", "OPENCONDITIONS_INSTANCE_ID"],
     "ingest-heavy": [
-      "DATABASE_URL",
       "OPENCONDITIONS_SECRETS_KEY",
       "OPENCONDITIONS_INSTANCE_ID",
       "OPENCONDITIONS_INGEST_FEEDS",
     ],
     "contributions-api": [
-      "DATABASE_URL",
       "OPENCONDITIONS_SECRETS_KEY",
       "OPENCONDITIONS_GRANT_SECRET",
       "OPENCONDITIONS_REVIEWER_TOKEN",
       "OPENCONDITIONS_INSTANCE_ID",
     ],
     // The secrets key is needed only when federation is enabled.
-    federation: ["DATABASE_URL", "OPENCONDITIONS_INSTANCE_ID"],
+    federation: ["OPENCONDITIONS_INSTANCE_ID"],
   };
 
   test.each(manifests)(

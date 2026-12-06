@@ -2,6 +2,7 @@ import { runMigrations } from "@openconditions/core/server";
 import {
   assertPostgisProfile,
   createGranteeRoles,
+  ensurePostgis,
   POSTGIS_IMAGES,
   postgisProfile,
 } from "@openconditions/test-database";
@@ -28,6 +29,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
         fixture: "postgis-global-setup.integration.ts",
         containerId: container.getId(),
       });
+      await ensurePostgis(`${server}/${TEMPLATE}`);
       await runMigrations(`${server}/${TEMPLATE}`);
       // The roles the migration grants to exist from here on, so a clone of
       // the template is a database migrated before they were created.

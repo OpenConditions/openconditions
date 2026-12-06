@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { scheduleTimezoneForGeometry } from "@openconditions/core";
 import { runMigrations } from "@openconditions/core/server";
 import type { OsmWay, SpineSegment } from "@openconditions/roads";
+import { ensurePostgis } from "@openconditions/test-database";
 import {
   assertPostgisProfile,
   POSTGIS_IMAGES,
@@ -132,6 +133,7 @@ export async function runRestrictionSmokeWithDatabase(
       fixture: "smoke-road-restrictions-database.integration.ts",
       containerId: container.getId(),
     });
+    await ensurePostgis(url);
     await runMigrations(url);
     await importOsmRoads(sql, {
       source: { fetchRegion: async () => spineToWays(spine.segments!) },

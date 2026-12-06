@@ -14,7 +14,7 @@ import {
   signMessage,
   verifyMessage,
 } from "@openconditions/federation";
-import { TEST_SECRETS_KEY } from "@openconditions/test-database";
+import { ensurePostgis, TEST_SECRETS_KEY } from "@openconditions/test-database";
 import {
   assertPostgisProfile,
   POSTGIS_IMAGES,
@@ -112,6 +112,7 @@ beforeAll(async () => {
     fixture: "outbox-route.integration.test",
     containerId: container.getId(),
   });
+  await ensurePostgis(url);
   await runMigrations(url);
   await subscribeAll(sql, "sub-outbox-route");
 }, 120_000);

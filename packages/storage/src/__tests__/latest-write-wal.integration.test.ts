@@ -7,6 +7,7 @@ import { observationId } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
   assertPostgisProfile,
+  ensurePostgis,
   POSTGIS_IMAGES,
   postgisProfile,
 } from "@openconditions/test-database";
@@ -155,6 +156,7 @@ describe("latest reading write amplification", () => {
         fixture: "latest-write-wal",
         containerId: container.getId(),
       });
+      await ensurePostgis(url);
       await runMigrations(url);
       await ensureObservationPartitions(sql, {
         classes: retentionClasses(registry),
