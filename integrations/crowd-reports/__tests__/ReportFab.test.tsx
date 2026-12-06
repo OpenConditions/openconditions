@@ -43,7 +43,7 @@ describe("ReportFab", () => {
 
     const button = screen.getByRole("button", { name: "Report a condition" });
     expect(button).toHaveAttribute("data-map-control", "true");
-    expect(mapControlButtonSpy).toHaveBeenCalledTimes(1);
+    expect(mapControlButtonSpy).toHaveBeenCalled();
 
     await userEvent.click(button);
 

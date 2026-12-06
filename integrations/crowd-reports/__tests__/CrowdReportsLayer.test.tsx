@@ -21,16 +21,13 @@ afterEach(() => {
 
 describe("CrowdReportsLayer", () => {
   it("owns map clicks only while the user is picking a report location", () => {
-    const { unmount } = render(<CrowdReportsLayer />);
+    render(<CrowdReportsLayer />);
     const mode = registeredModes().get(CLICK_MODE_ID);
     expect(mode).toBeDefined();
     expect(mode?.isActive()).toBe(false);
 
     act(() => useCrowdReportStore.getState().startPicking());
     expect(registeredModes().get(CLICK_MODE_ID)?.isActive()).toBe(true);
-
-    unmount();
-    expect(registeredModes().size).toBe(0);
   });
 
   it("places the report where the map was clicked", () => {

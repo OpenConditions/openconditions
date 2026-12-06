@@ -296,6 +296,84 @@ describe("useSubmitReport", () => {
       "GRANT-FROM-ENROLL",
     );
   });
+
+  it("ignores a late submit result after reset so a reopened dialog stays open", async () => {
+    await seedGrant("CACHED-GRANT", Date.now());
+    let resolveSubmit!: (value: Response) => void;
+    sdk.request.mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveSubmit = resolve;
+        }),
+    );
+
+    const { result } = renderHookWithQuery(() => useSubmitReport());
+    let dialogOpen = true;
+    const onSuccess = vi.fn(() => {
+      dialogOpen = false;
+    });
+
+    act(() => result.current.mutate(CLAIM, { onSuccess }));
+    await waitFor(() => expect(sdk.request).toHaveBeenCalledWith("/reports", expect.anything()));
+    expect(result.current.isPending).toBe(true);
+
+    // Cancel closes the dialog and resets the hook; the user then reopens it.
+    act(() => result.current.reset());
+    expect(result.current.isPending).toBe(false);
+    dialogOpen = true;
+
+    await act(async () => {
+      resolveSubmit({
+        ok: true,
+        json: async () => ({
+          record: { class: "situation", id: "r-late" },
+          evidenceState: "self_reported",
+          routingEligible: false,
+        }),
+      } as Response);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(dialogOpen).toBe(true);
+    expect(result.current.isSuccess).toBe(false);
+    expect(result.current.data).toBeUndefined();
+  });
+
+  it("ignores a late submit result after unmount", async () => {
+    await seedGrant("CACHED-GRANT", Date.now());
+    let resolveSubmit!: (value: Response) => void;
+    sdk.request.mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveSubmit = resolve;
+        }),
+    );
+
+    const { result, unmount } = renderHookWithQuery(() => useSubmitReport());
+    const onSuccess = vi.fn();
+
+    act(() => result.current.mutate(CLAIM, { onSuccess }));
+    await waitFor(() => expect(sdk.request).toHaveBeenCalledWith("/reports", expect.anything()));
+
+    unmount();
+
+    await act(async () => {
+      resolveSubmit({
+        ok: true,
+        json: async () => ({
+          record: { class: "situation", id: "r-unmounted" },
+          evidenceState: "self_reported",
+          routingEligible: false,
+        }),
+      } as Response);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
 });
 
 describe("useVote", () => {
