@@ -40,6 +40,7 @@ import { refreshSegmentSpeed } from "./pipeline/segment-speed.js";
 import {
   pruneSourcePollAttempts,
   readSourceOperationalStatus,
+  type SourceOperationalStatus,
   type SourceStatusReader,
   upsertSourceStatus,
 } from "./pipeline/source-status.js";
@@ -177,33 +178,134 @@ export function feedOffsetSec(feedId: string): number {
   return stableHash(feedId) % 60;
 }
 
+/** Status timestamps consulted to decide whether a feed needs a startup catch-up. */
+export type CatchUpStatus = Pick<SourceOperationalStatus, "lastNetworkSuccessAt" | "lastAttemptAt">;
+
+const UNRESOLVED_HOST_GROUP = "";
+
+function urlHost(raw: string): string | undefined {
+  try {
+    const { protocol, hostname } = new URL(raw);
+    if ((protocol !== "http:" && protocol !== "https:") || !hostname) return undefined;
+    if (hostname.includes("{") || hostname.includes("}") || hostname.includes("$")) {
+      return undefined;
+    }
+    return hostname.toLowerCase();
+  } catch {
+    const match = /^https?:\/\/([^/?#:]+)(?::\d+)?(?:[/?#]|$)/i.exec(raw);
+    const host = match?.[1];
+    if (!host || host.includes("{") || host.includes("}") || host.includes("$")) {
+      return undefined;
+    }
+    return host.toLowerCase();
+  }
+}
+
 /**
- * Whether a feed should run a startup catch-up: true when it has never
- * succeeded or its last durable success is at least one cadence old.
+ * Extracts the lowercase hostname a feed polls from its configured endpoints,
+ * preferring data endpoints over reference decoders. Returns undefined when no
+ * endpoint carries a concrete http(s) hostname.
+ */
+export function feedHost(feed: Pick<CatalogFeed, "endpoints">): string | undefined {
+  const endpoints = Object.values(feed.endpoints);
+  for (const dataOnly of [true, false]) {
+    for (const endpoint of endpoints) {
+      if (dataOnly && endpoint.decoder !== undefined) continue;
+      if (!dataOnly && endpoint.decoder === undefined) continue;
+      const raw = endpoint.urls?.[0] ?? endpoint.url;
+      if (raw === undefined) continue;
+      const host = urlHost(raw);
+      if (host !== undefined) return host;
+    }
+  }
+  return undefined;
+}
+
+function isWithinCadence(timestamp: string | undefined, cadenceMs: number, nowMs: number): boolean {
+  if (!timestamp) return false;
+  const parsed = Date.parse(timestamp);
+  if (!Number.isFinite(parsed)) return false;
+  return nowMs - parsed < cadenceMs;
+}
+
+/**
+ * Whether a feed should run a startup catch-up: true when neither its last
+ * durable network success nor its last recorded poll attempt (success or
+ * failure) is younger than its cadence.
  */
 export function needsCatchUp(
   cadenceSec: number,
-  lastSuccessAt: string | undefined,
+  status: CatchUpStatus | undefined,
   nowMs: number,
 ): boolean {
-  if (!lastSuccessAt) return true;
-  const lastMs = Date.parse(lastSuccessAt);
-  if (!Number.isFinite(lastMs)) return true;
-  return nowMs - lastMs >= cadenceSec * 1000;
+  if (!status) return true;
+  const cadenceMs = cadenceSec * 1000;
+  if (isWithinCadence(status.lastNetworkSuccessAt, cadenceMs, nowMs)) return false;
+  if (isWithinCadence(status.lastAttemptAt, cadenceMs, nowMs)) return false;
+  return true;
+}
+
+/**
+ * Plans startup catch-up delays for a set of scheduled feeds. Feeds are grouped
+ * by the host they poll (feeds without a resolvable host form their own group).
+ * Within each host group, feeds needing a catch-up are ordered by their
+ * per-feed seconds offset and spaced so the host's catch-up start rate does not
+ * exceed its steady-state poll rate (sum of `1 / cadenceSec` over that host's
+ * scheduled feeds). The first feed of every group starts after a delay of its
+ * per-feed seconds offset (0-59 s). Any feed whose spaced delay would reach or
+ * exceed its own cadence is omitted so its regular cron fires first.
+ */
+export function planCatchUps<T extends Pick<CatalogFeed, "id" | "cadenceSec" | "endpoints">>(
+  feeds: readonly T[],
+  statuses: ReadonlyMap<string, CatchUpStatus>,
+  nowMs: number,
+): Map<string, number> {
+  const groups = new Map<string, { ratePerSec: number; due: T[] }>();
+  for (const feed of feeds) {
+    const key = feedHost(feed) ?? UNRESOLVED_HOST_GROUP;
+    let group = groups.get(key);
+    if (!group) {
+      group = { ratePerSec: 0, due: [] };
+      groups.set(key, group);
+    }
+    group.ratePerSec += 1 / feed.cadenceSec;
+    if (needsCatchUp(feed.cadenceSec, statuses.get(feed.id), nowMs)) {
+      group.due.push(feed);
+    }
+  }
+
+  const delays = new Map<string, number>();
+  for (const { ratePerSec, due } of groups.values()) {
+    const first = due[0];
+    if (!first) continue;
+    due.sort((a, b) => feedOffsetSec(a.id) - feedOffsetSec(b.id) || a.id.localeCompare(b.id));
+    const orderedFirst = due[0] ?? first;
+    const firstDelayMs = feedOffsetSec(orderedFirst.id) * 1000;
+    const spacingMs = 1000 / ratePerSec;
+    for (const [i, feed] of due.entries()) {
+      const delayMs = Math.round(firstDelayMs + i * spacingMs);
+      if (delayMs >= feed.cadenceSec * 1000) continue;
+      delays.set(feed.id, delayMs);
+    }
+  }
+  return delays;
 }
 
 export interface CatchUpOptions {
-  /** Last durable network success timestamp (ISO 8601), or undefined when never succeeded. */
-  lastSuccessAt?: string;
+  /** Persisted operational status for this feed, or undefined when never attempted. */
+  status?: CatchUpStatus;
+  /** Delay before triggering the catch-up poll; defaults to the feed's offset seconds. */
+  delayMs?: number;
   /** Current wall-clock time in epoch milliseconds; defaults to `Date.now`. */
   now?: () => number;
 }
 
 /**
- * Schedules one staggered startup catch-up for a feed when it has never
- * succeeded or its last success is at least one cadence old. Fires at the
- * feed's per-feed seconds offset within the next minute unless the regular
- * cron already runs at or before that instant.
+ * Schedules one startup catch-up for a feed when neither its last durable
+ * network success nor its last recorded attempt is younger than its cadence.
+ * Fires after a delay of the feed's per-feed offset seconds (0-59 s) plus any
+ * per-host spacing passed via `delayMs`, unless that delay reaches the feed's
+ * cadence or the regular cron already runs at or before that instant.
  */
 export function scheduleCatchUp(
   feed: Pick<CatalogFeed, "id" | "cadenceSec">,
@@ -211,8 +313,9 @@ export function scheduleCatchUp(
   options: CatchUpOptions = {},
 ): (() => void) | undefined {
   const nowMs = (options.now ?? Date.now)();
-  if (!needsCatchUp(feed.cadenceSec, options.lastSuccessAt, nowMs)) return undefined;
-  const delayMs = feedOffsetSec(feed.id) * 1000;
+  if (!needsCatchUp(feed.cadenceSec, options.status, nowMs)) return undefined;
+  const delayMs = options.delayMs ?? feedOffsetSec(feed.id) * 1000;
+  if (delayMs >= feed.cadenceSec * 1000) return undefined;
   const next = job.nextRun(new Date(nowMs));
   if (next !== null && next.getTime() <= nowMs + delayMs) return undefined;
   console.info(
@@ -262,11 +365,6 @@ export interface FeedJobContext {
   bindingDrain?: Pick<BindingDrain, "request">;
   /** Overridable poll runner for unit tests. */
   runSource?: typeof defaultRunSource;
-  /**
-   * When set, schedules one staggered startup catch-up if the feed has never
-   * succeeded or its last success is at least one cadence old.
-   */
-  catchUp?: CatchUpOptions;
 }
 
 /**
@@ -347,16 +445,6 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
   console.info(
     `[scheduler] registered ${feed.domain}/${feed.id} every ${feed.cadenceSec}s (${cronExpr})`,
   );
-  if (ctx.catchUp) {
-    const cancel = scheduleCatchUp(feed, job, ctx.catchUp);
-    if (cancel) {
-      const stopJob = job.stop.bind(job);
-      job.stop = () => {
-        cancel();
-        stopJob();
-      };
-    }
-  }
   return job;
 }
 
@@ -384,9 +472,11 @@ export interface SchedulerOptions {
 
 /**
  * Starts one job per feed this process polls and, on the primary, the
- * segment, history and nightly and weekly jobs. Any scheduled feed that has
- * never succeeded or whose last durable success is older than its cadence runs
- * one staggered catch-up within the next minute. The polls, the drain and the
+ * segment, history and nightly and weekly jobs. Any scheduled feed whose last
+ * durable network success and last recorded attempt are absent or at least one
+ * cadence old runs one startup catch-up after a delay of its per-feed seconds
+ * offset (0-59 s) plus per-host spacing so no host's catch-up start rate
+ * exceeds its steady-state poll rate. The polls, the drain and the
  * segment-speed refresh write through `sql`; the poll-history pruning and the
  * nightly and weekly jobs through `maintenanceSql`. Returns a cancel function
  * that stops all scheduled jobs.
@@ -465,10 +555,19 @@ export function startScheduler(
     void readStatus()
       .then((statuses) => {
         if (stopped) return;
+        const nowMs = now();
+        const planned = planCatchUps(
+          scheduled.map((entry) => entry.feed),
+          statuses,
+          nowMs,
+        );
         for (const { feed, job } of scheduled) {
+          const delayMs = planned.get(feed.id);
+          if (delayMs === undefined) continue;
           const cancel = scheduleCatchUp(feed, job, {
-            lastSuccessAt: statuses.get(feed.id)?.lastNetworkSuccessAt,
-            now,
+            status: statuses.get(feed.id),
+            delayMs,
+            now: () => nowMs,
           });
           if (cancel) cancelCatchUps.push(cancel);
         }
