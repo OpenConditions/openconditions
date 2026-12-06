@@ -5,6 +5,7 @@ This directory is a separate pnpm workspace for the OpenMapX integrations that O
 ## Packages
 
 - [`openconditions`](openconditions/) — Backend adapter integration for the ten OpenConditions record domains (road conditions, fuel stations, parking sites, EV charging sites, cameras, message signs, road weather, service vehicles, border crossings, and hazards). Licensed under `AGPL-3.0-or-later`.
+- [`crowd-reports`](crowd-reports/) — Backend relay and browser UI integration for reporting live road conditions from the map and confirm-on-approach voting while navigating. Licensed under `AGPL-3.0-or-later`.
 
 ## Acquiring the pinned OpenMapX SDK and CLI
 
@@ -27,4 +28,4 @@ pnpm integrations:check
 pnpm integrations:build
 ```
 
-`pnpm integrations:build` writes the installable integration archive to `integrations/dist/openconditions.tar.gz`.
+`pnpm integrations:build` writes the installable integration archives to `integrations/dist/openconditions.tar.gz` and `integrations/dist/crowd-reports.tar.gz`.
