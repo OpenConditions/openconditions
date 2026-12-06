@@ -48,7 +48,14 @@ GATES = [
 INTEGRATIONS = ["openconditions", "crowd-reports"]
 ACCEPTANCE = "openmapx-acceptance.mjs"
 ARCHIVE_INDEX = "integration-archives.json"
-ARCHIVE_FILES = {*(i + ".tar.gz" for i in INTEGRATIONS), ACCEPTANCE, ARCHIVE_INDEX}
+
+
+def built_archive(identity):
+    """The file name the CI job builds an integration's archive under."""
+    return identity + ".tar.gz"
+
+
+ARCHIVE_FILES = {*map(built_archive, INTEGRATIONS), ACCEPTANCE, ARCHIVE_INDEX}
 MAX_BYTES = 2 * 1024**3
 IMAGE_FILES = {
     "image.oci.tar",
@@ -490,7 +497,7 @@ def archive_evidence(directory, source):
         Q.json_file(directory / ARCHIVE_INDEX)
         == {
             "sourceSha": source,
-            "archives": {i: measured[i + ".tar.gz"] for i in INTEGRATIONS},
+            "archives": {i: measured[built_archive(i)] for i in INTEGRATIONS},
             "acceptance": measured[ACCEPTANCE],
         },
         "integration archive index mismatch",
@@ -608,10 +615,11 @@ def documents(api, source, run_id, attempt, work, clock, completed):
             "archiveArtifact": reference,
         }
 
-    integrations = {i: built(i + ".tar.gz") for i in INTEGRATIONS}
+    integrations = {i: built(built_archive(i)) for i in INTEGRATIONS}
     acceptance = built(ACCEPTANCE)
     expiries.append(reference["expiresAt"])
-    recheck_artifacts(api, [*selected, archive], clock)
+    evidence = [*selected, archive]
+    recheck_artifacts(api, evidence, clock)
     stable, stable_jobs = inspect_run(api, source, run_id, attempt, clock(), completed)
     require(
         stable == producer and all(stable_jobs[n] == jobs[n] for n in GATES),
@@ -631,7 +639,7 @@ def documents(api, source, run_id, attempt, work, clock, completed):
             "releaseAuthority": False,
         }
     )
-    return files, artifacts, producer, jobs
+    return files, artifacts, producer, jobs, evidence
 
 
 def assemble(api, env, output, *, now=None):
@@ -639,7 +647,7 @@ def assemble(api, env, output, *, now=None):
     clock = (lambda: datetime.now(timezone.utc)) if now is None else (lambda: now)
     require(not output.exists() and not output.is_symlink(), "output must be new")
     with tempfile.TemporaryDirectory(prefix="oc-main-image-evidence-") as temporary:
-        files, artifacts, producer, _ = documents(
+        files, artifacts, producer, _, _ = documents(
             api, source, run_id, attempt, Path(temporary), clock, False
         )
         require(producer["event"] == event, "event authority mismatch")
@@ -668,7 +676,7 @@ def validate(api, source, run_id, attempt, *, now=None, directory=None):
     )
     with context as temporary:
         work = Path(temporary)
-        files, artifacts, producer, jobs = documents(
+        files, artifacts, producer, jobs, evidence = documents(
             api, source, run_id, attempt, work, clock, True
         )
         selected = [
@@ -699,21 +707,20 @@ def validate(api, source, run_id, attempt, *, now=None, directory=None):
             clock,
         )
         # Recheck the current attempt after the final candidate transfer too.
-        recheck_artifacts(
-            api,
-            [
-                a
-                for a in artifacts
-                if a["name"]
-                in {
-                    *(f"image-{role}-{attempt}" for role in Q.IMAGES),
-                    f"integration-archives-{attempt}",
-                }
-            ],
-            clock,
-        )
+        recheck_artifacts(api, evidence, clock)
         inspect_run(api, source, run_id, attempt, clock(), True)
         candidate = Q.decode(files["candidate.json"])
+        archive = candidate["integrations"][INTEGRATIONS[0]]["archiveArtifact"]
+        require(
+            all(
+                built["archiveArtifact"] == archive
+                for built in [
+                    *candidate["integrations"].values(),
+                    candidate["acceptance"],
+                ]
+            ),
+            "integration archives name different artifacts",
+        )
         require(
             min(
                 timestamp(candidate["eligibleUntil"]), timestamp(reference["expiresAt"])
@@ -753,7 +760,7 @@ def validate(api, source, run_id, attempt, *, now=None, directory=None):
                 for role, image in candidate["images"].items()
             },
             "images": images,
-            "integrationArtifact": candidate["acceptance"]["archiveArtifact"],
+            "integrationArtifact": archive,
             "integrations": {
                 i: released(built) for i, built in candidate["integrations"].items()
             },

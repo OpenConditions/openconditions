@@ -199,6 +199,19 @@ def create(
             and receipt["eligibleUntil"] == native["eligibleUntil"],
             "Wrong image binding",
         )
+        candidate = Q.decode(files[f"docs/release-notes/{version}.json"])
+        extension = Q.decode(files["extension.json"])
+        producer = native["producer"]
+        N.require(
+            proof["integrations"] == native["integrations"]
+            and candidate
+            == P.producer_inputs(
+                native, version, source, producer["runId"], producer["runAttempt"]
+            )
+            and [(i["id"], i["sha256"]) for i in extension["integrations"]]
+            == [(i, native["integrations"][i]["sha256"]) for i in N.INTEGRATIONS],
+            "Wrong integration archive binding",
+        )
         tree = proof["preparedTreeOid"]
         N.require(
             isinstance(tree, str) and re.fullmatch(r"[a-f0-9]{40}", tree),

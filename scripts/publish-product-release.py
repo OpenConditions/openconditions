@@ -104,7 +104,7 @@ def assets(repo, q, images, rehearsal, rights, portable):
             P.git(repo, "show", f"{source}:extension.json"), q["tagTargetSha"]
         ),
         **{
-            integration_asset(i): Q.regular(archives / (i + ".tar.gz"))
+            integration_asset(i): Q.regular(archives / N.built_archive(i))
             for i in N.INTEGRATIONS
         },
         N.ACCEPTANCE: Q.regular(archives / N.ACCEPTANCE),

@@ -47,11 +47,41 @@ export function ledgerPackages(ledger, pins) {
       "OpenMapX ledger and contract package sets differ: " +
         JSON.stringify({ ledger: names, contract: [pins.portable.name, ...pinned] }),
     );
-  return packages.map(({ name, directory }) => ({
-    name,
-    directory,
-    file: name.replace(/^@/, "").replace("/", "-") + ".tgz",
-  }));
+  return packages.map(({ name, directory }) => ({ name, directory, file: packageFile(name) }));
+}
+function packageFile(name) {
+  return name.replace(/^@/, "").replace("/", "-") + ".tgz";
+}
+// A restored tools directory skips the acquisition and its pin check, so its files are compared
+// with the reviewed pins again: the same file set, every file by its reviewed SHA-256.
+export function cachedToolsMismatch(output, pins = contract) {
+  const expected = {
+    "portable.tgz": pins.portable.archiveSha256,
+    "admission.mjs": pins.admission.entrySha256,
+    ...Object.fromEntries(
+      Object.entries(pins.packages).map(([name, pin]) => [
+        `sdk/${packageFile(name)}`,
+        pin.archiveSha256,
+      ]),
+    ),
+  };
+  const listed = (directory) => {
+    try {
+      return readdirSync(join(output, directory));
+    } catch {
+      return [];
+    }
+  };
+  const present = [
+    ...listed(".").filter((name) => name !== "sdk" && name !== "build.json"),
+    ...listed("sdk").map((name) => `sdk/${name}`),
+  ];
+  const differs = [...new Set([...Object.keys(expected), ...present])].sort().filter((path) => {
+    if (!present.includes(path) || !Object.hasOwn(expected, path)) return true;
+    return sha(readFileSync(join(output, path))) !== expected[path];
+  });
+  if (differs.length === 0) return undefined;
+  return `Restored OpenMapX tools differ from reviewed pins: ${JSON.stringify({ differs })}`;
 }
 // One message lists differing pins and every built value in the contract's shape, so a single run fills all pins.
 export function pinMismatch(pins, built) {
@@ -203,6 +233,9 @@ export function acquireProductTools(output, cachedRepository) {
   }
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (process.argv.length !== 3) throw Error("acquire-product-tools OUTPUT (new owned directory)");
-  acquireProductTools(process.argv[2]);
+  if (process.argv.length === 4 && process.argv[2] === "--verify") {
+    const mismatch = cachedToolsMismatch(process.argv[3]);
+    if (mismatch) throw Error(mismatch);
+  } else if (process.argv.length === 3) acquireProductTools(process.argv[2]);
+  else throw Error("acquire-product-tools OUTPUT (new owned directory) | --verify OUTPUT");
 }

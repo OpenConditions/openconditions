@@ -197,7 +197,11 @@ def main():
         extension.write_bytes(ext_original)
         # Reuse the owned Git fixture to prove frozen-membership and native-image
         # input bindings; this does not create commits in the caller repository.
-        for name in ["substituted-digest", "optional-membership"]:
+        refusals = {
+            "substituted-digest": "service version/tag/digest/repository mismatch",
+            "optional-membership": "extension version/ref/membership mismatch",
+        }
+        for name, refusal in refusals.items():
             data = copy.deepcopy(base)
             d = json.loads(ext_original)
             if name == "substituted-digest":
@@ -238,7 +242,7 @@ def main():
                 capture_output=True,
                 text=True,
             )
-            assert q.returncode != 0, (name, q.stdout, q.stderr)
+            assert q.returncode != 0 and refusal in q.stderr, (name, q.stdout, q.stderr)
             records.append(
                 {
                     "case": name + "-producer-pointer-binding",

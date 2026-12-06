@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { regular as readRegular } from "./check-docker-contexts.mjs";
-import { INTEGRATION_IDS } from "./write-archive-index.mjs";
+import { builtArchive, INTEGRATION_IDS } from "./write-archive-index.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 export const contract = JSON.parse(
@@ -115,10 +115,28 @@ export function consumerPackageManager(cwd, env) {
   return manager;
 }
 /**
- * With `archives` (a directory holding `<id>.tar.gz` for every integration), each archive also
- * passes the pinned CLI's `check-install`: the host installer's admission, the installed
- * directory's validation and the backend bundle's imports, without executing the bundle.
+ * Every integration's built archive through the CLI's `check-install`: the host installer's
+ * admission, the installed directory's validation and the backend bundle's imports, without
+ * executing the bundle.
  */
+export function checkInstalls(cli, archives, cwd, env) {
+  return INTEGRATION_IDS.map((id) => {
+    const r = run(
+      process.execPath,
+      [cli, "check-install", resolve(archives, builtArchive(id))],
+      cwd,
+      env,
+    );
+    return { id, exit: r.status, stdout: r.stdout, stderr: r.stderr };
+  });
+}
+// The CLI prints the id it read from the archive, so an archive under another id's name fails.
+export function installsRejected(integrations) {
+  return integrations.some(
+    (r) => r.exit !== 0 || !r.stdout.includes(`Install check passed: ${r.id}\n`),
+  );
+}
+/** With `archives` (a directory of the built archives), each also passes `checkInstalls`. */
 export function validateProductManifests(directory, tools, archives) {
   if (Number(process.versions.node.split(".")[0]) < 24)
     throw Error("Node24 or newer required for actual contract tool");
@@ -235,22 +253,10 @@ export function validateProductManifests(directory, tools, archives) {
       problems: record.problems,
     }));
     const integrations =
-      archives === undefined
-        ? undefined
-        : INTEGRATION_IDS.map((id) => {
-            const r = run(
-              process.execPath,
-              [entry, "check-install", resolve(archives, `${id}.tar.gz`)],
-              scratch,
-              env,
-            );
-            return { id, exit: r.status, stdout: r.stdout, stderr: r.stderr };
-          });
+      archives === undefined ? undefined : checkInstalls(entry, archives, scratch, env);
     if (
       results.some((r) => r.exit !== 0) ||
-      integrations?.some(
-        (r) => r.exit !== 0 || !r.stdout.includes(`Install check passed: ${r.id}\n`),
-      ) ||
+      (integrations && installsRejected(integrations)) ||
       records.length !== 4 ||
       records.some((r) => !Array.isArray(r.problems) || r.problems.length)
     )

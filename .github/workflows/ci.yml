@@ -392,6 +392,11 @@ jobs:
         if: steps.openmapx-tools.outputs.cache-hit != 'true'
         run: node scripts/acquire-product-tools.mjs "$RUNNER_TEMP/openmapx-tools"
 
+      # A cache hit skips the acquisition and its pin check, so every restored
+      # archive is compared with the reviewed pins before anything uses it.
+      - name: Verify the OpenMapX tools against the reviewed pins
+        run: node scripts/acquire-product-tools.mjs --verify "$RUNNER_TEMP/openmapx-tools"
+
       - name: Provide the pinned OpenMapX packages to the integrations
         run: |
           mkdir -p integrations/.sdk

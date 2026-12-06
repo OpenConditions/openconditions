@@ -119,6 +119,7 @@ def prepare(
             proof["nativeAuthority"] is False
             and proof["releaseAuthority"] is False
             and proof["imageSourceSha"] == image_source
+            and proof["integrations"] == native["integrations"]
             and proof["version"] == version
             and proof["contextProof"]["equal"] is True,
             "invalid local preparation binding",

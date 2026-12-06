@@ -3,11 +3,16 @@ import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** The integrations `extension.json` ships, in its order; each is built as `<id>.tar.gz`. */
+/** The integrations `extension.json` ships, in its order. */
 export const INTEGRATION_IDS = ["openconditions", "crowd-reports"];
 export const ACCEPTANCE_PROGRAM = "openmapx-acceptance.mjs";
 export const ARCHIVE_INDEX = "integration-archives.json";
 const RELEASE_DOWNLOADS = "https://github.com/OpenConditions/openconditions/releases/download";
+
+/** The file name `pnpm integrations:build` writes an integration's archive under. */
+export function builtArchive(id) {
+  return `${id}.tar.gz`;
+}
 
 export function releaseDownloadBase(version) {
   return `${RELEASE_DOWNLOADS}/v${version}`;
@@ -30,7 +35,7 @@ export function archiveIndex(directory, sourceSha) {
   return {
     sourceSha,
     archives: Object.fromEntries(
-      INTEGRATION_IDS.map((id) => [id, measure(join(directory, `${id}.tar.gz`))]),
+      INTEGRATION_IDS.map((id) => [id, measure(join(directory, builtArchive(id)))]),
     ),
     acceptance: measure(join(directory, ACCEPTANCE_PROGRAM)),
   };

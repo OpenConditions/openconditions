@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import {
   archiveIndex,
+  builtArchive,
   integrationArtifactUrl,
   releaseDownloadBase,
 } from "../write-archive-index.mjs";
@@ -65,6 +66,7 @@ it("refuses a missing or linked file and a source that is not a commit", () => {
   expect(write(built()).status).toBe(1);
 });
 it("names a release's integration archives in one place", () => {
+  expect(builtArchive("openconditions")).toBe("openconditions.tar.gz");
   expect(integrationArtifactUrl(releaseDownloadBase("0.9.0"), "crowd-reports")).toBe(
     "https://github.com/OpenConditions/openconditions/releases/download/v0.9.0/crowd-reports.integration.tar.gz",
   );

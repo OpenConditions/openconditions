@@ -1,4 +1,5 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -14,9 +15,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { run } from "./docker-context-fixtures.js";
 import { setupRelease } from "./product-release-fixtures.js";
 
-const { ledgerPackages, pinMismatch, tarballVersion, writeRejectedArchives } = await import(
-  new URL("../acquire-product-tools.mjs", import.meta.url).href
-);
+const { cachedToolsMismatch, ledgerPackages, pinMismatch, tarballVersion, writeRejectedArchives } =
+  await import(new URL("../acquire-product-tools.mjs", import.meta.url).href);
 
 it("accepts metadata-only preparation with all four actual BuildKit exports and preserves Git/index/source", () => {
   const f = setupRelease(true),
@@ -198,5 +198,46 @@ describe("OpenMapX public packages", () => {
     expect(readFileSync(join(rejected, "portable.tgz"), "utf8")).toBe("new-cli");
     expect(readFileSync(join(rejected, "admission.mjs"), "utf8")).toBe("new-admission");
     expect(readFileSync(join(rejected, "sdk/openmapx-web-sdk.tgz"), "utf8")).toBe("new-sdk");
+  });
+
+  it("accepts restored tools only when every archive still has its reviewed hash", () => {
+    const dir = mkdtempSync(join(tmpdir(), "oc-cached-tools-"));
+    owned.push(dir);
+    const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+    const pins = {
+      portable: { name: "@openmapx/extension-cli", archiveSha256: hash("cli") },
+      admission: { entrySha256: hash("admission") },
+      packages: {
+        "@openmapx/web-sdk": { version: "1.0.0", archiveSha256: hash("web") },
+        "@openmapx/integration-sdk": { version: "1.0.0", archiveSha256: hash("integration") },
+      },
+    };
+    mkdirSync(join(dir, "sdk"));
+    writeFileSync(join(dir, "portable.tgz"), "cli");
+    writeFileSync(join(dir, "admission.mjs"), "admission");
+    writeFileSync(join(dir, "sdk/openmapx-web-sdk.tgz"), "web");
+    writeFileSync(join(dir, "sdk/openmapx-integration-sdk.tgz"), "integration");
+    expect(cachedToolsMismatch(dir, pins)).toBeUndefined();
+    writeFileSync(join(dir, "sdk/openmapx-web-sdk.tgz"), "changed");
+    expect(cachedToolsMismatch(dir, pins)).toMatch(
+      /^Restored OpenMapX tools differ from reviewed pins: .*"sdk\/openmapx-web-sdk\.tgz"/,
+    );
+    writeFileSync(join(dir, "sdk/openmapx-web-sdk.tgz"), "web");
+    writeFileSync(join(dir, "sdk/extra.tgz"), "extra");
+    expect(cachedToolsMismatch(dir, pins)).toContain('"sdk/extra.tgz"');
+    rmSync(join(dir, "sdk/extra.tgz"));
+    rmSync(join(dir, "portable.tgz"));
+    expect(cachedToolsMismatch(dir, pins)).toContain('"portable.tgz"');
+  });
+
+  it("fails closed from the command line on restored tools that differ from the contract", () => {
+    const dir = mkdtempSync(join(tmpdir(), "oc-cached-tools-cli-"));
+    owned.push(dir);
+    mkdirSync(join(dir, "sdk"));
+    writeFileSync(join(dir, "portable.tgz"), "not the pinned CLI");
+    const script = new URL("../acquire-product-tools.mjs", import.meta.url).pathname;
+    const r = spawnSync(process.execPath, [script, "--verify", dir], { encoding: "utf8" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("Restored OpenMapX tools differ from reviewed pins");
   });
 });

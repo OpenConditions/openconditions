@@ -75,6 +75,7 @@ describe("required CI command", () => {
     const runs = archives.steps.map((s: { run?: string }) => s.run).filter(Boolean);
     for (const command of [
       "node scripts/acquire-product-tools.mjs",
+      'node scripts/acquire-product-tools.mjs --verify "$RUNNER_TEMP/openmapx-tools"',
       "pnpm integrations:install",
       "pnpm integrations:check",
       "pnpm integrations:build",

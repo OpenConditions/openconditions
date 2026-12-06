@@ -209,6 +209,54 @@ it("takes the integration archives as an optional third argument and checks tool
   expect(extra.status).toBe(1);
   expect(extra.stderr).toContain("[ARCHIVES_DIRECTORY]");
 });
+it("checks every archive with the CLI's check-install and refuses one installed under another id", async () => {
+  const { checkInstalls, installsRejected } = await import(
+    new URL("../validate-product-manifests.mjs", import.meta.url).href
+  );
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "oc-check-install-")));
+  owned.push(dir);
+  // Stands in for the pinned CLI, which needs its linux-x64 install: the archive's text is the
+  // id its manifest declares, and "broken" fails the installation.
+  const cli = join(dir, "cli.mjs");
+  writeFileSync(
+    cli,
+    `import {readFileSync} from "node:fs";
+const [command, archive] = process.argv.slice(2);
+if (command !== "check-install") process.exit(2);
+const id = readFileSync(archive, "utf8");
+if (id === "broken") { console.error("✗ Archive installation: broken"); process.exit(1); }
+console.log("✓ Archive installation");
+console.log("Install check passed: " + id);
+`,
+  );
+  const archives = join(dir, "archives");
+  mkdirSync(archives);
+  const pack = (openconditions: string, crowd: string) => {
+    writeFileSync(join(archives, "openconditions.tar.gz"), openconditions);
+    writeFileSync(join(archives, "crowd-reports.tar.gz"), crowd);
+    return checkInstalls(cli, archives, dir, { PATH: process.env.PATH });
+  };
+  const passed = pack("openconditions", "crowd-reports");
+  expect(passed).toEqual([
+    {
+      id: "openconditions",
+      exit: 0,
+      stdout: "✓ Archive installation\nInstall check passed: openconditions\n",
+      stderr: "",
+    },
+    {
+      id: "crowd-reports",
+      exit: 0,
+      stdout: "✓ Archive installation\nInstall check passed: crowd-reports\n",
+      stderr: "",
+    },
+  ]);
+  expect(installsRejected(passed)).toBe(false);
+  expect(installsRejected(pack("crowd-reports", "crowd-reports"))).toBe(true);
+  const broken = pack("openconditions", "broken");
+  expect(broken[1].exit).toBe(1);
+  expect(installsRejected(broken)).toBe(true);
+});
 it("pins every portable dependency the reviewed contract lists", () => {
   const contract = JSON.parse(
     readFileSync(new URL("../openmapx-product-contracts.json", import.meta.url), "utf8"),
