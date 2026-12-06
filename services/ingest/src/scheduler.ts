@@ -37,7 +37,12 @@ import {
 import { deriveSegmentProfiles } from "./pipeline/segment-profile.js";
 import { runSegmentRebuild } from "./pipeline/segment-rebuild.js";
 import { refreshSegmentSpeed } from "./pipeline/segment-speed.js";
-import { pruneSourcePollAttempts, upsertSourceStatus } from "./pipeline/source-status.js";
+import {
+  pruneSourcePollAttempts,
+  readSourceOperationalStatus,
+  type SourceStatusReader,
+  upsertSourceStatus,
+} from "./pipeline/source-status.js";
 import { createRawArchive, rawArchiveOptionsFromEnv } from "./raw/archive.js";
 import type { InFlight } from "./shutdown.js";
 
@@ -167,6 +172,60 @@ export function feedCron(feedId: string, cadenceSec: number): string {
   return mins >= 60 ? `${second} ${minute} * * * *` : `${second} ${minute}-59/${mins} * * * *`;
 }
 
+/** Per-feed seconds offset within a minute, fixed by its id. */
+export function feedOffsetSec(feedId: string): number {
+  return stableHash(feedId) % 60;
+}
+
+/**
+ * Whether a feed should run a startup catch-up: true when it has never
+ * succeeded or its last durable success is at least one cadence old.
+ */
+export function needsCatchUp(
+  cadenceSec: number,
+  lastSuccessAt: string | undefined,
+  nowMs: number,
+): boolean {
+  if (!lastSuccessAt) return true;
+  const lastMs = Date.parse(lastSuccessAt);
+  if (!Number.isFinite(lastMs)) return true;
+  return nowMs - lastMs >= cadenceSec * 1000;
+}
+
+export interface CatchUpOptions {
+  /** Last durable network success timestamp (ISO 8601), or undefined when never succeeded. */
+  lastSuccessAt?: string;
+  /** Current wall-clock time in epoch milliseconds; defaults to `Date.now`. */
+  now?: () => number;
+}
+
+/**
+ * Schedules one staggered startup catch-up for a feed when it has never
+ * succeeded or its last success is at least one cadence old. Fires at the
+ * feed's per-feed seconds offset within the next minute unless the regular
+ * cron already runs at or before that instant.
+ */
+export function scheduleCatchUp(
+  feed: Pick<CatalogFeed, "id" | "cadenceSec">,
+  job: Pick<Cron, "nextRun" | "trigger" | "isStopped">,
+  options: CatchUpOptions = {},
+): (() => void) | undefined {
+  const nowMs = (options.now ?? Date.now)();
+  if (!needsCatchUp(feed.cadenceSec, options.lastSuccessAt, nowMs)) return undefined;
+  const delayMs = feedOffsetSec(feed.id) * 1000;
+  const next = job.nextRun(new Date(nowMs));
+  if (next !== null && next.getTime() <= nowMs + delayMs) return undefined;
+  console.info(
+    `[scheduler] ${feed.id}: scheduling startup catch-up in ${Math.round(delayMs / 1000)}s`,
+  );
+  const timer = setTimeout(() => {
+    if (job.isStopped()) return;
+    void job.trigger();
+  }, delayMs);
+  timer.unref?.();
+  return () => clearTimeout(timer);
+}
+
 /** FNV-1a: the same offset for a feed on every start and every instance. */
 function stableHash(s: string): number {
   let h = 0x811c9dc5;
@@ -201,6 +260,13 @@ export interface FeedJobContext {
   inFlight?: Pick<InFlight, "track">;
   /** Where each poll asks for the binding queue to be drained. */
   bindingDrain?: Pick<BindingDrain, "request">;
+  /** Overridable poll runner for unit tests. */
+  runSource?: typeof defaultRunSource;
+  /**
+   * When set, schedules one staggered startup catch-up if the feed has never
+   * succeeded or its last success is at least one cadence old.
+   */
+  catchUp?: CatchUpOptions;
 }
 
 /**
@@ -264,12 +330,10 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
         });
         loaded = true;
       }
-      const poll = runFeedOnce(
-        feed,
-        deps,
-        statusStore,
-        ctx.bindingDrain ? { bindingDrain: ctx.bindingDrain } : {},
-      );
+      const poll = runFeedOnce(feed, deps, statusStore, {
+        ...(ctx.bindingDrain ? { bindingDrain: ctx.bindingDrain } : {}),
+        ...(ctx.runSource ? { runSource: ctx.runSource } : {}),
+      });
       await (ctx.inFlight?.track(poll) ?? poll);
     } finally {
       if (cachePath && deps.roles && deps.fetchState) {
@@ -283,6 +347,16 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
   console.info(
     `[scheduler] registered ${feed.domain}/${feed.id} every ${feed.cadenceSec}s (${cronExpr})`,
   );
+  if (ctx.catchUp) {
+    const cancel = scheduleCatchUp(feed, job, ctx.catchUp);
+    if (cancel) {
+      const stopJob = job.stop.bind(job);
+      job.stop = () => {
+        cancel();
+        stopJob();
+      };
+    }
+  }
   return job;
 }
 
@@ -300,11 +374,19 @@ export interface SchedulerOptions {
   secretsKey: SecretsKey;
   /** Tracks the feed polls and the binding queue's drain, so shutdown waits for them. */
   inFlight?: Pick<InFlight, "track">;
+  /** Overridable durable status reader for startup catch-up; defaults to `readSourceOperationalStatus(sql)`. */
+  readStatus?: SourceStatusReader;
+  /** Overridable poll runner for unit tests. */
+  runSource?: typeof defaultRunSource;
+  /** Overridable clock for startup catch-up; defaults to `Date.now`. */
+  now?: () => number;
 }
 
 /**
  * Starts one job per feed this process polls and, on the primary, the
- * segment, history and nightly and weekly jobs. The polls, the drain and the
+ * segment, history and nightly and weekly jobs. Any scheduled feed that has
+ * never succeeded or whose last durable success is older than its cadence runs
+ * one staggered catch-up within the next minute. The polls, the drain and the
  * segment-speed refresh write through `sql`; the poll-history pruning and the
  * nightly and weekly jobs through `maintenanceSql`. Returns a cancel function
  * that stops all scheduled jobs.
@@ -318,6 +400,9 @@ export function startScheduler(
 ): () => void {
   const { inFlight } = opts;
   const jobs: Cron[] = [];
+  const scheduled: { feed: CatalogFeed; job: Cron }[] = [];
+  const cancelCatchUps: (() => void)[] = [];
+  let stopped = false;
   const punShutdown = new AbortController();
   const openlrClient = createOpenlrClient();
   const raw = createRawArchive(sql, rawArchiveOptionsFromEnv());
@@ -354,16 +439,43 @@ export function startScheduler(
       },
       ...(inFlight ? { inFlight } : {}),
       ...(bindingDrain ? { bindingDrain } : {}),
+      ...(opts.runSource ? { runSource: opts.runSource } : {}),
     });
-    if (job) jobs.push(job);
+    if (job) {
+      jobs.push(job);
+      scheduled.push({ feed, job });
+    }
   }
   const stop = () => {
+    stopped = true;
+    for (const cancel of cancelCatchUps) {
+      cancel();
+    }
+    cancelCatchUps.length = 0;
     punShutdown.abort(Error("PUN scheduler shutdown"));
     for (const job of jobs) {
       job.stop();
     }
     bindingDrain?.stop();
   };
+
+  if (scheduled.length > 0) {
+    const readStatus = opts.readStatus ?? (() => readSourceOperationalStatus(sql));
+    const now = opts.now ?? Date.now;
+    void readStatus()
+      .then((statuses) => {
+        if (stopped) return;
+        for (const { feed, job } of scheduled) {
+          const cancel = scheduleCatchUp(feed, job, {
+            lastSuccessAt: statuses.get(feed.id)?.lastNetworkSuccessAt,
+            now,
+          });
+          if (cancel) cancelCatchUps.push(cancel);
+        }
+      })
+      .catch((err: unknown) => console.warn("[scheduler] startup catch-up check failed", err));
+  }
+
   if (!opts.primary) return stop;
 
   // Same egress-guarded dispatcher the per-feed jobs use, reused for the
