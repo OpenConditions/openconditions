@@ -167,6 +167,7 @@ overrides:
   '@openmapx/extension-contracts': file:.sdk/openmapx-extension-contracts.tgz
   '@openmapx/integration-sdk': file:.sdk/openmapx-integration-sdk.tgz
   '@openmapx/web-sdk': file:.sdk/openmapx-web-sdk.tgz
+  esbuild: ^0.28.1
 
 importers:
 
@@ -195,14 +196,13 @@ importers:
         version: 5.1.2(@types/node@26.6.11)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))
 
   openconditions:
-    dependencies:
-      '@openmapx/integration-sdk':
-        specifier: file:../.sdk/openmapx-integration-sdk.tgz
-        version: file:.sdk/openmapx-integration-sdk.tgz(@types/node@26.6.11)
     devDependencies:
       '@openmapx/extension-contracts':
         specifier: file:../.sdk/openmapx-extension-contracts.tgz
         version: file:.sdk/openmapx-extension-contracts.tgz
+      '@openmapx/integration-sdk':
+        specifier: file:../.sdk/openmapx-integration-sdk.tgz
+        version: file:.sdk/openmapx-integration-sdk.tgz(@types/node@26.6.11)
       '@types/geojson':
         specifier: ^7946.0.16
         version: 7946.0.16
@@ -1190,7 +1190,7 @@ packages:
     peerDependencies:
       '@types/node': ^20.19.0 || >=22.12.0
       '@vitejs/devtools': ^0.7.1 || ^0.8.0
-      esbuild: ^0.27.0 || ^0.28.0
+      esbuild: ^0.28.1
       jiti: '>=1.21.0'
       less: ^4.0.0
       sass: ^1.70.0

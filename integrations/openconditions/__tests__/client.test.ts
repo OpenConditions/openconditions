@@ -56,8 +56,18 @@ describe("setup", () => {
 
   test("registers a custom health check probing /status on the resolved ingest service", async () => {
     let statusResponse: unknown = { status: "ok", service: "openconditions-ingest" };
+    let resolveSources: ((value: unknown) => void) | undefined;
+    let sourcesRequested: (() => void) | undefined;
+    const sourcesStarted = new Promise<void>((resolve) => {
+      sourcesRequested = resolve;
+    });
     const http = fakeHttpClient((req) => {
-      if (req.url === `${INGEST_URL}/sources`) return sourcesAnswer;
+      if (req.url === `${INGEST_URL}/sources`) {
+        sourcesRequested?.();
+        return new Promise((resolve) => {
+          resolveSources = resolve;
+        });
+      }
       if (req.url === `${INGEST_URL}/status`) {
         if (statusResponse instanceof Error) throw statusResponse;
         return statusResponse;
@@ -68,8 +78,16 @@ describe("setup", () => {
       id: "openconditions",
       http,
       requiredServices: { "openconditions-ingest": INGEST_URL },
+      secrets: { get: async (key) => (key === "operatorToken" ? OPERATOR_TOKEN : null) },
     });
-    await setup(ctx);
+    const pendingSetup = setup(ctx);
+    await sourcesStarted;
+
+    expect(ctx.registered.healthChecks).toHaveLength(1);
+    expect(ctx.registered.roadConditions).toHaveLength(0);
+
+    resolveSources?.(sourcesAnswer);
+    await pendingSetup;
 
     expect(ctx.registered.healthChecks).toHaveLength(1);
     const [check] = ctx.registered.healthChecks;
@@ -80,6 +98,10 @@ describe("setup", () => {
       responseTime: expect.any(Number),
     });
     expect(http.calls.at(-1)?.url).toBe(`${INGEST_URL}/status`);
+    expect(http.calls.at(-1)?.options).toMatchObject({
+      headers: { Authorization: `Bearer ${OPERATOR_TOKEN}` },
+      timeoutMs: 5_000,
+    });
 
     statusResponse = httpStatus(503);
     await expect(check()).resolves.toMatchObject({

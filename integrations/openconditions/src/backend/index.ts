@@ -53,6 +53,20 @@ export async function setup(ctx: IntegrationContext): Promise<void> {
   );
   if (!client) return;
 
+  ctx.registerHealthCheck(async () => {
+    const start = Date.now();
+    try {
+      await client.get("/status", undefined, { timeoutMs: HEALTH_CHECK_TIMEOUT_MS });
+      return { status: "up", responseTime: Date.now() - start };
+    } catch (error) {
+      return {
+        status: "down",
+        responseTime: Date.now() - start,
+        error: error instanceof Error ? error.message : "OpenConditions ingest health check failed",
+      };
+    }
+  });
+
   const sources = createLiveSources();
   const scopes = createSourceScopes();
   const sync = startSourceSync(ctx, client, {
@@ -72,20 +86,6 @@ export async function setup(ctx: IntegrationContext): Promise<void> {
     }),
   ]);
   clearTimeout(waited);
-
-  ctx.registerHealthCheck(async () => {
-    const start = Date.now();
-    try {
-      await client.get("/status", undefined, { timeoutMs: HEALTH_CHECK_TIMEOUT_MS });
-      return { status: "up", responseTime: Date.now() - start };
-    } catch (error) {
-      return {
-        status: "down",
-        responseTime: Date.now() - start,
-        error: error instanceof Error ? error.message : "OpenConditions ingest health check failed",
-      };
-    }
-  });
 
   // The coverage report asks the place providers together; they share one read.
   const evidence = createSiteEvidenceReader(client, scopes);

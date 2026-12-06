@@ -20,8 +20,10 @@ trustPolicy: no-downgrade
 
 # The packed OpenMapX SDKs depend on @openmapx/extension-contracts, which is not
 # published on npm, so every @openmapx/* package resolves to the local tarball in .sdk.
+# Mirror the root esbuild floor to keep patched esbuild across the build toolchain.
 overrides:
   "@openmapx/extension-cli": "file:.sdk/portable.tgz"
   "@openmapx/extension-contracts": "file:.sdk/openmapx-extension-contracts.tgz"
   "@openmapx/integration-sdk": "file:.sdk/openmapx-integration-sdk.tgz"
   "@openmapx/web-sdk": "file:.sdk/openmapx-web-sdk.tgz"
+  esbuild: "^0.28.1"
