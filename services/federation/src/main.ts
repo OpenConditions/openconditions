@@ -45,6 +45,7 @@ import postgres from "postgres";
 import { ARCHIVE_FILE_MAX_BYTES, ARCHIVE_FILE_TIMEOUT_MS } from "./archive-import.js";
 import { backfillFloorIso } from "./backfill.js";
 import { resolveFederationSettings } from "./config.js";
+import { federationPoolOptions } from "./db.js";
 import { PeerBook } from "./peer-book.js";
 import { peerFetch } from "./peer-egress.js";
 import { refreshPeers } from "./peering.js";
@@ -126,19 +127,9 @@ async function boot() {
   });
 
   // Requests and batched crons only: a statement past 30 s or a lock wait past
-  // 10 s fails rather than holding one of the five connections. Startup
+  // 10 s fails rather than holding one of the pool's connections. Startup
   // parameters, as the database and role may be shared with another application.
-  const sql = postgres(url, {
-    max: 5,
-    idle_timeout: 30,
-    connect_timeout: 10,
-    connection: {
-      application_name: "openconditions-federation-api",
-      statement_timeout: 30_000,
-      lock_timeout: 10_000,
-      idle_in_transaction_session_timeout: 60_000,
-    },
-  });
+  const sql = postgres(url, federationPoolOptions(process.env));
   // The ingest service migrates; this service only reads the version it reached.
   await waitForSchemaVersion(sql, {
     timeoutMs: schemaWaitMs,

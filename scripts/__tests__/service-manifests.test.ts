@@ -1,5 +1,11 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { MIGRATION_POOL_MAX } from "@openconditions/core/server";
 import { describe, expect, test } from "vitest";
+import {
+  federationLockPoolOptions,
+  federationPoolOptions,
+} from "../../services/federation/src/db.js";
+import { resolveIngestPoolLimits } from "../../services/ingest/src/db-pools.js";
 
 interface Property {
   default?: unknown;
@@ -293,6 +299,24 @@ describe("service manifests on OpenMapX's config model", () => {
    * inbox only: it issues no grants, serves no reviewer, trusts no relay, lands no crowd
    * report of its own and runs no sweep, and downloads no feed.
    */
+  const STANDALONE_POOL_OVERRIDES = [
+    "OPENCONDITIONS_DB_WRITER_MAX",
+    "OPENCONDITIONS_DB_API_MAX",
+    "OPENCONDITIONS_DB_MAINTENANCE_MAX",
+    "OPENCONDITIONS_DB_POOL_MAX",
+  ];
+
+  test.each(["ingest", "ingest-heavy", "federation"])(
+    "%s: no pool size is an operator setting under OpenMapX",
+    (dir) => {
+      const m = manifest(dir);
+      for (const name of STANDALONE_POOL_OVERRIDES) {
+        expect(properties(m), name).not.toHaveProperty(name);
+        expect(m.container.environment ?? {}, name).not.toHaveProperty(name);
+      }
+    },
+  );
+
   const unreached: Record<string, readonly string[]> = {
     ingest: [],
     "contributions-api": [
@@ -343,6 +367,10 @@ describe("service manifests on OpenMapX's config model", () => {
       const read = variablesRead(sourceRoots(dir));
       // An operator's mounted catalogue: OpenMapX mounts no such directory.
       read.delete("OPENCONDITIONS_FEEDS_DIR");
+      // Pool sizes for a standalone deployment's own role. Under OpenMapX the
+      // services share a role with a fixed connection limit, so an operator
+      // gets no setting that could push their pools past it.
+      for (const name of STANDALONE_POOL_OVERRIDES) read.delete(name);
       for (const name of unreached[dir]!) {
         expect(read, name).toContain(name);
         read.delete(name);
@@ -607,5 +635,97 @@ describe("OpenMapX's community manifest rules", () => {
 
   test("every OpenConditions service manifest is covered", () => {
     expect(manifests.map(([dir]) => dir).sort()).toEqual(Object.keys(required).sort());
+  });
+});
+
+describe("shared openconditions_ingest database connection budget", () => {
+  // OpenMapX provisions every extension database role with `CONNECTION LIMIT 20`
+  // (services/postgis/scripts/extension-roles.sh in OpenMapX).
+  const OPENMAPX_ROLE_CONNECTION_LIMIT = 20;
+
+  function postgresCallFiles(roots: readonly string[]): string[] {
+    const files: string[] = [];
+    for (const root of roots) {
+      const src = new URL(`${root}/src/`, repo);
+      const entries = readdirSync(src, { recursive: true, encoding: "utf8" }).filter(
+        (f) =>
+          f.endsWith(".ts") &&
+          !f.includes("__tests__") &&
+          !f.endsWith(".test.ts") &&
+          !f.endsWith(".integration.ts"),
+      );
+      for (const file of entries) {
+        const text = readFileSync(new URL(file, src), "utf8");
+        if (/\bpostgres\s*\(/.test(text)) {
+          files.push(`${root}/src/${file.replaceAll("\\", "/")}`);
+        }
+      }
+    }
+    return files.sort();
+  }
+
+  test("every process and CLI sharing openconditions_ingest stays within OpenMapX's 20-connection role limit", () => {
+    const servicesSharingRole = manifests
+      .filter(([, m]) =>
+        m.requests?.database?.roles.some((r) => r.name === "openconditions_ingest"),
+      )
+      .map(([dir]) => dir)
+      .sort();
+    expect(servicesSharingRole).toEqual(["federation", "ingest", "ingest-heavy"]);
+
+    const primaryEnv = manifest("ingest").container.environment ?? {};
+    const heavyEnv = manifest("ingest-heavy").container.environment ?? {};
+    const primaryLimits = resolveIngestPoolLimits(primaryEnv);
+    const heavyLimits = resolveIngestPoolLimits(heavyEnv);
+
+    const primaryMax =
+      primaryLimits.writer + primaryLimits.api + primaryLimits.maintenance + primaryLimits.claims;
+    const heavyMax =
+      heavyLimits.writer + heavyLimits.api + heavyLimits.maintenance + heavyLimits.claims;
+    const federationMax =
+      (federationPoolOptions({}).max ?? 0) + (federationLockPoolOptions().max ?? 0);
+    const migrationMax = MIGRATION_POOL_MAX;
+
+    // Every runtime `postgres(...)` call of the services sharing the role is
+    // counted here: the long-running pools take the options summed above, and
+    // each ops command opens a single connection.
+    const pooledCalls: Record<string, RegExp> = {
+      "services/federation/src/main.ts": /\bpostgres\(url, federationPoolOptions\(process\.env\)\)/,
+      "services/federation/src/process-lock.ts": /\bpostgres\(url, federationLockPoolOptions\(\)\)/,
+    };
+    for (const [file, call] of Object.entries(pooledCalls)) {
+      expect(readFileSync(new URL(file, repo), "utf8"), file).toMatch(call);
+    }
+    const ingestDb = readFileSync(new URL("services/ingest/src/db.ts", repo), "utf8");
+    expect([...ingestDb.matchAll(/\bpostgres\(DATABASE_URL, poolOptions\.\w+\)/g)]).toHaveLength(4);
+    expect([...ingestDb.matchAll(/\bpostgres\(/g)]).toHaveLength(4);
+    const opsCliFiles = [
+      "services/federation/src/ops/admin.ts",
+      "services/ingest/src/ops/feed-auth.ts",
+      "services/ingest/src/ops/raw.ts",
+      "services/ingest/src/ops/road-conditions-readiness.ts",
+    ];
+    for (const file of opsCliFiles) {
+      const text = readFileSync(new URL(file, repo), "utf8");
+      expect(text, file).toMatch(/\bpostgres\([\s\S]*?\bmax:\s*1\b/);
+    }
+    const oneOpsCliMax = 1;
+
+    expect(postgresCallFiles(["services/ingest", "services/federation"])).toEqual([
+      "services/federation/src/main.ts",
+      "services/federation/src/ops/admin.ts",
+      "services/federation/src/process-lock.ts",
+      "services/ingest/src/db.ts",
+      "services/ingest/src/ops/feed-auth.ts",
+      "services/ingest/src/ops/raw.ts",
+      "services/ingest/src/ops/road-conditions-readiness.ts",
+    ]);
+
+    const total = primaryMax + heavyMax + federationMax + migrationMax + oneOpsCliMax;
+    expect(primaryMax).toBe(10);
+    expect(heavyMax).toBe(5);
+    expect(federationMax).toBe(3);
+    expect(migrationMax).toBe(1);
+    expect(total).toBeLessThanOrEqual(OPENMAPX_ROLE_CONNECTION_LIMIT);
   });
 });

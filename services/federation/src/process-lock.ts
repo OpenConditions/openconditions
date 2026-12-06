@@ -9,6 +9,7 @@
  */
 import { setTimeout as sleep } from "node:timers/promises";
 import postgres from "postgres";
+import { federationLockPoolOptions } from "./db.js";
 
 /** The advisory lock's name; its key is `hashtext` of it. */
 export const FEDERATION_LOCK = "openconditions-federation";
@@ -30,13 +31,7 @@ export interface ProcessLockOptions {
 
 /** Waits for the federation's lock on a connection of its own, and holds it. */
 export async function holdProcessLock(url: string, opts: ProcessLockOptions): Promise<ProcessLock> {
-  const sql = postgres(url, {
-    max: 1,
-    idle_timeout: 0,
-    connect_timeout: 10,
-    onnotice: () => {},
-    connection: { application_name: "openconditions-federation-lock" },
-  });
+  const sql = postgres(url, federationLockPoolOptions());
   const conn = await sql.reserve();
   try {
     for (;;) {

@@ -3,6 +3,17 @@ import { resolve } from "node:path";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+/**
+ * The federation service's pool options, from its source. A path built at run
+ * time keeps that service's files out of this package's compilation.
+ */
+async function federationPools(): Promise<{
+  federationPoolOptions(env: NodeJS.ProcessEnv): Record<string, unknown>;
+  federationLockPoolOptions(): Record<string, unknown>;
+}> {
+  return import(resolve(import.meta.dirname, "../../../federation/src/db.ts"));
+}
+
 const { postgres } = vi.hoisted(() => ({
   postgres: vi.fn((_url: string, _options: unknown) => ({})),
 }));
@@ -11,6 +22,7 @@ vi.mock("@openconditions/ingest-framework", () => ({
   requireCredential: () => "postgres://fixture:fixture@unused.invalid/fixture",
 }));
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.resetModules();
   postgres.mockClear();
 });
@@ -52,20 +64,21 @@ function mainOptions(service: string) {
   visit(source);
   return options;
 }
-const pool = { max: 5, idle_timeout: 30, connect_timeout: 10 };
+const pool = { idle_timeout: 30, connect_timeout: 10 };
 const serviceTimeouts = {
   statement_timeout: 30_000,
   lock_timeout: 10_000,
   idle_in_transaction_session_timeout: 60_000,
 };
 describe("database client attribution", () => {
-  it("keeps separate writer, HTTP, maintenance and claims pools with bounded static startup names", async () => {
+  it("keeps separate writer, HTTP, maintenance and claims pools with bounded static startup names on primary", async () => {
     const { sql, apiSql, maintenanceSql, claimsSql } = await import("../db.js");
     expect(new Set([sql, apiSql, maintenanceSql, claimsSql]).size).toBe(4);
     expect(postgres).toHaveBeenCalledTimes(4);
     expect(postgres.mock.calls.map((call) => call[1])).toEqual([
       {
         ...pool,
+        max: 4,
         connection: {
           application_name: "openconditions-ingest-writer",
           statement_timeout: 300_000,
@@ -75,6 +88,7 @@ describe("database client attribution", () => {
       },
       {
         ...pool,
+        max: 3,
         connection: {
           application_name: "openconditions-ingest-api",
           statement_timeout: 20_000,
@@ -101,14 +115,69 @@ describe("database client attribution", () => {
       },
     ]);
   });
-  it.each([
-    ["contributions-api", "openconditions-contributions-api"],
-    ["federation", "openconditions-federation-api"],
-  ])("keeps %s startup options static without booting the service", (service, name) => {
-    expect(mainOptions(service!)).toEqual([
-      { ...pool, connection: { application_name: name, ...serviceTimeouts } },
+
+  it("omits the API pool and tightens writer/maintenance caps in the feeds role", async () => {
+    vi.stubEnv("OPENCONDITIONS_INGEST_ROLE", "feeds");
+    const { sql, apiSql, maintenanceSql, claimsSql } = await import("../db.js");
+    expect(apiSql).toBeUndefined();
+    expect(new Set([sql, maintenanceSql, claimsSql]).size).toBe(3);
+    expect(postgres).toHaveBeenCalledTimes(3);
+    expect(postgres.mock.calls.map((call) => call[1])).toEqual([
+      {
+        ...pool,
+        max: 3,
+        connection: {
+          application_name: "openconditions-ingest-writer",
+          statement_timeout: 300_000,
+          lock_timeout: 60_000,
+          idle_in_transaction_session_timeout: 600_000,
+        },
+      },
+      {
+        ...pool,
+        max: 1,
+        connection: {
+          application_name: "openconditions-ingest-maintenance",
+          statement_timeout: 3_600_000,
+          lock_timeout: 5_000,
+          idle_in_transaction_session_timeout: 900_000,
+        },
+      },
+      {
+        max: 1,
+        idle_timeout: 0,
+        max_lifetime: 0,
+        connect_timeout: 10,
+        connection: { application_name: "openconditions-ingest-claims" },
+      },
     ]);
   });
+
+  it("keeps contributions-api startup options static without booting the service", () => {
+    expect(mainOptions("contributions-api")).toEqual([
+      {
+        ...pool,
+        max: 5,
+        connection: { application_name: "openconditions-contributions-api", ...serviceTimeouts },
+      },
+    ]);
+  });
+
+  it("keeps federation startup options bounded with static application names", async () => {
+    const { federationPoolOptions, federationLockPoolOptions } = await federationPools();
+    expect(federationPoolOptions({})).toEqual({
+      ...pool,
+      max: 2,
+      connection: { application_name: "openconditions-federation-api", ...serviceTimeouts },
+    });
+    expect(federationLockPoolOptions()).toMatchObject({
+      max: 1,
+      idle_timeout: 0,
+      connect_timeout: 10,
+      connection: { application_name: "openconditions-federation-lock" },
+    });
+  });
+
   it.skipIf(process.env["OPENCONDITIONS_RUN_ATTRIBUTION_TEST"] !== "1")(
     "exposes all configured names on an owned PostgreSQL 18 instance",
     async () => {
@@ -131,7 +200,7 @@ describe("database client attribution", () => {
         const options = [
           ...postgres.mock.calls.map((call) => call[1]),
           ...mainOptions("contributions-api"),
-          ...mainOptions("federation"),
+          (await federationPools()).federationPoolOptions({}),
         ];
         const observed: string[] = [];
         for (const option of options) {

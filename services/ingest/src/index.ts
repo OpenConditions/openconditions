@@ -92,7 +92,7 @@ async function boot() {
   if (abandoned > 0) console.warn(`[ingest] closed ${abandoned} poll attempt(s) left running`);
   // The on-demand cell fetches and feed polls shutdown waits for.
   const inFlight = new InFlight();
-  if (primary) {
+  if (primary && apiSql) {
     registerPublishRoutes(app, apiSql, statusStore, catalog);
     registerApiRoutes(app, apiSql, {
       registry: model,
@@ -148,7 +148,7 @@ async function boot() {
     background,
     app,
     // The claims end last, once nothing of this process polls.
-    databases: [sql, apiSql, maintenanceSql, claimsSql],
+    databases: apiSql ? [sql, apiSql, maintenanceSql, claimsSql] : [sql, maintenanceSql, claimsSql],
   });
   process.on("SIGTERM", close);
   process.on("SIGINT", close);
