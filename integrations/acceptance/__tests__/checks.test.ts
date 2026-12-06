@@ -18,8 +18,18 @@ interface FakeOptions {
   emptyDomains?: string[];
   removed?: boolean;
   compose?: Record<string, unknown>;
-  /** Data-manager jobs, created this long after the run starts (negative: before it). */
-  trafficJobs?: { afterStartMs: number; type?: string; status?: string }[];
+  /**
+   * Data-manager jobs. `createdAfterStartMs` is the server's timestamp relative
+   * to the runner's start (default one minute later; a server clock behind the
+   * runner gives negative values); `fromRead` is the jobs read it first appears
+   * in (default 2: after the baseline read at the start).
+   */
+  trafficJobs?: {
+    createdAfterStartMs?: number;
+    fromRead?: number;
+    type?: string;
+    status?: string;
+  }[];
   /** How long each read takes. */
   latencyMs?: number;
   registeredStatus?: string;
@@ -80,12 +90,16 @@ function fakeInstance(options: FakeOptions = {}): FakeInstance {
   const posted: unknown[] = [];
   let reported = false;
   let clock = START;
-  const trafficJobs = (options.trafficJobs ?? [{ afterStartMs: 60_000 }]).map((job, index) => ({
-    source: "data-manager",
-    id: `job-${index}`,
-    type: job.type ?? "traffic-live",
-    status: job.status ?? "succeeded",
-    createdAt: new Date(START + job.afterStartMs).toISOString(),
+  let jobReads = 0;
+  const trafficJobs = (options.trafficJobs ?? [{}]).map((job, index) => ({
+    fromRead: job.fromRead ?? 2,
+    job: {
+      source: "data-manager",
+      id: `job-${index}`,
+      type: job.type ?? "traffic-live",
+      status: job.status ?? "succeeded",
+      createdAt: new Date(START + (job.createdAfterStartMs ?? 60_000)).toISOString(),
+    },
   }));
   const reply = (status: number, body: unknown) => {
     clock += options.latencyMs ?? 0;
@@ -168,7 +182,11 @@ function fakeInstance(options: FakeOptions = {}): FakeInstance {
       }
       if (url.pathname === "/api/admin/jobs") {
         if (url.searchParams.get("limit") !== "200") return reply(400, { error: "limit" });
-        const jobs = trafficJobs.filter((job) => Date.parse(job.createdAt) <= clock).reverse();
+        jobReads += 1;
+        const jobs = trafficJobs
+          .filter((entry) => entry.fromRead <= jobReads)
+          .map((entry) => entry.job)
+          .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
         return reply(200, { jobs, total: jobs.length });
       }
       return reply(404, { error: "Not found" });
@@ -239,25 +257,34 @@ describe("runChecks", () => {
     expect(await resultOf(8, { trafficJobs: [] }, "install")).toMatchObject({ ok: false });
   });
 
-  it("fails when the only live traffic run predates the run", async () => {
-    const trafficJobs = [{ afterStartMs: -60_000 }];
+  it("fails when the only live traffic run is the one seen at the start", async () => {
+    const trafficJobs = [{ fromRead: 1, createdAfterStartMs: -60_000 }];
     expect(await resultOf(8, { trafficJobs }, "reinstall")).toMatchObject({ ok: false });
   });
 
-  it("fails when the live traffic runs since the start did not succeed", async () => {
+  it("fails when the live traffic runs after the baseline did not succeed", async () => {
     const trafficJobs = [
-      { afterStartMs: 60_000, status: "failed" },
-      { afterStartMs: 90_000, type: "transit-sync" },
+      { fromRead: 1, createdAfterStartMs: -60_000 },
+      { createdAfterStartMs: 60_000, status: "failed" },
+      { createdAfterStartMs: 90_000, type: "transit-sync" },
     ];
-    expect(await resultOf(8, { trafficJobs }, "install")).toMatchObject({ ok: false });
+    expect(await resultOf(8, { trafficJobs }, "reinstall")).toMatchObject({ ok: false });
   });
 
-  it("passes on a live traffic run that succeeded after the start", async () => {
-    expect(await resultOf(8, { trafficJobs: [{ afterStartMs: 120_000 }] }, "install")).toEqual({
+  it("passes on a succeeded live traffic run when none was seen at the start", async () => {
+    expect(await resultOf(8, {}, "install")).toEqual({
       id: 8,
       name: "live traffic ran",
       ok: true,
     });
+  });
+
+  it("passes on a newer succeeded run while the server's clock lags the runner's", async () => {
+    const trafficJobs = [
+      { fromRead: 1, createdAfterStartMs: -600_000 },
+      { createdAfterStartMs: -300_000 },
+    ];
+    expect(await resultOf(8, { trafficJobs }, "reinstall")).toMatchObject({ ok: true });
   });
 
   it("fails when a built-in service joins a community network", async () => {
@@ -273,7 +300,7 @@ describe("runChecks", () => {
   it("does not wait for a compose file that cannot change", async () => {
     const compose = installedCompose();
     delete (compose.services as Record<string, unknown>)["data-manager"];
-    const instance = fakeInstance({ compose, trafficJobs: [{ afterStartMs: 0 }] });
+    const instance = fakeInstance({ compose });
     const results = await runChecks(instance, "install");
     expect(results.find((r) => r.id === 9)).toMatchObject({ ok: false });
     expect(instance.sleeps).toBe(0);

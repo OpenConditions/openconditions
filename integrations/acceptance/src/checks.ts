@@ -312,28 +312,56 @@ function segmentFlowTile(instance: Instance): Check {
   };
 }
 
+const JOBS_PATH = "/api/admin/jobs?limit=200";
+
+interface TrafficJob {
+  id: string;
+  status: unknown;
+  /** The server's timestamp, in milliseconds. */
+  createdAt: number;
+}
+
+/** Data-manager's traffic-live jobs, newest first by the server's timestamps. */
+async function trafficLiveJobs(instance: Instance): Promise<TrafficJob[] | string> {
+  const res = await instance.adminGet(JOBS_PATH);
+  if (res.status !== 200) return `/api/admin/jobs answered ${res.status}`;
+  const jobs: TrafficJob[] = [];
+  for (const job of records(record(res.body)?.jobs)) {
+    const createdAt = typeof job.createdAt === "string" ? Date.parse(job.createdAt) : Number.NaN;
+    if (
+      job.source === "data-manager" &&
+      job.type === "traffic-live" &&
+      typeof job.id === "string" &&
+      Number.isFinite(createdAt)
+    )
+      jobs.push({ id: job.id, status: job.status, createdAt });
+  }
+  return jobs.sort((a, b) => b.createdAt - a.createdAt);
+}
+
 /**
  * Data-manager schedules live traffic only when a road-conditions feed reaches
  * it, every two minutes, and records each cycle as a job. A cycle that
- * succeeded since this run started proves the feed is wired now, not before a
- * reinstall.
+ * succeeded after the newest one seen when the run began proves the feed is
+ * wired now, not before a reinstall. Jobs are compared with each other by the
+ * server's own timestamps, never with the runner's clock.
  */
-function liveTrafficRan(instance: Instance, started: number): Check {
+function liveTrafficRan(instance: Instance, baseline: TrafficJob | null | string): Check {
   return {
     id: 8,
     name: "live traffic ran",
     async run() {
-      const res = await instance.adminGet("/api/admin/jobs?limit=200");
-      if (res.status !== 200) return fail(`/api/admin/jobs answered ${res.status}`);
-      const ran = records(record(res.body)?.jobs).some(
+      if (typeof baseline === "string") return fail(`at the start of the run, ${baseline}`);
+      const jobs = await trafficLiveJobs(instance);
+      if (typeof jobs === "string") return fail(jobs);
+      const ran = jobs.some(
         (job) =>
-          job.source === "data-manager" &&
-          job.type === "traffic-live" &&
           job.status === "succeeded" &&
-          typeof job.createdAt === "string" &&
-          Date.parse(job.createdAt) >= started,
+          (baseline === null || (job.id !== baseline.id && job.createdAt >= baseline.createdAt)),
       );
-      return ran ? pass : fail("no traffic-live job of data-manager succeeded since the run began");
+      return ran
+        ? pass
+        : fail("no traffic-live job of data-manager succeeded after those seen at the start");
     },
   };
 }
@@ -458,8 +486,16 @@ function segmentFlowTileRemoved(instance: Instance): Check {
   };
 }
 
-function checksOf(instance: Instance, phase: Phase, started: number): Check[] {
+async function checksOf(instance: Instance, phase: Phase): Promise<Check[]> {
   if (phase === "removed") return [integrationsRemoved(instance), segmentFlowTileRemoved(instance)];
+  // Read before any check waits, so every later traffic-live cycle counts.
+  let baseline: TrafficJob | null | string;
+  try {
+    const jobs = await trafficLiveJobs(instance);
+    baseline = typeof jobs === "string" ? jobs : (jobs[0] ?? null);
+  } catch (error) {
+    baseline = `the jobs could not be read: ${error instanceof Error ? error.message : String(error)}`;
+  }
   return [
     integrationsInstalled(instance),
     servicesHealthy(instance),
@@ -468,7 +504,7 @@ function checksOf(instance: Instance, phase: Phase, started: number): Check[] {
     hazardsServed(instance),
     crowdReportServed(instance),
     segmentFlowTile(instance),
-    liveTrafficRan(instance, started),
+    liveTrafficRan(instance, baseline),
     composeIsolation(instance),
   ];
 }
@@ -487,10 +523,9 @@ async function attempt(check: Check): Promise<Outcome> {
  * can take minutes after an install; once it has passed, each check runs once.
  */
 export async function runChecks(instance: Instance, phase: Phase): Promise<CheckResult[]> {
-  const started = instance.now();
-  const deadline = started + DEADLINE_MS;
+  const deadline = instance.now() + DEADLINE_MS;
   const results: CheckResult[] = [];
-  for (const check of checksOf(instance, phase, started)) {
+  for (const check of await checksOf(instance, phase)) {
     let outcome = await attempt(check);
     while (!outcome.ok && check.retry !== false && instance.now() + RETRY_MS <= deadline) {
       await instance.sleep(RETRY_MS);
