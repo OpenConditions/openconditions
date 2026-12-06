@@ -17,6 +17,7 @@ import {
   unblockPeer,
 } from "@openconditions/federation";
 import { schemaVersions } from "@openconditions/model";
+import { ensurePostgis } from "@openconditions/test-database";
 import {
   assertPostgisProfile,
   POSTGIS_IMAGES,
@@ -217,6 +218,7 @@ beforeAll(async () => {
     fixture: "puller.integration.test",
     containerId: container.getId(),
   });
+  await ensurePostgis(url);
   await runMigrations(url);
   const now = new Date().toISOString();
   peerKey = await generateInstanceKey(now);

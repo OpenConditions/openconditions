@@ -1,6 +1,7 @@
 import { runMigrations } from "@openconditions/core/server";
 import {
   assertPostgisProfile,
+  ensurePostgis,
   POSTGIS_IMAGES,
   postgisProfile,
 } from "@openconditions/test-database";
@@ -62,6 +63,7 @@ export async function createDedicatedTestDatabase(): Promise<{
       fixture: "database.integration.ts",
       containerId: container.getId(),
     });
+    await ensurePostgis(url);
     await runMigrations(url);
     return {
       sql: pool,

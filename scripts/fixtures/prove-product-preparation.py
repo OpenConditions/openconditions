@@ -167,16 +167,14 @@ def main():
         )
         # Actual extension contract does not enforce OpenConditions membership;
         # the frozen 009A pointer contract does, independent of portable validity.
+        # Making optional federation a default service stays portable-valid.
         extension = output / "extension.json"
         ext_original = extension.read_bytes()
         d = json.loads(ext_original)
-        d["services"].append(
-            {
-                "repo": "https://github.com/OpenConditions/openconditions",
-                "ref": "v" + case.version,
-                "service": "openconditions-federation",
-            }
+        federation = next(
+            s for s in d["services"] if s["service"] == "openconditions-federation"
         )
+        assert federation.pop("optional") is True
         extension.write_text(json.dumps(d))
         q = subprocess.run(
             [
@@ -199,7 +197,11 @@ def main():
         extension.write_bytes(ext_original)
         # Reuse the owned Git fixture to prove frozen-membership and native-image
         # input bindings; this does not create commits in the caller repository.
-        for name in ["substituted-digest", "optional-membership"]:
+        refusals = {
+            "substituted-digest": "service version/tag/digest/repository mismatch",
+            "optional-membership": "extension version/ref/membership mismatch",
+        }
+        for name, refusal in refusals.items():
             data = copy.deepcopy(base)
             d = json.loads(ext_original)
             if name == "substituted-digest":
@@ -217,17 +219,7 @@ def main():
             inputs = case.root / "binding.json"
             inputs.write_text(
                 json.dumps(
-                    {
-                        "schemaVersion": 1,
-                        "version": case.version,
-                        "imageSourceSha": case.a,
-                        "producer": {
-                            "workflowFile": M.N.WORKFLOW,
-                            "runId": 123,
-                            "runAttempt": 2,
-                        },
-                        "images": case.native["images"],
-                    }
+                    M.P.producer_inputs(case.native, case.version, case.a, 123, 2)
                 )
             )
             q = subprocess.run(
@@ -250,7 +242,7 @@ def main():
                 capture_output=True,
                 text=True,
             )
-            assert q.returncode != 0, (name, q.stdout, q.stderr)
+            assert q.returncode != 0 and refusal in q.stderr, (name, q.stdout, q.stderr)
             records.append(
                 {
                     "case": name + "-producer-pointer-binding",

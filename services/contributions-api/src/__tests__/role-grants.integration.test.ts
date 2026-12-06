@@ -25,6 +25,7 @@ import {
 import {
   contributionsRoleUrl,
   createTestDatabase,
+  ensurePostgis,
   TEST_SECRETS_KEY,
   type TestDatabase,
 } from "@openconditions/test-database";
@@ -213,6 +214,7 @@ function surfaced<T>(
 beforeAll(async () => {
   // The roles exist before the first migrate, as on an OpenMapX install.
   db = await createTestDatabase({ empty: true, pool: { max: 4 } });
+  await ensurePostgis(db.url);
   await runMigrations(db.url);
   const owner = db.sql;
   await syncSources(

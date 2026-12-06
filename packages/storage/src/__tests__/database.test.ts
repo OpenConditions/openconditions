@@ -10,6 +10,7 @@ const state = vi.hoisted(() => {
     end,
     sql: Object.assign(query, { end }),
     postgres: vi.fn(),
+    ensurePostgis: vi.fn(),
     migrations: vi.fn(),
     construct: vi.fn(),
     start: vi.fn(),
@@ -43,6 +44,10 @@ const state = vi.hoisted(() => {
 });
 
 vi.mock("@openconditions/core/server", () => ({ runMigrations: state.migrations }));
+vi.mock("@openconditions/test-database", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@openconditions/test-database")>()),
+  ensurePostgis: state.ensurePostgis,
+}));
 vi.mock("postgres", () => ({ default: state.postgres }));
 vi.mock("testcontainers", () => ({
   GenericContainer: state.GenericContainer,
@@ -74,6 +79,7 @@ beforeEach(() => {
     getMappedPort: state.port,
     stop: state.stop,
   });
+  state.ensurePostgis.mockResolvedValue(undefined);
   state.migrations.mockResolvedValue(undefined);
   state.runtime.mockResolvedValue({
     container: { getById: state.getById, inspect: state.inspect },
@@ -93,6 +99,10 @@ describe("disposable storage database profiles and cleanup", () => {
     });
     expect(state.query).toHaveBeenCalledOnce();
     expect(state.query.mock.calls[0]?.[0].join("")).toBe("SHOW server_version_num");
+    expect(state.ensurePostgis).toHaveBeenCalledOnce();
+    expect(state.ensurePostgis.mock.invocationCallOrder[0]).toBeLessThan(
+      state.migrations.mock.invocationCallOrder[0] ?? 0,
+    );
     expect(state.migrations).toHaveBeenCalledOnce();
     await db.close();
     expect(state.end).toHaveBeenCalledOnce();

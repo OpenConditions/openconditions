@@ -110,10 +110,19 @@ bash scripts/traff-interop/check.sh # TraFF feeds through the pinned libtraff re
 bash scripts/tuf-interop/check.sh   # registry TUF repositories through python-tuf, both ways
 ```
 
+The OpenMapX integrations (CI's `integration archives` job) are a separate pnpm workspace in `integrations/`, outside the root `pnpm test` and `verify:full`. First populate `integrations/.sdk/` with the pinned OpenMapX packages as [`integrations/README.md`](integrations/README.md#acquiring-the-pinned-openmapx-sdk-and-cli) explains, then:
+
+```bash
+pnpm integrations:install # frozen install of the integrations' own lockfile
+pnpm integrations:check   # type check, Vitest and openmapx-ext lint of both integrations
+pnpm integrations:build   # the two integration archives and the acceptance program
+```
+
 Production dependency audits (after installing both sets of development dependencies):
 
 ```bash
 pnpm audit:production # pnpm audit + pip-audit, with zero findings required
+node scripts/check-production-audits.ts --integrations # the integrations' lockfile, same policy
 ```
 
 Container images are separately built, exercised with disposable PostGIS/native runtime probes,
@@ -194,7 +203,7 @@ coverage until that migration is read back.
 
 ### Testing
 
-Tests run from one root `vitest.config.ts`, with `unit`, `integration` and `packed` projects covering packages, services, integrations and scripts. The packed-package process tests run after integration, with one worker, so their external installs and compilers do not overlap the application suites. They remain part of `pnpm test`; use `pnpm exec vitest run --project packed` for a focused run. The
+Tests run from one root `vitest.config.ts`, with `unit`, `integration` and `packed` projects covering packages, services and scripts. The OpenMapX integrations in `integrations/` have their own Vitest configuration and run with `pnpm integrations:check` (see the quality bar). The packed-package process tests run after integration, with one worker, so their external installs and compilers do not overlap the application suites. They remain part of `pnpm test`; use `pnpm exec vitest run --project packed` for a focused run. The
 integration project runs after the unit project, two files at a time, against
 one PostGIS container its global setup starts and migrates as a template
 (`OC_TEST_POSTGIS_PROFILE=pg16|pg18` picks the server, PG16 by default). Dedicated
@@ -289,10 +298,7 @@ Maintainers use [issue triage](docs/issue-triage.md) to classify work and reques
 
 ## Licensing and the CLA
 
-OpenConditions uses a two-license split: the ingest service is
-AGPL-3.0-or-later, as is the shared persistence projection in `packages/storage`.
-Other reusable libraries (and the OpenMapX integration) are Apache-2.0, except
-for the explicitly isolated AGPL probe spike. See [LICENSING.md](LICENSING.md) for the full breakdown.
+OpenConditions uses a two-license split: the network services (ingest, contributions API and federation) are AGPL-3.0-or-later, as is the shared persistence projection in `packages/storage` and the OpenMapX integrations in `integrations/`. Other reusable libraries, among them the signing client `@openconditions/contrib-client`, are Apache-2.0, except for the explicitly isolated AGPL probe spike. See [LICENSING.md](LICENSING.md) for the full breakdown.
 
 Contributions are accepted under a Contributor License Agreement
 ([CLA.md](CLA.md)). You keep ownership of your contributions; the CLA grants the

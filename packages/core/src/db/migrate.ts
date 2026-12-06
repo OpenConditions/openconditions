@@ -1,12 +1,17 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { drizzle } from "drizzle-orm/postgres-js";
-import { migrate } from "drizzle-orm/postgres-js/migrator";
+import { readMigrationFiles } from "drizzle-orm/migrator";
 import postgres from "postgres";
 
 /** Where the applied migrations are recorded: `conditions.__drizzle_migrations`. */
 export const MIGRATIONS_SCHEMA = "conditions";
 export const MIGRATIONS_TABLE = "__drizzle_migrations";
+
+/** Maximum connections opened by `runMigrations` (one session holds the advisory lock). */
+export const MIGRATION_POOL_MAX = 1;
+
+export const POSTGIS_MISSING =
+  "PostGIS is not installed in this database: a superuser must run CREATE EXTENSION postgis before the ingest service starts";
 
 /**
  * Resolves the drizzle-kit migrations folder relative to the running module,
@@ -14,10 +19,12 @@ export const MIGRATIONS_TABLE = "__drizzle_migrations";
  *  - as the published/workspace package: `dist/index.js` → `../drizzle` sibling
  *    (shipped via package `files`);
  *  - inlined into a service bundle: the service's build copies `drizzle/` next
- *    to its entry, so `./drizzle` resolves there.
+ *    to its entry, so `./drizzle` resolves there;
+ *  - from source, as this package's own tests load `src/db/migrate.ts`:
+ *    `../../drizzle`.
  */
 export function resolveMigrationsFolder(): string {
-  const candidates = ["../drizzle", "./drizzle"].map((rel) =>
+  const candidates = ["../drizzle", "./drizzle", "../../drizzle"].map((rel) =>
     fileURLToPath(new URL(rel, import.meta.url)),
   );
   const found = candidates.find(existsSync);
@@ -40,15 +47,16 @@ export function resolveMigrationsFolder(): string {
  * the other services wait for its result with `waitForSchemaVersion`.
  *
  * Takes a connection string (not a client) and opens its own short-lived
- * `max: 1` connection: drizzle's postgres-js driver replaces the client's type
- * parsers/serializers with identity functions (it does its own (de)serialization),
- * so handing it the app's shared pool would corrupt every later raw query on
- * that pool. A throwaway client is the drizzle-recommended migration pattern.
+ * `max: 1` connection so migration timeouts (`statement_timeout = 0`,
+ * `lock_timeout = 0`) and the session advisory lock stay isolated from the
+ * application's shared pool.
  *
- * The PostGIS extension and the `conditions` schema are created here, not in a
- * migration: drizzle-kit cannot model `CREATE EXTENSION`, and the generated
- * migrations reference the `conditions` schema and the `geometry` type, both
- * of which must already exist before the first migration runs.
+ * PostGIS must already be installed in the database (under OpenMapX, the
+ * platform provides it in the `extensions` schema on the role's search path;
+ * standalone, a superuser runs `CREATE EXTENSION postgis` first). The
+ * `conditions` schema is created only when it is missing, and migrations are
+ * applied without issuing `CREATE SCHEMA IF NOT EXISTS`, so a role that owns a
+ * pre-created `conditions` schema needs no `CREATE` privilege on the database.
  *
  * After the migrations it grants the roles of OpenMapX's traffic tile and the
  * contributions service what they use ({@link grantConsumerRoles}), so a role
@@ -59,7 +67,7 @@ export async function runMigrations(connectionString: string): Promise<void> {
   // A migration may rewrite a large table, and waits for the locks it needs
   // however long: no timeout the database or role sets applies to it.
   const client = postgres(connectionString, {
-    max: 1,
+    max: MIGRATION_POOL_MAX,
     connection: { statement_timeout: 0, lock_timeout: 0 },
   });
   let locked = false;
@@ -68,14 +76,46 @@ export async function runMigrations(connectionString: string): Promise<void> {
     // service has its own process; max:1 pins this lock to this migration session.
     await client`SELECT pg_advisory_lock(hashtext('openconditions'), hashtext('migrations'))`;
     locked = true;
-    // Run before drizzle(client) mutates the client's serializers (these have
-    // no object/Date params, so native serialization is irrelevant anyway).
-    await client`CREATE EXTENSION IF NOT EXISTS postgis`;
-    await client`CREATE SCHEMA IF NOT EXISTS conditions`;
-    await migrate(drizzle(client), {
-      migrationsFolder,
-      migrationsSchema: MIGRATIONS_SCHEMA,
-      migrationsTable: MIGRATIONS_TABLE,
+    const [postgis] = await client`SELECT 1 FROM pg_extension WHERE extname = 'postgis'`;
+    if (!postgis) throw new Error(POSTGIS_MISSING);
+    const [schemaRow] = await client<{ exists: boolean }[]>`
+      SELECT to_regnamespace('conditions') IS NOT NULL AS exists
+    `;
+    if (!schemaRow?.exists) await client`CREATE SCHEMA conditions`;
+    // Apply Drizzle's migration files directly rather than through
+    // drizzle-orm's PgDialect.migrate(), which unconditionally runs
+    // `CREATE SCHEMA IF NOT EXISTS` and therefore requires CREATE on the
+    // database even when the role already owns `conditions`. What follows
+    // mirrors PgDialect.migrate() of drizzle-orm 0.45 (journal table DDL, the
+    // last-row read, one transaction, `[hash, folderMillis]` rows), so a
+    // database it migrated is recognised; a drizzle-orm upgrade that changes
+    // the journal must change this too.
+    await client`
+      CREATE TABLE IF NOT EXISTS ${client(MIGRATIONS_SCHEMA)}.${client(MIGRATIONS_TABLE)} (
+        id SERIAL PRIMARY KEY,
+        hash text NOT NULL,
+        created_at bigint
+      )
+    `;
+    const [lastMigration] = await client<{ id: number; hash: string; created_at: string }[]>`
+      SELECT id, hash, created_at
+      FROM ${client(MIGRATIONS_SCHEMA)}.${client(MIGRATIONS_TABLE)}
+      ORDER BY created_at DESC
+      LIMIT 1
+    `;
+    const migrations = readMigrationFiles({ migrationsFolder });
+    await client.begin(async (tx) => {
+      for (const migration of migrations) {
+        if (!lastMigration || Number(lastMigration.created_at) < migration.folderMillis) {
+          for (const stmt of migration.sql) {
+            await tx.unsafe(stmt);
+          }
+          await tx`
+            INSERT INTO ${tx(MIGRATIONS_SCHEMA)}.${tx(MIGRATIONS_TABLE)} ("hash", "created_at")
+            VALUES (${migration.hash}, ${migration.folderMillis})
+          `;
+        }
+      }
     });
     // The grants run after the migration has committed, in a statement of
     // their own. Once an incremental migration adds a table a consumer uses,

@@ -1,0 +1,541 @@
+import {
+  CLAIM_VERSION,
+  type DeviceKeyStore,
+  loadOrCreateDeviceKey,
+  type SituationClaim,
+  type StoredDeviceKey,
+  signReport,
+  toBase64Url,
+} from "@openconditions/contrib-client";
+import { load } from "js-yaml";
+import {
+  ACCEPTANCE_FEEDS,
+  type Box,
+  CROWD_REPORT_POINT,
+  ROAD_EVENTS,
+  SITE_DOMAINS,
+} from "./boxes.js";
+
+export type Phase = "install" | "reinstall" | "removed";
+
+export interface InstanceResponse {
+  status: number;
+  body: unknown;
+}
+
+/** A running OpenMapX instance, as the checks reach it. */
+export interface Instance {
+  get(path: string): Promise<InstanceResponse>;
+  /** A read with the administrator's session. */
+  adminGet(path: string): Promise<InstanceResponse>;
+  post(path: string, body: unknown): Promise<InstanceResponse>;
+  /** The text of the compose file of the active configuration generation. */
+  composeFile: string;
+  /** The current time in milliseconds since the epoch, on the clock `sleep` waits by. */
+  now(): number;
+  sleep(ms: number): Promise<void>;
+}
+
+export interface CheckResult {
+  id: number;
+  name: string;
+  ok: boolean;
+  detail?: string;
+}
+
+/** How long a run waits, in all, for the feeds to be polled for the first time. */
+export const DEADLINE_MS = 20 * 60_000;
+/** The pause before a failing check is tried again. */
+export const RETRY_MS = 15_000;
+
+const INTEGRATIONS = ["openconditions", "crowd-reports"] as const;
+const RUNNING_SERVICES = ["openconditions-ingest", "openconditions-contributions-api"] as const;
+const REGISTERED_SERVICES = ["openconditions-ingest-heavy", "openconditions-federation"] as const;
+const EXTENSION_SERVICES = [...RUNNING_SERVICES, ...REGISTERED_SERVICES];
+/** The networks the extension's grants add to a service's own. */
+const GRANTED_NETWORKS = new Set([
+  "openmapx-extensions",
+  "openmapx-ext-postgis",
+  "openmapx-ext-overpass",
+]);
+const COMMUNITY_NETWORK_PREFIX = "openmapx-community-";
+const SEGMENT_FLOW_TILE = "/martin/segment_flow/6/36/18";
+
+type Outcome = { ok: true } | { ok: false; detail: string };
+
+interface Check {
+  id: number;
+  name: string;
+  /** False when another attempt would read the same input, so waiting cannot help. */
+  retry?: false;
+  run(): Promise<Outcome>;
+}
+
+const pass: Outcome = { ok: true };
+const fail = (detail: string): Outcome => ({ ok: false, detail });
+const outcomeOf = (problems: string[]): Outcome =>
+  problems.length === 0 ? pass : fail(problems.join("; "));
+
+/** The `key=value` lines of the extension settings a run needs beyond the required ones. */
+export function installSettings(): string[] {
+  return [`ingestFeeds=${ACCEPTANCE_FEEDS.join(",")}`];
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function list(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+/** The objects of a JSON array; anything else in it is left out. */
+function records(value: unknown): Record<string, unknown>[] {
+  const found: Record<string, unknown>[] = [];
+  for (const entry of list(value)) {
+    const object = record(entry);
+    if (object) found.push(object);
+  }
+  return found;
+}
+
+function features(body: unknown): Record<string, unknown>[] {
+  return records(record(body)?.features);
+}
+
+const ok2xx = (status: number) => status >= 200 && status < 300;
+const bboxParam = (box: Box) => `${box.west},${box.south},${box.east},${box.north}`;
+const boxQuery = (box: Box) =>
+  `west=${box.west}&south=${box.south}&east=${box.east}&north=${box.north}`;
+const eventsPath = (box: Box) => `/api/integrations/road-conditions/events?bbox=${bboxParam(box)}`;
+
+async function listedIntegrations(instance: Instance): Promise<Record<string, unknown>[] | string> {
+  const res = await instance.get("/api/integrations");
+  if (res.status !== 200) return `/api/integrations answered ${res.status}`;
+  return records(record(res.body)?.integrations);
+}
+
+function integrationsInstalled(instance: Instance): Check {
+  return {
+    id: 1,
+    name: "integrations installed",
+    async run() {
+      const listed = await listedIntegrations(instance);
+      if (typeof listed === "string") return fail(listed);
+      const problems: string[] = [];
+      for (const id of INTEGRATIONS) {
+        const entry = listed.find((integration) => integration.id === id);
+        if (!entry) problems.push(`${id} is not listed`);
+        else if (entry.enabled !== true) problems.push(`${id} is not enabled`);
+        else if (entry.isBuiltIn !== false) problems.push(`${id} is built in`);
+        else if (id === "openconditions" && list(entry.dataSources).length === 0)
+          problems.push("openconditions carries no runtime data source");
+      }
+      return outcomeOf(problems);
+    },
+  };
+}
+
+function servicesHealthy(instance: Instance): Check {
+  return {
+    id: 2,
+    name: "services healthy",
+    async run() {
+      const res = await instance.adminGet("/api/admin/services");
+      if (res.status !== 200) return fail(`/api/admin/services answered ${res.status}`);
+      const services = records(record(res.body)?.services);
+      // Without the operations agent every service reads `unknown`, which
+      // says nothing about whether one is stopped.
+      const observed = record(record(res.body)?.acquisition)?.state === "available";
+      const problems: string[] = [];
+      for (const id of RUNNING_SERVICES) {
+        const service = services.find((entry) => entry.id === id);
+        if (!service) problems.push(`${id} is not registered`);
+        else if (service.status !== "running" || service.health !== "healthy")
+          problems.push(`${id} is ${String(service.status)}, health ${String(service.health)}`);
+      }
+      for (const id of REGISTERED_SERVICES) {
+        const service = services.find((entry) => entry.id === id);
+        if (!service) problems.push(`${id} is not registered`);
+        else if (
+          service.status !== "not-running" &&
+          (!observed || service.status === "running" || service.status === "unknown")
+        )
+          problems.push(`${id} is ${String(service.status)}`);
+      }
+      return outcomeOf(problems);
+    },
+  };
+}
+
+function roadEventsServed(instance: Instance): Check {
+  return {
+    id: 3,
+    name: "road events served",
+    async run() {
+      const res = await instance.get(eventsPath(ROAD_EVENTS.box));
+      if (res.status !== 200) return fail(`road-conditions events answered ${res.status}`);
+      return features(res.body).length > 0 ? pass : fail("no road event in the Helsinki box");
+    },
+  };
+}
+
+function siteDomainsServed(instance: Instance): Check {
+  return {
+    id: 4,
+    name: "site domains served",
+    async run() {
+      const res = await instance.get("/api/integrations/data-source");
+      if (res.status !== 200) return fail(`/api/integrations/data-source answered ${res.status}`);
+      const listed = new Set(list(record(res.body)?.sources).map((source) => record(source)?.id));
+      const problems: string[] = [];
+      for (const [domain, { box }] of Object.entries(SITE_DOMAINS)) {
+        if (!listed.has(domain)) {
+          problems.push(`${domain} is not listed`);
+          continue;
+        }
+        const search = await instance.get(
+          `/api/integrations/data-source/${domain}/search?${boxQuery(box)}`,
+        );
+        if (search.status !== 200) problems.push(`${domain} search answered ${search.status}`);
+        else if (list(record(search.body)?.data).length === 0)
+          problems.push(`no record for ${domain}`);
+      }
+      return outcomeOf(problems);
+    },
+  };
+}
+
+function hazardsServed(instance: Instance): Check {
+  const routes = [
+    ["weather alerts", "/api/integrations/overlay-weather-alerts/events?lang=en"],
+    [
+      "earthquakes",
+      "/api/integrations/overlay-earthquakes/earthquakes?timeRange=week&minMagnitude=2.5&lang=en",
+    ],
+  ] as const;
+  return {
+    id: 5,
+    name: "hazards served",
+    async run() {
+      const problems: string[] = [];
+      for (const [name, path] of routes) {
+        const res = await instance.get(path);
+        if (res.status !== 200) problems.push(`${name} answered ${res.status}`);
+        else if (features(res.body).length === 0) problems.push(`no ${name}`);
+      }
+      return outcomeOf(problems);
+    },
+  };
+}
+
+/** The device identity of one run: kept in memory and never stored. */
+function memoryKeyStore(): DeviceKeyStore {
+  let stored: StoredDeviceKey | undefined;
+  return {
+    get: () => stored,
+    set: (value) => {
+      stored = value;
+    },
+  };
+}
+
+function crowdClaim(): SituationClaim {
+  return {
+    v: CLAIM_VERSION,
+    claimClass: "situation",
+    kind: "incident",
+    type: "obstruction",
+    subtype: "object",
+    geometry: { type: "Point", coordinates: [CROWD_REPORT_POINT.lon, CROWD_REPORT_POINT.lat] },
+    fuzziness: "exact",
+    severityLevel: 3,
+    reportedAt: new Date().toISOString(),
+    nonce: toBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(18))),
+  };
+}
+
+function crowdReportServed(instance: Instance): Check {
+  const around: Box = {
+    west: CROWD_REPORT_POINT.lon - 0.002,
+    south: CROWD_REPORT_POINT.lat - 0.002,
+    east: CROWD_REPORT_POINT.lon + 0.002,
+    north: CROWD_REPORT_POINT.lat + 0.002,
+  };
+  // A retry only looks for the report again: sending it twice would leave a
+  // second crowd record on the instance.
+  let reported = false;
+  return {
+    id: 6,
+    name: "crowd report served",
+    async run() {
+      const keys = await instance.get("/api/integrations/crowd-reports/issuer-keys");
+      if (keys.status !== 200) return fail(`issuer keys answered ${keys.status}`);
+      if (!reported) {
+        const key = await loadOrCreateDeviceKey(memoryKeyStore());
+        const enrolment = await instance.post("/api/integrations/crowd-reports/enroll", {
+          pubJwk: key.publicJwk,
+          proof: { keyId: key.keyId },
+        });
+        if (!ok2xx(enrolment.status)) return fail(`enrolment answered ${enrolment.status}`);
+        const reportingGrant = record(enrolment.body)?.reportingGrant;
+        if (reportingGrant == null) return fail("enrolment returned no reporting grant");
+        const report = await signReport(crowdClaim(), key);
+        const sent = await instance.post("/api/integrations/crowd-reports/reports", {
+          report,
+          reportingGrant,
+        });
+        if (!ok2xx(sent.status)) return fail(`report answered ${sent.status}`);
+        reported = true;
+      }
+      const res = await instance.get(eventsPath(around));
+      if (res.status !== 200) return fail(`road-conditions events answered ${res.status}`);
+      return features(res.body).some((feature) => record(feature.properties)?.origin === "crowd")
+        ? pass
+        : fail("the report is not among the road events at its location");
+    },
+  };
+}
+
+function segmentFlowTile(instance: Instance): Check {
+  return {
+    id: 7,
+    name: "segment flow tile",
+    async run() {
+      const res = await instance.get(SEGMENT_FLOW_TILE);
+      return res.status === 200 || res.status === 204
+        ? pass
+        : fail(`${SEGMENT_FLOW_TILE} answered ${res.status}`);
+    },
+  };
+}
+
+const JOBS_PATH = "/api/admin/jobs?limit=200";
+
+interface TrafficJob {
+  id: string;
+  status: unknown;
+  /** The server's timestamp, in milliseconds. */
+  createdAt: number;
+}
+
+/** Data-manager's traffic-live jobs, newest first by the server's timestamps. */
+async function trafficLiveJobs(instance: Instance): Promise<TrafficJob[] | string> {
+  const res = await instance.adminGet(JOBS_PATH);
+  if (res.status !== 200) return `/api/admin/jobs answered ${res.status}`;
+  const jobs: TrafficJob[] = [];
+  for (const job of records(record(res.body)?.jobs)) {
+    const createdAt = typeof job.createdAt === "string" ? Date.parse(job.createdAt) : Number.NaN;
+    if (
+      job.source === "data-manager" &&
+      job.type === "traffic-live" &&
+      typeof job.id === "string" &&
+      Number.isFinite(createdAt)
+    )
+      jobs.push({ id: job.id, status: job.status, createdAt });
+  }
+  return jobs.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/**
+ * Data-manager schedules live traffic only when a road-conditions feed reaches
+ * it, every two minutes, and records each cycle as a job. A cycle that
+ * succeeded after the newest one seen when the run began proves the feed is
+ * wired now, not before a reinstall. Jobs are compared with each other by the
+ * server's own timestamps, never with the runner's clock.
+ */
+function liveTrafficRan(instance: Instance, baseline: TrafficJob | null | string): Check {
+  return {
+    id: 8,
+    name: "live traffic ran",
+    async run() {
+      if (typeof baseline === "string") return fail(`at the start of the run, ${baseline}`);
+      const jobs = await trafficLiveJobs(instance);
+      if (typeof jobs === "string") return fail(jobs);
+      const ran = jobs.some(
+        (job) =>
+          job.status === "succeeded" &&
+          (baseline === null || (job.id !== baseline.id && job.createdAt >= baseline.createdAt)),
+      );
+      return ran
+        ? pass
+        : fail("no traffic-live job of data-manager succeeded after those seen at the start");
+    },
+  };
+}
+
+/** A compose `environment`, in either of its two forms. */
+function environment(service: Record<string, unknown> | undefined): Map<string, string> {
+  const env = service?.environment;
+  if (Array.isArray(env)) {
+    return new Map(
+      env.map((entry) => {
+        const text = String(entry);
+        const at = text.indexOf("=");
+        return at === -1 ? [text, ""] : [text.slice(0, at), text.slice(at + 1)];
+      }),
+    );
+  }
+  return new Map(Object.entries(record(env) ?? {}).map(([key, value]) => [key, String(value)]));
+}
+
+/** A compose `networks`, in either of its two forms. */
+function networks(service: Record<string, unknown>): string[] {
+  const value = service.networks;
+  return Array.isArray(value) ? value.map(String) : Object.keys(record(value) ?? {});
+}
+
+function capabilityEndpointProblems(dataManager: Record<string, unknown> | undefined): string[] {
+  const rendered = environment(dataManager).get("OPENMAPX_CAPABILITY_ENDPOINTS");
+  if (rendered === undefined) return ["data-manager has no OPENMAPX_CAPABILITY_ENDPOINTS"];
+  let endpoints: unknown;
+  try {
+    // Compose doubles a `$` to keep it literal.
+    endpoints = JSON.parse(rendered.replaceAll("$$", "$"));
+  } catch {
+    return ["OPENMAPX_CAPABILITY_ENDPOINTS of data-manager is not JSON"];
+  }
+  const feed = records(record(endpoints)?.["road-conditions-feed"]);
+  const ingest = feed.find((entry) => entry.serviceId === "openconditions-ingest");
+  if (!ingest) return ["data-manager is not given openconditions-ingest as road-conditions feed"];
+  return typeof ingest.tokenFile === "string"
+    ? []
+    : ["data-manager holds no token file for openconditions-ingest"];
+}
+
+function composeIsolation(instance: Instance): Check {
+  return {
+    id: 9,
+    name: "compose isolation",
+    // The compose file was read once, before the run.
+    retry: false,
+    async run() {
+      let services: Record<string, Record<string, unknown>>;
+      try {
+        const parsed = record(record(load(instance.composeFile))?.services) ?? {};
+        services = Object.fromEntries(
+          Object.entries(parsed).flatMap(([id, value]) => {
+            const service = record(value);
+            return service ? [[id, service]] : [];
+          }),
+        );
+      } catch (error) {
+        return fail(`the compose file is not YAML: ${(error as Error).message}`);
+      }
+      const problems = capabilityEndpointProblems(services["data-manager"]);
+      for (const id of EXTENSION_SERVICES) {
+        const service = services[id];
+        if (!service) {
+          if ((RUNNING_SERVICES as readonly string[]).includes(id))
+            problems.push(`${id} is not in the compose file`);
+          continue;
+        }
+        const joined = networks(service);
+        if (!joined.includes(`${COMMUNITY_NETWORK_PREFIX}${id}`))
+          problems.push(`${id} is not on its own network`);
+        for (const network of joined) {
+          if (network !== `${COMMUNITY_NETWORK_PREFIX}${id}` && !GRANTED_NETWORKS.has(network))
+            problems.push(`${id} joins ${network}`);
+        }
+      }
+      for (const [id, service] of Object.entries(services)) {
+        if ((EXTENSION_SERVICES as readonly string[]).includes(id)) continue;
+        for (const network of networks(service)) {
+          if (network.startsWith(COMMUNITY_NETWORK_PREFIX)) problems.push(`${id} joins ${network}`);
+        }
+      }
+      for (const id of ["api", "data-manager"]) {
+        for (const key of environment(services[id]).keys()) {
+          if (key.startsWith("OPENCONDITIONS_")) problems.push(`${id} is given ${key}`);
+        }
+      }
+      return outcomeOf(problems);
+    },
+  };
+}
+
+function integrationsRemoved(instance: Instance): Check {
+  return {
+    id: 1,
+    name: "integrations removed",
+    async run() {
+      const listed = await listedIntegrations(instance);
+      if (typeof listed === "string") return fail(listed);
+      const left = INTEGRATIONS.filter((id) => listed.some((entry) => entry.id === id));
+      return left.length === 0 ? pass : fail(`still listed: ${left.join(", ")}`);
+    },
+  };
+}
+
+/**
+ * The removal this phase follows drops the extension's data, so PostGIS no
+ * longer has the provider function behind the tile and Martin answers 5xx.
+ * After a removal that keeps the data the tile would still render. Martin's
+ * own cache can answer from the reinstall for a few minutes; retries wait it out.
+ */
+function segmentFlowTileRemoved(instance: Instance): Check {
+  return {
+    id: 7,
+    name: "segment flow tile removed",
+    async run() {
+      const res = await instance.get(SEGMENT_FLOW_TILE);
+      return res.status >= 500 ? pass : fail(`${SEGMENT_FLOW_TILE} answered ${res.status}`);
+    },
+  };
+}
+
+async function checksOf(instance: Instance, phase: Phase): Promise<Check[]> {
+  if (phase === "removed") return [integrationsRemoved(instance), segmentFlowTileRemoved(instance)];
+  // Read before any check waits, so every later traffic-live cycle counts.
+  let baseline: TrafficJob | null | string;
+  try {
+    const jobs = await trafficLiveJobs(instance);
+    baseline = typeof jobs === "string" ? jobs : (jobs[0] ?? null);
+  } catch (error) {
+    baseline = `the jobs could not be read: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  return [
+    integrationsInstalled(instance),
+    servicesHealthy(instance),
+    roadEventsServed(instance),
+    siteDomainsServed(instance),
+    hazardsServed(instance),
+    crowdReportServed(instance),
+    segmentFlowTile(instance),
+    liveTrafficRan(instance, baseline),
+    composeIsolation(instance),
+  ];
+}
+
+async function attempt(check: Check): Promise<Outcome> {
+  try {
+    return await check.run();
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
+}
+
+/**
+ * Runs the checks of a phase in order. A failing check is tried again until
+ * the run's deadline, counted from its start, since the first poll of a feed
+ * can take minutes after an install; once it has passed, each check runs once.
+ */
+export async function runChecks(instance: Instance, phase: Phase): Promise<CheckResult[]> {
+  const deadline = instance.now() + DEADLINE_MS;
+  const results: CheckResult[] = [];
+  for (const check of await checksOf(instance, phase)) {
+    let outcome = await attempt(check);
+    while (!outcome.ok && check.retry !== false && instance.now() + RETRY_MS <= deadline) {
+      await instance.sleep(RETRY_MS);
+      outcome = await attempt(check);
+    }
+    results.push(
+      outcome.ok
+        ? { id: check.id, name: check.name, ok: true }
+        : { id: check.id, name: check.name, ok: false, detail: outcome.detail },
+    );
+  }
+  return results;
+}

@@ -22,6 +22,26 @@ SPEC = importlib.util.spec_from_file_location(
 )
 M = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(M)
+PORTABLE = {
+    "integrations": [
+        {"id": i, "exit": 0, "stdout": f"Install check passed: {i}\n", "stderr": ""}
+        for i in ["openconditions", "crowd-reports"]
+    ]
+}
+REHEARSAL = {
+    "execution": "passed (owned fixture only)",
+    "services": {k: {"outcome": "passed"} for k in ["ingest", "contributions-api"]},
+}
+RIGHTS = {"success": True, "numFailedTests": 0, "numPassedTests": 1}
+
+
+def without_refs(manifest):
+    return {
+        **manifest,
+        "services": [
+            {k: v for k, v in s.items() if k != "ref"} for s in manifest["services"]
+        ],
+    }
 
 
 class Guards(unittest.TestCase):
@@ -112,6 +132,85 @@ else:
 
 
 class Publication(T.ProductTests):
+    def release_assets(self, q, portable=PORTABLE):
+        rehearsal = {
+            **REHEARSAL,
+            "imageSourceSha": self.a,
+            "manifestSourceSha": self.b,
+        }
+        return M.assets(self.repo, q, self.root, rehearsal, RIGHTS, portable)
+
+    def test_publication_release_manifest_pins_every_service_to_the_tag_target(self):
+        committed = M.P.git(self.repo, "show", f"{self.b}:extension.json")
+        out = json.loads(M.release_extension_manifest(committed, "a" * 40))
+        self.assertEqual([s["ref"] for s in out["services"]], ["a" * 40] * 4)
+        self.assertEqual(without_refs(out), without_refs(json.loads(committed)))
+        for ref in ["v" + self.version, "A" * 40, "a" * 39]:
+            with self.subTest(ref=ref), self.assertRaises(ValueError):
+                M.release_extension_manifest(committed, ref)
+
+    def test_publication_assets_carry_the_original_archives(self):
+        q = self.qualify()
+        files = self.release_assets(q)
+        evidence = q["imageEvidence"]
+        for identity in ["openconditions", "crowd-reports"]:
+            data = files[identity + ".integration.tar.gz"]
+            self.assertEqual(data, T.F.ARCHIVES[identity + ".tar.gz"])
+            self.assertEqual(
+                M.Q.sha(data), evidence["integrations"][identity]["sha256"]
+            )
+        self.assertEqual(
+            M.Q.sha(files["openmapx-acceptance.mjs"]),
+            evidence["acceptance"]["sha256"],
+        )
+        extension = json.loads(files["extension.json"])
+        self.assertEqual({s["ref"] for s in extension["services"]}, {self.b})
+        self.assertEqual(
+            files["extension.json"],
+            M.release_extension_manifest(
+                M.P.git(self.repo, "show", f"{self.b}:extension.json"), self.b
+            ),
+        )
+        M.require_release_extension(self.repo, files)
+        archive = self.root / "integrations/crowd-reports.tar.gz"
+        original = archive.read_bytes()
+        archive.write_bytes(original + b"changed")
+        try:
+            with self.assertRaisesRegex(
+                ValueError, "integration archive bytes changed"
+            ):
+                self.release_assets(q)
+        finally:
+            archive.write_bytes(original)
+
+    def test_publication_assets_need_two_passing_archive_validations(self):
+        q = self.qualify()
+        failed = copy.deepcopy(PORTABLE)
+        failed["integrations"][1]["exit"] = 1
+        for portable in [
+            {},
+            {"integrations": PORTABLE["integrations"][:1]},
+            {"integrations": PORTABLE["integrations"][:1] * 2},
+            failed,
+        ]:
+            with (
+                self.subTest(portable=portable),
+                self.assertRaisesRegex(
+                    ValueError, "integration archive validation failed or missing"
+                ),
+            ):
+                self.release_assets(q, portable)
+
+    def test_publication_refuses_an_extension_other_than_the_tag_targets(self):
+        q = self.qualify()
+        files = self.release_assets(q)
+        changed = json.loads(files["extension.json"])
+        changed["changelog"] = "https://example.org"
+        with self.assertRaisesRegex(ValueError, "beyond the service refs"):
+            M.require_release_extension(
+                self.repo, {**files, "extension.json": json.dumps(changed).encode()}
+            )
+
     def test_publication_artifact_admission(self):
         import io
         import zipfile
@@ -131,7 +230,7 @@ class Publication(T.ProductTests):
             self.root,
             rehearsal,
             {"success": True, "numFailedTests": 0, "numPassedTests": 1},
-            {},
+            PORTABLE,
         )
 
         def packed(values):
@@ -259,11 +358,11 @@ class Publication(T.ProductTests):
             self.root,
             rehearsal,
             rights,
-            {"kind": "owned portable fixture only"},
+            {**PORTABLE, "kind": "owned portable fixture only"},
         )
         for changed in [{}, {**rights, "success": False}]:
             with self.assertRaises(ValueError):
-                M.assets(self.repo, q, self.root, rehearsal, changed, {})
+                M.assets(self.repo, q, self.root, rehearsal, changed, PORTABLE)
         with self.assertRaises(ValueError):
             M.assets(
                 self.repo,
@@ -271,7 +370,7 @@ class Publication(T.ProductTests):
                 self.root,
                 {**rehearsal, "execution": "failed"},
                 rights,
-                {},
+                PORTABLE,
             )
         for name in ["scan.json", "sbom.cdx.json", "qualified.json"]:
             path = self.root / "ingest" / name
@@ -279,7 +378,7 @@ class Publication(T.ProductTests):
             path.write_bytes(b"{}")
             try:
                 with self.assertRaisesRegex(ValueError, "report bytes changed"):
-                    M.assets(self.repo, q, self.root, rehearsal, rights, {})
+                    M.assets(self.repo, q, self.root, rehearsal, rights, PORTABLE)
             finally:
                 path.write_bytes(original)
         images = self.root

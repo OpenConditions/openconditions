@@ -671,7 +671,7 @@ filled verbatim.
 `pnpm gen:credentials` writes each setting into `services/ingest/service.json`
 as a non-secret `configSchema` field with its `default`, beside the
 credentials' secret fields and the service's own fields (`SERVICE_FIELDS` in
-`scripts/lib/gen-credentials-lib.ts`: `DATABASE_URL`, the operator token, rate
+`scripts/lib/gen-credentials-lib.ts`: the secrets key, the operator token, rate
 limits and the like); `pnpm check-credentials` checks it. Under OpenMapX
 the operator sets it as the service's config: in the admin services panel, or
 as `SERVICE_OPENCONDITIONS_INGEST_<NAME>` in OpenMapX's `.env`

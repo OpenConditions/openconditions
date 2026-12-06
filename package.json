@@ -36,7 +36,10 @@
     "check:release-information": "node scripts/check-release-information.ts",
     "version:public-packages": "node scripts/version-public-packages.mjs",
     "check:canonical-package-version": "node scripts/canonical-package-version.mjs",
-    "feeds:discover": "tsx scripts/feeds-discover.ts"
+    "feeds:discover": "tsx scripts/feeds-discover.ts",
+    "integrations:install": "pnpm -C integrations install --frozen-lockfile",
+    "integrations:check": "pnpm --filter @openconditions/contrib-client build && pnpm -C integrations run check",
+    "integrations:build": "pnpm --filter @openconditions/contrib-client build && pnpm -C integrations run build"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.3",

@@ -1,0 +1,34 @@
+{
+  "name": "@openconditions/integration-crowd-reports",
+  "license": "AGPL-3.0-or-later",
+  "version": "0.9.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@mui/icons-material": "^9.5.0",
+    "@openconditions/contrib-client": "link:../../packages/contrib-client",
+    "zustand": "^5.0.16"
+  },
+  "devDependencies": {
+    "@emotion/react": "^11.14.0",
+    "@emotion/styled": "^11.14.1",
+    "@mui/material": "^9.5.0",
+    "@openmapx/extension-contracts": "file:../.sdk/openmapx-extension-contracts.tgz",
+    "@openmapx/integration-sdk": "file:../.sdk/openmapx-integration-sdk.tgz",
+    "@openmapx/web-sdk": "file:../.sdk/openmapx-web-sdk.tgz",
+    "@tanstack/react-query": "^5.105.0",
+    "@testing-library/jest-dom": "^7.0.1",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.8",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "fake-indexeddb": "6.2.8",
+    "jsdom": "^31.0.1",
+    "maplibre-gl": "^6.16.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "^6.0.3",
+    "vitest": "^5.0.5"
+  }
+}

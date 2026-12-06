@@ -3,6 +3,7 @@ import { runMigrations } from "@openconditions/core/server";
 import {
   createTestDatabase,
   createTestRole,
+  ensurePostgis,
   type TestDatabase,
 } from "@openconditions/test-database";
 import { expect, it } from "vitest";
@@ -29,6 +30,7 @@ async function customFunctionBody(name: string): Promise<string> {
 it("serializes bootstrap and migrations on a fresh database", async () => {
   const fresh = await createTestDatabase({ empty: true, pool: { max: 1 } });
   try {
+    await ensurePostgis(fresh.url);
     await Promise.all(Array.from({ length: 3 }, () => runMigrations(fresh.url)));
     const entries = await journalLength();
     const [count] =

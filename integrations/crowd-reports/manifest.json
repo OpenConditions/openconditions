@@ -1,0 +1,28 @@
+{
+  "id": "crowd-reports",
+  "version": "0.9.0",
+  "platform": "1.0",
+  "webPlatform": "1.0",
+  "author": "OpenConditions",
+  "license": "AGPL-3.0-or-later",
+  "documentation": "https://github.com/OpenConditions/openconditions/blob/main/integrations/README.md",
+  "quality": "community",
+  "domains": ["crowd-reports"],
+  "requires": [{ "service": "openconditions-contributions-api" }],
+  "healthCheck": { "type": "custom" },
+  "backend": { "entry": "dist/backend/index.mjs", "routes": true },
+  "frontend": { "entry": "dist/web/index.mjs", "mapLayer": true, "mapControl": true },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "enabled": { "type": "boolean", "default": true },
+      "relayToken": {
+        "type": "string",
+        "title": "Relay token",
+        "description": "Set by the extension; the contributions service holds the same value.",
+        "minLength": 32,
+        "x-openmapx-secret": true
+      }
+    }
+  }
+}

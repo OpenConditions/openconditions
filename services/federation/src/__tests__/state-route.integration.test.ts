@@ -18,7 +18,7 @@ import {
   verifyMessage,
 } from "@openconditions/federation";
 import { syncSources } from "@openconditions/storage";
-import { TEST_SECRETS_KEY } from "@openconditions/test-database";
+import { ensurePostgis, TEST_SECRETS_KEY } from "@openconditions/test-database";
 import {
   assertPostgisProfile,
   POSTGIS_IMAGES,
@@ -131,6 +131,7 @@ beforeAll(async () => {
     fixture: "state-route.integration.test",
     containerId: container.getId(),
   });
+  await ensurePostgis(url);
   await runMigrations(url);
   await subscribeAll(sql, "sub-state-route");
   await syncSources(sql, [

@@ -1,0 +1,15 @@
+{
+  "name": "@openconditions/integration-openconditions",
+  "license": "AGPL-3.0-or-later",
+  "version": "0.9.0",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@openmapx/extension-contracts": "file:../.sdk/openmapx-extension-contracts.tgz",
+    "@openmapx/integration-sdk": "file:../.sdk/openmapx-integration-sdk.tgz",
+    "@types/geojson": "^7946.0.16",
+    "@types/node": "^26.6.6",
+    "typescript": "^6.0.3",
+    "vitest": "^5.0.5"
+  }
+}

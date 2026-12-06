@@ -44,6 +44,22 @@
   "provides": [
     "openconditions/crowd-reports-api"
   ],
+  "requests": {
+    "platformServices": [
+      "postgis"
+    ],
+    "reachableByPlatform": true,
+    "database": {
+      "roles": [
+        {
+          "name": "openconditions_contributions",
+          "privileges": [
+            "use-schema:conditions"
+          ]
+        }
+      ]
+    }
+  },
   "ownsSchema": "conditions",
   "ui": {
     "category": "data"
@@ -51,41 +67,34 @@
   "configSchema": {
     "type": "object",
     "required": [
-      "DATABASE_URL",
       "OPENCONDITIONS_SECRETS_KEY",
       "OPENCONDITIONS_GRANT_SECRET",
       "OPENCONDITIONS_REVIEWER_TOKEN",
       "OPENCONDITIONS_INSTANCE_ID"
     ],
     "properties": {
-      "DATABASE_URL": {
-        "type": "string",
-        "title": "Database URL",
-        "description": "Required. PostgreSQL/PostGIS connection URL of the shared OpenMapX database for this service's own role, e.g. postgresql://openconditions_contributions:<password>@openmapx-postgis:5432/openmapx. Never use the PostgreSQL superuser; create the role as OpenMapX's community extensions guide describes. The service refuses to start without it.",
-        "x-openmapx-secret": true
-      },
       "OPENCONDITIONS_SECRETS_KEY": {
         "type": "string",
         "title": "Secrets key",
-        "description": "Required. Copy the value of openconditions-ingest's Secrets key; never generate a new one. The token issuer's private keys are encrypted with it, and the service refuses to start with a key other than the one the ingest service holds, or one that cannot decrypt the stored issuer keys. It is not recoverable from the OpenConditions tables: the copy in your recovery set is the ingest service's.",
+        "description": "Required. Under OpenMapX the extension generates and sets this same value on every OpenConditions service; standalone, copy the value of openconditions-ingest's Secrets key and never generate a new one. The token issuer's private keys are encrypted with it, and the service refuses to start with a key other than the one the ingest service holds, or one that cannot decrypt the stored issuer keys. It is not recoverable from the OpenConditions tables: keep a copy in your recovery set.",
         "x-openmapx-secret": true
       },
       "OPENCONDITIONS_GRANT_SECRET": {
         "type": "string",
         "title": "Reporting grant secret",
-        "description": "Required. HMAC secret that signs reporting grants; generate with openssl rand -hex 32. The service refuses to start without it.",
+        "description": "Required. HMAC secret that signs reporting grants. Under OpenMapX the extension generates it; standalone, generate with openssl rand -hex 32. The service refuses to start without it.",
         "x-openmapx-secret": true
       },
       "OPENCONDITIONS_REVIEWER_TOKEN": {
         "type": "string",
         "title": "Reviewer token",
-        "description": "Required. Bearer token of the operator reviewer surface; generate with openssl rand -hex 32. The service refuses to start without it.",
+        "description": "Required. Bearer token of the operator reviewer surface. Under OpenMapX the extension generates it; standalone, generate with openssl rand -hex 32. The service refuses to start without it.",
         "x-openmapx-secret": true
       },
       "OPENCONDITIONS_RELAY_TOKEN": {
         "type": "string",
         "title": "Relay token",
-        "description": "Bearer token of the application that relays its users' crowd requests from one address, at least 32 characters; generate with openssl rand -hex 32. Must equal OpenMapX's own OPENCONDITIONS_RELAY_TOKEN, which OpenMapX's api service sends. A request bearing it is counted against the relay enroll limit instead of its address's (10 enrollments a minute), since the relay forwards no user's address. Unset, every request is limited by its address, and all OpenMapX users share one address's limit. A set but shorter token fails boot.",
+        "description": "Bearer token of the application that relays its users' crowd requests from one address, at least 32 characters. Under OpenMapX the extension generates and shares this value with the crowd-reports integration; standalone, generate with openssl rand -hex 32 and configure the same token on the relay. A request bearing it is counted against the relay enroll limit instead of its address's (10 enrollments a minute), since the relay forwards no user's address. Unset, every request is limited by its address, and all relayed users share one address's limit. A set but shorter token fails boot.",
         "x-openmapx-secret": true
       },
       "OPENCONDITIONS_RELAY_ENROLL_LIMIT_PER_MINUTE": {
@@ -98,7 +107,7 @@
       "OPENCONDITIONS_INSTANCE_ID": {
         "type": "string",
         "title": "Instance id",
-        "description": "Required. This instance's stable id, the namespace of the crowd records it lands and its crowd's credit: a lower-case DNS name, e.g. maps.example.org. Copy the value of openconditions-ingest's Instance id. The service refuses to start without it, with a value that is not a DNS name, or with another id than the one the ingest service sealed in the database.",
+        "description": "Required. This instance's stable id, the namespace of the crowd records it lands and its crowd's credit: a lower-case DNS name, e.g. maps.example.org. Under OpenMapX the extension sets this same value on every OpenConditions service; standalone, set the same value as openconditions-ingest's Instance id. The service refuses to start without it, with a value that is not a DNS name, or with another id than the one the ingest service sealed in the database.",
         "default": "",
         "x-openmapx-secret": false
       },
@@ -126,14 +135,14 @@
       "OPENCONDITIONS_CROWD_LICENSE": {
         "type": "string",
         "title": "Crowd licence",
-        "description": "The licence this instance's crowd reports are published under: an SPDX id or LicenseRef-<name> of the licence registry, case exact. Set it to the same value as the ingest service's. An unknown id fails boot. Empty: ODbL-1.0.",
+        "description": "The licence this instance's crowd reports are published under: an SPDX id or LicenseRef-<name> of the licence registry, case exact. Under OpenMapX the extension sets this value on every OpenConditions service; standalone, set it to the same value as the ingest service's. An unknown id fails boot. Empty: ODbL-1.0.",
         "default": "",
         "x-openmapx-secret": false
       },
       "OPENCONDITIONS_CROWD_SOURCE_URI": {
         "type": "string",
         "title": "Crowd credit URL",
-        "description": "The link the crowd's credit carries on every report this instance lands, an http(s) URL. Set it to the same value as the ingest service's. Empty: none.",
+        "description": "The link the crowd's credit carries on every report this instance lands, an http(s) URL. Under OpenMapX the extension sets this value on every OpenConditions service; standalone, set it to the same value as the ingest service's. Empty: none.",
         "default": "",
         "x-openmapx-secret": false
       },

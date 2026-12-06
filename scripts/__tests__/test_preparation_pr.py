@@ -22,6 +22,27 @@ SPEC.loader.exec_module(M)
 
 
 class PreparationTests(T.ProductTests):
+    def review(self, files, proof, native):
+        receipt = {
+            "kind": "Native A preparation binding only",
+            "releaseAuthority": False,
+            "nativeBQualified": False,
+            "nativeImageEvidence": native,
+            "localProof": proof,
+            "eligibleUntil": native["eligibleUntil"],
+        }
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for p, v in {
+                **{"product-review/" + p: v for p, v in files.items()},
+                "product-review.receipt.json": json.dumps(receipt).encode(),
+            }.items():
+                info = zipfile.ZipInfo(p)
+                info.create_system = 3
+                info.external_attr = (0o100644) << 16
+                z.writestr(info, v)
+        return buf.getvalue()
+
     def setUp(self):
         super().setUp()
         b = self.b
@@ -57,31 +78,14 @@ class PreparationTests(T.ProductTests):
             "imageSourceSha": self.a,
             "metadataSha256": {p: T.P.N.Q.sha(v) for p, v in self.files.items()},
             "images": self.native["images"],
+            "integrations": self.native["integrations"],
             "contextProof": {"equal": True},
             "preparedTreeOid": self.tree,
             "historySha256": hashlib.sha256(
                 json.dumps(["v0.7.0", "v0.7.0"], separators=(",", ":")).encode()
             ).hexdigest(),
         }
-        receipt = {
-            "kind": "Native A preparation binding only",
-            "releaseAuthority": False,
-            "nativeBQualified": False,
-            "nativeImageEvidence": self.native,
-            "localProof": self.proof,
-            "eligibleUntil": self.native["eligibleUntil"],
-        }
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w") as z:
-            for p, v in {
-                **{"product-review/" + p: v for p, v in self.files.items()},
-                "product-review.receipt.json": json.dumps(receipt).encode(),
-            }.items():
-                info = zipfile.ZipInfo(p)
-                info.create_system = 3
-                info.external_attr = (0o100644) << 16
-                z.writestr(info, v)
-        self.archive = buf.getvalue()
+        self.archive = self.review(self.files, self.proof, self.native)
         self.upload = {
             "id": 900,
             "name": "product-review-800-1",
@@ -403,6 +407,40 @@ class PreparationTests(T.ProductTests):
             self.archive = buf.getvalue()
             self.upload["digest"] = "sha256:" + hashlib.sha256(self.archive).hexdigest()
             with self.subTest(change=change), self.assertRaises(ValueError):
+                self.create()
+            self.assertEqual(self.posts, [])
+
+    def test_preparation_integration_binding(self):
+        candidate_path = f"docs/release-notes/{self.version}.json"
+
+        def receipt_hash(files, proof, native):
+            native["integrations"]["crowd-reports"]["sha256"] = "f" * 64
+
+        def candidate_hash(files, proof, native):
+            candidate = json.loads(files[candidate_path])
+            candidate["integrations"]["crowd-reports"]["sha256"] = "f" * 64
+            files[candidate_path] = json.dumps(candidate).encode()
+
+        def extension_hash(files, proof, native):
+            extension = json.loads(files["extension.json"])
+            extension["integrations"][0]["sha256"] = "f" * 64
+            files["extension.json"] = json.dumps(extension).encode()
+
+        for change in [receipt_hash, candidate_hash, extension_hash]:
+            files = dict(self.files)
+            proof = copy.deepcopy(self.proof)
+            native = copy.deepcopy(self.native)
+            change(files, proof, native)
+            proof["metadataSha256"] = {p: T.P.N.Q.sha(v) for p, v in files.items()}
+            self.archive = self.review(files, proof, native)
+            self.upload.update(
+                digest="sha256:" + hashlib.sha256(self.archive).hexdigest(),
+                size_in_bytes=len(self.archive),
+            )
+            with (
+                self.subTest(change=change.__name__),
+                self.assertRaisesRegex(ValueError, "Wrong integration archive binding"),
+            ):
                 self.create()
             self.assertEqual(self.posts, [])
 

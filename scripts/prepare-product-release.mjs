@@ -18,6 +18,11 @@ import { parseDocument } from "yaml";
 import { checkReleaseInputs } from "./check-release-inputs.mjs";
 import { previousVersionForHistory } from "./qualify-product-inputs.mjs";
 import { contract, validateProductManifests } from "./validate-product-manifests.mjs";
+import {
+  INTEGRATION_IDS,
+  integrationArtifactUrl,
+  releaseDownloadBase,
+} from "./write-archive-index.mjs";
 
 const services = ["ingest", "ingest-heavy", "contributions-api", "federation"];
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -60,6 +65,12 @@ export function generateReleaseMetadata(repo, input, notes) {
   const extension = read("extension.json");
   extension.version = version;
   for (const service of extension.services) service.ref = `v${version}`;
+  for (const integration of extension.integrations) {
+    const built = producerInputs.integrations?.[integration.id];
+    if (!built) throw Error(`No archive of image source for integration ${integration.id}`);
+    integration.artifact = integrationArtifactUrl(releaseDownloadBase(version), integration.id);
+    integration.sha256 = built.sha256;
+  }
   result["extension.json"] = JSON.stringify(extension, null, 2) + "\n";
   for (const service of services) {
     const path = `services/${service}/service.json`,
@@ -92,6 +103,7 @@ export function validatePreparationReceipt(receipt) {
     "contextProof",
     "portable",
     "images",
+    "integrations",
     "nativeAuthority",
     "releaseAuthority",
     "downstream",
@@ -173,6 +185,18 @@ export function validatePreparationReceipt(receipt) {
       !/^sha256:[a-f0-9]{64}$/.test(image.digest)
     )
       throw Error("Invalid prepared image binding");
+  if (
+    !exact(receipt.integrations, INTEGRATION_IDS.join(" ")) ||
+    Object.values(receipt.integrations).some(
+      (built) =>
+        !exact(built, "sha256 buildSourceSha archiveArtifactId") ||
+        built.buildSourceSha !== receipt.imageSourceSha ||
+        !/^[a-f0-9]{64}$/.test(built.sha256) ||
+        !Number.isSafeInteger(built.archiveArtifactId) ||
+        built.archiveArtifactId < 1,
+    )
+  )
+    throw Error("Invalid prepared integration archive binding");
   if (
     receipt.portable.portable.length !== 5 ||
     receipt.portable.portable.some((x) => x.exit !== 0) ||
@@ -280,6 +304,7 @@ export function prepareProductRelease(repo, input, notes, output, tools) {
       },
       portable,
       images: input.producerInputs.images,
+      integrations: input.producerInputs.integrations,
       nativeAuthority: false,
       releaseAuthority: false,
       downstream: {

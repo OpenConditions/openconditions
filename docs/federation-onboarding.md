@@ -483,13 +483,11 @@ For a peer that requires mutual TLS of this instance, set `OPENCONDITIONS_FEDERA
 
 ### Deploying it
 
-The image is `ghcr.io/openconditions/federation`, built from
-`services/federation/Dockerfile` and published with every release. It is not
-part of the OpenMapX extension (`extension.json`): OpenMapX would start it on
-every install, and gives a community service no public route, so it could
-reach no peer and no peer could reach it. An operator who federates runs it
-beside the extension's services, on the same database, and routes three
-public paths of the actor's `baseUrl` to it and to the archive:
+The image is `ghcr.io/openconditions/federation`, built from `services/federation/Dockerfile` and published with every release. It is registered in the OpenMapX extension (`extension.json`) with `"optional": true`: OpenMapX reviews its grants at install time (access to `postgis` and the shared `openconditions_ingest` database role) and projects `OPENCONDITIONS_INSTANCE_ID` and `OPENCONDITIONS_SECRETS_KEY` onto it, without starting it on install. The platform also mounts the shared role's connection as the file `DATABASE_URL_FILE` names, so the operator sets no database URL and no key. Because OpenMapX gives a community service no public route, an operator who federates enables `openconditions-federation` in OpenMapX's Services, sets `OPENCONDITIONS_FEDERATION_ENABLED`, the actor and the peers (inline JSON) in its settings, and routes three public paths of the actor's `baseUrl` to it and to the archive.
+
+Running the federation container from a compose file of its own beside OpenMapX is no longer described. It would have to connect as `openconditions_ingest`, whose password the platform generates and keeps in host-only state; OpenMapX offers the operator no command to read it out. Standalone deployments, without OpenMapX, run the image with their own role as in section 7.
+
+Enabled under OpenMapX, the service is not reachable from outside without a change by the operator: it publishes no host port, and since it does not ask to be reachable by the platform, OpenMapX's own proxy cannot reach it either. Besides the networks of the platform services it is granted, it joins a network of its own, `openmapx-community-openconditions-federation` in OpenMapX's Compose project (`openmapx_openmapx-community-openconditions-federation` in `docker network ls`), where it answers as `openconditions-federation` on port 4300. The operator's public reverse proxy must join that network, declared `external: true` in the proxy's own compose file (or connected with `docker network connect`), and forward the paths below to `openconditions-federation:4300`; the network exists once OpenMapX has started the service. The extension does not serve the archive: add the server described below to that network.
 
 | Public path                    | Served by                                                                                |
 | ------------------------------ | ---------------------------------------------------------------------------------------- |
@@ -501,31 +499,11 @@ The service signs and verifies against its configured `baseUrl`, not the
 request's host, so the proxy may rewrite the host but not the path. The
 stream (`/peer/stream`) is server-sent events: the proxy must not buffer it.
 With an OpenMapX install, a compose file beside it, in a Compose project of
-its own, adds the service to OpenMapX's network:
+its own, serves the archive on the federation service's network, where the
+public reverse proxy reaches both:
 
 ```yaml
 services:
-  openconditions-federation:
-    # The release of the installed extension's services; never a moving tag.
-    image: ghcr.io/openconditions/federation:0.8.2
-    restart: unless-stopped
-    environment:
-      # The ingest service's own role, never the PostgreSQL superuser.
-      DATABASE_URL: postgresql://openconditions_ingest:${OPENCONDITIONS_INGEST_DB_PASSWORD}@openmapx-postgis:5432/openmapx
-      OPENCONDITIONS_INSTANCE_ID: maps.example.org
-      OPENCONDITIONS_FEDERATION_ENABLED: "true"
-      OPENCONDITIONS_FEDERATION_ACTOR: /config/actor.json
-      OPENCONDITIONS_FEDERATION_PEERS: /config/peers.json
-      OPENCONDITIONS_FEDERATION_REGISTRY_CACHE: /data/registry
-      # A copy of openconditions-ingest's Secrets key, never a new one.
-      OPENCONDITIONS_SECRETS_KEY_FILE: /run/secrets/openconditions-secrets-key
-      TMPDIR: /data
-    secrets: [openconditions-secrets-key]
-    volumes:
-      - ./federation:/config:ro
-      - openconditions-federation-data:/data
-    networks: [openmapx]
-
   openconditions-archive:
     # A fixed Caddy release, pinned by digest.
     image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
@@ -533,31 +511,22 @@ services:
     command: caddy file-server --root /data/archive --listen :8080
     volumes:
       - openmapx-openconditions-ingest-data:/data:ro
-    networks: [openmapx]
+    networks: [federation]
 
 networks:
-  openmapx:
-    # OpenMapX's platform network: Compose project openmapx, network openmapx.
-    name: openmapx_openmapx
+  federation:
+    # The federation service's own network in OpenMapX's Compose project.
+    name: openmapx_openmapx-community-openconditions-federation
     external: true
-
-secrets:
-  openconditions-secrets-key:
-    file: ./federation-secrets/secrets-key
 
 volumes:
   openmapx-openconditions-ingest-data:
     # The ingest service's volume, with the openmapx project prefix.
     name: openmapx_openmapx-openconditions-ingest-data
     external: true
-  openconditions-federation-data:
 ```
 
-These two containers join OpenMapX's platform network, which OpenMapX otherwise reserves for its built-in services: a community service OpenMapX runs gets a network of its own and reaches only the services it is granted. Started this way, outside OpenMapX, they can reach every service on that network, so run only these two pinned images. Pin the federation image to the release of the installed extension (`0.8.2` above; take the `tag` of `services/federation/service.json` at that release), and keep the archive server on a fixed Caddy release pinned by digest.
-
-The file `federation-secrets/secrets-key` holds the same value that was entered as the Secrets key of `openconditions-ingest` in OpenMapX's admin services panel, taken from the recovery set. It must be readable by the container's user, and it stays out of the `federation` config folder and out of backups. The service refuses to start with any other key; see [secrets encrypted at rest](../README.md#secrets-encrypted-at-rest).
-
-and the public reverse proxy routes the paths, for example with Caddy:
+The archive server reads the ingest service's volume and joins only the federation service's network, which exists once OpenMapX has started the service. Keep it on a fixed Caddy release pinned by digest. The public reverse proxy joins the same network, as above, and routes the paths, for example with Caddy:
 
 ```text
 maps.example.org {
@@ -577,7 +546,8 @@ maps.example.org {
 
 The network and volume names above are those of an OpenMapX install under its
 Compose project `openmapx`; check them with `docker network ls` and
-`docker volume ls`. Set the same `OPENCONDITIONS_INSTANCE_ID` as on the
-ingest and contributions services. Its signing keys live in the database; its
-volume holds the registry's verified metadata and a peer's archive files while
+`docker volume ls`. The extension sets the same `OPENCONDITIONS_INSTANCE_ID`
+and secrets key on the federation service as on the ingest and contributions
+services. Its signing keys live in the database; its volume holds the
+registry's verified metadata and a peer's archive files while
 they land, up to 32 GiB a file.

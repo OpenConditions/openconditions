@@ -17,7 +17,7 @@ import {
   sweepRecords,
   syncSources,
 } from "@openconditions/storage";
-import { TEST_SECRETS_KEY, type TestDatabase } from "@openconditions/test-database";
+import { ensurePostgis, TEST_SECRETS_KEY, type TestDatabase } from "@openconditions/test-database";
 import {
   assertPostgisProfile,
   POSTGIS_IMAGES,
@@ -100,6 +100,7 @@ async function startHazardsDatabase(): Promise<TestDatabase> {
       fixture: "hazards.integration.test.ts",
       containerId: container.getId(),
     });
+    await ensurePostgis(url);
     await runMigrations(url);
     return { sql, url, close };
   } catch (error) {

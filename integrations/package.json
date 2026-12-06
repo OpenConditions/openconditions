@@ -1,0 +1,24 @@
+{
+  "name": "openconditions-integrations",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc -b && vitest run && openmapx-ext lint openconditions && openmapx-ext lint crowd-reports",
+    "build": "openmapx-ext build openconditions && openmapx-ext package openconditions --out dist/openconditions.tar.gz && openmapx-ext build crowd-reports && openmapx-ext package crowd-reports --out dist/crowd-reports.tar.gz && node acceptance/build.mjs"
+  },
+  "devDependencies": {
+    "@openmapx/extension-cli": "file:.sdk/portable.tgz",
+    "@openmapx/extension-contracts": "file:.sdk/openmapx-extension-contracts.tgz",
+    "@openmapx/integration-sdk": "file:.sdk/openmapx-integration-sdk.tgz",
+    "@openmapx/web-sdk": "file:.sdk/openmapx-web-sdk.tgz",
+    "@types/node": "^26.6.6",
+    "esbuild": "0.28.2",
+    "jsdom": "^31.0.1",
+    "typescript": "^6.0.3",
+    "vitest": "^5.0.5"
+  },
+  "packageManager": "pnpm@12.16.1",
+  "engines": {
+    "node": ">=24"
+  }
+}

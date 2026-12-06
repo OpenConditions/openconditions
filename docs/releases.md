@@ -2,11 +2,37 @@
 
 Use **Actions → Product release** on main. The workflow has three explicit operations:
 
-1. **Prepare**: enter a version and curated notes. CI checks current main and its original image artifacts, then opens a normal preparation PR containing exactly seven metadata files. Review and merge it normally. GitHub may require maintainer action to start checks on a bot-created PR; the summary links the PR and explains the next step.
+1. **Prepare**: enter a version and curated notes. CI checks current main and its original image and integration archive artifacts, then opens a normal preparation PR containing exactly seven metadata files: `extension.json`, the four service manifests, and the candidate `docs/release-notes/<version>.json` with its notes `docs/release-notes/<version>.md`. Review and merge it normally. GitHub may require maintainer action to start checks on a bot-created PR; the summary links the PR and explains the next step.
 2. **Review**: enter the committed version. CI verifies source, images and manifests, runs the bounded installation/recovery and rights/privacy checks, and uploads the complete review artifact. Inspect the readable summary, notes and results. Review has no publication permissions.
 3. **Publish**: enter the same version. CI repeats those checks, then waits for one approval in the native `product-release` environment. After approval it rechecks the exact artifact and current source, copies the original tested images without rebuilding, verifies the complete draft assets, publishes the immutable prerelease, and moves preview last. No stable channel is moved.
 
 Run IDs, image digests, local paths and passing readiness JSON are not operator inputs. Pending or failed current-main CI blocks the operation with a diagnostic; an older green run, PR or fork cannot substitute for it. Product publication does not publish npm packages or deploy a host.
+
+## Extension release rehearsal
+
+Before **Prepare**, install the exact bytes of image source **A** into OpenMapX as a community extension. A published release is immutable, so the extension, its two integrations and its images are tried before a version is spent. This is a different check from the default-service recovery rehearsal under [Tested scope](#tested-scope): it runs OpenMapX's own install, reinstall and removal against a scratch release. It needs a scratch repository on GitHub with package write access, and a Linux host with `gh` and `skopeo`; no container is started there.
+
+1. Download the artifacts of A's CI run: `integration-archives-<attempt>`, `image-ingest-<attempt>` and `image-contributions-api-<attempt>`. The SHA-256 of both archives and of `openmapx-acceptance.mjs` must equal `integration-archives.json`.
+2. Push the two images to the scratch registry by digest: `skopeo copy --preserve-digests oci-archive:<artifact>/image.oci.tar docker://ghcr.io/<scratch>/<image>:a-<short A>`, for `ingest` and `contributions-api`. Each pushed digest must equal `platformManifestDigest` in the artifact's `identity.json`. Write both into `digests.json` as `{ "ingest": "sha256:…", "contributions-api": "sha256:…" }`.
+3. In a clone at A, on a new branch, point the service manifests at those images and commit the result:
+
+   ```bash
+   node scripts/rehearsal-manifest.mjs services --image-prefix ghcr.io/<scratch> --tag a-<short A> --digests digests.json
+   ```
+
+   This rewrites `services/ingest`, `services/ingest-heavy` (which runs the ingest image) and `services/contributions-api`; only their image, tag and digest change. Federation keeps its published image: it is registered and never started. Push the branch to the scratch repository; its commit is **R**.
+
+4. Write the rehearsal extension manifest, which takes every service from R and every integration from the scratch release:
+
+   ```bash
+   node scripts/rehearsal-manifest.mjs extension --repo https://github.com/<scratch> --ref <R> --release-base https://github.com/<scratch>/releases/download/rehearsal-1 --archives integration-archives.json --out extension.json
+   ```
+
+   Publish the scratch pre-release `rehearsal-1` with `extension.json`, the two archives as `openconditions.integration.tar.gz` and `crowd-reports.integration.tar.gz`, and `openmapx-acceptance.mjs`.
+
+5. Dispatch OpenMapX's `install-smoke.yml` on an OpenMapX revision whose workflow has the store-extension case, which takes an extension manifest URL as a dispatch input. OpenMapX's `main` gains that case only when OpenMapX's corresponding change lands; until then, dispatch it from the branch that carries that change. Give it the manifest URL `https://github.com/<scratch>/releases/download/rehearsal-1/extension.json`. It installs the extension with the settings `openmapx-acceptance.mjs --settings` prints, runs the program after install, after a reinstall that keeps the data and after removal, and passes only when every check prints `ok`.
+
+A failure is fixed where the defect lies, and the rehearsal repeats from the first step that the fix changes. When it passes, continue with **Prepare** on the same source. Remove the scratch release and packages after publication.
 
 ## Owner setup, once
 
@@ -16,11 +42,15 @@ Enable [release immutability](https://docs.github.com/en/code-security/how-tos/s
 
 ## What is checked
 
-Image source **A** is the successful main commit that built the four original Linux amd64 images. Manifest source **B** is the later main commit containing the reviewed preparation. A green A or preparation PR does not qualify B. The workflow independently verifies B's successful main checks, A's native artifact IDs, ZIP digests, reports and expiry, and unchanged application build inputs through all four effective BuildKit contexts. Only the permitted descriptor version/image pointers and curated notes may change between A and B. The release tag targets B; image provenance continues to name A.
+Image source **A** is the successful main commit that built the four original Linux amd64 images, the two OpenMapX integration archives and the acceptance program. Its CI job `integration archives` builds them against the pinned OpenMapX packages and retains them as `integration-archives-<attempt>`, with an index that names A and the SHA-256 of each file. Manifest source **B** is the later main commit containing the reviewed preparation. A green A or preparation PR does not qualify B. The workflow independently verifies B's successful main checks, A's native artifact IDs, ZIP digests, reports and expiry, and unchanged application build inputs through all four effective BuildKit contexts. The candidate binds each archive's hash to A; an archive built by another commit is refused. Only the permitted descriptor version/image pointers, the integration archive URLs and hashes, and curated notes may change between A and B. The release tag targets B; image and archive provenance continue to name A.
 
-The pinned public OpenMapX CLI and admission implementation check the extension and all service manifests. CI builds these tools in its own installation from reviewed source and dependency inputs; it does not depend on a developer's Mac cache. Default services remain ingest and contributions-api; heavy ingest and federation stay opt-in. Configuration, networking, licensing, membership and schemas cannot be changed as release metadata. Such a change needs an ordinary source PR and newly qualified image source.
+The pinned public OpenMapX CLI and admission implementation check the extension and all service manifests: five manifest validations at preparation, and at review, also two archive validations, one `openmapx-ext check-install` of each archive from A's run. CI builds these tools in its own installation from reviewed source and dependency inputs; it does not depend on a developer's Mac cache. Default services remain ingest and contributions-api; heavy ingest and federation are optional members of the bundle. Configuration, networking, licensing, membership and schemas cannot be changed as release metadata. Such a change needs an ordinary source PR and newly qualified image source.
 
-The review artifact contains the exact descriptors, candidate, notes, source/image provenance, qualification, actual SBOM/scan bytes, portable/admission results and bounded test results, with a complete hash inventory. Publication accepts only the successful owning job's digest-bound artifact. It rechecks source, current main CI, original images, history and expiry after approval. No rebuild or expiry renewal is performed during promotion.
+The release assets include `openconditions.integration.tar.gz`, `crowd-reports.integration.tar.gz` and `openmapx-acceptance.mjs`: the original bytes of A's CI run, never rebuilt. The published `extension.json` pins each service to the release commit, while the committed file names the tag. The published file differs from the committed one in the service refs only, and its integrations point at these assets by URL and SHA-256.
+
+An integration's `version` (in its `manifest.json` and `package.json` under `integrations/`) is not stamped by preparation and is not tied to the extension's version. It is what OpenMapX's review shows beside the archive's content digest, so it must change in an ordinary source PR whenever the archive's bytes change, and stay the same while they do not. A fallback release cut from the same image source A, such as a second version after a failed publication, carries A's archives byte for byte and therefore their unchanged integration versions, even though the extension's version moves on. That is expected: do not edit the integration versions in the preparation PR, which may change only its seven files. A release whose integrations should carry a new version needs a source PR that changes them and a newly qualified image source.
+
+The review artifact contains the exact descriptors, candidate, notes, integration archives, acceptance program, source/image provenance, qualification, actual SBOM/scan bytes, portable/admission and archive results and bounded test results, with a complete hash inventory. Publication accepts only the successful owning job's digest-bound artifact. It rechecks source, current main CI, original images, history and expiry after approval. No rebuild or expiry renewal is performed during promotion.
 
 ## Tested scope
 

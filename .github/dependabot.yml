@@ -43,6 +43,41 @@ updates:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
 
+  # The OpenMapX integrations are a separate pnpm workspace with their own
+  # lockfile, whose runtime dependencies are bundled into the released archives.
+  # The @openmapx/* packages resolve to the pinned local tarballs and are moved
+  # with the OpenMapX pin, not by Dependabot.
+  - package-ecosystem: npm
+    directory: "/integrations"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    open-pull-requests-limit: 5
+    versioning-strategy: increase-if-necessary
+    labels: [dependencies]
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      typescript-toolchain:
+        patterns:
+          - "typescript"
+          - "@types/*"
+          - "esbuild"
+      test-toolchain:
+        patterns:
+          - "vitest"
+          - "@vitest/*"
+          - "jsdom"
+    ignore:
+      - dependency-name: "@openmapx/*"
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

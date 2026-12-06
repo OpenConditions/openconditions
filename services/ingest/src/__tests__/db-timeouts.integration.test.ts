@@ -21,7 +21,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   vi.unstubAllEnvs();
-  await Promise.all([pools?.sql.end(), pools?.apiSql.end(), pools?.maintenanceSql.end()]);
+  await Promise.all([pools?.sql.end(), pools?.apiSql?.end(), pools?.maintenanceSql.end()]);
   await db?.close();
 });
 
@@ -74,7 +74,8 @@ describe("the ingest pools", () => {
       lock: "1min",
       idle: "10min",
     });
-    expect(await settings(pools.apiSql)).toMatchObject({
+    expect(pools.apiSql).toBeDefined();
+    expect(await settings(pools.apiSql!)).toMatchObject({
       statement: "20s",
       lock: "5s",
       idle: "1min",
@@ -84,7 +85,7 @@ describe("the ingest pools", () => {
       lock: "5s",
       idle: "15min",
     });
-    for (const pool of [pools.sql, pools.apiSql, pools.maintenanceSql]) {
+    for (const pool of [pools.sql, pools.apiSql!, pools.maintenanceSql]) {
       const { transaction } = (await settings(pool))!;
       // Unset on a server that has the setting, absent on one before PostgreSQL 17.
       expect([null, "", "0"]).toContain(transaction);

@@ -4,6 +4,7 @@
  */
 import { performance } from "node:perf_hooks";
 import { runMigrations } from "@openconditions/core/server";
+import { ensurePostgis } from "@openconditions/test-database";
 import Fastify from "fastify";
 import postgres from "postgres";
 import { GenericContainer, Wait } from "testcontainers";
@@ -21,6 +22,7 @@ let sql: postgres.Sql | undefined;
 let app: ReturnType<typeof Fastify> | undefined;
 try {
   const url = `postgres://oc:oc@${container.getHost()}:${container.getMappedPort(5432)}/stream_spike`;
+  await ensurePostgis(url);
   await runMigrations(url);
   let queries = 0;
   sql = postgres(url, {

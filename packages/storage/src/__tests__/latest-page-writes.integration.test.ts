@@ -5,6 +5,7 @@ import { runMigrations } from "@openconditions/core/server";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
   assertPostgisProfile,
+  ensurePostgis,
   POSTGIS_IMAGES,
   postgisProfile,
 } from "@openconditions/test-database";
@@ -115,6 +116,7 @@ it.runIf(process.env["OC_RUN_PAGE_WRITE_BENCHMARK"] === "1")(
       fixture: "latest-page-writes",
       containerId: container.getId(),
     });
+    await ensurePostgis(url);
     await runMigrations(url);
     await ensureObservationPartitions(sql, {
       classes: retentionClasses(registry),

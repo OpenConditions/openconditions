@@ -8,7 +8,7 @@ import {
   signMessage,
   verifyMessage,
 } from "@openconditions/federation";
-import { TEST_SECRETS_KEY } from "@openconditions/test-database";
+import { ensurePostgis, TEST_SECRETS_KEY } from "@openconditions/test-database";
 import {
   assertPostgisProfile,
   POSTGIS_IMAGES,
@@ -105,6 +105,7 @@ beforeAll(async () => {
     fixture: "backfill-route.integration.test",
     containerId: container.getId(),
   });
+  await ensurePostgis(url);
   await runMigrations(url);
   await subscribeAll(sql, "sub-backfill-route");
 

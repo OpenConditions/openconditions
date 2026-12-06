@@ -1,0 +1,15 @@
+# OpenMapX extension platform and standalone database changes
+
+Affected versions: The first product release whose descriptors are cut from a source containing the OpenMapX integrations and the extension platform manifests, and every later one. No product version is assigned by this change.
+
+Action for standalone deployments:
+
+- Install PostGIS before the ingest service starts. The migrator no longer runs `CREATE EXTENSION postgis`: a superuser runs it once in the OpenConditions database, and without it the ingest service stops with the statement to run. The `postgis/postgis` image already does this for its `POSTGRES_DB`. See [database migrations](../database-migrations.md).
+- The ingest service's role needs `CREATE` on the database only while the `conditions` schema is missing; a role that owns `conditions` needs no `CREATE` on the database. This replaces 0.8.2's instruction that the role keeps `CREATE` on the database.
+- The default PostgreSQL pool sizes are smaller, so that the processes sharing the ingest role fit OpenMapX's limit of 20 connections for that role. The ingest primary's pipeline pool goes from 5 to 4 and its HTTP API pool from 5 to 3. A heavy-feeds process (`OPENCONDITIONS_INGEST_ROLE=feeds`) uses a pipeline pool of 3, a maintenance pool of 1 and no HTTP API pool. The federation service's request and cron pool goes from 5 to 2, plus one connection for its process lock. A deployment whose role has no such limit restores the earlier sizes with `OPENCONDITIONS_DB_WRITER_MAX`, `OPENCONDITIONS_DB_API_MAX` and `OPENCONDITIONS_DB_MAINTENANCE_MAX` for the ingest processes and `OPENCONDITIONS_DB_POOL_MAX` for the federation service. None of them is a setting under OpenMapX. See [the connection budget](../database-migrations.md#connection-budget).
+
+Action under OpenMapX: The release needs an OpenMapX with the extension platform; older hosts refuse it. The extension now carries four services, the ingest service and the contributions API started on install, and the heavy-feeds ingest process and the federation service as optional services the operator enables in Services. It also carries two integrations, `openconditions` and `crowd-reports`. The service manifests declare their `requests`: platform services, the database roles `openconditions_ingest` and `openconditions_contributions`, which the platform provisions and whose connection reaches each service as `DATABASE_URL_FILE`, and reachability by the platform. `DATABASE_URL` is no longer a service setting. The extension generates the secrets key, the grant secret, the reviewer token, the relay token and the operator token once and sets each on every service and integration that uses it; the operator enters only the instance id. See [using OpenConditions with OpenMapX](../../README.md#using-openconditions-with-openmapx).
+
+Compatibility: A standalone database that already has PostGIS and the `conditions` schema is unaffected by the migrator change. Standalone deployments still read `DATABASE_URL` or `DATABASE_URL_FILE`.
+
+Caveats: The reduced pools have not been measured under production load.

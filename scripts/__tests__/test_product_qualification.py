@@ -73,6 +73,7 @@ class ProductTests(F.CandidateTests):
                 "scripts/trusted-main-image-evidence.py",
                 "scripts/check-docker-contexts.mjs",
                 "scripts/check-release-inputs.mjs",
+                "scripts/write-archive-index.mjs",
                 "scripts/qualify-product-inputs.mjs",
                 "scripts/qualify-product-release.py",
                 "scripts/prepare-product-release.py",
@@ -120,6 +121,8 @@ class ProductTests(F.CandidateTests):
             "imageSourceSha": self.a,
             "producer": {"workflowFile": P.N.WORKFLOW, "runId": 123, "runAttempt": 2},
             "images": self.native["images"],
+            "integrations": self.native["integrations"],
+            "acceptance": self.native["acceptance"],
         }
         self.put(f"docs/release-notes/{self.version}.json", self.candidate)
         self.put(
@@ -130,6 +133,13 @@ class ProductTests(F.CandidateTests):
         d["version"] = self.version
         for s in d["services"]:
             s["ref"] = "v" + self.version
+        for i in d["integrations"]:
+            i["artifact"] = (
+                "https://github.com/OpenConditions/openconditions/releases/download/v"
+                + self.version
+                + f"/{i['id']}.integration.tar.gz"
+            )
+            i["sha256"] = self.candidate["integrations"][i["id"]]["sha256"]
         self.put("extension.json", d)
         for role in ["ingest", "ingest-heavy", "contributions-api", "federation"]:
             path = f"services/{role}/service.json"
@@ -218,12 +228,13 @@ class ProductTests(F.CandidateTests):
                 {},
                 F.encoded({"total_count": len(self.bjobs), "jobs": self.bjobs}),
             )
+        drift = getattr(self, "final_artifact_drift", None)
         if (
-            getattr(self, "final_artifact_drift", False)
+            drift
             and self.breads > 1
-            and route == prefix + "/actions/artifacts/200"
+            and route == prefix + f"/actions/artifacts/{drift}"
         ):
-            data = copy.deepcopy(self.artifacts[0])
+            data = copy.deepcopy(next(a for a in self.artifacts if a["id"] == drift))
             data["workflow_run"]["head_branch"] = "other"
             return 200, {}, F.encoded(data)
         return self.original_response(route)
@@ -259,6 +270,10 @@ class ProductTests(F.CandidateTests):
         self.assertFalse(receipt["releaseAuthority"])
         self.assertEqual(receipt["tagTargetSha"], self.b)
         self.assertEqual(len(receipt["imageEvidence"]["imageArtifacts"]), 4)
+        self.assertEqual(
+            receipt["imageEvidence"]["integrationArtifact"]["name"],
+            "integration-archives-2",
+        )
         self.assertEqual(before, (self.repo / ".git/index").read_bytes())
         self.assertEqual(self.git("status", "--porcelain"), "")
         with self.assertRaisesRegex(ValueError, "unknown/missing receipt fields"):
@@ -305,9 +320,12 @@ class ProductTests(F.CandidateTests):
             self.qualify()
 
     def test_product_artifact_final_drift(self):
-        self.final_artifact_drift = True
-        with self.assertRaisesRegex(ValueError, "artifact changed/expired"):
-            self.qualify()
+        for artifact in [200, 250]:
+            with self.subTest(artifact=artifact):
+                self.breads = 0
+                self.final_artifact_drift = artifact
+                with self.assertRaisesRegex(ValueError, "artifact changed/expired"):
+                    self.qualify()
 
     def test_product_a_source_readback(self):
         self.a_workflow_drift = True

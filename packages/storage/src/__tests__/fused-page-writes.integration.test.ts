@@ -6,6 +6,7 @@ import { runMigrations } from "@openconditions/core/server";
 import { observationId } from "@openconditions/model";
 import {
   assertPostgisProfile,
+  ensurePostgis,
   POSTGIS_IMAGES,
   postgisProfile,
 } from "@openconditions/test-database";
@@ -199,6 +200,7 @@ it.runIf(process.env["OC_RUN_FUSED_WRITE_BENCHMARK"] === "1")(
       const name = `fusion_arm_${index}`;
       await maintenance.unsafe(`CREATE DATABASE ${name}`);
       const url = prefix + name;
+      await ensurePostgis(url);
       await runMigrations(url);
       const sql = postgres(url, { max: 1, onnotice: () => {} });
       client = sql;

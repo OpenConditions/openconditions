@@ -78,15 +78,148 @@ it.each(["mode", "symlink"])("rejects %s descriptor", (kind) => {
   }
   expect(f.check().status).toBe(1);
 });
-it.each(["platform", "membership", "ref"])("rejects extension %s drift", (kind) => {
-  const f = setupRelease(),
-    p = "extension.json",
+it.each(["platform", "membership", "ref", "optional-ref", "optional-flag"])(
+  "rejects extension %s drift",
+  (kind) => {
+    const f = setupRelease(),
+      p = "extension.json",
+      e = JSON.parse(readFileSync(join(f.repo, p), "utf8"));
+    if (kind === "platform") e.platform = "2.0";
+    if (kind === "membership") e.services.push(e.services[0]);
+    if (kind === "ref") e.services[0].ref = "main";
+    if (kind === "optional-ref") e.services[2].ref = "main";
+    if (kind === "optional-flag") e.services[2].optional = false;
+    put(f.repo, p, JSON.stringify(e));
+    expect(f.check().status).toBe(1);
+  },
+);
+type Release = ReturnType<typeof setupRelease>;
+type Built = { sha256: string; buildSourceSha: string; archiveArtifactId: number };
+type Candidate = Omit<Release["candidate"], "integrations" | "acceptance"> & {
+  integrations: Partial<Record<"openconditions" | "crowd-reports", Built>>;
+  acceptance?: Built;
+};
+type Extension = {
+  changelog: string;
+  config: { key: string }[];
+  integrations: { id: string; artifact: string; sha256: string }[];
+};
+function editExtension(f: Release, edit: (e: Extension) => void) {
+  const p = "extension.json",
     e = JSON.parse(readFileSync(join(f.repo, p), "utf8"));
-  if (kind === "platform") e.platform = "2.0";
-  if (kind === "membership") e.services.push(e.services[0]);
-  if (kind === "ref") e.services[0].ref = "main";
+  edit(e);
   put(f.repo, p, JSON.stringify(e));
+}
+function editCandidate(f: Release, edit: (c: Candidate) => void) {
+  const c: Candidate = structuredClone(f.candidate);
+  edit(c);
+  put(f.repo, `docs/release-notes/${f.version}.json`, JSON.stringify(c));
+  put(f.repo, ".git/producer.json", JSON.stringify(c));
+}
+it("accepts a prepared extension whose integrations point at the archives commit A built", () => {
+  const f = setupRelease(),
+    r = f.check();
+  expect(r.status, r.stderr).toBe(0);
+  const { candidate } = JSON.parse(r.stdout);
+  expect(candidate.integrations).toEqual(f.candidate.integrations);
+  expect(candidate.acceptance).toEqual(f.candidate.acceptance);
+});
+it.each([
+  [
+    "hash",
+    (e: Extension) => {
+      e.integrations[1]!.sha256 = "f".repeat(64);
+    },
+  ],
+  [
+    "artifact",
+    (e: Extension) => {
+      e.integrations[0]!.artifact =
+        "https://github.com/OpenConditions/openconditions/releases/download/v0.7.0/openconditions.integration.tar.gz";
+    },
+  ],
+])("refuses an integration %s that differs from the candidate's", (_, edit) => {
+  const f = setupRelease();
+  editExtension(f, edit);
+  const r = f.check();
+  expect(r.status).toBe(1);
+  expect(r.stderr).toContain("integration artifact/hash mismatch");
+});
+it.each([
+  [
+    "integration",
+    (c: Candidate) => {
+      c.integrations["crowd-reports"]!.buildSourceSha = "b".repeat(40);
+    },
+  ],
+  [
+    "acceptance program",
+    (c: Candidate) => {
+      c.acceptance!.buildSourceSha = "b".repeat(40);
+    },
+  ],
+])("refuses an %s built by another commit than the image source", (_, edit) => {
+  const f = setupRelease();
+  editCandidate(f, edit);
+  const r = f.check();
+  expect(r.status).toBe(1);
+  expect(r.stderr).toContain("older/different archive source not approved");
+});
+it.each([
+  [
+    "a missing integration",
+    (c: Candidate) => {
+      delete c.integrations.openconditions;
+    },
+  ],
+  [
+    "no acceptance program",
+    (c: Candidate) => {
+      delete c.acceptance;
+    },
+  ],
+  [
+    "an invalid hash",
+    (c: Candidate) => {
+      c.integrations.openconditions!.sha256 = "C".repeat(64);
+    },
+  ],
+  [
+    "an invalid artifact",
+    (c: Candidate) => {
+      c.acceptance!.archiveArtifactId = 0;
+    },
+  ],
+])("refuses candidate archive evidence with %s", (_, edit) => {
+  const f = setupRelease();
+  editCandidate(f, edit);
   expect(f.check().status).toBe(1);
+});
+it.each([
+  [
+    "changelog",
+    (e: Extension) => {
+      e.changelog = "https://example.org";
+    },
+  ],
+  [
+    "config",
+    (e: Extension) => {
+      e.config[0]!.key = "otherKey";
+    },
+  ],
+  [
+    "integration order",
+    (e: Extension) => {
+      e.integrations.reverse();
+    },
+  ],
+])("refuses a change to the %s between A and B", (_, edit) => {
+  const f = setupRelease();
+  editExtension(f, edit);
+  const r = f.check();
+  expect(r.status).toBe(1);
+  expect(r.stderr).toContain("frozen extension field changed");
 });
 it("rejects a structurally valid environment edit before context checks", () => {
   const f = setupRelease(),

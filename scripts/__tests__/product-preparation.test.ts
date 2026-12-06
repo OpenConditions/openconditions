@@ -2,14 +2,16 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import { setupRelease } from "./product-release-fixtures.js";
@@ -54,6 +56,27 @@ it("generates exactly seven data paths without touching index/worktree and keeps
   expect(extension.services.map((s: { service: string }) => s.service)).toEqual([
     "openconditions-ingest",
     "openconditions-contributions-api",
+    "openconditions-ingest-heavy",
+    "openconditions-federation",
+  ]);
+  expect(extension.services.map((s: { optional?: boolean }) => s.optional === true)).toEqual([
+    false,
+    false,
+    true,
+    true,
+  ]);
+  const release = `https://github.com/OpenConditions/openconditions/releases/download/v${f.version}`;
+  expect(extension.integrations).toEqual([
+    {
+      id: "openconditions",
+      artifact: `${release}/openconditions.integration.tar.gz`,
+      sha256: f.candidate.integrations.openconditions.sha256,
+    },
+    {
+      id: "crowd-reports",
+      artifact: `${release}/crowd-reports.integration.tar.gz`,
+      sha256: f.candidate.integrations["crowd-reports"].sha256,
+    },
   ]);
   expect(JSON.parse(files["services/ingest/service.json"]).container.digest).toBe(
     JSON.parse(files["services/ingest-heavy/service.json"]).container.digest,
@@ -67,6 +90,74 @@ it("generates exactly seven data paths without touching index/worktree and keeps
     b = JSON.parse(files["services/ingest/service.json"]);
   expect(b.configSchema).toEqual(a.configSchema);
   expect(b.container.environment).toEqual(a.container.environment);
+});
+it("binds the preparation receipt to the integration archives of the image source", () => {
+  const f = setupRelease(),
+    tree = "b".repeat(40);
+  const contract = JSON.parse(
+    readFileSync(new URL("../openmapx-product-contracts.json", import.meta.url), "utf8"),
+  );
+  const manifests = [
+    "extension.json",
+    ...["ingest", "ingest-heavy", "contributions-api", "federation"].map(
+      (x) => `services/${x}/service.json`,
+    ),
+  ];
+  const receipt = {
+    schemaVersion: 1,
+    kind: "Owned product preparation only",
+    imageSourceSha: f.a,
+    version: f.version,
+    preparedTreeOid: tree,
+    metadataSha256: Object.fromEntries(
+      [
+        ...manifests,
+        `docs/release-notes/${f.version}.json`,
+        `docs/release-notes/${f.version}.md`,
+      ].map((p) => [p, "0".repeat(64)]),
+    ),
+    producerInputsSha256: "1".repeat(64),
+    historySha256: "2".repeat(64),
+    contextProof: {
+      schemaVersion: 1,
+      imageSource: f.a,
+      preparedTreeOid: tree,
+      equal: true,
+      images: [1, 2, 3, 4],
+    },
+    portable: {
+      schemaVersion: 1,
+      contract,
+      portable: manifests.map((path) => ({ path, exit: 0, stdout: "", stderr: "" })),
+      admission: manifests.slice(1).map((path) => ({ path, problems: [] })),
+      runtime: { node: "v24", platform: "linux", arch: "x64" },
+      scope: "fixture",
+    },
+    images: f.candidate.images,
+    integrations: f.candidate.integrations,
+    nativeAuthority: false,
+    releaseAuthority: false,
+    downstream: {
+      nativeBQualification: "NOT_QUALIFIED",
+      liveHost: "NOT_QUALIFIED",
+      readiness: "NOT_QUALIFIED",
+      approval: "NOT_QUALIFIED",
+      publication: "NOT_IMPLEMENTED",
+    },
+  };
+  const check = (value: unknown) =>
+    invoke("prepare-product-release.mjs", "validatePreparationReceipt", [value]);
+  const accepted = check(receipt);
+  expect(accepted.status, accepted.stderr).toBe(0);
+  const { integrations: _integrations, ...missing } = receipt;
+  expect(check(missing).stderr).toContain("Invalid preparation receipt authority/schema");
+  const { "crowd-reports": _crowd, ...partial } = receipt.integrations;
+  const older = structuredClone(receipt.integrations);
+  older.openconditions.buildSourceSha = "c".repeat(40);
+  for (const integrations of [partial, older])
+    expect(check({ ...receipt, integrations }).stderr).toContain(
+      "Invalid prepared integration archive binding",
+    );
 });
 it("rejects unsupported input/version/history without pretending metadata generation is qualification", () => {
   const f = setupRelease();
@@ -102,6 +193,190 @@ it("refuses substituted actual-tool bytes before any tool execution; no fallback
     readFileSync(new URL("../openmapx-product-contracts.json", import.meta.url), "utf8"),
   );
   expect(contract.sourceSha).toMatch(/^[a-f0-9]{40}$/);
+});
+it("takes the integration archives as an optional third argument and checks tool pins first", () => {
+  const dir = mkdtempSync(join(tmpdir(), "oc-tool-pin-"));
+  owned.push(dir);
+  writeFileSync(join(dir, "portable.tgz"), "wrong bytes");
+  writeFileSync(join(dir, "admission.mjs"), 'throw Error("must not execute")');
+  const script = fileURLToPath(new URL("../validate-product-manifests.mjs", import.meta.url));
+  const cli = (...args: string[]) =>
+    spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+  const archives = cli(dir, dir, join(dir, "archives"));
+  expect(archives.status).toBe(1);
+  expect(archives.stderr).toContain("artifact pin mismatch");
+  const extra = cli(dir, dir, dir, dir);
+  expect(extra.status).toBe(1);
+  expect(extra.stderr).toContain("[ARCHIVES_DIRECTORY]");
+});
+it("checks every archive with the CLI's check-install and refuses one installed under another id", async () => {
+  const { checkInstalls, installsRejected } = await import(
+    new URL("../validate-product-manifests.mjs", import.meta.url).href
+  );
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "oc-check-install-")));
+  owned.push(dir);
+  // Stands in for the pinned CLI, which needs its linux-x64 install: the archive's text is the
+  // id its manifest declares, and "broken" fails the installation.
+  const cli = join(dir, "cli.mjs");
+  writeFileSync(
+    cli,
+    `import {readFileSync} from "node:fs";
+const [command, archive] = process.argv.slice(2);
+if (command !== "check-install") process.exit(2);
+const id = readFileSync(archive, "utf8");
+if (id === "broken") { console.error("✗ Archive installation: broken"); process.exit(1); }
+console.log("✓ Archive installation");
+console.log("Install check passed: " + id);
+`,
+  );
+  const archives = join(dir, "archives");
+  mkdirSync(archives);
+  const pack = (openconditions: string, crowd: string) => {
+    writeFileSync(join(archives, "openconditions.tar.gz"), openconditions);
+    writeFileSync(join(archives, "crowd-reports.tar.gz"), crowd);
+    return checkInstalls(cli, archives, dir, { PATH: process.env.PATH });
+  };
+  const passed = pack("openconditions", "crowd-reports");
+  expect(passed).toEqual([
+    {
+      id: "openconditions",
+      exit: 0,
+      stdout: "✓ Archive installation\nInstall check passed: openconditions\n",
+      stderr: "",
+    },
+    {
+      id: "crowd-reports",
+      exit: 0,
+      stdout: "✓ Archive installation\nInstall check passed: crowd-reports\n",
+      stderr: "",
+    },
+  ]);
+  expect(installsRejected(passed)).toBe(false);
+  expect(installsRejected(pack("crowd-reports", "crowd-reports"))).toBe(true);
+  const broken = pack("openconditions", "broken");
+  expect(broken[1].exit).toBe(1);
+  expect(installsRejected(broken)).toBe(true);
+});
+it("pins every portable dependency the reviewed contract lists", () => {
+  const contract = JSON.parse(
+    readFileSync(new URL("../openmapx-product-contracts.json", import.meta.url), "utf8"),
+  );
+  const pinned = Object.entries(contract.portable.dependencies) as [
+    string,
+    { version: string; treeSha256?: string },
+  ][];
+  expect(pinned.length).toBeGreaterThan(0);
+  for (const [, pin] of pinned) {
+    expect(pin.version).toMatch(/^\d+\.\d+\.\d+$/);
+    if ("treeSha256" in pin) expect(pin.treeSha256).toMatch(/^[a-f0-9]{64}$/);
+  }
+  expect(pinned.filter(([, pin]) => pin.treeSha256).map(([name]) => name)).toEqual([
+    "commander",
+    "esbuild",
+    "typescript",
+  ]);
+  expect(pinned.filter(([, pin]) => !pin.treeSha256).map(([name]) => name)).toEqual([
+    "@esbuild/linux-x64",
+  ]);
+  const packages = Object.values(contract.packages) as { version: string; archiveSha256: string }[];
+  expect(packages.length).toBeGreaterThan(0);
+  for (const pin of packages) expect(pin.archiveSha256).toMatch(/^[a-f0-9]{64}$/);
+});
+it("derives the dependency pins from the installed CLI manifest and its platform packages", async () => {
+  const { dependencyPinMismatch, installedDependencies } = await import(
+    new URL("../validate-product-manifests.mjs", import.meta.url).href
+  );
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "oc-dependency-pins-")));
+  owned.push(dir);
+  const put = (path: string, text: string) => {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  };
+  const store = "node_modules/.store";
+  put(
+    "node_modules/cli/package.json",
+    JSON.stringify({
+      name: "cli",
+      version: "0.1.0",
+      dependencies: { lib: "^1.0.0", tool: "^2.0.0" },
+    }),
+  );
+  put("node_modules/cli/dist/cli.js", "");
+  // A package that exports no ./package.json still has a package root.
+  put(
+    "node_modules/lib/package.json",
+    JSON.stringify({ name: "lib", version: "1.2.0", exports: { ".": "./index.js" } }),
+  );
+  put("node_modules/lib/index.js", "export {};");
+  put(
+    `${store}/tool/node_modules/tool/package.json`,
+    JSON.stringify({
+      name: "tool",
+      version: "2.0.0",
+      optionalDependencies: { "@tool/this-host": "2.0.0", "@tool/other-host": "2.0.0" },
+    }),
+  );
+  put(
+    `${store}/tool/node_modules/@tool/this-host/package.json`,
+    JSON.stringify({ name: "@tool/this-host", version: "2.0.0" }),
+  );
+  symlinkSync(join(dir, store, "tool/node_modules/tool"), join(dir, "node_modules/tool"));
+  const installed = installedDependencies(join(dir, "node_modules/cli/dist/cli.js"), dir);
+  expect(Object.keys(installed)).toEqual(["lib", "tool", "@tool/this-host"]);
+  expect(installed.lib).toEqual({
+    version: "1.2.0",
+    treeSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+  });
+  expect(installed["@tool/this-host"]).toEqual({ version: "2.0.0" });
+  expect(dependencyPinMismatch(structuredClone(installed), installed)).toBeUndefined();
+  for (const [pins, expectedDiffers] of [
+    [{ ...installed, lib: { ...installed.lib, treeSha256: "0".repeat(64) } }, ["lib"]],
+    [{ ...installed, lib: { ...installed.lib, version: "1.1.0" } }, ["lib"]],
+    [{ ...installed, "@tool/this-host": { version: "1.9.0" } }, ["@tool/this-host"]],
+    [{ lib: installed.lib, tool: installed.tool }, ["@tool/this-host"]],
+    [{ ...installed, extra: { version: "1.0.0", treeSha256: "0".repeat(64) } }, ["extra"]],
+  ] as const) {
+    const message = dependencyPinMismatch(pins, installed);
+    expect(message).toMatch(/^Resolved portable dependencies differ from reviewed pins: /);
+    expect(JSON.parse(message.slice(message.indexOf("{")))).toEqual({
+      differs: expectedDiffers,
+      dependencies: installed,
+    });
+  }
+});
+it("refuses portable dependencies that are missing or resolve outside the owned consumer", async () => {
+  const { installedDependencies } = await import(
+    new URL("../validate-product-manifests.mjs", import.meta.url).href
+  );
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "oc-dependency-boundary-")));
+  owned.push(dir);
+  const put = (path: string, text: string) => {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  };
+  put(
+    "consumer/node_modules/cli/package.json",
+    JSON.stringify({ name: "cli", version: "0.1.0", dependencies: { escaped: "^1.0.0" } }),
+  );
+  put("consumer/node_modules/cli/dist/cli.js", "");
+  put("node_modules/escaped/package.json", JSON.stringify({ name: "escaped", version: "1.0.0" }));
+  expect(() =>
+    installedDependencies(
+      join(dir, "consumer/node_modules/cli/dist/cli.js"),
+      join(dir, "consumer"),
+    ),
+  ).toThrow("Portable dependency escaped resolves outside the owned consumer");
+
+  put(
+    "consumer/node_modules/cli/package.json",
+    JSON.stringify({ name: "cli", version: "0.1.0", dependencies: { "missing-dep": "^1.0.0" } }),
+  );
+  expect(() =>
+    installedDependencies(
+      join(dir, "consumer/node_modules/cli/dist/cli.js"),
+      join(dir, "consumer"),
+    ),
+  ).toThrow("Portable dependency missing-dep is not installed");
 });
 it("native preparation CLI rejects non-workflow contexts before token or provider access", () => {
   const r = spawnSync("python3", ["scripts/prepare-product-release.py"], {

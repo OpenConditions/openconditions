@@ -1,0 +1,31 @@
+packages:
+  - "openconditions"
+  - "crowd-reports"
+  - "acceptance"
+
+# Supply-chain hardening mirrored from the root workspace. Keep these explicit so
+# pnpm upgrades or local defaults cannot silently relax install-time protections.
+strictDepBuilds: true
+dangerouslyAllowAllBuilds: false
+
+allowBuilds:
+  cpu-features: false
+  esbuild: true
+  protobufjs: false
+  ssh2: false
+
+blockExoticSubdeps: true
+minimumReleaseAge: 1440
+minimumReleaseAgeStrict: true
+minimumReleaseAgeIgnoreMissingTime: false
+trustPolicy: no-downgrade
+
+# The packed OpenMapX SDKs depend on @openmapx/extension-contracts, which is not
+# published on npm, so every @openmapx/* package resolves to the local tarball in .sdk.
+# Mirror the root esbuild floor to keep patched esbuild across the build toolchain.
+overrides:
+  "@openmapx/extension-cli": "file:.sdk/portable.tgz"
+  "@openmapx/extension-contracts": "file:.sdk/openmapx-extension-contracts.tgz"
+  "@openmapx/integration-sdk": "file:.sdk/openmapx-integration-sdk.tgz"
+  "@openmapx/web-sdk": "file:.sdk/openmapx-web-sdk.tgz"
+  esbuild: "^0.28.1"

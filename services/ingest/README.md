@@ -86,41 +86,13 @@ and of the workspace packages it depends on: read as `env["X"]` or
 or written as an `OPENCONDITIONS_*` or `*_CRON` name. A name built at run time
 escapes it.
 
-- **Secrets** (`x-openmapx-secret`): `DATABASE_URL`, `OPENCONDITIONS_SECRETS_KEY`, `OPENCONDITIONS_OPERATOR_TOKEN` and the feed credentials. The operator sets each once in the admin services panel (`openconditions-ingest`, Credentials). OpenMapX mounts it as a file and sets `<KEY>_FILE` to its path; the service reads `<KEY>`, else the file `<KEY>_FILE` names. A secret has no default. A `DATABASE_URL_FILE` or `OPENCONDITIONS_OPERATOR_TOKEN_FILE` that is set but unreadable or empty stops the service at boot, naming the file and the cause.
-  - `DATABASE_URL` is required: the service refuses to start without it. On the shared OpenMapX database it connects as the service's own role, for example `postgresql://openconditions_ingest:<password>@openmapx-postgis:5432/openmapx`. Never use the PostgreSQL superuser: create the role as OpenMapX's community extensions guide describes.
-  - `OPENCONDITIONS_SECRETS_KEY` is required: the OAuth2 grants' tokens are encrypted with it in the OpenConditions tables. It is 64 hexadecimal characters; generate it here, once, with `openssl rand -hex 32`, and copy the same value into the Credentials of every other OpenConditions service, the heavy-feeds process's too. After migrating, the service seals a check value with it in `conditions.secrets_key_check`, which the other services verify their copy against. The service refuses to start without it, with a malformed one, or with one that cannot decrypt a stored grant or the check value. It is not recoverable from the OpenConditions tables, and OpenMapX's vault keeps it encrypted with OpenMapX's own secrets key: keep both keys in your recovery set; see [secrets encrypted at rest](../../README.md#secrets-encrypted-at-rest).
-  - `OPENCONDITIONS_OPERATOR_TOKEN` must equal OpenMapX's own
-    `OPENCONDITIONS_OPERATOR_TOKEN` (its `.env`), which its `api` and
-    `data-manager` services send as their bearer token; the two are set separately.
-    Without it, OpenMapX reads in the public scope and serves no Tankerkönig
-    (DE), E-Control (AT) or OpenStreetMap station: its fuel layer shows France
-    and Spain only, its parking layer no OpenStreetMap, BNLS (FR) or
-    Mobidrom Park+Ride (DE) site, its charging layer no OpenStreetMap,
-    Open Charge Map or NAP Slovenija site, and its webcam layer no Windy,
-    OpenStreetMap or US 511 state camera. Its reads also count against `RATE_LIMIT_MAX` like any
-    public client's, which operator scope skips. Set here but different from
-    OpenMapX's, every OpenMapX read fails with 401, which stops the road
-    conditions overlay, closure avoidance, fuel, parking, charging and camera search and the
-    traffic cycles. So set this credential first, then OpenMapX's `.env`, and change
-    both together when rotating it. After changing OpenMapX's
-    `OPENCONDITIONS_OPERATOR_TOKEN`, run
-    `pnpm openmapx services start api data-manager` on the OpenMapX host;
-    the admin panel never recreates `api`.
-- **Instance id**: `OPENCONDITIONS_INSTANCE_ID`, required, a lower-case DNS
-  name set once before the first start and never changed. The first ingest
-  process seals it in the database, and every other service needs the same
-  value; see [the instance id](../../README.md#the-instance-id).
-- **Settings**: every other knob (the crowd
-  credit `/sources` states, `OPENCONDITIONS_CROWD_LICENSE` and
-  `OPENCONDITIONS_CROWD_SOURCE_URI`, which must equal the contributions
-  API's, the rate
-  limits, `TRUST_PROXY_CIDRS`, `SEGMENT_*`, `BIND_*`, `OPENLR_RESOLVER_URL`,
-  the egress and download caps, the raw archive, rollup and archive retention,
-  the job schedules, `OVERPASS_URL`, the remote feed bundle). Each carries its default in the
-  manifest; an empty default leaves the service's built-in default. The
-  operator sets one in the admin services
-  panel, or as `SERVICE_OPENCONDITIONS_INGEST_<KEY>` in OpenMapX's `.env`
-  (`SERVICE_OPENCONDITIONS_INGEST_RATE_LIMIT_MAX=300`).
+- **Database connection**: `service.json` declares `requests.database.roles` for the `openconditions_ingest` role (`create-schema:conditions`). OpenMapX provisions the role, configures its search path (`conditions, extensions`), and mounts `/run/secrets/DATABASE_URL` (`DATABASE_URL_FILE`) automatically before the service starts; `DATABASE_URL` is not a `configSchema` setting. A `DATABASE_URL_FILE` that is set but unreadable or empty stops the service at boot, naming the file and the cause. The role's connections are shared with the heavy-feeds process and the federation service, so each process's pools have fixed maxima that fit the role's limit together; see [the connection budget](../../docs/database-migrations.md#connection-budget).
+- **Pool sizes (standalone only)**: a deployment whose ingest role has no such limit may raise the maxima with `OPENCONDITIONS_DB_WRITER_MAX` (the pipeline's pool; default 4 on the primary, 3 on a feeds process), `OPENCONDITIONS_DB_API_MAX` (the HTTP API's pool, primary only; default 3) and `OPENCONDITIONS_DB_MAINTENANCE_MAX` (default 2 on the primary, 1 on a feeds process), each a positive integer; anything else stops the service at boot. Releases up to 0.8.2 used 5 for both the writer and the API pool. They are not `configSchema` settings: under OpenMapX an operator cannot set them.
+- **Secrets** (`x-openmapx-secret`): `OPENCONDITIONS_SECRETS_KEY`, `OPENCONDITIONS_OPERATOR_TOKEN` and the feed credentials. OpenMapX mounts each as a file and sets `<KEY>_FILE` to its path; the service reads `<KEY>`, else the file `<KEY>_FILE` names. A secret has no default. An `OPENCONDITIONS_OPERATOR_TOKEN_FILE` that is set but unreadable or empty stops the service at boot, naming the file and the cause.
+  - `OPENCONDITIONS_SECRETS_KEY` is required: the OAuth2 grants' tokens are encrypted with it in the OpenConditions tables (64 hexadecimal characters). Under OpenMapX the extension (`extension.json`) generates it once and shares the same value across all four OpenConditions services. After migrating, the service seals a check value with it in `conditions.secrets_key_check`, which the other services verify their copy against. The service refuses to start without it, with a malformed one, or with one that cannot decrypt a stored grant or the check value. It is not recoverable from the OpenConditions tables, and OpenMapX's vault keeps it encrypted with OpenMapX's own secrets key: keep both keys in your recovery set; see [secrets encrypted at rest](../../README.md#secrets-encrypted-at-rest).
+  - `OPENCONDITIONS_OPERATOR_TOKEN` is generated by the extension (`extension.json`) and shared with the `openconditions` integration and `data-manager`'s `road-conditions-feed` capability, so OpenMapX reads in the operator scope without manual token copying. Without it, callers read in the public scope and receive no Tankerkönig (DE), E-Control (AT) or OpenStreetMap fuel station, no OpenStreetMap, BNLS (FR) or Mobidrom Park+Ride (DE) car park, no OpenStreetMap, Open Charge Map or NAP Slovenija charge point, and no Windy, OpenStreetMap or US 511 state camera; their reads also count against `RATE_LIMIT_MAX` like any public client's.
+- **Instance id**: `OPENCONDITIONS_INSTANCE_ID`, required, a lower-case DNS name set once before the first start (through the extension's `instanceId` setting) and never changed. The extension delivers the same value to every OpenConditions service, and the first ingest process seals it in the database; see [the instance id](../../README.md#the-instance-id).
+- **Settings**: every other knob (the crowd credit `/sources` states, `OPENCONDITIONS_CROWD_LICENSE` and `OPENCONDITIONS_CROWD_SOURCE_URI`, which the extension shares with the contributions API, `OPENCONDITIONS_INGEST_FEEDS` via `ingestFeeds`, the rate limits, `TRUST_PROXY_CIDRS`, `SEGMENT_*`, `BIND_*`, `OPENLR_RESOLVER_URL`, the egress and download caps, the raw archive, rollup and archive retention, the job schedules, `OVERPASS_URL`, the remote feed bundle). Each carries its default in the manifest; an empty default leaves the service's built-in default. The operator sets service-local knobs in the admin services panel, or as `SERVICE_OPENCONDITIONS_INGEST_<KEY>` in OpenMapX's `.env` (`SERVICE_OPENCONDITIONS_INGEST_RATE_LIMIT_MAX=300`).
 
 A change takes effect once OpenMapX re-renders the service and recreates its
 container. Settings kept in OpenMapX's `.env` are applied with
@@ -242,29 +214,20 @@ poll; one in `OPENCONDITIONS_INGEST_FEEDS_EXCLUDE` only warns, so the primary
 keeps serving when a release drops a feed it was told to leave.
 
 The feeds process needs the settings its polls read, set to the primary's
-values: `DATABASE_URL`, `OPENCONDITIONS_INSTANCE_ID` (its records' namespace),
-the credentials of its feeds, `OPENLR_RESOLVER_URL`, the egress, fetch and raw
-archive settings. `GET /feeds/status` on the primary lists every feed with its
+values: in a standalone deployment `DATABASE_URL`, and in every deployment
+`OPENCONDITIONS_INSTANCE_ID` (its records' namespace), the credentials of its
+feeds, `OPENLR_RESOLVER_URL`, the egress, fetch and raw archive settings.
+Under OpenMapX the platform fills `DATABASE_URL` for both processes from their
+database role. `GET /feeds/status` on the primary lists every feed with its
 durable status, whichever process polls it. `raw replay` reads the blobs in
 its process's directory, and `raw gc` evicts those, so run them in the process
 that archived the payloads.
 
-Under OpenMapX the second process is the optional service
-`openconditions-ingest-heavy` (`services/ingest-heavy/service.json`): the same
-image with `OPENCONDITIONS_INGEST_ROLE=feeds`, its own volume, a memory limit of
-`6g` (the floor for NDW's charging register) and the ingest service's fields. It is not part of the
-extension's default install: OpenMapX enables every service an extension
-lists, and connects a community service to its database only when its
-`postgis` service names it in `communityNetworkAccess`, which names
-`openconditions-ingest` and `openconditions-contributions-api` only. Once
-OpenMapX names `openconditions-ingest-heavy` there, enable it, with the list
-`nl-ndw-flow,nl-ndw-charging`:
+Under OpenMapX the second process is the optional service `openconditions-ingest-heavy` (`services/ingest-heavy/service.json`), registered in `extension.json` with `"optional": true` so it is reviewed at install time but not started until enabled. It runs the same image with `OPENCONDITIONS_INGEST_ROLE=feeds`, its own volume, a memory limit of `6g` (the floor for NDW's charging register), and the ingest service's fields. Its manifest declares the same `postgis`, `overpass` and `openconditions_ingest` database-role grants as `openconditions-ingest`, and `extension.json` projects the shared settings (`OPENCONDITIONS_INSTANCE_ID`, `OPENCONDITIONS_SECRETS_KEY`, `OPENCONDITIONS_OPERATOR_TOKEN`, `OPENCONDITIONS_CROWD_LICENSE`, `OPENCONDITIONS_CROWD_SOURCE_URI`) onto it automatically when enabled. To split heavy feeds such as `nl-ndw-flow,nl-ndw-charging` into it:
 
-1. On `openconditions-ingest-heavy`, set `DATABASE_URL` (the primary's role: this process migrates and grants as the primary does), the instance id, the Secrets key and any credential its feeds need to the primary's values, never a newly generated key, and `OPENCONDITIONS_INGEST_FEEDS` to the list (`SERVICE_OPENCONDITIONS_INGEST_HEAVY_OPENCONDITIONS_INGEST_FEEDS` in OpenMapX's `.env`).
-2. On `openconditions-ingest`, set `OPENCONDITIONS_INGEST_FEEDS_EXCLUDE` to the
-   same list.
-3. `pnpm openmapx services enable openconditions-ingest-heavy`, then
-   `pnpm openmapx services start openconditions-ingest openconditions-ingest-heavy`.
+1. On `openconditions-ingest-heavy`, set `OPENCONDITIONS_INGEST_FEEDS` to the list (`SERVICE_OPENCONDITIONS_INGEST_HEAVY_OPENCONDITIONS_INGEST_FEEDS` in OpenMapX's `.env`) and set any feed credentials those feeds need.
+2. On `openconditions-ingest`, set `OPENCONDITIONS_INGEST_FEEDS_EXCLUDE` to the same list.
+3. `pnpm openmapx services enable openconditions-ingest-heavy`, then `pnpm openmapx services start openconditions-ingest openconditions-ingest-heavy`.
 
 Started before the primary has been recreated, the feeds process stops at
 boot (the primary still polls its feeds) and its restart policy retries once

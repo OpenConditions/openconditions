@@ -13,9 +13,10 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { regular as readRegular } from "./check-docker-contexts.mjs";
+import { builtArchive, INTEGRATION_IDS } from "./write-archive-index.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 export const contract = JSON.parse(
@@ -37,6 +38,51 @@ function tree(dir) {
   }
   walk(dir);
   return sha(JSON.stringify(entries));
+}
+// Node's package lookup without the "exports" map: commander exports no ./package.json.
+function packageRoot(from, name) {
+  for (const directory of createRequire(from).resolve.paths(name) ?? []) {
+    const candidate = join(directory, name);
+    if (existsSync(join(candidate, "package.json"))) return realpathSync(candidate);
+  }
+  return undefined;
+}
+const manifestOf = (directory) => JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
+// Every runtime dependency of the installed CLI is measured by version and file tree. Optional
+// dependencies are platform packages (esbuild's binary): only the one this host installed beside
+// its parent is present, and it is measured by version.
+export function installedDependencies(entry, owned) {
+  const cli = dirname(dirname(realpathSync(entry))),
+    installed = {};
+  const resolve = (from, name) => {
+    const directory = packageRoot(from, name);
+    if (directory && !directory.startsWith(owned + sep))
+      throw Error(`Portable dependency ${name} resolves outside the owned consumer`);
+    return directory;
+  };
+  for (const name of Object.keys(manifestOf(cli).dependencies ?? {})) {
+    const directory = resolve(entry, name);
+    if (!directory) throw Error(`Portable dependency ${name} is not installed`);
+    const manifest = manifestOf(directory);
+    installed[name] = { version: manifest.version, treeSha256: tree(directory) };
+    // Optional dependencies are pinned by version only; transitive dependencies rely on the frozen lock's integrity.
+    for (const optional of Object.keys(manifest.optionalDependencies ?? {})) {
+      const platform = resolve(join(directory, "package.json"), optional);
+      if (platform) installed[optional] = { version: manifestOf(platform).version };
+    }
+  }
+  return installed;
+}
+export function dependencyPinMismatch(pins, installed) {
+  const same = (pin, value) =>
+    Boolean(pin && value) && pin.version === value.version && pin.treeSha256 === value.treeSha256;
+  const names = new Set([...Object.keys(pins ?? {}), ...Object.keys(installed ?? {})]);
+  const differs = [...names].sort().filter((name) => !same(pins?.[name], installed?.[name]));
+  if (differs.length === 0) return undefined;
+  return (
+    "Resolved portable dependencies differ from reviewed pins: " +
+    JSON.stringify({ differs, dependencies: installed })
+  );
 }
 function run(command, args, cwd, env) {
   const r = spawnSync(command, args, {
@@ -68,7 +114,30 @@ export function consumerPackageManager(cwd, env) {
     );
   return manager;
 }
-export function validateProductManifests(directory, tools) {
+/**
+ * Every integration's built archive through the CLI's `check-install`: the host installer's
+ * admission, the installed directory's validation and the backend bundle's imports, without
+ * executing the bundle.
+ */
+export function checkInstalls(cli, archives, cwd, env) {
+  return INTEGRATION_IDS.map((id) => {
+    const r = run(
+      process.execPath,
+      [cli, "check-install", resolve(archives, builtArchive(id))],
+      cwd,
+      env,
+    );
+    return { id, exit: r.status, stdout: r.stdout, stderr: r.stderr };
+  });
+}
+// The CLI prints the id it read from the archive, so an archive under another id's name fails.
+export function installsRejected(integrations) {
+  return integrations.some(
+    (r) => r.exit !== 0 || !r.stdout.includes(`Install check passed: ${r.id}\n`),
+  );
+}
+/** With `archives` (a directory of the built archives), each also passes `checkInstalls`. */
+export function validateProductManifests(directory, tools, archives) {
   if (Number(process.versions.node.split(".")[0]) < 24)
     throw Error("Node24 or newer required for actual contract tool");
   const archive = join(tools, "portable.tgz"),
@@ -134,13 +203,17 @@ export function validateProductManifests(directory, tools) {
       throw Error("Frozen contract-consumer lock changed");
     const entry = realpathSync(join(scratch, "node_modules/@openmapx/extension-cli/dist/cli.js")),
       pkg = dirname(dirname(entry)),
-      dep = dirname(createRequire(entry).resolve("commander"));
-    if (
-      ![pkg, dep].every((p) => p.startsWith(realpathSync(scratch) + sep)) ||
-      tree(pkg) !== contract.portable.packageTreeSha256 ||
-      tree(dep) !== contract.portable.commanderTreeSha256
-    )
-      throw Error("Resolved portable installation differs from qualified artifact/dependencies");
+      owned = realpathSync(scratch);
+    if (!pkg.startsWith(owned + sep) || tree(pkg) !== contract.portable.packageTreeSha256)
+      throw Error(
+        "Resolved portable installation differs from qualified artifact: " +
+          JSON.stringify({ packageTreeSha256: tree(pkg) }),
+      );
+    const dependencies = dependencyPinMismatch(
+      contract.portable.dependencies,
+      installedDependencies(entry, owned),
+    );
+    if (dependencies) throw Error(dependencies);
     const paths = [
       "extension.json",
       ...["ingest", "ingest-heavy", "contributions-api", "federation"].map(
@@ -167,6 +240,7 @@ export function validateProductManifests(directory, tools) {
       [
         join(root, "scripts/run-openmapx-admission.mjs"),
         join(scratch, "admission.mjs"),
+        contract.admission.export,
         ...paths.slice(1).map((p) => join(directory, p)),
       ],
       scratch,
@@ -178,13 +252,16 @@ export function validateProductManifests(directory, tools) {
       path: paths[i + 1],
       problems: record.problems,
     }));
+    const integrations =
+      archives === undefined ? undefined : checkInstalls(entry, archives, scratch, env);
     if (
       results.some((r) => r.exit !== 0) ||
+      (integrations && installsRejected(integrations)) ||
       records.length !== 4 ||
       records.some((r) => !Array.isArray(r.problems) || r.problems.length)
     )
       throw Object.assign(Error("Portable/community contract rejected prepared metadata"), {
-        results: { portable: results, admission: records },
+        results: { portable: results, admission: records, integrations },
       });
     if (
       sha(regular(archive)) !== contract.portable.archiveSha256 ||
@@ -196,6 +273,7 @@ export function validateProductManifests(directory, tools) {
       contract,
       portable: results,
       admission: records,
+      ...(integrations && { integrations }),
       runtime: { node: process.version, platform: process.platform, arch: process.arch },
       scope:
         "Actual local exported contracts only; no deployed host, provider, secret resolution or readiness acceptance",
@@ -210,11 +288,11 @@ if (
   realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
 ) {
   try {
-    if (process.argv.length !== 4)
+    if (process.argv.length !== 4 && process.argv.length !== 5)
       throw Error(
-        "Usage: node scripts/validate-product-manifests.mjs METADATA_DIRECTORY QUALIFIED_TOOLS_DIRECTORY",
+        "Usage: node scripts/validate-product-manifests.mjs METADATA_DIRECTORY QUALIFIED_TOOLS_DIRECTORY [ARCHIVES_DIRECTORY]",
       );
-    console.log(JSON.stringify(validateProductManifests(process.argv[2], process.argv[3])));
+    console.log(JSON.stringify(validateProductManifests(...process.argv.slice(2))));
   } catch (error) {
     console.error(JSON.stringify({ error: error.message, results: error.results ?? null }));
     process.exitCode = 1;
