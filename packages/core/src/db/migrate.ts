@@ -7,6 +7,9 @@ import postgres from "postgres";
 export const MIGRATIONS_SCHEMA = "conditions";
 export const MIGRATIONS_TABLE = "__drizzle_migrations";
 
+/** Maximum connections opened by `runMigrations` (one session holds the advisory lock). */
+export const MIGRATION_POOL_MAX = 1;
+
 export const POSTGIS_MISSING =
   "PostGIS is not installed in this database: a superuser must run CREATE EXTENSION postgis before the ingest service starts";
 
@@ -16,10 +19,12 @@ export const POSTGIS_MISSING =
  *  - as the published/workspace package: `dist/index.js` → `../drizzle` sibling
  *    (shipped via package `files`);
  *  - inlined into a service bundle: the service's build copies `drizzle/` next
- *    to its entry, so `./drizzle` resolves there.
+ *    to its entry, so `./drizzle` resolves there;
+ *  - from source, as this package's own tests load `src/db/migrate.ts`:
+ *    `../../drizzle`.
  */
 export function resolveMigrationsFolder(): string {
-  const candidates = ["../drizzle", "./drizzle"].map((rel) =>
+  const candidates = ["../drizzle", "./drizzle", "../../drizzle"].map((rel) =>
     fileURLToPath(new URL(rel, import.meta.url)),
   );
   const found = candidates.find(existsSync);
@@ -62,7 +67,7 @@ export async function runMigrations(connectionString: string): Promise<void> {
   // A migration may rewrite a large table, and waits for the locks it needs
   // however long: no timeout the database or role sets applies to it.
   const client = postgres(connectionString, {
-    max: 1,
+    max: MIGRATION_POOL_MAX,
     connection: { statement_timeout: 0, lock_timeout: 0 },
   });
   let locked = false;
@@ -80,7 +85,11 @@ export async function runMigrations(connectionString: string): Promise<void> {
     // Apply Drizzle's migration files directly rather than through
     // drizzle-orm's PgDialect.migrate(), which unconditionally runs
     // `CREATE SCHEMA IF NOT EXISTS` and therefore requires CREATE on the
-    // database even when the role already owns `conditions`.
+    // database even when the role already owns `conditions`. What follows
+    // mirrors PgDialect.migrate() of drizzle-orm 0.45 (journal table DDL, the
+    // last-row read, one transaction, `[hash, folderMillis]` rows), so a
+    // database it migrated is recognised; a drizzle-orm upgrade that changes
+    // the journal must change this too.
     await client`
       CREATE TABLE IF NOT EXISTS ${client(MIGRATIONS_SCHEMA)}.${client(MIGRATIONS_TABLE)} (
         id SERIAL PRIMARY KEY,
