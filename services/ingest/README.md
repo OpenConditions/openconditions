@@ -171,6 +171,24 @@ run tries again an hour later, as partitions exist 16 days ahead. At boot the
 partitions are tried a few times before the service gives up. Migrations run
 without a statement or lock timeout.
 
+### Startup catch-up
+
+On boot, each ingest process reads `conditions.source_status` once for the feeds
+it schedules. Any feed with no recorded poll attempt, or whose last durable
+network success and last attempt are both at least one cadence old, runs one
+startup catch-up before its regular cron schedule continues. Feeds that were
+attempted (succeeded or failed) within their cadence are left to their regular
+cron slot, which bounds upstream traffic across restarts.
+
+Catch-ups are grouped by the host each feed polls (feeds without a resolvable
+host form their own group) and ordered by each feed's deterministic seconds
+offset (`0–59 s`). The first feed in each host group starts after a delay of its
+seconds offset, and subsequent feeds on the same host are spaced so the host's
+catch-up start rate does not exceed its steady-state poll rate (the sum of
+`1 / cadenceSec` across that host's scheduled feeds). Any feed whose spaced
+delay would reach its own cadence, or whose regular cron slot arrives first,
+skips the extra catch-up.
+
 ## A second ingest process
 
 All feeds share one Node process, and a feed's parse and its records'
