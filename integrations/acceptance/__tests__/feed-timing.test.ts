@@ -9,6 +9,7 @@ interface AtlasEndpoint {
   url?: string;
   urls?: readonly string[];
   each?: { role: string };
+  decoder?: string;
 }
 
 interface AtlasFeed {
@@ -21,19 +22,16 @@ interface AtlasFeed {
   endpoints: Record<string, AtlasEndpoint>;
 }
 
-/**
- * Ingest schedules a startup catch-up for stale or never-succeeded feeds at
- * their per-feed seconds offset within the next minute (0-59 s).
- */
-const MAX_CATCH_UP_START_MS = 60_000;
-
 /** Bounded concurrency used by ingest-framework for unpaced multi-URL / `each` sweeps. */
 const FANOUT_CONCURRENCY = 8;
 
-/** Conservative wall-clock allowance per concurrent wave of unpaced HTTP requests. */
-const UNPACED_WAVE_MS = 3_000;
+/**
+ * Assumed typical wall-clock latency per concurrent wave of 8 unpaced HTTP
+ * requests (not a hard upper bound; per-request fetch timeouts are 60 s+).
+ */
+const TYPICAL_UNPACED_WAVE_MS = 3_000;
 
-/** Allowance for HTTP latency, parsing, database writes and startup overhead. */
+/** Typical allowance for HTTP latency, parsing, database writes and startup overhead. */
 const BASE_POLL_OVERHEAD_MS = 60_000;
 
 /**
@@ -43,9 +41,12 @@ const BASE_POLL_OVERHEAD_MS = 60_000;
 const DEADLINE_MARGIN_MS = 3 * 60_000;
 
 /**
- * Upper-bound item counts for acceptance feeds whose first poll fans out one
- * request per item (`endpoint.each`). Counts come from live station/zone
- * inventories because the static catalogue does not carry them.
+ * Observed or typical item counts for acceptance feeds whose first poll fans
+ * out one request per item (`endpoint.each`). These are deterministic
+ * baselines rather than hard upper bounds (for example, `us-nws-alerts` can
+ * name 1,000+ zones during a major storm). For `fi-digitraffic-cameras`, the
+ * remaining margin below the 17 min budget is roughly 43 s (~43 stations), so
+ * Fintraffic station growth past about 850 trips this guard as intended.
  */
 const EACH_ROLE_ITEM_COUNTS: Readonly<Record<string, number>> = {
   // Fintraffic Weathercam station list: 808 active stations observed 2026-12-06,
@@ -54,11 +55,78 @@ const EACH_ROLE_ITEM_COUNTS: Readonly<Record<string, number>> = {
   // Fintraffic road-weather station list: 533 stations observed 2026-12-06,
   // paced by `requestLimits.perMinute: 60` (~8.9 min first-poll sweep).
   "fi-digitraffic-weather:details": 533,
-  // NWS active alert zone polygons, fetched unpaced at concurrency 8.
+  // Typical NWS active alert zone count, fetched unpaced at concurrency 8.
   "us-nws-alerts:zones": 200,
 };
 
 const ATLAS_DIR = fileURLToPath(new URL("../../../atlas", import.meta.url));
+
+/** Mirrors `stableHash` / `feedOffsetSec` in `services/ingest/src/scheduler.ts`. */
+function feedOffsetSec(feedId: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < feedId.length; i++) {
+    h ^= feedId.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0) % 60;
+}
+
+/** Mirrors `feedHost` in `services/ingest/src/scheduler.ts`. */
+function feedHost(feed: AtlasFeed): string {
+  for (const endpoint of Object.values(feed.endpoints)) {
+    if (endpoint.decoder !== undefined) continue;
+    const raw = endpoint.urls?.[0] ?? endpoint.url;
+    if (raw === undefined) continue;
+    try {
+      const { protocol, hostname } = new URL(raw);
+      if (
+        (protocol === "http:" || protocol === "https:") &&
+        hostname &&
+        !hostname.includes("{") &&
+        !hostname.includes("$")
+      ) {
+        return hostname.toLowerCase();
+      }
+    } catch {
+      // Unresolvable templates fall through to the shared unresolved group.
+    }
+  }
+  return "";
+}
+
+/**
+ * Startup catch-up start delay per feed, mirroring `planCatchUps` in
+ * `services/ingest/src/scheduler.ts`: each host group starts after a delay of
+ * its first feed's per-feed offset seconds (0-59 s) and spaces subsequent feeds
+ * at the host's steady-state rate (`sum(1 / cadenceSec)`), capped by each
+ * feed's own cadence (when the regular cron fires first).
+ */
+function catchUpStartDelaysMs(feeds: readonly AtlasFeed[]): Map<string, number> {
+  const byHost = new Map<string, AtlasFeed[]>();
+  for (const feed of feeds) {
+    const host = feedHost(feed);
+    const group = byHost.get(host) ?? [];
+    group.push(feed);
+    byHost.set(host, group);
+  }
+
+  const delays = new Map<string, number>();
+  for (const group of byHost.values()) {
+    const ordered = [...group].sort(
+      (a, b) => feedOffsetSec(a.id) - feedOffsetSec(b.id) || a.id.localeCompare(b.id),
+    );
+    const first = ordered[0];
+    if (!first) continue;
+    const ratePerSec = ordered.reduce((sum, f) => sum + 1 / f.cadenceSec, 0);
+    const spacingMs = 1000 / ratePerSec;
+    const firstDelayMs = feedOffsetSec(first.id) * 1000;
+    ordered.forEach((feed, index) => {
+      const spacedMs = Math.round(firstDelayMs + index * spacingMs);
+      delays.set(feed.id, Math.min(feed.cadenceSec * 1000, spacedMs));
+    });
+  }
+  return delays;
+}
 
 function loadAtlasFeeds(): Map<string, AtlasFeed> {
   const feeds = new Map<string, AtlasFeed>();
@@ -95,19 +163,19 @@ function firstPollRequestCount(feed: AtlasFeed): number {
   return requests;
 }
 
-function worstCaseFirstPollDurationMs(feed: AtlasFeed): number {
+function estimatedFirstPollDurationMs(feed: AtlasFeed): number {
   const requests = firstPollRequestCount(feed);
   const perMinute = feed.requestLimits?.perMinute;
   if (perMinute !== undefined) {
     return Math.ceil((requests / perMinute) * 60_000) + BASE_POLL_OVERHEAD_MS;
   }
   const waves = Math.ceil(requests / FANOUT_CONCURRENCY);
-  return waves * UNPACED_WAVE_MS + BASE_POLL_OVERHEAD_MS;
+  return waves * TYPICAL_UNPACED_WAVE_MS + BASE_POLL_OVERHEAD_MS;
 }
 
-function worstCaseTimeToFirstRecordsMs(feed: AtlasFeed): number {
-  const catchUpStartMs = Math.min(feed.cadenceSec * 1000, MAX_CATCH_UP_START_MS);
-  return catchUpStartMs + worstCaseFirstPollDurationMs(feed);
+function estimatedTimeToFirstRecordsMs(feed: AtlasFeed, catchUpDelayMs?: number): number {
+  const startMs = catchUpDelayMs ?? Math.min(feed.cadenceSec * 1000, feedOffsetSec(feed.id) * 1000);
+  return startMs + estimatedFirstPollDurationMs(feed);
 }
 
 describe("acceptance feed time-to-first-records budget", () => {
@@ -128,20 +196,26 @@ describe("acceptance feed time-to-first-records budget", () => {
   });
 
   it("keeps every acceptance feed polled, unkeyed and within the deadline margin on first boot", () => {
+    const configuredFeeds: AtlasFeed[] = [];
     for (const feedId of ACCEPTANCE_FEEDS) {
       const feed = atlas.get(feedId);
       expect(feed, `${feedId} missing from atlas/*.json`).toBeDefined();
-      expect(feed!.accessMode, `${feedId} must be polled, not on_demand`).not.toBe("on_demand");
-      expect(feed!.credentials, `${feedId} must not require credentials`).toBeUndefined();
+      if (feed) configuredFeeds.push(feed);
+    }
+    const catchUpDelays = catchUpStartDelaysMs(configuredFeeds);
+
+    for (const feed of configuredFeeds) {
+      expect(feed.accessMode, `${feed.id} must be polled, not on_demand`).not.toBe("on_demand");
+      expect(feed.credentials, `${feed.id} must not require credentials`).toBeUndefined();
       expect(
-        feed!.auth === undefined || feed!.auth.kind === "none",
-        `${feedId} must not require auth`,
+        feed.auth === undefined || feed.auth.kind === "none",
+        `${feed.id} must not require auth`,
       ).toBe(true);
 
-      const worstMs = worstCaseTimeToFirstRecordsMs(feed!);
+      const estimatedMs = estimatedTimeToFirstRecordsMs(feed, catchUpDelays.get(feed.id));
       expect(
-        worstMs,
-        `${feedId} worst-case time to first records (${Math.round(worstMs / 1000)}s) exceeds budget (${Math.round(budgetMs / 1000)}s)`,
+        estimatedMs,
+        `${feed.id} estimated time to first records (${Math.round(estimatedMs / 1000)}s) exceeds budget (${Math.round(budgetMs / 1000)}s)`,
       ).toBeLessThan(budgetMs);
     }
   });
@@ -156,7 +230,7 @@ describe("acceptance feed time-to-first-records budget", () => {
         details: { url: "https://example.test/sites/{item}", each: { role: "sites" } },
       },
     };
-    expect(worstCaseTimeToFirstRecordsMs(slowFeed)).toBeGreaterThan(budgetMs);
+    expect(estimatedTimeToFirstRecordsMs(slowFeed)).toBeGreaterThan(budgetMs);
   });
 
   it("fails if an acceptance feed introduces an undocumented per-item fan-out role", () => {
@@ -168,6 +242,6 @@ describe("acceptance feed time-to-first-records budget", () => {
         details: { url: "https://example.test/sites/{item}", each: { role: "sites" } },
       },
     };
-    expect(() => worstCaseTimeToFirstRecordsMs(undocumented)).toThrow(/EACH_ROLE_ITEM_COUNTS/);
+    expect(() => estimatedTimeToFirstRecordsMs(undocumented)).toThrow(/EACH_ROLE_ITEM_COUNTS/);
   });
 });
