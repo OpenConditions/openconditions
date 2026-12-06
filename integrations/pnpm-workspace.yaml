@@ -1,6 +1,7 @@
 packages:
   - "openconditions"
   - "crowd-reports"
+  - "acceptance"
 
 # Supply-chain hardening mirrored from the root workspace. Keep these explicit so
 # pnpm upgrades or local defaults cannot silently relax install-time protections.

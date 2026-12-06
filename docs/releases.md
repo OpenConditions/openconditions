@@ -8,6 +8,32 @@ Use **Actions → Product release** on main. The workflow has three explicit ope
 
 Run IDs, image digests, local paths and passing readiness JSON are not operator inputs. Pending or failed current-main CI blocks the operation with a diagnostic; an older green run, PR or fork cannot substitute for it. Product publication does not publish npm packages or deploy a host.
 
+## Extension release rehearsal
+
+Before **Prepare**, install the exact bytes of image source **A** into OpenMapX as a community extension. A published release is immutable, so the extension, its two integrations and its images are tried before a version is spent. This is a different check from the default-service recovery rehearsal under [Tested scope](#tested-scope): it runs OpenMapX's own install, reinstall and removal against a scratch release. It needs a scratch repository on GitHub with package write access, and a Linux host with `gh` and `skopeo`; no container is started there.
+
+1. Download the artifacts of A's CI run: `integration-archives-<attempt>`, `image-ingest-<attempt>` and `image-contributions-api-<attempt>`. The SHA-256 of both archives and of `openmapx-acceptance.mjs` must equal `integration-archives.json`.
+2. Push the two images to the scratch registry by digest: `skopeo copy --preserve-digests oci-archive:<artifact>/image.oci.tar docker://ghcr.io/<scratch>/<image>:a-<short A>`, for `ingest` and `contributions-api`. Each pushed digest must equal `platformManifestDigest` in the artifact's `identity.json`. Write both into `digests.json` as `{ "ingest": "sha256:…", "contributions-api": "sha256:…" }`.
+3. In a clone at A, on a new branch, point the service manifests at those images and commit the result:
+
+   ```bash
+   node scripts/rehearsal-manifest.mjs services --image-prefix ghcr.io/<scratch> --tag a-<short A> --digests digests.json
+   ```
+
+   This rewrites `services/ingest`, `services/ingest-heavy` (which runs the ingest image) and `services/contributions-api`; only their image, tag and digest change. Federation keeps its published image: it is registered and never started. Push the branch to the scratch repository; its commit is **R**.
+
+4. Write the rehearsal extension manifest, which takes every service from R and every integration from the scratch release:
+
+   ```bash
+   node scripts/rehearsal-manifest.mjs extension --repo https://github.com/<scratch> --ref <R> --release-base https://github.com/<scratch>/releases/download/rehearsal-1 --archives integration-archives.json --out extension.json
+   ```
+
+   Publish the scratch pre-release `rehearsal-1` with `extension.json`, the two archives as `openconditions.integration.tar.gz` and `crowd-reports.integration.tar.gz`, and `openmapx-acceptance.mjs`.
+
+5. Dispatch OpenMapX's `install-smoke.yml` with the manifest URL `https://github.com/<scratch>/releases/download/rehearsal-1/extension.json`. It installs the extension with the settings `openmapx-acceptance.mjs --settings` prints, runs the program after install, after a reinstall that keeps the data and after removal, and passes only when every check prints `ok`.
+
+A failure is fixed where the defect lies, and the rehearsal repeats from the first step that the fix changes. When it passes, continue with **Prepare** on the same source. Remove the scratch release and packages after publication.
+
 ## Owner setup, once
 
 Before the first publication, configure the **product-release** environment with a required maintainer reviewer and restrict deployment branches to **main**. Self-review is allowed for this single-maintainer repository. The native environment gate supplies approval; the workflow also rejects a missing reviewer rule to catch an accidentally auto-created unprotected environment. Allow Actions to create preparation PRs through the normal repository setting.
