@@ -9,8 +9,8 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
 dependencies = [
-    "fastapi==0.162.5",
-    "uvicorn[standard]==0.54.0",
+    "fastapi==0.165.1",
+    "uvicorn[standard]==0.55.0",
     "openlr==1.0.1",
     "openlr-dereferencer==1.2.0",
     "shapely==2.2.0",
@@ -27,9 +27,9 @@ build = [
 ]
 dev = [
     "pytest==9.2.0",
-    "httpx2==2.16.0",
+    "httpx2==2.17.1",
     "testcontainers==4.15.0",
-    "ruff==0.17.5",
+    "ruff==0.17.6",
     "pip-audit==2.10.1",
 ]
 
