@@ -42,7 +42,7 @@
   "devDependencies": {
     "@openconditions/publishers": "workspace:*",
     "@openconditions/test-database": "workspace:*",
-    "@types/node": "^26.6.6",
+    "@types/node": "^24.19.4",
     "tsup": "^9.0.0",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
