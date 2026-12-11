@@ -1099,8 +1099,18 @@ describe("featureCollectionToRoadFlowSegments", () => {
   });
 
   it("reads a malformed body as no segments", () => {
-    expect(featureCollectionToRoadFlowSegments({}, "road-conditions-openconditions")).toEqual([]);
-    expect(featureCollectionToRoadFlowSegments(null, "road-conditions-openconditions")).toEqual([]);
+    expect(() => featureCollectionToRoadFlowSegments({}, "road-conditions-openconditions")).toThrow(
+      /Malformed flow/,
+    );
+    expect(() =>
+      featureCollectionToRoadFlowSegments(null, "road-conditions-openconditions"),
+    ).toThrow(/Malformed flow/);
+    expect(
+      featureCollectionToRoadFlowSegments(
+        { type: "FeatureCollection", features: [] },
+        "road-conditions-openconditions",
+      ),
+    ).toEqual([]);
   });
 
   it("falls back to los:unknown / confidence:typical for off-list upstream values", () => {
