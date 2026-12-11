@@ -801,9 +801,9 @@ describe("setup", () => {
     assert.isDefined(road.getFlow);
     expect(await parking.searchSites(BBOX)).toEqual({ sites: [], partial: "unavailable" });
     expect(await parking.getSite("oc:feature:x")).toBeNull();
-    expect(await road.getEvents(BBOX)).toEqual([]);
+    await expect(road.getEvents(BBOX)).rejects.toThrow(/source list/);
     await expect(road.getRoutingEvents(BBOX)).rejects.toThrow(/source list/);
-    expect(await road.getFlow(BBOX)).toEqual([]);
+    await expect(road.getFlow(BBOX)).rejects.toThrow(/source list/);
     expect(await fuel.searchStations(BBOX)).toEqual({ stations: [], partial: "unavailable" });
     expect(await fuel.getStation("oc:feature:x")).toBeNull();
     expect(http.calls.length).toBe(callsBefore);
