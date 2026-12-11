@@ -167,15 +167,15 @@ describe("road-conditions provider and the live source list", () => {
   });
   const records = [situation("a"), fi, child, crowd];
 
-  it("serves nothing before the first list: display and flow read empty, routing rejects", async () => {
+  it("rejects every read before the first list rather than answer no conditions", async () => {
     const calls: string[] = [];
     const p = provider({
       serve: api(records),
       capture: (url) => calls.push(url),
       sources: createLiveSources(),
     });
-    expect(await p.getEvents(BBOX)).toEqual([]);
-    expect(await p.getFlow(BBOX)).toEqual([]);
+    await expect(p.getEvents(BBOX)).rejects.toThrow(/source list/);
+    await expect(p.getFlow(BBOX)).rejects.toThrow(/source list/);
     await expect(p.getRoutingEvents(BBOX)).rejects.toThrow(/source list/);
     expect(calls).toEqual([]);
   });
@@ -1099,8 +1099,18 @@ describe("featureCollectionToRoadFlowSegments", () => {
   });
 
   it("reads a malformed body as no segments", () => {
-    expect(featureCollectionToRoadFlowSegments({}, "road-conditions-openconditions")).toEqual([]);
-    expect(featureCollectionToRoadFlowSegments(null, "road-conditions-openconditions")).toEqual([]);
+    expect(() => featureCollectionToRoadFlowSegments({}, "road-conditions-openconditions")).toThrow(
+      /Malformed flow/,
+    );
+    expect(() =>
+      featureCollectionToRoadFlowSegments(null, "road-conditions-openconditions"),
+    ).toThrow(/Malformed flow/);
+    expect(
+      featureCollectionToRoadFlowSegments(
+        { type: "FeatureCollection", features: [] },
+        "road-conditions-openconditions",
+      ),
+    ).toEqual([]);
   });
 
   it("falls back to los:unknown / confidence:typical for off-list upstream values", () => {

@@ -103,13 +103,17 @@ function featureToRoadFlowSegment(feature: Rec, providerId: string): RoadFlowSeg
   };
 }
 
-/** The flow segments of a `/segments.geojson` body; anything else reads as none. */
+/**
+ * The flow segments of a `/segments.geojson` body. A body that is not a feature
+ * collection is refused rather than read as no traffic; a feature that does
+ * not parse is left out.
+ */
 export function featureCollectionToRoadFlowSegments(
   body: unknown,
   providerId: string,
 ): RoadFlowSegment[] {
   const features = obj(body)?.["features"];
-  if (!Array.isArray(features)) return [];
+  if (!Array.isArray(features)) throw new Error("Malformed flow collection");
   return features.flatMap((feature) => {
     const record = obj(feature);
     const segment = record ? featureToRoadFlowSegment(record, providerId) : null;

@@ -11,8 +11,10 @@
  * up to three seconds for the first list so credits and legal pages are
  * complete as soon as the providers serve. The providers fail closed: until
  * the first list arrives nothing can be credited or gated by the data-use
- * policy, so they serve nothing (a routing read rejects, as in an outage);
- * after it, they serve only the records of the sources the host accepted.
+ * policy, so they serve nothing (road reads reject, as in an outage, since an
+ * empty answer would say there are no conditions; other domains answer
+ * unavailable); after it, they serve only the records of the sources the host
+ * accepted.
  * A list served in the public scope leaves out the restricted sources, whose
  * records that scope never serves.
  *

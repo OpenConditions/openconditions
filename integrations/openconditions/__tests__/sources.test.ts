@@ -801,9 +801,9 @@ describe("setup", () => {
     assert.isDefined(road.getFlow);
     expect(await parking.searchSites(BBOX)).toEqual({ sites: [], partial: "unavailable" });
     expect(await parking.getSite("oc:feature:x")).toBeNull();
-    expect(await road.getEvents(BBOX)).toEqual([]);
+    await expect(road.getEvents(BBOX)).rejects.toThrow(/source list/);
     await expect(road.getRoutingEvents(BBOX)).rejects.toThrow(/source list/);
-    expect(await road.getFlow(BBOX)).toEqual([]);
+    await expect(road.getFlow(BBOX)).rejects.toThrow(/source list/);
     expect(await fuel.searchStations(BBOX)).toEqual({ stations: [], partial: "unavailable" });
     expect(await fuel.getStation("oc:feature:x")).toBeNull();
     expect(http.calls.length).toBe(callsBefore);
@@ -820,6 +820,7 @@ describe("setup", () => {
       if (req.url.endsWith("/segments/conditions.json")) {
         return { schema_version: 2, complete: true, conditions: [] };
       }
+      if (req.url.endsWith("/segments.geojson")) return { type: "FeatureCollection", features: [] };
       return undefined;
     });
     const ctx = createMockIntegrationContext({
@@ -835,11 +836,16 @@ describe("setup", () => {
       const [road] = ctx.registered.roadConditions;
       assert.isDefined(road);
       assert.isDefined(road.getRoutingEvents);
+      assert.isDefined(road.getFlow);
       await expect(road.getRoutingEvents(BBOX)).rejects.toThrow(/source list/);
+      await expect(road.getEvents(BBOX)).rejects.toThrow(/source list/);
+      await expect(road.getFlow(BBOX)).rejects.toThrow(/source list/);
 
       await vi.advanceTimersByTimeAsync(5 * 60_000);
       expect(sourceReads).toBe(3);
       await expect(road.getRoutingEvents(BBOX)).resolves.toMatchObject({ complete: true });
+      await expect(road.getEvents(BBOX)).resolves.toEqual([]);
+      await expect(road.getFlow(BBOX)).resolves.toEqual([]);
     } finally {
       vi.useRealTimers();
     }

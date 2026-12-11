@@ -81,10 +81,10 @@ function listed(record: Rec, sources: LiveSources): boolean {
  * orchestrator merges it with any other providers and serves the result to
  * the overlay and navigation.
  *
- * It fails closed on the live source list: until the first list arrives a
- * display or flow read is empty and a routing read rejects, as it does when
- * OpenConditions is down; after it, a feed record whose source is not
- * listed is left out.
+ * It fails closed on the live source list: until the first list arrives every
+ * read rejects, as it does when OpenConditions is down, since an empty answer
+ * would say there are no conditions; after it, a feed record whose source is
+ * not listed is left out.
  */
 export function createRoadConditionsProvider(
   client: OpenConditionsClient,
@@ -199,7 +199,7 @@ export function createRoadConditionsProvider(
      * the evidence read recovers.
      */
     async getEvents(bbox, opts) {
-      if (!sources.ready) return [];
+      if (!sources.ready) throw new Error("OpenConditions source list not read yet");
       const { records, events } = await readSituations(bbox, opts, false);
       try {
         return await withEvidence(bbox, records, false, events);
@@ -214,7 +214,7 @@ export function createRoadConditionsProvider(
     },
     /** Fused flow carries captured per-field contributor receipts when the producer supports them. */
     async getFlow(bbox) {
-      if (!sources.ready) return [];
+      if (!sources.ready) throw new Error("OpenConditions source list not read yet");
       const body = await client.get<unknown>("/segments.geojson", { bbox: bbox.join(",") });
       return featureCollectionToRoadFlowSegments(body, PROVIDER_ID);
     },
