@@ -45,7 +45,7 @@ import postgres from "postgres";
 import { ARCHIVE_FILE_MAX_BYTES, ARCHIVE_FILE_TIMEOUT_MS } from "./archive-import.js";
 import { backfillFloorIso } from "./backfill.js";
 import { resolveFederationSettings } from "./config.js";
-import { federationPoolOptions } from "./db.js";
+import { federationPoolOptions, ownsObservationPartitions } from "./db.js";
 import { PeerBook } from "./peer-book.js";
 import { peerFetch } from "./peer-egress.js";
 import { refreshPeers } from "./peering.js";
@@ -552,16 +552,13 @@ async function boot() {
     }
   }
 
-  // Observation partitions: a peer's readings land in the observation
-  // history, whose partitions the ingest service keeps. An instance that
-  // pulls from or subscribes to a peer keeps them too, so a mirror without
-  // the ingest service lands them: at boot, before the first pull, and
-  // hourly, with the ingest's own function and horizon, under the lock it
-  // takes. A failure is logged and left to the next run.
+  // A standalone mirror can maintain its own partitions. Under OpenMapX
+  // the ingest service owns the table and handles partition upkeep.
   let partitionTimer: NodeJS.Timeout | undefined;
   if (
     settings.enabled &&
-    settings.peers.some((peer) => peer.pull !== undefined || peer.subscribe !== undefined)
+    settings.peers.some((peer) => peer.pull !== undefined || peer.subscribe !== undefined) &&
+    (await ownsObservationPartitions(sql))
   ) {
     const registry = productionRegistry();
     let partitionsRunning = false;

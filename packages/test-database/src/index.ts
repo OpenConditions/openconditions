@@ -108,9 +108,11 @@ export function dumpHolds(dump: string, secret: Uint8Array | string): boolean {
 /**
  * The roles the custom migration grants to by name: the one OpenMapX's
  * traffic tile function runs as, which cannot log in, and the contributions
- * service's login.
+ * and federation logins.
  */
 export const TILES_OWNER_ROLE = "openmapx_tiles_owner";
+export const FEDERATION_ROLE = "openconditions_federation";
+const FEDERATION_PASSWORD = "federation";
 export const CONTRIBUTIONS_ROLE = "openconditions_contributions";
 /** The contributions role's password on the throwaway test server. */
 const CONTRIBUTIONS_PASSWORD = "contributions";
@@ -125,9 +127,17 @@ export async function createGranteeRoles(adminUrl: string): Promise<void> {
   await administer(adminUrl, (admin) =>
     admin.unsafe(`
       CREATE ROLE ${TILES_OWNER_ROLE} NOLOGIN NOINHERIT;
+      CREATE ROLE ${FEDERATION_ROLE} LOGIN PASSWORD '${FEDERATION_PASSWORD}';
       CREATE ROLE ${CONTRIBUTIONS_ROLE} LOGIN PASSWORD '${CONTRIBUTIONS_PASSWORD}';
     `),
   );
+}
+
+export function federationRoleUrl(database: TestDatabase): string {
+  const url = new URL(database.url);
+  url.username = FEDERATION_ROLE;
+  url.password = FEDERATION_PASSWORD;
+  return url.toString();
 }
 
 /** `database`'s URL, logging in as the contributions service's role. */

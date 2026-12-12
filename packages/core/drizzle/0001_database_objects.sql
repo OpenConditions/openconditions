@@ -1,7 +1,7 @@
 -- What drizzle-kit cannot express: the partitioned observation history, the
 -- storage settings of the latest readings, functions (among them the one
--- that grants the roles of OpenMapX's traffic tile and the contributions
--- service), triggers and the federation journal's first epoch. Everything
+-- that grants the roles of OpenMapX's traffic tile, contributions
+-- and federation), triggers and the federation journal's first epoch. Everything
 -- drizzle-kit can express is declared in the schema code and generated into
 -- the baseline.
 --
@@ -566,7 +566,7 @@ CREATE TRIGGER reporter_strip_key BEFORE DELETE ON "conditions"."reporter"
 INSERT INTO "conditions"."federation_journal" (epoch, started_at, seen_xid, timeline_id)
 VALUES (gen_random_uuid(), now(), pg_snapshot_xmax(pg_current_snapshot()), NULL);
 --> statement-breakpoint
--- Grants the roles of OpenMapX's traffic tile and the contributions service
+-- Grants the roles of OpenMapX's traffic tile, contributions and federation
 -- exactly what they use, each only if it exists. The ingest service calls it
 -- after every migrate, so a role created later gets its grants at the next
 -- start. It runs with its caller's rights: only the owner of these objects
@@ -620,6 +620,40 @@ BEGIN
       "conditions"."situation", "conditions"."binding_queue" TO openconditions_contributions;
     GRANT SELECT, INSERT, UPDATE, DELETE ON "conditions"."block_list",
       "conditions"."observation_latest" TO openconditions_contributions;
+  END IF;
+  IF EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'openconditions_federation') THEN
+    GRANT USAGE ON SCHEMA conditions TO openconditions_federation;
+    -- The schema wait sees the version only once all these grants commit.
+    GRANT SELECT ON conditions.__drizzle_migrations, conditions.instance_identity,
+      conditions.secrets_key_check, conditions.archive_file, conditions.source,
+      conditions.source_status, conditions.source_poll_attempt, conditions.observation_rollup_progress
+      TO openconditions_federation;
+    -- Starting a new epoch carries pending deletions across an outbox truncate.
+    GRANT SELECT, INSERT, DELETE, TRUNCATE ON conditions.federation_outbox TO openconditions_federation;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON conditions.federation_journal,
+      conditions.federation_subscription, conditions.federation_blocklist TO openconditions_federation;
+    GRANT SELECT, INSERT, UPDATE ON conditions.federation_instance_key,
+      conditions.federation_peer_capabilities, conditions.federation_peer_cursor,
+      conditions.federation_peer_health, conditions.federation_source_receipt,
+      conditions.federation_tombstone TO openconditions_federation;
+    GRANT SELECT, INSERT, DELETE ON conditions.federation_peer_key TO openconditions_federation;
+    GRANT SELECT, DELETE ON conditions.federation_lapsed_copy TO openconditions_federation;
+    -- Admission and reconciliation write peer records, repair revision history
+    -- and refresh the canonical view, including re-keying crowd observations.
+    GRANT SELECT, INSERT, UPDATE ON conditions.situation, conditions.feature, conditions.offer,
+      conditions.binding_queue TO openconditions_federation;
+    GRANT SELECT, INSERT, DELETE ON conditions.situation_revision, conditions.feature_revision,
+      conditions.offer_revision, conditions.record_relation, conditions.situation_effect,
+      conditions.feature_canonical TO openconditions_federation;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON conditions.feature_component, conditions.feature_link,
+      conditions.observation, conditions.observation_latest TO openconditions_federation;
+    GRANT SELECT, INSERT ON conditions.contributor_receipt TO openconditions_federation;
+    GRANT SELECT, INSERT, UPDATE (record_id), DELETE ON conditions.report_evidence TO openconditions_federation;
+    GRANT SELECT (subject_id, subject_class), UPDATE (subject_id), DELETE ON conditions.sub_claim
+      TO openconditions_federation;
+    GRANT SELECT (key_id, reputation_alpha, reputation_beta, corroborated_count),
+      UPDATE (reputation_alpha, reputation_beta, corroborated_count) ON conditions.reporter
+      TO openconditions_federation;
   END IF;
 END;
 $$;
