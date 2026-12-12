@@ -35,10 +35,8 @@ export function resolveMigrationsFolder(): string {
 }
 
 /**
- * Applies all pending migrations in `packages/core/drizzle/` (a baseline
- * drizzle-kit generates from the schema code, and a custom file with what it
- * cannot express; see docs/database-migrations.md) to the database. Applied
- * migrations are tracked in `conditions.__drizzle_migrations`, inside the
+ * Applies all pending migrations in `packages/core/drizzle/` (see
+ * docs/database-migrations.md). Applied migrations are tracked in `conditions.__drizzle_migrations`, inside the
  * schema they describe: the history stays apart from another Drizzle
  * project's in a shared database (OpenMapX keeps its own in `drizzle`), the
  * role that owns `conditions` needs no other schema, and dropping `conditions`

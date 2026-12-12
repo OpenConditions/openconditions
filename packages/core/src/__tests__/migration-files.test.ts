@@ -1,16 +1,9 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { readMigrationFiles } from "drizzle-orm/migrator";
 import { describe, expect, it } from "vitest";
 
-// The migrations folder holds one generated baseline and one custom file with
-// what drizzle-kit cannot express. Everything else belongs in the schema code,
-// where `drizzle-kit generate` sees it.
 const folder = new URL("../../drizzle/", import.meta.url);
-
-interface Journal {
-  entries: { idx: number; tag: string; when: number }[];
-}
-
-const journal = JSON.parse(readFileSync(new URL("meta/_journal.json", folder), "utf8")) as Journal;
 
 interface Scanned {
   /** The text with comments removed, whitespace collapsed and each dollar-quoted body as `<body>`. */
@@ -217,11 +210,41 @@ function refusals(sql: string): string[] {
 }
 
 describe("migration files", () => {
-  it("are one generated baseline and one custom file", () => {
-    expect(journal.entries.map((e) => e.tag)).toEqual(["0000_baseline", "0001_database_objects"]);
+  const migrations = readMigrationFiles({ migrationsFolder: fileURLToPath(folder) });
+
+  it("lists the baseline and the incremental federation migration in order", () => {
+    const journal = JSON.parse(readFileSync(new URL("meta/_journal.json", folder), "utf8")) as {
+      entries: { tag: string }[];
+    };
+    expect(journal.entries.map((e) => e.tag)).toEqual([
+      "0000_baseline",
+      "0001_database_objects",
+      "0002_federation_grants",
+    ]);
   });
 
-  it("the custom migration holds only allowed statement kinds", () => {
+  it("preserves the migration hashes and timestamps shipped in 0.9.0", () => {
+    expect(migrations.slice(0, 2)).toMatchObject([
+      {
+        folderMillis: 1795534164874,
+        hash: "e8ea8d8c4eb9d35c970de6ceac58ef0347be3ac784e93e90db73b19c20552e69",
+      },
+      {
+        folderMillis: 1795534168051,
+        hash: "9d83a88b05badc472346d46287a73eb68bc7159de4b08c040e3c1f1f57192f0a",
+      },
+    ]);
+  });
+
+  it("replaces the grant function on upgrade from 0.9.0", () => {
+    const upgrade = migrations.filter((m) => m.folderMillis > 1795534168051);
+    const sql = upgrade[0]?.sql.join("--> statement-breakpoint") ?? "";
+    expect(sql).toContain('CREATE OR REPLACE FUNCTION "conditions".grant_consumer_roles()');
+    expect(sql).toContain("GRANT USAGE ON SCHEMA conditions TO openconditions_federation");
+    expect(refusals(sql)).toEqual([]);
+  });
+
+  it("the baseline custom migration holds only allowed statement kinds", () => {
     const raw = readFileSync(new URL("0001_database_objects.sql", folder), "utf8");
     expect(raw.split("--> statement-breakpoint").length).toBeGreaterThan(1);
     expect(refusals(raw)).toEqual([]);
