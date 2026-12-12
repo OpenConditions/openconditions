@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CHECK_MIN_RETRY_MS,
   DEADLINE_MS,
+  formatResult,
   type Instance,
   installSettings,
   RETRY_MS,
@@ -24,6 +25,9 @@ const SITE_DOMAINS = [
 
 interface FakeOptions {
   emptyDomains?: string[];
+  unlistedDomain?: string;
+  borderHealthy?: boolean;
+  borderSearchStatus?: number;
   removed?: boolean;
   compose?: Record<string, unknown>;
   /**
@@ -151,13 +155,20 @@ function fakeInstance(options: FakeOptions = {}): FakeInstance {
         return reply(200, featureCollection(reported ? [feed, crowd] : [feed]));
       }
       if (url.pathname === "/api/integrations/data-source") {
-        return reply(200, { sources: SITE_DOMAINS.map((id) => ({ id, name: id })) });
+        return reply(200, {
+          sources: SITE_DOMAINS.filter((id) => id !== options.unlistedDomain).map((id) => ({
+            id,
+            name: id,
+          })),
+        });
       }
       const search = /^\/api\/integrations\/data-source\/([a-z-]+)\/search$/.exec(url.pathname);
       if (search?.[1]) {
         for (const side of ["west", "south", "east", "north"]) {
           if (!url.searchParams.has(side)) return reply(400, { error: "Invalid bbox coordinates" });
         }
+        if (search[1] === "border-crossings" && options.borderSearchStatus)
+          return reply(options.borderSearchStatus, { data: [] });
         const empty = options.emptyDomains?.includes(search[1]);
         return reply(200, { data: empty ? [] : [{ id: `${search[1]}-1` }] });
       }
@@ -180,6 +191,8 @@ function fakeInstance(options: FakeOptions = {}): FakeInstance {
     },
     adminGet(path) {
       const url = new URL(path, "https://omx.test");
+      if (url.pathname === "/api/integrations/openconditions/border-waits/status")
+        return reply(200, { healthy: options.borderHealthy });
       if (url.pathname === "/api/admin/services") {
         const service = (id: string, status: string, health: string) => ({ id, status, health });
         const registered = options.registeredStatus ?? "not-running";
@@ -233,6 +246,39 @@ const resultOf = async (id: number, options: FakeOptions, phase: "install" | "re
   (await runChecks(fakeInstance(options), phase)).find((r) => r.id === id);
 
 describe("runChecks", () => {
+  const emptyBorder = { emptyDomains: ["border-crossings"], borderHealthy: true };
+
+  it("notes an empty border search after a successful poll", async () => {
+    const result = await resultOf(4, emptyBorder, "install");
+    expect(formatResult(result!)).toContain("ok 4 site domains served: border-crossings empty");
+    expect(result?.ok).toBe(true);
+  });
+
+  it("fails an empty border search when the feed failed", async () => {
+    expect(await resultOf(4, { ...emptyBorder, borderHealthy: false }, "install")).toMatchObject({
+      ok: false,
+      detail: expect.stringContaining("pl-granica-waits"),
+    });
+  });
+
+  it("requires the border domain to be listed even with a healthy feed", async () => {
+    expect(
+      await resultOf(4, { ...emptyBorder, unlistedDomain: "border-crossings" }, "install"),
+    ).toMatchObject({
+      ok: false,
+      detail: "border-crossings is not listed",
+    });
+  });
+
+  it("requires a successful border search even with a healthy feed", async () => {
+    expect(await resultOf(4, { ...emptyBorder, borderSearchStatus: 503 }, "install")).toMatchObject(
+      {
+        ok: false,
+        detail: "border-crossings search answered 503",
+      },
+    );
+  });
+
   it("fails the run when one domain returns no record", async () => {
     const results = await runChecks(fakeInstance({ emptyDomains: ["parking"] }), "install");
     expect(results.find((r) => r.id === 4)).toMatchObject({

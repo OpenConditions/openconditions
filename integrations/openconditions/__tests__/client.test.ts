@@ -1,7 +1,9 @@
 import {
   createMockIntegrationContext,
+  createRecordingReply,
   fakeHttpClient,
   httpStatus,
+  routeRequest,
 } from "@openmapx/integration-sdk/testing";
 import { assert, describe, expect, test, vi } from "vitest";
 import { createOpenConditionsClient } from "../src/backend/client.js";
@@ -23,6 +25,43 @@ describe("setup", () => {
     expect(ctx.registered.dataSourceLists).toEqual([]);
     expect(ctx.registered.healthChecks).toEqual([]);
   });
+
+  const lastSuccessAt = "2026-12-12T00:00:00Z";
+  test.each([
+    [{ lastSuccessAt, lastOutcome: "complete_empty" }, true],
+    [{ lastSuccessAt, lastOutcome: "failed", lastError: "parse error" }, false],
+    [{ lastSuccessAt, lastError: "fetch error" }, false],
+    [{ lastSuccessAt, lastOutcome: "partial" }, false],
+    [{}, false],
+  ] as const)(
+    "returns only the authenticated border poll verdict for %j",
+    async (poll, healthy) => {
+      const http = fakeHttpClient({
+        "/sources": sourcesAnswer,
+        "/feeds/status": {
+          feeds: [
+            { id: "another-feed", lastSuccessAt },
+            { id: "pl-granica-waits", ...poll },
+          ],
+        },
+      });
+      const ctx = createMockIntegrationContext({
+        id: "openconditions",
+        http,
+        requiredServices: { "openconditions-ingest": INGEST_URL },
+      });
+      await setup(ctx);
+      const route = ctx.registered.routes.find(
+        (r) => r.method === "GET" && r.path === "/border-waits/status",
+      );
+      assert.exists(route);
+      expect(route.options?.requireAuth).toBe(true);
+      const { reply, result } = createRecordingReply();
+      await route.handler(routeRequest(), reply);
+      expect(result.status).toBe(200);
+      expect(result.body).toEqual({ healthy });
+    },
+  );
 
   test("reads the ingest service the registry resolved, with the operator token", async () => {
     const http = fakeHttpClient({ "/sources": sourcesAnswer });

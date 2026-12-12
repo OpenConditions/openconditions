@@ -20,7 +20,7 @@
   ],
   "requires": [{ "service": "openconditions-ingest" }],
   "healthCheck": { "type": "custom" },
-  "backend": { "entry": "dist/backend/index.mjs", "routes": false },
+  "backend": { "entry": "dist/backend/index.mjs", "routes": true },
   "runtimeDataSources": true,
   "configSchema": {
     "type": "object",

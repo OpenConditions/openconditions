@@ -29,7 +29,7 @@ import { createBorderCrossingProvider } from "./border/provider.js";
 import { createCameraProvider } from "./cameras/provider.js";
 import { createChargingSiteProvider } from "./charging/provider.js";
 import { createOpenConditionsClient } from "./client.js";
-import { createSiteEvidenceReader } from "./evidence/read.js";
+import { createSiteEvidenceReader, type RawOperationalStatus } from "./evidence/read.js";
 import { createFuelStationProvider } from "./fuel/provider.js";
 import { createHazardsProvider } from "./hazards/provider.js";
 import { createParkingSiteProvider } from "./parking/provider.js";
@@ -68,6 +68,33 @@ export async function setup(ctx: IntegrationContext): Promise<void> {
       };
     }
   });
+
+  // Border crossings have no host operational evidence. Expose only the poll
+  // verdict, never the operator's feed catalogue or upstream diagnostics.
+  ctx.registerRoute(
+    "GET",
+    "/border-waits/status",
+    async (_req, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      try {
+        const status = await client.get<RawOperationalStatus>("/feeds/status");
+        const feed = status.feeds?.find((row) => row.id === "pl-granica-waits");
+        const healthy =
+          typeof feed?.lastSuccessAt === "string" &&
+          Number.isFinite(Date.parse(feed.lastSuccessAt)) &&
+          !feed.lastError &&
+          (feed.consecutiveFailures ?? 0) === 0 &&
+          (feed.lastOutcome === undefined ||
+            feed.lastOutcome === "complete_empty" ||
+            feed.lastOutcome === "changed" ||
+            feed.lastOutcome === "validated_unchanged");
+        reply.send({ healthy });
+      } catch {
+        reply.status(503).send({ healthy: false });
+      }
+    },
+    { requireAuth: true, rateLimitTier: "expensive" },
+  );
 
   const sources = createLiveSources();
   const scopes = createSourceScopes();

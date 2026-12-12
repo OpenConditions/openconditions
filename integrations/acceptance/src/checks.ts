@@ -53,6 +53,11 @@ export interface CheckResult {
   detail?: string;
 }
 
+export function formatResult(result: CheckResult): string {
+  const detail = result.detail ? `: ${result.detail}` : "";
+  return `${result.ok ? "ok" : "not ok"} ${result.id} ${result.name}${detail}`;
+}
+
 /**
  * How long the checks of a run may keep retrying, counted from its start: the
  * first poll of a feed can take minutes after an install.
@@ -86,7 +91,7 @@ const GRANTED_NETWORKS = new Set([
 const COMMUNITY_NETWORK_PREFIX = "openmapx-community-";
 const SEGMENT_FLOW_TILE = "/martin/segment_flow/6/36/18";
 
-type Outcome = { ok: true } | { ok: false; detail: string };
+type Outcome = { ok: true; detail?: string } | { ok: false; detail: string };
 
 interface Check {
   id: number;
@@ -216,6 +221,7 @@ function siteDomainsServed(instance: Instance): Check {
       if (res.status !== 200) return fail(`/api/integrations/data-source answered ${res.status}`);
       const listed = new Set(list(record(res.body)?.sources).map((source) => record(source)?.id));
       const problems: string[] = [];
+      let success = pass;
       for (const [domain, { box }] of Object.entries(SITE_DOMAINS)) {
         if (!listed.has(domain)) {
           problems.push(`${domain} is not listed`);
@@ -225,10 +231,25 @@ function siteDomainsServed(instance: Instance): Check {
           `/api/integrations/data-source/${domain}/search?${boxQuery(box)}`,
         );
         if (search.status !== 200) problems.push(`${domain} search answered ${search.status}`);
-        else if (list(record(search.body)?.data).length === 0)
-          problems.push(`no record for ${domain}`);
+        else {
+          const data = record(search.body)?.data;
+          if (Array.isArray(data) && data.length > 0) continue;
+          if (domain !== "border-crossings" || !Array.isArray(data)) {
+            problems.push(`no record for ${domain}`);
+            continue;
+          }
+          const status = await instance.adminGet(
+            "/api/integrations/openconditions/border-waits/status",
+          );
+          if (status.status === 200 && record(status.body)?.healthy === true)
+            success = {
+              ok: true,
+              detail: `${domain} empty after a successful pl-granica-waits poll`,
+            };
+          else problems.push(`${domain} empty without a successful pl-granica-waits poll`);
+        }
       }
-      return outcomeOf(problems);
+      return problems.length ? outcomeOf(problems) : success;
     },
   };
 }
@@ -559,11 +580,7 @@ export async function runChecks(instance: Instance, phase: Phase): Promise<Check
       await instance.sleep(RETRY_MS);
       outcome = await attempt(check);
     }
-    results.push(
-      outcome.ok
-        ? { id: check.id, name: check.name, ok: true }
-        : { id: check.id, name: check.name, ok: false, detail: outcome.detail },
-    );
+    results.push({ id: check.id, name: check.name, ...outcome });
   }
   return results;
 }
