@@ -1,7 +1,7 @@
 {
   "id": "openconditions-ingest",
   "name": "OpenConditions Ingest",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "platform": "1.0",
   "description": "Fetches open road-condition, fuel-price, parking and EV-charging feeds (NDW, Autobahn, Digitraffic, DriveBC, WZDx, Tankerkoenig, ParkAPI, BNetzA, OCPI and DATEX II charging publishers, and others), normalises them to the canonical model, and writes them to the shared PostGIS `conditions` schema for OpenMapX to read. Also serves public, rate-limited emitter feeds (GeoJSON, TraFF, DATEX II, GTFS-RT, JSON-LD, Valhalla exclusions, SSE).",
   "author": "OpenConditions",
@@ -11,7 +11,7 @@
   "quality": "community",
   "container": {
     "image": "ghcr.io/openconditions/ingest",
-    "tag": "0.9.0",
+    "tag": "0.10.0",
     "expose": [
       4100
     ],
@@ -43,7 +43,7 @@
       "retries": 5,
       "startPeriod": "30s"
     },
-    "digest": "sha256:58f4e937f60a48a43ee749f18913e2ec970e008c5bca42a628978eac29d82195"
+    "digest": "sha256:7ac9fb590fcaeaa1fcc4dbf5c3e441121e7d67eee1ba2f9b5a0667dfac058677"
   },
   "volumes": [
     {

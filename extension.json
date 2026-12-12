@@ -1,7 +1,7 @@
 {
   "id": "openconditions",
   "name": "OpenConditions: Road & Traffic Conditions",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "platform": "1.0",
   "webPlatform": "1.0",
   "description": "Road and traffic conditions as data: ingests public feeds (DATEX II, OpenLR, Open511, WZDx and others) into PostGIS and serves OpenMapX's road-conditions, fuel, parking, charging, camera, message-sign, road-weather, service-vehicle, border-crossing and hazard providers, live traffic for routing, and crowd reports with their map UI.",
@@ -11,23 +11,23 @@
   "services": [
     {
       "repo": "https://github.com/OpenConditions/openconditions",
-      "ref": "v0.9.0",
+      "ref": "v0.10.0",
       "service": "openconditions-ingest"
     },
     {
       "repo": "https://github.com/OpenConditions/openconditions",
-      "ref": "v0.9.0",
+      "ref": "v0.10.0",
       "service": "openconditions-contributions-api"
     },
     {
       "repo": "https://github.com/OpenConditions/openconditions",
-      "ref": "v0.9.0",
+      "ref": "v0.10.0",
       "service": "openconditions-ingest-heavy",
       "optional": true
     },
     {
       "repo": "https://github.com/OpenConditions/openconditions",
-      "ref": "v0.9.0",
+      "ref": "v0.10.0",
       "service": "openconditions-federation",
       "optional": true
     }
@@ -35,12 +35,12 @@
   "integrations": [
     {
       "id": "openconditions",
-      "artifact": "https://github.com/OpenConditions/openconditions/releases/download/v0.9.0/openconditions.integration.tar.gz",
-      "sha256": "30c3a75e53a6b7ead4b93df1e2a458f2d2ac77b20a5dea79f284b02922d2e6bb"
+      "artifact": "https://github.com/OpenConditions/openconditions/releases/download/v0.10.0/openconditions.integration.tar.gz",
+      "sha256": "c6b8a2be1a020c069266778346454f87d78774d887fa549c6218302dc7c1c95d"
     },
     {
       "id": "crowd-reports",
-      "artifact": "https://github.com/OpenConditions/openconditions/releases/download/v0.9.0/crowd-reports.integration.tar.gz",
+      "artifact": "https://github.com/OpenConditions/openconditions/releases/download/v0.10.0/crowd-reports.integration.tar.gz",
       "sha256": "d11dfbc04af14f7c0cabf1bc03df05df6084af43563eeebb0655a9ed3809ee90"
     }
   ],
