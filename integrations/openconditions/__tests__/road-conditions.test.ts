@@ -590,6 +590,31 @@ describe("road-conditions provider", () => {
     }
   });
 
+  it("maps a declared-only blocked segment to stationary without inventing a speed", async () => {
+    const road = provider({
+      sources: listed(feed.sourceId),
+      serve: () => ({
+        features: [
+          {
+            geometry: flowFc.features[0]!.geometry,
+            properties: {
+              segment_id: "blocked:f",
+              los: "blocked",
+              confidence: "measured",
+              lineage_version: 1,
+              field_contributors: { geometry: [graph], los: [feed], confidence: [feed] },
+              field_lineage_complete: { geometry: true, los: true, confidence: true },
+            },
+          },
+        ],
+      }),
+    });
+    const [segment] = await road.getFlow([4, 51, 6, 53]);
+    expect(segment).toMatchObject({ id: "blocked:f", los: "stationary", confidence: "measured" });
+    expect(segment?.currentSpeedKph).toBeUndefined();
+    expect(segment?.speedRatio).toBeUndefined();
+  });
+
   it("getFlow fetches /segments.geojson at the ingest service with the bbox as a comma-joined param", async () => {
     const fakeFc = flowFc;
     let capturedUrl = "";

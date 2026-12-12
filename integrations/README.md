@@ -8,6 +8,10 @@ This directory is a separate pnpm workspace for the OpenMapX integrations that O
 - [`crowd-reports`](crowd-reports/) — Backend relay and browser UI integration for reporting live road conditions from the map and confirm-on-approach voting while navigating. Licensed under `AGPL-3.0-or-later`.
 - [`acceptance`](acceptance/) — The acceptance program released beside the archives. Run against an OpenMapX instance after installing the extension, it checks that the integrations, services, domains, crowd reports, live traffic and network isolation work (`--phase install|reinstall|removed`); `--settings` prints the extension settings its checks need.
 
+## Road flow
+
+The road provider checks each fused segment against the current source list. It withholds a reading if any selected value lacks complete credits or names an unlisted feed. Catalogue children use their parent’s credit. OpenStreetMap can supply the geometry and free-flow baseline. The adapter reports a declared `blocked` road as `stationary`, the most severe level in the OpenMapX SDK, even when the sensor supplies no speed.
+
 ## Acquiring the pinned OpenMapX SDK and CLI
 
 The workspace installs `@openmapx/*` packages from tarballs packed from the pinned OpenMapX commit in [`scripts/openmapx-product-contracts.json`](../scripts/openmapx-product-contracts.json) and placed in `integrations/.sdk/` (gitignored):
