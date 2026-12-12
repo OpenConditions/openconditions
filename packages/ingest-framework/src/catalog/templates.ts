@@ -11,6 +11,7 @@ import {
   type FeedCredentialName,
   feedCredentialNames,
   resolveCredential,
+  resolveSettingValue,
 } from "./credentials.js";
 import type { CatalogFeed, FeedEndpoint } from "./types.js";
 
@@ -35,7 +36,9 @@ function templateNames(feed: CatalogFeed): Map<CredentialRef, FeedCredentialName
 }
 
 function credentialValue(name: FeedCredentialName, env: Env): string | undefined {
-  return resolveCredential(env, name.env) ?? name.default;
+  return name.setting
+    ? resolveSettingValue(name.ref, env, name.default)
+    : (resolveCredential(env, name.env) ?? name.default);
 }
 
 /**
@@ -101,7 +104,7 @@ function settingBase(value: string, path: string): string {
 /**
  * A setting's value joined to the path a reader appends: a base URL, with or
  * without a trailing slash, or the full URL it would make. The one rule for
- * `${@overpass.url}/api/interpreter` in a template and for a reader that is no
+ * `${@overpass.urls}/api/interpreter` in a template and for a reader that is no
  * feed (the road-graph import).
  */
 export function settingUrl(value: string, path: string): string {

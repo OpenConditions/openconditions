@@ -334,6 +334,65 @@ const MAX_DECOMPRESSED_BYTES = maxFeedBytes();
 
 const EMPTY_BUFFER = Buffer.alloc(0);
 
+class HttpStatusError extends Error {
+  constructor(
+    readonly status: number,
+    url: string,
+  ) {
+    super(`HTTP ${status} fetching ${url}`);
+  }
+}
+
+// Do not retry policy denials, invalid URLs or malformed responses on a public host.
+const OVERPASS_CONNECTION_ERRORS = new Set([
+  "EAI_AGAIN",
+  "ENOTFOUND",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ECONNABORTED",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENETDOWN",
+  "ETIMEDOUT",
+  "EPIPE",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
+
+function retryOverpass(error: unknown): boolean {
+  if (error instanceof HttpStatusError)
+    return error.status === 429 || (error.status >= 500 && error.status < 600);
+  if (!(error instanceof Error)) return false;
+  const cause = (error.cause ?? error) as NodeJS.ErrnoException;
+  return (
+    error.name === "TimeoutError" ||
+    error.message.startsWith("fetch timed out after ") ||
+    error.message.startsWith("No DNS records for ") ||
+    OVERPASS_CONNECTION_ERRORS.has(cause.code ?? "")
+  );
+}
+
+/** One answer per query. A refusal, egress denial or invalid answer ends the chain. */
+export async function fetchOverpass(
+  urls: readonly string[] | string,
+  fetchFn: typeof fetch,
+  init: RequestInit,
+  redact?: (s: string) => string,
+) {
+  const targets = typeof urls === "string" ? [urls] : urls;
+  for (const [index, url] of targets.entries()) {
+    try {
+      return { url, ...(await fetchOne(url, fetchFn, init, undefined, false, redact)) };
+    } catch (error) {
+      if (index === targets.length - 1 || init.signal?.aborted || !retryOverpass(error))
+        throw error;
+    }
+  }
+  throw new Error("No Overpass interpreter configured");
+}
+
 async function fetchOne(
   url: string,
   fetchFn: typeof fetch,
@@ -364,7 +423,8 @@ async function fetchOne(
     // `redact` (the feed's own secret values) runs after `redactUrl` (query
     // values) so a credential duplicated into the URL PATH — e.g. Mobilithek's
     // subscription id — is also scrubbed, not just its query-string copy.
-    throw new Error(`HTTP ${res.status} fetching ${redact(redactUrl(url))}`);
+    void res.body?.cancel().catch(() => {});
+    throw new HttpStatusError(res.status, redact(redactUrl(url)));
   }
   const arrayBuf = await responseBytes(res, init?.signal);
   const raw = Buffer.from(arrayBuf);
@@ -1751,6 +1811,26 @@ async function fetchRole(
   }
 
   const urls = endpointUrls();
+
+  // The expanded Overpass URLs are alternatives, never independent partitions.
+  if (endpoint.expand === "@overpass.urls") {
+    const { url, buffer, payload } = await fetchOverpass(
+      urls,
+      fetchFn,
+      requestInit(feed, role, env, cell, at) ?? {},
+      redact,
+    );
+    return {
+      status: "fetched",
+      accept: () => {},
+      bodyFreshness: "acquired",
+      buffers: [buffer],
+      urls: [url],
+      payloads: [payload],
+      validatedAtNetwork: true,
+      partitions: { succeeded: 1, failed: 0, total: 1 },
+    };
+  }
 
   // `fanout: "tolerant"` opts a large multi-URL fan-out (one URL per site or
   // region) into the same per-URL tolerant fetcher the catalog path uses,

@@ -22,7 +22,7 @@ import { buildDailyArchive } from "./pipeline/archive-build.js";
 import { deriveBaselines } from "./pipeline/baseline-derive.js";
 import { drainBindingQueue as defaultDrainBindingQueue } from "./pipeline/bind-records.js";
 import { updateFintrafficNativeBaselines } from "./pipeline/fintraffic-native.js";
-import { overpassInterpreterUrl } from "./pipeline/osm-import.js";
+import { overpassInterpreterUrls } from "./pipeline/osm-import.js";
 import { resolveOsmMaxspeed } from "./pipeline/osm-maxspeed.js";
 import { createParseGate } from "./pipeline/parse-gate.js";
 import { createParseProcess } from "./pipeline/parse-process.js";
@@ -580,8 +580,8 @@ export function startScheduler(
   // Same egress-guarded dispatcher the per-feed jobs use, reused for the
   // low-frequency Fintraffic native-baseline refresh below.
   const guarded = guardedFetch(undiciFetch as unknown as typeof fetch, guardOptionsFromEnv());
-  // The Overpass the OpenStreetMap feeds query, read from the same setting.
-  const overpassUrl = overpassInterpreterUrl(catalog.credentials);
+  // Use the same interpreters as the on-demand OpenStreetMap feeds.
+  const overpassUrl = overpassInterpreterUrls(catalog.credentials);
 
   // Fuses the latest site readings onto the segment spine. Expired and
   // orphaned records are swept by the record jobs.

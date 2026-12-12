@@ -23,11 +23,15 @@ export function requestsPerCell(feed: CatalogFeed): number {
  * readers, in one process or several, never spend the same token. A refused
  * take changes nothing; the bucket refills from the last take.
  */
-export async function takeCellTokens(sql: Sql, feed: CatalogFeed, now: Date): Promise<boolean> {
+export async function takeCellTokens(
+  sql: Sql,
+  feed: CatalogFeed,
+  now: Date,
+  n = requestsPerCell(feed),
+): Promise<boolean> {
   const perMinute = feed.requestLimits?.perMinute ?? null;
   const perDay = feed.requestLimits?.perDay ?? null;
   if (perMinute === null && perDay === null) return true;
-  const n = requestsPerCell(feed);
   // The tokens the bucket holds at `now`, before this take.
   const refilled = sql`LEAST(${perMinute}::float8, q.tokens::float8
     + GREATEST(0, extract(epoch FROM EXCLUDED.refilled_at - q.refilled_at)::float8)
