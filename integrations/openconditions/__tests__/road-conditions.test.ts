@@ -558,6 +558,38 @@ describe("road-conditions provider", () => {
     ]);
   });
 
+  it("withholds a retained speed after its catalogue parent leaves the accepted list", async () => {
+    const sources = listed("de-bw-autobahn-flow");
+    const road = provider({ sources, serve: () => flowFc });
+    expect((await road.getFlow([4, 51, 6, 53])).map((s) => s.id)).toEqual(["500:f", "700:f"]);
+    sources.update([]);
+    expect((await road.getFlow([4, 51, 6, 53])).map((s) => s.id)).toEqual(["700:f"]);
+  });
+
+  it("withholds readings with missing, incomplete, graph-only or mixed unlisted speed credits", async () => {
+    const sources = listed("de-bw-autobahn-flow");
+    const measured = flowFc.features[0]!;
+    const fields = measured.properties.field_contributors!;
+    for (const [speed, complete] of [
+      [undefined, true],
+      [[], true],
+      [[graph], true],
+      [[feed, { sourceId: "removed", name: "Removed" }], true],
+      [[feed], false],
+    ] as const) {
+      const properties = {
+        ...measured.properties,
+        field_contributors: { ...fields, speed },
+        field_lineage_complete: { ...measured.properties.field_lineage_complete, speed: complete },
+      };
+      const road = provider({
+        sources,
+        serve: () => ({ features: [{ ...measured, properties }] }),
+      });
+      expect(await road.getFlow([4, 51, 6, 53])).toEqual([]);
+    }
+  });
+
   it("getFlow fetches /segments.geojson at the ingest service with the bbox as a comma-joined param", async () => {
     const fakeFc = flowFc;
     let capturedUrl = "";
@@ -995,6 +1027,9 @@ describe("situationToRoadConditionEvent", () => {
   });
 });
 
+// Captured credits use the catalogue parent ID for child feeds.
+const feed = { sourceId: "de-bw-autobahn-flow", name: "Autobahn" };
+const graph = { sourceId: "openstreetmap", name: "OpenStreetMap" };
 const flowFc = {
   type: "FeatureCollection",
   features: [
@@ -1015,6 +1050,23 @@ const flowFc = {
         speed_ratio: 0.5,
         los: "heavy",
         confidence: "measured",
+        lineage_version: 1,
+        field_contributors: {
+          speed: [feed],
+          freeFlow: [graph],
+          ratio: [feed, graph],
+          los: [feed, graph],
+          confidence: [feed],
+          geometry: [graph],
+        },
+        field_lineage_complete: {
+          speed: true,
+          freeFlow: true,
+          ratio: true,
+          los: true,
+          confidence: true,
+          geometry: true,
+        },
         current_kph: 50,
         free_flow_kph: 100,
         observed_at: "2026-07-01T00:00:00.000Z",
