@@ -61,15 +61,14 @@
     "database": {
       "roles": [
         {
-          "name": "openconditions_ingest",
+          "name": "openconditions_federation",
           "privileges": [
-            "create-schema:conditions"
+            "use-schema:conditions"
           ]
         }
       ]
     }
   },
-  "ownsSchema": "conditions",
   "ui": {
     "category": "data"
   },

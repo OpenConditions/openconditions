@@ -35,10 +35,8 @@ export function resolveMigrationsFolder(): string {
 }
 
 /**
- * Applies all pending migrations in `packages/core/drizzle/` (a baseline
- * drizzle-kit generates from the schema code, and a custom file with what it
- * cannot express; see docs/database-migrations.md) to the database. Applied
- * migrations are tracked in `conditions.__drizzle_migrations`, inside the
+ * Applies all pending migrations in `packages/core/drizzle/` (see
+ * docs/database-migrations.md). Applied migrations are tracked in `conditions.__drizzle_migrations`, inside the
  * schema they describe: the history stays apart from another Drizzle
  * project's in a shared database (OpenMapX keeps its own in `drizzle`), the
  * role that owns `conditions` needs no other schema, and dropping `conditions`
@@ -58,8 +56,8 @@ export function resolveMigrationsFolder(): string {
  * applied without issuing `CREATE SCHEMA IF NOT EXISTS`, so a role that owns a
  * pre-created `conditions` schema needs no `CREATE` privilege on the database.
  *
- * After the migrations it grants the roles of OpenMapX's traffic tile and the
- * contributions service what they use ({@link grantConsumerRoles}), so a role
+ * After the migrations it grants the roles of OpenMapX's traffic tile, contributions
+ * and federation what they use ({@link grantConsumerRoles}), so a role
  * created after the first migrate gets its grants at the next start.
  */
 export async function runMigrations(connectionString: string): Promise<void> {
@@ -143,8 +141,8 @@ export async function runMigrations(connectionString: string): Promise<void> {
 /**
  * Runs `conditions.grant_consumer_roles()`, which grants each consumer role
  * that exists exactly what it uses; re-granting changes nothing. A grant
- * rewrites catalog rows another session of the same role (the federation
- * service maintaining partitions) may be updating at that moment, which
+ * rewrites catalog rows another session of the same role (another ingest
+ * process maintaining partitions) may be updating at that moment, which
  * PostgreSQL refuses with "tuple concurrently updated"; that is tried once
  * more.
  */

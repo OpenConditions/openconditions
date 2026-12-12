@@ -45,6 +45,10 @@ const FIRST_SOURCES_WAIT_MS = 3_000;
 /** How long the custom health check waits for the ingest service's `/status` endpoint. */
 const HEALTH_CHECK_TIMEOUT_MS = 5_000;
 
+function timestamp(value: unknown): number {
+  return typeof value === "string" ? Date.parse(value) : Number.NaN;
+}
+
 export async function setup(ctx: IntegrationContext): Promise<void> {
   const service = ctx.getRequiredService("openconditions-ingest");
   if (!service) return;
@@ -79,15 +83,27 @@ export async function setup(ctx: IntegrationContext): Promise<void> {
       try {
         const status = await client.get<RawOperationalStatus>("/feeds/status");
         const feed = status.feeds?.find((row) => row.id === "pl-granica-waits");
+        const collected = timestamp(status.collectedAt);
+        const success = timestamp(feed?.lastSuccessAt);
+        const window = feed?.freshnessWindowSec;
+        // Only the in-memory status lacks durable poll evidence.
+        const fresh =
+          feed?.freshnessDeadline === undefined &&
+          feed?.lastOutcome === undefined &&
+          feed?.publicationRevision === undefined
+            ? typeof window === "number" &&
+              Number.isSafeInteger(window) &&
+              window > 0 &&
+              collected - success < window * 1000
+            : collected < timestamp(feed?.freshnessDeadline) &&
+              (feed?.lastOutcome === "complete_empty" ||
+                feed?.lastOutcome === "changed" ||
+                feed?.lastOutcome === "validated_unchanged");
         const healthy =
-          typeof feed?.lastSuccessAt === "string" &&
-          Number.isFinite(Date.parse(feed.lastSuccessAt)) &&
-          !feed.lastError &&
-          (feed.consecutiveFailures ?? 0) === 0 &&
-          (feed.lastOutcome === undefined ||
-            feed.lastOutcome === "complete_empty" ||
-            feed.lastOutcome === "changed" ||
-            feed.lastOutcome === "validated_unchanged");
+          success <= collected &&
+          fresh &&
+          !feed?.lastError &&
+          (feed?.consecutiveFailures ?? 0) === 0;
         reply.send({ healthy });
       } catch {
         reply.status(503).send({ healthy: false });

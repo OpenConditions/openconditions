@@ -24,6 +24,8 @@ const SITE_DOMAINS = [
 ];
 
 interface FakeOptions {
+  missingRecord?: boolean;
+  staleCrowdReads?: number;
   emptyDomains?: string[];
   unlistedDomain?: string;
   borderHealthy?: boolean;
@@ -103,6 +105,7 @@ type FakeInstance = Instance & { posted: unknown[]; sleeps: number; tileReads: s
 function fakeInstance(options: FakeOptions = {}): FakeInstance {
   const posted: unknown[] = [];
   let reported = false;
+  let crowdReads = 0;
   let clock = START;
   let jobReads = 0;
   const trafficJobs = (options.trafficJobs ?? [{}]).map((job, index) => ({
@@ -152,6 +155,15 @@ function fakeInstance(options: FakeOptions = {}): FakeInstance {
         if (!url.searchParams.get("bbox")) return reply(400, { error: "bbox required" });
         const feed = { type: "Feature", id: "fi-1", properties: { origin: "feed" } };
         const crowd = { type: "Feature", id: "crowd-1", properties: { origin: "crowd" } };
+        if (reported && crowdReads++ < (options.staleCrowdReads ?? 0)) {
+          return reply(
+            200,
+            featureCollection([
+              { ...crowd, id: "old" },
+              { ...crowd, properties: { origin: "feed" } },
+            ]),
+          );
+        }
         return reply(200, featureCollection(reported ? [feed, crowd] : [feed]));
       }
       if (url.pathname === "/api/integrations/data-source") {
@@ -234,6 +246,7 @@ function fakeInstance(options: FakeOptions = {}): FakeInstance {
         if (!report?.signature || reportingGrant === undefined)
           return reply(400, { error: "unsigned" });
         reported = true;
+        if (options.missingRecord) return reply(200, {});
         return reply(201, { record: { class: "situation", id: "crowd-1" }, evidenceState: null });
       }
       return reply(404, { error: "Not found" });
@@ -291,6 +304,28 @@ describe("runChecks", () => {
     const results = await runChecks(fakeInstance(), "install");
     expect(results.filter((r) => !r.ok)).toEqual([]);
     expect(results.map((r) => r.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
+  it("rejects a successful submission without a record id without posting twice", async () => {
+    const instance = fakeInstance({ missingRecord: true });
+    expect((await runChecks(instance, "reinstall")).find((r) => r.id === 6)?.ok).toBe(false);
+    expect(instance.posted).toHaveLength(2);
+  });
+
+  it("rejects a retained crowd feature and a matching feed id on reinstall", async () => {
+    expect((await resultOf(6, { staleCrowdReads: Infinity }, "reinstall"))?.ok).toBe(false);
+  });
+
+  it("retries reads for the submitted id and separates the two phase locations", async () => {
+    const install = fakeInstance();
+    const reinstall = fakeInstance({ staleCrowdReads: 1 });
+    await runChecks(install, "install");
+    expect((await runChecks(reinstall, "reinstall")).find((r) => r.id === 6)?.ok).toBe(true);
+    expect(reinstall.sleeps).toBeGreaterThan(install.sleeps);
+    expect(reinstall.posted).toHaveLength(2);
+    const geometry = (instance: FakeInstance) =>
+      (instance.posted[1] as { report: { claim: { geometry: unknown } } }).report.claim.geometry;
+    expect(geometry(reinstall)).not.toEqual(geometry(install));
   });
 
   it("enrols, then sends one signed report", async () => {
