@@ -4,6 +4,8 @@ import {
 } from "@openmapx/integration-sdk/attribution";
 import type { RoadFlowSegment } from "@openmapx/integration-sdk/road";
 
+import type { LiveSources } from "../sources.js";
+
 type Rec = Record<string, unknown>;
 
 const LOS_VALUES: readonly RoadFlowSegment["los"][] = [
@@ -11,6 +13,7 @@ const LOS_VALUES: readonly RoadFlowSegment["los"][] = [
   "heavy",
   "queuing",
   "stationary",
+  "blocked",
   "unknown",
 ];
 const CONFIDENCE_VALUES: readonly RoadFlowSegment["confidence"][] = [
@@ -69,6 +72,32 @@ function asDerived(fields: FieldContributors | undefined): FieldContributors | u
   );
 }
 
+// A fused row shares its observation time across inputs. Withhold the row
+// if any selected value lacks complete credits. Catalogue children already
+// carry their parent ID in the receipt. OSM alone can supply a baseline.
+function listedFlow(p: Rec, fields: FieldContributors | undefined, sources: LiveSources): boolean {
+  const complete = obj(p["field_lineage_complete"]);
+  for (const [property, field] of [
+    ["current_kph", "speed"],
+    ["free_flow_kph", "freeFlow"],
+    ["speed_ratio", "ratio"],
+    ["los", "los"],
+    ["confidence", "confidence"],
+  ] as const) {
+    if (p[property] == null || (field === "los" && p[property] === "unknown")) continue;
+    const credits = fields?.[field];
+    if (p["lineage_version"] !== 1 || complete?.[field] !== true || !credits?.length) return false;
+    let feed = false;
+    for (const { sourceId } of credits) {
+      if (sourceId === "openstreetmap") continue;
+      if (!sources.has(sourceId)) return false;
+      feed = true;
+    }
+    if (!feed && field !== "freeFlow") return false;
+  }
+  return true;
+}
+
 /**
  * Maps one OpenConditions `/segments.geojson` feature to a `RoadFlowSegment`.
  * A base segment with no fused speed yet arrives with no speed properties at
@@ -77,7 +106,11 @@ function asDerived(fields: FieldContributors | undefined): FieldContributors | u
  * required on `RoadFlowSegment`, so this is the single place that invents that
  * default.
  */
-function featureToRoadFlowSegment(feature: Rec, providerId: string): RoadFlowSegment | null {
+function featureToRoadFlowSegment(
+  feature: Rec,
+  providerId: string,
+  sources: LiveSources,
+): RoadFlowSegment | null {
   const geometry = obj(feature["geometry"]);
   const p = obj(feature["properties"]) ?? {};
   const id = str(p["segment_id"]);
@@ -85,11 +118,11 @@ function featureToRoadFlowSegment(feature: Rec, providerId: string): RoadFlowSeg
     return null;
   }
 
+  const fields = readCapturedFieldContributors(p["field_contributors"]);
+  if (!listedFlow(p, fields, sources)) return null;
   return {
     id,
-    ...(p["field_contributors"] === undefined
-      ? {}
-      : { fieldContributors: asDerived(readCapturedFieldContributors(p["field_contributors"])) }),
+    ...(p["field_contributors"] === undefined ? {} : { fieldContributors: asDerived(fields) }),
     geometry: geometry as unknown as RoadFlowSegment["geometry"],
     ...(num(p["current_kph"]) !== undefined ? { currentSpeedKph: num(p["current_kph"]) } : {}),
     ...(num(p["free_flow_kph"]) !== undefined ? { freeFlowSpeedKph: num(p["free_flow_kph"]) } : {}),
@@ -111,12 +144,13 @@ function featureToRoadFlowSegment(feature: Rec, providerId: string): RoadFlowSeg
 export function featureCollectionToRoadFlowSegments(
   body: unknown,
   providerId: string,
+  sources: LiveSources,
 ): RoadFlowSegment[] {
   const features = obj(body)?.["features"];
   if (!Array.isArray(features)) throw new Error("Malformed flow collection");
   return features.flatMap((feature) => {
     const record = obj(feature);
-    const segment = record ? featureToRoadFlowSegment(record, providerId) : null;
+    const segment = record ? featureToRoadFlowSegment(record, providerId, sources) : null;
     return segment ? [segment] : [];
   });
 }

@@ -141,6 +141,30 @@ describe("ensureJournalEpoch", () => {
     expect((await subscriptions())[0]!.cursor).toBe("0.0");
   });
 
+  it("carries a deletion committed while a requested reset waits for the writer", async () => {
+    await sql`DELETE FROM conditions.federation_journal`;
+    let reset: ReturnType<typeof ensureJournalEpoch> | undefined;
+    await sql.begin(async (tx) => {
+      await tx`
+        INSERT INTO conditions.federation_outbox
+          (operation, record_class, record_id, kind, domain, tombstone_reason, revision)
+        VALUES ('delete', 'situation', ${situationId("pending")}, 'incident', 'roads', 'rights_revoked', 4)`;
+      reset = ensureJournalEpoch(sql, { now: NOW });
+      await expect
+        .poll(async () => {
+          const [row] = await tx`
+          SELECT EXISTS (SELECT FROM pg_locks WHERE relation = 'conditions.federation_outbox'::regclass
+            AND mode = 'AccessExclusiveLock' AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS waiting`;
+          return row?.waiting;
+        })
+        .toBe(true);
+    });
+    expect(await reset).toMatchObject({ started: true, reason: "requested" });
+    expect(await sql`SELECT record_id FROM conditions.federation_outbox`).toEqual([
+      { record_id: situationId("pending") },
+    ]);
+  });
+
   it("carries the delete entries into the new epoch, where a subscriber reading from the start is served them", async () => {
     await journalSomething("carried");
     const [carried] = await sql<{ seq: string }[]>`

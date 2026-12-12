@@ -1,7 +1,7 @@
 import { formatLicensing, licensingFromDeclaration } from "@openmapx/integration-sdk/attribution";
 import type { RoadConditionsProvider } from "@openmapx/integration-sdk/road";
 import { fakeHttpClient } from "@openmapx/integration-sdk/testing";
-import { assert, describe, expect, it } from "vitest";
+import { assert, describe, expect, expectTypeOf, it } from "vitest";
 import { featureCollectionToRoadFlowSegments } from "../src/backend/road-conditions/flow.js";
 import { createRoadConditionsProvider } from "../src/backend/road-conditions/provider.js";
 import { situationToRoadConditionEvent } from "../src/backend/road-conditions/situation.js";
@@ -558,6 +558,63 @@ describe("road-conditions provider", () => {
     ]);
   });
 
+  it("withholds a retained speed after its catalogue parent leaves the accepted list", async () => {
+    const sources = listed("de-bw-autobahn-flow");
+    const road = provider({ sources, serve: () => flowFc });
+    expect((await road.getFlow([4, 51, 6, 53])).map((s) => s.id)).toEqual(["500:f", "700:f"]);
+    sources.update([]);
+    expect((await road.getFlow([4, 51, 6, 53])).map((s) => s.id)).toEqual(["700:f"]);
+  });
+
+  it("withholds readings with missing, incomplete, graph-only or mixed unlisted speed credits", async () => {
+    const sources = listed("de-bw-autobahn-flow");
+    const measured = flowFc.features[0]!;
+    const fields = measured.properties.field_contributors!;
+    for (const [speed, complete] of [
+      [undefined, true],
+      [[], true],
+      [[graph], true],
+      [[feed, { sourceId: "removed", name: "Removed" }], true],
+      [[feed], false],
+    ] as const) {
+      const properties = {
+        ...measured.properties,
+        field_contributors: { ...fields, speed },
+        field_lineage_complete: { ...measured.properties.field_lineage_complete, speed: complete },
+      };
+      const road = provider({
+        sources,
+        serve: () => ({ features: [{ ...measured, properties }] }),
+      });
+      expect(await road.getFlow([4, 51, 6, 53])).toEqual([]);
+    }
+  });
+
+  it("preserves a declared-only blocked segment without inventing a speed", async () => {
+    const road = provider({
+      sources: listed(feed.sourceId),
+      serve: () => ({
+        features: [
+          {
+            geometry: flowFc.features[0]!.geometry,
+            properties: {
+              segment_id: "blocked:f",
+              los: "blocked",
+              confidence: "measured",
+              lineage_version: 1,
+              field_contributors: { geometry: [graph], los: [feed], confidence: [feed] },
+              field_lineage_complete: { geometry: true, los: true, confidence: true },
+            },
+          },
+        ],
+      }),
+    });
+    const [segment] = await road.getFlow([4, 51, 6, 53]);
+    expect(segment).toMatchObject({ id: "blocked:f", los: "blocked", confidence: "measured" });
+    expect(segment?.currentSpeedKph).toBeUndefined();
+    expect(segment?.speedRatio).toBeUndefined();
+  });
+
   it("getFlow fetches /segments.geojson at the ingest service with the bbox as a comma-joined param", async () => {
     const fakeFc = flowFc;
     let capturedUrl = "";
@@ -995,6 +1052,9 @@ describe("situationToRoadConditionEvent", () => {
   });
 });
 
+// Captured credits use the catalogue parent ID for child feeds.
+const feed = { sourceId: "de-bw-autobahn-flow", name: "Autobahn" };
+const graph = { sourceId: "openstreetmap", name: "OpenStreetMap" };
 const flowFc = {
   type: "FeatureCollection",
   features: [
@@ -1015,6 +1075,23 @@ const flowFc = {
         speed_ratio: 0.5,
         los: "heavy",
         confidence: "measured",
+        lineage_version: 1,
+        field_contributors: {
+          speed: [feed],
+          freeFlow: [graph],
+          ratio: [feed, graph],
+          los: [feed, graph],
+          confidence: [feed],
+          geometry: [graph],
+        },
+        field_lineage_complete: {
+          speed: true,
+          freeFlow: true,
+          ratio: true,
+          los: true,
+          confidence: true,
+          geometry: true,
+        },
         current_kph: 50,
         free_flow_kph: 100,
         observed_at: "2026-07-01T00:00:00.000Z",
@@ -1054,8 +1131,20 @@ const flowFc = {
 };
 
 describe("featureCollectionToRoadFlowSegments", () => {
+  const sources = listed(feed.sourceId);
+
+  it("requires a live source list for every collection", () => {
+    expectTypeOf(featureCollectionToRoadFlowSegments).parameters.toEqualTypeOf<
+      [unknown, string, LiveSources]
+    >();
+  });
+
   it("maps a fully-populated feature to a RoadFlowSegment, stamping the provider id as source", () => {
-    const segments = featureCollectionToRoadFlowSegments(flowFc, "road-conditions-openconditions");
+    const segments = featureCollectionToRoadFlowSegments(
+      flowFc,
+      "road-conditions-openconditions",
+      sources,
+    );
     const measured = segments.find((s) => s.id === "500:f");
     assert.isDefined(measured);
     expect(measured).toMatchObject({
@@ -1080,7 +1169,11 @@ describe("featureCollectionToRoadFlowSegments", () => {
   });
 
   it("defaults a speed-less base segment to los:unknown, confidence:typical, and omits speed fields", () => {
-    const segments = featureCollectionToRoadFlowSegments(flowFc, "road-conditions-openconditions");
+    const segments = featureCollectionToRoadFlowSegments(
+      flowFc,
+      "road-conditions-openconditions",
+      sources,
+    );
     const base = segments.find((s) => s.id === "700:f");
     assert.isDefined(base);
     expect(base.los).toBe("unknown");
@@ -1093,22 +1186,27 @@ describe("featureCollectionToRoadFlowSegments", () => {
   });
 
   it("drops features with no segment_id or a non-LineString geometry", () => {
-    const segments = featureCollectionToRoadFlowSegments(flowFc, "road-conditions-openconditions");
+    const segments = featureCollectionToRoadFlowSegments(
+      flowFc,
+      "road-conditions-openconditions",
+      sources,
+    );
     expect(segments).toHaveLength(2);
     expect(segments.map((s) => s.id)).toEqual(["500:f", "700:f"]);
   });
 
   it("reads a malformed body as no segments", () => {
-    expect(() => featureCollectionToRoadFlowSegments({}, "road-conditions-openconditions")).toThrow(
-      /Malformed flow/,
-    );
     expect(() =>
-      featureCollectionToRoadFlowSegments(null, "road-conditions-openconditions"),
+      featureCollectionToRoadFlowSegments({}, "road-conditions-openconditions", sources),
+    ).toThrow(/Malformed flow/);
+    expect(() =>
+      featureCollectionToRoadFlowSegments(null, "road-conditions-openconditions", sources),
     ).toThrow(/Malformed flow/);
     expect(
       featureCollectionToRoadFlowSegments(
         { type: "FeatureCollection", features: [] },
         "road-conditions-openconditions",
+        sources,
       ),
     ).toEqual([]);
   });
@@ -1130,6 +1228,9 @@ describe("featureCollectionToRoadFlowSegments", () => {
             properties: {
               segment_id: "500:f",
               dir: "f",
+              lineage_version: 1,
+              field_contributors: { los: [feed], confidence: [feed] },
+              field_lineage_complete: { los: true, confidence: true },
               los: "gridlocked",
               confidence: "vibes",
             },
@@ -1137,6 +1238,7 @@ describe("featureCollectionToRoadFlowSegments", () => {
         ],
       },
       "road-conditions-openconditions",
+      sources,
     );
     expect(segments[0]?.los).toBe("unknown");
     expect(segments[0]?.confidence).toBe("typical");
@@ -1161,6 +1263,7 @@ describe("featureCollectionToRoadFlowSegments", () => {
         ],
       },
       "road-conditions-openconditions",
+      sources,
     );
     expect(segments[0]?.direction).toBe("b");
   });

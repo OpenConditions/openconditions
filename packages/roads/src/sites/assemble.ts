@@ -384,7 +384,7 @@ export function flowOutput(
     }
     if (r.volume !== undefined) add(VOLUME, quantity(VOLUME, r.volume));
     if (r.occupancy !== undefined) add(OCCUPANCY, quantity(OCCUPANCY, r.occupancy));
-    if (r.los !== "unknown" && !r.losDerived) {
+    if (r.sensorDown || (r.los !== "unknown" && !r.losDerived)) {
       add(LOS, { type: "category", value: r.los, vocabulary: "los" });
     }
     if (r.classSpeeds !== undefined && Object.keys(r.classSpeeds).length > 0) {

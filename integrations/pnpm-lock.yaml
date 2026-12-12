@@ -714,18 +714,18 @@ packages:
         optional: true
 
   '@openmapx/extension-cli@file:.sdk/portable.tgz':
-    resolution: {integrity: sha512-fCHWQUg2TMsTGW3ZhhCC0AQR8+DAnSYqSB3A4narvx6udve//R0wX7r/NbvJRF3gec56LQJDC9DO/jGzvFJHlg==, tarball: file:.sdk/portable.tgz}
+    resolution: {integrity: sha512-hfCHumX0qX85v6qlIb+f0OZIsMRNttZIG2WAFJ+2wEifbywRHtDKa44f09kXkZjCF6CNqedi4FBJT8rxZkCYIQ==, tarball: file:.sdk/portable.tgz}
     version: 0.1.0
     engines: {node: '>=24'}
     hasBin: true
 
   '@openmapx/extension-contracts@file:.sdk/openmapx-extension-contracts.tgz':
-    resolution: {integrity: sha512-hXYTm7AecFJpHHDSmAMIcRgERj/RYu3ztEWiCRongZ/SCUAro6ghNVuJLlEkG9VBa24K11m/GUiUN8IpFg+ctA==, tarball: file:.sdk/openmapx-extension-contracts.tgz}
+    resolution: {integrity: sha512-dnUIlP5iSEjvNqpbqZ2XDvHhFcAVQ9B2zvFT9gOQfSSfdITcWKPrXkQX2SEy4hiIf0d0pEmtVs4oecJITlYznQ==, tarball: file:.sdk/openmapx-extension-contracts.tgz}
     version: 0.1.0
     engines: {node: '>=24'}
 
   '@openmapx/integration-sdk@file:.sdk/openmapx-integration-sdk.tgz':
-    resolution: {integrity: sha512-EADWGgJQFGh91sgj8rLNKBKH5DBOsihIySk5MUnsLMpzjZBo3EstqX55/tDu7z9omvvRsYEay8HDDKZCgyiCzQ==, tarball: file:.sdk/openmapx-integration-sdk.tgz}
+    resolution: {integrity: sha512-F3/Teb88dXZPzeTv4Kk8BraT1Bx+BAY0n969SRaTmpQmcaL3REQm39VYF+jSvHa1vuMBKmvZDlhLrNJLsdnaZw==, tarball: file:.sdk/openmapx-integration-sdk.tgz}
     version: 1.0.0
     engines: {node: '>=24'}
     peerDependencies:

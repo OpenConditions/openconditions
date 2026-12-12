@@ -216,7 +216,7 @@ export function createRoadConditionsProvider(
     async getFlow(bbox) {
       if (!sources.ready) throw new Error("OpenConditions source list not read yet");
       const body = await client.get<unknown>("/segments.geojson", { bbox: bbox.join(",") });
-      return featureCollectionToRoadFlowSegments(body, PROVIDER_ID);
+      return featureCollectionToRoadFlowSegments(body, PROVIDER_ID, sources);
     },
     /**
      * A situation's bindings from `GET /situations/{id}`: its own place's and

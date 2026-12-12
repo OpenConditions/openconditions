@@ -212,7 +212,7 @@ function refusals(sql: string): string[] {
 describe("migration files", () => {
   const migrations = readMigrationFiles({ migrationsFolder: fileURLToPath(folder) });
 
-  it("lists the baseline and the incremental federation migration in order", () => {
+  it("lists the baseline and incremental migrations in order", () => {
     const journal = JSON.parse(readFileSync(new URL("meta/_journal.json", folder), "utf8")) as {
       entries: { tag: string }[];
     };
@@ -220,6 +220,7 @@ describe("migration files", () => {
       "0000_baseline",
       "0001_database_objects",
       "0002_federation_grants",
+      "0003_flow_confirmation",
     ]);
   });
 

@@ -175,6 +175,7 @@ const COLUMN_ORDER: Record<string, string[]> = {
     "geom",
     "reading",
     "template",
+    "los_confirmed_at",
   ],
 };
 
@@ -289,7 +290,7 @@ describe("schema conventions", () => {
     expect(coverage?.definition).toBe("CHECK ((covered_from < covered_until))");
   }, 30_000);
 
-  it("stores fixed-width columns first in the observation tables", async () => {
+  it("preserves the baseline observation layout and appends later columns", async () => {
     const rows = await sql<{ table: string; columns: string[] }[]>`
       SELECT r.relname AS table, array_agg(a.attname::text ORDER BY a.attnum) AS columns
         FROM pg_attribute a
