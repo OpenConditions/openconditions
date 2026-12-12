@@ -161,8 +161,8 @@ export async function assertResolvesToPublicIp(
 }
 
 export interface FetchGuardOptions {
-  /** One local interpreter granted to this service, independent of the host allowlist. */
-  osmQueryInterpreter?: string;
+  /** Exact local interpreters granted to this service, independent of the host allowlist. */
+  osmQueryInterpreters?: ReadonlySet<string>;
   /** Max response-body bytes (declared + streamed). Aborts mid-stream when exceeded. */
   maxBytes: number;
   /** Total deadline for DNS, redirects, headers and response body consumption. */
@@ -364,7 +364,7 @@ export function guardedFetch(
         const grantedQuery =
           hop === 0 &&
           currentInit.method === "POST" &&
-          destination.href === opts.osmQueryInterpreter;
+          opts.osmQueryInterpreters?.has(destination.href) === true;
         const allowPrivate = grantedQuery || (opts.allowedHosts?.has(host.toLowerCase()) ?? false);
         const addrs = await withinDeadline(
           resolvePublicIps(host, lookup, { allowPrivate }),
@@ -502,19 +502,21 @@ export function maxFeedBytes(env: NodeJS.ProcessEnv = process.env): number {
 
 /** Reads the guard caps from the environment (defaults ~512 MB / 60 s / 5 hops). */
 export function guardOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): FetchGuardOptions {
-  // OpenMapX binds the approved grant and the catalogue setting together.
-  // A standalone OVERPASS_URL still requires explicit private-host consent.
+  // Only the two built-in aliases can receive the direct POST exception.
   const engine = env["OPENMAPX_OSM_QUERY_ENGINE"];
-  const base =
-    engine === "regol-server"
-      ? "http://openmapx-regol-server:8080"
-      : engine === "overpass"
-        ? "http://openmapx-overpass:80"
-        : undefined;
+  const overpass = "http://openmapx-overpass:80";
+  const regol = "http://openmapx-regol-server:8080";
+  const primary = engine === "overpass" ? overpass : engine === "regol-server" ? regol : undefined;
+  const list = env["OVERPASS_URLS"]?.trim();
+  const bases = list ? list.split(",").map((base) => base.trim()) : [env["OVERPASS_URL"] ?? ""];
+  const interpreters = new Set<string>();
+  if (primary && bases[0] === primary) {
+    for (const base of bases)
+      if (base === overpass || base === regol)
+        interpreters.add(new URL("/api/interpreter", base).href);
+  }
   return {
-    ...(base && env["OVERPASS_URL"] === base
-      ? { osmQueryInterpreter: new URL("/api/interpreter", base).href }
-      : {}),
+    ...(interpreters.size ? { osmQueryInterpreters: interpreters } : {}),
     maxBytes: maxFeedBytes(env),
     timeoutMs: envInt(env, "OPENCONDITIONS_FETCH_TIMEOUT_MS", 60_000),
     maxRedirects: envInt(env, "OPENCONDITIONS_MAX_REDIRECTS", 5),

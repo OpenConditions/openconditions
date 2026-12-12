@@ -163,7 +163,7 @@
       "OPENCONDITIONS_EGRESS_ALLOWED_HOSTS": {
         "type": "string",
         "title": "Egress allowed private hosts",
-        "description": "Comma-separated private hostnames trusted for all feeds. Leave empty unless required. A local OSM interpreter selected by OPENMAPX_OSM_QUERY_ENGINE needs no entry.",
+        "description": "Comma-separated private hostnames trusted for all feeds. Leave empty unless required. Local OSM interpreters granted by OpenMapX need no entry.",
         "default": "",
         "x-openmapx-secret": false
       },
@@ -921,11 +921,18 @@
           }
         }
       },
+      "OVERPASS_URLS": {
+        "type": "string",
+        "title": "Overpass URLs",
+        "description": "Comma-separated base or interpreter URLs in fallback order. OpenMapX supplies the list on managed installs. Otherwise, leave blank to use OVERPASS_URL or try overpass-api.de then overpass.kumi.systems.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
       "OVERPASS_URL": {
         "type": "string",
-        "title": "Overpass URL",
-        "description": "OpenMapX hosts that set OPENMAPX_OSM_QUERY_ENGINE override this field with the selected local engine and disable queries when neither engine is enabled. Otherwise enter a base URL or the full /api/interpreter URL. The default is public Overpass (https://overpass-api.de). Other private hosts require OPENCONDITIONS_EGRESS_ALLOWED_HOSTS.",
-        "default": "https://overpass-api.de",
+        "title": "Overpass URL (legacy)",
+        "description": "Single interpreter used when OVERPASS_URLS is unset. OpenMapX sets this to the first granted URL.",
+        "default": "",
         "x-openmapx-secret": false
       },
       "DE_DB_BAHNPARK_PARKING_CLIENT_ID": {

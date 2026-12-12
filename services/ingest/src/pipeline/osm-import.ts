@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { rm } from "node:fs/promises";
 import {
   downloadLargeArtifact,
+  fetchOverpass,
   type SharedCredentials,
   settingUrl,
   sharedCredentialValue,
@@ -129,9 +130,6 @@ export interface OsmWaySource {
   fetchRegion(region: OsmRegion): Promise<OsmWay[]>;
 }
 
-/** The catalogue setting naming the Overpass instance: its base URL. */
-const OVERPASS_SETTING = "@overpass.url";
-
 /**
  * The readers of a group of settings that are no feed, by group: the
  * road-graph import and the speed sensors' maxspeed lookup query the
@@ -142,25 +140,20 @@ export const SETTING_READERS: Readonly<Record<string, readonly string[]>> = {
   overpass: ["osm-import", "osm-maxspeed"],
 };
 
-/**
- * The Overpass interpreter this instance queries: the catalogue's
- * `@overpass.url` (`OVERPASS_URL`, else its default, the public instance)
- * joined to `/api/interpreter` by `settingUrl`, exactly as the OpenStreetMap
- * feeds build it, so the road-graph import, the maxspeed lookup and those feeds
- * always query one Overpass. The value may be the base URL or the full
- * interpreter URL, as OpenMapX's own `OVERPASS_URL` may. A self-hoster points
- * it at their own instance to spare the public server's fair-use budget on
- * heavy region pulls. Throws when the catalogue declares no such setting.
- */
-export function overpassInterpreterUrl(
+/** Resolve the same ordered list as the on-demand OpenStreetMap feeds. */
+export function overpassInterpreterUrls(
   shared: SharedCredentials,
   env: NodeJS.ProcessEnv = process.env,
-): string {
-  const base = sharedCredentialValue(shared.groups, OVERPASS_SETTING, env);
-  if (base === undefined) {
-    throw new Error(`the feed catalogue declares no ${OVERPASS_SETTING} setting`);
-  }
-  return settingUrl(base, "/api/interpreter");
+): string[] {
+  const bases =
+    sharedCredentialValue(shared.groups, "@overpass.urls", env) ??
+    sharedCredentialValue(shared.groups, "@overpass.url", env);
+  if (bases === undefined) throw new Error("the feed catalogue declares no @overpass.urls setting");
+  return bases
+    .split(",")
+    .map((base) => base.trim())
+    .filter(Boolean)
+    .map((base) => settingUrl(base, "/api/interpreter"));
 }
 
 // Distinct from osm-maxspeed.ts's per-sensor `around()` lookups, so
@@ -181,12 +174,14 @@ function overpassQuery(region: OsmRegion): string {
  * wrapped in `guardedFetch`) — this module never opens a bare socket.
  * `Accept-Encoding: gzip` and a distinct User-Agent are required by Overpass
  * etiquette for a query this size (NL alone is ~92k ways / ~87 MB raw).
- * `interpreterUrl` is `overpassInterpreterUrl`'s.
  */
-export function overpassSource(fetchFn: typeof fetch, interpreterUrl: string): OsmWaySource {
+export function overpassSource(
+  fetchFn: typeof fetch,
+  interpreterUrls: readonly string[] | string,
+): OsmWaySource {
   return {
     async fetchRegion(region: OsmRegion): Promise<OsmWay[]> {
-      const res = await fetchFn(interpreterUrl, {
+      const { buffer } = await fetchOverpass(interpreterUrls, fetchFn, {
         method: "POST",
         headers: {
           "Content-Type": "text/plain",
@@ -195,11 +190,7 @@ export function overpassSource(fetchFn: typeof fetch, interpreterUrl: string): O
         },
         body: overpassQuery(region),
       });
-      if (!res.ok) {
-        throw new Error(`overpass fetch failed for region ${region.id}: HTTP ${res.status}`);
-      }
-      const text = await res.text();
-      return parseOverpassWays(text);
+      return parseOverpassWays(buffer.toString("utf8"));
     },
   };
 }

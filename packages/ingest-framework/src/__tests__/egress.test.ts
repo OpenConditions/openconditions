@@ -206,6 +206,34 @@ describe("guardedFetch", () => {
     );
   });
 
+  it("admits only listed local interpreters on a managed install", async () => {
+    const env = {
+      OPENMAPX_OSM_QUERY_ENGINE: "overpass",
+      OVERPASS_URL: "http://openmapx-overpass:80",
+      OVERPASS_URLS:
+        "http://openmapx-overpass:80,http://openmapx-regol-server:8080,https://overpass-api.de",
+    };
+    const lookup = pinLookup([{ address: "172.18.0.13", family: 4 }]);
+    const fetch = (async () => new Response("osm")) as typeof globalThis.fetch;
+    const post = (url: string, settings: NodeJS.ProcessEnv = env) =>
+      guardedFetch(
+        fetch,
+        guardOptionsFromEnv(settings),
+        {},
+        lookup,
+      )(`${url}/api/interpreter`, { method: "POST" });
+    const regol = "http://openmapx-regol-server:8080";
+    expect(await (await post(regol)).text()).toBe("osm");
+    await expect(post(regol, { ...env, OVERPASS_URLS: env.OVERPASS_URL })).rejects.toThrow(
+      /private IP/,
+    );
+    await expect(post(regol, { OVERPASS_URLS: env.OVERPASS_URLS })).rejects.toThrow(/private IP/);
+    await expect(post("https://overpass-api.de")).rejects.toThrow(/private IP/);
+    await expect(
+      post("http://other", { ...env, OVERPASS_URLS: `${env.OVERPASS_URLS},http://other` }),
+    ).rejects.toThrow(/private IP/);
+  });
+
   it("honors redirect:error before following an otherwise public hop", async () => {
     const calls: string[] = [];
     const base = (async (url: string | URL | Request) => {

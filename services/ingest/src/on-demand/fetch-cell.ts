@@ -6,7 +6,11 @@ import type {
   LookupFn,
   RecordDraft,
 } from "@openconditions/ingest-framework";
-import { fetchEndpoint, guardOptionsFromEnv } from "@openconditions/ingest-framework";
+import {
+  fetchEndpoint,
+  guardOptionsFromEnv,
+  resolveEndpointUrls,
+} from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
 import { writeSnapshotIn } from "@openconditions/storage";
 import type postgres from "postgres";
@@ -99,9 +103,13 @@ const inFlight = new Map<string, Promise<CellOutcome>>();
  * How long a claim lasts: every request of the cell timing out, one after
  * the other, plus a margin. A claimant that crashed is replaced after that.
  */
-function claimMs(feed: CatalogFeed): number {
+function claimMs(feed: CatalogFeed, env?: Env): number {
   const { timeoutMs } = guardOptionsFromEnv();
-  return requestsPerCell(feed) * timeoutMs + CLAIM_MARGIN_MS;
+  const attempts =
+    feed.endpoints["main"]?.expand === "@overpass.urls"
+      ? resolveEndpointUrls(feed, "main", env).length
+      : requestsPerCell(feed);
+  return attempts * timeoutMs + CLAIM_MARGIN_MS;
 }
 
 /**
@@ -148,15 +156,10 @@ async function claimAndFetch(
   cell: Cell,
   deps: FetchCellDeps,
 ): Promise<CellOutcome> {
+  const duration = claimMs(feed, deps.env);
   const admitted = await admission(feed.id).run(async () => {
     const now = deps.now();
-    const claim = await claimCell(
-      sql,
-      feed.id,
-      cell.id,
-      now,
-      new Date(now.getTime() + claimMs(feed)),
-    );
+    const claim = await claimCell(sql, feed.id, cell.id, now, new Date(now.getTime() + duration));
     if (claim.result !== "won") return LOST[claim.result];
     if (!(await takeCellTokens(sql, feed, now))) {
       await releaseClaim(sql, feed.id, cell.id, claim.until);
@@ -169,7 +172,7 @@ async function claimAndFetch(
     // Waiting for a slot used up part of the claim: it starts over now, if
     // it was not taken over meanwhile.
     const now = deps.now();
-    const until = new Date(now.getTime() + claimMs(feed));
+    const until = new Date(now.getTime() + duration);
     if (!(await renewClaim(sql, feed.id, cell.id, admitted, until))) return "busy";
     return fetchAndWrite(sql, feed, cell, deps, now, until);
   });
@@ -206,7 +209,19 @@ async function fetchAndWrite(
     const payloads: Record<string, readonly Buffer[]> = {};
     let bodiesAcquired = true;
     for (const role of dataRoles(feed)) {
-      const baseFetch = guardedFeedFetch(deps, feed.endpoints[role]?.timeoutSec);
+      const endpoint = feed.endpoints[role];
+      const guarded = guardedFeedFetch(deps, endpoint?.timeoutSec);
+      // Admission covers the first interpreter. Charge only the retries we actually send.
+      let attempts = 0;
+      const baseFetch: typeof fetch = async (input, init) => {
+        if (
+          endpoint?.expand === "@overpass.urls" &&
+          attempts++ > 0 &&
+          !(await takeCellTokens(sql, feed, deps.now(), 1))
+        )
+          throw new Error("Overpass retry exceeds the source request limit");
+        return guarded(input, init);
+      };
       const result = await fetchEndpoint(feed, role, baseFetch, {
         resolvers: domainOf(feed).resolvers,
         env,

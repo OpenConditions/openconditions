@@ -62,6 +62,12 @@ function installedCompose(): Record<string, unknown> {
     ),
     environment: { OPENCONDITIONS_INSTANCE_ID: "acceptance.example.org" },
   });
+  const osm = {
+    OPENMAPX_OSM_QUERY_ENGINE: "regol-server",
+    OVERPASS_URL: "http://openmapx-regol-server:8080",
+    OVERPASS_URLS:
+      "http://openmapx-regol-server:8080,http://openmapx-overpass:80,https://overpass-api.de,https://overpass.kumi.systems",
+  };
   const endpoints = {
     "road-conditions-feed": [
       {
@@ -87,17 +93,22 @@ function installedCompose(): Record<string, unknown> {
           "openmapx-extensions",
           "openmapx-ext-postgis",
           "openmapx-ext-regol-server",
+          "openmapx-ext-overpass",
         ]),
-        environment: { OPENMAPX_OSM_QUERY_ENGINE: "regol-server" },
+        environment: osm,
       },
       "openconditions-contributions-api": community("openconditions-contributions-api", [
         "openmapx-extensions",
         "openmapx-ext-postgis",
       ]),
-      "openconditions-ingest-heavy": community("openconditions-ingest-heavy", [
-        "openmapx-ext-postgis",
-        "openmapx-ext-overpass",
-      ]),
+      "openconditions-ingest-heavy": {
+        ...community("openconditions-ingest-heavy", [
+          "openmapx-ext-postgis",
+          "openmapx-ext-regol-server",
+          "openmapx-ext-overpass",
+        ]),
+        environment: osm,
+      },
       "openconditions-federation": community("openconditions-federation", ["openmapx-ext-postgis"]),
     },
   };

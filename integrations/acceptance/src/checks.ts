@@ -452,6 +452,40 @@ function capabilityEndpointProblems(dataManager: Record<string, unknown> | undef
     : ["data-manager holds no token file for openconditions-ingest"];
 }
 
+const LOCAL_ENGINES = new Map([
+  ["http://openmapx-overpass:80", "overpass"],
+  ["http://openmapx-regol-server:8080", "regol-server"],
+]);
+const PUBLIC_OVERPASS = "https://overpass-api.de,https://overpass.kumi.systems";
+
+/** Only local entries in the ordered grant authorize an engine bridge. */
+function osmGrant(env: Map<string, string>, id: string, problems: string[]) {
+  const marker = env.get("OPENMAPX_OSM_QUERY_ENGINE");
+  const first = env.get("OVERPASS_URL");
+  const list = env.get("OVERPASS_URLS") || first || "";
+  // Hosts predating engine selection granted only the Overpass bridge.
+  if (!marker && !env.get("OVERPASS_URLS"))
+    return { list, networks: ["openmapx-ext-overpass"], legacy: true };
+  const entries = list.split(",");
+  const engines: string[] = [];
+  for (const url of entries) {
+    const engine = LOCAL_ENGINES.get(url);
+    if (!engine) break;
+    engines.push(engine);
+  }
+  const tail = entries.slice(engines.length);
+  const validTail =
+    tail.length === 0 || tail.join(",") === PUBLIC_OVERPASS || list === "http://127.0.0.1:1";
+  if (
+    !validTail ||
+    new Set(engines).size !== engines.length ||
+    first !== entries[0] ||
+    marker !== (engines[0] ?? "none")
+  )
+    problems.push(`${id} has an invalid OSM query grant`);
+  return { list, networks: engines.map((engine) => `openmapx-ext-${engine}`) };
+}
+
 function composeIsolation(instance: Instance): Check {
   return {
     id: 9,
@@ -472,6 +506,7 @@ function composeIsolation(instance: Instance): Check {
         return fail(`the compose file is not YAML: ${(error as Error).message}`);
       }
       const problems = capabilityEndpointProblems(services["data-manager"]);
+      let ingestUrls: string | undefined;
       for (const id of EXTENSION_SERVICES) {
         const service = services[id];
         if (!service) {
@@ -483,24 +518,17 @@ function composeIsolation(instance: Instance): Check {
         if (!joined.includes(`${COMMUNITY_NETWORK_PREFIX}${id}`))
           problems.push(`${id} is not on its own network`);
         const ingest = id === "openconditions-ingest" || id === "openconditions-ingest-heavy";
-        const engine = environment(service).get("OPENMAPX_OSM_QUERY_ENGINE");
-        // Older hosts only grant the Overpass bridge. A new host selects
-        // one engine per ingest and may also have neither enabled.
-        const osmNetwork =
-          engine === undefined || engine === "overpass"
-            ? "openmapx-ext-overpass"
-            : engine === "regol-server"
-              ? "openmapx-ext-regol-server"
-              : undefined;
-        if (
-          ingest &&
-          engine !== undefined &&
-          engine !== "none" &&
-          (!osmNetwork || !joined.includes(osmNetwork))
-        )
-          problems.push(`${id} has no matching network for its OSM query engine`);
+        const grant = ingest ? osmGrant(environment(service), id, problems) : undefined;
+        if (grant) {
+          if (ingestUrls !== undefined && ingestUrls !== grant.list)
+            problems.push(`${id} has a different OSM query list from the other ingest worker`);
+          ingestUrls = grant.list;
+          for (const network of grant.networks)
+            if (!grant.legacy && !joined.includes(network))
+              problems.push(`${id} is missing ${network}`);
+        }
         for (const network of joined) {
-          if (ingest && network === osmNetwork) continue;
+          if (grant?.networks.includes(network)) continue;
           if (network !== `${COMMUNITY_NETWORK_PREFIX}${id}` && !GRANTED_NETWORKS.has(network))
             problems.push(`${id} joins ${network}`);
         }

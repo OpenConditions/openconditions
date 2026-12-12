@@ -1,3 +1,4 @@
+import { fetchOverpass } from "@openconditions/ingest-framework";
 import { parseMaxspeedKph } from "@openconditions/roads";
 import type postgres from "postgres";
 
@@ -8,8 +9,8 @@ export interface OsmMaxspeedDeps {
   now: () => string;
   /** Hard cap on Overpass queries per run. */
   batchCap: number;
-  /** The Overpass interpreter to query (`overpassInterpreterUrl`). */
-  overpassUrl: string;
+  /** Overpass interpreters in fallback order. */
+  overpassUrl: readonly string[] | string;
 }
 
 /** True unless explicitly disabled; empty/unset = on (the default). */
@@ -60,13 +61,12 @@ export async function resolveOsmMaxspeed(
   for (const t of targets) {
     try {
       const query = `[out:json][timeout:25];way(around:30,${t.lat},${t.lon})[highway][maxspeed];out tags 1;`;
-      const res = await deps.fetch(deps.overpassUrl, {
+      const { buffer } = await fetchOverpass(deps.overpassUrl, deps.fetch, {
         method: "POST",
         headers: { "Content-Type": "text/plain" },
         body: query,
       });
-      if (!res.ok) continue;
-      const body = (await res.json()) as { elements?: OverpassElement[] };
+      const body = JSON.parse(buffer.toString("utf8")) as { elements?: OverpassElement[] };
       const raw = body.elements?.[0]?.tags?.maxspeed;
       const kph = typeof raw === "string" ? parseMaxspeedKph(raw) : null;
       if (kph == null) continue;
