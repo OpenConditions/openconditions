@@ -161,6 +161,16 @@ function sealAll(out: FlowOutput) {
 }
 
 describe("measurement golden fixtures", () => {
+  it("seals a Barcelona sensor outage as a change of state", () => {
+    const out = flows(
+      flowFeed("es-bcn-ajuntament-flow"),
+      "1#20260729131557#0#0",
+      parseBcnTramsStations(text("flow/bcn-trams.csv")),
+    );
+    expect(out.observations).toHaveLength(1);
+    expect(sealAll(out).failures).toEqual([]);
+  });
+
   it.each(CASES)(
     "%s: every site, reading and derived situation seals and matches its golden file",
     async (name, feedId, format, input, sites) => {

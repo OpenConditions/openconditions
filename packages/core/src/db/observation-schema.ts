@@ -68,6 +68,7 @@ export const observationLatest = conditionsSchema.table(
     sinceAt: tstz("since_at").notNull(),
     updatedAt: tstz("updated_at").notNull().defaultNow(),
     effectiveUntil: tstz("effective_until"),
+    losConfirmedAt: tstz("los_confirmed_at"),
     expiresAt: tstz("expires_at"),
     valueNum: doublePrecision("value_num"),
     confidenceScore: doublePrecision("confidence_score"),

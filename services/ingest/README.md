@@ -442,6 +442,8 @@ was rolled up stays in the raw history but never reaches the rollup; the poll
 counts it (`pastRollup`, logged per source). A day of raw history is dropped
 only once the rollup has passed it.
 
+Segment fusion keeps a declared traffic level for 15 minutes after the site last confirmed it. An unchanged response renews only the sites in the last publication. Barcelona TRAMS status 0 reports an unknown level, clearing the sensor’s previous congestion on the next fusion pass. After migration `0003_flow_confirmation`, existing levels age from their reading time until a payload confirms them.
+
 The nightly baseline job (native Fintraffic constants, derived p85 free flow,
 OSM maxspeed fallback) and the weekly segment profiles read the hourly rollup;
 both key measurement sites by the subject key of their speed series

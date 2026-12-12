@@ -57,7 +57,7 @@ export interface SiteReading {
   componentKey?: string;
 }
 
-function draft(source: string, r: SiteReading, property: string, result: Rec): Rec {
+export function draft(source: string, r: SiteReading, property: string, result: Rec): Rec {
   const d: Rec = {
     class: "observation",
     kind: "observation",
