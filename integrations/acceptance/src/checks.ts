@@ -11,7 +11,7 @@ import { load } from "js-yaml";
 import {
   ACCEPTANCE_FEEDS,
   type Box,
-  CROWD_REPORT_POINT,
+  CROWD_REPORT_POINTS,
   ROAD_EVENTS,
   SITE_DOMAINS,
 } from "./boxes.js";
@@ -288,14 +288,14 @@ function memoryKeyStore(): DeviceKeyStore {
   };
 }
 
-function crowdClaim(): SituationClaim {
+function crowdClaim(point: { lon: number; lat: number }): SituationClaim {
   return {
     v: CLAIM_VERSION,
     claimClass: "situation",
     kind: "incident",
     type: "obstruction",
     subtype: "object",
-    geometry: { type: "Point", coordinates: [CROWD_REPORT_POINT.lon, CROWD_REPORT_POINT.lat] },
+    geometry: { type: "Point", coordinates: [point.lon, point.lat] },
     fuzziness: "exact",
     severityLevel: 3,
     reportedAt: new Date().toISOString(),
@@ -303,23 +303,24 @@ function crowdClaim(): SituationClaim {
   };
 }
 
-function crowdReportServed(instance: Instance): Check {
+function crowdReportServed(instance: Instance, phase: "install" | "reinstall"): Check {
+  const point = CROWD_REPORT_POINTS[phase];
   const around: Box = {
-    west: CROWD_REPORT_POINT.lon - 0.002,
-    south: CROWD_REPORT_POINT.lat - 0.002,
-    east: CROWD_REPORT_POINT.lon + 0.002,
-    north: CROWD_REPORT_POINT.lat + 0.002,
+    west: point.lon - 0.002,
+    south: point.lat - 0.002,
+    east: point.lon + 0.002,
+    north: point.lat + 0.002,
   };
   // A retry only looks for the report again: sending it twice would leave a
   // second crowd record on the instance.
-  let reported = false;
+  let reportId: string | null | undefined;
   return {
     id: 6,
     name: "crowd report served",
     async run() {
       const keys = await instance.get("/api/integrations/crowd-reports/issuer-keys");
       if (keys.status !== 200) return fail(`issuer keys answered ${keys.status}`);
-      if (!reported) {
+      if (reportId === undefined) {
         const key = await loadOrCreateDeviceKey(memoryKeyStore());
         const enrolment = await instance.post("/api/integrations/crowd-reports/enroll", {
           pubJwk: key.publicJwk,
@@ -328,17 +329,21 @@ function crowdReportServed(instance: Instance): Check {
         if (!ok2xx(enrolment.status)) return fail(`enrolment answered ${enrolment.status}`);
         const reportingGrant = record(enrolment.body)?.reportingGrant;
         if (reportingGrant == null) return fail("enrolment returned no reporting grant");
-        const report = await signReport(crowdClaim(), key);
+        const report = await signReport(crowdClaim(point), key);
         const sent = await instance.post("/api/integrations/crowd-reports/reports", {
           report,
           reportingGrant,
         });
         if (!ok2xx(sent.status)) return fail(`report answered ${sent.status}`);
-        reported = true;
+        const id = record(record(sent.body)?.record)?.id;
+        reportId = typeof id === "string" && id.trim() ? id : null;
       }
+      if (!reportId) return fail("report returned no record id");
       const res = await instance.get(eventsPath(around));
       if (res.status !== 200) return fail(`road-conditions events answered ${res.status}`);
-      return features(res.body).some((feature) => record(feature.properties)?.origin === "crowd")
+      return features(res.body).some(
+        (feature) => feature.id === reportId && record(feature.properties)?.origin === "crowd",
+      )
         ? pass
         : fail("the report is not among the road events at its location");
     },
@@ -548,7 +553,7 @@ async function checksOf(instance: Instance, phase: Phase): Promise<Check[]> {
     roadEventsServed(instance),
     siteDomainsServed(instance),
     hazardsServed(instance),
-    crowdReportServed(instance),
+    crowdReportServed(instance, phase),
     segmentFlowTile(instance),
     liveTrafficRan(instance, baseline),
     composeIsolation(instance),

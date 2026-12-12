@@ -68,8 +68,11 @@ export const SITE_DOMAINS = {
  */
 export const HAZARD_FEEDS = ["eu-meteoalarm-alerts", "us-nws-alerts", "usgs-quakes"] as const;
 
-/** Where the signed crowd report is placed: on Mannerheimintie, inside the road-events box. */
-export const CROWD_REPORT_POINT = { lon: 24.9384, lat: 60.1699 } as const;
+/** Separate locations so a retained report cannot absorb the reinstall claim. */
+export const CROWD_REPORT_POINTS = {
+  install: { lon: 24.9384, lat: 60.1699 },
+  reinstall: { lon: 24.932, lat: 60.176 },
+} as const;
 
 /** Every feed the boxes and the hazard routes need. */
 export const ACCEPTANCE_FEEDS: readonly string[] = [
