@@ -7,7 +7,7 @@ type Sql = postgres.Sql;
 export interface OsmMaxspeedDeps {
   fetch: typeof fetch;
   now: () => string;
-  /** Hard cap on Overpass queries per run. */
+  /** Hard cap on sensor lookups per run. Each lookup can try every interpreter in `overpassUrl`. */
   batchCap: number;
   /** Overpass interpreters in fallback order. */
   overpassUrl: readonly string[] | string;
