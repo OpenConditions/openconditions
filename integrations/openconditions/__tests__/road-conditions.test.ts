@@ -590,7 +590,7 @@ describe("road-conditions provider", () => {
     }
   });
 
-  it("maps a declared-only blocked segment to stationary without inventing a speed", async () => {
+  it("preserves a declared-only blocked segment without inventing a speed", async () => {
     const road = provider({
       sources: listed(feed.sourceId),
       serve: () => ({
@@ -610,7 +610,7 @@ describe("road-conditions provider", () => {
       }),
     });
     const [segment] = await road.getFlow([4, 51, 6, 53]);
-    expect(segment).toMatchObject({ id: "blocked:f", los: "stationary", confidence: "measured" });
+    expect(segment).toMatchObject({ id: "blocked:f", los: "blocked", confidence: "measured" });
     expect(segment?.currentSpeedKph).toBeUndefined();
     expect(segment?.speedRatio).toBeUndefined();
   });

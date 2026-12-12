@@ -13,6 +13,7 @@ const LOS_VALUES: readonly RoadFlowSegment["los"][] = [
   "heavy",
   "queuing",
   "stationary",
+  "blocked",
   "unknown",
 ];
 const CONFIDENCE_VALUES: readonly RoadFlowSegment["confidence"][] = [
@@ -37,8 +38,6 @@ function num(v: unknown): number | undefined {
 /** Coerce an upstream `los` value to the union, falling back to `"unknown"`
  * for anything absent or off-list (never trust an arbitrary upstream string). */
 function los(v: unknown): RoadFlowSegment["los"] {
-  // The SDK's most severe level also covers a declared standstill.
-  if (v === "blocked") return "stationary";
   const s = str(v);
   return s && (LOS_VALUES as readonly string[]).includes(s)
     ? (s as RoadFlowSegment["los"])

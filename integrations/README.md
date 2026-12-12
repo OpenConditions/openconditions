@@ -10,7 +10,9 @@ This directory is a separate pnpm workspace for the OpenMapX integrations that O
 
 ## Road flow
 
-The road provider checks each fused segment against the current source list. It withholds a reading if any selected value lacks complete credits or names an unlisted feed. Catalogue children use their parent’s credit. OpenStreetMap can supply the geometry and free-flow baseline. The adapter reports a declared `blocked` road as `stationary`, the most severe level in the OpenMapX SDK, even when the sensor supplies no speed.
+The road provider checks each fused segment against the current source list. It withholds the entire segment if any selected value lacks complete credits or names an unlisted feed. Catalogue children use their parent’s credit. OpenStreetMap can supply the geometry and free-flow baseline.
+
+The adapter passes `blocked` through even when the sensor supplies no speed. OpenMapX ranks it above `stationary` when projecting flow onto a route.
 
 ## Acquiring the pinned OpenMapX SDK and CLI
 
