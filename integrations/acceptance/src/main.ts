@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { installSettings, type Phase, runChecks } from "./checks.js";
+import { formatResult, installSettings, type Phase, runChecks } from "./checks.js";
 import { httpInstance } from "./http.js";
 
 const PHASES: readonly Phase[] = ["install", "reinstall", "removed"];
@@ -52,13 +52,7 @@ async function main(): Promise<void> {
   const composeFile = readText(composePath, "compose file");
 
   const results = await runChecks(httpInstance(base, cookie, composeFile), phase as Phase);
-  for (const result of results) {
-    process.stdout.write(
-      result.ok
-        ? `ok ${result.id} ${result.name}\n`
-        : `not ok ${result.id} ${result.name}: ${result.detail}\n`,
-    );
-  }
+  for (const result of results) process.stdout.write(`${formatResult(result)}\n`);
   process.exitCode = results.every((result) => result.ok) ? 0 : 1;
 }
 
