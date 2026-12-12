@@ -371,6 +371,11 @@ describe("service manifests on OpenMapX's config model", () => {
       const read = variablesRead(sourceRoots(dir));
       // An operator's mounted catalogue: OpenMapX mounts no such directory.
       read.delete("OPENCONDITIONS_FEEDS_DIR");
+      // The shared egress guard reads the `platform-service:overpass` grant's
+      // variables. OpenMapX sets them on the ingest services only, and sets the
+      // marker itself, so elsewhere they stay unset.
+      read.delete("OPENMAPX_OSM_QUERY_ENGINE");
+      if (dir !== "ingest") for (const name of ["OVERPASS_URL", "OVERPASS_URLS"]) read.delete(name);
       // Pool sizes for a standalone deployment's own role. Under OpenMapX the
       // roles have a fixed connection limit, so an operator
       // gets no setting that could push their pools past it.
