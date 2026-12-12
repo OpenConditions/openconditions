@@ -82,11 +82,14 @@ function installedCompose(): Record<string, unknown> {
         environment: { OPENMAPX_CAPABILITY_ENDPOINTS: JSON.stringify(endpoints) },
       },
       postgis: { networks: { openmapx: {}, "openmapx-ext-postgis": {} } },
-      "openconditions-ingest": community("openconditions-ingest", [
-        "openmapx-extensions",
-        "openmapx-ext-postgis",
-        "openmapx-ext-overpass",
-      ]),
+      "openconditions-ingest": {
+        ...community("openconditions-ingest", [
+          "openmapx-extensions",
+          "openmapx-ext-postgis",
+          "openmapx-ext-regol-server",
+        ]),
+        environment: { OPENMAPX_OSM_QUERY_ENGINE: "regol-server" },
+      },
       "openconditions-contributions-api": community("openconditions-contributions-api", [
         "openmapx-extensions",
         "openmapx-ext-postgis",

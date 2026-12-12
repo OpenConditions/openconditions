@@ -251,7 +251,7 @@ export const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
   OPENCONDITIONS_EGRESS_ALLOWED_HOSTS: {
     title: "Egress allowed private hosts",
     description:
-      "Comma-separated hostnames the egress guard lets the service fetch although they resolve to private addresses, e.g. openmapx-overpass for OpenMapX's Overpass service. Empty: none.",
+      "Comma-separated private hostnames trusted for all feeds. Leave empty unless required. A local OSM interpreter selected by OPENMAPX_OSM_QUERY_ENGINE needs no entry.",
     default: "",
   },
   OPENCONDITIONS_DOWNLOAD_MAX_BYTES: {

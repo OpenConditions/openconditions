@@ -161,6 +161,8 @@ export async function assertResolvesToPublicIp(
 }
 
 export interface FetchGuardOptions {
+  /** One local interpreter granted to this service, independent of the host allowlist. */
+  osmQueryInterpreter?: string;
   /** Max response-body bytes (declared + streamed). Aborts mid-stream when exceeded. */
   maxBytes: number;
   /** Total deadline for DNS, redirects, headers and response body consumption. */
@@ -350,13 +352,20 @@ export function guardedFetch(
       signal.throwIfAborted();
       for (let hop = 0; hop <= opts.maxRedirects; hop++) {
         assertPublicUrl(currentUrl, opts.allowedHosts);
-        const rawHost = new URL(currentUrl).hostname;
+        const destination = new URL(currentUrl);
+        const rawHost = destination.hostname;
         // `URL.hostname` keeps the brackets on an IPv6 literal (e.g. "[::1]"),
         // which dns.lookup cannot parse; strip them for the DNS check, mirroring
         // the bracket-strip assertPublicUrl already does.
         const host =
           rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
-        const allowPrivate = opts.allowedHosts?.has(host.toLowerCase()) ?? false;
+        // A grant admits direct queries only. Never extend it to an entire
+        // hostname or a redirect target.
+        const grantedQuery =
+          hop === 0 &&
+          currentInit.method === "POST" &&
+          destination.href === opts.osmQueryInterpreter;
+        const allowPrivate = grantedQuery || (opts.allowedHosts?.has(host.toLowerCase()) ?? false);
         const addrs = await withinDeadline(
           resolvePublicIps(host, lookup, { allowPrivate }),
           signal,
@@ -399,7 +408,7 @@ export function guardedFetch(
           void res.body?.cancel().catch(() => {});
           void agent.destroy().catch(() => {});
           agent = undefined;
-          if (currentInit.redirect === "error")
+          if (grantedQuery || currentInit.redirect === "error")
             throw new Error(`redirect refused fetching ${redact(currentUrl)}`);
           if (!location) {
             throw new Error(`redirect ${res.status} without Location from ${redact(currentUrl)}`);
@@ -493,7 +502,19 @@ export function maxFeedBytes(env: NodeJS.ProcessEnv = process.env): number {
 
 /** Reads the guard caps from the environment (defaults ~512 MB / 60 s / 5 hops). */
 export function guardOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): FetchGuardOptions {
+  // OpenMapX binds the approved grant and the catalogue setting together.
+  // A standalone OVERPASS_URL still requires explicit private-host consent.
+  const engine = env["OPENMAPX_OSM_QUERY_ENGINE"];
+  const base =
+    engine === "regol-server"
+      ? "http://openmapx-regol-server:8080"
+      : engine === "overpass"
+        ? "http://openmapx-overpass:80"
+        : undefined;
   return {
+    ...(base && env["OVERPASS_URL"] === base
+      ? { osmQueryInterpreter: new URL("/api/interpreter", base).href }
+      : {}),
     maxBytes: maxFeedBytes(env),
     timeoutMs: envInt(env, "OPENCONDITIONS_FETCH_TIMEOUT_MS", 60_000),
     maxRedirects: envInt(env, "OPENCONDITIONS_MAX_REDIRECTS", 5),

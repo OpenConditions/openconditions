@@ -83,11 +83,7 @@ const RUNNING_SERVICES = ["openconditions-ingest", "openconditions-contributions
 const REGISTERED_SERVICES = ["openconditions-ingest-heavy", "openconditions-federation"] as const;
 const EXTENSION_SERVICES = [...RUNNING_SERVICES, ...REGISTERED_SERVICES];
 /** The networks the extension's grants add to a service's own. */
-const GRANTED_NETWORKS = new Set([
-  "openmapx-extensions",
-  "openmapx-ext-postgis",
-  "openmapx-ext-overpass",
-]);
+const GRANTED_NETWORKS = new Set(["openmapx-extensions", "openmapx-ext-postgis"]);
 const COMMUNITY_NETWORK_PREFIX = "openmapx-community-";
 const SEGMENT_FLOW_TILE = "/martin/segment_flow/6/36/18";
 
@@ -486,7 +482,25 @@ function composeIsolation(instance: Instance): Check {
         const joined = networks(service);
         if (!joined.includes(`${COMMUNITY_NETWORK_PREFIX}${id}`))
           problems.push(`${id} is not on its own network`);
+        const ingest = id === "openconditions-ingest" || id === "openconditions-ingest-heavy";
+        const engine = environment(service).get("OPENMAPX_OSM_QUERY_ENGINE");
+        // Older hosts only grant the Overpass bridge. A new host selects
+        // one engine per ingest and may also have neither enabled.
+        const osmNetwork =
+          engine === undefined || engine === "overpass"
+            ? "openmapx-ext-overpass"
+            : engine === "regol-server"
+              ? "openmapx-ext-regol-server"
+              : undefined;
+        if (
+          ingest &&
+          engine !== undefined &&
+          engine !== "none" &&
+          (!osmNetwork || !joined.includes(osmNetwork))
+        )
+          problems.push(`${id} has no matching network for its OSM query engine`);
         for (const network of joined) {
+          if (ingest && network === osmNetwork) continue;
           if (network !== `${COMMUNITY_NETWORK_PREFIX}${id}` && !GRANTED_NETWORKS.has(network))
             problems.push(`${id} joins ${network}`);
         }
