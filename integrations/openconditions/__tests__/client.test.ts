@@ -28,7 +28,25 @@ describe("setup", () => {
 
   const lastSuccessAt = "2026-12-12T00:00:00Z";
   test.each([
-    [{ lastSuccessAt, lastOutcome: "complete_empty" }, true],
+    [
+      { lastSuccessAt, lastOutcome: "complete_empty", freshnessDeadline: "2026-12-12T02:00:00Z" },
+      true,
+    ],
+    [
+      {
+        lastSuccessAt,
+        lastOutcome: "complete_empty",
+        freshnessDeadline: "2026-12-12T00:59:00Z",
+        freshnessWindowSec: 7200,
+      },
+      false,
+    ],
+    [{ lastSuccessAt, lastOutcome: "complete_empty", freshnessWindowSec: 7200 }, false],
+    [{ lastSuccessAt, freshnessDeadline: "bad", freshnessWindowSec: 7200 }, false],
+    [{ lastSuccessAt, freshnessWindowSec: 7200 }, true],
+    [{ lastSuccessAt, freshnessWindowSec: 3600 }, false],
+    [{ lastSuccessAt }, false],
+    [{ lastSuccessAt: "2026-12-12T01:01:00Z", freshnessWindowSec: 7200 }, false],
     [{ lastSuccessAt, lastOutcome: "failed", lastError: "parse error" }, false],
     [{ lastSuccessAt, lastError: "fetch error" }, false],
     [{ lastSuccessAt, lastOutcome: "partial" }, false],
@@ -39,6 +57,7 @@ describe("setup", () => {
       const http = fakeHttpClient({
         "/sources": sourcesAnswer,
         "/feeds/status": {
+          collectedAt: "2026-12-12T01:00:00Z",
           feeds: [
             { id: "another-feed", lastSuccessAt },
             { id: "pl-granica-waits", ...poll },
