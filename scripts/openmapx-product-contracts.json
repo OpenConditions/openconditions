@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "repository": "https://github.com/OpenMapX/openmapx",
-  "sourceSha": "535d6ee3345b1d80f3685a496c67f02301fa8646",
+  "sourceSha": "54c60a22ebe6d8d2b0b6d6ed491d8b28cef3815d",
   "portable": {
     "name": "@openmapx/extension-cli",
     "version": "0.1.0",
-    "archiveSha256": "ceda3ed4671570421313d4b3161093643b45f7f1cb40e452788fe0db594f4349",
-    "packageTreeSha256": "caa2cc257b07cf56b3c3d948f8670489ec1334b5fb2b7ca706de8d949e73fe4d",
+    "archiveSha256": "819d13c4eace7671b8654534fd59231bdfa1248a6a74f98758453c27bc816f31",
+    "packageTreeSha256": "76be49afcd26c231576273af940efaeaabe341050f27768e5b9351b0cec4fe55",
     "dependencies": {
       "commander": {
         "version": "15.1.0",
@@ -26,11 +26,11 @@
   "packages": {
     "@openmapx/extension-contracts": {
       "version": "0.1.0",
-      "archiveSha256": "256d9643eed97c06f499ce1aabd0384744553a4682b0a665e44ea4781be88cc8"
+      "archiveSha256": "25b1a7c01eb396510f8f6868cc1f66606477e5906afc63255488af9fa60dd034"
     },
     "@openmapx/integration-sdk": {
       "version": "1.0.0",
-      "archiveSha256": "77e1ced22837ceee363adeb0b399c2e60a01b802cb8435ff87936a9ac7c29efa"
+      "archiveSha256": "217f6c674d9e5263ce1a1e86a23353bc58c52857301e3637a8a70186cd5d3430"
     },
     "@openmapx/web-sdk": {
       "version": "1.0.0",
@@ -38,9 +38,9 @@
     }
   },
   "admission": {
-    "entrySha256": "f3ca7a5a8fe097958d3e4f221e3f3e5759be8cd907ca72cbebc0c886b29cc965",
+    "entrySha256": "2c223a1e52f9b6665f0d5345c80afc4fa2393d322fded2871b932f53a758d468",
     "sourceFile": "packages/core/src/services/community-manifest.ts",
-    "sourceSha256": "0b837904c6654a7eaf92360c7457166c3b899065c3cb1e69c85e62574e1e65e7",
+    "sourceSha256": "92672fcb425e8aa80c2bc57a7d93291551e982ed643b0709e8cce6876a5cca2d",
     "export": "communityServiceManifestProblems"
   },
   "scope": "Local portable extension/service and community admission contract validation only; not deployed host acceptance"

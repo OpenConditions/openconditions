@@ -250,7 +250,7 @@ packages:
   "@openmapx/extension-cli@file:portable.tgz":
     resolution:
       {
-        integrity: sha512-fCHWQUg2TMsTGW3ZhhCC0AQR8+DAnSYqSB3A4narvx6udve//R0wX7r/NbvJRF3gec56LQJDC9DO/jGzvFJHlg==,
+        integrity: sha512-hfCHumX0qX85v6qlIb+f0OZIsMRNttZIG2WAFJ+2wEifbywRHtDKa44f09kXkZjCF6CNqedi4FBJT8rxZkCYIQ==,
         tarball: file:portable.tgz,
       }
     version: 0.1.0
