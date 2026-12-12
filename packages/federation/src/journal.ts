@@ -216,6 +216,8 @@ async function epochTransaction(
   // would never reach it. The delete entries are carried into the new epoch
   // under this transaction's id, in their old order, with the time they were
   // journalled at, so each tier's window still decides who is served them.
+  // Wait for pending writers before the copy takes its READ COMMITTED snapshot.
+  await tx`LOCK TABLE conditions.federation_outbox IN ACCESS EXCLUSIVE MODE`;
   await tx`
     CREATE TEMP TABLE federation_journal_carried ON COMMIT DROP AS
     SELECT * FROM conditions.federation_outbox WHERE operation = 'delete'`;
