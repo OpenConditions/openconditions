@@ -1,7 +1,7 @@
 import { formatLicensing, licensingFromDeclaration } from "@openmapx/integration-sdk/attribution";
 import type { RoadConditionsProvider } from "@openmapx/integration-sdk/road";
 import { fakeHttpClient } from "@openmapx/integration-sdk/testing";
-import { assert, describe, expect, it } from "vitest";
+import { assert, describe, expect, expectTypeOf, it } from "vitest";
 import { featureCollectionToRoadFlowSegments } from "../src/backend/road-conditions/flow.js";
 import { createRoadConditionsProvider } from "../src/backend/road-conditions/provider.js";
 import { situationToRoadConditionEvent } from "../src/backend/road-conditions/situation.js";
@@ -1131,8 +1131,20 @@ const flowFc = {
 };
 
 describe("featureCollectionToRoadFlowSegments", () => {
+  const sources = listed(feed.sourceId);
+
+  it("requires a live source list for every collection", () => {
+    expectTypeOf(featureCollectionToRoadFlowSegments).parameters.toEqualTypeOf<
+      [unknown, string, LiveSources]
+    >();
+  });
+
   it("maps a fully-populated feature to a RoadFlowSegment, stamping the provider id as source", () => {
-    const segments = featureCollectionToRoadFlowSegments(flowFc, "road-conditions-openconditions");
+    const segments = featureCollectionToRoadFlowSegments(
+      flowFc,
+      "road-conditions-openconditions",
+      sources,
+    );
     const measured = segments.find((s) => s.id === "500:f");
     assert.isDefined(measured);
     expect(measured).toMatchObject({
@@ -1157,7 +1169,11 @@ describe("featureCollectionToRoadFlowSegments", () => {
   });
 
   it("defaults a speed-less base segment to los:unknown, confidence:typical, and omits speed fields", () => {
-    const segments = featureCollectionToRoadFlowSegments(flowFc, "road-conditions-openconditions");
+    const segments = featureCollectionToRoadFlowSegments(
+      flowFc,
+      "road-conditions-openconditions",
+      sources,
+    );
     const base = segments.find((s) => s.id === "700:f");
     assert.isDefined(base);
     expect(base.los).toBe("unknown");
@@ -1170,22 +1186,27 @@ describe("featureCollectionToRoadFlowSegments", () => {
   });
 
   it("drops features with no segment_id or a non-LineString geometry", () => {
-    const segments = featureCollectionToRoadFlowSegments(flowFc, "road-conditions-openconditions");
+    const segments = featureCollectionToRoadFlowSegments(
+      flowFc,
+      "road-conditions-openconditions",
+      sources,
+    );
     expect(segments).toHaveLength(2);
     expect(segments.map((s) => s.id)).toEqual(["500:f", "700:f"]);
   });
 
   it("reads a malformed body as no segments", () => {
-    expect(() => featureCollectionToRoadFlowSegments({}, "road-conditions-openconditions")).toThrow(
-      /Malformed flow/,
-    );
     expect(() =>
-      featureCollectionToRoadFlowSegments(null, "road-conditions-openconditions"),
+      featureCollectionToRoadFlowSegments({}, "road-conditions-openconditions", sources),
+    ).toThrow(/Malformed flow/);
+    expect(() =>
+      featureCollectionToRoadFlowSegments(null, "road-conditions-openconditions", sources),
     ).toThrow(/Malformed flow/);
     expect(
       featureCollectionToRoadFlowSegments(
         { type: "FeatureCollection", features: [] },
         "road-conditions-openconditions",
+        sources,
       ),
     ).toEqual([]);
   });
@@ -1207,6 +1228,9 @@ describe("featureCollectionToRoadFlowSegments", () => {
             properties: {
               segment_id: "500:f",
               dir: "f",
+              lineage_version: 1,
+              field_contributors: { los: [feed], confidence: [feed] },
+              field_lineage_complete: { los: true, confidence: true },
               los: "gridlocked",
               confidence: "vibes",
             },
@@ -1214,6 +1238,7 @@ describe("featureCollectionToRoadFlowSegments", () => {
         ],
       },
       "road-conditions-openconditions",
+      sources,
     );
     expect(segments[0]?.los).toBe("unknown");
     expect(segments[0]?.confidence).toBe("typical");
@@ -1238,6 +1263,7 @@ describe("featureCollectionToRoadFlowSegments", () => {
         ],
       },
       "road-conditions-openconditions",
+      sources,
     );
     expect(segments[0]?.direction).toBe("b");
   });

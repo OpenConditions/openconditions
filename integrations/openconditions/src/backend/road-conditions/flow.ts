@@ -109,7 +109,7 @@ function listedFlow(p: Rec, fields: FieldContributors | undefined, sources: Live
 function featureToRoadFlowSegment(
   feature: Rec,
   providerId: string,
-  sources?: LiveSources,
+  sources: LiveSources,
 ): RoadFlowSegment | null {
   const geometry = obj(feature["geometry"]);
   const p = obj(feature["properties"]) ?? {};
@@ -119,7 +119,7 @@ function featureToRoadFlowSegment(
   }
 
   const fields = readCapturedFieldContributors(p["field_contributors"]);
-  if (sources && !listedFlow(p, fields, sources)) return null;
+  if (!listedFlow(p, fields, sources)) return null;
   return {
     id,
     ...(p["field_contributors"] === undefined ? {} : { fieldContributors: asDerived(fields) }),
@@ -144,7 +144,7 @@ function featureToRoadFlowSegment(
 export function featureCollectionToRoadFlowSegments(
   body: unknown,
   providerId: string,
-  sources?: LiveSources,
+  sources: LiveSources,
 ): RoadFlowSegment[] {
   const features = obj(body)?.["features"];
   if (!Array.isArray(features)) throw new Error("Malformed flow collection");
