@@ -420,7 +420,8 @@ it("keeps an unchanged speed receipt when a LOS heartbeat or independent LOS val
   await writeSensorObservations(sql, () => "2026-01-01T00:01:00Z");
   const [after] =
     await sql`SELECT observed_at,field_contributors FROM conditions.segment_observation WHERE segment_id='7:f'`;
-  expect(after!.observed_at.toISOString()).toBe("2026-01-01T00:01:00.000Z");
+  // A feed poll that did not restate this sensor does not refresh its reading.
+  expect(after!.observed_at.toISOString()).toBe("2026-01-01T00:00:00.000Z");
   expect(after!.field_contributors.speed).toEqual(before!.field_contributors.speed);
   await writeSiteReadings(
     sql,
