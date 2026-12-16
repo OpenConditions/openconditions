@@ -100,26 +100,6 @@
     "selectionState": "discovered"
   },
   {
-    "qualifier": "51e508db5ef42c5e",
-    "name": "WZDx — Wisconsin DOT (wisconsin)",
-    "endpoints": {
-      "main": {
-        "url": "https://511wi.gov/api/wzdx",
-        "cadenceSec": 300
-      }
-    },
-    "snapshot": {
-      "completeness": "complete",
-      "recordsPath": "features"
-    },
-    "license": "NOASSERTION",
-    "attribution": "Wisconsin DOT",
-    "terms": {
-      "note": "WZDx registry metadata (no dataset grant verified)"
-    },
-    "selectionState": "discovered"
-  },
-  {
     "qualifier": "d863f1f7d976968f",
     "name": "WZDx — Maricopa County DOT (arizona)",
     "endpoints": {
@@ -160,6 +140,26 @@
     "selectionState": "discovered"
   },
   {
+    "qualifier": "51e508db5ef42c5e",
+    "name": "WZDx — Wisconsin DOT (wisconsin)",
+    "endpoints": {
+      "main": {
+        "url": "https://511wi.gov/api/wzdx",
+        "cadenceSec": 300
+      }
+    },
+    "snapshot": {
+      "completeness": "complete",
+      "recordsPath": "features"
+    },
+    "license": "NOASSERTION",
+    "attribution": "Wisconsin DOT",
+    "terms": {
+      "note": "WZDx registry metadata (no dataset grant verified)"
+    },
+    "selectionState": "discovered"
+  },
+  {
     "qualifier": "f6ef7e235f145144",
     "name": "WZDx — Hawaii DOT (hawaii)",
     "endpoints": {
@@ -174,26 +174,6 @@
     },
     "license": "NOASSERTION",
     "attribution": "Hawaii DOT",
-    "terms": {
-      "note": "WZDx registry metadata (no dataset grant verified)"
-    },
-    "selectionState": "discovered"
-  },
-  {
-    "qualifier": "159a484f7bdf80b1",
-    "name": "WZDx — New York DOT (new york)",
-    "endpoints": {
-      "main": {
-        "url": "https://511ny.org/api/wzdx",
-        "cadenceSec": 300
-      }
-    },
-    "snapshot": {
-      "completeness": "complete",
-      "recordsPath": "features"
-    },
-    "license": "NOASSERTION",
-    "attribution": "New York DOT",
     "terms": {
       "note": "WZDx registry metadata (no dataset grant verified)"
     },
@@ -240,26 +220,6 @@
     "selectionState": "discovered"
   },
   {
-    "qualifier": "e59bcc8615abf686",
-    "name": "WZDx — New Jersey Institute of Technology (new jersey)",
-    "endpoints": {
-      "main": {
-        "url": "https://smartworkzones.njit.edu/nj/wzdx",
-        "cadenceSec": 300
-      }
-    },
-    "snapshot": {
-      "completeness": "complete",
-      "recordsPath": "features"
-    },
-    "license": "NOASSERTION",
-    "attribution": "New Jersey Institute of Technology",
-    "terms": {
-      "note": "WZDx registry metadata (no dataset grant verified)"
-    },
-    "selectionState": "discovered"
-  },
-  {
     "qualifier": "d16873081377dbe4",
     "name": "WZDx — Kentucky Transportation Cabinet (kentucky)",
     "endpoints": {
@@ -274,6 +234,26 @@
     },
     "license": "NOASSERTION",
     "attribution": "Kentucky Transportation Cabinet",
+    "terms": {
+      "note": "WZDx registry metadata (no dataset grant verified)"
+    },
+    "selectionState": "discovered"
+  },
+  {
+    "qualifier": "e59bcc8615abf686",
+    "name": "WZDx — New Jersey Institute of Technology (new jersey)",
+    "endpoints": {
+      "main": {
+        "url": "https://smartworkzones.njit.edu/nj/wzdx",
+        "cadenceSec": 300
+      }
+    },
+    "snapshot": {
+      "completeness": "complete",
+      "recordsPath": "features"
+    },
+    "license": "NOASSERTION",
+    "attribution": "New Jersey Institute of Technology",
     "terms": {
       "note": "WZDx registry metadata (no dataset grant verified)"
     },
@@ -323,6 +303,26 @@
     "selectionState": "discovered"
   },
   {
+    "qualifier": "7945221f406463df",
+    "name": "WZDx — Delaware DOT (delaware)",
+    "endpoints": {
+      "main": {
+        "url": "https://wzdx.e-dot.com/del_dot_feed_wzdx_v4.1.geojson",
+        "cadenceSec": 300
+      }
+    },
+    "snapshot": {
+      "completeness": "complete",
+      "recordsPath": "features"
+    },
+    "license": "NOASSERTION",
+    "attribution": "Delaware DOT",
+    "terms": {
+      "note": "WZDx registry metadata (no dataset grant verified)"
+    },
+    "selectionState": "discovered"
+  },
+  {
     "qualifier": "914cf87008410abe",
     "name": "WZDx — Quebec City (n/a)",
     "endpoints": {
@@ -341,26 +341,6 @@
       "note": "WZDx registry metadata (no dataset grant verified)"
     },
     "speedUnit": "km/h",
-    "selectionState": "discovered"
-  },
-  {
-    "qualifier": "7945221f406463df",
-    "name": "WZDx — Delaware DOT (delaware)",
-    "endpoints": {
-      "main": {
-        "url": "https://wzdx.e-dot.com/del_dot_feed_wzdx_v4.1.geojson",
-        "cadenceSec": 300
-      }
-    },
-    "snapshot": {
-      "completeness": "complete",
-      "recordsPath": "features"
-    },
-    "license": "NOASSERTION",
-    "attribution": "Delaware DOT",
-    "terms": {
-      "note": "WZDx registry metadata (no dataset grant verified)"
-    },
     "selectionState": "discovered"
   },
   {
@@ -618,6 +598,26 @@
     },
     "license": "NOASSERTION",
     "attribution": "New York State DOT",
+    "terms": {
+      "note": "WZDx registry metadata (no dataset grant verified)"
+    },
+    "selectionState": "discovered"
+  },
+  {
+    "qualifier": "fc18fcc235259bcf",
+    "name": "WZDx — Georgia DOT (Georgia)",
+    "endpoints": {
+      "main": {
+        "url": "https://us-datacloud.one.network/wzdxopenfeed?app_key=c4090b04-26de-c9ee-873b2bd9a38c",
+        "cadenceSec": 300
+      }
+    },
+    "snapshot": {
+      "completeness": "complete",
+      "recordsPath": "features"
+    },
+    "license": "NOASSERTION",
+    "attribution": "Georgia DOT",
     "terms": {
       "note": "WZDx registry metadata (no dataset grant verified)"
     },
