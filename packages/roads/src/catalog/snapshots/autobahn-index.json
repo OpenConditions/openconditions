@@ -693,33 +693,33 @@
     "selectionState": "approved"
   },
   {
-    "qualifier": "a25-warning",
-    "name": "Autobahn A25 — warning",
+    "qualifier": "a26-warning",
+    "name": "Autobahn A26 — warning",
     "endpoints": {
       "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A25/services/warning",
+        "url": "https://verkehr.autobahn.de/o/autobahn/A26/services/warning",
         "cadenceSec": 300
       }
     },
     "selectionState": "approved"
   },
   {
-    "qualifier": "a25-closure",
-    "name": "Autobahn A25 — closure",
+    "qualifier": "a26-closure",
+    "name": "Autobahn A26 — closure",
     "endpoints": {
       "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A25/services/closure",
+        "url": "https://verkehr.autobahn.de/o/autobahn/A26/services/closure",
         "cadenceSec": 300
       }
     },
     "selectionState": "approved"
   },
   {
-    "qualifier": "a25-roadworks",
-    "name": "Autobahn A25 — roadworks",
+    "qualifier": "a26-roadworks",
+    "name": "Autobahn A26 — roadworks",
     "endpoints": {
       "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A25/services/roadworks",
+        "url": "https://verkehr.autobahn.de/o/autobahn/A26/services/roadworks",
         "cadenceSec": 900
       }
     },
@@ -2178,39 +2178,6 @@
     "selectionState": "approved"
   },
   {
-    "qualifier": "a113-warning",
-    "name": "Autobahn A113 — warning",
-    "endpoints": {
-      "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A113/services/warning",
-        "cadenceSec": 300
-      }
-    },
-    "selectionState": "approved"
-  },
-  {
-    "qualifier": "a113-closure",
-    "name": "Autobahn A113 — closure",
-    "endpoints": {
-      "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A113/services/closure",
-        "cadenceSec": 300
-      }
-    },
-    "selectionState": "approved"
-  },
-  {
-    "qualifier": "a113-roadworks",
-    "name": "Autobahn A113 — roadworks",
-    "endpoints": {
-      "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A113/services/roadworks",
-        "cadenceSec": 900
-      }
-    },
-    "selectionState": "approved"
-  },
-  {
     "qualifier": "a115-warning",
     "name": "Autobahn A115 — warning",
     "endpoints": {
@@ -2409,39 +2376,6 @@
     "selectionState": "approved"
   },
   {
-    "qualifier": "a255-warning",
-    "name": "Autobahn A255 — warning",
-    "endpoints": {
-      "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A255/services/warning",
-        "cadenceSec": 300
-      }
-    },
-    "selectionState": "approved"
-  },
-  {
-    "qualifier": "a255-closure",
-    "name": "Autobahn A255 — closure",
-    "endpoints": {
-      "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A255/services/closure",
-        "cadenceSec": 300
-      }
-    },
-    "selectionState": "approved"
-  },
-  {
-    "qualifier": "a255-roadworks",
-    "name": "Autobahn A255 — roadworks",
-    "endpoints": {
-      "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A255/services/roadworks",
-        "cadenceSec": 900
-      }
-    },
-    "selectionState": "approved"
-  },
-  {
     "qualifier": "a261-warning",
     "name": "Autobahn A261 — warning",
     "endpoints": {
@@ -2502,6 +2436,39 @@
     "endpoints": {
       "main": {
         "url": "https://verkehr.autobahn.de/o/autobahn/A270/services/roadworks",
+        "cadenceSec": 900
+      }
+    },
+    "selectionState": "approved"
+  },
+  {
+    "qualifier": "a280-warning",
+    "name": "Autobahn A280 — warning",
+    "endpoints": {
+      "main": {
+        "url": "https://verkehr.autobahn.de/o/autobahn/A280/services/warning",
+        "cadenceSec": 300
+      }
+    },
+    "selectionState": "approved"
+  },
+  {
+    "qualifier": "a280-closure",
+    "name": "Autobahn A280 — closure",
+    "endpoints": {
+      "main": {
+        "url": "https://verkehr.autobahn.de/o/autobahn/A280/services/closure",
+        "cadenceSec": 300
+      }
+    },
+    "selectionState": "approved"
+  },
+  {
+    "qualifier": "a280-roadworks",
+    "name": "Autobahn A280 — roadworks",
+    "endpoints": {
+      "main": {
+        "url": "https://verkehr.autobahn.de/o/autobahn/A280/services/roadworks",
         "cadenceSec": 900
       }
     },
@@ -2832,39 +2799,6 @@
     "endpoints": {
       "main": {
         "url": "https://verkehr.autobahn.de/o/autobahn/A516/services/roadworks",
-        "cadenceSec": 900
-      }
-    },
-    "selectionState": "approved"
-  },
-  {
-    "qualifier": "a524-warning",
-    "name": "Autobahn A524 — warning",
-    "endpoints": {
-      "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A524/services/warning",
-        "cadenceSec": 300
-      }
-    },
-    "selectionState": "approved"
-  },
-  {
-    "qualifier": "a524-closure",
-    "name": "Autobahn A524 — closure",
-    "endpoints": {
-      "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A524/services/closure",
-        "cadenceSec": 300
-      }
-    },
-    "selectionState": "approved"
-  },
-  {
-    "qualifier": "a524-roadworks",
-    "name": "Autobahn A524 — roadworks",
-    "endpoints": {
-      "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A524/services/roadworks",
         "cadenceSec": 900
       }
     },
@@ -3234,39 +3168,6 @@
     "selectionState": "approved"
   },
   {
-    "qualifier": "a623-warning",
-    "name": "Autobahn A623 — warning",
-    "endpoints": {
-      "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A623/services/warning",
-        "cadenceSec": 300
-      }
-    },
-    "selectionState": "approved"
-  },
-  {
-    "qualifier": "a623-closure",
-    "name": "Autobahn A623 — closure",
-    "endpoints": {
-      "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A623/services/closure",
-        "cadenceSec": 300
-      }
-    },
-    "selectionState": "approved"
-  },
-  {
-    "qualifier": "a623-roadworks",
-    "name": "Autobahn A623 — roadworks",
-    "endpoints": {
-      "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A623/services/roadworks",
-        "cadenceSec": 900
-      }
-    },
-    "selectionState": "approved"
-  },
-  {
     "qualifier": "a640-warning",
     "name": "Autobahn A640 — warning",
     "endpoints": {
@@ -3393,39 +3294,6 @@
     "endpoints": {
       "main": {
         "url": "https://verkehr.autobahn.de/o/autobahn/A64a/services/roadworks",
-        "cadenceSec": 900
-      }
-    },
-    "selectionState": "approved"
-  },
-  {
-    "qualifier": "a650-warning",
-    "name": "Autobahn A650 — warning",
-    "endpoints": {
-      "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A650/services/warning",
-        "cadenceSec": 300
-      }
-    },
-    "selectionState": "approved"
-  },
-  {
-    "qualifier": "a650-closure",
-    "name": "Autobahn A650 — closure",
-    "endpoints": {
-      "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A650/services/closure",
-        "cadenceSec": 300
-      }
-    },
-    "selectionState": "approved"
-  },
-  {
-    "qualifier": "a650-roadworks",
-    "name": "Autobahn A650 — roadworks",
-    "endpoints": {
-      "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A650/services/roadworks",
         "cadenceSec": 900
       }
     },
@@ -3564,66 +3432,66 @@
     "selectionState": "approved"
   },
   {
-    "qualifier": "a861-warning",
-    "name": "Autobahn A861 — warning",
+    "qualifier": "a672-warning",
+    "name": "Autobahn A672 — warning",
     "endpoints": {
       "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A861/services/warning",
+        "url": "https://verkehr.autobahn.de/o/autobahn/A672/services/warning",
         "cadenceSec": 300
       }
     },
     "selectionState": "approved"
   },
   {
-    "qualifier": "a861-closure",
-    "name": "Autobahn A861 — closure",
+    "qualifier": "a672-closure",
+    "name": "Autobahn A672 — closure",
     "endpoints": {
       "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A861/services/closure",
+        "url": "https://verkehr.autobahn.de/o/autobahn/A672/services/closure",
         "cadenceSec": 300
       }
     },
     "selectionState": "approved"
   },
   {
-    "qualifier": "a861-roadworks",
-    "name": "Autobahn A861 — roadworks",
+    "qualifier": "a672-roadworks",
+    "name": "Autobahn A672 — roadworks",
     "endpoints": {
       "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A861/services/roadworks",
+        "url": "https://verkehr.autobahn.de/o/autobahn/A672/services/roadworks",
         "cadenceSec": 900
       }
     },
     "selectionState": "approved"
   },
   {
-    "qualifier": "a980-warning",
-    "name": "Autobahn A980 — warning",
+    "qualifier": "a831-warning",
+    "name": "Autobahn A831 — warning",
     "endpoints": {
       "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A980/services/warning",
+        "url": "https://verkehr.autobahn.de/o/autobahn/A831/services/warning",
         "cadenceSec": 300
       }
     },
     "selectionState": "approved"
   },
   {
-    "qualifier": "a980-closure",
-    "name": "Autobahn A980 — closure",
+    "qualifier": "a831-closure",
+    "name": "Autobahn A831 — closure",
     "endpoints": {
       "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A980/services/closure",
+        "url": "https://verkehr.autobahn.de/o/autobahn/A831/services/closure",
         "cadenceSec": 300
       }
     },
     "selectionState": "approved"
   },
   {
-    "qualifier": "a980-roadworks",
-    "name": "Autobahn A980 — roadworks",
+    "qualifier": "a831-roadworks",
+    "name": "Autobahn A831 — roadworks",
     "endpoints": {
       "main": {
-        "url": "https://verkehr.autobahn.de/o/autobahn/A980/services/roadworks",
+        "url": "https://verkehr.autobahn.de/o/autobahn/A831/services/roadworks",
         "cadenceSec": 900
       }
     },

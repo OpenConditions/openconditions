@@ -523,7 +523,8 @@
           "tier": "authoritative",
           "endpoints": {
             "main": {
-              "url": "${@overpass.url}/api/interpreter",
+              "url": "${@overpass.urls}/api/interpreter",
+              "expand": "@overpass.urls",
               "method": "POST",
               "body": "data=[out:json][timeout:25];(nwr[\"contact:webcam\"]({south},{west},{north},{east});nwr[\"man_made\"=\"surveillance\"][\"surveillance:type\"=\"webcam\"]({south},{west},{north},{east});nwr[\"webcam\"]({south},{west},{north},{east}););out center tags;",
               "headers": {
@@ -1563,10 +1564,15 @@
           }
         },
         "overpass": {
+          "urls": {
+            "title": "Overpass URLs",
+            "description": "Comma-separated base or interpreter URLs in fallback order. OpenMapX supplies the list on managed installs. Otherwise, leave blank to use OVERPASS_URL or try overpass-api.de then overpass.kumi.systems.",
+            "default": "https://overpass-api.de,https://overpass.kumi.systems"
+          },
           "url": {
-            "title": "Overpass URL",
-            "description": "Base URL of the Overpass instance (http://openmapx-overpass:80, https://overpass-api.de) or its full interpreter URL (http://openmapx-overpass:80/api/interpreter), as OpenMapX's OVERPASS_URL accepts: queries go to the base URL plus /api/interpreter. Defaults to the public instance, which allows about 10,000 requests a day; point it at a self-hosted Overpass for heavier use. A private host also needs OPENCONDITIONS_EGRESS_ALLOWED_HOSTS.",
-            "default": "https://overpass-api.de"
+            "title": "Overpass URL (legacy)",
+            "description": "Single interpreter used when OVERPASS_URLS is unset. OpenMapX sets this to the first granted URL.",
+            "default": ""
           }
         },
         "se-trafikverket": {
@@ -2377,7 +2383,8 @@
       "tier": "authoritative",
       "endpoints": {
         "main": {
-          "url": "${@overpass.url}/api/interpreter",
+          "url": "${@overpass.urls}/api/interpreter",
+          "expand": "@overpass.urls",
           "method": "POST",
           "body": "data=[out:json][timeout:25];(nwr[\"contact:webcam\"]({south},{west},{north},{east});nwr[\"man_made\"=\"surveillance\"][\"surveillance:type\"=\"webcam\"]({south},{west},{north},{east});nwr[\"webcam\"]({south},{west},{north},{east}););out center tags;",
           "headers": {
