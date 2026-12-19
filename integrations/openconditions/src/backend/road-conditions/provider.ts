@@ -17,6 +17,8 @@ const PROVIDER_ID = "road-conditions-openconditions";
 const DISPLAY_MAX = 2000;
 const DISPLAY_PAGE = 1000;
 const ROUTING_PAGE = 5000;
+/** Bound the read even when the server keeps returning empty pages with new cursors. */
+const MAX_SITUATION_PAGES = 20;
 
 type Rec = Record<string, unknown>;
 
@@ -102,8 +104,12 @@ export function createRoadConditionsProvider(
   ): Promise<{ records: Rec[]; events: RoadConditionEvent[] }> {
     const records: Rec[] = [];
     const capturedEvents = new Map<Rec, RoadConditionEvent>();
+    const cursors = new Set<string>();
     let cursor: string | null = null;
     do {
+      if (cursors.size >= MAX_SITUATION_PAGES) {
+        throw new Error("Incomplete situation read: page limit exceeded");
+      }
       const page: SituationPage = await client.get<SituationPage>(
         "/situations",
         {
@@ -130,7 +136,11 @@ export function createRoadConditionsProvider(
         const event = situationToRoadConditionEvent(record, PROVIDER_ID);
         if (event) capturedEvents.set(record, { ...event, routingEvidence: {} });
       }
-      cursor = page.next as string | null;
+      cursor = page.next;
+      if (cursor !== null) {
+        if (cursors.has(cursor)) throw new Error("Incomplete situation read: repeated cursor");
+        cursors.add(cursor);
+      }
     } while (cursor !== null && (routing || records.length < DISPLAY_MAX));
     const without = new Set(opts?.excludedSourceIds ?? []);
     const allowed = records.filter((r) => listed(r, sources) && !excluded(r, without));

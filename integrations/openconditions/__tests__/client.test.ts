@@ -1,10 +1,8 @@
 import type { IntegrationManifest } from "@openmapx/extension-contracts/integration";
 import {
   createMockIntegrationContext,
-  createRecordingReply,
   fakeHttpClient,
   httpStatus,
-  routeRequest,
 } from "@openmapx/integration-sdk/testing";
 import { assert, describe, expect, test, vi } from "vitest";
 import manifest from "../manifest.json" with { type: "json" };
@@ -20,7 +18,8 @@ const OPERATOR_TOKEN = "o".repeat(64);
 describe("setup", () => {
   test("reports unconfigured without polling when neither endpoint is available", async () => {
     const get = vi.fn(async () => OPERATOR_TOKEN);
-    const ctx = createMockIntegrationContext({ id: "openconditions", secrets: { get } });
+    const http = fakeHttpClient();
+    const ctx = createMockIntegrationContext({ id: "openconditions", http, secrets: { get } });
     await expect(setup(ctx)).resolves.toBeUndefined();
     expect(get).not.toHaveBeenCalled();
     expect(ctx.registered.roadConditions).toHaveLength(0);
@@ -29,7 +28,7 @@ describe("setup", () => {
       status: "unconfigured",
       error: expect.stringContaining("openconditions-ingest"),
     });
-    expect(ctx.registered.routes).toEqual([]);
+    expect(http.calls).toEqual([]);
   });
 
   test.each([
@@ -123,62 +122,6 @@ describe("setup", () => {
       ]);
       expect(get).not.toHaveBeenCalled();
       for (const call of http.calls) expect(call.options?.headers).toEqual({});
-    },
-  );
-
-  const lastSuccessAt = "2026-12-12T00:00:00Z";
-  test.each([
-    [
-      { lastSuccessAt, lastOutcome: "complete_empty", freshnessDeadline: "2026-12-12T02:00:00Z" },
-      true,
-    ],
-    [
-      {
-        lastSuccessAt,
-        lastOutcome: "complete_empty",
-        freshnessDeadline: "2026-12-12T00:59:00Z",
-        freshnessWindowSec: 7200,
-      },
-      false,
-    ],
-    [{ lastSuccessAt, lastOutcome: "complete_empty", freshnessWindowSec: 7200 }, false],
-    [{ lastSuccessAt, freshnessDeadline: "bad", freshnessWindowSec: 7200 }, false],
-    [{ lastSuccessAt, freshnessWindowSec: 7200 }, true],
-    [{ lastSuccessAt, freshnessWindowSec: 3600 }, false],
-    [{ lastSuccessAt }, false],
-    [{ lastSuccessAt: "2026-12-12T01:01:00Z", freshnessWindowSec: 7200 }, false],
-    [{ lastSuccessAt, lastOutcome: "failed", lastError: "parse error" }, false],
-    [{ lastSuccessAt, lastError: "fetch error" }, false],
-    [{ lastSuccessAt, lastOutcome: "partial" }, false],
-    [{}, false],
-  ] as const)(
-    "returns only the authenticated border poll verdict for %j",
-    async (poll, healthy) => {
-      const http = fakeHttpClient({
-        "/sources": sourcesAnswer,
-        "/feeds/status": {
-          collectedAt: "2026-12-12T01:00:00Z",
-          feeds: [
-            { id: "another-feed", lastSuccessAt },
-            { id: "pl-granica-waits", ...poll },
-          ],
-        },
-      });
-      const ctx = createMockIntegrationContext({
-        id: "openconditions",
-        http,
-        requiredServices: { "openconditions-ingest": INGEST_URL },
-      });
-      await setup(ctx);
-      const route = ctx.registered.routes.find(
-        (r) => r.method === "GET" && r.path === "/border-waits/status",
-      );
-      assert.exists(route);
-      expect(route.options?.requireAuth).toBe(true);
-      const { reply, result } = createRecordingReply();
-      await route.handler(routeRequest(), reply);
-      expect(result.status).toBe(200);
-      expect(result.body).toEqual({ healthy });
     },
   );
 

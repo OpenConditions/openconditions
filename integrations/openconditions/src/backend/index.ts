@@ -26,7 +26,7 @@ import { createBorderCrossingProvider } from "./border/provider.js";
 import { createCameraProvider } from "./cameras/provider.js";
 import { createChargingSiteProvider } from "./charging/provider.js";
 import { createOpenConditionsClient } from "./client.js";
-import { createSiteEvidenceReader, type RawOperationalStatus } from "./evidence/read.js";
+import { createSiteEvidenceReader } from "./evidence/read.js";
 import { createFuelStationProvider } from "./fuel/provider.js";
 import { createHazardsProvider } from "./hazards/provider.js";
 import { createParkingSiteProvider } from "./parking/provider.js";
@@ -41,10 +41,6 @@ const FIRST_SOURCES_WAIT_MS = 3_000;
 
 /** How long the custom health check waits for the ingest service's `/status` endpoint. */
 const HEALTH_CHECK_TIMEOUT_MS = 5_000;
-
-function timestamp(value: unknown): number {
-  return typeof value === "string" ? Date.parse(value) : Number.NaN;
-}
 
 export async function setup(ctx: IntegrationContext): Promise<void> {
   const remote = ctx.config.remoteEndpoint;
@@ -93,45 +89,6 @@ export async function setup(ctx: IntegrationContext): Promise<void> {
       };
     }
   });
-
-  // Border crossings have no host operational evidence. Expose only the poll
-  // verdict, never the operator's feed catalogue or upstream diagnostics.
-  ctx.registerRoute(
-    "GET",
-    "/border-waits/status",
-    async (_req, reply) => {
-      reply.header("Cache-Control", "private, no-store");
-      try {
-        const status = await client.get<RawOperationalStatus>("/feeds/status");
-        const feed = status.feeds?.find((row) => row.id === "pl-granica-waits");
-        const collected = timestamp(status.collectedAt);
-        const success = timestamp(feed?.lastSuccessAt);
-        const window = feed?.freshnessWindowSec;
-        // Only the in-memory status lacks durable poll evidence.
-        const fresh =
-          feed?.freshnessDeadline === undefined &&
-          feed?.lastOutcome === undefined &&
-          feed?.publicationRevision === undefined
-            ? typeof window === "number" &&
-              Number.isSafeInteger(window) &&
-              window > 0 &&
-              collected - success < window * 1000
-            : collected < timestamp(feed?.freshnessDeadline) &&
-              (feed?.lastOutcome === "complete_empty" ||
-                feed?.lastOutcome === "changed" ||
-                feed?.lastOutcome === "validated_unchanged");
-        const healthy =
-          success <= collected &&
-          fresh &&
-          !feed?.lastError &&
-          (feed?.consecutiveFailures ?? 0) === 0;
-        reply.send({ healthy });
-      } catch {
-        reply.status(503).send({ healthy: false });
-      }
-    },
-    { requireAuth: true, rateLimitTier: "expensive" },
-  );
 
   const sources = createLiveSources();
   const scopes = createSourceScopes();

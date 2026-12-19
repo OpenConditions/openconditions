@@ -279,23 +279,27 @@ describe("runChecks", () => {
     }
   });
 
-  it("counts a sign served before expiry while waiting for a slow first poll", async () => {
-    const instance = fakeInstance();
-    const get = instance.get;
-    instance.get = (path) => {
-      const elapsed = instance.now() - START;
-      if (
-        (path.includes("/message-signs/search") && elapsed >= 15 * 60_000) ||
-        (path.includes("/webcam/search") && elapsed < 16 * 60_000)
-      ) {
-        return Promise.resolve({ status: 200, body: { data: [] } });
-      }
-      return get(path);
-    };
-    const results = await runChecks(instance, "install");
-    expect(instance.now() - START).toBeGreaterThanOrEqual(16 * 60_000);
-    expect(results.find((r) => r.id === 4)).toMatchObject({ ok: true });
-  });
+  it.each(["/webcam/search", "/road-conditions/events"])(
+    "counts a sign served before expiry while waiting for %s",
+    async (slowPath) => {
+      const instance = fakeInstance();
+      const get = instance.get;
+      instance.get = (path) => {
+        const elapsed = instance.now() - START;
+        if (
+          (path.includes("/message-signs/search") &&
+            (elapsed < 60_000 || elapsed >= 15 * 60_000)) ||
+          (path.includes(slowPath) && elapsed < 16 * 60_000)
+        ) {
+          return Promise.resolve({ status: 200, body: { data: [] } });
+        }
+        return get(path);
+      };
+      const results = await runChecks(instance, "install");
+      expect(instance.now() - START).toBeGreaterThanOrEqual(16 * 60_000);
+      expect(results.slice(0, 4)).toMatchObject([1, 2, 3, 4].map((id) => ({ id, ok: true })));
+    },
+  );
 
   it("reports the initial HTTP failure as well as a persistent empty sign search", async () => {
     const instance = fakeInstance({ emptyDomains: ["message-signs"] });

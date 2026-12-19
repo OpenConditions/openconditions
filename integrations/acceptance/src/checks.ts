@@ -569,29 +569,6 @@ function segmentFlowTileRemoved(instance: Instance): Check {
   };
 }
 
-async function checksOf(instance: Instance, phase: Phase): Promise<Check[]> {
-  if (phase === "removed") return [integrationsRemoved(instance), segmentFlowTileRemoved(instance)];
-  // Read before any check waits, so every later traffic-live cycle counts.
-  let baseline: TrafficJob | null | string;
-  try {
-    const jobs = await trafficLiveJobs(instance);
-    baseline = typeof jobs === "string" ? jobs : (jobs[0] ?? null);
-  } catch (error) {
-    baseline = `the jobs could not be read: ${error instanceof Error ? error.message : String(error)}`;
-  }
-  return [
-    integrationsInstalled(instance),
-    servicesHealthy(instance),
-    roadEventsServed(instance),
-    siteDomainsServed(instance),
-    hazardsServed(instance),
-    crowdReportServed(instance, phase),
-    segmentFlowTile(instance),
-    liveTrafficRan(instance, baseline),
-    composeIsolation(instance),
-  ];
-}
-
 async function attempt(check: Check): Promise<Outcome> {
   try {
     return await check.run();
@@ -601,7 +578,7 @@ async function attempt(check: Check): Promise<Outcome> {
 }
 
 /**
- * Runs the checks of a phase in order. A failing check is tried again until
+ * Returns results in check order. A failing check is tried again until
  * the run's deadline, or until its own minimum window from its first attempt
  * ends if that is later, but never past the run's limit.
  */
@@ -609,8 +586,8 @@ export async function runChecks(instance: Instance, phase: Phase): Promise<Check
   const start = instance.now();
   const deadline = start + DEADLINE_MS;
   const limit = start + RUN_LIMIT_MS;
-  const results: CheckResult[] = [];
-  for (const check of await checksOf(instance, phase)) {
+
+  async function run(check: Check): Promise<CheckResult> {
     const until = Math.min(Math.max(deadline, instance.now() + CHECK_MIN_RETRY_MS), limit);
     const first = await attempt(check);
     let outcome = first;
@@ -621,7 +598,32 @@ export async function runChecks(instance: Instance, phase: Phase): Promise<Check
     if (!outcome.ok && !first.ok && first.detail !== outcome.detail) {
       outcome = fail(`first attempt: ${first.detail}; last attempt: ${outcome.detail}`);
     }
-    results.push({ id: check.id, name: check.name, ...outcome });
+    return { id: check.id, name: check.name, ...outcome };
   }
-  return results;
+
+  if (phase === "removed") {
+    return [await run(integrationsRemoved(instance)), await run(segmentFlowTileRemoved(instance))];
+  }
+
+  // A sign can expire while checks 1–3 retry. Start observing sites immediately.
+  const sites = run(siteDomainsServed(instance));
+  // Read before any check waits, so every later traffic-live cycle counts.
+  let baseline: TrafficJob | null | string;
+  try {
+    const jobs = await trafficLiveJobs(instance);
+    baseline = typeof jobs === "string" ? jobs : (jobs[0] ?? null);
+  } catch (error) {
+    baseline = `the jobs could not be read: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  return [
+    await run(integrationsInstalled(instance)),
+    await run(servicesHealthy(instance)),
+    await run(roadEventsServed(instance)),
+    await sites,
+    await run(hazardsServed(instance)),
+    await run(crowdReportServed(instance, phase)),
+    await run(segmentFlowTile(instance)),
+    await run(liveTrafficRan(instance, baseline)),
+    await run(composeIsolation(instance)),
+  ];
 }
