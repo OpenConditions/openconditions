@@ -19,7 +19,7 @@ default. Packages that carry a different license have their own `LICENSE` file
 and a matching `license` field in their `package.json` (or `pyproject.toml`);
 that per-package license takes precedence for that package.
 
-The OpenMapX extension bundle (`extension.json`) registers four services (ingest and contributions API enabled on install; heavy ingest and federation optional) and two integrations (`openconditions` and `crowd-reports`), all under AGPL-3.0-or-later, so it declares AGPL-3.0-or-later, and every service and integration manifest declares its own licence.
+The OpenMapX extension bundle (`extension.json`) registers four optional services (ingest, contributions API, heavy ingest and federation) and two integrations (`openconditions` and `crowd-reports`), all under AGPL-3.0-or-later, so it declares AGPL-3.0-or-later, and every service and integration manifest declares its own licence.
 
 The third-party Docker images OpenConditions runs alongside (PostGIS, and — when
 self-hosting OpenMapX — Valhalla, Redis, …) run as **separate containers

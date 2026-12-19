@@ -53,11 +53,11 @@ export const SITE_DOMAINS = {
   "road-weather": { box: UUSIMAA, feeds: ["fi-digitraffic-weather"] },
   // atlas/vehicles.json: fi-digitraffic-maintenance
   "road-maintenance": { box: UUSIMAA, feeds: ["fi-digitraffic-maintenance"] },
-  // atlas/border.json: pl-granica-waits, the Polish-Ukrainian crossings
-  // Medyka, Korczowa and Hrebenne
+  // Peace Bridge and Rainbow Bridge. CBSA publishes crossing sites even
+  // when a lane is closed, without Granica's same-Warsaw-date requirement.
   "border-crossings": {
-    box: { west: 22.5, south: 49.5, east: 24.0, north: 50.5 },
-    feeds: ["pl-granica-waits"],
+    box: { west: -79.2, south: 42.8, east: -78.8, north: 43.2 },
+    feeds: ["ca-cbsa-waits"],
   },
 } as const satisfies Record<string, DomainBox>;
 

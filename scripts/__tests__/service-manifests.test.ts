@@ -505,10 +505,10 @@ describe("service manifests on OpenMapX's config model", () => {
     expect(properties(m)["OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS"]?.default).toBe("");
   });
 
-  test("heavy ingest and federation are optional members: reviewed, not started by the install", () => {
+  test("remote installs can leave all local services stopped", () => {
     expect(extension.services.map((s) => [s.service, s.optional === true])).toEqual([
-      ["openconditions-ingest", false],
-      ["openconditions-contributions-api", false],
+      ["openconditions-ingest", true],
+      ["openconditions-contributions-api", true],
       ["openconditions-ingest-heavy", true],
       ["openconditions-federation", true],
     ]);
@@ -536,7 +536,7 @@ describe("service manifests on OpenMapX's config model", () => {
     expect(shared.every((e) => e.generated === true)).toBe(true);
   });
 
-  test("every required setting of a service the install starts is set by a config entry", () => {
+  test("extension settings cover the required keys for local ingest and contributions", () => {
     expect((extension.config ?? []).length).toBeGreaterThan(0);
     for (const dir of ["ingest", "contributions-api"]) {
       const requiredKeys = manifest(dir).configSchema?.required ?? [];

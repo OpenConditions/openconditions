@@ -209,6 +209,9 @@ function roadEventsServed(instance: Instance): Check {
 }
 
 function siteDomainsServed(instance: Instance): Check {
+  // Prove each search once per phase. Caltrans signs expire after 15 minutes,
+  // while a different domain can take up to 20 minutes to finish its first poll.
+  const served = new Set<string>();
   return {
     id: 4,
     name: "site domains served",
@@ -217,35 +220,22 @@ function siteDomainsServed(instance: Instance): Check {
       if (res.status !== 200) return fail(`/api/integrations/data-source answered ${res.status}`);
       const listed = new Set(list(record(res.body)?.sources).map((source) => record(source)?.id));
       const problems: string[] = [];
-      let success = pass;
       for (const [domain, { box }] of Object.entries(SITE_DOMAINS)) {
         if (!listed.has(domain)) {
           problems.push(`${domain} is not listed`);
           continue;
         }
+        if (served.has(domain)) continue;
         const search = await instance.get(
           `/api/integrations/data-source/${domain}/search?${boxQuery(box)}`,
         );
+        const data = record(search.body)?.data;
         if (search.status !== 200) problems.push(`${domain} search answered ${search.status}`);
-        else {
-          const data = record(search.body)?.data;
-          if (Array.isArray(data) && data.length > 0) continue;
-          if (domain !== "border-crossings" || !Array.isArray(data)) {
-            problems.push(`no record for ${domain}`);
-            continue;
-          }
-          const status = await instance.adminGet(
-            "/api/integrations/openconditions/border-waits/status",
-          );
-          if (status.status === 200 && record(status.body)?.healthy === true)
-            success = {
-              ok: true,
-              detail: `${domain} empty after a successful pl-granica-waits poll`,
-            };
-          else problems.push(`${domain} empty without a successful pl-granica-waits poll`);
-        }
+        else if (!Array.isArray(data) || data.length === 0)
+          problems.push(`no record for ${domain}`);
+        else served.add(domain);
       }
-      return problems.length ? outcomeOf(problems) : success;
+      return outcomeOf(problems);
     },
   };
 }
@@ -622,10 +612,14 @@ export async function runChecks(instance: Instance, phase: Phase): Promise<Check
   const results: CheckResult[] = [];
   for (const check of await checksOf(instance, phase)) {
     const until = Math.min(Math.max(deadline, instance.now() + CHECK_MIN_RETRY_MS), limit);
-    let outcome = await attempt(check);
+    const first = await attempt(check);
+    let outcome = first;
     while (!outcome.ok && check.retry !== false && instance.now() + RETRY_MS <= until) {
       await instance.sleep(RETRY_MS);
       outcome = await attempt(check);
+    }
+    if (!outcome.ok && !first.ok && first.detail !== outcome.detail) {
+      outcome = fail(`first attempt: ${first.detail}; last attempt: ${outcome.detail}`);
     }
     results.push({ id: check.id, name: check.name, ...outcome });
   }

@@ -267,13 +267,13 @@ export interface OcSourceList {
  * A source whose display OpenConditions does not permit is left out in every
  * scope. The crowd's credit is read beside the feeds.
  */
-function dataSourcesOf(answer: unknown): ReadList {
+function dataSourcesOf(answer: unknown, publicOnly = false): ReadList {
   const sources = isRecord(answer) ? answer.sources : undefined;
   const scope = isRecord(answer) ? answer.scope : undefined;
   if (!Array.isArray(sources) || (scope !== "public" && scope !== "operator")) {
     throw new Error("Malformed /sources answer");
   }
-  const operator = scope === "operator";
+  const operator = !publicOnly && scope === "operator";
   const crowd = isRecord(answer) ? crowdCreditOf(answer.crowd) : undefined;
   const out: ReadList = {
     list: [],
@@ -540,6 +540,8 @@ export function createLiveSources(): UpdatableLiveSources {
 }
 
 export interface SourceSyncOptions {
+  /** Remote instances cannot grant this host permission to serve restricted sources. */
+  publicOnly?: boolean;
   /** Time between reads after a successful one; 5 minutes by default. */
   intervalMs?: number;
   /** Time before the next read after a failed one; 30 seconds by default, never more than `intervalMs`. */
@@ -583,8 +585,10 @@ export function startSourceSync(
         timeoutMs: SOURCE_READ_TIMEOUT_MS,
       });
       if (stopped) return true;
-      const { list, invalid, unmapped, withheld, described, crowd, crowdInvalid } =
-        dataSourcesOf(answer);
+      const { list, invalid, unmapped, withheld, described, crowd, crowdInvalid } = dataSourcesOf(
+        answer,
+        opts.publicOnly,
+      );
       if (invalid.length > 0) {
         ctx.log.warn(`OpenConditions /sources: skipped malformed entries ${invalid.join(", ")}`);
       }

@@ -1,6 +1,6 @@
 /**
- * OpenConditions adapter integration: reads the OpenConditions HTTP API at the
- * `openconditions-ingest` service the registry resolved and registers its
+ * OpenConditions adapter integration: reads the OpenConditions HTTP API at a public
+ * HTTPS endpoint or the resolved local ingest service and registers its
  * road-conditions, fuel-stations, parking-sites, charging-sites, cameras,
  * message-signs, road-weather, service-vehicles, border-crossings and hazards
  * providers.
@@ -18,11 +18,8 @@
  * A list served in the public scope leaves out the restricted sources, whose
  * records that scope never serves.
  *
- * Egress target: the resolved ingest service (from the service registry,
- * never user-supplied). With the `operatorToken` setting stored, every read
- * sends it as a bearer token and OpenConditions answers in operator scope.
- * While the registry resolves no ingest service the integration registers
- * nothing.
+ * Only local ingest receives the operator token. With neither endpoint,
+ * report an unconfigured integration without starting the source poller.
  */
 import type { IntegrationContext } from "@openmapx/integration-sdk";
 import { createBorderCrossingProvider } from "./border/provider.js";
@@ -50,11 +47,35 @@ function timestamp(value: unknown): number {
 }
 
 export async function setup(ctx: IntegrationContext): Promise<void> {
-  const service = ctx.getRequiredService("openconditions-ingest");
-  if (!service) return;
+  const remote = ctx.config.remoteEndpoint;
+  const url = typeof remote === "string" ? URL.parse(remote) : null;
+  if (
+    remote !== undefined &&
+    remote !== "" &&
+    (typeof remote !== "string" ||
+      !/^https:\/\/[^/@?#\s\\][^@?#\s\\]*$/.test(remote) ||
+      !url ||
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password)
+  ) {
+    ctx.registerHealthCheck(async () => ({
+      status: "unconfigured",
+      error: "Set a valid HTTPS remote endpoint without credentials, query or fragment.",
+    }));
+    return;
+  }
+  const service = url ? { url: url.href } : ctx.getRequiredService("openconditions-ingest");
+  if (!service) {
+    ctx.registerHealthCheck(async () => ({
+      status: "unconfigured",
+      error: "Enable openconditions-ingest or set the remote OpenConditions endpoint.",
+    }));
+    return;
+  }
   const client = createOpenConditionsClient(
     service,
-    await ctx.secrets.get("operatorToken"),
+    url ? null : await ctx.secrets.get("operatorToken"),
     ctx.http,
   );
   if (!client) return;
@@ -115,6 +136,7 @@ export async function setup(ctx: IntegrationContext): Promise<void> {
   const sources = createLiveSources();
   const scopes = createSourceScopes();
   const sync = startSourceSync(ctx, client, {
+    publicOnly: url !== null,
     onSources: (list) => sources.update(list),
     onDescribed: (list) => {
       scopes.update(list);
