@@ -97,6 +97,10 @@ describe("check-code-hygiene", () => {
         snippet: "/* eslint-disable */",
       },
     ]);
+
+    const jsxAfterExpr =
+      "const a = <div>{foo}// eslint-disable</div>;\nconst b = <div><br />// eslint-disable</div>;\n";
+    expect(findCodeHygieneFindings("packages/core/src/view2.tsx", jsxAfterExpr)).toEqual([]);
   });
 
   it("passes on the current repository", () => {

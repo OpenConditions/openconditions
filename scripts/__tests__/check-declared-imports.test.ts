@@ -148,6 +148,52 @@ describe("check-declared-imports", () => {
     ]);
   });
 
+  it("scopes createRequire bindings lexically and resolves local const specifiers", () => {
+    const dir = mkdtempSync(join(tmpdir(), "oc-declared-imports-scope-"));
+    try {
+      mkdirSync(join(dir, "packages/demo/src"), { recursive: true });
+      writeFileSync(
+        join(dir, "package.json"),
+        JSON.stringify({ name: "root", devDependencies: {} }),
+      );
+      writeFileSync(
+        join(dir, "packages/demo/package.json"),
+        JSON.stringify({ name: "@openconditions/demo", dependencies: {} }),
+      );
+      writeFileSync(
+        join(dir, "packages/demo/src/index.ts"),
+        [
+          'import { createRequire as make } from "node:module";',
+          "export function a() {",
+          "  const load = make(import.meta.url);",
+          '  return load("node:fs");',
+          "}",
+          "export function b(load: (key: string) => string) {",
+          '  return load("config");',
+          "}",
+          "export function c() {",
+          "  const req = make(import.meta.url);",
+          '  const id = "phantom-const";',
+          "  return req(id);",
+          "}",
+        ].join("\n"),
+      );
+      const result = checkDeclaredImports(dir);
+      expect(result.violations).toEqual([
+        {
+          packageName: "@openconditions/demo",
+          file: "packages/demo/src/index.ts",
+          line: 12,
+          specifier: "phantom-const",
+          packageSpec: "phantom-const",
+          scope: "runtime",
+        },
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("passes across the current repository", () => {
     const result = checkDeclaredImports();
     expect(result.packages).toBeGreaterThan(20);

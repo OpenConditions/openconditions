@@ -334,6 +334,32 @@ describe("check-dead-files", () => {
     ]);
   });
 
+  it("follows renamed createRequire imports with const string bindings", () => {
+    const root = createTempRepo();
+    writeFixtureFile(
+      root,
+      "packages/demo/package.json",
+      JSON.stringify({
+        name: "@demo/pkg",
+        exports: { ".": "./dist/index.js" },
+      }),
+    );
+    writeFixtureFile(
+      root,
+      "packages/demo/src/index.ts",
+      [
+        'import { createRequire as make } from "node:module";',
+        "const req = make(import.meta.url);",
+        'const name = "./loaded.js";',
+        "export const loaded = req(name);",
+      ].join("\n"),
+    );
+    writeFixtureFile(root, "packages/demo/src/loaded.ts", "export const ok = true;\n");
+
+    const report = checkDeadFiles(root);
+    expect(report.orphans).toEqual([]);
+  });
+
   it("scans all workspaces across the current repository", () => {
     const report = checkDeadFiles();
     expect(report.workspaces).toBeGreaterThanOrEqual(35);

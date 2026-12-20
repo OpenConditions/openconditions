@@ -125,6 +125,36 @@ describe("startPullLoop", () => {
     expect(afterSpy).not.toHaveBeenCalled();
   });
 
+  it("does not schedule a continuation when handle.cancel() happens while a cycle is in flight", async () => {
+    const scheduler = createManagedScheduler();
+    const afterSpy = vi.spyOn(scheduler, "after");
+    let runs = 0;
+    let releaseCycle!: () => void;
+
+    const handle = startPullLoop({
+      scheduler,
+      intervalMs: 1_000,
+      runCycle: async () => {
+        runs += 1;
+        await new Promise<void>((resolve) => {
+          releaseCycle = resolve;
+        });
+        return true;
+      },
+      onError: () => {},
+    });
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(runs).toBe(1);
+
+    handle.cancel();
+    releaseCycle();
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(runs).toBe(1);
+    expect(afterSpy).not.toHaveBeenCalled();
+  });
+
   it("enforces single-flight across periodic ticks and in-flight continuations", async () => {
     const scheduler = createManagedScheduler();
     let runs = 0;

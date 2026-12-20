@@ -153,9 +153,9 @@ function parseIcuMessage(
       continue;
     }
 
-    // Parse ICU argument starting after `{`.
+    // Parse ICU argument starting after `{` (Unicode-aware arg names and numeric indices).
     i = skipWhitespace(message, i + 1);
-    const nameMatch = /^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+)/.exec(message.slice(i));
+    const nameMatch = /^[^\s,{}#'"]+/u.exec(message.slice(i));
     if (!nameMatch) {
       i = skipSimpleArgumentBody(message, i);
       continue;

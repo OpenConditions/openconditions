@@ -179,6 +179,7 @@ const GEOJSON_GEOMETRY_SCHEMA: Record<string, unknown> = {
         type: { type: "string", const: "GeometryCollection" },
         geometries: {
           type: "array",
+          minItems: 1,
           items: { oneOf: SIMPLE_GEOJSON_GEOMETRY_SCHEMAS },
         },
       },
@@ -277,8 +278,20 @@ const SITUATION_CLAIM_SCHEMA: Record<string, unknown> = {
     effects: {
       type: "array",
       minItems: 1,
-      items: { type: "object" },
-      description: "Optional non-empty array of kernel `Effect` objects with unique `id` values.",
+      items: {
+        type: "object",
+        required: ["id", "kind", "v", "applicability", "compliance", "normalization"],
+        properties: {
+          id: { type: "string", minLength: 1 },
+          kind: { type: "string", minLength: 1 },
+          v: { type: "integer", minimum: 1 },
+          applicability: { type: "object" },
+          compliance: { type: "string", enum: ["mandatory", "advisory", "unknown"] },
+          normalization: { type: "string", enum: ["complete", "partial", "unsupported"] },
+        },
+      },
+      description:
+        "Optional non-empty array of kernel `Effect` objects with unique `id` values and valid registered effect shapes.",
     },
     details: {
       type: "object",
@@ -691,19 +704,36 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
               pubJwk: PUBLIC_P256_JWK_SCHEMA,
               claimType: { type: "string", enum: [...SUB_CLAIM_TYPES] },
               subject: {
-                type: "object",
-                additionalProperties: false,
-                required: ["class", "id"],
-                properties: {
-                  class: { type: "string", enum: [...RECORD_CLASSES] },
-                  id: { type: "string", minLength: 1 },
-                  componentKey: {
-                    type: "string",
-                    minLength: 1,
-                    description:
-                      'Optional component key (only valid when `subject.class` is `"feature"`).',
+                oneOf: [
+                  {
+                    type: "object",
+                    additionalProperties: false,
+                    required: ["class", "id"],
+                    properties: {
+                      class: { type: "string", const: "feature" },
+                      id: { type: "string", minLength: 1 },
+                      componentKey: {
+                        type: "string",
+                        minLength: 1,
+                        description: "Optional component key identifying a feature sub-component.",
+                      },
+                    },
                   },
-                },
+                  {
+                    type: "object",
+                    additionalProperties: false,
+                    required: ["class", "id"],
+                    properties: {
+                      class: {
+                        type: "string",
+                        enum: RECORD_CLASSES.filter((c) => c !== "feature"),
+                      },
+                      id: { type: "string", minLength: 1 },
+                    },
+                  },
+                ],
+                description:
+                  'Target record reference (`componentKey` is only valid when `class` is `"feature"`).',
               },
               reason: {
                 type: "string",

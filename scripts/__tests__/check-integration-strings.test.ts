@@ -90,6 +90,20 @@ describe("check-integration-strings", () => {
     ]);
   });
 
+  it("preserves full Unicode ICU placeholder names without truncating", () => {
+    expect(
+      extractPlaceholders("{count, plural, one {{straße} on {道路}} other {{straße} on {道路}}}"),
+    ).toEqual(["count", "straße", "道路"]);
+
+    const issues = checkCatalogPair(
+      "integrations/demo",
+      "de",
+      { street: "{count, plural, one {{straße} on {道路}} other {{straße} on {道路}}}" },
+      { street: "{count, plural, one {{straßen}} other {{straßen}}}" },
+    );
+    expect(issues).toEqual([expect.stringContaining('"street" placeholder mismatch')]);
+  });
+
   it("passes on the current repository", () => {
     const result = checkIntegrationStrings();
     expect(result.catalogs).toBe(2);

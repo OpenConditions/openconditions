@@ -405,6 +405,31 @@ describe("federation OpenAPI document", () => {
         priorityOnly: true,
       }),
     ).not.toThrow();
+
+    // PATCH subscription schema carries conditional constraints matching runtime when
+    // deliveryMode is supplied alongside filter or inboxUrl.
+    const patchSub = getOperation(doc, "PATCH", "/peer/subscriptions/{id}");
+    const patchSchema = patchSub.requestBody?.content[FEDERATION_JSON]?.schema as {
+      allOf?: Array<Record<string, unknown>>;
+    };
+    expect(patchSchema.allOf).toHaveLength(2);
+
+    expect(() =>
+      validateSubscriptionShape({
+        filter: {},
+        deliveryMode: "sse",
+        inboxUrl: null,
+        priorityOnly: true,
+      }),
+    ).toThrow(SubscriptionValidationError);
+    expect(() =>
+      validateSubscriptionShape({
+        filter: { maxAgeSec: 1 },
+        deliveryMode: "webhook",
+        inboxUrl: null,
+        priorityOnly: true,
+      }),
+    ).toThrow(SubscriptionValidationError);
   });
 
   it("returns 404 for every federation route when disabled and documents 404 on each", async () => {

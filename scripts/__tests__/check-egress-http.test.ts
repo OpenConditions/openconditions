@@ -181,4 +181,35 @@ describe("check-egress-http", () => {
       "packages/roads/src/missing.ts is listed as a raw-fetch exception but is not scanned.",
     ]);
   });
+
+  it("catches parameter default initializers, fallback expressions, and aliased createRequire HTTP loads", () => {
+    const paramDefault = [
+      'import { fetch as undiciFetch } from "undici";',
+      "export const probe = (url: string, send = undiciFetch) => send(url);",
+    ].join("\n");
+    expect(
+      findEgressHttpFindings(paramDefault, "packages/ingest-framework/src/auth.ts"),
+    ).toHaveLength(2);
+
+    const fallbackExpr = [
+      'import { fetch as undiciFetch } from "undici";',
+      "export function sendWithFallback(url: string, options: { send?: typeof undiciFetch }) {",
+      "  const send = options.send ?? undiciFetch;",
+      "  return send(url);",
+      "}",
+    ].join("\n");
+    expect(
+      findEgressHttpFindings(fallbackExpr, "packages/ingest-framework/src/auth.ts"),
+    ).toHaveLength(2);
+
+    const aliasedCreateRequire = [
+      'import { createRequire as make } from "node:module";',
+      "const req = make(import.meta.url);",
+      'const https = req("node:https");',
+      "export { https };",
+    ].join("\n");
+    expect(findEgressHttpFindings(aliasedCreateRequire, "packages/roads/src/bad.ts")).toEqual([
+      expect.objectContaining({ rule: "raw-fetch", line: 3 }),
+    ]);
+  });
 });

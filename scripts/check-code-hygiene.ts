@@ -104,7 +104,7 @@ export function findCodeHygieneFindings(file: string, source: string): CodeHygie
     }
   };
 
-  const visit = (node: ts.Node, parent?: ts.Node): void => {
+  const visit = (node: ts.Node, parent?: ts.Node, jsxChildBoundaryEnd?: number): void => {
     const isJsxChildrenList =
       node.kind === ts.SyntaxKind.SyntaxList &&
       parent !== undefined &&
@@ -115,16 +115,23 @@ export function findCodeHygieneFindings(file: string, source: string): CodeHygie
       node.kind === ts.SyntaxKind.GreaterThanToken &&
       parent !== undefined &&
       (ts.isJsxOpeningElement(parent) || ts.isJsxOpeningFragment(parent));
+    const atJsxChildBoundary =
+      jsxChildBoundaryEnd !== undefined && node.end === jsxChildBoundaryEnd;
 
     if (!isJsxText && !isJsxChildrenList) {
       collectRanges(ts.getLeadingCommentRanges(source, node.pos));
-      if (!isJsxOpener && !isJsxOpenerCloseToken) {
+      if (!isJsxOpener && !isJsxOpenerCloseToken && !atJsxChildBoundary) {
         collectRanges(ts.getTrailingCommentRanges(source, node.end));
       }
     }
 
     for (const child of node.getChildren(sourceFile)) {
-      visit(child, node);
+      const nextBoundaryEnd = isJsxChildrenList
+        ? child.end
+        : atJsxChildBoundary
+          ? jsxChildBoundaryEnd
+          : undefined;
+      visit(child, node, nextBoundaryEnd);
     }
   };
 

@@ -487,6 +487,112 @@ describe("contributions-api OpenAPI document", () => {
       });
       expect(subShortNonceRes.statusCode).toBe(400);
       expect(subShortNonceRes.json()).toMatchObject({ error: expect.stringContaining("nonce") });
+
+      // Structurally invalid claims also rejected by both OpenAPI schema and runtime:
+      // 1. `effects: [{}]`
+      const emptyEffectReport = {
+        ...validSituationReport,
+        claim: { ...validSituationReport.claim, effects: [{}] },
+      };
+      const emptyEffectRes = await app.inject({
+        method: "POST",
+        url: "/contrib/reports",
+        payload: { report: emptyEffectReport, reportingGrant },
+      });
+      expect(emptyEffectRes.statusCode).toBe(400);
+
+      // 2. Empty `GeometryCollection`
+      const emptyCollectionReport = {
+        ...validSituationReport,
+        claim: {
+          ...validSituationReport.claim,
+          geometry: { type: "GeometryCollection", geometries: [] },
+        },
+      };
+      const emptyCollectionRes = await app.inject({
+        method: "POST",
+        url: "/contrib/reports",
+        payload: { report: emptyCollectionReport, reportingGrant },
+      });
+      expect(emptyCollectionRes.statusCode).toBe(400);
+
+      // 3. Situation sub-claim with `subject.componentKey` (only valid on features)
+      const badComponentSubRes = await app.inject({
+        method: "POST",
+        url: "/contrib/reports/situation/oc:situation:test-1/confirm",
+        payload: {
+          subClaim: {
+            ...validSubClaim,
+            subject: { ...validSubClaim.subject, componentKey: "evse-1" },
+          },
+          reportingGrant,
+        },
+      });
+      expect(badComponentSubRes.statusCode).toBe(400);
+
+      // Verify OpenAPI schemas mirror all three structural constraints.
+      const doc = openApiDocument();
+      const postReport = (
+        doc.paths["/contrib/reports"] as {
+          post: { requestBody: { content: Record<string, { schema: Record<string, unknown> }> } };
+        }
+      ).post.requestBody.content["application/json"]!.schema as {
+        properties: {
+          report: {
+            properties: {
+              claim: {
+                oneOf: Array<{
+                  properties: {
+                    effects?: { items: { required: string[] } };
+                    geometry: {
+                      oneOf: Array<{
+                        properties: {
+                          type: { const: string };
+                          geometries?: { minItems: number };
+                        };
+                      }>;
+                    };
+                  };
+                }>;
+              };
+            };
+          };
+        };
+      };
+      const sitSchema = postReport.properties.report.properties.claim.oneOf[0]!;
+      expect(sitSchema.properties.effects?.items.required).toEqual(
+        expect.arrayContaining(["id", "kind", "v", "applicability", "compliance", "normalization"]),
+      );
+      const geomCol = sitSchema.properties.geometry.oneOf.find(
+        (g) => g.properties.type.const === "GeometryCollection",
+      );
+      expect(geomCol?.properties.geometries?.minItems).toBe(1);
+
+      const postSub = (
+        doc.paths["/contrib/reports/{class}/{id}/{action}"] as {
+          post: { requestBody: { content: Record<string, { schema: Record<string, unknown> }> } };
+        }
+      ).post.requestBody.content["application/json"]!.schema as {
+        properties: {
+          subClaim: {
+            properties: {
+              subject: {
+                oneOf: Array<{
+                  additionalProperties: boolean;
+                  properties: Record<string, unknown>;
+                }>;
+              };
+            };
+          };
+        };
+      };
+      const subjectVariants = postSub.properties.subClaim.properties.subject.oneOf;
+      expect(subjectVariants).toHaveLength(2);
+      const nonFeatureVariant = subjectVariants.find(
+        (v) => (v.properties["class"] as { enum?: string[] })?.enum !== undefined,
+      );
+      expect(nonFeatureVariant?.additionalProperties).toBe(false);
+      expect(nonFeatureVariant?.properties["componentKey"]).toBeUndefined();
     } finally {
       await app.close();
     }

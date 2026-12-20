@@ -642,6 +642,36 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
           inboxUrl: { type: ["string", "null"], format: "uri" },
           priorityOnly: { type: "boolean" },
         },
+        allOf: [
+          schemaImplies(
+            {
+              type: "object",
+              required: ["deliveryMode", "filter"],
+              properties: {
+                deliveryMode: { enum: ["webhook", "sse"] },
+              },
+            },
+            {
+              properties: {
+                filter: BOUNDED_FILTER_CONSTRAINT,
+              },
+            },
+          ),
+          schemaImplies(
+            {
+              type: "object",
+              required: ["deliveryMode", "inboxUrl"],
+              properties: {
+                deliveryMode: { const: "webhook" },
+              },
+            },
+            {
+              properties: {
+                inboxUrl: { type: "string", minLength: 1, format: "uri" },
+              },
+            },
+          ),
+        ],
       },
     },
     responses: {

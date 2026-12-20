@@ -24,9 +24,10 @@ export interface PullLoopOptions {
 export function startPullLoop(options: PullLoopOptions): ScheduledTaskHandle {
   const { scheduler, intervalMs, runCycle, onError } = options;
   let running = false;
+  let cancelled = false;
 
   const run = async (signal: AbortSignal): Promise<void> => {
-    if (scheduler.isClosed || running) return;
+    if (cancelled || scheduler.isClosed || running) return;
     running = true;
     let again = false;
     try {
@@ -34,7 +35,7 @@ export function startPullLoop(options: PullLoopOptions): ScheduledTaskHandle {
     } finally {
       running = false;
     }
-    if (again && !scheduler.isClosed) {
+    if (again && !cancelled && !scheduler.isClosed) {
       scheduler.after("pull-continue", 0, run, { onError });
     }
   };
@@ -42,6 +43,7 @@ export function startPullLoop(options: PullLoopOptions): ScheduledTaskHandle {
   const periodic = scheduler.every("pull", intervalMs, run, { onError });
   return {
     cancel() {
+      cancelled = true;
       periodic.cancel();
       scheduler.cancelAfter("pull-continue");
     },

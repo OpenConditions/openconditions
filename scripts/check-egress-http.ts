@@ -83,8 +83,9 @@ export const EGRESS_HTTP_EXCEPTIONS: EgressHttpExceptions = {
       reason: "Imports undici fetch as default transport for guarded download helper.",
     },
     "packages/ingest-framework/src/egress.ts": {
-      count: 1,
-      reason: "Canonical SSRF + DNS-pinning egress guard wrapping undici Agent/fetch.",
+      count: 2,
+      reason:
+        "Canonical SSRF + DNS-pinning egress guard importing undici Agent/fetch and invoking its pinned baseFetch.",
     },
     "packages/openlr/src/client.ts": {
       count: 1,
@@ -117,7 +118,16 @@ const ADVICE: Readonly<Record<EgressHttpRule, string>> = {
     "defaults a coordinate to zero. Reject or omit invalid coordinates instead of placing records at 0° N 0° E.",
 };
 
-type BindingKind = "shadowed" | "global-object" | "global-fetch" | "http-module";
+const MODULE_BUILTINS = new Set(["module", "node:module"]);
+
+type BindingKind =
+  | "shadowed"
+  | "global-object"
+  | "global-fetch"
+  | "http-module"
+  | "module-namespace"
+  | "create-require-fn"
+  | "require-fn";
 type ScopeMap = ReadonlyMap<string, BindingKind>;
 
 const NUMERIC_CONVERTERS = new Set(["Number", "parseFloat", "parseInt"]);
@@ -191,12 +201,70 @@ function bindingElementPropertyKey(el: ts.BindingElement): string | undefined {
   return undefined;
 }
 
-function isHttpModuleLoadCall(expr: ts.Expression): boolean {
+function isModuleBuiltinLoadCall(expr: ts.Expression, scope: ScopeMap): boolean {
   const inner = unwrapExpression(expr);
-  if (ts.isAwaitExpression(inner)) return isHttpModuleLoadCall(inner.expression);
+  if (ts.isAwaitExpression(inner)) return isModuleBuiltinLoadCall(inner.expression, scope);
+  if (!ts.isCallExpression(inner)) return false;
+  const callee = unwrapExpression(inner.expression);
+  const isDynamic = inner.expression.kind === ts.SyntaxKind.ImportKeyword;
+  const isRequire =
+    ts.isIdentifier(callee) &&
+    (callee.text === "require"
+      ? scope.get("require") !== "shadowed"
+      : scope.get(callee.text) === "require-fn");
+  const arg = inner.arguments[0];
+  return (
+    (isDynamic || isRequire) &&
+    arg !== undefined &&
+    ts.isStringLiteralLike(arg) &&
+    MODULE_BUILTINS.has(arg.text)
+  );
+}
+
+function isModuleNamespaceExpr(expr: ts.Expression, scope: ScopeMap): boolean {
+  const inner = unwrapExpression(expr);
+  if (isModuleBuiltinLoadCall(inner, scope)) return true;
+  return ts.isIdentifier(inner) && scope.get(inner.text) === "module-namespace";
+}
+
+function isCreateRequireFnExpr(expr: ts.Expression, scope: ScopeMap): boolean {
+  const inner = unwrapExpression(expr);
+  if (ts.isIdentifier(inner) && scope.get(inner.text) === "create-require-fn") return true;
+  if (ts.isPropertyAccessExpression(inner) && inner.name.text === "createRequire") {
+    return isModuleNamespaceExpr(inner.expression, scope);
+  }
+  if (ts.isElementAccessExpression(inner)) {
+    const arg = unwrapExpression(inner.argumentExpression);
+    if (ts.isStringLiteralLike(arg) && arg.text === "createRequire") {
+      return isModuleNamespaceExpr(inner.expression, scope);
+    }
+  }
+  return false;
+}
+
+function isCreateRequireCall(expr: ts.Expression, scope: ScopeMap): boolean {
+  const inner = unwrapExpression(expr);
+  return ts.isCallExpression(inner) && isCreateRequireFnExpr(inner.expression, scope);
+}
+
+function isRequireFnExpr(expr: ts.Expression, scope: ScopeMap): boolean {
+  const inner = unwrapExpression(expr);
+  if (isCreateRequireCall(inner, scope)) return true;
+  if (ts.isIdentifier(inner)) {
+    const bound = scope.get(inner.text);
+    if (bound === "require-fn") return true;
+    if (bound !== undefined) return false;
+    return inner.text === "require";
+  }
+  return false;
+}
+
+function isHttpModuleLoadCall(expr: ts.Expression, scope: ScopeMap): boolean {
+  const inner = unwrapExpression(expr);
+  if (ts.isAwaitExpression(inner)) return isHttpModuleLoadCall(inner.expression, scope);
   if (!ts.isCallExpression(inner)) return false;
   const isDynamic = inner.expression.kind === ts.SyntaxKind.ImportKeyword;
-  const isRequire = ts.isIdentifier(inner.expression) && inner.expression.text === "require";
+  const isRequire = isRequireFnExpr(inner.expression, scope);
   const arg = inner.arguments[0];
   return (
     (isDynamic || isRequire) &&
@@ -231,6 +299,20 @@ function isGlobalFetchAccess(node: ts.Node, scope: ScopeMap): boolean {
 
 function isGlobalFetchExpr(expr: ts.Expression, scope: ScopeMap): boolean {
   const inner = unwrapExpression(expr);
+  if (ts.isBinaryExpression(inner)) {
+    if (
+      inner.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+      inner.operatorToken.kind === ts.SyntaxKind.BarBarToken
+    ) {
+      return isGlobalFetchExpr(inner.left, scope) || isGlobalFetchExpr(inner.right, scope);
+    }
+    if (inner.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+      return isGlobalFetchExpr(inner.right, scope);
+    }
+  }
+  if (ts.isConditionalExpression(inner)) {
+    return isGlobalFetchExpr(inner.whenTrue, scope) || isGlobalFetchExpr(inner.whenFalse, scope);
+  }
   if (ts.isIdentifier(inner)) {
     const bound = scope.get(inner.text);
     if (bound === "global-fetch") return true;
@@ -242,12 +324,55 @@ function isGlobalFetchExpr(expr: ts.Expression, scope: ScopeMap): boolean {
 
 function isHttpModuleExpr(expr: ts.Expression, scope: ScopeMap): boolean {
   const inner = unwrapExpression(expr);
-  if (isHttpModuleLoadCall(inner)) return true;
+  if (ts.isBinaryExpression(inner)) {
+    if (
+      inner.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+      inner.operatorToken.kind === ts.SyntaxKind.BarBarToken
+    ) {
+      return isHttpModuleExpr(inner.left, scope) || isHttpModuleExpr(inner.right, scope);
+    }
+    if (inner.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+      return isHttpModuleExpr(inner.right, scope);
+    }
+  }
+  if (ts.isConditionalExpression(inner)) {
+    return isHttpModuleExpr(inner.whenTrue, scope) || isHttpModuleExpr(inner.whenFalse, scope);
+  }
+  if (isHttpModuleLoadCall(inner, scope)) return true;
   if (ts.isIdentifier(inner)) return scope.get(inner.text) === "http-module";
   if (ts.isPropertyAccessExpression(inner) || ts.isElementAccessExpression(inner)) {
     return isHttpModuleExpr(inner.expression, scope);
   }
   return false;
+}
+
+function classifyInitializer(init: ts.Expression, scope: ScopeMap): BindingKind {
+  if (isGlobalFetchExpr(init, scope)) return "global-fetch";
+  if (isGlobalObjectExpr(init, scope)) return "global-object";
+  if (isHttpModuleExpr(init, scope)) return "http-module";
+  if (isModuleNamespaceExpr(init, scope)) return "module-namespace";
+  if (isCreateRequireFnExpr(init, scope)) return "create-require-fn";
+  if (isCreateRequireCall(init, scope) || isRequireFnExpr(init, scope)) return "require-fn";
+  return "shadowed";
+}
+
+function bindPatternWithDefaults(
+  name: ts.BindingName,
+  scope: Map<string, BindingKind>,
+  evalScope: ScopeMap,
+): void {
+  if (ts.isIdentifier(name)) {
+    scope.set(name.text, "shadowed");
+    return;
+  }
+  for (const el of name.elements) {
+    if (!ts.isBindingElement(el)) continue;
+    if (ts.isIdentifier(el.name) && el.initializer !== undefined) {
+      scope.set(el.name.text, classifyInitializer(el.initializer, evalScope));
+    } else {
+      bindPatternWithDefaults(el.name, scope, evalScope);
+    }
+  }
 }
 
 function recordVariableDeclaration(
@@ -256,21 +381,7 @@ function recordVariableDeclaration(
 ): void {
   const init = decl.initializer;
   if (ts.isIdentifier(decl.name)) {
-    if (init !== undefined) {
-      if (isGlobalFetchExpr(init, scope)) {
-        scope.set(decl.name.text, "global-fetch");
-        return;
-      }
-      if (isGlobalObjectExpr(init, scope)) {
-        scope.set(decl.name.text, "global-object");
-        return;
-      }
-      if (isHttpModuleExpr(init, scope)) {
-        scope.set(decl.name.text, "http-module");
-        return;
-      }
-    }
-    scope.set(decl.name.text, "shadowed");
+    scope.set(decl.name.text, init !== undefined ? classifyInitializer(init, scope) : "shadowed");
     return;
   }
 
@@ -279,6 +390,8 @@ function recordVariableDeclaration(
       for (const el of decl.name.elements) {
         if (bindingElementPropertyKey(el) === "fetch" && ts.isIdentifier(el.name)) {
           scope.set(el.name.text, "global-fetch");
+        } else if (ts.isIdentifier(el.name) && el.initializer !== undefined) {
+          scope.set(el.name.text, classifyInitializer(el.initializer, scope));
         } else {
           bindPatternNames(el.name, "shadowed", scope);
         }
@@ -289,9 +402,19 @@ function recordVariableDeclaration(
       bindPatternNames(decl.name, "http-module", scope);
       return;
     }
+    if (isModuleNamespaceExpr(init, scope)) {
+      for (const el of decl.name.elements) {
+        if (bindingElementPropertyKey(el) === "createRequire" && ts.isIdentifier(el.name)) {
+          scope.set(el.name.text, "create-require-fn");
+        } else {
+          bindPatternNames(el.name, "shadowed", scope);
+        }
+      }
+      return;
+    }
   }
 
-  bindPatternNames(decl.name, "shadowed", scope);
+  bindPatternWithDefaults(decl.name, scope, scope);
 }
 
 function extendScope(node: ts.Node, parentScope: ScopeMap): ScopeMap {
@@ -305,7 +428,13 @@ function extendScope(node: ts.Node, parentScope: ScopeMap): ScopeMap {
     ) {
       scope.set(node.name.text, "shadowed");
     }
-    for (const param of node.parameters) bindPatternNames(param.name, "shadowed", scope);
+    for (const param of node.parameters) {
+      if (ts.isIdentifier(param.name) && param.initializer !== undefined) {
+        scope.set(param.name.text, classifyInitializer(param.initializer, scope));
+      } else {
+        bindPatternWithDefaults(param.name, scope, scope);
+      }
+    }
   }
   if (ts.isCatchClause(node) && node.variableDeclaration) {
     bindPatternNames(node.variableDeclaration.name, "shadowed", scope);
@@ -338,9 +467,28 @@ function extendScope(node: ts.Node, parentScope: ScopeMap): ScopeMap {
         stmt.importClause &&
         !stmt.importClause.isTypeOnly
       ) {
-        const fromHttp =
-          ts.isStringLiteralLike(stmt.moduleSpecifier) &&
-          HTTP_MODULES.has(stmt.moduleSpecifier.text);
+        const specText = ts.isStringLiteralLike(stmt.moduleSpecifier)
+          ? stmt.moduleSpecifier.text
+          : "";
+        const fromHttp = HTTP_MODULES.has(specText);
+        const fromModule = MODULE_BUILTINS.has(specText);
+        if (fromModule) {
+          if (stmt.importClause.name) scope.set(stmt.importClause.name.text, "module-namespace");
+          const bindings = stmt.importClause.namedBindings;
+          if (bindings && ts.isNamespaceImport(bindings)) {
+            scope.set(bindings.name.text, "module-namespace");
+          } else if (bindings && ts.isNamedImports(bindings)) {
+            for (const spec of bindings.elements) {
+              if (spec.isTypeOnly) continue;
+              const imported = spec.propertyName?.text ?? spec.name.text;
+              scope.set(
+                spec.name.text,
+                imported === "createRequire" ? "create-require-fn" : "shadowed",
+              );
+            }
+          }
+          continue;
+        }
         const kind: BindingKind = fromHttp ? "http-module" : "shadowed";
         if (stmt.importClause.name) scope.set(stmt.importClause.name.text, kind);
         const bindings = stmt.importClause.namedBindings;
@@ -352,11 +500,17 @@ function extendScope(node: ts.Node, parentScope: ScopeMap): ScopeMap {
           }
         }
       } else if (ts.isImportEqualsDeclaration(stmt) && !stmt.isTypeOnly) {
-        const fromHttp =
+        const specText =
           ts.isExternalModuleReference(stmt.moduleReference) &&
-          ts.isStringLiteralLike(stmt.moduleReference.expression) &&
-          HTTP_MODULES.has(stmt.moduleReference.expression.text);
-        scope.set(stmt.name.text, fromHttp ? "http-module" : "shadowed");
+          ts.isStringLiteralLike(stmt.moduleReference.expression)
+            ? stmt.moduleReference.expression.text
+            : "";
+        const kind: BindingKind = HTTP_MODULES.has(specText)
+          ? "http-module"
+          : MODULE_BUILTINS.has(specText)
+            ? "module-namespace"
+            : "shadowed";
+        scope.set(stmt.name.text, kind);
       }
     }
   }
@@ -413,7 +567,7 @@ function isDestructuredGlobalFetch(node: ts.Node, scope: ScopeMap): boolean {
   return isGlobalObjectExpr(decl.initializer, scope);
 }
 
-function importsHttpModule(node: ts.Node): boolean {
+function importsHttpModule(node: ts.Node, scope: ScopeMap): boolean {
   if (ts.isImportDeclaration(node)) {
     if (node.importClause?.isTypeOnly) return false;
     const named = node.importClause?.namedBindings;
@@ -450,7 +604,7 @@ function importsHttpModule(node: ts.Node): boolean {
   }
   if (ts.isCallExpression(node)) {
     const isDynamic = node.expression.kind === ts.SyntaxKind.ImportKeyword;
-    const isRequire = ts.isIdentifier(node.expression) && node.expression.text === "require";
+    const isRequire = isRequireFnExpr(node.expression, scope);
     const arg = node.arguments[0];
     return (
       (isDynamic || isRequire) &&
@@ -552,13 +706,13 @@ export function findEgressHttpFindings(source: string, filePath: string): Egress
       record("raw-fetch", node.parent);
     }
     if (
-      importsHttpModule(node) ||
+      importsHttpModule(node, nextScope) ||
       isGlobalFetchAccess(node, nextScope) ||
       isDestructuredGlobalFetch(node, nextScope)
     ) {
       record("raw-fetch", node);
     }
-    if (ts.isCallExpression(node) && !importsHttpModule(node)) {
+    if (ts.isCallExpression(node) && !importsHttpModule(node, nextScope)) {
       if (isHttpModuleExpr(node.expression, nextScope)) {
         record("raw-fetch", node);
       }

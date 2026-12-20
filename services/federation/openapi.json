@@ -1059,7 +1059,74 @@
                   "priorityOnly": {
                     "type": "boolean"
                   }
-                }
+                },
+                "allOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "not": {
+                          "type": "object",
+                          "required": ["deliveryMode", "filter"],
+                          "properties": {
+                            "deliveryMode": {
+                              "enum": ["webhook", "sse"]
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "properties": {
+                          "filter": {
+                            "anyOf": [
+                              {
+                                "required": ["bbox"]
+                              },
+                              {
+                                "required": ["kinds"]
+                              },
+                              {
+                                "required": ["domains"]
+                              },
+                              {
+                                "required": ["properties"]
+                              },
+                              {
+                                "required": ["privacyClasses"]
+                              },
+                              {
+                                "required": ["maxAgeSec"]
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "not": {
+                          "type": "object",
+                          "required": ["deliveryMode", "inboxUrl"],
+                          "properties": {
+                            "deliveryMode": {
+                              "const": "webhook"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "properties": {
+                          "inboxUrl": {
+                            "type": "string",
+                            "minLength": 1,
+                            "format": "uri"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
               }
             }
           }
