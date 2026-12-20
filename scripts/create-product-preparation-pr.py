@@ -15,17 +15,20 @@ import urllib.request
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 sys.dont_write_bytecode = True
 SPEC = importlib.util.spec_from_file_location(
     "product", Path(__file__).with_name("qualify-product-release.py")
 )
+assert SPEC is not None and SPEC.loader is not None
 P = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(P)
 N, Q = P.N, P.N.Q
+_GithubBase: Any = N.Github
 
 
-class Github(N.Github):
+class Github(_GithubBase):
     def optional(self, route):
         with self.api_response(route) as response:
             if response.status == 404:

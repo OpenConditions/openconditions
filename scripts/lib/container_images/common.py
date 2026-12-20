@@ -9,6 +9,7 @@ import re
 import stat
 import subprocess
 import tarfile
+from typing import NoReturn
 
 PLATFORM = "linux/amd64"
 IMAGES = {
@@ -33,7 +34,7 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 QUALIFICATION_INSTANCE_ID = "qualification.example.org"
 
 
-def fail(message):
+def fail(message: str) -> NoReturn:
     raise ValueError(message)
 
 
@@ -159,7 +160,10 @@ def snapshot(repo, source, work):
             if not member.isfile() or member.name not in tree or member.name in seen:
                 fail("unexpected source archive member")
             seen.add(member.name)
-            data = tar.extractfile(member).read()
+            extracted = tar.extractfile(member)
+            if extracted is None:
+                fail("unexpected source archive member")
+            data = extracted.read()
             mode, oid = tree[member.name]
             if hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest() != oid:
                 fail("source archive changed Git object bytes")

@@ -78,12 +78,14 @@ def pg_reader(pg_url, record_testsuite_property):
     pool = ConnectionPool(pg_url, min_size=1, max_size=3, open=True)
     try:
         with pool.connection() as conn:
-            version = int(conn.execute("SHOW server_version_num").fetchone()[0])
+            version_row = conn.execute("SHOW server_version_num").fetchone()
+            assert version_row is not None
+            version = int(version_row[0])
             assert version // 10000 == 16, f"Expected PostgreSQL 16, got {version}"
             record_testsuite_property("postgis_server_version_num", version)
-            record_testsuite_property("postgis_version", conn.execute(
-                "SELECT PostGIS_Version()"
-            ).fetchone()[0])
+            postgis_row = conn.execute("SELECT PostGIS_Version()").fetchone()
+            assert postgis_row is not None
+            record_testsuite_property("postgis_version", postgis_row[0])
         yield PostgisMapReader(pool)
     finally:
         pool.close()

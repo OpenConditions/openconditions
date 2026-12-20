@@ -13,6 +13,7 @@ import test_product_qualification as T
 SPEC = importlib.util.spec_from_file_location(
     "rehearsal", Path(__file__).resolve().parents[1] / "rehearse-product-release.py"
 )
+assert SPEC is not None and SPEC.loader is not None
 R = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(R)
 

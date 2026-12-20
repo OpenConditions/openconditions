@@ -14,6 +14,7 @@ from pathlib import Path
 SPEC = importlib.util.spec_from_file_location(
     "native", Path(__file__).with_name("trusted-main-image-evidence.py")
 )
+assert SPEC is not None and SPEC.loader is not None
 N = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(N)
 require = N.require

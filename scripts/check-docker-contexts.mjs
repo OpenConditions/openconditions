@@ -152,7 +152,7 @@ function snapshot(repo, sha, dest, scratch) {
 }
 const PRODUCER_SCRIPT = "scripts/qualify-container-images.py";
 const PRODUCER_HELPER_DIR = "scripts/lib/container_images";
-const PRODUCER_MANIFEST_SHA256 = "b230c28bba1c8d4398b1566f064b22fe48e35f21d0a2547e7a45267a73b50272";
+const PRODUCER_MANIFEST_SHA256 = "23318ca6591f918e020ca5ef77309d6689b47d45769bd8a9a6020508f8fb33a6";
 
 function regularDirInventory(root, dirPrefix, { allowMissing = false } = {}) {
   const safePrefix = safePath(dirPrefix);

@@ -8,8 +8,9 @@ import json
 import subprocess
 import tempfile
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import test_trusted_main_images as F
@@ -17,6 +18,7 @@ import test_trusted_main_images as F
 SPEC = importlib.util.spec_from_file_location(
     "product", F.ROOT / "qualify-product-release.py"
 )
+assert SPEC is not None and SPEC.loader is not None
 P = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(P)
 
@@ -122,7 +124,7 @@ class ProductTests(F.CandidateTests):
         F.ENV["GITHUB_SHA"] = self.a
         F.ENV["GITHUB_WORKFLOW_SHA"] = self.a
         super().setUp()
-        self.original_response = super().response
+        self.original_response = self.response
         self.response = self.product_response
         self.complete()
         # Independent real HTTP/ZIP/report/OCI validation supplies fixture B, not B itself.
@@ -163,13 +165,13 @@ class ProductTests(F.CandidateTests):
             ]["digest"]
             self.put(path, d)
         self.b = self.commit()
-        self.brun = copy.deepcopy(self.run)
+        self.brun = copy.deepcopy(self.workflow_run)
         self.brun.update(id=456, head_sha=self.b, run_attempt=1)
         self.bjobs = copy.deepcopy(self.jobs)
         for job in self.bjobs:
             job.update(run_id=456, head_sha=self.b, id=job["id"] + 20000)
         self.history_drift = False
-        self.final_artifact_drift = False
+        self.final_artifact_drift: int | bool = False
         self.breads = 0
 
     def product_response(self, route):
@@ -311,12 +313,13 @@ class ProductTests(F.CandidateTests):
             self.qualify()
 
     def test_product_b_bad(self):
-        for change in [
+        changes: list[dict[str, Any]] = [
             {"event": "pull_request"},
             {"run_attempt": 2},
             {"status": "in_progress"},
             {"conclusion": "failure"},
-        ]:
+        ]
+        for change in changes:
             with self.subTest(change=change):
                 old = copy.deepcopy(self.brun)
                 self.brun.update(change)
@@ -346,21 +349,21 @@ class ProductTests(F.CandidateTests):
             self.qualify()
 
     def test_product_live_clock(self):
-        owner = self
-        owner.transfer_done = False
+        transfer_done = False
         original = self.api.download
 
         def download(*args):
+            nonlocal transfer_done
             original(*args)
-            owner.transfer_done = True
+            transfer_done = True
 
         self.api.download = download
 
-        class Clock(P.datetime):
+        class Clock(datetime):
             @classmethod
             def now(cls, tz=None):
                 return F.NOW + (
-                    timedelta(days=4) if owner.transfer_done else timedelta()
+                    timedelta(days=4) if transfer_done else timedelta()
                 )
 
         with patch.object(P, "datetime", Clock), patch.object(P.N, "datetime", Clock):

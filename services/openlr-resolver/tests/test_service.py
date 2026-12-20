@@ -11,6 +11,7 @@ wire contract that `@openconditions/openlr`'s `MapMatchClient` depends on.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
@@ -56,7 +57,7 @@ def _ab_c_location() -> dict:
 
 
 @pytest.fixture
-def client(sample_graph) -> TestClient:
+def client(sample_graph) -> Iterator[TestClient]:
     original = app.state.reader_provider
     app.state.reader_provider = lambda: sample_graph
     yield TestClient(app)

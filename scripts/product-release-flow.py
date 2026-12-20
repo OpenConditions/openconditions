@@ -14,6 +14,7 @@ def load(name):
     spec = importlib.util.spec_from_file_location(
         name, Path(__file__).with_name(name + "-product-release.py")
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

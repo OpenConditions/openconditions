@@ -171,8 +171,14 @@ class PostgisMapReader(MapReader):
             self._node_cache[node_id] = rows[0]
         return self._node_cache[node_id]
 
+    @staticmethod
+    def _coerce_id(value: Hashable) -> int:
+        if isinstance(value, (int, str)):
+            return int(value)
+        raise TypeError(f"Expected int or str identifier, got {type(value).__name__}")
+
     def get_line(self, line_id: Hashable) -> PostgisLine:
-        return PostgisLine(self, int(line_id))
+        return PostgisLine(self, self._coerce_id(line_id))
 
     def get_lines(self) -> Iterable[PostgisLine]:
         for (line_id,) in self.query(f"SELECT line_id FROM {_LINES}"):
@@ -182,7 +188,7 @@ class PostgisMapReader(MapReader):
         return self.query(f"SELECT COUNT(*) FROM {_LINES}")[0][0]
 
     def get_node(self, node_id: Hashable) -> PostgisNode:
-        return PostgisNode(self, int(node_id))
+        return PostgisNode(self, self._coerce_id(node_id))
 
     def get_nodes(self) -> Iterable[PostgisNode]:
         for (node_id,) in self.query(f"SELECT node_id FROM {_NODES}"):

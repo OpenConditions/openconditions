@@ -14,10 +14,12 @@ import urllib.request
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 SPEC = importlib.util.spec_from_file_location(
     "product", Path(__file__).with_name("qualify-product-release.py")
 )
+assert SPEC is not None and SPEC.loader is not None
 P = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(P)
 N, Q = P.N, P.N.Q
@@ -307,7 +309,10 @@ def admit(api, artifact_id, digest, run, attempt, source, work, clock):
     return files
 
 
-class Github(N.Github):
+_GithubBase: Any = N.Github
+
+
+class Github(_GithubBase):
     """Fixed GitHub origins; every write has one attempt and no redirects."""
 
     def optional(self, route):

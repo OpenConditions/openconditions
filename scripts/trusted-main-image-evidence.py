@@ -25,6 +25,7 @@ from pathlib import Path
 SPEC = importlib.util.spec_from_file_location(
     "qualification", Path(__file__).with_name("qualify-container-images.py")
 )
+assert SPEC is not None and SPEC.loader is not None
 Q = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(Q)
 REPO = "OpenConditions/openconditions"
@@ -470,7 +471,8 @@ def retrieve(api, artifact, upload, directory, members, check, clock):
 
     `upload` is (producer, job, upload step name); `members` is (required, optional).
     """
-    reference = artifact_reference(api, artifact, *upload, clock())
+    producer, job, upload_step = upload
+    reference = artifact_reference(api, artifact, producer, job, upload_step, clock())
     archive = directory.with_name(directory.name + ".zip")
     api.download(artifact, archive)
     require(
