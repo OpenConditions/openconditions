@@ -9,7 +9,7 @@ import {
   TextResult,
   UnknownResult,
 } from "../kernel/result.js";
-import { CurrencyCode, DecimalString, Iso8601, Quantity } from "../kernel/scalars.js";
+import { CurrencyCode, DecimalString, Iso8601, Quantity, RevisionedId } from "../kernel/scalars.js";
 import { enumOf } from "../kernel/vocab.js";
 import type { PropertyEntry, PropertyResultSpec, ResultSchemaEntry } from "../registry/define.js";
 import { majorOf } from "../registry/define.js";
@@ -39,7 +39,7 @@ function subjectSchemas(k: Kernel) {
   return {
     feature: z.strictObject({
       kind: z.literal("feature"),
-      featureId: z.string().min(1),
+      featureId: RevisionedId,
       componentKey: z.string().min(1).optional(),
     }),
     segments: z.strictObject({

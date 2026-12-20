@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import canonicalize from "canonicalize";
 import { INSTANCE_ID_PATTERN, SOURCE_ID_PATTERN } from "./provenance.js";
-import { RECORD_CLASSES, type RecordClass } from "./scalars.js";
+import { RECORD_CLASSES, RECORD_ID_MAX_BYTES, type RecordClass } from "./scalars.js";
 
 /** `oc:<class>:<namespace>:<localId>`; the namespace never contains ":", the local id may. */
 export const RECORD_ID_PATTERN =
@@ -49,12 +49,29 @@ export function formatRecordId(parts: RecordIdParts): string {
 }
 
 /**
- * A publisher's own id as the local part of a record id. A line break, which
- * a record id cannot hold, is written percent-encoded; every other character
- * is kept.
+ * Encode a raw publisher id once. Escape percent itself so literal escape
+ * sequences stay distinct from line breaks and the reserved digest prefix.
  */
 export const recordLocalId = (id: string): string =>
-  id.replace(/[\n\r\p{Zl}\p{Zp}]/gu, encodeURIComponent);
+  id.replace(/[%\n\r\p{Zl}\p{Zp}]/gu, encodeURIComponent);
+
+/**
+ * Build a revisioned source id and its references from the same native key.
+ * Keep the native value in provenance. A format with its own local encoding
+ * can supply it without encoding it a second time.
+ */
+export function sourceRecordId(
+  cls: Exclude<RecordClass, "observation">,
+  namespace: string,
+  nativeId: string,
+  localId = recordLocalId(nativeId),
+): string {
+  const prefix = `oc:${cls}:${namespace}:`;
+  const id = prefix + localId;
+  return Buffer.byteLength(id) <= RECORD_ID_MAX_BYTES
+    ? id
+    : `${prefix}%sha256-${sha256Hex(nativeId)}`;
+}
 
 /** Splits on the first three ":"; null when the id is not a record id. */
 export function parseRecordId(id: string): RecordIdParts | null {

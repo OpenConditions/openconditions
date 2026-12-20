@@ -5,6 +5,7 @@ import {
   type ParseOutput,
   recordSkipped,
 } from "@openconditions/ingest-framework";
+import { sourceRecordId } from "@openconditions/model";
 import type { VehiclesCatalogFeed } from "../feed-schema.js";
 import {
   isRecord,
@@ -74,7 +75,7 @@ export function parseIowaAvl(
         continue;
       }
       if (fetched - ping >= 600000) continue;
-      const id = `oc:feature:${feed.id}:${encodeURIComponent(label)}`;
+      const id = sourceRecordId("feature", feed.id, label, encodeURIComponent(label));
       const prov = provenance(feed, label);
       out.features.push({
         id,

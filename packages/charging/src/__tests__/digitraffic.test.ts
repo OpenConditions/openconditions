@@ -65,7 +65,7 @@ describe("digitraffic", () => {
       "oc:offer:fi-digitraffic-charging:FI*TSL*1d7c95f5-5924-461e-9d99-ae5396eab63c:e81d652e-a5c7-439c-b0ff-e12fb621e0ce",
     ]);
     expect(out.offers.map((o) => o["id"])).toContain(
-      "oc:offer:fi-digitraffic-charging:FI*WTY*347:FI_WTY_E13355_1-tariff",
+      "oc:offer:fi-digitraffic-charging:FI*WTY*347:FI%2AWTY%2AE13355%2A1-tariff",
     );
   });
 

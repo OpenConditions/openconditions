@@ -160,6 +160,13 @@ describe("sub-claims", () => {
     nonce: "nonce-0000000000000003",
   };
 
+  it("applies the revisioned reference limit to vote targets", () => {
+    const id = `${"oc:feature:demo:".padEnd(510, "x")}é`;
+    const vote = (id: string) => validateSubClaim({ ...body, subject: { class: "feature", id } });
+    expect(vote(id).ok).toBe(true);
+    expect(vote(`${id}x`).ok).toBe(false);
+  });
+
   it("names any record, a component included", () => {
     expect(validateSubClaim(body).ok).toBe(true);
     expect(

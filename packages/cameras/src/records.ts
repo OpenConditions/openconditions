@@ -1,4 +1,5 @@
 import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { sourceRecordId } from "@openconditions/model";
 import type { ImageRedistribution } from "./camera.js";
 
 /**
@@ -75,7 +76,7 @@ export const cameraKey = (cameraId: string): string => cameraId.replace(/[^A-Za-
 
 /** The id of a camera's feature. */
 export function cameraFeatureId(feed: Pick<CamerasFeed, "id">, cameraId: string): string {
-  return `oc:feature:${feed.id}:${cameraKey(cameraId)}`;
+  return sourceRecordId("feature", feed.id, cameraId, cameraKey(cameraId));
 }
 
 /**

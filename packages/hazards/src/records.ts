@@ -1,5 +1,5 @@
 import type { CatalogFeed, RecordDraft } from "@openconditions/ingest-framework";
-import { observationId } from "@openconditions/model";
+import { observationId, sourceRecordId } from "@openconditions/model";
 
 /** What a hazard record takes from its feed: its identity, its format and its terms. */
 export type HazardsFeed = Pick<
@@ -15,7 +15,7 @@ export const localKey = (id: string): string => id.replace(/[^A-Za-z0-9._:#-]/g,
 
 /** The id of a situation of the feed. */
 export function situationId(feed: Pick<HazardsFeed, "id">, localId: string): string {
-  return `oc:situation:${feed.id}:${localKey(localId)}`;
+  return sourceRecordId("situation", feed.id, localId, localKey(localId));
 }
 
 /**

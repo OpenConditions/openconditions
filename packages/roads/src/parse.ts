@@ -3,6 +3,7 @@ import {
   type ParseOutput,
   type SnapshotAccounting,
 } from "@openconditions/ingest-framework";
+import { sourceRecordId } from "@openconditions/model";
 import { parseAutobahn } from "./autobahn.js";
 import { parseCars, parseCarsSnapshot } from "./cars.js";
 import { parseCifs, parseCifsSnapshot } from "./cifs.js";
@@ -186,8 +187,8 @@ export function roadSnapshotAccounting(
   for (const r of unlocatable) {
     // A grouped record belongs to its source situation; a record split out by
     // nature forms its own. Both are named, so neither can be ended.
-    situations.add(`oc:situation:${sourceId}:${localOf(r.id)}`);
-    if (r.situationId) situations.add(`oc:situation:${sourceId}:${r.situationId}`);
+    situations.add(sourceRecordId("situation", sourceId, localOf(r.id)));
+    if (r.situationId) situations.add(sourceRecordId("situation", sourceId, r.situationId));
   }
   return {
     inputCount: snapshot.inputCount,

@@ -26,7 +26,12 @@ import {
   verifySecretsKeyCheck,
 } from "@openconditions/core/server";
 import { resolveCrowdCredit } from "@openconditions/ingest-framework";
-import { type LandingContext, RECORD_CLASSES, type Registry } from "@openconditions/model";
+import {
+  type LandingContext,
+  RECORD_CLASSES,
+  RECORD_ID_MAX_BYTES,
+  type Registry,
+} from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
 import type postgres from "postgres";
@@ -233,7 +238,10 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   const instanceId = resolveInstanceId(env);
   const crowd = resolveCrowdCredit(env, instanceId);
 
-  const app = Fastify({ logger: options.logger ?? true });
+  const app = Fastify({
+    logger: options.logger ?? true,
+    routerOptions: { maxParamLength: RECORD_ID_MAX_BYTES },
+  });
 
   const attesterLog = app.log.child({ component: "attester" });
   const issuerLog = app.log.child({ component: "issuer" });

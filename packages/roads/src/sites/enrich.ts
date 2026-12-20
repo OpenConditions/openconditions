@@ -1,4 +1,4 @@
-import { type DirectionRef, subjectKey } from "@openconditions/model";
+import { type DirectionRef, sourceRecordId, subjectKey } from "@openconditions/model";
 import type { FlowBaseline, FlowOutput } from "../flow-output.js";
 import { type FlowGeometry, LOS, losFromSpeedRatio, QUEUING_LOS, SPEED } from "../flow-reading.js";
 import type { SourceDescriptor } from "../types.js";
@@ -63,12 +63,10 @@ export function enrichDrafts(
       const at = time.instant ?? time.end;
       if (at !== undefined) {
         const location = o["location"] as { geometry: FlowGeometry; direction?: DirectionRef };
-        derivedUpstream.set(
-          `oc:situation:${source.id}:${subject.featureId.slice(prefix.length)}:congestion`,
-          upstream,
-        );
+        const site = provenance["recordId"] as string;
+        derivedUpstream.set(sourceRecordId("situation", source.id, `${site}:congestion`), upstream);
         congestion.push({
-          site: subject.featureId.slice(prefix.length),
+          site,
           geometry: location.geometry,
           at,
           los,

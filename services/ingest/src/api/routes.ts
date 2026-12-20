@@ -1,5 +1,5 @@
 import { readCoverage } from "@openconditions/core";
-import { jsonSchemaArtifacts } from "@openconditions/model";
+import { jsonSchemaArtifacts, RECORD_ID_MAX_BYTES } from "@openconditions/model";
 import type { FastifyInstance } from "fastify";
 import type postgres from "postgres";
 import { registerFeatureRoutes } from "./feature-routes.js";
@@ -10,6 +10,9 @@ import { scopeOf } from "./scope.js";
 import { registerSituationRoutes } from "./situation-routes.js";
 import { crowdSourceOf, sourcesOf } from "./sources.js";
 import { taxonomyOf } from "./taxonomy.js";
+
+// Fastify checks decoded parameters. Each UTF-16 code unit needs at least one UTF-8 byte.
+export const recordRouterOptions = { maxParamLength: RECORD_ID_MAX_BYTES };
 
 /**
  * The record API: situation, feature and offer collections (JSON; GeoJSON

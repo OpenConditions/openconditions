@@ -11,6 +11,7 @@ import {
   federationEligible,
   parseRecordId,
   RECORD_CLASSES,
+  RECORD_ID_MAX_BYTES,
   type RecordClass,
   type Registry,
   TOMBSTONE_REASONS,
@@ -95,6 +96,7 @@ export function readInboundEntry(
   const recordId = isString(e["recordId"]) ? e["recordId"] : undefined;
   if (
     recordId === undefined ||
+    (e["recordClass"] !== "observation" && Buffer.byteLength(recordId) > RECORD_ID_MAX_BYTES) ||
     parseRecordId(recordId)?.class !== e["recordClass"] ||
     !(RECORD_CLASSES as readonly unknown[]).includes(e["recordClass"]) ||
     !isString(e["txid"]) ||

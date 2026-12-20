@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { KernelBase } from "./build.js";
 import { canonicalIdOf, parseRecordId, RECORD_ID_PATTERN } from "./identity.js";
 import { EvidenceSummary, Freshness, Relation, Tombstone } from "./provenance.js";
-import { Iso8601, type RecordClass, Sha256Hex } from "./scalars.js";
+import { Iso8601, RECORD_ID_MAX_BYTES, type RecordClass, Sha256Hex } from "./scalars.js";
 
 export const TEMPORALITIES = ["static", "scheduled", "live", "forecast"] as const;
 
@@ -78,6 +78,13 @@ export function checkRecordBase(
       code: "custom",
       path: ["domain"],
       message: `the registered domain is "${domain}"`,
+    });
+  }
+  if (cls !== "observation" && Buffer.byteLength(r.id) > RECORD_ID_MAX_BYTES) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["id"],
+      message: `record id exceeds ${RECORD_ID_MAX_BYTES} UTF-8 bytes`,
     });
   }
   const parts = parseRecordId(r.id);

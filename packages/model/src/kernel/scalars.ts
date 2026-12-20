@@ -53,11 +53,24 @@ export function inSeasonalWindow(window: SeasonalWindow, localDate: string): boo
 
 export const RECORD_CLASSES = ["feature", "situation", "observation", "offer"] as const;
 export const RecordClass = z.enum(RECORD_CLASSES);
-export const RecordRef = z.strictObject({
-  class: RecordClass,
-  id: z.string().min(1),
-  componentKey: z.string().min(1).optional(),
-});
+export const RECORD_ID_MAX_BYTES = 512;
+export const RevisionedId = z
+  .string()
+  .min(1)
+  .refine(
+    (id) => Buffer.byteLength(id) <= RECORD_ID_MAX_BYTES,
+    `record id exceeds ${RECORD_ID_MAX_BYTES} UTF-8 bytes`,
+  );
+export const RecordRef = z
+  .strictObject({
+    class: RecordClass,
+    id: z.string().min(1),
+    componentKey: z.string().min(1).optional(),
+  })
+  .refine(
+    (ref) => ref.class === "observation" || Buffer.byteLength(ref.id) <= RECORD_ID_MAX_BYTES,
+    { path: ["id"], message: `record id exceeds ${RECORD_ID_MAX_BYTES} UTF-8 bytes` },
+  );
 
 export const ORGANIZATION_ROLES = [
   "operator",

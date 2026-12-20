@@ -482,7 +482,6 @@ export function parseEipa(
       const offer = tariffDraft(feed, poolId, tariff, {
         fetchedAt: ctx.fetchedAt,
         point,
-        key: tariff.id,
       });
       if (offer !== undefined) out.offers.push(offer);
     }

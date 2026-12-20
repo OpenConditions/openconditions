@@ -11,6 +11,7 @@ import {
   geonetSolutions,
 } from "@openconditions/hazards";
 import type { CatalogFeed, FeedPayloads, RecordDraft } from "@openconditions/ingest-framework";
+import { sourceRecordId } from "@openconditions/model";
 import type postgres from "postgres";
 import type { RawArchive } from "../raw/archive.js";
 import { rawTierFor } from "../raw/tiers.js";
@@ -321,7 +322,7 @@ export async function runGeonet(
       const drafts = acquired.drafts.map((d) => stampAttribution(d, src, new Date(at)));
       const result = await writeSnapshotIn(tx, src.id, { situations: drafts }, ctx);
       if (result.rejected.length) throw new Error("GeoNet canonical validation rejected a record");
-      const terminalIds = acquired.terminal.map((id) => `oc:situation:${src.id}:${id}`);
+      const terminalIds = acquired.terminal.map((id) => sourceRecordId("situation", src.id, id));
       const deletions = await tx<
         { id: string }[]
       >`SELECT id FROM conditions.situation WHERE source_id = ${src.id} AND tombstoned_at IS NULL AND id = ANY(${terminalIds}::text[])`;

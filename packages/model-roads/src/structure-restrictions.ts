@@ -1,4 +1,5 @@
 import type { Effect } from "@openconditions/model";
+import { sourceRecordId } from "@openconditions/model";
 import { ROADS_SITUATION_KINDS } from "./kinds.js";
 
 type Clearance = {
@@ -120,7 +121,7 @@ function lowest(list: readonly Clearance[]): Clearance | undefined {
 function base(structure: StructureInput, localSuffix: string) {
   const p = structure.provenance;
   return {
-    id: `oc:situation:${p.sourceId}:${p.recordId}/${localSuffix}`,
+    id: sourceRecordId("situation", p.sourceId, `${p.recordId}/${localSuffix}`),
     class: "situation",
     temporality: "static",
     provenance: {

@@ -254,11 +254,21 @@ describe("GET /peer/state", () => {
 
   it("names through and next on a full scan the filter dropped entirely", async () => {
     await storeSituation(sql, ownSituation("st-x"));
-    await storeSituation(sql, ownSituation("st-y"));
+    const local = "st-yé/%".padEnd(511 - situationId("").length, "x");
+    const id = situationId(local);
+    expect(Buffer.byteLength(id)).toBe(512);
+    await storeSituation(sql, ownSituation(local));
     const page = (await get("/peer/state?class=situation&limit=2&bbox=100,0,101,1")).json();
     expect(page.items).toEqual([]);
-    expect(page.through).toBe(situationId("st-y"));
-    expect(page.next).toBeDefined();
+    expect(page.through).toBe(id);
+    const next = new URL(page.next);
+    expect((await get(next.pathname + next.search)).json().items).toEqual([]);
+    expect((await post({ class: "situation", ids: [id] })).json().orderedItems[0].recordId).toBe(
+      id,
+    );
+    expect((await post({ class: "situation", ids: [`${id}x`] })).statusCode).toBe(400);
+    next.searchParams.set("after", `${id}x`);
+    expect((await get(next.pathname + next.search)).statusCode).toBe(400);
   });
 
   it("refuses an unsigned request, an unknown or observation class and an unknown parameter", async () => {

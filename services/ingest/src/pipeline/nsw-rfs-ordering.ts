@@ -1,4 +1,5 @@
 import type { ParseOutput } from "@openconditions/ingest-framework";
+import { sourceRecordId } from "@openconditions/model";
 import type postgres from "postgres";
 
 type Clock = NonNullable<ParseOutput["nswRfsOrdering"]>;
@@ -29,7 +30,7 @@ export async function checkNswRfsOrdering(
       // Upgrade safety: a surviving pre-receipt record/history is a lower
       // bound. Equal-time content cannot be authenticated from that projection,
       // so require a strictly newer native revision to initialize its receipt.
-      const id = `oc:situation:${sourceId}:${incident.id}`;
+      const id = sourceRecordId("situation", sourceId, incident.id);
       const legacy = await tx<{ sent: string }[]>`
         SELECT record #>> '{provenance,sourceUpdatedAt}' AS sent
           FROM conditions.situation WHERE source_id = ${sourceId} AND id = ${id}

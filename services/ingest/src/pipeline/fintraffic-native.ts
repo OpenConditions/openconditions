@@ -1,5 +1,6 @@
 import { coreLog } from "@openconditions/core/server";
 import { type CatalogFeed, resolveEndpointUrls } from "@openconditions/ingest-framework";
+import { sourceRecordId } from "@openconditions/model";
 import { parseFintrafficSensorConstants, parseFintrafficStations } from "@openconditions/roads";
 import type postgres from "postgres";
 
@@ -19,7 +20,8 @@ const CONSTANTS_BASE = "https://tie.digitraffic.fi/api/tms/v1/stations";
  * its `traffic.speed` series, which the flow parser writes under the site
  * feature `oc:feature:<feed>:<station>-<dir>`.
  */
-const siteKeyOf = (feedId: string, site: string) => `feature:oc:feature:${feedId}:${site}`;
+const siteKeyOf = (feedId: string, site: string) =>
+  `feature:${sourceRecordId("feature", feedId, site)}`;
 
 /**
  * Derives a station id from a stored native baseline's subject key, mirroring

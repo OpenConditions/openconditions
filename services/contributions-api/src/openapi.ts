@@ -5,6 +5,7 @@ import {
   GEOMETRY_ORIGINS,
   NONCE_PATTERN,
   RECORD_CLASSES,
+  RECORD_ID_MAX_BYTES,
   SUB_CLAIM_TYPES,
 } from "@openconditions/model";
 import { ATTESTER_POLICY } from "./attester/policy.js";
@@ -645,7 +646,7 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
         name: "id",
         in: "path",
         required: true,
-        description: "Target record id, matching `subClaim.subject.id`.",
+        description: `URL-encoded target ID matching \`subClaim.subject.id\`. Situation, feature and offer IDs are at most ${RECORD_ID_MAX_BYTES} UTF-8 bytes before URL encoding.`,
         schema: { type: "string", minLength: 1 },
       },
       {
@@ -894,7 +895,7 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
         name: "id",
         in: "path",
         required: true,
-        description: "Target situation id.",
+        description: `URL-encoded situation ID (at most ${RECORD_ID_MAX_BYTES} UTF-8 bytes before URL encoding).`,
         schema: { type: "string", minLength: 1 },
       },
       {

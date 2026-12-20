@@ -8,6 +8,7 @@ import {
   normalizeNamespace,
   parseRecordId,
   recordLocalId,
+  sourceRecordId,
 } from "../kernel/identity.js";
 
 describe("record ids", () => {
@@ -25,7 +26,18 @@ describe("record ids", () => {
     const local = recordLocalId("FI*TSL*\n\r\u2028\u2029 \u00e4:1");
     expect(local).toBe("FI*TSL*%0A%0D%E2%80%A8%E2%80%A9 \u00e4:1");
     expect(parseRecordId(`oc:feature:fi-x:${local}`)?.localId).toBe(local);
-    expect(recordLocalId(local)).toBe(local);
+    expect(recordLocalId(local)).not.toBe(local);
+    expect(recordLocalId("\n")).toBe("%0A");
+    expect(recordLocalId("%0A")).toBe("%250A");
+  });
+
+  it("uses a stable bounded key for a long native id without aliasing literal digest text", () => {
+    const native = "é".repeat(300);
+    const id = sourceRecordId("feature", "demo", native);
+    expect(id).toMatch(/^oc:feature:demo:%sha256-[a-f0-9]{64}$/);
+    expect(sourceRecordId("feature", "demo", native)).toBe(id);
+    expect(sourceRecordId("feature", "demo", `${native}x`)).not.toBe(id);
+    expect(sourceRecordId("feature", "demo", parseRecordId(id)!.localId)).not.toBe(id);
   });
 
   it("accepts hostname instance ids as namespaces and rejects colons", () => {

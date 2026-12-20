@@ -2,7 +2,7 @@ import type { CatalogFeed, RecordDraft } from "@openconditions/ingest-framework"
 import {
   type COMPARISON_OPERATORS,
   observationId,
-  recordLocalId,
+  sourceRecordId,
   type VehicleClass,
 } from "@openconditions/model";
 import type {
@@ -111,7 +111,7 @@ export function crossingDraft(
   }));
   const portIds = input.portIds ?? [];
   return {
-    id: `oc:feature:${feed.id}:${recordLocalId(input.localId)}`,
+    id: sourceRecordId("feature", feed.id, input.localId),
     class: "feature",
     kind: "border_crossing",
     temporality: "static",

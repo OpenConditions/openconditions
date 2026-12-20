@@ -6,7 +6,7 @@ import {
   type RecordDraft,
   recordSkipped,
 } from "@openconditions/ingest-framework";
-import { COMPASS_POINTS, observationId } from "@openconditions/model";
+import { COMPASS_POINTS, observationId, sourceRecordId } from "@openconditions/model";
 import type { RoadFeed } from "./feed-schema.js";
 
 const LANG = "en";
@@ -123,7 +123,7 @@ export function parseCarsSigns(
         recordSkipped(feed.id, "malformed");
         continue;
       }
-      const featureId = `oc:feature:${feed.id}:${signKey(id)}`;
+      const featureId = sourceRecordId("feature", feed.id, id, signKey(id));
       const facing = raw.location?.signFacingDirection?.trim().toUpperCase();
       const direction =
         facing !== undefined && COMPASS.has(facing)
