@@ -7,8 +7,6 @@ import { parseMainPayloads } from "../pipeline/parse.js";
 import { stampAttribution } from "../pipeline/publish.js";
 import { resolveOpenLr } from "../pipeline/resolve.js";
 
-type Rec = Record<string, unknown>;
-
 /** What one archived poll reads as now, against what it stored then. */
 export interface ReplayedPoll {
   attemptId: number;

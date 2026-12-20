@@ -41,7 +41,7 @@ const publishedLocations = (locations: unknown[]) =>
       : [upper(l["country_code"]), upper(l["party_id"]), l["id"]],
   );
 
-let enums = new Map<string, string[]>();
+const enums = new Map<string, string[]>();
 let unavailable: string | undefined;
 
 beforeAll(async () => {

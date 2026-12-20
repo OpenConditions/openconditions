@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import { RECORD_CLASSES, type RecordClass } from "../kernel/scalars.js";
 import type { Registry, ValidationIssue } from "./build.js";
-import { majorOf, type SchemaVersion } from "./define.js";
+import type { SchemaVersion } from "./define.js";
 
 /** One versioned schema of a registry: the kernel, a kind, a property, an effect, a selector or a result. */
 export interface SchemaEntry {

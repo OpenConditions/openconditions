@@ -145,7 +145,7 @@ describe("situation golden fixtures", () => {
   afterAll(() => vi.useRealTimers());
 
   it.each(CASES)("%s: every situation seals and matches its golden file", async (...args) => {
-    const { name, parsed, drafts, sealed, failures } = sealAll(...args);
+    const { name, drafts, sealed, failures } = sealAll(...args);
     expect(drafts.length).toBeGreaterThan(0);
     expect(failures).toEqual([]);
     await expect(json(sealed.map((s) => (s.ok ? s.value : null)))).toMatchFileSnapshot(

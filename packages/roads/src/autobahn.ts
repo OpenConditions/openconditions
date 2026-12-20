@@ -114,7 +114,7 @@ function coerceTimestamp(raw: unknown): string | null {
   if (raw.trim() === "") return null;
 
   const d = new Date(raw);
-  if (!isNaN(d.getTime())) {
+  if (!Number.isNaN(d.getTime())) {
     return d.toISOString();
   }
 

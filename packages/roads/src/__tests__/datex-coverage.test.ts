@@ -16,12 +16,7 @@ import { travelDirectionOf } from "../bind/direction.js";
 import type { RoadEvent } from "../model.js";
 import { applicabilityOf, effectsOf } from "../situation/effects.js";
 import { entryOf } from "../situation/location.js";
-import {
-  type DatexVersion,
-  parseMeasured,
-  parseRecord,
-  type RecordSpec,
-} from "./helpers/datex-records.js";
+import { type DatexVersion, parseMeasured, parseRecord } from "./helpers/datex-records.js";
 
 /**
  * Every record class and enumerated value the DATEX II situation and

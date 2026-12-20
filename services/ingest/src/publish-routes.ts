@@ -41,7 +41,6 @@ import {
 } from "./pipeline/source-status.js";
 
 type Sql = postgres.Sql;
-type BBox = [number, number, number, number];
 
 export interface FeedGraphStatus {
   generation: string | null;

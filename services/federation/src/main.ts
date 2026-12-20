@@ -161,9 +161,13 @@ async function boot() {
   // (the capture journals only while one wants them), at boot and whenever a
   // peer subscribes or changes its filter. Single-flight; a request during a
   // run, or a source busy polling, has it run again.
+  // Set once the service closes, so background runs schedule no further work.
+  let closing = false;
   let seedRunning = false;
   let seedAgain = false;
+  let seedTimer: NodeJS.Timeout | undefined;
   const seed = async (): Promise<void> => {
+    if (closing) return;
     if (seedRunning) {
       seedAgain = true;
       return;
@@ -171,14 +175,20 @@ async function boot() {
     seedRunning = true;
     try {
       do {
+        if (closing) break;
         seedAgain = false;
         const { journalled, busy } = await seedFederation(sql);
         if (journalled > 0) console.info(`[federation-api] journal seed: ${journalled} entries`);
-        if (busy.length > 0) {
+        if (busy.length > 0 && !closing) {
           console.info(`[federation-api] journal seed: ${busy.join(", ")} busy, retried later`);
-          setTimeout(() => void seed(), SEED_RETRY_MS).unref();
+          if (seedTimer) clearTimeout(seedTimer);
+          seedTimer = setTimeout(() => {
+            seedTimer = undefined;
+            void seed();
+          }, SEED_RETRY_MS);
+          seedTimer.unref();
         }
-      } while (seedAgain);
+      } while (seedAgain && !closing);
     } catch (err) {
       console.error("[federation-api] journal seed failed:", err);
     } finally {
@@ -387,8 +397,6 @@ async function boot() {
   // again after a minute, then after twice as long each time up to the hour,
   // so a peer that was down at boot is not left unverified for an hour.
   let capabilitiesTimer: NodeJS.Timeout | undefined;
-  // Set once the service closes, so an upkeep run that ends then schedules no next one.
-  let closing = false;
   let registryTimer: NodeJS.Timeout | undefined;
   if (settings.enabled) {
     const egress = peerFetch(settings);
@@ -727,13 +735,14 @@ async function boot() {
       } finally {
         pullRunning = false;
       }
-      if (again) setImmediate(() => void pullAll());
+      if (again && !closing) setImmediate(() => void pullAll());
     };
     pullTimer = setInterval(() => void pullAll(), PULL_CYCLE_MS);
   }
 
   const close = async () => {
     closing = true;
+    if (seedTimer) clearTimeout(seedTimer);
     if (webhookTimer) clearInterval(webhookTimer);
     if (keyTimer) clearInterval(keyTimer);
     if (capabilitiesTimer) clearTimeout(capabilitiesTimer);

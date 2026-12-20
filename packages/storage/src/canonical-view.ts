@@ -3,7 +3,6 @@ import {
   fusableFeatureKinds,
   fusableProperties,
   seriesKeyOf,
-  templateOf,
 } from "@openconditions/core";
 import {
   type CanonicalCluster,
@@ -539,11 +538,6 @@ export async function rekeyCrowdSeries(
   }
   return out;
 }
-
-const startOf = (record: Rec) => {
-  const t = record["phenomenonTime"] as { instant?: string; start?: string };
-  return new Date((t.instant ?? t.start)!).toISOString();
-};
 
 /**
  * A stored crowd observation re-derived for a new subject: its id, canonical
