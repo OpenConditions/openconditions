@@ -8,6 +8,12 @@ This directory is a separate pnpm workspace for the OpenMapX integrations that O
 - [`crowd-reports`](crowd-reports/) — Backend relay and browser UI integration for reporting live road conditions from the map and confirm-on-approach voting while navigating. Licensed under `AGPL-3.0-or-later`.
 - [`acceptance`](acceptance/) — The acceptance program released beside the archives. Run against an OpenMapX instance after installing the extension, it checks that the integrations, services, domains, crowd reports, live traffic and network isolation work (`--phase install|reinstall|removed`); `--settings` prints the extension settings its checks need.
 
+## Diagnosing an empty border search in check 4
+
+Check 4 requires at least one result from each site's search during the current install or reinstall phase. Searches start together with the other checks and share a deadline. Once a search returns a record, later attempts only check that the domain remains listed.
+
+For `no record for border-crossings`, check the ingest poll status for `ca-cbsa-waits` and the selected feeds. The [Canadian feed](../feeds/border/ca.jsonc) polls the live CBSA CSV every ten minutes. The search covers Peace Bridge and Rainbow Bridge near Niagara. The bundled crossing table supplies coordinates for recognized offices, but only a published CSV row produces a site. A successful poll alone cannot pass this check.
+
 ## Road flow
 
 The road provider checks each fused segment against the current source list. It withholds the entire segment if any selected value lacks complete credits or names an unlisted feed. Catalogue children use their parent’s credit. OpenStreetMap can supply the geometry and free-flow baseline.
