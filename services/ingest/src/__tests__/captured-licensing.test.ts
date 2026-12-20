@@ -90,11 +90,11 @@ it("captures every configured and disabled feed's reviewed metadata without losi
     ...REPO_CATALOG.disabled,
   ]) {
     const captured = captureLicensing(feed);
-    expect(captured.declarations?.[0].text, feed.id).toBe(feed.license);
-    expect(captured.bindings[0].subject, feed.id).toBe(feed.name);
-    if (feed.terms?.notice) expect(captured.bindings[0].notice, feed.id).toBe(feed.terms.notice);
+    expect(captured.declarations?.[0]?.text, feed.id).toBe(feed.license);
+    expect(captured.bindings[0]?.subject, feed.id).toBe(feed.name);
+    if (feed.terms?.notice) expect(captured.bindings[0]?.notice, feed.id).toBe(feed.terms.notice);
     // A reviewer's note is for operators, never part of the credit.
-    expect(captured.bindings[0].conditions, feed.id).toBeUndefined();
+    expect(captured.bindings[0]?.conditions, feed.id).toBeUndefined();
   }
 });
 
@@ -173,7 +173,7 @@ describe("National Highways acquisition terms", () => {
         .attribution,
     );
     expect(attr.license).toBe("LicenseRef-National-Highways-Transport-Data-Feeds");
-    expect(attr.licensing?.bindings[0].license).toEqual({
+    expect(attr.licensing?.bindings[0]?.license).toEqual({
       kind: "custom",
       namespace: "openconditions:licences",
       id: "LicenseRef-National-Highways-Transport-Data-Feeds",
@@ -258,7 +258,7 @@ describe("National Highways acquisition terms", () => {
     const retained = stampAttribution(situationDraft("nh-record", {}, feed.id), old);
     const updated = stampAttribution(retained, feed);
     const attr = Attribution.parse((updated.provenance as { attribution: unknown }).attribution);
-    expect(attr.licensing?.bindings[0].notice).toBe(
+    expect(attr.licensing?.bindings[0]?.notice).toBe(
       "Powered by National Highways’ Transport Data Feeds",
     );
     expect(attr.license).toBe("LicenseRef-National-Highways-Transport-Data-Feeds");

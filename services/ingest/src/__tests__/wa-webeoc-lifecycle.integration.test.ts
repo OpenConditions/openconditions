@@ -96,13 +96,15 @@ it.each(["later page", "page cap", "duplicate conflict", "invalid geometry"])(
       body.features.push(other);
     }
     if (failure === "later page" || failure === "page cap") {
+      const mainEndpoint = feed.endpoints.main;
+      if (!mainEndpoint) throw new Error("expected main endpoint");
       // Synthetic small page limits exercise the actual bounded acquisition path.
       src = {
         ...feed,
         endpoints: {
           ...feed.endpoints,
           main: {
-            ...feed.endpoints.main,
+            ...mainEndpoint,
             pagination: {
               skipParam: "resultOffset",
               pageSize: 5,

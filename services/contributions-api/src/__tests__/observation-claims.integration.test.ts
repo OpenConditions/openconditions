@@ -528,7 +528,9 @@ describe("observation report submission quotas", () => {
     expect(refused.statusCode).toBe(429);
     expect(refused.json().reason).toBe("per-key-cell");
     expect((await post(signed[0]!, driver.grant)).statusCode).toBe(200);
-    const duplicate = await signReport(registry, { ...claims[0], nonce: nextNonce() }, driver.key);
+    const firstClaim = claims[0];
+    if (!firstClaim) throw new Error("expected first claim");
+    const duplicate = await signReport(registry, { ...firstClaim, nonce: nextNonce() }, driver.key);
     expect((await post(duplicate, driver.grant)).statusCode).toBe(200);
     const rows =
       await sql`SELECT evidence_kind, details FROM conditions.report_evidence WHERE actor_key_id = ${driver.key.keyId}`;
@@ -554,9 +556,11 @@ describe("observation report submission quotas", () => {
   it("shares the per-key ceiling between a new reading and matching readings across cells", async () => {
     const { claims } = await heldReports(11, 4);
     const driver = await reporter();
+    const firstClaim = claims[0];
+    if (!firstClaim) throw new Error("expected first claim");
     const fresh = await signReport(
       registry,
-      { ...claims[0], reportedAt: clock.now, nonce: nextNonce() },
+      { ...firstClaim, reportedAt: clock.now, nonce: nextNonce() },
       driver.key,
     );
     expect((await post(fresh, driver.grant)).statusCode).toBe(200);
@@ -1176,10 +1180,10 @@ describe("a crowd reading never takes a restricted source's location", () => {
 
 describe("crowd readings and the federation", () => {
   it("never journals a crowd reading", async () => {
-    const [{ n }] = await sql<{ n: number }[]>`
+    const [countRow] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM conditions.federation_outbox
        WHERE record_class = 'observation' AND snapshot #>> '{provenance,sourceId}' = 'crowd'`;
-    expect(n).toBe(0);
+    expect(countRow?.n).toBe(0);
   });
 });
 

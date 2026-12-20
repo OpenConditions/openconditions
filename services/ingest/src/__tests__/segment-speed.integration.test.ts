@@ -323,12 +323,12 @@ describe("fuseSegmentSpeed", () => {
     // Prior tests in this file seed their own segments' observations into
     // the same shared database, so `measured` legitimately covers every
     // segment with a still-live observation, not just this test's `301:f`.
-    const [{ count: liveSegments }] = await sql<{ count: string }[]>`
+    const [liveRow] = await sql<{ count: string }[]>`
         SELECT count(DISTINCT segment_id)::text AS count FROM conditions.segment_observation
         WHERE expires_at IS NULL OR expires_at > ${NOW}::timestamptz`;
 
     const result = await fuseSegmentSpeed(sql, () => NOW);
-    expect(result.measured).toBe(Number(liveSegments));
+    expect(result.measured).toBe(Number(liveRow?.count));
 
     const rows = await sql<
       {

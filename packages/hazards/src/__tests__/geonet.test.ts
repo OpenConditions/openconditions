@@ -179,7 +179,7 @@ describe("GeoNet XML revision ordering", () => {
     for (const [x, y] of [
       [a, b],
       [b, a],
-    ])
+    ] as const)
       expect(() => geonetSelect(x, y)).toThrow();
     b.clocks.event.modified = "2026-11-07T10:00:00Z";
     expect(() => geonetSelect(a, b)).toThrow();

@@ -175,24 +175,22 @@ test("healthy recovery performs no issue API requests", async () => {
 test("updates only bot-owned fixed-title body, preserving legacy and outside text", async () => {
   const c = client();
   await publish(c.github, report());
-  const first = c.update.mock.calls[0][0].body;
+  const firstCall = c.update.mock.calls[0]?.[0];
+  expect(firstCall).toBeDefined();
+  if (!firstCall) return;
+  const first = firstCall.body;
   expect(first).toContain("Human introduction\n\nOld diagnostic bytes\n");
   const second = client(`Before\n${first}\nAfter`);
   await publish(second.github, report());
-  expect(second.update.mock.calls[0][0].body).toBe(`Before\n${first}\nAfter`);
-  expect(Object.keys(c.update.mock.calls[0][0]).sort()).toEqual([
-    "body",
-    "issue_number",
-    "owner",
-    "repo",
-  ]);
+  expect(second.update.mock.calls[0]?.[0].body).toBe(`Before\n${first}\nAfter`);
+  expect(Object.keys(firstCall).sort()).toEqual(["body", "issue_number", "owner", "repo"]);
 });
 test("creates one report with documentation label, without state or comment writes", async () => {
   const c = client();
   c.github.paginate.mockResolvedValue([]);
   await publish(c.github, report());
   expect(c.create).toHaveBeenCalledOnce();
-  expect(c.create.mock.calls[0][0]).toMatchObject({ labels: ["documentation"] });
+  expect(c.create.mock.calls[0]?.[0]).toMatchObject({ labels: ["documentation"] });
 });
 test("refuses human-owned, duplicate and edited managed diagnostics", async () => {
   const human = client();
@@ -206,7 +204,9 @@ test("refuses human-owned, duplicate and edited managed diagnostics", async () =
   await expect(publish(duplicate.github, report())).rejects.toThrow(/ambiguous/);
   const initial = client();
   await publish(initial.github, report());
-  const edited = client(initial.update.mock.calls[0][0].body.replace("404", "403"));
+  const initialBody = initial.update.mock.calls[0]?.[0].body;
+  if (typeof initialBody !== "string") throw new Error("expected initial body");
+  const edited = client(initialBody.replace("404", "403"));
   await expect(publish(edited.github, report())).rejects.toThrow(/edited/);
   expect(edited.update).not.toHaveBeenCalled();
 });

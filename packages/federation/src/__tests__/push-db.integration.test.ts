@@ -164,7 +164,9 @@ beforeAll(async () => {
   sql = db.sql;
   const secrets = SecretsKey.parse(TEST_SECRETS_KEY);
   await maintainInstanceKey(sql, secrets, NOW, "oc-test");
-  [signingKey] = await loadActiveKeys(sql, secrets, NOW);
+  const [active] = await loadActiveKeys(sql, secrets, NOW);
+  if (!active) throw new Error("expected active signing key");
+  signingKey = active;
 }, 120_000);
 
 afterAll(async () => {
@@ -351,10 +353,11 @@ describe("deliverWebhook — the journal's epoch", () => {
     const { fetchImpl, captured } = mockInbox([200]);
     await deliverWebhook(sql, sub, { signingKey, fetchImpl, partOf: PARTOF, now: NOW });
 
-    const [{ epoch }] = await sql<{ epoch: string }[]>`
+    const [row] = await sql<{ epoch: string }[]>`
       SELECT epoch::text AS epoch FROM conditions.federation_journal`;
+    expect(row?.epoch).toBeDefined();
     const page = JSON.parse(captured[0]!.body.toString("utf8")) as { epoch?: string };
-    expect(page.epoch).toBe(epoch);
+    expect(page.epoch).toBe(row?.epoch);
   }, 30_000);
 
   it("sets a push cursor ahead of the journal back to the start without pushing", async () => {

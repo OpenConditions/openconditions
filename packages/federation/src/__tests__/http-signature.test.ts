@@ -86,7 +86,8 @@ describe("signMessage", () => {
     const key = await makeKey();
     const a = await signedRequest(key);
     const b = await signedRequest(key);
-    const nonce = (h: Record<string, string>) => /;nonce="([^"]+)"/.exec(h["Signature-Input"])?.[1];
+    const nonce = (h: Record<string, string>) =>
+      /;nonce="([^"]+)"/.exec(h["Signature-Input"] ?? "")?.[1];
     expect(nonce(a.headers)).toBeTruthy();
     expect(nonce(a.headers)).not.toBe(nonce(b.headers));
   });
@@ -628,8 +629,12 @@ function reverseSignatureOrder(headers: Record<string, string>): Record<string, 
     serializeDictionary(new Map([...parseDictionary(value)].reverse()));
   const out = { ...headers };
   for (const name of Object.keys(out)) {
-    if (name.toLowerCase() === "signature" || name.toLowerCase() === "signature-input") {
-      out[name] = reverse(out[name]);
+    const val = out[name];
+    if (
+      val !== undefined &&
+      (name.toLowerCase() === "signature" || name.toLowerCase() === "signature-input")
+    ) {
+      out[name] = reverse(val);
     }
   }
   return out;

@@ -58,6 +58,9 @@ describe("published model artifacts", () => {
   it("rejects byte drift, missing/obsolete schemas and stale generated Markdown without writing", async () => {
     const { root, files } = await snapshot();
     const [changed, missing] = [...files.keys()].filter((path) => path !== DOC);
+    if (changed === undefined || missing === undefined) {
+      throw new Error("expected at least two schema artifacts");
+    }
     const obsolete = `${SCHEMA_DIR}/obsolete-fixture.json`;
     const schema = files.get(changed) as string;
     writeFileSync(join(root, changed), `${schema}\n`);

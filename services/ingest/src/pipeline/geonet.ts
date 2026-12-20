@@ -339,9 +339,10 @@ export async function runGeonet(
         result,
       );
       await tx`INSERT INTO conditions.geonet_coverage (source_id, covered_from, covered_until, revisions) VALUES (${src.id}, ${acquired.coveredFrom}, ${at}, ${tx.json(acquired.revisions as never)}) ON CONFLICT (source_id) DO UPDATE SET covered_from = EXCLUDED.covered_from, covered_until = EXCLUDED.covered_until, revisions = EXCLUDED.revisions`;
-      const [{ n }] = await tx<
+      const [countRow] = await tx<
         { n: number }[]
       >`SELECT count(*)::int AS n FROM conditions.situation WHERE source_id = ${src.id} AND tombstoned_at IS NULL`;
+      const n = countRow?.n ?? 0;
       await upsertSourceStatus(tx, src.id, {
         freshnessWindowSec: src.freshnessWindowSec,
         outcome: n > 0 ? "changed" : "complete_empty",

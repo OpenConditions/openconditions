@@ -148,9 +148,9 @@ describe("recomputeEvidence — evidence lifecycle", () => {
     expect(row).toMatchObject({ evidence_state: "externally_resolved", routing_eligible: true });
     // The expiry is derived, not content: no recompute wrote a revision.
     expect(row.revision).toBe(1);
-    const [{ n }] = await sql<{ n: number }[]>`
+    const [countRow] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM conditions.situation_revision WHERE situation_id = ${id}`;
-    expect(n).toBe(1);
+    expect(countRow?.n).toBe(1);
   }, 30_000);
 
   it("counts a confirmation by the originator's own key in no corroboration", async () => {

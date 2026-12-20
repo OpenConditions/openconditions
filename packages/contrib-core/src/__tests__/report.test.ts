@@ -46,7 +46,7 @@ function derFromRaw(raw: Uint8Array): Uint8Array {
     let start = 0;
     while (start < bytes.length - 1 && bytes[start] === 0) start++;
     let body = Array.from(bytes.slice(start));
-    if ((body[0] & 0x80) !== 0) body = [0, ...body];
+    if (((body[0] ?? 0) & 0x80) !== 0) body = [0, ...body];
     return [0x02, body.length, ...body];
   };
   const r = integer(raw.slice(0, 32));
@@ -126,7 +126,7 @@ describe("signReport / verifyReport", () => {
     const key = await generateReporterKey();
     const report = await sign(makeClaim(), key);
     const bytes = fromB64url(report.signature);
-    bytes[10] ^= 0xff;
+    bytes[10] = (bytes[10] ?? 0) ^ 0xff;
     const result = await verify({ ...report, signature: b64url(bytes) });
     expect(result.ok).toBe(false);
     expect(result.error).toMatch(/signature/i);

@@ -273,6 +273,10 @@ export function parseCbp(feed: BorderFeed, payloads: FeedPayloads, ctx: ParseCon
     };
 
     const other = crossing.countries.find((c) => c !== "US") ?? crossing.countries[0];
+    if (other === undefined) {
+      recordSkipped(feed.id, "malformed");
+      continue;
+    }
     const lanes: LaneGroupInput[] = [];
     const waits: { key: string; value: WaitValue; at: string }[] = [];
     const reported = new Set<BorderMode>();

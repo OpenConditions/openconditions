@@ -15,6 +15,7 @@ export function toBase64Url(bytes: Uint8Array): string {
   let out = "";
   for (let i = 0; i < bytes.length; i += 3) {
     const b0 = bytes[i];
+    if (b0 === undefined) break;
     const b1 = i + 1 < bytes.length ? bytes[i + 1] : undefined;
     const b2 = i + 2 < bytes.length ? bytes[i + 2] : undefined;
     out += ALPHABET[b0 >> 2];
@@ -45,17 +46,20 @@ export function fromBase64Url(text: string): Uint8Array<ArrayBuffer> {
       return value;
     });
     const [c0, c1, c2, c3] = values;
+    if (c0 === undefined || c1 === undefined) {
+      throw new TypeError("invalid base64url input");
+    }
     out[outIndex++] = (c0 << 2) | (c1 >> 4);
-    if (values.length === 2 && (c1 & 0x0f) !== 0) {
+    if (c2 === undefined && (c1 & 0x0f) !== 0) {
       throw new TypeError("non-canonical base64url trailing bits");
     }
-    if (values.length >= 3) {
+    if (c2 !== undefined) {
       out[outIndex++] = ((c1 & 0x0f) << 4) | (c2 >> 2);
-      if (values.length === 3 && (c2 & 0x03) !== 0) {
+      if (c3 === undefined && (c2 & 0x03) !== 0) {
         throw new TypeError("non-canonical base64url trailing bits");
       }
     }
-    if (values.length === 4) {
+    if (c2 !== undefined && c3 !== undefined) {
       out[outIndex++] = ((c2 & 0x03) << 6) | c3;
     }
   }

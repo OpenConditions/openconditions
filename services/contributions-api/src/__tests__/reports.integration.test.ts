@@ -464,9 +464,9 @@ describe("POST /contrib/reports — rejections at the trust boundary", () => {
     const res = await postReport(report, grant);
     expect(res.statusCode).toBe(422);
     expect(res.json()).toMatchObject({ issues: [{ code: "unknown_subject" }] });
-    const [{ n }] = await sql<{ n: number }[]>`
+    const [countRow] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM conditions.report_evidence WHERE actor_key_id = ${key.keyId}`;
-    expect(n).toBe(0);
+    expect(countRow?.n).toBe(0);
   }, 60_000);
 
   it.each([

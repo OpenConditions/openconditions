@@ -177,7 +177,8 @@ describe.each(VERSIONS)("DATEX II $label situation records", ({ version, label, 
         });
         return (
           skipped.unknown_value === undefined &&
-          event?.severity === expected[severity] &&
+          event !== undefined &&
+          event.severity === expected[severity] &&
           event.situation?.severityRaw === severity
         );
       },
@@ -294,7 +295,8 @@ describe.each(VERSIONS)(
           });
           return (
             skipped.unknown_value === undefined &&
-            event?.situation?.actionStatus === ACTION_STATUS[status] &&
+            event?.situation !== undefined &&
+            event.situation.actionStatus === ACTION_STATUS[status] &&
             event.situation.effectIssues === undefined
           );
         },
@@ -407,7 +409,8 @@ describe.each(VERSIONS)(
           });
           return (
             skipped.unknown_value === undefined &&
-            event?.schedule?.[0]?.byDay?.join() === DAY[day] &&
+            event !== undefined &&
+            event.schedule?.[0]?.byDay?.join() === DAY[day] &&
             event.situation?.effectIssues === undefined
           );
         },

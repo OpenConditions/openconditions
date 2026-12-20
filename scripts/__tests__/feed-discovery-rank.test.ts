@@ -154,7 +154,7 @@ describe("human-review queue and baked inventory", () => {
         "sevas",
         "https://sevas.nrw.de/osm/sevas?service=WFS&version=2.0.0&request=GetFeature&typeNames=ms:restriktionen_segmente",
       ],
-    ]) {
+    ] as const) {
       const r = buildReport(
         [
           lead({

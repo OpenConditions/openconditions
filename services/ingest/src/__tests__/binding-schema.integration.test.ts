@@ -74,11 +74,11 @@ describe("binding tables", () => {
   }, 30_000);
 
   it("has NO foreign key from the binding tables to a record or to road_segment", async () => {
-    const [{ n }] = await sql<{ n: number }[]>`
+    const [countRow] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM information_schema.table_constraints
       WHERE table_schema = 'conditions' AND constraint_type = 'FOREIGN KEY'
         AND table_name IN ('record_binding', 'record_segment', 'binding_queue')`;
-    expect(n).toBe(0);
+    expect(countRow?.n).toBe(0);
   }, 30_000);
 
   it("refuses a binding of something that is not a record class", async () => {

@@ -747,8 +747,10 @@ describe("GET /peer/stream — resuming from a cursor", () => {
     try {
       const { port } = app.server.address() as { port: number };
       const { path, first, second } = await setUp(app, 33.5);
-      const [{ epoch }] = await sql<{ epoch: string }[]>`
+      const [journalRow] = await sql<{ epoch: string }[]>`
         SELECT epoch::text AS epoch FROM conditions.federation_journal`;
+      if (!journalRow) throw new Error("expected federation_journal row");
+      const { epoch } = journalRow;
 
       const whole = await streamOf(port, path);
       expect(whole.events[0]).toEqual({

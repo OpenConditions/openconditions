@@ -372,6 +372,7 @@ export async function fetchFanout(
   async function worker(): Promise<void> {
     while (cursor < urls.length) {
       const url = urls[cursor++];
+      if (url === undefined) break;
       try {
         const { buffer, payload } = await fetchOne(url, fetchFn, init, undefined, false, redact);
         if (!html && looksLikeHtml(buffer)) {
@@ -429,7 +430,9 @@ export async function fetchAllBounded(
   async function worker(): Promise<void> {
     while (cursor < urls.length) {
       const i = cursor++;
-      out[i] = await fetchOne(urls[i], fetchFn, init, state, cacheBody, redact);
+      const url = urls[i];
+      if (url === undefined) break;
+      out[i] = await fetchOne(url, fetchFn, init, state, cacheBody, redact);
     }
   }
   const workerCount = Math.min(FANOUT_CONCURRENCY, urls.length);

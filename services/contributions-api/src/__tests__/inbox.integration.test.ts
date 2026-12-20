@@ -234,10 +234,10 @@ describe("landing a peer's records", () => {
     await ingestFederatedPage(sql, page(liveness(1, 3600)), ctx(at));
     // A liveness that does not say keeps what the peer said.
     await ingestFederatedPage(sql, page(liveness(2)), ctx(at));
-    const [{ cadence_sec }] = await sql<{ cadence_sec: number }[]>`
+    const [cadenceRow] = await sql<{ cadence_sec: number }[]>`
       SELECT cadence_sec FROM conditions.federation_source_receipt
        WHERE peer_instance_id = ${PEER} AND source_id = ${source}`;
-    expect(cadence_sec).toBe(3600);
+    expect(cadenceRow?.cadence_sec).toBe(3600);
 
     const reading: Rec = {
       class: "observation",
@@ -653,10 +653,10 @@ describe("a peer's retractions", () => {
     ).toMatchObject({ tombstoned: 1, skipped: [] });
     expect(await rowOf(own["id"] as string)).toMatchObject({ tombstone_reason: "rights_revoked" });
     expect(await erasureFacts(canonicalId)).toEqual([{ reason: "rights_revoked" }]);
-    const [{ revisions }] = await sql<{ revisions: number }[]>`
+    const [revRow] = await sql<{ revisions: number }[]>`
       SELECT count(*)::int AS revisions FROM conditions.situation_revision
        WHERE situation_id = ${own["id"] as string}`;
-    expect(revisions).toBe(0);
+    expect(revRow?.revisions).toBe(0);
 
     const resurrected = await ingestFederatedPage(
       sql,
@@ -831,9 +831,9 @@ describe("a peer's copy this instance ended", () => {
     expect(back).toMatchObject({ accepted: 1, stale: 0 });
     expect(await rowOf(id)).toMatchObject({ revision: 1, tombstone_reason: null });
     expect((await evidenceOf(sql, id)).expires_at?.toISOString()).toBe("2026-07-12T14:00:00.000Z");
-    const [{ n }] = await sql`
+    const [revCount] = await sql`
       SELECT count(*)::int AS n FROM conditions.situation_revision WHERE situation_id = ${id}`;
-    expect(n).toBe(1);
+    expect(revCount?.["n"]).toBe(1);
     expect(await evidenceRows(id)).toHaveLength(1);
   });
 
@@ -898,9 +898,9 @@ describe("a peer's copy this instance ended", () => {
     expect(row!.tombstone_reason).toBe("rights_revoked");
     expect(row!.record).not.toHaveProperty("headline");
     expect(row!.record).not.toHaveProperty("location");
-    const [{ n }] = await sql`
+    const [revCount] = await sql`
       SELECT count(*)::int AS n FROM conditions.situation_revision WHERE situation_id = ${id}`;
-    expect(n).toBe(0);
+    expect(revCount?.["n"]).toBe(0);
   });
 
   it("journals nothing of a peer's copy it erases, and keeps where the copy came from", async () => {
@@ -912,9 +912,9 @@ describe("a peer's copy this instance ended", () => {
       const id = own["id"] as string;
       await ingestFederatedPage(sql, page(change(own, 1)), ctx());
       await ingestFederatedPage(sql, page(retraction(own, "rights_revoked", 2)), ctx(LATER));
-      const [{ n }] = await sql`
+      const [outboxCount] = await sql`
         SELECT count(*)::int AS n FROM conditions.federation_outbox WHERE record_id = ${id}`;
-      expect(n).toBe(0);
+      expect(outboxCount?.["n"]).toBe(0);
       const provenance = (await rowOf(id))!.record["provenance"] as Record<string, unknown>;
       expect(provenance["originChain"]).toEqual([
         { instanceId: PEER, viaPeer: PEER, receivedAt: NOW },
@@ -994,8 +994,9 @@ describe("a peer that falls silent about a source", () => {
     expect(back).toMatchObject({ liveness: 1, skipped: [] });
     expect(await rowOf(id)).toMatchObject({ revision: 2, tombstone_reason: null });
     expect(await sweep(at(5))).toMatchObject({ lapsed: 0 });
-    const [{ n }] = await sql`SELECT count(*)::int AS n FROM conditions.federation_lapsed_copy`;
-    expect(n).toBe(0);
+    const [lapsedCount] =
+      await sql`SELECT count(*)::int AS n FROM conditions.federation_lapsed_copy`;
+    expect(lapsedCount?.["n"]).toBe(0);
   });
 
   it("keeps ended what the peer retracted while it was silent to this instance", async () => {

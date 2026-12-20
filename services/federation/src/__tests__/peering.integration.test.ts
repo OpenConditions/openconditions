@@ -443,10 +443,10 @@ describe("a peer that pulls", () => {
     const [stored] = await sqlC<{ cursor: string }[]>`
       SELECT cursor FROM conditions.federation_peer_cursor WHERE peer_instance_id = ${A}`;
     expect(stored!.cursor).toBe(pulled.cursor);
-    const [{ n }] = await sqlC`
+    const [receiptCount] = await sqlC`
       SELECT count(*)::int AS n FROM conditions.federation_source_receipt
        WHERE peer_instance_id = ${A} AND source_id = ${SOURCE}`;
-    expect(n).toBe(1);
+    expect(receiptCount?.["n"]).toBe(1);
 
     // Nothing new: the next pull reads from its cursor and lands nothing.
     const again = await pullA();

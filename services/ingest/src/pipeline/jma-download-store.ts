@@ -12,9 +12,10 @@ export function jmaDownloadStore(sql: postgres.Sql): JmaDownloadStore {
         >`SELECT value FROM conditions.jma_download WHERE url = ${url}`;
         return action(held?.value, async (value) => {
           await tx`SELECT pg_advisory_xact_lock(hashtextextended('jma-cache-capacity', 0))`;
-          const [{ count }] = await tx<
+          const [countRow] = await tx<
             { count: number }[]
           >`SELECT count(*)::int AS count FROM conditions.jma_download`;
+          const count = countRow?.count ?? 0;
           if (!held && count >= 25000)
             throw new Error("JMA: download-cache entry ceiling; retaining last good state");
           await tx`INSERT INTO conditions.jma_download (url, value) VALUES (${url}, ${tx.json(value as unknown as postgres.JSONValue)})

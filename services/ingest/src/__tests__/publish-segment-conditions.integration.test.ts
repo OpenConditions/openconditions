@@ -180,8 +180,10 @@ async function conditionIds(app: ReturnType<typeof Fastify>, url = AT_10) {
 
 /** Runs `fn` with the stored grant of a1 replaced, restoring it after. */
 async function withStoredRights(fn: () => Promise<void>) {
-  const [{ record }] = await sql<{ record: postgres.JSONValue }[]>`
+  const [row] = await sql<{ record: postgres.JSONValue }[]>`
     SELECT record FROM conditions.situation WHERE id = ${id("a1")}`;
+  if (!row) throw new Error("expected situation row a1");
+  const { record } = row;
   try {
     await sql`UPDATE conditions.situation
       SET record = jsonb_set(record, '{provenance,attribution,rights}', ${sql.json({

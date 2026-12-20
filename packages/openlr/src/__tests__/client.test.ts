@@ -62,7 +62,7 @@ describe("createResolverClient", () => {
     const result = await client.resolve(DUMMY_LOCATION);
 
     expect(fetchMock).toHaveBeenCalledOnce();
-    const [url, init] = fetchMock.mock.calls[0];
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(url).toBe("https://resolver.example.com/resolve");
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body as string)).toEqual({ location: DUMMY_LOCATION });
@@ -78,7 +78,7 @@ describe("createResolverClient", () => {
     const client = createResolverClient("https://resolver.example.com/");
     await client.resolve(DUMMY_LOCATION);
 
-    const [url] = fetchMock.mock.calls[0];
+    const [url] = fetchMock.mock.calls[0] ?? [];
     expect(url).toBe("https://resolver.example.com/resolve");
   });
 

@@ -400,8 +400,10 @@ describe("pulling a peer", () => {
     expect(result).toMatchObject({ pages, accepted: total, more: false, cursor: `10.${total}` });
     expect(result.error).toBeUndefined();
     expect(asked).toHaveLength(pages);
-    const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM conditions.situation`;
-    expect(n).toBe(total);
+    const [countRow] = await sql<
+      { n: number }[]
+    >`SELECT count(*)::int AS n FROM conditions.situation`;
+    expect(countRow?.n).toBe(total);
   }, 120_000);
 
   it("yields at its time slice with more to read, and the next pull goes on from its cursor", async () => {

@@ -306,10 +306,10 @@ describe("autoCorroborateOnLanding — corroboration-chain re-crediting", () => 
       [a.id],
     );
 
-    const [{ n }] = await sql<{ n: number }[]>`
+    const [countRow] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM conditions.report_evidence
       WHERE record_id = ${a.id} AND evidence_kind = 'confirm' AND details ->> 'merged' = ${c.id}`;
-    expect(n).toBe(1);
+    expect(countRow?.n).toBe(1);
     expect(await confirmers(a.id)).toHaveLength(3);
     expect(await evidenceOf(sql, a.id)).toMatchObject({
       corroborations: 3,

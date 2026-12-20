@@ -51,7 +51,9 @@ describe("settling the binding queue", () => {
         await released;
       });
       await holding;
-      const [{ pid }] = await settler<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      const [pidRow] = await settler<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      if (!pidRow) throw new Error("expected backend pid row");
+      const { pid } = pidRow;
       const settled = settleQueue(
         settler,
         ["oc:situation:q:c", "oc:situation:q:b", "oc:situation:q:a"],

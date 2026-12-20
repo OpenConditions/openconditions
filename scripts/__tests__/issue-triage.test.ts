@@ -126,7 +126,7 @@ async function run(f: Fixture, mode = "lifecycle", readOnly = false, cli = false
         event: "labeled",
         created_at: later,
         actor: { id: 41898282 },
-        label: { name: additions[0] },
+        label: { name: additions[0] ?? "" },
       });
       body = f.issue.labels;
     } else if (path.startsWith("/issues/7/labels/") && request.method === "DELETE") {
@@ -232,7 +232,7 @@ test.each(["opened", "reopened"])(
     expect((await run(f)).code).toBe(0);
     expect(f.issue.labels.map((x) => x.name).sort()).toEqual(["documentation", "needs-triage"]);
     expect(writes(f)).toHaveLength(1);
-    expect(writes(f)[0].body).toEqual({ labels: ["needs-triage"] });
+    expect(writes(f)[0]?.body).toEqual({ labels: ["needs-triage"] });
     expect((await run(f)).code).toBe(0);
     expect(writes(f)).toHaveLength(1);
   },
@@ -614,7 +614,7 @@ test.each(["opened", "reopened", "closed"])(
     expect(out.code).toBe(0);
     expect(out.result).toEqual({ status: "applied", issue: 7, operations: 1 });
     expect(writes(f)).toHaveLength(1);
-    expect(writes(f)[0].method).toBe(action === "closed" ? "DELETE" : "POST");
+    expect(writes(f)[0]?.method).toBe(action === "closed" ? "DELETE" : "POST");
   },
 );
 

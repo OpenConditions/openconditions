@@ -604,8 +604,10 @@ describe("a comparison over several rounds", () => {
   it("stops at a listing of another epoch, changing nothing", async () => {
     await writeAtA([incident("ep-new")]);
     await makeDue();
-    const [{ journal_epoch: epoch }] = await sqlD<{ journal_epoch: string }[]>`
+    const [epochRow] = await sqlD<{ journal_epoch: string }[]>`
       SELECT journal_epoch FROM conditions.federation_peer_cursor WHERE peer_instance_id = ${A}`;
+    if (!epochRow) throw new Error("expected peer cursor row");
+    const epoch = epochRow.journal_epoch;
     await sqlD`
       UPDATE conditions.federation_peer_cursor SET journal_epoch = 'another-history'
        WHERE peer_instance_id = ${A}`;

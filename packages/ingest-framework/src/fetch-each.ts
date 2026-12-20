@@ -99,6 +99,7 @@ async function fetchSlots(
     while (!stopped && cursor < urls.length) {
       const i = cursor++;
       const url = urls[i];
+      if (url === undefined) break;
       try {
         const { buffer, payload } = await fetchOne(url, fetchFn, init, undefined, false, redact);
         if (!html && looksLikeHtml(buffer)) {
@@ -137,7 +138,10 @@ async function fetchEach(
   tolerant: boolean,
 ): Promise<ItemsFetch> {
   const { slots, failures } = await fetchSlots(urls, fetchFn, init, redact, tolerant);
-  const done = slots.flatMap((s, i) => (s ? [{ ...s, url: urls[i] }] : []));
+  const done = slots.flatMap((s, i) => {
+    const url = urls[i];
+    return s && url !== undefined ? [{ ...s, url }] : [];
+  });
   if (urls.length > 0 && done.length === 0) {
     throw new Error(`all ${urls.length} item requests failed`);
   }
@@ -353,7 +357,10 @@ async function fetchWalk(
     // A failure a kept copy stood in for leaves nothing out of the snapshot.
     failures += found.failures - found.standIns;
     total += found.total;
-    listings = found.buffers.map((buffer, i) => ({ buffer, url: found.urls[i] }));
+    listings = found.buffers.flatMap((buffer, i) => {
+      const url = found.urls[i];
+      return url !== undefined ? [{ buffer, url }] : [];
+    });
   }
   return {
     bodyFreshness,
@@ -400,7 +407,10 @@ export async function fetchEndpointEach(
     if (sourceUrls === undefined || sourceUrls.length !== opts.eachSource.length) {
       throw new Error(`each: no URLs for the ${each.role} payloads to walk from`);
     }
-    const sources = opts.eachSource.map((buffer, i) => ({ buffer, url: sourceUrls[i] }));
+    const sources = opts.eachSource.flatMap((buffer, i) => {
+      const url = sourceUrls[i];
+      return url !== undefined ? [{ buffer, url }] : [];
+    });
     return fanoutResult(
       await fetchWalk(
         each.links,

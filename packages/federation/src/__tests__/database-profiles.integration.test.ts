@@ -60,8 +60,8 @@ afterAll(async () => {
 it("runs the requested physical major on every dedicated server", async () => {
   expect(databases).toHaveLength(2);
   for (const db of databases) {
-    const [{ server_version_num }] = await db.sql`SHOW server_version_num`;
-    expect(runsProfile(server_version_num, postgisProfile())).toBe(true);
+    const [row] = await db.sql`SHOW server_version_num`;
+    expect(runsProfile(row?.["server_version_num"], postgisProfile())).toBe(true);
   }
 });
 

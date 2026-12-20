@@ -91,10 +91,10 @@ it("keeps each raw reading's acquired publisher, URL, licence and upstream despi
     }),
     expect.objectContaining({ provider: "later", license: "CC-BY-4.0" }),
   ]);
-  expect(readings[0].provenance.upstream).toEqual([
+  expect(readings[0]?.provenance.upstream).toEqual([
     { publisher: "original", license: "CC-BY-4.0", attribution: "Original notice" },
   ]);
-  expect(readings[1].provenance.upstream).toBeUndefined();
+  expect(readings[1]?.provenance.upstream).toBeUndefined();
   expect(response.headers["x-data-license"]).toBe("CC-BY-4.0, CC0-1.0");
   const page = await get("raw", "&limit=1");
   expect(page.headers["x-data-license"]).toBe("CC-BY-4.0, CC0-1.0");
@@ -109,11 +109,11 @@ it("unions historical receipts per hourly bucket instead of borrowing the latest
   expect(response.statusCode).toBe(200);
   const buckets = bodyOf(response).rollups;
   expect(buckets[0]).toMatchObject({ sampleCount: 2, mean: 50, lineageComplete: true });
-  expect(buckets[0].provenance.map((p) => p.attribution.provider).sort()).toEqual([
+  expect(buckets[0]?.provenance.map((p) => p.attribution.provider).sort()).toEqual([
     "earlier",
     "later",
   ]);
-  expect(buckets[1].provenance.map((p) => p.attribution.provider)).toEqual(["newest"]);
+  expect(buckets[1]?.provenance.map((p) => p.attribution.provider)).toEqual(["newest"]);
   expect(response.headers["x-data-license"]).toBe("CC-BY-4.0, CC0-1.0");
 });
 
@@ -129,7 +129,7 @@ it("gates historical samples and whole aggregate buckets by their own upstream t
   expect(bodyOf(await get("hourly")).rollups.map((r) => r.mean)).toEqual([70]);
   const operator = bodyOf(await get("hourly", "", true)).rollups;
   expect(operator[0]).toMatchObject({ mean: 50, lineageComplete: true });
-  expect(operator[0].provenance).toHaveLength(2);
+  expect(operator[0]?.provenance).toHaveLength(2);
 });
 
 it("preserves immutable receipt identity when only an unprojected permission licence changes", async () => {
@@ -148,7 +148,7 @@ it("does not invent historical receipts for unknown samples, including mixed buc
     WHERE phenomenon_start = '2026-10-01T08:00:00Z'`;
   expect(bodyOf(await get()).records.map((r) => r.result.value)).toEqual([60]);
   const operator = bodyOf(await get("raw", "", true)).records;
-  expect(operator[0].provenance.attribution.license).toBe("NOASSERTION");
+  expect(operator[0]?.provenance.attribution.license).toBe("NOASSERTION");
   await rollupObservations(db.sql, { registry, period: "hourly", now });
   const response = await get("hourly");
   expect(response.json().rollups).toEqual([]);
@@ -193,7 +193,7 @@ it("keeps a publisher transition in change-only history even when the value stay
   for (const [at, provider] of [
     ["2026-10-01T08:00:00Z", "earlier"],
     ["2026-10-01T08:30:00Z", "later"],
-  ]) {
+  ] as const) {
     await writeSiteReadings(
       db.sql,
       source,
@@ -278,7 +278,7 @@ it("applies the raw-record public merged-source projection to historical rollup 
   );
   expect(written.rejected).toEqual([]);
   const raw = bodyOf(await get()).records;
-  expect(raw[1].provenance.mergedSources).toEqual([publicMember]);
+  expect(raw[1]?.provenance.mergedSources).toEqual([publicMember]);
   await rollupObservations(db.sql, { registry, period: "hourly", now });
   const publicResponse = await get("hourly");
   const bucket = publicResponse.json().rollups[0];
@@ -290,7 +290,7 @@ it("applies the raw-record public merged-source projection to historical rollup 
   expect(publicResponse.body).not.toContain("Restricted member trace");
   const operator = bodyOf(await get("hourly", "", true)).rollups[0];
   expect(
-    operator.provenance.find((p: { mergedSources?: unknown[] }) => p.mergedSources)?.mergedSources,
+    operator?.provenance.find((p: { mergedSources?: unknown[] }) => p.mergedSources)?.mergedSources,
   ).toEqual([publicMember, restrictedMember]);
 });
 
@@ -412,7 +412,7 @@ it("retains daily money-bucket receipts after a publisher change", async () => {
   expect(response.statusCode).toBe(200);
   const [bucket] = bodyOf(response).rollups;
   expect(bucket).toMatchObject({ mean: 1.5, sampleCount: 2, lineageComplete: true });
-  expect(bucket.provenance.map((p) => p.attribution.provider).sort()).toEqual([
+  expect(bucket?.provenance.map((p) => p.attribution.provider).sort()).toEqual([
     "afternoon",
     "morning",
   ]);
@@ -450,7 +450,7 @@ it("publishes credit-only historical snapshots without internal rights evidence"
   await rollupObservations(db.sql, { registry, period: "hourly", now });
   const response = await get("hourly");
   expect(response.statusCode).toBe(200);
-  expect(bodyOf(response).rollups[0].provenance[0].attribution).toEqual({
+  expect(bodyOf(response).rollups[0]?.provenance[0]?.attribution).toEqual({
     provider: "Credited publisher",
     license: "CC0-1.0",
   });

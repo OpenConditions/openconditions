@@ -126,9 +126,10 @@ describe("federation enabled", () => {
     try {
       const res = await app.inject({ method: "GET", url: "/status/journal" });
       expect(res.statusCode).toBe(200);
-      const [{ epoch }] = await sql<{ epoch: string }[]>`
+      const [journalRow] = await sql<{ epoch: string }[]>`
         SELECT epoch::text AS epoch FROM conditions.federation_journal`;
-      expect(res.json()).toEqual({ epoch, heldSince: null, lagSec: 0 });
+      expect(journalRow?.epoch).toBeDefined();
+      expect(res.json()).toEqual({ epoch: journalRow?.epoch, heldSince: null, lagSec: 0 });
     } finally {
       await app.close();
     }
@@ -186,8 +187,10 @@ describe("federation enabled", () => {
   it("fails the boot closed with a key that cannot open the stored instance key", async () => {
     const app = await build({ sql, env: ENABLED_ENV, logger: false, now: () => NOW });
     await app.close();
-    const [{ key_id: keyId }] = await sql<{ key_id: string }[]>`
+    const [keyRow] = await sql<{ key_id: string }[]>`
       SELECT key_id FROM conditions.federation_instance_key LIMIT 1`;
+    if (!keyRow) throw new Error("expected instance key row");
+    const keyId = keyRow.key_id;
     const wrong = { ...ENABLED_ENV, OPENCONDITIONS_SECRETS_KEY: "0f".repeat(32) };
     await expect(build({ sql, env: wrong, logger: false, now: () => NOW })).rejects.toThrow(
       `wrong key: OPENCONDITIONS_SECRETS_KEY cannot decrypt conditions.federation_instance_key.private_key of the row ${keyId}`,

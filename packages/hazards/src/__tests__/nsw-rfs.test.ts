@@ -128,9 +128,12 @@ test("rejects duplicate singleton instructions instead of losing warning text", 
 
 test("constructed CAP Update/Cancel references supersede only the same publisher incident", () => {
   const xml = body.toString();
-  const object = xml.match(/<contentObject>[\s\S]*?<\/contentObject>/)![0];
-  const id = object.match(/<identifier>(.*?)<\/identifier>/)![1];
-  const sent = object.match(/<sent>(.*?)<\/sent>/)![1];
+  const object = xml.match(/<contentObject>[\s\S]*?<\/contentObject>/)?.[0];
+  const id = object?.match(/<identifier>(.*?)<\/identifier>/)?.[1];
+  const sent = object?.match(/<sent>(.*?)<\/sent>/)?.[1];
+  if (object === undefined || id === undefined || sent === undefined) {
+    throw new Error("expected CAP contentObject with identifier and sent");
+  }
   const refs = `<references>webmaster@rfs.nsw.gov.au,${id},${sent}</references>`;
   const updated = object
     .replace(`<identifier>${id}</identifier>`, "<identifier>constructed-update</identifier>")

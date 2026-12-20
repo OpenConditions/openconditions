@@ -64,8 +64,8 @@ describe("landing a crowd report", () => {
     expect(row).toMatchObject({ origin: "crowd", source_id: "crowd", expires_at: expires });
     expect(row!.record["freshness"]).toMatchObject({ expiresAt: expires.toISOString() });
     expect(await landAs(sql, alice, situationClaim(), LATER)).toMatchObject({ inserted: false });
-    const [{ n }] = await sql`SELECT count(*)::int AS n FROM conditions.report_evidence`;
-    expect(n).toBe(1);
+    const [countRow] = await sql`SELECT count(*)::int AS n FROM conditions.report_evidence`;
+    expect(countRow?.["n"]).toBe(1);
   });
 
   it("merges two independent reports of one phenomenon into the earlier one", async () => {

@@ -145,6 +145,10 @@ export function parseCbsa(
         continue;
       }
       const other = crossing.countries.find((c) => c !== "CA") ?? crossing.countries[0];
+      if (other === undefined) {
+        recordSkipped(feed.id, "malformed");
+        continue;
+      }
       const lanes: LaneGroupInput[] = [];
       const waits: { key: string; value: WaitValue }[] = [];
       for (const [name, mode] of FLOWS) {

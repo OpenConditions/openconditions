@@ -319,9 +319,9 @@ describe("on-demand read-through", () => {
       SELECT status, claimed_until FROM conditions.on_demand_fetch
        WHERE source_id = ${h.feed.id} AND cell = '0.1/80/490'`;
     expect(row).toEqual({ status: "pending", claimed_until: taken });
-    const [{ n }] = await sql<{ n: number }[]>`
+    const [countRow] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM conditions.feature WHERE source_id = ${h.feed.id}`;
-    expect(n).toBe(0);
+    expect(countRow?.n).toBe(0);
     const attempts = await sql<{ outcome: string }[]>`
       SELECT outcome FROM conditions.source_poll_attempt WHERE source = ${h.feed.id}`;
     expect(attempts.map((a) => a.outcome)).toEqual(["skipped_overlap"]);

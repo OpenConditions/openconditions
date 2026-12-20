@@ -287,7 +287,8 @@ test.each(["identity", "namespace", "epoch", "axes", "rights", "storage"])(
       expect(temp.provenance.attribution.license).toBe("CC-BY-4.0");
     } finally {
       format.acquisitionBlocked = gate;
-      feed.endpoints.sites = originalSites;
+      if (originalSites === undefined) delete feed.endpoints.sites;
+      else feed.endpoints.sites = originalSites;
     }
   },
 );

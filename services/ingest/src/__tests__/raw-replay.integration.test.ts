@@ -23,9 +23,9 @@ const FROM = new Date("2000-01-01T00:00:00Z");
 
 /** How many situations the poll left live. */
 async function live(): Promise<number> {
-  const [{ n }] = await sql<{ n: number }[]>`
+  const [row] = await sql<{ n: number }[]>`
     SELECT count(*)::int AS n FROM conditions.situation WHERE tombstoned_at IS NULL`;
-  return n;
+  return row?.n ?? 0;
 }
 
 let db: TestDatabase;
@@ -65,8 +65,10 @@ describe("raw replay", () => {
   });
 
   it("names a situation the current parser reads differently from what was stored", async () => {
-    const [{ id }] = await sql<{ id: string }[]>`
+    const [row] = await sql<{ id: string }[]>`
       SELECT id FROM conditions.situation ORDER BY id LIMIT 1`;
+    if (!row) throw new Error("expected situation row");
+    const { id } = row;
     await sql`UPDATE conditions.situation_revision
                  SET snapshot = jsonb_set(snapshot, '{contentHash}', to_jsonb(repeat('0', 64)))
                WHERE situation_id = ${id}`;
@@ -75,8 +77,10 @@ describe("raw replay", () => {
   });
 
   it("names a stored situation the replay no longer produces, and one it produces anew", async () => {
-    const [{ id }] = await sql<{ id: string }[]>`
+    const [row] = await sql<{ id: string }[]>`
       SELECT id FROM conditions.situation ORDER BY id LIMIT 1`;
+    if (!row) throw new Error("expected situation row");
+    const { id } = row;
     await sql`UPDATE conditions.situation_revision
                  SET snapshot = jsonb_set(snapshot, '{id}', '"oc:situation:nl-ndw-events:renamed"')
                WHERE situation_id = ${id}`;

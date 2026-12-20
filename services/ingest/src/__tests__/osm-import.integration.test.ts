@@ -181,10 +181,10 @@ describe("importOsmRoads", () => {
       regions: [nlRegion],
     });
     expect(imported).toBe(3);
-    const [{ count }] = await sql<
+    const [countRow] = await sql<
       { count: string }[]
     >`SELECT count(*) AS count FROM conditions.osm_road WHERE region = 'nl'`;
-    expect(Number(count)).toBe(3);
+    expect(Number(countRow?.count)).toBe(3);
   }, 30_000);
 });
 

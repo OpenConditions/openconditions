@@ -125,7 +125,7 @@ it("retains distinct D03/D11 duplicates and drops placeholders/implausible posit
     [2, 42],
     [3, 107],
     [11, 80],
-  ]) {
+  ] as const) {
     const data = JSON.parse(
       readFileSync(
         new URL(

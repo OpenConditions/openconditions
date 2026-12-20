@@ -68,7 +68,9 @@ export function setupRelease(fullSource = false) {
       d = JSON.parse(readFileSync(join(f.repo, p), "utf8"));
     d.version = version;
     d.container.tag = version;
-    d.container.digest = candidate.images[x === "ingest-heavy" ? "ingest" : x].digest;
+    const image = candidate.images[x === "ingest-heavy" ? "ingest" : x];
+    if (!image) throw new Error(`missing image fixture for ${x}`);
+    d.container.digest = image.digest;
     put(f.repo, p, JSON.stringify(d));
   }
   const receipt = join(f.repo, ".git/producer.json");
