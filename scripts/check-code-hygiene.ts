@@ -89,6 +89,11 @@ function scriptKindForFile(file: string): ts.ScriptKind {
 
 export function findCodeHygieneFindings(file: string, source: string): CodeHygieneFinding[] {
   if (!isInScope(file)) return [];
+  // Fast prefilter: both rules strictly require either `eslint-disable` or a
+  // run of 4+ divider characters somewhere in the file; skipping full AST
+  // parsing on files without either is mathematically equivalent and avoids
+  // parsing thousands of clean files.
+  if (!source.includes("eslint-disable") && !/[-=─═]{4}/.test(source)) return [];
   const sourceFile = ts.createSourceFile(
     file,
     source,

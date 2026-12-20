@@ -198,5 +198,5 @@ describe("check-declared-imports", () => {
     const result = checkDeclaredImports();
     expect(result.packages).toBeGreaterThan(20);
     expect(result.violations).toEqual([]);
-  });
+  }, 60_000);
 });

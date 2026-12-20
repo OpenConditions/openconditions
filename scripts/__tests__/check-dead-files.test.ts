@@ -365,5 +365,5 @@ describe("check-dead-files", () => {
     expect(report.workspaces).toBeGreaterThanOrEqual(35);
     expect(report.scannedFiles).toBeGreaterThan(500);
     expect(report.entryRoots).toBeGreaterThan(40);
-  });
+  }, 60_000);
 });

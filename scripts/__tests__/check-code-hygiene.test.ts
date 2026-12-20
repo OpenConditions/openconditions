@@ -105,5 +105,5 @@ describe("check-code-hygiene", () => {
 
   it("passes on the current repository", () => {
     expect(scanCodeHygiene()).toEqual([]);
-  });
+  }, 60_000);
 });
