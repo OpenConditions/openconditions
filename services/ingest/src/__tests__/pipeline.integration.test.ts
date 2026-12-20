@@ -433,12 +433,12 @@ describe("flow feed — e2e pipeline (NDW site-table join)", () => {
     expect(rows[0]!.gtype).toBe("ST_Point");
     expect(rows[0]!.lon).toBeCloseTo(4.536069, 5);
     expect(rows[0]!.lat).toBeCloseTo(52.0235558, 5);
-    const [{ invalid }] = await sql<{ invalid: number }[]>`
+    const [invalidRow] = await sql<{ invalid: number }[]>`
       SELECT (SELECT count(*) FROM conditions.feature
                WHERE source_id = 'nl-ndw-flow' AND NOT ST_IsValid(geom))
            + (SELECT count(*) FROM conditions.observation_latest
                WHERE source_id = 'nl-ndw-flow' AND NOT ST_IsValid(geom)) AS invalid`;
-    expect(Number(invalid)).toBe(0);
+    expect(Number(invalidRow?.invalid)).toBe(0);
   }, 30_000);
 
   it("stores the site speed, keeps no history of a lane, and stamps the catalogue's rights", async () => {

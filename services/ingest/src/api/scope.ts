@@ -11,7 +11,7 @@ declare module "fastify" {
 }
 
 /** The shortest operator token boot accepts. */
-export const MIN_OPERATOR_TOKEN_LENGTH = 32;
+const MIN_OPERATOR_TOKEN_LENGTH = 32;
 
 /**
  * The operator token, `OPENCONDITIONS_OPERATOR_TOKEN` (else the file

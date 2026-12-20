@@ -15,7 +15,7 @@ export interface OsmMaxspeedDeps {
 }
 
 /** True unless explicitly disabled; empty/unset = on (the default). */
-export function osmFallbackEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+function osmFallbackEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env["OPENCONDITIONS_OSM_MAXSPEED_FALLBACK"] !== "false";
 }
 

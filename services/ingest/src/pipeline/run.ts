@@ -47,7 +47,6 @@ export {
   createOpenlrClient,
   createRoleState,
   dataRoles,
-  feedFetch,
   guardedFeedFetch,
   pollTickSec,
 } from "./run-types.js";

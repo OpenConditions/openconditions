@@ -1,6 +1,6 @@
 import proxyaddr from "@fastify/proxy-addr";
 
-export const DEFAULT_TRUSTED_PROXY_RANGES = ["loopback", "linklocal", "uniquelocal"];
+const DEFAULT_TRUSTED_PROXY_RANGES = ["loopback", "linklocal", "uniquelocal"];
 
 /**
  * Trust one reverse proxy only, and only when its peer address belongs to an

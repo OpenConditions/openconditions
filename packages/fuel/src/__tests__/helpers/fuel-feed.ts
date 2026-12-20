@@ -8,7 +8,7 @@ import {
 } from "@openconditions/ingest-framework";
 
 /** A loaded fuel feed for tests: the definition as its region file writes it, derived as the loader derives it. */
-export function fuelFeed(region: string, definition: FeedDefinition): CatalogFeed {
+function fuelFeed(region: string, definition: FeedDefinition): CatalogFeed {
   return toCatalogFeed(definition, {
     domain: "fuel",
     region,

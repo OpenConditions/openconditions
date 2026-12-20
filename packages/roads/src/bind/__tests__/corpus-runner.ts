@@ -11,7 +11,7 @@ import type { BindingStatus, DirectionMode } from "@openconditions/core";
 import { bindEvent } from "../bind-event.js";
 import type { BindInput, BindResult, SpineSubgraph } from "../types.js";
 
-export interface CorpusExpectation {
+interface CorpusExpectation {
   status: BindingStatus;
   directionMode?: DirectionMode;
   segments?: Array<{ segmentId: string; startFraction?: number; endFraction?: number }>;

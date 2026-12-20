@@ -149,7 +149,8 @@ def load_into_postgis(graph: Graph, database_url: str) -> tuple[int, int]:
         with conn.cursor() as cur:
             cur.execute("CREATE EXTENSION IF NOT EXISTS postgis")
             cur.execute("SELECT to_regnamespace('openlr') IS NULL")
-            if cur.fetchone()[0]:
+            row = cur.fetchone()
+            if row is not None and row[0]:
                 cur.execute(CREATE_SCHEMA)
             cur.execute(DDL)
 

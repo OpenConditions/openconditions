@@ -221,8 +221,10 @@ describe("instance key lifecycle", () => {
   it("rotates once every key has expired, endorsed by the last one", async () => {
     const t = "2028-02-01T00:00:00.000Z";
     expect(await loadActiveKeys(sql, secrets, t)).toHaveLength(0);
-    const [{ key_id: last }] = await sql<{ key_id: string }[]>`
+    const [row] = await sql<{ key_id: string }[]>`
       SELECT key_id FROM conditions.federation_instance_key ORDER BY not_before DESC LIMIT 1`;
+    const last = row?.key_id;
+    expect(last).toBeDefined();
     const kept = await maintainInstanceKey(sql, secrets, t, ME);
     expect(kept.status).toBe("rotated");
     const key = (kept as { key: InstanceKey }).key;

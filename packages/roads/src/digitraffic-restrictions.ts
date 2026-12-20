@@ -159,7 +159,13 @@ function directionOf(
   token: string | null;
   conflict: boolean;
 } {
-  const read = (container: unknown) => {
+  const read = (
+    container: unknown,
+  ): {
+    token: string | null;
+    value: RoadRestrictionFact["direction"]["value"] | null;
+    description: string | null;
+  } => {
     const ral = roadAddressLocation(container);
     const token = ral === null ? null : str(ral.direction);
     return {

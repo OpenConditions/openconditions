@@ -266,10 +266,12 @@ test("acquisition aborts an oversized response and restores held state", async (
   at = "2026-11-08T01:10:00Z";
   currentSites = sites;
   currentStatus = status;
+  const statusEndpoint = feed.endpoints["status"];
+  if (!statusEndpoint) throw new Error("expected status endpoint");
   const bounded = {
     ...feed,
     id: "ca-eccc-byte-limit-weather",
-    endpoints: { ...feed.endpoints, status: { ...feed.endpoints["status"], maxResponseBytes: 64 } },
+    endpoints: { ...feed.endpoints, status: { ...statusEndpoint, maxResponseBytes: 64 } },
   };
   const state = createRoleState();
   const result = await runSource(bounded, {

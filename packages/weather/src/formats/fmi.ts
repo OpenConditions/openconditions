@@ -535,7 +535,10 @@ function observations(
         fields.forEach((field, j) => {
           const tupleKey = `${stationId}:${epoch}:${field}`;
           const tuple = values[(i / 3) * fields.length + j];
-          if (tuple === undefined) fail("tuple cardinality");
+          if (tuple === undefined) {
+            fail("tuple cardinality");
+            return;
+          }
           if (tuples.has(tupleKey) && tuples.get(tupleKey) !== tuple)
             fail("conflicting duplicate tuple");
           tuples.set(tupleKey, tuple);

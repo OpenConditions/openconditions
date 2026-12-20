@@ -50,9 +50,9 @@ async function identity(): Promise<{
 }
 
 async function journalSize(): Promise<number> {
-  const [{ count }] = await sql<{ count: number }[]>`
+  const [row] = await sql<{ count: number }[]>`
     SELECT count(*)::int AS count FROM conditions.federation_outbox`;
-  return count;
+  return row?.count ?? 0;
 }
 
 async function subscriptions() {
@@ -219,8 +219,10 @@ describe("ensureJournalEpoch", () => {
   });
 
   it("reads the timeline and starts a new epoch when it changed", async () => {
-    const [{ timeline_id: timeline }] = await sql<{ timeline_id: number }[]>`
+    const [row] = await sql<{ timeline_id: number }[]>`
       SELECT timeline_id FROM pg_control_checkpoint()`;
+    if (!row) throw new Error("expected timeline_id row");
+    const timeline = row.timeline_id;
     expect((await journal())!.timeline_id).toBe(timeline);
 
     await journalSomething("timeline");
@@ -378,9 +380,11 @@ describe("readJournalLag", () => {
       await holder`SELECT pg_current_xact_id()`;
       await writeOwn(sql, incidentDraft("held-back"));
 
-      const [{ created_at: createdAt }] = await sql<{ created_at: Date }[]>`
+      const [row] = await sql<{ created_at: Date }[]>`
         SELECT created_at FROM conditions.federation_outbox
          WHERE record_id = ${situationId("held-back")}`;
+      if (!row) throw new Error("expected outbox row");
+      const createdAt = row.created_at;
       const later = new Date(createdAt.getTime() + 90_000).toISOString();
       const lag = await readJournalLag(sql, later);
       expect(lag).toEqual({ epoch, heldSince: createdAt.toISOString(), lagSec: 90 });

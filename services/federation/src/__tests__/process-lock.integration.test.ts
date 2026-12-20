@@ -45,8 +45,8 @@ describe("the federation's single-process lock", () => {
       WHERE application_name = 'openconditions-federation-lock' AND datname = current_database()`;
     await expect.poll(() => lost, { timeout: 5_000 }).toBeDefined();
     await lock.release();
-    const [{ held }] = await db.sql<{ held: boolean }[]>`
+    const [lockRow] = await db.sql<{ held: boolean }[]>`
       SELECT pg_try_advisory_lock(hashtext(${FEDERATION_LOCK})) AS held`;
-    expect(held).toBe(true);
+    expect(lockRow?.held).toBe(true);
   }, 30_000);
 });

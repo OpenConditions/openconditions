@@ -49,9 +49,11 @@ it.each(["unknown", "producer", "images", "source", "duplicate", "platform", "ar
     if (kind === "unknown") Reflect.set(d, "extra", 1);
     if (kind === "producer") d.producer.runId = 2;
     if (kind === "images") delete d.images.federation;
-    if (kind === "source") d.images.ingest.buildSourceSha = "0".repeat(40);
-    if (kind === "platform") d.images.ingest.platforms = ["linux/arm64"];
-    if (kind === "artifact") d.images.ingest.sbomArtifactId = 0;
+    const ingestImage = d.images["ingest"];
+    if (!ingestImage) throw new Error("expected ingest image fixture");
+    if (kind === "source") ingestImage.buildSourceSha = "0".repeat(40);
+    if (kind === "platform") ingestImage.platforms = ["linux/arm64"];
+    if (kind === "artifact") ingestImage.sbomArtifactId = 0;
     if (kind === "order") {
       const p = "extension.json",
         e = JSON.parse(readFileSync(join(f.repo, p), "utf8"));

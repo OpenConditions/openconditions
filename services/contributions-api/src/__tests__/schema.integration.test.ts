@@ -229,13 +229,13 @@ describe("reporter erasure", () => {
       fks.map((f) => [f.table.replace(/^conditions\./, ""), f.name, f.column, f.on_delete]),
     ).toEqual([...FKS].sort((a, b) => a[1].localeCompare(b[1])));
     for (const [table, , column] of FKS) {
-      const [{ indexed }] = await sql<{ indexed: boolean }[]>`
+      const [indexRow] = await sql<{ indexed: boolean }[]>`
         SELECT EXISTS (
           SELECT 1 FROM pg_index i
           JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
           WHERE i.indrelid = ${`conditions.${table}`}::regclass AND a.attname = ${column}
         ) AS indexed`;
-      expect(indexed, `${table}.${column} leads an index`).toBe(true);
+      expect(indexRow?.indexed, `${table}.${column} leads an index`).toBe(true);
     }
   }, 30_000);
 
@@ -260,11 +260,11 @@ describe("reporter erasure", () => {
     await sql`DELETE FROM conditions.reporter WHERE key_id = 'k-erased'`;
 
     const count = async (table: string, column: string, key: string) => {
-      const [{ n }] = await sql.unsafe<{ n: number }[]>(
+      const [row] = await sql.unsafe<{ n: number }[]>(
         `SELECT count(*)::int AS n FROM conditions.${table} WHERE ${column} = $1`,
         [key],
       );
-      return n;
+      return row?.n;
     };
     for (const [table, , column, action] of FKS) {
       if (action !== "c") continue;

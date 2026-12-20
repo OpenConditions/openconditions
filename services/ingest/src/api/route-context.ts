@@ -143,7 +143,7 @@ export function canonicalEgress(
 }
 
 /** How the JSON collections read on-demand sources through; without it they read storage only. */
-export interface OnDemandReads {
+interface OnDemandReads {
   /** The catalogue whose on-demand feeds a bbox read may fetch. */
   catalog: Pick<Catalog, "feeds">;
   /** undici's fetch in production: the egress guard pins its sockets. */

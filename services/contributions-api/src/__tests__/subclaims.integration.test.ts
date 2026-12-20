@@ -589,9 +589,9 @@ describe("POST /contrib/reports/:class/:id/:action — rejections at the trust b
     expect(onOffer.statusCode).toBe(422);
     expect((onOffer.json() as { reason: string }).reason).toBe("unsupported_record_class");
 
-    const [{ n }] = await sql<{ n: number }[]>`
+    const [countRow] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM conditions.sub_claim WHERE key_id = ${keyB.keyId}`;
-    expect(n).toBe(0);
+    expect(countRow?.n).toBe(0);
   }, 60_000);
 
   it("rejects a bad grant with 401", async () => {

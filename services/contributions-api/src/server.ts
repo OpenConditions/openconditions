@@ -167,7 +167,7 @@ interface SubClaimBody {
 const SUB_CLAIM_ACTIONS = new Set(["confirm", "negate", "flag"]);
 
 /** The stable code of a signed claim whose `v` is missing or not one this service verifies. */
-export const CLAIM_VERSION_UNSUPPORTED = "CLAIM_VERSION_UNSUPPORTED";
+const CLAIM_VERSION_UNSUPPORTED = "CLAIM_VERSION_UNSUPPORTED";
 
 /** Whether a signed body names the claim version this service verifies; checked before the signature. */
 function hasClaimVersion(body: unknown): boolean {

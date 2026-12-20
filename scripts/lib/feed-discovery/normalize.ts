@@ -49,17 +49,17 @@ export function hint(value: unknown): string {
       .slice(0, 4096)
   );
 }
-export function record(value: unknown): Record<string, unknown> | undefined {
+function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
 }
-export function strings(value: unknown): string[] {
+function strings(value: unknown): string[] {
   if (typeof value === "string") return value.trim() ? [value.trim()] : [];
   if (Array.isArray(value)) return value.flatMap((v) => (typeof v === "string" ? strings(v) : []));
   return [];
 }
-export function fields(obj: Record<string, unknown>, names: string[]): string[] {
+function fields(obj: Record<string, unknown>, names: string[]): string[] {
   return [...new Set(names.flatMap((name) => strings(obj[name])))].sort();
 }
 function localized(value: unknown): string {
@@ -71,7 +71,7 @@ function localized(value: unknown): string {
       )[0] ?? "")
     : "";
 }
-export function themes(value: unknown): string[] {
+function themes(value: unknown): string[] {
   if (typeof value === "string" && value.length < 16384 && value.trim().startsWith("{")) {
     try {
       return Object.keys(record(JSON.parse(value)) ?? {}).sort();

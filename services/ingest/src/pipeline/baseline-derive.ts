@@ -9,7 +9,7 @@ type Sql = postgres.Sql;
  * days by default) — the rollup is the only history there is, so asking for
  * more days than are kept does not widen the window, it just misdescribes it.
  */
-export const BASELINE_WINDOW_DAYS = 28;
+const BASELINE_WINDOW_DAYS = 28;
 
 /**
  * How many measurement sites one statement derives. A batch is its own
@@ -17,7 +17,7 @@ export const BASELINE_WINDOW_DAYS = 28;
  * rollup rows, aggregate in memory in a few seconds, so no snapshot is held
  * long enough to stop vacuum from cleaning up the rows the polls replace.
  */
-export const BASELINE_BATCH_SITES = 1000;
+const BASELINE_BATCH_SITES = 1000;
 
 /**
  * Recomputes the derived free-flow baseline of each measurement site from the

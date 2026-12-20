@@ -29,7 +29,7 @@ export function signedArea(ring: readonly (readonly number[])[]): number {
 }
 
 /** Whether an edge crosses the antimeridian rather than following it or staying on one side. */
-export function crossesAntimeridian(a: readonly number[], b: readonly number[]): boolean {
+function crossesAntimeridian(a: readonly number[], b: readonly number[]): boolean {
   const on = (p: readonly number[]) => Math.abs(p[0]!) === 180;
   return Math.abs(b[0]! - a[0]!) > 180 && !(on(a) && on(b));
 }
@@ -148,7 +148,7 @@ function geometry(g: unknown, at: string, out: string[]): void {
 }
 
 /** A Feature's violations. */
-export function featureViolations(f: unknown, at = ""): string[] {
+function featureViolations(f: unknown, at = ""): string[] {
   const out: string[] = [];
   if (!isObject(f) || f["type"] !== "Feature") return [`${at}: not a Feature (3.2)`];
   if ("id" in f && typeof f["id"] !== "string" && typeof f["id"] !== "number") {

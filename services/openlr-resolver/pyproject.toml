@@ -30,6 +30,7 @@ dev = [
     "httpx2==2.16.0",
     "testcontainers==4.15.0",
     "ruff==0.17.5",
+    "mypy==2.5.0",
     "pip-audit==2.10.1",
 ]
 
@@ -49,3 +50,12 @@ select = ["E", "F", "W", "B", "I", "UP"]
 # E402: module-level import not at top of file — intentional in test_postgis_reader.py
 # where imports follow a try/except docker-availability guard.
 ignore = ["E402"]
+
+[tool.mypy]
+python_version = "3.14"
+explicit_package_bases = true
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+check_untyped_defs = true
+no_implicit_optional = true

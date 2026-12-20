@@ -57,7 +57,9 @@ def test_classify_road_classes() -> None:
 
 
 def test_classify_roundabout_overrides_fow() -> None:
-    frc, fow = classify({"highway": "primary", "junction": "roundabout"})
+    classified = classify({"highway": "primary", "junction": "roundabout"})
+    assert classified is not None
+    frc, fow = classified
     assert frc == Frc.FRC2
     assert fow == Fow.ROUNDABOUT
 

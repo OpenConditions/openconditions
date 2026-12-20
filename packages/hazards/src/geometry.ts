@@ -280,12 +280,17 @@ const shapePosition = (p: unknown): p is Position =>
   inRange(p) && p.length <= 3 && (p.length === 2 || Number.isFinite(p[2]));
 
 /** A linear ring in range: four or more positions, the last the first again (RFC 7946, 3.1.6). */
-const ringInRange = (ring: unknown) =>
-  Array.isArray(ring) &&
-  ring.length >= 4 &&
-  ring.every(shapePosition) &&
-  ring[0].length === ring[ring.length - 1].length &&
-  ring[0].every((value: number, i: number) => value === ring[ring.length - 1][i]);
+const ringInRange = (ring: unknown) => {
+  if (!Array.isArray(ring) || ring.length < 4 || !ring.every(shapePosition)) return false;
+  const first = ring[0];
+  const last = ring[ring.length - 1];
+  return (
+    first !== undefined &&
+    last !== undefined &&
+    first.length === last.length &&
+    first.every((value: number, i: number) => value === last[i])
+  );
+};
 const polygonInRange = (rings: unknown) =>
   Array.isArray(rings) && rings.length > 0 && rings.every(ringInRange);
 

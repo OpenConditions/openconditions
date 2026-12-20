@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const root = fileURLToPath(new URL("../../", import.meta.url));
-export const helper = join(root, "scripts/check-docker-contexts.mjs");
+const helper = join(root, "scripts/check-docker-contexts.mjs");
 export const images = ["ingest", "contributions-api", "federation", "openlr-resolver"];
 export function run(cwd: string, command: string, args: string[]) {
   const r = spawnSync(command, args, { cwd, encoding: "utf8", timeout: 180_000 });

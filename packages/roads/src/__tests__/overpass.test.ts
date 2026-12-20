@@ -17,6 +17,8 @@ describe("parseOverpassWays", () => {
       ],
     });
     const [w] = parseOverpassWays(body);
+    expect(w).toBeDefined();
+    if (w === undefined) return;
     expect(w).toMatchObject({
       wayId: 5,
       highway: "motorway",
@@ -96,6 +98,8 @@ describe("parseOverpassWays", () => {
       ],
     });
     const [w] = parseOverpassWays(body);
+    expect(w).toBeDefined();
+    if (w === undefined) return;
     expect(w).toMatchObject({ wayId: 9, oneway: true, onewayReversed: true });
   });
 });

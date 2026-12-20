@@ -3,6 +3,7 @@ import type { Env } from "./catalog/credentials.js";
 import { eachItemPath, resolveEachUrl } from "./catalog/templates.js";
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
 import {
+  assertDenseUrls,
   FANOUT_CONCURRENCY,
   fetchErrorText,
   fetchOne,
@@ -88,6 +89,7 @@ async function fetchSlots(
   slots: ({ buffer: Buffer; payload: PayloadDigest } | undefined)[];
   failures: number;
 }> {
+  assertDenseUrls(urls);
   const slots = new Array<{ buffer: Buffer; payload: PayloadDigest } | undefined>(urls.length);
   let failures = 0;
   let cursor = 0;
@@ -99,6 +101,9 @@ async function fetchSlots(
     while (!stopped && cursor < urls.length) {
       const i = cursor++;
       const url = urls[i];
+      if (url === undefined) {
+        throw new Error(`missing URL at index ${i}`);
+      }
       try {
         const { buffer, payload } = await fetchOne(url, fetchFn, init, undefined, false, redact);
         if (!html && looksLikeHtml(buffer)) {
@@ -137,7 +142,10 @@ async function fetchEach(
   tolerant: boolean,
 ): Promise<ItemsFetch> {
   const { slots, failures } = await fetchSlots(urls, fetchFn, init, redact, tolerant);
-  const done = slots.flatMap((s, i) => (s ? [{ ...s, url: urls[i] }] : []));
+  const done = slots.flatMap((s, i) => {
+    const url = urls[i];
+    return s && url !== undefined ? [{ ...s, url }] : [];
+  });
   if (urls.length > 0 && done.length === 0) {
     throw new Error(`all ${urls.length} item requests failed`);
   }
@@ -353,7 +361,10 @@ async function fetchWalk(
     // A failure a kept copy stood in for leaves nothing out of the snapshot.
     failures += found.failures - found.standIns;
     total += found.total;
-    listings = found.buffers.map((buffer, i) => ({ buffer, url: found.urls[i] }));
+    listings = found.buffers.flatMap((buffer, i) => {
+      const url = found.urls[i];
+      return url !== undefined ? [{ buffer, url }] : [];
+    });
   }
   return {
     bodyFreshness,
@@ -400,7 +411,18 @@ export async function fetchEndpointEach(
     if (sourceUrls === undefined || sourceUrls.length !== opts.eachSource.length) {
       throw new Error(`each: no URLs for the ${each.role} payloads to walk from`);
     }
-    const sources = opts.eachSource.map((buffer, i) => ({ buffer, url: sourceUrls[i] }));
+    const sources: { buffer: Buffer; url: string }[] = [];
+    for (let i = 0; i < opts.eachSource.length; i++) {
+      if (!(i in opts.eachSource) || !(i in sourceUrls)) {
+        throw new Error(`each: missing ${each.role} payload or URL at index ${i}`);
+      }
+      const buffer = opts.eachSource[i];
+      const url = sourceUrls[i];
+      if (buffer === undefined || url === undefined) {
+        throw new Error(`each: missing ${each.role} payload or URL at index ${i}`);
+      }
+      sources.push({ buffer, url });
+    }
     return fanoutResult(
       await fetchWalk(
         each.links,

@@ -175,7 +175,7 @@ export const FEEDS_PROCESS_REQUIRED_FIELDS: readonly string[] = [
  * An empty default renders the variable empty, which every reader takes as
  * its built-in default.
  */
-export const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
+const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
   PUN_COORDINATION_DIR: {
     title: "PUN persistent client coordination directory",
     description:

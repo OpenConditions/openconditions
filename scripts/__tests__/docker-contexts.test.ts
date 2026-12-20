@@ -178,7 +178,7 @@ fs.writeFileSync(process.argv[process.argv.indexOf('--metadata-file')+1],JSON.st
     for (const [left, right] of [
       [a, b],
       [b, b],
-    ]) {
+    ] as const) {
       const r = check(repo, left, right, noDocker);
       expect(r.status).toBe(1);
       expect(r.stderr).toContain("unsupported CI producer context/recipe policy");
@@ -196,7 +196,7 @@ fs.writeFileSync(process.argv[process.argv.indexOf('--metadata-file')+1],JSON.st
     for (const [left, right] of [
       [a, b],
       [b, b],
-    ]) {
+    ] as const) {
       const r = check(repo, left, right, noDocker);
       expect(r.status).toBe(1);
       expect(r.stderr).toContain("unsupported CI producer context/recipe policy");

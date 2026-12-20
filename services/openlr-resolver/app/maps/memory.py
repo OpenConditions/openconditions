@@ -127,6 +127,12 @@ class _Node(AbstractNode):
         yield from self.outgoing_lines()
 
 
+def _coerce_id(value: Hashable) -> int:
+    if isinstance(value, (int, str)):
+        return int(value)
+    raise TypeError(f"Expected int or str identifier, got {type(value).__name__}")
+
+
 class InMemoryMap(MapReader):
     """A `MapReader` over an in-memory directed-line graph."""
 
@@ -135,7 +141,7 @@ class InMemoryMap(MapReader):
         self.lines = lines
 
     def get_line(self, line_id: Hashable) -> _Line:
-        return _Line(self, self.lines[int(line_id)])
+        return _Line(self, self.lines[_coerce_id(line_id)])
 
     def get_lines(self) -> Iterable[_Line]:
         for spec in self.lines.values():
@@ -145,7 +151,7 @@ class InMemoryMap(MapReader):
         return len(self.lines)
 
     def get_node(self, node_id: Hashable) -> _Node:
-        return _Node(self, self.nodes[int(node_id)])
+        return _Node(self, self.nodes[_coerce_id(node_id)])
 
     def get_nodes(self) -> Iterable[_Node]:
         for spec in self.nodes.values():

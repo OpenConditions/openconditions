@@ -16,9 +16,6 @@
  */
 export const CLAIM_VERSION = 1 as const;
 
-/** A GeoJSON geometry position/coordinates tree (WGS84). */
-export type GeoJsonPosition = number[];
-
 /** WGS84 GeoJSON geometry of the reported condition. */
 export interface GeoJsonGeometry {
   type:

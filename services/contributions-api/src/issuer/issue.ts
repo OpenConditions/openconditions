@@ -39,7 +39,7 @@ export interface IssueLogger {
   error: (obj: Record<string, unknown>, msg?: string) => void;
 }
 
-export type IssueRefusalReason = "not-enrolled" | "blocked" | "over-quota" | "bad-request";
+type IssueRefusalReason = "not-enrolled" | "blocked" | "over-quota" | "bad-request";
 
 export type IssueResult =
   | { issued: true; tokenResponse: Uint8Array }

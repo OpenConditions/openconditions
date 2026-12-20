@@ -125,8 +125,8 @@ it("acquisition → real pipeline → PostGIS → public API; errors retain last
   shutdown.abort(Error("test shutdown"));
   expect((await poll([subset], "ok", shutdown.signal)).outcome).not.toBe("changed");
   expect(await live()).toEqual(afterSubset);
-  const [{ observations }] = await db.sql<
+  const [obsRow] = await db.sql<
     { observations: number }[]
   >`SELECT count(*)::int AS observations FROM conditions.observation_latest WHERE source_id=${feed.id}`;
-  expect(observations).toBe(0);
+  expect(obsRow?.observations).toBe(0);
 }, 120000);

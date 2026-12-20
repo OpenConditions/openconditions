@@ -495,11 +495,11 @@ describe("ndw binding and publication through the real graph and routes", () => 
        WHERE record_class = 'situation' AND record_id = ${ROADWORKS_ID}
        GROUP BY effect_id ORDER BY effect_id`;
     for (const { spans: own } of spans) expect(own).toEqual(spans[0]!.spans);
-    const [{ n }] = await sql<{ n: number }[]>`
+    const [countRow] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM conditions.record_binding
        WHERE record_class = 'situation' AND effect_id <> ''
          AND status IN ('exact', 'likely')`;
-    expect(n).toBe(0);
+    expect(countRow?.n).toBe(0);
   }, 180_000);
 
   it("stores every conditional record with its provenance and source direction", async () => {

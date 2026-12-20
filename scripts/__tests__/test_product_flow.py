@@ -11,6 +11,7 @@ import test_product_qualification as T
 SPEC = importlib.util.spec_from_file_location(
     "flow", T.P.TOOLS / "scripts/product-release-flow.py"
 )
+assert SPEC is not None and SPEC.loader is not None
 M = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(M)
 

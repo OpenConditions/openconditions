@@ -323,7 +323,7 @@ test.each(["provider-warning", "parse-error"])(
       reporting: { success: true },
     });
     expect(writes(f)).toHaveLength(1);
-    expect(writes(f)[0].body).toMatchObject({
+    expect(writes(f)[0]?.body).toMatchObject({
       title: "Keyless feed liveness check found failing feeds",
       labels: ["feed"],
     });
@@ -335,7 +335,7 @@ test("refreshes only bot report content while retaining the original diagnostic 
   const f = await fixture("provider-warning", "bot");
   expect(f.code, f.output).toBe(0);
   expect(writes(f).map((x) => x.method)).toEqual(["PATCH"]);
-  expect(Object.keys(writes(f)[0].body ?? {})).toEqual(["body"]);
+  expect(Object.keys(writes(f)[0]?.body ?? {})).toEqual(["body"]);
   expect(f.issue()?.body.endsWith(legacy)).toBe(true);
   expect(f.issue()?.state).toBe("open");
 });

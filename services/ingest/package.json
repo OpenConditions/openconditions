@@ -27,7 +27,6 @@
     "@openconditions/ingest-framework": "workspace:*",
     "@openconditions/model": "workspace:*",
     "@openconditions/model-registry": "workspace:*",
-    "@openconditions/model-roads": "workspace:*",
     "@openconditions/openlr": "workspace:*",
     "@openconditions/parking": "workspace:*",
     "@openconditions/publishers": "workspace:*",

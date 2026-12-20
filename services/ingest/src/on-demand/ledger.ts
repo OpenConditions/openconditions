@@ -3,7 +3,7 @@ import type postgres from "postgres";
 type Sql = postgres.Sql | postgres.TransactionSql;
 
 /** How long a cell whose fetch failed is left alone before it is tried again. */
-export const FAILURE_BACKOFF_SEC = 120;
+const FAILURE_BACKOFF_SEC = 120;
 
 /** One cell's row of `conditions.on_demand_fetch`. */
 export interface LedgerEntry {

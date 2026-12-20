@@ -22,6 +22,7 @@ import test_product_qualification as T  # noqa: E402
 SPEC = importlib.util.spec_from_file_location(
     "prepare", ROOT / "scripts/prepare-product-release.py"
 )
+assert SPEC is not None and SPEC.loader is not None
 M = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(M)
 

@@ -61,7 +61,10 @@ def inspect_stream(stream, layout):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 sink = path.open("xb")
             try:
-                with tar.extractfile(member) as contents:
+                extracted = tar.extractfile(member)
+                if extracted is None:
+                    fail("unexpected archive member")
+                with extracted as contents:
                     while block := contents.read(1024 * 1024):
                         digest.update(block)
                         size += len(block)

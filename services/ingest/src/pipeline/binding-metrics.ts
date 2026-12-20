@@ -28,7 +28,7 @@ export interface BindingMetrics {
 }
 
 /** How many current bindings of one source have one status and reason. */
-export interface BindingReasonCount {
+interface BindingReasonCount {
   status: string;
   reason: string;
   situations: number;

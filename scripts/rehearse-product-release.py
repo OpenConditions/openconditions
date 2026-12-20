@@ -10,6 +10,7 @@ from pathlib import Path
 SPEC = importlib.util.spec_from_file_location(
     "product", Path(__file__).with_name("qualify-product-release.py")
 )
+assert SPEC is not None and SPEC.loader is not None
 P = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(P)
 N, Q = P.N, P.N.Q

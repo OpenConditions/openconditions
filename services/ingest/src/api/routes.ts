@@ -11,8 +11,6 @@ import { registerSituationRoutes } from "./situation-routes.js";
 import { crowdSourceOf, sourcesOf } from "./sources.js";
 import { taxonomyOf } from "./taxonomy.js";
 
-export type { OnDemandReads } from "./route-context.js";
-
 /**
  * The record API: situation, feature and offer collections (JSON; GeoJSON
  * and JSON-LD for situations and features) paginated by a keyset cursor on

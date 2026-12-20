@@ -10,14 +10,17 @@ import subprocess
 import tempfile
 import unittest
 import zipfile
+from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import test_product_qualification as T
 
 SPEC = importlib.util.spec_from_file_location(
     "pr", T.P.TOOLS / "scripts/create-product-preparation-pr.py"
 )
+assert SPEC is not None and SPEC.loader is not None
 M = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(M)
 
@@ -66,7 +69,7 @@ class PreparationTests(T.ProductTests):
         }
         self.tree = self.git("rev-parse", b + "^{tree}")
         self.b = self.a
-        self.brun = copy.deepcopy(self.run)
+        self.brun = copy.deepcopy(self.workflow_run)
         self.git("checkout", "--detach", self.a)
         self.remote = self.root / "remote.git"
         subprocess.run(
@@ -97,10 +100,10 @@ class PreparationTests(T.ProductTests):
             "workflow_run": {"id": 800, "head_sha": self.a},
         }
         self.now = T.F.NOW
-        self.posts = []
-        self.ref = None
-        self.prs = []
-        self.commits = {}
+        self.posts: list[tuple[str, Any]] = []
+        self.ref: dict[str, Any] | None = None
+        self.prs: list[dict[str, Any]] = []
+        self.commits: dict[str, dict[str, Any]] = {}
         original = self.response
 
         def response(route):
@@ -148,6 +151,9 @@ class PreparationTests(T.ProductTests):
         owner = self
 
         class Adapter:
+            def __init__(self) -> None:
+                self.mutate: Callable[[str, Any], Any] = self._mutate
+
             def json(self, route):
                 if "/git/commits/" in route:
                     sha = route.rsplit("/", 1)[1]
@@ -172,7 +178,7 @@ class PreparationTests(T.ProductTests):
             def download(self, artifact, path):
                 path.write_bytes(owner.archive)
 
-            def mutate(self, route, body):
+            def _mutate(self, route, body):
                 owner.posts.append((route, copy.deepcopy(body)))
                 if route.endswith("/git/trees"):
                     owner.assertEqual(
@@ -279,6 +285,7 @@ class PreparationTests(T.ProductTests):
                 if route.endswith("/pulls"):
                     owner.assertEqual(body["base"], "main")
                     owner.assertIs(body["draft"], False)
+                    assert owner.ref is not None
                     owner.prs = [
                         {
                             **body,
@@ -338,6 +345,7 @@ class PreparationTests(T.ProductTests):
             self.create()
         self.assertEqual(len(self.posts), 6)
         self.prs[0]["user"]["login"] = "github-actions[bot]"
+        assert self.ref is not None
         self.commits[self.ref["object"]["sha"]]["tree"]["sha"] = "1" * 40
         with self.assertRaisesRegex(ValueError, "content conflict"):
             self.create()

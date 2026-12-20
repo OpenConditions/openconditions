@@ -64,7 +64,7 @@ export interface KeptItem {
 export type KeptItems = ReadonlyMap<string, KeptItem>;
 
 /** What a fetch that answered carries besides its status. */
-export interface FetchedPayloads {
+interface FetchedPayloads {
   /** SMN original response provenance, committed only with its variant window. */
   smnRetrieval?: (PayloadDigest & { headers: Record<string, string>; changed: boolean })[];
   /** Transport-derived upper bound for Caltrans publication, never source revision authority. */

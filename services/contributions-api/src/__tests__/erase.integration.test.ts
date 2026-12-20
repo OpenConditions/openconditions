@@ -127,8 +127,9 @@ describe("eraseRecord", () => {
       expect(row.record, key).not.toHaveProperty(key);
     }
     expect(row.record["id"]).toBe(id);
-    const [{ geom }] = await sql`SELECT geom FROM conditions.situation WHERE id = ${id}`;
-    expect(geom).toBeNull();
+    const [geomRow] = await sql`SELECT geom FROM conditions.situation WHERE id = ${id}`;
+    expect(geomRow).toBeDefined();
+    expect(geomRow?.["geom"]).toBeNull();
 
     // The earlier snapshots are gone from the outbox; the delete stays to
     // carry the erasure to every peer.

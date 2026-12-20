@@ -180,7 +180,7 @@ const simpleGeometry = fc.oneof(
       .map((rings) => ({ type: "MultiPolygon", coordinates: rings.map((r) => [r]) })),
   },
 );
-export const geometry: fc.Arbitrary<Rec> = fc.oneof(
+const geometry: fc.Arbitrary<Rec> = fc.oneof(
   { weight: 8, arbitrary: simpleGeometry },
   {
     weight: 1,

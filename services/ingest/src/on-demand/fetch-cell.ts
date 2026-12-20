@@ -283,9 +283,10 @@ async function fetchAndWrite(
         ...(payloadHashes.length > 0 ? { payloadHashes } : {}),
       });
       logRejections(feed.id, summary);
-      const [{ live }] = await tx<{ live: number }[]>`
+      const [liveRow] = await tx<{ live: number }[]>`
         SELECT count(*)::int AS live FROM conditions.feature
          WHERE source_id = ${feed.id} AND tombstoned_at IS NULL`;
+      const live = liveRow?.live ?? 0;
       const f = summary.counts.feature;
       const o = summary.counts.offer;
       const rejectedReadings = summary.rejected.filter((r) => r.class === "observation").length;

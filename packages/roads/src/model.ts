@@ -160,7 +160,7 @@ export interface GeoJsonMapping {
 }
 
 /** {@link GeoJsonMapping.followUp}. */
-export interface GeoJsonFollowUp {
+interface GeoJsonFollowUp {
   field: string;
   prefixes: string[];
 }

@@ -333,9 +333,10 @@ export async function publishSituations(
     }
     if (input.nswRfsOrdering && summary.rejected.length > 0)
       throw new Error("RFS ordering: model rejected incident; poll rolled back");
-    const [{ live }] = await tx<{ live: number }[]>`
+    const [liveRow] = await tx<{ live: number }[]>`
       SELECT count(*)::int AS live FROM conditions.situation
        WHERE source_id = ${src.id} AND tombstoned_at IS NULL`;
+    const live = liveRow?.live ?? 0;
     const counts = summary.counts.situation;
     await upsertSourceStatus(tx, src.id, {
       freshnessWindowSec: src.freshnessWindowSec,
@@ -666,9 +667,10 @@ export async function publishFeatures(
         );
       await assertCoherentReadings(tx, src.id);
     }
-    const [{ live }] = await tx<{ live: number }[]>`
+    const [liveRow] = await tx<{ live: number }[]>`
       SELECT count(*)::int AS live FROM conditions.feature
        WHERE source_id = ${src.id} AND tombstoned_at IS NULL`;
+    const live = liveRow?.live ?? 0;
     const f = summary.counts.feature;
     const o = summary.counts.offer;
     const rejectedReadings = summary.rejected.filter((r) => r.class === "observation").length;
@@ -749,9 +751,10 @@ export async function publishReadings(
         );
       await assertCoherentReadings(tx, src.id);
     }
-    const [{ live }] = await tx<{ live: number }[]>`
+    const [liveRow] = await tx<{ live: number }[]>`
       SELECT count(*)::int AS live FROM conditions.feature
        WHERE source_id = ${src.id} AND tombstoned_at IS NULL`;
+    const live = liveRow?.live ?? 0;
     const rejectedReadings = summary.rejected.filter((r) => r.class === "observation").length;
     const readings = input.observations.length - summary.observations.unchanged - rejectedReadings;
     const counts: PublicationCounts = {

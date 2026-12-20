@@ -54,7 +54,7 @@ export interface PeerRequestContext {
  * a resolver ({@link PeerRequestContext.mtlsContextFor}) that reads the proxy's
  * verified-client-cert headers instead.
  */
-export function socketMtlsContext(req: FastifyRequest): MtlsContext | undefined {
+function socketMtlsContext(req: FastifyRequest): MtlsContext | undefined {
   const socket = req.socket as Partial<TLSSocket>;
   if (typeof socket.getPeerCertificate !== "function") return undefined;
   const cert = socket.getPeerCertificate();

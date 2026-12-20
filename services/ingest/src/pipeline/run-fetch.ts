@@ -49,7 +49,7 @@ export interface FetchRolesInput {
   failFetch: (err: unknown) => Promise<RunResult>;
 }
 
-export interface FetchedRoles {
+interface FetchedRoles {
   status: "fetched";
   fetched: string[];
   fresh: Record<string, readonly Buffer[]>;

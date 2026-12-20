@@ -15,6 +15,8 @@ describe("decodeOpenLrBinary", () => {
   it("first LRP has correct longitude and latitude", () => {
     const loc = decodeOpenLrBinary(AMSTERDAM_LINE);
     const [first] = loc.points;
+    expect(first).toBeDefined();
+    if (!first) return;
     expect(first.longitude).toBeCloseTo(4.7539, 3);
     expect(first.latitude).toBeCloseTo(52.3749, 3);
   });
@@ -22,6 +24,8 @@ describe("decodeOpenLrBinary", () => {
   it("first LRP has FRC 6 and FOW 3 (single carriageway)", () => {
     const loc = decodeOpenLrBinary(AMSTERDAM_LINE);
     const [first] = loc.points;
+    expect(first).toBeDefined();
+    if (!first) return;
     expect(first.frc).toBe(6);
     expect(first.fow).toBe(3);
   });
@@ -29,12 +33,16 @@ describe("decodeOpenLrBinary", () => {
   it("first LRP bearing is roughly south-east (~129°)", () => {
     const loc = decodeOpenLrBinary(AMSTERDAM_LINE);
     const [first] = loc.points;
+    expect(first).toBeDefined();
+    if (!first) return;
     expect(first.bearing).toBeCloseTo(129.375, 2);
   });
 
   it("last LRP is marked isLast", () => {
     const loc = decodeOpenLrBinary(AMSTERDAM_LINE);
     const last = loc.points[loc.points.length - 1];
+    expect(last).toBeDefined();
+    if (!last) return;
     expect(last.isLast).toBe(true);
   });
 

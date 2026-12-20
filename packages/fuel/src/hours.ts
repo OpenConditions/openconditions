@@ -13,7 +13,7 @@ const TIME = /^(\d{1,2})[:.](\d{2})$/;
  * A source time (`7:00`, `07.00`, `24:00`) as `HH:MM`; undefined when it is
  * not a time of day.
  */
-export function clockTime(value: string): string | undefined {
+function clockTime(value: string): string | undefined {
   const m = value.trim().match(TIME);
   if (!m) return undefined;
   const hours = Number(m[1]);

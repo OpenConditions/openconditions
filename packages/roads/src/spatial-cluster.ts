@@ -37,7 +37,7 @@ export function neighborKeys(key: string, lat: number, mergeDistanceM: number): 
   return out;
 }
 
-export class UnionFind {
+class UnionFind {
   private parent: number[];
   private rank: number[];
 

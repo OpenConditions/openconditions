@@ -97,7 +97,7 @@ export const dwdFeed = (): HazardsCatalogFeed =>
   });
 
 /** The ECCC Datamart directory levels: offices, hours with their modification time, CAP files. */
-export const ECCC_LINKS = [
+const ECCC_LINKS = [
   'href="([A-Z]{4}/)"',
   'href="(\\d{2}/)"[^>]*>[^<]*</a>\\s+(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})',
   'href="([^"]+\\.cap)"',

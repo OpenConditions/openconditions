@@ -97,8 +97,9 @@ export async function activateRoadGraph(
       `road graph preflight: legacy direction imports: ${legacy.map((row) => row.region).join(", ")}; reacquire retained regions or explicitly retire obsolete coverage`,
     );
   }
-  const [{ imported_at }] = await sql<{ imported_at: Date | string | null }[]>`
+  const [importedRow] = await sql<{ imported_at: Date | string | null }[]>`
     SELECT max(imported_at) AS imported_at FROM conditions.osm_road`;
+  const imported_at = importedRow?.imported_at;
   if (imported_at == null) throw new Error("road graph preflight: no successful OSM import");
 
   const highwayClasses = [

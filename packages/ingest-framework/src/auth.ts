@@ -77,8 +77,8 @@ export function normalizePem(raw: string): string {
   const re = /-----BEGIN ([A-Z0-9 ]+?)-----([\s\S]*?)-----END \1-----/g;
   const blocks: string[] = [];
   for (let m = re.exec(raw); m !== null; m = re.exec(raw)) {
-    const label = m[1];
-    const body = (m[2].match(/[A-Za-z0-9+/=]/g) ?? []).join("");
+    const label = m[1] ?? "";
+    const body = ((m[2] ?? "").match(/[A-Za-z0-9+/=]/g) ?? []).join("");
     const wrapped = body.match(/.{1,64}/g)?.join("\n") ?? "";
     blocks.push(`-----BEGIN ${label}-----\n${wrapped}\n-----END ${label}-----`);
   }

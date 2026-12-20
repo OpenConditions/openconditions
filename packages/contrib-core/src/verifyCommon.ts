@@ -19,7 +19,7 @@ const ECDSA_IMPORT_PARAMS = { name: "ECDSA", namedCurve: "P-256" } as const;
  *
  * @throws TypeError naming the violated rule.
  */
-export function assertPublicP256Jwk(jwk: JsonWebKey, label: string): void {
+function assertPublicP256Jwk(jwk: JsonWebKey, label: string): void {
   if (jwk === null || typeof jwk !== "object") {
     throw new TypeError(`${label} must be a JWK object`);
   }

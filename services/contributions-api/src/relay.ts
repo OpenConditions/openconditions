@@ -11,11 +11,11 @@ import { strictCredential } from "@openconditions/ingest-framework";
 import type { FastifyRequest } from "fastify";
 import { bearerToken, constantTimeEquals } from "./bearer.js";
 
-export const RELAY_TOKEN_VARIABLE = "OPENCONDITIONS_RELAY_TOKEN";
-export const RELAY_ENROLL_LIMIT_VARIABLE = "OPENCONDITIONS_RELAY_ENROLL_LIMIT_PER_MINUTE";
+const RELAY_TOKEN_VARIABLE = "OPENCONDITIONS_RELAY_TOKEN";
+const RELAY_ENROLL_LIMIT_VARIABLE = "OPENCONDITIONS_RELAY_ENROLL_LIMIT_PER_MINUTE";
 
 /** The shortest relay token accepted, so a guessable one fails boot. */
-export const MIN_RELAY_TOKEN_LENGTH = 32;
+const MIN_RELAY_TOKEN_LENGTH = 32;
 
 /** Enrollments a minute the relay bucket allows, unless configured. */
 export const DEFAULT_RELAY_ENROLL_LIMIT_PER_MINUTE = 600;

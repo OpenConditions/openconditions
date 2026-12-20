@@ -18,13 +18,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
     "candidate", ROOT / "trusted-main-image-evidence.py"
 )
+assert SPEC is not None and SPEC.loader is not None
 M = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(M)
 Q = M.Q
@@ -137,7 +141,7 @@ def image_bundle(root, role):
             info.size = len(data)
             archive.addfile(info, io.BytesIO(data))
     identity = Q.inspect_archive(root / "image.oci.tar")
-    checks = {
+    checks: dict[str, Any] = {
         "openlrGraphHttpNative": {
             "graphCounts": [5, 5],
             "invalidReferenceStatus": 400,
@@ -254,7 +258,7 @@ class CandidateTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="oc-candidate-test-")
         self.root = Path(self.temporary.name)
-        self.run = {
+        self.workflow_run: dict[str, Any] = {
             "id": 123,
             "run_attempt": 2,
             "workflow_id": M.WORKFLOW_ID,
@@ -332,7 +336,10 @@ class CandidateTests(unittest.TestCase):
         self.add_artifact(
             250, "integration-archives-2", packed(self.root / "integrations")
         )
-        self.calls = []
+        self.calls: list[tuple[str, str | None]] = []
+        self.response: Callable[[str], tuple[int, dict[str, str], bytes]] = (
+            self._default_response
+        )
         owner = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -400,9 +407,9 @@ class CandidateTests(unittest.TestCase):
             }
         )
 
-    def response(self, route):
+    def _default_response(self, route: str) -> tuple[int, dict[str, str], bytes]:
         prefix = "/repos/" + M.REPO
-        value = None
+        value: Any = None
         if route == prefix:
             value = REPO
         elif route == prefix + "/actions/workflows/ci.yml":
@@ -411,7 +418,7 @@ class CandidateTests(unittest.TestCase):
             prefix + "/actions/runs/123",
             prefix + "/actions/runs/123/attempts/2",
         ]:
-            value = self.run
+            value = self.workflow_run
         elif route == prefix + "/actions/runs/123/attempts/2/jobs?per_page=100&page=1":
             value = {"total_count": len(self.jobs), "jobs": self.jobs}
         elif route == prefix + "/actions/runs/123/artifacts?per_page=100&page=1":
@@ -461,7 +468,7 @@ class CandidateTests(unittest.TestCase):
         self.artifacts[-1].update(
             created_at="2026-10-27T12:25:00Z", expires_at="2026-10-30T12:25:00Z"
         )
-        self.run.update(status="completed", conclusion="success")
+        self.workflow_run.update(status="completed", conclusion="success")
         self.jobs[-1].update(
             status="completed",
             conclusion="success",
@@ -587,11 +594,11 @@ class CandidateTests(unittest.TestCase):
             ("repository", {**REPO, "full_name": "fork/openconditions"}),
         ]:
             with self.subTest(key=key, value=value):
-                original = self.run[key]
-                self.run[key] = value
+                original = self.workflow_run[key]
+                self.workflow_run[key] = value
                 with self.assertRaisesRegex(ValueError, "authority"):
                     self.assemble()
-                self.run[key] = original
+                self.workflow_run[key] = original
                 self.assertFalse((self.root / "candidate/candidate.json").exists())
 
     def test_forged_environment_rejected_before_api(self):
@@ -673,19 +680,15 @@ class CandidateTests(unittest.TestCase):
             moment[0] = datetime(2026, 10, 30, 12, 11, tzinfo=UTC)
 
         self.api.download = download
-        original_datetime = M.datetime
 
         class Clock(datetime):
             @classmethod
             def now(cls, tz=None):
                 return moment[0]
 
-        M.datetime = Clock
-        try:
+        with patch.object(M, "datetime", Clock):
             with self.assertRaisesRegex(ValueError, "expired|retention"):
                 M.assemble(self.api, ENV, self.root / "candidate")
-        finally:
-            M.datetime = original_datetime
         self.assertFalse((self.root / "candidate/candidate.json").exists())
 
     def test_earlier_artifact_deleted_during_later_image_transfer(self):
@@ -719,7 +722,7 @@ class CandidateTests(unittest.TestCase):
 
         def download(artifact, path):
             original(artifact, path)
-            self.run["run_attempt"] = 3
+            self.workflow_run["run_attempt"] = 3
 
         self.api.download = download
         with self.assertRaisesRegex(ValueError, "authority"):
@@ -750,7 +753,12 @@ class CandidateTests(unittest.TestCase):
             {"Safe\nInjected": "yes"},
         ]:
             with self.subTest(headers=headers):
-                self.response = lambda route, h=headers: (302, h, b"")
+                def bad_headers(
+                    _route: str, h: dict[str, str] = headers
+                ) -> tuple[int, dict[str, str], bytes]:
+                    return 302, h, b""
+
+                self.response = bad_headers
                 with self.api.request(
                     "https://api.github.com/header-boundary", {}, 5
                 ) as response:
@@ -796,7 +804,8 @@ class CandidateTests(unittest.TestCase):
         self.assertIn("context", process.stderr)
         self.assertNotIn("token", process.stderr)
         original = self.response
-        requests, delays = [], []
+        requests: list[str] = []
+        delays: list[float] = []
 
         def response(route):
             if route == M.PREFIX and len(requests) < 4:
@@ -826,7 +835,7 @@ class CandidateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pagination"):
             self.assemble()
 
-        def response(route):
+        def bad_blob_response(route):
             status, headers, body = original(route)
             if "/contents/" in route:
                 value = json.loads(body)
@@ -834,7 +843,7 @@ class CandidateTests(unittest.TestCase):
                 body = encoded(value)
             return status, headers, body
 
-        self.response = response
+        self.response = bad_blob_response
         with self.assertRaisesRegex(ValueError, "authority hash"):
             self.assemble()
 
@@ -874,11 +883,11 @@ class CandidateTests(unittest.TestCase):
             ("event", "pull_request"),
         ]:
             with self.subTest(key=key):
-                original = self.run[key]
-                self.run[key] = value
+                original = self.workflow_run[key]
+                self.workflow_run[key] = value
                 with self.assertRaisesRegex(ValueError, "authority"):
                     M.validate(self.api, SHA, 123, 2, now=NOW)
-                self.run[key] = original
+                self.workflow_run[key] = original
         artifact = self.artifacts[-1]
         candidate = self.root / "candidate/candidate.json"
         data = json.loads(candidate.read_text())

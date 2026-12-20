@@ -1,0 +1,60 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "include": ["files", "dependencies", "unlisted", "unresolved", "exports", "types"],
+  "workspaces": {
+    ".": {
+      // `integrations/` is a standalone pnpm workspace with its own lockfile
+      // and pinned OpenMapX SDK tarballs checked by its own CI job.
+      "ignore": ["integrations/**"],
+      // `scripts/*.d.mts` are declaration sidecars for sibling `.mjs` scripts
+      // used by `tsc -p scripts/tsconfig.json`.
+      "ignoreFiles": ["scripts/*.d.mts"],
+      "entry": [
+        // Release and qualification scripts invoked from Python release tooling and tests.
+        "scripts/check-release-inputs.mjs",
+        "scripts/prepare-product-release.mjs",
+        "scripts/qualify-product-inputs.mjs",
+        "scripts/run-openmapx-admission.mjs",
+        // Feed-liveness test spawns these fixture helpers by path.
+        "scripts/__tests__/fixtures/feed-liveness/*.mjs",
+        // Interop checks invoked from shell scripts in CI's `interop` job.
+        "scripts/traff-interop/fixtures.ts",
+        "scripts/tuf-interop/check.ts",
+        // Documented data-generation, validation, and local smoke CLIs.
+        "scripts/gen-border-crossings.ts",
+        "scripts/gen-hr-county-shapes.ts",
+        "scripts/gen-meteoalarm-aliases.ts",
+        "scripts/gen-tmc-table.ts",
+        "scripts/gen-vild-table.ts",
+        "scripts/smoke-road-restrictions.ts",
+        "scripts/validate-tmc-table.ts"
+      ],
+      "ignoreDependencies": [
+        // Type-only JSDoc import in commitlint.config.mjs provided transitively
+        // by @commitlint/cli.
+        "@commitlint/types"
+      ]
+    },
+    "packages/probe-spike": {
+      // Pinned explicitly alongside @divviup/prio3 and kept external in tsup.config.ts.
+      "ignoreDependencies": ["@divviup/vdaf"]
+    },
+    "services/contributions-api": {
+      // Transitive dependency of bundled @openconditions/ingest-framework (noExternal);
+      // kept as a direct production dependency so tsup externalizes CommonJS undici
+      // instead of inlining it into the ESM bundle and Docker installs it at runtime.
+      "ignoreDependencies": ["undici"]
+    },
+    "services/ingest": {
+      "entry": [
+        // Documented manual benchmark script (`docs/public-stream-reconnect.md`).
+        "src/__tests__/bench-public-stream.integration.ts"
+      ],
+      "ignoreDependencies": [
+        // Native module lazily imported by @openconditions/ingest-framework and
+        // kept external in tsup.config.ts for the production container image.
+        "impit"
+      ]
+    }
+  }
+}

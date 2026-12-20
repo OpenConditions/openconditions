@@ -10,7 +10,7 @@ type Sql = postgres.Sql;
  * Asking for more days than are kept does not widen the history, it just
  * misdescribes it — the extra days were pruned before this ever runs.
  */
-export const SEGMENT_PROFILE_WINDOW_DAYS = rollupRetentionDaysFromEnv().hourly;
+const SEGMENT_PROFILE_WINDOW_DAYS = rollupRetentionDaysFromEnv().hourly;
 
 export interface DeriveSegmentProfilesOpts {
   windowDays?: number;

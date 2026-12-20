@@ -73,9 +73,13 @@ function unzipped(result: FetchResult, unzip: NonNullable<FeedEndpoint["unzip"]>
       maxEntries: unzip.maxEntries ?? DEFAULT_MAX_ZIP_ENTRIES,
       maxBytes: MAX_DECOMPRESSED_BYTES,
     });
+    const url = result.urls[i];
+    if (url === undefined) {
+      throw new Error(`unzip: missing URL for archive at index ${i}`);
+    }
     for (const entry of found) {
       buffers.push(entry.data);
-      urls.push(result.urls[i]);
+      urls.push(url);
     }
   }
   return { ...result, buffers, urls, responses: result.responses ?? result.buffers };

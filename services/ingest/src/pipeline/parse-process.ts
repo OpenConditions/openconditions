@@ -11,7 +11,7 @@ import { LARGE_PAYLOAD_BYTES } from "./parse-gate.js";
 import type { SnapshotInspection } from "./snapshot-inspection.js";
 
 /** A payload as the child receives it: as fetched, or gzipped as held. */
-export interface ChildPayload {
+interface ChildPayload {
   data: Uint8Array;
   gzipped: boolean;
 }
@@ -24,7 +24,7 @@ export interface ParseTask {
 }
 
 /** What the child parsed, and what the inline path learns beside the parse. */
-export interface ParsedApart {
+interface ParsedApart {
   output: ParseOutput;
   inspection: SnapshotInspection;
   /** What the parser left unread, by reason. */
@@ -81,7 +81,7 @@ export interface ParseProcess {
 }
 
 /** The child's heap ceiling in MB, `OPENCONDITIONS_PARSE_HEAP_MB`; unset, 30% of the container's memory. */
-export function parseHeapMbFromEnv(env: NodeJS.ProcessEnv = process.env): number | undefined {
+function parseHeapMbFromEnv(env: NodeJS.ProcessEnv = process.env): number | undefined {
   const raw = env["OPENCONDITIONS_PARSE_HEAP_MB"];
   const mb = raw === undefined || raw === "" ? Number.NaN : Number(raw);
   return Number.isSafeInteger(mb) && mb > 0 ? mb : undefined;

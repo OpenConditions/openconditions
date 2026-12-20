@@ -382,7 +382,7 @@ it("adverse cached-byte probes: no success, conditional validation, failed poll 
     expect(unchanged.outcome).toBe("validated_unchanged");
     expect((await read()).records).toHaveLength(0);
     const [held] = await db.sql`SELECT record FROM conditions.feature WHERE source_id=${source.id}`;
-    expect(held.record.freshness).toEqual(initial.record.freshness);
+    expect(held?.record.freshness).toEqual(initial?.record.freshness);
     expect(
       (
         await run((async () => {
@@ -421,7 +421,7 @@ it("adverse cached-byte probes: no success, conditional validation, failed poll 
     expect(JSON.stringify((await read()).latest)).not.toContain("REPLAY OLD MESSAGE");
     const [afterReplay] =
       await db.sql`SELECT record FROM conditions.feature WHERE source_id=${source.id}`;
-    expect(afterReplay.record.freshness.expiresAt).toBe(
+    expect(afterReplay?.record.freshness.expiresAt).toBe(
       new Date(Date.parse(t0) + 1861000).toISOString(),
     );
     now = new Date(Date.parse(now) + 60000).toISOString();
@@ -436,10 +436,11 @@ it("adverse cached-byte probes: no success, conditional validation, failed poll 
     expect(JSON.stringify((await read()).latest)).toContain("REPLAY OLD MESSAGE");
     const [recovered] =
       await db.sql`SELECT record FROM conditions.feature WHERE source_id=${source.id}`;
-    expect(Date.parse(recovered.record.freshness.expiresAt)).toBeLessThanOrEqual(
+    expect(recovered).toBeDefined();
+    expect(Date.parse(recovered?.record.freshness.expiresAt)).toBeLessThanOrEqual(
       Date.parse(now) + 780000,
     );
-    const recoveryExpiry = recovered.record.freshness.expiresAt;
+    const recoveryExpiry = recovered?.record.freshness.expiresAt;
     now = new Date(Date.parse(now) + 60000).toISOString();
     expect(
       (await run((async () => new Response(body, { headers: { age: "180" } })) as typeof fetch))
@@ -449,7 +450,7 @@ it("adverse cached-byte probes: no success, conditional validation, failed poll 
       await db.sql`SELECT record FROM conditions.feature WHERE source_id=${source.id}`;
     // The same aged representation gains no new full lifetime on another poll.
     expect(
-      Math.abs(Date.parse(repeated.record.freshness.expiresAt) - Date.parse(recoveryExpiry)),
+      Math.abs(Date.parse(repeated?.record.freshness.expiresAt) - Date.parse(recoveryExpiry)),
     ).toBeLessThan(100);
     now = new Date(Date.parse(recoveryExpiry) + 1000).toISOString();
     expect((await read()).records).toHaveLength(0);

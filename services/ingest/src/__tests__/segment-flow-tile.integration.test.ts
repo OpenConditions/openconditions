@@ -79,17 +79,15 @@ describe("conditions.segment_flow", () => {
     // Guard the premise: this tile must contain the speed-less segment and no
     // segment that has a segment_speed row -- otherwise an INNER JOIN could
     // still yield a non-empty tile and the test would not be diagnostic.
-    const [{ with_speed, without_speed }] = await sql<
-      { with_speed: number; without_speed: number }[]
-    >`
+    const [tileCounts] = await sql<{ with_speed: number; without_speed: number }[]>`
       SELECT
         count(*) FILTER (WHERE sp.segment_id IS NOT NULL)::int AS with_speed,
         count(*) FILTER (WHERE sp.segment_id IS NULL)::int AS without_speed
       FROM conditions.road_segment s
       LEFT JOIN conditions.segment_speed sp USING (segment_id)
       WHERE s.geom && ST_Transform(ST_TileEnvelope(${NOSPEED_Z}, ${NOSPEED_X}, ${NOSPEED_Y}), 4326)`;
-    expect(with_speed).toBe(0);
-    expect(without_speed).toBe(1);
+    expect(tileCounts?.with_speed).toBe(0);
+    expect(tileCounts?.without_speed).toBe(1);
 
     const rows = await sql<{ len: number }[]>`
       SELECT length(conditions.segment_flow(${NOSPEED_Z}, ${NOSPEED_X}, ${NOSPEED_Y}, '{}'::json)) AS len`;

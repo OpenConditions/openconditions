@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import test_product_qualification as T
@@ -21,6 +22,7 @@ import test_product_qualification as T
 SPEC = importlib.util.spec_from_file_location(
     "publication", Path(__file__).resolve().parents[1] / "publish-product-release.py"
 )
+assert SPEC is not None and SPEC.loader is not None
 M = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(M)
 PORTABLE = {
@@ -64,6 +66,7 @@ class Guards(unittest.TestCase):
                 "untrusted qualification context",
             ),
         ]:
+            assert M.__file__ is not None
             result = subprocess.run(
                 ["python3", "-B", str(Path(M.__file__))],
                 env={**env, **change},
@@ -383,7 +386,7 @@ class Publication(T.ProductTests):
             finally:
                 path.write_bytes(original)
         images = self.root
-        state = {
+        state: dict[str, Any] = {
             "release": None,
             "assets": {},
             "manifests": {},
@@ -419,7 +422,7 @@ class Publication(T.ProductTests):
                 method = self.command
                 headers = {}
                 status = 200
-                value = None
+                value: Any = None
                 raw = None
                 if method not in ["GET", "HEAD"]:
                     state["writes"].append([method, path])
@@ -579,7 +582,9 @@ class Publication(T.ProductTests):
                 import tarfile
 
                 with tarfile.open(archive) as tar:
-                    body = tar.extractfile("blobs/sha256/" + expected[7:]).read()
+                    member = tar.extractfile("blobs/sha256/" + expected[7:])
+                    assert member is not None
+                    body = member.read()
                 code, _, _ = request(
                     "PUT",
                     "http://owned" + self.path(role, "/manifests/" + version),

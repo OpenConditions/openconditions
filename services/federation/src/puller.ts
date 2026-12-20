@@ -79,10 +79,10 @@ import { readArchiveManifest } from "./archive.js";
 import { importArchive } from "./archive-import.js";
 
 /** How long one pull of a peer reads pages before it yields to the next peer. */
-export const PULL_SLICE_MS = 20_000;
+const PULL_SLICE_MS = 20_000;
 
 /** How long a peer is left alone after it asked to retry later without saying how long. */
-export const PULL_RETRY_AFTER_DEFAULT_SEC = 60;
+const PULL_RETRY_AFTER_DEFAULT_SEC = 60;
 
 export interface PullContext {
   registry: Registry;
@@ -154,13 +154,13 @@ export function filterQuery(filter: RecordFilter): URLSearchParams {
  * its journal for (30 days), which is shorter than any peer keeps entries
  * (37 days at least), so no absence falls between the two.
  */
-export const PULL_ABSENCE_RECONCILE_MS = 30 * 24 * 60 * 60 * 1000;
+const PULL_ABSENCE_RECONCILE_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** How often the time a peer last answered a pull is written. */
 const PULL_ANSWERED_NOTE_MS = 60 * 60 * 1000;
 
 /** The least time between two resets of one peer's cursor that are followed. */
-export const CURSOR_RESET_MIN_INTERVAL_MS = 60 * 60 * 1000;
+const CURSOR_RESET_MIN_INTERVAL_MS = 60 * 60 * 1000;
 
 /** The longest journal epoch a page may name. */
 const MAX_EPOCH_LENGTH = 64;
@@ -285,7 +285,7 @@ async function markReconcileDue(sql: postgres.Sql, peerId: string, now: string):
 }
 
 /** The least time between two archives of one peer landed here. */
-export const ARCHIVE_RELAND_MS = 24 * 60 * 60 * 1000;
+const ARCHIVE_RELAND_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Whether the peer's archive of `builtAt` is to land: one no newer than the

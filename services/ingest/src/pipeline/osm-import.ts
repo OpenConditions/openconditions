@@ -79,6 +79,8 @@ function isOsmRegion(value: unknown): value is OsmRegion {
     r.bbox.every((n) => typeof n === "number" && Number.isFinite(n));
   if (!baseOk) return false;
   const [west, south, east, north] = r.bbox as number[];
+  if (west === undefined || south === undefined || east === undefined || north === undefined)
+    return false;
   // This importer uses ordinary rectangular boxes. Dateline coverage needs
   // two explicitly configured regions, not a reversed longitude interval.
   if (west < -180 || east > 180 || south < -90 || north > 90 || west >= east || south >= north)

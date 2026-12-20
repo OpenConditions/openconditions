@@ -78,9 +78,9 @@ async function journalFor(recordId: string): Promise<JournalRow[]> {
 }
 
 async function journalSize(): Promise<number> {
-  const [{ count }] = await sql<{ count: number }[]>`
+  const [row] = await sql<{ count: number }[]>`
     SELECT count(*)::int AS count FROM conditions.federation_outbox`;
-  return count;
+  return row?.count ?? 0;
 }
 
 /** The current maximum committed composite `(txid, seq)` cursor: a baseline

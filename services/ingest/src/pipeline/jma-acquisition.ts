@@ -30,7 +30,7 @@ const INDEXES = new Set(
 const MAX_BYTES = 8_000_000;
 // Reserve room for the largest next response before touching cache or transport.
 // The same budget covers both warning channels, indexes and retained native reports.
-export const JMA_TRANSIENT_BYTES = 16_000_000;
+const JMA_TRANSIENT_BYTES = 16_000_000;
 export interface JmaInputBudget {
   used: number;
 }

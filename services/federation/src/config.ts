@@ -18,7 +18,7 @@ import {
 } from "@openconditions/federation";
 
 /** The settings of a federation that is off: no identity, no key, no peers. */
-export interface DisabledFederationSettings {
+interface DisabledFederationSettings {
   enabled: false;
   peers: PeerRecord[];
   actor?: undefined;
@@ -33,7 +33,7 @@ export interface DisabledFederationSettings {
 /** The operator's federation settings; narrowing on `enabled` gives the enabled ones. */
 export type FederationSettings = DisabledFederationSettings | EnabledFederationSettings;
 
-export interface EnabledFederationSettings {
+interface EnabledFederationSettings {
   enabled: true;
   actor: ActorConfig;
   /** The key the instance keys' private halves are sealed with. */
@@ -67,7 +67,7 @@ export interface EnabledFederationSettings {
 }
 
 /** A client certificate and its private key, both PEM, read once at boot. */
-export interface ClientCertificate {
+interface ClientCertificate {
   cert: string;
   key: string;
 }

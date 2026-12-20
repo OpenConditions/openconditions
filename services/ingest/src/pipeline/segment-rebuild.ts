@@ -21,7 +21,7 @@ type Sql = postgres.Sql;
  * Production never passes these; the defaults in {@link runSegmentRebuild}
  * bind the real pipeline functions to `deps`.
  */
-export interface SegmentRebuildSteps {
+interface SegmentRebuildSteps {
   importOsmRoads: (sql: Sql) => Promise<{
     imported: number;
     succeededRegions?: string[];

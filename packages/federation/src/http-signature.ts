@@ -470,11 +470,14 @@ function restrictToLabel(
   const inputName = Object.keys(headers).find((k) => k.toLowerCase() === "signature-input");
   const sigName = Object.keys(headers).find((k) => k.toLowerCase() === "signature");
   if (inputName === undefined || sigName === undefined) return null;
+  const inputValue = headers[inputName];
+  const sigValue = headers[sigName];
+  if (inputValue === undefined || sigValue === undefined) return null;
   let inputDict: ReturnType<typeof parseDictionary>;
   let sigDict: ReturnType<typeof parseDictionary>;
   try {
-    inputDict = parseDictionary(headers[inputName]);
-    sigDict = parseDictionary(headers[sigName]);
+    inputDict = parseDictionary(inputValue);
+    sigDict = parseDictionary(sigValue);
   } catch {
     return null;
   }
@@ -528,8 +531,8 @@ export async function verifyMessage(p: VerifyParams): Promise<VerifyResult> {
   // than one is a policy/verify split: the library returns the last resolvable
   // signature's result while we would policy-check a different (decoy) one.
   if (federationInputs.length > 1) return fail("ambiguous-signature");
-  if (federationInputs.length === 0) return fail("tag-mismatch");
-  const input = federationInputs[0];
+  const [input] = federationInputs;
+  if (input === undefined) return fail("tag-mismatch");
 
   if (input.created === undefined || input.expires === undefined) return fail("expired");
   if (input.created > now + CLOCK_SKEW_SEC) return fail("expired");

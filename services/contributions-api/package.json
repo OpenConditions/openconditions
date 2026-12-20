@@ -40,7 +40,6 @@
     "undici": "^8.12.3"
   },
   "devDependencies": {
-    "@openconditions/publishers": "workspace:*",
     "@openconditions/test-database": "workspace:*",
     "@types/node": "^26.6.6",
     "tsup": "^9.0.0",

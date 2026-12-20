@@ -9,7 +9,10 @@ describe("captured licence bindings", () => {
     for (const info of LICENSES) {
       const captured = captureLicensing({ id: "example", license: info.id });
       expect(Licensing.safeParse(captured).success).toBe(true);
-      const grant = captured.bindings[0].license;
+      const [binding] = captured.bindings;
+      expect(binding).toBeDefined();
+      if (!binding) continue;
+      const grant = binding.license;
       if (info.id.startsWith("LicenseRef-"))
         expect(grant).toMatchObject({ kind: "custom", name: info.name, id: info.id });
       else if (info.id !== "NOASSERTION")
@@ -40,6 +43,8 @@ describe("captured licence bindings", () => {
       terms: { note: "Licence review: offer 123 states CC BY 4.0", notice: "© Author" },
     };
     const [binding] = captureLicensing(feed).bindings;
+    expect(binding).toBeDefined();
+    if (!binding) return;
     expect(binding.conditions).toBeUndefined();
     expect(JSON.stringify(binding)).not.toContain("offer 123");
   });
@@ -83,9 +88,12 @@ it("captures a feed's reviewed placement without changing its policy licence", (
     compactText: '<a href="https://example.test/">Provider</a>',
   } as const;
   const captured = captureLicensing({ id: "example", license: "CC-BY-4.0", attributionPolicy });
-  expect(captured.bindings[0].attribution).toEqual(attributionPolicy);
-  expect(captured.bindings[0].attribution).not.toBe(attributionPolicy);
-  expect(captured.bindings[0].license).toMatchObject({ kind: "spdx", expression: "CC-BY-4.0" });
+  const [binding] = captured.bindings;
+  expect(binding).toBeDefined();
+  if (!binding) return;
+  expect(binding.attribution).toEqual(attributionPolicy);
+  expect(binding.attribution).not.toBe(attributionPolicy);
+  expect(binding.license).toMatchObject({ kind: "spdx", expression: "CC-BY-4.0" });
 });
 
 it("does not treat prototype names as reviewed custom licences", () => {

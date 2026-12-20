@@ -4,7 +4,7 @@ import type postgres from "postgres";
 type Db = postgres.Sql | postgres.TransactionSql;
 
 /** The source id every crowd record carries, local or a peer's. */
-export const CROWD_SOURCE_ID = "crowd";
+const CROWD_SOURCE_ID = "crowd";
 
 /**
  * Takes the crowd source's advisory lock, as every write to a source's

@@ -22,18 +22,13 @@ type Sql = postgres.Sql;
 const DEFAULT_ARCHIVE_DIR = "./data/archive";
 
 /** The archive's classes, one file each: each class has its own columns. */
-export const ARCHIVE_CLASSES: readonly RecordClass[] = [
-  "situation",
-  "feature",
-  "offer",
-  "observation",
-];
+const ARCHIVE_CLASSES: readonly RecordClass[] = ["situation", "feature", "offer", "observation"];
 
 /** The dated file of a class's archive. */
-export const archiveFileName = (cls: RecordClass, day: string) => `archive-${cls}-${day}.parquet`;
+const archiveFileName = (cls: RecordClass, day: string) => `archive-${cls}-${day}.parquet`;
 
 /** The stable name of a class's latest archive, which a peer fetches. */
-export const latestArchiveFileName = (cls: RecordClass) => `archive-${cls}.parquet`;
+const latestArchiveFileName = (cls: RecordClass) => `archive-${cls}.parquet`;
 
 export interface ArchiveBuildDeps {
   /** Injectable clock; defaults to the real wall clock (runtime, not pure). */

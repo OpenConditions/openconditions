@@ -3,7 +3,7 @@ import type { RecordSkipReason } from "../skips.js";
 import type { LayoutBlock } from "./block.js";
 
 /** Why a decoded record has no point. */
-export type UnplacedReason = Extract<RecordSkipReason, "no_geometry" | "malformed">;
+type UnplacedReason = Extract<RecordSkipReason, "no_geometry" | "malformed">;
 
 /**
  * One decoded record: where it sits (when placeable) and its raw fields. A
@@ -65,7 +65,7 @@ export function namesPosition(fields: unknown, block: LayoutBlock): boolean {
 }
 
 /** A finite number from a number or a numeric string, honouring a decimal comma. */
-export function toNumber(value: unknown, decimalComma = false): number | undefined {
+function toNumber(value: unknown, decimalComma = false): number | undefined {
   if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
   if (typeof value !== "string") return undefined;
   const text = value.trim();

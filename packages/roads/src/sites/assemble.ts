@@ -31,7 +31,7 @@ interface FlowFormat {
 }
 
 /** Every flow format and what its sites can report. */
-export const FLOW_FORMATS: Readonly<Record<string, FlowFormat>> = {
+const FLOW_FORMATS: Readonly<Record<string, FlowFormat>> = {
   "datex2-measured": {
     geometryOrigin: "site_table",
     properties: [SPEED, VOLUME, OCCUPANCY, LOS],

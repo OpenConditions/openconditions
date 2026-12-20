@@ -23,7 +23,7 @@ import { productionModules } from "@openconditions/model-registry";
 
 type Rec = Record<string, unknown>;
 
-export const FORMAT = "cell-stations";
+const FORMAT = "cell-stations";
 
 export const START = new Date("2026-10-03T10:00:00.000Z");
 
@@ -152,7 +152,7 @@ export const registry: Registry = buildRegistry([
 ]);
 
 /** The coverage of every test source. */
-export const COVERAGE: [number, number, number, number] = [8, 49, 9, 50];
+const COVERAGE: [number, number, number, number] = [8, 49, 9, 50];
 
 /** An on-demand feed of its own (id, ledger, quota and URL), so no test depends on another's state. */
 export function onDemandFeed(operator: string, over: Partial<FeedDefinition> = {}): CatalogFeed {
