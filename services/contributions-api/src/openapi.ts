@@ -1,5 +1,12 @@
 import { CLAIM_VERSION } from "@openconditions/contrib-core";
-import { RECORD_CLASSES } from "@openconditions/model";
+import {
+  EXTENTS,
+  FUZZINESS,
+  GEOMETRY_ORIGINS,
+  NONCE_PATTERN,
+  RECORD_CLASSES,
+  SUB_CLAIM_TYPES,
+} from "@openconditions/model";
 import { ATTESTER_POLICY } from "./attester/policy.js";
 import { DEFAULT_RELAY_ENROLL_LIMIT_PER_MINUTE } from "./relay.js";
 import { ADVISORY_CREDIBLE_LEVEL } from "./reviewer/queue.js";
@@ -50,6 +57,305 @@ const REPORTER_BEARER_SECURITY: readonly Record<string, readonly string[]>[] = [
 ];
 const REVIEWER_SECURITY: readonly Record<string, readonly string[]>[] = [{ reviewerToken: [] }];
 const ENROLL_SECURITY: readonly Record<string, readonly string[]>[] = [{}, { relayToken: [] }];
+
+const PUBLIC_P256_JWK_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  required: ["kty", "crv", "x", "y"],
+  properties: {
+    kty: { type: "string", const: "EC" },
+    crv: { type: "string", const: "P-256" },
+    x: { type: "string", minLength: 1 },
+    y: { type: "string", minLength: 1 },
+  },
+  description:
+    'EC P-256 public JWK (must not contain private key material `"d"`). Optional once cached by the server; if present, its RFC 7638 thumbprint must match `keyId`.',
+};
+
+const POSITION_2D_SCHEMA: Record<string, unknown> = {
+  type: "array",
+  prefixItems: [
+    { type: "number", minimum: -180, maximum: 180 },
+    { type: "number", minimum: -90, maximum: 90 },
+  ],
+  items: false,
+  minItems: 2,
+  maxItems: 2,
+  description: "2D WGS84 coordinate pair `[longitude, latitude]`.",
+};
+
+const POINT_GEOMETRY_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  additionalProperties: false,
+  required: ["type", "coordinates"],
+  properties: {
+    type: { type: "string", const: "Point" },
+    coordinates: POSITION_2D_SCHEMA,
+  },
+  description: "2D WGS84 GeoJSON Point.",
+};
+
+const SIMPLE_GEOJSON_GEOMETRY_SCHEMAS: readonly Record<string, unknown>[] = [
+  POINT_GEOMETRY_SCHEMA,
+  {
+    type: "object",
+    additionalProperties: false,
+    required: ["type", "coordinates"],
+    properties: {
+      type: { type: "string", const: "MultiPoint" },
+      coordinates: { type: "array", minItems: 1, items: POSITION_2D_SCHEMA },
+    },
+  },
+  {
+    type: "object",
+    additionalProperties: false,
+    required: ["type", "coordinates"],
+    properties: {
+      type: { type: "string", const: "LineString" },
+      coordinates: { type: "array", minItems: 2, items: POSITION_2D_SCHEMA },
+    },
+  },
+  {
+    type: "object",
+    additionalProperties: false,
+    required: ["type", "coordinates"],
+    properties: {
+      type: { type: "string", const: "MultiLineString" },
+      coordinates: {
+        type: "array",
+        minItems: 1,
+        items: { type: "array", minItems: 2, items: POSITION_2D_SCHEMA },
+      },
+    },
+  },
+  {
+    type: "object",
+    additionalProperties: false,
+    required: ["type", "coordinates"],
+    properties: {
+      type: { type: "string", const: "Polygon" },
+      coordinates: {
+        type: "array",
+        minItems: 1,
+        items: {
+          type: "array",
+          minItems: 4,
+          items: POSITION_2D_SCHEMA,
+          description: "Closed linear ring (first position equals last).",
+        },
+      },
+    },
+  },
+  {
+    type: "object",
+    additionalProperties: false,
+    required: ["type", "coordinates"],
+    properties: {
+      type: { type: "string", const: "MultiPolygon" },
+      coordinates: {
+        type: "array",
+        minItems: 1,
+        items: {
+          type: "array",
+          minItems: 1,
+          items: {
+            type: "array",
+            minItems: 4,
+            items: POSITION_2D_SCHEMA,
+          },
+        },
+      },
+    },
+  },
+];
+
+const GEOJSON_GEOMETRY_SCHEMA: Record<string, unknown> = {
+  oneOf: [
+    ...SIMPLE_GEOJSON_GEOMETRY_SCHEMAS,
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["type", "geometries"],
+      properties: {
+        type: { type: "string", const: "GeometryCollection" },
+        geometries: {
+          type: "array",
+          items: { oneOf: SIMPLE_GEOJSON_GEOMETRY_SCHEMAS },
+        },
+      },
+    },
+  ],
+  description:
+    "2D WGS84 GeoJSON geometry (Point, MultiPoint, LineString, MultiLineString, Polygon, MultiPolygon, or non-nested GeometryCollection).",
+};
+
+const LOCALIZED_TEXT_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  additionalProperties: false,
+  required: ["lang", "text"],
+  properties: {
+    lang: {
+      type: "string",
+      pattern: "^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$",
+      description: "BCP 47 language tag.",
+    },
+    text: { type: "string", minLength: 1 },
+    machine: { type: "boolean", const: true },
+  },
+};
+
+const NONCE_SCHEMA: Record<string, unknown> = {
+  type: "string",
+  minLength: 16,
+  maxLength: 64,
+  pattern: NONCE_PATTERN.source,
+  description: "Anti-replay token: 16–64 URL-safe characters (`[A-Za-z0-9_-]`).",
+};
+
+const ISO8601_TIMESTAMP_SCHEMA: Record<string, unknown> = {
+  type: "string",
+  format: "date-time",
+  description: "ISO 8601 instant with explicit timezone offset (`Z` or `±hh:mm`) and seconds.",
+};
+
+const LOCATION_REF_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  required: ["geometry", "extent", "geometryOrigin", "fuzziness"],
+  properties: {
+    geometry: {
+      oneOf: [GEOJSON_GEOMETRY_SCHEMA, { type: "null" }],
+    },
+    extent: { type: "string", enum: [...EXTENTS] },
+    geometryOrigin: { type: "string", enum: [...GEOMETRY_ORIGINS] },
+    fuzziness: { type: "string", enum: [...FUZZINESS] },
+  },
+  description:
+    "Kernel `LocationRef` naming the observed place (plus optional road, direction, lanes, linear, TMC, OpenLR, OSM, admin, address or external references).",
+};
+
+const SITUATION_CLAIM_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  additionalProperties: false,
+  required: ["v", "claimClass", "kind", "type", "geometry", "fuzziness", "reportedAt", "nonce"],
+  properties: {
+    v: {
+      type: "integer",
+      const: CLAIM_VERSION,
+      description: `Signed claim version (${CLAIM_VERSION}); other values answer 400 with \`code: "CLAIM_VERSION_UNSUPPORTED"\`.`,
+    },
+    claimClass: {
+      type: "string",
+      const: "situation",
+      description: 'Discriminator selecting a situation claim (required; must be `"situation"`).',
+    },
+    kind: {
+      type: "string",
+      minLength: 1,
+      description: "Registered crowd-reportable situation kind code.",
+    },
+    type: {
+      type: "string",
+      minLength: 1,
+      description: "Registered situation type belonging to `kind`.",
+    },
+    subtype: {
+      type: "string",
+      minLength: 1,
+      description: "Optional registered subtype belonging to `kind` and `type`.",
+    },
+    geometry: GEOJSON_GEOMETRY_SCHEMA,
+    fuzziness: {
+      type: "string",
+      enum: [...FUZZINESS],
+      description: "Spatial precision of the reported geometry.",
+    },
+    severityLevel: {
+      type: "integer",
+      minimum: 1,
+      maximum: 5,
+      description: "Optional severity level from 1 (lowest) to 5 (highest).",
+    },
+    effects: {
+      type: "array",
+      minItems: 1,
+      items: { type: "object" },
+      description: "Optional non-empty array of kernel `Effect` objects with unique `id` values.",
+    },
+    details: {
+      type: "object",
+      description:
+        "Optional kind-specific details object validated against the registry's details schema for `kind`.",
+    },
+    text: {
+      type: "array",
+      minItems: 1,
+      items: LOCALIZED_TEXT_SCHEMA,
+      description: "Optional non-empty localized free-text entries.",
+    },
+    reportedAt: ISO8601_TIMESTAMP_SCHEMA,
+    nonce: NONCE_SCHEMA,
+  },
+};
+
+const OBSERVATION_CLAIM_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  additionalProperties: false,
+  required: ["v", "claimClass", "subject", "property", "result", "geometry", "reportedAt", "nonce"],
+  properties: {
+    v: {
+      type: "integer",
+      const: CLAIM_VERSION,
+      description: `Signed claim version (${CLAIM_VERSION}); other values answer 400 with \`code: "CLAIM_VERSION_UNSUPPORTED"\`.`,
+    },
+    claimClass: {
+      type: "string",
+      const: "observation",
+      description:
+        'Discriminator selecting an observation claim (required; must be `"observation"`).',
+    },
+    subject: {
+      oneOf: [
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["featureId"],
+          properties: {
+            featureId: { type: "string", minLength: 1 },
+            componentKey: { type: "string", minLength: 1 },
+          },
+        },
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["location"],
+          properties: {
+            location: LOCATION_REF_SCHEMA,
+          },
+        },
+      ],
+      description:
+        "Target of the observation: either a feature (with optional `componentKey`) or a `LocationRef` place, as allowed by `property`.",
+    },
+    property: {
+      type: "string",
+      minLength: 1,
+      description: "Registered crowd-reportable observation property code.",
+    },
+    qualifiers: {
+      type: "object",
+      description: "Optional property-specific qualifiers object validated against the registry.",
+    },
+    result: {
+      type: "object",
+      description: "Property-specific observation result object validated against the registry.",
+    },
+    geometry: {
+      ...POINT_GEOMETRY_SCHEMA,
+      description: "2D WGS84 GeoJSON Point where the reporter stood when taking the reading.",
+    },
+    reportedAt: ISO8601_TIMESTAMP_SCHEMA,
+    nonce: NONCE_SCHEMA,
+  },
+};
 
 /** The contributions service API version: it changes with the HTTP contract, not with each release. */
 export const API_VERSION = "1.0.0";
@@ -233,31 +539,32 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
         properties: {
           report: {
             type: "object",
-            required: ["keyId", "claim", "signature"],
+            required: ["alg", "keyId", "claim", "signature"],
             properties: {
+              alg: {
+                type: "string",
+                const: "ES256",
+                description:
+                  'Signature algorithm; must be exactly `"ES256"` (ECDSA P-256 + SHA-256).',
+              },
               keyId: {
                 type: "string",
                 minLength: 1,
                 description: "RFC 7638 thumbprint of the signing reporter key.",
               },
+              pubJwk: PUBLIC_P256_JWK_SCHEMA,
               claim: {
-                type: "object",
-                required: ["v"],
-                properties: {
-                  v: {
-                    type: "integer",
-                    const: CLAIM_VERSION,
-                    description: `Signed claim version (${CLAIM_VERSION}); other values answer 400 with \`code: "CLAIM_VERSION_UNSUPPORTED"\`.`,
-                  },
-                  claimClass: {
-                    type: "string",
-                    enum: ["situation", "observation"],
-                    description: "Record class of the claim (defaults to situation).",
-                  },
-                },
+                oneOf: [SITUATION_CLAIM_SCHEMA, OBSERVATION_CLAIM_SCHEMA],
+                discriminator: { propertyName: "claimClass" },
+                description:
+                  "Signed crowd claim (RFC 8785 canonical JSON, max 64 KiB). `claimClass` is required and selects either a `situation` or `observation` claim.",
               },
-              signature: { type: "string", minLength: 1 },
-              pubJwk: { type: "object" },
+              signature: {
+                type: "string",
+                minLength: 1,
+                description:
+                  "Base64url-encoded raw 64-byte low-S ES256 (`r||s`) signature over the RFC 8785 canonical bytes of `claim`.",
+              },
             },
           },
           reportingGrant: {
@@ -353,32 +660,70 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
         properties: {
           subClaim: {
             type: "object",
-            required: ["v", "keyId", "nonce", "claimType", "subject", "signature"],
+            additionalProperties: false,
+            required: [
+              "v",
+              "alg",
+              "keyId",
+              "claimType",
+              "subject",
+              "reportedAt",
+              "nonce",
+              "signature",
+            ],
             properties: {
               v: {
                 type: "integer",
                 const: CLAIM_VERSION,
                 description: `Signed claim version (${CLAIM_VERSION}); other values answer 400 with \`code: "CLAIM_VERSION_UNSUPPORTED"\`.`,
               },
-              keyId: { type: "string", minLength: 1 },
-              nonce: { type: "string", minLength: 1 },
-              claimType: { type: "string", enum: ["confirm", "negate", "flag"] },
+              alg: {
+                type: "string",
+                const: "ES256",
+                description:
+                  'Signature algorithm; must be exactly `"ES256"` (ECDSA P-256 + SHA-256).',
+              },
+              keyId: {
+                type: "string",
+                minLength: 1,
+                description: "RFC 7638 thumbprint of the signing reporter key.",
+              },
+              pubJwk: PUBLIC_P256_JWK_SCHEMA,
+              claimType: { type: "string", enum: [...SUB_CLAIM_TYPES] },
               subject: {
                 type: "object",
+                additionalProperties: false,
                 required: ["class", "id"],
                 properties: {
                   class: { type: "string", enum: [...RECORD_CLASSES] },
                   id: { type: "string", minLength: 1 },
-                  componentKey: { type: "string" },
+                  componentKey: {
+                    type: "string",
+                    minLength: 1,
+                    description:
+                      'Optional component key (only valid when `subject.class` is `"feature"`).',
+                  },
                 },
               },
-              reason: { type: "string" },
-              geometry: {
-                type: "object",
-                description: "Optional WGS84 GeoJSON Point where the vote was made.",
+              reason: {
+                type: "string",
+                minLength: 1,
+                maxLength: 2000,
+                description:
+                  "Optional non-empty reason (at most 2000 characters), e.g. why a record is flagged.",
               },
-              signature: { type: "string", minLength: 1 },
-              pubJwk: { type: "object" },
+              geometry: {
+                ...POINT_GEOMETRY_SCHEMA,
+                description: "Optional 2D WGS84 GeoJSON Point where the vote was made.",
+              },
+              reportedAt: ISO8601_TIMESTAMP_SCHEMA,
+              nonce: NONCE_SCHEMA,
+              signature: {
+                type: "string",
+                minLength: 1,
+                description:
+                  "Base64url-encoded raw 64-byte low-S ES256 (`r||s`) signature over the RFC 8785 canonical bytes of the sub-claim body (excluding `alg`, `keyId`, `pubJwk` and `signature`).",
+              },
             },
           },
           reportingGrant: {

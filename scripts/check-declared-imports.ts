@@ -9,16 +9,13 @@
  * before tarball packing or container builds.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { builtinModules } from "node:module";
+import { isBuiltin } from "node:module";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
-const BUILTINS = new Set([
-  ...builtinModules,
-  ...builtinModules.map((mod) => (mod.startsWith("node:") ? mod.slice(5) : `node:${mod}`)),
-]);
+const MODULE_BUILTINS = new Set(["node:module", "module"]);
 const SKIP_DIRS = new Set([
   "node_modules",
   "dist",
@@ -44,7 +41,7 @@ export function packageNameOf(specifier: string): string | null {
   if (specifier.startsWith(".") || specifier.startsWith("/") || specifier.startsWith("#")) {
     return null;
   }
-  if (specifier.startsWith("node:") || BUILTINS.has(specifier)) return null;
+  if (isBuiltin(specifier)) return null;
   if (specifier.startsWith("@")) {
     const parts = specifier.split("/");
     return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : specifier;
@@ -52,12 +49,156 @@ export function packageNameOf(specifier: string): string | null {
   return specifier.split("/")[0] ?? specifier;
 }
 
+function scriptKindForFile(filePath: string): ts.ScriptKind {
+  if (filePath.endsWith(".tsx")) return ts.ScriptKind.TSX;
+  if (filePath.endsWith(".jsx")) return ts.ScriptKind.JSX;
+  if (filePath.endsWith(".js") || filePath.endsWith(".mjs") || filePath.endsWith(".cjs")) {
+    return ts.ScriptKind.JS;
+  }
+  return ts.ScriptKind.TS;
+}
+
+function unwrapExpression(expr: ts.Expression): ts.Expression {
+  let current = expr;
+  for (;;) {
+    if (
+      ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isTypeAssertionExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isNonNullExpression(current)
+    ) {
+      current = current.expression;
+      continue;
+    }
+    return current;
+  }
+}
+
+function bindingElementKey(el: ts.BindingElement): string | undefined {
+  if (el.propertyName === undefined) {
+    return ts.isIdentifier(el.name) ? el.name.text : undefined;
+  }
+  if (ts.isIdentifier(el.propertyName) || ts.isStringLiteralLike(el.propertyName)) {
+    return el.propertyName.text;
+  }
+  if (ts.isComputedPropertyName(el.propertyName)) {
+    const inner = unwrapExpression(el.propertyName.expression);
+    if (ts.isStringLiteralLike(inner)) return inner.text;
+  }
+  return undefined;
+}
+
+function isModuleBuiltinLoad(expr: ts.Expression): boolean {
+  const inner = unwrapExpression(expr);
+  if (ts.isAwaitExpression(inner)) return isModuleBuiltinLoad(inner.expression);
+  if (!ts.isCallExpression(inner)) return false;
+  const isDynamic = inner.expression.kind === ts.SyntaxKind.ImportKeyword;
+  const isRequire = ts.isIdentifier(inner.expression) && inner.expression.text === "require";
+  const arg = inner.arguments[0];
+  return (
+    (isDynamic || isRequire) &&
+    arg !== undefined &&
+    ts.isStringLiteralLike(arg) &&
+    MODULE_BUILTINS.has(arg.text)
+  );
+}
+
 function collectSpecifiers(
   source: string,
   filePath: string,
 ): Array<{ specifier: string; line: number; typeOnly: boolean }> {
-  const kind = filePath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const parsed = ts.createSourceFile(filePath, source, ts.ScriptTarget.ESNext, true, kind);
+  const parsed = ts.createSourceFile(
+    filePath,
+    source,
+    ts.ScriptTarget.ESNext,
+    true,
+    scriptKindForFile(filePath),
+  );
+  const moduleNamespaces = new Set<string>();
+  const createRequireFns = new Set<string>();
+  const requireFns = new Set<string>(["require"]);
+
+  const isModuleNamespaceExpr = (expr: ts.Expression): boolean => {
+    const inner = unwrapExpression(expr);
+    if (isModuleBuiltinLoad(inner)) return true;
+    return ts.isIdentifier(inner) && moduleNamespaces.has(inner.text);
+  };
+
+  const isCreateRequireFnExpr = (expr: ts.Expression): boolean => {
+    const inner = unwrapExpression(expr);
+    if (ts.isIdentifier(inner) && createRequireFns.has(inner.text)) return true;
+    if (ts.isPropertyAccessExpression(inner) && inner.name.text === "createRequire") {
+      return isModuleNamespaceExpr(inner.expression);
+    }
+    if (ts.isElementAccessExpression(inner)) {
+      const arg = unwrapExpression(inner.argumentExpression);
+      if (ts.isStringLiteralLike(arg) && arg.text === "createRequire") {
+        return isModuleNamespaceExpr(inner.expression);
+      }
+    }
+    return false;
+  };
+
+  const isCreateRequireCall = (expr: ts.Expression): boolean => {
+    const inner = unwrapExpression(expr);
+    return ts.isCallExpression(inner) && isCreateRequireFnExpr(inner.expression);
+  };
+
+  const collectBindings = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) && node.importClause && !node.importClause.isTypeOnly) {
+      if (
+        ts.isStringLiteralLike(node.moduleSpecifier) &&
+        MODULE_BUILTINS.has(node.moduleSpecifier.text)
+      ) {
+        if (node.importClause.name) moduleNamespaces.add(node.importClause.name.text);
+        const bindings = node.importClause.namedBindings;
+        if (bindings && ts.isNamespaceImport(bindings)) {
+          moduleNamespaces.add(bindings.name.text);
+        } else if (bindings && ts.isNamedImports(bindings)) {
+          for (const spec of bindings.elements) {
+            if (spec.isTypeOnly) continue;
+            const imported = spec.propertyName?.text ?? spec.name.text;
+            if (imported === "createRequire") createRequireFns.add(spec.name.text);
+          }
+        }
+      }
+    } else if (
+      ts.isImportEqualsDeclaration(node) &&
+      !node.isTypeOnly &&
+      ts.isExternalModuleReference(node.moduleReference) &&
+      ts.isStringLiteralLike(node.moduleReference.expression) &&
+      MODULE_BUILTINS.has(node.moduleReference.expression.text)
+    ) {
+      moduleNamespaces.add(node.name.text);
+    } else if (ts.isVariableDeclaration(node) && node.initializer !== undefined) {
+      if (ts.isIdentifier(node.name)) {
+        if (isModuleNamespaceExpr(node.initializer)) {
+          moduleNamespaces.add(node.name.text);
+        } else if (isCreateRequireFnExpr(node.initializer)) {
+          createRequireFns.add(node.name.text);
+        } else if (
+          isCreateRequireCall(node.initializer) ||
+          (ts.isIdentifier(unwrapExpression(node.initializer)) &&
+            requireFns.has((unwrapExpression(node.initializer) as ts.Identifier).text))
+        ) {
+          requireFns.add(node.name.text);
+        }
+      } else if (ts.isObjectBindingPattern(node.name) && isModuleNamespaceExpr(node.initializer)) {
+        for (const el of node.name.elements) {
+          if (bindingElementKey(el) === "createRequire" && ts.isIdentifier(el.name)) {
+            createRequireFns.add(el.name.text);
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, collectBindings);
+  };
+
+  // Two passes ensure hoisted function calls and chained local aliases are resolved.
+  collectBindings(parsed);
+  collectBindings(parsed);
+
   const found: Array<{ specifier: string; line: number; typeOnly: boolean }> = [];
   const record = (node: ts.Node | undefined, at: ts.Node, typeOnly: boolean): void => {
     if (node !== undefined && ts.isStringLiteralLike(node)) {
@@ -91,9 +232,11 @@ function collectSpecifiers(
     } else if (ts.isImportTypeNode(node)) {
       if (ts.isLiteralTypeNode(node.argument)) record(node.argument.literal, node, true);
     } else if (ts.isCallExpression(node)) {
+      const callee = unwrapExpression(node.expression);
       const isDynamic = node.expression.kind === ts.SyntaxKind.ImportKeyword;
-      const isRequire = ts.isIdentifier(node.expression) && node.expression.text === "require";
-      if (isDynamic || isRequire) record(node.arguments[0], node, false);
+      const isRequire = ts.isIdentifier(callee) && requireFns.has(callee.text);
+      const isInlineCreateRequire = isCreateRequireCall(callee);
+      if (isDynamic || isRequire || isInlineCreateRequire) record(node.arguments[0], node, false);
     }
     ts.forEachChild(node, visit);
   };

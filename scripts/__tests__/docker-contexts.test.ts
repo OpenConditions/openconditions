@@ -2,6 +2,7 @@ import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { controls, producer, producerManifestSha256 } from "../check-docker-contexts.mjs";
 import { check, commit, fixture, put, run } from "./docker-context-fixtures.js";
 
 const owned: string[] = [];
@@ -147,5 +148,79 @@ fs.writeFileSync(process.argv[process.argv.indexOf('--metadata-file')+1],JSON.st
     const r = check(repo, a, a);
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("producer");
+  });
+  it("rejects helper-only edits under scripts/lib/container_images in producer() and controls()", () => {
+    const { repo, a } = setup();
+    const helperPath = "scripts/lib/container_images/common.py";
+    put(repo, helperPath, `${readFileSync(join(repo, helperPath), "utf8")}\n# helper drift\n`);
+    const b = commit(repo);
+    const noDocker = fakeDocker("throw new Error('should not start')");
+    // Present in one tree (a -> b)
+    const oneTree = check(repo, a, b, noDocker);
+    expect(oneTree.status).toBe(1);
+    expect(oneTree.stderr).toContain("unsupported CI producer context/recipe policy");
+    // Present in both trees (b -> b)
+    const bothTrees = check(repo, b, b, noDocker);
+    expect(bothTrees.status).toBe(1);
+    expect(bothTrees.stderr).toContain("unsupported CI producer context/recipe policy");
+    // Direct producer() and controls() assertions
+    const clean = setup();
+    expect(() => producer(clean.repo)).not.toThrow();
+    expect(() => producer(repo)).toThrow(/unsupported CI producer context\/recipe policy/);
+    expect(() => controls(clean.repo, repo)).toThrow(`build control changed: ${helperPath}`);
+  });
+  it("rejects adding a file under scripts/lib/container_images in producer() and controls()", () => {
+    const { repo, a } = setup();
+    const addedPath = "scripts/lib/container_images/extra.py";
+    put(repo, addedPath, "EXTRA = True\n");
+    const b = commit(repo);
+    const noDocker = fakeDocker("throw new Error('should not start')");
+    for (const [left, right] of [
+      [a, b],
+      [b, b],
+    ]) {
+      const r = check(repo, left, right, noDocker);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("unsupported CI producer context/recipe policy");
+    }
+    const clean = setup();
+    expect(() => producer(repo)).toThrow(/unsupported CI producer context\/recipe policy/);
+    expect(() => controls(clean.repo, repo)).toThrow(`build control changed: ${addedPath}`);
+  });
+  it("rejects deleting a file under scripts/lib/container_images in producer() and controls()", () => {
+    const { repo, a } = setup();
+    const deletedPath = "scripts/lib/container_images/scanner.py";
+    rmSync(join(repo, deletedPath));
+    const b = commit(repo);
+    const noDocker = fakeDocker("throw new Error('should not start')");
+    for (const [left, right] of [
+      [a, b],
+      [b, b],
+    ]) {
+      const r = check(repo, left, right, noDocker);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("unsupported CI producer context/recipe policy");
+    }
+    const clean = setup();
+    expect(() => producer(repo)).toThrow(/unsupported CI producer context\/recipe policy/);
+    expect(() => controls(clean.repo, repo)).toThrow(`build control changed: ${deletedPath}`);
+  });
+  it("rejects mode changes and non-regular entries under scripts/lib/container_images", () => {
+    const clean = setup();
+    const modeDrift = setup();
+    const helperPath = "scripts/lib/container_images/common.py";
+    chmodSync(join(modeDrift.repo, helperPath), 0o755);
+    expect(producerManifestSha256(modeDrift.repo)).not.toBe(producerManifestSha256(clean.repo));
+    expect(() => producer(modeDrift.repo)).toThrow(
+      /unsupported CI producer context\/recipe policy/,
+    );
+    expect(() => controls(clean.repo, modeDrift.repo)).toThrow(
+      `build control changed: ${helperPath}`,
+    );
+
+    const linked = setup();
+    symlinkSync("/etc/passwd", join(linked.repo, "scripts/lib/container_images/link.py"));
+    expect(() => producerManifestSha256(linked.repo)).toThrow(/regular/);
+    expect(() => controls(clean.repo, linked.repo)).toThrow(/regular/);
   });
 });

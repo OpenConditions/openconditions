@@ -169,29 +169,104 @@ const OUTBOX_QUERY_PARAMETERS: readonly ParameterSpec[] = [
   ...RECORD_FILTER_QUERY_PARAMETERS,
 ];
 
+const NON_EMPTY_TRIMMED_STRING_SCHEMA: Record<string, unknown> = {
+  type: "string",
+  minLength: 1,
+  pattern: "\\S",
+};
+
+const BOUNDED_FILTER_CONSTRAINT: Record<string, unknown> = {
+  anyOf: [
+    { required: ["bbox"] },
+    { required: ["kinds"] },
+    { required: ["domains"] },
+    { required: ["properties"] },
+    { required: ["privacyClasses"] },
+    { required: ["maxAgeSec"] },
+  ],
+};
+
+/** Encodes `condition => consequence` in JSON Schema as `anyOf: [{ not: condition }, consequence]`. */
+function schemaImplies(
+  condition: Record<string, unknown>,
+  consequence: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    anyOf: [{ not: condition }, consequence],
+  };
+}
+
 const SUBSCRIPTION_FILTER_SCHEMA: Record<string, unknown> = {
   type: "object",
   additionalProperties: false,
   properties: {
     bbox: {
       type: "array",
-      items: { type: "number" },
+      prefixItems: [
+        { type: "number", minimum: -180, maximum: 180 },
+        { type: "number", minimum: -90, maximum: 90 },
+        { type: "number", minimum: -180, maximum: 180 },
+        { type: "number", minimum: -90, maximum: 90 },
+      ],
+      items: false,
       minItems: 4,
       maxItems: 4,
-      description: "[west, south, east, north] in WGS84 degrees.",
+      description:
+        "[west, south, east, north] in WGS84 degrees; requires west < east and south < north.",
     },
     classes: {
       type: "array",
+      minItems: 1,
       items: { type: "string", enum: [...RECORD_CLASSES] },
+      description:
+        'Non-empty record class allow-list. Including `"observation"` requires `properties` to be present.',
     },
-    kinds: { type: "array", items: { type: "string", minLength: 1 } },
-    domains: { type: "array", items: { type: "string", minLength: 1 } },
-    properties: { type: "array", items: { type: "string", minLength: 1 } },
-    privacyClasses: { type: "array", items: { type: "string", minLength: 1 } },
+    kinds: {
+      type: "array",
+      minItems: 1,
+      items: NON_EMPTY_TRIMMED_STRING_SCHEMA,
+    },
+    domains: {
+      type: "array",
+      minItems: 1,
+      items: NON_EMPTY_TRIMMED_STRING_SCHEMA,
+    },
+    properties: {
+      type: "array",
+      minItems: 1,
+      items: NON_EMPTY_TRIMMED_STRING_SCHEMA,
+    },
+    privacyClasses: {
+      type: "array",
+      minItems: 1,
+      items: NON_EMPTY_TRIMMED_STRING_SCHEMA,
+    },
     minEvidenceTier: { type: "string", enum: [...EVIDENCE_TIERS] },
-    maxAgeSec: { type: "integer", minimum: 0 },
+    maxAgeSec: {
+      type: "number",
+      exclusiveMinimum: 0,
+      description:
+        "Finite number strictly greater than 0: drop records last stated more than this many seconds ago.",
+    },
     sourceLiveness: { type: "boolean" },
   },
+  allOf: [
+    schemaImplies(
+      {
+        type: "object",
+        required: ["classes"],
+        properties: {
+          classes: {
+            type: "array",
+            contains: { const: "observation" },
+          },
+        },
+      },
+      {
+        required: ["properties"],
+      },
+    ),
+  ],
 };
 
 const SUBSCRIPTION_ID_PARAM: ParameterSpec = {
@@ -296,7 +371,8 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
     summary:
       "Pull-side peer exchange over the append-only outbox journal using a gap-free composite `(txid, seq)` cursor. " +
       "Optionally authenticated: an unsigned request reads the public Tier-0 window (per-IP rate-limited); a signed pinned peer gets its pinned tier's window; a present-but-invalid signature answers 401. " +
-      "Responses (200 and 304) are RFC-9421-signed and request-bound, carrying an `ETag` derived from the snapshot frontier. Cursors predating the tier floor redirect to the signed static archive descriptor.",
+      "Responses (200 and 304) are RFC-9421-signed and request-bound, carrying an `ETag` derived from the snapshot frontier. " +
+      "When settled entries exist strictly after `after` prior to the served floor, the 200 page sets `beyondWindow: true` and includes `archive` (the static archive manifest with per-class file SHA-256 hashes) if a complete archive has been built.",
     security: OPTIONAL_PEER_SECURITY,
     parameters: [
       ...OUTBOX_QUERY_PARAMETERS,
@@ -341,7 +417,7 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
     operationId: "readBackfill",
     summary:
       "Authenticated, trust-tier-bounded history read over the outbox journal (same composite `(txid, seq)` cursor and filters as `/peer/outbox`, with a lower time floor determined from the pinned peer record). " +
-      "When the requested cursor predates the peer's tier floor, the RFC-9421-signed response sets `beyondWindow: true` and includes the signed static `archive` descriptor with file SHA-256 hashes.",
+      "When settled entries exist strictly after `after` prior to the served floor, the RFC-9421-signed 200 page sets `beyondWindow: true` and includes `archive` (the static archive manifest with per-class file SHA-256 hashes) if a complete archive has been built.",
     security: PEER_SECURITY,
     parameters: OUTBOX_QUERY_PARAMETERS,
     responses: {
@@ -433,19 +509,56 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
           deliveryMode: {
             type: "string",
             enum: [...DELIVERY_MODES],
-            description: "Delivery mode: `pull`, `webhook` or `sse`.",
+            default: "pull",
+            description: "Delivery mode: `pull`, `webhook` or `sse` (default `pull`).",
           },
           inboxUrl: {
             type: "string",
+            minLength: 1,
             format: "uri",
-            description: "Public HTTPS webhook inbox URL (required for `webhook` delivery mode).",
+            description:
+              "Public HTTPS webhook inbox URL (required for `webhook` delivery mode; plain HTTP is permitted only on the subscribing peer's own allowed private host).",
           },
           priorityOnly: {
             type: "boolean",
+            default: true,
             description:
-              "When true, the push channel delivers priority entries (closures, incidents and all deletes) only.",
+              "When true (default), the push channel delivers priority entries (closures, incidents and all deletes) only.",
           },
         },
+        allOf: [
+          schemaImplies(
+            {
+              type: "object",
+              required: ["deliveryMode"],
+              properties: {
+                deliveryMode: { const: "webhook" },
+              },
+            },
+            {
+              required: ["filter", "inboxUrl"],
+              properties: {
+                filter: BOUNDED_FILTER_CONSTRAINT,
+                inboxUrl: { type: "string", minLength: 1 },
+              },
+            },
+          ),
+          schemaImplies(
+            {
+              type: "object",
+              required: ["deliveryMode"],
+              properties: {
+                deliveryMode: { const: "sse" },
+              },
+            },
+            {
+              required: ["filter"],
+              properties: {
+                filter: BOUNDED_FILTER_CONSTRAINT,
+              },
+            },
+          ),
+        ],
       },
     },
     responses: {
@@ -459,6 +572,7 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
       },
       "401": PEER_AUTH_401,
       "403": PEER_BLOCKED_OR_MTLS_403,
+      "404": DISABLED_404,
       "409": {
         description:
           "Peer already holds a subscription with this delivery target (`{ error, existingId }`)",

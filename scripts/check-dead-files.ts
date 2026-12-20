@@ -30,17 +30,8 @@ const SKIP_DIRS = new Set([
   "snapshots",
 ]);
 
-const STANDARD_SERVICE_ENTRIES = [
-  "src/index.ts",
-  "src/index.tsx",
-  "src/main.ts",
-  "src/main.tsx",
-  "src/server.ts",
-  "src/cli.ts",
-  "src/migrate.ts",
-  "src/worker.ts",
-  "src/openapi.ts",
-] as const;
+const FALLBACK_ENTRIES = ["src/index.ts", "src/index.tsx", "src/main.ts", "src/main.tsx"] as const;
+const SERVICE_CONTRACT_ENTRIES = ["src/openapi.ts"] as const;
 
 const SOURCE_EXTENSIONS = [".ts", ".tsx"] as const;
 const SCRIPT_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"] as const;
@@ -209,6 +200,108 @@ function isCreateRequireCall(node: ts.Expression): boolean {
   );
 }
 
+function unwrapExpression(expr: ts.Expression): ts.Expression {
+  let current = expr;
+  for (;;) {
+    if (
+      ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isTypeAssertionExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isNonNullExpression(current)
+    ) {
+      current = current.expression;
+      continue;
+    }
+    return current;
+  }
+}
+
+function resolveStringExpression(
+  node: ts.Node | undefined,
+  constStrings: ReadonlyMap<string, string>,
+): string | undefined {
+  if (node === undefined || !ts.isExpression(node)) return undefined;
+  const inner = unwrapExpression(node);
+  if (ts.isStringLiteralLike(inner)) return inner.text;
+  if (ts.isIdentifier(inner)) return constStrings.get(inner.text);
+  return undefined;
+}
+
+function isConstScopeNode(node: ts.Node): boolean {
+  return (
+    ts.isSourceFile(node) ||
+    ts.isBlock(node) ||
+    ts.isFunctionLike(node) ||
+    ts.isCaseClause(node) ||
+    ts.isDefaultClause(node) ||
+    ts.isModuleBlock(node) ||
+    ts.isForStatement(node) ||
+    ts.isForInStatement(node) ||
+    ts.isForOfStatement(node) ||
+    ts.isCatchClause(node)
+  );
+}
+
+function deleteBindingNames(name: ts.BindingName, scope: Map<string, string>): void {
+  if (ts.isIdentifier(name)) {
+    scope.delete(name.text);
+  } else {
+    for (const el of name.elements) {
+      if (ts.isBindingElement(el)) deleteBindingNames(el.name, scope);
+    }
+  }
+}
+
+function extendConstStrings(
+  node: ts.Node,
+  parentScope: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> {
+  if (!isConstScopeNode(node)) return parentScope;
+  const scope = new Map(parentScope);
+
+  if (ts.isFunctionLike(node)) {
+    for (const param of node.parameters) deleteBindingNames(param.name, scope);
+  }
+  if (ts.isCatchClause(node) && node.variableDeclaration) {
+    deleteBindingNames(node.variableDeclaration.name, scope);
+  }
+  if (
+    (ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node)) &&
+    node.initializer &&
+    ts.isVariableDeclarationList(node.initializer)
+  ) {
+    for (const decl of node.initializer.declarations) deleteBindingNames(decl.name, scope);
+  }
+
+  if (
+    ts.isSourceFile(node) ||
+    ts.isBlock(node) ||
+    ts.isCaseClause(node) ||
+    ts.isDefaultClause(node) ||
+    ts.isModuleBlock(node)
+  ) {
+    for (const stmt of node.statements) {
+      if (ts.isVariableStatement(stmt)) {
+        const isConst = (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0;
+        for (const decl of stmt.declarationList.declarations) {
+          if (isConst && ts.isIdentifier(decl.name) && decl.initializer !== undefined) {
+            const value = resolveStringExpression(decl.initializer, scope);
+            if (value !== undefined) {
+              scope.set(decl.name.text, value);
+              continue;
+            }
+          }
+          deleteBindingNames(decl.name, scope);
+        }
+      } else if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) && stmt.name) {
+        scope.delete(stmt.name.text);
+      }
+    }
+  }
+  return scope;
+}
+
 /**
  * Extracts all static and dynamic module specifiers referenced by a TypeScript or
  * JavaScript file using the TypeScript compiler AST.
@@ -224,13 +317,23 @@ export function collectModuleSpecifiers(source: string, filePath: string): strin
   const found: string[] = [];
   const requireAliases = new Set<string>(["require"]);
 
-  const record = (node: ts.Node | undefined): void => {
+  const recordLiteral = (node: ts.Node | undefined): void => {
     if (node !== undefined && ts.isStringLiteralLike(node)) {
       found.push(node.text);
     }
   };
 
-  const visit = (node: ts.Node): void => {
+  const recordExpression = (
+    node: ts.Node | undefined,
+    constStrings: ReadonlyMap<string, string>,
+  ): void => {
+    const resolved = resolveStringExpression(node, constStrings);
+    if (resolved !== undefined) found.push(resolved);
+  };
+
+  const visit = (node: ts.Node, constStrings: ReadonlyMap<string, string>): void => {
+    const nextStrings = extendConstStrings(node, constStrings);
+
     if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
@@ -241,16 +344,16 @@ export function collectModuleSpecifiers(source: string, filePath: string): strin
     }
 
     if (ts.isImportDeclaration(node)) {
-      record(node.moduleSpecifier);
+      recordLiteral(node.moduleSpecifier);
     } else if (ts.isExportDeclaration(node)) {
-      record(node.moduleSpecifier);
+      recordLiteral(node.moduleSpecifier);
     } else if (ts.isImportEqualsDeclaration(node)) {
       if (ts.isExternalModuleReference(node.moduleReference)) {
-        record(node.moduleReference.expression);
+        recordLiteral(node.moduleReference.expression);
       }
     } else if (ts.isImportTypeNode(node)) {
       if (ts.isLiteralTypeNode(node.argument)) {
-        record(node.argument.literal);
+        recordLiteral(node.argument.literal);
       }
     } else if (ts.isCallExpression(node)) {
       const isDynamicImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
@@ -258,7 +361,7 @@ export function collectModuleSpecifiers(source: string, filePath: string): strin
         ts.isIdentifier(node.expression) && requireAliases.has(node.expression.text);
       const isInlineCreateRequire = isCreateRequireCall(node.expression);
       if (isDynamicImport || isNamedRequire || isInlineCreateRequire) {
-        record(node.arguments[0]);
+        recordExpression(node.arguments[0], nextStrings);
       }
     } else if (
       ts.isNewExpression(node) &&
@@ -269,12 +372,12 @@ export function collectModuleSpecifiers(source: string, filePath: string): strin
       node.arguments[1] !== undefined &&
       isImportMetaUrl(node.arguments[1])
     ) {
-      record(node.arguments[0]);
+      recordExpression(node.arguments[0], nextStrings);
     }
-    ts.forEachChild(node, visit);
+    ts.forEachChild(node, (child) => visit(child, nextStrings));
   };
 
-  visit(parsed);
+  visit(parsed, new Map());
   return found;
 }
 
@@ -495,6 +598,12 @@ function collectWorkspaceDeclaredRoots(
   root: string,
   roots: Set<string>,
 ): void {
+  let declaredForWorkspace = 0;
+  const addRoot = (absPath: string): void => {
+    roots.add(absPath);
+    if (ws.sourceFiles.has(absPath)) declaredForWorkspace += 1;
+  };
+
   const declaredTargets = [
     ...collectStringLeaves(ws.manifest.exports),
     ...collectStringLeaves(ws.manifest.main),
@@ -503,15 +612,7 @@ function collectWorkspaceDeclaredRoots(
   ];
   for (const target of declaredTargets) {
     for (const found of mapTargetToWorkspaceSources(ws, target)) {
-      roots.add(found);
-    }
-  }
-
-  // Standard entrypoints for services/integrations (and fallback for packages without exports/main/bin).
-  if (ws.group === "services" || ws.group === "integrations" || declaredTargets.length === 0) {
-    for (const relEntry of STANDARD_SERVICE_ENTRIES) {
-      const absEntry = resolve(ws.dir, relEntry);
-      if (ws.sourceFiles.has(absEntry)) roots.add(absEntry);
+      addRoot(found);
     }
   }
 
@@ -524,7 +625,7 @@ function collectWorkspaceDeclaredRoots(
       ...collectStringLeaves(extManifest.frontend?.entry),
     ]) {
       for (const found of mapTargetToWorkspaceSources(ws, target)) {
-        roots.add(found);
+        addRoot(found);
       }
     }
   }
@@ -536,7 +637,7 @@ function collectWorkspaceDeclaredRoots(
       new Set(["entry", "entryPoints"]),
     )) {
       for (const found of mapTargetToWorkspaceSources(ws, entry)) {
-        roots.add(found);
+        addRoot(found);
       }
     }
   }
@@ -548,7 +649,7 @@ function collectWorkspaceDeclaredRoots(
     )) {
       const trimmed = entry.startsWith(`${wsBase}/`) ? entry.slice(wsBase.length + 1) : entry;
       for (const found of mapTargetToWorkspaceSources(ws, trimmed)) {
-        roots.add(found);
+        addRoot(found);
       }
     }
   }
@@ -560,18 +661,38 @@ function collectWorkspaceDeclaredRoots(
   ]) {
     for (const schema of collectConfigStringLiterals(join(ws.dir, cfg), new Set(["schema"]))) {
       for (const found of mapTargetToWorkspaceSources(ws, schema)) {
-        roots.add(found);
+        addRoot(found);
       }
     }
   }
 
   // Workspace `package.json` scripts and Dockerfiles.
+  const discoveredFromMeta = new Set<string>();
   for (const command of collectStringLeaves(ws.manifest.scripts)) {
-    collectRootsFromScriptCommand(command, allWorkspaces, byName, ws, root, roots);
+    collectRootsFromScriptCommand(command, allWorkspaces, byName, ws, root, discoveredFromMeta);
   }
   for (const entry of readdirSync(ws.dir, { withFileTypes: true })) {
     if (entry.isFile() && entry.name.startsWith("Dockerfile")) {
-      collectRootsFromDockerfile(join(ws.dir, entry.name), allWorkspaces, ws, roots);
+      collectRootsFromDockerfile(join(ws.dir, entry.name), allWorkspaces, ws, discoveredFromMeta);
+    }
+  }
+  for (const found of discoveredFromMeta) {
+    addRoot(found);
+  }
+
+  // Documented service contract roots (e.g. `services/*/src/openapi.ts` verified against `openapi.json`).
+  if (ws.group === "services") {
+    for (const relEntry of SERVICE_CONTRACT_ENTRIES) {
+      const absEntry = resolve(ws.dir, relEntry);
+      if (ws.sourceFiles.has(absEntry)) roots.add(absEntry);
+    }
+  }
+
+  // Fallback only for workspaces that declare no explicit entrypoints at all.
+  if (declaredForWorkspace === 0) {
+    for (const relEntry of FALLBACK_ENTRIES) {
+      const absEntry = resolve(ws.dir, relEntry);
+      if (ws.sourceFiles.has(absEntry)) roots.add(absEntry);
     }
   }
 }

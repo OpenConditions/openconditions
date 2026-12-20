@@ -52,6 +52,53 @@ describe("check-code-hygiene", () => {
     expect(findCodeHygieneFindings("packages/core/src/fixture.ts", source)).toEqual([]);
   });
 
+  it("handles interpolated template literals, regex literals, and empty blocks accurately", () => {
+    const afterTemplate = `const s = \`a \${x} b\`; // eslint-disable-next-line\n`;
+    expect(findCodeHygieneFindings("packages/core/src/tpl.ts", afterTemplate)).toEqual([
+      {
+        file: "packages/core/src/tpl.ts",
+        line: 1,
+        rule: "eslint-disable",
+        snippet: "// eslint-disable-next-line",
+      },
+    ]);
+
+    const insideTemplateTail = `const s = \`a \${x}\n// --------\n\`;\n`;
+    expect(findCodeHygieneFindings("packages/core/src/tpl-tail.ts", insideTemplateTail)).toEqual(
+      [],
+    );
+
+    const afterRegex = "const re = /a\\/\\//;\n// --------\n";
+    expect(findCodeHygieneFindings("packages/core/src/regex.ts", afterRegex)).toEqual([
+      {
+        file: "packages/core/src/regex.ts",
+        line: 2,
+        rule: "divider-comment",
+        snippet: "// --------",
+      },
+    ]);
+
+    const insideEmptyBlock = "function f() { /* eslint-disable */ }\n";
+    expect(findCodeHygieneFindings("packages/core/src/empty.ts", insideEmptyBlock)).toEqual([
+      {
+        file: "packages/core/src/empty.ts",
+        line: 1,
+        rule: "eslint-disable",
+        snippet: "/* eslint-disable */",
+      },
+    ]);
+
+    const jsxCase = "const el = <div>// eslint-disable\n{/* eslint-disable */}\n</div>;\n";
+    expect(findCodeHygieneFindings("packages/core/src/view.tsx", jsxCase)).toEqual([
+      {
+        file: "packages/core/src/view.tsx",
+        line: 2,
+        rule: "eslint-disable",
+        snippet: "/* eslint-disable */",
+      },
+    ]);
+  });
+
   it("passes on the current repository", () => {
     expect(scanCodeHygiene()).toEqual([]);
   });

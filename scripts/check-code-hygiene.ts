@@ -1,8 +1,9 @@
 /**
  * Code-hygiene policy gate.
  *
- * Uses the TypeScript scanner (so string and template literals are never
- * misreported) to deterministically enforce two hygiene invariants:
+ * Uses the TypeScript parser AST (so string literals, interpolated template
+ * literals, regex literals, and JSX text are never misreported) to
+ * deterministically enforce two hygiene invariants:
  * 1. No banner divider comments (`// ----` or `// ====`).
  * 2. No stale `eslint-disable` directives (this repository uses Biome).
  */
@@ -77,50 +78,89 @@ function isWholeLineStart(source: string, lineStart: number, tokenStart: number)
   return true;
 }
 
+function scriptKindForFile(file: string): ts.ScriptKind {
+  if (file.endsWith(".tsx")) return ts.ScriptKind.TSX;
+  if (file.endsWith(".jsx")) return ts.ScriptKind.JSX;
+  if (file.endsWith(".js") || file.endsWith(".mjs") || file.endsWith(".cjs")) {
+    return ts.ScriptKind.JS;
+  }
+  return ts.ScriptKind.TS;
+}
+
 export function findCodeHygieneFindings(file: string, source: string): CodeHygieneFinding[] {
   if (!isInScope(file)) return [];
-  const findings: CodeHygieneFinding[] = [];
-  const variant =
-    file.endsWith(".tsx") || file.endsWith(".jsx")
-      ? ts.LanguageVariant.JSX
-      : ts.LanguageVariant.Standard;
-  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, variant, source);
-  const lineStarts = buildLineStarts(source);
+  const sourceFile = ts.createSourceFile(
+    file,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKindForFile(file),
+  );
+  const commentsByPos = new Map<number, ts.CommentRange>();
+  const collectRanges = (ranges: readonly ts.CommentRange[] | undefined): void => {
+    if (!ranges) return;
+    for (const range of ranges) {
+      if (!commentsByPos.has(range.pos)) commentsByPos.set(range.pos, range);
+    }
+  };
 
-  let token = scanner.scan();
-  while (token !== ts.SyntaxKind.EndOfFileToken) {
-    if (
-      token === ts.SyntaxKind.SingleLineCommentTrivia ||
-      token === ts.SyntaxKind.MultiLineCommentTrivia
-    ) {
-      const start = scanner.getTokenStart();
-      const text = scanner.getTokenText();
-      const line = lineForOffset(lineStarts, start);
-      const lineStart = lineStarts[line - 1] ?? 0;
+  const visit = (node: ts.Node, parent?: ts.Node): void => {
+    const isJsxChildrenList =
+      node.kind === ts.SyntaxKind.SyntaxList &&
+      parent !== undefined &&
+      (ts.isJsxElement(parent) || ts.isJsxFragment(parent));
+    const isJsxText = node.kind === ts.SyntaxKind.JsxText;
+    const isJsxOpener = ts.isJsxOpeningElement(node) || ts.isJsxOpeningFragment(node);
+    const isJsxOpenerCloseToken =
+      node.kind === ts.SyntaxKind.GreaterThanToken &&
+      parent !== undefined &&
+      (ts.isJsxOpeningElement(parent) || ts.isJsxOpeningFragment(parent));
 
-      if (
-        token === ts.SyntaxKind.SingleLineCommentTrivia &&
-        isWholeLineStart(source, lineStart, start) &&
-        DIVIDER_COMMENT_PATTERN.test(text)
-      ) {
-        findings.push({
-          file,
-          line,
-          rule: "divider-comment",
-          snippet: text.trim().slice(0, 80),
-        });
-      }
-
-      if (ESLINT_DISABLE_PATTERN.test(text)) {
-        findings.push({
-          file,
-          line,
-          rule: "eslint-disable",
-          snippet: text.trim().slice(0, 80),
-        });
+    if (!isJsxText && !isJsxChildrenList) {
+      collectRanges(ts.getLeadingCommentRanges(source, node.pos));
+      if (!isJsxOpener && !isJsxOpenerCloseToken) {
+        collectRanges(ts.getTrailingCommentRanges(source, node.end));
       }
     }
-    token = scanner.scan();
+
+    for (const child of node.getChildren(sourceFile)) {
+      visit(child, node);
+    }
+  };
+
+  visit(sourceFile);
+
+  const findings: CodeHygieneFinding[] = [];
+  const lineStarts = buildLineStarts(source);
+  const sortedRanges = [...commentsByPos.values()].sort((a, b) => a.pos - b.pos);
+
+  for (const range of sortedRanges) {
+    const start = range.pos;
+    const text = source.slice(range.pos, range.end);
+    const line = lineForOffset(lineStarts, start);
+    const lineStart = lineStarts[line - 1] ?? 0;
+
+    if (
+      range.kind === ts.SyntaxKind.SingleLineCommentTrivia &&
+      isWholeLineStart(source, lineStart, start) &&
+      DIVIDER_COMMENT_PATTERN.test(text)
+    ) {
+      findings.push({
+        file,
+        line,
+        rule: "divider-comment",
+        snippet: text.trim().slice(0, 80),
+      });
+    }
+
+    if (ESLINT_DISABLE_PATTERN.test(text)) {
+      findings.push({
+        file,
+        line,
+        rule: "eslint-disable",
+        snippet: text.trim().slice(0, 80),
+      });
+    }
   }
   return findings;
 }

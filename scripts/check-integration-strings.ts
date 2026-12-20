@@ -11,41 +11,223 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
-function flattenStrings(value: unknown, prefix = ""): Map<string, string> {
-  const out = new Map<string, string>();
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return out;
-  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-    const path = prefix ? `${prefix}.${key}` : key;
-    if (typeof entry === "string") {
-      out.set(path, entry);
-    } else if (entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
-      for (const [childKey, childValue] of flattenStrings(entry, path)) {
-        out.set(childKey, childValue);
-      }
-    }
-  }
-  return out;
+interface FlattenedCatalog {
+  strings: Map<string, string>;
+  invalidPaths: Set<string>;
 }
 
-/** Extract top-level ICU placeholder variable names (`{count}`, `{name, number}`). */
+function describeValueType(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  return typeof value;
+}
+
+function flattenCatalog(
+  value: unknown,
+  catalogName: string,
+  localeName: string,
+  issues: string[],
+): FlattenedCatalog {
+  const strings = new Map<string, string>();
+  const invalidPaths = new Set<string>();
+
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    issues.push(
+      `${catalogName} [${localeName}] catalog root must be an object, got ${describeValueType(value)}.`,
+    );
+    return { strings, invalidPaths };
+  }
+
+  const walk = (entry: unknown, path: string): void => {
+    if (typeof entry === "string") {
+      strings.set(path, entry);
+      return;
+    }
+    if (Array.isArray(entry)) {
+      if (entry.length === 0) {
+        invalidPaths.add(path);
+        issues.push(`${catalogName} [${localeName}] "${path}" must not be an empty array.`);
+        return;
+      }
+      for (let i = 0; i < entry.length; i++) {
+        walk(entry[i], `${path}[${i}]`);
+      }
+      return;
+    }
+    if (entry !== null && typeof entry === "object") {
+      for (const [key, child] of Object.entries(entry as Record<string, unknown>)) {
+        walk(child, path ? `${path}.${key}` : key);
+      }
+      return;
+    }
+    invalidPaths.add(path);
+    issues.push(
+      `${catalogName} [${localeName}] "${path}" must be a string, got ${describeValueType(entry)}.`,
+    );
+  };
+
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    walk(entry, key);
+  }
+
+  return { strings, invalidPaths };
+}
+
+const ICU_BRANCH_TYPES = new Set(["plural", "select", "selectordinal"]);
+
+function skipWhitespace(message: string, index: number): number {
+  let i = index;
+  while (i < message.length && /\s/.test(message[i] ?? "")) i += 1;
+  return i;
+}
+
+function skipQuotedLiteral(message: string, index: number): number {
+  // Assumes message[index] === "'" and message[index + 1] is the first quoted char.
+  let i = index + 2;
+  while (i < message.length) {
+    if (message[i] === "'") {
+      if (message[i + 1] === "'") {
+        i += 2;
+        continue;
+      }
+      return i + 1;
+    }
+    i += 1;
+  }
+  return i;
+}
+
+function skipSimpleArgumentBody(message: string, index: number): number {
+  let i = index;
+  let depth = 1;
+  while (i < message.length && depth > 0) {
+    const ch = message[i];
+    if (ch === "'") {
+      const next = message[i + 1];
+      if (next === "'") {
+        i += 2;
+        continue;
+      }
+      if (next === "{" || next === "}") {
+        i = skipQuotedLiteral(message, i);
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") depth -= 1;
+    i += 1;
+  }
+  return i;
+}
+
+function parseIcuMessage(
+  message: string,
+  startIndex: number,
+  inPlural: boolean,
+  stopAtCloseBrace: boolean,
+  names: Set<string>,
+): number {
+  let i = startIndex;
+  while (i < message.length) {
+    const ch = message[i];
+    if (ch === "'") {
+      const next = message[i + 1];
+      if (next === "'") {
+        i += 2;
+        continue;
+      }
+      if (next === "{" || next === "}" || (inPlural && next === "#")) {
+        i = skipQuotedLiteral(message, i);
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === "}" && stopAtCloseBrace) {
+      return i + 1;
+    }
+    if (ch !== "{") {
+      i += 1;
+      continue;
+    }
+
+    // Parse ICU argument starting after `{`.
+    i = skipWhitespace(message, i + 1);
+    const nameMatch = /^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+)/.exec(message.slice(i));
+    if (!nameMatch) {
+      i = skipSimpleArgumentBody(message, i);
+      continue;
+    }
+    names.add(nameMatch[0]);
+    i = skipWhitespace(message, i + nameMatch[0].length);
+
+    if (message[i] === "}") {
+      i += 1;
+      continue;
+    }
+    if (message[i] !== ",") {
+      i = skipSimpleArgumentBody(message, i);
+      continue;
+    }
+
+    // Argument has a format type after `,`.
+    i = skipWhitespace(message, i + 1);
+    const typeMatch = /^[A-Za-z_][A-Za-z0-9_]*/.exec(message.slice(i));
+    const argType = typeMatch?.[0];
+    if (!argType || !ICU_BRANCH_TYPES.has(argType)) {
+      i = skipSimpleArgumentBody(message, i);
+      continue;
+    }
+    i = skipWhitespace(message, i + argType.length);
+    if (message[i] !== ",") {
+      i = skipSimpleArgumentBody(message, i);
+      continue;
+    }
+    i += 1;
+
+    // Parse plural / select / selectordinal cases until closing `}`.
+    const branchIsPlural = argType === "plural" || argType === "selectordinal";
+    while (i < message.length) {
+      i = skipWhitespace(message, i);
+      if (i >= message.length) break;
+      if (message[i] === "}") {
+        i += 1;
+        break;
+      }
+      if (branchIsPlural) {
+        const offsetMatch = /^offset:\s*-?\d+/.exec(message.slice(i));
+        if (offsetMatch) {
+          i += offsetMatch[0].length;
+          continue;
+        }
+      }
+      const selectorStart = i;
+      while (i < message.length && !/[\s{}]/.test(message[i] ?? "")) i += 1;
+      if (i === selectorStart) {
+        i += 1;
+        continue;
+      }
+      i = skipWhitespace(message, i);
+      if (message[i] === "{") {
+        i = parseIcuMessage(message, i + 1, branchIsPlural, true, names);
+      } else {
+        i = skipSimpleArgumentBody(message, i);
+        break;
+      }
+    }
+  }
+  return i;
+}
+
+/**
+ * Extract all ICU placeholder variable names recursively, including variables
+ * referenced inside `plural`, `select`, and `selectordinal` branches.
+ */
 export function extractPlaceholders(message: string): string[] {
   const names = new Set<string>();
-  let depth = 0;
-  let index = 0;
-  while (index < message.length) {
-    const ch = message[index];
-    if (ch === "{") {
-      depth += 1;
-      if (depth === 1) {
-        const rest = message.slice(index + 1);
-        const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:[,}])/.exec(rest);
-        if (match?.[1]) names.add(match[1]);
-      }
-    } else if (ch === "}" && depth > 0) {
-      depth -= 1;
-    }
-    index += 1;
-  }
+  parseIcuMessage(message, 0, false, false, names);
   return [...names].sort();
 }
 
@@ -56,16 +238,18 @@ export function checkCatalogPair(
   localeRaw: unknown,
 ): string[] {
   const issues: string[] = [];
-  const base = flattenStrings(baseRaw);
-  const target = flattenStrings(localeRaw);
+  const base = flattenCatalog(baseRaw, catalogName, "en", issues);
+  const target = flattenCatalog(localeRaw, catalogName, localeName, issues);
 
-  for (const [key, baseValue] of base) {
+  for (const [key, baseValue] of base.strings) {
     if (baseValue.trim() === "") {
       issues.push(`${catalogName} [en] "${key}" is empty.`);
     }
-    const targetValue = target.get(key);
+    const targetValue = target.strings.get(key);
     if (targetValue === undefined) {
-      issues.push(`${catalogName} [${localeName}] missing key "${key}".`);
+      if (!target.invalidPaths.has(key)) {
+        issues.push(`${catalogName} [${localeName}] missing key "${key}".`);
+      }
       continue;
     }
     if (targetValue.trim() === "") {
@@ -80,8 +264,8 @@ export function checkCatalogPair(
       );
     }
   }
-  for (const key of target.keys()) {
-    if (!base.has(key)) {
+  for (const key of target.strings.keys()) {
+    if (!base.strings.has(key) && !base.invalidPaths.has(key)) {
       issues.push(`${catalogName} [${localeName}] has extra key "${key}" not present in en.json.`);
     }
   }
@@ -111,6 +295,15 @@ export function checkIntegrationStrings(root: string = ROOT): {
       .filter((name) => name.endsWith(".json") && name !== "en.json")
       .sort();
     catalogs += 1;
+    if (localeFiles.length === 0) {
+      const baseCatalog = flattenCatalog(base, `integrations/${entry.name}`, "en", issues);
+      for (const [key, value] of baseCatalog.strings) {
+        if (value.trim() === "") {
+          issues.push(`integrations/${entry.name} [en] "${key}" is empty.`);
+        }
+      }
+      continue;
+    }
     for (const file of localeFiles) {
       const locale = file.replace(/\.json$/, "");
       const target = JSON.parse(readFileSync(join(stringsDir, file), "utf8")) as unknown;

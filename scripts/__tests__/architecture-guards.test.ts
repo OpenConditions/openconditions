@@ -308,5 +308,11 @@ describe("workspace dependency declarations", () => {
         "integrations/crowd-reports/src/web/claim.ts",
       ),
     ).toBe(0);
+    expect(
+      await violations(
+        'const x = <div>{import("@openconditions/storage")}</div>;',
+        "integrations/crowd-reports/src/web/ReportDialog.tsx",
+      ),
+    ).toBe(1);
   });
 });

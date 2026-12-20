@@ -101,7 +101,7 @@
     "/peer/outbox": {
       "get": {
         "operationId": "readOutbox",
-        "summary": "Pull-side peer exchange over the append-only outbox journal using a gap-free composite `(txid, seq)` cursor. Optionally authenticated: an unsigned request reads the public Tier-0 window (per-IP rate-limited); a signed pinned peer gets its pinned tier's window; a present-but-invalid signature answers 401. Responses (200 and 304) are RFC-9421-signed and request-bound, carrying an `ETag` derived from the snapshot frontier. Cursors predating the tier floor redirect to the signed static archive descriptor.",
+        "summary": "Pull-side peer exchange over the append-only outbox journal using a gap-free composite `(txid, seq)` cursor. Optionally authenticated: an unsigned request reads the public Tier-0 window (per-IP rate-limited); a signed pinned peer gets its pinned tier's window; a present-but-invalid signature answers 401. Responses (200 and 304) are RFC-9421-signed and request-bound, carrying an `ETag` derived from the snapshot frontier. When settled entries exist strictly after `after` prior to the served floor, the 200 page sets `beyondWindow: true` and includes `archive` (the static archive manifest with per-class file SHA-256 hashes) if a complete archive has been built.",
         "parameters": [
           {
             "name": "after",
@@ -276,7 +276,7 @@
     "/peer/backfill": {
       "get": {
         "operationId": "readBackfill",
-        "summary": "Authenticated, trust-tier-bounded history read over the outbox journal (same composite `(txid, seq)` cursor and filters as `/peer/outbox`, with a lower time floor determined from the pinned peer record). When the requested cursor predates the peer's tier floor, the RFC-9421-signed response sets `beyondWindow: true` and includes the signed static `archive` descriptor with file SHA-256 hashes.",
+        "summary": "Authenticated, trust-tier-bounded history read over the outbox journal (same composite `(txid, seq)` cursor and filters as `/peer/outbox`, with a lower time floor determined from the pinned peer record). When settled entries exist strictly after `after` prior to the served floor, the RFC-9421-signed 200 page sets `beyondWindow: true` and includes `archive` (the static archive manifest with per-class file SHA-256 hashes) if a complete archive has been built.",
         "parameters": [
           {
             "name": "after",
@@ -543,46 +543,76 @@
                     "properties": {
                       "bbox": {
                         "type": "array",
-                        "items": {
-                          "type": "number"
-                        },
+                        "prefixItems": [
+                          {
+                            "type": "number",
+                            "minimum": -180,
+                            "maximum": 180
+                          },
+                          {
+                            "type": "number",
+                            "minimum": -90,
+                            "maximum": 90
+                          },
+                          {
+                            "type": "number",
+                            "minimum": -180,
+                            "maximum": 180
+                          },
+                          {
+                            "type": "number",
+                            "minimum": -90,
+                            "maximum": 90
+                          }
+                        ],
+                        "items": false,
                         "minItems": 4,
                         "maxItems": 4,
-                        "description": "[west, south, east, north] in WGS84 degrees."
+                        "description": "[west, south, east, north] in WGS84 degrees; requires west < east and south < north."
                       },
                       "classes": {
                         "type": "array",
+                        "minItems": 1,
                         "items": {
                           "type": "string",
                           "enum": ["feature", "situation", "observation", "offer"]
-                        }
+                        },
+                        "description": "Non-empty record class allow-list. Including `\"observation\"` requires `properties` to be present."
                       },
                       "kinds": {
                         "type": "array",
+                        "minItems": 1,
                         "items": {
                           "type": "string",
-                          "minLength": 1
+                          "minLength": 1,
+                          "pattern": "\\S"
                         }
                       },
                       "domains": {
                         "type": "array",
+                        "minItems": 1,
                         "items": {
                           "type": "string",
-                          "minLength": 1
+                          "minLength": 1,
+                          "pattern": "\\S"
                         }
                       },
                       "properties": {
                         "type": "array",
+                        "minItems": 1,
                         "items": {
                           "type": "string",
-                          "minLength": 1
+                          "minLength": 1,
+                          "pattern": "\\S"
                         }
                       },
                       "privacyClasses": {
                         "type": "array",
+                        "minItems": 1,
                         "items": {
                           "type": "string",
-                          "minLength": 1
+                          "minLength": 1,
+                          "pattern": "\\S"
                         }
                       },
                       "minEvidenceTier": {
@@ -590,29 +620,146 @@
                         "enum": ["self_reported", "corroborated", "externally_resolved"]
                       },
                       "maxAgeSec": {
-                        "type": "integer",
-                        "minimum": 0
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "description": "Finite number strictly greater than 0: drop records last stated more than this many seconds ago."
                       },
                       "sourceLiveness": {
                         "type": "boolean"
                       }
-                    }
+                    },
+                    "allOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "not": {
+                              "type": "object",
+                              "required": ["classes"],
+                              "properties": {
+                                "classes": {
+                                  "type": "array",
+                                  "contains": {
+                                    "const": "observation"
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "required": ["properties"]
+                          }
+                        ]
+                      }
+                    ]
                   },
                   "deliveryMode": {
                     "type": "string",
                     "enum": ["pull", "webhook", "sse"],
-                    "description": "Delivery mode: `pull`, `webhook` or `sse`."
+                    "default": "pull",
+                    "description": "Delivery mode: `pull`, `webhook` or `sse` (default `pull`)."
                   },
                   "inboxUrl": {
                     "type": "string",
+                    "minLength": 1,
                     "format": "uri",
-                    "description": "Public HTTPS webhook inbox URL (required for `webhook` delivery mode)."
+                    "description": "Public HTTPS webhook inbox URL (required for `webhook` delivery mode; plain HTTP is permitted only on the subscribing peer's own allowed private host)."
                   },
                   "priorityOnly": {
                     "type": "boolean",
-                    "description": "When true, the push channel delivers priority entries (closures, incidents and all deletes) only."
+                    "default": true,
+                    "description": "When true (default), the push channel delivers priority entries (closures, incidents and all deletes) only."
                   }
-                }
+                },
+                "allOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "not": {
+                          "type": "object",
+                          "required": ["deliveryMode"],
+                          "properties": {
+                            "deliveryMode": {
+                              "const": "webhook"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "required": ["filter", "inboxUrl"],
+                        "properties": {
+                          "filter": {
+                            "anyOf": [
+                              {
+                                "required": ["bbox"]
+                              },
+                              {
+                                "required": ["kinds"]
+                              },
+                              {
+                                "required": ["domains"]
+                              },
+                              {
+                                "required": ["properties"]
+                              },
+                              {
+                                "required": ["privacyClasses"]
+                              },
+                              {
+                                "required": ["maxAgeSec"]
+                              }
+                            ]
+                          },
+                          "inboxUrl": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "not": {
+                          "type": "object",
+                          "required": ["deliveryMode"],
+                          "properties": {
+                            "deliveryMode": {
+                              "const": "sse"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "required": ["filter"],
+                        "properties": {
+                          "filter": {
+                            "anyOf": [
+                              {
+                                "required": ["bbox"]
+                              },
+                              {
+                                "required": ["kinds"]
+                              },
+                              {
+                                "required": ["domains"]
+                              },
+                              {
+                                "required": ["properties"]
+                              },
+                              {
+                                "required": ["privacyClasses"]
+                              },
+                              {
+                                "required": ["maxAgeSec"]
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
               }
             }
           }
@@ -647,6 +794,12 @@
           },
           "403": {
             "description": "Peer is on the operator block list (`reason: \"blocked\"`) or failed the additive per-peer mTLS check (`Federation-Reason`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Federation is disabled on this instance",
             "content": {
               "application/json": {}
             }
@@ -786,46 +939,76 @@
                     "properties": {
                       "bbox": {
                         "type": "array",
-                        "items": {
-                          "type": "number"
-                        },
+                        "prefixItems": [
+                          {
+                            "type": "number",
+                            "minimum": -180,
+                            "maximum": 180
+                          },
+                          {
+                            "type": "number",
+                            "minimum": -90,
+                            "maximum": 90
+                          },
+                          {
+                            "type": "number",
+                            "minimum": -180,
+                            "maximum": 180
+                          },
+                          {
+                            "type": "number",
+                            "minimum": -90,
+                            "maximum": 90
+                          }
+                        ],
+                        "items": false,
                         "minItems": 4,
                         "maxItems": 4,
-                        "description": "[west, south, east, north] in WGS84 degrees."
+                        "description": "[west, south, east, north] in WGS84 degrees; requires west < east and south < north."
                       },
                       "classes": {
                         "type": "array",
+                        "minItems": 1,
                         "items": {
                           "type": "string",
                           "enum": ["feature", "situation", "observation", "offer"]
-                        }
+                        },
+                        "description": "Non-empty record class allow-list. Including `\"observation\"` requires `properties` to be present."
                       },
                       "kinds": {
                         "type": "array",
+                        "minItems": 1,
                         "items": {
                           "type": "string",
-                          "minLength": 1
+                          "minLength": 1,
+                          "pattern": "\\S"
                         }
                       },
                       "domains": {
                         "type": "array",
+                        "minItems": 1,
                         "items": {
                           "type": "string",
-                          "minLength": 1
+                          "minLength": 1,
+                          "pattern": "\\S"
                         }
                       },
                       "properties": {
                         "type": "array",
+                        "minItems": 1,
                         "items": {
                           "type": "string",
-                          "minLength": 1
+                          "minLength": 1,
+                          "pattern": "\\S"
                         }
                       },
                       "privacyClasses": {
                         "type": "array",
+                        "minItems": 1,
                         "items": {
                           "type": "string",
-                          "minLength": 1
+                          "minLength": 1,
+                          "pattern": "\\S"
                         }
                       },
                       "minEvidenceTier": {
@@ -833,13 +1016,37 @@
                         "enum": ["self_reported", "corroborated", "externally_resolved"]
                       },
                       "maxAgeSec": {
-                        "type": "integer",
-                        "minimum": 0
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "description": "Finite number strictly greater than 0: drop records last stated more than this many seconds ago."
                       },
                       "sourceLiveness": {
                         "type": "boolean"
                       }
-                    }
+                    },
+                    "allOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "not": {
+                              "type": "object",
+                              "required": ["classes"],
+                              "properties": {
+                                "classes": {
+                                  "type": "array",
+                                  "contains": {
+                                    "const": "observation"
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "required": ["properties"]
+                          }
+                        ]
+                      }
+                    ]
                   },
                   "deliveryMode": {
                     "type": "string",

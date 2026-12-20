@@ -1,3 +1,5 @@
+import { coreLog } from "../diagnostics/coreLog.js";
+
 /**
  * Managed timer scheduler for long-running services.
  *
@@ -14,14 +16,14 @@ export interface PeriodicTaskOptions {
   singleFlight?: boolean;
   /** Call `.unref()` on the underlying timer so it does not keep Node alive. */
   unref?: boolean;
-  /** Called if the task throws or rejects. */
+  /** Called if the task throws or rejects. Defaults to logging via `coreLog.error`. */
   onError?: (error: unknown) => void;
 }
 
 export interface DelayedTaskOptions {
   /** Call `.unref()` on the underlying timer so it does not keep Node alive. */
   unref?: boolean;
-  /** Called if the task throws or rejects. */
+  /** Called if the task throws or rejects. Defaults to logging via `coreLog.error`. */
   onError?: (error: unknown) => void;
 }
 
@@ -29,10 +31,15 @@ export interface ScheduledTaskHandle {
   cancel(): void;
 }
 
+interface PendingTimeout {
+  handle: ReturnType<typeof setTimeout>;
+  cancel(): void;
+}
+
 export class ManagedScheduler {
   private readonly controller = new AbortController();
   private readonly intervals = new Set<ReturnType<typeof setInterval>>();
-  private readonly timeouts = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly timeouts = new Map<string, PendingTimeout>();
   private closed = false;
 
   get signal(): AbortSignal {
@@ -43,11 +50,19 @@ export class ManagedScheduler {
     return this.closed;
   }
 
+  private reportError(name: string, error: unknown, onError?: (error: unknown) => void): void {
+    if (onError !== undefined) {
+      onError(error);
+    } else {
+      coreLog.error(`[scheduler] task "${name}" failed:`, error);
+    }
+  }
+
   /**
    * Schedule a recurring background task. Every handle is cleared on `close()`.
    */
   every(
-    _name: string,
+    name: string,
     intervalMs: number,
     task: (signal: AbortSignal) => void | Promise<void>,
     options: PeriodicTaskOptions = {},
@@ -55,15 +70,19 @@ export class ManagedScheduler {
     if (this.closed) return { cancel() {} };
     const singleFlight = options.singleFlight ?? true;
     let running = false;
+    let cancelled = false;
 
     const invoke = () => {
-      if (this.closed) return;
+      if (this.closed || cancelled) return;
       if (singleFlight && running) return;
       running = true;
       void Promise.resolve()
-        .then(() => task(this.controller.signal))
+        .then(() => {
+          if (this.closed || cancelled) return;
+          return task(this.controller.signal);
+        })
         .catch((error: unknown) => {
-          options.onError?.(error);
+          this.reportError(name, error, options.onError);
         })
         .finally(() => {
           running = false;
@@ -76,6 +95,7 @@ export class ManagedScheduler {
 
     return {
       cancel: () => {
+        cancelled = true;
         clearInterval(handle);
         this.intervals.delete(handle);
       },
@@ -93,40 +113,45 @@ export class ManagedScheduler {
     options: DelayedTaskOptions = {},
   ): ScheduledTaskHandle {
     if (this.closed) return { cancel() {} };
-    const existing = this.timeouts.get(name);
-    if (existing !== undefined) clearTimeout(existing);
+    this.timeouts.get(name)?.cancel();
 
-    const handle = setTimeout(() => {
-      this.timeouts.delete(name);
-      if (this.closed) return;
-      void Promise.resolve()
-        .then(() => task(this.controller.signal))
-        .catch((error: unknown) => {
-          options.onError?.(error);
-        });
-    }, delayMs);
-    if (options.unref) handle.unref();
-    this.timeouts.set(name, handle);
-
-    return {
+    let cancelled = false;
+    const entry: PendingTimeout = {
+      handle: undefined as unknown as ReturnType<typeof setTimeout>,
       cancel: () => {
-        if (this.timeouts.get(name) === handle) {
-          clearTimeout(handle);
+        cancelled = true;
+        clearTimeout(entry.handle);
+        if (this.timeouts.get(name) === entry) {
           this.timeouts.delete(name);
         }
       },
     };
+
+    entry.handle = setTimeout(() => {
+      if (this.timeouts.get(name) === entry) {
+        this.timeouts.delete(name);
+      }
+      if (this.closed || cancelled) return;
+      void Promise.resolve()
+        .then(() => {
+          if (this.closed || cancelled) return;
+          return task(this.controller.signal);
+        })
+        .catch((error: unknown) => {
+          this.reportError(name, error, options.onError);
+        });
+    }, delayMs);
+    if (options.unref) entry.handle.unref();
+    this.timeouts.set(name, entry);
+
+    return { cancel: entry.cancel };
   }
 
   /**
    * Cancel a pending named one-shot task if one is scheduled.
    */
   cancelAfter(name: string): void {
-    const existing = this.timeouts.get(name);
-    if (existing !== undefined) {
-      clearTimeout(existing);
-      this.timeouts.delete(name);
-    }
+    this.timeouts.get(name)?.cancel();
   }
 
   /**
@@ -138,7 +163,7 @@ export class ManagedScheduler {
     this.controller.abort(new Error("scheduler closed"));
     for (const handle of this.intervals) clearInterval(handle);
     this.intervals.clear();
-    for (const handle of this.timeouts.values()) clearTimeout(handle);
+    for (const entry of this.timeouts.values()) entry.cancel();
     this.timeouts.clear();
   }
 }

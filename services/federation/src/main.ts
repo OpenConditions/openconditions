@@ -52,6 +52,7 @@ import { PeerBook } from "./peer-book.js";
 import { peerFetch } from "./peer-egress.js";
 import { refreshPeers } from "./peering.js";
 import { holdProcessLock } from "./process-lock.js";
+import { startPullLoop } from "./pull-loop.js";
 import { pullPeer } from "./puller.js";
 import { type ReconcileCounts, reconcileAfter, reconcilePeer } from "./reconcile.js";
 import { REGISTRY_RETRY_MS, RegistryDiscovery } from "./registry.js";
@@ -182,7 +183,10 @@ async function boot() {
         if (journalled > 0) coreLog.info(`[federation-api] journal seed: ${journalled} entries`);
         if (busy.length > 0 && !scheduler.isClosed) {
           coreLog.info(`[federation-api] journal seed: ${busy.join(", ")} busy, retried later`);
-          scheduler.after("seed", SEED_RETRY_MS, seed, { unref: true });
+          scheduler.after("seed", SEED_RETRY_MS, seed, {
+            unref: true,
+            onError: (err) => coreLog.error("[federation-api] journal seed failed:", err),
+          });
         }
       } while (seedAgain && !scheduler.isClosed);
     } catch (err) {
@@ -293,7 +297,7 @@ async function boot() {
   // running the static archive can later thread its high-water mark here.
   let pruneRunning = false;
   const runPrune = async () => {
-    if (pruneRunning) return;
+    if (scheduler.isClosed || pruneRunning) return;
     pruneRunning = true;
     try {
       const { deleted, floorIso } = await pruneOutbox(sql, { now: new Date().toISOString() });
@@ -318,7 +322,7 @@ async function boot() {
   // Single-flight.
   let expiryRunning = false;
   const runExpiry = async () => {
-    if (expiryRunning) return;
+    if (scheduler.isClosed || expiryRunning) return;
     expiryRunning = true;
     try {
       const expired = await expireSubscriptions(sql, new Date().toISOString());
@@ -385,7 +389,7 @@ async function boot() {
     let upkeepRunning = false;
     let upkeepRetryMs = UPKEEP_RETRY_MS;
     const refreshAll = async () => {
-      if (upkeepRunning) return;
+      if (scheduler.isClosed || upkeepRunning) return;
       upkeepRunning = true;
       // Whether every peer was verified and every subscription kept.
       let complete = false;
@@ -423,7 +427,12 @@ async function boot() {
         upkeepRetryMs = complete
           ? UPKEEP_RETRY_MS
           : Math.min(upkeepRetryMs * 2, CAPABILITIES_CYCLE_MS);
-        scheduler.after("capabilities", next, refreshAll, { unref: true });
+        if (!scheduler.isClosed) {
+          scheduler.after("capabilities", next, refreshAll, {
+            unref: true,
+            onError: (err) => coreLog.error("[federation-api] peer upkeep failed:", err),
+          });
+        }
       }
     };
     void refreshAll();
@@ -443,6 +452,7 @@ async function boot() {
         guardedFetch(),
       );
       const syncRegistryNow = async () => {
+        if (scheduler.isClosed) return;
         let next = REGISTRY_SYNC_INTERVAL_HOURS * 60 * 60 * 1000;
         try {
           const { added, removed, changed, storeError, rootExpires } = await discovery.sync(
@@ -531,10 +541,17 @@ async function boot() {
               );
             }
           }
+        } finally {
+          if (!scheduler.isClosed) {
+            scheduler.after("registry", next, syncRegistryNow, {
+              onError: (err) => coreLog.error("[federation-api] registry sync failed:", err),
+            });
+          }
         }
-        scheduler.after("registry", next, syncRegistryNow);
       };
-      void syncRegistryNow();
+      void syncRegistryNow().catch((err) => {
+        coreLog.error("[federation-api] registry sync failed:", err);
+      });
     }
   }
 
@@ -589,128 +606,129 @@ async function boot() {
     /** What each peer's running comparison did in the rounds so far. */
     const reconciled = new Map<string, ReconcileCounts>();
     const localInstanceId = settings.actor.instanceId;
-    let pullRunning = false;
-    const pullAll = async () => {
-      if (pullRunning) return;
-      pullRunning = true;
+    const pullAll = async (): Promise<boolean> => {
+      if (scheduler.isClosed) return false;
       let again = false;
-      try {
-        const signingKey = await loadSigningKey(sql, settings.secretsKey, new Date().toISOString());
-        if (!signingKey) return;
-        for (const peer of peers.all()) {
-          const pull = peer.pull;
-          if (pull === undefined) continue;
-          if ((retryAt.get(peer.instanceId) ?? 0) > Date.now()) continue;
-          const result = await pullPeer(
-            sql,
-            { ...peer, pull },
-            {
-              registry,
-              localInstanceId,
-              signingKey,
-              fetchImpl: egress,
-              archiveFetch: archiveEgress,
-              nonceStore,
-              now: () => new Date().toISOString(),
-            },
-          ).catch((err: unknown) => ({ error: String(err) }) as const);
-          if ("retryAfterSec" in result && result.retryAfterSec !== undefined) {
-            retryAt.set(peer.instanceId, Date.now() + result.retryAfterSec * 1000);
-          } else {
-            retryAt.delete(peer.instanceId);
-          }
-          // Straight on only while the pull got somewhere: a round that moved
-          // nothing waits for the timer rather than spin.
-          if ("more" in result && result.more && result.error === undefined && result.advanced) {
-            again = true;
-          }
-          if ("reset" in result && result.reset !== undefined) {
+      const signingKey = await loadSigningKey(sql, settings.secretsKey, new Date().toISOString());
+      if (!signingKey) return false;
+      for (const peer of peers.all()) {
+        if (scheduler.isClosed) return false;
+        const pull = peer.pull;
+        if (pull === undefined) continue;
+        if ((retryAt.get(peer.instanceId) ?? 0) > Date.now()) continue;
+        const result = await pullPeer(
+          sql,
+          { ...peer, pull },
+          {
+            registry,
+            localInstanceId,
+            signingKey,
+            fetchImpl: egress,
+            archiveFetch: archiveEgress,
+            nonceStore,
+            now: () => new Date().toISOString(),
+          },
+        ).catch((err: unknown) => ({ error: String(err) }) as const);
+        if ("retryAfterSec" in result && result.retryAfterSec !== undefined) {
+          retryAt.set(peer.instanceId, Date.now() + result.retryAfterSec * 1000);
+        } else {
+          retryAt.delete(peer.instanceId);
+        }
+        // Straight on only while the pull got somewhere: a round that moved
+        // nothing waits for the timer rather than spin.
+        if ("more" in result && result.more && result.error === undefined && result.advanced) {
+          again = true;
+        }
+        if ("reset" in result && result.reset !== undefined) {
+          coreLog.warn(
+            `[federation-api] pull of ${peer.instanceId}: the peer's journal started over ` +
+              `(${result.reset === "epoch" ? "a new epoch" : "the cursor is ahead of it"}); ` +
+              "reading it again from the start",
+          );
+        }
+        if (result.error !== undefined) {
+          coreLog.warn(`[federation-api] pull of ${peer.instanceId}: ${result.error}`);
+        }
+        if ("longAbsence" in result && result.longAbsence === true) {
+          coreLog.info(
+            `[federation-api] pull of ${peer.instanceId}: its first answer in over 30 days; ` +
+              "this instance's copies of its records are compared with its present state",
+          );
+        }
+        if ("archive" in result && result.archive !== undefined) {
+          const { accepted, stale, skipped } = result.archive;
+          coreLog.info(
+            `[federation-api] archive of ${peer.instanceId}: ${accepted} landed, ` +
+              `${stale} stale, ${skipped} skipped`,
+          );
+        }
+        if (scheduler.isClosed) return false;
+        if (!reconcileAfter(result)) continue;
+        const compared = await reconcilePeer(
+          sql,
+          { ...peer, pull },
+          {
+            registry,
+            localInstanceId,
+            signingKey,
+            fetchImpl: egress,
+            nonceStore,
+            now: () => new Date().toISOString(),
+          },
+        ).catch((err: unknown) => ({ status: "failed", error: String(err) }) as const);
+        if (compared.status === "unsupported") {
+          if ((unsupportedSaidAt.get(peer.instanceId) ?? 0) <= Date.now() - 86_400_000) {
+            unsupportedSaidAt.set(peer.instanceId, Date.now());
             coreLog.warn(
-              `[federation-api] pull of ${peer.instanceId}: the peer's journal started over ` +
-                `(${result.reset === "epoch" ? "a new epoch" : "the cursor is ahead of it"}); ` +
-                "reading it again from the start",
+              `[federation-api] reconcile of ${peer.instanceId} is due, but the peer speaks ` +
+                `protocol ${compared.protocolVersion ?? "unknown"}, before ` +
+                `${RECORD_STATE_PROTOCOL_VERSION}: its copies here stay as they are`,
             );
           }
-          if (result.error !== undefined) {
-            coreLog.warn(`[federation-api] pull of ${peer.instanceId}: ${result.error}`);
-          }
-          if ("longAbsence" in result && result.longAbsence === true) {
-            coreLog.info(
-              `[federation-api] pull of ${peer.instanceId}: its first answer in over 30 days; ` +
-                "this instance's copies of its records are compared with its present state",
-            );
-          }
-          if ("archive" in result && result.archive !== undefined) {
-            const { accepted, stale, skipped } = result.archive;
-            coreLog.info(
-              `[federation-api] archive of ${peer.instanceId}: ${accepted} landed, ` +
-                `${stale} stale, ${skipped} skipped`,
-            );
-          }
-          if (!reconcileAfter(result)) continue;
-          const compared = await reconcilePeer(
-            sql,
-            { ...peer, pull },
-            {
-              registry,
-              localInstanceId,
-              signingKey,
-              fetchImpl: egress,
-              nonceStore,
-              now: () => new Date().toISOString(),
-            },
-          ).catch((err: unknown) => ({ status: "failed", error: String(err) }) as const);
-          if (compared.status === "unsupported") {
-            if ((unsupportedSaidAt.get(peer.instanceId) ?? 0) <= Date.now() - 86_400_000) {
-              unsupportedSaidAt.set(peer.instanceId, Date.now());
-              coreLog.warn(
-                `[federation-api] reconcile of ${peer.instanceId} is due, but the peer speaks ` +
-                  `protocol ${compared.protocolVersion ?? "unknown"}, before ` +
-                  `${RECORD_STATE_PROTOCOL_VERSION}: its copies here stay as they are`,
-              );
+          continue;
+        }
+        if ("counts" in compared) {
+          const sum = reconciled.get(peer.instanceId);
+          if (sum !== undefined) {
+            for (const key of Object.keys(sum) as (keyof ReconcileCounts)[]) {
+              sum[key] += compared.counts[key];
             }
-            continue;
-          }
-          if ("counts" in compared) {
-            const sum = reconciled.get(peer.instanceId);
-            if (sum !== undefined) {
-              for (const key of Object.keys(sum) as (keyof ReconcileCounts)[]) {
-                sum[key] += compared.counts[key];
-              }
-            } else {
-              reconciled.set(peer.instanceId, { ...compared.counts });
-            }
-          }
-          if (compared.status === "more" && compared.progressed) again = true;
-          if (compared.status === "stopped" || compared.status === "failed") {
-            coreLog.warn(`[federation-api] reconcile of ${peer.instanceId}: ${compared.error}`);
-          }
-          if (compared.status === "stopped" && compared.retryAfterSec !== undefined) {
-            retryAt.set(peer.instanceId, Date.now() + compared.retryAfterSec * 1000);
-          }
-          if (compared.status === "finished") {
-            const {
-              compared: n,
-              updated,
-              restored,
-              ended,
-              retired,
-              refused,
-            } = reconciled.get(peer.instanceId) ?? compared.counts;
-            reconciled.delete(peer.instanceId);
-            coreLog.info(
-              `[federation-api] reconcile of ${peer.instanceId}: ${n} compared, ` +
-                `${updated} updated, ${restored} restored, ${ended} ended, ${retired} retired, ` +
-                `${refused} refused`,
-            );
+          } else {
+            reconciled.set(peer.instanceId, { ...compared.counts });
           }
         }
-      } finally {
-        pullRunning = false;
+        if (compared.status === "more" && compared.progressed) again = true;
+        if (compared.status === "stopped" || compared.status === "failed") {
+          coreLog.warn(`[federation-api] reconcile of ${peer.instanceId}: ${compared.error}`);
+        }
+        if (compared.status === "stopped" && compared.retryAfterSec !== undefined) {
+          retryAt.set(peer.instanceId, Date.now() + compared.retryAfterSec * 1000);
+        }
+        if (compared.status === "finished") {
+          const {
+            compared: n,
+            updated,
+            restored,
+            ended,
+            retired,
+            refused,
+          } = reconciled.get(peer.instanceId) ?? compared.counts;
+          reconciled.delete(peer.instanceId);
+          coreLog.info(
+            `[federation-api] reconcile of ${peer.instanceId}: ${n} compared, ` +
+              `${updated} updated, ${restored} restored, ${ended} ended, ${retired} retired, ` +
+              `${refused} refused`,
+          );
+        }
       }
-      if (again && !scheduler.isClosed) setImmediate(() => void pullAll());
+      return again;
     };
-    scheduler.every("pull", PULL_CYCLE_MS, pullAll);
+    startPullLoop({
+      scheduler,
+      intervalMs: PULL_CYCLE_MS,
+      runCycle: pullAll,
+      onError: (err) => coreLog.error("[federation-api] pull loop failed:", err),
+    });
   }
 
   const close = async () => {

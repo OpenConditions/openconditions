@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,6 +41,22 @@ export function commit(repo: string) {
   ]);
   return run(repo, "git", ["rev-parse", "HEAD"]);
 }
+function copyFromRoot(repo: string, path: string) {
+  const source = join(root, path);
+  put(repo, path, readFileSync(source));
+  chmodSync(join(repo, path), statSync(source).mode & 0o111 ? 0o755 : 0o644);
+}
+function copyTreeFromRoot(repo: string, dir: string) {
+  for (const entry of readdirSync(join(root, dir), { withFileTypes: true }).sort((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+  )) {
+    if (entry.name === "__pycache__" || entry.name.endsWith(".pyc") || entry.name.endsWith(".pyo"))
+      continue;
+    const rel = `${dir}/${entry.name}`;
+    if (entry.isDirectory()) copyTreeFromRoot(repo, rel);
+    else if (entry.isFile()) copyFromRoot(repo, rel);
+  }
+}
 export function fixture() {
   const repo = mkdtempSync(join(tmpdir(), "oc-context-fixture-"));
   run(repo, "git", ["init", "-q"]);
@@ -45,7 +69,8 @@ export function fixture() {
     "services/openlr-resolver/.dockerignore",
     "services/ingest/.dockerignore",
   ])
-    put(repo, p, readFileSync(join(root, p)));
+    copyFromRoot(repo, p);
+  copyTreeFromRoot(repo, "scripts/lib/container_images");
   for (const [p, value] of Object.entries({
     "extension.json": '{"version":"fixture-a"}',
     "package.json": '{"name":"fixture"}',

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   checkEgressHttp,
+  EGRESS_HTTP_EXCEPTIONS,
   type EgressHttpExceptions,
   findEgressHttpFindings,
 } from "../check-egress-http.ts";
@@ -32,12 +33,106 @@ describe("check-egress-http", () => {
     ]);
   });
 
-  it("flags null-island coordinate zero fallbacks and ignores non-coordinate defaults", () => {
+  it("catches parenthesized, type-asserted, non-null, destructured, and aliased global fetch calls", () => {
+    const source = [
+      "export async function bypasses(url: string) {",
+      "  await (globalThis).fetch(url);",
+      "  await (globalThis as typeof globalThis).fetch(url);",
+      "  await globalThis!.fetch(url);",
+      "  const { fetch: send } = globalThis;",
+      "  await send(url);",
+      "  const alias = globalThis.fetch;",
+      "  await alias(url);",
+      "  const winAlias = window.fetch;",
+      "  await winAlias(url);",
+      "  const { fetch: selfSend } = self;",
+      "  await selfSend(url);",
+      "}",
+    ].join("\n");
+
+    const findings = findEgressHttpFindings(source, "packages/roads/src/bypasses.ts");
+    const lines = new Set(findings.map((f) => f.line));
+    expect(findings.every((f) => f.rule === "raw-fetch")).toBe(true);
+    expect([...lines].sort((a, b) => a - b)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  });
+
+  it("allows legitimate injected clients and shadowed fetch parameters", () => {
+    const source = [
+      "export async function withClient(client: { fetch: typeof fetch }, url: string) {",
+      "  const { fetch: send } = client;",
+      "  await client.fetch(url);",
+      "  return send(url);",
+      "}",
+      "export async function withParam(fetch: typeof globalThis.fetch, url: string) {",
+      "  const send = fetch;",
+      "  await fetch(url);",
+      "  return send(url);",
+      "}",
+    ].join("\n");
+
+    expect(findEgressHttpFindings(source, "packages/roads/src/injected.ts")).toEqual([]);
+  });
+
+  it("counts call sites of imported HTTP-library bindings and fails excepted files when extra calls are added", () => {
+    const source = [
+      'import { fetch as undiciFetch } from "undici";',
+      'import * as undici from "undici";',
+      'import axios from "axios";',
+      "export async function calls(url: string) {",
+      "  await undiciFetch(url);",
+      "  await undici.request(url);",
+      "  await axios.get(url);",
+      "}",
+    ].join("\n");
+
+    const findings = findEgressHttpFindings(source, "packages/roads/src/http-calls.ts");
+    expect(findings.map((f) => [f.rule, f.line])).toEqual([
+      ["raw-fetch", 1],
+      ["raw-fetch", 2],
+      ["raw-fetch", 3],
+      ["raw-fetch", 5],
+      ["raw-fetch", 6],
+      ["raw-fetch", 7],
+    ]);
+
+    const authExcepted =
+      EGRESS_HTTP_EXCEPTIONS["raw-fetch"]["packages/ingest-framework/src/auth.ts"];
+    expect(authExcepted).toBeDefined();
+    const withExtraCall = new Map([
+      [
+        "packages/ingest-framework/src/auth.ts",
+        [
+          'import { fetch as undiciFetch } from "undici";',
+          "export const wire = () => undiciFetch;",
+          "export const leaked = (url: string) => undiciFetch(url);",
+        ].join("\n"),
+      ],
+    ]);
+    const failures = checkEgressHttp(withExtraCall, {
+      "raw-fetch": {
+        "packages/ingest-framework/src/auth.ts": authExcepted!,
+      },
+      "null-island": {},
+    });
+    expect(failures).toEqual([
+      expect.stringContaining(
+        `packages/ingest-framework/src/auth.ts holds 2 raw-fetch findings; its exception allows ${authExcepted!.count}.`,
+      ),
+    ]);
+  });
+
+  it("flags null-island coordinate zero fallbacks across parens, chains, and numeric conversions", () => {
     const source = [
       "const a = { lat: place.lat ?? 0, lon: place.lon || 0 };",
       "const b = row.latitude ?? 0;",
       "const c = item.count ?? 0;",
       "const d = item.latency ?? 0;",
+      "const e = row.lon ?? (0);",
+      "const f = row.lat ?? fallback ?? 0;",
+      "const g = row.lat ?? (fallback ?? 0);",
+      "const h = Number(row.lat) || 0;",
+      "const i = parseFloat(row.lon) || 0;",
+      "const j = Number.parseFloat(row.latitude) ?? 0;",
     ].join("\n");
 
     const findings = findEgressHttpFindings(source, "packages/roads/src/coords.ts");
@@ -45,6 +140,12 @@ describe("check-egress-http", () => {
       ["null-island", 1],
       ["null-island", 1],
       ["null-island", 2],
+      ["null-island", 5],
+      ["null-island", 6],
+      ["null-island", 7],
+      ["null-island", 8],
+      ["null-island", 9],
+      ["null-island", 10],
     ]);
   });
 

@@ -117,6 +117,37 @@ const ADVICE: Readonly<Record<EgressHttpRule, string>> = {
     "defaults a coordinate to zero. Reject or omit invalid coordinates instead of placing records at 0° N 0° E.",
 };
 
+type BindingKind = "shadowed" | "global-object" | "global-fetch" | "http-module";
+type ScopeMap = ReadonlyMap<string, BindingKind>;
+
+const NUMERIC_CONVERTERS = new Set(["Number", "parseFloat", "parseInt"]);
+
+function unwrapExpression(expr: ts.Expression): ts.Expression {
+  let current = expr;
+  for (;;) {
+    if (
+      ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isTypeAssertionExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isNonNullExpression(current)
+    ) {
+      current = current.expression;
+      continue;
+    }
+    return current;
+  }
+}
+
+function isInTypeContext(node: ts.Node): boolean {
+  let ancestor: ts.Node | undefined = node.parent;
+  while (ancestor) {
+    if (ts.isTypeNode(ancestor)) return true;
+    ancestor = ancestor.parent;
+  }
+  return false;
+}
+
 function isShadowingNode(node: ts.Node): boolean {
   return (
     ts.isBlock(node) ||
@@ -125,61 +156,215 @@ function isShadowingNode(node: ts.Node): boolean {
     ts.isForInStatement(node) ||
     ts.isForOfStatement(node) ||
     ts.isCatchClause(node) ||
+    ts.isCaseClause(node) ||
+    ts.isDefaultClause(node) ||
+    ts.isModuleBlock(node) ||
     ts.isSourceFile(node)
   );
 }
 
-function collectShadowedBindings(node: ts.Node): Set<string> {
-  const names = new Set<string>();
-  const addBindingName = (name: ts.BindingName): void => {
-    if (ts.isIdentifier(name)) names.add(name.text);
-    else {
-      for (const el of name.elements) {
-        if (ts.isBindingElement(el)) addBindingName(el.name);
+function bindPatternNames(
+  name: ts.BindingName,
+  kind: BindingKind,
+  scope: Map<string, BindingKind>,
+): void {
+  if (ts.isIdentifier(name)) {
+    scope.set(name.text, kind);
+  } else {
+    for (const el of name.elements) {
+      if (ts.isBindingElement(el)) bindPatternNames(el.name, kind, scope);
+    }
+  }
+}
+
+function bindingElementPropertyKey(el: ts.BindingElement): string | undefined {
+  if (el.propertyName === undefined) {
+    return ts.isIdentifier(el.name) ? el.name.text : undefined;
+  }
+  if (ts.isIdentifier(el.propertyName) || ts.isStringLiteralLike(el.propertyName)) {
+    return el.propertyName.text;
+  }
+  if (ts.isComputedPropertyName(el.propertyName)) {
+    const inner = unwrapExpression(el.propertyName.expression);
+    if (ts.isStringLiteralLike(inner)) return inner.text;
+  }
+  return undefined;
+}
+
+function isHttpModuleLoadCall(expr: ts.Expression): boolean {
+  const inner = unwrapExpression(expr);
+  if (ts.isAwaitExpression(inner)) return isHttpModuleLoadCall(inner.expression);
+  if (!ts.isCallExpression(inner)) return false;
+  const isDynamic = inner.expression.kind === ts.SyntaxKind.ImportKeyword;
+  const isRequire = ts.isIdentifier(inner.expression) && inner.expression.text === "require";
+  const arg = inner.arguments[0];
+  return (
+    (isDynamic || isRequire) &&
+    arg !== undefined &&
+    ts.isStringLiteralLike(arg) &&
+    HTTP_MODULES.has(arg.text)
+  );
+}
+
+function isGlobalObjectExpr(expr: ts.Expression, scope: ScopeMap): boolean {
+  const inner = unwrapExpression(expr);
+  if (!ts.isIdentifier(inner)) return false;
+  const bound = scope.get(inner.text);
+  if (bound === "global-object") return true;
+  if (bound !== undefined) return false;
+  return GLOBAL_RECEIVERS.has(inner.text);
+}
+
+function isGlobalFetchAccess(node: ts.Node, scope: ScopeMap): boolean {
+  if (isInTypeContext(node)) return false;
+  if (ts.isPropertyAccessExpression(node) && node.name.text === "fetch") {
+    return isGlobalObjectExpr(node.expression, scope);
+  }
+  if (ts.isElementAccessExpression(node)) {
+    const arg = unwrapExpression(node.argumentExpression);
+    if (ts.isStringLiteralLike(arg) && arg.text === "fetch") {
+      return isGlobalObjectExpr(node.expression, scope);
+    }
+  }
+  return false;
+}
+
+function isGlobalFetchExpr(expr: ts.Expression, scope: ScopeMap): boolean {
+  const inner = unwrapExpression(expr);
+  if (ts.isIdentifier(inner)) {
+    const bound = scope.get(inner.text);
+    if (bound === "global-fetch") return true;
+    if (bound !== undefined) return false;
+    return inner.text === "fetch";
+  }
+  return isGlobalFetchAccess(inner, scope);
+}
+
+function isHttpModuleExpr(expr: ts.Expression, scope: ScopeMap): boolean {
+  const inner = unwrapExpression(expr);
+  if (isHttpModuleLoadCall(inner)) return true;
+  if (ts.isIdentifier(inner)) return scope.get(inner.text) === "http-module";
+  if (ts.isPropertyAccessExpression(inner) || ts.isElementAccessExpression(inner)) {
+    return isHttpModuleExpr(inner.expression, scope);
+  }
+  return false;
+}
+
+function recordVariableDeclaration(
+  decl: ts.VariableDeclaration,
+  scope: Map<string, BindingKind>,
+): void {
+  const init = decl.initializer;
+  if (ts.isIdentifier(decl.name)) {
+    if (init !== undefined) {
+      if (isGlobalFetchExpr(init, scope)) {
+        scope.set(decl.name.text, "global-fetch");
+        return;
+      }
+      if (isGlobalObjectExpr(init, scope)) {
+        scope.set(decl.name.text, "global-object");
+        return;
+      }
+      if (isHttpModuleExpr(init, scope)) {
+        scope.set(decl.name.text, "http-module");
+        return;
       }
     }
-  };
-  if (ts.isFunctionLike(node)) {
-    for (const param of node.parameters) addBindingName(param.name);
+    scope.set(decl.name.text, "shadowed");
+    return;
   }
-  if (ts.isCatchClause(node) && node.variableDeclaration) {
-    addBindingName(node.variableDeclaration.name);
-  }
-  const collectStatements = (stmts: ts.NodeArray<ts.Statement>) => {
-    for (const stmt of stmts) {
-      if (ts.isVariableStatement(stmt)) {
-        for (const decl of stmt.declarationList.declarations) addBindingName(decl.name);
-      } else if (ts.isFunctionDeclaration(stmt) && stmt.name) {
-        names.add(stmt.name.text);
-      } else if (
-        ts.isImportDeclaration(stmt) &&
-        stmt.importClause &&
-        !stmt.importClause.isTypeOnly
-      ) {
-        if (stmt.importClause.name) names.add(stmt.importClause.name.text);
-        const bindings = stmt.importClause.namedBindings;
-        if (bindings && ts.isNamespaceImport(bindings)) names.add(bindings.name.text);
-        else if (bindings && ts.isNamedImports(bindings)) {
-          for (const spec of bindings.elements) {
-            if (!spec.isTypeOnly) names.add(spec.name.text);
-          }
+
+  if (ts.isObjectBindingPattern(decl.name) && init !== undefined) {
+    if (isGlobalObjectExpr(init, scope)) {
+      for (const el of decl.name.elements) {
+        if (bindingElementPropertyKey(el) === "fetch" && ts.isIdentifier(el.name)) {
+          scope.set(el.name.text, "global-fetch");
+        } else {
+          bindPatternNames(el.name, "shadowed", scope);
         }
       }
+      return;
     }
-  };
-  if (ts.isSourceFile(node) || ts.isBlock(node)) collectStatements(node.statements);
+    if (isHttpModuleExpr(init, scope)) {
+      bindPatternNames(decl.name, "http-module", scope);
+      return;
+    }
+  }
+
+  bindPatternNames(decl.name, "shadowed", scope);
+}
+
+function extendScope(node: ts.Node, parentScope: ScopeMap): ScopeMap {
+  if (!isShadowingNode(node)) return parentScope;
+  const scope = new Map(parentScope);
+
+  if (ts.isFunctionLike(node)) {
+    if (
+      (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) &&
+      node.name !== undefined
+    ) {
+      scope.set(node.name.text, "shadowed");
+    }
+    for (const param of node.parameters) bindPatternNames(param.name, "shadowed", scope);
+  }
+  if (ts.isCatchClause(node) && node.variableDeclaration) {
+    bindPatternNames(node.variableDeclaration.name, "shadowed", scope);
+  }
   if (
     (ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node)) &&
     node.initializer &&
     ts.isVariableDeclarationList(node.initializer)
   ) {
-    for (const decl of node.initializer.declarations) addBindingName(decl.name);
+    for (const decl of node.initializer.declarations) recordVariableDeclaration(decl, scope);
   }
-  return names;
+
+  if (
+    ts.isSourceFile(node) ||
+    ts.isBlock(node) ||
+    ts.isCaseClause(node) ||
+    ts.isDefaultClause(node) ||
+    ts.isModuleBlock(node)
+  ) {
+    for (const stmt of node.statements) {
+      if (ts.isVariableStatement(stmt)) {
+        for (const decl of stmt.declarationList.declarations)
+          recordVariableDeclaration(decl, scope);
+      } else if (ts.isFunctionDeclaration(stmt) && stmt.name) {
+        scope.set(stmt.name.text, "shadowed");
+      } else if (ts.isClassDeclaration(stmt) && stmt.name) {
+        scope.set(stmt.name.text, "shadowed");
+      } else if (
+        ts.isImportDeclaration(stmt) &&
+        stmt.importClause &&
+        !stmt.importClause.isTypeOnly
+      ) {
+        const fromHttp =
+          ts.isStringLiteralLike(stmt.moduleSpecifier) &&
+          HTTP_MODULES.has(stmt.moduleSpecifier.text);
+        const kind: BindingKind = fromHttp ? "http-module" : "shadowed";
+        if (stmt.importClause.name) scope.set(stmt.importClause.name.text, kind);
+        const bindings = stmt.importClause.namedBindings;
+        if (bindings && ts.isNamespaceImport(bindings)) {
+          scope.set(bindings.name.text, kind);
+        } else if (bindings && ts.isNamedImports(bindings)) {
+          for (const spec of bindings.elements) {
+            if (!spec.isTypeOnly) scope.set(spec.name.text, kind);
+          }
+        }
+      } else if (ts.isImportEqualsDeclaration(stmt) && !stmt.isTypeOnly) {
+        const fromHttp =
+          ts.isExternalModuleReference(stmt.moduleReference) &&
+          ts.isStringLiteralLike(stmt.moduleReference.expression) &&
+          HTTP_MODULES.has(stmt.moduleReference.expression.text);
+        scope.set(stmt.name.text, fromHttp ? "http-module" : "shadowed");
+      }
+    }
+  }
+
+  return scope;
 }
 
-function isGlobalFetchReference(id: ts.Identifier, fetchShadowDepth: number): boolean {
-  if (id.text !== "fetch" || fetchShadowDepth > 0) return false;
+function isValueIdentifierReference(id: ts.Identifier): boolean {
   const parent = id.parent;
   if (!parent) return false;
   if (ts.isPropertyAccessExpression(parent) && parent.name === id) {
@@ -194,20 +379,38 @@ function isGlobalFetchReference(id: ts.Identifier, fetchShadowDepth: number): bo
     (ts.isParameter(parent) && parent.name === id) ||
     (ts.isVariableDeclaration(parent) && parent.name === id) ||
     (ts.isFunctionDeclaration(parent) && parent.name === id) ||
+    (ts.isFunctionExpression(parent) && parent.name === id) ||
+    (ts.isClassDeclaration(parent) && parent.name === id) ||
     (ts.isBindingElement(parent) && (parent.name === id || parent.propertyName === id)) ||
     ts.isImportSpecifier(parent) ||
+    ts.isImportClause(parent) ||
+    ts.isNamespaceImport(parent) ||
+    ts.isImportEqualsDeclaration(parent) ||
     ts.isExportSpecifier(parent) ||
     ts.isTypeReferenceNode(parent) ||
     ts.isTypeQueryNode(parent)
   ) {
     return false;
   }
-  let ancestor: ts.Node | undefined = parent;
-  while (ancestor) {
-    if (ts.isTypeNode(ancestor)) return false;
-    ancestor = ancestor.parent;
-  }
-  return true;
+  return !isInTypeContext(id);
+}
+
+function isGlobalFetchIdentifierReference(id: ts.Identifier, scope: ScopeMap): boolean {
+  if (!isValueIdentifierReference(id)) return false;
+  const bound = scope.get(id.text);
+  if (bound === "global-fetch") return true;
+  if (bound !== undefined) return false;
+  return id.text === "fetch";
+}
+
+function isDestructuredGlobalFetch(node: ts.Node, scope: ScopeMap): boolean {
+  if (!ts.isBindingElement(node)) return false;
+  if (bindingElementPropertyKey(node) !== "fetch") return false;
+  const pattern = node.parent;
+  if (!ts.isObjectBindingPattern(pattern)) return false;
+  const decl = pattern.parent;
+  if (!ts.isVariableDeclaration(decl) || decl.initializer === undefined) return false;
+  return isGlobalObjectExpr(decl.initializer, scope);
 }
 
 function importsHttpModule(node: ts.Node): boolean {
@@ -259,14 +462,77 @@ function importsHttpModule(node: ts.Node): boolean {
   return false;
 }
 
+function isZeroLiteral(expr: ts.Expression): boolean {
+  const inner = unwrapExpression(expr);
+  if (ts.isNumericLiteral(inner)) return Number(inner.text) === 0;
+  if (
+    ts.isPrefixUnaryExpression(inner) &&
+    (inner.operator === ts.SyntaxKind.PlusToken || inner.operator === ts.SyntaxKind.MinusToken)
+  ) {
+    const operand = unwrapExpression(inner.operand);
+    return ts.isNumericLiteral(operand) && Number(operand.text) === 0;
+  }
+  return false;
+}
+
+function endsWithZeroFallback(expr: ts.Expression): boolean {
+  const inner = unwrapExpression(expr);
+  if (isZeroLiteral(inner)) return true;
+  if (
+    ts.isBinaryExpression(inner) &&
+    (inner.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+      inner.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+  ) {
+    return endsWithZeroFallback(inner.right);
+  }
+  return false;
+}
+
+function isNumericConversionCall(node: ts.CallExpression): boolean {
+  const callee = unwrapExpression(node.expression);
+  if (ts.isIdentifier(callee) && NUMERIC_CONVERTERS.has(callee.text)) {
+    return true;
+  }
+  if (ts.isPropertyAccessExpression(callee)) {
+    const target = unwrapExpression(callee.expression);
+    return (
+      ts.isIdentifier(target) &&
+      target.text === "Number" &&
+      (callee.name.text === "parseFloat" || callee.name.text === "parseInt")
+    );
+  }
+  return false;
+}
+
 function lastName(expr: ts.Expression): string | undefined {
-  if (ts.isParenthesizedExpression(expr)) return lastName(expr.expression);
-  if (ts.isIdentifier(expr)) return expr.text;
-  if (ts.isPropertyAccessExpression(expr)) return expr.name.text;
-  if (ts.isElementAccessExpression(expr) && ts.isStringLiteralLike(expr.argumentExpression)) {
-    return expr.argumentExpression.text;
+  const inner = unwrapExpression(expr);
+  if (ts.isIdentifier(inner)) return inner.text;
+  if (ts.isPropertyAccessExpression(inner)) return inner.name.text;
+  if (ts.isElementAccessExpression(inner)) {
+    const arg = unwrapExpression(inner.argumentExpression);
+    if (ts.isStringLiteralLike(arg)) return arg.text;
   }
   return undefined;
+}
+
+function operandReferencesCoordinate(expr: ts.Expression): boolean {
+  const inner = unwrapExpression(expr);
+  if (
+    ts.isBinaryExpression(inner) &&
+    (inner.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+      inner.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+  ) {
+    return operandReferencesCoordinate(inner.left) || operandReferencesCoordinate(inner.right);
+  }
+  if (ts.isPrefixUnaryExpression(inner) && inner.operator === ts.SyntaxKind.PlusToken) {
+    return operandReferencesCoordinate(inner.operand);
+  }
+  if (ts.isCallExpression(inner) && isNumericConversionCall(inner)) {
+    const firstArg = inner.arguments[0];
+    return firstArg !== undefined && operandReferencesCoordinate(firstArg);
+  }
+  const name = lastName(inner);
+  return name !== undefined && COORDINATE_NAME.test(name);
 }
 
 export function findEgressHttpFindings(source: string, filePath: string): EgressHttpFinding[] {
@@ -279,49 +545,38 @@ export function findEgressHttpFindings(source: string, filePath: string): Egress
     findings.push({ rule, line: line + 1, text });
   };
 
-  const visit = (node: ts.Node, fetchShadowDepth: number): void => {
-    let nextDepth = fetchShadowDepth;
-    if (isShadowingNode(node)) {
-      const shadowed = collectShadowedBindings(node);
-      if (shadowed.has("fetch")) nextDepth += 1;
-    }
+  const visit = (node: ts.Node, scope: ScopeMap): void => {
+    const nextScope = extendScope(node, scope);
 
-    if (ts.isIdentifier(node) && isGlobalFetchReference(node, nextDepth)) {
+    if (ts.isIdentifier(node) && isGlobalFetchIdentifierReference(node, nextScope)) {
       record("raw-fetch", node.parent);
     }
     if (
       importsHttpModule(node) ||
-      (((ts.isPropertyAccessExpression(node) && node.name.text === "fetch") ||
-        (ts.isElementAccessExpression(node) &&
-          ts.isStringLiteralLike(node.argumentExpression) &&
-          node.argumentExpression.text === "fetch")) &&
-        ts.isIdentifier(node.expression) &&
-        GLOBAL_RECEIVERS.has(node.expression.text))
+      isGlobalFetchAccess(node, nextScope) ||
+      isDestructuredGlobalFetch(node, nextScope)
     ) {
       record("raw-fetch", node);
+    }
+    if (ts.isCallExpression(node) && !importsHttpModule(node)) {
+      if (isHttpModuleExpr(node.expression, nextScope)) {
+        record("raw-fetch", node);
+      }
     }
     if (
       ts.isBinaryExpression(node) &&
       (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
         node.operatorToken.kind === ts.SyntaxKind.BarBarToken) &&
-      ts.isNumericLiteral(node.right) &&
-      Number(node.right.text) === 0
+      (isZeroLiteral(node.right) ||
+        (endsWithZeroFallback(node.right) && !operandReferencesCoordinate(node.right))) &&
+      operandReferencesCoordinate(node.left)
     ) {
-      let operand = node.left;
-      while (
-        ts.isBinaryExpression(operand) &&
-        (operand.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
-          operand.operatorToken.kind === ts.SyntaxKind.BarBarToken)
-      ) {
-        operand = operand.right;
-      }
-      const name = lastName(operand);
-      if (name !== undefined && COORDINATE_NAME.test(name)) record("null-island", node);
+      record("null-island", node);
     }
-    ts.forEachChild(node, (child) => visit(child, nextDepth));
+    ts.forEachChild(node, (child) => visit(child, nextScope));
   };
 
-  visit(parsed, 0);
+  visit(parsed, new Map());
   return findings;
 }
 

@@ -242,11 +242,26 @@ function moduleSpecifiers(source: ts.SourceFile): { text: string; node: ts.Node 
   return found;
 }
 
+function scriptKindForFile(path: string): ts.ScriptKind {
+  if (path.endsWith(".tsx")) return ts.ScriptKind.TSX;
+  if (path.endsWith(".jsx")) return ts.ScriptKind.JSX;
+  if (path.endsWith(".js") || path.endsWith(".mjs") || path.endsWith(".cjs")) {
+    return ts.ScriptKind.JS;
+  }
+  return ts.ScriptKind.TS;
+}
+
 /** `path` is repo-relative and posix-separated, as the scopes are written. */
 export function importBoundaryViolations(source: string, path: string): ImportBoundaryViolation[] {
   const boundaries = boundariesFor(path);
   if (boundaries.length === 0) return [];
-  const parsed = ts.createSourceFile(path, source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS);
+  const parsed = ts.createSourceFile(
+    path,
+    source,
+    ts.ScriptTarget.ESNext,
+    true,
+    scriptKindForFile(path),
+  );
   const violations: ImportBoundaryViolation[] = [];
   for (const { text, node } of moduleSpecifiers(parsed)) {
     // One report per specifier, so a name caught by two boundaries is one
@@ -277,7 +292,7 @@ const SKIP_DIRECTORIES = new Set([
   ".sdk",
   "drizzle",
 ]);
-const SOURCE_FILE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
+const SOURCE_FILE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 
 function sourceFiles(directory: string, out: string[] = []): string[] {
   for (const entry of readdirSync(join(ROOT, directory), { withFileTypes: true })) {

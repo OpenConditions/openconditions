@@ -279,6 +279,61 @@ describe("check-dead-files", () => {
     ]);
   });
 
+  it("resolves local const string bindings in dynamic import() and require()", () => {
+    const root = createTempRepo();
+    writeFixtureFile(
+      root,
+      "packages/demo/package.json",
+      JSON.stringify({
+        name: "@demo/pkg",
+        exports: { ".": "./dist/index.js" },
+      }),
+    );
+    writeFixtureFile(
+      root,
+      "packages/demo/src/index.ts",
+      [
+        'const part = "./active.js";',
+        'const reqPart = "./required.js";',
+        "export const load = () => import(part);",
+        "export const loadReq = () => require(reqPart);",
+      ].join("\n"),
+    );
+    writeFixtureFile(root, "packages/demo/src/active.ts", "export const active = true;\n");
+    writeFixtureFile(root, "packages/demo/src/required.ts", "export const required = true;\n");
+
+    const report = checkDeadFiles(root);
+    expect(report.orphans).toEqual([]);
+  });
+
+  it("flags an unreachable src/worker.ts imported only by a test when a service declares explicit entrypoints", () => {
+    const root = createTempRepo();
+    writeFixtureFile(
+      root,
+      "services/svc/package.json",
+      JSON.stringify({
+        name: "@demo/svc",
+        main: "dist/main.js",
+      }),
+    );
+    writeFixtureFile(root, "services/svc/src/main.ts", "export const started = true;\n");
+    writeFixtureFile(root, "services/svc/src/worker.ts", "export const unusedWorker = true;\n");
+    writeFixtureFile(
+      root,
+      "services/svc/src/__tests__/worker.test.ts",
+      'import { unusedWorker } from "../worker.js";\nexport { unusedWorker };\n',
+    );
+
+    const report = checkDeadFiles(root);
+    expect(report.orphans).toEqual([
+      {
+        workspace: "services/svc",
+        packageName: "@demo/svc",
+        file: "services/svc/src/worker.ts",
+      },
+    ]);
+  });
+
   it("scans all workspaces across the current repository", () => {
     const report = checkDeadFiles();
     expect(report.workspaces).toBeGreaterThanOrEqual(35);

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { coreLog } from "../diagnostics/coreLog.js";
 import { createManagedScheduler } from "../server/scheduler.js";
 
 describe("ManagedScheduler", () => {
@@ -7,6 +8,7 @@ describe("ManagedScheduler", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
@@ -77,6 +79,7 @@ describe("ManagedScheduler", () => {
   });
 
   it("routes task rejections to onError without breaking subsequent ticks", async () => {
+    const errorSpy = vi.spyOn(coreLog, "error").mockImplementation(() => {});
     const scheduler = createManagedScheduler();
     const errors: unknown[] = [];
     let count = 0;
@@ -96,6 +99,45 @@ describe("ManagedScheduler", () => {
     await vi.advanceTimersByTimeAsync(200);
     expect(count).toBe(2);
     expect(errors).toHaveLength(1);
+    expect(errorSpy).not.toHaveBeenCalled();
     scheduler.close();
+  });
+
+  it("logs task failures via coreLog.error when onError is omitted in every() and after()", async () => {
+    const errorSpy = vi.spyOn(coreLog, "error").mockImplementation(() => {});
+    const scheduler = createManagedScheduler();
+    const periodicBoom = new Error("periodic failure");
+    const delayedBoom = new Error("delayed failure");
+    let periodicRuns = 0;
+
+    scheduler.every("sync", 100, async () => {
+      periodicRuns += 1;
+      if (periodicRuns === 1) throw periodicBoom;
+    });
+    scheduler.after("retry", 50, () => {
+      throw delayedBoom;
+    });
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(periodicRuns).toBe(2);
+    expect(errorSpy).toHaveBeenCalledTimes(2);
+    expect(errorSpy).toHaveBeenNthCalledWith(1, '[scheduler] task "retry" failed:', delayedBoom);
+    expect(errorSpy).toHaveBeenNthCalledWith(2, '[scheduler] task "sync" failed:', periodicBoom);
+    scheduler.close();
+  });
+
+  it("cancels queued after(0, ...) tasks on close() before they execute", async () => {
+    const scheduler = createManagedScheduler();
+    const calls: string[] = [];
+
+    scheduler.after("immediate-continuation", 0, () => {
+      calls.push("ran");
+    });
+
+    scheduler.close();
+    expect(scheduler.isClosed).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(100);
+    expect(calls).toEqual([]);
   });
 });

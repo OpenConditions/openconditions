@@ -221,35 +221,1235 @@
                 "properties": {
                   "report": {
                     "type": "object",
-                    "required": ["keyId", "claim", "signature"],
+                    "required": ["alg", "keyId", "claim", "signature"],
                     "properties": {
+                      "alg": {
+                        "type": "string",
+                        "const": "ES256",
+                        "description": "Signature algorithm; must be exactly `\"ES256\"` (ECDSA P-256 + SHA-256)."
+                      },
                       "keyId": {
                         "type": "string",
                         "minLength": 1,
                         "description": "RFC 7638 thumbprint of the signing reporter key."
                       },
-                      "claim": {
+                      "pubJwk": {
                         "type": "object",
-                        "required": ["v"],
+                        "required": ["kty", "crv", "x", "y"],
                         "properties": {
-                          "v": {
-                            "type": "integer",
-                            "const": 1,
-                            "description": "Signed claim version (1); other values answer 400 with `code: \"CLAIM_VERSION_UNSUPPORTED\"`."
-                          },
-                          "claimClass": {
+                          "kty": {
                             "type": "string",
-                            "enum": ["situation", "observation"],
-                            "description": "Record class of the claim (defaults to situation)."
+                            "const": "EC"
+                          },
+                          "crv": {
+                            "type": "string",
+                            "const": "P-256"
+                          },
+                          "x": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "y": {
+                            "type": "string",
+                            "minLength": 1
                           }
-                        }
+                        },
+                        "description": "EC P-256 public JWK (must not contain private key material `\"d\"`). Optional once cached by the server; if present, its RFC 7638 thumbprint must match `keyId`."
+                      },
+                      "claim": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "v",
+                              "claimClass",
+                              "kind",
+                              "type",
+                              "geometry",
+                              "fuzziness",
+                              "reportedAt",
+                              "nonce"
+                            ],
+                            "properties": {
+                              "v": {
+                                "type": "integer",
+                                "const": 1,
+                                "description": "Signed claim version (1); other values answer 400 with `code: \"CLAIM_VERSION_UNSUPPORTED\"`."
+                              },
+                              "claimClass": {
+                                "type": "string",
+                                "const": "situation",
+                                "description": "Discriminator selecting a situation claim (required; must be `\"situation\"`)."
+                              },
+                              "kind": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": "Registered crowd-reportable situation kind code."
+                              },
+                              "type": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": "Registered situation type belonging to `kind`."
+                              },
+                              "subtype": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": "Optional registered subtype belonging to `kind` and `type`."
+                              },
+                              "geometry": {
+                                "oneOf": [
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": ["type", "coordinates"],
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "const": "Point"
+                                      },
+                                      "coordinates": {
+                                        "type": "array",
+                                        "prefixItems": [
+                                          {
+                                            "type": "number",
+                                            "minimum": -180,
+                                            "maximum": 180
+                                          },
+                                          {
+                                            "type": "number",
+                                            "minimum": -90,
+                                            "maximum": 90
+                                          }
+                                        ],
+                                        "items": false,
+                                        "minItems": 2,
+                                        "maxItems": 2,
+                                        "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                      }
+                                    },
+                                    "description": "2D WGS84 GeoJSON Point."
+                                  },
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": ["type", "coordinates"],
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "const": "MultiPoint"
+                                      },
+                                      "coordinates": {
+                                        "type": "array",
+                                        "minItems": 1,
+                                        "items": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "number",
+                                              "minimum": -180,
+                                              "maximum": 180
+                                            },
+                                            {
+                                              "type": "number",
+                                              "minimum": -90,
+                                              "maximum": 90
+                                            }
+                                          ],
+                                          "items": false,
+                                          "minItems": 2,
+                                          "maxItems": 2,
+                                          "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": ["type", "coordinates"],
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "const": "LineString"
+                                      },
+                                      "coordinates": {
+                                        "type": "array",
+                                        "minItems": 2,
+                                        "items": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "number",
+                                              "minimum": -180,
+                                              "maximum": 180
+                                            },
+                                            {
+                                              "type": "number",
+                                              "minimum": -90,
+                                              "maximum": 90
+                                            }
+                                          ],
+                                          "items": false,
+                                          "minItems": 2,
+                                          "maxItems": 2,
+                                          "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": ["type", "coordinates"],
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "const": "MultiLineString"
+                                      },
+                                      "coordinates": {
+                                        "type": "array",
+                                        "minItems": 1,
+                                        "items": {
+                                          "type": "array",
+                                          "minItems": 2,
+                                          "items": {
+                                            "type": "array",
+                                            "prefixItems": [
+                                              {
+                                                "type": "number",
+                                                "minimum": -180,
+                                                "maximum": 180
+                                              },
+                                              {
+                                                "type": "number",
+                                                "minimum": -90,
+                                                "maximum": 90
+                                              }
+                                            ],
+                                            "items": false,
+                                            "minItems": 2,
+                                            "maxItems": 2,
+                                            "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": ["type", "coordinates"],
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "const": "Polygon"
+                                      },
+                                      "coordinates": {
+                                        "type": "array",
+                                        "minItems": 1,
+                                        "items": {
+                                          "type": "array",
+                                          "minItems": 4,
+                                          "items": {
+                                            "type": "array",
+                                            "prefixItems": [
+                                              {
+                                                "type": "number",
+                                                "minimum": -180,
+                                                "maximum": 180
+                                              },
+                                              {
+                                                "type": "number",
+                                                "minimum": -90,
+                                                "maximum": 90
+                                              }
+                                            ],
+                                            "items": false,
+                                            "minItems": 2,
+                                            "maxItems": 2,
+                                            "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                          },
+                                          "description": "Closed linear ring (first position equals last)."
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": ["type", "coordinates"],
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "const": "MultiPolygon"
+                                      },
+                                      "coordinates": {
+                                        "type": "array",
+                                        "minItems": 1,
+                                        "items": {
+                                          "type": "array",
+                                          "minItems": 1,
+                                          "items": {
+                                            "type": "array",
+                                            "minItems": 4,
+                                            "items": {
+                                              "type": "array",
+                                              "prefixItems": [
+                                                {
+                                                  "type": "number",
+                                                  "minimum": -180,
+                                                  "maximum": 180
+                                                },
+                                                {
+                                                  "type": "number",
+                                                  "minimum": -90,
+                                                  "maximum": 90
+                                                }
+                                              ],
+                                              "items": false,
+                                              "minItems": 2,
+                                              "maxItems": 2,
+                                              "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": ["type", "geometries"],
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "const": "GeometryCollection"
+                                      },
+                                      "geometries": {
+                                        "type": "array",
+                                        "items": {
+                                          "oneOf": [
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": false,
+                                              "required": ["type", "coordinates"],
+                                              "properties": {
+                                                "type": {
+                                                  "type": "string",
+                                                  "const": "Point"
+                                                },
+                                                "coordinates": {
+                                                  "type": "array",
+                                                  "prefixItems": [
+                                                    {
+                                                      "type": "number",
+                                                      "minimum": -180,
+                                                      "maximum": 180
+                                                    },
+                                                    {
+                                                      "type": "number",
+                                                      "minimum": -90,
+                                                      "maximum": 90
+                                                    }
+                                                  ],
+                                                  "items": false,
+                                                  "minItems": 2,
+                                                  "maxItems": 2,
+                                                  "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                }
+                                              },
+                                              "description": "2D WGS84 GeoJSON Point."
+                                            },
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": false,
+                                              "required": ["type", "coordinates"],
+                                              "properties": {
+                                                "type": {
+                                                  "type": "string",
+                                                  "const": "MultiPoint"
+                                                },
+                                                "coordinates": {
+                                                  "type": "array",
+                                                  "minItems": 1,
+                                                  "items": {
+                                                    "type": "array",
+                                                    "prefixItems": [
+                                                      {
+                                                        "type": "number",
+                                                        "minimum": -180,
+                                                        "maximum": 180
+                                                      },
+                                                      {
+                                                        "type": "number",
+                                                        "minimum": -90,
+                                                        "maximum": 90
+                                                      }
+                                                    ],
+                                                    "items": false,
+                                                    "minItems": 2,
+                                                    "maxItems": 2,
+                                                    "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                  }
+                                                }
+                                              }
+                                            },
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": false,
+                                              "required": ["type", "coordinates"],
+                                              "properties": {
+                                                "type": {
+                                                  "type": "string",
+                                                  "const": "LineString"
+                                                },
+                                                "coordinates": {
+                                                  "type": "array",
+                                                  "minItems": 2,
+                                                  "items": {
+                                                    "type": "array",
+                                                    "prefixItems": [
+                                                      {
+                                                        "type": "number",
+                                                        "minimum": -180,
+                                                        "maximum": 180
+                                                      },
+                                                      {
+                                                        "type": "number",
+                                                        "minimum": -90,
+                                                        "maximum": 90
+                                                      }
+                                                    ],
+                                                    "items": false,
+                                                    "minItems": 2,
+                                                    "maxItems": 2,
+                                                    "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                  }
+                                                }
+                                              }
+                                            },
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": false,
+                                              "required": ["type", "coordinates"],
+                                              "properties": {
+                                                "type": {
+                                                  "type": "string",
+                                                  "const": "MultiLineString"
+                                                },
+                                                "coordinates": {
+                                                  "type": "array",
+                                                  "minItems": 1,
+                                                  "items": {
+                                                    "type": "array",
+                                                    "minItems": 2,
+                                                    "items": {
+                                                      "type": "array",
+                                                      "prefixItems": [
+                                                        {
+                                                          "type": "number",
+                                                          "minimum": -180,
+                                                          "maximum": 180
+                                                        },
+                                                        {
+                                                          "type": "number",
+                                                          "minimum": -90,
+                                                          "maximum": 90
+                                                        }
+                                                      ],
+                                                      "items": false,
+                                                      "minItems": 2,
+                                                      "maxItems": 2,
+                                                      "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            },
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": false,
+                                              "required": ["type", "coordinates"],
+                                              "properties": {
+                                                "type": {
+                                                  "type": "string",
+                                                  "const": "Polygon"
+                                                },
+                                                "coordinates": {
+                                                  "type": "array",
+                                                  "minItems": 1,
+                                                  "items": {
+                                                    "type": "array",
+                                                    "minItems": 4,
+                                                    "items": {
+                                                      "type": "array",
+                                                      "prefixItems": [
+                                                        {
+                                                          "type": "number",
+                                                          "minimum": -180,
+                                                          "maximum": 180
+                                                        },
+                                                        {
+                                                          "type": "number",
+                                                          "minimum": -90,
+                                                          "maximum": 90
+                                                        }
+                                                      ],
+                                                      "items": false,
+                                                      "minItems": 2,
+                                                      "maxItems": 2,
+                                                      "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                    },
+                                                    "description": "Closed linear ring (first position equals last)."
+                                                  }
+                                                }
+                                              }
+                                            },
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": false,
+                                              "required": ["type", "coordinates"],
+                                              "properties": {
+                                                "type": {
+                                                  "type": "string",
+                                                  "const": "MultiPolygon"
+                                                },
+                                                "coordinates": {
+                                                  "type": "array",
+                                                  "minItems": 1,
+                                                  "items": {
+                                                    "type": "array",
+                                                    "minItems": 1,
+                                                    "items": {
+                                                      "type": "array",
+                                                      "minItems": 4,
+                                                      "items": {
+                                                        "type": "array",
+                                                        "prefixItems": [
+                                                          {
+                                                            "type": "number",
+                                                            "minimum": -180,
+                                                            "maximum": 180
+                                                          },
+                                                          {
+                                                            "type": "number",
+                                                            "minimum": -90,
+                                                            "maximum": 90
+                                                          }
+                                                        ],
+                                                        "items": false,
+                                                        "minItems": 2,
+                                                        "maxItems": 2,
+                                                        "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    }
+                                  }
+                                ],
+                                "description": "2D WGS84 GeoJSON geometry (Point, MultiPoint, LineString, MultiLineString, Polygon, MultiPolygon, or non-nested GeometryCollection)."
+                              },
+                              "fuzziness": {
+                                "type": "string",
+                                "enum": [
+                                  "exact",
+                                  "low_res",
+                                  "medium_res",
+                                  "end_unknown",
+                                  "start_unknown",
+                                  "extent_unknown"
+                                ],
+                                "description": "Spatial precision of the reported geometry."
+                              },
+                              "severityLevel": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 5,
+                                "description": "Optional severity level from 1 (lowest) to 5 (highest)."
+                              },
+                              "effects": {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": {
+                                  "type": "object"
+                                },
+                                "description": "Optional non-empty array of kernel `Effect` objects with unique `id` values."
+                              },
+                              "details": {
+                                "type": "object",
+                                "description": "Optional kind-specific details object validated against the registry's details schema for `kind`."
+                              },
+                              "text": {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": ["lang", "text"],
+                                  "properties": {
+                                    "lang": {
+                                      "type": "string",
+                                      "pattern": "^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$",
+                                      "description": "BCP 47 language tag."
+                                    },
+                                    "text": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "machine": {
+                                      "type": "boolean",
+                                      "const": true
+                                    }
+                                  }
+                                },
+                                "description": "Optional non-empty localized free-text entries."
+                              },
+                              "reportedAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "description": "ISO 8601 instant with explicit timezone offset (`Z` or `±hh:mm`) and seconds."
+                              },
+                              "nonce": {
+                                "type": "string",
+                                "minLength": 16,
+                                "maxLength": 64,
+                                "pattern": "^[A-Za-z0-9_-]{16,64}$",
+                                "description": "Anti-replay token: 16–64 URL-safe characters (`[A-Za-z0-9_-]`)."
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "v",
+                              "claimClass",
+                              "subject",
+                              "property",
+                              "result",
+                              "geometry",
+                              "reportedAt",
+                              "nonce"
+                            ],
+                            "properties": {
+                              "v": {
+                                "type": "integer",
+                                "const": 1,
+                                "description": "Signed claim version (1); other values answer 400 with `code: \"CLAIM_VERSION_UNSUPPORTED\"`."
+                              },
+                              "claimClass": {
+                                "type": "string",
+                                "const": "observation",
+                                "description": "Discriminator selecting an observation claim (required; must be `\"observation\"`)."
+                              },
+                              "subject": {
+                                "oneOf": [
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": ["featureId"],
+                                    "properties": {
+                                      "featureId": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "componentKey": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": ["location"],
+                                    "properties": {
+                                      "location": {
+                                        "type": "object",
+                                        "required": [
+                                          "geometry",
+                                          "extent",
+                                          "geometryOrigin",
+                                          "fuzziness"
+                                        ],
+                                        "properties": {
+                                          "geometry": {
+                                            "oneOf": [
+                                              {
+                                                "oneOf": [
+                                                  {
+                                                    "type": "object",
+                                                    "additionalProperties": false,
+                                                    "required": ["type", "coordinates"],
+                                                    "properties": {
+                                                      "type": {
+                                                        "type": "string",
+                                                        "const": "Point"
+                                                      },
+                                                      "coordinates": {
+                                                        "type": "array",
+                                                        "prefixItems": [
+                                                          {
+                                                            "type": "number",
+                                                            "minimum": -180,
+                                                            "maximum": 180
+                                                          },
+                                                          {
+                                                            "type": "number",
+                                                            "minimum": -90,
+                                                            "maximum": 90
+                                                          }
+                                                        ],
+                                                        "items": false,
+                                                        "minItems": 2,
+                                                        "maxItems": 2,
+                                                        "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                      }
+                                                    },
+                                                    "description": "2D WGS84 GeoJSON Point."
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "additionalProperties": false,
+                                                    "required": ["type", "coordinates"],
+                                                    "properties": {
+                                                      "type": {
+                                                        "type": "string",
+                                                        "const": "MultiPoint"
+                                                      },
+                                                      "coordinates": {
+                                                        "type": "array",
+                                                        "minItems": 1,
+                                                        "items": {
+                                                          "type": "array",
+                                                          "prefixItems": [
+                                                            {
+                                                              "type": "number",
+                                                              "minimum": -180,
+                                                              "maximum": 180
+                                                            },
+                                                            {
+                                                              "type": "number",
+                                                              "minimum": -90,
+                                                              "maximum": 90
+                                                            }
+                                                          ],
+                                                          "items": false,
+                                                          "minItems": 2,
+                                                          "maxItems": 2,
+                                                          "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                        }
+                                                      }
+                                                    }
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "additionalProperties": false,
+                                                    "required": ["type", "coordinates"],
+                                                    "properties": {
+                                                      "type": {
+                                                        "type": "string",
+                                                        "const": "LineString"
+                                                      },
+                                                      "coordinates": {
+                                                        "type": "array",
+                                                        "minItems": 2,
+                                                        "items": {
+                                                          "type": "array",
+                                                          "prefixItems": [
+                                                            {
+                                                              "type": "number",
+                                                              "minimum": -180,
+                                                              "maximum": 180
+                                                            },
+                                                            {
+                                                              "type": "number",
+                                                              "minimum": -90,
+                                                              "maximum": 90
+                                                            }
+                                                          ],
+                                                          "items": false,
+                                                          "minItems": 2,
+                                                          "maxItems": 2,
+                                                          "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                        }
+                                                      }
+                                                    }
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "additionalProperties": false,
+                                                    "required": ["type", "coordinates"],
+                                                    "properties": {
+                                                      "type": {
+                                                        "type": "string",
+                                                        "const": "MultiLineString"
+                                                      },
+                                                      "coordinates": {
+                                                        "type": "array",
+                                                        "minItems": 1,
+                                                        "items": {
+                                                          "type": "array",
+                                                          "minItems": 2,
+                                                          "items": {
+                                                            "type": "array",
+                                                            "prefixItems": [
+                                                              {
+                                                                "type": "number",
+                                                                "minimum": -180,
+                                                                "maximum": 180
+                                                              },
+                                                              {
+                                                                "type": "number",
+                                                                "minimum": -90,
+                                                                "maximum": 90
+                                                              }
+                                                            ],
+                                                            "items": false,
+                                                            "minItems": 2,
+                                                            "maxItems": 2,
+                                                            "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "additionalProperties": false,
+                                                    "required": ["type", "coordinates"],
+                                                    "properties": {
+                                                      "type": {
+                                                        "type": "string",
+                                                        "const": "Polygon"
+                                                      },
+                                                      "coordinates": {
+                                                        "type": "array",
+                                                        "minItems": 1,
+                                                        "items": {
+                                                          "type": "array",
+                                                          "minItems": 4,
+                                                          "items": {
+                                                            "type": "array",
+                                                            "prefixItems": [
+                                                              {
+                                                                "type": "number",
+                                                                "minimum": -180,
+                                                                "maximum": 180
+                                                              },
+                                                              {
+                                                                "type": "number",
+                                                                "minimum": -90,
+                                                                "maximum": 90
+                                                              }
+                                                            ],
+                                                            "items": false,
+                                                            "minItems": 2,
+                                                            "maxItems": 2,
+                                                            "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                          },
+                                                          "description": "Closed linear ring (first position equals last)."
+                                                        }
+                                                      }
+                                                    }
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "additionalProperties": false,
+                                                    "required": ["type", "coordinates"],
+                                                    "properties": {
+                                                      "type": {
+                                                        "type": "string",
+                                                        "const": "MultiPolygon"
+                                                      },
+                                                      "coordinates": {
+                                                        "type": "array",
+                                                        "minItems": 1,
+                                                        "items": {
+                                                          "type": "array",
+                                                          "minItems": 1,
+                                                          "items": {
+                                                            "type": "array",
+                                                            "minItems": 4,
+                                                            "items": {
+                                                              "type": "array",
+                                                              "prefixItems": [
+                                                                {
+                                                                  "type": "number",
+                                                                  "minimum": -180,
+                                                                  "maximum": 180
+                                                                },
+                                                                {
+                                                                  "type": "number",
+                                                                  "minimum": -90,
+                                                                  "maximum": 90
+                                                                }
+                                                              ],
+                                                              "items": false,
+                                                              "minItems": 2,
+                                                              "maxItems": 2,
+                                                              "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "additionalProperties": false,
+                                                    "required": ["type", "geometries"],
+                                                    "properties": {
+                                                      "type": {
+                                                        "type": "string",
+                                                        "const": "GeometryCollection"
+                                                      },
+                                                      "geometries": {
+                                                        "type": "array",
+                                                        "items": {
+                                                          "oneOf": [
+                                                            {
+                                                              "type": "object",
+                                                              "additionalProperties": false,
+                                                              "required": ["type", "coordinates"],
+                                                              "properties": {
+                                                                "type": {
+                                                                  "type": "string",
+                                                                  "const": "Point"
+                                                                },
+                                                                "coordinates": {
+                                                                  "type": "array",
+                                                                  "prefixItems": [
+                                                                    {
+                                                                      "type": "number",
+                                                                      "minimum": -180,
+                                                                      "maximum": 180
+                                                                    },
+                                                                    {
+                                                                      "type": "number",
+                                                                      "minimum": -90,
+                                                                      "maximum": 90
+                                                                    }
+                                                                  ],
+                                                                  "items": false,
+                                                                  "minItems": 2,
+                                                                  "maxItems": 2,
+                                                                  "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                                }
+                                                              },
+                                                              "description": "2D WGS84 GeoJSON Point."
+                                                            },
+                                                            {
+                                                              "type": "object",
+                                                              "additionalProperties": false,
+                                                              "required": ["type", "coordinates"],
+                                                              "properties": {
+                                                                "type": {
+                                                                  "type": "string",
+                                                                  "const": "MultiPoint"
+                                                                },
+                                                                "coordinates": {
+                                                                  "type": "array",
+                                                                  "minItems": 1,
+                                                                  "items": {
+                                                                    "type": "array",
+                                                                    "prefixItems": [
+                                                                      {
+                                                                        "type": "number",
+                                                                        "minimum": -180,
+                                                                        "maximum": 180
+                                                                      },
+                                                                      {
+                                                                        "type": "number",
+                                                                        "minimum": -90,
+                                                                        "maximum": 90
+                                                                      }
+                                                                    ],
+                                                                    "items": false,
+                                                                    "minItems": 2,
+                                                                    "maxItems": 2,
+                                                                    "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                                  }
+                                                                }
+                                                              }
+                                                            },
+                                                            {
+                                                              "type": "object",
+                                                              "additionalProperties": false,
+                                                              "required": ["type", "coordinates"],
+                                                              "properties": {
+                                                                "type": {
+                                                                  "type": "string",
+                                                                  "const": "LineString"
+                                                                },
+                                                                "coordinates": {
+                                                                  "type": "array",
+                                                                  "minItems": 2,
+                                                                  "items": {
+                                                                    "type": "array",
+                                                                    "prefixItems": [
+                                                                      {
+                                                                        "type": "number",
+                                                                        "minimum": -180,
+                                                                        "maximum": 180
+                                                                      },
+                                                                      {
+                                                                        "type": "number",
+                                                                        "minimum": -90,
+                                                                        "maximum": 90
+                                                                      }
+                                                                    ],
+                                                                    "items": false,
+                                                                    "minItems": 2,
+                                                                    "maxItems": 2,
+                                                                    "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                                  }
+                                                                }
+                                                              }
+                                                            },
+                                                            {
+                                                              "type": "object",
+                                                              "additionalProperties": false,
+                                                              "required": ["type", "coordinates"],
+                                                              "properties": {
+                                                                "type": {
+                                                                  "type": "string",
+                                                                  "const": "MultiLineString"
+                                                                },
+                                                                "coordinates": {
+                                                                  "type": "array",
+                                                                  "minItems": 1,
+                                                                  "items": {
+                                                                    "type": "array",
+                                                                    "minItems": 2,
+                                                                    "items": {
+                                                                      "type": "array",
+                                                                      "prefixItems": [
+                                                                        {
+                                                                          "type": "number",
+                                                                          "minimum": -180,
+                                                                          "maximum": 180
+                                                                        },
+                                                                        {
+                                                                          "type": "number",
+                                                                          "minimum": -90,
+                                                                          "maximum": 90
+                                                                        }
+                                                                      ],
+                                                                      "items": false,
+                                                                      "minItems": 2,
+                                                                      "maxItems": 2,
+                                                                      "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            },
+                                                            {
+                                                              "type": "object",
+                                                              "additionalProperties": false,
+                                                              "required": ["type", "coordinates"],
+                                                              "properties": {
+                                                                "type": {
+                                                                  "type": "string",
+                                                                  "const": "Polygon"
+                                                                },
+                                                                "coordinates": {
+                                                                  "type": "array",
+                                                                  "minItems": 1,
+                                                                  "items": {
+                                                                    "type": "array",
+                                                                    "minItems": 4,
+                                                                    "items": {
+                                                                      "type": "array",
+                                                                      "prefixItems": [
+                                                                        {
+                                                                          "type": "number",
+                                                                          "minimum": -180,
+                                                                          "maximum": 180
+                                                                        },
+                                                                        {
+                                                                          "type": "number",
+                                                                          "minimum": -90,
+                                                                          "maximum": 90
+                                                                        }
+                                                                      ],
+                                                                      "items": false,
+                                                                      "minItems": 2,
+                                                                      "maxItems": 2,
+                                                                      "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                                    },
+                                                                    "description": "Closed linear ring (first position equals last)."
+                                                                  }
+                                                                }
+                                                              }
+                                                            },
+                                                            {
+                                                              "type": "object",
+                                                              "additionalProperties": false,
+                                                              "required": ["type", "coordinates"],
+                                                              "properties": {
+                                                                "type": {
+                                                                  "type": "string",
+                                                                  "const": "MultiPolygon"
+                                                                },
+                                                                "coordinates": {
+                                                                  "type": "array",
+                                                                  "minItems": 1,
+                                                                  "items": {
+                                                                    "type": "array",
+                                                                    "minItems": 1,
+                                                                    "items": {
+                                                                      "type": "array",
+                                                                      "minItems": 4,
+                                                                      "items": {
+                                                                        "type": "array",
+                                                                        "prefixItems": [
+                                                                          {
+                                                                            "type": "number",
+                                                                            "minimum": -180,
+                                                                            "maximum": 180
+                                                                          },
+                                                                          {
+                                                                            "type": "number",
+                                                                            "minimum": -90,
+                                                                            "maximum": 90
+                                                                          }
+                                                                        ],
+                                                                        "items": false,
+                                                                        "minItems": 2,
+                                                                        "maxItems": 2,
+                                                                        "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          ]
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                ],
+                                                "description": "2D WGS84 GeoJSON geometry (Point, MultiPoint, LineString, MultiLineString, Polygon, MultiPolygon, or non-nested GeometryCollection)."
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "extent": {
+                                            "type": "string",
+                                            "enum": ["point", "linear", "area", "network", "none"]
+                                          },
+                                          "geometryOrigin": {
+                                            "type": "string",
+                                            "enum": [
+                                              "source",
+                                              "site_table",
+                                              "tmc_table",
+                                              "openlr_decoded",
+                                              "osm",
+                                              "crowd_device",
+                                              "derived",
+                                              "none"
+                                            ]
+                                          },
+                                          "fuzziness": {
+                                            "type": "string",
+                                            "enum": [
+                                              "exact",
+                                              "low_res",
+                                              "medium_res",
+                                              "end_unknown",
+                                              "start_unknown",
+                                              "extent_unknown"
+                                            ]
+                                          }
+                                        },
+                                        "description": "Kernel `LocationRef` naming the observed place (plus optional road, direction, lanes, linear, TMC, OpenLR, OSM, admin, address or external references)."
+                                      }
+                                    }
+                                  }
+                                ],
+                                "description": "Target of the observation: either a feature (with optional `componentKey`) or a `LocationRef` place, as allowed by `property`."
+                              },
+                              "property": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": "Registered crowd-reportable observation property code."
+                              },
+                              "qualifiers": {
+                                "type": "object",
+                                "description": "Optional property-specific qualifiers object validated against the registry."
+                              },
+                              "result": {
+                                "type": "object",
+                                "description": "Property-specific observation result object validated against the registry."
+                              },
+                              "geometry": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": ["type", "coordinates"],
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "const": "Point"
+                                  },
+                                  "coordinates": {
+                                    "type": "array",
+                                    "prefixItems": [
+                                      {
+                                        "type": "number",
+                                        "minimum": -180,
+                                        "maximum": 180
+                                      },
+                                      {
+                                        "type": "number",
+                                        "minimum": -90,
+                                        "maximum": 90
+                                      }
+                                    ],
+                                    "items": false,
+                                    "minItems": 2,
+                                    "maxItems": 2,
+                                    "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                                  }
+                                },
+                                "description": "2D WGS84 GeoJSON Point where the reporter stood when taking the reading."
+                              },
+                              "reportedAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "description": "ISO 8601 instant with explicit timezone offset (`Z` or `±hh:mm`) and seconds."
+                              },
+                              "nonce": {
+                                "type": "string",
+                                "minLength": 16,
+                                "maxLength": 64,
+                                "pattern": "^[A-Za-z0-9_-]{16,64}$",
+                                "description": "Anti-replay token: 16–64 URL-safe characters (`[A-Za-z0-9_-]`)."
+                              }
+                            }
+                          }
+                        ],
+                        "discriminator": {
+                          "propertyName": "claimClass"
+                        },
+                        "description": "Signed crowd claim (RFC 8785 canonical JSON, max 64 KiB). `claimClass` is required and selects either a `situation` or `observation` claim."
                       },
                       "signature": {
                         "type": "string",
-                        "minLength": 1
-                      },
-                      "pubJwk": {
-                        "type": "object"
+                        "minLength": 1,
+                        "description": "Base64url-encoded raw 64-byte low-S ES256 (`r||s`) signature over the RFC 8785 canonical bytes of `claim`."
                       }
                     }
                   },
@@ -367,20 +1567,55 @@
                 "properties": {
                   "subClaim": {
                     "type": "object",
-                    "required": ["v", "keyId", "nonce", "claimType", "subject", "signature"],
+                    "additionalProperties": false,
+                    "required": [
+                      "v",
+                      "alg",
+                      "keyId",
+                      "claimType",
+                      "subject",
+                      "reportedAt",
+                      "nonce",
+                      "signature"
+                    ],
                     "properties": {
                       "v": {
                         "type": "integer",
                         "const": 1,
                         "description": "Signed claim version (1); other values answer 400 with `code: \"CLAIM_VERSION_UNSUPPORTED\"`."
                       },
+                      "alg": {
+                        "type": "string",
+                        "const": "ES256",
+                        "description": "Signature algorithm; must be exactly `\"ES256\"` (ECDSA P-256 + SHA-256)."
+                      },
                       "keyId": {
                         "type": "string",
-                        "minLength": 1
+                        "minLength": 1,
+                        "description": "RFC 7638 thumbprint of the signing reporter key."
                       },
-                      "nonce": {
-                        "type": "string",
-                        "minLength": 1
+                      "pubJwk": {
+                        "type": "object",
+                        "required": ["kty", "crv", "x", "y"],
+                        "properties": {
+                          "kty": {
+                            "type": "string",
+                            "const": "EC"
+                          },
+                          "crv": {
+                            "type": "string",
+                            "const": "P-256"
+                          },
+                          "x": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "y": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "description": "EC P-256 public JWK (must not contain private key material `\"d\"`). Optional once cached by the server; if present, its RFC 7638 thumbprint must match `keyId`."
                       },
                       "claimType": {
                         "type": "string",
@@ -388,6 +1623,7 @@
                       },
                       "subject": {
                         "type": "object",
+                        "additionalProperties": false,
                         "required": ["class", "id"],
                         "properties": {
                           "class": {
@@ -399,23 +1635,65 @@
                             "minLength": 1
                           },
                           "componentKey": {
-                            "type": "string"
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "Optional component key (only valid when `subject.class` is `\"feature\"`)."
                           }
                         }
                       },
                       "reason": {
-                        "type": "string"
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000,
+                        "description": "Optional non-empty reason (at most 2000 characters), e.g. why a record is flagged."
                       },
                       "geometry": {
                         "type": "object",
-                        "description": "Optional WGS84 GeoJSON Point where the vote was made."
+                        "additionalProperties": false,
+                        "required": ["type", "coordinates"],
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "Point"
+                          },
+                          "coordinates": {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "number",
+                                "minimum": -180,
+                                "maximum": 180
+                              },
+                              {
+                                "type": "number",
+                                "minimum": -90,
+                                "maximum": 90
+                              }
+                            ],
+                            "items": false,
+                            "minItems": 2,
+                            "maxItems": 2,
+                            "description": "2D WGS84 coordinate pair `[longitude, latitude]`."
+                          }
+                        },
+                        "description": "Optional 2D WGS84 GeoJSON Point where the vote was made."
+                      },
+                      "reportedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "ISO 8601 instant with explicit timezone offset (`Z` or `±hh:mm`) and seconds."
+                      },
+                      "nonce": {
+                        "type": "string",
+                        "minLength": 16,
+                        "maxLength": 64,
+                        "pattern": "^[A-Za-z0-9_-]{16,64}$",
+                        "description": "Anti-replay token: 16–64 URL-safe characters (`[A-Za-z0-9_-]`)."
                       },
                       "signature": {
                         "type": "string",
-                        "minLength": 1
-                      },
-                      "pubJwk": {
-                        "type": "object"
+                        "minLength": 1,
+                        "description": "Base64url-encoded raw 64-byte low-S ES256 (`r||s`) signature over the RFC 8785 canonical bytes of the sub-claim body (excluding `alg`, `keyId`, `pubJwk` and `signature`)."
                       }
                     }
                   },

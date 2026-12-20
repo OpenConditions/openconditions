@@ -1,7 +1,17 @@
 import { readFileSync, writeFileSync } from "node:fs";
+import {
+  CLAIM_VERSION,
+  generateReporterKey,
+  type ObservationClaim,
+  signReport,
+  signSubClaim,
+} from "@openconditions/contrib-core";
+import { NONCE_PATTERN } from "@openconditions/model";
+import { productionRegistry } from "@openconditions/model-registry";
 import type { FastifyInstance, HTTPMethods } from "fastify";
 import type postgres from "postgres";
 import { describe, expect, it } from "vitest";
+import { createReportingGrant } from "../attester/grant.js";
 import { API_VERSION, CONTRIB_ROUTES, openApiDocument } from "../openapi.js";
 import { build } from "../server.js";
 
@@ -218,5 +228,267 @@ describe("contributions-api OpenAPI document", () => {
 
     const unblock = getOperation(doc, "DELETE", "/contrib/reviewer/blocklist/{keyId}");
     expect(unblock.parameters?.map((p) => `${p.in}:${p.name}`)).toEqual(["path:keyId"]);
+  });
+
+  it("documents mandatory ES256 envelope and claim/sub-claim schema constraints", () => {
+    const doc = openApiDocument();
+
+    const reports = getOperation(doc, "POST", "/contrib/reports");
+    const reportsSchema = reports.requestBody?.content["application/json"]?.schema as {
+      properties: {
+        report: {
+          required: string[];
+          properties: {
+            alg: Record<string, unknown>;
+            claim: {
+              oneOf: Array<{
+                additionalProperties: boolean;
+                required: string[];
+                properties: Record<string, Record<string, unknown>>;
+              }>;
+              discriminator: { propertyName: string };
+            };
+          };
+        };
+      };
+    };
+    const reportSchema = reportsSchema.properties.report;
+    expect(reportSchema.required).toEqual(
+      expect.arrayContaining(["alg", "keyId", "claim", "signature"]),
+    );
+    expect(reportSchema.properties.alg).toMatchObject({ type: "string", const: "ES256" });
+    expect(reportSchema.properties.claim.discriminator).toEqual({ propertyName: "claimClass" });
+    expect(reportSchema.properties.claim.oneOf).toHaveLength(2);
+
+    const [situationClaim, observationClaim] = reportSchema.properties.claim.oneOf;
+    expect(situationClaim?.additionalProperties).toBe(false);
+    expect(situationClaim?.properties["claimClass"]).toMatchObject({
+      type: "string",
+      const: "situation",
+    });
+    expect(situationClaim?.required).toEqual(
+      expect.arrayContaining([
+        "v",
+        "claimClass",
+        "kind",
+        "type",
+        "geometry",
+        "fuzziness",
+        "reportedAt",
+        "nonce",
+      ]),
+    );
+    expect(situationClaim?.properties["nonce"]).toMatchObject({
+      type: "string",
+      minLength: 16,
+      maxLength: 64,
+      pattern: NONCE_PATTERN.source,
+    });
+
+    expect(observationClaim?.additionalProperties).toBe(false);
+    expect(observationClaim?.properties["claimClass"]).toMatchObject({
+      type: "string",
+      const: "observation",
+    });
+    expect(observationClaim?.required).toEqual(
+      expect.arrayContaining([
+        "v",
+        "claimClass",
+        "subject",
+        "property",
+        "result",
+        "geometry",
+        "reportedAt",
+        "nonce",
+      ]),
+    );
+
+    const subClaimOp = getOperation(doc, "POST", "/contrib/reports/{class}/{id}/{action}");
+    const subClaimBodySchema = subClaimOp.requestBody?.content["application/json"]?.schema as {
+      properties: {
+        subClaim: {
+          additionalProperties: boolean;
+          required: string[];
+          properties: Record<string, Record<string, unknown>>;
+        };
+      };
+    };
+    const subClaimSchema = subClaimBodySchema.properties.subClaim;
+    expect(subClaimSchema.additionalProperties).toBe(false);
+    expect(subClaimSchema.required).toEqual(
+      expect.arrayContaining([
+        "v",
+        "alg",
+        "keyId",
+        "claimType",
+        "subject",
+        "reportedAt",
+        "nonce",
+        "signature",
+      ]),
+    );
+    expect(subClaimSchema.properties["alg"]).toMatchObject({ type: "string", const: "ES256" });
+    expect(subClaimSchema.properties["reportedAt"]).toMatchObject({
+      type: "string",
+      format: "date-time",
+    });
+    expect(subClaimSchema.properties["nonce"]).toMatchObject({
+      type: "string",
+      minLength: 16,
+      maxLength: 64,
+      pattern: NONCE_PATTERN.source,
+    });
+  });
+
+  it("runtime report and sub-claim validation agrees with the documented OpenAPI schemas", async () => {
+    const nowIso = "2026-01-01T00:00:00.000Z";
+    const registry = productionRegistry();
+    const grantSecret = new TextEncoder().encode(TEST_ENV["OPENCONDITIONS_GRANT_SECRET"]);
+    const key = await generateReporterKey();
+    const reportingGrant = await createReportingGrant(key.keyId, nowIso, grantSecret);
+
+    const app = await build({
+      sql: stubSql(),
+      registry,
+      env: TEST_ENV,
+      logger: false,
+      now: () => nowIso,
+    });
+
+    try {
+      const validSituationReport = await signReport(
+        registry,
+        {
+          v: CLAIM_VERSION,
+          claimClass: "situation",
+          kind: "incident",
+          type: "obstruction",
+          geometry: { type: "Point", coordinates: [8.4, 49.0] },
+          fuzziness: "exact",
+          reportedAt: nowIso,
+          nonce: "situation-nonce-01",
+        },
+        key,
+      );
+      const observationClaim: ObservationClaim = {
+        v: CLAIM_VERSION,
+        claimClass: "observation",
+        subject: { featureId: "oc:feature:de-bnetza:site-1", componentKey: "evse-1" },
+        property: "charging.evse_status",
+        result: { type: "category", value: "out_of_order", vocabulary: "evse_status" },
+        geometry: { type: "Point", coordinates: [8.40478, 49.00062] },
+        reportedAt: nowIso,
+        nonce: "observation-000001",
+      };
+      const validObservationReport = await signReport(registry, observationClaim, key);
+
+      // Valid signed situation and observation reports pass schema, envelope, and
+      // signature checks, reaching the post-verification enrollment check (403).
+      for (const report of [validSituationReport, validObservationReport]) {
+        const res = await app.inject({
+          method: "POST",
+          url: "/contrib/reports",
+          payload: { report, reportingGrant },
+        });
+        expect(res.statusCode).toBe(403);
+      }
+
+      // Missing `alg` is rejected with 400.
+      const { alg: _droppedReportAlg, ...reportWithoutAlg } = validSituationReport;
+      const missingAlgRes = await app.inject({
+        method: "POST",
+        url: "/contrib/reports",
+        payload: { report: reportWithoutAlg, reportingGrant },
+      });
+      expect(missingAlgRes.statusCode).toBe(400);
+      expect(missingAlgRes.json()).toMatchObject({ error: expect.stringContaining("alg") });
+
+      // Missing required claim fields (`claimClass`, `reportedAt`, `fuzziness`, `property`)
+      // are rejected with 400.
+      const { claimClass: _droppedClass, ...claimWithoutClass } = validSituationReport.claim;
+      const missingClaimClassRes = await app.inject({
+        method: "POST",
+        url: "/contrib/reports",
+        payload: {
+          report: { ...validSituationReport, claim: claimWithoutClass },
+          reportingGrant,
+        },
+      });
+      expect(missingClaimClassRes.statusCode).toBe(400);
+
+      const { reportedAt: _droppedReportAt, ...claimWithoutReportedAt } =
+        validSituationReport.claim;
+      const missingClaimReportedAtRes = await app.inject({
+        method: "POST",
+        url: "/contrib/reports",
+        payload: {
+          report: { ...validSituationReport, claim: claimWithoutReportedAt },
+          reportingGrant,
+        },
+      });
+      expect(missingClaimReportedAtRes.statusCode).toBe(400);
+
+      const { result: _droppedResult, ...obsWithoutResult } = observationClaim;
+      const missingObsResultRes = await app.inject({
+        method: "POST",
+        url: "/contrib/reports",
+        payload: {
+          report: { ...validObservationReport, claim: obsWithoutResult },
+          reportingGrant,
+        },
+      });
+      expect(missingObsResultRes.statusCode).toBe(400);
+
+      // Valid signed sub-claim passes schema, envelope, signature, and route checks (403).
+      const validSubClaim = await signSubClaim(
+        {
+          v: CLAIM_VERSION,
+          subject: { class: "situation", id: "oc:situation:test-1" },
+          claimType: "confirm",
+          reportedAt: nowIso,
+          nonce: "subclaim-nonce-001",
+        },
+        key,
+      );
+      const validSubRes = await app.inject({
+        method: "POST",
+        url: "/contrib/reports/situation/oc:situation:test-1/confirm",
+        payload: { subClaim: validSubClaim, reportingGrant },
+      });
+      expect(validSubRes.statusCode).toBe(403);
+
+      // Sub-claim missing `alg` is rejected with 400.
+      const { alg: _droppedSubAlg, ...subWithoutAlg } = validSubClaim;
+      const subMissingAlgRes = await app.inject({
+        method: "POST",
+        url: "/contrib/reports/situation/oc:situation:test-1/confirm",
+        payload: { subClaim: subWithoutAlg, reportingGrant },
+      });
+      expect(subMissingAlgRes.statusCode).toBe(400);
+      expect(subMissingAlgRes.json()).toMatchObject({ error: expect.stringContaining("alg") });
+
+      // Sub-claim missing `reportedAt` is rejected with 400.
+      const { reportedAt: _droppedSubReportedAt, ...subWithoutReportedAt } = validSubClaim;
+      const subMissingReportedAtRes = await app.inject({
+        method: "POST",
+        url: "/contrib/reports/situation/oc:situation:test-1/confirm",
+        payload: { subClaim: subWithoutReportedAt, reportingGrant },
+      });
+      expect(subMissingReportedAtRes.statusCode).toBe(400);
+      expect(subMissingReportedAtRes.json()).toMatchObject({
+        error: expect.stringContaining("reportedAt"),
+      });
+
+      // Sub-claim with too-short `nonce` (< 16 chars) is rejected with 400.
+      const subShortNonceRes = await app.inject({
+        method: "POST",
+        url: "/contrib/reports/situation/oc:situation:test-1/confirm",
+        payload: { subClaim: { ...validSubClaim, nonce: "too-short" }, reportingGrant },
+      });
+      expect(subShortNonceRes.statusCode).toBe(400);
+      expect(subShortNonceRes.json()).toMatchObject({ error: expect.stringContaining("nonce") });
+    } finally {
+      await app.close();
+    }
   });
 });

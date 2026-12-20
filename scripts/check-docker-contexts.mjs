@@ -5,6 +5,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -149,15 +150,58 @@ function snapshot(repo, sha, dest, scratch) {
   if (inventory(dest).length !== tree.length)
     throw new Error("incomplete or malformed Git archive (export-ignore is unsupported)");
 }
-function producer(root) {
+const PRODUCER_SCRIPT = "scripts/qualify-container-images.py";
+const PRODUCER_HELPER_DIR = "scripts/lib/container_images";
+const PRODUCER_MANIFEST_SHA256 = "b230c28bba1c8d4398b1566f064b22fe48e35f21d0a2547e7a45267a73b50272";
+
+function regularDirInventory(root, dirPrefix, { allowMissing = false } = {}) {
+  const safePrefix = safePath(dirPrefix);
+  const segments = safePrefix.split("/");
+  for (let i = 1; i <= segments.length; i += 1) {
+    const current = segments.slice(0, i).join("/");
+    let stat;
+    try {
+      stat = lstatSync(join(root, current));
+    } catch (error) {
+      if (allowMissing && error.code === "ENOENT") return [];
+      throw error;
+    }
+    if (!stat.isDirectory()) throw new Error(`expected regular directory: ${current}`);
+  }
+  const walk = (prefix) => {
+    const result = [];
+    for (const entry of readdirSync(join(root, prefix), { withFileTypes: true }).sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    )) {
+      const path = safePath(`${prefix}/${entry.name}`);
+      if (entry.isDirectory()) result.push(...walk(path));
+      else if (entry.isFile()) {
+        const f = regular(join(root, path));
+        result.push({ path, mode: f.mode, sha256: sha256(f.bytes) });
+      } else throw new Error(`expected only regular files/directories under ${safePrefix}`);
+    }
+    return result;
+  };
+  return walk(safePrefix).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+export function producerManifestSha256(root) {
+  const script = regular(join(root, PRODUCER_SCRIPT));
+  const helpers = regularDirInventory(root, PRODUCER_HELPER_DIR);
+  if (!helpers.length) throw new Error(`missing producer helpers under ${PRODUCER_HELPER_DIR}`);
+  const entries = [
+    { path: PRODUCER_SCRIPT, mode: script.mode, sha256: sha256(script.bytes) },
+    ...helpers,
+  ].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return sha256(JSON.stringify(entries));
+}
+export function producer(root) {
   const doc = parseDocument(regular(join(root, ".github/workflows/ci.yml")).bytes.toString());
   if (doc.errors.length) throw new Error("invalid CI producer contract");
   const job = doc.toJS().jobs?.["build-images"];
   const step = job?.steps?.filter((s) => s.name === "Build, smoke, scan and bind image evidence");
-  // A changed Python producer needs a fresh review of these context/recipe facts.
+  // A changed Python producer or helper needs a fresh review of these context/recipe facts.
   if (
-    sha256(regular(join(root, "scripts/qualify-container-images.py")).bytes) !==
-      "abfb187a68aea9005d9758bec72314ab7a011f9abdd433ed4c36f0721f3adf0d" ||
+    producerManifestSha256(root) !== PRODUCER_MANIFEST_SHA256 ||
     JSON.stringify(job?.strategy?.matrix) !==
       JSON.stringify({ image: images.map((i) => i.image) }) ||
     step?.length !== 1 ||
@@ -173,14 +217,19 @@ function selectedIgnore(root, image) {
     ? specific
     : `${image.context === "." ? "" : `${image.context}/`}.dockerignore`;
 }
-function controls(a, b) {
-  const paths = new Set([".github/workflows/ci.yml", "scripts/qualify-container-images.py"]);
+export function controls(a, b) {
+  const paths = new Set([".github/workflows/ci.yml", PRODUCER_SCRIPT]);
   for (const image of images) {
     paths.add(image.recipe);
     paths.add(`${image.recipe}.dockerignore`);
     paths.add(`${image.context === "." ? "" : `${image.context}/`}.dockerignore`);
   }
-  for (const path of paths) {
+  for (const entry of [
+    ...regularDirInventory(a, PRODUCER_HELPER_DIR, { allowMissing: true }),
+    ...regularDirInventory(b, PRODUCER_HELPER_DIR, { allowMissing: true }),
+  ])
+    paths.add(entry.path);
+  for (const path of [...paths].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0))) {
     const left = optional(join(a, path));
     const right = optional(join(b, path));
     if (

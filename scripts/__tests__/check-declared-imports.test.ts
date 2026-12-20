@@ -18,8 +18,96 @@ describe("check-declared-imports", () => {
     expect(packageNameOf("./local.js")).toBeNull();
     expect(packageNameOf("node:fs")).toBeNull();
     expect(packageNameOf("fs")).toBeNull();
+    expect(packageNameOf("node:test")).toBeNull();
+    expect(packageNameOf("node:sqlite")).toBeNull();
+    expect(packageNameOf("test")).toBe("test");
+    expect(packageNameOf("sqlite")).toBe("sqlite");
     expect(packageNameOf("zod/v4")).toBe("zod");
     expect(packageNameOf("@openconditions/core/server")).toBe("@openconditions/core");
+  });
+
+  it("rejects bare node:-only module names like test/sqlite and tracks createRequire calls", () => {
+    const root = mkdtempSync(join(tmpdir(), "oc-declared-creq-"));
+    dirs.push(root);
+    const pkgDir = join(root, "packages", "demo");
+    mkdirSync(join(pkgDir, "src"), { recursive: true });
+    writeFileSync(
+      join(pkgDir, "package.json"),
+      JSON.stringify({
+        name: "@openconditions/demo",
+        dependencies: {},
+      }),
+    );
+    writeFileSync(
+      join(pkgDir, "src", "index.ts"),
+      [
+        'import { createRequire } from "node:module";',
+        'import { createRequire as cr } from "node:module";',
+        'import * as mod from "node:module";',
+        'import bareTest from "test";',
+        'import bareSqlite from "sqlite";',
+        "const req = createRequire(import.meta.url);",
+        'const a = req("phantom");',
+        "const aliasedReq = cr(import.meta.url);",
+        'const b = aliasedReq("phantom-aliased");',
+        "const nsReq = mod.createRequire(import.meta.url);",
+        'const c = nsReq("phantom-ns");',
+        'const d = mod.createRequire(import.meta.url)("phantom-inline");',
+        "export { bareTest, bareSqlite, a, b, c, d };",
+      ].join("\n"),
+    );
+
+    const violations = checkPackageDeclaredImports(pkgDir, root);
+    expect(violations).toEqual([
+      {
+        packageName: "@openconditions/demo",
+        file: "packages/demo/src/index.ts",
+        line: 4,
+        specifier: "test",
+        packageSpec: "test",
+        scope: "runtime",
+      },
+      {
+        packageName: "@openconditions/demo",
+        file: "packages/demo/src/index.ts",
+        line: 5,
+        specifier: "sqlite",
+        packageSpec: "sqlite",
+        scope: "runtime",
+      },
+      {
+        packageName: "@openconditions/demo",
+        file: "packages/demo/src/index.ts",
+        line: 7,
+        specifier: "phantom",
+        packageSpec: "phantom",
+        scope: "runtime",
+      },
+      {
+        packageName: "@openconditions/demo",
+        file: "packages/demo/src/index.ts",
+        line: 9,
+        specifier: "phantom-aliased",
+        packageSpec: "phantom-aliased",
+        scope: "runtime",
+      },
+      {
+        packageName: "@openconditions/demo",
+        file: "packages/demo/src/index.ts",
+        line: 11,
+        specifier: "phantom-ns",
+        packageSpec: "phantom-ns",
+        scope: "runtime",
+      },
+      {
+        packageName: "@openconditions/demo",
+        file: "packages/demo/src/index.ts",
+        line: 12,
+        specifier: "phantom-inline",
+        packageSpec: "phantom-inline",
+        scope: "runtime",
+      },
+    ]);
   });
 
   it("flags undeclared runtime imports while allowing declared deps, self-imports, and @types for type-only imports", () => {
