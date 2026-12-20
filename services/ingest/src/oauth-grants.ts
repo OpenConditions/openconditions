@@ -17,15 +17,17 @@ export function grantLoginHint(key: string): string {
   return `log in with "node dist/feed-auth.js login ${key}" in the ingest container (see feeds/credentials.jsonc)`;
 }
 
-/** The grants' table and the secrets it stores sealed. */
-export const OAUTH_GRANT_SECRETS: SecretTable = {
+const OAUTH_GRANT_TABLE: SecretTable = {
   table: "oauth_grant",
   rowKey: "grant_key",
   columns: ["refresh_token", "access_token"],
 };
 
+/** The grants' table and the secrets it stores sealed. */
+export const OAUTH_GRANT_SECRETS: SecretTable = OAUTH_GRANT_TABLE;
+
 const place = (column: string, key: string): SecretPlace => ({
-  table: OAUTH_GRANT_SECRETS.table,
+  table: OAUTH_GRANT_TABLE.table,
   column,
   row: key,
 });
@@ -123,5 +125,5 @@ export function createOAuthGrants(
  * naming the grant.
  */
 export function assertGrantsOpen(sql: postgres.Sql, secrets: SecretsKey): Promise<void> {
-  return assertStoredSecretsOpen(sql, secrets, OAUTH_GRANT_SECRETS);
+  return assertStoredSecretsOpen(sql, secrets, OAUTH_GRANT_TABLE);
 }
