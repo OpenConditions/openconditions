@@ -59,7 +59,7 @@
     "/.well-known/openconditions/actor.json": {
       "get": {
         "operationId": "getActorDocument",
-        "summary": "Public self-describing Actor document for this instance: W3C Multikey public keys (with rotation endorsements, never private key material), peer endpoint URLs, coverage, licence, trust tier and build-derived capabilities.",
+        "summary": "Public self-describing Actor document for this instance: instance ID, W3C Multikey public keys (with rotation endorsements, never private key material), peer endpoint URLs, coverage, licence, trust tier and build-derived capabilities.",
         "security": [{}],
         "responses": {
           "200": {

@@ -12,7 +12,7 @@ Federation has no production deployment yet and no peers, so version 0.3 makes n
 
 ## 2. Discovery
 
-Every instance has a base URL (`baseUrl`, the public origin peers reach it at). Two documents are served without authentication:
+Every instance has a base URL (`baseUrl`, the public HTTP(S) URL peers reach it at, including any path prefix). Two documents are served without authentication:
 
 | Path                                     | Content                                 |
 | ---------------------------------------- | --------------------------------------- |
@@ -26,6 +26,7 @@ Neither document is signed. A peer trusts an actor document only through the key
 | Field                   | Type             | Meaning                                                                                                                     |
 | ----------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `id`                    | string           | `<baseUrl>/.well-known/openconditions/actor.json`. A peer's pin names this URL; a document with another `id` fails the pin. |
+| `instanceId`            | string           | The instance ID its records carry. Older 0.3 documents can omit it.                                                         |
 | `type`                  | array            | Always `["Service", "MobilityCommonsInstance"]`.                                                                            |
 | `operator`              | string           | Who runs the instance.                                                                                                      |
 | `jurisdiction`          | string           | Where the operator is established.                                                                                          |
@@ -77,7 +78,7 @@ Negotiation: a receiver fetches the actor document at boot and hourly, checks it
 
 ## 3. Trust
 
-Trust between instances is a bilateral pin: each operator configures the other's `instanceId`, `actorUrl`, `trustTier` and at least one publicKeyMultibase (`pinnedKeys`), exchanged out of band. A request or response is attributed to a peer only when it is signed (§4) under a key trusted for that peer. A key is pinned for at most one peer.
+Trust between instances is a bilateral pin: each operator configures the other's `instanceId`, `actorUrl`, `trustTier` and at least one publicKeyMultibase (`pinnedKeys`), exchanged out of band. A request or response is attributed to a peer only when it is signed (§4) under a key trusted for that peer. A key is pinned for at most one peer. A receiver MUST reject an advertised `instanceId` that disagrees with the pin, even when the actor URL and key match. Discovery is unsigned and cannot supply or change a pin. When an older actor omits the field, verify the instance ID out of band. Never derive it from a hostname.
 
 The tier is the receiving operator's, from its pin; nothing a peer sends changes it. It decides how far back the journal is served live and the peer's rate budget:
 
@@ -125,7 +126,7 @@ A component with parameters does not stand in for the same component without the
 
 ### Target URI
 
-The `@target-uri` a request is signed and verified with is the receiver's configured `baseUrl` followed by the path and query of the request, never the `Host` the request arrived with, so proxies may rewrite the host but not the path or query. A client builds the URL of a peer's route from the peer's pinned `actorUrl`: the URL with `/.well-known/openconditions/actor.json` removed from its end (or, when it does not end so, its origin), followed by the route's path. A webhook's `inboxUrl` MUST therefore be the subscriber's `<baseUrl>/peer/inbox`, since that is what the subscriber verifies the push against.
+The `@target-uri` a request is signed and verified with is the receiver's configured `baseUrl` followed by the path and query of the request, never the `Host` the request arrived with, so proxies may rewrite the host. The reference service removes trailing slashes from the base at configuration time and rejects credentials, queries and fragments. For a base of `https://publisher.example/conditions/`, the signed target is `https://publisher.example/conditions/peer/outbox`. The proxy strips only `/conditions` and forwards `/peer/outbox` with the original query. A client builds the URL of a peer's route from the peer's pinned `actorUrl`: the URL with `/.well-known/openconditions/actor.json` removed from its end (or, when it does not end so, its origin), followed by the route's path. A webhook's `inboxUrl` MUST therefore be the subscriber's `<baseUrl>/peer/inbox`, since that is what the subscriber verifies the push against.
 
 ### Time and replay
 
@@ -432,7 +433,7 @@ A peer the operator blocked is answered `403` with `{ "error": "peer is blocked"
 
 ## 10. Versioning
 
-The protocol version is negotiated through `capabilities.protocolVersion` and `protocolVersions` (§2). The reference service warns its operator at boot when the configured actor does not offer `0.3`, but starts all the same. A subscriber compares its copies with a peer's state (§6) only when the version negotiated with it is 0.3 or later.
+The protocol version is negotiated through `capabilities.protocolVersion` and `protocolVersions` (§2). The reference build advertises only `0.3` and refuses a conflicting operator declaration at startup. Peers can advertise a version set. A subscriber compares its copies with a peer's state (§6) only when the version negotiated with it is 0.3 or later.
 
 Record schemas are versioned separately, `<key>@<major>.<minor>`, and negotiated per schema (§2, §6): the same major is compatible, a newer minor's unknown fields are dropped, another major is not exchanged, and instances on different `kernel` majors exchange nothing.
 
@@ -444,6 +445,7 @@ The vectors are JSON files in [`packages/federation/src/__tests__/vectors/`](../
 
 | File                  | Content                                                                                                                                                                                                                                                                                                                                     |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `actor.json`          | Operator configuration, bilateral pin and public actor document for an instance under a path prefix.                                                                                                                                                                                                                                        |
 | `signing.json`        | A signed `GET` of the outbox and the signed page answering it, bound to it: the key (the RFC 9421 Appendix B.1.4 `test-key-ed25519`, a published test key), fixed `created`, `expires` and nonces, the signature bases and the exact header values. Ed25519 is deterministic, so an implementation reproduces the signatures byte for byte. |
 | `content-digest.json` | `Content-Digest` values of given bodies.                                                                                                                                                                                                                                                                                                    |
 | `multibase.json`      | The publicKeyMultibase of the test key.                                                                                                                                                                                                                                                                                                     |

@@ -339,7 +339,7 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
     path: ACTOR_WELL_KNOWN_PATH,
     operationId: "getActorDocument",
     summary:
-      "Public self-describing Actor document for this instance: W3C Multikey public keys (with rotation endorsements, never private key material), peer endpoint URLs, coverage, licence, trust tier and build-derived capabilities.",
+      "Public self-describing Actor document for this instance: instance ID, W3C Multikey public keys (with rotation endorsements, never private key material), peer endpoint URLs, coverage, licence, trust tier and build-derived capabilities.",
     security: PUBLIC_SECURITY,
     responses: {
       "200": {

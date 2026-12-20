@@ -37,7 +37,6 @@ const CONFIG: ActorConfig = {
   license: "ODbL-1.0",
   trustTier: 1,
   capabilities: {
-    protocolVersion: "0.1",
     convergenceBound: 300,
   },
 };
@@ -69,9 +68,36 @@ describe("a peer's capabilities", () => {
     expect(await peerVersionsFromActor(actor, peer(), local)).toEqual({
       ok: true,
       schemaVersions: versions,
-      protocolVersion: "0.1",
+      protocolVersion: "0.3",
       deliveryModes: ["pull", "webhook", "sse"],
       keys: new Map([[key.keyId, key.keyId]]),
+    });
+  });
+
+  it("checks the pinned instance independently of its URL and key before storing capabilities", async () => {
+    const actor = buildActorDocument(CONFIG, [key], versions);
+    const wrong = { ...peer(), instanceId: "wrong.example" };
+    const result = await refreshPeerCapabilities(sql, wrong, {
+      local,
+      fetchImpl: serving(actor),
+      now: NOW,
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/instanceId.*wrong.example/),
+    });
+    expect(await loadPeerProtocolVersion(sql, wrong.instanceId)).toBeUndefined();
+    const newer = {
+      ...actor,
+      capabilities: {
+        ...actor.capabilities,
+        protocolVersion: "0.4",
+        protocolVersions: ["0.3", "0.4"],
+      },
+    };
+    expect(await peerVersionsFromActor(newer, peer(), local)).toMatchObject({
+      ok: true,
+      protocolVersion: "0.3",
     });
   });
 
@@ -109,7 +135,7 @@ describe("a peer's capabilities", () => {
     await refreshPeerCapabilities(sql, peer(), { local, fetchImpl: serving(actor), now: NOW });
     expect(await loadPeerVersions(sql, "peer.example.net")).toEqual(versions);
     // With the protocol version the two negotiated, which says what routes the peer serves.
-    expect(await loadPeerProtocolVersion(sql, "peer.example.net")).toBe("0.1");
+    expect(await loadPeerProtocolVersion(sql, "peer.example.net")).toBe("0.3");
 
     const down = (async () => new Response("", { status: 503 })) as typeof fetch;
     expect(

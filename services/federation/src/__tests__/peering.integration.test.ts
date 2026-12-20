@@ -72,7 +72,6 @@ const actor = (instanceId: string) => ({
   license: "ODbL-1.0",
   trustTier: 1,
   capabilities: {
-    protocolVersion: "0.1",
     convergenceBound: 300,
   },
 });
