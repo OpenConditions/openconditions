@@ -1337,6 +1337,9 @@ importers:
       postgres:
         specifier: ^3.4.9
         version: 3.4.9(patch_hash=f166baacad93fb94d0375f423cf9d25a8eda7963bf438669d4a1e5a1ffb4d0a8)
+      undici:
+        specifier: ^8.12.3
+        version: 8.13.1
     devDependencies:
       '@openconditions/test-database':
         specifier: workspace:*

@@ -1,0 +1,44 @@
+import { spawnSync } from "node:child_process";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const serviceDir = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+const SUBPATHS = [
+  "dist/contrib.js",
+  "dist/federation/inbox.js",
+  "dist/federation/tombstone.js",
+] as const;
+
+describe("contributions-api ESM bundle smoke", () => {
+  it.each(SUBPATHS)("imports %s cleanly in a fresh Node ESM process", (relPath) => {
+    const entryUrl = pathToFileURL(resolve(serviceDir, relPath)).href;
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const mod = await import(${JSON.stringify(entryUrl)}); if (!mod || Object.keys(mod).length === 0) throw new Error("empty module");`,
+      ],
+      { cwd: serviceDir, encoding: "utf8" },
+    );
+    expect(result.status, result.stderr || result.stdout).toBe(0);
+  });
+
+  it("loads dist/main.js without module/dynamic-require crashes", () => {
+    const mainPath = resolve(serviceDir, "dist/main.js");
+    // Run with an empty environment so main.js executes its full ESM import graph
+    // and exits on missing required configuration (never on an import/bundling crash).
+    const result = spawnSync(process.execPath, [mainPath], {
+      cwd: serviceDir,
+      encoding: "utf8",
+      env: { PATH: process.env.PATH ?? "" },
+    });
+    expect(result.status, result.stderr || result.stdout).toBe(1);
+    expect(result.stderr).toContain("DATABASE_URL is required");
+    expect(result.stderr).not.toContain("Dynamic require");
+    expect(result.stderr).not.toContain("ERR_MODULE_NOT_FOUND");
+    expect(result.stderr).not.toContain("SyntaxError");
+  });
+});

@@ -39,6 +39,12 @@
       // Pinned explicitly alongside @divviup/prio3 and kept external in tsup.config.ts.
       "ignoreDependencies": ["@divviup/vdaf"]
     },
+    "services/contributions-api": {
+      // Transitive dependency of bundled @openconditions/ingest-framework (noExternal);
+      // kept as a direct production dependency so tsup externalizes CommonJS undici
+      // instead of inlining it into the ESM bundle and Docker installs it at runtime.
+      "ignoreDependencies": ["undici"]
+    },
     "services/ingest": {
       "entry": [
         // Documented manual benchmark script (`docs/public-stream-reconnect.md`).

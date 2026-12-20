@@ -686,6 +686,26 @@ describe("fetchEndpoint each walking links", () => {
     ).rejects.toThrow(/URLs/);
   });
 
+  it("rejects sparse eachSourceUrls or sparse eachSource arrays in a directory walk", async () => {
+    const sparseUrls = new Array<string>(1);
+    await expect(
+      fetchEndpoint(walkFeed(), "alerts", datamart(new Map()).fn, {
+        state: createFetchState(),
+        eachSource: [Buffer.from(listing("day.txt"))],
+        eachSourceUrls: sparseUrls,
+      }),
+    ).rejects.toThrow(/missing index payload or URL at index 0/);
+
+    const sparseBuffers = new Array<Buffer>(1);
+    await expect(
+      fetchEndpoint(walkFeed(), "alerts", datamart(new Map()).fn, {
+        state: createFetchState(),
+        eachSource: sparseBuffers,
+        eachSourceUrls: [DAY],
+      }),
+    ).rejects.toThrow(/missing index payload or URL at index 0/);
+  });
+
   it("the source of a walk may answer with a listing page, and yields its URLs", async () => {
     const tree = capturedTree();
     const up = datamart(tree);

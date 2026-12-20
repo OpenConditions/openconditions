@@ -36,7 +36,8 @@
     "@openconditions/model-registry": "workspace:*",
     "@openconditions/storage": "workspace:*",
     "fastify": "^5.12.7",
-    "postgres": "^3.4.9"
+    "postgres": "^3.4.9",
+    "undici": "^8.12.3"
   },
   "devDependencies": {
     "@openconditions/test-database": "workspace:*",

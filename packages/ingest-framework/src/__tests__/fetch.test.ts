@@ -1223,3 +1223,39 @@ it("keeps the transport policy scoped to CMS", async () => {
   );
   expect(result.status).toBe("fetched");
 });
+
+describe("fetchEndpoint — sparse URL rejection", () => {
+  it("rejects sparse URL arrays on ordinary multi-URL fetches before issuing requests", async () => {
+    const urls = new Array<string>(2);
+    urls[0] = "https://example.test/a";
+    const calls: string[] = [];
+    const fetchFn = (async (input: string | URL | Request) => {
+      calls.push(String(input));
+      return new Response("ok", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    await expect(
+      fetchEndpoint(makeFeed("sparse-ordinary", { urls }), "main", fetchFn, {
+        state: createFetchState(),
+      }),
+    ).rejects.toThrow(/missing URL at index 1/);
+    expect(calls).toEqual([]);
+  });
+
+  it("rejects sparse URL arrays on tolerant multi-URL fetches before issuing requests", async () => {
+    const urls = new Array<string>(2);
+    urls[0] = "https://example.test/a";
+    const calls: string[] = [];
+    const fetchFn = (async (input: string | URL | Request) => {
+      calls.push(String(input));
+      return new Response("ok", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    await expect(
+      fetchEndpoint(makeFeed("sparse-tolerant", { urls, fanout: "tolerant" }), "main", fetchFn, {
+        state: createFetchState(),
+      }),
+    ).rejects.toThrow(/missing URL at index 1/);
+    expect(calls).toEqual([]);
+  });
+});

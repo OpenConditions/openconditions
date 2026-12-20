@@ -3,6 +3,7 @@ import type { Env } from "./catalog/credentials.js";
 import { eachItemPath, resolveEachUrl } from "./catalog/templates.js";
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
 import {
+  assertDenseUrls,
   FANOUT_CONCURRENCY,
   fetchErrorText,
   fetchOne,
@@ -88,6 +89,7 @@ async function fetchSlots(
   slots: ({ buffer: Buffer; payload: PayloadDigest } | undefined)[];
   failures: number;
 }> {
+  assertDenseUrls(urls);
   const slots = new Array<{ buffer: Buffer; payload: PayloadDigest } | undefined>(urls.length);
   let failures = 0;
   let cursor = 0;
@@ -99,7 +101,9 @@ async function fetchSlots(
     while (!stopped && cursor < urls.length) {
       const i = cursor++;
       const url = urls[i];
-      if (url === undefined) break;
+      if (url === undefined) {
+        throw new Error(`missing URL at index ${i}`);
+      }
       try {
         const { buffer, payload } = await fetchOne(url, fetchFn, init, undefined, false, redact);
         if (!html && looksLikeHtml(buffer)) {
@@ -407,10 +411,18 @@ export async function fetchEndpointEach(
     if (sourceUrls === undefined || sourceUrls.length !== opts.eachSource.length) {
       throw new Error(`each: no URLs for the ${each.role} payloads to walk from`);
     }
-    const sources = opts.eachSource.flatMap((buffer, i) => {
+    const sources: { buffer: Buffer; url: string }[] = [];
+    for (let i = 0; i < opts.eachSource.length; i++) {
+      if (!(i in opts.eachSource) || !(i in sourceUrls)) {
+        throw new Error(`each: missing ${each.role} payload or URL at index ${i}`);
+      }
+      const buffer = opts.eachSource[i];
       const url = sourceUrls[i];
-      return url !== undefined ? [{ buffer, url }] : [];
-    });
+      if (buffer === undefined || url === undefined) {
+        throw new Error(`each: missing ${each.role} payload or URL at index ${i}`);
+      }
+      sources.push({ buffer, url });
+    }
     return fanoutResult(
       await fetchWalk(
         each.links,

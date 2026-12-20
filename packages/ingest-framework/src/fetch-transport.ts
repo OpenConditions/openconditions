@@ -351,6 +351,18 @@ export function followedInit(
  * below the ratio threshold below. Not built here: it depends on that
  * in-progress per-URL body-caching work landing first.
  */
+/**
+ * Rejects sparse URL arrays or undefined slots before any worker is dispatched
+ * so missing URLs never silently turn into skipped requests or zero-failure batches.
+ */
+export function assertDenseUrls(urls: readonly string[]): void {
+  for (let i = 0; i < urls.length; i++) {
+    if (!(i in urls) || urls[i] === undefined) {
+      throw new Error(`missing URL at index ${i}`);
+    }
+  }
+}
+
 export async function fetchFanout(
   urls: string[],
   fetchFn: typeof fetch,
@@ -362,6 +374,7 @@ export async function fetchFanout(
   // The role is a directory listing another role walks: an HTML page is its data.
   html = false,
 ): Promise<ItemsFetch> {
+  assertDenseUrls(urls);
   const out: Buffer[] = [];
   const answered: string[] = [];
   const payloads: PayloadDigest[] = [];
@@ -371,8 +384,11 @@ export async function fetchFanout(
 
   async function worker(): Promise<void> {
     while (cursor < urls.length) {
-      const url = urls[cursor++];
-      if (url === undefined) break;
+      const i = cursor++;
+      const url = urls[i];
+      if (url === undefined) {
+        throw new Error(`missing URL at index ${i}`);
+      }
       try {
         const { buffer, payload } = await fetchOne(url, fetchFn, init, undefined, false, redact);
         if (!html && looksLikeHtml(buffer)) {
@@ -425,13 +441,16 @@ export async function fetchAllBounded(
   cacheBody: boolean,
   redact: (s: string) => string = (s) => s,
 ): Promise<{ changed: boolean; buffer: Buffer; payload: PayloadDigest }[]> {
+  assertDenseUrls(urls);
   const out = new Array<{ changed: boolean; buffer: Buffer; payload: PayloadDigest }>(urls.length);
   let cursor = 0;
   async function worker(): Promise<void> {
     while (cursor < urls.length) {
       const i = cursor++;
       const url = urls[i];
-      if (url === undefined) break;
+      if (url === undefined) {
+        throw new Error(`missing URL at index ${i}`);
+      }
       out[i] = await fetchOne(url, fetchFn, init, state, cacheBody, redact);
     }
   }
