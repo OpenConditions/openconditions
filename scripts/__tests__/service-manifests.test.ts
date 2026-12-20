@@ -57,7 +57,7 @@ interface ExtensionConfigEntry {
 }
 
 interface ExtensionManifest extends Record<string, unknown> {
-  services: { repo: string; ref: string; service: string; optional?: boolean }[];
+  services: { repo: string; ref: string; service: string; optional?: boolean; default?: "on" }[];
   integrations?: { id: string; artifact: string; sha256: string }[];
   config?: ExtensionConfigEntry[];
 }
@@ -505,12 +505,12 @@ describe("service manifests on OpenMapX's config model", () => {
     expect(properties(m)["OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS"]?.default).toBe("");
   });
 
-  test("remote installs can leave all local services stopped", () => {
-    expect(extension.services.map((s) => [s.service, s.optional === true])).toEqual([
-      ["openconditions-ingest", true],
-      ["openconditions-contributions-api", true],
-      ["openconditions-ingest-heavy", true],
-      ["openconditions-federation", true],
+  test("all services are optional and only ingest and contributions start by default", () => {
+    expect(extension.services.map((s) => [s.service, s.optional, s.default])).toEqual([
+      ["openconditions-ingest", true, "on"],
+      ["openconditions-contributions-api", true, "on"],
+      ["openconditions-ingest-heavy", true, undefined],
+      ["openconditions-federation", true, undefined],
     ]);
   });
 

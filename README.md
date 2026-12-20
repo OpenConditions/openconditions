@@ -182,17 +182,41 @@ IRI, and the record id stays in `properties.id`.
 
 OpenMapX can route without OpenConditions. Leave the extension uninstalled if you do not need its observations or closure avoidance.
 
-For local or remote data, run `openmapx ext preview openconditions` on the host. Review the code, grants and shared credentials, then install with `openmapx ext install openconditions --confirmation <fingerprint>` using the reviewed fingerprint.
+For either installation below, run the preview on the host. Review the code, grants, shared credentials and **Optional services to start**. Replace `<fingerprint>` with the confirmation from that preview. If you change which services to skip, preview again.
 
-- **Local.** Set `instanceId` at install with `--set instanceId=maps.example.org`, using your own stable name. Keep it unchanged once recorded (see [the instance id](#the-instance-id)). Leave `remoteEndpoint` empty. If ingest is off, run `openmapx services enable openconditions-ingest`, then `openmapx services start openconditions-ingest`. Wait for ingest to become healthy and create the database schema. For crowd reports, enable and start `openconditions-contributions-api` next.
-- **Remote.** Leave the services stopped. Under **Admin → Extensions → Installed → OpenConditions → Settings**, set `remoteEndpoint` to a trusted operator’s public OpenConditions API base URL, for example `https://conditions.example.org/api`. You can also pass `--set remoteEndpoint=https://conditions.example.org/api` at install. Use HTTPS without credentials, a query or a fragment. Check that the base serves `/status` and `/sources`. OpenMapX sends the operator map and route areas, filters and record IDs. Review the operator’s privacy and data terms before use. The integration requests public data only and never sends the local operator token.
-- **Installed but idle.** With neither a remote endpoint nor local ingest, the OpenConditions integration reports **unconfigured**. It registers no providers and makes no requests. An invalid endpoint also leaves it idle. A configured remote endpoint takes precedence over local ingest, even during an outage. Clear it to return to local reads. Changing the endpoint does not stop running services.
+### Run locally
 
-After changing the local service selection, run `openmapx services start api`, then `openmapx services start data-manager` and `openmapx system converge` to apply it to the API and Data Manager. Check for an observation where your feeds have coverage.
+Choose a stable DNS name for [the instance id](#the-instance-id) and leave `remoteEndpoint` empty. Replace `maps.example.org` with your own name.
 
-The integration reads road conditions, fuel, parking, charging, cameras, signs, road weather, service vehicles, border crossings and hazards from the selected instance. The remote URL applies only to these reads. It does not configure Data Manager’s local traffic feed or Martin’s flow tiles.
+```bash
+openmapx ext preview openconditions
+openmapx ext install openconditions --confirmation "<fingerprint>" --set instanceId=maps.example.org
+```
 
-The separate `crowd-reports` integration always writes to the local `openconditions-contributions-api` service. Disable it in **Integrations** if you do not run the service. Federation and [heavy ingest](services/ingest/README.md#a-second-ingest-process) also require local data. Configure the heavy process’s `OPENCONDITIONS_INGEST_FEEDS` before enabling it.
+OpenMapX starts `openconditions-ingest` and `openconditions-contributions-api` by default. Check their health in **Admin → System → Services** and look for an observation where your feeds have coverage. Federation and [heavy ingest](services/ingest/README.md#a-second-ingest-process) stay off until you enable them. Configure the heavy process’s `OPENCONDITIONS_INGEST_FEEDS` before enabling it.
+
+### Read another operator’s public data
+
+Choose a trusted public OpenConditions API base URL. Use HTTPS without credentials, a query or a fragment. Check that the base serves `/status` and `/sources`. Review the operator’s privacy and data terms. OpenMapX sends that server map and route areas, filters and record IDs. It requests public data only and never sends the local operator token.
+
+To run without local services, skip both defaults in the preview and the install. Replace the example URL with the operator’s API base URL.
+
+```bash
+openmapx ext preview openconditions --skip-service openconditions-ingest --skip-service openconditions-contributions-api
+openmapx ext install openconditions --confirmation "<fingerprint>" --skip-service openconditions-ingest --skip-service openconditions-contributions-api --set remoteEndpoint=https://conditions.example.org/api
+```
+
+**Disable `crowd-reports` in Admin → Integrations** whenever you skip the contributions API. Otherwise the report button stays visible and submissions fail. Reports always go to the local contributions API. The remote endpoint supplies observations only. It does not provide Data Manager’s local traffic feed, Martin’s flow tiles or federation.
+
+### Change or update an installation
+
+An update from 0.10.0 keeps the selected services, including local ingest and contributions, along with your instance ID and secrets. Keep the instance ID unchanged. A reinstall applies the defaults again, so repeat both skip flags for a remote-only reinstall.
+
+Set `remoteEndpoint` under **Admin → Extensions → Installed → OpenConditions → Settings** to switch reads for road conditions, fuel, parking, charging, cameras, signs, road weather, service vehicles, border crossings and hazards. A remote endpoint takes precedence even during an outage. Setting it leaves running services alone. Clear it to return to local reads. If you leave the endpoint empty and skip ingest, the OpenConditions integration reports **unconfigured**, registers no providers and makes no requests. An invalid endpoint also leaves it idle.
+
+Check `openmapx ext preview --help` for `--skip-service`. Older extension hosts without this option also advertise platform `1.0`. They ignore the install defaults and leave both services off on a fresh install. Omit the skip flags on those hosts. For local data, set `instanceId` at install, then run `openmapx services enable openconditions-ingest` and `openmapx services start openconditions-ingest`. Once ingest is healthy, enable and start `openconditions-contributions-api` the same way. After manual selection changes run `openmapx services start api`, then `openmapx services start data-manager` and `openmapx system converge`.
+
+### Local settings and credentials
 
 OpenMapX shares these settings across the local components that use them:
 

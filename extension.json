@@ -13,13 +13,15 @@
       "repo": "https://github.com/OpenConditions/openconditions",
       "ref": "v0.10.0",
       "service": "openconditions-ingest",
-      "optional": true
+      "optional": true,
+      "default": "on"
     },
     {
       "repo": "https://github.com/OpenConditions/openconditions",
       "ref": "v0.10.0",
       "service": "openconditions-contributions-api",
-      "optional": true
+      "optional": true,
+      "default": "on"
     },
     {
       "repo": "https://github.com/OpenConditions/openconditions",

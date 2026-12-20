@@ -53,17 +53,17 @@ it("generates exactly seven data paths without touching index/worktree and keeps
   );
   expect(Object.keys(files)).toHaveLength(7);
   const extension = JSON.parse(files["extension.json"]);
-  expect(extension.services.map((s: { service: string }) => s.service)).toEqual([
-    "openconditions-ingest",
-    "openconditions-contributions-api",
-    "openconditions-ingest-heavy",
-    "openconditions-federation",
-  ]);
-  expect(extension.services.map((s: { optional?: boolean }) => s.optional === true)).toEqual([
-    false,
-    false,
-    true,
-    true,
+  expect(
+    extension.services.map((s: { service: string; optional?: boolean; default?: string }) => [
+      s.service,
+      s.optional,
+      s.default,
+    ]),
+  ).toEqual([
+    ["openconditions-ingest", true, "on"],
+    ["openconditions-contributions-api", true, "on"],
+    ["openconditions-ingest-heavy", true, undefined],
+    ["openconditions-federation", true, undefined],
   ]);
   const release = `https://github.com/OpenConditions/openconditions/releases/download/v${f.version}`;
   expect(extension.integrations).toEqual([

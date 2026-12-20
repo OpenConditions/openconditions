@@ -74,7 +74,7 @@ requests' timeout.
 
 ## Configuration under OpenMapX
 
-For [remote reads](../../README.md#using-openconditions-with-openmapx), leave this service stopped. The settings below apply to local ingest.
+OpenMapX starts this service by default on hosts with `--skip-service`. For a [remote-only installation](../../README.md#using-openconditions-with-openmapx), skip both ingest and the contributions API. The settings below apply to local ingest.
 
 OpenMapX runs this service as a community service. It passes the
 `container.environment` of `service.json` to the container verbatim, so that
