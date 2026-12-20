@@ -76,7 +76,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (problems.length > 0) {
     console.error(`${check.output}${generate.output}`);
     for (const problem of problems) console.error(`✗ ${problem}`);
-    console.error("See docs/database-migrations.md.");
+    console.error(
+      "Fix: Run `pnpm --filter @openconditions/core exec drizzle-kit generate`, review and commit the generated SQL migration (see docs/database-migrations.md).",
+    );
     process.exitCode = 1;
   } else {
     console.log("✓ migrations match the schema code");

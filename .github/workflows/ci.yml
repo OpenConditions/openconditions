@@ -110,6 +110,9 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+      - name: Policy checks
+        run: pnpm check:policy
+
       - name: Typecheck
         run: pnpm typecheck
 

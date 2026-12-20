@@ -64,5 +64,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const warning of warnings) console.warn(`warning  ${warning}`);
   for (const error of errors) console.error(`error    ${error}`);
   console.log(`feeds:lint: ${errors.length} error(s), ${warnings.length} warning(s)`);
-  if (errors.length > 0) process.exit(1);
+  if (errors.length > 0) {
+    console.error(
+      "Fix: Repair the reported feed entries or credentials.jsonc, then re-run `pnpm feeds:lint` (and `pnpm gen:feed-schemas` / `pnpm gen:credentials` if schemas or credentials changed).",
+    );
+    process.exit(1);
+  }
 }
