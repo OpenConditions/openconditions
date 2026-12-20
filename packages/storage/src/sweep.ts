@@ -291,7 +291,7 @@ async function sweepRetention(
     sql,
     busy,
     "federation_tombstone",
-    ["canonical_id", "peer_instance_id"],
+    ["record_id_hash", "peer_instance_id"],
     `expires_at < $1`,
     [now],
   );

@@ -4,7 +4,7 @@ import { link, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { type QueryRunner, withPolledValidity } from "@openconditions/core";
 import { coreLog, scanLatestObservations, scanRecords } from "@openconditions/core/server";
-import type { RecordClass, Registry } from "@openconditions/model";
+import { type RecordClass, type Registry, sha256Hex } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
   type ArchivableRecord,
@@ -76,11 +76,10 @@ const DATED_ARCHIVE = /^archive-(situation|feature|offer|observation)-\d{4}-\d{2
 
 /**
  * Removes erased records from the dated archive files kept in `dir`, which
- * may predate an erasure by up to the kept nights: a record tombstoned
- * `rights_revoked` (by id) and a canonical id whose erasure fact is in force
- * (by canonical id, as the inbox refuses it) are dropped from each file that
- * holds them, which is rewritten in place — and the class's stable name moved
- * with it when it points there. A file dated after an erasure's day was built
+ * may predate a local erasure. Match the entire record id, even when the
+ * source publishes several classes under the same native id. The stable
+ * name moves with the dated file.
+ * A file dated after an erasure's day was built
  * without it and is not read for it. Best-effort per file: a file that cannot
  * be rewritten is logged and tried again the next night.
  */
@@ -90,15 +89,16 @@ export async function pruneErasedArchives(sql: Sql, dir: string, now: string): P
   const dayOf = (at: Date) => at.toISOString().slice(0, 10);
   for (const cls of ["situation", "feature", "offer"] as const) {
     const rows = await sql.unsafe<{ id: string; tombstoned_at: Date }[]>(
-      `SELECT id, tombstoned_at FROM conditions.${cls} WHERE tombstone_reason = 'rights_revoked'`,
+      `SELECT id, tombstoned_at FROM conditions.${cls} WHERE tombstone_reason = 'rights_revoked'
+         AND conditions.federation_is_own(record, access_mode)`,
     );
-    for (const r of rows) inForce.set(`id:${r.id}`, dayOf(r.tombstoned_at));
+    for (const r of rows) inForce.set(sha256Hex(r.id), dayOf(r.tombstoned_at));
   }
-  for (const r of await sql<{ canonical_id: string; tombstoned_at: Date }[]>`
-    SELECT canonical_id, max(tombstoned_at) AS tombstoned_at
-      FROM conditions.federation_tombstone WHERE expires_at > ${now}
-     GROUP BY canonical_id`) {
-    inForce.set(`canonical:${r.canonical_id}`, dayOf(r.tombstoned_at));
+  for (const r of await sql<{ record_id_hash: string; tombstoned_at: Date }[]>`
+    SELECT record_id_hash, tombstoned_at FROM conditions.federation_tombstone
+     WHERE peer_instance_id = '' AND expires_at > ${now}`) {
+    const day = dayOf(r.tombstoned_at);
+    if ((inForce.get(r.record_id_hash) ?? "") < day) inForce.set(r.record_id_hash, day);
   }
   // Only an erasure not yet applied sends the night through the kept files:
   // each file is rewritten once per erasure, not every night it is in force.
@@ -123,8 +123,7 @@ export async function pruneErasedArchives(sql: Sql, dir: string, now: string): P
       }),
     );
     if (erased.size === 0) continue;
-    const drop = (key: ArchiveRowKey) =>
-      erased.has(`id:${key.id}`) || erased.has(`canonical:${key.canonicalId}`);
+    const drop = (key: ArchiveRowKey) => erased.has(sha256Hex(key.id));
     const cls = match[1] as RecordClass;
     const file = path.join(dir, name);
     const temp = `${file}.${randomUUID()}.tmp`;

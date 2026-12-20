@@ -112,9 +112,9 @@ async function evidenceRows(id: string) {
     WHERE record_class = 'situation' AND record_id = ${id} ORDER BY id`;
 }
 
-async function erasureFacts(canonicalId: string) {
+async function erasureFacts(id: string) {
   return sql<{ reason: string }[]>`
-    SELECT reason FROM conditions.federation_tombstone WHERE canonical_id = ${canonicalId}`;
+    SELECT reason FROM conditions.federation_tombstone WHERE record_id_hash = encode(sha256(convert_to(${id},'UTF8')), 'hex')`;
 }
 
 beforeAll(async () => {
@@ -564,7 +564,7 @@ describe("a peer's retractions", () => {
     });
     expect(await rowOf(own["id"] as string)).toMatchObject({ tombstone_reason: "cancelled" });
     expect(await rowOf(local)).toMatchObject({ tombstone_reason: null, instance_id: INSTANCE });
-    expect(await erasureFacts(own["canonicalId"] as string)).toEqual([]);
+    expect(await erasureFacts(own["id"] as string)).toEqual([]);
   });
 
   it("ends the copy at the peer's revision, leaving a newer copy that arrived first", async () => {
@@ -622,7 +622,7 @@ describe("a peer's retractions", () => {
       tombstoned: 1,
       skipped: [],
     });
-    expect(await erasureFacts(bare["canonicalId"] as string)).toHaveLength(1);
+    expect(await erasureFacts(bare["id"] as string)).toHaveLength(1);
   });
 
   it("skips a retraction that does not say the revision it ended at", async () => {
@@ -646,13 +646,12 @@ describe("a peer's retractions", () => {
 
   it("an erasure records its fact and no later delivery of the record lands", async () => {
     const own = peerSituation("e-1");
-    const canonicalId = own["canonicalId"] as string;
     await ingestFederatedPage(sql, page(change(own, 1)), ctx());
     expect(
       await ingestFederatedPage(sql, page(retraction(own, "rights_revoked", 2)), ctx(LATER)),
     ).toMatchObject({ tombstoned: 1, skipped: [] });
     expect(await rowOf(own["id"] as string)).toMatchObject({ tombstone_reason: "rights_revoked" });
-    expect(await erasureFacts(canonicalId)).toEqual([{ reason: "rights_revoked" }]);
+    expect(await erasureFacts(own["id"] as string)).toEqual([{ reason: "rights_revoked" }]);
     const [revRow] = await sql<{ revisions: number }[]>`
       SELECT count(*)::int AS revisions FROM conditions.situation_revision
        WHERE situation_id = ${own["id"] as string}`;
@@ -672,9 +671,10 @@ describe("a peer's retractions", () => {
 
   it("an erasure that arrives before the record still refuses it", async () => {
     const own = peerSituation("e-2");
-    const early = await ingestFederatedPage(sql, page(retraction(own, "rights_revoked", 1)), ctx());
+    const { canonicalId: _canonical, ...earlyDelete } = retraction(own, "rights_revoked", 1);
+    const early = await ingestFederatedPage(sql, page(earlyDelete), ctx());
     expect(early).toMatchObject({ stale: 1, skipped: [] });
-    expect(await erasureFacts(own["canonicalId"] as string)).toHaveLength(1);
+    expect(await erasureFacts(own["id"] as string)).toHaveLength(1);
     const late = await ingestFederatedPage(sql, page(change(own, 2)), ctx(LATER));
     expect(late.skipped).toEqual([{ recordId: own["id"], reason: "the record was erased" }]);
     expect(await rowOf(own["id"] as string)).toBeUndefined();
@@ -763,7 +763,7 @@ describe("a peer's retractions", () => {
       releaseGate();
       await blocker;
       await Promise.all([delivery, erasure]);
-      expect(await erasureFacts(own["canonicalId"] as string)).toHaveLength(1);
+      expect(await erasureFacts(own["id"] as string)).toHaveLength(1);
       const row = await rowOf(id);
       expect(row === undefined ? "absent" : row.tombstone_reason).toBeOneOf([
         "absent",

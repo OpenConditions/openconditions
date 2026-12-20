@@ -284,7 +284,7 @@ async function landRecord(
   // leaves nothing and the peer's retry lands it whole.
   const written = await sql.begin(async (tx) => {
     await lockRecord(tx, record["class"] as string, record["id"] as string);
-    if (await isErased(tx, record["canonicalId"] as string, ctx.now, ctx.peerInstanceId)) {
+    if (await isErased(tx, record["id"] as string, ctx.now, ctx.peerInstanceId)) {
       return "erased" as const;
     }
     await tx`SELECT pg_advisory_xact_lock(hashtext(${sourceId}))`;
@@ -387,7 +387,6 @@ async function applyRetraction(
   entry: {
     recordClass: string;
     recordId: string;
-    canonicalId: string | null;
     reason: string;
     revision?: number;
   },
@@ -396,7 +395,7 @@ async function applyRetraction(
   return sql.begin(async (tx) => {
     await lockRecord(tx, entry.recordClass, entry.recordId);
     if (entry.reason === ERASURE_REASON) {
-      await recordErasure(tx, entry.canonicalId, ctx.now, ctx.peerInstanceId);
+      await recordErasure(tx, entry.recordId, ctx.now, ctx.peerInstanceId);
     }
     if (!CLASSES_WITH_TOMBSTONES.has(entry.recordClass)) {
       return `a ${entry.recordClass} is not tombstoned`;
@@ -544,18 +543,6 @@ export async function landStatedEntries(
       result.refused.push({ recordId: entry.recordId, reason: "the record was not compared" });
       continue;
     }
-    // The version held was compared for the record the entry names, so the
-    // record it carries must be that one.
-    if (entry.operation !== "delete") {
-      const carried = entry.record as { id?: unknown; class?: unknown };
-      if (carried.id !== entry.recordId || carried.class !== entry.recordClass) {
-        result.refused.push({
-          recordId: entry.recordId,
-          reason: "the entry carries another record than it names",
-        });
-        continue;
-      }
-    }
     const outcome =
       entry.operation === "delete"
         ? await endAsStated(sql, entry, before, ctx)
@@ -585,7 +572,7 @@ async function landAsStated(
   const isCrowd = cls === "situation" && actorOf(record).origin === "crowd";
   const written = await sql.begin(async (tx) => {
     await lockRecord(tx, cls, id);
-    if (await isErased(tx, record["canonicalId"] as string, ctx.now, ctx.peerInstanceId)) {
+    if (await isErased(tx, record["id"] as string, ctx.now, ctx.peerInstanceId)) {
       return "erased" as const;
     }
     if (!stillHeld(await storedVersion(tx, cls, id), before)) return "moved" as const;
@@ -625,7 +612,6 @@ async function endAsStated(
   entry: {
     recordClass: string;
     recordId: string;
-    canonicalId: string | null;
     reason: string;
     revision?: number;
   },
@@ -636,7 +622,7 @@ async function endAsStated(
   const erasure = entry.reason === ERASURE_REASON;
   return sql.begin(async (tx) => {
     await lockRecord(tx, cls, entry.recordId);
-    if (erasure) await recordErasure(tx, entry.canonicalId, ctx.now, ctx.peerInstanceId);
+    if (erasure) await recordErasure(tx, entry.recordId, ctx.now, ctx.peerInstanceId);
     const row = await storedVersion(tx, cls, entry.recordId);
     if (row === undefined || !stillHeld(row, before)) return "unchanged";
     if (row.instance_id !== ctx.peerInstanceId) return "the record is not the peer's";

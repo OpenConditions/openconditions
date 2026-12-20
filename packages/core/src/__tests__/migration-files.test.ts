@@ -221,6 +221,7 @@ describe("migration files", () => {
       "0001_database_objects",
       "0002_federation_grants",
       "0003_flow_confirmation",
+      "0004_record_erasure",
     ]);
   });
 

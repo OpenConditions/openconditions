@@ -146,17 +146,17 @@ describe("eraseRecord", () => {
     ]);
   }, 30_000);
 
-  it("records the erasure fact of the record's canonical id", async () => {
+  it("records the erasure fact under the full record id digest", async () => {
     const id = "oc:situation:de-autobahn-events:E1";
-    const { canonical_id } = await stored(id);
     const facts = await sql<{ reason: string; tombstoned_at: Date; expires_at: Date }[]>`
       SELECT reason, tombstoned_at, expires_at FROM conditions.federation_tombstone
-      WHERE canonical_id = ${canonical_id}`;
+      WHERE record_id_hash = encode(sha256(convert_to(${id},'UTF8')), 'hex')`;
     expect(facts).toHaveLength(1);
     expect(facts[0]!.reason).toBe("rights_revoked");
     expect(facts[0]!.tombstoned_at.toISOString()).toBe(ERASED_AT);
     expect(facts[0]!.expires_at.toISOString()).toBe("2026-08-11T08:00:00.000Z");
-    expect(await isErased(sql, canonical_id, LATER)).toBe(true);
+    expect(await isErased(sql, id, LATER)).toBe(true);
+    expect(await isErased(sql, id.replace(":situation:", ":feature:"), LATER)).toBe(false);
   }, 30_000);
 
   it("changes nothing when the record is already erased", async () => {
@@ -170,7 +170,7 @@ describe("eraseRecord", () => {
     expect(await journal(id)).toHaveLength(1);
     const [fact] = await sql<{ tombstoned_at: Date }[]>`
       SELECT tombstoned_at FROM conditions.federation_tombstone
-      WHERE canonical_id = ${row.canonical_id}`;
+      WHERE record_id_hash = encode(sha256(convert_to(${id},'UTF8')), 'hex')`;
     expect(fact!.tombstoned_at.toISOString()).toBe(ERASED_AT);
   }, 30_000);
 

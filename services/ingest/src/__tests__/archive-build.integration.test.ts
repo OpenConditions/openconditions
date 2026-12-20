@@ -258,8 +258,18 @@ describe("nightly static archive", () => {
       await buildDailyArchive(sql, { now: () => new Date("2026-09-07T03:30:00Z"), outputDir: dir });
       await sql`
         INSERT INTO conditions.federation_tombstone
-          (canonical_id, peer_instance_id, reason, tombstoned_at, expires_at)
-        SELECT canonical_id, '', 'rights_revoked', '2026-09-07T09:00:00Z', '2026-10-07T09:00:00Z'
+          (record_id_hash, peer_instance_id, reason, tombstoned_at, expires_at)
+        SELECT encode(sha256(convert_to(id,'UTF8')), 'hex'), 'peer.example', 'rights_revoked', '2026-09-07T09:00:00Z', '2026-10-07T09:00:00Z'
+          FROM conditions.situation`;
+      await sql`UPDATE conditions.situation SET tombstone_reason = 'rights_revoked',
+        tombstoned_at = '2026-09-07T09:00:00Z',
+        record = jsonb_set(record, '{provenance,originChain}', '[{"instanceId":"peer.example"}]')
+        WHERE id = 'oc:situation:de-autobahn-events:kept'`;
+      expect(await pruneErasedArchives(sql, dir, "2026-09-07T10:00:00Z")).toBe(0);
+      await sql`
+        INSERT INTO conditions.federation_tombstone
+          (record_id_hash, peer_instance_id, reason, tombstoned_at, expires_at)
+        SELECT encode(sha256(convert_to(id,'UTF8')), 'hex'), '', 'rights_revoked', '2026-09-07T09:00:00Z', '2026-10-07T09:00:00Z'
           FROM conditions.situation WHERE id = 'oc:situation:de-autobahn-events:erased'`;
       expect(await pruneErasedArchives(sql, dir, "2026-09-07T10:00:00Z")).toBe(1);
       const latest = path.join(dir, "archive-situation.parquet");
@@ -287,8 +297,8 @@ describe("nightly static archive", () => {
     const dir = await mkdtemp(path.join(tmpdir(), "oc-archive-"));
     const erase = (local: string, at: string) => sql`
       INSERT INTO conditions.federation_tombstone
-        (canonical_id, peer_instance_id, reason, tombstoned_at, expires_at)
-      SELECT canonical_id, '', 'rights_revoked', ${at}, '2026-10-07T09:00:00Z'
+        (record_id_hash, peer_instance_id, reason, tombstoned_at, expires_at)
+      SELECT encode(sha256(convert_to(id,'UTF8')), 'hex'), '', 'rights_revoked', ${at}, '2026-10-07T09:00:00Z'
         FROM conditions.situation WHERE id = ${`oc:situation:de-autobahn-events:${local}`}`;
     try {
       await buildDailyArchive(sql, { now: () => new Date("2026-09-07T03:30:00Z"), outputDir: dir });
@@ -327,8 +337,8 @@ describe("nightly static archive", () => {
       await buildDailyArchive(sql, { now: () => new Date("2026-09-07T03:30:00Z"), outputDir: dir });
       await sql`
         INSERT INTO conditions.federation_tombstone
-          (canonical_id, peer_instance_id, reason, tombstoned_at, expires_at)
-        SELECT canonical_id, '', 'rights_revoked', '2026-09-08T09:00:00Z', '2026-10-08T09:00:00Z'
+          (record_id_hash, peer_instance_id, reason, tombstoned_at, expires_at)
+        SELECT encode(sha256(convert_to(id,'UTF8')), 'hex'), '', 'rights_revoked', '2026-09-08T09:00:00Z', '2026-10-08T09:00:00Z'
           FROM conditions.situation WHERE id = 'oc:situation:de-autobahn-events:erased'`;
       // A later night's file the scan would choke on: it was built without the record.
       await writeFile(path.join(dir, "archive-situation-2026-09-09.parquet"), "not parquet");

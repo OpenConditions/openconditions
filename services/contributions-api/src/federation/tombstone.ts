@@ -1,8 +1,8 @@
 /**
  * Erasure facts. When a record is tombstoned because the rights to it were
- * revoked (`rights_revoked`, the erasure reason), its canonical id is
+ * revoked (`rights_revoked`, the erasure reason), its full record id digest is
  * recorded in `conditions.federation_tombstone` for
- * {@link TOMBSTONE_FACT_TTL_DAYS} days, and no delivery of that canonical id
+ * {@link TOMBSTONE_FACT_TTL_DAYS} days, and no delivery of that record id
  * is admitted meanwhile — from any peer when this instance erased it, from
  * the erasing peer when a peer did — an erased record must not come back
  * through a late page, a backfill or another path. Every other tombstone
@@ -17,7 +17,7 @@
  */
 
 import type { RevisionedClass } from "@openconditions/core/server";
-import type { Registry } from "@openconditions/model";
+import { parseRecordId, type Registry, sha256Hex } from "@openconditions/model";
 import { tombstoneRecords, updateCanonicalView } from "@openconditions/storage";
 import type postgres from "postgres";
 
@@ -67,12 +67,12 @@ export async function eraseRecord(
   now: string,
   instanceId: string,
 ): Promise<"erased" | "already erased" | "not found"> {
+  if (parseRecordId(ref.id)?.class !== ref.class)
+    throw new TypeError("record id and class disagree");
   return sql.begin(async (tx) => {
     await lockRecord(tx, ref.class, ref.id);
-    const [row] = await tx.unsafe<
-      { source_id: string; canonical_id: string; tombstone_reason: string | null }[]
-    >(
-      `SELECT source_id, canonical_id, tombstone_reason FROM conditions.${ref.class} WHERE id = $1`,
+    const [row] = await tx.unsafe<{ source_id: string; tombstone_reason: string | null }[]>(
+      `SELECT source_id, tombstone_reason FROM conditions.${ref.class} WHERE id = $1`,
       [ref.id],
     );
     if (row === undefined) return "not found";
@@ -80,7 +80,7 @@ export async function eraseRecord(
     await tx`SELECT pg_advisory_xact_lock(hashtext(${row.source_id}))`;
     await tombstoneRecords(tx, ref.class, [ref.id], ERASURE_REASON, { registry, now });
     await leaveCanonicalView(tx, registry, ref, row.source_id, { instanceId, now });
-    await recordErasure(tx, row.canonical_id, now);
+    await recordErasure(tx, ref.id, now);
     return "erased";
   }) as Promise<"erased" | "already erased" | "not found">;
 }
@@ -92,41 +92,39 @@ export const TOMBSTONE_FACT_TTL_DAYS = 30;
 export const ERASURE_REASON = "rights_revoked";
 
 /**
- * Records the erasure fact of a canonical id (a no-op without one): this
+ * Records the erasure fact of a record id: this
  * instance's own without `peer`, which refuses the record from every peer, or
  * a peer's, which refuses only that peer's deliveries.
  */
 export async function recordErasure(
   db: Sql,
-  canonicalId: string | null | undefined,
+  recordId: string,
   now: string,
   peer = "",
 ): Promise<void> {
-  if (!canonicalId) return;
   const expiresAt = new Date(Date.parse(now) + TOMBSTONE_FACT_TTL_DAYS * 24 * 60 * 60 * 1000);
   await db`
     INSERT INTO conditions.federation_tombstone
-      (canonical_id, peer_instance_id, reason, tombstoned_at, expires_at)
-    VALUES (${canonicalId}, ${peer}, ${ERASURE_REASON}, ${now}, ${expiresAt.toISOString()})
-    ON CONFLICT (canonical_id, peer_instance_id) DO UPDATE SET
+      (record_id_hash, peer_instance_id, reason, tombstoned_at, expires_at)
+    VALUES (${sha256Hex(recordId)}, ${peer}, ${ERASURE_REASON}, ${now}, ${expiresAt.toISOString()})
+    ON CONFLICT (record_id_hash, peer_instance_id) DO UPDATE SET
       tombstoned_at = GREATEST(federation_tombstone.tombstoned_at, EXCLUDED.tombstoned_at),
       expires_at = GREATEST(federation_tombstone.expires_at, EXCLUDED.expires_at)`;
 }
 
 /**
- * Whether a canonical id was erased within the fact's lifetime, by this
+ * Whether a record id was erased within the fact's lifetime, by this
  * instance or by `peer`.
  */
 export async function isErased(
   db: Sql,
-  canonicalId: string | null | undefined,
+  recordId: string,
   now: string,
   peer = "",
 ): Promise<boolean> {
-  if (!canonicalId) return false;
   const rows = await db<{ one: number }[]>`
     SELECT 1 AS one FROM conditions.federation_tombstone
-    WHERE canonical_id = ${canonicalId} AND peer_instance_id IN ('', ${peer})
+    WHERE record_id_hash = ${sha256Hex(recordId)} AND peer_instance_id IN ('', ${peer})
       AND expires_at > ${now}
     LIMIT 1`;
   return rows.length > 0;
