@@ -67,10 +67,12 @@ describe("record readers", () => {
   });
 
   it("read a series' latest reading and its history, with the payload each came from", async () => {
-    const [{ id: fetchId }] = await sql`
+    const [attemptRow] = await sql`
       INSERT INTO conditions.source_poll_attempt (source, attempted_at, finished_at, outcome,
         network_validated, published, payload_hashes)
       VALUES ('nl-ndw-flow', ${T1}, ${T1}, 'changed', true, true, ARRAY[${PAYLOAD}]) RETURNING id`;
+    if (!attemptRow) throw new Error("expected source_poll_attempt row");
+    const fetchId = attemptRow["id"];
     const reading = (value: number, at: string) =>
       observationDraft(
         "traffic.speed",

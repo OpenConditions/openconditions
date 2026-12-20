@@ -70,12 +70,15 @@ describe("canonical view in a box", () => {
     expect(page.clusters).toHaveLength(231);
     expect(page.next).toBeNull();
 
-    const { query, params } = statements.at(-1)!;
-    const [{ "QUERY PLAN": plans }] = (await sql.unsafe(
-      `EXPLAIN (FORMAT JSON) ${query}`,
-      params as never,
-    )) as { "QUERY PLAN": { Plan: Record<string, unknown> }[] }[];
-    const nodes = nodesOf(plans![0]!.Plan);
+    const lastStatement = statements.at(-1);
+    if (!lastStatement) throw new Error("expected a recorded SQL statement");
+    const { query, params } = lastStatement;
+    const rows = (await sql.unsafe(`EXPLAIN (FORMAT JSON) ${query}`, params as never)) as {
+      "QUERY PLAN": { Plan: Record<string, unknown> }[];
+    }[];
+    const plan = rows[0]?.["QUERY PLAN"][0]?.Plan;
+    if (!plan) throw new Error("expected EXPLAIN plan");
+    const nodes = nodesOf(plan);
     // A cluster found by member reads the member index; a member test as a
     // join filter walks every cluster of the view for each boxed feature.
     expect(nodes.some((n) => n["Index Name"] === "feature_canonical_member_ids_idx")).toBe(true);

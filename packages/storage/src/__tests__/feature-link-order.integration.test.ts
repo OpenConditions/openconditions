@@ -43,9 +43,9 @@ afterAll(async () => {
 
 describe("a link between features whose ids collations order differently", () => {
   test("is stored in the order the model writes it", async () => {
-    const [{ linguistic }] = await db.sql<{ linguistic: boolean }[]>`
+    const [row] = await db.sql<{ linguistic: boolean }[]>`
       SELECT ${UPPER}::text > ${LOWER}::text AS linguistic`;
-    expect(linguistic).toBe(true);
+    expect(row?.linguistic).toBe(true);
 
     await db.sql.begin((tx) =>
       relinkFeatures(tx, productionRegistry(), {

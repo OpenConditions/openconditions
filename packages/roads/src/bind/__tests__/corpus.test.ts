@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROADS_SITUATION_KINDS } from "@openconditions/model-roads";
 import { describe, expect, it } from "vitest";
-import { type CorpusMetrics, evaluateCorpus, loadCorpus } from "../corpus.js";
+import { type CorpusMetrics, evaluateCorpus, loadCorpus } from "./corpus-runner.js";
 
 const DIR = join(import.meta.dirname, "corpus");
 const thresholds = JSON.parse(

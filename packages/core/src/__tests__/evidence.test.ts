@@ -256,7 +256,7 @@ describe("evaluateEvidence asymmetric sub-quorum negation", () => {
       entry("n1", 25, "negate", "keyC"),
     ];
     const withNeg = evaluateEvidence(ledger(entries, 30), TEST_POLICY);
-    const withoutNeg = evaluateEvidence(ledger([entries[0], entries[1]], 30), TEST_POLICY);
+    const withoutNeg = evaluateEvidence(ledger(entries.slice(0, 2), 30), TEST_POLICY);
     // Without the negation: confirm at 20 + 60min TTL = 80.
     expect(withoutNeg.expiresAt).toBe(iso(80));
     // With it, anchored at the negation time (25): remaining 80 - 25 = 55min;
@@ -641,13 +641,12 @@ describe("evaluateEvidence negative evidence", () => {
 });
 
 describe("evaluateEvidence determinism and admissibility", () => {
-  const entries = [
-    entry("r1", 0, "report", "keyA"),
-    entry("c1", 5, "confirm", "keyB"),
-    entry("c2", 5, "confirm", "keyC"),
-    entry("n1", 10, "negate", "keyD"),
-    external("x1", 30, "confirmed"),
-  ];
+  const e0 = entry("r1", 0, "report", "keyA");
+  const e1 = entry("c1", 5, "confirm", "keyB");
+  const e2 = entry("c2", 5, "confirm", "keyC");
+  const e3 = entry("n1", 10, "negate", "keyD");
+  const e4 = external("x1", 30, "confirmed");
+  const entries = [e0, e1, e2, e3, e4];
 
   it("ignores future-dated entries (evidence beyond now is not yet admissible)", () => {
     const result = evaluateEvidence(ledger(entries, 8), TEST_POLICY);
@@ -667,11 +666,7 @@ describe("evaluateEvidence determinism and admissibility", () => {
 
   it("is insensitive to entry order, including same-at ties with distinct ids (replay determinism)", () => {
     const baseline = evaluateEvidence(ledger(entries, 40), TEST_POLICY);
-    const permutations = [
-      [...entries].reverse(),
-      [entries[2], entries[1], entries[0], entries[4], entries[3]],
-      [entries[3], entries[0], entries[4], entries[2], entries[1]],
-    ];
+    const permutations = [[...entries].reverse(), [e2, e1, e0, e4, e3], [e3, e0, e4, e2, e1]];
     for (const permuted of permutations) {
       expect(evaluateEvidence(ledger(permuted, 40), TEST_POLICY)).toEqual(baseline);
     }

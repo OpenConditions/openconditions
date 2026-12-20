@@ -8,8 +8,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BindingStatus, DirectionMode } from "@openconditions/core";
-import { bindEvent } from "./bind-event.js";
-import type { BindInput, BindResult, SpineSubgraph } from "./types.js";
+import { bindEvent } from "../bind-event.js";
+import type { BindInput, BindResult, SpineSubgraph } from "../types.js";
 
 export interface CorpusExpectation {
   status: BindingStatus;

@@ -1,0 +1,1301 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "OpenConditions Federation API",
+    "version": "1.0.0",
+    "description": "Instance-to-instance federation over OpenConditions model records: public identity discovery (`/.well-known/openconditions/*`), RFC-9421-signed outbox pull and tier-bounded backfill, signed webhook inbox delivery, peer subscriptions, SSE streaming and state reconciliation. Federation is opt-in (`OPENCONDITIONS_FEDERATION_ENABLED=true`): when disabled, `GET /status` reports `federation: false` and federation endpoints answer 404. All peer endpoints verify RFC 9421 HTTP Message Signatures tagged `openconditions-federation` against pinned Ed25519 peer keys (with optional additive per-peer mTLS) and enforce public-scope egress."
+  },
+  "components": {
+    "securitySchemes": {
+      "httpSignature": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "Signature",
+        "description": "RFC 9421 HTTP Message Signature (accompanied by `Signature-Input` and, for requests with bodies, RFC 9530 `Content-Digest`) tagged `openconditions-federation` and signed with a pinned Ed25519 peer key over the configured logical `@target-uri`."
+      },
+      "peerMtls": {
+        "type": "mutualTLS",
+        "description": "Optional per-peer mutual TLS client certificate verified on the TLS socket or forwarded via `OPENCONDITIONS_FEDERATION_CLIENT_CERT_HEADER` from a trusted proxy. Enforced additively alongside `httpSignature` for peers pinned with `mtlsRequired: true`; never substitutes for signing."
+      }
+    }
+  },
+  "paths": {
+    "/status": {
+      "get": {
+        "operationId": "getStatus",
+        "summary": "Service liveness probe returning `{ status: \"ok\", service: \"openconditions-federation-api\", federation: boolean }`. Available whether federation is enabled or disabled.",
+        "security": [{}],
+        "responses": {
+          "200": {
+            "description": "Service is healthy",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/status/journal": {
+      "get": {
+        "operationId": "getJournalStatus",
+        "summary": "Reports the federation outbox journal's epoch and transaction-fence lag (`{ epoch, heldSince, lagSec }`) without disclosing database session or application names.",
+        "security": [{}],
+        "responses": {
+          "200": {
+            "description": "Journal epoch and fence lag",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Federation is disabled on this instance",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/.well-known/openconditions/actor.json": {
+      "get": {
+        "operationId": "getActorDocument",
+        "summary": "Public self-describing Actor document for this instance: W3C Multikey public keys (with rotation endorsements, never private key material), peer endpoint URLs, coverage, licence, trust tier and build-derived capabilities.",
+        "security": [{}],
+        "responses": {
+          "200": {
+            "description": "Instance Actor document",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Federation is disabled on this instance",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/.well-known/openconditions/peers.json": {
+      "get": {
+        "operationId": "listPeers",
+        "summary": "Public metadata of this instance's declared peers (`{ peers }`), omitting private `subscribe` and `pull` directives.",
+        "security": [{}],
+        "responses": {
+          "200": {
+            "description": "Declared peer records",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Federation is disabled on this instance",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/peer/outbox": {
+      "get": {
+        "operationId": "readOutbox",
+        "summary": "Pull-side peer exchange over the append-only outbox journal using a gap-free composite `(txid, seq)` cursor. Optionally authenticated: an unsigned request reads the public Tier-0 window (per-IP rate-limited); a signed pinned peer gets its pinned tier's window; a present-but-invalid signature answers 401. Responses (200 and 304) are RFC-9421-signed and request-bound, carrying an `ETag` derived from the snapshot frontier. Cursors predating the tier floor redirect to the signed static archive descriptor.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "Composite `\"<txid>.<seq>\"` cursor to read strictly after (default `\"0.0\"`).",
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9]\\d{0,19})\\.(0|[1-9]\\d{0,15})$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum journal entries per page (clamped to [1, 500], default 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          },
+          {
+            "name": "bbox",
+            "in": "query",
+            "required": false,
+            "description": "Bounding box as four comma-separated WGS84 numbers (`west,south,east,north`); keeps records whose geometry intersects.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "classes",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated record class allow-list (feature, situation, observation, offer).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kinds",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated record kind allow-list.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "domains",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated domain allow-list.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "properties",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated observation property allow-list.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "privacyClasses",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated privacy class allow-list.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "minEvidenceTier",
+            "in": "query",
+            "required": false,
+            "description": "Weakest crowd evidence tier to pass (default `corroborated`); feed records and withdrawn crowd states are not gated by it.",
+            "schema": {
+              "type": "string",
+              "enum": ["self_reported", "corroborated", "externally_resolved"],
+              "default": "corroborated"
+            }
+          },
+          {
+            "name": "maxAgeSec",
+            "in": "query",
+            "required": false,
+            "description": "Non-negative integer: drop records last stated more than this many seconds ago.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "sourceLiveness",
+            "in": "query",
+            "required": false,
+            "description": "Set `\"true\"` to include source-liveness journal entries alongside record entries (default `\"false\"`).",
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "Weak/strong `ETag` from a previous outbox page; answers `304 Not Modified` (signed over `ETag`) when the snapshot frontier is unchanged.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {},
+          {
+            "httpSignature": []
+          },
+          {
+            "httpSignature": [],
+            "peerMtls": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "RFC-9421-signed outbox `OrderedCollectionPage` (`ETag`, `Content-Digest`, `Signature`, `Signature-Input`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "304": {
+            "description": "Not Modified — snapshot frontier matches `If-None-Match` (signed over `ETag`)"
+          },
+          "400": {
+            "description": "Malformed or unknown query parameter (fail-closed)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Present RFC 9421 signature failed verification or named an unpinned key (`Federation-Reason`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Peer is on the operator block list (`reason: \"blocked\"`) or failed the additive per-peer mTLS check (`Federation-Reason`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Federation is disabled on this instance",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "Outbox rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/peer/backfill": {
+      "get": {
+        "operationId": "readBackfill",
+        "summary": "Authenticated, trust-tier-bounded history read over the outbox journal (same composite `(txid, seq)` cursor and filters as `/peer/outbox`, with a lower time floor determined from the pinned peer record). When the requested cursor predates the peer's tier floor, the RFC-9421-signed response sets `beyondWindow: true` and includes the signed static `archive` descriptor with file SHA-256 hashes.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "Composite `\"<txid>.<seq>\"` cursor to read strictly after (default `\"0.0\"`).",
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9]\\d{0,19})\\.(0|[1-9]\\d{0,15})$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum journal entries per page (clamped to [1, 500], default 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          },
+          {
+            "name": "bbox",
+            "in": "query",
+            "required": false,
+            "description": "Bounding box as four comma-separated WGS84 numbers (`west,south,east,north`); keeps records whose geometry intersects.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "classes",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated record class allow-list (feature, situation, observation, offer).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kinds",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated record kind allow-list.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "domains",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated domain allow-list.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "properties",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated observation property allow-list.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "privacyClasses",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated privacy class allow-list.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "minEvidenceTier",
+            "in": "query",
+            "required": false,
+            "description": "Weakest crowd evidence tier to pass (default `corroborated`); feed records and withdrawn crowd states are not gated by it.",
+            "schema": {
+              "type": "string",
+              "enum": ["self_reported", "corroborated", "externally_resolved"],
+              "default": "corroborated"
+            }
+          },
+          {
+            "name": "maxAgeSec",
+            "in": "query",
+            "required": false,
+            "description": "Non-negative integer: drop records last stated more than this many seconds ago.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "sourceLiveness",
+            "in": "query",
+            "required": false,
+            "description": "Set `\"true\"` to include source-liveness journal entries alongside record entries (default `\"false\"`).",
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"]
+            }
+          }
+        ],
+        "security": [
+          {
+            "httpSignature": []
+          },
+          {
+            "httpSignature": [],
+            "peerMtls": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "RFC-9421-signed backfill `OrderedCollectionPage` (`Content-Digest`, `Signature`, `Signature-Input`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Malformed or unknown query parameter (fail-closed)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (`Federation-Reason` names the failure reason)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Peer is on the operator block list (`reason: \"blocked\"`) or failed the additive per-peer mTLS check (`Federation-Reason`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Federation is disabled on this instance",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "Backfill rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/peer/inbox": {
+      "post": {
+        "operationId": "deliverInboxPage",
+        "summary": "Signed webhook delivery target (the federation trust boundary). Requires an RFC-9421-signed `OrderedCollectionPage` of outbox entries from a pinned peer whose capabilities have been verified. Malformed or unauthorized individual items are skip-and-reported (never blocking valid entries in the same page) so the peer can advance its cursor on `maxCursor`.",
+        "requestBody": {
+          "description": "Signed `OrderedCollectionPage` of federation outbox entries (`orderedItems` array), covered by `Content-Digest` and RFC 9421 `Signature`.",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["orderedItems"],
+                "properties": {
+                  "type": {
+                    "type": "string"
+                  },
+                  "epoch": {
+                    "type": "string"
+                  },
+                  "highWaterMark": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9]\\d{0,19})\\.(0|[1-9]\\d{0,15})$"
+                  },
+                  "orderedItems": {
+                    "type": "array",
+                    "items": {
+                      "type": "object"
+                    },
+                    "description": "Outbox entries delivered from the peer."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "httpSignature": []
+          },
+          {
+            "httpSignature": [],
+            "peerMtls": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page ingestion result (accepted/skipped items and `maxCursor`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Invalid JSON, missing `orderedItems` array, or malformed page structure",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (`Federation-Reason` names the failure reason)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Peer is on the operator block list (`reason: \"blocked\"`) or failed the additive per-peer mTLS check (`Federation-Reason`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Federation is disabled on this instance",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "Inbox rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "Peer capabilities not yet verified against its Actor document (`Retry-After: 60`, `Federation-Reason: capabilities-unknown`)",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/peer/subscriptions": {
+      "post": {
+        "operationId": "createSubscription",
+        "summary": "Creates a peer subscription with a 2592000-second lease (renewed by PATCH). Push modes (`webhook`, `sse`) require a narrow filter (no firehose), observations require explicit `properties`, and `webhook` requires a public HTTPS `inboxUrl`.",
+        "requestBody": {
+          "description": "Subscription filter, delivery mode and optional webhook target.",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "filter": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "bbox": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 4,
+                        "maxItems": 4,
+                        "description": "[west, south, east, north] in WGS84 degrees."
+                      },
+                      "classes": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": ["feature", "situation", "observation", "offer"]
+                        }
+                      },
+                      "kinds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "domains": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "properties": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "privacyClasses": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "minEvidenceTier": {
+                        "type": "string",
+                        "enum": ["self_reported", "corroborated", "externally_resolved"]
+                      },
+                      "maxAgeSec": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "sourceLiveness": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "deliveryMode": {
+                    "type": "string",
+                    "enum": ["pull", "webhook", "sse"],
+                    "description": "Delivery mode: `pull`, `webhook` or `sse`."
+                  },
+                  "inboxUrl": {
+                    "type": "string",
+                    "format": "uri",
+                    "description": "Public HTTPS webhook inbox URL (required for `webhook` delivery mode)."
+                  },
+                  "priorityOnly": {
+                    "type": "boolean",
+                    "description": "When true, the push channel delivers priority entries (closures, incidents and all deletes) only."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "httpSignature": []
+          },
+          {
+            "httpSignature": [],
+            "peerMtls": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created subscription with lease `expiresAt`",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Request body is not a valid JSON object",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (`Federation-Reason` names the failure reason)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Peer is on the operator block list (`reason: \"blocked\"`) or failed the additive per-peer mTLS check (`Federation-Reason`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "409": {
+            "description": "Peer already holds a subscription with this delivery target (`{ error, existingId }`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "422": {
+            "description": "Invalid delivery mode, invalid or over-broad filter (with optional `recommended` narrower filter), or missing/non-public `inboxUrl`",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listSubscriptions",
+        "summary": "Lists all active (unexpired) subscriptions owned by the authenticated peer (`{ subscriptions }`).",
+        "security": [
+          {
+            "httpSignature": []
+          },
+          {
+            "httpSignature": [],
+            "peerMtls": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Peer's active subscriptions (`{ subscriptions }`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (`Federation-Reason` names the failure reason)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Peer is on the operator block list (`reason: \"blocked\"`) or failed the additive per-peer mTLS check (`Federation-Reason`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Federation is disabled on this instance",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/peer/subscriptions/{id}": {
+      "get": {
+        "operationId": "getSubscription",
+        "summary": "Reads a single unexpired subscription owned by the authenticated peer.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Subscription id owned by the authenticated peer.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "httpSignature": []
+          },
+          {
+            "httpSignature": [],
+            "peerMtls": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Subscription record",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (`Federation-Reason` names the failure reason)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Peer is blocked, failed the additive per-peer mTLS check (`Federation-Reason`), or the subscription belongs to another peer",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Subscription not found, lease expired, or federation disabled",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateSubscription",
+        "summary": "Updates a peer-owned subscription's filter, delivery mode, `inboxUrl` or `priorityOnly` flag and renews its lease (`expiresAt`).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Subscription id owned by the authenticated peer.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Fields to update on the subscription.",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "filter": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "bbox": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 4,
+                        "maxItems": 4,
+                        "description": "[west, south, east, north] in WGS84 degrees."
+                      },
+                      "classes": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": ["feature", "situation", "observation", "offer"]
+                        }
+                      },
+                      "kinds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "domains": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "properties": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "privacyClasses": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "minEvidenceTier": {
+                        "type": "string",
+                        "enum": ["self_reported", "corroborated", "externally_resolved"]
+                      },
+                      "maxAgeSec": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "sourceLiveness": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "deliveryMode": {
+                    "type": "string",
+                    "enum": ["pull", "webhook", "sse"]
+                  },
+                  "inboxUrl": {
+                    "type": ["string", "null"],
+                    "format": "uri"
+                  },
+                  "priorityOnly": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "httpSignature": []
+          },
+          {
+            "httpSignature": [],
+            "peerMtls": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated subscription with renewed lease",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Request body is not a valid JSON object",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (`Federation-Reason` names the failure reason)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Peer is blocked, failed the additive per-peer mTLS check (`Federation-Reason`), or the subscription belongs to another peer",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Subscription not found, lease expired, or federation disabled",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "409": {
+            "description": "Peer already holds another subscription with this delivery target (`{ error, existingId }`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "422": {
+            "description": "Invalid delivery mode, invalid or over-broad filter, or missing/non-public `inboxUrl`",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteSubscription",
+        "summary": "Deletes a peer-owned subscription.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Subscription id owned by the authenticated peer.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "httpSignature": []
+          },
+          {
+            "httpSignature": [],
+            "peerMtls": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Subscription deleted"
+          },
+          "401": {
+            "description": "Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (`Federation-Reason` names the failure reason)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Peer is blocked, failed the additive per-peer mTLS check (`Federation-Reason`), or the subscription belongs to another peer",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Subscription not found, lease expired, or federation disabled",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/peer/stream": {
+      "get": {
+        "operationId": "streamSubscription",
+        "summary": "Authenticated Server-Sent Events (SSE) live channel scoped to an existing peer-owned subscription (inheriting its validated filter, `priorityOnly` flag and the peer's trust-tier time floor). Emits an initial `event: journal` naming `{ epoch, cursor, cursorAhead? }`, followed by `event: record` and `event: liveness` frames (each carrying the composite `(txid, seq)` cursor as `id`) and periodic `: ping` heartbeats. Reconnects resume after `after` (or `Last-Event-ID`).",
+        "parameters": [
+          {
+            "name": "subscriptionId",
+            "in": "query",
+            "required": true,
+            "description": "Id of an unexpired subscription owned by the authenticated peer.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "Composite `\"<txid>.<seq>\"` cursor to resume after (takes precedence over `Last-Event-ID` and the subscription's stored cursor).",
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9]\\d{0,19})\\.(0|[1-9]\\d{0,15})$"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "description": "Composite `\"<txid>.<seq>\"` cursor sent by EventSource reconnects when `after` is omitted.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9]\\d{0,19})\\.(0|[1-9]\\d{0,15})$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "httpSignature": []
+          },
+          {
+            "httpSignature": [],
+            "peerMtls": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SSE stream (`event: journal`, `event: record`, `event: liveness`)",
+            "content": {
+              "text/event-stream": {}
+            }
+          },
+          "400": {
+            "description": "Missing `subscriptionId` or malformed `after`/`Last-Event-ID` cursor",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (`Federation-Reason` names the failure reason)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Peer is blocked, failed the additive per-peer mTLS check (`Federation-Reason`), or the subscription belongs to another peer",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Subscription not found, lease expired, or federation disabled",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/peer/state": {
+      "get": {
+        "operationId": "listRecordState",
+        "summary": "Lists live federation-eligible records of one class (`feature`, `situation` or `offer`) as `(id, revision, recordedAt)` in UTF-8 byte order of record id, for subscriber reconciliation after a journal epoch change or beyond-window cursor. Not bounded by the peer's journal window; draws on the peer's journal-read rate budget and returns an RFC-9421-signed `RecordStatePage`.",
+        "parameters": [
+          {
+            "name": "class",
+            "in": "query",
+            "required": true,
+            "description": "Record class to list (feature, situation, offer).",
+            "schema": {
+              "type": "string",
+              "enum": ["feature", "situation", "offer"]
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "Record id (at most 512 UTF-8 bytes) to continue strictly after in UTF-8 byte order.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum rows to scan per page (clamped to [1, 1000], default 1000).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 1000
+            }
+          },
+          {
+            "name": "bbox",
+            "in": "query",
+            "required": false,
+            "description": "Bounding box as four comma-separated WGS84 numbers (`west,south,east,north`); keeps records whose geometry intersects.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "classes",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated record class allow-list (feature, situation, observation, offer).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kinds",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated record kind allow-list.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "domains",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated domain allow-list.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "properties",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated observation property allow-list.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "privacyClasses",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated privacy class allow-list.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "minEvidenceTier",
+            "in": "query",
+            "required": false,
+            "description": "Weakest crowd evidence tier to pass (default `corroborated`); feed records and withdrawn crowd states are not gated by it.",
+            "schema": {
+              "type": "string",
+              "enum": ["self_reported", "corroborated", "externally_resolved"],
+              "default": "corroborated"
+            }
+          },
+          {
+            "name": "maxAgeSec",
+            "in": "query",
+            "required": false,
+            "description": "Non-negative integer: drop records last stated more than this many seconds ago.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "sourceLiveness",
+            "in": "query",
+            "required": false,
+            "description": "Set `\"true\"` to include source-liveness journal entries alongside record entries (default `\"false\"`).",
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"]
+            }
+          }
+        ],
+        "security": [
+          {
+            "httpSignature": []
+          },
+          {
+            "httpSignature": [],
+            "peerMtls": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "RFC-9421-signed `RecordStatePage` (`{ type, epoch, class, items, through?, next? }`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Invalid `class`, `after`, `limit` or filter parameter",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (`Federation-Reason` names the failure reason)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Peer is on the operator block list (`reason: \"blocked\"`) or failed the additive per-peer mTLS check (`Federation-Reason`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Federation is disabled on this instance",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "Journal read rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/peer/records": {
+      "post": {
+        "operationId": "fetchRecords",
+        "summary": "Fetches the publisher's current outbox entry (`create` or `delete`) for up to 100 named record ids of one class (`feature`, `situation` or `offer`), alongside `unknown`, `unanswered` (byte-budget overflow) and `withheld` id lists. Draws on the peer's journal-read rate budget and returns an RFC-9421-signed `RecordsPage`.",
+        "requestBody": {
+          "description": "Target record class and distinct record ids to fetch (no additional keys).",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["class", "ids"],
+                "properties": {
+                  "class": {
+                    "type": "string",
+                    "enum": ["feature", "situation", "offer"],
+                    "description": "Record class (feature, situation, offer)."
+                  },
+                  "ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "description": "1 to 100 distinct non-empty record ids (each at most 512 UTF-8 bytes)."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "httpSignature": []
+          },
+          {
+            "httpSignature": [],
+            "peerMtls": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "RFC-9421-signed `RecordsPage` (`{ type, epoch, class, orderedItems, unknown, unanswered, withheld }`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Invalid JSON, unknown body field, invalid `class` or invalid/duplicate `ids`",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (`Federation-Reason` names the failure reason)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Peer is on the operator block list (`reason: \"blocked\"`) or failed the additive per-peer mTLS check (`Federation-Reason`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Federation is disabled on this instance",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "Journal read rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    }
+  }
+}

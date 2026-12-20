@@ -422,11 +422,11 @@ describe("reader scope", () => {
     expect(
       await sql`SELECT snapshot FROM conditions.feature_revision WHERE feature_id = ${twin["id"] as string}`,
     ).toEqual([]);
-    const [{ record, geom }] =
+    const [featureRow] =
       await sql`SELECT record, geom FROM conditions.feature WHERE id = ${twin["id"] as string}`;
-    expect(record).not.toHaveProperty("components");
-    expect(record).not.toHaveProperty("details");
-    expect(geom).toBeNull();
+    expect(featureRow?.["record"]).not.toHaveProperty("components");
+    expect(featureRow?.["record"]).not.toHaveProperty("details");
+    expect(featureRow?.["geom"]).toBeNull();
     expect(await listed("public")).not.toContain(twin["id"]);
     expect(await listed("operator")).not.toContain(twin["id"]);
     const restored = await writeSnapshot(

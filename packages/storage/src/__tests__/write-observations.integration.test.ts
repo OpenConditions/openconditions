@@ -757,8 +757,8 @@ describe("observation writes", () => {
         expect(confirmed.observations.ended).toBe(2);
         const endedAt = new Date(Date.parse(NOW) + 11 * 60_000).toISOString();
         expect(await validity()).toEqual({ s1: null, s2: endedAt, s3: endedAt });
-        const [{ n }] = await sql`SELECT count(*)::int AS n FROM conditions.source_shrink`;
-        expect(n).toBe(0);
+        const [shrinkRow] = await sql`SELECT count(*)::int AS n FROM conditions.source_shrink`;
+        expect(shrinkRow?.["n"]).toBe(0);
       });
 
       it("starts over when a complete poll states the series again", async () => {
@@ -1411,10 +1411,10 @@ describe("transient readings", () => {
     });
     expect(summary.observations).toMatchObject({ latest: 0, history: 0, unchanged: 2_500 });
     expect(Math.max(...sent)).toBeLessThanOrEqual(1_000);
-    const [{ missing }] = await sql<{ missing: number }[]>`
+    const [missingRow] = await sql<{ missing: number }[]>`
       SELECT count(*)::int AS missing FROM conditions.observation_latest
        WHERE source_id = ${FIRMS} AND contributor_receipt_id IS NULL`;
-    expect(missing).toBe(0);
+    expect(missingRow?.missing).toBe(0);
   }, 120_000);
 });
 

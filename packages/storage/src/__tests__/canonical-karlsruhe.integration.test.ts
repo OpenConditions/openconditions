@@ -148,13 +148,13 @@ describe("linking Karlsruhe's charge points and car parks through the tables", (
   });
 
   it("holds every feature in exactly one canonical row", async () => {
-    const [{ features }] = await sql<{ features: number }[]>`
+    const [featureRow] = await sql<{ features: number }[]>`
       SELECT count(*)::int AS features FROM conditions.feature WHERE tombstoned_at IS NULL`;
-    const [{ members, distinct }] = await sql<{ members: number; distinct: number }[]>`
+    const [memberRow] = await sql<{ members: number; distinct: number }[]>`
       SELECT count(*)::int AS members, count(DISTINCT m)::int AS distinct
         FROM conditions.feature_canonical, unnest(member_ids) m`;
-    expect(members).toBe(features);
-    expect(distinct).toBe(features);
+    expect(memberRow?.members).toBe(featureRow?.features);
+    expect(memberRow?.distinct).toBe(featureRow?.features);
   });
 
   it("keeps all twenty charge points of the car park in its canonical components", async () => {
@@ -421,8 +421,8 @@ describe("federation of the canonical view", () => {
     await sql`
       UPDATE conditions.observation_latest SET reading = jsonb_set(reading, '{freshness,fetchedAt}', to_jsonb(${later}::text))
        WHERE source_id IN ('crowd', '@fused')`;
-    const [{ n }] = await sql<{ n: number }[]>`
+    const [outboxRow] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM conditions.federation_outbox WHERE record_class = 'observation'`;
-    expect(n).toBe(1);
+    expect(outboxRow?.n).toBe(1);
   });
 });

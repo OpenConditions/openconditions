@@ -1,0 +1,780 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "OpenConditions Contributions API",
+    "version": "1.0.0",
+    "description": "Crowd report enrollment, Privacy Pass (RFC 9578 Blind-RSA) token issuance, signed report and sub-claim intake, advisory own-reputation read and post-hoc operator reviewer moderation. Enrollment (`POST /contrib/enroll`) mints an HMAC `reportingGrant` used in the JSON body on write routes and as `Authorization: Bearer <grant>` on `GET /contrib/reporter/me`. Reviewer routes under `/contrib/reviewer/*` require the operator bearer token (`OPENCONDITIONS_REVIEWER_TOKEN`). Public routes (`GET /status`, `GET /contrib/issuer-keys`) require no credentials."
+  },
+  "components": {
+    "securitySchemes": {
+      "reportingGrant": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "HMAC reporting grant minted by `POST /contrib/enroll`, carried in `Authorization: Bearer <grant>` for `GET /contrib/reporter/me`. Write routes (`POST /contrib/tokens`, `POST /contrib/reports`, `POST /contrib/reports/{class}/{id}/{action}`) instead carry the grant in the JSON request body's `reportingGrant` field."
+      },
+      "reviewerToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Operator reviewer bearer token (`OPENCONDITIONS_REVIEWER_TOKEN` or `OPENCONDITIONS_REVIEWER_TOKEN_FILE`) gating the post-hoc moderation and block-list routes under `/contrib/reviewer/*`."
+      },
+      "relayToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Optional fronting-application relay bearer token (`OPENCONDITIONS_RELAY_TOKEN` or `OPENCONDITIONS_RELAY_TOKEN_FILE`) on `POST /contrib/enroll`; moves the request from the per-IP rate limit bucket into the relay's shared enrollment bucket."
+      }
+    }
+  },
+  "paths": {
+    "/status": {
+      "get": {
+        "operationId": "getStatus",
+        "summary": "Service liveness probe returning `{ status: \"ok\", service: \"openconditions-contributions-api\" }`.",
+        "security": [{}],
+        "responses": {
+          "200": {
+            "description": "Service is healthy",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/contrib/enroll": {
+      "post": {
+        "operationId": "enrollReporter",
+        "summary": "Enrolls or re-enrolls a reporter public key and mints an HMAC reporting grant for non-blocked keys. Proof verification requires `proof.keyId` to match the RFC 7638 thumbprint of `pubJwk`. Rate-limited to 10/min per client IP, or to the configured relay bucket (default 600/min) when carrying the configured `OPENCONDITIONS_RELAY_TOKEN` bearer. Re-enrollment never resets reporter reputation.",
+        "requestBody": {
+          "description": "Reporter public JWK and device proof carrying the key's RFC 7638 thumbprint.",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["pubJwk", "proof"],
+                "properties": {
+                  "pubJwk": {
+                    "type": "object",
+                    "description": "Reporter public key in JWK format."
+                  },
+                  "proof": {
+                    "type": "object",
+                    "required": ["keyId"],
+                    "properties": {
+                      "keyId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "RFC 7638 thumbprint of `pubJwk`."
+                      },
+                      "accountAgeDays": {
+                        "type": "number",
+                        "description": "Deprecated and ignored by trust computation; tenure is derived server-side from first enrollment."
+                      },
+                      "attestation": {
+                        "type": "object",
+                        "required": ["kind", "blob"],
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": ["android-keystore", "app-attest", "play-integrity"]
+                          },
+                          "blob": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "description": "Optional advisory platform attestation; grants a trust bump only when verified by a configured verifier."
+                      },
+                      "osmAuth": {
+                        "type": "string",
+                        "description": "Optional advisory OSM auth token; grants a trust bump only when verified by a configured verifier."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "relayToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Enrollment entitlement (`{ reportingGrant, grantTokens, trustSignal, reason }`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Missing or malformed `pubJwk` or `proof`, or `proof.keyId` does not match the `pubJwk` thumbprint",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Reporter key is blocked (`grantTokens: 0`; no reporting grant issued)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "Enrollment rate limit exceeded",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/contrib/tokens": {
+      "post": {
+        "operationId": "issueToken",
+        "summary": "Quota-gated Privacy Pass (RFC 9578 Blind-RSA) token issuance for the server-authoritative `report` purpose and UTC day epoch. Authenticated by `reportingGrant` in the JSON body (the reporter key comes from the grant). Client-supplied `taskId` and `epoch` are ignored; only `purpose: \"report\"` is accepted.",
+        "requestBody": {
+          "description": "Reporting grant and base64url-encoded Blind-RSA TokenRequest.",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["reportingGrant", "blindedRequest"],
+                "properties": {
+                  "reportingGrant": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Valid, unexpired HMAC reporting grant minted by `POST /contrib/enroll`."
+                  },
+                  "blindedRequest": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Base64url-encoded RFC 9578 Blind-RSA `TokenRequest`."
+                  },
+                  "purpose": {
+                    "type": "string",
+                    "enum": ["report"],
+                    "description": "Optional purpose; only `\"report\"` is served here."
+                  },
+                  "taskId": {
+                    "type": "string",
+                    "description": "Accepted on the wire and ignored; context is server-authoritative."
+                  },
+                  "epoch": {
+                    "type": "string",
+                    "description": "Accepted on the wire and ignored; UTC day epoch is server-authoritative."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [{}],
+        "responses": {
+          "200": {
+            "description": "Blind-RSA token response (`{ token }` base64url)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Missing fields, unsupported `purpose`, invalid base64url `blindedRequest`, or invalid/unknown-key blinded token request",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Invalid or expired `reportingGrant`",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Reporter is not enrolled, is blocked, or token issuance was refused",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "Per-epoch token issuance quota exhausted",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/contrib/reports": {
+      "post": {
+        "operationId": "submitReport",
+        "summary": "Submits a key-signed crowd report (situation or observation, claim version `v: 1`) bound to an active reporter's `reportingGrant`. Verifies grant, envelope signature, registry claim rules and WGS84 geometry plausibility, lands the record with initial evidence, and runs best-effort post-hoc flagging, auto-corroboration and official-feed cross-validation hooks.",
+        "requestBody": {
+          "description": "Signed crowd report envelope and matching reporting grant.",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["report", "reportingGrant"],
+                "properties": {
+                  "report": {
+                    "type": "object",
+                    "required": ["keyId", "claim", "signature"],
+                    "properties": {
+                      "keyId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "RFC 7638 thumbprint of the signing reporter key."
+                      },
+                      "claim": {
+                        "type": "object",
+                        "required": ["v"],
+                        "properties": {
+                          "v": {
+                            "type": "integer",
+                            "const": 1,
+                            "description": "Signed claim version (1); other values answer 400 with `code: \"CLAIM_VERSION_UNSUPPORTED\"`."
+                          },
+                          "claimClass": {
+                            "type": "string",
+                            "enum": ["situation", "observation"],
+                            "description": "Record class of the claim (defaults to situation)."
+                          }
+                        }
+                      },
+                      "signature": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "pubJwk": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "reportingGrant": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Valid, unexpired HMAC reporting grant bound to `report.keyId`."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [{}],
+        "responses": {
+          "200": {
+            "description": "Landed crowd situation (`{ record, evidenceState, routingEligible }`) or crowd observation (`{ record, evidenceState }`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Missing fields, unsupported `report.claim.v` (`code: \"CLAIM_VERSION_UNSUPPORTED\"`), or failed signature/schema verification",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Invalid or expired `reportingGrant`, or grant key does not match `report.keyId`",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Reporter is not enrolled or is blocked",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "409": {
+            "description": "Conflicting crowd observation reading for the same subject and instant (`reason: \"conflicting_report\"`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "422": {
+            "description": "Implausible or invalid geometry, claim refused by the registry, or police category disabled on this instance (`reason: \"police_category_disabled\"`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "Reporter submission rate limit exceeded",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/contrib/reports/{class}/{id}/{action}": {
+      "post": {
+        "operationId": "submitSubClaim",
+        "summary": "Casts a signed `confirm`, `negate` or `flag` sub-claim (version `v: 1`) on an existing situation or crowd observation, bound to an active reporter's `reportingGrant`. A `confirm` or `negate` appends evidence and recomputes state (without double-counting one key); a `flag` sets `flagged_at` on a situation for post-hoc reviewer triage without adding evidence.",
+        "parameters": [
+          {
+            "name": "class",
+            "in": "path",
+            "required": true,
+            "description": "Target record class (`situation` and `observation` accept votes; other valid record classes answer 422; unknown classes answer 404).",
+            "schema": {
+              "type": "string",
+              "enum": ["feature", "situation", "observation", "offer"]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Target record id, matching `subClaim.subject.id`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "description": "Vote action, matching `subClaim.claimType`.",
+            "schema": {
+              "type": "string",
+              "enum": ["confirm", "negate", "flag"]
+            }
+          },
+          {
+            "name": "component",
+            "in": "query",
+            "required": false,
+            "description": "Optional component key of the target record, matching `subClaim.subject.componentKey`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Signed sub-claim envelope and matching reporting grant.",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["subClaim", "reportingGrant"],
+                "properties": {
+                  "subClaim": {
+                    "type": "object",
+                    "required": ["v", "keyId", "nonce", "claimType", "subject", "signature"],
+                    "properties": {
+                      "v": {
+                        "type": "integer",
+                        "const": 1,
+                        "description": "Signed claim version (1); other values answer 400 with `code: \"CLAIM_VERSION_UNSUPPORTED\"`."
+                      },
+                      "keyId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "nonce": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "claimType": {
+                        "type": "string",
+                        "enum": ["confirm", "negate", "flag"]
+                      },
+                      "subject": {
+                        "type": "object",
+                        "required": ["class", "id"],
+                        "properties": {
+                          "class": {
+                            "type": "string",
+                            "enum": ["feature", "situation", "observation", "offer"]
+                          },
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "componentKey": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "reason": {
+                        "type": "string"
+                      },
+                      "geometry": {
+                        "type": "object",
+                        "description": "Optional WGS84 GeoJSON Point where the vote was made."
+                      },
+                      "signature": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "pubJwk": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "reportingGrant": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Valid, unexpired HMAC reporting grant bound to `subClaim.keyId`."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [{}],
+        "responses": {
+          "200": {
+            "description": "Recorded vote (`{ record, evidenceState, routingEligible?, action }` for `confirm`/`negate`, or `{ flagged: true }` for `flag`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Missing fields, unsupported `subClaim.v`, failed signature verification, `claimType` mismatch with route `action`, or `subClaim.subject` mismatch with route path/component",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Invalid or expired `reportingGrant`, or grant key does not match `subClaim.keyId`",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Reporter is not enrolled or is blocked",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Unknown record class, unknown sub-claim action, or target record not found",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "409": {
+            "description": "Target record has ended/expired or is already resolved",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "422": {
+            "description": "Implausible or invalid optional Point geometry, or unsupported record class (`reason: \"unsupported_record_class\"`)",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/contrib/reporter/me": {
+      "get": {
+        "operationId": "getOwnReputation",
+        "summary": "Advisory read of the authenticated reporter's own reliability lower bound (credible level 0.9), account status and disclaimer note. Authenticated by `Authorization: Bearer <reportingGrant>` only (never a query parameter). Blocked reporters still receive their status. Read-only, non-gating.",
+        "security": [
+          {
+            "reportingGrant": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Caller's advisory standing (`{ keyId, reliabilityLowerBound, status, note }`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired reporting grant bearer token",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Reporter is not enrolled",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/contrib/reviewer/flagged": {
+      "get": {
+        "operationId": "listFlaggedSituations",
+        "summary": "Lists live, non-tombstoned situations carrying an open flag (`flagged_at IS NOT NULL`), newest flag first, paged by a composite `(before, beforeId)` keyset cursor. Each item includes read-only, non-gating advisory `reporter` triage signals when originated by a local reporter key.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum items to return, clamped to [1, 200] (default 50).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "description": "Composite keyset cursor: previous page's `nextBefore` ISO 8601 timestamp. Must be supplied together with `beforeId`.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "beforeId",
+            "in": "query",
+            "required": false,
+            "description": "Composite keyset cursor: previous page's `nextBeforeId` situation id tie-breaker. Must be supplied together with `before`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "reviewerToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Flagged situations page (`{ items, nextBefore, nextBeforeId }`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Only one of `before`/`beforeId` was supplied, or `before` is not a valid ISO 8601 timestamp",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing or invalid operator reviewer bearer token",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/contrib/reviewer/{class}/{id}/{decision}": {
+      "post": {
+        "operationId": "decideFlaggedRecord",
+        "summary": "Post-hoc reviewer resolution (`accept` or `reject`) for a flagged situation. `accept` clears the flag and externally confirms a crowd report (making it routing-eligible and training pre-settlement confirmers); `reject` externally rejects and tombstones a crowd report while retaining the evidence ledger for audit (feed records cannot be rejected here).",
+        "parameters": [
+          {
+            "name": "class",
+            "in": "path",
+            "required": true,
+            "description": "Record class; reviewers decide on `\"situation\"` only (other classes answer 422).",
+            "schema": {
+              "type": "string",
+              "enum": ["situation"]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Target situation id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "decision",
+            "in": "path",
+            "required": true,
+            "description": "Reviewer decision (`accept` or `reject`; unknown values answer 404).",
+            "schema": {
+              "type": "string",
+              "enum": ["accept", "reject"]
+            }
+          }
+        ],
+        "security": [
+          {
+            "reviewerToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resolution outcome (`{ record, evidenceState, routingEligible, tombstoned }`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing or invalid operator reviewer bearer token",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Unknown decision or situation not found",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "409": {
+            "description": "Situation is already resolved/ended, or attempting to reject a non-crowd (feed) situation",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "422": {
+            "description": "Unsupported record class (`reason: \"unsupported_record_class\"`; reviewers decide on situations only)",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/contrib/reviewer/blocklist": {
+      "get": {
+        "operationId": "listBlockedReporters",
+        "summary": "Lists every operator-blocked reporter key on this instance (`{ items }`), newest block first. Block lists are local to the instance and never auto-synced across federation.",
+        "security": [
+          {
+            "reviewerToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Blocked reporter keys (`{ items: [{ keyId, reason, createdAt, createdBy }] }`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing or invalid operator reviewer bearer token",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "blockReporterKey",
+        "summary": "Adds or updates a reporter key on this instance's block list and sets its reporter status to `blocked`, stopping future grants, token issuance, reports and votes.",
+        "requestBody": {
+          "description": "Reporter key thumbprint to block and optional reason.",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["keyId"],
+                "properties": {
+                  "keyId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Reporter key thumbprint to block."
+                  },
+                  "reason": {
+                    "type": "string",
+                    "description": "Optional operator reason recorded with the block entry."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "reviewerToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reporter key blocked (`{ keyId, blocked: true }`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "`keyId` is missing or empty",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing or invalid operator reviewer bearer token",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/contrib/reviewer/blocklist/{keyId}": {
+      "delete": {
+        "operationId": "unblockReporterKey",
+        "summary": "Removes a reporter key from this instance's block list and restores its reporter row (if present) to `active`.",
+        "parameters": [
+          {
+            "name": "keyId",
+            "in": "path",
+            "required": true,
+            "description": "Reporter key thumbprint to unblock.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "reviewerToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reporter key unblocked (`{ keyId, blocked: false }`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing or invalid operator reviewer bearer token",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/contrib/issuer-keys": {
+      "get": {
+        "operationId": "listIssuerKeys",
+        "summary": "Publishes the issuer name and currently valid Blind-RSA (RFC 9578) public keys (`{ issuer, keys: [{ keyId, publicKey, notBefore, notAfter }] }`, newest first) that clients blind token requests against. Never serves private key material.",
+        "security": [{}],
+        "responses": {
+          "200": {
+            "description": "Active Blind-RSA issuer public keys",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    }
+  }
+}

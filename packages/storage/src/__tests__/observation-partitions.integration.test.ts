@@ -166,8 +166,8 @@ describe("observation partitions", () => {
     // The 29th's readings are all two days old by the 1st at midnight; an hour
     // later than that (a poll begun before maintenance ran) it goes.
     expect(await drop("2026-10-02T12:00:00Z")).toEqual(["observation_r2_d20260929"]);
-    const [{ count }] = await sql`SELECT count(*)::int AS count FROM conditions.observation`;
-    expect(count).toBe(2);
+    const [row] = await sql`SELECT count(*)::int AS count FROM conditions.observation`;
+    expect(row?.["count"]).toBe(2);
     expect(await drop("2027-06-01T00:00:00Z")).not.toContain("observation_r0_m202609");
     await sql`DELETE FROM conditions.observation_rollup_progress`;
   });

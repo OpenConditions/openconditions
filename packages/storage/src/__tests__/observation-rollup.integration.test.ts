@@ -161,9 +161,8 @@ describe("rollupObservations", () => {
       registry: productionRegistry(),
     });
     expect(pruned).toEqual({ hourly: 0, daily: 0, retired: 2 });
-    const [{ count }] =
-      await sql`SELECT count(*)::int AS count FROM conditions.observation_rollup_daily`;
-    expect(count).toBe(0);
+    const [row] = await sql`SELECT count(*)::int AS count FROM conditions.observation_rollup_daily`;
+    expect(row?.["count"]).toBe(0);
   });
 
   it("keeps the hourly rollups of a property that still rolls up, and finds nothing the next time", async () => {
@@ -197,7 +196,7 @@ describe("rollupObservations", () => {
   it("joins no aggregate to another, whatever a stale estimate makes of the hour", async () => {
     // Planned as the rollup runs, with the custom plan of these parameters.
     const plan = await sql.begin(async (tx) => {
-      const [{ "QUERY PLAN": plans }] = (await tx.unsafe(
+      const rows = (await tx.unsafe(
         `EXPLAIN (FORMAT JSON) ${rollupStatement("hourly")}`,
         rollupParameters(
           [{ property: "traffic.speed", bin_width: 2 }],
@@ -205,7 +204,9 @@ describe("rollupObservations", () => {
           new Date("2026-10-01T09:00:00Z"),
         ),
       )) as { "QUERY PLAN": { Plan: PlanNode }[] }[];
-      return plans![0]!.Plan;
+      const planNode = rows[0]?.["QUERY PLAN"][0]?.Plan;
+      if (!planNode) throw new Error("expected EXPLAIN plan");
+      return planNode;
     });
     expect(aggregateJoins(plan)).toEqual([]);
   });

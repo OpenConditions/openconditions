@@ -201,12 +201,22 @@ const london = (s: string) => {
 };
 
 function ea(): Draft[] {
+  interface EaFloodItem {
+    severityLevel: number;
+    floodAreaID: string;
+    floodArea: { county?: string; riverOrSea?: string };
+    timeSeverityChanged: string;
+    timeMessageChanged: string;
+    isTidal?: boolean;
+    severity?: string;
+    description: string;
+  }
   const polygon = json("ea-flood-area-111WATCHXH.geojson").features[0].geometry;
-  return json("ea-floods.json").items.map((w: Record<string, never>) => {
-    const level = EA_LEVELS[w["severityLevel"] as number];
-    const areaId = w["floodAreaID"] as string;
-    const floodArea = w["floodArea"] as Record<string, string>;
-    const changed = london(w["timeSeverityChanged"]);
+  return (json("ea-floods.json").items as EaFloodItem[]).map((w) => {
+    const level = EA_LEVELS[w.severityLevel];
+    const areaId = w.floodAreaID;
+    const floodArea = w.floodArea;
+    const changed = london(w.timeSeverityChanged);
     return hazard({
       prov: provenance(
         "gb-ea-floods",
@@ -214,26 +224,26 @@ function ea(): Draft[] {
         areaId,
         "Environment Agency",
         "OGL-UK-3.0",
-        london(w["timeMessageChanged"]),
+        london(w.timeMessageChanged),
       ),
       localId: areaId,
       type: "flood",
-      subtype: w["isTidal"] ? "coastal" : "river",
+      subtype: w.isTidal ? "coastal" : "river",
       certainty: level?.certainty ?? "unknown",
       severity:
         level === undefined
-          ? { label: "unknown", declaredRaw: w["severity"] }
-          : { label: level.label, source: "declared", declaredRaw: w["severity"] },
+          ? { label: "unknown", declaredRaw: w.severity }
+          : { label: level.label, source: "declared", declaredRaw: w.severity },
       location: area(
         areaId === "111WATCHXH" ? polygon : null,
-        { country: "GB", municipality: floodArea["county"] },
-        en(w["description"]),
+        { country: "GB", municipality: floodArea.county },
+        en(w.description),
       ),
       validity:
         level === undefined
           ? { status: "ended", end: changed, endedReason: "source_ended" }
           : { status: "active", start: changed },
-      details: { waterBody: floodArea["riverOrSea"] },
+      details: { waterBody: floodArea.riverOrSea },
     });
   });
 }
