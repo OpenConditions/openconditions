@@ -1,0 +1,543 @@
+import type {
+  CatalogFeed,
+  Env,
+  FeedFormat,
+  ParseContext,
+  PayloadDigest,
+} from "@openconditions/ingest-framework";
+import {
+  fetchEndpoint,
+  heldBuffer,
+  heldBuffers,
+  holdPayload,
+} from "@openconditions/ingest-framework";
+import { domainOf } from "../domains.js";
+import { feedErrorMessage } from "../feed-error.js";
+import {
+  type AttemptStatusState,
+  dataRoles,
+  fetchOrder,
+  guardedFeedFetch,
+  holdAll,
+  type RawCaptureTarget,
+  type RoleState,
+  type RunDeps,
+  type RunResult,
+} from "./run-types.js";
+import { smhiHttpPolicy } from "./smhi-http.js";
+import type { smnMessages } from "./smn-messages.js";
+import type { SourceStatusUpdate } from "./source-status.js";
+
+/** How far before the last answer a role of changes asks from. */
+const CHANGES_OVERLAP_MS = 60_000;
+
+export interface FetchRolesInput {
+  src: CatalogFeed;
+  format: FeedFormat;
+  deps: RunDeps;
+  env: Env;
+  due: readonly string[];
+  attemptAt: string;
+  start: number;
+  httpDeadline: number;
+  ctx: ParseContext;
+  payloadEvidence: Record<string, readonly PayloadDigest[]>;
+  feedCapture?: RawCaptureTarget;
+  statusState: AttemptStatusState;
+  recordStatus: (update: SourceStatusUpdate) => Promise<void>;
+  failFetch: (err: unknown) => Promise<RunResult>;
+}
+
+export interface FetchedRoles {
+  status: "fetched";
+  fetched: string[];
+  fresh: Record<string, readonly Buffer[]>;
+  keptRoles?: RoleState;
+  acceptFetch: () => void;
+  captureEvidence: boolean;
+  warning?: string;
+  leftOut: boolean;
+  smnRetrieval?: Parameters<typeof smnMessages>[5];
+}
+
+export type FetchRolesOutcome = { status: "done"; result: RunResult } | FetchedRoles;
+
+/**
+ * Fetches every due data role for a non-streaming feed, managing held payloads,
+ * tolerant URL stand-ins, per-item caches, raw archive capture, and partial or
+ * unchanged short-circuits.
+ */
+export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRolesOutcome> {
+  const {
+    src,
+    format,
+    deps,
+    env,
+    due,
+    attemptAt,
+    start,
+    httpDeadline,
+    ctx,
+    payloadEvidence,
+    feedCapture,
+    statusState,
+    recordStatus,
+    failFetch,
+  } = input;
+
+  // Every due data role is fetched; a role not due this poll (or answering
+  // 304) contributes the payloads of its latest fetch.
+  const fresh: Record<string, readonly Buffer[]> = {};
+  /** The URL of each fresh payload, same order. */
+  const freshUrls: Record<string, readonly string[]> = {};
+  const accepts: (() => void)[] = [];
+  const keptRoles =
+    deps.roles !== undefined &&
+    src.rawRetention !== "none" &&
+    (dataRoles(src).length > 1 || format.reparseUnchanged === true)
+      ? deps.roles
+      : undefined;
+  /** The data roles whose payloads changed this poll. */
+  let fetched: string[] = [];
+  const acquiredRoles = new Set<string>();
+  // A due role that failed while its latest payload is held: the poll goes on
+  // with that payload, and the role stays due for the next tick.
+  const warnings: string[] = [];
+  /** Due roles the network answered (fetched or not modified). */
+  let answered = 0;
+  let leftOut = false;
+  let smnRetrieval: Parameters<typeof smnMessages>[5];
+  const polledAt = Date.parse(attemptAt);
+
+  /**
+   * The instant a role of changes (`changesSince`) asks from: the later of
+   * its previous answer's poll and its snapshot's, else this poll's (the
+   * snapshot is fetched first), less a minute for the publisher's clock and
+   * a change it records while answering.
+   */
+  const changesSince = (role: string): number | undefined => {
+    if (src.endpoints[role]?.changesSince === undefined) return undefined;
+    const snapshot = format.endpoints[role]?.accumulatesSince;
+    const covered = [
+      deps.roles?.lastFetchedAt[role],
+      snapshot === undefined ? undefined : deps.roles?.lastFetchedAt[snapshot],
+    ].filter((at) => at !== undefined);
+    return (covered.length > 0 ? Math.max(...covered) : polledAt) - CHANGES_OVERLAP_MS;
+  };
+
+  // A payload older than its endpoint allows is not held at all: the role
+  // that needs it to stand in has failed with nothing to show.
+  const outlived = (role: string) => {
+    const maxAge = src.endpoints[role]?.maxPayloadAgeSec;
+    if (maxAge === undefined) return false;
+    const fetchedAt = deps.roles?.lastFetchedAt[role];
+    return fetchedAt === undefined || polledAt - fetchedAt > maxAge * 1000;
+  };
+
+  const holdsPayload = (role: string) => {
+    if (keptRoles === undefined || keptRoles.payloads[role] === undefined) return false;
+    if (!outlived(role)) return true;
+    delete keptRoles.payloads[role];
+    delete keptRoles.urls[role];
+    return false;
+  };
+
+  /**
+   * A tolerant `urls` role is a union of independent answers (one country's
+   * warnings each): every URL's latest answer is held, and one that fails is
+   * stood in for by its held answer while that is no older than the
+   * endpoint allows. Past that the URL contributes nothing, its records
+   * leave, and the others still publish as a complete set. Returns the
+   * role's payloads with the stand-ins, or undefined for any other role.
+   */
+  const withHeldAnswers = async (
+    role: string,
+    buffers: readonly Buffer[],
+    urls: readonly string[],
+    failedUrls: readonly string[],
+  ): Promise<{ buffers: Buffer[]; urls: string[] } | undefined> => {
+    const endpoint = src.endpoints[role];
+    if (
+      deps.roles === undefined ||
+      src.rawRetention === "none" ||
+      endpoint?.fanout !== "tolerant" ||
+      endpoint.urls === undefined ||
+      endpoint.each !== undefined
+    ) {
+      return undefined;
+    }
+    const answers = deps.roles.answers[role] ?? {};
+    deps.roles.answers[role] = answers;
+    // A URL no longer asked (yesterday's date in it) leaves with its answer.
+    const asked = new Set([...urls, ...failedUrls]);
+    for (const url of Object.keys(answers)) if (!asked.has(url)) delete answers[url];
+    for (const [i, url] of urls.entries()) {
+      const buffer = buffers[i];
+      if (buffer !== undefined) answers[url] = { at: polledAt, body: await holdPayload(buffer) };
+    }
+    const maxAge = endpoint.maxPayloadAgeSec;
+    const out = { buffers: [...buffers], urls: [...urls] };
+    let gone = 0;
+    for (const url of failedUrls) {
+      const held = answers[url];
+      if (held !== undefined && (maxAge === undefined || polledAt - held.at <= maxAge * 1000)) {
+        out.buffers.push(await heldBuffer(held.body));
+        out.urls.push(url);
+      } else {
+        delete answers[url];
+        gone++;
+      }
+    }
+    if (failedUrls.length > 0) {
+      const note = `${failedUrls.length}/${asked.size} URLs failed, ${failedUrls.length - gone} held answers stood in, ${gone} left out`;
+      warnings.push(`${role}: ${note}`);
+      console.warn(`[ingest] ${src.id}: ${role}: ${note}`, { feed: src.id, role });
+    }
+    return out;
+  };
+
+  const fallBack = (role: string, reason: string) => {
+    warnings.push(`${role}: ${reason} (held payload used)`);
+    if (deps.roles && !deps.roles.failing[role]) {
+      deps.roles.failing[role] = true;
+      console.warn(`[ingest] ${src.id}: ${role} failed, using its held payload: ${reason}`, {
+        feed: src.id,
+        role,
+      });
+    }
+  };
+
+  // The roles whose fetch failed: a role of changes failing past its
+  // window has missed some, and its snapshot falls due again.
+  const failed: string[] = [];
+  const gap = (role: string) => failed.push(role);
+  /** The roles the network answered this poll, fetched or not modified. */
+  const renewed = new Set<string>();
+
+  try {
+    for (const role of fetchOrder(src, due)) {
+      let result: Awaited<ReturnType<typeof fetchEndpoint>>;
+      try {
+        // A per-item role reads the ids of its source role: this poll's
+        // payload when the source was fetched, else the source's held one;
+        // with neither, fetchEndpoint fails the role.
+        const eachRole = src.endpoints[role]?.each?.role;
+        const heldSource = eachRole === undefined ? undefined : deps.roles?.payloads[eachRole];
+        const eachSource =
+          eachRole === undefined
+            ? undefined
+            : (fresh[eachRole] ?? (heldSource ? await heldBuffers(heldSource) : undefined));
+        const eachSourceUrls =
+          eachRole === undefined
+            ? undefined
+            : fresh[eachRole] !== undefined
+              ? freshUrls[eachRole]
+              : deps.roles?.urls[eachRole];
+        const kept = deps.roles?.items[role];
+        const since = changesSince(role);
+        result = await fetchEndpoint(
+          src,
+          role,
+          src.format === "smhi-metobs"
+            ? smhiHttpPolicy(deps.roles).wrap(
+                guardedFeedFetch(
+                  deps,
+                  src.endpoints[role]?.timeoutSec,
+                  src.endpoints[role]?.maxResponseBytes,
+                ),
+                httpDeadline,
+              )
+            : guardedFeedFetch(
+                deps,
+                src.endpoints[role]?.timeoutSec,
+                src.endpoints[role]?.maxResponseBytes,
+              ),
+          {
+            state: deps.fetchState,
+            resolvers: domainOf(src).resolvers,
+            ...(deps.signal ? { signal: deps.signal } : {}),
+            env,
+            ...(deps.grants ? { grants: deps.grants } : {}),
+            at: polledAt,
+            ...(since !== undefined ? { since } : {}),
+            ...(eachSource ? { eachSource } : {}),
+            ...(eachSourceUrls ? { eachSourceUrls } : {}),
+            ...(kept ? { kept } : {}),
+            ...(deps.impersonation ? { impersonation: deps.impersonation } : {}),
+          },
+        );
+      } catch (err) {
+        deps.acquisitionCheck?.();
+        const reason = feedErrorMessage(src, err, env);
+        gap(role);
+        // A tolerant `urls` role whose every URL failed stands in URL by URL,
+        // each held answer judged by its own age: the role's held copy may
+        // carry answers older than the poll that kept it.
+        const byUrl = await withHeldAnswers(
+          role,
+          [],
+          [],
+          Object.keys(deps.roles?.answers[role] ?? {}),
+        );
+        if (byUrl !== undefined && byUrl.buffers.length > 0) {
+          fresh[role] = byUrl.buffers;
+          freshUrls[role] = byUrl.urls;
+          fallBack(role, reason);
+          continue;
+        }
+        if (byUrl === undefined && holdsPayload(role)) {
+          fallBack(role, reason);
+          continue;
+        }
+        // An optional role that never answered: the poll goes on without it,
+        // and the role stays due.
+        if (format.endpoints[role]?.required !== false) throw err;
+        leftOut = true;
+        warnings.push(`${role}: ${reason} (left out)`);
+        console.warn(`[ingest] ${src.id}: optional ${role} failed, left out: ${reason}`, {
+          feed: src.id,
+          role,
+        });
+        continue;
+      }
+
+      // A per-item role's items are details of the records its source role
+      // lists, not partitions of one snapshot: the items that answered are
+      // this poll's payload, and the role is not asked again before its
+      // cadence. A held copy would only be older, and a poll that ended here
+      // would fetch every item again each tick and, holding nothing after a
+      // restart, publish nothing until every item answered at once. A walk's
+      // files are no such details but the snapshot itself: a subtree it
+      // could not list is missing records, and its partial result stands
+      // like any partial snapshot.
+      const each = src.endpoints[role]?.each;
+      const eachPartial =
+        result.status === "partial" && each !== undefined && each.links === undefined;
+      // A tolerant `urls` role completed by its URLs' held answers is a
+      // complete set, published like a fetched one.
+      let completed = false;
+      if (result.status === "fetched" || result.status === "partial") {
+        const merged = await withHeldAnswers(
+          role,
+          result.buffers,
+          result.urls,
+          result.failedUrls ?? [],
+        );
+        if (merged !== undefined && result.status === "partial") {
+          result = { ...result, ...merged };
+          completed = true;
+        }
+      }
+      // The walk's kept items are renewed even when its snapshot is refused:
+      // they are the publisher's answers, and the next poll builds on them.
+      if (src.rawRetention !== "none" && result.status === "partial" && deps.roles && result.kept) {
+        deps.roles.items[role] = result.kept;
+      }
+      if (result.status === "partial" && eachPartial) {
+        const { failed: failedCount, total } = result.partitions;
+        warnings.push(`${role}: ${failedCount}/${total} items failed (left out)`);
+        console.warn(
+          `[ingest] ${src.id}: ${role}: ${failedCount}/${total} items failed, left out`,
+          { feed: src.id, role },
+        );
+      }
+      if (result.status === "partial" && !eachPartial && !completed && holdsPayload(role)) {
+        const { failed: failedCount, total } = result.partitions;
+        fallBack(role, `partial snapshot: ${failedCount}/${total} partitions failed`);
+        continue;
+      }
+      if (result.status === "fetched" || result.status === "partial") {
+        if (src.endpoints[role]?.smnRss) smnRetrieval = result.smnRetrieval;
+        statusState.payloadHashes = [
+          ...(statusState.payloadHashes ?? []),
+          ...result.payloads.map((p) => p.sha256),
+        ];
+        if (feedCapture) {
+          // The responses as received: an archive, not its entries; an
+          // item asked this poll, not one kept from an earlier one.
+          const responses = result.responses ?? result.buffers;
+          for (const [i, payload] of result.payloads.entries()) {
+            const response = responses[i];
+            if (response !== undefined) {
+              await feedCapture.archive.capture(
+                { ...feedCapture.meta, url: payload.url },
+                response,
+                payload,
+              );
+            }
+          }
+        }
+        // The items kept are the role's own cache of the publisher's
+        // answers, renewed whatever becomes of this poll.
+        if (src.rawRetention !== "none" && deps.roles && result.kept)
+          deps.roles.items[role] = result.kept;
+      }
+      if (result.status === "no-endpoint") {
+        await recordStatus({
+          freshnessWindowSec: src.freshnessWindowSec,
+          outcome: "missing_configuration",
+          attemptAt,
+          networkValidated: false,
+          durationMs: Date.now() - start,
+        });
+        return {
+          status: "done",
+          result: { count: 0, durationMs: Date.now() - start, outcome: "missing_configuration" },
+        };
+      }
+      if (result.status === "partial" && !eachPartial && !completed) {
+        const { failed: failedCount, total } = result.partitions;
+        const error = `partial snapshot: ${failedCount}/${total} partitions failed — preserving last-good publication`;
+        console.warn(`[ingest] ${src.id}: ${error}`);
+        await recordStatus({
+          freshnessWindowSec: src.freshnessWindowSec,
+          outcome: "partial",
+          attemptAt,
+          networkValidated: false,
+          durationMs: Date.now() - start,
+          partitions: result.partitions,
+          error,
+        });
+        return {
+          status: "done",
+          result: { count: 0, durationMs: Date.now() - start, outcome: "partial", error },
+        };
+      }
+      if (result.status === "fetched") {
+        if (result.publicationExpiresAt !== undefined)
+          ctx.publicationExpiresAt = result.publicationExpiresAt;
+        accepts.push(result.accept);
+        if (result.bodyFreshness === "acquired") acquiredRoles.add(role);
+      }
+      if (result.status === "fetched" || result.status === "partial") {
+        fresh[role] = result.buffers;
+        freshUrls[role] = result.urls;
+        if (src.format === "geofa") payloadEvidence[role] = result.payloads;
+      }
+      answered++;
+      renewed.add(role);
+    }
+
+    for (const role of failed) {
+      const spec = format.endpoints[role];
+      const since = spec?.accumulatesSince;
+      if (since === undefined || renewed.has(since)) continue;
+      // A role that asks for the changes since its last answer misses none
+      // however long it fails.
+      if (src.endpoints[role]?.changesSince !== undefined) continue;
+      // Failing within the publisher's window loses nothing: the next
+      // answer still reaches back to the last one that came, or to the
+      // snapshot, which holds every change before it.
+      const lastAnswer = deps.roles?.lastFetchedAt[role];
+      const lastSnapshot = deps.roles?.lastFetchedAt[since];
+      const last =
+        lastAnswer === undefined && lastSnapshot === undefined
+          ? undefined
+          : Math.max(lastAnswer ?? 0, lastSnapshot ?? 0);
+      const window = spec?.changesWindowSec;
+      if (
+        window === undefined ||
+        last === undefined ||
+        Date.parse(attemptAt) - last > window * 1000
+      ) {
+        delete deps.roles?.lastFetchedAt[since];
+      }
+    }
+
+    fetched = Object.keys(fresh);
+    if (keptRoles) {
+      for (const [role, spec] of Object.entries(format.endpoints)) {
+        // A snapshot answered anew (or confirmed unchanged) starts its roles
+        // of changes over, failed ones included.
+        const since = spec.accumulatesSince;
+        if (since !== undefined && renewed.has(since)) {
+          keptRoles.payloads[role] = await holdAll(fresh[role] ?? []);
+          keptRoles.urls[role] = freshUrls[role] ?? [];
+        }
+      }
+      for (const [role, buffers] of Object.entries(fresh)) {
+        // A role of changes keeps every answer since its snapshot was fetched.
+        const since = format.endpoints[role]?.accumulatesSince;
+        if (since !== undefined && renewed.has(since)) continue;
+        const held = keptRoles.payloads[role] ?? [];
+        const kept = await holdAll(buffers);
+        const urls = freshUrls[role] ?? [];
+        keptRoles.payloads[role] = since === undefined ? kept : [...held, ...kept];
+        keptRoles.urls[role] =
+          since === undefined ? urls : [...(keptRoles.urls[role] ?? []), ...urls];
+      }
+      // The held copies stand in from here: the fetched bodies are not kept
+      // alive while the poll waits for the gate.
+      for (const role of fetched) {
+        delete fresh[role];
+        delete freshUrls[role];
+      }
+    }
+
+    deps.acquisitionCheck?.();
+    // A role counts as fetched once its answer is held: a poll that fails
+    // before then leaves it due, or the next polls would parse nothing for it
+    // until its cadence came round again.
+    if (deps.roles) {
+      for (const role of renewed) {
+        deps.roles.lastFetchedAt[role] = polledAt;
+        delete deps.roles.failing[role];
+      }
+    }
+    if (answered === 0 && warnings.length > 0) {
+      // Every due role failed and its held payload stood in: nothing was
+      // validated against the network, so the source's freshness stays as it was.
+      const error = warnings.join("; ");
+      await recordStatus({
+        freshnessWindowSec: src.freshnessWindowSec,
+        outcome: "failed",
+        attemptAt,
+        networkValidated: false,
+        durationMs: Date.now() - start,
+        error,
+      });
+      return {
+        status: "done",
+        result: { count: 0, durationMs: Date.now() - start, outcome: "failed", error },
+      };
+    }
+
+    statusState.sourceClockNetworkValidated = answered > 0 && warnings.length === 0;
+    if (fetched.length === 0 && !format.sourceClock && !format.reparseUnchanged) {
+      await recordStatus({
+        freshnessWindowSec: src.freshnessWindowSec,
+        outcome: "validated_unchanged",
+        attemptAt,
+        networkValidated: true,
+        durationMs: Date.now() - start,
+        ...(warnings.length > 0 ? { error: warnings.join("; ") } : {}),
+      });
+      return {
+        status: "done",
+        result: { count: 0, durationMs: Date.now() - start, outcome: "validated_unchanged" },
+      };
+    }
+
+    const captureEvidence =
+      warnings.length === 0 && dataRoles(src).every((role) => acquiredRoles.has(role));
+    const acceptFetch = () => {
+      for (const accept of accepts) accept();
+    };
+    if (warnings.length > 0 && src.format === "smhi-metobs")
+      throw new Error(`SMHI incomplete acquisition: ${warnings.join("; ")}`);
+
+    return {
+      status: "fetched",
+      fetched,
+      fresh,
+      ...(keptRoles ? { keptRoles } : {}),
+      acceptFetch,
+      captureEvidence,
+      ...(warnings.length > 0 ? { warning: warnings.join("; ") } : {}),
+      leftOut,
+      ...(smnRetrieval !== undefined ? { smnRetrieval } : {}),
+    };
+  } catch (err) {
+    return { status: "done", result: await failFetch(err) };
+  }
+}

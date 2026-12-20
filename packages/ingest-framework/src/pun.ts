@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { FetchFn } from "./catalog/types.js";
-import type { FetchResult, FetchState } from "./fetch.js";
+import type { FetchResult, FetchState } from "./fetch-types.js";
 import { heldBuffer, holdPayload } from "./held.js";
 import { digestPayload } from "./payload.js";
 import { punCoordinationDirectory, withPunCoordination } from "./pun-coordination.js";

@@ -1,0 +1,343 @@
+import { dedupeSituations, listSituations, type Scope } from "@openconditions/core";
+import { readRecord, readRevisions } from "@openconditions/core/server";
+import {
+  situationsToCifsJson,
+  situationsToCifsXml,
+  situationsToDatex,
+  situationsToGeoJSON,
+  situationsToJsonLd,
+  situationsToTraff,
+} from "@openconditions/publishers";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { z } from "zod";
+import { startRecordStream } from "../record-stream.js";
+import {
+  AtQuery,
+  CifsQuery,
+  RecordClassParam,
+  SituationListQuery,
+  StreamQuery,
+  TraffQuery,
+  windowIssue,
+} from "./query.js";
+import {
+  type ApiContext,
+  cacheFor,
+  currentAt,
+  egress,
+  FEED_INFO,
+  filtersOf,
+  licensesOf,
+  linkNext,
+  MAX_CACHE_SECONDS,
+  parse,
+  type Rec,
+  sourceIdOf,
+} from "./route-context.js";
+import { scopeOf } from "./scope.js";
+import {
+  CifsFeedTooLargeError,
+  MAX_CIFS_BYTES,
+  MAX_TRAFF_BYTES,
+  readCifsSnapshot,
+  readTraffSnapshot,
+  TraffFeedTooLargeError,
+} from "./traff.js";
+
+/** Live streams open at once, `STREAM_MAX_CONNECTIONS` (default 100). */
+function streamMaxConnectionsFromEnv(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number(env["STREAM_MAX_CONNECTIONS"]);
+  return Number.isInteger(n) && n > 0 ? n : 100;
+}
+
+/** The stream reads in pages of this size, and holds at most `STREAM_MAX` situations. */
+const STREAM_PAGE = 5000;
+const STREAM_MAX = 20_000;
+
+/**
+ * Registers situation collections, public emitters (GeoJSON, JSON-LD, TraFF,
+ * CIFS, DATEX II), the live SSE stream, single situation lookup, and record
+ * revision history.
+ */
+export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): void {
+  const { sql, db, deps, now, restrictedOf, servable } = ctx;
+
+  /**
+   * Parses a situation collection query, answering 400 for a time window
+   * that, ending now, starts after now or spans too long.
+   */
+  function parseSituations(req: FastifyRequest, reply: FastifyReply) {
+    const q = parse(SituationListQuery, req.query, reply);
+    if (!q || q.from === undefined || q.to !== undefined) return q;
+    const issue = windowIssue(new Date(q.from), now());
+    if (issue === undefined) return q;
+    void reply
+      .status(400)
+      .send({ error: "invalid query", issues: [{ path: "from", message: issue }] });
+    return undefined;
+  }
+
+  /** One page of situations as the egress serves them in `scope`, and the instant they were read at. */
+  async function page(q: z.output<typeof SituationListQuery>, scope: Scope) {
+    const at = q.at ? new Date(q.at) : now();
+    const read = await listSituations(db, {
+      scope,
+      at,
+      limit: q.limit,
+      ...filtersOf(q),
+      ...(q.subtype ? { subtypes: q.subtype } : {}),
+      ...(q.horizonDays !== undefined ? { horizonDays: q.horizonDays } : {}),
+      ...(q.from ? { from: new Date(q.from), to: q.to ? new Date(q.to) : at } : {}),
+      ...(q.simplify !== undefined ? { simplify: q.simplify } : {}),
+      ...(q.cursor ? { cursor: q.cursor } : {}),
+    });
+    const shown = egress(read.records, scope);
+    // SQL simplification has already discarded the original extent. Preserve
+    // separate reports rather than establish equivalence from that lossy shape.
+    const records = q.dedupe === "1" && q.simplify === undefined ? dedupeSituations(shown) : shown;
+    return { at, records, next: read.next };
+  }
+
+  /** Every live situation a stream query matches now, as the public egress serves them, up to a cap. */
+  async function liveSituations(q: StreamQuery): Promise<Rec[]> {
+    const at = new Date();
+    const out: Rec[] = [];
+    let cursor: string | null = null;
+    do {
+      const read: Awaited<ReturnType<typeof listSituations>> = await listSituations(db, {
+        scope: "public",
+        at,
+        limit: STREAM_PAGE,
+        ...filtersOf(q),
+        ...(cursor !== null ? { cursor } : {}),
+      });
+      out.push(...egress(read.records, "public"));
+      cursor = read.next;
+    } while (cursor !== null && out.length < STREAM_MAX);
+    return out.slice(0, STREAM_MAX);
+  }
+
+  const streams = new Set<() => void>();
+  const maxStreams = deps.streamMaxConnections ?? streamMaxConnectionsFromEnv();
+  app.addHook("preClose", async () => {
+    for (const stop of streams) stop();
+  });
+
+  // The emitters (GeoJSON, JSON-LD, TraFF, DATEX II, the stream) are public
+  // feeds: they read in the public scope whoever asks.
+  app.get("/situations", async (req, reply) => {
+    const q = parseSituations(req, reply);
+    if (!q) return reply;
+    const { at, records, next } = await page(q, scopeOf(req));
+    cacheFor(reply, records, at);
+    reply.header("X-Data-License", licensesOf(records));
+    return reply.send({ records, next });
+  });
+
+  app.get("/situations.geojson", async (req, reply) => {
+    const q = parseSituations(req, reply);
+    if (!q) return reply;
+    const { at, records, next } = await page(q, "public");
+    cacheFor(reply, records, at);
+    reply.header("Content-Type", "application/geo+json");
+    reply.header("X-Data-License", licensesOf(records));
+    const info = { ...FEED_INFO, timestamp: new Date().toISOString() };
+    return reply.send(situationsToGeoJSON(records, info, { at, next }));
+  });
+
+  app.get("/situations.jsonld", async (req, reply) => {
+    const q = parseSituations(req, reply);
+    if (!q) return reply;
+    const { at, records, next } = await page(q, "public");
+    cacheFor(reply, records, at);
+    reply.header("Content-Type", "application/ld+json");
+    reply.header("X-Data-License", licensesOf(records));
+    const info = { ...FEED_INFO, timestamp: new Date().toISOString() };
+    return reply.send(situationsToJsonLd(records, info, { at, next }));
+  });
+
+  app.get("/traff.xml", async (req, reply) => {
+    const q = parse(TraffQuery, req.query, reply);
+    if (!q) return reply;
+    const at = q.at ? new Date(q.at) : now();
+    if (q.from !== undefined && q.to === undefined) {
+      const issue = windowIssue(new Date(q.from), at);
+      if (issue !== undefined)
+        return reply.status(400).send({
+          error: "invalid query",
+          issues: [{ path: "from", message: issue }],
+        });
+    }
+    try {
+      const read = await readTraffSnapshot(sql, {
+        at,
+        ...filtersOf(q),
+        ...(q.subtype ? { subtypes: q.subtype } : {}),
+        ...(q.horizonDays !== undefined ? { horizonDays: q.horizonDays } : {}),
+        ...(q.from ? { from: new Date(q.from), to: q.to ? new Date(q.to) : at } : {}),
+        ...(q.simplify !== undefined ? { simplify: q.simplify } : {}),
+      });
+      const shown = egress(read, "public");
+      // The snapshot reader applies the same lossy simplification as pages.
+      const records =
+        q.dedupe === "1" && q.simplify === undefined ? dedupeSituations(shown) : shown;
+      const xml = situationsToTraff(deps.registry, records, at);
+      if (Buffer.byteLength(xml, "utf8") > MAX_TRAFF_BYTES) throw new TraffFeedTooLargeError();
+      cacheFor(reply, records, at);
+      reply.header("Content-Type", "application/xml; charset=utf-8");
+      reply.header("X-Data-License", licensesOf(records));
+      return reply.send(xml);
+    } catch (error) {
+      if (!(error instanceof TraffFeedTooLargeError)) throw error;
+      reply.header("Cache-Control", "no-store");
+      return reply.status(413).send({ error: error.message });
+    }
+  });
+
+  async function serveCifs(req: FastifyRequest, reply: FastifyReply, wire: "xml" | "json") {
+    const q = parse(CifsQuery, req.query, reply);
+    if (!q) return reply;
+    const at = q.at ? new Date(q.at) : now();
+    try {
+      const read = await readCifsSnapshot(sql, {
+        at,
+        ...filtersOf(q),
+        ...(q.subtype ? { subtypes: q.subtype } : {}),
+        ...(q.horizonDays !== undefined ? { horizonDays: q.horizonDays } : {}),
+      });
+      const shown = egress(read, "public");
+      const records = q.dedupe === "1" ? dedupeSituations(shown) : shown;
+      const info = { timestamp: at.toISOString() };
+      const body =
+        wire === "xml"
+          ? situationsToCifsXml(records, at, info)
+          : JSON.stringify(situationsToCifsJson(records, at, info));
+      if (Buffer.byteLength(body, "utf8") > MAX_CIFS_BYTES) throw new CifsFeedTooLargeError();
+      cacheFor(reply, records, at);
+      reply.header(
+        "Content-Type",
+        wire === "xml" ? "application/xml; charset=utf-8" : "application/json; charset=utf-8",
+      );
+      reply.header("X-Data-License", licensesOf(records));
+      return reply.send(body);
+    } catch (error) {
+      if (!(error instanceof CifsFeedTooLargeError)) throw error;
+      reply.header("Cache-Control", "no-store");
+      return reply.status(413).send({ error: error.message });
+    }
+  }
+
+  app.get("/cifs.xml", (req, reply) => serveCifs(req, reply, "xml"));
+  app.get("/cifs.json", (req, reply) => serveCifs(req, reply, "json"));
+
+  app.get("/datex2/situations.xml", async (req, reply) => {
+    const q = parseSituations(req, reply);
+    if (!q) return reply;
+    const { at, records, next } = await page(q, "public");
+    cacheFor(reply, records, at);
+    linkNext(reply, req.url, next);
+    reply.header("Content-Type", "application/xml; charset=utf-8");
+    reply.header("X-Data-License", licensesOf(records));
+    const info = { ...FEED_INFO, timestamp: new Date().toISOString() };
+    return reply.send(situationsToDatex(records, at, info));
+  });
+
+  app.get("/stream", (req, reply) => {
+    const q = parse(StreamQuery, req.query, reply);
+    if (!q) return reply;
+    // Each connection re-reads its situations every poll; past the cap a
+    // client waits rather than every stream slowing the database.
+    if (streams.size >= maxStreams) {
+      reply.header("Retry-After", "30");
+      return reply.status(503).send({ error: "too many live streams" });
+    }
+    reply.hijack();
+    reply.raw.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+      // Later ticks may add sources, so no licence list up front; every
+      // record sent passes the same egress as the collections.
+      "X-Data-License": "public (restricted sources and licences withheld)",
+    });
+    const stop = startRecordStream({
+      output: reply.raw,
+      read: () => liveSituations(q),
+      ...(deps.streamPollMs !== undefined ? { pollMs: deps.streamPollMs } : {}),
+      onError: (err) => req.log.error(err, "[stream] poll failed"),
+      onStop: () => streams.delete(stop),
+    });
+    streams.add(stop);
+    return reply;
+  });
+
+  app.get("/situations/:id", async (req, reply) => {
+    const q = parse(AtQuery, req.query, reply);
+    if (!q) return reply;
+    const { id } = req.params as { id: string };
+    const scope = scopeOf(req);
+    const at = q.at ? new Date(q.at) : now();
+    const stored = await readRecord(sql, "situation", id);
+    const live = stored !== undefined && currentAt(stored, at) ? [stored] : [];
+    const [record] = egress(await servable(live, scope), scope);
+    if (record === undefined) return reply.status(404).send({ error: "no such situation" });
+    // The situation's place binds as effect '', and each effect with a place
+    // or a direction of its own binds on its own: that binding is the one
+    // routing reads.
+    const bindings = await sql<
+      {
+        effect_id: string;
+        status: string;
+        confidence: number | null;
+        direction_mode: string;
+        reason: string | null;
+        bound_at: Date;
+      }[]
+    >`
+      SELECT effect_id, status, confidence, direction_mode, reason, bound_at
+        FROM conditions.record_binding
+       WHERE record_class = 'situation' AND record_id = ${id}
+       ORDER BY effect_id`;
+    // `reason` says why a location was not bound, or why a binding was kept
+    // off routing; null on a binding that needs no explaining.
+    const shown = (b: (typeof bindings)[number]) => ({
+      status: b.status,
+      confidence: b.confidence,
+      directionMode: b.direction_mode,
+      reason: b.reason,
+      boundAt: b.bound_at.toISOString(),
+    });
+    const situationBinding = bindings.find((b) => b.effect_id === "");
+    cacheFor(reply, [record], at);
+    reply.header("X-Data-License", licensesOf([record]));
+    return reply.send({
+      record,
+      binding: situationBinding ? shown(situationBinding) : null,
+      effectBindings: Object.fromEntries(
+        bindings.filter((b) => b.effect_id !== "").map((b) => [b.effect_id, shown(b)]),
+      ),
+    });
+  });
+
+  app.get("/history/:class/:id", async (req, reply) => {
+    const { class: raw, id } = req.params as { class: string; id: string };
+    const cls = parse(RecordClassParam, raw, reply);
+    if (!cls) return reply;
+    const scope = scopeOf(req);
+    const stored = await readRevisions(sql, cls, id);
+    const restricted =
+      scope === "operator"
+        ? new Set<string>()
+        : await restrictedOf(stored.map((r) => sourceIdOf(r.record)));
+    const revisions = stored.flatMap((r) => {
+      if (restricted.has(sourceIdOf(r.record))) return [];
+      const [record] = egress([r.record], scope);
+      return record === undefined ? [] : [{ ...r, record }];
+    });
+    if (revisions.length === 0) return reply.status(404).send({ error: "no such record" });
+    reply.header("Cache-Control", `public, max-age=${MAX_CACHE_SECONDS}`);
+    reply.header("X-Data-License", licensesOf(revisions.map((r) => r.record)));
+    return reply.send({ class: cls, id, revisions });
+  });
+}

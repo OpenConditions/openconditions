@@ -157,7 +157,7 @@ function producer(root) {
   // A changed Python producer needs a fresh review of these context/recipe facts.
   if (
     sha256(regular(join(root, "scripts/qualify-container-images.py")).bytes) !==
-      "bda8850b252693fdd12a8510dcabe5ad129d09c6f6e5a709fc257f0239435ede" ||
+      "abfb187a68aea9005d9758bec72314ab7a011f9abdd433ed4c36f0721f3adf0d" ||
     JSON.stringify(job?.strategy?.matrix) !==
       JSON.stringify({ image: images.map((i) => i.image) }) ||
     step?.length !== 1 ||
