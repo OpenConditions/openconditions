@@ -4,14 +4,11 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import nullcontext
 import base64
-from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import sys
@@ -21,6 +18,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from contextlib import nullcontext
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 SPEC = importlib.util.spec_from_file_location(
     "qualification", Path(__file__).with_name("qualify-container-images.py")
@@ -644,7 +644,7 @@ def documents(api, source, run_id, attempt, work, clock, completed):
 
 def assemble(api, env, output, *, now=None):
     source, run_id, attempt, event = producer_context(env)
-    clock = (lambda: datetime.now(timezone.utc)) if now is None else (lambda: now)
+    clock = (lambda: datetime.now(UTC)) if now is None else (lambda: now)
     require(not output.exists() and not output.is_symlink(), "output must be new")
     with tempfile.TemporaryDirectory(prefix="oc-main-image-evidence-") as temporary:
         files, artifacts, producer, _, _ = documents(
@@ -666,7 +666,7 @@ def assemble(api, env, output, *, now=None):
 
 
 def validate(api, source, run_id, attempt, *, now=None, directory=None):
-    clock = (lambda: datetime.now(timezone.utc)) if now is None else (lambda: now)
+    clock = (lambda: datetime.now(UTC)) if now is None else (lambda: now)
     if directory is not None:
         directory.mkdir()  # owned/new, never a mutable shared cache
     context = (

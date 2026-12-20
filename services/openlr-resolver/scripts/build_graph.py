@@ -57,7 +57,7 @@ class _RoadHandler(osmium.SimpleHandler):
         super().__init__()
         self.graph = graph
 
-    def way(self, way: "osmium.osm.Way") -> None:
+    def way(self, way: osmium.osm.Way) -> None:
         tags = {tag.k: tag.v for tag in way.tags}
         classified = classify(tags)
         if classified is None:
@@ -79,7 +79,9 @@ class _RoadHandler(osmium.SimpleHandler):
         for node_id, lon, lat in coords:
             self.graph.nodes[node_id] = (lon, lat)
 
-        for (a_id, a_lon, a_lat), (b_id, b_lon, b_lat) in zip(coords, coords[1:]):
+        for (a_id, a_lon, a_lat), (b_id, b_lon, b_lat) in zip(
+            coords, coords[1:], strict=False
+        ):
             wkt = f"LINESTRING({a_lon} {a_lat}, {b_lon} {b_lat})"
             self.graph.edges.append((way.id, a_id, b_id, int(frc), int(fow), oneway, wkt))
             if not oneway:

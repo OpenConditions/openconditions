@@ -20,8 +20,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 
-from .matcher import NoMatchError, match
 from .maps.postgis import close_pool, get_reader
+from .matcher import NoMatchError, match
 from .models import ResolveRequest, ResolveResponse
 from .reference import decode_base64, location_to_reference
 
@@ -63,7 +63,9 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
         try:
             reference = decode_base64(request.openlr)
         except Exception as exc:  # noqa: BLE001 - any decode failure is a bad request
-            raise HTTPException(status_code=400, detail=f"Invalid OpenLR binary: {exc}")
+            raise HTTPException(
+                status_code=400, detail=f"Invalid OpenLR binary: {exc}"
+            ) from exc
     else:
         raise HTTPException(
             status_code=400,
@@ -75,6 +77,8 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
     try:
         result = match(reference, reader)
     except NoMatchError as exc:
-        raise HTTPException(status_code=404, detail={"error": "no_match", "reason": str(exc)})
+        raise HTTPException(
+            status_code=404, detail={"error": "no_match", "reason": str(exc)}
+        ) from exc
 
     return ResolveResponse(geometry=result.geometry, confidence=result.confidence)

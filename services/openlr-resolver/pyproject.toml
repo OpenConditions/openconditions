@@ -45,7 +45,7 @@ addopts = "-ra"
 line-length = 105
 
 [tool.ruff.lint]
-select = ["E", "F", "W"]
+select = ["E", "F", "W", "B", "I", "UP"]
 # E402: module-level import not at top of file — intentional in test_postgis_reader.py
 # where imports follow a try/except docker-availability guard.
 ignore = ["E402"]

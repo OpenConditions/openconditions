@@ -15,7 +15,8 @@ import math
 import pytest
 from fastapi.testclient import TestClient
 from openlr import Coordinates
-from openlr_dereferencer.maps.wgs84 import bearing as wgs_bearing, distance
+from openlr_dereferencer.maps.wgs84 import bearing as wgs_bearing
+from openlr_dereferencer.maps.wgs84 import distance
 
 from app.service import app
 from tests.conftest import NODE_A, NODE_B, NODE_C
@@ -131,7 +132,7 @@ def test_invalid_body_is_400_even_without_a_reader() -> None:
 
 
 def _encode_ab_c_binary() -> str:
-    from openlr import FRC, FOW, LineLocationReference, LocationReferencePoint, binary_encode
+    from openlr import FOW, FRC, LineLocationReference, LocationReferencePoint, binary_encode
 
     dnp = distance(Coordinates(*NODE_A), Coordinates(*NODE_B)) + distance(
         Coordinates(*NODE_B), Coordinates(*NODE_C)

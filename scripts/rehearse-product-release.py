@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Execute owned default-service recovery; never deployment or release approval."""
 
-from datetime import datetime, timezone
 import importlib.util
-from pathlib import Path
 import tempfile
 import time
+from datetime import UTC, datetime
+from pathlib import Path
 
 SPEC = importlib.util.spec_from_file_location(
     "product", Path(__file__).with_name("qualify-product-release.py")
@@ -82,7 +82,7 @@ def run(
     api, repo, qualification, output, clock=None, image_directory=None, resume=False
 ):
     """Only called after native A/B qualification; recheck before/after effects."""
-    clock = clock or (lambda: datetime.now(timezone.utc))
+    clock = clock or (lambda: datetime.now(UTC))
     P.validate_receipt(qualification)
     source = qualification["manifestSourceSha"]
     P.final_fences(api, repo, qualification, source, clock, resume=resume)

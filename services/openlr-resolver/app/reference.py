@@ -20,8 +20,8 @@ of `LocationReferencePoint` namedtuples. Two conversions matter here:
 from __future__ import annotations
 
 from openlr import (
-    FRC,
     FOW,
+    FRC,
     LineLocationReference,
     LocationReferencePoint,
     binary_decode,

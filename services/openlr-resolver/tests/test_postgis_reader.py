@@ -15,10 +15,10 @@ import math
 from pathlib import Path
 
 import pytest
-
-from openlr import Coordinates, FRC, FOW, LineLocationReference, LocationReferencePoint
+from openlr import FOW, FRC, Coordinates, LineLocationReference, LocationReferencePoint
 from openlr_dereferencer import Config
-from openlr_dereferencer.maps.wgs84 import bearing as wgs_bearing, distance
+from openlr_dereferencer.maps.wgs84 import bearing as wgs_bearing
+from openlr_dereferencer.maps.wgs84 import distance
 
 from app.matcher import NoMatchError, match
 
@@ -56,8 +56,9 @@ def pg_url(postgis_required):
 
     # Import the database dependencies before a container starts, so a missing one fails
     # without starting it.
-    import app.maps.postgis  # noqa: F401
     import psycopg_pool  # noqa: F401
+
+    import app.maps.postgis  # noqa: F401
 
     with PostgresContainer("postgis/postgis:16-3.4", driver=None) as pg:
         yield pg.get_connection_url()
@@ -65,8 +66,9 @@ def pg_url(postgis_required):
 
 @pytest.fixture(scope="module")
 def pg_reader(pg_url, record_testsuite_property):
-    from app.maps.postgis import PostgisMapReader
     from psycopg_pool import ConnectionPool
+
+    from app.maps.postgis import PostgisMapReader
     from scripts.build_graph import build_graph, load_into_postgis
 
     graph = build_graph(str(FIXTURE))

@@ -5,12 +5,13 @@ import copy
 import hashlib
 import importlib.util
 import json
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
 from datetime import timedelta
+from pathlib import Path
+from unittest.mock import patch
+
 import test_trusted_main_images as F
 
 SPEC = importlib.util.spec_from_file_location(

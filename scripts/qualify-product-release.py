@@ -2,14 +2,14 @@
 """Read-only A/B qualification; not host readiness or release approval."""
 
 import argparse
-from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import os
-from pathlib import Path
 import re
 import subprocess
 import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
 
 SPEC = importlib.util.spec_from_file_location(
     "native", Path(__file__).with_name("trusted-main-image-evidence.py")
@@ -205,7 +205,7 @@ def qualify(
     resume=False,
 ):
     native_now = None if clock is None else clock()
-    clock = clock or (lambda: datetime.now(timezone.utc))
+    clock = clock or (lambda: datetime.now(UTC))
     require(
         all(
             re.fullmatch(r"[a-f0-9]{40}", value)
@@ -356,7 +356,11 @@ def validate_receipt(value):
     require(
         set(value)
         == set(
-            "schemaVersion kind version imageSourceSha manifestSourceSha tagTargetSha imageEvidence manifestEvidence manifestSha256 contextProof historySha256 eligibleUntil releaseAuthority".split()
+            (
+                "schemaVersion kind version imageSourceSha manifestSourceSha tagTargetSha "
+                "imageEvidence manifestEvidence manifestSha256 contextProof historySha256 "
+                "eligibleUntil releaseAuthority"
+            ).split()
         ),
         "unknown/missing receipt fields",
     )

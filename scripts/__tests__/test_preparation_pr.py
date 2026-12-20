@@ -1,17 +1,18 @@
 """Real Git trees/owned archives with native HTTP reads and a local REST write adapter."""
 
 import copy
-from datetime import timedelta
 import hashlib
 import importlib.util
 import io
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 import zipfile
+from datetime import timedelta
+from pathlib import Path
+
 import test_product_qualification as T
 
 SPEC = importlib.util.spec_from_file_location(

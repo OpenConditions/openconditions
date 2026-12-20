@@ -2,9 +2,10 @@
 
 import copy
 import importlib.util
-import unittest
 import subprocess
+import unittest
 from unittest.mock import patch
+
 import test_product_qualification as T
 
 SPEC = importlib.util.spec_from_file_location(

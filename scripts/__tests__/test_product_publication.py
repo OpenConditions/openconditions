@@ -1,20 +1,21 @@
 """Owned Git/HTTP/OCI effects only, never live publication authority."""
 
 import copy
-import os
-import tempfile
-from datetime import timedelta
 import http.server
 import importlib.util
 import json
-from pathlib import Path
+import os
 import subprocess
+import tempfile
 import threading
 import unittest
-from unittest.mock import patch
-import urllib.request
 import urllib.error
 import urllib.parse
+import urllib.request
+from datetime import timedelta
+from pathlib import Path
+from unittest.mock import patch
+
 import test_product_qualification as T
 
 SPEC = importlib.util.spec_from_file_location(
@@ -393,10 +394,18 @@ class Publication(T.ProductTests):
         owner = self
 
         upload_locations = {
-            "/v2/openconditions/ingest/blobs/uploads/": "/v2/openconditions/ingest/blobs/uploads/owned",
-            "/v2/openconditions/contributions-api/blobs/uploads/": "/v2/openconditions/contributions-api/blobs/uploads/owned",
-            "/v2/openconditions/federation/blobs/uploads/": "/v2/openconditions/federation/blobs/uploads/owned",
-            "/v2/openconditions/openlr-resolver/blobs/uploads/": "/v2/openconditions/openlr-resolver/blobs/uploads/owned",
+            "/v2/openconditions/ingest/blobs/uploads/": (
+                "/v2/openconditions/ingest/blobs/uploads/owned"
+            ),
+            "/v2/openconditions/contributions-api/blobs/uploads/": (
+                "/v2/openconditions/contributions-api/blobs/uploads/owned"
+            ),
+            "/v2/openconditions/federation/blobs/uploads/": (
+                "/v2/openconditions/federation/blobs/uploads/owned"
+            ),
+            "/v2/openconditions/openlr-resolver/blobs/uploads/": (
+                "/v2/openconditions/openlr-resolver/blobs/uploads/owned"
+            ),
         }
 
         class Handler(http.server.BaseHTTPRequestHandler):
