@@ -47,7 +47,8 @@ let db: Awaited<ReturnType<typeof startDatabase>>;
 let sql: postgres.Sql;
 let signingKey: InstanceKey;
 
-const NOW = "2026-07-13T12:00:00.000Z";
+// Capture triggers compare subscription leases with the PostgreSQL clock.
+const NOW = new Date().toISOString();
 const INBOX_URL = "https://peer.example.org/inbox";
 const PARTOF = "https://conditions.example.org/peer/outbox";
 const PEER_ID = "oc-neighbor";
@@ -584,7 +585,7 @@ describe("subscription edits during delivery", () => {
         sql,
         sub,
         { inboxUrl: "https://repaired.example.org/inbox" },
-        "2026-07-13T12:01:00Z",
+        new Date(Date.parse(NOW) + 60_000).toISOString(),
       );
       response.resolve(new Response(null, { status }));
       expect(await pending).toEqual({ status: "obsolete" });

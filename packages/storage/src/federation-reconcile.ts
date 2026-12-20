@@ -115,7 +115,8 @@ async function publishReadings(tx: Sql, seriesIds: readonly number[]): Promise<n
                AND (l.expires_at IS NULL OR l.expires_at > now())
                AND EXISTS (
                  SELECT 1 FROM conditions.federation_subscription s
-                  WHERE s.filter -> 'properties' ? l.property
+                  WHERE s.expires_at > statement_timestamp()
+                    AND s.filter -> 'properties' ? l.property
                     AND (NOT (s.filter ? 'classes') OR s.filter -> 'classes' ? 'observation'))
                AND conditions.federation_may_carry(l.template, l.access_mode, l.source_id)) x
       LEFT JOIN LATERAL (

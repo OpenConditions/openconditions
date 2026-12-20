@@ -363,7 +363,7 @@ A peer holds at most one `pull` subscription and one `webhook` per inbox URL; a 
 
 A `PATCH` merges the fields given with the stored ones and validates the result. It also sets `status` back to `active` and `pushFailures` to 0, which resumes a push the publisher disabled where it stalled.
 
-Leases: a subscription lasts 30 days (`expiresAt`) and every accepted `PATCH` renews it for 30 days from then, a `PATCH` with an empty body included. A subscription whose lease ran out is not pushed, is answered `404` and is not listed, is deleted within the hour, and does not count against the one-per-target rule. The reference subscriber checks its subscriptions hourly: it creates a missing one, patches one that differs from what it wants or whose push was disabled, and patches a matching one when 15 days or less of its `expiresAt` remain, or when `expiresAt` is missing or unreadable.
+Leases: a subscription lasts 30 days (`expiresAt`) and every accepted `PATCH` renews it for 30 days from then, a `PATCH` with an empty body included. An expired lease returns `404`, disappears from listings and no longer counts against the one-per-target rule. It stops driving push, capture, liveness and journal seeding at expiry, independently of cleanup. The publisher still journals deletes and rights revocations for already journalled records. The reference subscriber checks its subscriptions hourly: it creates a missing one, patches one that differs from what it wants or whose push was disabled, and patches a matching one when 15 days or less of its `expiresAt` remain, or when `expiresAt` is missing or unreadable.
 
 ## 8. Push
 

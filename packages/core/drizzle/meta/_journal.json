@@ -36,6 +36,13 @@
       "when": 1797799842452,
       "tag": "0004_record_erasure",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797800657378,
+      "tag": "0005_live_federation_leases",
+      "breakpoints": true
     }
   ]
 }
