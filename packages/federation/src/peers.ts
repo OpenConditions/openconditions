@@ -252,6 +252,13 @@ export function verifyActorAgainstPin(actor: ActorDocument, peer: PeerRecord): P
       matchedKeys: [],
     };
   }
+  if (actor.instanceId !== undefined && actor.instanceId !== peer.instanceId) {
+    return {
+      ok: false,
+      reason: `actor instanceId "${actor.instanceId}" does not match pinned instanceId "${peer.instanceId}" at ${peer.actorUrl}`,
+      matchedKeys: [],
+    };
+  }
   const served = Array.isArray(actor.publicKey) ? actor.publicKey : [];
   if (served.length === 0) {
     return {

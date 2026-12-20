@@ -420,8 +420,7 @@ describe("a subscriber away longer than its window", () => {
     expect(erased).toMatchObject({ tombstone_reason: "rights_revoked", headline: null });
     const [fact] = await sqlD`
       SELECT peer_instance_id FROM conditions.federation_tombstone
-       WHERE canonical_id = (SELECT canonical_id FROM conditions.situation
-                              WHERE id = ${idOf("abs-erased")})`;
+       WHERE record_id_hash = encode(sha256(convert_to(${idOf("abs-erased")}, 'UTF8')), 'hex')`;
     expect(fact).toEqual({ peer_instance_id: A });
     expect(await copyAt(sqlD, "abs-over")).toMatchObject({ tombstone_reason: null });
     expect(await copyAt(sqlD, "abs-over")).toEqual(await copyAt(sqlA, "abs-over"));

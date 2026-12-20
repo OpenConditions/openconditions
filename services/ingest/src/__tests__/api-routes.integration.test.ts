@@ -3,7 +3,7 @@ import { createTestDatabase, type TestDatabase } from "@openconditions/test-data
 import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { registerApiRoutes } from "../api/routes.js";
+import { recordRouterOptions, registerApiRoutes } from "../api/routes.js";
 import { loadIngestCatalog } from "../domains.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { registerPublishRoutes } from "../publish-routes.js";
@@ -20,7 +20,7 @@ type Rec = Record<string, unknown>;
 beforeAll(async () => {
   db = await createTestDatabase();
   sql = db.sql;
-  app = Fastify();
+  app = Fastify({ routerOptions: recordRouterOptions });
   registerApiRoutes(app, sql, { registry });
   await app.ready();
 }, 120_000);
@@ -686,6 +686,19 @@ describe("GET /situations/{id} past its expiry", () => {
 });
 
 describe("GET /history/{class}/{id}", () => {
+  it("serves URL-encoded 512-byte ids in detail and history", async () => {
+    const prefix = "oc:situation:de-autobahn-events:";
+    const local = "é/%0A?".padEnd(511 - prefix.length, "x");
+    const id = prefix + local;
+    expect(Buffer.byteLength(id)).toBe(512);
+    await writeSituations(sql, "de-autobahn-events", [at(local, 6.81, 51.2)]);
+    for (const path of ["situations", "history/situation"]) {
+      const { res, body } = await get(`/${path}/${encodeURIComponent(id)}?${AT}`);
+      expect(res.statusCode).toBe(200);
+      expect(path === "situations" ? (body["record"] as Rec)["id"] : body["id"]).toBe(id);
+    }
+  });
+
   it("lists a situation's revisions oldest first with what changed", async () => {
     await writeSituations(sql, "de-autobahn-events", [at("h", 6.81, 51.2)]);
     await writeSituations(sql, "de-autobahn-events", [], "2026-09-06T11:00:00.000Z");

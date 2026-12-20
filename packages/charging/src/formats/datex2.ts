@@ -44,7 +44,7 @@ import {
   statusIsLive,
 } from "../site.js";
 import { indexStatus, type StatusIndexDraft, statusReader, subjectsOf } from "../status.js";
-import { tariffDraft, tariffKeys } from "../tariff.js";
+import { tariffDraft } from "../tariff.js";
 
 const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
@@ -555,13 +555,11 @@ export function parseDatex2(
     for (const [keys, subject] of subjects) {
       for (const k of keys) indexStatus(index, k, subject);
     }
-    const keys = tariffKeys(tariffs.keys());
     const offered = new Set<string>();
     for (const tariff of tariffs.values()) {
       const offer = tariffDraft(feed, stationId, tariff, {
         fetchedAt: ctx.fetchedAt,
         point,
-        key: keys.get(tariff.id) ?? tariff.id,
       });
       if (offer === undefined) continue;
       if (tariff.tax_included === undefined) {
@@ -574,9 +572,7 @@ export function parseDatex2(
     }
     for (const evse of evses) {
       for (const connector of evse.connectors) {
-        const ids = (connector.tariffIds ?? []).flatMap((id) =>
-          offered.has(id) ? [keys.get(id) ?? id] : [],
-        );
+        const ids = (connector.tariffIds ?? []).filter((id) => offered.has(id));
         if (ids.length === 0) delete connector.tariffIds;
         else connector.tariffIds = ids;
       }

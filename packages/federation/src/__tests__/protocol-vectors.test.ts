@@ -11,6 +11,7 @@ import { readFile } from "node:fs/promises";
 import { schemaVersions } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import { describe, expect, it } from "vitest";
+import { type ActorDocument, buildActorDocument, parseActorConfig } from "../actor.js";
 import { admitFederatedRecord, readInboundEntry } from "../admit.js";
 import { FEDERATION_PROTOCOL_VERSION } from "../capabilities.js";
 import {
@@ -22,6 +23,7 @@ import {
 } from "../http-signature.js";
 import { multibaseFromRawEd25519, rawEd25519FromMultibase } from "../multibase.js";
 import { decodeOutboxCursor, encodeOutboxCursor } from "../outbox.js";
+import { type PeerRecord, verifyActorAgainstPin } from "../peers.js";
 import {
   type RecordStateClass,
   readRecordStatePage,
@@ -74,6 +76,33 @@ describe("the protocol version", () => {
         FEDERATION_PROTOCOL_VERSION,
       );
     }
+  });
+});
+
+describe("actor.json", () => {
+  it("binds a distinct instance name to its public URL and pinned key", async () => {
+    const { config, pin, actor } = await vector<{
+      config: unknown;
+      pin: PeerRecord;
+      actor: ActorDocument;
+    }>("actor.json");
+    const {
+      key: { keyId },
+    } = await vector<SigningVector>("signing.json");
+    const key = {
+      keyId,
+      publicKeyMultibase: keyId,
+      publicKeyRaw: rawEd25519FromMultibase(keyId),
+      notBefore: new Date("2026-01-01"),
+      notAfter: new Date("2026-07-01"),
+    };
+    expect(buildActorDocument(parseActorConfig(config), [key], ["kernel@1.0"])).toEqual(actor);
+    expect(verifyActorAgainstPin(actor, pin).ok).toBe(true);
+    expect(verifyActorAgainstPin(actor, { ...pin, instanceId: "publisher.example" }).ok).toBe(
+      false,
+    );
+    const { instanceId: _instance, ...legacy } = actor;
+    expect(verifyActorAgainstPin(legacy, pin).ok).toBe(true);
   });
 });
 

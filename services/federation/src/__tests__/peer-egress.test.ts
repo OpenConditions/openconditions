@@ -23,7 +23,7 @@ const enabled = {
     coverage: {},
     license: "ODbL-1.0",
     trustTier: 1,
-    capabilities: { protocolVersion: "0.1", convergenceBound: 300 },
+    capabilities: { convergenceBound: 300 },
   }),
 };
 

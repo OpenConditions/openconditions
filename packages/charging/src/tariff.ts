@@ -1,5 +1,5 @@
 import type { RecordDraft } from "@openconditions/ingest-framework";
-import { recordLocalId } from "@openconditions/model";
+import { recordLocalId, sourceRecordId } from "@openconditions/model";
 import {
   OCPI_DAYS,
   OCPI_TARIFF_DIMENSIONS,
@@ -21,35 +21,22 @@ import {
   webUrl,
 } from "./records.js";
 
-/**
- * The id of a site's offer for one of its tariffs. A tariff id is reduced to
- * `[A-Za-z0-9._-]`, every other character written as `_`.
- */
+/** Escape the tariff component once so its separators cannot change the site key. */
 export function tariffOfferId(
   feed: Pick<ChargingFeed, "id">,
   stationId: string,
   tariffId: string,
 ): string {
-  return `oc:offer:${feed.id}:${recordLocalId(stationId)}:${tariffId.replace(/[^A-Za-z0-9._-]/g, "_")}`;
-}
-
-/**
- * The key each of one site's tariff ids takes in its offer id: the id as
- * `tariffOfferId` reduces it, and an id that reduces to a key another id
- * already took gets `_2`, `_3`… so two tariffs never share an offer.
- */
-export function tariffKeys(ids: Iterable<string>): Map<string, string> {
-  const keys = new Map<string, string>();
-  const taken = new Set<string>();
-  for (const id of ids) {
-    if (keys.has(id)) continue;
-    const reduced = id.replace(/[^A-Za-z0-9._-]/g, "_");
-    let key = reduced;
-    for (let n = 2; taken.has(key); n++) key = `${reduced}_${n}`;
-    taken.add(key);
-    keys.set(id, key);
-  }
-  return keys;
+  const component = encodeURIComponent(tariffId).replace(
+    /[!'()*~]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return sourceRecordId(
+    "offer",
+    feed.id,
+    JSON.stringify([stationId, tariffId]),
+    `${recordLocalId(stationId)}:${component}`,
+  );
 }
 
 /** A decimal string of a price, without a float's tail. */
@@ -233,8 +220,6 @@ export function tariffDraft(
     fetchedAt: string;
     point: [number, number];
     upstream?: Upstream;
-    /** The tariff's key among the site's tariffs (`tariffKeys`); its id by default. */
-    key?: string;
   },
 ): RecordDraft | undefined {
   const currency = tariff.currency;
@@ -265,7 +250,7 @@ export function tariffDraft(
   const energyMix = energyMixDraft(ocpiEnergyMix(tariff.energy_mix, () => {}));
   const preauthorize = tariff.preauthorize_amount;
   return {
-    id: tariffOfferId(feed, stationId, ctx.key ?? tariff.id),
+    id: tariffOfferId(feed, stationId, tariff.id),
     class: "offer",
     kind: "energy_tariff",
     temporality: "static",

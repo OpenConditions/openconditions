@@ -21,7 +21,6 @@ import {
   createInMemoryRateLimiter,
   ensureJournalEpoch,
   expireSubscriptions,
-  FEDERATION_PROTOCOL_VERSION,
   InMemoryNonceStore,
   type JournalLagWatch,
   journalLagNotice,
@@ -103,20 +102,6 @@ async function boot() {
   // archives it keeps hold this instance's record ids.
   const instanceId = resolveInstanceId(process.env);
   const settings = resolveFederationSettings(process.env);
-  if (settings.enabled) {
-    // The actor says which protocol versions it speaks; peers negotiate on
-    // what it says, so one that leaves out the version this build speaks is
-    // worth a warning, though not a failed boot.
-    const { protocolVersion, protocolVersions } = settings.actor.capabilities;
-    const offered = new Set([protocolVersion, ...(protocolVersions ?? [])]);
-    if (!offered.has(FEDERATION_PROTOCOL_VERSION)) {
-      coreLog.warn(
-        `[federation-api] the actor offers protocol ${[...offered].join(", ")}, ` +
-          `not ${FEDERATION_PROTOCOL_VERSION}, the version this build speaks`,
-      );
-    }
-  }
-
   let waiting = false;
   const lock = await holdProcessLock(url, {
     onWait: () => {

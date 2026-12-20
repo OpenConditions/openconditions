@@ -23,6 +23,7 @@
  * The parsers ({@link readRecordStatePage}, {@link readRecordsPage}) are what
  * a subscriber checks an answer against before it acts on it.
  */
+import { RECORD_ID_MAX_BYTES } from "@openconditions/model";
 import type postgres from "postgres";
 import {
   entryBytes,
@@ -50,7 +51,7 @@ export const RECORD_STATE_PAGE_LIMIT = 1000;
 export const RECORDS_MAX_IDS = 100;
 
 /** The longest record id, in UTF-8 bytes, a records request may name or a listing may continue after. */
-export const RECORD_ID_MAX_BYTES = 512;
+export { RECORD_ID_MAX_BYTES };
 
 /** The longest journal epoch a page may name. */
 const MAX_EPOCH_LENGTH = 64;
@@ -376,7 +377,10 @@ export function readRecordStatePage(
   const hasThrough = through !== undefined;
   if (
     hasThrough !== (next !== undefined) ||
-    (hasThrough && (typeof through !== "string" || through.length === 0)) ||
+    (hasThrough &&
+      (typeof through !== "string" ||
+        through.length === 0 ||
+        Buffer.byteLength(through) > RECORD_ID_MAX_BYTES)) ||
     (next !== undefined && typeof next !== "string")
   ) {
     return { ok: false, reason: "the page names through and next only together" };
@@ -388,6 +392,7 @@ export function readRecordStatePage(
       !isObject(item) ||
       typeof item["id"] !== "string" ||
       item["id"].length === 0 ||
+      Buffer.byteLength(item["id"]) > RECORD_ID_MAX_BYTES ||
       !Number.isSafeInteger(item["revision"]) ||
       (item["revision"] as number) < 1 ||
       typeof item["recordedAt"] !== "string" ||

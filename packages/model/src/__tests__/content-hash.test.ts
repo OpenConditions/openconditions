@@ -35,6 +35,31 @@ describe("content hash", () => {
 });
 
 describe("sealRecord", () => {
+  it.each(["x", "é", "🗺"])("bounds the full id and references by UTF-8 bytes (%s)", (unit) => {
+    const id = `oc:situation:demo:${unit.repeat(100)}`.padEnd(
+      512 - (Buffer.byteLength(unit) - unit.length) * 100,
+      "x",
+    );
+    expect(Buffer.byteLength(id)).toBe(512);
+    const opts = {
+      instanceId: "maps.example.org",
+      revision: 1,
+      recordedAt: "2026-09-18T10:00:01Z",
+    };
+    expect(sealRecord(registry, { ...incidentDraft(), id }, opts).ok).toBe(true);
+    expect(sealRecord(registry, { ...incidentDraft(), id: `${id}x` }, opts).ok).toBe(false);
+    const withRef = (target: string) =>
+      sealRecord(
+        registry,
+        {
+          ...incidentDraft(),
+          relations: [{ ref: { class: "situation", id: target }, relation: "related" }],
+        },
+        opts,
+      );
+    expect(withRef(id).ok).toBe(true);
+    expect(withRef(`${id}x`).ok).toBe(false);
+  });
   it("stamps derived fields and validates the stored record", () => {
     const sealed = sealRecord(registry, incidentDraft(), {
       instanceId: "maps.example.org",

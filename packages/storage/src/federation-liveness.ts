@@ -31,7 +31,8 @@ export async function journalSourceLiveness(tx: Sql, sourceId: string): Promise<
      WHERE s.id = ${sourceId} AND NOT s.restricted AND s.access_mode = 'bulk'
        AND EXISTS (
          SELECT 1 FROM conditions.federation_subscription sub
-          WHERE sub.filter @> '{"sourceLiveness": true}'
+          WHERE sub.expires_at > statement_timestamp()
+            AND sub.filter @> '{"sourceLiveness": true}'
             AND (NOT (sub.filter ? 'classes') OR sub.filter -> 'classes' ? 'observation'))
        AND NOT EXISTS (
          SELECT 1 FROM conditions.federation_outbox o

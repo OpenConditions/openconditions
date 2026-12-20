@@ -316,8 +316,8 @@ describe("siteDraft", () => {
       ],
     });
     expect(component(draft, "E1/1")?.details["tariffRefs"]).toEqual([
-      "oc:offer:de-test-charging:LOC1:T_1",
-      "oc:offer:de-test-charging:LOC1:AC_2",
+      "oc:offer:de-test-charging:LOC1:T%201",
+      "oc:offer:de-test-charging:LOC1:AC%2F2",
     ]);
   });
 

@@ -7,6 +7,7 @@ import {
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { describe, expect, it } from "vitest";
 import { POSTGIS_MISSING, resolveMigrationsFolder, runMigrations } from "../db/migrate.js";
+import { waitForSchemaVersion } from "../db/schema-version.js";
 
 async function mayCreateInDatabase(db: TestDatabase, role: TestRole): Promise<boolean> {
   const [row] = await db.sql<{ allowed: boolean }[]>`
@@ -34,6 +35,85 @@ async function expectMigratedBy(db: TestDatabase, role: TestRole): Promise<void>
 }
 
 describe("runMigrations preconditions", () => {
+  it.each([
+    { release: "0.9.0", count: 2 },
+    { release: "0.10.0 and 0.11.0", count: 4 },
+  ])(
+    "upgrades a populated $release journal and applies the new lease and erasure rules once",
+    async ({ count }) => {
+      const db = await createTestDatabase({ empty: true });
+      const sql = db.sql;
+      try {
+        await sql`CREATE EXTENSION postgis`;
+        await sql`CREATE SCHEMA conditions`;
+        await sql`CREATE TABLE conditions.__drizzle_migrations (
+          id serial PRIMARY KEY, hash text NOT NULL, created_at bigint)`;
+        const files = readMigrationFiles({ migrationsFolder: resolveMigrationsFolder() });
+        await sql.begin(async (tx) => {
+          for (const migration of files.slice(0, count)) {
+            for (const statement of migration.sql) await tx.unsafe(statement);
+            await tx`INSERT INTO conditions.__drizzle_migrations (hash, created_at)
+              VALUES (${migration.hash}, ${migration.folderMillis})`;
+          }
+        });
+
+        await sql`INSERT INTO conditions.federation_tombstone
+          (canonical_id, peer_instance_id, reason, expires_at) VALUES
+          (repeat('a', 64), '', 'rights_revoked', now() + interval '30 days'),
+          (repeat('a', 64), 'peer', 'rights_revoked', now() + interval '30 days')`;
+        await sql`INSERT INTO conditions.federation_subscription
+          (id, peer_id, filter, created_at, updated_at, expires_at) VALUES
+          ('live', 'one', '{"classes":["feature"]}', now(), now(), now() + interval '1 day'),
+          ('expired', 'two', '{"classes":["observation"],"properties":["traffic.speed"]}',
+           now() - interval '31 days', now() - interval '31 days', now() - interval '1 day')`;
+        // The old trigger captures this reading even though the only matching lease expired.
+        await sql`INSERT INTO conditions.observation_latest
+          (effective_from, since_at, subject_key, property, source_id, subject_kind, access_mode,
+           result_type, template_hash, template, reading)
+          VALUES (now(), now(), 'feature:oc:feature:demo:7', 'traffic.speed', 'demo', 'feature',
+            'bulk', 'quantity', 'template', '{"domain":"roads","provenance":{"sourceId":"demo"}}',
+            '{"id":"oc:observation:demo:7","result":40}')`;
+        await sql`INSERT INTO conditions.federation_outbox
+          (operation, record_class, record_id, kind, domain, tombstone_reason, revision)
+          VALUES ('delete', 'feature', 'oc:feature:demo:8', 'station', 'roads', 'withdrawn', 2)`;
+        const outbox = () => sql`SELECT * FROM conditions.federation_outbox ORDER BY seq`;
+        const leases = () => sql`SELECT * FROM conditions.federation_subscription ORDER BY id`;
+        const before = await outbox();
+        expect(before).toHaveLength(2);
+        const subscriptions = await leases();
+
+        await runMigrations(db.url);
+        await waitForSchemaVersion(sql, { timeoutMs: 1000 });
+        expect(await leases()).toEqual(subscriptions);
+        expect(await sql`SELECT * FROM conditions.federation_tombstone`).toEqual([]);
+        expect(
+          await sql`SELECT conditions.federation_wants('feature') AS live,
+            conditions.federation_wants('observation') AS expired`,
+        ).toEqual([{ live: true, expired: false }]);
+        await sql`UPDATE conditions.observation_latest SET reading = reading || '{"result":41}'::jsonb`;
+        expect(await outbox()).toEqual(before);
+        await sql`UPDATE conditions.federation_subscription SET expires_at = now() + interval '1 day'
+          WHERE id = 'expired'`;
+        await sql`UPDATE conditions.observation_latest SET reading = reading || '{"result":42}'::jsonb`;
+        expect(await outbox()).toEqual([
+          ...before,
+          expect.objectContaining({ operation: "update", record_id: "oc:observation:demo:7" }),
+        ]);
+
+        await sql`INSERT INTO conditions.federation_tombstone
+          (record_id_hash, reason, expires_at) VALUES
+          (repeat('b', 64), 'rights_revoked', now() + interval '30 days')`;
+        await runMigrations(db.url);
+        expect(await sql`SELECT record_id_hash FROM conditions.federation_tombstone`).toEqual([
+          { record_id_hash: "b".repeat(64) },
+        ]);
+      } finally {
+        await db.close();
+      }
+    },
+    120_000,
+  );
+
   it("stops with the statement to run when PostGIS is not installed", async () => {
     const db = await createTestDatabase({ empty: true });
     try {

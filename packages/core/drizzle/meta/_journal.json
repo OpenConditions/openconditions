@@ -29,6 +29,20 @@
       "when": 1797066564793,
       "tag": "0003_flow_confirmation",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797799842452,
+      "tag": "0004_record_erasure",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797800657378,
+      "tag": "0005_live_federation_leases",
+      "breakpoints": true
     }
   ]
 }

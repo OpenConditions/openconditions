@@ -481,7 +481,7 @@ describe("sweepRecords retention", () => {
       VALUES ('gone', 'report:-:2026-09-01', '2026-09-01T00:00:00Z', '2026-09-30T11:59:59Z'),
              ('kept', 'report:-:2026-09-01', '2026-09-01T00:00:00Z', '2026-09-30T12:00:00Z')`;
     await sql`INSERT INTO conditions.federation_tombstone
-        (canonical_id, peer_instance_id, reason, tombstoned_at, expires_at)
+        (record_id_hash, peer_instance_id, reason, tombstoned_at, expires_at)
       VALUES ('gone', '', 'rights_revoked', '2026-08-01T00:00:00Z', '2026-08-31T00:00:00Z'),
              ('gone', 'peer.example', 'rights_revoked', '2026-08-01T00:00:00Z', '2026-08-31T00:00:00Z'),
              ('kept', '', 'rights_revoked', '2026-09-30T00:00:00Z', '2026-10-30T00:00:00Z')`;
@@ -489,8 +489,8 @@ describe("sweepRecords retention", () => {
     expect(await sql`SELECT token_hash FROM conditions.spent_token`).toEqual([
       { token_hash: "kept" },
     ]);
-    expect(await sql`SELECT canonical_id FROM conditions.federation_tombstone`).toEqual([
-      { canonical_id: "kept" },
+    expect(await sql`SELECT record_id_hash FROM conditions.federation_tombstone`).toEqual([
+      { record_id_hash: "kept" },
     ]);
   });
 

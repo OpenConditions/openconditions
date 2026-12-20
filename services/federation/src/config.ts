@@ -126,9 +126,7 @@ export function resolveFederationSettings(
 
   const archiveOverride = env["OPENCONDITIONS_FEDERATION_ARCHIVE_URL"]?.trim();
   const archiveUrl =
-    archiveOverride && archiveOverride.length > 0
-      ? archiveOverride
-      : `${actor.baseUrl.replace(/\/$/, "")}/archive`;
+    archiveOverride && archiveOverride.length > 0 ? archiveOverride : `${actor.baseUrl}/archive`;
   if (!URL.canParse(archiveUrl) || !/^https?:$/.test(new URL(archiveUrl).protocol)) {
     throw new Error("OPENCONDITIONS_FEDERATION_ARCHIVE_URL must be an http(s) URL");
   }

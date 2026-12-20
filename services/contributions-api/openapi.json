@@ -1564,7 +1564,7 @@
             "name": "id",
             "in": "path",
             "required": true,
-            "description": "Target record id, matching `subClaim.subject.id`.",
+            "description": "URL-encoded target ID matching `subClaim.subject.id`. Situation, feature and offer IDs are at most 512 UTF-8 bytes before URL encoding.",
             "schema": {
               "type": "string",
               "minLength": 1
@@ -1924,7 +1924,7 @@
             "name": "id",
             "in": "path",
             "required": true,
-            "description": "Target situation id.",
+            "description": "URL-encoded situation ID (at most 512 UTF-8 bytes before URL encoding).",
             "schema": {
               "type": "string",
               "minLength": 1

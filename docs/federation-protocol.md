@@ -12,7 +12,7 @@ Federation has no production deployment yet and no peers, so version 0.3 makes n
 
 ## 2. Discovery
 
-Every instance has a base URL (`baseUrl`, the public origin peers reach it at). Two documents are served without authentication:
+Every instance has a base URL (`baseUrl`, the public HTTP(S) URL peers reach it at, including any path prefix). Two documents are served without authentication:
 
 | Path                                     | Content                                 |
 | ---------------------------------------- | --------------------------------------- |
@@ -26,6 +26,7 @@ Neither document is signed. A peer trusts an actor document only through the key
 | Field                   | Type             | Meaning                                                                                                                     |
 | ----------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `id`                    | string           | `<baseUrl>/.well-known/openconditions/actor.json`. A peer's pin names this URL; a document with another `id` fails the pin. |
+| `instanceId`            | string           | The instance ID its records carry. Older 0.3 documents can omit it.                                                         |
 | `type`                  | array            | Always `["Service", "MobilityCommonsInstance"]`.                                                                            |
 | `operator`              | string           | Who runs the instance.                                                                                                      |
 | `jurisdiction`          | string           | Where the operator is established.                                                                                          |
@@ -77,7 +78,7 @@ Negotiation: a receiver fetches the actor document at boot and hourly, checks it
 
 ## 3. Trust
 
-Trust between instances is a bilateral pin: each operator configures the other's `instanceId`, `actorUrl`, `trustTier` and at least one publicKeyMultibase (`pinnedKeys`), exchanged out of band. A request or response is attributed to a peer only when it is signed (§4) under a key trusted for that peer. A key is pinned for at most one peer.
+Trust between instances is a bilateral pin: each operator configures the other's `instanceId`, `actorUrl`, `trustTier` and at least one publicKeyMultibase (`pinnedKeys`), exchanged out of band. A request or response is attributed to a peer only when it is signed (§4) under a key trusted for that peer. A key is pinned for at most one peer. A receiver MUST reject an advertised `instanceId` that disagrees with the pin, even when the actor URL and key match. Discovery is unsigned and cannot supply or change a pin. When an older actor omits the field, verify the instance ID out of band. Never derive it from a hostname.
 
 The tier is the receiving operator's, from its pin; nothing a peer sends changes it. It decides how far back the journal is served live and the peer's rate budget:
 
@@ -125,7 +126,7 @@ A component with parameters does not stand in for the same component without the
 
 ### Target URI
 
-The `@target-uri` a request is signed and verified with is the receiver's configured `baseUrl` followed by the path and query of the request, never the `Host` the request arrived with, so proxies may rewrite the host but not the path or query. A client builds the URL of a peer's route from the peer's pinned `actorUrl`: the URL with `/.well-known/openconditions/actor.json` removed from its end (or, when it does not end so, its origin), followed by the route's path. A webhook's `inboxUrl` MUST therefore be the subscriber's `<baseUrl>/peer/inbox`, since that is what the subscriber verifies the push against.
+The `@target-uri` a request is signed and verified with is the receiver's configured `baseUrl` followed by the path and query of the request, never the `Host` the request arrived with, so proxies may rewrite the host. The reference service removes trailing slashes from the base at configuration time and rejects credentials, queries and fragments. For a base of `https://publisher.example/conditions/`, the signed target is `https://publisher.example/conditions/peer/outbox`. The proxy strips only `/conditions` and forwards `/peer/outbox` with the original query. A client builds the URL of a peer's route from the peer's pinned `actorUrl`: the URL with `/.well-known/openconditions/actor.json` removed from its end (or, when it does not end so, its origin), followed by the route's path. A webhook's `inboxUrl` MUST therefore be the subscriber's `<baseUrl>/peer/inbox`, since that is what the subscriber verifies the push against.
 
 ### Time and replay
 
@@ -172,6 +173,8 @@ Mutual TLS is optional and never replaces the signature. When the receiving oper
 Each instance keeps a journal of changes to its own records. Each entry has a cursor `(txid, seq)`: `txid` is the 64-bit id of the Postgres transaction that wrote it, `seq` a per-entry sequence number. Entries are ordered by `txid`, then `seq`, both as numbers. On the wire a cursor is `"<txid>.<seq>"`, both non-negative decimal integers without leading zeros (`0` itself is written `0`), `txid` at most 2^64 − 1 and `seq` at most 2^53 − 1; `"0.0"` is the start. Each position has exactly this one spelling: any other, such as `"01.2"` or `"1.02"`, is refused as malformed. A transaction that took a higher `seq` can have the lower `txid`, so `"1000.14"` comes before `"1001.11"`. See [`cursors.json`](../packages/federation/src/__tests__/vectors/cursors.json).
 
 A page serves only settled entries: an entry is served only once no transaction that could still add an entry ordered before it is open, so a page never contains an entry that an entry published later could precede, and a cursor never has to move back. While a write transaction stays open anywhere on the publisher's database server, entries committed after it began wait. The publisher logs a warning while that lasts longer than its `convergenceBound`, and `GET /status/journal` answers `{ "epoch", "heldSince", "lagSec" }`: when the oldest entry still held back was journalled (null when none is) and how many seconds ago.
+
+Filter changes apply forward only. The subscriber keeps one pull cursor per peer across changes to its configured filter. Widening the filter does not replay entries at or before that cursor, including records that another subscription already caused the publisher to journal.
 
 Every page has a `highWaterMark`: the cursor of the last entry the publisher read for the page, whether or not the subscriber's filter kept it, or the requested cursor when nothing new is settled; a page that says `beyondWindow` may move it further (§6). A subscriber stores it and sends it as `after` next time.
 
@@ -268,13 +271,15 @@ A receiver reads each entry and refuses one that is malformed, without refusing 
 - a change MUST carry its `record`, a delete MUST NOT;
 - a delete MUST carry a `revision` (an integer of at least 1), except an erasure (`rights_revoked`); a `reason` outside the list above is read as `withdrawn`;
 - a liveness entry MUST name its source and a parseable `polledAt`; a `cadenceSec` outside 1 second to 7 days is ignored;
-- `recordClass` MUST be one of the four classes, `txid` a string and `seq` a number.
+- `recordClass` MUST be one of the four classes and match the class in `recordId`, `txid` a string and `seq` a number.
 
 [`entries.json`](../packages/federation/src/__tests__/vectors/entries.json) lists entries the reference reader accepts, as what, and entries it refuses, with the reason.
 
+A situation, feature or offer ID, including its class and namespace, MUST fit in 512 UTF-8 bytes. The same bound applies to references to these records and to the last scanned ID on a state page, even when the filter hides it. Treat IDs as opaque and URL-encode them when building a path or query. The reference publisher escapes literal percent signs and line breaks once in raw local IDs, and uses a stable digest for overlong source IDs while keeping the native ID in provenance.
+
 A record is admitted only if its `provenance.instanceId` is the peer it came from (peers send only their own records), it is not an on-demand answer or a fused row, and both instances run its schemas at the same major. A record of a schema the receiver does not run, or runs at another major, is skipped. When the peer advertises a newer minor of a schema the record uses, fields the receiver does not know are dropped; otherwise a record that fails validation is refused. The receiver removes any reporter and adds its receipt to the record's origin chain.
 
-Landing: a change no newer than the copy held lands as `stale` and changes nothing, so a page that arrives by push and by pull lands once. A record held under the same id from another instance is not overwritten. A delete applies only to a copy the peer owns, and is `stale` when the copy changed to a later revision since. An erasure (`rights_revoked`) ends every revision, and the receiver refuses further deliveries of that record (by `canonicalId`) from that peer for 30 days. A local failure rejects the whole page, so the publisher or puller retries it.
+Landing: a change no newer than the copy held lands as `stale` and changes nothing, so a page that arrives by push and by pull lands once. A record held under the same id from another instance is not overwritten. A delete applies only to a copy the peer owns, and is `stale` when the copy changed to a later revision since. An erasure (`rights_revoked`) ends every revision, and the receiver refuses further deliveries of that record from that peer for 30 days. The fact uses the full `recordId` and the erasing peer, even if the delete arrives first or omits `canonicalId`. A local erasure blocks all peers for that record. A local failure rejects the whole page, so the publisher or puller retries it.
 
 The reference puller also requires of each page that it carries at most the `limit` it asked for and 1 MiB, arrives within 60 seconds, carries a valid `highWaterMark` not before the cursor asked for, and that every entry lies after that cursor and at or before the `highWaterMark`; it advances its cursor to the `highWaterMark` only once the page landed. It asks for 500 entries a page and, in each round, reads pages from each peer for up to 20 seconds while the pages carry `next`; while any peer has more left the next round starts at once, otherwise every 30 seconds. A peer that answers `429`, or `503` with `Retry-After`, ends that peer's pull, and is not asked again for `Retry-After` seconds (60 when the value is unreadable); the reference puller does not count that answer against the peer's availability. When a page is larger than 1 MiB it stops reading it and asks for the same cursor again with a quarter of the `limit` (at least 1), keeping the smaller `limit` for the rest of that pull; a page still too large at a `limit` of 1 is refused, as an entry larger than the receiver accepts, and counted against the peer's health. The next pull starts at the full `limit` again.
 
@@ -358,9 +363,11 @@ Validation (`422` with `{ "error", "code" }`):
 
 A peer holds at most one `pull` subscription and one `webhook` per inbox URL; a second is answered `409` with `{ "error", "existingId" }`, naming the one held, which the peer patches instead. `sse` subscriptions are not limited. Other answers: `400` for a body that is not a JSON object, `404` for a subscription that does not exist or whose lease ran out, `403` for one of another peer.
 
-A `PATCH` merges the fields given with the stored ones and validates the result. It also sets `status` back to `active` and `pushFailures` to 0, which resumes a push the publisher disabled where it stalled.
+A `PATCH` merges the fields given with the stored ones and validates the result. It also sets `status` back to `active` and `pushFailures` to 0, which resumes a push the publisher disabled where it stalled. A filter edit applies forward from the existing push cursor. It does not replay skipped entries.
 
-Leases: a subscription lasts 30 days (`expiresAt`) and every accepted `PATCH` renews it for 30 days from then, a `PATCH` with an empty body included. A subscription whose lease ran out is not pushed, is answered `404` and is not listed, is deleted within the hour, and does not count against the one-per-target rule. The reference subscriber checks its subscriptions hourly: it creates a missing one, patches one that differs from what it wants or whose push was disabled, and patches a matching one when 15 days or less of its `expiresAt` remain, or when `expiresAt` is missing or unreadable.
+For current situations, features and offers after widening a filter, the reference subscriber can include the desired records in its pull filter and run `node dist/admin.js reconcile <instanceId>` after its first pull. The comparison (§6) runs at the live tail and excludes observations. It does not reconstruct historical changes.
+
+Leases: a subscription lasts 30 days (`expiresAt`) and every accepted `PATCH` renews it for 30 days from then, a `PATCH` with an empty body included. An expired lease returns `404`, disappears from listings and no longer counts against the one-per-target rule. It stops driving push, capture, liveness and journal seeding at expiry, independently of cleanup. The publisher still journals deletes and rights revocations for already journalled records. The reference subscriber checks its subscriptions hourly: it creates a missing one, patches one that differs from what it wants or whose push was disabled, and patches a matching one when 15 days or less of its `expiresAt` remain, or when `expiresAt` is missing or unreadable.
 
 ## 8. Push
 
@@ -430,7 +437,7 @@ A peer the operator blocked is answered `403` with `{ "error": "peer is blocked"
 
 ## 10. Versioning
 
-The protocol version is negotiated through `capabilities.protocolVersion` and `protocolVersions` (§2). The reference service warns its operator at boot when the configured actor does not offer `0.3`, but starts all the same. A subscriber compares its copies with a peer's state (§6) only when the version negotiated with it is 0.3 or later.
+The protocol version is negotiated through `capabilities.protocolVersion` and `protocolVersions` (§2). The reference build advertises only `0.3` and refuses a conflicting operator declaration at startup. Peers can advertise a version set. A subscriber compares its copies with a peer's state (§6) only when the version negotiated with it is 0.3 or later.
 
 Record schemas are versioned separately, `<key>@<major>.<minor>`, and negotiated per schema (§2, §6): the same major is compatible, a newer minor's unknown fields are dropped, another major is not exchanged, and instances on different `kernel` majors exchange nothing.
 
@@ -442,6 +449,7 @@ The vectors are JSON files in [`packages/federation/src/__tests__/vectors/`](../
 
 | File                  | Content                                                                                                                                                                                                                                                                                                                                     |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `actor.json`          | Operator configuration, bilateral pin and public actor document for an instance under a path prefix.                                                                                                                                                                                                                                        |
 | `signing.json`        | A signed `GET` of the outbox and the signed page answering it, bound to it: the key (the RFC 9421 Appendix B.1.4 `test-key-ed25519`, a published test key), fixed `created`, `expires` and nonces, the signature bases and the exact header values. Ed25519 is deterministic, so an implementation reproduces the signatures byte for byte. |
 | `content-digest.json` | `Content-Digest` values of given bodies.                                                                                                                                                                                                                                                                                                    |
 | `multibase.json`      | The publicKeyMultibase of the test key.                                                                                                                                                                                                                                                                                                     |

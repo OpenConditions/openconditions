@@ -9,7 +9,9 @@ import {
   type Admission,
   admitRecord,
   federationEligible,
+  parseRecordId,
   RECORD_CLASSES,
+  RECORD_ID_MAX_BYTES,
   type RecordClass,
   type Registry,
   TOMBSTONE_REASONS,
@@ -94,6 +96,8 @@ export function readInboundEntry(
   const recordId = isString(e["recordId"]) ? e["recordId"] : undefined;
   if (
     recordId === undefined ||
+    (e["recordClass"] !== "observation" && Buffer.byteLength(recordId) > RECORD_ID_MAX_BYTES) ||
+    parseRecordId(recordId)?.class !== e["recordClass"] ||
     !(RECORD_CLASSES as readonly unknown[]).includes(e["recordClass"]) ||
     !isString(e["txid"]) ||
     typeof e["seq"] !== "number"
@@ -135,7 +139,11 @@ export function readInboundEntry(
     if (e["record"] === undefined) {
       return { ok: false, recordId, reason: `a ${operation} carries its record` };
     }
-    return { ok: true, entry: { ...head, operation, record: e["record"] } };
+    const record = e["record"] as { id?: unknown; class?: unknown } | null;
+    if (record?.id !== recordId || record.class !== head.recordClass) {
+      return { ok: false, recordId, reason: "the entry carries another record than it names" };
+    }
+    return { ok: true, entry: { ...head, operation, record } };
   }
   return { ok: false, recordId, reason: "malformed entry" };
 }

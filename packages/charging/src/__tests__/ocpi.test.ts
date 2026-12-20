@@ -481,25 +481,19 @@ describe("ocpi", () => {
     const qwc = structuredClone(locations.find((l) => l["party_id"] === "QWC")!) as {
       evses: { connectors: { tariff_ids: string[] }[] }[];
     } & Record<string, unknown>;
-    qwc.evses[0]!.connectors[0]!.tariff_ids = ["a*b", "a/b"];
-    const out = parse(catalogFeed("nl-ndw-charging"), {
-      main: [Buffer.from(JSON.stringify([qwc]))],
-      tariffs: [
-        Buffer.from(
-          JSON.stringify([
-            { ...base, party_id: "QWC", id: "a*b" },
-            { ...base, party_id: "QWC", id: "a/b" },
-          ]),
-        ),
-      ],
-    });
-    const offers = out.offers.map((o) => o["id"]);
-    expect(offers).toEqual([
-      `oc:offer:nl-ndw-charging:NL*QWC*${qwc["id"]}:a_b`,
-      `oc:offer:nl-ndw-charging:NL*QWC*${qwc["id"]}:a_b_2`,
-    ]);
-    expect(components(out.features[0]).find((c) => c.kind === "connector")?.details).toMatchObject({
-      tariffRefs: offers,
-    });
+    for (const ids of [["A/B", "A_B"], ["A_B", "A/B"], ["A_B"]]) {
+      qwc.evses[0]!.connectors[0]!.tariff_ids = ids;
+      const out = parse(catalogFeed("nl-ndw-charging"), {
+        main: [Buffer.from(JSON.stringify([qwc]))],
+        tariffs: [Buffer.from(JSON.stringify(ids.map((id) => ({ ...base, party_id: "QWC", id }))))],
+      });
+      const expected = ids.map(
+        (id) => `oc:offer:nl-ndw-charging:NL*QWC*${qwc["id"]}:${encodeURIComponent(id)}`,
+      );
+      expect(out.offers.map((o) => o["id"])).toEqual(expected);
+      expect(
+        components(out.features[0]).find((c) => c.kind === "connector")?.details["tariffRefs"],
+      ).toEqual(expected);
+    }
   });
 });

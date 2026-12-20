@@ -556,9 +556,9 @@ export const federationJournal = conditionsSchema.table(
 );
 
 /**
- * The erasure fact, keyed by `canonical_id` and the instance that erased it.
+ * The erasure fact, keyed by `record_id_hash` and the instance that erased it.
  * When a record is erased (tombstoned `rights_revoked`, here or by the peer
- * that owns it) its canonical id is recorded so no later delivery of the same
+ * that owns it) its record id digest is recorded so no later delivery of the same
  * record is admitted while the fact is live. This also closes the
  * erasure-before-delivery race: an erasure that arrives before the record
  * still records the fact. A peer's erasure (`peer_instance_id` that peer)
@@ -571,14 +571,14 @@ export const federationJournal = conditionsSchema.table(
 export const federationTombstone = conditionsSchema.table(
   "federation_tombstone",
   {
-    canonicalId: text("canonical_id").notNull(),
+    recordIdHash: text("record_id_hash").notNull(),
     peerInstanceId: text("peer_instance_id").notNull().default(""),
     reason: text("reason").notNull(),
     tombstonedAt: timestamp("tombstoned_at", { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   },
   (t) => [
-    primaryKey({ name: "federation_tombstone_pkey", columns: [t.canonicalId, t.peerInstanceId] }),
+    primaryKey({ name: "federation_tombstone_pkey", columns: [t.recordIdHash, t.peerInstanceId] }),
     index("federation_tombstone_expires_at_idx").on(t.expiresAt),
     check("federation_tombstone_reason_check", sql.raw(enumCheckSql("reason", TOMBSTONE_REASONS))),
   ],
@@ -645,7 +645,7 @@ export const federationLapsedCopy = conditionsSchema.table(
 
 /**
  * The erasures the kept nightly archive files are already free of, each
- * `id:<record id>` or `canonical:<canonical id>`, so a night rescans the files
+ * keyed by the SHA-256 digest of the complete record id, so a night rescans the files
  * only for an erasure it has not applied. Kept in the database, not beside the
  * files, because the archive directory is served as it is.
  */

@@ -340,7 +340,7 @@ describe("reading a peer's outbox entry", () => {
     seq: 7,
     txid: "812",
     recordClass: "situation",
-    recordId: "oc:situation:nl-ndw-events:x",
+    recordId: "oc:situation:nl-ndw-events:SIT-1",
     canonicalId: "c".repeat(64),
   };
 

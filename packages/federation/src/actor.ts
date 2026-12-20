@@ -12,10 +12,10 @@
  * What the instance can do is advertised from the running build, never
  * configured, so a peer acting on it is never misled: the schema versions of
  * its registry, the wire format it serves, the delivery modes and filter keys
- * its subscriptions accept. The operator configures only the protocol
- * versions it offers and the convergence bound it promises.
+ * its subscriptions accept. The operator configures only the convergence bound it promises.
  */
 import { isInstanceId } from "@openconditions/model";
+import { FEDERATION_PROTOCOL_VERSION } from "./capabilities.js";
 import type { KeyEndorsement, PublicInstanceKey } from "./keys.js";
 import { RECORD_FILTER_KEYS } from "./record-filter.js";
 import { DELIVERY_MODES } from "./subscriptions.js";
@@ -47,10 +47,7 @@ export interface ActorCapabilities {
 }
 
 /** The capabilities an operator configures; the rest come from the build. */
-export type ConfiguredCapabilities = Omit<
-  ActorCapabilities,
-  "schemaVersions" | "wireFormats" | "deliveryModes" | "subscriptionFilters"
->;
+export type ConfiguredCapabilities = Pick<ActorCapabilities, "convergenceBound">;
 
 export interface ActorConfig {
   instanceId: string;
@@ -78,6 +75,8 @@ export interface ActorPublicKey {
 }
 
 export interface ActorDocument {
+  /** Older 0.3 documents omit the instance id. It never replaces a pin. */
+  instanceId?: string;
   id: string;
   type: ["Service", "MobilityCommonsInstance"];
   operator: string;
@@ -116,16 +115,13 @@ export function actorCapabilities(
   schemaVersions: readonly string[],
 ): ActorCapabilities {
   return {
-    ...configured,
+    convergenceBound: configured.convergenceBound,
+    protocolVersion: FEDERATION_PROTOCOL_VERSION,
     schemaVersions: [...schemaVersions],
     wireFormats: [FEDERATION_JSON],
     deliveryModes: [...DELIVERY_MODES],
     subscriptionFilters: [...RECORD_FILTER_KEYS],
   };
-}
-
-function normalizeBaseUrl(baseUrl: string): string {
-  return baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
 }
 
 /**
@@ -142,10 +138,11 @@ export function buildActorDocument(
   if (activeKeys.length === 0) {
     throw new TypeError("cannot build an actor document without an active instance key");
   }
-  const base = normalizeBaseUrl(cfg.baseUrl);
+  const base = cfg.baseUrl;
   const actorId = `${base}${ACTOR_WELL_KNOWN_PATH}`;
   const doc: ActorDocument = {
     id: actorId,
+    instanceId: cfg.instanceId,
     type: ["Service", "MobilityCommonsInstance"],
     operator: cfg.operator,
     jurisdiction: cfg.jurisdiction,
@@ -222,6 +219,10 @@ export function parseActorConfig(source: string | unknown): ActorConfig {
     fail("instanceId", "must be an instance id, a lower-case DNS name");
   }
   if (!isHttpUrl(cfg["baseUrl"])) fail("baseUrl", "must be an http(s) URL");
+  const base = new URL(cfg["baseUrl"]);
+  if (base.username || base.password || /[?#]/.test(base.href)) {
+    fail("baseUrl", "must not contain credentials, a query or a fragment");
+  }
   if (cfg["trustTier"] !== 0 && cfg["trustTier"] !== 1 && cfg["trustTier"] !== 2) {
     fail("trustTier", "must be 0, 1, or 2");
   }
@@ -254,11 +255,22 @@ export function parseActorConfig(source: string | unknown): ActorConfig {
     fail("capabilities", "must be an object");
   }
   const caps = capabilities as Record<string, unknown>;
-  if (typeof caps["protocolVersion"] !== "string" || caps["protocolVersion"].length === 0) {
-    fail("capabilities.protocolVersion", "must be a non-empty string");
+  // Accept an existing matching declaration, but never let it expand the build's offer.
+  if (
+    caps["protocolVersion"] !== undefined &&
+    caps["protocolVersion"] !== FEDERATION_PROTOCOL_VERSION
+  ) {
+    fail("capabilities.protocolVersion", `this build supports only ${FEDERATION_PROTOCOL_VERSION}`);
   }
-  if (caps["protocolVersions"] !== undefined && !isStringArray(caps["protocolVersions"])) {
-    fail("capabilities.protocolVersions", "must be a string array");
+  const versions = caps["protocolVersions"];
+  if (
+    versions !== undefined &&
+    (!isStringArray(versions) || versions.some((v) => v !== FEDERATION_PROTOCOL_VERSION))
+  ) {
+    fail(
+      "capabilities.protocolVersions",
+      `this build supports only ${FEDERATION_PROTOCOL_VERSION}`,
+    );
   }
   if (caps["schemaVersions"] !== undefined) {
     fail("capabilities.schemaVersions", "is advertised from the registry, not configured");
@@ -293,5 +305,9 @@ export function parseActorConfig(source: string | unknown): ActorConfig {
     fail("trustAnchors", "must be a string array of publicKeyMultibase values");
   }
 
-  return cfg as unknown as ActorConfig;
+  return {
+    ...(cfg as unknown as ActorConfig),
+    baseUrl: base.href.replace(/\/+$/, ""),
+    capabilities: { convergenceBound: caps["convergenceBound"] },
+  };
 }

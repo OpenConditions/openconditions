@@ -418,7 +418,8 @@ describe("POST /contrib/reports/situation/:id/flag — a flag is a marker, not e
 
 describe("POST /contrib/reports/situation/:id/:action — votes on a feed situation", () => {
   it("records a confirm and a negate but never gives the feed record crowd evidence", async () => {
-    const feedId = await seedFeedSituation(sql, "voted-feed-1", {
+    const local = "é/%0A?".padEnd(511 - "oc:situation:de-autobahn-events:".length, "x");
+    const feedId = await seedFeedSituation(sql, local, {
       location: {
         ...(feedSituationDraft("x")["location"] as object),
         geometry: { type: "Point", coordinates: [-3.0, 40.0] },
@@ -429,6 +430,7 @@ describe("POST /contrib/reports/situation/:id/:action — votes on a feed situat
     const grantB = await enroll(keyB);
     const grantC = await enroll(keyC);
 
+    expect(Buffer.byteLength(feedId)).toBe(512);
     const confirm = await vote(feedId, "confirm", await signSub(keyB, feedId, "confirm"), grantB);
     expect(confirm.statusCode).toBe(200);
     expect(confirm.json()).toEqual({

@@ -1,3 +1,4 @@
+import { RECORD_ID_MAX_BYTES } from "@openconditions/model";
 import { z } from "zod";
 import {
   AtQuery,
@@ -34,7 +35,12 @@ export interface ApiRoute {
   tooLarge?: string;
 }
 
-const RecordId = z.string().min(1).describe("the record id, URL-encoded");
+const RecordId = z
+  .string()
+  .min(1)
+  .describe(
+    `The full record ID (at most ${RECORD_ID_MAX_BYTES} UTF-8 bytes before URL encoding). Encode it as one path segment.`,
+  );
 
 /** How a JSON collection reads on-demand sources through, appended to its summary. */
 const ON_DEMAND =

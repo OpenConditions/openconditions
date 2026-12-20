@@ -6,6 +6,7 @@ import {
   Iso8601,
   type PropertyEntry,
   Quantity,
+  RevisionedId,
 } from "@openconditions/model";
 import { z } from "zod";
 
@@ -247,7 +248,7 @@ export const CHARGING_KINDS = [
         .optional(),
       termsUrl: z.url().optional(),
       /** Ids of the tariffs that apply here; the tariffs themselves are offers. */
-      tariffRefs: z.array(z.string().min(1)).min(1).optional(),
+      tariffRefs: z.array(RevisionedId).min(1).optional(),
     }),
   }),
   defineKind({

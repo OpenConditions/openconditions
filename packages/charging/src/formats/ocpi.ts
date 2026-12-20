@@ -61,7 +61,7 @@ import {
   statusIsLive,
 } from "../site.js";
 import { indexStatus, type StatusIndexDraft, statusReader } from "../status.js";
-import { tariffDraft, tariffKeys, tariffUnreadValues, unreadableTariff } from "../tariff.js";
+import { tariffDraft, tariffUnreadValues, unreadableTariff } from "../tariff.js";
 
 /** The live state a status payload gives an EVSE, by uid. */
 export interface EvseState {
@@ -480,7 +480,6 @@ export function mapOcpi(
     const plugAndCharge = connectorCapabilities.some((c) => PLUG_AND_CHARGE.has(c));
     for (const capability of connectorCapabilities) if (!PLUG_AND_CHARGE.has(capability)) unread();
 
-    const keys = tariffKeys(tariffs.keys());
     const offered = new Set<string>();
     for (const tariff of tariffs.values()) {
       if (!inspected.has(tariff)) {
@@ -494,7 +493,6 @@ export function mapOcpi(
       const offer = tariffDraft(feed, stationId, zonedTariff(tariff, zone), {
         fetchedAt: ctx.fetchedAt,
         point,
-        key: keys.get(tariff.id) ?? tariff.id,
         ...(tariff.source === undefined
           ? {}
           : { upstream: upstreamOf(tariff.source, input.sources) }),
@@ -505,9 +503,7 @@ export function mapOcpi(
     }
     for (const evse of evseInputs) {
       for (const connector of evse.connectors) {
-        const ids = (connector.tariffIds ?? []).flatMap((id) =>
-          offered.has(id) ? [keys.get(id) ?? id] : [],
-        );
+        const ids = (connector.tariffIds ?? []).filter((id) => offered.has(id));
         if (ids.length === 0) delete connector.tariffIds;
         else connector.tariffIds = ids;
       }

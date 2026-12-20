@@ -1530,9 +1530,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the record id, URL-encoded"
+              "description": "The full record ID (at most 512 UTF-8 bytes before URL encoding). Encode it as one path segment."
             },
-            "description": "the record id, URL-encoded"
+            "description": "The full record ID (at most 512 UTF-8 bytes before URL encoding). Encode it as one path segment."
           },
           {
             "name": "at",
@@ -2034,9 +2034,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the record id, URL-encoded"
+              "description": "The full record ID (at most 512 UTF-8 bytes before URL encoding). Encode it as one path segment."
             },
-            "description": "the record id, URL-encoded"
+            "description": "The full record ID (at most 512 UTF-8 bytes before URL encoding). Encode it as one path segment."
           },
           {
             "name": "at",
@@ -2249,9 +2249,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the record id, URL-encoded"
+              "description": "The full record ID (at most 512 UTF-8 bytes before URL encoding). Encode it as one path segment."
             },
-            "description": "the record id, URL-encoded"
+            "description": "The full record ID (at most 512 UTF-8 bytes before URL encoding). Encode it as one path segment."
           }
         ],
         "security": [
@@ -2719,9 +2719,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the record id, URL-encoded"
+              "description": "The full record ID (at most 512 UTF-8 bytes before URL encoding). Encode it as one path segment."
             },
-            "description": "the record id, URL-encoded"
+            "description": "The full record ID (at most 512 UTF-8 bytes before URL encoding). Encode it as one path segment."
           }
         ],
         "security": [

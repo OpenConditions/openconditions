@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { FeedPayloads, ParseContext, ParseOutput } from "@openconditions/ingest-framework";
+import { sourceRecordId } from "@openconditions/model";
 import { capReferences } from "@openconditions/model-hazards";
 import { XMLBuilder, XMLParser, XMLValidator } from "fast-xml-parser";
 import { accountSituations } from "../accounting.js";
@@ -431,7 +432,7 @@ export function parseNswRfs(
     )
       throw new Error("RFS: incomplete semantic acceptance");
     // Message ids change on reissue; partial publication replaces the same incident row.
-    draft["id"] = `oc:situation:${feed.id}:${alert.incidents}`;
+    draft["id"] = sourceRecordId("situation", feed.id, String(alert.incidents));
 
     const location = draft["location"] as Record<string, unknown>;
     location["fuzziness"] = /unmapped incident/i.test(

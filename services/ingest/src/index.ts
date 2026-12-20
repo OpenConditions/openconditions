@@ -10,7 +10,7 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { reconcileFederation, refreshOutdatedFusions, syncSources } from "@openconditions/storage";
 import Fastify from "fastify";
 import { fetch as undiciFetch } from "undici";
-import { registerApiRoutes } from "./api/routes.js";
+import { recordRouterOptions, registerApiRoutes } from "./api/routes.js";
 import { operatorTokenFromEnv, registerScope } from "./api/scope.js";
 import { claimIngestWork } from "./claims.js";
 import { apiSql, claimsSql, DATABASE_URL, maintenanceSql, sql } from "./db.js";
@@ -74,7 +74,13 @@ async function boot() {
 
   // A feeds process serves its health only: the primary serves the API.
   const app = Fastify(
-    primary ? { logger: true, trustProxy: createTrustProxy(TRUST_PROXY_CIDRS) } : { logger: true },
+    primary
+      ? {
+          logger: true,
+          routerOptions: recordRouterOptions,
+          trustProxy: createTrustProxy(TRUST_PROXY_CIDRS),
+        }
+      : { logger: true },
   );
   const limiter = new RateLimiter({ max: RATE_LIMIT_MAX, windowMs: RATE_LIMIT_WINDOW_MS });
   if (primary) {

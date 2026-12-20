@@ -2,7 +2,12 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { createTestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { type FederationReconcileOptions, reconcileFederation } from "../federation-reconcile.js";
+import { journalSourceLiveness } from "../federation-liveness.js";
+import {
+  type FederationReconcileOptions,
+  reconcileFederation,
+  seedFederation,
+} from "../federation-reconcile.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
 import { type SourceEntry, syncSources } from "../sources.js";
 import { writeRecord } from "../write-record.js";
@@ -145,6 +150,33 @@ beforeEach(async () => {
 });
 
 describe("reconcileFederation", () => {
+  test("capture and seed need a live lease, but erasure still retracts shared records after expiry", async () => {
+    // Leave the expired row in place, as when only ingest is running.
+    await sql`UPDATE conditions.federation_subscription SET expires_at = now(),
+      filter = filter || '{"sourceLiveness": true}'::jsonb`;
+    await write(situationDraft("lease"));
+    await write(featureDraft("site"));
+    await write(speedReading(80, "2026-10-01T10:00:00Z"));
+    expect(await journalSourceLiveness(sql, FLOW)).toBe(false);
+    expect(await seedFederation(sql)).toEqual({ journalled: 0, busy: [] });
+    expect(await journal()).toEqual([]);
+
+    await sql`UPDATE conditions.federation_subscription SET expires_at = now() + interval '30 days'`;
+    expect(await seedFederation(sql)).toEqual({ journalled: 3, busy: [] });
+    expect(await journalSourceLiveness(sql, FLOW)).toBe(true);
+    await write(speedReading(70, "2026-10-01T10:05:00Z"), T2);
+    expect((await journal()).map((e) => e.operation)).toEqual([
+      "create",
+      "create",
+      "create",
+      "liveness",
+      "update",
+    ]);
+    await sql`UPDATE conditions.federation_subscription SET expires_at = now()`;
+    await tombstone("situation", situationId("lease"), "rights_revoked");
+    expect(await operations(situationId("lease"))).toEqual([["delete", "rights_revoked"]]);
+  });
+
   test("a source turning restricted journals a delete for each live record it had journalled", async () => {
     await write(situationDraft("a"));
     await write(situationDraft("b"));

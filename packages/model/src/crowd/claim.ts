@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Effect } from "../kernel/effect-type.js";
 import { FUZZINESS } from "../kernel/location.js";
 import type { Result } from "../kernel/result.js";
-import { Iso8601, PointGeometry, type RecordRef } from "../kernel/scalars.js";
+import { Iso8601, PointGeometry, RecordRef, RevisionedId } from "../kernel/scalars.js";
 import type { LocationRef } from "../kernel/types.js";
 import type { Registry, ValidationIssue, ValidationResult } from "../registry/build.js";
 import { majorOf } from "../registry/define.js";
@@ -164,7 +164,7 @@ export function claimSchema(registry: Registry): z.ZodType<ReportClaim> {
       claimClass: z.literal("observation"),
       subject: z.union([
         z.strictObject({
-          featureId: z.string().min(1),
+          featureId: RevisionedId,
           componentKey: z.string().min(1).optional(),
         }),
         z.strictObject({ location: k.LocationRef }),
@@ -227,16 +227,10 @@ export function validateClaim(registry: Registry, claim: unknown): ValidationRes
 
 export const SubClaimBodySchema = z.strictObject({
   v: z.literal(CLAIM_VERSION),
-  subject: z
-    .strictObject({
-      class: z.enum(["feature", "situation", "observation", "offer"]),
-      id: z.string().min(1),
-      componentKey: z.string().min(1).optional(),
-    })
-    .refine((ref) => ref.componentKey === undefined || ref.class === "feature", {
-      message: "only a feature has components",
-      path: ["componentKey"],
-    }),
+  subject: RecordRef.refine((ref) => ref.componentKey === undefined || ref.class === "feature", {
+    message: "only a feature has components",
+    path: ["componentKey"],
+  }),
   claimType: z.enum(SUB_CLAIM_TYPES),
   reason: z.string().min(1).max(MAX_REASON_CHARS).optional(),
   geometry: PointGeometry.optional(),

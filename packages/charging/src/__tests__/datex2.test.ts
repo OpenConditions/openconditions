@@ -208,6 +208,20 @@ describe("datex2", () => {
       expect(components(out.features[0]).map((c) => c.key)).toEqual(["0", "0/1"]);
     });
 
+    test("rate offer ids and connector references survive reordering and removal", () => {
+      for (const ids of [["A/B", "A_B"], ["A_B", "A/B"], ["A_B"]]) {
+        const points = ids.map((id) => rate(id, "pricePerDeliveryUnit", [line("perUnit", "0.39")]));
+        const out = si({ main: [table([site("S", "46.0", points)])] });
+        const expected = ids.map((id) => `oc:offer:si-nap-charging:S:${encodeURIComponent(id)}`);
+        expect(out.offers.map((o) => o["id"])).toEqual(expected);
+        expect(
+          components(out.features[0])
+            .filter((c) => c.kind === "connector")
+            .flatMap((c) => c.details["tariffRefs"]),
+        ).toEqual(expected);
+      }
+    });
+
     test("a rate line prices by its own type; a table with a line it cannot price is no offer", () => {
       const out = si({
         main: [

@@ -62,10 +62,10 @@ const ACTOR_CONFIG = {
 
 let env: Record<string, string>;
 
-async function signedGet(path: string): Promise<Record<string, string>> {
+async function signedGet(path: string, base = BASE_URL): Promise<Record<string, string>> {
   const s = await signMessage({
     method: "GET",
-    url: `${BASE_URL}${path}`,
+    url: `${base}${path}`,
     headers: {},
     keyId: peerKey.keyId,
     privateKey: peerKey.privateKey,
@@ -225,26 +225,58 @@ describe("GET /peer/state", () => {
     expect(tail.items).toEqual([]);
     expect(tail.through).toBeUndefined();
     expect(tail.next).toBeUndefined();
-
-    // The answer is signed and bound to the request.
-    const [key] = await loadActiveKeys(sql, SecretsKey.parse(TEST_SECRETS_KEY), NOW);
-    const path = `/peer/state?class=situation&limit=3&${filter}`;
-    const headers = await signedGet(path);
-    const res = await app.inject({ method: "GET", url: path, headers });
-    const request = { method: "GET", url: `${BASE_URL}${path}`, headers };
-    expect(
-      await verifyMessage({
-        ...request,
-        status: 200,
-        isResponse: true,
-        request,
-        headers: headerStrings(res.headers as Record<string, unknown>),
-        body: res.rawPayload,
-        resolvePublicKey: async (keyId) => (keyId === key!.keyId ? key!.publicKey : null),
-        nonceStore: new InMemoryNonceStore(),
-      }),
-    ).toEqual({ ok: true, keyId: key!.keyId });
   });
+
+  it.each(["", "/"])(
+    "binds discovery, signed requests and responses to a path prefix with suffix '%s'",
+    async (suffix) => {
+      const base = `${BASE_URL}/oc`;
+      const target = await build({
+        sql,
+        env: {
+          ...env,
+          OPENCONDITIONS_FEDERATION_ACTOR: JSON.stringify({
+            ...ACTOR_CONFIG,
+            baseUrl: base + suffix,
+          }),
+        },
+        logger: false,
+        now: () => NOW,
+      });
+      try {
+        const discovery = await target.inject({
+          method: "GET",
+          url: "/.well-known/openconditions/actor.json",
+        });
+        expect(discovery.json()).toMatchObject({
+          instanceId: ACTOR_CONFIG.instanceId,
+          outbox: `${base}/peer/outbox`,
+          capabilities: { protocolVersion: "0.3" },
+        });
+        // The answer is signed and bound to the request.
+        const [key] = await loadActiveKeys(sql, SecretsKey.parse(TEST_SECRETS_KEY), NOW);
+        const path = `/peer/state?class=situation&limit=3&classes=situation`;
+        const headers = await signedGet(path, base);
+        const res = await target.inject({ method: "GET", url: path, headers });
+        expect(res.statusCode).toBe(200);
+        const request = { method: "GET", url: `${base}${path}`, headers };
+        expect(
+          await verifyMessage({
+            ...request,
+            status: 200,
+            isResponse: true,
+            request,
+            headers: headerStrings(res.headers as Record<string, unknown>),
+            body: res.rawPayload,
+            resolvePublicKey: async (keyId) => (keyId === key!.keyId ? key!.publicKey : null),
+            nonceStore: new InMemoryNonceStore(),
+          }),
+        ).toEqual({ ok: true, keyId: key!.keyId });
+      } finally {
+        await target.close();
+      }
+    },
+  );
 
   it("leaves out a restricted source's records", async () => {
     await storeSituation(sql, ownSituation("st-restricted"));
@@ -254,11 +286,21 @@ describe("GET /peer/state", () => {
 
   it("names through and next on a full scan the filter dropped entirely", async () => {
     await storeSituation(sql, ownSituation("st-x"));
-    await storeSituation(sql, ownSituation("st-y"));
+    const local = "st-yé/%".padEnd(511 - situationId("").length, "x");
+    const id = situationId(local);
+    expect(Buffer.byteLength(id)).toBe(512);
+    await storeSituation(sql, ownSituation(local));
     const page = (await get("/peer/state?class=situation&limit=2&bbox=100,0,101,1")).json();
     expect(page.items).toEqual([]);
-    expect(page.through).toBe(situationId("st-y"));
-    expect(page.next).toBeDefined();
+    expect(page.through).toBe(id);
+    const next = new URL(page.next);
+    expect((await get(next.pathname + next.search)).json().items).toEqual([]);
+    expect((await post({ class: "situation", ids: [id] })).json().orderedItems[0].recordId).toBe(
+      id,
+    );
+    expect((await post({ class: "situation", ids: [`${id}x`] })).statusCode).toBe(400);
+    next.searchParams.set("after", `${id}x`);
+    expect((await get(next.pathname + next.search)).statusCode).toBe(400);
   });
 
   it("refuses an unsigned request, an unknown or observation class and an unknown parameter", async () => {

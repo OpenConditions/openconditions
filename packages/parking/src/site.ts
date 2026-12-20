@@ -13,7 +13,7 @@ import {
   observationId,
   type PAYMENT_METHODS,
   type Quantity,
-  recordLocalId,
+  sourceRecordId,
   zonedWallClockToInstant,
 } from "@openconditions/model";
 import {
@@ -328,7 +328,7 @@ export function readRecord(
 
 /** The id of a site's feature. */
 export function siteId(feed: Pick<ParkingFeed, "id">, stationId: string): string {
-  return `oc:feature:${feed.id}:${recordLocalId(stationId)}`;
+  return sourceRecordId("feature", feed.id, stationId);
 }
 
 /** The country a feed's region names; none for `eu` and `global`. */
@@ -899,7 +899,7 @@ export function rateDraft(
   const text = clean(input.text);
   const url = webUrl(input.url);
   return {
-    id: `oc:offer:${feed.id}:${recordLocalId(stationId)}:${n}`,
+    id: sourceRecordId("offer", feed.id, `${stationId}:${n}`),
     class: "offer",
     kind: "parking_rate",
     temporality: "static",

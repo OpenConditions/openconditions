@@ -1,4 +1,5 @@
 import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { sourceRecordId } from "@openconditions/model";
 
 /** What a weather record takes from its feed: its identity and its terms. */
 export type WeatherFeed = Pick<
@@ -51,7 +52,7 @@ export const stationKey = (stationId: string): string =>
 
 /** The id of a station's feature. */
 export function stationFeatureId(feed: Pick<WeatherFeed, "id">, stationId: string): string {
-  return `oc:feature:${feed.id}:${stationKey(stationId)}`;
+  return sourceRecordId("feature", feed.id, stationId, stationKey(stationId));
 }
 
 /** A record's provenance, crediting the feed's publisher under its licence. */

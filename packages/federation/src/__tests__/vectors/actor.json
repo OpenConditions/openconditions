@@ -1,0 +1,66 @@
+{
+  "config": {
+    "instanceId": "oc-nl",
+    "baseUrl": "https://publisher.example/conditions/",
+    "operator": "Publisher",
+    "jurisdiction": "NL",
+    "coverage": {
+      "iso3166": ["NL"]
+    },
+    "license": "CC0-1.0",
+    "trustTier": 1,
+    "capabilities": {
+      "convergenceBound": 300
+    }
+  },
+  "pin": {
+    "instanceId": "oc-nl",
+    "actorUrl": "https://publisher.example/conditions/.well-known/openconditions/actor.json",
+    "pinnedKeys": ["z6Mkh4LmfP1ev9MNPGr7JbEbtD6BD4fsu1duEj83PMCs3xHG"],
+    "trustTier": 1
+  },
+  "actor": {
+    "id": "https://publisher.example/conditions/.well-known/openconditions/actor.json",
+    "instanceId": "oc-nl",
+    "type": ["Service", "MobilityCommonsInstance"],
+    "operator": "Publisher",
+    "jurisdiction": "NL",
+    "publicKey": [
+      {
+        "id": "https://publisher.example/conditions/.well-known/openconditions/actor.json#z6Mkh4LmfP1ev9MNPGr7JbEbtD6BD4fsu1duEj83PMCs3xHG",
+        "owner": "https://publisher.example/conditions/.well-known/openconditions/actor.json",
+        "type": "Multikey",
+        "publicKeyMultibase": "z6Mkh4LmfP1ev9MNPGr7JbEbtD6BD4fsu1duEj83PMCs3xHG"
+      }
+    ],
+    "outbox": "https://publisher.example/conditions/peer/outbox",
+    "inbox": "https://publisher.example/conditions/peer/inbox",
+    "subscriptions": "https://publisher.example/conditions/peer/subscriptions",
+    "backfill": "https://publisher.example/conditions/peer/backfill",
+    "stream": "https://publisher.example/conditions/peer/stream",
+    "coverage": {
+      "iso3166": ["NL"]
+    },
+    "capabilities": {
+      "convergenceBound": 300,
+      "protocolVersion": "0.3",
+      "schemaVersions": ["kernel@1.0"],
+      "wireFormats": ["application/json"],
+      "deliveryModes": ["pull", "webhook", "sse"],
+      "subscriptionFilters": [
+        "bbox",
+        "classes",
+        "kinds",
+        "domains",
+        "properties",
+        "privacyClasses",
+        "minEvidenceTier",
+        "maxAgeSec",
+        "sourceLiveness"
+      ]
+    },
+    "license": "CC0-1.0",
+    "trustTier": 1,
+    "trustAnchor": []
+  }
+}

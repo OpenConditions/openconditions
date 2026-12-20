@@ -22,7 +22,6 @@ function config(overrides: Partial<ActorConfig> = {}): ActorConfig {
     license: "ODbL-1.0",
     trustTier: 1,
     capabilities: {
-      protocolVersion: "0.1",
       convergenceBound: 300,
     },
     ...overrides,
@@ -44,7 +43,7 @@ describe("buildActorDocument", () => {
     expect(doc.backfill).toBe("https://conditions.example.org/peer/backfill");
     expect(doc.stream).toBe("https://conditions.example.org/peer/stream");
     expect(doc.coverage).toEqual({ iso3166: ["NL"], bbox: [3.3, 50.7, 7.2, 53.6] });
-    expect(doc.capabilities.protocolVersion).toBe("0.1");
+    expect(doc.capabilities.protocolVersion).toBe("0.3");
     expect(doc.license).toBe("ODbL-1.0");
     expect(doc.trustTier).toBe(1);
     expect(doc.trustAnchor).toEqual([]);
@@ -71,7 +70,7 @@ describe("buildActorDocument", () => {
     const key = await generateInstanceKey(NOW);
     const doc = buildActorDocument(config(), [key], VERSIONS);
     expect(doc.capabilities).toEqual({
-      protocolVersion: "0.1",
+      protocolVersion: "0.3",
       convergenceBound: 300,
       schemaVersions: VERSIONS,
       wireFormats: [FEDERATION_JSON],
@@ -134,7 +133,7 @@ describe("buildActorDocument", () => {
   it("normalizes a trailing slash on baseUrl", async () => {
     const key = await generateInstanceKey(NOW);
     const doc = buildActorDocument(
-      config({ baseUrl: "https://conditions.example.org/" }),
+      parseActorConfig(config({ baseUrl: "https://conditions.example.org/" })),
       [key],
       VERSIONS,
     );
@@ -173,13 +172,33 @@ describe("parseActorConfig", () => {
     expect(parseActorConfig(cfg)).toEqual(cfg);
   });
 
+  it("accepts only matching legacy versions and advertises the build", () => {
+    const parse = (extra: object) =>
+      parseActorConfig({ ...config(), capabilities: { convergenceBound: 300, ...extra } });
+    expect(parse({ protocolVersion: "0.3", protocolVersions: ["0.3"] })).toEqual(config());
+    expect(() => parse({ protocolVersion: "1.0" })).toThrow(/protocolVersion/);
+    expect(() => parse({ protocolVersion: "0.3", protocolVersions: ["0.3", "0.4"] })).toThrow(
+      /protocolVersions/,
+    );
+  });
+
+  it.each([
+    "https://u:p@c.example",
+    "https://c.example/?x",
+    "https://c.example/#f",
+    "https://c.example/?",
+    "https://c.example/#",
+  ])("rejects ambiguous base %s", (baseUrl) => {
+    expect(() => parseActorConfig(config({ baseUrl }))).toThrow(/baseUrl/);
+  });
+
   it("rejects malformed JSON, missing fields, and bad values", () => {
     expect(() => parseActorConfig("{not json")).toThrow(TypeError);
     expect(() => parseActorConfig(JSON.stringify({ instanceId: "x" }))).toThrow(TypeError);
     expect(() => parseActorConfig({ ...config(), baseUrl: "ftp://nope" })).toThrow(TypeError);
     expect(() => parseActorConfig({ ...config(), trustTier: 3 })).toThrow(TypeError);
     expect(() =>
-      parseActorConfig({ ...config(), capabilities: { protocolVersion: "0.1" } }),
+      parseActorConfig({ ...config(), capabilities: { protocolVersion: "0.3" } }),
     ).toThrow(TypeError);
   });
 

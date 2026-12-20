@@ -388,10 +388,20 @@ describe("tariffDraft", () => {
     ]);
   });
 
-  test("the offer id reduces the tariff id to safe characters", () => {
+  test("the offer id encodes the exact tariff component", () => {
     expect(tariffOfferId(FEED, "LOC1", "AC tariff/2 (€)")).toBe(
-      "oc:offer:de-test-charging:LOC1:AC_tariff_2____",
+      "oc:offer:de-test-charging:LOC1:AC%20tariff%2F2%20%28%E2%82%AC%29",
     );
+  });
+
+  test("long tariff ids keep their native provenance and agree with connector references", () => {
+    const id = "車".repeat(200);
+    const draft = offer({ id, elements: [{ price_components: [{ type: "FLAT", price: 1 }] }] });
+    expect(draft).toMatchObject({
+      id: tariffOfferId(FEED, "LOC1", id),
+      provenance: { recordId: id },
+    });
+    expect(Buffer.byteLength(String(draft?.["id"]))).toBeLessThanOrEqual(512);
   });
 
   test("the offer and site ids write a station id's line breaks percent-encoded", () => {

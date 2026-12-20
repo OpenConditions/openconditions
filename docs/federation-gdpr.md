@@ -52,13 +52,7 @@ an operator does not mistake a technical measure for a legal guarantee.
 The erasure reason is `rights_revoked`. Two concrete mechanisms back the
 "an erased record can't come back" property:
 
-- **An erasure fact.** Erasing a record records its canonical id in
-  `conditions.federation_tombstone` for 30 days, here (`eraseRecord`) and on a
-  recipient that applies the peer's `rights_revoked` delete. While the fact is
-  live, the inbox admits no delivery of that canonical id — including one that
-  arrives _after_ the erasure through a late page or a backfill. The fact is the
-  deletion record, never the erased content, and the records sweep deletes it
-  once its 30 days have passed.
+- **An erasure fact.** For 30 days, `conditions.federation_tombstone` holds a digest of the full record ID and the erasing peer. A local erasure blocks that ID from every peer. A peer's erasure blocks only its own deliveries, including late pages and backfills. The sweep removes expired facts.
 - **A journal removal.** The `federation_outbox` journal is otherwise
   append-only, but a `rights_revoked` tombstone removes the record's earlier
   create and update entries, so a peer replaying an old cursor can no longer

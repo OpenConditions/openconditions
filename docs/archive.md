@@ -128,8 +128,7 @@ dated files of every night older than the newest
 `OPENCONDITIONS_ARCHIVE_KEEP_NIGHTS`.
 
 An erasure reaches the kept nights too. After writing, each build rewrites
-every dated file that holds an erased record — one tombstoned `rights_revoked`,
-or one whose canonical id has an erasure fact in force (30 days) — without it,
+every dated file that holds an erased record — a locally published record tombstoned `rights_revoked` or one whose full record ID has a local erasure fact in force (30 days) — without it,
 in place, and moves the class's stable name along when it points at that file.
 So an erased record leaves every dated file by the next nightly build. Each
 erasure is applied once: `conditions.archive_erasure` records the erasures the

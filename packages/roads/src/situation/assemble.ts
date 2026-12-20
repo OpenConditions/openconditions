@@ -5,9 +5,9 @@ import {
   Iso8601,
   localDateInZone,
   localTimeInZone,
-  recordLocalId,
   type Schedule,
   situationCode,
+  sourceRecordId,
   type Validity,
 } from "@openconditions/model";
 import {
@@ -124,7 +124,7 @@ function localIdOf(event: SnapshotEvent): string {
 
 /** The record id of a source's situation by its local id. */
 const situationIdOf = (source: SourceDescriptor, localId: string) =>
-  `oc:situation:${source.id}:${recordLocalId(localId)}`;
+  sourceRecordId("situation", source.id, localId);
 
 /** A positive span in milliseconds as an ISO 8601 duration of days, hours, minutes and seconds. */
 function isoDuration(ms: number): string {
@@ -218,7 +218,7 @@ function derivedFromSiteOf(event: RoadEvent) {
   const site = event.situation?.derivedFromSite;
   return site === undefined
     ? undefined
-    : { class: "feature" as const, id: `oc:feature:${event.source}:${recordLocalId(site)}` };
+    : { class: "feature" as const, id: sourceRecordId("feature", event.source, site) };
 }
 
 function detailsOf(c: RoadClassification, event: RoadEvent): Record<string, unknown> {
