@@ -75,7 +75,8 @@ export function structureRestrictions(structure: StructureInput): Record<string,
     const physical =
       lowest(forRoad.filter((c) => c.basis === "calculated")) ??
       lowest(forRoad.filter((c) => c.basis !== "signed"));
-    const chosen = signed ?? physical!;
+    const chosen = signed ?? physical;
+    if (chosen === undefined) continue;
     out.push(
       restriction(structure, `${road}/height`, road, {
         dimension: "height",

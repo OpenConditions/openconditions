@@ -130,7 +130,13 @@ export function negotiateCapabilities(
         `peer: ${protocolSet(peer).join(", ")})`,
     );
   }
-  const protocolVersion = [...common].sort(compareVersions).at(-1)!;
+  const protocolVersion = [...common].sort(compareVersions).at(-1);
+  if (protocolVersion === undefined) {
+    throw new CapabilityNegotiationError(
+      `no mutually-supported protocol version (local: ${protocolSet(local).join(", ")}; ` +
+        `peer: ${protocolSet(peer).join(", ")})`,
+    );
+  }
   const schemaVersions = sharedSchemaMajors(local.schemaVersions, peer.schemaVersions);
   if (schemaVersions.length === 0) {
     throw new CapabilityNegotiationError("no shared kernel major: every record class differs");

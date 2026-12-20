@@ -144,7 +144,8 @@ function typeOf(event: Record<string, unknown>): { type: string } | "terminal" |
   // GDACS events are taken from GDACS itself, which keeps them current.
   if (sourcesOf(event).some((s) => text(s["id"])?.toUpperCase() === "GDACS")) return "terminal";
   const category = categories.find((c) => Object.hasOwn(TYPES, c));
-  if (category !== undefined) return { type: TYPES[category]! };
+  const mappedType = category === undefined ? undefined : TYPES[category];
+  if (mappedType !== undefined) return { type: mappedType };
   if (categories.some((c) => UNMODELLED.has(c))) return "terminal";
   return categories.length === 0 ? "malformed" : "unknown_type";
 }

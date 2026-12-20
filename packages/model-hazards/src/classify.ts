@@ -40,8 +40,10 @@ function capCodes(eventCodes: readonly CapPair[], parameters: readonly CapPair[]
     if (e.valueName === "NationalWeatherService") codes.push(`NWS:${e.value.trim()}`);
   }
   for (const p of parameters) {
-    if (p.valueName === "awareness_type")
-      codes.push(`awareness_type:${p.value.split(";")[0]!.trim()}`);
+    if (p.valueName === "awareness_type") {
+      const first = p.value.split(";")[0];
+      if (first !== undefined) codes.push(`awareness_type:${first.trim()}`);
+    }
   }
   for (const e of eventCodes) if (e.valueName === "SAME") codes.push(`SAME:${e.value.trim()}`);
   return codes;

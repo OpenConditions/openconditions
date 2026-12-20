@@ -46,8 +46,9 @@ export async function listOffers(db: QueryRunner, q: OfferQuery): Promise<OfferP
     params,
   );
   const page = rows.slice(0, q.limit);
+  const last = page.at(-1);
   return {
     records: page.map((r) => r.record),
-    next: rows.length > q.limit ? page.at(-1)!.id : null,
+    next: rows.length > q.limit && last !== undefined ? last.id : null,
   };
 }

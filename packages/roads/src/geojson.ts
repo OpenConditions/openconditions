@@ -332,8 +332,7 @@ export function featuresToRoadEvents(
       // Accept any geometry that carries shape: coordinates, or a
       // GeometryCollection's nested geometries (Berlin VIZ mixes Point+LineString).
       const hasShape =
-        rawGeometry &&
-        rawGeometry.type &&
+        rawGeometry?.type &&
         ("coordinates" in rawGeometry ||
           (rawGeometry.type === "GeometryCollection" && "geometries" in rawGeometry));
       if (hasShape) {

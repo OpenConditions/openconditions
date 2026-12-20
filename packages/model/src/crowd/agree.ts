@@ -49,8 +49,11 @@ function partsOf(geometry: unknown): { lines: Position[][]; polygons: Position[]
 function inside(x: number, y: number, ring: readonly Position[]): boolean {
   let hit = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i]!;
-    const [xj, yj] = ring[j]!;
+    const pi = ring[i];
+    const pj = ring[j];
+    if (pi === undefined || pj === undefined) continue;
+    const [xi, yi] = pi;
+    const [xj, yj] = pj;
     if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
   }
   return hit;
@@ -83,8 +86,14 @@ export function distanceToGeometryMetres(point: Position, geometry: unknown): nu
   const { lines, polygons } = partsOf(geometry);
   let best = Infinity;
   const measure = (ring: Position[]) => {
-    if (ring.length === 1) best = Math.min(best, Math.hypot(ring[0]![0], ring[0]![1]));
-    for (let i = 1; i < ring.length; i++) best = Math.min(best, toSegment(ring[i - 1]!, ring[i]!));
+    const first = ring[0];
+    if (ring.length === 1 && first !== undefined)
+      best = Math.min(best, Math.hypot(first[0], first[1]));
+    for (let i = 1; i < ring.length; i++) {
+      const a = ring[i - 1];
+      const b = ring[i];
+      if (a !== undefined && b !== undefined) best = Math.min(best, toSegment(a, b));
+    }
   };
   for (const line of lines) measure(project(line));
   for (const polygon of polygons) {
@@ -161,14 +170,15 @@ export function situationsAgree(
     kind: report.kind,
     type: report.type,
   });
-  if (rules === undefined || other.location.geometry === null) return false;
+  if (rules === undefined || rules.matchMetres === undefined || other.location.geometry === null)
+    return false;
   const reportedAt = report.validity.start;
   if (reportedAt === undefined || !isValidityInEffectAt(other.validity, new Date(reportedAt))) {
     return false;
   }
   const anchor = anchorOf(report.location.geometry);
   if (anchor === undefined) return false;
-  return distanceToGeometryMetres(anchor, other.location.geometry) <= rules.matchMetres!;
+  return distanceToGeometryMetres(anchor, other.location.geometry) <= rules.matchMetres;
 }
 
 /**

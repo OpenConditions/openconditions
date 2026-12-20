@@ -104,7 +104,7 @@ function geometryOf(ev: IbiEvent): RoadEvent["geometry"] | null | undefined {
       ([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat),
     );
     if (pts.length >= 2) return { type: "LineString", coordinates: pts };
-    if (pts.length === 1) return { type: "Point", coordinates: pts[0]! };
+    if (pts.length === 1 && pts[0] !== undefined) return { type: "Point", coordinates: pts[0] };
   }
   const lat = ev.Latitude;
   const lng = ev.Longitude;
@@ -315,9 +315,10 @@ function conditionGeometry(rec: IbiConditionRecord): RoadEvent["geometry"] | und
       decodePolyline(p).filter(([lon, lat]) => Number.isFinite(lon) && Number.isFinite(lat)),
     )
     .filter((pts) => pts.length >= 2);
-  if (lines.length === 0) return undefined;
+  const firstLine = lines[0];
+  if (!firstLine) return undefined;
   return lines.length === 1
-    ? { type: "LineString", coordinates: lines[0]! }
+    ? { type: "LineString", coordinates: firstLine }
     : { type: "MultiLineString", coordinates: lines };
 }
 

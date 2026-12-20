@@ -378,25 +378,44 @@ function openingHoursOf(times: DatexOpeningTimes | undefined): OpeningHoursRead 
   if (times === undefined) return undefined;
   if (times.unread.length > 0) return "unreadable";
   const rules = [...times.rules].sort((a, b) => Number(a.closed) - Number(b.closed));
-  if (rules.some((r) => r.days.some((d) => !Object.hasOwn(OSM_DAYS, d)))) return "unreadable";
+  const resolved: { rule: (typeof rules)[number]; dayIndices: number[] }[] = [];
+  for (const r of rules) {
+    const dayIndices: number[] = [];
+    for (const d of r.days) {
+      const idx = entryOf(OSM_DAYS, d);
+      if (idx === undefined) return "unreadable";
+      dayIndices.push(idx);
+    }
+    resolved.push({ rule: r, dayIndices });
+  }
   const always = (r: (typeof rules)[number]) =>
     r.days.length === 0 && r.times.every((t) => t.from === "00:00" && t.to === "00:00");
   // Validity without periods, or one open period of every day and hour: always open.
-  if (rules.length === 0 || (rules.length === 1 && !rules[0]!.closed && always(rules[0]!))) {
+  const firstRule = rules[0];
+  if (
+    rules.length === 0 ||
+    (rules.length === 1 && firstRule !== undefined && !firstRule.closed && always(firstRule))
+  ) {
     return { osm: "24/7" };
   }
-  const osm = rules
-    .map((r) => {
-      const days = r.days.length === 0 ? "" : osmDays(r.days.map((d) => OSM_DAYS[d]!));
+  const osm = resolved
+    .map(({ rule: r, dayIndices }) => {
+      const days = dayIndices.length === 0 ? "" : osmDays(dayIndices);
       const spans = r.times.map((t) => `${t.from}-${osmEnd(t.from, t.to)}`).join(",");
       const selector = [days, spans].filter((part) => part !== "").join(" ");
       return `${selector === "" ? "Mo-Su" : selector}${r.closed ? " off" : ""}`;
     })
     .join("; ");
-  const spec = rules.every((r) => !r.closed && r.times.length > 0)
-    ? rules.flatMap((r) =>
+  const spec = resolved.every(({ rule: r }) => !r.closed && r.times.length > 0)
+    ? resolved.flatMap(({ rule: r, dayIndices }) =>
         r.times.map((t) => ({
-          days: r.days.length === 0 ? [...SPEC_DAYS] : r.days.map((d) => SPEC_DAYS[OSM_DAYS[d]!]!),
+          days:
+            dayIndices.length === 0
+              ? [...SPEC_DAYS]
+              : dayIndices.flatMap((idx) => {
+                  const name = SPEC_DAYS[idx];
+                  return name === undefined ? [] : [name];
+                }),
           opens: t.from,
           closes: osmEnd(t.from, t.to),
         })),

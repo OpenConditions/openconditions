@@ -178,8 +178,8 @@ export function reconcileRoadSnapshots(reports: RoadSnapshotReport[]): Reconcile
   let duplicates = 0;
 
   for (const report of reports) {
-    if (report.errors.length > 0) {
-      const first = report.errors[0]!;
+    const first = report.errors[0];
+    if (first) {
       throw new Error(
         `snapshot parse error ${first.code} at ${first.sourcePath}${first.id ? ` for ${first.id}` : ""}`,
       );

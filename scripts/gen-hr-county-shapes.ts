@@ -44,7 +44,11 @@ const TOLERANCE_DEG = 0.001;
 /** Four decimals are about 10 m, well inside the tolerance. */
 const round = (v: number) => Math.round(v * 1e4) / 1e4;
 
-const fromLaea = reprojectorFor("EPSG:3035")!;
+const fromLaea = (() => {
+  const fn = reprojectorFor("EPSG:3035");
+  if (!fn) throw new Error("EPSG:3035 reprojector is unavailable");
+  return fn;
+})();
 
 /**
  * A GML `posList` in EPSG:3035 as WGS84 positions. INSPIRE writes that CRS
@@ -54,7 +58,10 @@ function ring(posList: string): Position[] {
   const values = posList.trim().split(/\s+/).map(Number);
   const out: Position[] = [];
   for (let i = 0; i + 1 < values.length; i += 2) {
-    out.push(fromLaea([values[i + 1]!, values[i]!]));
+    const northing = values[i];
+    const easting = values[i + 1];
+    if (northing === undefined || easting === undefined) continue;
+    out.push(fromLaea([easting, northing]));
   }
   return out;
 }
@@ -68,15 +75,24 @@ function polygons(member: string): Position[][][] {
       const lists = [
         ...polygon.matchAll(/<gml:(exterior|interior)>[\s\S]*?<gml:posList[^>]*>([^<]*)</g),
       ];
-      const outer = lists.filter((m) => m[1] === "exterior").map((m) => ring(m[2]!));
-      const holes = lists.filter((m) => m[1] === "interior").map((m) => ring(m[2]!));
-      if (outer.length !== 1) throw new Error("a polygon without exactly one exterior ring");
-      return [outer[0]!, ...holes];
+      const outer = lists.filter((m) => m[1] === "exterior").map((m) => ring(m[2] ?? ""));
+      const holes = lists.filter((m) => m[1] === "interior").map((m) => ring(m[2] ?? ""));
+      const firstOuter = outer[0];
+      if (outer.length !== 1 || firstOuter === undefined) {
+        throw new Error("a polygon without exactly one exterior ring");
+      }
+      return [firstOuter, ...holes];
     });
 }
 
 function rounded(geometry: Outline): Outline {
-  const rings = (rs: Position[][]) => rs.map((r) => r.map(([x, y]) => [round(x!), round(y!)]));
+  const rings = (rs: Position[][]) =>
+    rs.map((r) =>
+      r.map(([x, y]) => {
+        if (x === undefined || y === undefined) throw new Error("invalid position");
+        return [round(x), round(y)];
+      }),
+    );
   return geometry.type === "Polygon"
     ? { type: "Polygon", coordinates: rings(geometry.coordinates) }
     : { type: "MultiPolygon", coordinates: geometry.coordinates.map(rings) };
@@ -99,17 +115,20 @@ async function readCounties(gml: string): Promise<{ counties: HrCounty[]; timeSt
       if (!member.includes("AdministrativeHierarchyLevel/2ndOrder")) continue;
       const name = /<gn:text>([^<]*)<\/gn:text>/.exec(member)?.[1];
       const nuts3 = name === undefined ? undefined : byName.get(name);
-      if (nuts3 === undefined) throw new Error(`a county no NUTS3 region is named for: ${name}`);
+      if (name === undefined || nuts3 === undefined) {
+        throw new Error(`a county no NUTS3 region is named for: ${name}`);
+      }
       const parts = polygons(member);
+      const firstPart = parts[0];
       const shape: Outline =
-        parts.length === 1
-          ? { type: "Polygon", coordinates: parts[0]! }
+        parts.length === 1 && firstPart !== undefined
+          ? { type: "Polygon", coordinates: firstPart }
           : { type: "MultiPolygon", coordinates: parts };
       const simplified = simplifyGeometry(shape, TOLERANCE_DEG);
       if (simplified?.type !== "Polygon" && simplified?.type !== "MultiPolygon") {
         throw new Error(`${name} collapses at ${TOLERANCE_DEG}°`);
       }
-      counties.push({ nuts3, name: name!, geometry: rounded(simplified) });
+      counties.push({ nuts3, name, geometry: rounded(simplified) });
     }
   }
   if (timeStamp === undefined) throw new Error("the GML states no timeStamp");
@@ -118,9 +137,10 @@ async function readCounties(gml: string): Promise<{ counties: HrCounty[]; timeSt
 
 async function main() {
   const fromIndex = process.argv.indexOf("--from");
+  const fromArg = fromIndex !== -1 ? process.argv[fromIndex + 1] : undefined;
   let gml: string;
-  if (fromIndex !== -1 && process.argv[fromIndex + 1]) {
-    gml = path.resolve(process.argv[fromIndex + 1]!);
+  if (fromArg) {
+    gml = path.resolve(fromArg);
   } else {
     const work = mkdtempSync(path.join(tmpdir(), "hr-au-"));
     const zip = path.join(work, "au.zip");

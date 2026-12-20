@@ -102,7 +102,8 @@ async function recomputeWithin(
       WHERE id = ${situationId}
       RETURNING expires_at
     `;
-    return { ...result, expiresAt: row!.expires_at.toISOString(), corroborations };
+    if (row === undefined) return null;
+    return { ...result, expiresAt: row.expires_at.toISOString(), corroborations };
   }
   await tx`
     UPDATE conditions.situation SET

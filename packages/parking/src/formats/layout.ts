@@ -88,7 +88,16 @@ function measuredAt(
   }
   const m = value.match(D_M_Y_H_M);
   if (!m) return undefined;
-  const wallClock = `${m[3]}-${pad(m[2]!)}-${pad(m[1]!)}T${pad(m[4]!)}:${m[5]}:${m[6] ?? "00"}`;
+  const [, day, month, year, hour, minute, second] = m;
+  if (
+    day === undefined ||
+    month === undefined ||
+    year === undefined ||
+    hour === undefined ||
+    minute === undefined
+  )
+    return undefined;
+  const wallClock = `${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${minute}:${second ?? "00"}`;
   const at = zonedWallClockToInstant(rule.timezone, wallClock);
   return at === null ? undefined : utcInstant(at);
 }

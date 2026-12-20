@@ -104,7 +104,7 @@ async function boot() {
     // The actor says which protocol versions it speaks; peers negotiate on
     // what it says, so one that leaves out the version this build speaks is
     // worth a warning, though not a failed boot.
-    const { protocolVersion, protocolVersions } = settings.actor!.capabilities;
+    const { protocolVersion, protocolVersions } = settings.actor.capabilities;
     const offered = new Set([protocolVersion, ...(protocolVersions ?? [])]);
     if (!offered.has(FEDERATION_PROTOCOL_VERSION)) {
       console.warn(
@@ -211,13 +211,14 @@ async function boot() {
         console.info("[federation-api] waiting for the ingest service to seal the key check"),
     });
     await assertInstanceKeysOpen(sql, settings.secretsKey);
+    const { instanceId: actorInstanceId } = settings.actor;
     const maintainKey = async () => {
       try {
         const kept = await maintainInstanceKey(
           sql,
           settings.secretsKey,
           new Date().toISOString(),
-          settings.actor!.instanceId,
+          actorInstanceId,
         );
         if (kept.status !== "current") {
           // A first key signs at once; a rotated one only after peers had time to read it.
@@ -251,7 +252,7 @@ async function boot() {
   // so a dropped push leaves the peer's pull catch-up gap-free.
   let webhookTimer: NodeJS.Timeout | undefined;
   if (settings.enabled) {
-    const partOf = `${settings.actor!.baseUrl}/peer/outbox`;
+    const partOf = `${settings.actor.baseUrl}/peer/outbox`;
     const egress = peerFetch(settings);
     // A subscriber is pushed its pinned tier's window, as it is served
     // everywhere else, and nothing once it is no longer pinned.
@@ -350,7 +351,7 @@ async function boot() {
   // the session that holds it where this role may see it. Single-flight.
   let lagTimer: NodeJS.Timeout | undefined;
   if (settings.enabled) {
-    const boundSec = settings.actor!.capabilities.convergenceBound;
+    const boundSec = settings.actor.capabilities.convergenceBound;
     let watch: JournalLagWatch = { warnedAt: null };
     let lagRunning = false;
     const checkLag = async () => {
@@ -461,7 +462,7 @@ async function boot() {
       const discovery = new RegistryDiscovery(
         peers,
         registry,
-        settings.actor!.instanceId,
+        settings.actor.instanceId,
         guardedFetch(),
       );
       const syncRegistryNow = async () => {
@@ -617,6 +618,7 @@ async function boot() {
     const unsupportedSaidAt = new Map<string, number>();
     /** What each peer's running comparison did in the rounds so far. */
     const reconciled = new Map<string, ReconcileCounts>();
+    const localInstanceId = settings.actor.instanceId;
     let pullRunning = false;
     const pullAll = async () => {
       if (pullRunning) return;
@@ -626,14 +628,15 @@ async function boot() {
         const signingKey = await loadSigningKey(sql, settings.secretsKey, new Date().toISOString());
         if (!signingKey) return;
         for (const peer of peers.all()) {
-          if (peer.pull === undefined) continue;
+          const pull = peer.pull;
+          if (pull === undefined) continue;
           if ((retryAt.get(peer.instanceId) ?? 0) > Date.now()) continue;
           const result = await pullPeer(
             sql,
-            { ...peer, pull: peer.pull! },
+            { ...peer, pull },
             {
               registry,
-              localInstanceId: settings.actor!.instanceId,
+              localInstanceId,
               signingKey,
               fetchImpl: egress,
               archiveFetch: archiveEgress,
@@ -677,10 +680,10 @@ async function boot() {
           if (!reconcileAfter(result)) continue;
           const compared = await reconcilePeer(
             sql,
-            { ...peer, pull: peer.pull! },
+            { ...peer, pull },
             {
               registry,
-              localInstanceId: settings.actor!.instanceId,
+              localInstanceId,
               signingKey,
               fetchImpl: egress,
               nonceStore,

@@ -59,8 +59,11 @@ export const recordLocalId = (id: string): string =>
 /** Splits on the first three ":"; null when the id is not a record id. */
 export function parseRecordId(id: string): RecordIdParts | null {
   const m = RECORD_ID_PATTERN.exec(id);
-  if (!m) return null;
-  return { class: m[1] as RecordClass, namespace: m[2]!, localId: m[3]! };
+  const cls = m?.[1];
+  const namespace = m?.[2];
+  const localId = m?.[3];
+  if (cls === undefined || namespace === undefined || localId === undefined) return null;
+  return { class: cls as RecordClass, namespace, localId };
 }
 
 /**

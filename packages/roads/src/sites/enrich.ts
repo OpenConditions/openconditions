@@ -60,20 +60,23 @@ export function enrichDrafts(
     ];
     if (QUEUING_LOS.has(los) && subject.featureId.startsWith(prefix)) {
       const time = o["phenomenonTime"] as { instant?: string; end?: string };
-      const location = o["location"] as { geometry: FlowGeometry; direction?: DirectionRef };
-      derivedUpstream.set(
-        `oc:situation:${source.id}:${subject.featureId.slice(prefix.length)}:congestion`,
-        upstream,
-      );
-      congestion.push({
-        site: subject.featureId.slice(prefix.length),
-        geometry: location.geometry,
-        at: (time.instant ?? time.end)!,
-        los,
-        fetchedAt: (o["freshness"] as { fetchedAt: string }).fetchedAt,
-        freeFlowSource: baseline.method,
-        ...(location.direction !== undefined ? { directionRef: location.direction } : {}),
-      });
+      const at = time.instant ?? time.end;
+      if (at !== undefined) {
+        const location = o["location"] as { geometry: FlowGeometry; direction?: DirectionRef };
+        derivedUpstream.set(
+          `oc:situation:${source.id}:${subject.featureId.slice(prefix.length)}:congestion`,
+          upstream,
+        );
+        congestion.push({
+          site: subject.featureId.slice(prefix.length),
+          geometry: location.geometry,
+          at,
+          los,
+          fetchedAt: (o["freshness"] as { fetchedAt: string }).fetchedAt,
+          freeFlowSource: baseline.method,
+          ...(location.direction !== undefined ? { directionRef: location.direction } : {}),
+        });
+      }
     }
     return {
       ...o,

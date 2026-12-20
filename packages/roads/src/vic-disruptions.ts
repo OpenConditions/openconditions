@@ -118,7 +118,10 @@ function toSchedule(
   const byDay: string[] = [];
   if (Number.isInteger(startDay) && startDay >= 0) {
     const span = Number.isInteger(days) && days > 0 ? Math.min(days, 7) : 1;
-    for (let i = 0; i < span; i++) byDay.push(DAY_CODES[(startDay + i) % 7]!);
+    for (let i = 0; i < span; i++) {
+      const dayCode = DAY_CODES[(startDay + i) % 7];
+      if (dayCode !== undefined) byDay.push(dayCode);
+    }
   }
   const startTime = str(raw.startTime);
   const duration = str(raw.duration);
@@ -201,9 +204,10 @@ function parsePlanned(records: unknown[], src: SourceDescriptor, now: string): R
     const validFrom = validityBound(duration?.start, "start", { timeZone: src.timeZone });
     const validTo = validityBound(duration?.end, "end", { timeZone: src.timeZone });
     const recurrences = Array.isArray(duration?.recurrences) ? duration.recurrences : [];
-    const read = recurrences.map((rec) =>
-      obj(rec) ? toSchedule(obj(rec)!, str(duration?.start), str(duration?.end)) : undefined,
-    );
+    const read = recurrences.map((rec) => {
+      const recObj = obj(rec);
+      return recObj ? toSchedule(recObj, str(duration?.start), str(duration?.end)) : undefined;
+    });
     unknownValues += read.filter((s) => s === null).length;
     const schedule = read.filter((s): s is Schedule => s != null);
 

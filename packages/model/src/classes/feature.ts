@@ -126,11 +126,12 @@ export function featureSchema(
   stage: Stage,
 ) {
   const types = Object.keys(entry.types ?? {});
+  const firstComponent = components[0];
   const component =
-    components.length === 0
+    firstComponent === undefined
       ? z.never()
       : components.length === 1
-        ? components[0]!
+        ? firstComponent
         : z.union(components as [z.ZodType, z.ZodType, ...z.ZodType[]]);
   return z
     .strictObject({
@@ -170,16 +171,19 @@ export function featureSchema(
     })
     .superRefine((f, ctx) => {
       checkRecordBase(f, "feature", entry.domain, ctx);
-      const partOf = (f.relations ?? []).flatMap((r, i) => (r.relation === "part_of" ? [i] : []));
-      if (partOf.length > 1) {
+      const relations = f.relations ?? [];
+      const partOf = relations.flatMap((r, i) => (r.relation === "part_of" ? [i] : []));
+      if (partOf[1] !== undefined) {
         ctx.addIssue({
           code: "custom",
-          path: ["relations", partOf[1]!],
+          path: ["relations", partOf[1]],
           message: "a feature is part of at most one feature",
         });
       }
       for (const i of partOf) {
-        const ref = f.relations![i]!.ref;
+        const relation = relations[i];
+        if (relation === undefined) continue;
+        const ref = relation.ref;
         if (ref.class !== "feature" || ref.componentKey !== undefined || ref.id === f.id) {
           ctx.addIssue({
             code: "custom",

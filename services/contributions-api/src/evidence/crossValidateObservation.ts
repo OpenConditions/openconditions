@@ -47,7 +47,7 @@ interface FeedSeries {
 
 const startOf = (record: Rec) => {
   const t = record["phenomenonTime"] as { instant?: string; start?: string };
-  return Date.parse((t.instant ?? t.start)!);
+  return Date.parse(t.instant ?? t.start ?? "");
 };
 
 /**

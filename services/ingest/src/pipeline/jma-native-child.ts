@@ -41,9 +41,11 @@ process.on("message", (input: unknown) => {
     const message = JSON.stringify({ value });
     if (Buffer.byteLength(message) > JMA_IPC_BYTES)
       throw new Error("JMA: native IPC output ceiling");
-    process.send!(message);
+    if (process.send === undefined) throw new Error("JMA: missing IPC channel");
+    process.send(message);
   } catch (error) {
-    process.send!(
+    if (process.send === undefined) throw new Error("JMA: missing IPC channel");
+    process.send(
       JSON.stringify({ error: error instanceof Error ? error.message : "JMA: native failure" }),
     );
   }

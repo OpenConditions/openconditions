@@ -44,7 +44,7 @@ export function isRegisteredTypeKey(
   key: string,
 ): boolean {
   const [type, subtype, extra] = key.split(".");
-  const subtypes = types?.[type!];
+  const subtypes = type === undefined ? undefined : types?.[type];
   return (
     subtypes !== undefined &&
     extra === undefined &&
@@ -142,10 +142,9 @@ export function buildCrosswalk(entries: readonly RegistryEntry[]): Crosswalk {
           );
         }
         const [type, subtype] = key.split(".");
+        if (type === undefined) continue;
         const c: SituationClass =
-          subtype === undefined
-            ? { kind: e.code, type: type! }
-            : { kind: e.code, type: type!, subtype };
+          subtype === undefined ? { kind: e.code, type } : { kind: e.code, type, subtype };
         each(mappings, (target, code) => {
           if (ingest.has(target))
             add(situations, target, code, c, sameClass, `kind situation:${e.code}`);

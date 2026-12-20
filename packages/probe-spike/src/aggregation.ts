@@ -90,14 +90,21 @@ export function aggregateBatch<V extends AnyPrio3>(
   vdaf: V,
   prepared: PreparedReport[],
 ): ReturnType<V["unshard"]> {
-  if (prepared.length === 0) {
+  const first = prepared[0];
+  if (first === undefined) {
     throw new Error("cannot aggregate an empty batch");
   }
-  const numAggregators = prepared[0]!.outputShares.length;
+  const numAggregators = first.outputShares.length;
   const aggregatorShares = Array.from({ length: numAggregators }, (_, aggId) =>
     vdaf.aggregate(
       null,
-      prepared.map((p) => p.outputShares[aggId]!),
+      prepared.map((p) => {
+        const share = p.outputShares[aggId];
+        if (share === undefined) {
+          throw new Error(`missing output share for aggregator ${aggId}`);
+        }
+        return share;
+      }),
     ),
   );
   return vdaf.unshard(null, aggregatorShares, prepared.length) as ReturnType<V["unshard"]>;

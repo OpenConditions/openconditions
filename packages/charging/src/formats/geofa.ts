@@ -104,10 +104,12 @@ export function parseGeofa(
     if (crs === undefined) {
       const evidence = ctx.payloadEvidence?.["main"]?.[i];
       const configured = feed.endpoints?.["main"]?.url;
-      if (!evidence || !configured) throw new Error("GeoFA: missing CRS request evidence");
+      const buffer = buffers[i];
+      if (!evidence || !configured || buffer === undefined)
+        throw new Error("GeoFA: missing CRS request evidence");
       const request = new URL(evidence.url);
       const base = new URL(configured);
-      const digest = digestPayload(evidence.url, buffers[i]!);
+      const digest = digestPayload(evidence.url, buffer);
       if (
         !matchesCrsRequest(request, base, feed.endpoints?.["main"]?.geofa?.pageSize ?? 500) ||
         request.searchParams.get("srsName") !== "EPSG:4326" ||
@@ -154,7 +156,11 @@ export function parseGeofa(
       if (geofaDigest([withoutVersion(prior)]) !== geofaDigest([withoutVersion(feature)]))
         throw new Error("GeoFA: conflicting facility versions");
       const v = text(p["versions_id"]);
-      if (v) versions.get(id)!.push(v);
+      if (v) {
+        const list = versions.get(id);
+        if (list !== undefined) list.push(v);
+        else versions.set(id, [v]);
+      }
     } else {
       unique.set(id, feature);
       versions.set(id, text(p["versions_id"]) ? [String(p["versions_id"])] : []);
@@ -186,7 +192,8 @@ export function parseGeofa(
     const project = reprojectorFor(crs);
     for (const feature of doc.features) {
       const p = feature["properties"];
-      const id = text(p["objekt_id"])!;
+      const id = text(p["objekt_id"]);
+      if (!id) throw new Error("GeoFA: missing objekt_id");
       if (seen.has(id)) continue;
       seen.add(id);
       if (!eligible(p)) continue;

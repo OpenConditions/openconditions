@@ -39,9 +39,10 @@ export function parseHkDetectors(input: string | Buffer): FlowSites {
   const map = new Map<string, FlowSite>();
   const text = (Buffer.isBuffer(input) ? input.toString("utf8") : input).replace(/^﻿/, "");
   const lines = text.split(/\r?\n/);
-  if (lines.length < 2) return map;
+  const headerLine = lines[0];
+  if (lines.length < 2 || headerLine === undefined) return map;
 
-  const header = lines[0]!.split(",").map((h) => h.trim());
+  const header = headerLine.split(",").map((h) => h.trim());
   const iId = header.indexOf("AID_ID_Number");
   const iLat = header.indexOf("Latitude");
   const iLon = header.indexOf("Longitude");
@@ -49,8 +50,9 @@ export function parseHkDetectors(input: string | Buffer): FlowSites {
   if (iId < 0 || iLat < 0 || iLon < 0) return map;
 
   for (let i = 1; i < lines.length; i++) {
-    if (lines[i]!.trim() === "") continue;
-    const cells = lines[i]!.split(",");
+    const line = lines[i];
+    if (!line || line.trim() === "") continue;
+    const cells = line.split(",");
     const id = cells[iId]?.trim();
     if (!id) continue;
     const lat = num(cells[iLat]);
@@ -176,8 +178,8 @@ export function parseHkRawFlow(
           }
         }
       }
-      if (speeds.length === 0) continue;
-      const speedKph = sumV > 0 ? sumSV / sumV : mean(speeds)!;
+      const speedKph = sumV > 0 ? sumSV / sumV : mean(speeds);
+      if (speedKph === undefined) continue;
       const occupancy = mean(occupancies);
 
       readings.push({

@@ -69,7 +69,8 @@
     "rules": {
       "preset": "recommended",
       "complexity": {
-        "useLiteralKeys": "off"
+        "useLiteralKeys": "off",
+        "useOptionalChain": "error"
       },
       "correctness": {
         "noUnusedImports": "error",
@@ -79,6 +80,7 @@
         "noFloatingPromises": "error"
       },
       "style": {
+        "noNonNullAssertion": "error",
         "useConst": "error"
       },
       "suspicious": {

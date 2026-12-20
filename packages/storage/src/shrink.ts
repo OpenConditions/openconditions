@@ -42,12 +42,15 @@ export async function noteShrink(
       polls = conditions.source_shrink.polls + 1,
       stated = excluded.stated, held = excluded.held
     RETURNING polls, since`;
-  const since = row!.since.toISOString();
+  if (row === undefined) {
+    throw new Error(`noteShrink: INSERT RETURNING yielded no row for ${sourceId}/${scope}`);
+  }
+  const since = row.since.toISOString();
   const confirmed =
-    row!.polls >= SHRINK_CONFIRM_POLLS &&
+    row.polls >= SHRINK_CONFIRM_POLLS &&
     Date.parse(poll.now) - Date.parse(since) >= SHRINK_CONFIRM_SEC * 1000;
   if (confirmed) await clearShrink(db, sourceId, scope);
-  return { confirmed, polls: row!.polls, since };
+  return { confirmed, polls: row.polls, since };
 }
 
 /** Forgets a pending shrink of `sourceId`: a complete poll stated no shrink. */

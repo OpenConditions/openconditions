@@ -20,9 +20,10 @@ export function parseSevasFeed(
   ctx: ParseContext,
 ): ParseOutput {
   const input = payloads["main"];
-  if (input?.length !== 1) throw new Error("sevas: expected one complete source document");
+  const doc = input?.[0];
+  if (input?.length !== 1 || !doc) throw new Error("sevas: expected one complete source document");
   const source = feedToSourceDescriptor(feed, new Date(ctx.fetchedAt));
-  const snapshot = reconcileRoadSnapshots([parseSevasSnapshot(input[0]!, source)]);
+  const snapshot = reconcileRoadSnapshots([parseSevasSnapshot(doc, source)]);
   const members = new Map<string, string[]>();
   const output = emptyParseOutput();
   output.situations = situationDrafts(snapshot.observations, {

@@ -31,7 +31,8 @@ const SOURCE = {
 function findDatDir(root: string): string {
   const stack = [root];
   while (stack.length > 0) {
-    const dir = stack.pop()!;
+    const dir = stack.pop();
+    if (dir === undefined) break;
     const entries = readdirSync(dir);
     if (entries.some((e) => e.toUpperCase() === "POINTS.DAT")) return dir;
     for (const e of entries) {
@@ -50,10 +51,11 @@ function read(dir: string, name: string): string {
 
 async function main() {
   const fromIndex = process.argv.indexOf("--from");
+  const fromArg = fromIndex !== -1 ? process.argv[fromIndex + 1] : undefined;
   let datDir: string;
 
-  if (fromIndex !== -1 && process.argv[fromIndex + 1]) {
-    datDir = findDatDir(path.resolve(process.argv[fromIndex + 1]!));
+  if (fromArg) {
+    datDir = findDatDir(path.resolve(fromArg));
   } else {
     const work = mkdtempSync(path.join(tmpdir(), "lcl-"));
     console.log(`downloading ${SOURCE.url}`);

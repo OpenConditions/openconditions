@@ -82,8 +82,13 @@ const Ring = z
   // Zod runs the refinement even when `min(4)` failed, so an empty ring must
   // not be read: its length issue is the one reported.
   .refine(
-    (ring) =>
-      ring.length === 0 || ring[0]!.every((value, i) => value === ring[ring.length - 1]![i]),
+    (ring) => {
+      const first = ring[0];
+      const last = ring[ring.length - 1];
+      return (
+        first === undefined || last === undefined || first.every((value, i) => value === last[i])
+      );
+    },
     { message: "a polygon ring must be closed" },
   );
 const PolygonCoordinates = z.array(Ring).min(1);

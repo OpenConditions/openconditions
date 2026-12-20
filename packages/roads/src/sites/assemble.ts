@@ -93,7 +93,7 @@ function linesOf(g: FlowGeometry): (Point | LineString)[] {
 }
 
 function geometryOf(lines: readonly (Point | LineString)[]): Point | LineString | MultiLineString {
-  if (lines.length === 1) return lines[0]!;
+  if (lines.length === 1 && lines[0] !== undefined) return lines[0];
   return {
     type: "MultiLineString",
     coordinates: lines.map((l) => (l as LineString).coordinates),
@@ -323,7 +323,8 @@ export function flowOutput(
   const congestion: CongestionBasis[] = [];
   for (const r of kept) {
     const at = zonedInstant(r.at) ?? polled;
-    const location = locations.get(r.site)!;
+    const location = locations.get(r.site);
+    if (!location) continue;
     const featureId = featureIdOf(source, r.site);
     const add = (
       property: string,
@@ -358,11 +359,15 @@ export function flowOutput(
       const id = observationId(source.id, draft as never);
       observations.set(id, { id, ...draft });
     };
-    const quantity = (property: string, value: number) => ({
-      type: "quantity",
-      value,
-      unit: UNITS[property]!,
-    });
+    const quantity = (property: string, value: number) => {
+      const unit = UNITS[property];
+      if (unit === undefined) throw new Error(`unknown quantity property: ${property}`);
+      return {
+        type: "quantity",
+        value,
+        unit,
+      };
+    };
 
     if (r.speedKph !== undefined) {
       add(SPEED, quantity(SPEED, r.speedKph), {

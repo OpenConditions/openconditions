@@ -73,11 +73,10 @@ export async function verifyReportingGrant(
   nowIso: string,
   expectedKeyId?: string,
 ): Promise<GrantVerification> {
-  const parts = grant.split(".");
-  if (parts.length !== 2 || parts[0]!.length === 0 || parts[1]!.length === 0) {
+  const [encodedPayload, encodedMac, ...extra] = grant.split(".");
+  if (extra.length > 0 || !encodedPayload || !encodedMac) {
     return { valid: false, reason: "malformed" };
   }
-  const [encodedPayload, encodedMac] = parts as [string, string];
 
   let macBytes: Buffer;
   let payload: GrantPayload;

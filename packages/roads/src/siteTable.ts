@@ -118,6 +118,10 @@ function geometryForRecord(r: RecordState): SiteGeometry | null {
   }
 
   if (
+    r.startLat !== undefined &&
+    r.startLon !== undefined &&
+    r.endLat !== undefined &&
+    r.endLon !== undefined &&
     Number.isFinite(r.startLat) &&
     Number.isFinite(r.startLon) &&
     Number.isFinite(r.endLat) &&
@@ -126,14 +130,19 @@ function geometryForRecord(r: RecordState): SiteGeometry | null {
     return {
       type: "LineString",
       coordinates: [
-        [r.startLon!, r.startLat!],
-        [r.endLon!, r.endLat!],
+        [r.startLon, r.startLat],
+        [r.endLon, r.endLat],
       ],
     };
   }
 
-  if (Number.isFinite(r.displayLat) && Number.isFinite(r.displayLon)) {
-    return { type: "Point", coordinates: [r.displayLon!, r.displayLat!] };
+  if (
+    r.displayLat !== undefined &&
+    r.displayLon !== undefined &&
+    Number.isFinite(r.displayLat) &&
+    Number.isFinite(r.displayLon)
+  ) {
+    return { type: "Point", coordinates: [r.displayLon, r.displayLat] };
   }
 
   return null;
@@ -231,9 +240,14 @@ export function createSiteTableParser(): SiteTableParser {
     } else if (textTarget === "posList") {
       const nums = textBuffer.trim().split(/\s+/).map(Number);
       for (let i = 0; i + 1 < nums.length; i += 2) {
-        const lat = nums[i]!;
-        const lon = nums[i + 1]!;
-        if (Number.isFinite(lat) && Number.isFinite(lon)) {
+        const lat = nums[i];
+        const lon = nums[i + 1];
+        if (
+          lat !== undefined &&
+          lon !== undefined &&
+          Number.isFinite(lat) &&
+          Number.isFinite(lon)
+        ) {
           record.posListCoords.push([lon, lat]);
         }
       }

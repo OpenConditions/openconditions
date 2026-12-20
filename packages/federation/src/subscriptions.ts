@@ -543,7 +543,8 @@ export async function updateSubscription(
           status = 'active', push_failures = 0, revision = revision + 1,
           updated_at = ${new Date(now)}, expires_at = ${leaseEnd(now)}
       WHERE id = ${current.id} RETURNING *`;
-    return rowToSubscription(row!);
+    if (row === undefined) return null;
+    return rowToSubscription(row);
   });
 }
 

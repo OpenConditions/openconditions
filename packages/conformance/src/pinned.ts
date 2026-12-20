@@ -150,8 +150,10 @@ export async function pinnedBytes(set: PinnedSet): Promise<Map<string, Uint8Arra
         async ([member, sha]) => [member, await cached(dir, nameOf(member), sha)] as const,
       ),
     );
-    if (found.every(([, bytes]) => bytes)) {
-      for (const [member, bytes] of found) out.set(nameOf(member), bytes!);
+    if (found.every(([, bytes]) => bytes !== undefined)) {
+      for (const [member, bytes] of found) {
+        if (bytes !== undefined) out.set(nameOf(member), bytes);
+      }
       continue;
     }
     const members = unzip(await download(archive.url));

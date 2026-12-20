@@ -65,7 +65,7 @@ describe("parseFlatJson", () => {
     const out = parseFlatJson(buf, feedToSourceDescriptor(feed));
     expect(out.length).toBeGreaterThan(0);
     const g = out[0]!.geometry;
-    if (!g || g.type !== "Point") throw new Error("expected Point");
+    if (g?.type !== "Point") throw new Error("expected Point");
     expect(g.coordinates[0]!).toBeGreaterThan(97);
     expect(g.coordinates[0]!).toBeLessThan(106);
     expect(g.coordinates[1]!).toBeGreaterThan(5);

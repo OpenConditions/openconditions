@@ -154,8 +154,8 @@ export function resolveAlertC(ref: AlertCReference, tables: TmcLocationTable[]):
     // safe where the record itself can vouch for the result: every coded point
     // the table knows a road for must sit on the road the record names. That
     // turns an unverifiable assumption about editions into a per-record fact.
-    const known = [primary, secondary].filter((p) => p?.road);
-    if (known.length === 0 || !known.every((p) => sameRoad(p!.road, ref.road))) {
+    const known = [primary?.road, secondary?.road].filter((r): r is string => Boolean(r));
+    if (known.length === 0 || !known.every((road) => sameRoad(road, ref.road))) {
       return { ok: false, reason: "version-mismatch" };
     }
     viaRoadMatch = true;

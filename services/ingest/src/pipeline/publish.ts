@@ -490,9 +490,11 @@ export async function publishFlows(
     const s = summary.counts.situation;
     const rejectedReadings = summary.rejected.filter((r) => r.class === "observation").length;
     const readings = output.observations.length - summary.observations.unchanged - rejectedReadings;
+    const liveFeatures = live?.features ?? 0;
+    const liveSituations = live?.situations ?? 0;
     const counts: PublicationCounts = {
-      activeEvents: live!.situations,
-      rowCount: live!.features + live!.situations,
+      activeEvents: liveSituations,
+      rowCount: liveFeatures + liveSituations,
       inserted: f.created + f.restored + s.created + s.restored,
       updated: f.updated + s.updated + Math.max(0, readings),
       deleted: s.withdrawn,

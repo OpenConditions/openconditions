@@ -451,7 +451,7 @@ export async function bindRecords(
   const regions = loadOsmRegions(deps.env ?? process.env);
   const [graph] = await sql<{ generation: string; status: string }[]>`
     SELECT generation, status FROM conditions.road_graph_state WHERE singleton`;
-  if (!graph || graph.status !== "ready") return result;
+  if (graph?.status !== "ready") return result;
   const graphGeneration = graph.generation;
 
   const rows = await sql<SituationRow[]>`
@@ -523,7 +523,8 @@ export async function bindRecords(
   let cursor = 0;
   const worker = async (): Promise<void> => {
     while (cursor < targets.length) {
-      const t = targets[cursor++]!;
+      const t = targets[cursor++];
+      if (t === undefined) continue;
       const before = current.get(key(t.recordId, t.effectId));
       if (
         before?.geom_hash === t.hash &&

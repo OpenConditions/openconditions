@@ -489,7 +489,8 @@ export async function reconcilePeer(
   let after = resumed >= 0 ? (due.after ?? undefined) : undefined;
   for (;;) {
     if (sliceOver()) return { status: "more", counts, progressed };
-    const cls = RECORD_STATE_CLASSES[classIndex]!;
+    const cls = RECORD_STATE_CLASSES[classIndex];
+    if (cls === undefined) return { status: "more", counts, progressed };
     const query = new URLSearchParams(filterParams);
     query.set("class", cls);
     if (after !== undefined) query.set("after", after);
@@ -547,18 +548,20 @@ export async function reconcilePeer(
         return { status: "more", counts, progressed };
       }
       progressed = true;
-    } else if (classIndex < RECORD_STATE_CLASSES.length - 1) {
-      classIndex += 1;
-      after = undefined;
-      const next = RECORD_STATE_CLASSES[classIndex]!;
-      if (!(await storeProgress(sql, peerId, due.dueSince, next, null))) {
-        return { status: "more", counts, progressed };
-      }
-      progressed = true;
     } else {
-      return (await storeFinished(sql, peerId, due.dueSince, ctx.now()))
-        ? { status: "finished", counts }
-        : { status: "more", counts, progressed };
+      const next = RECORD_STATE_CLASSES[classIndex + 1];
+      if (next !== undefined) {
+        classIndex += 1;
+        after = undefined;
+        if (!(await storeProgress(sql, peerId, due.dueSince, next, null))) {
+          return { status: "more", counts, progressed };
+        }
+        progressed = true;
+      } else {
+        return (await storeFinished(sql, peerId, due.dueSince, ctx.now()))
+          ? { status: "finished", counts }
+          : { status: "more", counts, progressed };
+      }
     }
   }
 }

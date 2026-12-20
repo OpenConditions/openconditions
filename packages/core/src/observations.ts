@@ -205,9 +205,10 @@ export async function listLatestObservations(
     params,
   );
   const page = rows.slice(0, q.limit);
+  const last = page.at(-1);
   return {
     records: await withPolledValidity(db, registry, page.map(withEvidence)),
-    next: rows.length > q.limit ? String(page.at(-1)!["series_id"]) : null,
+    next: rows.length > q.limit && last !== undefined ? String(last["series_id"]) : null,
   };
 }
 
@@ -368,12 +369,12 @@ export async function readGrid(db: QueryRunner, q: GridQuery): Promise<Grid> {
     cell_contributors: [...cells.entries()]
       .sort(([, a], [, b]) => a[0] - b[0] || a[1] - b[1])
       .map(([key, cell]) => {
-        const contributors = [...lineage.get(key)!.values()];
+        const contributors = [...(lineage.get(key)?.values() ?? [])];
         return {
           longitude: cell[0],
           latitude: cell[1],
-          native_sources: [...nativeSources.get(key)!].sort(),
-          lineage_complete: complete.get(key)!,
+          native_sources: [...(nativeSources.get(key) ?? [])].sort(),
+          lineage_complete: complete.get(key) ?? false,
           ...(contributors.length > 0
             ? {
                 sources: [...new Set(contributors.map((credit) => credit.sourceId))].sort(),
@@ -585,8 +586,8 @@ export async function readSeries(
           : record;
       }),
     );
-    if (rows.length > q.limit) {
-      const last = page.at(-1)!;
+    const last = page.at(-1);
+    if (rows.length > q.limit && last !== undefined) {
       found.next = `${iso(last["phenomenon_start"])}|${issuedOf(last["issued_at"])}`;
     }
     return found;
@@ -628,9 +629,10 @@ export async function readSeries(
       start: start.toISOString(),
       end: new Date(start.getTime() + period).toISOString(),
       sampleCount: Number(r["sample_count"]),
-      provenance: ((r["contributor_receipt_ids"] as string[] | null) ?? []).flatMap((id) =>
-        captured.has(id) ? [captured.get(id)!] : [],
-      ),
+      provenance: ((r["contributor_receipt_ids"] as string[] | null) ?? []).flatMap((id) => {
+        const item = captured.get(id);
+        return item === undefined ? [] : [item];
+      }),
       lineageComplete:
         r["lineage_complete"] === true &&
         Array.isArray(r["contributor_receipt_ids"]) &&
@@ -651,7 +653,8 @@ export async function readSeries(
         : {}),
     };
   });
-  if (rows.length > q.limit) found.next = found.rollups.at(-1)!.start;
+  const lastRollup = found.rollups.at(-1);
+  if (rows.length > q.limit && lastRollup !== undefined) found.next = lastRollup.start;
   return found;
 }
 

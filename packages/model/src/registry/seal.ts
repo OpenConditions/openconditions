@@ -54,12 +54,18 @@ function sealChecked(
   if (!checked.ok) return checked;
   // Stored as hashed: an unpaired surrogate in source text becomes U+FFFD.
   const rec = wellFormed(checked.value);
-  const parts = parseRecordId(rec["id"] as string)!;
+  const parts = parseRecordId(rec["id"] as string);
+  if (parts === null) {
+    throw new Error(`validated record has invalid id "${String(rec["id"])}"`);
+  }
   const cls = rec["class"] as "feature" | "situation" | "observation" | "offer";
   const domain =
     cls === "observation"
-      ? registry.property(rec["property"] as string)!.domain
-      : registry.kind(cls, rec["kind"] as string)!.domain!;
+      ? registry.property(rec["property"] as string)?.domain
+      : registry.kind(cls, rec["kind"] as string)?.domain;
+  if (domain === undefined) {
+    throw new Error(`validated ${cls} record has no registered domain`);
+  }
   const provenance = {
     ...(rec["provenance"] as Record<string, unknown>),
     instanceId: opts.instanceId,

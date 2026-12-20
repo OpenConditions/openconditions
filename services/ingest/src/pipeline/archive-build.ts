@@ -121,7 +121,12 @@ export async function pruneErasedArchives(sql: Sql, dir: string, now: string): P
     const match = DATED_ARCHIVE.exec(name);
     if (match === null) continue;
     const fileDay = name.slice(-"YYYY-MM-DD.parquet".length, -".parquet".length);
-    const erased = new Set(pending.filter((key) => inForce.get(key)! >= fileDay));
+    const erased = new Set(
+      pending.filter((key) => {
+        const day = inForce.get(key);
+        return day !== undefined && day >= fileDay;
+      }),
+    );
     if (erased.size === 0) continue;
     const drop = (key: ArchiveRowKey) =>
       erased.has(`id:${key.id}`) || erased.has(`canonical:${key.canonicalId}`);

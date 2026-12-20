@@ -21,10 +21,11 @@ const OUT = "packages/hazards/src/formats/snapshots/meteoalarm-aliases.json";
 
 async function main() {
   const fromIndex = process.argv.indexOf("--from");
+  const fromArg = fromIndex !== -1 ? process.argv[fromIndex + 1] : undefined;
   let text: string;
   let lastModified: string | null = null;
-  if (fromIndex !== -1 && process.argv[fromIndex + 1]) {
-    text = readFileSync(process.argv[fromIndex + 1]!, "utf8");
+  if (fromArg) {
+    text = readFileSync(fromArg, "utf8");
   } else {
     console.log(`downloading ${SOURCE}`);
     const res = await fetch(SOURCE, { headers: { "User-Agent": "OpenConditions" } });

@@ -144,7 +144,8 @@ export function jmaSituations(
       for (const [k, v] of Object.entries(r.earthquake ?? {}))
         if (v !== undefined) Object.assign(earthquake, { [k]: v });
     }
-    const latest = reports[reports.length - 1]!;
+    const latest = reports.at(-1);
+    if (latest === undefined) continue;
     const d = draft(id, { ...latest, earthquake });
     const native = (d["details"] as Record<string, unknown>)["jma"] as Record<string, unknown>;
     native["contributingReports"] = reports.map((r) => ({

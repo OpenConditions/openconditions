@@ -61,9 +61,10 @@ const identity = (v: unknown): string | undefined => {
 
 /** A single, bounded, fully accounted GeoMet response. Never infer completeness from a short page. */
 function collection(bodies: readonly Buffer[] | undefined): Record<string, unknown>[] {
-  if (bodies?.length !== 1 || bodies[0]!.length > 8 * 1024 * 1024)
+  const body = bodies?.[0];
+  if (bodies?.length !== 1 || body === undefined || body.length > 8 * 1024 * 1024)
     throw new Error("SWOB requires one bounded response");
-  const doc = jsonOf(bodies[0]!, "SWOB");
+  const doc = jsonOf(body, "SWOB");
   if (
     !isRecord(doc) ||
     doc["type"] !== "FeatureCollection" ||
@@ -133,6 +134,7 @@ export function parseEcccStatus(
       measured === undefined ||
       observed !== measured ||
       processed === undefined ||
+      filename === undefined ||
       filename !== f["id"] ||
       !Number.isFinite(age) ||
       age < 0 ||
@@ -156,17 +158,18 @@ export function parseEcccStatus(
     if (prior?.rank === rank && prior.signature !== signature)
       throw new Error("SWOB ambiguous equal-time correction");
     if (prior === undefined || rank > prior.rank)
-      candidates.set(key, { rank, signature, props: p, filename: filename! });
+      candidates.set(key, { rank, signature, props: p, filename });
   }
   const latest = new Map<string, Record<string, unknown>>();
   const revisions = new Map<string, ObservationRevision>();
   // Stable order also makes equal-time results independent of HTTP response order.
   for (const [key, candidate] of [...candidates].sort(([a], [b]) => a.localeCompare(b))) {
     const p = candidate.props;
-    const stationId = identity(p["msc_id-value"])!;
-    const subject = index.get(stationId)![0]!;
-    if (subject.point === undefined) continue;
-    const measuredAt = instantOf(text(p["date_tm-value"]))!;
+    const stationId = identity(p["msc_id-value"]);
+    const subject = stationId === undefined ? undefined : index.get(stationId)?.[0];
+    if (stationId === undefined || subject?.point === undefined) continue;
+    const measuredAt = instantOf(text(p["date_tm-value"]));
+    if (measuredAt === undefined) continue;
     for (const spec of ECCC_MEASUREMENTS) {
       const value = p[spec.field];
       if (!Object.hasOwn(p, spec.field) && !Object.hasOwn(p, `${spec.field}-qa`)) continue;

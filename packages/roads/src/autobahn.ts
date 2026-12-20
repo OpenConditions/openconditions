@@ -63,8 +63,8 @@ function parseGeometry(item: AutobahnItem): GeoJsonGeometry | null | undefined {
 function roadsFromTitle(title: string | undefined): RoadRef[] {
   const head = title?.split("|")[0]?.trim() ?? "";
   const m = head.match(/^([AB])\s?(\d+\w*)/i);
-  if (!m) return [];
-  const ref = `${m[1]!.toUpperCase()}${m[2]}`;
+  if (!m?.[1] || !m[2]) return [];
+  const ref = `${m[1].toUpperCase()}${m[2]}`;
   return [{ name: ref, ref }];
 }
 
@@ -121,8 +121,10 @@ function coerceTimestamp(raw: unknown): string | null {
   const german = raw.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})\s+(\d{1,2}):(\d{2})/);
   if (german) {
     const [, day, month, year, hour, minute] = german;
-    // German-format timestamps carry no offset → interpret as Europe/Berlin.
-    return berlinWallClockToISO(year!, month!, day!, hour!, minute!);
+    if (day && month && year && hour && minute) {
+      // German-format timestamps carry no offset → interpret as Europe/Berlin.
+      return berlinWallClockToISO(year, month, day, hour, minute);
+    }
   }
 
   return null;
@@ -280,15 +282,16 @@ function parseWindowList(description: string): ParsedWindow[] {
   // Cross-date / overnight windows.
   for (const m of description.matchAll(WINDOW_CROSS_DATE_RE)) {
     const [, d1, mo1, y1, h1, mi1, d2, mo2, y2, h2, mi2] = m;
-    const startISO = berlinWallClockToISO(y1!, mo1!, d1!, h1!, mi1!);
-    const endISO = berlinWallClockToISO(y2!, mo2!, d2!, h2!, mi2!);
+    if (!d1 || !mo1 || !y1 || !h1 || !mi1 || !d2 || !mo2 || !y2 || !h2 || !mi2) continue;
+    const startISO = berlinWallClockToISO(y1, mo1, d1, h1, mi1);
+    const endISO = berlinWallClockToISO(y2, mo2, d2, h2, mi2);
     if (!startISO || !endISO) continue;
     out.push({
       startISO,
       endISO,
-      startDate: localDate(y1!, mo1!, d1!),
-      timeStart: localTime(h1!, mi1!),
-      timeEnd: localTime(h2!, mi2!),
+      startDate: localDate(y1, mo1, d1),
+      timeStart: localTime(h1, mi1),
+      timeEnd: localTime(h2, mi2),
     });
   }
   // Same-day windows ("… von HH:MM bis HH:MM Uhr"). The two patterns are
@@ -296,15 +299,16 @@ function parseWindowList(description: string): ParsedWindow[] {
   // "bis <time> Uhr" directly — so no window is double-counted.
   for (const m of description.matchAll(WINDOW_SAME_DAY_RE)) {
     const [, d, mo, y, h1, mi1, h2, mi2] = m;
-    const startISO = berlinWallClockToISO(y!, mo!, d!, h1!, mi1!);
-    const endISO = berlinWallClockToISO(y!, mo!, d!, h2!, mi2!);
+    if (!d || !mo || !y || !h1 || !mi1 || !h2 || !mi2) continue;
+    const startISO = berlinWallClockToISO(y, mo, d, h1, mi1);
+    const endISO = berlinWallClockToISO(y, mo, d, h2, mi2);
     if (!startISO || !endISO) continue;
     out.push({
       startISO,
       endISO,
-      startDate: localDate(y!, mo!, d!),
-      timeStart: localTime(h1!, mi1!),
-      timeEnd: localTime(h2!, mi2!),
+      startDate: localDate(y, mo, d),
+      timeStart: localTime(h1, mi1),
+      timeEnd: localTime(h2, mi2),
     });
   }
   return out;
@@ -333,13 +337,15 @@ function windowsToSchedule(windows: ParsedWindow[]): LocalSchedule[] {
   }
   const out: LocalSchedule[] = [];
   for (const group of byTime.values()) {
+    const first = group[0];
+    if (!first) continue;
     const dates = group.map((g) => g.startDate).sort();
     out.push(
       buildLocalSchedule({
         startDate: dates[0],
         endDate: dates[dates.length - 1],
-        startTime: group[0]!.timeStart,
-        endTime: group[0]!.timeEnd,
+        startTime: first.timeStart,
+        endTime: first.timeEnd,
       }),
     );
   }
@@ -367,17 +373,23 @@ function extractTemporal(item: AutobahnItem, description: string | undefined): T
     const starts = windows.map((w) => w.startISO).sort();
     const ends = windows.map((w) => w.endISO).sort();
     return {
-      validFrom: structuredStart ?? starts[0]!,
-      validTo: ends[ends.length - 1]!,
+      validFrom: structuredStart ?? starts[0] ?? null,
+      validTo: ends[ends.length - 1] ?? null,
       // Autobahn is the German motorway feed → its local times are Europe/Berlin.
       schedule: withTimezone(windowsToSchedule(windows), BERLIN_TZ),
     };
   }
 
   const b = description.match(BEGIN_RE);
-  const beginISO = b ? berlinWallClockToISO(b[3]!, b[2]!, b[1]!, b[4]!, b[5]!) : null;
+  const beginISO =
+    b?.[1] && b[2] && b[3] && b[4] && b[5]
+      ? berlinWallClockToISO(b[3], b[2], b[1], b[4], b[5])
+      : null;
   const e = description.match(END_RE);
-  const endISO = e ? berlinWallClockToISO(e[3]!, e[2]!, e[1]!, e[4]!, e[5]!) : null;
+  const endISO =
+    e?.[1] && e[2] && e[3] && e[4] && e[5]
+      ? berlinWallClockToISO(e[3], e[2], e[1], e[4], e[5])
+      : null;
   return { validFrom: structuredStart ?? beginISO, validTo: endISO };
 }
 

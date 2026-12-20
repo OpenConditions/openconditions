@@ -19,14 +19,15 @@ export function parseBcnTramsStations(input: string): FlowSites {
     const m = rowRe.exec(line);
     if (!m) continue;
     const [, tram, seq, description, lon, lat] = m;
-    const entry = byTram.get(tram!) ?? { pts: [] };
-    const name = description!
+    if (tram === undefined || description === undefined) continue;
+    const entry = byTram.get(tram) ?? { pts: [] };
+    const name = description
       .trim()
       .replace(/^"(.*)"$/, "$1")
       .trim();
     if (name !== "") entry.name ??= name;
     entry.pts.push({ seq: Number(seq), lon: Number(lon), lat: Number(lat) });
-    byTram.set(tram!, entry);
+    byTram.set(tram, entry);
   }
   const map = new Map<string, FlowSite>();
   for (const [tram, { name, pts }] of byTram) {

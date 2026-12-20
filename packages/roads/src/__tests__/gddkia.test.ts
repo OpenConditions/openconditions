@@ -22,7 +22,7 @@ describe("parseGddkia", () => {
     expect(events.every((e) => e.sourceFormat === "gddkia")).toBe(true);
     // Poland WGS84 bounds.
     const g = events[0]!.geometry;
-    if (!g || g.type !== "Point") throw new Error("expected Point");
+    if (g?.type !== "Point") throw new Error("expected Point");
     expect(g.coordinates[0]!).toBeGreaterThan(14);
     expect(g.coordinates[0]!).toBeLessThan(24);
     expect(g.coordinates[1]!).toBeGreaterThan(49);

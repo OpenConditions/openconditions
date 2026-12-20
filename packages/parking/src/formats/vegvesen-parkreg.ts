@@ -35,8 +35,10 @@ function date(v: unknown): number {
 }
 function collection(payloads: FeedPayloads, role: string): Map<number, Record<string, unknown>> {
   const bodies = payloads[role];
-  if (bodies?.length !== 1) throw new Error(`parkreg: missing or partitioned ${role} collection`);
-  const rows: unknown = JSON.parse(bodies[0]!.toString("utf8"));
+  const body = bodies?.[0];
+  if (bodies?.length !== 1 || body === undefined)
+    throw new Error(`parkreg: missing or partitioned ${role} collection`);
+  const rows: unknown = JSON.parse(body.toString("utf8"));
   if (!Array.isArray(rows)) throw new Error(`parkreg: invalid ${role} collection`);
   const byId = new Map<number, Record<string, unknown>>();
   for (const row of rows) {
@@ -70,11 +72,12 @@ function nationalAcquisition(feed: ParkingCatalogFeed): boolean {
     feed.auth
   )
     return false;
-  for (const [role, projection] of [
+  const roles: readonly (readonly [string, string])[] = [
     ["main", "alle"],
     ["inventory", "kart"],
-  ]) {
-    const endpoint = feed.endpoints[role!];
+  ];
+  for (const [role, projection] of roles) {
+    const endpoint = feed.endpoints[role];
     if (!endpoint || endpoint.url !== base + projection) return false;
     // Only timing/size limits may accompany the fixed ordinary GET collection.
     if (

@@ -167,7 +167,7 @@ export async function requirePeer(
     if (!mtls.ok) {
       await reply
         .status(403)
-        .headers({ [FEDERATION_REASON_HEADER]: mtls.reason! })
+        .headers(mtls.reason !== undefined ? { [FEDERATION_REASON_HEADER]: mtls.reason } : {})
         .send({ error: "mutual TLS required for this peer", reason: mtls.reason });
       return null;
     }

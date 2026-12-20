@@ -58,9 +58,10 @@ export async function listFeatures(db: QueryRunner, q: FeatureQuery): Promise<Fe
     params,
   );
   const page = rows.slice(0, q.limit);
+  const last = page.at(-1);
   return {
     records: page.map((r) => r.record),
-    next: rows.length > q.limit ? page.at(-1)!.id : null,
+    next: rows.length > q.limit && last !== undefined ? last.id : null,
   };
 }
 
@@ -128,6 +129,7 @@ export async function listCanonicalFeatures(
     params,
   );
   const page = rows.slice(0, q.limit);
+  const last = page.at(-1);
   return {
     clusters: page.map((r) => ({
       canonicalFeatureId: r.canonical_feature_id,
@@ -136,7 +138,7 @@ export async function listCanonicalFeatures(
       components: r.components,
       members: r.members ?? [],
     })),
-    next: rows.length > q.limit ? page.at(-1)!.canonical_feature_id : null,
+    next: rows.length > q.limit && last !== undefined ? last.canonical_feature_id : null,
   };
 }
 
@@ -159,14 +161,17 @@ export function canonicalFeatureRecord(
 ): Rec | undefined {
   const byId = new Map(members.map((m) => [m["id"] as string, m]));
   const present = cluster.memberIds.filter((id) => byId.has(id));
-  if (present.length === 0) return undefined;
+  const presentMembers = present.flatMap((id) => {
+    const m = byId.get(id);
+    return m === undefined ? [] : [m];
+  });
+  if (presentMembers.length === 0) return undefined;
   const rankOf = (m: Rec) => survivorRank(m as unknown as LinkableFeature);
   const byRank = (x: Rec, y: Rec) =>
     rankOf(y) - rankOf(x) || (x["id"] as string).localeCompare(y["id"] as string);
-  const survivorId = byId.has(cluster.survivorId)
-    ? cluster.survivorId
-    : (present.map((id) => byId.get(id)!).sort(byRank)[0]!["id"] as string);
-  const survivor = byId.get(survivorId)!;
+  const survivor = byId.get(cluster.survivorId) ?? [...presentMembers].sort(byRank)[0];
+  if (survivor === undefined) return undefined;
+  const survivorId = survivor["id"] as string;
   const componentOf = (featureId: string, key: string) =>
     ((byId.get(featureId)?.["components"] as Rec[] | undefined) ?? []).find(
       (c) => c["key"] === key,
@@ -191,10 +196,7 @@ export function canonicalFeatureRecord(
     (c) => c["parentKey"] === undefined || keys.has(c["parentKey"] as string),
   );
   const provenance = survivor["provenance"] as Rec;
-  const others = present
-    .filter((id) => id !== survivorId)
-    .map((id) => byId.get(id)!)
-    .sort(byRank);
+  const others = presentMembers.filter((m) => (m["id"] as string) !== survivorId).sort(byRank);
   const merged = [
     ...((provenance["mergedSources"] as Rec[] | undefined) ?? []),
     ...others.map((m) => {

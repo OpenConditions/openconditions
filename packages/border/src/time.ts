@@ -24,7 +24,8 @@ function formatIn(zone: string): Intl.DateTimeFormat {
 /** The wall-clock date (`YYYY-MM-DD`) and time (`HH:MM:SS`) `zone` shows at `at`. */
 export function wallClock(at: Date, zone: string): { date: string; time: string } {
   const parts = formatIn(zone).formatToParts(at);
-  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)!.value;
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? "";
   return {
     date: `${get("year")}-${get("month")}-${get("day")}`,
     time: `${get("hour")}:${get("minute")}:${get("second")}`,

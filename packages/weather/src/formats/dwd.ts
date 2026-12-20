@@ -70,23 +70,36 @@ export function dwdSites(body: Buffer): Map<string, Site> {
         line,
       );
     if (!m) throw new Error("DWD malformed station row");
-    const id = identity(m[1]!);
-    const lat = Number(m[5]);
-    const lon = Number(m[6]);
+    const [, rawId, rawFrom, rawUntil, , rawLat, rawLon, rawName, , rawDistribution] = m;
+    if (
+      rawId === undefined ||
+      rawFrom === undefined ||
+      rawUntil === undefined ||
+      rawLat === undefined ||
+      rawLon === undefined ||
+      rawName === undefined ||
+      rawDistribution === undefined
+    )
+      throw new Error("DWD malformed station row");
+    const id = identity(rawId);
+    const lat = Number(rawLat);
+    const lon = Number(rawLon);
     if (sites.has(id) || Math.abs(lat) > 90 || Math.abs(lon) > 180)
       throw new Error("DWD duplicate or invalid station");
-    const from = dwdTime(`${m[2]}0000`, "9999-12-31T23:59:59Z").slice(0, 10);
-    const until = dwdTime(`${m[3]}0000`, "9999-12-31T23:59:59Z").slice(0, 10);
-    if (from > until || !m[7]!.trim() || !m[9]!.trim())
+    const from = dwdTime(`${rawFrom}0000`, "9999-12-31T23:59:59Z").slice(0, 10);
+    const until = dwdTime(`${rawUntil}0000`, "9999-12-31T23:59:59Z").slice(0, 10);
+    const name = rawName.trim();
+    const distribution = rawDistribution.trim();
+    if (from > until || !name || !distribution)
       throw new Error("DWD invalid station interval/name/rights");
     sites.set(id, {
       id,
       from,
       until,
       point: [lon, lat],
-      name: m[7]!.trim(),
-      free: m[9]!.trim() === "Frei",
-      distribution: m[9]!.trim(),
+      name,
+      free: distribution === "Frei",
+      distribution,
     });
   }
   if (!sites.size) throw new Error("DWD empty station metadata");
@@ -124,9 +137,10 @@ export function parseDwd(
   for (const role of DWD_ROLES) {
     const meta = payloads[`${role}_stations`];
     const archives = payloads[role];
-    if (meta?.length !== 1 || !archives?.length)
+    const metaBody = meta?.[0];
+    if (meta?.length !== 1 || metaBody === undefined || !archives?.length)
       throw new Error(`DWD missing required ${role} role`);
-    const sites = dwdSites(meta[0]!);
+    const sites = dwdSites(metaBody);
     const fields = Object.entries(DWD_PRODUCTS[role].fields);
     // Metadata describes supported channels; a directory omission cannot withdraw them.
     for (const [id, site] of sites) {
@@ -151,17 +165,17 @@ export function parseDwd(
         maxEntries: 8,
         maxBytes: 2_000_000,
       });
-      if (entries.length !== 1) throw new Error("DWD expected one measurement member");
-      const entry = entries[0]!;
+      const [entry] = entries;
+      if (entries.length !== 1 || entry === undefined)
+        throw new Error("DWD expected one measurement member");
       const fileId = identity(/_(\d{5})\.txt$/.exec(entry.name)?.[1] ?? "");
       if (seen.has(fileId)) throw new Error("DWD duplicate station archive");
       seen.add(fileId);
       const site = sites.get(fileId);
       const lines = entry.data.toString("latin1").trim().split(/\r?\n/);
-      const header = lines
-        .shift()!
-        .split(";")
-        .map((s) => s.trim());
+      const headerLine = lines.shift();
+      if (headerLine === undefined) throw new Error("DWD missing/duplicate measurement columns");
+      const header = headerLine.split(";").map((s) => s.trim());
       if (
         new Set(header).size !== header.length ||
         ["STATIONS_ID", "MESS_DATUM", "QN", "eor", ...fields.map(([f]) => f)].some(
@@ -174,15 +188,25 @@ export function parseDwd(
       for (const line of lines) {
         const cells = line.split(";").map((s) => s.trim());
         if (cells.length !== header.length) throw new Error("DWD partial measurement row");
-        const row = Object.fromEntries(header.map((h, i) => [h, cells[i]!]));
-        if (identity(row.STATIONS_ID!) !== fileId || row.eor !== "eor" || !row.QN)
+        const row = Object.fromEntries(header.map((h, i) => [h, cells[i] ?? ""]));
+        const stationIdCell = row["STATIONS_ID"];
+        const messDatum = row["MESS_DATUM"];
+        const qn = row["QN"];
+        if (
+          stationIdCell === undefined ||
+          identity(stationIdCell) !== fileId ||
+          row["eor"] !== "eor" ||
+          !qn
+        )
           throw new Error("DWD malformed measurement identity/quality/end");
-        const time = dwdTime(row.MESS_DATUM!, ctx.fetchedAt);
+        if (messDatum === undefined) throw new Error("DWD invalid measurement time: ");
+        const time = dwdTime(messDatum, ctx.fetchedAt);
         if (clocks.has(time)) throw new Error("DWD duplicate measurement timestamp");
         clocks.add(time);
         for (const [field, [property]] of fields) {
-          const raw = row[field]!;
-          if (!/^-?\d+(?:\.\d+)?$/.test(raw)) throw new Error("DWD malformed numeric value");
+          const raw = row[field];
+          if (raw === undefined || !/^-?\d+(?:\.\d+)?$/.test(raw))
+            throw new Error("DWD malformed numeric value");
           const value = Number(raw);
           if (!Number.isFinite(value)) throw new Error("DWD non-finite numeric value");
           if (value === -999) continue;
@@ -199,8 +223,9 @@ export function parseDwd(
             Date.parse(ctx.fetchedAt) - Date.parse(time) >= 3600_000
           )
             continue;
-          if (!samples.has(field) || samples.get(field)!.time < time)
-            samples.set(field, { time, value, qn: row.QN! });
+          const prevSample = samples.get(field);
+          if (prevSample === undefined || prevSample.time < time)
+            samples.set(field, { time, value, qn });
         }
       }
       if (!site) {
@@ -210,12 +235,22 @@ export function parseDwd(
       archiveStations.add(fileId);
       const station = stations.get(fileId);
       if (station)
-        for (const [field, sample] of samples) station.channels.get(field)!.sample = sample;
+        for (const [field, sample] of samples) {
+          const channel = station.channels.get(field);
+          if (channel !== undefined) channel.sample = sample;
+        }
     }
     rejected += [...sites.keys()].filter((id) => !seen.has(id)).length;
   }
   for (const [stationId, { site, channels }] of stations) {
-    const current = [...channels].filter(([, c]) => c.sample);
+    const current: {
+      componentKey: string;
+      channel: { property: string; unit: string; aggregation: "mean" | "max" | "sum" };
+      sample: Sample;
+    }[] = [];
+    for (const [componentKey, c] of channels) {
+      if (c.sample !== undefined) current.push({ componentKey, channel: c, sample: c.sample });
+    }
     if (!current.length) {
       if (archiveStations.has(stationId)) rejected++;
       continue;
@@ -231,21 +266,21 @@ export function parseDwd(
         channels: [...channels].map(([key, c]) => ({ key, property: c.property })),
       }),
     );
-    for (const [componentKey, c] of current) {
+    for (const { componentKey, channel: c, sample } of current) {
       const draft = reading(feed, ctx.fetchedAt, {
         stationId,
         point: site.point,
         componentKey,
         property: c.property,
-        result: { type: "quantity", value: c.sample!.value, unit: c.unit },
-        measuredAt: c.sample!.time,
+        result: { type: "quantity", value: sample.value, unit: c.unit },
+        measuredAt: sample.time,
         windowSec: 600,
         aggregation: c.aggregation,
-        supplierCode: `QN:${c.sample!.qn}`,
+        supplierCode: `QN:${sample.qn}`,
       });
       draft.freshness = {
         fetchedAt: ctx.fetchedAt,
-        expiresAt: utcInstant(new Date(Date.parse(c.sample!.time) + 3600_000)),
+        expiresAt: utcInstant(new Date(Date.parse(sample.time) + 3600_000)),
       };
       out.observations.push(draft);
     }

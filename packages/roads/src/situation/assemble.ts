@@ -453,11 +453,15 @@ function partsOf(
     ];
   }
   if (natures.size === 1) {
-    return [{ primary: [...natures.values()][0]![0]!, members: [...events] }];
+    const only = [...natures.values()][0];
+    if (only?.[0]) return [{ primary: only[0], members: [...events] }];
   }
-  const parts = [...natures.values()].map((members) => ({ primary: members[0]!, members }));
+  const parts = [...natures.values()].flatMap((members) => {
+    const first = members[0];
+    return first ? [{ primary: first, members }] : [];
+  });
   const effectOnly = events.filter((e) => EFFECT_ONLY_KINDS.has(classificationOf(e).kind));
-  parts[0]!.members.push(...effectOnly);
+  parts[0]?.members.push(...effectOnly);
   return parts;
 }
 
@@ -565,8 +569,8 @@ export function situationDrafts(
       );
       const scheme = EXTERNAL_ID_SCHEME[primary.sourceFormat];
       const externalIds =
-        grouped && primary.sourceFormat === "datex2"
-          ? [{ scheme: "datex:situation", id: group.situationId! }]
+        grouped && primary.sourceFormat === "datex2" && group.situationId !== undefined
+          ? [{ scheme: "datex:situation", id: group.situationId }]
           : scheme !== undefined
             ? [{ scheme, id: localIdOf(primary) }]
             : [];

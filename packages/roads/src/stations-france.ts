@@ -14,14 +14,15 @@ export function parseFranceComptageStations(input: string | Buffer): FlowSites {
   const map = new Map<string, FlowSite>();
   const text = Buffer.isBuffer(input) ? input.toString("utf8") : input;
   const lines = text.split(/\r?\n/);
-  if (lines.length < 2) return map;
+  const headerLine = lines[0];
+  if (lines.length < 2 || headerLine === undefined) return map;
 
   // The published file is column-misaligned — the header carries 20 columns but
   // every data row carries 19 (a middle column is dropped), so header-index
   // lookups read the wrong cells. `code_pme` is reliably the first column and the
   // coordinate block (x_deb, y_deb, x_fin, y_fin, code_traficolor) is reliably
   // the trailing five, so anchor the coordinates to the row's end instead.
-  if (!lines[0]!.toLowerCase().includes("code_pme")) return map;
+  if (!headerLine.toLowerCase().includes("code_pme")) return map;
 
   const toWgs = reprojectorFor("EPSG:2154");
   if (!toWgs) return map;
@@ -33,8 +34,8 @@ export function parseFranceComptageStations(input: string | Buffer): FlowSites {
   };
 
   for (let i = 1; i < lines.length; i++) {
-    const row = lines[i]!;
-    if (row.trim() === "") continue;
+    const row = lines[i];
+    if (row === undefined || row.trim() === "") continue;
     const cells = row.split(";");
     if (cells.length < 6) continue;
     const id = cells[0]?.trim();

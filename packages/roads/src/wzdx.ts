@@ -535,13 +535,16 @@ function workerPresenceOf(
     | "high"
     | undefined;
   const method = known(PRESENCE_METHODS, raw.method, unread);
+  const mappedMethod = method !== undefined ? WZDX_WORKER_PRESENCE_METHODS[method] : undefined;
   const definition = (Array.isArray(raw.definition) ? raw.definition : [])
     .map((d) => known(PRESENCE_DEFINITIONS, d, unread))
-    .filter((d): d is string => d !== undefined)
-    .map((d) => WZDX_WORKER_PRESENCE_DEFINITIONS[d]!);
+    .flatMap((d) => {
+      const mapped = d !== undefined ? WZDX_WORKER_PRESENCE_DEFINITIONS[d] : undefined;
+      return mapped !== undefined ? [mapped] : [];
+    });
   const confirmedAt = toRestrictionInstant(raw.worker_presence_last_confirmed_date) ?? undefined;
   const out = {
-    ...(method !== undefined ? { method: WZDX_WORKER_PRESENCE_METHODS[method]! } : {}),
+    ...(mappedMethod !== undefined ? { method: mappedMethod } : {}),
     ...(definition.length > 0 ? { definition: [...new Set(definition)] } : {}),
     ...(confirmedAt !== undefined ? { confirmedAt } : {}),
     ...(confidence !== undefined ? { confidence } : {}),

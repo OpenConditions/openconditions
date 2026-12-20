@@ -21,9 +21,10 @@ export function rfc7946Geometry(geometry: Geometry | null): Geometry | null {
   switch (geometry.type) {
     case "LineString": {
       const parts = cutLine(geometry.coordinates);
-      if (parts.length === 1 && parts[0] === geometry.coordinates) return geometry;
-      return parts.length === 1
-        ? { ...geometry, coordinates: parts[0]! }
+      const only = parts.length === 1 ? parts[0] : undefined;
+      if (only === geometry.coordinates) return geometry;
+      return only !== undefined
+        ? { ...geometry, coordinates: only }
         : { ...geometry, type: "MultiLineString", coordinates: parts };
     }
     case "MultiLineString": {
@@ -35,9 +36,10 @@ export function rfc7946Geometry(geometry: Geometry | null): Geometry | null {
     }
     case "Polygon": {
       const polygons = polygonParts(geometry.coordinates);
-      if (polygons.length === 1 && polygons[0] === geometry.coordinates) return geometry;
-      return polygons.length === 1
-        ? { ...geometry, coordinates: polygons[0]! }
+      const only = polygons.length === 1 ? polygons[0] : undefined;
+      if (only === geometry.coordinates) return geometry;
+      return only !== undefined
+        ? { ...geometry, coordinates: only }
         : { ...geometry, type: "MultiPolygon", coordinates: polygons };
     }
     case "MultiPolygon": {
@@ -58,11 +60,13 @@ export function rfc7946Geometry(geometry: Geometry | null): Geometry | null {
   }
 }
 
-const onAntimeridian = (p: Position) => Math.abs(p[0]!) === 180;
+const coord = (p: Position, index: number): number => p[index] ?? Number.NaN;
+
+const onAntimeridian = (p: Position) => Math.abs(coord(p, 0)) === 180;
 
 /** Whether the edge from `a` to `b` crosses the antimeridian. */
 function crosses(a: Position, b: Position): boolean {
-  return Math.abs(b[0]! - a[0]!) > 180 && !(onAntimeridian(a) && onAntimeridian(b));
+  return Math.abs(coord(b, 0) - coord(a, 0)) > 180 && !(onAntimeridian(a) && onAntimeridian(b));
 }
 
 /**
@@ -72,22 +76,32 @@ function crosses(a: Position, b: Position): boolean {
  * latitude.
  */
 function crossing(a: Position, b: Position, edge: number): Position {
-  const bx = b[0]! + (edge > 0 ? 360 : -360);
-  const t = (edge - a[0]!) / (bx - a[0]!);
-  const at = (i: number) => a[i]! + t * (b[i]! - a[i]!);
+  const ax = coord(a, 0);
+  const bx = coord(b, 0) + (edge > 0 ? 360 : -360);
+  const t = (edge - ax) / (bx - ax);
+  const at = (i: number) => coord(a, i) + t * (coord(b, i) - coord(a, i));
   return a.length > 2 && b.length > 2 ? [edge, at(1), at(2)] : [edge, at(1)];
 }
 
 /** A line cut at each antimeridian crossing; the line itself when it crosses none. */
 function cutLine(line: Position[]): Position[][] {
-  if (!line.some((p, i) => i > 0 && crosses(line[i - 1]!, p))) return [line];
+  const first = line[0];
+  if (
+    first === undefined ||
+    !line.some((p, i) => {
+      const prev = i > 0 ? line[i - 1] : undefined;
+      return prev !== undefined && crosses(prev, p);
+    })
+  )
+    return [line];
   const parts: Position[][] = [];
-  let part: Position[] = [line[0]!];
+  let part: Position[] = [first];
   for (let i = 1; i < line.length; i++) {
-    const a = line[i - 1]!;
-    const b = line[i]!;
+    const a = line[i - 1];
+    const b = line[i];
+    if (a === undefined || b === undefined) continue;
     if (crosses(a, b)) {
-      const edge = a[0]! > b[0]! ? 180 : -180;
+      const edge = coord(a, 0) > coord(b, 0) ? 180 : -180;
       const at = crossing(a, b, edge);
       if (a[0] !== edge) part.push(at);
       parts.push(part);
@@ -103,9 +117,10 @@ function cutLine(line: Position[]): Position[][] {
 function signedArea(ring: readonly Position[]): number {
   let sum = 0;
   for (let i = 1; i < ring.length; i++) {
-    const a = ring[i - 1]!;
-    const b = ring[i]!;
-    sum += a[0]! * b[1]! - b[0]! * a[1]!;
+    const a = ring[i - 1];
+    const b = ring[i];
+    if (a === undefined || b === undefined) continue;
+    sum += coord(a, 0) * coord(b, 1) - coord(b, 0) * coord(a, 1);
   }
   return sum;
 }
@@ -131,18 +146,23 @@ interface Vertex {
 
 /** The longitude step from `a` to `b` in turns of 360°, as `crosses` reads the edge. */
 function turn(a: Position, b: Position): number {
-  if (onAntimeridian(a) && onAntimeridian(b)) return (a[0]! - b[0]!) / 360;
+  if (onAntimeridian(a) && onAntimeridian(b)) return (coord(a, 0) - coord(b, 0)) / 360;
   if (!crosses(a, b)) return 0;
-  return a[0]! > b[0]! ? 1 : -1;
+  return coord(a, 0) > coord(b, 0) ? 1 : -1;
 }
 
 /** A closed ring unwrapped from `k0` turns; null when it runs round a pole. */
 function unwrap(ring: readonly Position[], k0: number): Vertex[] | null {
+  const first = ring[0];
+  if (first === undefined) return null;
   let k = k0;
-  const out: Vertex[] = [{ x: ring[0]![0]! + 360 * k, k, p: ring[0]! }];
+  const out: Vertex[] = [{ x: coord(first, 0) + 360 * k, k, p: first }];
   for (let i = 1; i < ring.length; i++) {
-    k += turn(ring[i - 1]!, ring[i]!);
-    out.push({ x: ring[i]![0]! + 360 * k, k, p: ring[i]! });
+    const prev = ring[i - 1];
+    const curr = ring[i];
+    if (prev === undefined || curr === undefined) continue;
+    k += turn(prev, curr);
+    out.push({ x: coord(curr, 0) + 360 * k, k, p: curr });
   }
   return k === k0 ? out.slice(0, -1) : null;
 }
@@ -157,13 +177,14 @@ function clip(ring: readonly Vertex[], west: boolean): Vertex[] {
   const inside = (v: Vertex) => (west ? v.x <= 180 : v.x >= 180);
   const cut = (a: Vertex, b: Vertex): Vertex => {
     const t = (180 - a.x) / (b.x - a.x);
-    const at = (i: number) => a.p[i]! + t * (b.p[i]! - a.p[i]!);
+    const at = (i: number) => coord(a.p, i) + t * (coord(b.p, i) - coord(a.p, i));
     const p = a.p.length > 2 && b.p.length > 2 ? [180, at(1), at(2)] : [180, at(1)];
     return { x: 180, k: 0, p };
   };
   const out: Vertex[] = [];
   ring.forEach((v, i) => {
-    const prev = ring[(i + ring.length - 1) % ring.length]!;
+    const prev = ring[(i + ring.length - 1) % ring.length];
+    if (prev === undefined) return;
     if (inside(v)) {
       if (!inside(prev)) out.push(cut(prev, v));
       out.push(v);
@@ -183,14 +204,20 @@ function clip(ring: readonly Vertex[], west: boolean): Vertex[] {
 function placed(ring: readonly Vertex[], offset: number): Position[] | null {
   const out: Position[] = [];
   for (const v of ring) {
-    const p = v.k === offset ? v.p : [v.p[0]! + 360 * (v.k - offset), ...v.p.slice(1)];
+    const p = v.k === offset ? v.p : [coord(v.p, 0) + 360 * (v.k - offset), ...v.p.slice(1)];
     const last = out[out.length - 1];
     if (!last || last[0] !== p[0] || last[1] !== p[1]) out.push(p);
   }
-  while (out.length > 1 && out[0]![0] === out.at(-1)![0] && out[0]![1] === out.at(-1)![1]) {
+  while (out.length > 1) {
+    const first = out[0];
+    const last = out.at(-1);
+    if (first === undefined || last === undefined || first[0] !== last[0] || first[1] !== last[1]) {
+      break;
+    }
     out.pop();
   }
-  return out.length >= 3 ? [...out, out[0]!] : null;
+  const first = out[0];
+  return out.length >= 3 && first !== undefined ? [...out, first] : null;
 }
 
 /**
@@ -198,11 +225,21 @@ function placed(ring: readonly Vertex[], offset: number): Position[] | null {
  * is, else rewound, and cut in two where it crosses the antimeridian.
  */
 function polygonParts(polygon: Position[][]): Position[][][] {
-  const ringCrosses = (ring: Position[]) => ring.some((p, i) => i > 0 && crosses(ring[i - 1]!, p));
+  const ringCrosses = (ring: Position[]) =>
+    ring.some((p, i) => {
+      const prev = i > 0 ? ring[i - 1] : undefined;
+      return prev !== undefined && crosses(prev, p);
+    });
   if (!polygon.some(ringCrosses)) return [rewound(polygon)];
   let rings: Vertex[][] = [];
   for (const [i, ring] of polygon.entries()) {
-    const start = i === 0 ? 0 : Math.round((rings[0]![0]!.x - ring[0]![0]!) / 360);
+    const ringFirst = ring[0];
+    const outerFirst = rings[0]?.[0];
+    if (ringFirst === undefined) return [polygon];
+    const start =
+      i === 0 || outerFirst === undefined
+        ? 0
+        : Math.round((outerFirst.x - coord(ringFirst, 0)) / 360);
     const unwrapped = unwrap(ring, start);
     if (!unwrapped) return [polygon];
     rings.push(unwrapped);

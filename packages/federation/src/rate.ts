@@ -213,9 +213,10 @@ export function createInMemoryRateLimiter(options: RateLimiterOptions = {}): InM
 
       const key = `${peerId}\u0000${kind}`;
       const current = windows.get(key);
-      const fresh = current === undefined || now - current.windowStart >= RATE_WINDOW_MS;
-      const windowStart = fresh ? now : current!.windowStart;
-      const priorCount = fresh ? 0 : current!.count;
+      const active =
+        current !== undefined && now - current.windowStart < RATE_WINDOW_MS ? current : undefined;
+      const windowStart = active === undefined ? now : active.windowStart;
+      const priorCount = active === undefined ? 0 : active.count;
 
       // A window that ALREADY saw traffic refuses on the per-minute cap — that
       // is a genuine sustained-RATE overrun (arms the downgrade). A FRESH window
@@ -227,7 +228,7 @@ export function createInMemoryRateLimiter(options: RateLimiterOptions = {}): InM
       const refusedForSize = priorCount === 0 && count > maxPageSize;
 
       if (refusedForRate || refusedForSize) {
-        if (refusedForRate) noteOverLimit(peerId, current!, now);
+        if (refusedForRate && active !== undefined) noteOverLimit(peerId, active, now);
         const retryAfterSec = Math.max(1, Math.ceil((windowStart + RATE_WINDOW_MS - now) / 1000));
         const tierAfter = effectiveTier(peerId, registeredTier, now);
         return {
@@ -241,7 +242,7 @@ export function createInMemoryRateLimiter(options: RateLimiterOptions = {}): InM
       windows.set(key, {
         windowStart,
         count: priorCount + count,
-        refusals: fresh ? 0 : current!.refusals,
+        refusals: active === undefined ? 0 : active.refusals,
       });
       const tierAfter = effectiveTier(peerId, registeredTier, now);
       return { ok: true, effectiveTier: tierAfter, downgraded: tierAfter < registeredTier };

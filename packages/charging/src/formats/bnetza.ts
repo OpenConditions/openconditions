@@ -234,15 +234,16 @@ function evsesOf(feedId: string, stationId: string, row: DelimitedRow): EvseInpu
     // A slot naming as many EVSE ids as plugs registers a charge point per plug.
     const ids = (s.id ?? "").split(/[;,]/).flatMap((id) => emi3Of(id.trim()) ?? []);
     if (ids.length > 1 && ids.length === s.plugs.length) {
-      return ids.map((evseId, j) => ({
-        key: evseId,
-        evseId,
-        connectors: connectorsOf(
-          feedId,
-          [s.plugs[j]!],
-          [powers[j] ?? (powers.length === 1 ? powers[0] : undefined)],
-        ),
-      }));
+      return ids.map((evseId, j) => {
+        const plug = s.plugs[j];
+        return {
+          key: evseId,
+          evseId,
+          connectors: connectorsOf(feedId, plug === undefined ? [] : [plug], [
+            powers[j] ?? (powers.length === 1 ? powers[0] : undefined),
+          ]),
+        };
+      });
     }
     const evseId = emi3Of(s.id) ?? ids[0];
     return [

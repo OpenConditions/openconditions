@@ -26,9 +26,13 @@ class Clusters {
   root(id: string): string {
     const seen: string[] = [];
     let cur = id;
-    while (this.parent.get(cur) !== undefined && this.parent.get(cur) !== cur) {
+    for (
+      let next = this.parent.get(cur);
+      next !== undefined && next !== cur;
+      next = this.parent.get(cur)
+    ) {
       seen.push(cur);
-      cur = this.parent.get(cur)!;
+      cur = next;
     }
     for (const s of seen) this.parent.set(s, cur);
     if (!this.parent.has(cur)) {
@@ -114,15 +118,22 @@ export function canonicalClusters(
   }
 
   const rank = opts.rank;
+  const featureOf = (id: string): LinkableFeature => {
+    const feature = byId.get(id);
+    if (feature === undefined) throw new Error(`missing feature ${id}`);
+    return feature;
+  };
   return [...clusters.members().values()]
     .map((memberIds) => {
       const members = [...memberIds].sort();
-      const survivorId =
+      const sorted =
         rank === undefined
-          ? members[0]!
+          ? members
           : [...members].sort(
-              (a, b) => rank(byId.get(b)!) - rank(byId.get(a)!) || a.localeCompare(b),
-            )[0]!;
+              (a, b) => rank(featureOf(b)) - rank(featureOf(a)) || a.localeCompare(b),
+            );
+      const survivorId = sorted[0];
+      if (survivorId === undefined) throw new Error("empty canonical cluster");
       return {
         canonicalFeatureId: formatRecordId({
           class: "feature",
@@ -132,7 +143,7 @@ export function canonicalClusters(
         survivorId,
         memberIds: members,
         mergedSources: members.map((id) => ({
-          source: byId.get(id)!.provenance.sourceId,
+          source: featureOf(id).provenance.sourceId,
           recordId: id,
         })),
       };

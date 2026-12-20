@@ -142,8 +142,8 @@ function inDatex(v: DatexVocabulary) {
   const discriminators = v.discriminators as Record<string, { values: readonly string[] }>;
   return (code: string) => {
     const [cls, value] = code.split(":");
-    if (!classes.has(cls!)) return false;
-    return value === undefined || (discriminators[cls!]?.values.includes(value) ?? false);
+    if (cls === undefined || !classes.has(cls)) return false;
+    return value === undefined || (discriminators[cls]?.values.includes(value) ?? false);
   };
 }
 

@@ -231,10 +231,9 @@ export async function runRestrictionSmoke(
   for (const situation of situations) {
     const checked = registry.validateDraft(situation);
     if (!checked.ok) {
-      const issue = checked.issues[0]!;
-      throw new Error(
-        `smoke validation: ${String(situation["id"])}: ${issue.path.join(".")}: ${issue.message}`,
-      );
+      const issue = checked.issues[0];
+      const detail = issue ? `${issue.path.join(".")}: ${issue.message}` : "validation failed";
+      throw new Error(`smoke validation: ${String(situation["id"])}: ${detail}`);
     }
   }
 

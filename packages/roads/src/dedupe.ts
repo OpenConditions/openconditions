@@ -15,40 +15,41 @@ function representativePoint(geometry: Geometry): [number, number] {
   }
   if (geometry.type === "LineString") {
     const coords = geometry.coordinates as [number, number][];
-    const lng = coords.reduce((s, c) => s + c[0]!, 0) / coords.length;
-    const lat = coords.reduce((s, c) => s + c[1]!, 0) / coords.length;
+    const lng = coords.reduce((s, c) => s + c[0], 0) / coords.length;
+    const lat = coords.reduce((s, c) => s + c[1], 0) / coords.length;
     return [lng, lat];
   }
   if (geometry.type === "Polygon") {
     const ring = (geometry.coordinates[0] as [number, number][]).slice(0, -1);
     const n = ring.length;
-    const lng = ring.reduce((s, c) => s + c[0]!, 0) / n;
-    const lat = ring.reduce((s, c) => s + c[1]!, 0) / n;
+    const lng = ring.reduce((s, c) => s + c[0], 0) / n;
+    const lat = ring.reduce((s, c) => s + c[1], 0) / n;
     return [lng, lat];
   }
   if (geometry.type === "MultiPoint") {
     const coords = geometry.coordinates as [number, number][];
-    const lng = coords.reduce((s, c) => s + c[0]!, 0) / coords.length;
-    const lat = coords.reduce((s, c) => s + c[1]!, 0) / coords.length;
+    const lng = coords.reduce((s, c) => s + c[0], 0) / coords.length;
+    const lat = coords.reduce((s, c) => s + c[1], 0) / coords.length;
     return [lng, lat];
   }
   if (geometry.type === "MultiLineString") {
     const all = (geometry.coordinates as [number, number][][]).flat();
-    const lng = all.reduce((s, c) => s + c[0]!, 0) / all.length;
-    const lat = all.reduce((s, c) => s + c[1]!, 0) / all.length;
+    const lng = all.reduce((s, c) => s + c[0], 0) / all.length;
+    const lat = all.reduce((s, c) => s + c[1], 0) / all.length;
     return [lng, lat];
   }
   if (geometry.type === "MultiPolygon") {
     const all = (geometry.coordinates as [number, number][][][]).flatMap((poly) =>
       (poly[0] ?? []).slice(0, -1),
     );
-    const lng = all.reduce((s, c) => s + c[0]!, 0) / all.length;
-    const lat = all.reduce((s, c) => s + c[1]!, 0) / all.length;
+    const lng = all.reduce((s, c) => s + c[0], 0) / all.length;
+    const lat = all.reduce((s, c) => s + c[1], 0) / all.length;
     return [lng, lat];
   }
   if (geometry.type === "GeometryCollection") {
-    if (geometry.geometries.length > 0) {
-      return representativePoint(geometry.geometries[0]!);
+    const first = geometry.geometries[0];
+    if (first) {
+      return representativePoint(first);
     }
   }
   return [0, 0];
@@ -157,13 +158,15 @@ function distinct(a: RoadEvent, b: RoadEvent): boolean {
 }
 
 /** The event updated last; of events updated at once, the one with the lowest id, whatever their order. */
-function newestByDataUpdatedAt(cluster: RoadEvent[]): RoadEvent {
-  let best = cluster[0]!;
+function newestByDataUpdatedAt(first: RoadEvent, cluster: RoadEvent[]): RoadEvent {
+  let best = first;
   let bestTime = Date.parse(best.dataUpdatedAt);
   for (let i = 1; i < cluster.length; i++) {
-    const t = Date.parse(cluster[i]!.dataUpdatedAt);
-    if (t > bestTime || (t === bestTime && cluster[i]!.id < best.id)) {
-      best = cluster[i]!;
+    const candidate = cluster[i];
+    if (!candidate) continue;
+    const t = Date.parse(candidate.dataUpdatedAt);
+    if (t > bestTime || (t === bestTime && candidate.id < best.id)) {
+      best = candidate;
       bestTime = t;
     }
   }
@@ -225,22 +228,31 @@ export function dedupeRoadEvents(events: RoadEvent[]): RoadEvent[] {
 
   const buckets = new Map<string, number[]>();
   for (let i = 0; i < n; i++) {
-    const key = bucketKey(pts[i]!);
+    const pt = pts[i];
+    if (!pt) continue;
+    const key = bucketKey(pt);
     const arr = buckets.get(key);
     if (arr) arr.push(i);
     else buckets.set(key, [i]);
   }
 
   function shouldMerge(i: number, j: number): boolean {
-    if (events[i]!.type !== events[j]!.type) return false;
-    if (haversineMeters(pts[i]!, pts[j]!) > MERGE_DISTANCE_M) return false;
-    return textsCompatible(events[i]!, events[j]!) && !distinct(events[i]!, events[j]!);
+    const ei = events[i];
+    const ej = events[j];
+    const pi = pts[i];
+    const pj = pts[j];
+    if (!ei || !ej || !pi || !pj) return false;
+    if (ei.type !== ej.type) return false;
+    if (haversineMeters(pi, pj) > MERGE_DISTANCE_M) return false;
+    return textsCompatible(ei, ej) && !distinct(ei, ej);
   }
 
   function neighborsOf(i: number): number[] {
-    const lat = pts[i]![1]!;
+    const pt = pts[i];
+    if (!pt) return [];
+    const lat = pt[1];
     const out: number[] = [];
-    for (const nKey of neighborKeys(bucketKey(pts[i]!), lat, MERGE_DISTANCE_M)) {
+    for (const nKey of neighborKeys(bucketKey(pt), lat, MERGE_DISTANCE_M)) {
       const candidates = buckets.get(nKey);
       if (candidates) out.push(...candidates);
     }
@@ -250,9 +262,13 @@ export function dedupeRoadEvents(events: RoadEvent[]): RoadEvent[] {
   const clusters = clusterIndices(n, neighborsOf, shouldMerge);
   const out: RoadEvent[] = [];
   for (const idxs of clusters.values()) {
-    out.push(
-      idxs.length === 1 ? events[idxs[0]!]! : newestByDataUpdatedAt(idxs.map((k) => events[k]!)),
-    );
+    const cluster = idxs.flatMap((k) => {
+      const ev = events[k];
+      return ev ? [ev] : [];
+    });
+    const first = cluster[0];
+    if (!first) continue;
+    out.push(cluster.length === 1 ? first : newestByDataUpdatedAt(first, cluster));
   }
   return out;
 }

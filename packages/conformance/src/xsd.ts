@@ -65,11 +65,12 @@ interface SchemaRoot {
  */
 function rootPrefixes(contents: string): Map<string, string> {
   const start = /<(?:[\w.-]+:)?schema\b([^>]*)>/.exec(contents)?.[1] ?? "";
-  return new Map(
-    [...start.matchAll(/\sxmlns(?::([\w.-]+))?\s*=\s*(["'])(.*?)\2/g)].map(
-      (m) => [m[1] ?? "", m[3]!] as const,
-    ),
-  );
+  const prefixes = new Map<string, string>();
+  for (const m of start.matchAll(/\sxmlns(?::([\w.-]+))?\s*=\s*(["'])(.*?)\2/g)) {
+    const uri = m[3];
+    if (uri !== undefined) prefixes.set(m[1] ?? "", uri);
+  }
+  return prefixes;
 }
 
 function schemaRoots(schemas: readonly SchemaFile[]): SchemaRoot[] {
@@ -147,14 +148,15 @@ export function xsdEnumeration(
   const found = enumerations.filter(
     (e) => e.name === name && (namespace === undefined || e.namespace === namespace),
   );
-  if (found.length === 0) throw new Error(`no enumerated type ${name}`);
+  const first = found[0];
+  if (!first) throw new Error(`no enumerated type ${name}`);
   const distinct = new Set(found.map((e) => e.values.join("\n")));
   if (distinct.size > 1) {
     throw new Error(
       `${name} is declared differently in ${found.map((e) => `${e.file} (${e.namespace})`).join(", ")}; name the namespace`,
     );
   }
-  return found[0]!.values;
+  return first.values;
 }
 
 /** A named complex type: what it extends or restricts, and whether it is abstract. */
@@ -180,14 +182,20 @@ export function xsdComplexTypes(schemas: readonly SchemaFile[]): Map<string, Xsd
         ...descendants(type, "extension"),
         ...descendants(type, "restriction"),
       ].find((d) => attr(d, "base"));
+      const baseAttr = derivation ? attr(derivation, "base") : undefined;
       out.set(clark(root.namespace, name), {
         file: root.file,
         namespace: root.namespace,
         name,
-        ...(derivation ? { base: resolve(root, attr(derivation, "base")!) } : {}),
+        ...(baseAttr !== undefined ? { base: resolve(root, baseAttr) } : {}),
         abstract: attr(type, "abstract") === "true",
         elements: descendants(type, "element")
-          .map((e) => attr(e, "name") ?? (attr(e, "ref") ? local(attr(e, "ref")!) : undefined))
+          .map((e) => {
+            const elementName = attr(e, "name");
+            if (elementName !== undefined) return elementName;
+            const ref = attr(e, "ref");
+            return ref !== undefined ? local(ref) : undefined;
+          })
           .filter((n): n is string => n !== undefined),
       });
     }

@@ -20,8 +20,10 @@ export function parseQuebecCameras(
   ctx: ParseContext,
 ): ParseOutput {
   const bodies = payloads["main"] ?? [];
-  if (bodies.length !== 1) throw new Error("Québec cameras require one complete EPSG:4326 export");
-  const collection = object(JSON.parse(bodies[0]!.toString("utf8")));
+  const [body] = bodies;
+  if (bodies.length !== 1 || body === undefined)
+    throw new Error("Québec cameras require one complete EPSG:4326 export");
+  const collection = object(JSON.parse(body.toString("utf8")));
   const rows = collection["features"];
   if (
     collection["type"] !== "FeatureCollection" ||
@@ -53,12 +55,13 @@ export function parseQuebecCameras(
       Math.abs(point[1]) > 90
     )
       throw new Error("Invalid Québec camera Point");
-    const description = [
+    const descriptionFields: readonly (readonly [string, string])[] = [
       ["fr", "DescriptionLocalisationFr"],
       ["en", "DescriptionLocalisationEn"],
-    ].flatMap(([lang, key]) => {
-      const value = text(key!);
-      return value === undefined ? [] : [{ lang: lang!, text: value }];
+    ];
+    const description = descriptionFields.flatMap(([lang, key]) => {
+      const value = text(key);
+      return value === undefined ? [] : [{ lang, text: value }];
     });
     const road = text("NumeroRoute");
     const draft = cameraDraft(

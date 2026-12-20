@@ -37,11 +37,9 @@ export const INGEST_DOMAINS: readonly IngestDomain<CatalogFeed>[] = [
  * source checkout (`src/domains.ts` → the repo's `feeds/`).
  */
 function bakedFeedsDir(): string {
-  const candidates = [
-    fileURLToPath(new URL("./feeds", import.meta.url)),
-    fileURLToPath(new URL("../../../feeds", import.meta.url)),
-  ];
-  return candidates.find(existsSync) ?? candidates[0]!;
+  const bundled = fileURLToPath(new URL("./feeds", import.meta.url));
+  const repo = fileURLToPath(new URL("../../../feeds", import.meta.url));
+  return existsSync(bundled) ? bundled : existsSync(repo) ? repo : bundled;
 }
 
 /**

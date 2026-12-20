@@ -138,7 +138,12 @@ export async function writeRecordIn(
       if (expiryOf(input.draft) !== (existing.expires_at?.getTime() ?? null)) {
         await refreshExpiries(tx, cls, [input.draft]);
       }
-      return { status: "unchanged", class: cls, id: id!, revision: existing.revision };
+      return {
+        status: "unchanged",
+        class: cls,
+        id: id ?? (existing.record["id"] as string),
+        revision: existing.revision,
+      };
     }
     const result = sealRecord(ctx.registry, input.draft, {
       instanceId: ctx.instanceId,
@@ -151,12 +156,13 @@ export async function writeRecordIn(
     const result = ctx.registry.validate(input.stored);
     if (!result.ok) return { status: "rejected", class: cls, id, issues: result.issues };
     sealed = result.value;
+    const sealedId = id ?? (sealed["id"] as string);
     const instanceId = (sealed["provenance"] as Rec)["instanceId"];
     if (existing && existing.instance_id !== instanceId) {
-      return { status: "foreign", class: cls, id: id!, revision: existing.revision };
+      return { status: "foreign", class: cls, id: sealedId, revision: existing.revision };
     }
     if (existing?.tombstone_reason && DECIDED_TOMBSTONE_REASONS.has(existing.tombstone_reason)) {
-      return { status: "stale", class: cls, id: id!, revision: existing.revision };
+      return { status: "stale", class: cls, id: sealedId, revision: existing.revision };
     }
     const asStated = "asStated" in input && input.asStated === true;
     if (existing && !asStated && existing.revision >= (sealed["revision"] as number)) {
@@ -164,7 +170,7 @@ export async function writeRecordIn(
       if (existing.revision === sealed["revision"] && expiry !== expiryOf(existing.record)) {
         if (!existing.tombstoned) {
           await refreshExpiries(tx, cls, [sealed]);
-          return { status: "refreshed", class: cls, id: id!, revision: existing.revision };
+          return { status: "refreshed", class: cls, id: sealedId, revision: existing.revision };
         }
         // A copy that expired here, at the revision the peer has since moved
         // the lifetime of, is live again; its revision already has its row.
@@ -175,7 +181,7 @@ export async function writeRecordIn(
         ) {
           await storeRecords(tx, cls, [sealed], ctx.registry);
           await relinkFeature(tx, cls, sealed, ctx);
-          return { status: "restored", class: cls, id: id!, revision: existing.revision };
+          return { status: "restored", class: cls, id: sealedId, revision: existing.revision };
         }
       }
       // The peer withdrew the record at this revision without changing it
@@ -188,21 +194,23 @@ export async function writeRecordIn(
       ) {
         await storeRecords(tx, cls, [sealed], ctx.registry);
         await relinkFeature(tx, cls, sealed, ctx);
-        return { status: "restored", class: cls, id: id!, revision: existing.revision };
+        return { status: "restored", class: cls, id: sealedId, revision: existing.revision };
       }
-      return { status: "stale", class: cls, id: id!, revision: existing.revision };
+      return { status: "stale", class: cls, id: sealedId, revision: existing.revision };
     }
     if (existing && asStated) {
       await tx.unsafe(
         `DELETE FROM conditions.${cls}_revision WHERE ${cls}_id = $1 AND revision >= $2`,
-        [id!, sealed["revision"] as number],
+        [sealedId, sealed["revision"] as number],
       );
     }
   }
 
   const status = existing === undefined ? "created" : existing.tombstoned ? "restored" : "updated";
   const changeKinds =
-    status === "updated" ? computeChangeKinds(ctx.registry, existing!.record, sealed) : ["created"];
+    existing !== undefined && !existing.tombstoned
+      ? computeChangeKinds(ctx.registry, existing.record, sealed)
+      : ["created"];
   await storeRecords(tx, cls, [sealed], ctx.registry);
   if (historyEligible(sealed as unknown as Parameters<typeof historyEligible>[0])) {
     await insertRows(tx, `${cls}_revision`, REVISION_COLUMNS(cls), [
@@ -210,7 +218,12 @@ export async function writeRecordIn(
     ]);
   }
   await relinkFeature(tx, cls, sealed, ctx);
-  return { status, class: cls, id: id!, revision: sealed["revision"] as number };
+  return {
+    status,
+    class: cls,
+    id: id ?? (sealed["id"] as string),
+    revision: sealed["revision"] as number,
+  };
 }
 
 /** A written feature takes its place in the canonical view. */
@@ -250,8 +263,9 @@ async function writeObservation(
     rejected,
     "draft" in input ? "draft" : "stored",
   );
-  if (rejected.length > 0) {
-    return { status: "rejected", class: "observation", id, issues: rejected[0]!.issues };
+  const firstRejected = rejected[0];
+  if (firstRejected !== undefined) {
+    return { status: "rejected", class: "observation", id, issues: firstRejected.issues };
   }
   await updateCanonicalView(
     tx,
@@ -265,7 +279,7 @@ async function writeObservation(
       : counts.latest > 0 || counts.history > 0
         ? "updated"
         : "stale";
-  return { status, class: "observation", id: id!, revision: 1 };
+  return { status, class: "observation", id: id ?? (record["id"] as string), revision: 1 };
 }
 
 function reject(cls: RevisionedClass, id: string | undefined, message: string): WriteRecordResult {

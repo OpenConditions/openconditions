@@ -43,15 +43,14 @@ export function parseCaltransCms(
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
-  if (
-    !Number.isInteger(feed.caltransDistrict) ||
-    feed.caltransDistrict! < 1 ||
-    feed.caltransDistrict! > 12
-  )
+  const district = feed.caltransDistrict;
+  if (typeof district !== "number" || !Number.isInteger(district) || district < 1 || district > 12)
     throw new Error("caltrans-cms requires configured district 1..12");
   const bodies = payloads["main"] ?? [];
-  if (bodies.length !== 1) throw new Error("caltrans-cms requires exactly one district payload");
-  const doc = obj(JSON.parse(bodies[0]!.toString("utf8")));
+  const body = bodies[0];
+  if (bodies.length !== 1 || !body)
+    throw new Error("caltrans-cms requires exactly one district payload");
+  const doc = obj(JSON.parse(body.toString("utf8")));
   if (!Array.isArray(doc["data"])) throw new Error("caltrans-cms data must be an array");
   const out = emptyParseOutput();
   out.featuresComplete = feed.caltransSnapshotQualified === true;

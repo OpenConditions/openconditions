@@ -106,7 +106,9 @@ export async function* scanRecords(
     if (rows.length === 0) return;
     yield rows.map(withEvidence);
     if (rows.length < pageSize) return;
-    after = rows[rows.length - 1]!["id"] as string;
+    const last = rows[rows.length - 1];
+    if (last === undefined) return;
+    after = last["id"] as string;
   }
 }
 
@@ -126,7 +128,9 @@ export async function* scanLatestObservations(
     if (rows.length === 0) return;
     yield rows.map((r) => r.record);
     if (rows.length < pageSize) return;
-    after = Number(rows[rows.length - 1]!.series_id);
+    const last = rows[rows.length - 1];
+    if (last === undefined) return;
+    after = Number(last.series_id);
   }
 }
 

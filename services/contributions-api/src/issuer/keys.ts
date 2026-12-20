@@ -169,7 +169,8 @@ export async function generateIssuerKey(
       const candidate = await generate();
       const candidatePublished = await getPublicKeyBytes(candidate.publicKey);
       const candidateDigest = await sha256(candidatePublished);
-      const truncated = candidateDigest[candidateDigest.length - 1]!;
+      const truncated = candidateDigest[candidateDigest.length - 1];
+      if (truncated === undefined) throw new Error("empty sha256 digest");
       if (!reserved.has(truncated)) {
         pair = candidate;
         keyId = toHex(candidateDigest);
@@ -213,12 +214,14 @@ async function publicKeyOf(row: IssuerKeyRow): Promise<IssuerPublicKey> {
   );
   const publicKeyBytes = await getPublicKeyBytes(publicKey);
   const tokenKeyId = await sha256(publicKeyBytes);
+  const truncatedTokenKeyId = tokenKeyId[tokenKeyId.length - 1];
+  if (truncatedTokenKeyId === undefined) throw new Error("empty sha256 digest");
   return {
     keyId: row.key_id,
     publicKey,
     publicKeyBytes,
     tokenKeyId,
-    truncatedTokenKeyId: tokenKeyId[tokenKeyId.length - 1]!,
+    truncatedTokenKeyId,
     notBefore: row.not_before,
     notAfter: row.not_after,
   };

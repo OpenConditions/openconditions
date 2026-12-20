@@ -42,7 +42,7 @@ export function parseOsmiumGeojsonSeq(input: string | Buffer): OsmWay[] {
     if (!Number.isInteger(wayId)) continue;
 
     const geom = feat.geometry;
-    if (!geom || geom.type !== "LineString" || !Array.isArray(geom.coordinates)) continue;
+    if (geom?.type !== "LineString" || !Array.isArray(geom.coordinates)) continue;
 
     const coords: [number, number][] = [];
     for (const pt of geom.coordinates) {

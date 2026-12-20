@@ -149,9 +149,13 @@ export function observationSchema(
 ) {
   const subjects = subjectSchemas(k);
   const allowed = [...new Set(entry.subjects.map((s) => s.kind))].map((kind) => subjects[kind]);
+  const firstAllowed = allowed[0];
+  if (firstAllowed === undefined) {
+    throw new Error(`property ${entry.code} declares no subjects`);
+  }
   const subject =
     allowed.length === 1
-      ? allowed[0]!
+      ? firstAllowed
       : z.discriminatedUnion("kind", allowed as [(typeof allowed)[0], ...typeof allowed]);
   const { result, qualifiers } = parts;
   const base = recordBaseShape(k, stage);

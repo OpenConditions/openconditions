@@ -255,7 +255,7 @@ function speedLimitFromFeatures(ann: DigitrafficAnnouncement | null): number | u
   if (roadWorkPhases(ann).length > 0) return undefined;
   for (const f of announcementFeatures(ann)) {
     const name = coerceString(f.name);
-    if (name && name.toLowerCase().includes("nopeusrajoitus") && typeof f.quantity === "number") {
+    if (name?.toLowerCase().includes("nopeusrajoitus") && typeof f.quantity === "number") {
       return f.quantity;
     }
   }
@@ -309,8 +309,9 @@ function roadsFromAnnouncement(ann: DigitrafficAnnouncement | null): RoadRef[] {
   const name = coerceString(primary.roadName);
   const road = primary.roadAddress?.road;
   const ref = typeof road === "number" ? String(road) : coerceString(road);
-  if (!name && !ref) return [];
-  const roadRef: RoadRef = { name: name ?? ref!, ...(ref ? { ref } : {}) };
+  const displayName = name ?? ref;
+  if (!displayName) return [];
+  const roadRef: RoadRef = { name: displayName, ...(ref ? { ref } : {}) };
   // secondaryPoint marks the end of the affected segment.
   const to = coerceString(ral?.secondaryPoint?.roadName);
   if (to) roadRef.to = to;

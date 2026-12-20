@@ -828,7 +828,7 @@ describe("parseDatexSituations — France DIR (SOAP-wrapped DATEX II v2)", () =>
     // WGS84 sanity: a French coordinate (lon ~ -5..9, lat ~ 41..51).
     const pt = events.find((ev) => ev.geometry?.type === "Point")!;
     const geom = pt.geometry;
-    if (!geom || geom.type !== "Point") throw new Error("expected a Point geometry");
+    if (geom?.type !== "Point") throw new Error("expected a Point geometry");
     const [lon, lat] = geom.coordinates;
     expect(lon!).toBeGreaterThan(-6);
     expect(lon!).toBeLessThan(10);

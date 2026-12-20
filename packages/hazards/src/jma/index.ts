@@ -5,8 +5,8 @@ const DATA =
   /^https:\/\/www\.data\.jma\.go\.jp\/developer\/xml\/data\/\d{14}_\d+_([A-Z]{4}\d{2})_\d{6}\.xml$/;
 export function jmaDataUrl(url: string): { url: string; family: string } {
   const m = DATA.exec(url);
-  if (!m) throw new Error("JMA: untrusted payload URL");
-  return { url, family: m[1]! };
+  if (m?.[1] === undefined) throw new Error("JMA: untrusted payload URL");
+  return { url, family: m[1] };
 }
 const parser = new XMLParser({
   ignoreAttributes: false,
@@ -23,8 +23,7 @@ export function readJmaIndex(
   const doc = parser.parse(xml) as Record<string, Record<string, unknown>>;
   const f = doc["feed"];
   if (
-    !f ||
-    f["@_xmlns"] !== "http://www.w3.org/2005/Atom" ||
+    f?.["@_xmlns"] !== "http://www.w3.org/2005/Atom" ||
     typeof f["updated"] !== "string" ||
     !Number.isFinite(Date.parse(f["updated"]))
   )

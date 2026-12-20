@@ -191,7 +191,12 @@ export async function latestOfFeatures(
   // Validity before the egress, as every reader computes it: the egress may
   // drop a fused row's non-public contributors.
   const records = await withPolledValidity(db, q.registry, rows.map(withEvidence));
-  const rowOf = new Map(records.map((r, i) => [r["id"] as string, rows[i]!]));
+  const rowOf = new Map<string, ReadingRow>();
+  for (let i = 0; i < records.length; i++) {
+    const rec = records[i];
+    const row = rows[i];
+    if (rec !== undefined && row !== undefined) rowOf.set(rec["id"] as string, row);
+  }
   const shown = q.egress === undefined ? records : q.egress(records);
 
   const groups = new Map<
@@ -201,7 +206,8 @@ export async function latestOfFeatures(
   for (const record of shown) {
     const row = rowOf.get(record["id"] as string);
     if (row === undefined) continue;
-    const owner = ownerOf.get(row.feature_id)!;
+    const owner = ownerOf.get(row.feature_id);
+    if (owner === undefined) continue;
     const fused = isFusedSourceId(row.source_id);
     let componentKey = row.component_key ?? undefined;
     if (q.canonical && !fused && componentKey !== undefined) {
@@ -219,7 +225,7 @@ export async function latestOfFeatures(
     groups.set(key, group);
   }
   for (const group of groups.values()) {
-    out.get(group.owner)!.push(...(group.fused ? [group.fused] : group.members));
+    out.get(group.owner)?.push(...(group.fused ? [group.fused] : group.members));
   }
   return out;
 }
@@ -313,6 +319,9 @@ export async function offersOfFeatures(
       ORDER BY o.id`,
     params,
   );
-  for (const row of rows) out.get(ownerOf.get(row.subject_id)!)!.push(row.record);
+  for (const row of rows) {
+    const owner = ownerOf.get(row.subject_id);
+    if (owner !== undefined) out.get(owner)?.push(row.record);
+  }
   return out;
 }

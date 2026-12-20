@@ -117,7 +117,8 @@ export async function issueToken(
       WHERE token_quota.issued < ${cap}
     RETURNING issued
   `;
-  if (quotaRows.length === 0 || quotaRows[0]!.issued > cap) {
+  const quotaRow = quotaRows[0];
+  if (quotaRow === undefined || quotaRow.issued > cap) {
     log.info({ purpose, epoch, outcome: "over-quota" }, "token issuance refused");
     return { issued: false, reason: "over-quota" };
   }

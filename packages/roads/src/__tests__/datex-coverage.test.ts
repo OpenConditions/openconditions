@@ -230,10 +230,7 @@ describe.each(VERSIONS)("DATEX II $label situation records", ({ version, label, 
         });
         const check = expected[validityStatus];
         return (
-          skipped.unknown_value === undefined &&
-          event !== undefined &&
-          check !== undefined &&
-          check(event)
+          skipped.unknown_value === undefined && event !== undefined && check?.(event) === true
         );
       },
       unsupported:

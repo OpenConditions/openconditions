@@ -131,7 +131,7 @@ function geonamesExternalFromAreas(
     const url = a?.url;
     if (typeof url !== "string") continue;
     const match = url.match(/(?:^|\/\/)(?:www\.)?geonames\.org\/(\d+)/i);
-    if (match) return { system: "geonames", code: match[1]! };
+    if (match?.[1]) return { system: "geonames", code: match[1] };
   }
   return undefined;
 }
@@ -347,8 +347,8 @@ export function parseOpen511(json: string | Buffer | object, src: SourceDescript
 
       const roads = parseRoads(ev.roads);
       const milepostFrom = milepostFromLinearReference(extensionFields);
-      if (milepostFrom != null && roads.length > 0) {
-        roads[0]!.milepostFrom = milepostFrom;
+      if (milepostFrom != null && roads[0]) {
+        roads[0].milepostFrom = milepostFrom;
       }
 
       const hasHeadline = typeof ev.headline === "string" && !!ev.headline;

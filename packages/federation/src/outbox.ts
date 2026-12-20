@@ -86,8 +86,8 @@ const MAX_TXID = 18446744073709551615n;
 export function decodeOutboxCursor(value: string): OutboxCursor | null {
   const match = /^(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,15})$/.exec(value);
   if (match === null) return null;
-  const txid = match[1]!;
-  if (BigInt(txid) > MAX_TXID) return null;
+  const txid = match[1];
+  if (txid === undefined || BigInt(txid) > MAX_TXID) return null;
   const seq = Number(match[2]);
   if (!Number.isSafeInteger(seq)) return null;
   return { txid, seq };

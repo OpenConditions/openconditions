@@ -40,11 +40,14 @@ const shardSchema = z.object({
 /** Inventory only. A complete mirror pass establishes no national census or live states. */
 export function parsePun(feed: ChargingCatalogFeed, payloads: FeedPayloads, ctx: ParseContext) {
   const bodies = payloads["main"] ?? [];
-  if (bodies.length < 3) throw Error("PUN requires a complete acquired generation");
-  const manifest = punManifest(bodies[0]!);
+  const firstBody = bodies[0];
+  const lastBody = bodies.at(-1);
+  if (bodies.length < 3 || firstBody === undefined || lastBody === undefined)
+    throw Error("PUN requires a complete acquired generation");
+  const manifest = punManifest(firstBody);
   if (
     bodies.length !== manifest.files.length + 2 ||
-    JSON.stringify(manifest) !== JSON.stringify(punManifest(bodies.at(-1)!))
+    JSON.stringify(manifest) !== JSON.stringify(punManifest(lastBody))
   )
     throw Error("PUN incomplete/mixed generation");
   const rows = new Map<
@@ -54,7 +57,8 @@ export function parsePun(feed: ChargingCatalogFeed, payloads: FeedPayloads, ctx:
   let generation: string | undefined;
   let snapshot: string | undefined;
   for (const [index, file] of manifest.files.entries()) {
-    const body = bodies[index + 1]!;
+    const body = bodies[index + 1];
+    if (body === undefined) throw Error("PUN incomplete/mixed generation");
     checkPunShard(body, file);
     const shard = shardSchema.parse(JSON.parse(body.toString()));
     if (

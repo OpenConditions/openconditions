@@ -8,7 +8,7 @@ export function acquisitionBudget(
   let requests = 0;
   let bytes = 0;
   const stop = (reason: unknown) => controller.abort(reason);
-  const cancel = () => stop(parent!.reason);
+  const cancel = () => stop(parent?.reason);
   parent?.addEventListener("abort", cancel, { once: true });
   if (parent?.aborted) cancel();
   const timer = setTimeout(

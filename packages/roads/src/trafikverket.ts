@@ -94,7 +94,11 @@ const WKT_GEOMETRY =
 function parseWktBody(body: string): Nested[] | null {
   let i = 0;
   const skip = () => {
-    while (i < body.length && /\s/.test(body[i]!)) i++;
+    while (i < body.length) {
+      const ch = body[i];
+      if (ch === undefined || !/\s/.test(ch)) break;
+      i++;
+    }
   };
   const coordinate = (): Position | null => {
     const m = WKT_COORDINATE.exec(body.slice(i));
@@ -145,13 +149,15 @@ const lines = (parts: Nested[]): Position[][] | null => {
 function wktToGeometry(wkt: string | undefined): Geometry | null {
   if (typeof wkt !== "string") return null;
   const m = WKT_GEOMETRY.exec(wkt);
-  if (!m) return null;
-  const body = parseWktBody(m[2]!);
+  if (!m?.[1] || !m[2]) return null;
+  const body = parseWktBody(m[2]);
   if (!body) return null;
-  switch (m[1]!.toUpperCase()) {
+  switch (m[1].toUpperCase()) {
     case "POINT": {
       const pts = positions(body);
-      return pts?.length === 1 ? { type: "Point", coordinates: pts[0]! } : null;
+      return pts?.length === 1 && pts[0] !== undefined
+        ? { type: "Point", coordinates: pts[0] }
+        : null;
     }
     case "LINESTRING": {
       const pts = positions(body);
@@ -159,9 +165,10 @@ function wktToGeometry(wkt: string | undefined): Geometry | null {
     }
     case "MULTILINESTRING": {
       const parts = lines(body)?.filter((p) => p.length >= 2);
-      if (!parts || parts.length === 0) return null;
+      const firstPart = parts?.[0];
+      if (!parts || !firstPart) return null;
       return parts.length === 1
-        ? { type: "LineString", coordinates: parts[0]! }
+        ? { type: "LineString", coordinates: firstPart }
         : { type: "MultiLineString", coordinates: parts };
     }
     case "POLYGON": {
@@ -261,6 +268,7 @@ export function parseTrafikverket(
         const message = text(dev.Message);
         const roadName = text(dev.RoadName);
         const roadNumber = text(dev.RoadNumber);
+        const roadLabel = roadName ?? roadNumber;
         const severity = severityOf(dev.SeverityCode);
         const updated =
           toIsoTimestamp(dev.VersionTime, src.timeZone) ??
@@ -292,10 +300,7 @@ export function parseTrafikverket(
           severitySource: severity === "unknown" ? "derived" : "declared",
           status: suspended ? "inactive" : "active",
           geometry,
-          roads:
-            roadName || roadNumber
-              ? [{ name: (roadName ?? roadNumber)!, ...(roadNumber ? { ref: roadNumber } : {}) }]
-              : [],
+          roads: roadLabel ? [{ name: roadLabel, ...(roadNumber ? { ref: roadNumber } : {}) }] : [],
           ...(dev.AffectedDirectionValue === "BothDirections" ? { direction: "both" } : {}),
           headline: header ?? message ?? text(dev.MessageCode) ?? (rawType || type),
           description: message,

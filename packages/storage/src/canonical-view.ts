@@ -162,7 +162,8 @@ export async function relinkFeatures(
   // a second). Analysing first lets it walk the spatial index.
   if (linkable.length >= ANALYZE_ABOVE) await analyzeFeatures(tx);
   for (const kind of new Set(linkable.map((f) => f.kind))) {
-    const rules = registry.kind("feature", kind)!.linking!;
+    const rules = registry.kind("feature", kind)?.linking;
+    if (rules === undefined) continue;
     const own = linkable.filter((f) => f.kind === kind);
     const pairs = await candidatePairs(tx, kind, own, rules);
     const known = new Map(own.map((f) => [f.id, f]));
@@ -240,7 +241,10 @@ export async function relinkFeatures(
     components: canonicalComponents(
       registry,
       cluster,
-      cluster.memberIds.map((id) => byId.get(id)!.record as unknown as ComponentHolder),
+      cluster.memberIds.flatMap((id) => {
+        const member = byId.get(id);
+        return member === undefined ? [] : [member.record as unknown as ComponentHolder];
+      }),
     ),
   }));
   // The clusters being replaced: every one holding a feature reconsidered now.
@@ -276,7 +280,8 @@ export async function relinkFeatures(
   const now = new Map(rows.map((r) => [r.cluster.canonicalFeatureId, r]));
   result.canonicalIds = [...now.keys()];
   for (const { cluster } of rows) {
-    result.kindOf.set(cluster.canonicalFeatureId, byId.get(cluster.survivorId)!.kind);
+    const survivor = byId.get(cluster.survivorId);
+    if (survivor !== undefined) result.kindOf.set(cluster.canonicalFeatureId, survivor.kind);
   }
   const vanished = replaced.filter((r) => !now.has(r.canonical_feature_id));
   result.vanished = vanished.map((r) => r.canonical_feature_id);
@@ -450,7 +455,8 @@ export async function rekeyCrowdSeries(
 
   const drop: string[] = [];
   for (const s of series) {
-    const was = old.get(s.feature_id)!;
+    const was = old.get(s.feature_id);
+    if (was === undefined) continue;
     const rank = (featureId: string) => (featureId === was.survivorId ? 0 : 1);
     let target: CanonicalRow | undefined;
     let componentKey: string | undefined;
@@ -497,7 +503,8 @@ export async function rekeyCrowdSeries(
       drop.push(s.series_id);
       continue;
     }
-    const property = registry.property(key.property)!;
+    const property = registry.property(key.property);
+    if (property === undefined) continue;
     const row = seriesRowOf(
       { ...record, sinceAt: s.since_at.toISOString() },
       property,
@@ -621,7 +628,10 @@ export async function updateCanonicalView(
   const fusableKinds = fusableFeatureKinds(registry);
   const scopes: FusedScope[] = [
     ...relinked.canonicalIds
-      .filter((id) => fusableKinds.has(relinked.kindOf.get(id)!))
+      .filter((id) => {
+        const kind = relinked.kindOf.get(id);
+        return kind !== undefined && fusableKinds.has(kind);
+      })
       .map((featureId) => ({ featureId })),
     ...moved.map((m) => ({ featureId: m.feature_id, properties: [m.property] })),
     ...(touch.ended ?? []),

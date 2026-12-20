@@ -182,24 +182,27 @@ export async function deliverWebhook(
 
   let httpStatus: number | undefined;
   let retryAfter: string | null = null;
-  try {
-    const signed = await signMessage({
-      method: "POST",
-      url: subscription.inboxUrl!,
-      headers: { "content-type": FEDERATION_JSON },
-      body,
-      keyId: opts.signingKey.keyId,
-      privateKey: opts.signingKey.privateKey,
-    });
-    const res = await opts.fetchImpl(subscription.inboxUrl!, {
-      method: "POST",
-      headers: signed.headers,
-      body,
-    });
-    httpStatus = res.status;
-    retryAfter = res.headers.get("retry-after");
-  } catch {
-    httpStatus = undefined;
+  const inboxUrl = subscription.inboxUrl;
+  if (inboxUrl !== null) {
+    try {
+      const signed = await signMessage({
+        method: "POST",
+        url: inboxUrl,
+        headers: { "content-type": FEDERATION_JSON },
+        body,
+        keyId: opts.signingKey.keyId,
+        privateKey: opts.signingKey.privateKey,
+      });
+      const res = await opts.fetchImpl(inboxUrl, {
+        method: "POST",
+        headers: signed.headers,
+        body,
+      });
+      httpStatus = res.status;
+      retryAfter = res.headers.get("retry-after");
+    } catch {
+      httpStatus = undefined;
+    }
   }
 
   // An inbox over its rate, or not yet sure of this instance, asks to come
@@ -313,7 +316,7 @@ export async function runWebhookDeliveryCycle(
         expires_at: Date;
       }[]
     >`SELECT * FROM conditions.federation_subscription WHERE id = ${id} AND expires_at > ${at}`;
-    if (!row || row.delivery_mode !== "webhook" || row.status !== "active") continue;
+    if (row?.delivery_mode !== "webhook" || row.status !== "active") continue;
     if ((backoff?.get(row.id) ?? 0) > nowMs) continue;
     const floor = floorFor?.(row.peer_id);
     if (floor === null || (await isPeerBlocked(sql, row.peer_id))) continue;

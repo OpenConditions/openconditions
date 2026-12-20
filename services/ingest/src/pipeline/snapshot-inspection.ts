@@ -101,6 +101,16 @@ export function inspectSnapshotCompleteness(
     };
   }
   if (contract.recordElement) {
+    const rootElement = contract.rootElement;
+    const publicationElement = contract.publicationElement;
+    if (!rootElement) {
+      throw new Error("snapshot completeness: expected XML root element");
+    }
+    if (!publicationElement) {
+      throw new Error(
+        `snapshot completeness: expected ${contract.publicationType} publication element`,
+      );
+    }
     let inputRecords = 0;
     for (const buffer of buffers) {
       const document = parseXmlDocument(buffer, {
@@ -108,21 +118,21 @@ export function inspectSnapshotCompleteness(
         validate: true,
         isArray: () => false,
       });
-      const roots = findXmlElements(document, contract.rootElement!);
+      const roots = findXmlElements(document, rootElement);
       if (roots.length === 0) {
-        throw new Error(`snapshot completeness: expected XML ${contract.rootElement} element`);
+        throw new Error(`snapshot completeness: expected XML ${rootElement} element`);
       }
       // DATEX II v3 has no wrapper: the root element is the publication.
       const candidates =
-        contract.publicationElement === contract.rootElement
+        publicationElement === rootElement
           ? roots
-          : roots.flatMap((root) => findXmlElements(root, contract.publicationElement!));
+          : roots.flatMap((root) => findXmlElements(root, publicationElement));
       const publications = candidates.filter(
         (publication) => xmlPublicationType(publication) === contract.publicationType,
       );
       if (publications.length === 0) {
         throw new Error(
-          `snapshot completeness: expected ${contract.publicationType} ${contract.publicationElement}`,
+          `snapshot completeness: expected ${contract.publicationType} ${publicationElement}`,
         );
       }
       for (const publication of publications) {

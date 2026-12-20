@@ -20,16 +20,16 @@ export interface RollupResult {
 
 /** The properties a period rolls up, and the histogram bin width of those that keep one. */
 function rolledUp(registry: Registry, period: RollupPeriod) {
-  return registry
-    .properties()
-    .filter((p) => p.retention?.rollup?.period === period)
-    .map((p) => {
-      const rollup = p.retention!.rollup!;
-      return {
+  return registry.properties().flatMap((p) => {
+    const rollup = p.retention?.rollup;
+    if (rollup?.period !== period) return [];
+    return [
+      {
         property: p.code,
         bin_width: "histogram" in rollup ? rollup.histogram.binWidth : null,
-      };
-    });
+      },
+    ];
+  });
 }
 
 const floorTo = (t: number, step: number) => Math.floor(t / step) * step;

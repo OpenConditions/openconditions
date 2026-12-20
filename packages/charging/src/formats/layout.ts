@@ -73,7 +73,8 @@ function restrictionsOf(
     }
   }
   return items.flatMap((item) => {
-    if (Object.hasOwn(rule.map, item)) return [rule.map[item]!];
+    const mapped = Object.hasOwn(rule.map, item) ? rule.map[item] : undefined;
+    if (mapped !== undefined) return [mapped];
     if (!(rule.ignore ?? []).includes(item)) unknown();
     return [];
   });
@@ -370,8 +371,8 @@ function completionDay(value: string): string | undefined {
   let day: number | undefined;
   if (numeric !== null) {
     [day, month, year] = [Number(numeric[1]), Number(numeric[2]), Number(numeric[3])];
-  } else if (named !== null && MONTHS.includes(named[2]!)) {
-    month = MONTHS.indexOf(named[2]!) + 1;
+  } else if (named?.[2] !== undefined && MONTHS.includes(named[2])) {
+    month = MONTHS.indexOf(named[2]) + 1;
     year = Number(named[3]);
     day = named[1] === undefined ? undefined : Number(named[1]);
   } else return undefined;
@@ -411,9 +412,7 @@ function siteInput(
     text: text(f, mapping.address.text),
   };
   const roundTheClock = mapping.twentyFourSeven;
-  const allDay =
-    roundTheClock !== undefined &&
-    roundTheClock.values.includes(text(f, roundTheClock.field) ?? "\u0000");
+  const allDay = roundTheClock?.values.includes(text(f, roundTheClock?.field) ?? "\u0000") === true;
   return defined({
     stationId,
     point,

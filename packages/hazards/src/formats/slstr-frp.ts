@@ -58,7 +58,7 @@ function readHeader(
 function metadata(lines: readonly string[], name: string): string | undefined {
   for (const line of lines) {
     const m = /^#\s*([\w.]+)\s*=\s*(.*)$/.exec(line.trim());
-    if (m?.[1] === name) return m[2]!.trim() || undefined;
+    if (m?.[1] === name) return m[2]?.trim() || undefined;
   }
   return undefined;
 }

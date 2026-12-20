@@ -66,20 +66,18 @@ export function buildReleaseManifest(config: ReleaseManifestConfig): ReleaseMani
     }
   }
   const seenIds = new Set<string>();
-  for (let i = 0; i < sorted.length; i++) {
-    const w = sorted[i]!;
+  let prev: (typeof sorted)[number] | undefined;
+  for (const w of sorted) {
     if (seenIds.has(w.windowId)) {
       throw new OverlappingWindowError(`duplicate window id "${w.windowId}"`);
     }
     seenIds.add(w.windowId);
-    if (i > 0) {
-      const prev = sorted[i - 1]!;
-      if (w.startMs < prev.endMs) {
-        throw new OverlappingWindowError(
-          `window "${w.windowId}" (start ${w.startMs}) overlaps "${prev.windowId}" (end ${prev.endMs})`,
-        );
-      }
+    if (prev !== undefined && w.startMs < prev.endMs) {
+      throw new OverlappingWindowError(
+        `window "${w.windowId}" (start ${w.startMs}) overlaps "${prev.windowId}" (end ${prev.endMs})`,
+      );
     }
+    prev = w;
   }
   const segmentIds = [...config.segmentIds].sort();
   if (segmentIds.length === 0) {

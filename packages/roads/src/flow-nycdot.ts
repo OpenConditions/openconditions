@@ -21,7 +21,9 @@ function parseLinkPoints(raw: unknown): LineString | null {
   const coords: [number, number][] = [];
   for (const pair of raw.trim().split(/\s+/)) {
     const [lat, lon] = pair.split(",").map(Number);
-    if (Number.isFinite(lat) && Number.isFinite(lon)) coords.push([lon!, lat!]);
+    if (lat !== undefined && lon !== undefined && Number.isFinite(lat) && Number.isFinite(lon)) {
+      coords.push([lon, lat]);
+    }
   }
   return coords.length >= 2 ? { type: "LineString", coordinates: coords } : null;
 }

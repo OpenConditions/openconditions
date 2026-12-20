@@ -92,8 +92,10 @@ function pageClock(port: CbpPort): { date: string; time: string } | undefined {
   const date = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text(port.date) ?? "");
   const time = /^(\d{2}):(\d{2}):(\d{2})$/.exec(text(port.time) ?? "");
   if (date === null || time === null) return undefined;
+  const [, month, day, year] = date;
+  if (month === undefined || day === undefined || year === undefined) return undefined;
   return {
-    date: `${date[3]}-${date[1]!.padStart(2, "0")}-${date[2]!.padStart(2, "0")}`,
+    date: `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`,
     time: time[0],
   };
 }
@@ -107,8 +109,9 @@ function updateClock(value: unknown): string | undefined {
   if (m === null) return undefined;
   if (m[4] !== undefined) return /^(midnight|medianoche)$/i.test(m[4]) ? "00:00" : "12:00";
   const hour = Number(m[1]);
-  if (hour < 1 || hour > 12) return undefined;
-  return clock(hour, Number(m[2]), m[3]!.toLowerCase() as "am" | "pm");
+  const half = m[3]?.toLowerCase();
+  if (hour < 1 || hour > 12 || (half !== "am" && half !== "pm")) return undefined;
+  return clock(hour, Number(m[2]), half);
 }
 
 /**
@@ -125,9 +128,17 @@ export function cbpOpeningHours(
   }
   const m = /^(\d{1,2}) (am|pm)-(?:(\d{1,2}) (am|pm)|(midnight|medianoche))$/i.exec(hours);
   if (m === null) return undefined;
-  const open = clock(Number(m[1]), 0, m[2]!.toLowerCase() as "am" | "pm");
-  const close =
-    m[5] !== undefined ? "24:00" : clock(Number(m[3]), 0, m[4]!.toLowerCase() as "am" | "pm");
+  const openHalf = m[2]?.toLowerCase();
+  if (openHalf !== "am" && openHalf !== "pm") return undefined;
+  const open = clock(Number(m[1]), 0, openHalf);
+  let close: string;
+  if (m[5] !== undefined) {
+    close = "24:00";
+  } else {
+    const closeHalf = m[4]?.toLowerCase();
+    if (closeHalf !== "am" && closeHalf !== "pm") return undefined;
+    close = clock(Number(m[3]), 0, closeHalf);
+  }
   return { osm: `${open}-${close}`, timezone: zone };
 }
 
@@ -338,7 +349,9 @@ export function parseCbp(feed: BorderFeed, payloads: FeedPayloads, ctx: ParseCon
     out.features.push(feature);
     const stated = text(port.port_status)?.toLowerCase();
     const portState =
-      stated !== undefined && Object.hasOwn(PORT_STATES, stated) ? PORT_STATES[stated]! : "unknown";
+      (stated !== undefined && Object.hasOwn(PORT_STATES, stated)
+        ? PORT_STATES[stated]
+        : undefined) ?? "unknown";
     if (stated !== undefined && portState === "unknown") unread++;
     recordSkipped(feed.id, "unknown_value", unread);
     out.observations.push(openStatusDraft(feature, portState, undated));

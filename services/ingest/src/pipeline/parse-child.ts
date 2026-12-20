@@ -14,7 +14,10 @@ import { inspectSnapshotCompleteness, type SnapshotInspection } from "./snapshot
  */
 const RECORDS_PER_MESSAGE = 2000;
 
-const post = (message: ChildMessage) => process.send!(message);
+const post = (message: ChildMessage) => {
+  if (process.send === undefined) throw new Error("parse-child: missing IPC channel");
+  process.send(message);
+};
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 process.on("message", (task: ParseTask) => {

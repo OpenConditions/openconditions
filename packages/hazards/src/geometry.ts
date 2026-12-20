@@ -20,11 +20,18 @@ function simplifyLine(line: readonly Position[], tolerance: number): Position[] 
   keep[line.length - 1] = true;
   const stack: [number, number][] = [[0, line.length - 1]];
   while (stack.length > 0) {
-    const [from, to] = stack.pop()!;
+    const range = stack.pop();
+    if (range === undefined) break;
+    const [from, to] = range;
+    const start = line[from];
+    const end = line[to];
+    if (start === undefined || end === undefined) continue;
     let farthest = -1;
     let distance = tolerance;
     for (let i = from + 1; i < to; i++) {
-      const d = segmentDistance(line[i]!, line[from]!, line[to]!);
+      const pt = line[i];
+      if (pt === undefined) continue;
+      const d = segmentDistance(pt, start, end);
       if (d > distance) {
         distance = d;
         farthest = i;
@@ -44,12 +51,16 @@ function simplifyLine(line: readonly Position[], tolerance: number): Position[] 
  * the first, so both halves have two fixed ends.
  */
 function simplifyRing(ring: readonly Position[], tolerance: number): Position[] | null {
-  if (ring.length < 4) return null;
-  const first = ring[0]!;
+  const first = ring[0];
+  if (ring.length < 4 || first === undefined) return null;
+  const fx = first[0] ?? 0;
+  const fy = first[1] ?? 0;
   let cut = 0;
   let farthest = -1;
   for (let i = 1; i < ring.length - 1; i++) {
-    const d = Math.hypot(ring[i]![0]! - first[0]!, ring[i]![1]! - first[1]!);
+    const pt = ring[i];
+    if (pt === undefined) continue;
+    const d = Math.hypot((pt[0] ?? 0) - fx, (pt[1] ?? 0) - fy);
     if (d > farthest) {
       farthest = d;
       cut = i;
@@ -129,8 +140,9 @@ function polygonsOf(geometry: Geometry): Position[][][] {
  */
 export function unionPolygons(geometries: readonly Geometry[]): Polygon | MultiPolygon | null {
   const polygons = geometries.flatMap(polygonsOf);
-  if (polygons.length === 0) return null;
-  if (polygons.length === 1) return { type: "Polygon", coordinates: polygons[0]! };
+  const [first] = polygons;
+  if (first === undefined) return null;
+  if (polygons.length === 1) return { type: "Polygon", coordinates: first };
   return { type: "MultiPolygon", coordinates: polygons };
 }
 
@@ -149,33 +161,39 @@ function ringCentroid(ring: readonly Position[]): { area: number; x: number; y: 
   }
   if (area === 0) {
     const n = Math.max(1, ring.length - 1);
-    const mean = (k: 0 | 1) => ring.slice(0, n).reduce((s, p) => s + p[k]!, 0) / n;
+    const mean = (k: 0 | 1) => ring.slice(0, n).reduce((s, p) => s + (p[k] ?? 0), 0) / n;
     return { area, x: mean(0), y: mean(1) };
   }
   return { area, x: cx / (3 * area), y: cy / (3 * area) };
 }
 
 /** Ray casting: whether a point lies inside a ring. */
-export function pointInRing([x, y]: Position, ring: readonly Position[]): boolean {
+export function pointInRing(point: Position, ring: readonly Position[]): boolean {
+  const [x, y] = point;
+  if (x === undefined || y === undefined) return false;
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [xi, yi] = ring[i] as [number, number];
     const [xj, yj] = ring[j] as [number, number];
-    const crosses = yi! > y! !== yj! > y!;
-    if (crosses && x! < ((xj - xi) * (y! - yi)) / (yj - yi) + xi) inside = !inside;
+    const crosses = yi > y !== yj > y;
+    if (crosses && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
   }
   return inside;
 }
 
-const inPolygon = (p: Position, rings: readonly Position[][]) =>
-  pointInRing(p, rings[0]!) && !rings.slice(1).some((h) => pointInRing(p, h));
+const inPolygon = (p: Position, rings: readonly Position[][]) => {
+  const [outer, ...holes] = rings;
+  return outer !== undefined && pointInRing(p, outer) && !holes.some((h) => pointInRing(p, h));
+};
 
 /**
  * A point inside a polygon: its centroid when that lies inside, else the
  * middle of the widest span a horizontal line through the centroid cuts.
  */
-function pointOnPolygon(rings: readonly Position[][]): Position {
-  const c = ringCentroid(rings[0]!);
+function pointOnPolygon(rings: readonly Position[][]): Position | undefined {
+  const outer = rings[0];
+  if (outer === undefined) return undefined;
+  const c = ringCentroid(outer);
   if (inPolygon([c.x, c.y], rings)) return [c.x, c.y];
   const xs: number[] = [];
   for (const ring of rings) {
@@ -186,12 +204,14 @@ function pointOnPolygon(rings: readonly Position[][]): Position {
     }
   }
   xs.sort((a, b) => a - b);
-  let best: Position = rings[0]![0]!;
+  let best: Position | undefined = outer[0];
   let width = -1;
   for (let i = 0; i + 1 < xs.length; i += 2) {
-    if (xs[i + 1]! - xs[i]! > width) {
-      width = xs[i + 1]! - xs[i]!;
-      best = [(xs[i]! + xs[i + 1]!) / 2, c.y];
+    const left = xs[i];
+    const right = xs[i + 1];
+    if (left !== undefined && right !== undefined && right - left > width) {
+      width = right - left;
+      best = [(left + right) / 2, c.y];
     }
   }
   return best;
@@ -203,8 +223,13 @@ function pointOnPolygon(rings: readonly Position[][]): Position {
  * Null for an empty geometry.
  */
 export function representativePoint(geometry: Geometry): Point | null {
-  const at = (p: Position | undefined): Point | null =>
-    p === undefined ? null : { type: "Point", coordinates: [p[0]!, p[1]!] };
+  const at = (p: Position | undefined): Point | null => {
+    if (p === undefined) return null;
+    const [lon, lat] = p;
+    return lon === undefined || lat === undefined
+      ? null
+      : { type: "Point", coordinates: [lon, lat] };
+  };
   switch (geometry.type) {
     case "Point":
       return at(geometry.coordinates);
@@ -218,12 +243,18 @@ export function representativePoint(geometry: Geometry): Point | null {
     }
     case "Polygon":
     case "MultiPolygon": {
-      const polygons = polygonsOf(geometry).filter((p) => (p[0]?.length ?? 0) >= 4);
-      if (polygons.length === 0) return null;
-      const largest = polygons.reduce((a, b) =>
-        Math.abs(ringCentroid(b[0]!).area) > Math.abs(ringCentroid(a[0]!).area) ? b : a,
+      const polygons = polygonsOf(geometry).flatMap((p) => {
+        const outer = p[0];
+        return outer !== undefined && outer.length >= 4 ? [{ rings: p, outer }] : [];
+      });
+      const [first, ...rest] = polygons;
+      if (first === undefined) return null;
+      const largest = rest.reduce(
+        (a, b) =>
+          Math.abs(ringCentroid(b.outer).area) > Math.abs(ringCentroid(a.outer).area) ? b : a,
+        first,
       );
-      return at(pointOnPolygon(largest));
+      return at(pointOnPolygon(largest.rings));
     }
     case "GeometryCollection": {
       const polygonal = geometry.geometries.find(
@@ -236,7 +267,7 @@ export function representativePoint(geometry: Geometry): Point | null {
 }
 
 /** Whether a value is a position in range: finite longitude −180..180 and latitude −90..90. */
-const inRange = (p: unknown): p is Position =>
+const inRange = (p: unknown): p is [number, number, ...number[]] =>
   Array.isArray(p) &&
   p.length >= 2 &&
   typeof p[0] === "number" &&
@@ -286,7 +317,7 @@ export function pointGeometry(value: unknown): Point | null {
   if (typeof value !== "object" || value === null) return null;
   const { type, coordinates } = value as { type?: unknown; coordinates?: unknown };
   return type === "Point" && inRange(coordinates)
-    ? { type, coordinates: [coordinates[0]!, coordinates[1]!] }
+    ? { type, coordinates: [coordinates[0], coordinates[1]] }
     : null;
 }
 
