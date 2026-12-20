@@ -174,6 +174,8 @@ Each instance keeps a journal of changes to its own records. Each entry has a cu
 
 A page serves only settled entries: an entry is served only once no transaction that could still add an entry ordered before it is open, so a page never contains an entry that an entry published later could precede, and a cursor never has to move back. While a write transaction stays open anywhere on the publisher's database server, entries committed after it began wait. The publisher logs a warning while that lasts longer than its `convergenceBound`, and `GET /status/journal` answers `{ "epoch", "heldSince", "lagSec" }`: when the oldest entry still held back was journalled (null when none is) and how many seconds ago.
 
+Filter changes apply forward only. The subscriber keeps one pull cursor per peer across changes to its configured filter. Widening the filter does not replay entries at or before that cursor, including records that another subscription already caused the publisher to journal.
+
 Every page has a `highWaterMark`: the cursor of the last entry the publisher read for the page, whether or not the subscriber's filter kept it, or the requested cursor when nothing new is settled; a page that says `beyondWindow` may move it further (§6). A subscriber stores it and sends it as `after` next time.
 
 ### Epochs
@@ -361,7 +363,9 @@ Validation (`422` with `{ "error", "code" }`):
 
 A peer holds at most one `pull` subscription and one `webhook` per inbox URL; a second is answered `409` with `{ "error", "existingId" }`, naming the one held, which the peer patches instead. `sse` subscriptions are not limited. Other answers: `400` for a body that is not a JSON object, `404` for a subscription that does not exist or whose lease ran out, `403` for one of another peer.
 
-A `PATCH` merges the fields given with the stored ones and validates the result. It also sets `status` back to `active` and `pushFailures` to 0, which resumes a push the publisher disabled where it stalled.
+A `PATCH` merges the fields given with the stored ones and validates the result. It also sets `status` back to `active` and `pushFailures` to 0, which resumes a push the publisher disabled where it stalled. A filter edit applies forward from the existing push cursor. It does not replay skipped entries.
+
+For current situations, features and offers after widening a filter, the reference subscriber can include the desired records in its pull filter and run `node dist/admin.js reconcile <instanceId>` after its first pull. The comparison (§6) runs at the live tail and excludes observations. It does not reconstruct historical changes.
 
 Leases: a subscription lasts 30 days (`expiresAt`) and every accepted `PATCH` renews it for 30 days from then, a `PATCH` with an empty body included. An expired lease returns `404`, disappears from listings and no longer counts against the one-per-target rule. It stops driving push, capture, liveness and journal seeding at expiry, independently of cleanup. The publisher still journals deletes and rights revocations for already journalled records. The reference subscriber checks its subscriptions hourly: it creates a missing one, patches one that differs from what it wants or whose push was disabled, and patches a matching one when 15 days or less of its `expiresAt` remain, or when `expiresAt` is missing or unreadable.
 

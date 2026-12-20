@@ -340,6 +340,10 @@ A peer record with `subscribe` makes this instance a subscriber of that peer:
 }
 ```
 
+Edits to `subscribe.filter` and `pull.filter` apply forward only. The publisher keeps the push cursor on `PATCH`, and the subscriber keeps one pull cursor per peer. Both can already have passed entries the old filter excluded. Widening a filter does not replay those entries.
+
+To pick up unchanged situations, features and offers, include them in `pull.filter` and let the service pull that peer at least once. Then run `node dist/admin.js reconcile <instanceId>` in the subscriber’s federation container. The comparison runs when the pull catches up and uses the current pull filter. It covers current record state only. It excludes observations and cannot recover skipped history.
+
 At boot and hourly after, the service verifies each peer's actor document
 against its pin (a run in which a peer could not be reached or a subscription
 not kept is tried again after a minute, then after twice as long each time up
@@ -360,6 +364,8 @@ Both operators must pin each other: a peer accepts a subscription only from an
 instance it pinned, and this instance's inbox accepts a push only from one.
 Removing `subscribe` leaves the subscription at the peer; the peer's operator,
 or a signed `DELETE /peer/subscriptions/<id>`, ends it.
+
+A `PATCH` that changes a subscription filter affects future delivery from the saved cursor. To compare current records after widening the filter, follow the pull and reconciliation steps above.
 
 A subscription is a lease of 30 days (`expiresAt` in every subscription answer), and every accepted `PATCH` renews it, one that changes nothing included. The hourly upkeep patches a matching subscription once 15 days or less of its lease remain, so an instance that runs keeps its subscriptions without anyone noticing. When the lease expires, the publisher stops pushing and listing the subscription. Ingest stops journalling new changes for it even if the federation service is stopped. The service removes expired subscriptions at startup and hourly. Deletes and rights revocations still reach the journal for records already shared. An instance that was away longer than the lease finds no subscription at the peer on its return: its upkeep subscribes again, the peer's journal seed journals what the new subscription wants, and a pull that was away longer than its window starts from the peer's archive.
 
