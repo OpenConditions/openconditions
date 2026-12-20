@@ -421,11 +421,6 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
                 minLength: 1,
                 description: "RFC 7638 thumbprint of `pubJwk`.",
               },
-              accountAgeDays: {
-                type: "number",
-                description:
-                  "Deprecated and ignored by trust computation; tenure is derived server-side from first enrollment.",
-              },
               attestation: {
                 type: "object",
                 required: ["kind", "blob"],
