@@ -260,6 +260,7 @@ describe("service manifests on OpenMapX's config model", () => {
     expect(requestsOf("federation")?.database?.roles).toEqual([
       { name: "openconditions_federation", privileges: ["use-schema:conditions"] },
     ]);
+    expect(manifest("contributions-api")).not.toHaveProperty("ownsSchema");
     expect(manifest("federation")).not.toHaveProperty("ownsSchema");
     expect(requestsOf("contributions-api")?.database?.roles).toEqual([
       { name: "openconditions_contributions", privileges: ["use-schema:conditions"] },
@@ -512,6 +513,31 @@ describe("service manifests on OpenMapX's config model", () => {
       ["openconditions-ingest-heavy", true, undefined],
       ["openconditions-federation", true, undefined],
     ]);
+  });
+
+  test.each(["contributions-api", "federation", "ingest-heavy"])(
+    "%s requires healthy primary ingest when selected",
+    (dir) => {
+      expect(manifest(dir).container.dependsOn).toEqual([
+        { service: "postgis", condition: "service_healthy" },
+        { service: "openconditions-ingest", condition: "service_healthy" },
+      ]);
+    },
+  );
+
+  test("skipping primary alone conflicts with defaults, skipping both allows remote-only", () => {
+    const primary = manifest("ingest").id;
+    const contributions = manifest("contributions-api").id;
+    const selected = (...skip: string[]) =>
+      extension.services
+        .filter((s) => !s.optional || (s.default === "on" && !skip.includes(s.service)))
+        .map((s) => s.service);
+    expect(selected()).toEqual([primary, contributions]);
+    expect(selected(primary)).toEqual([contributions]);
+    expect(manifest("contributions-api").container.dependsOn?.map((d) => d.service)).toContain(
+      primary,
+    );
+    expect(selected(primary, contributions)).toEqual([]);
   });
 
   test("every config target names a declared setting", () => {
