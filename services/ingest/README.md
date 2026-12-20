@@ -253,11 +253,19 @@ the primary has. To undo:
    `OPENCONDITIONS_INGEST_FEEDS_EXCLUDE` and start the primary again.
 2. Remove the feeds process's volume (`openmapx-openconditions-ingest-heavy-data`),
    which deletes the payloads it archived; nothing else would evict them.
-3. In the primary's container, run `raw forget-missing` to count the index rows
-   whose blob went with the volume, then `raw forget-missing --apply` to mark
-   them evicted. Name feeds (`raw forget-missing nl-ndw-flow --apply`) to limit
-   it to them. It refuses to run in a feeds process, and leaves any feed a live
-   feeds process still polls, as that one's blobs lie in its own archive.
+3. In the primary container, preview the missing payloads for the retired feeds. Replace `nl-ndw-flow` with their space-separated IDs.
+
+   ```sh
+   node dist/raw.js forget-missing nl-ndw-flow
+   ```
+
+4. Check the counts and confirm that you intentionally retired the volume. If the archive is temporarily unavailable, restore access first. Only after confirming the loss, mark those payloads evicted.
+
+   ```sh
+   node dist/raw.js forget-missing nl-ndw-flow --apply
+   ```
+
+   The command refuses to run in a feeds process and skips feeds that another live process still polls.
 
 Outside OpenMapX, run a second container of the image beside the first, with
 its own volume:
