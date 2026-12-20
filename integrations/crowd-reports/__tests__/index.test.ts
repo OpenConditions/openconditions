@@ -264,6 +264,23 @@ describe("crowd-reports setup", () => {
     expect(captured.status).toBe(400);
   });
 
+  it("refuses observation flags without forwarding the signed body", async () => {
+    const http = upstream(200, {});
+    const handler = await handlerFor("POST /reports/:class/:id/:action", http);
+    const { reply, captured } = fakeReply();
+    await handler(
+      routeRequest({
+        query: {},
+        params: { class: "observation", id: "o1", action: "flag" },
+        body: {},
+      }),
+      reply as never,
+    );
+    expect(captured.status).toBe(422);
+    expect(captured.body).toMatchObject({ reason: "unsupported_record_class" });
+    expect(http.calls).toHaveLength(0);
+  });
+
   it("POST /reports/:class/:id/:action relays a valid confirm to the encoded path", async () => {
     const http = upstream(200, { record: { class: "situation", id: "s 1" } });
     const handler = await handlerFor("POST /reports/:class/:id/:action", http);

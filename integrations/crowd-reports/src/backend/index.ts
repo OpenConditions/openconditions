@@ -130,6 +130,12 @@ export async function setup(ctx: IntegrationContext): Promise<void> {
         reply.status(400).send({ error: "invalid record class, id or action" });
         return;
       }
+      if (action === "flag" && recordClass !== "situation") {
+        reply
+          .status(422)
+          .send({ error: "only situations can be flagged", reason: "unsupported_record_class" });
+        return;
+      }
       if (component !== undefined && (typeof component !== "string" || component.length === 0)) {
         reply.status(400).send({ error: "component must appear once and be non-empty" });
         return;

@@ -573,7 +573,7 @@ describe("the contributions service as its own role", () => {
     // The same reading from a second driver confirms it.
     ok(await post(await reporter(), claim(chargePoints[0]!, "out_of_order", at)));
     ok(await vote(await reporter(), "observation", id, "confirm"));
-    ok(await vote(await reporter(), "observation", id, "flag"));
+    expect((await vote(await reporter(), "observation", id, "flag")).statusCode).toBe(422);
 
     // A charge point only the register lists has no feed reading: a driver's
     // report is its fused row's only source, and the row goes once drivers negate it.

@@ -23,13 +23,6 @@ export interface DeviceProof {
   /** RFC 7638 thumbprint of the reporter's public key. */
   keyId: string;
   /**
-   * @deprecated IGNORED by the trust computation. Account tenure is now derived
-   * server-side from the reporter's `created_at` (see {@link AttesterCtx}), so a
-   * self-declared age buys no trust. Retained on the wire only for
-   * backward-compatibility; a future major may drop it.
-   */
-  accountAgeDays?: number;
-  /**
    * Optional platform attestation. The blob is verified out-of-band by the
    * caller's {@link ./verifier.AttestationVerifier}; the policy only grants a
    * trust bump when that verification succeeded (see `attestationVerified`).
@@ -49,20 +42,12 @@ const ATTESTATION_KINDS = ["android-keystore", "app-attest", "play-integrity"] a
 /**
  * Shape-validates the OPTIONAL fields of a DeviceProof at the trust boundary.
  * `keyId` is validated by the enroll route; this rejects malformed optional
- * fields — a null/garbage `attestation`, a non-string `osmAuth`, a non-finite
- * `accountAgeDays` — so a lie like `attestation: null` (which passes a bare
- * `!== undefined` check) never reaches a verifier typed to trust its shape.
+ * attestation and osmAuth values before passing them to a verifier.
  * Absent fields are fine (all optional). Throws {@link TypeError}, which the
  * enroll route maps to a 400. Does NOT judge trust — a well-formed field still
  * only earns a bump when its verifier confirms it.
  */
 export function validateDeviceProof(proof: DeviceProof): void {
-  if (
-    proof.accountAgeDays !== undefined &&
-    (typeof proof.accountAgeDays !== "number" || !Number.isFinite(proof.accountAgeDays))
-  ) {
-    throw new TypeError("proof.accountAgeDays must be a finite number when present");
-  }
   if (proof.osmAuth !== undefined && typeof proof.osmAuth !== "string") {
     throw new TypeError("proof.osmAuth must be a string when present");
   }
@@ -181,8 +166,6 @@ export function assessEntitlement(proof: DeviceProof, ctx: AttesterCtx): Entitle
   const weights = ATTESTER_POLICY.trust;
   const reporter = ctx.reporterRow ?? null;
 
-  // Tenure is SERVER-observed (now − reporter.created_at), never the client's
-  // self-declared proof.accountAgeDays — a self-asserted age buys no trust.
   const tenure = tenureDays(reporter?.createdAt ?? null, ctx.now);
 
   const signals: string[] = [];

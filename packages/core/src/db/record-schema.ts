@@ -178,6 +178,9 @@ export const situation = conditionsSchema.table(
     index("situation_evidence_state_crowd_idx")
       .on(t.evidenceState)
       .where(sql`${t.origin} = 'crowd'`),
+    index("situation_review_queue_idx")
+      .on(t.flaggedAt, t.id)
+      .where(sql`${t.flaggedAt} IS NOT NULL AND ${t.tombstonedAt} IS NULL`),
     index("situation_tombstoned_at_idx")
       .on(t.tombstonedAt)
       .where(sql`${t.tombstonedAt} IS NOT NULL`),

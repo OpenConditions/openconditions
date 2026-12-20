@@ -55,6 +55,9 @@ const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
  */
 const MAX_REPORT_AGE_MS = 24 * 3600 * 1000;
 
+/** Keep collision and replay evidence until even a fast device's claim is too old. */
+export const REPORT_ADMISSION_WINDOW_MS = MAX_REPORT_AGE_MS + MAX_CLOCK_SKEW_MS;
+
 /**
  * A crowd record's local id: the hash of the reporter's key and the claim's
  * nonce. Replaying a claim lands the same id, and the id never reveals the key.

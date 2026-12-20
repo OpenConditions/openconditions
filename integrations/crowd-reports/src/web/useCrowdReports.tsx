@@ -281,13 +281,9 @@ export function useSubmitReport(): SubmitReportHandle {
   };
 }
 
-export interface VoteInput {
-  /** The record the vote is about; it also names the relay path (`/reports/:class/:id/:action`). */
-  subject: RecordRef;
-  action: SubClaimAction;
-  /** Free text; only meaningful for `flag`. */
-  reason?: string;
-}
+export type VoteInput =
+  | { subject: RecordRef; action: Exclude<SubClaimAction, "flag">; reason?: string }
+  | { subject: RecordRef & { class: "situation" }; action: "flag"; reason?: string };
 
 /** The relay path of a vote on a record, with its component (a feature's) as a query. */
 function votePath(subject: RecordRef, action: SubClaimAction): string {

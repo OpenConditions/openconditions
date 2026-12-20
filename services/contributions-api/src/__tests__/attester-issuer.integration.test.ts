@@ -113,15 +113,11 @@ describe("enrollReporter", () => {
       WHERE key_id = ${key.keyId}`;
 
     const later = "2026-07-12T12:00:00.000Z";
-    // The client lies about a 30-day account age; it is IGNORED. Server tenure
-    // is created_at (NOW) → later = 4 hours, well under the 7-day step.
-    const entitlement = await enrollReporter(
-      sql,
-      key.publicJwk,
-      proofFor(key, { accountAgeDays: 30 }),
-      later,
-      { grantSecret: GRANT_SECRET, log: noopLog },
-    );
+    // Server tenure is four hours, well under the seven-day step.
+    const entitlement = await enrollReporter(sql, key.publicJwk, proofFor(key), later, {
+      grantSecret: GRANT_SECRET,
+      log: noopLog,
+    });
 
     const rows = await sql<
       {
@@ -141,7 +137,7 @@ describe("enrollReporter", () => {
     expect(rows[0]!.last_active_at.toISOString()).toBe(later);
     expect(rows[0]!.entitlement_expires_at.toISOString()).toBe("2026-07-13T12:00:00.000Z");
     // Server tenure is only 4h (< 7d) so NO age bump; corroborated history (0.1)
-    // on top of base 0.3 = 0.4. The client's accountAgeDays:30 is ignored.
+    // on top of base 0.3 = 0.4.
     expect(rows[0]!.trust_signal).toBeCloseTo(0.4, 10);
     expect(entitlement.grantTokens).toBe(20);
   }, 30_000);
@@ -716,6 +712,28 @@ describe("HTTP surface + end-to-end flow with log separation", () => {
     expect(res.statusCode).toBe(400);
   }, 30_000);
 
+  it("stores only the public P-256 point on enrollment and re-enrollment", async () => {
+    const key = await generateReporterKey();
+    const browserKey = { ...key.publicJwk, ext: true, key_ops: ["verify"], kid: "browser label" };
+    const submit = (pubJwk: JsonWebKey) =>
+      app.inject({
+        method: "POST",
+        url: "/contrib/enroll",
+        remoteAddress: "203.0.113.57",
+        payload: { pubJwk, proof: proofFor(key) },
+      });
+    const stored = () => sql`SELECT pub_jwk FROM conditions.reporter WHERE key_id = ${key.keyId}`;
+    for (const invalid of [{ d: "private" }, { crv: "P-384" }, { x: "bad" }]) {
+      expect((await submit({ ...browserKey, ...invalid })).statusCode).toBe(400);
+    }
+    expect(await stored()).toHaveLength(0);
+    expect((await submit(browserKey)).statusCode).toBe(200);
+    expect(await stored()).toEqual([{ pub_jwk: key.publicJwk }]);
+    await sql`UPDATE conditions.reporter SET pub_jwk = pub_jwk || '{"kid":"legacy"}'::jsonb WHERE key_id = ${key.keyId}`;
+    expect((await submit(browserKey)).statusCode).toBe(200);
+    expect(await stored()).toEqual([{ pub_jwk: key.publicJwk }]);
+  });
+
   it("POST /contrib/tokens with a bad grant is 401", async () => {
     const res = await app.inject({
       method: "POST",
@@ -768,7 +786,7 @@ describe("HTTP surface + end-to-end flow with log separation", () => {
       url: "/contrib/enroll",
       payload: {
         pubJwk: key.publicJwk,
-        proof: proofFor(key, { accountAgeDays: 30 }),
+        proof: { ...proofFor(key), accountAgeDays: "invalid" },
       },
     });
     expect(enrollRes.statusCode).toBe(200);

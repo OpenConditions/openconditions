@@ -9,7 +9,8 @@ import type { VoteOutcome } from "./vote.js";
 type Sql = postgres.Sql;
 
 export type ObservationVoteOutcome =
-  | Exclude<VoteOutcome, { record: unknown }>
+  | Exclude<VoteOutcome, { code: 200 }>
+  | { code: 422; error: string; reason: "unsupported_record_class" }
   | {
       code: 200;
       action: "confirm" | "negate";
@@ -22,8 +23,7 @@ export type ObservationVoteOutcome =
  * holds now, by its record id. As on a situation, the signed sub-claim is
  * stored once per (record, key, type); a confirm or negate appends its
  * evidence and recomputes the reading's evidence, lifetime and the fused row
- * of its subject, all under the crowd lock. A flag is recorded and changes
- * nothing: an observation has no flag queue. A reading its series has moved
+ * of its subject, all under the crowd lock. Only situations have a flag queue. A reading its series has moved
  * past, or a settled one, takes no confirm or negate.
  */
 export async function castObservationVote(
@@ -34,6 +34,13 @@ export async function castObservationVote(
   now: string,
 ): Promise<ObservationVoteOutcome> {
   const action = subClaim.claimType;
+  if (action === "flag") {
+    return {
+      code: 422,
+      error: "only situations can be flagged",
+      reason: "unsupported_record_class",
+    };
+  }
   const subClaimId = crowdLocalId(subClaim.keyId, subClaim.nonce);
   const geom = subClaim.geometry === undefined ? null : JSON.stringify(subClaim.geometry);
   try {
@@ -44,13 +51,10 @@ export async function castObservationVote(
           FROM conditions.observation_latest
          WHERE crowd_record_id = ${observationId} FOR UPDATE`;
       if (target === undefined) return { code: 404, error: "target observation not found" };
-      if (action !== "flag" && target.expired) {
+      if (target.expired) {
         return { code: 409, error: "target observation has ended" };
       }
-      if (
-        action !== "flag" &&
-        (target.evidence_state === "externally_resolved" || target.evidence_state === "negated")
-      ) {
+      if (target.evidence_state === "externally_resolved" || target.evidence_state === "negated") {
         return { code: 409, error: "report already resolved" };
       }
       const inserted = await tx<{ id: string }[]>`
@@ -64,8 +68,7 @@ export async function castObservationVote(
         )
         ON CONFLICT DO NOTHING
         RETURNING id`;
-      if (action === "flag") return { code: 200, action: "flag" };
-      let evidenceState = target.evidence_state;
+      let evidenceState: EvidenceState | null = target.evidence_state;
       if (inserted.length > 0) {
         await tx`
           INSERT INTO conditions.report_evidence

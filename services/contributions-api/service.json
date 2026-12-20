@@ -28,6 +28,10 @@
       {
         "service": "postgis",
         "condition": "service_healthy"
+      },
+      {
+        "service": "openconditions-ingest",
+        "condition": "service_healthy"
       }
     ],
     "healthcheck": {
@@ -60,7 +64,6 @@
       ]
     }
   },
-  "ownsSchema": "conditions",
   "ui": {
     "category": "data"
   },

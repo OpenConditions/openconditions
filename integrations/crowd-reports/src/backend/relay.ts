@@ -87,7 +87,7 @@ export async function relayContribution(
   return { status: res.status, body: res.body };
 }
 
-/** Sub-claim actions the vote route forwards; anything else is rejected. */
+/** The relay further limits flags to situations. */
 export const SUBCLAIM_ACTIONS = ["confirm", "negate", "flag"] as const;
 export type SubClaimAction = (typeof SUBCLAIM_ACTIONS)[number];
 

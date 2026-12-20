@@ -34,6 +34,19 @@ function assertPublicP256Jwk(jwk: JsonWebKey, label: string): void {
   }
 }
 
+/** Validate enrollment keys with the same checks and WebCrypto import as verification. */
+export async function publicVerificationJwk(input: JsonWebKey): Promise<JsonWebKey> {
+  assertPublicP256Jwk(input, "pubJwk");
+  const { kty, crv, x, y } = input;
+  const jwk = { kty, crv, x, y };
+  try {
+    await importVerifyKey(jwk);
+  } catch {
+    throw new TypeError("pubJwk must contain a valid P-256 point");
+  }
+  return jwk;
+}
+
 /**
  * Resolve which JWK verifies a signature. A server-cached `knownJwk` always
  * takes precedence over the embedded `pubJwk`; when both are present they

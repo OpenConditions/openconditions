@@ -43,6 +43,20 @@
       "when": 1797800657378,
       "tag": "0005_live_federation_leases",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797802821102,
+      "tag": "0006_reporter_public_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797802837869,
+      "tag": "0007_situation_review_queue",
+      "breakpoints": true
     }
   ]
 }

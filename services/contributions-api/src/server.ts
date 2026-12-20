@@ -738,8 +738,9 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
         }
         throw err;
       }
+      if (voted.code === 422)
+        return reply.status(422).send({ error: voted.error, reason: voted.reason });
       if (voted.code !== 200) return reply.status(voted.code).send({ error: voted.error });
-      if (voted.action === "flag") return reply.status(200).send({ flagged: true });
       return reply.status(200).send({
         record: voted.record,
         evidenceState: voted.evidenceState,

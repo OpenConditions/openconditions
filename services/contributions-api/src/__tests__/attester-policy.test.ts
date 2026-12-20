@@ -9,7 +9,9 @@ import {
 
 const NOW = "2026-07-12T08:00:00.000Z";
 
-function proofFor(overrides: Partial<DeviceProof> = {}): DeviceProof {
+function proofFor(
+  overrides: Partial<DeviceProof> & { accountAgeDays?: unknown } = {},
+): DeviceProof {
   return { keyId: "key-1", ...overrides };
 }
 
@@ -290,12 +292,11 @@ describe("validateDeviceProof — reject malformed optional proof fields", () =>
     );
   });
 
-  it("rejects a non-finite accountAgeDays", () => {
-    expect(() => validateDeviceProof(proofFor({ accountAgeDays: "x" as never }))).toThrow(
-      /accountAgeDays must be a finite number/,
-    );
-    expect(() => validateDeviceProof(proofFor({ accountAgeDays: Number.NaN }))).toThrow(
-      /accountAgeDays must be a finite number/,
+  it("ignores malformed legacy age fields", () => {
+    const proof = proofFor({ accountAgeDays: "invalid" });
+    expect(() => validateDeviceProof(proof)).not.toThrow();
+    expect(assessEntitlement(proof, { now: NOW })).toEqual(
+      assessEntitlement(proofFor(), { now: NOW }),
     );
   });
 });

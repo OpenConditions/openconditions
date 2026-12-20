@@ -5,7 +5,7 @@ import { formatOf } from "../domains.js";
 /**
  * How long a source's raw payloads may be kept, from its rights: a source
  * whose rights forbid retention keeps none (undefined), one whose rights do
- * not say keeps the last 48 hours only (`hot`), and one that affirms
+ * not say gets the hot window and eviction protections, and one that affirms
  * retention keeps its class's full tiers. A feed's responses are situation
  * or observation payloads by its format's kind, unless it says otherwise;
  * its reference data (a site table, a station registry) is a reference payload.

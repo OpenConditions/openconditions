@@ -23,3 +23,4 @@ export type {
   VerifyResult,
 } from "./types.js";
 export { CLAIM_VERSION } from "./types.js";
+export { publicVerificationJwk } from "./verifyCommon.js";

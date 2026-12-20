@@ -223,6 +223,8 @@ describe("migration files", () => {
       "0003_flow_confirmation",
       "0004_record_erasure",
       "0005_live_federation_leases",
+      "0006_reporter_public_keys",
+      "0007_situation_review_queue",
     ]);
   });
 
