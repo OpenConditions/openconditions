@@ -458,7 +458,12 @@ describe("a charge point two sources describe", () => {
       action: "confirm",
     });
     expect((await crowdRow(id))!.corroborations).toBe(1);
-    expect((await vote("flag")).json()).toEqual({ flagged: true });
+    const flag = await vote("flag");
+    expect(flag.statusCode).toBe(422);
+    expect(flag.json()).toMatchObject({ reason: "unsupported_record_class" });
+    expect(
+      await sql`SELECT id FROM conditions.sub_claim WHERE subject_id = ${id} AND claim_type = 'flag'`,
+    ).toHaveLength(0);
     const reviewer = await app.inject({
       method: "POST",
       url: `/contrib/reviewer/observation/${encodeURIComponent(id)}/accept`,
@@ -599,7 +604,7 @@ describe("observation report submission quotas", () => {
     expect(row!.count).toBe(4);
   }, 120_000);
 
-  it("excludes explicit confirm, negate and flag votes from report submission counts", async () => {
+  it("excludes confirm, negate and refused flags from report submission counts", async () => {
     const { claims, ids } = await heldReports(6);
     const driver = await reporter();
     for (const [i, id] of ids.slice(0, 5).entries()) {
@@ -640,7 +645,7 @@ describe("observation report submission quotas", () => {
         reportingGrant: driver.grant,
       },
     });
-    expect(flagged.statusCode).toBe(200);
+    expect(flagged.statusCode).toBe(422);
     const rule = { windowSec: 60, maxPerKey: 1, maxPerKeyCell: 1 };
     expect(await checkReportRate(sql, driver.key.keyId, 8.4, 49, clock.now, rule)).toEqual({
       ok: true,

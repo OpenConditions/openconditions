@@ -625,7 +625,7 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
     path: "/contrib/reports/{class}/{id}/{action}",
     operationId: "submitSubClaim",
     summary:
-      `Casts a signed \`confirm\`, \`negate\` or \`flag\` sub-claim (version \`v: ${CLAIM_VERSION}\`) on an existing situation or crowd observation, bound to an active reporter's \`reportingGrant\`. ` +
+      `Casts a signed \`confirm\`, \`negate\` or \`flag\` sub-claim (version \`v: ${CLAIM_VERSION}\`) on a situation, or a confirm or negate on a crowd observation, bound to an active reporter's \`reportingGrant\`. ` +
       "A `confirm` or `negate` appends evidence and recomputes state (without double-counting one key); a `flag` sets `flagged_at` on a situation for post-hoc reviewer triage without adding evidence.",
     security: PUBLIC_SECURITY,
     parameters: [
@@ -634,7 +634,7 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
         in: "path",
         required: true,
         description:
-          "Target record class (`situation` and `observation` accept votes; other valid record classes answer 422; unknown classes answer 404).",
+          "Target record class (`situation` accepts all three actions, `observation` only confirm and negate; other valid record classes answer 422; unknown classes answer 404).",
         schema: { type: "string", enum: [...RECORD_CLASSES] },
       },
       {
@@ -670,6 +670,10 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
           subClaim: {
             type: "object",
             additionalProperties: false,
+            anyOf: [
+              { properties: { claimType: { enum: ["confirm", "negate"] } } },
+              { properties: { subject: { properties: { class: { const: "situation" } } } } },
+            ],
             required: [
               "v",
               "alg",
@@ -790,7 +794,7 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
       },
       "422": {
         description:
-          'Implausible or invalid optional Point geometry, or unsupported record class (`reason: "unsupported_record_class"`)',
+          'Implausible or invalid optional Point geometry, or unsupported action for the record class (`reason: "unsupported_record_class"`)',
         mediaTypes: JSON_MEDIA,
       },
     },

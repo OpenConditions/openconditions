@@ -32,10 +32,7 @@ Every signed claim and sub-claim body carries the claim version as its top-level
   `409 conflicting_report`. A report about a subject this instance does not
   hold is `422 unknown_subject`. Crowd readings are never federated: their
   subject is this instance's canonical feature.
-- `POST /contrib/reports/{class}/{id}/{confirm|negate|flag}[?component=]` — a
-  signed vote whose subject names the route's record. Votes take situations
-  and crowd observations (by the observation's record id); a flag on an
-  observation is recorded only.
+- `POST /contrib/reports/{class}/{id}/{confirm|negate|flag}` takes signed votes naming the route's record. Confirm or negate a situation or crowd observation by record ID. Only situations enter the review queue. Flagging an observation returns `422 unsupported_record_class`.
 - Evidence (`recomputeEvidence`, `recomputeObservationEvidence`): a
   replayable projection of the ledger onto the situation's (or the crowd
   observation row's) `evidence_state`, `confidence_score`, `corroborations` and
