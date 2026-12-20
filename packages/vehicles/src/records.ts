@@ -61,10 +61,12 @@ const RFC3339 = /^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(Z|[+-]\d\d:?\
  * a day the month does not have into the next (30 February is 2 March).
  */
 function isCalendarDate(value: string): boolean {
-  const [year, month, day] = [value.slice(0, 4), value.slice(5, 7), value.slice(8, 10)].map(Number);
-  const at = new Date(Date.UTC(2000, month! - 1, day));
-  at.setUTCFullYear(year!);
-  return at.getUTCMonth() === month! - 1 && at.getUTCDate() === day;
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const day = Number(value.slice(8, 10));
+  const at = new Date(Date.UTC(2000, month - 1, day));
+  at.setUTCFullYear(year);
+  return at.getUTCMonth() === month - 1 && at.getUTCDate() === day;
 }
 
 /**

@@ -69,8 +69,9 @@ function plainHttpsOrigin(text: string): string | undefined {
  */
 function templateOrigin(template: string): string | undefined {
   const written = /^https:\/\/([^/?#]*)/.exec(template);
-  if (!written || written[1]!.includes("${")) return undefined;
-  return plainHttpsOrigin(`https://${written[1]}`);
+  const authority = written?.[1];
+  if (authority === undefined || authority.includes("${")) return undefined;
+  return plainHttpsOrigin(`https://${authority}`);
 }
 
 /**

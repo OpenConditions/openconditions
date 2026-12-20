@@ -178,7 +178,7 @@ function complianceOf(rec: XmlObject): "mandatory" | "advisory" | "unknown" {
 function sourceNameOf(rec: XmlObject): string | null {
   for (const source of getXmlChildren(rec, "source")) {
     const names = commentsOf(source);
-    if (names !== undefined) return names[0]!.text;
+    if (names?.[0] !== undefined) return names[0].text;
     for (const nameNode of getXmlChildren(source, "sourceName")) {
       for (const values of getXmlChildren(nameNode, "values")) {
         for (const value of xmlNodeToArray(childByLocalName(values, "value"))) {

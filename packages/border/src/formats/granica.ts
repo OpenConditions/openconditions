@@ -46,9 +46,10 @@ export function granicaInstant(date: string, minute: string, fetchedAt: string):
     const w = wallClock(new Date(t), "Europe/Warsaw");
     return w.date === date && w.time === `${minute}:00`;
   });
-  if (matches.length !== 1 || matches[0]! > Date.parse(fetchedAt))
+  const [match] = matches;
+  if (matches.length !== 1 || match === undefined || match > Date.parse(fetchedAt))
     return fail("ambiguous, nonexistent or future publication");
-  return utcInstant(new Date(matches[0]!));
+  return utcInstant(new Date(match));
 }
 
 function readWait(cell: Element, commercial: boolean): WaitValue | undefined {
@@ -75,28 +76,34 @@ export function parseGranica(
   ctx: ParseContext,
 ): ParseOutput {
   const buffers = payloads["main"];
-  if (buffers?.length !== 1 || buffers[0]!.length > 2_000_000)
+  const buffer = buffers?.[0];
+  if (buffers?.length !== 1 || buffer === undefined || buffer.length > 2_000_000)
     return fail("one bounded country page required");
-  const document = parse(buffers[0]!.toString("utf8"), { sourceCodeLocationInfo: true });
+  const document = parse(buffer.toString("utf8"), { sourceCodeLocationInfo: true });
   const tables = elements(document, "table").filter((t) =>
     attr(t, "class")?.split(/\s+/).includes("border-table"),
   );
-  if (tables.length !== 1) return fail("missing or duplicate country table");
-  const table = tables[0]!;
+  const [table] = tables;
+  if (tables.length !== 1 || table === undefined) return fail("missing or duplicate country table");
   if (!table.sourceCodeLocation?.endTag) return fail("truncated table");
   if (!text(table).includes("WYJAZD Z RP") || !text(table).includes("Ukraina"))
     return fail("wrong country/direction");
   const dates = [...text(table).matchAll(/Stan na:\s*(\d{4})-(\d{1,2})-(\d{1,2})/g)];
-  if (dates.length !== 1) return fail("missing/ambiguous date");
-  const d = dates[0]!;
-  const date = `${d[1]}-${d[2]!.padStart(2, "0")}-${d[3]!.padStart(2, "0")}`;
+  const [d] = dates;
+  if (dates.length !== 1 || d === undefined) return fail("missing/ambiguous date");
+  const [, year, month, day] = d;
+  if (year === undefined || month === undefined || day === undefined)
+    return fail("missing/ambiguous date");
+  const date = `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
   const rows = elements(table, "tr");
   if (rows.length !== 6) return fail("unexpected table row structure");
   const headerRows = rows.filter((r) =>
     cells(r).some((c) => GRANICA_CROSSINGS.some((x) => x.aliases.includes(text(c)))),
   );
-  if (headerRows.length !== 1) return fail("missing/ambiguous crossing header");
-  const headerCells = cells(headerRows[0]!);
+  const [headerRow] = headerRows;
+  if (headerRows.length !== 1 || headerRow === undefined)
+    return fail("missing/ambiguous crossing header");
+  const headerCells = cells(headerRow);
   const unspanned = (cs: Element[]) =>
     cs.every(
       (c) =>
@@ -114,31 +121,41 @@ export function parseGranica(
     return fail("unknown or duplicate crossing header");
   const indexes = GRANICA_CROSSINGS.map((c) => {
     const found = headers.flatMap((h, i) => (c.aliases.includes(h) ? [i] : []));
-    if (found.length !== 1) return fail("missing or ambiguous unit reference");
-    return found[0]!;
+    const [col] = found;
+    if (found.length !== 1 || col === undefined) return fail("missing or ambiguous unit reference");
+    return col;
   });
   const classRows = new Map<string, Element[]>();
   let updated: Element[] | undefined;
   for (const row of rows) {
     const cs = cells(row);
-    if (!cs.length) return fail("empty table row");
-    if (row === rows[0] || row === headerRows[0]) continue;
-    if (text(cs[0]!).startsWith("Godzina aktualizacji:")) {
+    const [firstCell] = cs;
+    if (firstCell === undefined) return fail("empty table row");
+    if (row === rows[0] || row === headerRow) continue;
+    if (text(firstCell).startsWith("Godzina aktualizacji:")) {
       if (updated) return fail("duplicate update row");
-      if (attr(cs[0]!, "colspan") !== "2" || ![undefined, "1"].includes(attr(cs[0]!, "rowspan")))
+      if (
+        attr(firstCell, "colspan") !== "2" ||
+        ![undefined, "1"].includes(attr(firstCell, "rowspan"))
+      )
         return fail("ambiguous update label span");
       updated = cs.slice(1);
       continue;
     }
-    const images = elements(cs[0]!, "img");
+    const images = elements(firstCell, "img");
+    const [image] = images;
     if (
       images.length !== 1 ||
-      text(cs[0]!) !== "Szacunkowy czas oczekiwania na rozpoczęcie odprawy [h]"
+      image === undefined ||
+      text(firstCell) !== "Szacunkowy czas oczekiwania na rozpoczęcie odprawy [h]"
     )
       return fail("unsupported class description or duration unit");
-    if (attr(cs[0]!, "colspan") !== "2" || ![undefined, "1"].includes(attr(cs[0]!, "rowspan")))
+    if (
+      attr(firstCell, "colspan") !== "2" ||
+      ![undefined, "1"].includes(attr(firstCell, "rowspan"))
+    )
       return fail("ambiguous class label span");
-    const label = attr(images[0]!, "alt");
+    const label = attr(image, "alt");
     const kind =
       label === "obrazek  samochody CIĘŻAROWE"
         ? "commercial"
@@ -162,8 +179,10 @@ export function parseGranica(
     return fail("partial table");
   const out = emptyParseOutput();
   for (const [i, crossing] of GRANICA_CROSSINGS.entries()) {
-    const column = indexes[i]!;
-    const at = granicaInstant(date, text(updated[column]!), ctx.fetchedAt);
+    const column = indexes[i];
+    const updatedCell = column === undefined ? undefined : updated[column];
+    if (column === undefined || updatedCell === undefined) return fail("partial table");
+    const at = granicaInstant(date, text(updatedCell), ctx.fetchedAt);
     const lanes: LaneGroupInput[] = [
       {
         key: "pl-ua-car",
@@ -206,7 +225,9 @@ export function parseGranica(
     ];
     out.features.push(feature);
     for (const lane of lanes) {
-      const value = readWait(classRows.get(lane.mode)![column]!, lane.mode === "commercial");
+      const waitCell = classRows.get(lane.mode)?.[column];
+      if (waitCell === undefined) return fail("partial table");
+      const value = readWait(waitCell, lane.mode === "commercial");
       if (value === undefined) {
         recordSkipped(feed.id, "unknown_value");
         continue;

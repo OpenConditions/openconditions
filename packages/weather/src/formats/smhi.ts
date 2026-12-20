@@ -142,13 +142,14 @@ function readings(
   };
   const now = Date.parse(ctx.fetchedAt);
   for (const spec of SMHI_PARAMETERS) {
-    const doc = docs.get(spec.key)!;
+    const doc = docs.get(spec.key);
+    if (doc === undefined) throw new Error("SMHI requires all eight parameters");
     if ((doc["updated"] as number) > now) throw new Error("SMHI future source clock");
     const period = doc["period"] as Obj;
     for (const [id, s] of stations(doc)) {
       if (s["measuringStations"] !== "CORE") continue;
       const subject = index.get(id)?.[0] as Subject | undefined;
-      if (!subject || !subject.channels.includes(spec.key)) {
+      if (!subject?.channels.includes(spec.key)) {
         if (s["value"] !== null && JSON.stringify(s["value"]) !== "[]") reject();
         continue;
       }
@@ -159,13 +160,14 @@ function readings(
       if (values === null) continue;
       if (!Array.isArray(values)) throw new Error("SMHI invalid values envelope");
       const usable = new Map<number, Obj>();
+      const channelFrom = subject.from[spec.key];
       for (const v of values) {
         if (
           !isRecord(v) ||
           !epoch(v["date"]) ||
           v["date"] > now ||
           v["date"] > (doc["updated"] as number) ||
-          v["date"] < subject.from[spec.key]! ||
+          (channelFrom !== undefined && v["date"] < channelFrom) ||
           !epoch(s["from"]) ||
           !epoch(s["to"]) ||
           v["date"] < s["from"] ||
@@ -221,8 +223,10 @@ export function parseSmhi(
     string,
     { s: Obj; point: [number, number]; channels: string[]; from: Record<string, number> }
   >();
-  for (const spec of SMHI_PARAMETERS)
-    for (const [id, s] of stations(sites.get(spec.key)!)) {
+  for (const spec of SMHI_PARAMETERS) {
+    const siteDoc = sites.get(spec.key);
+    if (siteDoc === undefined) throw new Error("SMHI requires all eight parameters");
+    for (const [id, s] of stations(siteDoc)) {
       if (s["active"] !== true || s["measuringStations"] !== "CORE") continue;
       const point = lonLat(s["longitude"], s["latitude"]);
       if (
@@ -241,20 +245,24 @@ export function parseSmhi(
       entry.from[spec.key] = s["from"];
       union.set(id, entry);
     }
+  }
   const out = emptyParseOutput();
   const index = new Map<string, Subject[]>();
   for (const [id, { s, point, channels, from }] of [...union].sort(([a], [b]) =>
     a.localeCompare(b),
   )) {
-    const properties = channels.map((key) => SMHI_PARAMETERS.find((p) => p.key === key)!.property);
+    const channelSpecs = channels.flatMap((key) => {
+      const spec = SMHI_PARAMETERS.find((p) => p.key === key);
+      return spec === undefined ? [] : [{ key, property: spec.property }];
+    });
     const draft = stationDraft(feed, ctx.fetchedAt, {
       stationId: id,
       point,
       names: typeof s["name"] === "string" ? [{ lang: "sv", text: s["name"] }] : [],
       lifecycle: "operational",
       country: "SE",
-      measuredProperties: properties,
-      channels: channels.map((key, i) => ({ key, property: properties[i]! })),
+      measuredProperties: channelSpecs.map((c) => c.property),
+      channels: channelSpecs,
     });
     draft["extras"] = { owner: s["owner"], measuringStations: s["measuringStations"] };
     out.features.push(draft);

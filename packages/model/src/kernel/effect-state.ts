@@ -47,10 +47,11 @@ export function effectStateAt(
     return { state: "unknown", nextTransitionAt: null };
   }
   const v = effectValidity(effect, situation);
-  const start = v.start === undefined ? null : Date.parse(v.start);
   const end = v.end === undefined ? null : Date.parse(v.end);
   if (end !== null && t >= end) return { state: "ended", nextTransitionAt: null };
-  if (start !== null && t < start) return { state: "scheduled", nextTransitionAt: v.start! };
+  if (v.start !== undefined && t < Date.parse(v.start)) {
+    return { state: "scheduled", nextTransitionAt: v.start };
+  }
   const next = earliest([
     v.end,
     nextScheduleTransition(v.periods ?? [], at),

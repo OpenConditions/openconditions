@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import type postgres from "postgres";
 import { activateRoadGraph, beginRoadGraphRebuild } from "./graph-state.js";
 import {
@@ -71,11 +72,11 @@ export async function runSegmentRebuild(
   try {
     await beginRoadGraphRebuild(sql);
   } catch (err) {
-    console.error("[ingest] segment-rebuild: could not invalidate active graph:", err);
+    coreLog.error("[ingest] segment-rebuild: could not invalidate active graph:", err);
     return { imported: 0, built: 0, encoded: 0, matched: 0, rebound: 0 };
   }
   if (regions.length === 0) {
-    console.warn(
+    coreLog.warn(
       "[ingest] segment-rebuild: SEGMENT_REGIONS is empty; graph coverage is not configured",
     );
     return { imported: 0, built: 0, encoded: 0, matched: 0, rebound: 0 };
@@ -88,7 +89,7 @@ export async function runSegmentRebuild(
         // source (deterministic, complete), the rest use Overpass. No fallback.
         source: autoOsmSource(
           overpassSource(deps.fetch, deps.overpassUrl),
-          pbfExtractSource({ logger: { info: (m) => console.info(m) } }),
+          pbfExtractSource({ logger: { info: (m) => coreLog.info(m) } }),
         ),
         now: deps.now,
         regions,
@@ -105,7 +106,7 @@ export async function runSegmentRebuild(
     imported = result.imported;
     importComplete = !result.failedRegions || result.failedRegions.length === 0;
   } catch (err) {
-    console.error("[ingest] segment-rebuild: osm-import failed:", err);
+    coreLog.error("[ingest] segment-rebuild: osm-import failed:", err);
   }
 
   let built = 0;
@@ -118,7 +119,7 @@ export async function runSegmentRebuild(
     built = result.built;
     buildComplete = true;
   } catch (err) {
-    console.error("[ingest] segment-rebuild: segment-build failed:", err);
+    coreLog.error("[ingest] segment-rebuild: segment-build failed:", err);
   }
 
   let encoded = 0;
@@ -126,7 +127,7 @@ export async function runSegmentRebuild(
     const result = await encodeStep(sql);
     encoded = result.encoded;
   } catch (err) {
-    console.error("[ingest] segment-rebuild: openlr-encode failed:", err);
+    coreLog.error("[ingest] segment-rebuild: openlr-encode failed:", err);
   }
 
   let matched = 0;
@@ -137,7 +138,7 @@ export async function runSegmentRebuild(
     await activateRoadGraph(sql, { now: deps.now });
     graphReady = true;
   } catch (err) {
-    console.error("[ingest] segment-rebuild: sensor-match failed:", err);
+    coreLog.error("[ingest] segment-rebuild: sensor-match failed:", err);
   }
 
   let rebound = 0;
@@ -146,7 +147,7 @@ export async function runSegmentRebuild(
     const result = await rebindStep(sql);
     rebound = result.rebound;
   } catch (err) {
-    console.error("[ingest] segment-rebuild: rebind failed:", err);
+    coreLog.error("[ingest] segment-rebuild: rebind failed:", err);
   }
 
   return { imported, built, encoded, matched, rebound };

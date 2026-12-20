@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework";
 import type { LineString, Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
@@ -161,7 +162,7 @@ export function parseGeojsonFlow(
         recordSkipped(src.id, "malformed");
       }
     } catch (err) {
-      console.warn("[geojson-flow] skipped malformed feature:", err);
+      coreLog.warn("[geojson-flow] skipped malformed feature:", err);
       recordSkipped(src.id, "malformed");
     }
   }

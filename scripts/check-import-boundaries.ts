@@ -41,6 +41,21 @@ const INGEST: Boundary = {
   message: "Use @openconditions/core/server or @openconditions/storage, not the ingest service.",
 };
 
+const SERVICES: Boundary = {
+  id: "services",
+  pattern:
+    /^@openconditions\/(?:ingest|federation-api|contributions-api)(?:\/|$)|(?:^|\/)services\/[^/]+\/src\//,
+  message:
+    "Reusable packages must not depend on service internals; move shared code into a library package.",
+};
+
+const INTEGRATIONS: Boundary = {
+  id: "integrations",
+  pattern: /^@openconditions\/(?!contrib-client(?:\/|$))|(?:^|\/)(?:packages|services)\//,
+  message:
+    "OpenMapX integrations may import only @openconditions/contrib-client, @openmapx/* SDKs, and their own relative modules.",
+};
+
 const TRANSPORT: Boundary = {
   id: "transport",
   // `@openconditions/federation/admit` is the package's transport-free entry:
@@ -166,13 +181,24 @@ export function boundariesFor(path: string): Boundary[] {
   } else if (path.startsWith("packages/model-")) boundaries.push(DOMAIN_MODEL);
   if (BELOW_ASSEMBLY.some((root) => path.startsWith(root))) boundaries.push(ASSEMBLY);
   if (!isTestFile(path)) {
+    if (path.startsWith("packages/storage/")) boundaries.push(ASSEMBLY);
+    if (path.startsWith("packages/") && isPackageOrServiceSource(path)) boundaries.push(SERVICES);
+    if (path.startsWith("integrations/") && !path.startsWith("integrations/acceptance/")) {
+      boundaries.push(INTEGRATIONS);
+    }
     if (isPackageOrServiceSource(path) && !path.startsWith("packages/conformance/")) {
       boundaries.push(CONFORMANCE);
     }
     if (isPackageOrServiceSource(path) && !path.startsWith("packages/probe-spike/")) {
       boundaries.push(SPIKE);
     }
-    if (path.startsWith("services/contributions-api/src/")) boundaries.push(INGEST);
+    if (
+      path.startsWith("services/contributions-api/src/") ||
+      path.startsWith("services/federation/src/") ||
+      path.startsWith("services/ingest-heavy/src/")
+    ) {
+      boundaries.push(INGEST);
+    }
     if (isTruthPath(path)) {
       if (!boundaries.includes(INGEST)) boundaries.push(INGEST);
       boundaries.push(TRANSPORT);
@@ -216,11 +242,26 @@ function moduleSpecifiers(source: ts.SourceFile): { text: string; node: ts.Node 
   return found;
 }
 
+function scriptKindForFile(path: string): ts.ScriptKind {
+  if (path.endsWith(".tsx")) return ts.ScriptKind.TSX;
+  if (path.endsWith(".jsx")) return ts.ScriptKind.JSX;
+  if (path.endsWith(".js") || path.endsWith(".mjs") || path.endsWith(".cjs")) {
+    return ts.ScriptKind.JS;
+  }
+  return ts.ScriptKind.TS;
+}
+
 /** `path` is repo-relative and posix-separated, as the scopes are written. */
 export function importBoundaryViolations(source: string, path: string): ImportBoundaryViolation[] {
   const boundaries = boundariesFor(path);
   if (boundaries.length === 0) return [];
-  const parsed = ts.createSourceFile(path, source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS);
+  const parsed = ts.createSourceFile(
+    path,
+    source,
+    ts.ScriptTarget.ESNext,
+    true,
+    scriptKindForFile(path),
+  );
   const violations: ImportBoundaryViolation[] = [];
   for (const { text, node } of moduleSpecifiers(parsed)) {
     // One report per specifier, so a name caught by two boundaries is one
@@ -248,9 +289,10 @@ const SKIP_DIRECTORIES = new Set([
   "build",
   "coverage",
   ".turbo",
+  ".sdk",
   "drizzle",
 ]);
-const SOURCE_FILE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
+const SOURCE_FILE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 
 function sourceFiles(directory: string, out: string[] = []): string[] {
   for (const entry of readdirSync(join(ROOT, directory), { withFileTypes: true })) {
@@ -264,7 +306,7 @@ function sourceFiles(directory: string, out: string[] = []): string[] {
   return out;
 }
 
-export function checkImportBoundaries(roots = ["packages", "services", "scripts"]) {
+export function checkImportBoundaries(roots = ["packages", "services", "scripts", "integrations"]) {
   const violations: ImportBoundaryViolation[] = [];
   for (const root of roots) {
     for (const path of sourceFiles(root)) {
@@ -283,6 +325,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   if (violations.length > 0) {
     console.error(`✗ ${violations.length} import boundary violation(s)`);
+    console.error(
+      "Fix: Import through the allowed lower-layer package (see scripts/check-import-boundaries.ts) rather than reaching across service, registry, or transport boundaries.",
+    );
     process.exit(1);
   }
   console.log("✓ import boundaries respected");

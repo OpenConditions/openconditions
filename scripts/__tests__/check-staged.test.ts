@@ -33,6 +33,13 @@ function fixture() {
   command(root, ["config", "user.email", "fixture@example.invalid"]);
   command(root, ["config", "commit.gpgsign", "false"]);
   writeFileSync(join(root, "biome.json"), readFileSync("biome.json"));
+  const pluginsDir = "scripts/biome-plugins";
+  mkdirSync(join(root, pluginsDir), { recursive: true });
+  for (const name of readdirSync(pluginsDir)) {
+    if (name.endsWith(".grit")) {
+      writeFileSync(join(root, pluginsDir, name), readFileSync(join(pluginsDir, name)));
+    }
+  }
   writeFileSync(join(root, ".prettierrc.json"), '{"printWidth":100,"tabWidth":2}\n');
   writeFileSync(join(root, ".prettierignore"), "generated.md\n");
   command(root, ["add", "."]);

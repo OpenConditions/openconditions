@@ -19,7 +19,7 @@ function parseCells(text: string, delimiter: string): string[][] {
     touched = false;
   };
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
+    const ch = text.charAt(i);
     if (quoted) {
       if (ch === '"') {
         if (text[i + 1] === '"') {

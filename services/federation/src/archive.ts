@@ -44,9 +44,15 @@ export async function loadArchive(
     }[]
   >`SELECT record_class, file_name, sha256, bytes::text AS bytes, built_at
       FROM conditions.archive_file`;
-  if (!ARCHIVE_CLASSES.every((cls) => rows.some((r) => r.record_class === cls))) return undefined;
+  const first = rows[0];
+  if (
+    first === undefined ||
+    !ARCHIVE_CLASSES.every((cls) => rows.some((r) => r.record_class === cls))
+  ) {
+    return undefined;
+  }
   const base = baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
-  const builtAt = rows.reduce((at, r) => (r.built_at < at ? r.built_at : at), rows[0]!.built_at);
+  const builtAt = rows.reduce((at, r) => (r.built_at < at ? r.built_at : at), first.built_at);
   return {
     builtAt: builtAt.toISOString(),
     files: Object.fromEntries(

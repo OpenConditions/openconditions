@@ -22,13 +22,15 @@ export class SegmentGraph {
 
   constructor(segments: SpineSegment[]) {
     for (const s of segments) {
-      if (s.coords.length < 2) continue;
+      const start = s.coords[0];
+      const end = s.coords[s.coords.length - 1];
+      if (s.coords.length < 2 || !start || !end) continue;
       this.segments.set(s.segmentId, s);
-      const k = nodeKey(s.coords[0]!);
+      const k = nodeKey(start);
       const list = this.outByStart.get(k);
       if (list) list.push(s);
       else this.outByStart.set(k, [s]);
-      const e = nodeKey(s.coords[s.coords.length - 1]!);
+      const e = nodeKey(end);
       const ins = this.inByEnd.get(e);
       if (ins) ins.push(s);
       else this.inByEnd.set(e, [s]);
@@ -42,16 +44,16 @@ export class SegmentGraph {
   /** The segments that end where `id` starts. */
   predecessors(id: string): SpineSegment[] {
     const s = this.segments.get(id);
-    if (!s) return [];
-    return (this.inByEnd.get(nodeKey(s.coords[0]!)) ?? []).filter((n) => n.segmentId !== id);
+    const start = s?.coords[0];
+    if (!start) return [];
+    return (this.inByEnd.get(nodeKey(start)) ?? []).filter((n) => n.segmentId !== id);
   }
 
   successors(id: string): SpineSegment[] {
     const s = this.segments.get(id);
-    if (!s) return [];
-    return (this.outByStart.get(nodeKey(s.coords[s.coords.length - 1]!)) ?? []).filter(
-      (n) => n.segmentId !== id,
-    );
+    const end = s?.coords[s.coords.length - 1];
+    if (!end) return [];
+    return (this.outByStart.get(nodeKey(end)) ?? []).filter((n) => n.segmentId !== id);
   }
 
   /**
@@ -67,8 +69,9 @@ export class SegmentGraph {
     maxLengthM: number,
     allow: (s: SpineSegment) => boolean = () => true,
   ): SpineSegment[] | null {
-    if (!this.segments.has(from) || !this.segments.has(to)) return null;
-    if (from === to) return [this.segments.get(from)!];
+    const fromSeg = this.segments.get(from);
+    if (!fromSeg || !this.segments.has(to)) return null;
+    if (from === to) return [fromSeg];
     const dist = new Map<string, number>([[from, 0]]);
     const prev = new Map<string, string>();
     const open = new Set<string>([from]);
@@ -77,8 +80,8 @@ export class SegmentGraph {
       let cur: string | null = null;
       let best = Infinity;
       for (const id of open) {
-        const d = dist.get(id)!;
-        if (d < best) {
+        const d = dist.get(id);
+        if (d !== undefined && d < best) {
           best = d;
           cur = id;
         }
@@ -101,7 +104,9 @@ export class SegmentGraph {
     if (!dist.has(to)) return null;
     const path: SpineSegment[] = [];
     for (let id: string | undefined = to; id !== undefined; id = prev.get(id)) {
-      path.unshift(this.segments.get(id)!);
+      const seg = this.segments.get(id);
+      if (!seg) return null;
+      path.unshift(seg);
       if (id === from) break;
     }
     return path[0]?.segmentId === from ? path : null;

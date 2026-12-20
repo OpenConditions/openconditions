@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { coreLog } from "@openconditions/core/server";
 import {
   createFetchState,
   type FeedEndpoint,
@@ -231,10 +232,9 @@ export async function runRestrictionSmoke(
   for (const situation of situations) {
     const checked = registry.validateDraft(situation);
     if (!checked.ok) {
-      const issue = checked.issues[0]!;
-      throw new Error(
-        `smoke validation: ${String(situation["id"])}: ${issue.path.join(".")}: ${issue.message}`,
-      );
+      const issue = checked.issues[0];
+      const detail = issue ? `${issue.path.join(".")}: ${issue.message}` : "validation failed";
+      throw new Error(`smoke validation: ${String(situation["id"])}: ${detail}`);
     }
   }
 
@@ -336,20 +336,20 @@ export async function main(args: string[]): Promise<void> {
       "./smoke-road-restrictions-database.integration.js"
     );
     const databaseReport = await runRestrictionSmokeWithDatabase(options);
-    console.info(
+    coreLog.info(
       `[smoke] ${databaseReport.sourceId}: published ${databaseReport.published} situation(s), ` +
         `bound ${databaseReport.bound}, ${databaseReport.restrictions.evidence} ` +
         `restriction-evidence effect(s) withheld from routing`,
     );
-    for (const note of databaseReport.notes) console.info(`[smoke] ${note}`);
+    for (const note of databaseReport.notes) coreLog.info(`[smoke] ${note}`);
     return;
   }
   const report = await runRestrictionSmoke(options);
-  console.info(
+  coreLog.info(
     `[smoke] ${report.sourceId}: ${report.snapshot.accepted} accepted, ` +
       `${report.snapshot.terminal} terminal, ${report.snapshot.unlocatable} unlocatable, ` +
       `${report.restrictions.effects} restriction effect(s) across ` +
       `${report.restrictions.situations} situation(s)`,
   );
-  for (const note of report.notes) console.info(`[smoke] ${note}`);
+  for (const note of report.notes) coreLog.info(`[smoke] ${note}`);
 }

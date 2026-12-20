@@ -202,7 +202,8 @@ function validateNamespaces(
       continue;
     }
     const parts = key.split(":");
-    const ns = parts.length === 2 ? scope[parts[0]!] : scope[""];
+    const prefix = parts.length === 2 ? parts[0] : "";
+    const ns = prefix === undefined ? undefined : scope[prefix];
     if (!ns) throw new Error("JMA: undeclared namespace prefix");
     for (const child of list(value)) {
       if (child && typeof child === "object") {
@@ -281,13 +282,18 @@ const instant = (v: unknown, optional = false): string | undefined => {
     throw new Error("JMA: invalid time");
   return s;
 };
+const requiredInstant = (v: unknown): string => {
+  const s = instant(v);
+  if (s === undefined) throw new Error("JMA: invalid time");
+  return s;
+};
 export function jmaCoordinate(
   raw: string,
   unit: "degree" | "degree-minute",
 ): [number, number] | undefined {
   if (!raw) return undefined;
   const m = /^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)(?:[+-]\d+(?:\.\d+)?)?\/$/.exec(raw);
-  if (!m) throw new Error("JMA: invalid coordinate");
+  if (m?.[1] === undefined || m[2] === undefined) throw new Error("JMA: invalid coordinate");
   const convert = (v: string) => {
     const n = Number(v);
     if (unit === "degree") return n;
@@ -297,8 +303,8 @@ export function jmaCoordinate(
     if (minutes >= 60) throw new Error("JMA: invalid minutes");
     return Math.sign(n) * (d + minutes / 60);
   };
-  const lat = convert(m[1]!),
-    lon = convert(m[2]!);
+  const lat = convert(m[1]),
+    lon = convert(m[2]);
   if (Math.abs(lat) > 90 || Math.abs(lon) > 180) throw new Error("JMA: coordinate outside world");
   return [lon, lat];
 }
@@ -339,8 +345,8 @@ export function readJmaReport(body: Buffer, family: JmaFamily): JmaReport {
   const result: JmaReport = {
     family,
     nativeXml: xml,
-    controlAt: instant(c["DateTime"])!,
-    reportAt: instant(h["ReportDateTime"])!,
+    controlAt: requiredInstant(c["DateTime"]),
+    reportAt: requiredInstant(h["ReportDateTime"]),
     eventId: text(h["EventID"]),
     serial: text(h["Serial"]),
     infoType,
@@ -418,10 +424,13 @@ export function readJmaReport(body: Buffer, family: JmaFamily): JmaReport {
     for (const raw of list(b[family === "VFVO50" ? "VolcanoInfo" : "Warning"])) {
       const warning = node(raw),
         system = required(warning["@_type"]);
+      const weatherSystem = Object.hasOwn(WEATHER_SYSTEMS, system)
+        ? WEATHER_SYSTEMS[system]
+        : undefined;
       if (
         family === "VFVO50"
           ? !Object.hasOwn(VOLCANO_CODES, system)
-          : !Object.hasOwn(WEATHER_SYSTEMS, system) ||
+          : weatherSystem === undefined ||
             (system === "気象警報・注意報（高潮予報区）" && family !== "VPWW57")
       )
         throw new Error("JMA: unsupported warning system");
@@ -457,12 +466,12 @@ export function readJmaReport(body: Buffer, family: JmaFamily): JmaReport {
               throw new Error("JMA: unknown weather code or wording mismatch");
             if (noWarning && (text(kind["Code"]) || text(kind["Name"])))
               throw new Error("JMA: contradictory no-warning item");
+            const areaSystem =
+              family === "VFVO50" ? required(node(item["Areas"])["@_codeType"]) : weatherSystem;
+            if (areaSystem === undefined) throw new Error("JMA: unsupported warning system");
             result.warnings.push({
               product: system,
-              system:
-                family === "VFVO50"
-                  ? required(node(item["Areas"])["@_codeType"])
-                  : WEATHER_SYSTEMS[system]!,
+              system: areaSystem,
               area: required(area["Code"]),
               name: required(area["Name"]),
               code: noWarning ? "" : required(kind["Code"]),

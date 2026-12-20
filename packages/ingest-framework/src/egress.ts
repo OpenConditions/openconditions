@@ -96,8 +96,8 @@ function isPrivateIpv6(address: string): boolean {
   if (/^fe[89ab]/.test(lower)) return true;
   if (lower.startsWith("fc") || lower.startsWith("fd")) return true;
   const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped) {
-    const ip = ipv4ToInt(mapped[1]!);
+  if (mapped?.[1] !== undefined) {
+    const ip = ipv4ToInt(mapped[1]);
     if (ip !== null && isPrivateIpv4(ip)) return true;
   }
   return false;

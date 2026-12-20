@@ -1,5 +1,5 @@
 import { seriesKeyOf } from "@openconditions/core";
-import { resolveInstanceId } from "@openconditions/core/server";
+import { coreLog, resolveInstanceId } from "@openconditions/core/server";
 import type {
   CatalogFeed,
   FeedPayloads,
@@ -490,9 +490,11 @@ export async function publishFlows(
     const s = summary.counts.situation;
     const rejectedReadings = summary.rejected.filter((r) => r.class === "observation").length;
     const readings = output.observations.length - summary.observations.unchanged - rejectedReadings;
+    const liveFeatures = live?.features ?? 0;
+    const liveSituations = live?.situations ?? 0;
     const counts: PublicationCounts = {
-      activeEvents: live!.situations,
-      rowCount: live!.features + live!.situations,
+      activeEvents: liveSituations,
+      rowCount: liveFeatures + liveSituations,
       inserted: f.created + f.restored + s.created + s.restored,
       updated: f.updated + s.updated + Math.max(0, readings),
       deleted: s.withdrawn,
@@ -833,7 +835,7 @@ export function changedSituations(summary: WriteSummary): string[] {
 /** Logs the drafts a write rejected, with their first issues, so a parser defect is visible. */
 export function logRejections(sourceId: string, summary: WriteSummary): void {
   for (const r of summary.rejected.slice(0, 5)) {
-    console.warn(
+    coreLog.warn(
       `[ingest] ${sourceId}: rejected ${r.class} ${r.id ?? "(no id)"}: ` +
         r.issues
           .slice(0, 3)
@@ -842,6 +844,6 @@ export function logRejections(sourceId: string, summary: WriteSummary): void {
     );
   }
   if (summary.rejected.length > 5) {
-    console.warn(`[ingest] ${sourceId}: … and ${summary.rejected.length - 5} more rejected`);
+    coreLog.warn(`[ingest] ${sourceId}: … and ${summary.rejected.length - 5} more rejected`);
   }
 }

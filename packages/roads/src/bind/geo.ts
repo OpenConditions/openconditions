@@ -39,7 +39,11 @@ export function bearingDelta(a: number, b: number): number {
 /** Great-circle length of the polyline, in metres. */
 export function polylineLengthM(coords: LngLat[]): number {
   let m = 0;
-  for (let i = 1; i < coords.length; i++) m += haversineMeters(coords[i - 1]!, coords[i]!);
+  for (let i = 1; i < coords.length; i++) {
+    const a = coords[i - 1];
+    const b = coords[i];
+    if (a && b) m += haversineMeters(a, b);
+  }
   return m;
 }
 
@@ -50,11 +54,13 @@ export function polylineLengthM(coords: LngLat[]): number {
  */
 export function densify(coords: LngLat[], maxSpacingM: number): LngLat[] {
   if (!(maxSpacingM > 0)) throw new RangeError("maxSpacingM must be a positive number");
-  if (coords.length <= 1) return coords.slice();
-  const out: LngLat[] = [coords[0]!];
+  const first = coords[0];
+  if (coords.length <= 1 || !first) return coords.slice();
+  const out: LngLat[] = [first];
   for (let i = 1; i < coords.length; i++) {
-    const a = coords[i - 1]!;
-    const b = coords[i]!;
+    const a = coords[i - 1];
+    const b = coords[i];
+    if (!a || !b) continue;
     const steps = Math.max(1, Math.ceil(haversineMeters(a, b) / maxSpacingM));
     for (let s = 1; s <= steps; s++) {
       const t = s / steps;
@@ -87,11 +93,13 @@ function planar(p: LngLat, lat0: number): [number, number] {
  * has no answer at all and throws.
  */
 export function projectOntoPolyline(p: LngLat, coords: LngLat[]): Projection {
-  if (coords.length === 0) throw new RangeError("polyline must have at least one vertex");
-  if (coords.length === 1) {
+  const first = coords[0];
+  if (!first) throw new RangeError("polyline must have at least one vertex");
+  const second = coords[1];
+  if (coords.length === 1 || !second) {
     return {
-      point: coords[0]!,
-      offsetM: haversineMeters(p, coords[0]!),
+      point: first,
+      offsetM: haversineMeters(p, first),
       fraction: 0,
       segmentIndex: 0,
       bearing: 0,
@@ -101,10 +109,8 @@ export function projectOntoPolyline(p: LngLat, coords: LngLat[]): Projection {
   const planarP = planar(p, lat0);
   const total = polylineLengthM(coords);
 
-  /** Projection onto the sub-segment ending at vertex `i`, `cum` metres in. */
-  const onSegment = (i: number, cum: number): Projection => {
-    const a = coords[i - 1]!;
-    const b = coords[i]!;
+  /** Projection onto the sub-segment from `a` to `b` ending at vertex `i`, `cum` metres in. */
+  const onSegment = (a: LngLat, b: LngLat, i: number, cum: number): Projection => {
     const planarA = planar(a, lat0);
     const planarB = planar(b, lat0);
     const dx = planarB[0] - planarA[0];
@@ -128,12 +134,15 @@ export function projectOntoPolyline(p: LngLat, coords: LngLat[]): Projection {
     };
   };
 
-  let best = onSegment(1, 0);
-  let cum = haversineMeters(coords[0]!, coords[1]!);
+  let best = onSegment(first, second, 1, 0);
+  let cum = haversineMeters(first, second);
   for (let i = 2; i < coords.length; i++) {
-    const candidate = onSegment(i, cum);
+    const a = coords[i - 1];
+    const b = coords[i];
+    if (!a || !b) continue;
+    const candidate = onSegment(a, b, i, cum);
     if (candidate.offsetM < best.offsetM) best = candidate;
-    cum += haversineMeters(coords[i - 1]!, coords[i]!);
+    cum += haversineMeters(a, b);
   }
   return best;
 }

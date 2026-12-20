@@ -1,4 +1,4 @@
-import type { RawTier } from "@openconditions/core/server";
+import { coreLog, type RawTier } from "@openconditions/core/server";
 import {
   fsRawPayloadSink,
   type PayloadDigest,
@@ -80,7 +80,7 @@ export function createRawArchive(
   }
 
   const logFailure = (meta: CaptureMeta, err: unknown) =>
-    console.warn(
+    coreLog.warn(
       `[raw] ${meta.sourceId}: could not archive ${meta.url}:`,
       err instanceof Error ? err.message : err,
     );

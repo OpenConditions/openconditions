@@ -277,7 +277,8 @@ function isDeclared(ref: string, feed: FeedDefinition, shared: SharedCredentials
   const group = sharedGroup(ref);
   if (group === undefined) return Object.hasOwn(feed.credentials ?? {}, ref);
   const field = ref.slice(group.length + 2);
-  return Object.hasOwn(shared.groups, group) && Object.hasOwn(shared.groups[group]!, field);
+  const entries = Object.hasOwn(shared.groups, group) ? shared.groups[group] : undefined;
+  return entries !== undefined && Object.hasOwn(entries, field);
 }
 
 function credentialIssues(feed: FeedDefinition, shared: SharedCredentials): string[] {

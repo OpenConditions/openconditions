@@ -74,8 +74,6 @@ function unwrapSoap(xml: string): string {
 /** An element of the prefix the document's root uses, around `body`. */
 const el = (prefix: string, name: string, body: string) =>
   `<${prefix}${name}>${body}</${prefix}${name}>`;
-const prefixOf = (xml: string, name: string) =>
-  new RegExp(`<(\\w+:)?${name}\\b`).exec(xml)?.[1] ?? "";
 const identifier = (p: string) => el(p, "country", "other") + el(p, "nationalIdentifier", "x");
 
 /** Inserts `fragment` right after the opening tag of the first `name` element. */

@@ -121,7 +121,8 @@ export function claimSchema(registry: Registry): z.ZodType<ReportClaim> {
       nonce: Nonce,
     })
     .superRefine((c, ctx) => {
-      const entry = registry.kind("situation", c.kind)!;
+      const entry = registry.kind("situation", c.kind);
+      if (entry === undefined) return;
       const subtypes = entry.types?.[c.type];
       if (subtypes === undefined) {
         ctx.addIssue({
@@ -143,7 +144,9 @@ export function claimSchema(registry: Registry): z.ZodType<ReportClaim> {
         ctx.addIssue({ code: "custom", path: ["effects"], message: "effect ids repeat" });
       }
       const details = c.details ?? { kind: c.kind, v: majorOf(entry.version) };
-      const parsed = registry.detailsSchema("situation", c.kind)!.safeParse(details);
+      const detailsSchema = registry.detailsSchema("situation", c.kind);
+      if (detailsSchema === undefined) return;
+      const parsed = detailsSchema.safeParse(details);
       if (!parsed.success) {
         for (const issue of parsed.error.issues) {
           ctx.addIssue({
@@ -174,7 +177,8 @@ export function claimSchema(registry: Registry): z.ZodType<ReportClaim> {
       nonce: Nonce,
     })
     .superRefine((c, ctx) => {
-      const entry = registry.property(c.property)!;
+      const entry = registry.property(c.property);
+      if (entry === undefined) return;
       const kind = "featureId" in c.subject ? "feature" : "location";
       if (!entry.subjects.some((s) => s.kind === kind)) {
         ctx.addIssue({
@@ -183,7 +187,8 @@ export function claimSchema(registry: Registry): z.ZodType<ReportClaim> {
           message: `${c.property} is not observed about a ${kind}`,
         });
       }
-      const parts = registry.observationParts(c.property)!;
+      const parts = registry.observationParts(c.property);
+      if (parts === undefined) return;
       for (const [field, schema, value] of [
         ["result", parts.result, c.result],
         ["qualifiers", parts.qualifiers, c.qualifiers],

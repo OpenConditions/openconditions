@@ -166,9 +166,9 @@ describe("golden records through the tables", () => {
 
   it("start a series per reading, its latest row the reading as sealed", async () => {
     const readings = records.filter((r) => r["class"] === "observation");
-    const [{ count }] = await sql<{ count: number }[]>`
+    const [row] = await sql<{ count: number }[]>`
       SELECT count(*)::int AS count FROM conditions.observation_latest`;
-    expect(count).toBe(readings.length);
+    expect(row?.count).toBe(readings.length);
     for (const reading of readings) {
       const latest = await readLatestObservation(sql, seriesKeyOf(reading));
       const { sinceAt: _since, ...stored } = latest ?? {};

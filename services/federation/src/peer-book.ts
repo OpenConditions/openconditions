@@ -84,7 +84,7 @@ export class PeerBook {
     }
     this.#learned = new Map(
       this.#pinned.map((peer) => {
-        const learned = [...trusted.get(peer.instanceId)!].filter(
+        const learned = [...(trusted.get(peer.instanceId) ?? [])].filter(
           ([keyId]) => !peer.pinnedKeys.includes(keyId) && claims.get(keyId) === 1,
         );
         return [peer.instanceId, new Map(learned)];

@@ -1,4 +1,4 @@
-import { sourceTimestamp } from "@openconditions/core";
+import { coreLog, sourceTimestamp } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework";
 import type { LineString } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
@@ -126,7 +126,7 @@ export function parseBonnFlow(
         });
       });
     } catch (err) {
-      console.warn("[bonn-flow] skipped malformed feature:", err);
+      coreLog.warn("[bonn-flow] skipped malformed feature:", err);
       recordSkipped(src.id, "malformed");
     }
   }

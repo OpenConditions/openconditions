@@ -10,7 +10,6 @@ import os
 import stat
 import subprocess
 import sys
-from pathlib import Path
 import tarfile
 import tempfile
 import threading
@@ -19,7 +18,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -29,7 +29,7 @@ M = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(M)
 Q = M.Q
 SHA = "a" * 40
-NOW = datetime(2026, 10, 27, 12, 30, tzinfo=timezone.utc)
+NOW = datetime(2026, 10, 27, 12, 30, tzinfo=UTC)
 START = "2026-10-27T12:00:00Z"
 END = "2026-10-27T12:20:00Z"
 REPO = {"id": M.REPO_ID, "full_name": M.REPO, "default_branch": "main"}
@@ -670,7 +670,7 @@ class CandidateTests(unittest.TestCase):
 
         def download(artifact, path):
             original(artifact, path)
-            moment[0] = datetime(2026, 10, 30, 12, 11, tzinfo=timezone.utc)
+            moment[0] = datetime(2026, 10, 30, 12, 11, tzinfo=UTC)
 
         self.api.download = download
         original_datetime = M.datetime
@@ -750,7 +750,7 @@ class CandidateTests(unittest.TestCase):
             {"Safe\nInjected": "yes"},
         ]:
             with self.subTest(headers=headers):
-                self.response = lambda route: (302, headers, b"")
+                self.response = lambda route, h=headers: (302, h, b"")
                 with self.api.request(
                     "https://api.github.com/header-boundary", {}, 5
                 ) as response:

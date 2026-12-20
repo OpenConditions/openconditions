@@ -147,7 +147,7 @@ export function parseEvents(
     if (!position.has(r.id)) position.set(r.id, position.size);
   }
   const events = [...reconciled.observations].sort(
-    (a, b) => position.get(a.id)! - position.get(b.id)!,
+    (a, b) => (position.get(a.id) ?? Infinity) - (position.get(b.id) ?? Infinity),
   );
   const members = new Map<string, string[]>();
   out.situations = situationDrafts(events, {

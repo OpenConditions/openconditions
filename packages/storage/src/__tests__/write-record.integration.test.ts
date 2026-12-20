@@ -94,8 +94,8 @@ describe("writeRecord with a draft", () => {
   it("rejects a draft that fails validation", async () => {
     const result = await writeRecord(sql, { draft: crowdDraft({ kind: "volcano" }) }, ctx(T1));
     expect(result.status).toBe("rejected");
-    const [{ count }] = await sql`SELECT count(*)::int AS count FROM conditions.situation`;
-    expect(count).toBe(0);
+    const [row] = await sql`SELECT count(*)::int AS count FROM conditions.situation`;
+    expect(row?.["count"]).toBe(0);
   });
 });
 
@@ -162,9 +162,9 @@ describe("writeRecord with a stored record", () => {
     });
     const [row] = await sql`SELECT tombstone_reason FROM conditions.situation`;
     expect(row).toEqual({ tombstone_reason: "cancelled" });
-    const [{ effects }] =
+    const [effectsRow] =
       await sql`SELECT count(*)::int AS effects FROM conditions.situation_effect`;
-    expect(effects).toBe(0);
+    expect(effectsRow?.["effects"]).toBe(0);
   });
 
   it("refuses a stored record that is not one", async () => {

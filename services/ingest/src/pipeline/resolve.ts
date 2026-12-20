@@ -1,4 +1,4 @@
-import type { GeoJsonGeometry } from "@openconditions/core";
+import { coreLog, type GeoJsonGeometry } from "@openconditions/core";
 import type { RecordDraft } from "@openconditions/ingest-framework";
 import type { MapMatchClient } from "@openconditions/openlr";
 import { decodeOpenLrBinary } from "@openconditions/openlr";
@@ -90,13 +90,17 @@ export async function resolveOpenLr(
       resolved.push(draft);
     } else unlocatable.push(String(draft["id"]));
   }
-  if (needsResolve.length > 0 && client === null) {
-    console.warn(
+  if (needsResolve.length === 0) {
+    return { resolved, dropped: unlocatable.length, failed, unlocatable };
+  }
+  if (client === null) {
+    coreLog.warn(
       `[resolve] dropped ${needsResolve.length} OpenLR situation(s): OPENLR_RESOLVER_URL not set`,
     );
     for (const { draft } of needsResolve) unlocatable.push(String(draft["id"]));
     return { resolved, dropped: unlocatable.length, failed, unlocatable };
   }
+  const resolver = client;
 
   const results: Array<RecordDraft | null> = new Array(needsResolve.length).fill(null);
   let cursor = 0;
@@ -113,16 +117,16 @@ export async function resolveOpenLr(
     try {
       location = decodeOpenLrBinary(openlr);
     } catch (err) {
-      console.warn(
+      coreLog.warn(
         `[resolve] OpenLR of situation ${id} does not decode as a line — dropped:`,
         err instanceof Error ? err.message : err,
       );
       return null;
     }
     const promise = (async (): Promise<GeoJsonGeometry | null> => {
-      const geom = await client!.resolve(location);
+      const geom = await resolver.resolve(location);
       if (geom === null) {
-        console.warn(`[resolve] no map-match for OpenLR situation ${id} — dropped`);
+        coreLog.warn(`[resolve] no map-match for OpenLR situation ${id} — dropped`);
         return null;
       }
       cacheSet(openlr, geom);
@@ -139,7 +143,9 @@ export async function resolveOpenLr(
   async function worker(): Promise<void> {
     while (cursor < needsResolve.length && failed === 0) {
       const idx = cursor++;
-      const { draft, openlr } = needsResolve[idx]!;
+      const entry = needsResolve[idx];
+      if (entry === undefined) continue;
+      const { draft, openlr } = entry;
       const cached = cache.get(openlr);
       if (cached !== undefined) {
         results[idx] = placed(draft, cached);
@@ -150,7 +156,7 @@ export async function resolveOpenLr(
         results[idx] = geom !== null ? placed(draft, geom) : null;
       } catch (err) {
         failed++;
-        console.warn(
+        coreLog.warn(
           `[resolve] resolution failed for situation ${String(draft["id"])}:`,
           err instanceof Error ? err.message : err,
         );
@@ -162,7 +168,10 @@ export async function resolveOpenLr(
   );
   results.forEach((r, index) => {
     if (r !== null) resolved.push(r);
-    else unlocatable.push(String(needsResolve[index]!.draft["id"]));
+    else {
+      const entry = needsResolve[index];
+      if (entry !== undefined) unlocatable.push(String(entry.draft["id"]));
+    }
   });
   return { resolved, dropped: unlocatable.length, failed, unlocatable };
 }

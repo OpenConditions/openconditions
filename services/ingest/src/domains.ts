@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { borderDomain } from "@openconditions/border";
 import { camerasDomain } from "@openconditions/cameras";
 import { chargingDomain } from "@openconditions/charging";
+import { coreLog } from "@openconditions/core/server";
 import { fuelDomain } from "@openconditions/fuel";
 import { hazardsDomain } from "@openconditions/hazards";
 import {
@@ -37,11 +38,9 @@ export const INGEST_DOMAINS: readonly IngestDomain<CatalogFeed>[] = [
  * source checkout (`src/domains.ts` → the repo's `feeds/`).
  */
 function bakedFeedsDir(): string {
-  const candidates = [
-    fileURLToPath(new URL("./feeds", import.meta.url)),
-    fileURLToPath(new URL("../../../feeds", import.meta.url)),
-  ];
-  return candidates.find(existsSync) ?? candidates[0]!;
+  const bundled = fileURLToPath(new URL("./feeds", import.meta.url));
+  const repo = fileURLToPath(new URL("../../../feeds", import.meta.url));
+  return existsSync(bundled) ? bundled : existsSync(repo) ? repo : bundled;
 }
 
 /**
@@ -54,7 +53,7 @@ export function loadIngestCatalog(env: NodeJS.ProcessEnv = process.env): Promise
   const remoteUrl = env["OPENCONDITIONS_FEEDS_REMOTE_URL"];
   const remoteEnabled = env["OPENCONDITIONS_FEEDS_REMOTE_ENABLED"] === "true";
   if (remoteEnabled && !remoteUrl) {
-    console.warn(
+    coreLog.warn(
       "[catalog] OPENCONDITIONS_FEEDS_REMOTE_ENABLED is true but OPENCONDITIONS_FEEDS_REMOTE_URL is not set; remote layer skipped",
     );
   }

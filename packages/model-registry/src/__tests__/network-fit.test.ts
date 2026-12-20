@@ -1126,11 +1126,30 @@ function caltransTravelTimes() {
  * travel time over a 5-minute period, the free-flow time and speed as the
  * baseline, the trend, and a separate traffic status for the same route.
  */
+interface VegvesenLocation {
+  "@id": string;
+  "@version": string;
+  location: { gmlLineString: { posList: string } };
+  predefinedLocationName: { values: { value: { "#text": string } } };
+}
+
+interface VegvesenPhysicalQuantity {
+  pertinentLocation: { predefinedLocationReference: { "@id": string } };
+  basicData: {
+    "@type": string;
+    measurementOrCalculationTime: { period: { startOfPeriod: string; endOfPeriod: string } };
+    travelTime: { duration: string | number };
+    freeFlowTravelTime: { duration: string | number };
+    travelTimeTrendType: string;
+    trafficStatus: { trafficStatusValue: string };
+  };
+}
+
 function vegvesenTravelTimes() {
   const routes = new Map<string, Draft & Feature>();
   const table = xml("vegvesen-travel-time-locations.xml").messageContainer.payload;
   const list = <T>(v: T | T[]) => (Array.isArray(v) ? v : [v]);
-  for (const loc of list(table.predefinedLocationReference) as Record<string, any>[]) {
+  for (const loc of list(table.predefinedLocationReference) as VegvesenLocation[]) {
     const coords = String(loc.location.gmlLineString.posList).trim().split(/\s+/).map(Number);
     const line: [number, number][] = [];
     for (let i = 0; i < coords.length; i += 2) line.push(utm33(coords[i]!, coords[i + 1]!));
@@ -1156,7 +1175,7 @@ function vegvesenTravelTimes() {
   }
   const observations: Draft[] = [];
   const data = xml("vegvesen-travel-time-data.xml").messageContainer.payload;
-  for (const q of list(data.physicalQuantity) as Record<string, any>[]) {
+  for (const q of list(data.physicalQuantity) as VegvesenPhysicalQuantity[]) {
     const route = routes.get(q.pertinentLocation.predefinedLocationReference["@id"])!;
     const basic = q.basicData;
     if (basic["@type"] === "ns10:TravelTimeData") {

@@ -20,6 +20,7 @@
  * check is independent of proxies/loopback test sockets.
  */
 
+import { createManagedScheduler } from "@openconditions/core/server";
 import {
   type CreateSubscriptionInput,
   createSubscription,
@@ -252,7 +253,32 @@ export function registerSubscriptionRoutes(
     // longer has: the stream starts from the beginning and says so, and the
     // client resets its cursor as a pull subscriber would.
     const requested = resumeAfter ?? subscription.cursor;
+    const streamScheduler = createManagedScheduler();
+    let pump: SseStreamPump | undefined;
+    let closed = false;
+    const isDisconnected = () =>
+      closed || req.raw.destroyed || reply.raw.destroyed || reply.raw.writableEnded;
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      pump?.stop();
+      streamScheduler.close();
+    };
+    req.raw.on("close", cleanup);
+    reply.raw.on("close", cleanup);
+
+    if (isDisconnected()) {
+      cleanup();
+      reply.hijack();
+      return reply;
+    }
+
     const standing = await readCursorStanding(ctx.sql, requested);
+    if (isDisconnected()) {
+      cleanup();
+      reply.hijack();
+      return reply;
+    }
     const start = standing.cursorAhead ? encodeOutboxCursor(OUTBOX_CURSOR_START) : requested;
 
     reply.hijack();
@@ -273,7 +299,7 @@ export function registerSubscriptionRoutes(
     // filter/tier-scoped page each tick and advances the cursor ONLY over frames
     // it actually wrote — a paused (buffer-full) tick re-reads its remainder next
     // time, so no entry is skipped and the (txid,seq) semantics are unchanged.
-    const pump = new SseStreamPump(
+    const activePump = new SseStreamPump(
       {
         readPage: async (after) => {
           const read = await readOutbox(ctx.sql, {
@@ -301,22 +327,41 @@ export function registerSubscriptionRoutes(
       },
       start,
     );
+    pump = activePump;
 
-    await pump.tick(); // initial snapshot from the start cursor
-    const poll = setInterval(() => void pump.tick(), STREAM_POLL_MS);
+    if (isDisconnected()) {
+      cleanup();
+      return reply;
+    }
+
+    await activePump.tick(); // initial snapshot from the start cursor
+    if (isDisconnected()) {
+      cleanup();
+      return reply;
+    }
+
+    streamScheduler.every("poll", STREAM_POLL_MS, () => activePump.tick(), {
+      onError: (err) => req.log.error(err, "[peer/stream] poll failed"),
+    });
     // The heartbeat stands down while paused or while the socket already needs a
     // drain, so an idle journal + a stalled peer cannot buffer pings unboundedly
     // (the exact backpressure class the pump guards for data frames).
-    const heartbeat = setInterval(() => {
-      if (!pump.isPaused && !reply.raw.writableNeedDrain) {
-        reply.raw.write(`: ping ${pump.currentCursor}\n\n`);
-      }
-    }, STREAM_POLL_MS);
-    req.raw.on("close", () => {
-      pump.stop();
-      clearInterval(poll);
-      clearInterval(heartbeat);
-    });
+    streamScheduler.every(
+      "heartbeat",
+      STREAM_POLL_MS,
+      () => {
+        if (isDisconnected()) {
+          cleanup();
+          return;
+        }
+        if (!activePump.isPaused && !reply.raw.writableNeedDrain) {
+          reply.raw.write(`: ping ${activePump.currentCursor}\n\n`);
+        }
+      },
+      {
+        onError: (err) => req.log.error(err, "[peer/stream] heartbeat failed"),
+      },
+    );
     return reply;
   });
 }

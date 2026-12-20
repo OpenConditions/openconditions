@@ -86,9 +86,11 @@ export function segmentConditionsToJson(
     if (state !== "active") continue;
     if (r.origin === "crowd" && r.routing_eligible !== true) continue;
     const license = r.provenance_attribution?.license;
+    const sourceCheckedAt = iso(r.source_checked_at);
+    const freshUntil = iso(r.fresh_until);
     if (
-      !r.source_checked_at ||
-      !r.fresh_until ||
+      !sourceCheckedAt ||
+      !freshUntil ||
       !license ||
       !r.rights ||
       r.binding_resolver_version !== info.resolverVersion ||
@@ -114,8 +116,8 @@ export function segmentConditionsToJson(
       license_url: r.license_url ?? null,
       attribution: r.attribution ?? null,
       record_url: r.source_uri,
-      source_checked_at: iso(r.source_checked_at)!,
-      fresh_until: iso(r.fresh_until)!,
+      source_checked_at: sourceCheckedAt,
+      fresh_until: freshUntil,
       expires_at: iso(r.expires_at),
       valid_from: validity.start ?? null,
       valid_to: validity.end ?? null,

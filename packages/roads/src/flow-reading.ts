@@ -273,13 +273,18 @@ export function siteSpeed(
 ): { speedKph: number; sampleCount?: number } | undefined {
   const any = samples.filter((s) => s.vehicleClass === "any");
   const used = any.length > 0 ? any : samples;
-  if (used.length === 0) return undefined;
-  if (used.every((s) => s.count !== undefined)) {
-    const n = used.reduce((sum, s) => sum + s.count!, 0);
-    const speedKph = used.reduce((sum, s) => sum + s.speed * s.count!, 0) / n;
+  const first = used[0];
+  if (!first) return undefined;
+  if (
+    used.every(
+      (s): s is { speed: number; count: number; vehicleClass?: string } => s.count !== undefined,
+    )
+  ) {
+    const n = used.reduce((sum, s) => sum + s.count, 0);
+    const speedKph = used.reduce((sum, s) => sum + s.speed * s.count, 0) / n;
     return { speedKph, sampleCount: n };
   }
-  let best = used[0]!;
+  let best = first;
   for (const s of used) if ((s.count ?? 1) > (best.count ?? 1)) best = s;
   return { speedKph: best.speed };
 }
@@ -296,7 +301,7 @@ export function siteVolume(
   const sum = (xs: readonly { rate: number }[]) => xs.reduce((s, x) => s + x.rate, 0);
   const any = samples.filter((s) => s.vehicleClass === "any");
   if (any.length > 0) return sum(any);
-  if (samples.length === 1) return samples[0]!.rate;
+  if (samples.length === 1 && samples[0] !== undefined) return samples[0].rate;
   if (samples.length > 0 && samples.every((s) => s.vehicleClass !== undefined)) {
     return sum(samples);
   }

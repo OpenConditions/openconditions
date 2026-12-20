@@ -30,18 +30,30 @@ function partsAt(timeZone: string, epochMs: number): WallClockParts {
     });
     FORMATTERS.set(timeZone, fmt);
   }
-  const map: Record<string, number> = {};
+  const parts: WallClockParts = { year: 0, month: 0, day: 0, hour: 0, minute: 0, second: 0 };
   for (const p of fmt.formatToParts(new Date(epochMs))) {
-    if (p.type !== "literal") map[p.type] = Number(p.value);
+    switch (p.type) {
+      case "year":
+        parts.year = Number(p.value);
+        break;
+      case "month":
+        parts.month = Number(p.value);
+        break;
+      case "day":
+        parts.day = Number(p.value);
+        break;
+      case "hour":
+        parts.hour = Number(p.value) % 24;
+        break;
+      case "minute":
+        parts.minute = Number(p.value);
+        break;
+      case "second":
+        parts.second = Number(p.value);
+        break;
+    }
   }
-  return {
-    year: map.year!,
-    month: map.month!,
-    day: map.day!,
-    hour: map.hour! % 24,
-    minute: map.minute!,
-    second: map.second!,
-  };
+  return parts;
 }
 
 /** Whether `timeZone` is an IANA zone this runtime can evaluate. */
@@ -76,13 +88,23 @@ export function localTimeInZone(at: Date, timeZone: string): string {
 export function zonedWallClockToInstant(timeZone: string, wallClock: string): Date | null {
   const m = wallClock.match(WALL_CLOCK_PATTERN);
   if (!m) return null;
+  const [, year, month, day, hour, minute, second] = m;
+  if (
+    year === undefined ||
+    month === undefined ||
+    day === undefined ||
+    hour === undefined ||
+    minute === undefined
+  ) {
+    return null;
+  }
   const want = {
-    year: +m[1]!,
-    month: +m[2]!,
-    day: +m[3]!,
-    hour: +m[4]!,
-    minute: +m[5]!,
-    second: +(m[6] ?? 0),
+    year: +year,
+    month: +month,
+    day: +day,
+    hour: +hour,
+    minute: +minute,
+    second: +(second ?? 0),
   };
   const naive = Date.UTC(want.year, want.month - 1, want.day, want.hour, want.minute, want.second);
   const d = new Date(naive);

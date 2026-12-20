@@ -1,5 +1,5 @@
 import type { Confidence, GeoJsonGeometry } from "@openconditions/core";
-import { deriveSeverity } from "@openconditions/core";
+import { coreLog, deriveSeverity } from "@openconditions/core";
 import { type RecordSkipReason, recordSkipped } from "@openconditions/ingest-framework";
 import {
   toRestrictionInstant,
@@ -535,13 +535,16 @@ function workerPresenceOf(
     | "high"
     | undefined;
   const method = known(PRESENCE_METHODS, raw.method, unread);
+  const mappedMethod = method !== undefined ? WZDX_WORKER_PRESENCE_METHODS[method] : undefined;
   const definition = (Array.isArray(raw.definition) ? raw.definition : [])
     .map((d) => known(PRESENCE_DEFINITIONS, d, unread))
-    .filter((d): d is string => d !== undefined)
-    .map((d) => WZDX_WORKER_PRESENCE_DEFINITIONS[d]!);
+    .flatMap((d) => {
+      const mapped = d !== undefined ? WZDX_WORKER_PRESENCE_DEFINITIONS[d] : undefined;
+      return mapped !== undefined ? [mapped] : [];
+    });
   const confirmedAt = toRestrictionInstant(raw.worker_presence_last_confirmed_date) ?? undefined;
   const out = {
-    ...(method !== undefined ? { method: WZDX_WORKER_PRESENCE_METHODS[method]! } : {}),
+    ...(mappedMethod !== undefined ? { method: mappedMethod } : {}),
     ...(definition.length > 0 ? { definition: [...new Set(definition)] } : {}),
     ...(confirmedAt !== undefined ? { confirmedAt } : {}),
     ...(confidence !== undefined ? { confidence } : {}),
@@ -798,7 +801,7 @@ export function parseWzdx(geojson: string | Buffer | object, src: SourceDescript
       // A feed that returns an HTML block/login/error page with a 2xx isn't JSON;
       // skip cleanly instead of letting JSON.parse throw a noisy SyntaxError.
       if (str.trimStart().startsWith("<")) {
-        console.warn(`[wzdx] ${src.id}: feed returned HTML, not JSON; skipping`);
+        coreLog.warn(`[wzdx] ${src.id}: feed returned HTML, not JSON; skipping`);
         return [];
       }
       feed = JSON.parse(str) as WzdxFeed;
@@ -806,7 +809,7 @@ export function parseWzdx(geojson: string | Buffer | object, src: SourceDescript
       feed = str as WzdxFeed;
     }
   } catch (err) {
-    console.warn(`[wzdx] ${src.id}: failed to parse JSON input:`, err);
+    coreLog.warn(`[wzdx] ${src.id}: failed to parse JSON input:`, err);
     return [];
   }
 
@@ -815,7 +818,7 @@ export function parseWzdx(geojson: string | Buffer | object, src: SourceDescript
 
   const version = unreadVersion(feed);
   if (version !== undefined) {
-    console.warn(`[wzdx] ${src.id}: WZDx version ${version} is not read; skipping the feed`);
+    coreLog.warn(`[wzdx] ${src.id}: WZDx version ${version} is not read; skipping the feed`);
     recordSkipped(src.id, "unsupported_version", features.length);
     return [];
   }
@@ -1053,14 +1056,14 @@ export function parseWzdx(geojson: string | Buffer | object, src: SourceDescript
         isStale: false,
       });
     } catch (err) {
-      console.warn("[wzdx] skipped malformed feature:", feature?.id, err);
+      coreLog.warn("[wzdx] skipped malformed feature:", feature?.id, err);
       skip("malformed");
     }
   }
 
   // Counted per source so the loss shows up in GET /feeds/status.
   for (const [reason, count] of Object.entries(skipped) as [RecordSkipReason, number][]) {
-    console.debug(`[wzdx] ${src.id}: skipped ${count} feature(s): ${reason}`);
+    coreLog.debug(`[wzdx] ${src.id}: skipped ${count} feature(s): ${reason}`);
     recordSkipped(src.id, reason, count);
   }
   recordSkipped(src.id, "unknown_value", unread.count);

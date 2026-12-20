@@ -147,16 +147,31 @@ const PROVENANCE: Record<keyof Provenance, Role> = {
   reporter: "derived",
 };
 
-const ROLES: Record<string, Record<string, Role>> = {
+const ROLES: Record<"situation" | "feature" | "observation" | "offer", Record<string, Role>> = {
   situation: SITUATION,
   feature: FEATURE,
   observation: OBSERVATION,
   offer: OFFER,
 };
 
+function rolesFor(cls: unknown): Record<string, Role> | undefined {
+  switch (cls) {
+    case "situation":
+      return SITUATION;
+    case "feature":
+      return FEATURE;
+    case "observation":
+      return OBSERVATION;
+    case "offer":
+      return OFFER;
+    default:
+      return undefined;
+  }
+}
+
 /** The content (hashed) top-level fields of a record class. */
 export function contentFields(cls: "situation" | "feature" | "observation" | "offer"): string[] {
-  return Object.entries(ROLES[cls]!)
+  return Object.entries(ROLES[cls])
     .filter(([, role]) => role === "content")
     .map(([key]) => key);
 }
@@ -174,7 +189,7 @@ function pick(value: Record<string, unknown>, roles: Record<string, Role>, where
 /** The content fields of a (draft or stored) record, derived fields removed. */
 export function contentOf(record: Record<string, unknown>): Record<string, unknown> {
   const cls = record["class"];
-  const roles = typeof cls === "string" ? ROLES[cls] : undefined;
+  const roles = rolesFor(cls);
   if (roles === undefined) throw new TypeError(`unknown class ${String(cls)}`);
   const content = pick(record, roles, String(cls));
   const provenance = record["provenance"];

@@ -57,10 +57,10 @@ export function partOfTree(features: readonly PartOfRecord[]): PartOfTree {
   const parts = new Map<string, string[]>();
   for (const f of features) {
     const parent = parentOf.get(f.id);
-    if (onCycle.has(f.id)) {
-      issues.push({ id: f.id, problem: "cycle", parent: parent! });
-    } else if (parent === undefined) {
+    if (parent === undefined) {
       roots.push(f.id);
+    } else if (onCycle.has(f.id)) {
+      issues.push({ id: f.id, problem: "cycle", parent });
     } else if (!ids.has(parent)) {
       issues.push({ id: f.id, problem: "missing_parent", parent });
       roots.push(f.id);

@@ -82,18 +82,20 @@ export function jsonSchemaArtifacts(registry: Registry): Map<string, unknown> {
 
   for (const kind of registry.kinds()) {
     if (kind.class === "component") continue;
-    emit(
-      kind.class,
-      kind.code,
-      kind.version,
-      registry.recordSchema(kind.class, kind.code, "stored")!,
-    );
+    const schema = registry.recordSchema(kind.class, kind.code, "stored");
+    if (schema === undefined) throw new Error(`missing schema for ${kind.class}:${kind.code}`);
+    emit(kind.class, kind.code, kind.version, schema);
   }
   for (const p of registry.properties()) {
-    emit("observation", p.code, p.version, registry.recordSchema("observation", p.code, "stored")!);
+    const schema = registry.recordSchema("observation", p.code, "stored");
+    if (schema === undefined) throw new Error(`missing schema for observation:${p.code}`);
+    emit("observation", p.code, p.version, schema);
   }
-  for (const e of registry.effects())
-    emit("effect", e.code, e.version, registry.effectSchema(e.code)!);
+  for (const e of registry.effects()) {
+    const schema = registry.effectSchema(e.code);
+    if (schema === undefined) throw new Error(`missing schema for effect:${e.code}`);
+    emit("effect", e.code, e.version, schema);
+  }
   for (const s of registry.selectors())
     emit("selector", s.code, s.version, s.schema(registry.kernel));
   for (const r of registry.resultSchemas()) {
@@ -204,7 +206,8 @@ function crowdMarkdown(registry: Registry): string[] {
   if (identities.length > 0) {
     out.push("### Component identity", "", "| component | same component when |", "|---|---|");
     for (const k of identities) {
-      const { idSchemes = [], fields = [], withinParent } = k.identity!;
+      if (k.identity === undefined) continue;
+      const { idSchemes = [], fields = [], withinParent } = k.identity;
       const parts = [
         ...(idSchemes.length > 0
           ? [
@@ -245,7 +248,7 @@ export function registryMarkdown(registry: Registry): string {
     const kinds = registry.kinds(cls);
     if (kinds.length === 0) continue;
     out.push(
-      `### ${cls[0]!.toUpperCase()}${cls.slice(1)} kinds`,
+      `### ${cls.slice(0, 1).toUpperCase()}${cls.slice(1)} kinds`,
       "",
       "| kind | domain | version | types |",
       "|---|---|---|---|",

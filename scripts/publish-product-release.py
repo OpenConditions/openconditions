@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """Publish the tested review artifact after native environment approval."""
 
-from datetime import datetime, timezone
 import importlib.util
 import json
 import os
-from pathlib import Path
 import re
+import stat
 import subprocess
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
-import urllib.error
 import zipfile
-import stat
+from datetime import UTC, datetime
+from pathlib import Path
 
 SPEC = importlib.util.spec_from_file_location(
     "product", Path(__file__).with_name("qualify-product-release.py")
@@ -351,7 +351,9 @@ class Github(N.Github):
                 return Q.decode(response.read(5 * 1024**2))
         except Exception:
             raise ValueError(
-                "Publication write rejected or outcome unknown; STOP. Reconcile native identities read-only before another authorized attempt; no retry/rollback"
+                "Publication write rejected or outcome unknown; STOP. "
+                "Reconcile native identities read-only before another authorized attempt; "
+                "no retry/rollback"
             ) from None
 
     def upload(self, release_id, name, data):
@@ -458,7 +460,7 @@ class Registry:
 
 def publish(api, registry, files, images, fence, clock=None):
     q = verify(files)
-    clock = clock or (lambda: datetime.now(timezone.utc))
+    clock = clock or (lambda: datetime.now(UTC))
     tag = "v" + q["version"]
     marker = "publication:" + Q.sha(files["release.json"])
     body = marker + "\n\n" + files["release-notes.md"].decode()
@@ -620,7 +622,7 @@ def main():
     attempt = int(os.environ["PROOF_ATTEMPT"])
 
     def clock():
-        return datetime.now(timezone.utc)
+        return datetime.now(UTC)
 
     with tempfile.TemporaryDirectory(prefix="oc-publication-") as temporary:
         work = Path(temporary)
@@ -668,7 +670,8 @@ def main():
         if summary:
             with Path(summary).open("a") as stream:
                 stream.write(
-                    f"## Published {tag}\n\nOriginal tested images, complete immutable release and preview are confirmed.\n"
+                    f"## Published {tag}\n\n"
+                    "Original tested images, complete immutable release and preview are confirmed.\n"
                 )
 
 
@@ -680,10 +683,16 @@ if __name__ == "__main__":
         if summary:
             with Path(summary).open("a") as stream:
                 stream.write(
-                    "\n## Publication stopped\n\nInspect logs and partial GitHub/GHCR state read-only before retrying the identical unexpired candidate. Preview may be partially updated; no automatic rollback is performed.\n"
+                    "\n## Publication stopped\n\n"
+                    "Inspect logs and partial GitHub/GHCR state read-only before retrying the "
+                    "identical unexpired candidate. Preview may be partially updated; "
+                    "no automatic rollback is performed.\n"
                 )
         raise SystemExit(
             str(error)
             if isinstance(error, ValueError)
-            else "Publication stopped; inspect partial native state read-only before retry. No automatic rollback."
+            else (
+                "Publication stopped; inspect partial native state read-only before retry. "
+                "No automatic rollback."
+            )
         ) from None

@@ -5,12 +5,13 @@ import copy
 import hashlib
 import importlib.util
 import json
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
 from datetime import timedelta
+from pathlib import Path
+from unittest.mock import patch
+
 import test_trusted_main_images as F
 
 SPEC = importlib.util.spec_from_file_location(
@@ -102,14 +103,26 @@ class ProductTests(F.CandidateTests):
                 ]
             ],
         ]
-        for path in paths:
-            self.put(path, (P.TOOLS / path).read_bytes())
+        helper_paths = sorted(
+            str(p.relative_to(P.TOOLS))
+            for p in (P.TOOLS / "scripts/lib/container_images").rglob("*")
+            if p.is_file()
+            and "__pycache__" not in p.parts
+            and p.suffix not in {".pyc", ".pyo"}
+        )
+        for path in [*paths, *helper_paths]:
+            src = P.TOOLS / path
+            self.put(path, src.read_bytes())
+            if src.stat().st_mode & 0o111:
+                (self.repo / path).chmod(0o755)
+        for path, data in getattr(self, "helper_overrides", {}).items():
+            self.put(path, data)
         self.a = self.commit()
         F.SHA = self.a
         F.ENV["GITHUB_SHA"] = self.a
         F.ENV["GITHUB_WORKFLOW_SHA"] = self.a
         super().setUp()
-        self.original_response = self.response
+        self.original_response = super().response
         self.response = self.product_response
         self.complete()
         # Independent real HTTP/ZIP/report/OCI validation supplies fixture B, not B itself.
@@ -390,6 +403,17 @@ class ProductTests(F.CandidateTests):
     def test_product_substituted(self):
         self.zips[200] = b"substituted"
         with self.assertRaises(ValueError):
+            self.qualify()
+
+    def test_product_helper_drift(self):
+        helper_path = "scripts/lib/container_images/common.py"
+        original = (self.repo / helper_path).read_bytes()
+        self.tearDown()
+        self.helper_overrides = {helper_path: original + b"\n# helper drift\n"}
+        self.setUp()
+        with self.assertRaisesRegex(
+            ValueError, "unsupported CI producer context/recipe policy"
+        ):
             self.qualify()
 
     def test_product_cli_context(self):

@@ -20,11 +20,12 @@ reference decoder. The geometry returned here is that trimmed path as decoded.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Sequence
+from typing import Any
 
 from openlr import Coordinates, LineLocationReference, LocationReferencePoint
-from openlr_dereferencer import Config, DEFAULT_CONFIG, decode
+from openlr_dereferencer import DEFAULT_CONFIG, Config, decode
 from openlr_dereferencer.decoding.candidate import Candidate
 from openlr_dereferencer.decoding.error import LRDecodeError
 from openlr_dereferencer.maps import MapReader

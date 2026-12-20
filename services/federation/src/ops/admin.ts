@@ -19,6 +19,7 @@
 import { pathToFileURL } from "node:url";
 import { eraseRecord } from "@openconditions/contributions-api/federation/tombstone";
 import {
+  coreLog,
   type RevisionedClass,
   resolveInstanceId,
   verifyInstanceId,
@@ -164,7 +165,7 @@ async function main(): Promise<void> {
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((error) => {
-    console.error(error instanceof Error ? error.message : error);
+    coreLog.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   });
 }

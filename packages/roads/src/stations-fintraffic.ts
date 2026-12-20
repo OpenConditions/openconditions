@@ -22,7 +22,7 @@ export function parseFintrafficStations(input: string | Buffer): FlowSites {
     const idRaw = raw["id"] ?? props["id"];
     if (idRaw == null) continue;
     const geom = raw["geometry"] as { type?: unknown; coordinates?: unknown } | null;
-    if (!geom || geom.type !== "Point" || !Array.isArray(geom.coordinates)) continue;
+    if (geom?.type !== "Point" || !Array.isArray(geom.coordinates)) continue;
     const [lon, lat] = geom.coordinates as number[];
     if (typeof lon !== "number" || typeof lat !== "number") continue;
     const name = typeof props["name"] === "string" && props["name"] ? props["name"] : undefined;

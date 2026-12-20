@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework";
 import type { LineString } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
@@ -102,7 +103,7 @@ export function parseLtaSpeedBands(
         ...(name ? { name, nameLang: "en" } : {}),
       });
     } catch (err) {
-      console.warn("[lta-speedbands] skipped malformed row:", err);
+      coreLog.warn("[lta-speedbands] skipped malformed row:", err);
       recordSkipped(src.id, "malformed");
     }
   }

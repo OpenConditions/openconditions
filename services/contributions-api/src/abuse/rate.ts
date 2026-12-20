@@ -27,11 +27,9 @@ export const REPORT_RATE_RULE: RateRule = {
   maxPerKeyCell: 4,
 };
 
-export interface RateDecision {
-  ok: boolean;
-  /** Which ceiling was hit; absent when ok. */
-  reason?: "per-key" | "per-key-cell";
-}
+export type RateDecision =
+  | { ok: true; reason?: undefined }
+  | { ok: false; reason: "per-key" | "per-key-cell" };
 
 /**
  * Per-(key, area, window) report-rate guard. Counts the key's reports in the
@@ -107,7 +105,7 @@ export async function countRefusal(
   await sql.begin(async (tx) => {
     await lockCrowd(tx);
     const admission = await checkReportRate(tx, keyId, lon, lat, now, rule);
-    if (!admission.ok) throw new ReportRateLimitError(admission.reason!);
+    if (!admission.ok) throw new ReportRateLimitError(admission.reason);
     await tx`
       DELETE FROM conditions.report_refusal
       WHERE occurred_at <= ${now}::timestamptz - make_interval(secs => ${rule.windowSec})

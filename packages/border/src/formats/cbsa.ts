@@ -76,12 +76,14 @@ export function cbsaFlow(cell: string | undefined): WaitValue | undefined {
 function updatedAt(cell: string | undefined, crossing: BorderCrossing): number | undefined {
   const m = /^(\d{4}-\d{2}-\d{2}) (\d{1,2}):(\d{2})(?: ([A-Z]{2,4}))?$/.exec(cell?.trim() ?? "");
   if (m === null) return undefined;
-  const time = `${m[2]!.padStart(2, "0")}:${m[3]}`;
-  const offset = m[4] === undefined ? undefined : ZONE_OFFSETS[m[4]];
+  const [, date, hour, minute, zone] = m;
+  if (date === undefined || hour === undefined || minute === undefined) return undefined;
+  const time = `${hour.padStart(2, "0")}:${minute}`;
+  const offset = zone === undefined ? undefined : ZONE_OFFSETS[zone];
   const at =
     offset === undefined
-      ? zonedInstant(m[1]!, time, crossing.zone).getTime()
-      : Date.parse(`${m[1]}T${time}:00${offset}`);
+      ? zonedInstant(date, time, crossing.zone).getTime()
+      : Date.parse(`${date}T${time}:00${offset}`);
   return Number.isNaN(at) ? undefined : at;
 }
 

@@ -57,7 +57,10 @@ export async function openPollAttempt(
     INSERT INTO conditions.source_poll_attempt (source, attempted_at, outcome, network_validated)
     VALUES (${sourceId}, ${attemptedAt}, 'running', false)
     RETURNING id`;
-  return Number(row!.id);
+  if (row === undefined) {
+    throw new Error(`openPollAttempt: INSERT RETURNING yielded no row for ${sourceId}`);
+  }
+  return Number(row.id);
 }
 
 /**

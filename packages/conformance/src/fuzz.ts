@@ -235,12 +235,20 @@ function places(doc: Json, within: (path: JsonPath) => boolean): JsonPath[] {
 function locate(doc: Json, path: JsonPath): { parent: Json; key: string | number } | undefined {
   let node: Json = doc;
   for (const step of path.slice(0, -1)) {
-    if (Array.isArray(node) && typeof step === "number" && step < node.length) node = node[step]!;
-    else if (isObject(node) && typeof step === "string" && Object.hasOwn(node, step))
-      node = node[step]!;
-    else return undefined;
+    if (Array.isArray(node) && typeof step === "number" && step < node.length) {
+      const next = node[step];
+      if (next === undefined) return undefined;
+      node = next;
+    } else if (isObject(node) && typeof step === "string" && Object.hasOwn(node, step)) {
+      const next = node[step];
+      if (next === undefined) return undefined;
+      node = next;
+    } else {
+      return undefined;
+    }
   }
-  const key = path[path.length - 1]!;
+  const key = path[path.length - 1];
+  if (key === undefined) return undefined;
   if (
     Array.isArray(node)
       ? typeof key === "number" && key < node.length
@@ -280,11 +288,13 @@ export function mutateJson(
   const applied: string[] = [];
   if (all.length === 0) return { doc: copy, applied };
   for (const { at, op } of list) {
-    const path = all[at % all.length]!;
+    const path = all[at % all.length];
+    if (!path) continue;
     const found = locate(copy, path);
     if (!found) continue;
     const { parent, key } = found;
-    const current = (parent as Record<string | number, Json>)[key]!;
+    const current = (parent as Record<string | number, Json>)[key];
+    if (current === undefined) continue;
     const set = (value: Json) => {
       if (Array.isArray(parent)) parent[key as number] = value;
       else own(parent as JsonObject, key as string, value);
@@ -305,8 +315,11 @@ export function mutateJson(
         break;
       case "enum":
         if (typeof current === "string" && enumValues.length > 0) {
-          set(enumValues[op.pick % enumValues.length]!);
-          done = `enum ${JSON.stringify(enumValues[op.pick % enumValues.length])}`;
+          const picked = enumValues[op.pick % enumValues.length];
+          if (picked !== undefined) {
+            set(picked);
+            done = `enum ${JSON.stringify(picked)}`;
+          }
         }
         break;
       case "text":
@@ -344,8 +357,11 @@ export function mutateJson(
       case "duplicate":
         if (Array.isArray(current) && current.length > 0) {
           const i = op.index % current.length;
-          current.splice(i, 0, structuredClone(current[i]!));
-          done = `duplicate [${i}]`;
+          const item = current[i];
+          if (item !== undefined) {
+            current.splice(i, 0, structuredClone(item));
+            done = `duplicate [${i}]`;
+          }
         }
         break;
       case "drop":
@@ -493,7 +509,8 @@ export function mutateXml(
   const enumerations = options.enumerations ?? [];
   for (const { at, op } of list) {
     if (all.length === 0) break;
-    const place = all[at % all.length]!;
+    const place = all[at % all.length];
+    if (!place) continue;
     const node = place.siblings[place.index];
     if (node === undefined || elementName(node) !== place.name) continue;
     const text = textOf(node, place.name);
@@ -516,8 +533,11 @@ export function mutateXml(
           const lists = enumerations.filter((values) => values.includes(current.trim()));
           const values = lists.flat();
           if (values.length > 0) {
-            setText(values[op.pick % values.length]!);
-            done = `enum ${values[op.pick % values.length]}`;
+            const picked = values[op.pick % values.length];
+            if (picked !== undefined) {
+              setText(picked);
+              done = `enum ${picked}`;
+            }
           }
         }
         break;
@@ -586,7 +606,8 @@ function positionProblems(p: unknown, at: string): string[] {
   if (!p.every((n) => typeof n === "number" && Number.isFinite(n)))
     return [`${at}: non-finite coordinate ${JSON.stringify(p)}`];
   const [lon, lat] = p as number[];
-  return Math.abs(lon!) > 180 || Math.abs(lat!) > 90
+  if (lon === undefined || lat === undefined) return [`${at}: not a position`];
+  return Math.abs(lon) > 180 || Math.abs(lat) > 90
     ? [`${at}: coordinate out of range ${JSON.stringify(p)}`]
     : [];
 }
@@ -602,7 +623,9 @@ export function geometryProblems(g: Record<string, unknown>, at = "geometry"): s
     const problems = line(r, where, 4);
     if (problems.length > 0) return problems;
     const ps = r as number[][];
-    const [a, b] = [ps[0]!, ps[ps.length - 1]!];
+    const a = ps[0];
+    const b = ps[ps.length - 1];
+    if (!a || !b) return [`${where}: ring not closed`];
     return a[0] === b[0] && a[1] === b[1] ? [] : [`${where}: ring not closed`];
   };
   const many = (xs: unknown, where: string, each: (x: unknown, w: string) => string[]) =>
@@ -672,11 +695,15 @@ export function draftProblems(drafts: readonly unknown[]): string[] {
 export function xmlCharProblems(xml: string): string[] {
   const out: string[] = [];
   for (const m of xml.matchAll(new RegExp(NOT_XML.source, "gu"))) {
-    out.push(`U+${m[0].codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")} at ${m.index}`);
+    const codePoint = m[0].codePointAt(0);
+    if (codePoint === undefined) continue;
+    out.push(`U+${codePoint.toString(16).toUpperCase().padStart(4, "0")} at ${m.index}`);
     if (out.length >= 5) break;
   }
   for (const m of xml.matchAll(/&#(x[0-9a-fA-F]+|\d+);/g)) {
-    const cp = m[1]!.startsWith("x") ? Number.parseInt(m[1]!.slice(1), 16) : Number(m[1]);
+    const ref = m[1];
+    if (ref === undefined) continue;
+    const cp = ref.startsWith("x") ? Number.parseInt(ref.slice(1), 16) : Number(ref);
     const ch = cp <= 0x10ffff ? String.fromCodePoint(cp) : "\u0000";
     if (NOT_XML.test(ch)) out.push(`character reference ${m[0]} at ${m.index}`);
   }

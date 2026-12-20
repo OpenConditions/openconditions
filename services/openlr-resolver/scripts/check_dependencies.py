@@ -5,7 +5,7 @@
 
 import sys
 
-if sys.version_info < (3, 12):
+if sys.version_info < (3, 12):  # noqa: UP036 - deliberate runtime guard when run standalone on older Python
     print("Dependency parity requires Python 3.12 or newer.", file=sys.stderr)
     raise SystemExit(1)
 

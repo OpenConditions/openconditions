@@ -21,9 +21,13 @@ export interface CoverageGaps {
 }
 
 export function coverageGaps(values: readonly string[], spec: CoverageSpec): CoverageGaps {
-  const handledSet = typeof spec.handled === "function" ? undefined : new Set(spec.handled);
-  const handles =
-    typeof spec.handled === "function" ? spec.handled : (value: string) => handledSet!.has(value);
+  let handles: (value: string) => boolean;
+  if (typeof spec.handled === "function") {
+    handles = spec.handled;
+  } else {
+    const handledSet = new Set(spec.handled);
+    handles = (value: string) => handledSet.has(value);
+  }
   const unsupported = spec.unsupported ?? {};
   const standard = new Set(values);
   const handledValues = values.filter((v) => handles(v));

@@ -15,11 +15,10 @@ from __future__ import annotations
 import math
 
 import pytest
-from openlr import FRC, FOW, LineLocationReference, LocationReferencePoint
-from openlr import Coordinates
-from openlr_dereferencer import Config
-from openlr_dereferencer import decode
-from openlr_dereferencer.maps.wgs84 import bearing as wgs_bearing, distance
+from openlr import FOW, FRC, Coordinates, LineLocationReference, LocationReferencePoint
+from openlr_dereferencer import Config, decode
+from openlr_dereferencer.maps.wgs84 import bearing as wgs_bearing
+from openlr_dereferencer.maps.wgs84 import distance
 
 from app.matcher import NoMatchError, match
 from tests.conftest import NODE_A, NODE_B, NODE_C

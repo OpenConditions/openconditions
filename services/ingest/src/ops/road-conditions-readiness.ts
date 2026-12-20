@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import { requireCredential } from "@openconditions/ingest-framework";
 import postgres from "postgres";
 
@@ -68,7 +69,12 @@ export function assessReadiness(rows: PollAttempt[], now: Date = new Date()): So
       const windowStart = nowMs - SEVEN_DAYS_MS;
       const first = successful[0];
       const last = successful.at(-1);
-      const validationGaps = successful.slice(1).map((at, i) => at - successful[i]!);
+      const validationGaps: number[] = [];
+      for (let i = 1; i < successful.length; i++) {
+        const curr = successful[i];
+        const prev = successful[i - 1];
+        if (curr !== undefined && prev !== undefined) validationGaps.push(curr - prev);
+      }
       const maxValidationGapMs = validationGaps.length > 0 ? Math.max(...validationGaps) : null;
       const sevenDayCoverageReady =
         first != null &&
@@ -138,7 +144,7 @@ async function main(): Promise<void> {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   main().catch((error) => {
-    console.error(error instanceof Error ? error.message : error);
+    coreLog.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   });
 }

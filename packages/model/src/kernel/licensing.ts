@@ -36,8 +36,7 @@ const expression = text.refine((value) => {
   if ((value.match(/\(/g)?.length ?? 0) > 32) return false;
   try {
     const pending = [parseExpression(value)];
-    while (pending.length) {
-      const node = pending.pop()!;
+    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
       if ("license" in node) {
         if (!Object.hasOwn(licenses, node.license) || node.license === "CC-PDM-1.0") return false;
       } else pending.push(node.left, node.right);

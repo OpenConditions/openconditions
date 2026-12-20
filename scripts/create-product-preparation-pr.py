@@ -2,19 +2,19 @@
 """Only create an identity-bound preparation branch/PR. Never update refs or merge."""
 
 import argparse
-from datetime import datetime, timezone
 import importlib.util
 import json
 import os
-from pathlib import Path
 import re
-import sys
 import stat
-import zipfile
+import sys
 import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
+from datetime import UTC, datetime
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 SPEC = importlib.util.spec_from_file_location(
@@ -56,7 +56,8 @@ class Github(N.Github):
                 return Q.decode(response.read(5 * 1024**2))
         except urllib.error.HTTPError as error:
             raise ValueError(
-                f"POST {route} rejected HTTP {error.code}; no retry. Preserve partial resources and inspect Actions PR-creation permissions."
+                f"POST {route} rejected HTTP {error.code}; no retry. "
+                "Preserve partial resources and inspect Actions PR-creation permissions."
             ) from None
 
 
@@ -68,15 +69,17 @@ def same(value, expected):
 
 
 def pr_body(version, source, identity):
-    return f"""Prepare product {version} from image source `{source}`.
-
-Identity: `release-preparation:{identity}`
-
-Review the seven metadata/notes files and their original A image evidence. No runtime, configuration, dependency or service-membership change is proposed. This is not release/readiness approval.
-
-GitHub may not start required checks for a GITHUB_TOKEN-created PR. A maintainer must approve/run the normal required PR checks if needed; this job does not dispatch or bypass them. After review and user merge, run Product release → review for {version}.
-
-"""
+    return (
+        f"Prepare product {version} from image source `{source}`.\n\n"
+        f"Identity: `release-preparation:{identity}`\n\n"
+        "Review the seven metadata/notes files and their original A image evidence. "
+        "No runtime, configuration, dependency or service-membership change is proposed. "
+        "This is not release/readiness approval.\n\n"
+        "GitHub may not start required checks for a GITHUB_TOKEN-created PR. "
+        "A maintainer must approve/run the normal required PR checks if needed; "
+        "this job does not dispatch or bypass them. "
+        f"After review and user merge, run Product release → review for {version}.\n\n"
+    )
 
 
 def create(
@@ -90,7 +93,7 @@ def create(
     *,
     clock=None,
 ):
-    clock = clock or (lambda: datetime.now(timezone.utc))
+    clock = clock or (lambda: datetime.now(UTC))
     P.owning_checkout(repo)
     N.require(
         P.git(repo, "rev-parse", "HEAD").decode().strip() == source
@@ -460,7 +463,12 @@ def main():
         int(os.environ["GITHUB_RUN_ATTEMPT"]),
     )
     Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text(
-        f"# Preparation PR ready\n\nReview {url}\n\nApprove/run normal required PR checks if GitHub does not start them for the bot PR. After review and user merge, run **review** for the committed version. Then explicitly select publish when the results are satisfactory; native environment approval remains required. No automatic approval, merge, dispatch or publication occurred.\n"
+        f"# Preparation PR ready\n\nReview {url}\n\n"
+        "Approve/run normal required PR checks if GitHub does not start them for the bot PR. "
+        "After review and user merge, run **review** for the committed version. "
+        "Then explicitly select publish when the results are satisfactory; "
+        "native environment approval remains required. "
+        "No automatic approval, merge, dispatch or publication occurred.\n"
     )
 
 

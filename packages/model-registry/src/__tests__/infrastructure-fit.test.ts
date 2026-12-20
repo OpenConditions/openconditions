@@ -424,15 +424,18 @@ function wzdxArrowBoards() {
     feed.features as {
       id: string;
       geometry: { coordinates: [number, number] };
-      properties: Record<string, never>;
+      properties: {
+        core_details: {
+          device_type: string;
+          device_status: string;
+          update_date: string;
+          description: string;
+        };
+        pattern: string;
+      };
     }[]
   ).map((f) => {
-    const core = f.properties["core_details"] as {
-      device_type: string;
-      device_status: string;
-      update_date: string;
-      description: string;
-    };
+    const core = f.properties.core_details;
     const classification = registry.crosswalk.feature("wzdx", `device_type:${core.device_type}`)!;
     const prov = provenance("us-wa-wsdot-devices", "wzdx", f.id, "Washington State DOT", "unknown");
     const feature = {
@@ -449,7 +452,7 @@ function wzdxArrowBoards() {
       freshness: { fetchedAt: FETCHED },
       details: { kind: "vms", v: 1, mounting: "portable" },
     };
-    const pattern = f.properties["pattern"] as string;
+    const pattern = f.properties.pattern;
     const at = { instant: core.update_date };
     return {
       feature,
@@ -697,8 +700,10 @@ describe("road infrastructure fit check", () => {
   });
 
   it("rejects a sign display in an unregistered working status", () => {
-    const [{ observations }] = ndwRoutePanels();
-    const display = structuredClone(observations[0]!) as {
+    const [panel] = ndwRoutePanels();
+    const firstObservation = panel?.observations[0];
+    if (!firstObservation) throw new Error("expected an NDW route panel observation");
+    const display = structuredClone(firstObservation) as {
       result: { value: { workingStatus: string } };
     };
     display.result.value.workingStatus = "working";

@@ -5,12 +5,12 @@ import argparse
 import importlib.util
 import os
 import re
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from pathlib import Path
 
 # Read-only preparation must not create module caches in the caller checkout.
 sys.dont_write_bytecode = True
@@ -74,7 +74,7 @@ def prepare(
     main = api.json(N.PREFIX + "/git/ref/heads/main")
     N.require(main.get("object", {}).get("sha") == tool_source, "trusted main advanced")
     native = N.validate(api, image_source, run_id, attempt, now=now)
-    clock = (lambda: now) if now is not None else (lambda: datetime.now(timezone.utc))
+    clock = (lambda: now) if now is not None else (lambda: datetime.now(UTC))
     versions = P.history(api)
     producer = P.producer_inputs(native, version, image_source, run_id, attempt)
     artifacts = P.snapshot_image_artifacts(api, native, image_source, run_id)

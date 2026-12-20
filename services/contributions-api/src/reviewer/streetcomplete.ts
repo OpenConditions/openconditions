@@ -27,8 +27,8 @@ export async function flagOntoOpenFlagged(
     kind: target.kind,
     type: target.type,
   });
-  if (rules === undefined) return false;
-  const nearby = await nearbySituations(sql, target, rules.matchMetres!, {
+  if (rules?.matchMetres === undefined) return false;
+  const nearby = await nearbySituations(sql, target, rules.matchMetres, {
     origins: ["feed", "crowd", "federation", "derived"],
   });
   const disputed = nearby.some(

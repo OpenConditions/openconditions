@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { rm } from "node:fs/promises";
+import { coreLog } from "@openconditions/core/server";
 import {
   downloadLargeArtifact,
   fetchOverpass,
@@ -404,7 +405,7 @@ export async function importOsmRoads(
       succeededRegions.push(region.id);
     } catch (err) {
       failedRegions.push(region.id);
-      console.warn(`[ingest] osm-import: region ${region.id} failed:`, err);
+      coreLog.warn(`[ingest] osm-import: region ${region.id} failed:`, err);
     }
   }
   return { imported, succeededRegions, failedRegions };

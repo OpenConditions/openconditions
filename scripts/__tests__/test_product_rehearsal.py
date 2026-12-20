@@ -1,13 +1,14 @@
 """Owned real PostgreSQL recovery and fail-closed rehearsal controls."""
 
 import importlib.util
-from pathlib import Path
 import subprocess
 import unittest
 import uuid
-import test_product_qualification as T
-from unittest.mock import patch
 from datetime import timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+import test_product_qualification as T
 
 SPEC = importlib.util.spec_from_file_location(
     "rehearsal", Path(__file__).resolve().parents[1] / "rehearse-product-release.py"
@@ -58,14 +59,20 @@ class RecoveryTests(unittest.TestCase):
                     name,
                     "sh",
                     "-ec",
-                    "for i in $(seq 1 60); do pg_isready -h 127.0.0.1 -U postgres && exit 0; sleep 1; done; exit 1",
+                    (
+                        "for i in $(seq 1 60); do pg_isready -h 127.0.0.1 -U postgres "
+                        "&& exit 0; sleep 1; done; exit 1"
+                    ),
                 ],
                 timeout=70,
             )
             q.command(
                 [
                     *sql,
-                    "CREATE SCHEMA conditions; CREATE TABLE conditions.fixture(x text); INSERT INTO conditions.fixture VALUES ('owned');",
+                    (
+                        "CREATE SCHEMA conditions; CREATE TABLE conditions.fixture(x text); "
+                        "INSERT INTO conditions.fixture VALUES ('owned');"
+                    ),
                 ]
             )
             restored = R.recover(name, "postgres", "postgres", q.command)

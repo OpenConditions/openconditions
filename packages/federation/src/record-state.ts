@@ -203,12 +203,14 @@ export async function readRecordState(
   const items: RecordStateItem[] = [];
   for (const kept of applyRecordFilter(entries, q.filter, now)) {
     if (kept.operation !== "create") continue;
-    const row = versions.get(kept.recordId)!;
+    const row = versions.get(kept.recordId);
+    if (row === undefined) continue;
     items.push({ id: row.id, revision: row.revision, recordedAt: row.recorded_at.toISOString() });
   }
   const page: RecordStatePage = { type: "RecordStatePage", epoch, class: q.cls, items };
-  if (rows.length === limit) {
-    const through = rows[rows.length - 1]!.id;
+  const last = rows[rows.length - 1];
+  if (rows.length === limit && last !== undefined) {
+    const through = last.id;
     const query = new URLSearchParams({ class: q.cls, after: through });
     page.through = through;
     page.next = `${q.partOf}?${query}${q.nextParams ? `&${q.nextParams}` : ""}`;

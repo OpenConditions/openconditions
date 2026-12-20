@@ -148,6 +148,7 @@ export const RECORD_FILTER_KEYS = Object.freeze(
 const WITHDRAWN_STATES = new Set(["negated", "expired"]);
 
 const TIER_RANK = new Map<string, number>(EVIDENCE_TIERS.map((tier, rank) => [tier, rank]));
+const DEFAULT_MIN_EVIDENCE_RANK = EVIDENCE_TIERS.indexOf(DEFAULT_MIN_EVIDENCE_TIER);
 
 /**
  * What the outbox carries of a record, or undefined for a record that never
@@ -208,7 +209,7 @@ export function applyRecordFilter<E extends OutboxEntry>(
 ): E[] {
   const minRank =
     TIER_RANK.get(filter?.minEvidenceTier ?? DEFAULT_MIN_EVIDENCE_TIER) ??
-    TIER_RANK.get(DEFAULT_MIN_EVIDENCE_TIER)!;
+    DEFAULT_MIN_EVIDENCE_RANK;
   const nowMs = Date.parse(now);
   const named = filter?.kinds !== undefined || filter?.properties !== undefined;
   const out: E[] = [];

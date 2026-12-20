@@ -80,8 +80,10 @@ function normalizeXml(v: unknown, inherited: Record<string, string> = {}): unkno
       out[k] = value;
       continue;
     }
-    const [prefix, local] = k.includes(":") ? k.split(":") : ["", k];
-    const uri = ns[prefix!];
+    const parts = k.includes(":") ? k.split(":") : ["", k];
+    const prefix = parts[0] ?? "";
+    const local = parts[1] ?? k;
+    const uri = ns[prefix];
     const expected =
       local === "quakeml"
         ? "http://quakeml.org/xmlns/quakeml/1.2"
@@ -92,14 +94,14 @@ function normalizeXml(v: unknown, inherited: Record<string, string> = {}): unkno
     if (
       actual !== expected &&
       !(
-        ["modificationTime", "passedQC"].includes(local ?? "") &&
+        ["modificationTime", "passedQC"].includes(local) &&
         actual === "http://geofon.gfz-potsdam.de/ns/seiscomp3-schema/0.13"
       )
     )
       throw new Error(`Invalid GeoNet XML namespace: ${k} ${actual}`);
-    if (Object.hasOwn(out, local!)) throw new Error("Ambiguous GeoNet XML element");
+    if (Object.hasOwn(out, local)) throw new Error("Ambiguous GeoNet XML element");
     const normalized = normalizeXml(value, ns);
-    out[local!] =
+    out[local] =
       isRecord(normalized) && Object.keys(normalized).length === 1 && "#text" in normalized
         ? normalized["#text"]
         : normalized;
@@ -144,16 +146,17 @@ export function geonetSolutions(body: Buffer): GeonetSolution[] {
     const magnitudes = list(e["magnitude"])
       .map(obj)
       .filter((m) => m["@_publicID"] === e["preferredMagnitudeID"]);
+    const [o] = origins;
     if (
       !id ||
       !str(e["preferredOriginID"]) ||
       (e["preferredMagnitudeID"] !== undefined && !str(e["preferredMagnitudeID"])) ||
       origins.length !== 1 ||
+      o === undefined ||
       magnitudes.length > 1 ||
       (e["preferredMagnitudeID"] !== undefined && magnitudes.length !== 1)
     )
       throw new Error("Ambiguous GeoNet preferred solution");
-    const o = origins[0]!;
     const time = geonetInstant(obj(o["time"])["value"]);
     const lon = xmlNum(obj(o["longitude"])["value"]);
     const lat = xmlNum(obj(o["latitude"])["value"]);
@@ -434,7 +437,8 @@ export function geonetAddSolution(
   for (const other of prior) geonetSelect(other, solution);
   prior.push(solution);
   candidates.set(solution.id, prior);
-  return prior.reduce<GeonetSolution | undefined>(geonetSelect, undefined)!;
+  const [first, ...rest] = prior;
+  return rest.reduce<GeonetSolution>(geonetSelect, first ?? solution);
 }
 
 export function geonetDraft(
@@ -468,10 +472,11 @@ export function geonetDraft(
     )
       throw new Error("GeoNet API/XML revision conflict");
     const geometry = pointGeometry(feature["geometry"]);
+    const [lon, lat] = geometry?.coordinates ?? [];
     if (
-      geometry &&
-      (Math.abs(geometry.coordinates[0]! - solution.point[0]) > 1e-8 ||
-        Math.abs(geometry.coordinates[1]! - solution.point[1]) > 1e-8)
+      lon !== undefined &&
+      lat !== undefined &&
+      (Math.abs(lon - solution.point[0]) > 1e-8 || Math.abs(lat - solution.point[1]) > 1e-8)
     )
       throw new Error("GeoNet API/XML geometry conflict");
     const depth = num(p["depth"]),

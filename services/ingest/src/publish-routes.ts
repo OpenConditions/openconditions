@@ -41,7 +41,6 @@ import {
 } from "./pipeline/source-status.js";
 
 type Sql = postgres.Sql;
-type BBox = [number, number, number, number];
 
 export interface FeedGraphStatus {
   generation: string | null;
@@ -231,7 +230,13 @@ const DAYTIME_END_HOUR = 19;
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 0 ? (sorted[mid - 1]! + sorted[mid]!) / 2 : sorted[mid]!;
+  const upper = sorted[mid];
+  if (upper === undefined) return Number.NaN;
+  if (sorted.length % 2 === 0) {
+    const lower = sorted[mid - 1];
+    return lower === undefined ? upper : (lower + upper) / 2;
+  }
+  return upper;
 }
 
 /** Adapt postgres-js to the QueryRunner (`execute`) interface the readers expect. */
@@ -368,7 +373,7 @@ export function registerFeedStatusRoute(
         freshnessWindowSec: feed.freshnessWindowSec,
         rights: feed.rights,
         state: "disabled",
-        disabledReason: feed.disabled!.reason,
+        ...(feed.disabled !== undefined ? { disabledReason: feed.disabled.reason } : {}),
       });
     }
     return { schemaVersion: "2.0", instanceId, collectedAt, graph, feeds };

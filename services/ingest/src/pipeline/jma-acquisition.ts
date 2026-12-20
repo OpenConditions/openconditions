@@ -130,7 +130,8 @@ export class JmaAcquisition {
       const index = INDEXES.has(url);
       const at = this.now();
       if (!index) {
-        const stamp = /\/(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})_/.exec(url)!;
+        const stamp = /\/(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})_/.exec(url);
+        if (stamp === null) throw new Error("JMA: invalid data url timestamp");
         const published = Date.parse(
           `${stamp[1]}-${stamp[2]}-${stamp[3]}T${stamp[4]}:${stamp[5]}:${stamp[6]}Z`,
         );
@@ -264,14 +265,14 @@ export class JmaAcquisition {
             this.native,
           );
         signal.throwIfAborted();
+        const etag = response.headers.get("etag");
+        const modified = response.headers.get("last-modified");
         await save({
           body: body.toString("base64"),
           checkedAt: at,
           acquiredAt: at,
-          ...(response.headers.get("etag") ? { etag: response.headers.get("etag")! } : {}),
-          ...(response.headers.get("last-modified")
-            ? { modified: response.headers.get("last-modified")! }
-            : {}),
+          ...(etag ? { etag } : {}),
+          ...(modified ? { modified } : {}),
         });
         return { body, acquiredAt: at, networkValidated: true };
       } finally {

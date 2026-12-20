@@ -1,4 +1,5 @@
 import {
+  coreLog,
   type Severity,
   type SourceTimes,
   sourceTimestamp,
@@ -332,8 +333,7 @@ export function featuresToRoadEvents(
       // Accept any geometry that carries shape: coordinates, or a
       // GeometryCollection's nested geometries (Berlin VIZ mixes Point+LineString).
       const hasShape =
-        rawGeometry &&
-        rawGeometry.type &&
+        rawGeometry?.type &&
         ("coordinates" in rawGeometry ||
           (rawGeometry.type === "GeometryCollection" && "geometries" in rawGeometry));
       if (hasShape) {
@@ -429,7 +429,7 @@ export function featuresToRoadEvents(
   });
 
   if (skippedNoGeometry > 0) {
-    console.debug(
+    coreLog.debug(
       `[geojson] ${src.id}: skipped ${skippedNoGeometry} feature(s) with no usable geometry`,
     );
     recordSkipped(src.id, "no_geometry", skippedNoGeometry);

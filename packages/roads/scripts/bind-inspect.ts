@@ -11,11 +11,12 @@ import { bindEvent } from "../src/bind/bind-event.js";
 import type { BindInput, SpineSubgraph } from "../src/bind/types.js";
 
 const args = process.argv.slice(2);
+const [arg0, arg1] = args;
 const corpusDir = join(import.meta.dirname, "..", "src", "bind", "__tests__", "corpus");
 const [eventPath, spinePath] =
-  args.length === 1
-    ? [join(corpusDir, args[0]!, "event.json"), join(corpusDir, args[0]!, "spine.json")]
-    : [args[0]!, args[1]!];
+  args.length === 1 && arg0 !== undefined
+    ? [join(corpusDir, arg0, "event.json"), join(corpusDir, arg0, "spine.json")]
+    : [arg0, arg1];
 if (!eventPath || !spinePath || !existsSync(eventPath) || !existsSync(spinePath)) {
   console.error("usage: bind-inspect <case-id> | <event.json> <spine.json>");
   process.exit(2);

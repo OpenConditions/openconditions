@@ -180,9 +180,9 @@ function candidateLookup(
 }
 
 async function generatedIsExact() {
-  const [{ differences }] = await sql<{ differences: number }[]>`SELECT count(*)::int AS differences
+  const [row] = await sql<{ differences: number }[]>`SELECT count(*)::int AS differences
     FROM conditions.feature WHERE external_ids IS DISTINCT FROM record -> 'externalIds'`;
-  expect(differences).toBe(0);
+  expect(row?.differences).toBe(0);
 }
 
 async function store(records: Rec[]) {
@@ -416,8 +416,10 @@ function assertFirstRegisterSemantics(
 
 describe("external-ID generated representation experiment", () => {
   it("runs the selected physical PostgreSQL version", async () => {
-    const [{ server_version_num }] = await sql`SHOW server_version_num`;
-    expect(Math.floor(Number(server_version_num) / 10000)).toBe(PROFILE === "pg18" ? 18 : 16);
+    const [versionRow] = await sql`SHOW server_version_num`;
+    expect(Math.floor(Number(versionRow?.["server_version_num"]) / 10000)).toBe(
+      PROFILE === "pg18" ? 18 : 16,
+    );
     console.info(
       "external-ID profile",
       JSON.stringify({ profile: PROFILE, image: EXPECTED_IMAGE, version }),
@@ -447,9 +449,9 @@ describe("external-ID generated representation experiment", () => {
     expect(CLASS_COLUMNS.feature.map((c) => c.name)).not.toContain("external_ids");
     expect(rowOf("feature", record)).not.toHaveProperty("external_ids");
     await store([record]);
-    const [{ attgenerated }] = await sql`SELECT attgenerated FROM pg_attribute
+    const [attrRow] = await sql`SELECT attgenerated FROM pg_attribute
       WHERE attrelid='conditions.feature'::regclass AND attname='external_ids'`;
-    expect(attgenerated).toBe("s");
+    expect(attrRow?.["attgenerated"]).toBe("s");
     await expect(sql`UPDATE conditions.feature SET external_ids='[]'::jsonb`).rejects.toMatchObject(
       { code: "428C9" },
     );

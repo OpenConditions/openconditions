@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { coreLog } from "@openconditions/core";
 import {
   type CatalogParent,
   type CatalogResolver,
@@ -188,7 +189,7 @@ async function resolve(parent: CatalogParent, fetchFn: typeof fetch): Promise<Ch
   }
 
   if (placeholderSkipped > 0) {
-    console.info(
+    coreLog.info(
       `[wzdx] skipped ${placeholderSkipped} registry feed(s) with an unfilled API-key placeholder`,
     );
   }

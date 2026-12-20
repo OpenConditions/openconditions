@@ -1,3 +1,5 @@
+import { coreLog, createManagedScheduler } from "@openconditions/core/server";
+
 const MB = 1024 * 1024;
 const mb = (bytes: number): number => Math.round(bytes / MB);
 
@@ -15,7 +17,9 @@ export function memLine(tag: string): string {
 
 /** Logs {@link memLine} every `intervalMs`; returns a stop fn. Timer is unref'd. */
 export function startMemTelemetry(intervalMs = 15_000): () => void {
-  const timer = setInterval(() => console.info(memLine("tick")), intervalMs);
-  timer.unref();
-  return () => clearInterval(timer);
+  const scheduler = createManagedScheduler();
+  scheduler.every("mem-telemetry", intervalMs, () => coreLog.info(memLine("tick")), {
+    unref: true,
+  });
+  return () => scheduler.close();
 }

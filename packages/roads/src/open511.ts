@@ -1,5 +1,5 @@
 import type { GeoJsonGeometry } from "@openconditions/core";
-import { normaliseSeverity, scheduleTimezoneForGeometry } from "@openconditions/core";
+import { coreLog, normaliseSeverity, scheduleTimezoneForGeometry } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework";
 import { OPEN511, open511Classification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
@@ -131,7 +131,7 @@ function geonamesExternalFromAreas(
     const url = a?.url;
     if (typeof url !== "string") continue;
     const match = url.match(/(?:^|\/\/)(?:www\.)?geonames\.org\/(\d+)/i);
-    if (match) return { system: "geonames", code: match[1]! };
+    if (match?.[1]) return { system: "geonames", code: match[1] };
   }
   return undefined;
 }
@@ -295,7 +295,7 @@ export function parseOpen511(json: string | Buffer | object, src: SourceDescript
     const str = Buffer.isBuffer(json) ? json.toString("utf8") : json;
     payload = (typeof str === "string" ? JSON.parse(str) : str) as Open511Payload;
   } catch (err) {
-    console.warn("[open511] failed to parse JSON input:", err);
+    coreLog.warn("[open511] failed to parse JSON input:", err);
     return [];
   }
 
@@ -347,8 +347,8 @@ export function parseOpen511(json: string | Buffer | object, src: SourceDescript
 
       const roads = parseRoads(ev.roads);
       const milepostFrom = milepostFromLinearReference(extensionFields);
-      if (milepostFrom != null && roads.length > 0) {
-        roads[0]!.milepostFrom = milepostFrom;
+      if (milepostFrom != null && roads[0]) {
+        roads[0].milepostFrom = milepostFrom;
       }
 
       const hasHeadline = typeof ev.headline === "string" && !!ev.headline;
@@ -403,12 +403,12 @@ export function parseOpen511(json: string | Buffer | object, src: SourceDescript
       out.push(event);
     } catch (err) {
       malformed++;
-      console.warn("[open511] skipped malformed event:", ev?.["id"], err);
+      coreLog.warn("[open511] skipped malformed event:", ev?.["id"], err);
     }
   }
 
   if (skippedNoGeometry > 0) {
-    console.debug(`[open511] skipped ${skippedNoGeometry} event(s) with no usable geometry`);
+    coreLog.debug(`[open511] skipped ${skippedNoGeometry} event(s) with no usable geometry`);
     // Also counted per source so the loss shows up in GET /feeds/status.
     recordSkipped(src.id, "no_geometry", skippedNoGeometry);
   }

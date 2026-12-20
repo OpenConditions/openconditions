@@ -329,6 +329,7 @@ export function digitrafficRestrictionDetails(
       }
       const token = normalizeDtToken(rawType);
       const detail = obj(entry["restriction"]);
+      const detailName = str(detail?.["name"]);
       const quantity = detail?.["quantity"];
       const unit = str(detail?.["unit"]);
       const hasQuantity = typeof quantity === "number";
@@ -344,7 +345,7 @@ export function digitrafficRestrictionDetails(
             sourceText: rawType,
             sourceTokens: {
               type: rawType,
-              ...(str(detail?.["name"]) !== null ? { name: str(detail?.["name"])! } : {}),
+              ...(detailName !== null ? { name: detailName } : {}),
               ...(hasQuantity ? { quantity: quantity as number } : {}),
               ...(unit !== null ? { unit } : {}),
             },
@@ -429,7 +430,7 @@ export function digitrafficRestrictionDetails(
         sourceTokens: {
           sourcePath,
           type: rawType,
-          ...(str(detail?.["name"]) !== null ? { name: str(detail?.["name"])! } : {}),
+          ...(detailName !== null ? { name: detailName } : {}),
           quantity: quantity as number,
           ...(unit !== null ? { unit } : {}),
           phaseId,

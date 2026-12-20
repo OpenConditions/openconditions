@@ -180,11 +180,11 @@ export function createMeasuredDataParser(
     textBuffer = "";
   };
 
-  const valueFor = (key: string): ValueState => {
-    let v = site!.values.get(key);
+  const valueFor = (currentSite: SiteState, key: string): ValueState => {
+    let v = currentSite.values.get(key);
     if (v === undefined) {
       v = { key, speedError: false, flowError: false, streams: new Set() };
-      site!.values.set(key, v);
+      currentSite.values.set(key, v);
     }
     return v;
   };
@@ -225,11 +225,11 @@ export function createMeasuredDataParser(
       case "physicalQuantity": {
         const index = attrs["index"];
         if (index != null) {
-          current = valueFor(flattenString(index));
+          current = valueFor(site, flattenString(index));
           currentDepth = stack.length;
         } else if (current == null) {
           ordinal += 1;
-          current = valueFor(String(ordinal));
+          current = valueFor(site, String(ordinal));
           currentDepth = stack.length;
         }
         break;
@@ -398,9 +398,16 @@ export function createMeasuredDataParser(
         case "posList": {
           const nums = textBuffer.trim().split(/\s+/).map(Number);
           for (let i = 0; i + 1 < nums.length; i += 2) {
-            const lat = nums[i]!;
-            const lon = nums[i + 1]!;
-            if (Number.isFinite(lat) && Number.isFinite(lon)) site.posListCoords.push([lon, lat]);
+            const lat = nums[i];
+            const lon = nums[i + 1];
+            if (
+              lat !== undefined &&
+              lon !== undefined &&
+              Number.isFinite(lat) &&
+              Number.isFinite(lon)
+            ) {
+              site.posListCoords.push([lon, lat]);
+            }
           }
           textTarget = null;
           break;

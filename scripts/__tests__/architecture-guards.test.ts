@@ -274,4 +274,45 @@ describe("workspace dependency declarations", () => {
     }
     expect(offenders).toEqual([]);
   });
+
+  it("blocks production packages/storage from importing model-registry while allowing tests", async () => {
+    const src = 'import { productionRegistry } from "@openconditions/model-registry";';
+    expect(await violations(src, "packages/storage/src/write-records.ts")).toBe(1);
+    expect(
+      await violations(src, "packages/storage/src/__tests__/write-record.integration.test.ts"),
+    ).toBe(0);
+  });
+
+  it("blocks library packages from importing service internals and keeps integrations on public SDKs", async () => {
+    expect(
+      await violations(
+        'import { x } from "@openconditions/ingest";',
+        "packages/roads/src/helper.ts",
+      ),
+    ).toBe(1);
+    expect(
+      await violations(
+        'import { x } from "@openconditions/ingest";',
+        "services/federation/src/sync.ts",
+      ),
+    ).toBe(1);
+    expect(
+      await violations(
+        'import { x } from "@openconditions/core";',
+        "integrations/crowd-reports/src/web/ReportDialog.tsx",
+      ),
+    ).toBe(1);
+    expect(
+      await violations(
+        'import { validateReportClaim } from "@openconditions/contrib-client";',
+        "integrations/crowd-reports/src/web/claim.ts",
+      ),
+    ).toBe(0);
+    expect(
+      await violations(
+        'const x = <div>{import("@openconditions/storage")}</div>;',
+        "integrations/crowd-reports/src/web/ReportDialog.tsx",
+      ),
+    ).toBe(1);
+  });
 });

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { GeoJsonGeometry } from "@openconditions/core";
+import { coreLog, type GeoJsonGeometry } from "@openconditions/core";
 import {
   BIND_DEFAULTS,
   type BindInput,
@@ -451,7 +451,7 @@ export async function bindRecords(
   const regions = loadOsmRegions(deps.env ?? process.env);
   const [graph] = await sql<{ generation: string; status: string }[]>`
     SELECT generation, status FROM conditions.road_graph_state WHERE singleton`;
-  if (!graph || graph.status !== "ready") return result;
+  if (graph?.status !== "ready") return result;
   const graphGeneration = graph.generation;
 
   const rows = await sql<SituationRow[]>`
@@ -523,7 +523,8 @@ export async function bindRecords(
   let cursor = 0;
   const worker = async (): Promise<void> => {
     while (cursor < targets.length) {
-      const t = targets[cursor++]!;
+      const t = targets[cursor++];
+      if (t === undefined) continue;
       const before = current.get(key(t.recordId, t.effectId));
       if (
         before?.geom_hash === t.hash &&
@@ -540,7 +541,7 @@ export async function bindRecords(
       try {
         r = t.precise ? await resolveOnce(t) : failure("unresolved", "location_not_exact");
       } catch (err) {
-        console.warn(`[bind] ${t.input.id}: resolver error`, err);
+        coreLog.warn(`[bind] ${t.input.id}: resolver error`, err);
         r = failure("unresolved", "resolver_error");
       }
       if (r.reason === "resolver_error") retry.add(t.recordId);
@@ -554,7 +555,7 @@ export async function bindRecords(
         // One target's write must not take the whole pass down with it: a
         // concurrent binder or a transient database error leaves it on its old
         // binding, to be redone on the next run.
-        console.warn(`[bind] ${t.input.id}: write error`, err);
+        coreLog.warn(`[bind] ${t.input.id}: write error`, err);
         result.writeErrors++;
         unfinished.add(t.recordId);
         continue;

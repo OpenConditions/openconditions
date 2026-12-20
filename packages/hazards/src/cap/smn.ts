@@ -59,7 +59,8 @@ export function smnOutput(
     const pending = [...(targets.get(id) ?? [])];
     const seen = new Set<string>();
     while (pending.length) {
-      const next = pending.pop()!;
+      const next = pending.pop();
+      if (next === undefined) break;
       if (next === id) {
         withheld.add(id);
         diagnostics.push({ variant: id, reason: "cyclic-lifecycle", references: [] });

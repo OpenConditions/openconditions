@@ -64,11 +64,13 @@ function haversineMeters(a: [number, number], b: [number, number]): number {
 /** Points along a polyline at <= `maxSpacing` metres apart, endpoints kept,
  * evenly downsampled to `cap` if that yields too many. */
 function densify(coords: [number, number][], maxSpacing: number, cap: number): [number, number][] {
-  if (coords.length <= 1) return coords.slice();
-  const out: [number, number][] = [coords[0]!];
+  const first = coords[0];
+  if (coords.length <= 1 || first === undefined) return coords.slice();
+  const out: [number, number][] = [first];
   for (let i = 1; i < coords.length; i++) {
-    const a = coords[i - 1]!;
-    const b = coords[i]!;
+    const a = coords[i - 1];
+    const b = coords[i];
+    if (a === undefined || b === undefined) continue;
     const steps = Math.max(1, Math.ceil(haversineMeters(a, b) / maxSpacing));
     for (let s = 1; s <= steps; s++) {
       const t = s / steps;
@@ -78,10 +80,16 @@ function densify(coords: [number, number][], maxSpacing: number, cap: number): [
   if (out.length <= cap) return out;
   const stride = out.length / cap;
   const sampled: [number, number][] = [];
-  for (let i = 0; i < cap; i++) sampled.push(out[Math.floor(i * stride)]!);
+  for (let i = 0; i < cap; i++) {
+    const point = out[Math.floor(i * stride)];
+    if (point !== undefined) sampled.push(point);
+  }
   // The strided loop never lands on the final index, so force the terminal
   // endpoint into the last slot — a closure's far end must stay excluded.
-  sampled[sampled.length - 1] = out[out.length - 1]!;
+  const last = out[out.length - 1];
+  if (sampled.length > 0 && last !== undefined) {
+    sampled[sampled.length - 1] = last;
+  }
   return sampled;
 }
 
@@ -96,7 +104,12 @@ function pushLine(
 }
 
 function pushRing(ring: number[][] | undefined, ex: ValhallaExclusions): void {
-  if (ring && ring.length >= 3) ex.exclude_polygons.push(ring.map(([lon, lat]) => [lon!, lat!]));
+  if (!ring || ring.length < 3) return;
+  const pairs: [number, number][] = [];
+  for (const [lon, lat] of ring) {
+    if (lon !== undefined && lat !== undefined) pairs.push([lon, lat]);
+  }
+  ex.exclude_polygons.push(pairs);
 }
 
 /** Evenly subsample `points` down to at most `max`, preserving geographic
@@ -122,11 +135,15 @@ function addGeometry(
   isClosure: boolean,
 ): void {
   switch (geometry.type) {
-    case "Point":
-      ex.exclude_locations.push({ lon: geometry.coordinates[0]!, lat: geometry.coordinates[1]! });
+    case "Point": {
+      const [lon, lat] = geometry.coordinates;
+      if (lon !== undefined && lat !== undefined) ex.exclude_locations.push({ lon, lat });
       break;
+    }
     case "MultiPoint":
-      for (const c of geometry.coordinates) ex.exclude_locations.push({ lon: c[0]!, lat: c[1]! });
+      for (const [lon, lat] of geometry.coordinates) {
+        if (lon !== undefined && lat !== undefined) ex.exclude_locations.push({ lon, lat });
+      }
       break;
     case "LineString":
       pushLine(geometry.coordinates as [number, number][], ex, maxSpacing, cap);

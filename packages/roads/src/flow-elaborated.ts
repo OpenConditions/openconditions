@@ -14,6 +14,7 @@
  * skipped as malformed. A site with no value this interval says nothing and
  * is left out.
  */
+import { coreLog } from "@openconditions/core";
 import {
   getXmlChild,
   getXmlChildText,
@@ -166,7 +167,7 @@ export function parseElaboratedFlow(
       isArray: (n) => n === "elaboratedData" || n === "basicData",
     });
   } catch (err) {
-    console.warn("[datex2-elaborated] failed to parse XML:", err);
+    coreLog.warn("[datex2-elaborated] failed to parse XML:", err);
     return { readings: [], failed: true };
   }
 

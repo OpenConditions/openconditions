@@ -34,12 +34,13 @@ export function resolveVild(ref: VildReference): VildResolution {
     ref.secondary !== undefined
   )
     return { ok: false, reason: "unsupported-reference" };
-  if (!Number.isSafeInteger(ref.primary) || (ref.primary ?? 0) <= 0)
+  const primary = ref.primary;
+  if (typeof primary !== "number" || !Number.isSafeInteger(primary) || primary <= 0)
     return { ok: false, reason: "no-reference" };
   points ??= new Map(
     snapshot.points.map(([code, lon, lat]) => [code as number, [lon as number, lat as number]]),
   );
-  const coordinate = points.get(ref.primary!);
+  const coordinate = points.get(primary);
   if (!coordinate) return { ok: false, reason: "unknown-code" };
   return {
     ok: true,

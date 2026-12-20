@@ -20,8 +20,8 @@ from pathlib import Path
 
 import pytest
 
-from app.maps.memory import InMemoryMap, NodeSpec, LineSpec
-from app.frc_fow import Frc, Fow
+from app.frc_fow import Fow, Frc
+from app.maps.memory import InMemoryMap, LineSpec, NodeSpec
 
 POSTGIS_REQUIRED = pytest.StashKey[bool]()
 POSTGIS_COLLECTED = pytest.StashKey[set[str]]()

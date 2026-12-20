@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
-import { secretsKeyFromEnv, verifySecretsKeyCheck } from "@openconditions/core/server";
+import { coreLog, secretsKeyFromEnv, verifySecretsKeyCheck } from "@openconditions/core/server";
 import {
   authorizationUrl,
   type CatalogFeed,
@@ -244,7 +244,7 @@ async function main(): Promise<void> {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   main().catch((error) => {
-    console.error(error instanceof Error ? error.message : error);
+    coreLog.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   });
 }

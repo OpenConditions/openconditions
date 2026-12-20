@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { coreLog } from "@openconditions/core";
 import { type ParseError, parse as parseJsonc, printParseErrorCode } from "jsonc-parser";
 import type { z } from "zod";
 import { assertPublicUrl, guardedFetch } from "../egress.js";
@@ -359,7 +360,7 @@ async function readSnapshot(snapshotPath: string, ctx: RemoteContext): Promise<L
     const text = await readFile(snapshotPath, "utf8");
     return admitRemote(parseBundle(snapshotPath, text, ctx.domains), ctx, snapshotPath);
   } catch (err) {
-    console.warn(`[catalog] remote snapshot unusable (${(err as Error).message})`);
+    coreLog.warn(`[catalog] remote snapshot unusable (${(err as Error).message})`);
     return undefined;
   }
 }
@@ -392,13 +393,13 @@ async function remoteLayer(
       await mkdir(path.dirname(remote.snapshotPath), { recursive: true });
       await writeFile(remote.snapshotPath, text, "utf8");
     } catch (err) {
-      console.warn(`[catalog] could not write remote snapshot: ${(err as Error).message}`);
+      coreLog.warn(`[catalog] could not write remote snapshot: ${(err as Error).message}`);
     }
     return layer;
   } catch (err) {
-    console.warn(`[catalog] remote catalogue failed (${(err as Error).message}); using snapshot`);
+    coreLog.warn(`[catalog] remote catalogue failed (${(err as Error).message}); using snapshot`);
     const snapshot = await readSnapshot(remote.snapshotPath, ctx);
-    if (!snapshot) console.warn("[catalog] no usable remote snapshot; remote layer skipped");
+    if (!snapshot) coreLog.warn("[catalog] no usable remote snapshot; remote layer skipped");
     return snapshot;
   }
 }
@@ -467,7 +468,7 @@ export async function loadCatalog(
   const errors = issues.filter((i) => i.level === "error");
   throwIfAny(errors.map(formatCatalogIssue), "feed catalogue has errors");
   for (const warning of issues.filter((i) => i.level === "warning")) {
-    console.warn(`[catalog] ${formatCatalogIssue(warning)}`);
+    coreLog.warn(`[catalog] ${formatCatalogIssue(warning)}`);
   }
 
   const feeds = files.flatMap((file) =>

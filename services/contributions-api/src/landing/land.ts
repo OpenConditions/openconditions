@@ -139,7 +139,7 @@ async function landWithin(
     }
     const [lon, lat] = centroid(geometry);
     const admission = await checkReportRate(tx, keyId, lon, lat, ctx.now);
-    if (!admission.ok) throw new ReportRateLimitError(admission.reason!);
+    if (!admission.ok) throw new ReportRateLimitError(admission.reason);
 
     const written = await writeRecordIn(
       tx,

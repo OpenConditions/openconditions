@@ -106,6 +106,8 @@ export async function authenticatePeerRequest(
       ...(matchedPeer !== undefined ? { peerId: matchedPeer.instanceId } : {}),
     };
   }
-  if (matchedPeer === undefined) return { ok: false, reason: "unknown-key" };
-  return { ok: true, peerId: matchedPeer.instanceId, keyId: result.keyId! };
+  if (matchedPeer === undefined || result.keyId === undefined) {
+    return { ok: false, reason: "unknown-key" };
+  }
+  return { ok: true, peerId: matchedPeer.instanceId, keyId: result.keyId };
 }

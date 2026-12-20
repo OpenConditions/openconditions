@@ -73,7 +73,8 @@ function occurrenceStartsOn(s: Schedule, localDate: string): boolean {
   if (s.exceptDate?.some((x) => x.slice(0, 10) === localDate)) return false;
   if (s.byDay && s.byDay.length > 0) {
     const dow = new Date(`${localDate}T00:00:00Z`).getUTCDay();
-    if (!s.byDay.includes(ICAL_DAY[dow]!)) return false;
+    const dayCode = ICAL_DAY[dow];
+    if (dayCode === undefined || !s.byDay.includes(dayCode)) return false;
   }
   if (s.byMonth && s.byMonth.length > 0 && !s.byMonth.includes(Number(localDate.slice(5, 7)))) {
     return false;

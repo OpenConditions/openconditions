@@ -67,11 +67,12 @@ const VALIDITY_STATUS: Readonly<Record<string, Validity["status"]>> = {
 
 function validity(fact: RoadRestrictionFact): Validity {
   const declared = fact.context.validityStatus;
+  const status =
+    declared !== null && Object.hasOwn(VALIDITY_STATUS, declared)
+      ? VALIDITY_STATUS[declared]
+      : undefined;
   return {
-    status:
-      declared !== null && Object.hasOwn(VALIDITY_STATUS, declared)
-        ? VALIDITY_STATUS[declared]!
-        : "unknown",
+    status: status ?? "unknown",
     ...(fact.validFrom !== null ? { start: fact.validFrom } : {}),
     ...(fact.validTo !== null ? { end: fact.validTo } : {}),
     ...(fact.schedule !== undefined && fact.schedule.length > 0
@@ -171,9 +172,12 @@ export function restrictionEffects(
   }
 
   for (const facts of scopes.values()) {
-    const phaseId = facts[0]!.scope.phaseId;
+    const firstFact = facts[0];
+    if (firstFact === undefined) continue;
+    const phaseId = firstFact.scope.phaseId;
     const conditions = facts.filter((f) => f.meaning === "event_applies_when");
-    if (conditions.length > 0) {
+    const firstCondition = conditions[0];
+    if (firstCondition !== undefined) {
       const applicability: VehicleApplicability = {
         kind: "classes",
         include: [selectorOf(conditions)],
@@ -184,7 +188,7 @@ export function restrictionEffects(
         fields: {
           ...base,
           applicability,
-          ...common(conditions[0]!, conditions.flatMap(issuesOfFact)),
+          ...common(firstCondition, conditions.flatMap(issuesOfFact)),
         },
       });
     }
@@ -249,7 +253,8 @@ export function restrictionEffects(
   return drafts.map((d) => {
     const n = (seen.get(d.kind) ?? 0) + 1;
     seen.set(d.kind, n);
-    const id = perKind.get(d.kind)! > 1 ? `${recordId}/${d.kind}:${n}` : `${recordId}/${d.kind}`;
+    const id =
+      (perKind.get(d.kind) ?? 0) > 1 ? `${recordId}/${d.kind}:${n}` : `${recordId}/${d.kind}`;
     return { phaseId: d.phaseId, effect: { id, v: 1, ...d.fields } as Effect };
   });
 }

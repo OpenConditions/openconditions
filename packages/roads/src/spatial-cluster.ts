@@ -26,12 +26,12 @@ function lngNeighborRange(lat: number, mergeDistanceM: number): number {
  * merge radius even near the poles.
  */
 export function neighborKeys(key: string, lat: number, mergeDistanceM: number): string[] {
-  const [bx, by] = key.split(",").map(Number);
+  const [bx = 0, by = 0] = key.split(",").map(Number);
   const lngRange = lngNeighborRange(lat, mergeDistanceM);
   const out: string[] = [];
   for (let dx = -lngRange; dx <= lngRange; dx++) {
     for (let dy = -1; dy <= 1; dy++) {
-      out.push(`${bx! + dx},${by! + dy}`);
+      out.push(`${bx + dx},${by + dy}`);
     }
   }
   return out;
@@ -47,19 +47,27 @@ export class UnionFind {
   }
 
   find(x: number): number {
-    if (this.parent[x] !== x) this.parent[x] = this.find(this.parent[x]!);
-    return this.parent[x]!;
+    const p = this.parent[x];
+    if (p === undefined) return x;
+    if (p !== x) {
+      const root = this.find(p);
+      this.parent[x] = root;
+      return root;
+    }
+    return p;
   }
 
   union(a: number, b: number): void {
     const ra = this.find(a);
     const rb = this.find(b);
     if (ra === rb) return;
-    if (this.rank[ra]! < this.rank[rb]!) this.parent[ra] = rb;
-    else if (this.rank[ra]! > this.rank[rb]!) this.parent[rb] = ra;
+    const rankA = this.rank[ra] ?? 0;
+    const rankB = this.rank[rb] ?? 0;
+    if (rankA < rankB) this.parent[ra] = rb;
+    else if (rankA > rankB) this.parent[rb] = ra;
     else {
       this.parent[rb] = ra;
-      this.rank[ra]!++;
+      this.rank[ra] = rankA + 1;
     }
   }
 }
@@ -92,8 +100,9 @@ export function clusterIndices(
       const ri = uf.find(i);
       const rj = uf.find(j);
       if (ri === rj) continue;
-      const ma = clusterMembers.get(ri)!;
-      const mb = clusterMembers.get(rj)!;
+      const ma = clusterMembers.get(ri);
+      const mb = clusterMembers.get(rj);
+      if (!ma || !mb) continue;
       let ok = true;
       outer: for (const a of ma) {
         for (const b of mb) {

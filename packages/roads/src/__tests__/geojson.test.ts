@@ -182,7 +182,7 @@ describe("parseGeoJson", () => {
       SRC,
     );
     const g = out[0]!.geometry;
-    if (!g || g.type !== "Point") throw new Error("expected Point");
+    if (g?.type !== "Point") throw new Error("expected Point");
     // ~Québec: lon ≈ -74.9, lat ≈ 45.9 (not the raw metre values).
     expect(g.coordinates[0]!).toBeGreaterThan(-80);
     expect(g.coordinates[0]!).toBeLessThan(-70);
@@ -243,7 +243,7 @@ describe("parseGeoJson — NZTA Road Events fixture (real wired mapping)", () =>
     // WGS84 NZ coordinates (lon ~166..179, lat ~ -47..-34).
     const pt = events.find((e) => e.geometry?.type === "Point")!;
     const g = pt.geometry;
-    if (!g || g.type !== "Point") throw new Error("expected Point");
+    if (g?.type !== "Point") throw new Error("expected Point");
     expect(g.coordinates[0]!).toBeGreaterThan(160);
     expect(g.coordinates[1]!).toBeLessThan(-30);
     // The source vocabulary maps through the per-feed typeMap (no raw "Crash" leak).
@@ -276,7 +276,7 @@ describe("parseGeoJson — MTQ Québec fixture (EPSG:3857 reprojection)", () => 
     // Coordinates land in Québec lon/lat, not raw 3857 metres.
     const ls = events.find((e) => e.geometry?.type === "LineString")!;
     const g = ls.geometry;
-    if (!g || g.type !== "LineString") throw new Error("expected LineString");
+    if (g?.type !== "LineString") throw new Error("expected LineString");
     const [lon, lat] = g.coordinates[0]!;
     expect(lon!).toBeGreaterThan(-80);
     expect(lon!).toBeLessThan(-57);
@@ -306,7 +306,7 @@ describe("parseGeoJson — Brussels fixture (per-geometry EPSG:3812 reprojection
     const events = parseGeoJson(xml, feedToSourceDescriptor(feed));
     expect(events.length).toBeGreaterThan(0);
     const g = events[0]!.geometry;
-    if (!g || g.type !== "Point") throw new Error("expected Point");
+    if (g?.type !== "Point") throw new Error("expected Point");
     // Brussels WGS84, and the stale per-geometry crs member is dropped.
     expect(g.coordinates[0]!).toBeGreaterThan(3.9);
     expect(g.coordinates[0]!).toBeLessThan(4.6);
@@ -325,7 +325,7 @@ describe("parseGeoJson — Vegagerðin Iceland fixture (lon/lat from properties)
     const events = parseGeoJson(xml, feedToSourceDescriptor(feed));
     expect(events.length).toBeGreaterThan(0);
     const g = events[0]!.geometry;
-    if (!g || g.type !== "Point") throw new Error("expected Point");
+    if (g?.type !== "Point") throw new Error("expected Point");
     // Iceland WGS84 bounds (lon ~ -25..-13, lat ~ 63..67), not 3057 metres.
     expect(g.coordinates[0]!).toBeGreaterThan(-25);
     expect(g.coordinates[0]!).toBeLessThan(-13);
@@ -341,7 +341,7 @@ describe("parseGeoJson — Traffic SA fixture (ArcGIS f=geojson, real mapping)",
     const events = parseGeoJson(xml, feedToSourceDescriptor(feed));
     expect(events.length).toBeGreaterThan(0);
     const g = events[0]!.geometry;
-    if (!g || g.type !== "Point") throw new Error("expected Point");
+    if (g?.type !== "Point") throw new Error("expected Point");
     // South Australia WGS84 bbox.
     expect(g.coordinates[0]!).toBeGreaterThan(129);
     expect(g.coordinates[0]!).toBeLessThan(141);
@@ -379,7 +379,7 @@ describe("parseGeoJson — Polizei Hamburg fixture (api.hamburg.de OGC API, real
 
     // Geometry is taken verbatim as WGS84 (OGC API default CRS84) — Hamburg bbox.
     const g = congestion.geometry;
-    if (!g || g.type !== "Point") throw new Error("expected Point");
+    if (g?.type !== "Point") throw new Error("expected Point");
     expect(g.coordinates[0]!).toBeGreaterThan(9.7);
     expect(g.coordinates[0]!).toBeLessThan(10.4);
     expect(g.coordinates[1]!).toBeGreaterThan(53.3);
@@ -873,7 +873,7 @@ describe("parseGeoJson — MTQ Québec warnings fixture", () => {
 
   it("reprojects the Web-Mercator geometry to Québec WGS84", () => {
     const g = events()[0]!.geometry;
-    if (!g || g.type !== "LineString") throw new Error("expected LineString");
+    if (g?.type !== "LineString") throw new Error("expected LineString");
     const [lon, lat] = g.coordinates[0]!;
     expect(lon!).toBeGreaterThan(-80);
     expect(lon!).toBeLessThan(-57);

@@ -132,7 +132,7 @@ function withoutAbsent(value: unknown, absent: ReadonlySet<string>): unknown {
 function creditOf(value: string | undefined): string | undefined {
   const plain = value
     ?.replace(/<[^>]*>/g, " ")
-    .replace(/&(amp|quot|#39|apos|nbsp|lt|gt);/g, (_, entity: string) => {
+    .replace(/&(amp|quot|#39|apos|nbsp|lt|gt);/g, (match, entity: string) => {
       const entities: Record<string, string> = {
         amp: "&",
         quot: '"',
@@ -142,7 +142,7 @@ function creditOf(value: string | undefined): string | undefined {
         lt: "<",
         gt: ">",
       };
-      return entities[entity]!;
+      return entities[entity] ?? match;
     })
     .replace(/\s+/g, " ")
     .trim();

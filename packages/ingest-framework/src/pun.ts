@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { FetchFn } from "./catalog/types.js";
-import type { FetchResult, FetchState } from "./fetch.js";
+import type { FetchResult, FetchState } from "./fetch-types.js";
 import { heldBuffer, holdPayload } from "./held.js";
 import { digestPayload } from "./payload.js";
 import { punCoordinationDirectory, withPunCoordination } from "./pun-coordination.js";
@@ -284,7 +284,11 @@ async function acquirePunGeneration(
     partitions: { succeeded: manifest.files.length, failed: 0, total: manifest.files.length },
     buffers,
     urls,
-    payloads: buffers.map((b, i) => digestPayload(urls[i]!, b)),
+    payloads: buffers.map((b, i) => {
+      const url = urls[i];
+      if (url === undefined) throw new Error("missing PUN shard url");
+      return digestPayload(url, b);
+    }),
     accept: () => {
       for (const key of state.conditional.keys())
         if (key.startsWith("pun\0") && !staged.has(key) && !urls.includes(key.slice(4)))

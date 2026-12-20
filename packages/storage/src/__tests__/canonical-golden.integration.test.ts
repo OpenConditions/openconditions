@@ -144,10 +144,10 @@ describe("the canonical view of the golden facilities", () => {
       expect(row!.record["result"]).toEqual(reading["result"]);
       expect(row!.record["provenance"]).toMatchObject({ sourceId: "@fused", origin: "derived" });
     }
-    const [{ n }] = await sql<{ n: number }[]>`
+    const [fusedRow] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM conditions.observation o
         JOIN conditions.observation_latest l USING (series_id) WHERE l.source_id = '@fused'`;
-    expect(n).toBe(0);
+    expect(fusedRow?.n).toBe(0);
   });
 
   it("keeps a fused value of an on-demand source on demand, expiring with it", async () => {
@@ -165,9 +165,9 @@ describe("the canonical view of the golden facilities", () => {
   });
 
   it("does not federate a fused row", async () => {
-    const [{ n }] = await sql<{ n: number }[]>`
+    const [outboxRow] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM conditions.federation_outbox WHERE record_id LIKE 'oc:observation:test.local:%'`;
-    expect(n).toBe(0);
+    expect(outboxRow?.n).toBe(0);
   });
 });
 
@@ -265,10 +265,10 @@ describe("a station two sources describe", () => {
 
   it("puts a fused row where the record whose value it shows puts the station", async () => {
     const canonical = await canonicalOf(station["id"] as string);
-    const [{ survivor_id }] = await sql`
+    const [survivorRow] = await sql`
       SELECT survivor_id FROM conditions.feature_canonical
        WHERE canonical_feature_id = ${canonical!.canonical_feature_id}`;
-    expect(survivor_id).toBe(twin.id);
+    expect(survivorRow?.["survivor_id"]).toBe(twin.id);
     const ministryOnly = (await fusedRows()).filter(
       (r) => r.feature_id === canonical!.canonical_feature_id && r.fused_from.length === 1,
     );
@@ -344,10 +344,10 @@ describe("a national register's first poll", () => {
     // Comparing every pair took about 90 s alone (far longer under the full
     // suite's load); neighbours only, well under half that even under load.
     expect(Date.now() - started).toBeLessThan(60_000);
-    const [{ n }] = await sql`
+    const [linkRow] = await sql`
       SELECT count(*)::int AS n FROM conditions.feature_link
        WHERE a_id LIKE 'oc:feature:es-fuel-grid:%' OR b_id LIKE 'oc:feature:es-fuel-grid:%'`;
-    expect(n).toBe(0);
+    expect(linkRow?.["n"]).toBe(0);
   }, 180_000);
 });
 

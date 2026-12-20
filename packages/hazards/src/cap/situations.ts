@@ -198,7 +198,10 @@ function capGeometry(
       const rings = capPolygon(p);
       if (rings === null) return undefined;
       for (const ring of rings) {
-        polygons.push([ring, ...holes.filter((h) => pointInRing(h[0]!, ring))]);
+        polygons.push([
+          ring,
+          ...holes.filter((h) => h[0] !== undefined && pointInRing(h[0], ring)),
+        ]);
       }
     }
     for (const c of circles) {
@@ -219,17 +222,21 @@ function capGeometry(
     else if (g.type === "MultiPolygon") polygons.push(...g.coordinates);
     else shapes.push(g);
   }
-  const all: Geometry[] = [
-    ...(polygons.length === 1 ? [{ type: "Polygon", coordinates: polygons[0]! } as const] : []),
-    ...(polygons.length > 1 ? [{ type: "MultiPolygon", coordinates: polygons } as const] : []),
-    ...shapes,
-  ];
-  const geometry =
-    all.length === 0
+  const all: Geometry[] = [];
+  const [singlePolygon] = polygons;
+  if (polygons.length === 1 && singlePolygon !== undefined) {
+    all.push({ type: "Polygon", coordinates: singlePolygon });
+  } else if (polygons.length > 1) {
+    all.push({ type: "MultiPolygon", coordinates: polygons });
+  }
+  all.push(...shapes);
+  const [firstGeometry] = all;
+  const geometry: Geometry | null =
+    firstGeometry === undefined
       ? null
       : all.length === 1
-        ? all[0]!
-        : { type: "GeometryCollection" as const, geometries: all };
+        ? firstGeometry
+        : { type: "GeometryCollection", geometries: all };
   return { geometry, derived, ...optional("table", table) };
 }
 
@@ -238,7 +245,7 @@ function capLocation(
   country: string | undefined,
   geometryOf: CapSituationOptions["geometryOf"],
 ): Record<string, unknown> | undefined {
-  const areas = list(infos[0]!.area);
+  const areas = list(infos[0]?.area);
   if (areas.length === 0) return { ...UNLOCATED };
   const shape = capGeometry(areas, geometryOf);
   if (shape === undefined) return undefined;
@@ -331,7 +338,7 @@ function capValidity(
   ending: Ending | undefined,
   end: string | undefined,
 ) {
-  let start = capInstant(info.effective) ?? string(alert.sent)!;
+  let start = capInstant(info.effective) ?? string(alert.sent) ?? alert.sent;
   if (end !== undefined && Date.parse(start) > Date.parse(end)) start = end;
   const reason = capToken(alert.msgType) === "Cancel" ? "cancelled" : ending;
   return {
@@ -547,9 +554,10 @@ export function capDrafts(
     typeof alert.incidents === "string" ? capGroupList(alert.incidents) : []
   ).filter((name) => name !== capToken(alert.msgType));
   const msgType = capToken(alert.msgType);
-  const relation = Object.hasOwn(RELATION_OF, msgType) ? RELATION_OF[msgType]! : "related";
+  const relation =
+    (Object.hasOwn(RELATION_OF, msgType) ? RELATION_OF[msgType] : undefined) ?? "related";
   const country = opts.countryOf?.(alert) ?? countryOf(alert, feed);
-  const sent = string(alert.sent)!;
+  const sent = string(alert.sent) ?? alert.sent;
   // An empty `<code/>` names no profile.
   const codes = list(alert.code).flatMap((c) => string(c) ?? []);
   // Every hazard of a message is one warning: the first VTEC event of any of them names it.
@@ -559,7 +567,8 @@ export function capDrafts(
       sent,
     ) ?? opts.groupId;
   [...groups.values()].forEach((infos, n) => {
-    const info = infos[0]!;
+    const [info] = infos;
+    if (info === undefined) return;
     const categories = tokens("cap_category", info.category);
     const responses = tokens("cap_response_type", info.responseType);
     const category = categories.values;

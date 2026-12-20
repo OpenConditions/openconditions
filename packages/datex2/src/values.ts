@@ -162,9 +162,9 @@ export function parseLatLonList(
   const nums = raw.trim().split(/\s+/).map(Number);
   const out: [number, number][] = [];
   for (let i = 0; i + 1 < nums.length; i += 2) {
-    const a = nums[i]!;
-    const b = nums[i + 1]!;
-    if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+    const a = nums[i];
+    const b = nums[i + 1];
+    if (a === undefined || b === undefined || !Number.isFinite(a) || !Number.isFinite(b)) continue;
     out.push(reproject ? reproject([a, b]) : lonFirst ? [a, b] : [b, a]);
   }
   return out;

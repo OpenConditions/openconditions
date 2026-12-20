@@ -148,12 +148,12 @@ function bindings(n: Node, inherited: Record<string, string>): Record<string, st
 }
 function expanded(name: string, scope: Record<string, string>, attribute = false): string {
   const parts = name.split(":");
-  if (parts.length > 2 || parts.some((p) => !/^[A-Za-z_][\w.-]*$/.test(p)))
+  const local = parts.at(-1);
+  if (parts.length > 2 || local === undefined || parts.some((p) => !/^[A-Za-z_][\w.-]*$/.test(p)))
     return fail("invalid XML name");
-  const local = parts.at(-1)!;
   if (/^(accessConstraints|useLimitation|otherConstraints)$/i.test(local))
     fail("upstream rights require review");
-  const prefix = parts.length === 2 ? parts[0]! : "";
+  const prefix = parts.length === 2 ? (parts[0] ?? "") : "";
   const uri = prefix || !attribute ? scope[prefix] : "";
   if (prefix && !uri) return fail("undeclared namespace");
   if (prefix in namespaces && uri !== namespaces[prefix]) return fail("invalid namespace");
@@ -329,16 +329,20 @@ function point(n: Node, finnish = true): [number, number] {
   )
     return fail("unsupported point CRS or axes");
   const xy = text(n, "gml:pos").split(/\s+/).map(coordinate);
+  const [lat, lon] = xy;
   if (
     xy.length !== 2 ||
-    !xy.every(Number.isFinite) ||
-    Math.abs(xy[0]!) > 90 ||
-    Math.abs(xy[1]!) > 180
+    lat === undefined ||
+    lon === undefined ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lon) ||
+    Math.abs(lat) > 90 ||
+    Math.abs(lon) > 180
   )
-    fail("invalid position");
-  if (finnish && (xy[0]! < 59 || xy[0]! > 70.2 || xy[1]! < 19 || xy[1]! > 32))
-    fail("invalid Finnish position");
-  return [xy[1]!, xy[0]!];
+    return fail("invalid position");
+  if (finnish && (lat < 59 || lat > 70.2 || lon < 19 || lon > 32))
+    return fail("invalid Finnish position");
+  return [lon, lat];
 }
 const FMISID = "http://xml.fmi.fi/namespace/stationcode/fmisid";
 function id(n: Node): string {
@@ -390,8 +394,9 @@ function stations(
       )
         continue;
       const p = all(n, "gml:Point");
-      if (p.length !== 1) return fail("missing metadata position");
-      const metadataPoint = point(p[0]!, false);
+      const [pointNode] = p;
+      if (p.length !== 1 || pointNode === undefined) return fail("missing metadata position");
+      const metadataPoint = point(pointNode, false);
       if (
         metadataPoint[1] < 59 ||
         metadataPoint[1] > 70.2 ||
@@ -400,13 +405,14 @@ function stations(
       )
         continue;
       const period = all(n, "gml:TimePeriod");
-      if (period.length !== 1) return fail("missing activity period");
-      const begin = instant(text(period[0], "gml:beginPosition"));
+      const [periodNode] = period;
+      if (period.length !== 1 || periodNode === undefined) return fail("missing activity period");
+      const begin = instant(text(periodNode, "gml:beginPosition"));
       if (begin > at) continue;
-      const end = text(period[0], "gml:endPosition");
+      const end = text(periodNode, "gml:endPosition");
       if (
         !end &&
-        attr(nodes(period[0]!["gml:endPosition"])[0] ?? {}, "indeterminatePosition") !== "now"
+        attr(nodes(periodNode["gml:endPosition"])[0] ?? {}, "indeterminatePosition") !== "now"
       )
         return fail("unknown activity end");
       const station: Station = {
@@ -438,11 +444,11 @@ function observations(
   for (const body of bodies)
     for (const member of collection(body)) {
       const cover = all(member, "gmlcov:MultiPointCoverage");
-      if (cover.length !== 1) return fail("missing coverage");
-      const c = cover[0]!;
+      const [c] = cover;
+      if (cover.length !== 1 || c === undefined) return fail("missing coverage");
       const domain = all(c, "gmlcov:SimpleMultiPoint");
-      if (domain.length !== 1) return fail("missing domain");
-      const d = domain[0]!;
+      const [d] = domain;
+      if (domain.length !== 1 || d === undefined) return fail("missing domain");
       if (
         attr(d, "srsDimension") !== "3" ||
         (attr(d, "axisLabels") !== "" && attr(d, "axisLabels") !== "Lat Long time") ||
@@ -475,8 +481,10 @@ function observations(
       const pointNodes = all(member, "gml:Point");
       for (const loc of all(member, "target:Location")) {
         const references = nodes(loc["target:representativePoint"]);
-        if (references.length !== 1) return fail("ambiguous representativePoint");
-        const ref = attr(references[0]!, "xlink:href");
+        const [refNode] = references;
+        if (references.length !== 1 || refNode === undefined)
+          return fail("ambiguous representativePoint");
+        const ref = attr(refNode, "xlink:href");
         const matches = pointNodes.filter((x) => `#${attr(x, "gml:id")}` === ref);
         const p = matches[0];
         if (matches.length !== 1 || !ref.startsWith("#") || !p)
@@ -492,7 +500,12 @@ function observations(
         identity.set(stationId, key);
         geometry.set(stationId, xy);
         const metadata = index.get(stationId);
-        if (metadata && metadata.point.some((v, i) => Math.abs(v - xy[i]!) > 0.000011))
+        if (
+          metadata?.point.some((v, i) => {
+            const coord = xy[i];
+            return coord !== undefined && Math.abs(v - coord) > 0.000011;
+          })
+        )
           fail("metadata observation position conflict");
         if (points.has(key) && points.get(key) !== id(loc)) return fail("ambiguous position join");
         points.set(key, id(loc));
@@ -501,10 +514,13 @@ function observations(
       const end = instant(text(member, "gml:endPosition"));
       if (start > end) return fail("inverted window");
       for (let i = 0; i < positions.length; i += 3) {
-        const lat = positions[i]!,
-          lon = positions[i + 1]!,
-          epoch = positions[i + 2]!;
+        const lat = positions[i];
+        const lon = positions[i + 1];
+        const epoch = positions[i + 2];
         if (
+          lat === undefined ||
+          lon === undefined ||
+          epoch === undefined ||
           ![lat, lon, epoch].every(Number.isFinite) ||
           !Number.isSafeInteger(epoch) ||
           epoch < 0 ||
@@ -518,17 +534,16 @@ function observations(
         const station = index.get(stationId);
         fields.forEach((field, j) => {
           const tupleKey = `${stationId}:${epoch}:${field}`;
-          const tuple = values[(i / 3) * fields.length + j]!;
+          const tuple = values[(i / 3) * fields.length + j];
+          if (tuple === undefined) fail("tuple cardinality");
           if (tuples.has(tupleKey) && tuples.get(tupleKey) !== tuple)
             fail("conflicting duplicate tuple");
           tuples.set(tupleKey, tuple);
-          if (!station || station.lifecycle !== "operational" || time > at || at - time > 3600_000)
-            return;
+          if (station?.lifecycle !== "operational" || time > at || at - time > 3600_000) return;
           const param = FMI_PARAMETERS.find((x) => x.key === field);
           if (!param) return;
-          const raw = values[(i / 3) * fields.length + j]!;
-          if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)) return;
-          const value = Number(raw);
+          if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(tuple)) return;
+          const value = Number(tuple);
           if (!Number.isFinite(value) || value < param.min || value > param.max) return;
           const draft = reading(feed, ctx.fetchedAt, {
             stationId,

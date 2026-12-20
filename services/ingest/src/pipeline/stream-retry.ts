@@ -1,3 +1,5 @@
+import { coreLog } from "@openconditions/core/server";
+
 /** Transient undici/socket error codes + messages that a re-fetch usually clears. */
 const TRANSIENT_CODES = new Set([
   "UND_ERR_SOCKET",
@@ -59,7 +61,7 @@ export async function withStreamRetry<T>(
     } catch (err) {
       if (attempt >= retries || !isTransientSocketError(err)) throw err;
       const delayMs = baseDelayMs * 2 ** attempt;
-      console.warn(
+      coreLog.warn(
         `[ingest] ${label}: transient stream error on attempt ${attempt + 1}/${retries + 1}, retrying in ${delayMs}ms:`,
         err instanceof Error ? err.message : err,
       );

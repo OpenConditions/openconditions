@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core";
 import {
   getXmlChild,
   getXmlChildren,
@@ -115,7 +116,7 @@ export function parseMadridFlow(
         ...(name ? { name, nameLang: "es" } : {}),
       });
     } catch (err) {
-      console.warn("[madrid-flow] skipped malformed pm:", err);
+      coreLog.warn("[madrid-flow] skipped malformed pm:", err);
       recordSkipped(src.id, "malformed");
     }
   }

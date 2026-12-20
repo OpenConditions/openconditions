@@ -272,10 +272,17 @@ function buildLocation(
   loc["@_directionality"] = "BOTH_DIRECTIONS";
   const geometry = location["geometry"] as { type?: string } | null;
   const pts = positions(geometry);
-  if (geometry?.type === "LineString" && pts.length >= 2) {
-    const from: Record<string, unknown> = { "#text": coordText(pts[0]!) };
+  const firstPt = pts[0];
+  const lastPt = pts.at(-1);
+  if (
+    geometry?.type === "LineString" &&
+    pts.length >= 2 &&
+    firstPt !== undefined &&
+    lastPt !== undefined
+  ) {
+    const from: Record<string, unknown> = { "#text": coordText(firstPt) };
     if (typeof road?.["from"] === "string") from["@_junction_name"] = road["from"];
-    const to: Record<string, unknown> = { "#text": coordText(pts.at(-1)!) };
+    const to: Record<string, unknown> = { "#text": coordText(lastPt) };
     if (typeof road?.["to"] === "string") to["@_junction_name"] = road["to"];
     if (pts.length > 2)
       diagnostics.emit(
@@ -288,7 +295,7 @@ function buildLocation(
       );
     loc["from"] = from;
     loc["to"] = to;
-  } else if (pts.length > 0) {
+  } else if (firstPt !== undefined) {
     if (geometry?.type !== "Point")
       diagnostics.emit(
         "geometry_to_point",
@@ -298,7 +305,7 @@ function buildLocation(
         "This geometry is exported as its first coordinate only.",
         effect,
       );
-    loc["at"] = coordText(pts[0]!);
+    loc["at"] = coordText(firstPt);
   } else {
     diagnostics.emit(
       "missing_geometry",
@@ -474,9 +481,14 @@ function messagesOf(
   for (const context of projectionEffects(situation)) {
     if (hasOwnPlace(context.effect)) groups.push([context]);
     else if (!sameInterval(context.validity, validity)) {
-      const group = groups.find(
-        (g) => !hasOwnPlace(g[0]!.effect) && sameInterval(g[0]!.validity, context.validity),
-      );
+      const group = groups.find((g) => {
+        const head = g[0];
+        return (
+          head !== undefined &&
+          !hasOwnPlace(head.effect) &&
+          sameInterval(head.validity, context.validity)
+        );
+      });
       if (group) group.push(context);
       else groups.push([context]);
     }
@@ -484,7 +496,8 @@ function messagesOf(
   for (const group of groups) {
     // Stable against input order; do not bypass collision checks when splitting.
     group.sort((a, b) => a.effect.id.localeCompare(b.effect.id));
-    const first = group[0]!;
+    const first = group[0];
+    if (first === undefined) continue;
     const ownPlace = hasOwnPlace(first.effect);
     const own = effectEvents(group, at, [], diagnostics);
     if (own.length === 0) continue;

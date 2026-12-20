@@ -56,20 +56,27 @@ function pair(point: string): Position | null {
  * pair that is not a coordinate, is null rather than repaired.
  */
 export function capPolygon(text: string): Position[][] | null {
-  const ring = text.trim().split(/\s+/).map(pair);
-  if (ring.length < 4 || ring.some((p) => p === null)) return null;
-  const first = ring[0]!;
-  const last = ring[ring.length - 1]!;
-  if (first[0] !== last[0] || first[1] !== last[1]) return null;
-  const open = (ring as Position[]).slice(0, -1);
-  const unwrapped: Position[] = [open[0]!];
-  for (const [x, y] of open.slice(1)) {
-    const prev = unwrapped[unwrapped.length - 1]![0];
-    unwrapped.push([x + 360 * Math.round((prev - x) / 360), y]);
+  const parsed = text.trim().split(/\s+/).map(pair);
+  if (parsed.length < 4) return null;
+  const ring: Position[] = [];
+  for (const p of parsed) {
+    if (p === null) return null;
+    ring.push(p);
   }
-  return unwrapped.every(([x]) => x >= -180 && x <= 180)
-    ? [ring as Position[]]
-    : antimeridianSplit(unwrapped);
+  const first = ring[0];
+  const last = ring[ring.length - 1];
+  if (first === undefined || last === undefined) return null;
+  if (first[0] !== last[0] || first[1] !== last[1]) return null;
+  const open = ring.slice(0, -1);
+  const firstOpen = open[0];
+  if (firstOpen === undefined) return null;
+  const unwrapped: Position[] = [firstOpen];
+  for (const [x, y] of open.slice(1)) {
+    const prev = unwrapped[unwrapped.length - 1];
+    if (prev === undefined) return null;
+    unwrapped.push([x + 360 * Math.round((prev[0] - x) / 360), y]);
+  }
+  return unwrapped.every(([x]) => x >= -180 && x <= 180) ? [ring] : antimeridianSplit(unwrapped);
 }
 
 const EARTH_RADIUS_KM = 6371.0088;
@@ -88,7 +95,8 @@ function clip(ring: readonly Position[], edge: number, west: boolean): Position[
   ];
   const out: Position[] = [];
   ring.forEach((p, i) => {
-    const prev = ring[(i + ring.length - 1) % ring.length]!;
+    const prev = ring[(i + ring.length - 1) % ring.length];
+    if (prev === undefined) return;
     if (inside(p)) {
       if (!inside(prev)) out.push(cross(prev, p));
       out.push(p);
@@ -100,8 +108,11 @@ function clip(ring: readonly Position[], edge: number, west: boolean): Position[
 }
 
 const round = (d: number) => Math.round(d * 1e6) / 1e6;
-const closed = (ring: readonly Position[]): Position[] =>
-  [...ring, ring[0]!].map(([x, y]) => [round(x), round(y)]);
+const closed = (ring: readonly Position[]): Position[] => {
+  const first = ring[0];
+  if (first === undefined) return [];
+  return [...ring, first].map(([x, y]) => [round(x), round(y)]);
+};
 
 /**
  * An open ring whose longitudes run continuously past ±180 (no jump between

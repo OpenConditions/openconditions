@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import type {
   CatalogFeed,
   Cell,
@@ -319,7 +320,7 @@ async function fetchAndWrite(
     return written ? "fresh" : "busy";
   } catch (err) {
     const error = feedErrorMessage(feed, err, env);
-    console.warn(`[on-demand] ${feed.id} cell ${cell.id} failed: ${error}`);
+    coreLog.warn(`[on-demand] ${feed.id} cell ${cell.id} failed: ${error}`);
     try {
       await sql.begin(async (tx) => {
         await markFailed(tx, feed.id, cell.id, held, now);
@@ -335,7 +336,7 @@ async function fetchAndWrite(
         });
       });
     } catch (recordErr) {
-      console.error(
+      coreLog.error(
         `[on-demand] ${feed.id} cell ${cell.id}: could not record the failure`,
         recordErr,
       );

@@ -144,13 +144,15 @@ describe("the pair search of a register's poll", () => {
     const search = statements.find(
       (s) => s.query.includes("'externalIds'") && s.query.includes("UNION"),
     );
-    expect(search).toBeDefined();
-    const [{ "QUERY PLAN": plans }] = (await db.sql.unsafe(
-      `EXPLAIN (FORMAT JSON) ${search!.query}`,
-      search!.params as never,
+    if (!search) throw new Error("expected externalIds search query");
+    const rows = (await db.sql.unsafe(
+      `EXPLAIN (FORMAT JSON) ${search.query}`,
+      search.params as never,
     )) as { "QUERY PLAN": { Plan: PlanNode }[] }[];
-    const nodes = nodesOf(plans![0]!.Plan);
+    const plan = rows[0]?.["QUERY PLAN"][0]?.Plan;
+    if (!plan) throw new Error("expected EXPLAIN plan");
+    const nodes = nodesOf(plan);
     expect(nodes.some((n) => n["Index Name"] === "feature_external_ids_idx")).toBe(true);
-    expect(externalIdIntersections(plans![0]!.Plan)).toEqual([]);
+    expect(externalIdIntersections(plan)).toEqual([]);
   }, 300_000);
 });

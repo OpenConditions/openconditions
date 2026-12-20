@@ -239,11 +239,13 @@ export function parseUsgs(
   const parent = events.map((_, i) => i);
   const root = (i: number): number => {
     let at = i;
-    while (parent[at] !== at) {
-      parent[at] = parent[parent[at]!]!;
-      at = parent[at]!;
+    while (true) {
+      const p = parent[at];
+      if (p === undefined || p === at) return at;
+      const gp = parent[p];
+      if (gp !== undefined) parent[at] = gp;
+      at = gp ?? p;
     }
-    return at;
   };
   const owner = new Map<string, number>();
   events.forEach((quake, i) => {

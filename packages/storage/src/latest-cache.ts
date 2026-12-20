@@ -1,4 +1,5 @@
 import { getHeapStatistics } from "node:v8";
+import { coreLog } from "@openconditions/core";
 
 /**
  * What a series' latest row held when a committed write of this process
@@ -84,7 +85,7 @@ export class LatestCache {
     readonly budget: number = latestCacheBudgetFromEnv(),
     opts: { log?: (message: string) => void; now?: () => number } = {},
   ) {
-    this.#log = opts.log ?? ((message) => console.warn(message));
+    this.#log = opts.log ?? ((message) => coreLog.warn(message));
     this.#now = opts.now ?? Date.now;
   }
 

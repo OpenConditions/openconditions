@@ -66,11 +66,13 @@ async function planOf(
       await tx`SELECT set_config(${`holding_probe.p${i + 1}`}, ${value as string[]}::text[]::text, true)`;
     }
     const args = params.map((_, i) => `current_setting('holding_probe.p${i + 1}')::text[]`);
-    const [{ "QUERY PLAN": plans }] = (await tx.unsafe(
+    const rows = (await tx.unsafe(
       `EXPLAIN (FORMAT JSON) EXECUTE holding_probe(${args.join(", ")})`,
     )) as { "QUERY PLAN": { Plan: PlanNode }[] }[];
     await tx.unsafe("DEALLOCATE holding_probe");
-    return nodesOf(plans![0]!.Plan);
+    const plan = rows[0]?.["QUERY PLAN"][0]?.Plan;
+    if (!plan) throw new Error("expected EXPLAIN plan");
+    return nodesOf(plan);
   });
 }
 

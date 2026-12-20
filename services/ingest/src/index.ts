@@ -1,5 +1,6 @@
 import {
   assertStoredCodesRegistered,
+  coreLog,
   resolveInstanceId,
   runMigrations,
   sealInstanceId,
@@ -53,10 +54,10 @@ async function boot() {
   // first ingest process sealed.
   const instanceId = resolveInstanceId();
   const crowd = resolveCrowdCredit(process.env, instanceId);
-  console.info(`[ingest] instance id ${instanceId}, role ${role}`);
-  console.info("[ingest] applying database migrations…");
+  coreLog.info(`[ingest] instance id ${instanceId}, role ${role}`);
+  coreLog.info("[ingest] applying database migrations…");
   await runMigrations(DATABASE_URL);
-  console.info("[ingest] migrations applied");
+  coreLog.info("[ingest] migrations applied");
   await checkIngestSecrets(sql, secretsKey);
   await sealInstanceId(sql, instanceId);
   const model = productionRegistry();
@@ -89,7 +90,7 @@ async function boot() {
   const statusStore = new FeedStatusStore();
   if (primary) await maintainPartitionsAtBoot(maintenanceSql, model, () => new Date());
   const abandoned = await closeAbandonedPollAttempts(sql, plan.scope);
-  if (abandoned > 0) console.warn(`[ingest] closed ${abandoned} poll attempt(s) left running`);
+  if (abandoned > 0) coreLog.warn(`[ingest] closed ${abandoned} poll attempt(s) left running`);
   // The on-demand cell fetches and feed polls shutdown waits for.
   const inFlight = new InFlight();
   if (primary && apiSql) {
@@ -154,10 +155,10 @@ async function boot() {
   process.on("SIGINT", close);
 
   await app.listen({ port: PORT, host: HOST });
-  console.info(`[ingest] listening on ${HOST}:${PORT}`);
+  coreLog.info(`[ingest] listening on ${HOST}:${PORT}`);
 }
 
 boot().catch((err) => {
-  console.error("[ingest] fatal:", err);
+  coreLog.error("[ingest] fatal:", err);
   process.exit(1);
 });

@@ -158,9 +158,11 @@ function normalized(
         else throw new Error("RFS: unexpected XML attribute");
       }
     const parts = name.split(":");
-    const local = parts.at(-1)!;
+    const local = parts.at(-1);
+    if (local === undefined) throw new Error("RFS: malformed XML element");
     const inCap = cap || local === "alert";
-    const uri = ns[parts.length === 1 ? "" : parts[0]!];
+    const prefix = parts.length === 1 ? "" : (parts[0] ?? "");
+    const uri = ns[prefix];
     if (uri !== (inCap ? CAP_1_2_NAMESPACE : DE)) throw new Error("RFS: foreign XML namespace");
     const children = node[name];
     if (!Array.isArray(children)) throw new Error("RFS: malformed XML element");
@@ -204,8 +206,9 @@ function only(nodes: Node[], allowed: readonly string[]): void {
 }
 function one(nodes: Node[], key: string): Node {
   const matches = nodes.filter((n) => key in n);
-  if (matches.length !== 1) throw new Error(`RFS: expected one ${key}`);
-  return matches[0]!;
+  const [match] = matches;
+  if (matches.length !== 1 || match === undefined) throw new Error(`RFS: expected one ${key}`);
+  return match;
 }
 function text(nodes: Node[], key: string): string {
   const value = children(one(nodes, key), key);
@@ -220,9 +223,10 @@ export function parseNswRfs(
   ctx: ParseContext,
 ): ParseOutput {
   const bodies = payloads["alerts"];
-  if (bodies?.length !== 1 || bodies[0]!.length > MAX_BYTES)
+  const body = bodies?.[0];
+  if (bodies?.length !== 1 || body === undefined || body.length > MAX_BYTES)
     throw new Error("RFS: bounded single distribution required");
-  const xml = new TextDecoder("utf-8", { fatal: true }).decode(bodies[0]);
+  const xml = new TextDecoder("utf-8", { fatal: true }).decode(body);
   if (/<!DOCTYPE|<!ENTITY/i.test(xml) || XMLValidator.validate(xml) !== true)
     throw new Error("RFS: malformed XML");
   const roots = normalized(parser.parse(xml) as Node[]);
@@ -261,6 +265,7 @@ export function parseNswRfs(
   const objects = root.filter((n) => "contentObject" in n);
   if (objects.length === 0) throw new Error("RFS: unqualified empty generation");
   if (objects.length > 2000) throw new Error("RFS: incident limit");
+  const ordering: NonNullable<ParseOutput["nswRfsOrdering"]> = { published, incidents: [] };
   const out: ParseOutput = {
     situations: [],
     features: [],
@@ -268,7 +273,7 @@ export function parseNswRfs(
     offers: [],
     situationsComplete: false,
     snapshotQualified: feed.rfsCurrentSnapshotQualified === true,
-    nswRfsOrdering: { published, incidents: [] },
+    nswRfsOrdering: ordering,
   };
   let terminal = 0;
   let duplicates = 0;
@@ -319,10 +324,12 @@ export function parseNswRfs(
     seen.set(alert.identifier, signature);
     candidates.push(alert);
     if (alert.msgType !== "Alert") {
-      const refs = typeof alert.references === "string" ? capReferences(alert.references) : [];
+      const refsRaw = typeof alert.references === "string" ? alert.references : undefined;
+      const refs = refsRaw === undefined ? [] : capReferences(refsRaw);
       if (
+        refsRaw === undefined ||
         refs.length === 0 ||
-        alert.references!.trim().split(/\s+/).length !== refs.length ||
+        refsRaw.trim().split(/\s+/).length !== refs.length ||
         refs.some(
           (r) =>
             r.sender !== SENDER ||
@@ -337,14 +344,14 @@ export function parseNswRfs(
         continue;
       }
     }
-    if (!Array.isArray(alert.info) || alert.info.length !== 1)
-      throw new Error("RFS: missing/ambiguous incident info");
-    const info = alert.info[0]!;
+    const info = Array.isArray(alert.info) && alert.info.length === 1 ? alert.info[0] : undefined;
+    if (info === undefined) throw new Error("RFS: missing/ambiguous incident info");
     const parameter = (key: string) => {
       const values = (info.parameter ?? []).filter((p) => p.valueName === key);
-      if (values.length !== 1 || typeof values[0]!.value !== "string" || !values[0]!.value.trim())
+      const [first] = values;
+      if (values.length !== 1 || typeof first?.value !== "string" || !first.value.trim())
         throw new Error(`RFS: missing/ambiguous ${key}`);
-      return values[0]!.value;
+      return first.value;
     };
     const checked = capDrafts(alert, feed, {
       groupId: `nsw-rfs:${SENDER}:${alert.incidents}`,
@@ -380,9 +387,11 @@ export function parseNswRfs(
     const native = (info.eventCode ?? []).filter(
       (e) => e.valueName === "https://govshare.gov.au/xmlui/handle/10772/6495",
     );
+    const [nativeCode] = native;
     if (
       native.length !== 1 ||
-      native[0]!.value !== (type === "Bush Fire" ? "bushFire" : "grassFire")
+      nativeCode === undefined ||
+      nativeCode.value !== (type === "Bush Fire" ? "bushFire" : "grassFire")
     )
       throw new Error("RFS: missing/unknown CAP-AU wildfire code");
     if (fire !== "Yes") throw new Error("RFS: contradictory wildfire semantics");
@@ -394,20 +403,33 @@ export function parseNswRfs(
       throw new Error("RFS: missing incident anchor");
     const projected = structuredClone(alert);
     // Never project a polygon or positive-radius circle as an incident footprint.
-    for (const a of projected.info![0]!.area!) {
-      if (a.circle!.some((c) => !/^\s*-?\d+(?:\.\d+)?,\s*-?\d+(?:\.\d+)?\s+0(?:\.0+)?\s*$/.test(c)))
+    const projectedAreas = projected.info?.[0]?.area;
+    if (projectedAreas === undefined) throw new Error("RFS: missing incident anchor");
+    for (const a of projectedAreas) {
+      if (
+        a.circle === undefined ||
+        a.circle.some((c) => !/^\s*-?\d+(?:\.\d+)?,\s*-?\d+(?:\.\d+)?\s+0(?:\.0+)?\s*$/.test(c))
+      )
         throw new Error("RFS: unsupported incident anchor");
       a.polygon = [];
     }
     const result = capDrafts(projected, feed, {
       groupId: `nsw-rfs:${SENDER}:${alert.incidents}`,
       fetchedAt: ctx.fetchedAt,
-      expiresAt: (end) =>
-        new Date(Math.min(Date.parse(end!), Date.parse(published) + MAX_AGE_MS)).toISOString(),
+      expiresAt: (end) => {
+        if (end === undefined) throw new Error("RFS: missing expiry");
+        return new Date(
+          Math.min(Date.parse(end), Date.parse(published) + MAX_AGE_MS),
+        ).toISOString();
+      },
     });
-    if (Object.values(result.skipped).some((n) => n > 0) || result.drafts.length !== 1)
+    const [draft] = result.drafts;
+    if (
+      Object.values(result.skipped).some((n) => n > 0) ||
+      result.drafts.length !== 1 ||
+      draft === undefined
+    )
       throw new Error("RFS: incomplete semantic acceptance");
-    const draft = result.drafts[0]!;
     // Message ids change on reissue; partial publication replaces the same incident row.
     draft["id"] = `oc:situation:${feed.id}:${alert.incidents}`;
 
@@ -445,8 +467,10 @@ export function parseNswRfs(
   for (const alert of candidates) visit(alert);
   const incidents = new Set<string>();
   for (const alert of currentMessages(candidates).current) {
-    if (incidents.has(alert.incidents!)) throw new Error("RFS: conflicting incident revisions");
-    incidents.add(alert.incidents!);
+    const incidentId = alert.incidents;
+    if (incidentId === undefined) throw new Error("RFS: invalid CAP identity/header");
+    if (incidents.has(incidentId)) throw new Error("RFS: conflicting incident revisions");
+    incidents.add(incidentId);
     const semantic = structuredClone(alert);
     // RFS changes message ids on reissue and may extend CAP expiry without
     // changing the incident. Neither is a new safety-content revision.
@@ -454,8 +478,8 @@ export function parseNswRfs(
     for (const info of semantic.info ?? []) delete info.expires;
     const hash = (value: unknown) =>
       createHash("sha256").update(JSON.stringify(value)).digest("hex");
-    out.nswRfsOrdering!.incidents.push({
-      id: alert.incidents!,
+    ordering.incidents.push({
+      id: incidentId,
       sent: alert.sent,
       content: hash(semantic),
       expiry: hash((alert.info ?? []).map((i) => i.expires)),

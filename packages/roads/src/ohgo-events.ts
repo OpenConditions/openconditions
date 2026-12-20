@@ -1,4 +1,4 @@
-import { toIsoTimestamp, validityBound } from "@openconditions/core";
+import { coreLog, toIsoTimestamp, validityBound } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework";
 import { OHGO_SITUATIONS, ohgoClassification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
@@ -185,7 +185,7 @@ export function parseOhgoEvents(input: string | Buffer, src: SourceDescriptor): 
   }
 
   if (skippedNoGeometry > 0) {
-    console.debug(
+    coreLog.debug(
       `[ohgo-events] ${src.id}: skipped ${skippedNoGeometry} record(s) with no usable geometry`,
     );
     recordSkipped(src.id, "no_geometry", skippedNoGeometry);

@@ -48,7 +48,7 @@ function parseCsv(text: string): Row[] {
   let quoted = false;
 
   for (let i = 0; i < text.length; i++) {
-    const c = text[i]!;
+    const c = text.charAt(i);
     if (quoted) {
       if (c === '"' && text[i + 1] === '"') {
         cell += '"';
@@ -157,12 +157,19 @@ function main() {
 
     // Median over the record's own vertices: how far the real extent sits from
     // where the table places it.
+    const firstPoint = line[0];
+    if (firstPoint === undefined) continue;
     const d = truth
-      .map((p) =>
-        line.length === 1
-          ? haversine(p, line[0]!)
-          : Math.min(...line.slice(1).map((_, i) => toSegment(p, line[i]!, line[i + 1]!))),
-      )
+      .map((p) => {
+        if (line.length === 1) return haversine(p, firstPoint);
+        let best = Infinity;
+        for (let i = 0; i + 1 < line.length; i++) {
+          const a = line[i];
+          const b = line[i + 1];
+          if (a !== undefined && b !== undefined) best = Math.min(best, toSegment(p, a, b));
+        }
+        return best;
+      })
       .sort((x, y) => x - y);
     errors.push(quantile(d, 0.5));
   }

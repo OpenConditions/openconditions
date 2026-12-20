@@ -76,13 +76,19 @@ interface DensePoint {
  * longer than the cap can produce several intermediate LRPs.
  */
 function buildDensePolyline(coords: LonLat[]): { dense: DensePoint[]; lrpIndices: number[] } {
-  const dense: DensePoint[] = [{ point: coords[0]!, cumDistance: 0 }];
+  const first = coords[0];
+  if (first === undefined) {
+    throw new Error("encodeOpenlrLine requires at least two coordinates");
+  }
+  const dense: DensePoint[] = [{ point: first, cumDistance: 0 }];
   const lrpIndices = [0];
   let distSinceLastLrp = 0;
+  let cumDistance = 0;
 
   for (let i = 1; i < coords.length; i++) {
-    const edgeStart = coords[i - 1]!;
-    const edgeEnd = coords[i]!;
+    const edgeStart = coords[i - 1];
+    const edgeEnd = coords[i];
+    if (edgeStart === undefined || edgeEnd === undefined) continue;
     const edgeLen = geodesicDistance(edgeStart, edgeEnd);
     let consumed = 0;
 
@@ -90,9 +96,10 @@ function buildDensePolyline(coords: LonLat[]): { dense: DensePoint[]; lrpIndices
       const neededOnEdge = MAX_DNP_METERS - distSinceLastLrp;
       const t = (consumed + neededOnEdge) / edgeLen;
       const splitPoint = interpolate(edgeStart, edgeEnd, t);
+      cumDistance += neededOnEdge;
       dense.push({
         point: splitPoint,
-        cumDistance: dense[dense.length - 1]!.cumDistance + neededOnEdge,
+        cumDistance,
       });
       lrpIndices.push(dense.length - 1);
       consumed += neededOnEdge;
@@ -100,7 +107,8 @@ function buildDensePolyline(coords: LonLat[]): { dense: DensePoint[]; lrpIndices
     }
 
     const remaining = edgeLen - consumed;
-    dense.push({ point: edgeEnd, cumDistance: dense[dense.length - 1]!.cumDistance + remaining });
+    cumDistance += remaining;
+    dense.push({ point: edgeEnd, cumDistance });
     distSinceLastLrp += remaining;
   }
 
@@ -114,18 +122,23 @@ function buildDensePolyline(coords: LonLat[]): { dense: DensePoint[]; lrpIndices
 
 /** Interpolated [lon, lat] at `targetDistance` metres along `dense` (clamped to its range). */
 function pointAtCumDistance(dense: DensePoint[], targetDistance: number): LonLat {
-  const total = dense[dense.length - 1]!.cumDistance;
+  const last = dense[dense.length - 1];
+  if (last === undefined) {
+    throw new Error("dense polyline cannot be empty");
+  }
+  const total = last.cumDistance;
   const clamped = Math.max(0, Math.min(targetDistance, total));
   for (let i = 1; i < dense.length; i++) {
-    const prev = dense[i - 1]!;
-    const curr = dense[i]!;
+    const prev = dense[i - 1];
+    const curr = dense[i];
+    if (prev === undefined || curr === undefined) continue;
     if (clamped <= curr.cumDistance) {
       const span = curr.cumDistance - prev.cumDistance;
       const t = span > 0 ? (clamped - prev.cumDistance) / span : 0;
       return interpolate(prev.point, curr.point, t);
     }
   }
-  return dense[dense.length - 1]!.point;
+  return last.point;
 }
 
 /**
@@ -140,19 +153,37 @@ function pointAtCumDistance(dense: DensePoint[], targetDistance: number): LonLat
  * reversed incoming line.
  */
 function bearingAtLrp(dense: DensePoint[], lrpIndices: number[], i: number): number {
-  const idx = lrpIndices[i]!;
-  const cum = dense[idx]!.cumDistance;
+  const idx = lrpIndices[i];
+  const lrp = idx === undefined ? undefined : dense[idx];
+  if (lrp === undefined) {
+    throw new Error(`OpenLR LRP index ${i} out of bounds`);
+  }
+  const cum = lrp.cumDistance;
   const isLast = i === lrpIndices.length - 1;
 
   if (!isLast) {
-    const nextCum = dense[lrpIndices[i + 1]!]!.cumDistance;
-    const sample = pointAtCumDistance(dense, Math.min(cum + BEARING_SAMPLE_METERS, nextCum));
-    return initialBearing(dense[idx]!.point, sample);
+    const nextIdx = lrpIndices[i + 1];
+    const nextLrp = nextIdx === undefined ? undefined : dense[nextIdx];
+    if (nextLrp === undefined) {
+      throw new Error(`OpenLR next LRP index ${i + 1} out of bounds`);
+    }
+    const sample = pointAtCumDistance(
+      dense,
+      Math.min(cum + BEARING_SAMPLE_METERS, nextLrp.cumDistance),
+    );
+    return initialBearing(lrp.point, sample);
   }
 
-  const prevCum = dense[lrpIndices[i - 1]!]!.cumDistance;
-  const sample = pointAtCumDistance(dense, Math.max(cum - BEARING_SAMPLE_METERS, prevCum));
-  return initialBearing(dense[idx]!.point, sample);
+  const prevIdx = lrpIndices[i - 1];
+  const prevLrp = prevIdx === undefined ? undefined : dense[prevIdx];
+  if (prevLrp === undefined) {
+    throw new Error(`OpenLR previous LRP index ${i - 1} out of bounds`);
+  }
+  const sample = pointAtCumDistance(
+    dense,
+    Math.max(cum - BEARING_SAMPLE_METERS, prevLrp.cumDistance),
+  );
+  return initialBearing(lrp.point, sample);
 }
 
 /** One location reference point to encode: the decoder's {@link LrpPoint} without what its position implies. */
@@ -258,15 +289,28 @@ export function encodeOpenlrLine(input: EncodeOpenlrLineInput): string {
   const { dense, lrpIndices } = buildDensePolyline(coords);
 
   const points = lrpIndices.map((idx, i) => {
+    const lrp = dense[idx];
+    if (lrp === undefined) {
+      throw new Error(`OpenLR LRP index ${idx} out of bounds`);
+    }
     const isLast = i === lrpIndices.length - 1;
-    const [longitude, latitude] = dense[idx]!.point;
+    const [longitude, latitude] = lrp.point;
+    let distanceToNext = 0;
+    if (!isLast) {
+      const nextIdx = lrpIndices[i + 1];
+      const nextLrp = nextIdx === undefined ? undefined : dense[nextIdx];
+      if (nextLrp === undefined) {
+        throw new Error(`OpenLR next LRP index ${i + 1} out of bounds`);
+      }
+      distanceToNext = nextLrp.cumDistance - lrp.cumDistance;
+    }
     return {
       longitude,
       latitude,
       frc,
       fow,
       bearing: bearingAtLrp(dense, lrpIndices, i),
-      distanceToNext: isLast ? 0 : dense[lrpIndices[i + 1]!]!.cumDistance - dense[idx]!.cumDistance,
+      distanceToNext,
       lfrcnp: isLast ? null : frc,
     };
   });

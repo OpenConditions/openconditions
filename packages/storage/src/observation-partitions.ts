@@ -102,7 +102,9 @@ export function partitionCovers(
   aheadDays = PARTITION_AHEAD_DAYS,
 ): boolean {
   const windows = wanted(days, now, aheadDays);
-  return start >= windows[0]![1] && start < windows.at(-1)![2];
+  const first = windows[0];
+  const last = windows.at(-1);
+  return first !== undefined && last !== undefined && start >= first[1] && start < last[2];
 }
 
 /**
@@ -115,7 +117,10 @@ export function partitionCoverage(now: number): (days: number, start: number) =>
     let span = spans.get(days);
     if (span === undefined) {
       const windows = wanted(days, now, PARTITION_AHEAD_DAYS);
-      span = [windows[0]![1], windows.at(-1)![2]];
+      const first = windows[0];
+      const last = windows.at(-1);
+      if (first === undefined || last === undefined) return false;
+      span = [first[1], last[2]];
       spans.set(days, span);
     }
     return start >= span[0] && start < span[1];

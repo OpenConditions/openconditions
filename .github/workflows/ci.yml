@@ -110,6 +110,9 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+      - name: Policy checks
+        run: pnpm check:policy
+
       - name: Typecheck
         run: pnpm typecheck
 
@@ -174,10 +177,7 @@ jobs:
           python -m pip install --no-cache-dir --require-hashes --no-build-isolation -r requirements-dev.txt
 
       - name: Lint
-        run: >-
-          ruff check . ../../scripts/qualify-container-images.py
-          ../../scripts/trusted-main-image-evidence.py
-          ../../scripts/__tests__/test_trusted_main_images.py
+        run: ruff check . ../../scripts ../../packages/openlr/python
 
       - name: Test
         run: python -m pytest

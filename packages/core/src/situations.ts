@@ -124,9 +124,10 @@ export async function listSituations(db: QueryRunner, q: SituationQuery): Promis
     params,
   );
   const page = rows.slice(0, q.limit);
+  const last = page.at(-1);
   return {
     records: page.map(withEvidence),
-    next: rows.length > q.limit ? String(page.at(-1)!["id"]) : null,
+    next: rows.length > q.limit && last !== undefined ? String(last["id"]) : null,
   };
 }
 

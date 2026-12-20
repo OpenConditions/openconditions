@@ -164,6 +164,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
 
   const actorConfig = settings.actor;
   const secretsKey = settings.secretsKey;
+  const archiveUrl = settings.archiveUrl;
   // The running registry, not the operator, says which schemas this instance accepts.
   const registry = productionRegistry();
   const advertisedSchemaVersions = schemaVersions(registry);
@@ -203,7 +204,9 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
 
   /** The key this instance signs with now. */
   async function signingKey(): Promise<InstanceKey> {
-    return signingKeyOf(await activeKeys(), now())!;
+    const key = signingKeyOf(await activeKeys(), now());
+    if (key === undefined) throw new Error("no active federation signing key");
+    return key;
   }
 
   // How far the journal's fence lags: the epoch, and since when committed
@@ -322,7 +325,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     // representation, not a false 304. The page is the tier-bounded live tail —
     // the SAME composite-cursor primitive as /peer/backfill (shared tier floor);
     // an after-cursor before the floor redirects to the static archive.
-    const archive = await loadArchive(sql, settings.archiveUrl!);
+    const archive = await loadArchive(sql, archiveUrl);
     const read = await readBackfill(sql, {
       after: parsed.after,
       tier,
@@ -414,7 +417,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     baseUrl: actorConfig.baseUrl,
     nonceStore,
     rateLimiter,
-    archiveUrl: settings.archiveUrl!,
+    archiveUrl,
     signingKey,
     ...(mtlsContextFor !== undefined ? { mtlsContextFor } : {}),
     now,

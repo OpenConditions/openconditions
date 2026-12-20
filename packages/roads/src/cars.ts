@@ -1,4 +1,4 @@
-import { type GeoJsonGeometry, scheduleTimezoneForGeometry } from "@openconditions/core";
+import { coreLog, type GeoJsonGeometry, scheduleTimezoneForGeometry } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework";
 import {
   CARS_SITUATIONS,
@@ -182,7 +182,8 @@ function directionOf(location: CarsLocation): string | undefined {
     entryOf(ALIGNMENT, location["link-alignment"]) ??
     entryOf(POSITIVE, location["route-designator"]);
   if (positive === undefined) return undefined;
-  return BOUND[link === "POSITIVE_DIRECTION" ? positive : OPPOSITE[positive]!];
+  const cardinal = link === "POSITIVE_DIRECTION" ? positive : OPPOSITE[positive];
+  return cardinal !== undefined ? BOUND[cardinal] : undefined;
 }
 
 /**
@@ -231,7 +232,11 @@ function schedulesOf(
     const bits = r.period?.["days-of-week"]?.bits;
     const byDay =
       typeof bits === "number" && bits > 0 && bits < 127
-        ? [0, 1, 2, 3, 4, 5, 6].flatMap((d) => ((bits >> d) & 1 ? [jsDayToICal(d)!] : []))
+        ? [0, 1, 2, 3, 4, 5, 6].flatMap((d) => {
+            if (!((bits >> d) & 1)) return [];
+            const day = jsDayToICal(d);
+            return day !== undefined ? [day] : [];
+          })
         : undefined;
     return (r["schedule-times"] ?? []).flatMap((t) => {
       const startTime = hhmm(t.startTimeLT);
@@ -266,6 +271,7 @@ function leadOf(description: string): string {
 
 /** One event as its situation: the publisher's classification, place, times, lanes and text. */
 function carsEvent(
+  id: string,
   ev: CarsEvent,
   detail: CarsDetail,
   geometry: GeoJsonGeometry,
@@ -274,7 +280,6 @@ function carsEvent(
   src: SourceDescriptor,
   fetchedAt: string,
 ): RoadEvent {
-  const id = ev["event-id"]!;
   const coarse = coarseOf(classification);
   const links = (detail.locations ?? []).filter((l) => l["location-type"] === "LinkLocation");
   const roads = links.flatMap((l) => {
@@ -366,7 +371,8 @@ function carsRecord(
   fetchedAt: string,
 ): { record?: RoadSnapshotRecord; error?: RoadSnapshotReport["errors"][number] } {
   const ev = (raw !== null && typeof raw === "object" ? raw : {}) as CarsEvent;
-  const localId = typeof ev["event-id"] === "string" ? ev["event-id"].trim() : "";
+  const rawEventId = typeof ev["event-id"] === "string" ? ev["event-id"] : "";
+  const localId = rawEventId.trim();
   if (localId === "") return { error: { code: "missing_identity", id: null, sourcePath } };
   const id = `${src.id}:${localId}`;
   const updateNumber = ev["update-number"];
@@ -416,7 +422,16 @@ function carsRecord(
       },
     };
   }
-  const event = carsEvent(ev, detail, geometry, classification, condition, src, fetchedAt);
+  const event = carsEvent(
+    rawEventId,
+    ev,
+    detail,
+    geometry,
+    classification,
+    condition,
+    src,
+    fetchedAt,
+  );
   if (!condition && classification === undefined && !namesKnownPhrase(phrases, category)) {
     recordSkipped(src.id, "unknown_value");
   }
@@ -488,7 +503,7 @@ export function parseCarsSnapshot(
 export function parseCars(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
   const report = parseCarsSnapshot(input, src);
   for (const error of report.errors) {
-    console.warn(`[cars] ${src.id}: ${error.code} at ${error.sourcePath}`);
+    coreLog.warn(`[cars] ${src.id}: ${error.code} at ${error.sourcePath}`);
   }
   recordSkipped(src.id, "malformed", report.inputCount - report.records.length);
   // The events left out are no longer part of what is reconciled.

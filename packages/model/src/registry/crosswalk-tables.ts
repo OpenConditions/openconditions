@@ -98,8 +98,9 @@ export function withFeatureCrosswalks<K extends KindEntry>(
   const collected: Collected = new Map();
   eachRow(sources, targets, (feature, target, code) => {
     const [kind, ...rest] = feature.split(".");
-    const entry = collected.get(kind!) ?? { mappings: {}, typeMappings: {} };
-    collected.set(kind!, entry);
+    if (kind === undefined) return;
+    const entry = collected.get(kind) ?? { mappings: {}, typeMappings: {} };
+    collected.set(kind, entry);
     if (rest.length === 0) addCode(entry.mappings, target, code);
     else push(entry.typeMappings, rest.join("."), target, code);
   });
@@ -135,7 +136,7 @@ export function withPropertyCrosswalks<P extends PropertyEntry>(
 export function inClassPaths(paths: Readonly<Record<string, readonly string[]>>) {
   return (code: string): boolean => {
     const [cls, ...path] = code.split("/");
-    const listed = paths[cls!];
+    const listed = cls === undefined ? undefined : paths[cls];
     return listed !== undefined && (path.length === 0 || listed.includes(path.join("/")));
   };
 }

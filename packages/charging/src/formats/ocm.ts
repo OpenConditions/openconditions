@@ -1,5 +1,6 @@
 import {
   type Cell,
+  coreLog,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -306,7 +307,7 @@ export function parseOcm(
     const cap = maxResultsOf(feed);
     if (cap !== undefined && pois.length >= cap) {
       out.truncated = true;
-      console.warn(
+      coreLog.warn(
         `[ocm] ${feed.id}${ctx.cell === undefined ? "" : ` cell ${ctx.cell.id}`}: ${pois.length} results, the maxresults cap; POIs past it are missing`,
       );
     }

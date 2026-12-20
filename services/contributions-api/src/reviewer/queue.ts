@@ -256,7 +256,7 @@ export async function listFlagged(sql: Sql, params: ListFlaggedParams = {}): Pro
   // has reached the end. Both cursor fields come from the last row and are
   // supplied back together on the next request.
   const full = items.length === limit && items.length > 0;
-  const last = full ? rows[rows.length - 1]! : null;
+  const last = full ? (rows[rows.length - 1] ?? null) : null;
   const nextBefore = last ? last.flagged_at.toISOString() : null;
   const nextBeforeId = last ? last.id : null;
 

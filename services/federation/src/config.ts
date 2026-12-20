@@ -231,7 +231,7 @@ function resolveProxies(raw: string | undefined): BlockList | undefined {
     .filter((entry) => entry !== "");
   if (entries.length === 0) return undefined;
   const list = new BlockList();
-  for (const entry of entries) {
+  for (const [index, entry] of entries.entries()) {
     const [address = "", prefix] = entry.split("/");
     const family = isIP(address) === 4 ? "ipv4" : isIP(address) === 6 ? "ipv6" : undefined;
     const bits = prefix === undefined ? undefined : Number(prefix);
@@ -241,7 +241,7 @@ function resolveProxies(raw: string | undefined): BlockList | undefined {
       (bits !== undefined && !(Number.isInteger(bits) && bits >= 0 && bits <= max))
     ) {
       throw new Error(
-        `OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES: "${entry}" is not an address or subnet`,
+        `OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES: entry #${index + 1} is not an address or subnet`,
       );
     }
     if (bits === undefined) list.addAddress(address, family);

@@ -2,12 +2,12 @@
 """One maintainer workflow: prepare a PR, review tested assets, explicitly publish."""
 
 import argparse
-from datetime import datetime, timezone
 import importlib.util
 import os
-from pathlib import Path
-import tempfile
 import subprocess
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
 
 
 def load(name):
@@ -62,26 +62,31 @@ def versioned_notes(version, notes):
 
 
 def summary(operation, version, source, blocked=None):
-    return f"""# Product {operation}: {version}
-
-Source: `{source}`
-
-{("Blocked: " + blocked) if blocked else "Tests, original image evidence and manifest compatibility verified."}
-
-- Prepare: review the linked preparation PR and merge it normally.
-- Review: inspect the Actions artifact, bounded installation/recovery and rights/privacy results.
-- Publish: explicit intent, followed by one native product-release environment approval. No rebuild during promotion; preview updates last.
-- Not exercised: production upgrade, optional federation/TUF, live providers or other platforms. No production certification is implied.
-
-No run IDs, digests, local paths or passing JSON are operator inputs.
-"""
+    status = (
+        ("Blocked: " + blocked)
+        if blocked
+        else "Tests, original image evidence and manifest compatibility verified."
+    )
+    return (
+        f"# Product {operation}: {version}\n\n"
+        f"Source: `{source}`\n\n"
+        f"{status}\n\n"
+        "- Prepare: review the linked preparation PR and merge it normally.\n"
+        "- Review: inspect the Actions artifact, bounded installation/recovery "
+        "and rights/privacy results.\n"
+        "- Publish: explicit intent, followed by one native product-release "
+        "environment approval. No rebuild during promotion; preview updates last.\n"
+        "- Not exercised: production upgrade, optional federation/TUF, live providers "
+        "or other platforms. No production certification is implied.\n\n"
+        "No run IDs, digests, local paths or passing JSON are operator inputs.\n"
+    )
 
 
 def execute(
     api, repo, source, operation, version, notes, tools, output, clock=None, rights=None
 ):
     fixture_now = None if clock is None else clock()
-    clock = clock or (lambda: datetime.now(timezone.utc))
+    clock = clock or (lambda: datetime.now(UTC))
     N.require(operation in ["prepare", "review", "publish"], "unsupported operation")
     run, attempt = discover(api, source, clock)
     if operation == "prepare":
@@ -187,7 +192,7 @@ def main():
     try:
         api = N.Github(os.environ.get("GH_TOKEN", ""))
         if args.check_only:
-            discover(api, source, lambda: datetime.now(timezone.utc))
+            discover(api, source, lambda: datetime.now(UTC))
             return
         N.require(
             args.output is not None and args.tools is not None,
@@ -213,7 +218,10 @@ def main():
                     operation,
                     version,
                     source,
-                    "Validation failed; inspect the retained diagnostic artifact. No publication attempted.",
+                    (
+                        "Validation failed; inspect the retained diagnostic artifact. "
+                        "No publication attempted."
+                    ),
                 )
             )
         raise

@@ -292,9 +292,9 @@ describe("sweepRecords", () => {
     );
     expect(await sweep("2026-11-01T00:00:00Z", { maxAgeSec: 1e9 })).toMatchObject({ purged: 0 });
     expect(await sweep("2027-01-05T00:00:00Z", { maxAgeSec: 1e9 })).toMatchObject({ purged: 1 });
-    const [{ revisions }] =
+    const [revisionsRow] =
       await sql`SELECT count(*)::int AS revisions FROM conditions.situation_revision`;
-    expect(revisions).toBe(0);
+    expect(revisionsRow?.["revisions"]).toBe(0);
   });
 
   it("purges a record's graph bindings with it", async () => {
@@ -367,8 +367,8 @@ describe("sweepRecords", () => {
     await poll`SELECT pg_advisory_lock(hashtext('nl-ndw-events'))`;
     const swept = sweep(LATER);
     await new Promise((resolve) => setTimeout(resolve, 300));
-    const [{ held }] = await sql`SELECT count(*)::int AS held FROM conditions.situation`;
-    expect(held).toBe(2);
+    const [heldRow] = await sql`SELECT count(*)::int AS held FROM conditions.situation`;
+    expect(heldRow?.["held"]).toBe(2);
     await poll`SELECT pg_advisory_unlock(hashtext('nl-ndw-events'))`;
     poll.release();
     expect(await swept).toMatchObject({ purged: 1, dropped: 1 });

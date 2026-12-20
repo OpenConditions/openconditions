@@ -101,7 +101,10 @@ function situationDraft(
   ctx: LandingContext,
   expiresAt: string,
 ) {
-  const entry = registry.kind("situation", claim.kind)!;
+  const entry = registry.kind("situation", claim.kind);
+  if (entry === undefined) {
+    throw new Error(`unknown situation kind ${claim.kind}`);
+  }
   const localId = crowdLocalId(keyId, claim.nonce);
   const effects: Effect[] = claim.effects ?? [];
   const derived =
@@ -252,7 +255,10 @@ export function landClaim(
     claim.claimClass === "situation"
       ? { class: "situation", kind: claim.kind, type: claim.type }
       : { class: "observation", property: claim.property },
-  )!;
+  );
+  if (rules === undefined) {
+    throw new Error(`no crowd rules for ${claim.claimClass}`);
+  }
   const reportedMs = Date.parse(claim.reportedAt);
   const nowMs = Date.parse(ctx.now);
   if (reportedMs > nowMs + MAX_CLOCK_SKEW_MS) {
@@ -293,10 +299,15 @@ export function landClaim(
       ],
     };
   }
-  const built =
-    claim.claimClass === "situation"
-      ? { draft: situationDraft(registry, claim, report.keyId, ctx, expiresAt) }
-      : observationDraft(claim, report.keyId, ctx, expiresAt, rules.reachMetres!);
+  let built: { draft: Record<string, unknown> } | { issue: ValidationIssue };
+  if (claim.claimClass === "situation") {
+    built = { draft: situationDraft(registry, claim, report.keyId, ctx, expiresAt) };
+  } else {
+    if (rules.reachMetres === undefined) {
+      throw new Error(`no reachMetres for observation property ${claim.property}`);
+    }
+    built = observationDraft(claim, report.keyId, ctx, expiresAt, rules.reachMetres);
+  }
   if ("issue" in built) return { ok: false, issues: [built.issue] };
   const valid = registry.validateDraft(built.draft);
   return valid.ok ? { ok: true, draft: valid.value, expiresAt } : valid;

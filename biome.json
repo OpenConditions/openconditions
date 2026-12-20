@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.3/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -15,6 +15,12 @@
       "!coverage",
       "!.turbo",
       "!.superpowers",
+      "!advisor-plans",
+      "!plans",
+      "!.worktrees",
+      "!.claude",
+      "!.gemini",
+      "!.agents",
       "!**/*.d.ts",
       "!**/drizzle",
       "!packages/model-registry/schemas",
@@ -63,12 +69,23 @@
     "rules": {
       "preset": "recommended",
       "complexity": {
-        "useLiteralKeys": "off"
+        "useLiteralKeys": "off",
+        "useOptionalChain": "error"
+      },
+      "correctness": {
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error"
       },
       "nursery": {
         "noFloatingPromises": "error"
       },
+      "style": {
+        "noNonNullAssertion": "error",
+        "useConst": "error"
+      },
       "suspicious": {
+        "noExplicitAny": "error",
+        "noGlobalIsNan": "error",
         "noImportCycles": "error"
       }
     }
@@ -83,7 +100,58 @@
       }
     },
     {
-      "includes": ["**/__tests__/**", "**/*.test.ts", "**/*.integration.ts"],
+      "includes": ["scripts/**"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noUndeclaredEnvVars": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "packages/*/src/**",
+        "services/*/src/**",
+        "integrations/*/src/**",
+        "!packages/test-database/**",
+        "!**/__tests__/**",
+        "!**/*.test.ts",
+        "!**/*.test.tsx",
+        "!**/*.integration.ts"
+      ],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noConsole": "error"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "services/*/src/**",
+        "!**/__tests__/**",
+        "!**/*.test.ts",
+        "!**/*.integration.ts"
+      ],
+      "plugins": ["./scripts/biome-plugins/noRawServiceInterval.grit"]
+    },
+    {
+      "includes": ["integrations/**/*.tsx", "!**/__tests__/**", "!**/*.test.tsx"],
+      "linter": {
+        "domains": {
+          "react": "recommended"
+        },
+        "rules": {
+          "style": {
+            "noJsxLiterals": "error"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["**/__tests__/**", "**/*.test.ts", "**/*.test.tsx", "**/*.integration.ts"],
       "linter": {
         "rules": {
           "style": {

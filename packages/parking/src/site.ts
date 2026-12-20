@@ -305,15 +305,22 @@ export function readRecord(
   read: () => void,
   out?: Pick<ParseOutput, "features" | "observations" | "offers">,
 ): void {
-  const lengths = out && [out.features.length, out.observations.length, out.offers.length];
+  const lengths =
+    out === undefined
+      ? undefined
+      : {
+          features: out.features.length,
+          observations: out.observations.length,
+          offers: out.offers.length,
+        };
   try {
     read();
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
     if (out && lengths) {
-      out.features.length = lengths[0]!;
-      out.observations.length = lengths[1]!;
-      out.offers.length = lengths[2]!;
+      out.features.length = lengths.features;
+      out.observations.length = lengths.observations;
+      out.offers.length = lengths.offers;
     }
     recordSkipped(feedId, "malformed");
   }

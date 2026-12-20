@@ -57,11 +57,11 @@ interface Polled {
 function polledSources(registry: PropertyRetention, record: Rec): Polled[] {
   if (record["validUntil"] !== undefined) return [];
   const provenance = record["provenance"] as Rec | undefined;
-  if (validWhilePolled(registry, record)) {
-    const source = provenance!["sourceId"] as string;
-    const chain = provenance!["originChain"] as unknown[] | undefined;
+  if (provenance !== undefined && validWhilePolled(registry, record)) {
+    const source = provenance["sourceId"] as string;
+    const chain = provenance["originChain"] as unknown[] | undefined;
     return chain !== undefined && chain.length > 0
-      ? [{ source, peer: provenance!["instanceId"] as string }]
+      ? [{ source, peer: provenance["instanceId"] as string }]
       : [{ source }];
   }
   if (
@@ -145,7 +145,7 @@ export async function withPolledValidity<T extends Rec>(
       ? received.get(peerKey(p.peer, p.source))
       : (until.get(p.source) ?? (p.fused ? anyPeer.get(p.source) : undefined));
   return records.map((record, i) => {
-    const instants = sourcesOf[i]!.flatMap((p) => {
+    const instants = (sourcesOf[i] ?? []).flatMap((p) => {
       const t = instantOf(p);
       return t === undefined ? [] : [t];
     });

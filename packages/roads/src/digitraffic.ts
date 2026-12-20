@@ -1,5 +1,5 @@
 import type { GeoJsonGeometry, Severity } from "@openconditions/core";
-import { deriveSeverity } from "@openconditions/core";
+import { coreLog, deriveSeverity } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework";
 import {
   DIGITRAFFIC_SITUATIONS,
@@ -255,7 +255,7 @@ function speedLimitFromFeatures(ann: DigitrafficAnnouncement | null): number | u
   if (roadWorkPhases(ann).length > 0) return undefined;
   for (const f of announcementFeatures(ann)) {
     const name = coerceString(f.name);
-    if (name && name.toLowerCase().includes("nopeusrajoitus") && typeof f.quantity === "number") {
+    if (name?.toLowerCase().includes("nopeusrajoitus") && typeof f.quantity === "number") {
       return f.quantity;
     }
   }
@@ -309,8 +309,9 @@ function roadsFromAnnouncement(ann: DigitrafficAnnouncement | null): RoadRef[] {
   const name = coerceString(primary.roadName);
   const road = primary.roadAddress?.road;
   const ref = typeof road === "number" ? String(road) : coerceString(road);
-  if (!name && !ref) return [];
-  const roadRef: RoadRef = { name: name ?? ref!, ...(ref ? { ref } : {}) };
+  const displayName = name ?? ref;
+  if (!displayName) return [];
+  const roadRef: RoadRef = { name: displayName, ...(ref ? { ref } : {}) };
   // secondaryPoint marks the end of the affected segment.
   const to = coerceString(ral?.secondaryPoint?.roadName);
   if (to) roadRef.to = to;
@@ -442,7 +443,7 @@ function readFeatureCollection(
     const str = Buffer.isBuffer(geojson) ? geojson.toString("utf8") : geojson;
     return (typeof str === "string" ? JSON.parse(str) : str) as DigitrafficFeatureCollection;
   } catch (err) {
-    console.warn("[digitraffic] failed to parse JSON input:", err);
+    coreLog.warn("[digitraffic] failed to parse JSON input:", err);
     return null;
   }
 }
@@ -699,7 +700,7 @@ function digitrafficSnapshotRecord(
       },
     };
   } catch (err) {
-    console.warn("[digitraffic] skipped malformed feature:", situationId, err);
+    coreLog.warn("[digitraffic] skipped malformed feature:", situationId, err);
     return {
       error: {
         code: "malformed_record",
@@ -805,7 +806,7 @@ export function parseDigitraffic(
   recordSkipped(src.id, "malformed", report.inputCount - report.records.length);
   if (report.errors.length > 0) {
     for (const error of report.errors) {
-      console.warn(`[digitraffic] ${src.id}: ${error.code} at ${error.sourcePath}`);
+      coreLog.warn(`[digitraffic] ${src.id}: ${error.code} at ${error.sourcePath}`);
     }
   }
   const tolerant: RoadSnapshotReport = {
@@ -818,7 +819,7 @@ export function parseDigitraffic(
   } catch (err) {
     // The tolerant entry point never fails a whole feed on a version conflict;
     // the reporting entry point is where such a snapshot is rejected.
-    console.warn(`[digitraffic] ${src.id}: reconciliation fell back to last-wins:`, err);
+    coreLog.warn(`[digitraffic] ${src.id}: reconciliation fell back to last-wins:`, err);
     const byId = new Map<string, RoadEvent>();
     for (const record of report.records) {
       if (record.disposition === "accepted" && record.event) {

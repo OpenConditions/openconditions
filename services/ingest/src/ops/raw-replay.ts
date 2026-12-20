@@ -7,8 +7,6 @@ import { parseMainPayloads } from "../pipeline/parse.js";
 import { stampAttribution } from "../pipeline/publish.js";
 import { resolveOpenLr } from "../pipeline/resolve.js";
 
-type Rec = Record<string, unknown>;
-
 /** What one archived poll reads as now, against what it stored then. */
 export interface ReplayedPoll {
   attemptId: number;
@@ -84,9 +82,12 @@ export async function replayRaw(
     const byHash = new Map(blobs.filter((b) => !b.evicted).map((b) => [b.hash, b.storage_key]));
     poll.unavailable = attempt.payload_hashes.filter((h) => !byHash.has(h));
     if (poll.unavailable.length > 0) continue;
-    const buffers = await Promise.all(
-      attempt.payload_hashes.map((h) => readRawPayload(opts.dir, byHash.get(h)!)),
-    );
+    const storageKeys = attempt.payload_hashes.map((h) => {
+      const key = byHash.get(h);
+      if (key === undefined) throw new Error(`missing raw payload key for ${h}`);
+      return key;
+    });
+    const buffers = await Promise.all(storageKeys.map((key) => readRawPayload(opts.dir, key)));
 
     const parsed = parseMainPayloads(feed, buffers, poll.attemptedAt);
     const { resolved, unlocatable } = await resolveOpenLr(

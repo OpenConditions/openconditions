@@ -74,10 +74,10 @@ export async function crossValidateAgainstFeeds(
     kind: target.kind,
     type: target.type,
   });
-  if (rules === undefined) return null;
+  if (rules?.matchMetres === undefined) return null;
 
   const feeds = (
-    await nearbySituations(sql, target, rules.matchMetres!, { origins: ["feed"] })
+    await nearbySituations(sql, target, rules.matchMetres, { origins: ["feed"] })
   ).filter((s) => actorOf(s.record).originChain.length === 0);
   const match = feeds.find((feed) => situationsAgree(registry, agreeing(target), agreeing(feed)));
   if (match === undefined) return null;

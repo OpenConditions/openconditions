@@ -141,10 +141,10 @@ async function generateGranica() {
     const c = curated[r.unit];
     if (!c) throw new Error(`unknown Granica unit ${r.unit}`);
     const parts = r.coordinateLocation?.match(/^(\d+)°(\d+)'([\d.]+) N, (\d+)°(\d+)'([\d.]+) E$/);
-    const decimal = (offset: number) =>
-      Number(parts![offset]) + Number(parts![offset + 1]) / 60 + Number(parts![offset + 2]) / 3600;
-    const lon = r.longitude ?? (parts ? decimal(4) : undefined);
-    const lat = r.latitude ?? (parts ? decimal(1) : undefined);
+    const decimal = (m: RegExpMatchArray, offset: number) =>
+      Number(m[offset]) + Number(m[offset + 1]) / 60 + Number(m[offset + 2]) / 3600;
+    const lon = r.longitude ?? (parts ? decimal(parts, 4) : undefined);
+    const lat = r.latitude ?? (parts ? decimal(parts, 1) : undefined);
     if (lon === undefined || lat === undefined) throw new Error(`unqualified geometry ${r.entity}`);
     return {
       unit: r.unit,

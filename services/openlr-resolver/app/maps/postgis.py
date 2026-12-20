@@ -33,18 +33,18 @@ during one match — typically a few dozen even for long paths.
 from __future__ import annotations
 
 import os
-from typing import Hashable, Iterable
+from collections.abc import Hashable, Iterable
 
-from psycopg_pool import ConnectionPool
+from openlr import FOW as OpenlrFOW
+from openlr import FRC as OpenlrFRC
 from openlr import Coordinates
-from openlr import FRC as OpenlrFRC, FOW as OpenlrFOW
+from openlr_dereferencer.maps import Line as AbstractLine
+from openlr_dereferencer.maps import MapReader
+from openlr_dereferencer.maps import Node as AbstractNode
+from openlr_dereferencer.maps.wgs84 import distance, line_string_length
+from psycopg_pool import ConnectionPool
 from shapely import wkb
 from shapely.geometry import LineString, Point
-
-from openlr_dereferencer.maps import MapReader
-from openlr_dereferencer.maps import Line as AbstractLine, Node as AbstractNode
-from openlr_dereferencer.maps.wgs84 import distance, line_string_length
-
 
 _NODES = "openlr.osm_nodes"
 _LINES = "openlr.osm_lines"
@@ -53,7 +53,7 @@ _LINES = "openlr.osm_lines"
 class PostgisLine(AbstractLine):
     """A directed edge loaded lazily from ``openlr.osm_lines``."""
 
-    def __init__(self, reader: "PostgisMapReader", line_id: int) -> None:
+    def __init__(self, reader: PostgisMapReader, line_id: int) -> None:
         self._reader = reader
         self._line_id = line_id
 
@@ -65,11 +65,11 @@ class PostgisLine(AbstractLine):
         return self._reader.line_row(self._line_id)
 
     @property
-    def start_node(self) -> "PostgisNode":
+    def start_node(self) -> PostgisNode:
         return self._reader.get_node(self._row()[0])
 
     @property
-    def end_node(self) -> "PostgisNode":
+    def end_node(self) -> PostgisNode:
         return self._reader.get_node(self._row()[1])
 
     @property
@@ -97,7 +97,7 @@ class PostgisLine(AbstractLine):
 class PostgisNode(AbstractNode):
     """A graph node loaded lazily from ``openlr.osm_nodes``."""
 
-    def __init__(self, reader: "PostgisMapReader", node_id: int) -> None:
+    def __init__(self, reader: PostgisMapReader, node_id: int) -> None:
         self._reader = reader
         self._node_id = node_id
 

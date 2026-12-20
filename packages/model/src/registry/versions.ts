@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import { RECORD_CLASSES, type RecordClass } from "../kernel/scalars.js";
 import type { Registry, ValidationIssue } from "./build.js";
-import { majorOf, type SchemaVersion } from "./define.js";
+import type { SchemaVersion } from "./define.js";
 
 /** One versioned schema of a registry: the kernel, a kind, a property, an effect, a selector or a result. */
 export interface SchemaEntry {
@@ -47,7 +47,9 @@ export function parseSchemaVersion(
 ): { key: string; major: number; minor: number } | undefined {
   const match = /^(.+)@([1-9]\d*)\.(\d+)$/.exec(value);
   if (match === null) return undefined;
-  return { key: match[1]!, major: Number(match[2]), minor: Number(match[3]) };
+  const [, key, major, minor] = match;
+  if (key === undefined) return undefined;
+  return { key, major: Number(major), minor: Number(minor) };
 }
 
 function versionMap(advertised: readonly string[]): Map<string, { major: number; minor: number }> {

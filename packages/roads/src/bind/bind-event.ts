@@ -110,16 +110,19 @@ function shapeOf(g: Geometry): Shape | null {
         if (!previous || previous.length === 0 || !next || next.length === 0) {
           return { kind: "disconnected" };
         }
-        const end = previous[previous.length - 1]!;
-        const start = next[0]!;
+        const end = previous[previous.length - 1];
+        const start = next[0];
+        if (!end || !start) return { kind: "disconnected" };
         if (end[0] !== start[0] || end[1] !== start[1]) return { kind: "disconnected" };
       }
       return { kind: "line", coords: parts.flat() };
     }
     case "MultiPoint": {
       const pts = (g as MultiPoint).coordinates as LngLat[];
-      if (pts.length === 1) return { kind: "point", point: pts[0]! };
-      if (pts.length === 2) return { kind: "endpoints", start: pts[0]!, end: pts[1]! };
+      const [first, second] = pts;
+      if (pts.length === 1 && first) return { kind: "point", point: first };
+      if (pts.length === 2 && first && second)
+        return { kind: "endpoints", start: first, end: second };
       return { kind: "line", coords: pts };
     }
     default:
@@ -129,11 +132,15 @@ function shapeOf(g: Geometry): Shape | null {
 
 /** Whether two segments meet at a node, comparing both ends of each. */
 function nodeAdjacent(a: SpineSegment, b: SpineSegment): boolean {
-  if (a.coords.length === 0 || b.coords.length === 0) return false;
-  const aStart = nodeKey(a.coords[0]!);
-  const aEnd = nodeKey(a.coords[a.coords.length - 1]!);
-  const bStart = nodeKey(b.coords[0]!);
-  const bEnd = nodeKey(b.coords[b.coords.length - 1]!);
+  const aFirst = a.coords[0];
+  const aLast = a.coords[a.coords.length - 1];
+  const bFirst = b.coords[0];
+  const bLast = b.coords[b.coords.length - 1];
+  if (!aFirst || !aLast || !bFirst || !bLast) return false;
+  const aStart = nodeKey(aFirst);
+  const aEnd = nodeKey(aLast);
+  const bStart = nodeKey(bFirst);
+  const bEnd = nodeKey(bLast);
   return aStart === bStart || aStart === bEnd || aEnd === bStart || aEnd === bEnd;
 }
 
@@ -313,9 +320,8 @@ function bindPoint(
   const vetoes = { count: 0 };
   const candidates = candidatesFor(point, null, input, grid, maxOffsetM, vetoes);
   const samples = [{ point, candidates }];
-  if (candidates.length === 0) return failure("unresolved", unmatched(vetoes), 0, samples);
-
-  const best = candidates[0]!;
+  const best = candidates[0];
+  if (!best) return failure("unresolved", unmatched(vetoes), 0, samples);
   const twin = candidates.find(
     (c) => c.segment.wayId === best.segment.wayId && c.segment.dir !== best.segment.dir,
   );
@@ -443,10 +449,13 @@ interface EndpointRoute {
 function coveredM(path: SpineSegment[], start: LngLat, end: LngLat): Map<string, number> {
   const spans = spansAlong(path, start, end);
   return new Map(
-    path.map((s, i) => [
-      s.segmentId,
-      (spans[i]!.endFraction - spans[i]!.startFraction) * polylineLengthM(s.coords),
-    ]),
+    path.map((s, i) => {
+      const sp = spans[i];
+      return [
+        s.segmentId,
+        sp ? (sp.endFraction - sp.startFraction) * polylineLengthM(s.coords) : 0,
+      ];
+    }),
   );
 }
 
@@ -484,8 +493,8 @@ function bindLine(
   const points = densify(coords, spacingM);
   const vetoes = { count: 0 };
   const samples = points.map((point, i) => {
-    const prev = points[Math.max(0, i - 1)]!;
-    const next = points[Math.min(points.length - 1, i + 1)]!;
+    const prev = points[Math.max(0, i - 1)] ?? point;
+    const next = points[Math.min(points.length - 1, i + 1)] ?? point;
     const bearing = hasBearing ? bearingDeg(prev, next) : null;
     return { point, candidates: candidatesFor(point, bearing, input, grid, maxOffsetM, vetoes) };
   });
@@ -507,7 +516,9 @@ function bindLine(
   // the ramp the line follows) gives way to the segment the path is on while
   // that still explains the sample, then to the best reachable candidate.
   for (const sample of matched) {
-    const best = sample.candidates[0]!.segment;
+    const firstCandidate = sample.candidates[0];
+    if (!firstCandidate) continue;
+    const best = firstCandidate.segment;
     const last = path[path.length - 1];
     if (!last) {
       push(best);
@@ -537,14 +548,16 @@ function bindLine(
   let contested = false;
   let minMarginDeg = Infinity;
   for (const sample of matched) {
-    const chosen = sample.candidates[0]!;
+    const chosen = sample.candidates[0];
+    if (!chosen) continue;
     const rivals = sample.candidates.filter(
       (c) => !onPath.has(c.segment.segmentId) && isRival(c, chosen),
     );
-    if (rivals.length === 0) continue;
+    const topRival = rivals[0];
+    if (!topRival) continue;
     contested = true;
     // Candidates are score-sorted, so the first rival is the strongest.
-    ambiguity = Math.max(ambiguity, rivals[0]!.score / chosen.score);
+    ambiguity = Math.max(ambiguity, topRival.score / chosen.score);
     const nearestDelta = Math.min(...rivals.map((r) => r.bearingDelta ?? 0));
     minMarginDeg = Math.min(minMarginDeg, nearestDelta - (chosen.bearingDelta ?? 0));
   }
@@ -573,8 +586,9 @@ function bindLine(
     if (margin < MIN_BEARING_MARGIN_DEG) directionMode = "unknown";
   }
 
-  const first = coords[0]!;
-  const last = coords[coords.length - 1]!;
+  const first = coords[0];
+  const last = coords[coords.length - 1];
+  if (!first || !last) return failure("unresolved", "no_candidates", candidateCount, samples);
   const segments = spansAlong(path, first, last);
   // A bidirectional way with no usable heading is occupied in both directions.
   for (const twin of twins.values()) segments.push(...spansAlong([twin], last, first));
@@ -619,9 +633,9 @@ function drawnHeading(shape: Shape): number | null {
       : shape.kind === "line"
         ? shape.coords
         : [];
-  if (coords.length < 2) return null;
-  const first = coords[0]!;
-  const last = coords[coords.length - 1]!;
+  const first = coords[0];
+  const last = coords[coords.length - 1];
+  if (coords.length < 2 || !first || !last) return null;
   const straightM = polylineLengthM([first, last]);
   if (straightM < MIN_DRAWN_HEADING_M || straightM < 0.5 * polylineLengthM(coords)) return null;
   return bearingDeg(first, last);
@@ -844,7 +858,8 @@ function corridorOf(
     return carriageway.length === 1 ? carriageway[0] : undefined;
   };
   if (slipRoad === "exit") {
-    const last = parts[parts.length - 1]!;
+    const last = parts[parts.length - 1];
+    if (!last) return null;
     last.toM = polylineLengthM(last.segment.coords);
     let at = last.baseM + last.toM;
     let next = only(graph.successors(last.segment.segmentId));
@@ -856,7 +871,8 @@ function corridorOf(
       next = only(graph.successors(next.segmentId));
     }
   } else {
-    const first = parts[0]!;
+    const first = parts[0];
+    if (!first) return null;
     first.fromM = 0;
     let at = first.baseM;
     let prev = only(graph.predecessors(first.segment.segmentId));
@@ -904,19 +920,23 @@ function slipRoadAtJunction(
     const coords = part.segment.coords;
     let alongM = 0;
     for (let i = 0; i < coords.length; i++) {
-      if (i > 0) alongM += polylineLengthM([coords[i - 1]!, coords[i]!]);
+      const pt = coords[i];
+      if (!pt) continue;
+      const prevPt = i > 0 ? coords[i - 1] : undefined;
+      if (prevPt) alongM += polylineLengthM([prevPt, pt]);
       const at = part.baseM + alongM;
       const inPart = alongM >= part.fromM - NODE_SLACK_M && alongM <= part.toM + NODE_SLACK_M;
-      if (inPart && at >= lo && at <= hi) nodes.add(nodeKey(coords[i]!));
+      if (inPart && at >= lo && at <= hi) nodes.add(nodeKey(pt));
     }
   }
   const ramps = spine.segments.filter((s) => {
     if (!isSlipRoad(s) || s.coords.length < 2) return false;
-    const end = slipRoad === "exit" ? s.coords[0]! : s.coords[s.coords.length - 1]!;
-    return nodes.has(nodeKey(end));
+    const end = slipRoad === "exit" ? s.coords[0] : s.coords[s.coords.length - 1];
+    return end !== undefined && nodes.has(nodeKey(end));
   });
   if (new Set(ramps.map((s) => s.wayId)).size !== 1) return null;
-  const ramp = ramps[0]!;
+  const ramp = ramps[0];
+  if (!ramp) return null;
   const head = Math.min(1, SLIP_ROAD_HEAD_M / Math.max(polylineLengthM(ramp.coords), 1));
   const confidence = Math.min(r.confidence, JUNCTION_MAX_CONFIDENCE);
   return {
@@ -955,9 +975,12 @@ export function bindEvent(
   if (shape.kind === "point") result = bindPoint(shape.point, input, grid, maxOffsetM);
   else if (shape.kind === "endpoints")
     result = bindEndpoints(shape.start, shape.end, input, grid, graph, onRef, maxOffsetM);
-  else if (shape.coords.length === 0) return failure("unresolved", "no_candidates");
-  else if (shape.coords.length === 1) result = bindPoint(shape.coords[0]!, input, grid, maxOffsetM);
-  else result = bindLine(shape.coords, input, spine, grid, graph, onRef, maxOffsetM, spacingM);
+  else {
+    const firstCoord = shape.coords[0];
+    if (!firstCoord) return failure("unresolved", "no_candidates");
+    if (shape.coords.length === 1) result = bindPoint(firstCoord, input, grid, maxOffsetM);
+    else result = bindLine(shape.coords, input, spine, grid, graph, onRef, maxOffsetM, spacingM);
+  }
   const placed = oriented(result, input.travel, shape, spine);
   return input.slipRoadOnly ? onSlipRoads(placed, input, spine, graph, opts) : placed;
 }

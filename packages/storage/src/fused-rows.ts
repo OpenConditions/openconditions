@@ -510,12 +510,20 @@ async function refreshCanonical(
       counts.unchanged++;
       return;
     }
-    const property = registry.property(group.property)!;
+    const property = registry.property(group.property);
+    if (property === undefined) return;
     const sourceOf = new Map(group.candidates.map((g) => [g.candidate, g.row.source_id]));
     writes.push({
       ...seriesRowOf(stored, property, undefined, ctx.now),
       fused_from: fusion.contributors.map((c) => c.observation.id),
-      fused_sources: [...new Set(fusion.contributors.map((c) => sourceOf.get(c)!))],
+      fused_sources: [
+        ...new Set(
+          fusion.contributors.flatMap((c) => {
+            const src = sourceOf.get(c);
+            return src === undefined ? [] : [src];
+          }),
+        ),
+      ],
       fused_public: fusedPublic,
     });
   };
@@ -646,7 +654,8 @@ export async function refreshOutdatedFusions(
   // Each source settles with the batch of its last canonical feature.
   const last = new Map<string, number>();
   for (const t of touched) {
-    const i = index.get(t.canonical_feature_id)!;
+    const i = index.get(t.canonical_feature_id);
+    if (i === undefined) continue;
     last.set(t.source_id, Math.max(last.get(t.source_id) ?? -1, i));
   }
   counts.total = canonicalIds.length;
@@ -766,9 +775,11 @@ export async function refreshFlippedFusions(
   return flipped.length;
 }
 
-const startOf = (record: Rec) => {
+const startOf = (record: Rec): string => {
   const t = record["phenomenonTime"] as { instant?: string; start?: string };
-  return (t.instant ?? t.start)!;
+  const value = t.instant ?? t.start;
+  if (value === undefined) throw new TypeError("observation missing phenomenonTime instant/start");
+  return value;
 };
 
 /** Deletes the fused rows, full and public, of canonical features that no longer exist. */

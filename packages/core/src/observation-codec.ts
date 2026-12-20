@@ -465,8 +465,12 @@ export function recordFromHistory(
     recordedAt,
   };
   const id = observationId(namespace as string, record as Parameters<typeof observationId>[1]);
+  const parsedId = parseRecordId(id);
+  if (parsedId == null) {
+    throw new Error(`observation-codec: generated invalid record id ${id}`);
+  }
   record["id"] = id;
-  record["canonicalId"] = canonicalIdOf(namespace as string, parseRecordId(id)!.localId);
+  record["canonicalId"] = canonicalIdOf(namespace as string, parsedId.localId);
   record["contentHash"] = contentHash(record);
   return record;
 }

@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import {
   type CatalogFeed,
   type Env,
@@ -86,7 +87,14 @@ export async function loadReference(
   const secrets = feedSecretValues(feed, env);
   const redact = (s: string) => redactSecrets(redactUrl(s), secrets);
   try {
-    const target = url ?? (await resolveMobilithekReference(endpoint.reference!, fetchFn));
+    let target: string;
+    if (url !== undefined) {
+      target = url;
+    } else if (endpoint.reference !== undefined) {
+      target = await resolveMobilithekReference(endpoint.reference, fetchFn);
+    } else {
+      return undefined;
+    }
     const label = redact(target);
     const init = requestInit(feed, role, env);
     const data = isSiteTableDecoder(decoder)
@@ -108,7 +116,7 @@ export async function loadReference(
     cache.set(key, { data, fetchedAt: now() });
     return data;
   } catch (err) {
-    console.warn(
+    coreLog.warn(
       `[ingest] ${decoder} load failed for ${feed.id} (${role}):`,
       err instanceof Error ? redact(err.message) : err,
     );

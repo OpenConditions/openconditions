@@ -55,8 +55,8 @@ describe("class tables", () => {
     for (const tombstone_reason of TOMBSTONE_REASONS) {
       await insertFeature(`t${n++}`, { tombstone_reason, tombstoned_at: "2026-10-01T00:00:00Z" });
     }
-    const [{ count }] = await sql`SELECT count(*)::int AS count FROM conditions.feature`;
-    expect(count).toBe(n);
+    const [row] = await sql`SELECT count(*)::int AS count FROM conditions.feature`;
+    expect(row?.["count"]).toBe(n);
     await sql`DELETE FROM conditions.feature`;
   });
 
@@ -93,11 +93,11 @@ describe("class tables", () => {
       INSERT INTO conditions.feature_revision (feature_id, revision, recorded_at, change_kinds, snapshot)
       VALUES ('f1', 1, now(), ARRAY['created'], '{}'::jsonb)`;
     await sql`DELETE FROM conditions.feature WHERE id = 'f1'`;
-    const [{ components }] =
+    const [componentsRow] =
       await sql`SELECT count(*)::int AS components FROM conditions.feature_component`;
-    const [{ revisions }] =
+    const [revisionsRow] =
       await sql`SELECT count(*)::int AS revisions FROM conditions.feature_revision`;
-    expect([components, revisions]).toEqual([0, 0]);
+    expect([componentsRow?.["components"], revisionsRow?.["revisions"]]).toEqual([0, 0]);
   });
 
   it("keys components by both feature and source-stable key", async () => {

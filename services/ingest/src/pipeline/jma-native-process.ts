@@ -100,7 +100,7 @@ export async function jmaNative<T extends JmaNativeTask>(
       };
       const onMessage = (message: unknown) => {
         if (message === "started") {
-          started?.(child.pid!);
+          if (child.pid !== undefined) started?.(child.pid);
           return;
         }
         if (received) {

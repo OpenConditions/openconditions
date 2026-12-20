@@ -421,7 +421,7 @@ async function applyRetraction(
     // The peer changed the record since: that change arrived first. An
     // erasure ends every revision of it.
     const erasure = entry.reason === ERASURE_REASON;
-    if (!erasure && row.revision > entry.revision!) return "stale";
+    if (!erasure && entry.revision !== undefined && row.revision > entry.revision) return "stale";
     // An erasure still applies to a copy that ended here: ending it kept its
     // content, and the rights to that content are gone.
     // A copy the sweep ended for the peer's silence is still the peer's to

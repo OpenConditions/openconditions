@@ -463,7 +463,7 @@ async function writeClass(
       });
       continue;
     }
-    const prev = existing.get(id!);
+    const prev = id === undefined ? undefined : existing.get(id);
     if (prev !== undefined && unchangedOwn(prev, hash, ctx.instanceId)) {
       counts.unchanged++;
       if (expiryOf(draft) !== (prev.expires_at?.getTime() ?? null)) expiryMoved.push(draft);

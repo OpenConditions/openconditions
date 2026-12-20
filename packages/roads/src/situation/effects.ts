@@ -211,8 +211,7 @@ function legacyRestriction(
   };
 }
 
-function laneImpact(event: RoadEvent): string {
-  const lanes = event.lanesAffected!;
+function laneImpact(event: RoadEvent, lanes: NonNullable<RoadEvent["lanesAffected"]>): string {
   const declared = entryOf(WZDX_VEHICLE_IMPACTS, lanes.vehicleImpact);
   if (declared !== undefined) return declared;
   if (event.roadState === "single_lane_alternating") return "alternating_one_way";
@@ -301,14 +300,14 @@ function directionToken(token: string, location: DirectionRef | undefined): Dire
   if (compass !== undefined) return { value: "unknown", basis: "compass", compass, text: token };
   const flipped = location === undefined ? undefined : entryOf(FLIP, location.value);
   if (token === "aligned" || token === "opposite") {
-    if (flipped === undefined) {
+    if (location === undefined || flipped === undefined) {
       return {
         value: token === "aligned" ? "positive" : "negative",
         basis: "unknown",
         text: token,
       };
     }
-    return token === "aligned" ? location! : { ...location!, value: flipped };
+    return token === "aligned" ? location : { ...location, value: flipped };
   }
   if (AXISLESS.has(token)) return { value: "unknown", basis: "text", text: token };
   return { value: "unknown", basis: "unknown" };
@@ -422,7 +421,9 @@ export function effectsOf(event: RoadEvent, ctx: EffectContext): PlacedEffect[] 
     drafts.push({
       kind: "lane_restriction",
       fields: {
-        vehicleImpact: event.lanesAffected ? laneImpact(event) : "some_lanes_closed",
+        vehicleImpact: event.lanesAffected
+          ? laneImpact(event, event.lanesAffected)
+          : "some_lanes_closed",
         ...(total !== undefined ? { lanesTotal: total } : {}),
         ...(closedLanes !== undefined ? { lanesClosed: closedLanes } : {}),
         ...(restricted !== undefined ? { lanesRestricted: restricted } : {}),
@@ -488,13 +489,17 @@ export function effectsOf(event: RoadEvent, ctx: EffectContext): PlacedEffect[] 
       },
     });
   }
-  const delay = event.delaySeconds !== undefined && event.delaySeconds > 0;
-  const queue = event.queueLengthMeters !== undefined && event.queueLengthMeters > 0;
+  const delaySeconds =
+    event.delaySeconds !== undefined && event.delaySeconds > 0 ? event.delaySeconds : undefined;
+  const queueLengthMeters =
+    event.queueLengthMeters !== undefined && event.queueLengthMeters > 0
+      ? event.queueLengthMeters
+      : undefined;
   const capacity = event.capacityRemainingPct;
   const { delayBand, delayType } = event;
   if (
-    delay ||
-    queue ||
+    delaySeconds !== undefined ||
+    queueLengthMeters !== undefined ||
     capacity !== undefined ||
     delayBand !== undefined ||
     delayType !== undefined
@@ -502,10 +507,12 @@ export function effectsOf(event: RoadEvent, ctx: EffectContext): PlacedEffect[] 
     drafts.push({
       kind: "delay",
       fields: {
-        ...(delay ? { delay: { value: event.delaySeconds!, unit: "s" } } : {}),
+        ...(delaySeconds !== undefined ? { delay: { value: delaySeconds, unit: "s" } } : {}),
         ...(delayBand !== undefined ? { delayBand } : {}),
         ...(delayType !== undefined ? { delayType } : {}),
-        ...(queue ? { queueLength: { value: event.queueLengthMeters!, unit: "m" } } : {}),
+        ...(queueLengthMeters !== undefined
+          ? { queueLength: { value: queueLengthMeters, unit: "m" } }
+          : {}),
         ...(capacity !== undefined ? { capacityRemainingPct: capacity } : {}),
         applicability,
         compliance: "unknown",
@@ -565,7 +572,9 @@ export function effectsOf(event: RoadEvent, ctx: EffectContext): PlacedEffect[] 
     const n = (seen.get(d.kind) ?? 0) + 1;
     seen.set(d.kind, n);
     const id =
-      perKind.get(d.kind)! > 1 ? `${ctx.recordId}/${d.kind}:${n}` : `${ctx.recordId}/${d.kind}`;
+      (perKind.get(d.kind) ?? 0) > 1
+        ? `${ctx.recordId}/${d.kind}:${n}`
+        : `${ctx.recordId}/${d.kind}`;
     return { phaseId: null, effect: { id, kind: d.kind, v: 1, ...common, ...d.fields } as Effect };
   });
 

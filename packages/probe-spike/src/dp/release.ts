@@ -251,7 +251,7 @@ function shapeContributions(
   const byPartition = new Map<string, CellTuple[]>();
   for (const item of deduped) {
     const allowed = unitAllowedCells.get(item.privacyUnitId);
-    if (!allowed || !allowed.has(item.key)) continue;
+    if (!allowed?.has(item.key)) continue;
     if (unitAdmitted.get(item.privacyUnitId) === false) continue;
     let bucket = byPartition.get(item.key);
     if (!bucket) {
@@ -280,9 +280,9 @@ export function releaseWithDp(
   store: ReleaseStore,
   faults: ReleaseFaults = {},
 ): ReleaseResult {
-  if (!faults.ignoreRetryMarker && store.has(manifest.version)) {
-    const committed = store.get(manifest.version)!;
-    return { ...committed, retried: true };
+  if (!faults.ignoreRetryMarker) {
+    const committed = store.get(manifest.version);
+    if (committed !== undefined) return { ...committed, retried: true };
   }
 
   const trace: string[] = [];

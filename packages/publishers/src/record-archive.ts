@@ -432,7 +432,8 @@ export async function pruneRecordArchive(
         utf8: false,
       });
       for (const [i, row] of page.entries()) {
-        if (!drop(keys[start + i]!)) yield row;
+        const key = keys[start + i];
+        if (key !== undefined && !drop(key)) yield row;
       }
     }
   }

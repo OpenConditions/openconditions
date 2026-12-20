@@ -23,15 +23,26 @@ export function taipeiTime(raw: unknown): string {
       raw,
     );
   if (!m) throw new Error("taipei: invalid source clock");
-  const month = months.indexOf(m[2]!);
-  const iso = `${m[7]}-${String(month + 1).padStart(2, "0")}-${m[3]}T${m[4]}:${m[5]}:${m[6]}+08:00`;
+  const [, weekday, monthName, day, hour, minute, second, year] = m;
+  if (
+    weekday === undefined ||
+    monthName === undefined ||
+    day === undefined ||
+    hour === undefined ||
+    minute === undefined ||
+    second === undefined ||
+    year === undefined
+  )
+    throw new Error("taipei: invalid source clock");
+  const month = months.indexOf(monthName);
+  const iso = `${year}-${String(month + 1).padStart(2, "0")}-${day}T${hour}:${minute}:${second}+08:00`;
   const t = Date.parse(iso);
   const local = new Date(t + 8 * 3600000);
   if (
     month < 0 ||
     !Number.isFinite(t) ||
-    local.getUTCDate() !== Number(m[3]) ||
-    ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][local.getUTCDay()] !== m[1]
+    local.getUTCDate() !== Number(day) ||
+    ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][local.getUTCDay()] !== weekday
   )
     throw new Error("taipei: invalid source calendar date");
   return new Date(t).toISOString();
@@ -86,20 +97,22 @@ const count = (v: unknown): number | undefined => {
   return Number.isSafeInteger(n) ? n : undefined;
 };
 const number = (v: unknown): number => (text(v) === undefined ? Number.NaN : Number(v));
-const inTaipei = ([lon, lat]: readonly number[]): boolean =>
+const inTaipei = ([lon, lat]: readonly [number, number]): boolean =>
   Number.isFinite(lon) &&
   Number.isFinite(lat) &&
-  lon! > 121.2 &&
-  lon! < 121.8 &&
-  lat! > 24.8 &&
-  lat! < 25.3;
+  lon > 121.2 &&
+  lon < 121.8 &&
+  lat > 24.8 &&
+  lat < 25.3;
 function document(
   payloads: FeedPayloads,
   role: string,
 ): { at: string; rows: Map<string, XmlObject> } {
   const bodies = payloads[role];
-  if (bodies?.length !== 1) throw new Error(`taipei: requires one ${role} document`);
-  const doc = object(parseXmlDocument(bodies[0]!));
+  const body = bodies?.[0];
+  if (bodies?.length !== 1 || body === undefined)
+    throw new Error(`taipei: requires one ${role} document`);
+  const doc = object(parseXmlDocument(body));
   const root = object(doc["DATA"]);
   const at = taipeiTime(root["UPDATETIME"]);
   const rows = new Map<string, XmlObject>();

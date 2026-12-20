@@ -272,8 +272,11 @@ describe("feature component synchronization", () => {
     };
     const summary = await writeSnapshot(sql, "nl-ndw-flow", { features: [draft] }, ctx(T2));
     expect(summary.rejected).toEqual([]);
-    const [{ record }] = await sql`SELECT record FROM conditions.feature`;
-    expect(await storedComponents()).toEqual(componentRows(record as Record<string, unknown>));
+    const [featureRow] = await sql`SELECT record FROM conditions.feature`;
+    if (!featureRow) throw new Error("expected stored feature row");
+    expect(await storedComponents()).toEqual(
+      componentRows(featureRow["record"] as Record<string, unknown>),
+    );
     expect(await componentDml()).toEqual([dml("UPDATE", "lane2")]);
   });
 
@@ -369,10 +372,10 @@ describe("feature component synchronization", () => {
       dml("DELETE", "lane3"),
     ]);
     expect(await revisions("feature", featureId("s1"))).toEqual([]);
-    const [{ record, geom }] = await sql`SELECT record, geom FROM conditions.feature`;
-    expect(record).not.toHaveProperty("components");
-    expect(record).not.toHaveProperty("details");
-    expect(geom).toBeNull();
+    const [featureRow] = await sql`SELECT record, geom FROM conditions.feature`;
+    expect(featureRow?.["record"]).not.toHaveProperty("components");
+    expect(featureRow?.["record"]).not.toHaveProperty("details");
+    expect(featureRow?.["geom"]).toBeNull();
     await sql`TRUNCATE conditions.test_component_dml`;
     const restored = await writeSnapshot(
       sql,
@@ -797,9 +800,9 @@ describe("writeSnapshot", () => {
       revision: 2,
       tombstone: { reason: "withdrawn", at: T2 },
     });
-    const [{ effects }] = await sql`SELECT count(*)::int AS effects FROM conditions.situation_effect
+    const [effectsRow] = await sql`SELECT count(*)::int AS effects FROM conditions.situation_effect
       WHERE situation_id = 'oc:situation:nl-ndw-events:b'`;
-    expect(effects).toBe(0);
+    expect(effectsRow?.["effects"]).toBe(0);
 
     const back = await writeSnapshot(
       sql,
@@ -851,9 +854,9 @@ describe("writeSnapshot", () => {
       ctx(T2, false),
     );
     expect(partial.counts.situation.withdrawn).toBe(0);
-    const [{ live }] = await sql`SELECT count(*)::int AS live FROM conditions.situation
+    const [liveRow] = await sql`SELECT count(*)::int AS live FROM conditions.situation
       WHERE tombstoned_at IS NULL`;
-    expect(live).toBe(2);
+    expect(liveRow?.["live"]).toBe(2);
   });
 
   it("withdraws only the classes a snapshot holds in full", async () => {
@@ -907,8 +910,8 @@ describe("writeSnapshot", () => {
         { ...ctx(T1), maxRowsPerClass: 2 },
       ),
     ).rejects.toThrow(/3 situation rows, exceeding publication limit 2/);
-    const [{ n }] = await sql`SELECT count(*)::int AS n FROM conditions.feature`;
-    expect(n).toBe(0);
+    const [featureCountRow] = await sql`SELECT count(*)::int AS n FROM conditions.feature`;
+    expect(featureCountRow?.["n"]).toBe(0);
   });
 
   it("publishes a first poll of more sites than the lock table holds", async () => {
@@ -975,8 +978,8 @@ describe("writeSnapshot", () => {
       "oc:situation:nl-ndw-events:x",
       "oc:situation:nl-ndw-events:y",
     ]);
-    const [{ count }] = await sql`SELECT count(*)::int AS count FROM conditions.situation`;
-    expect(count).toBe(0);
+    const [situationCountRow] = await sql`SELECT count(*)::int AS count FROM conditions.situation`;
+    expect(situationCountRow?.["count"]).toBe(0);
   });
 
   it("stores offers with their promoted prices and subject", async () => {

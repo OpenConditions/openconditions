@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from app.frc_fow import Frc, Fow, classify, is_oneway, is_reversed_oneway
+from app.frc_fow import Fow, Frc, classify, is_oneway, is_reversed_oneway
 from app.maps import postgis
 from scripts import build_graph as graph_build
 from scripts.build_graph import build_graph

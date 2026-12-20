@@ -21,7 +21,8 @@ import { withStreamRetry } from "./stream-retry.js";
 /** The single URL a streamed feed reads: its main endpoint, resolved. */
 function streamUrl(feed: CatalogFeed, env: Env): string {
   const urls = resolveEndpointUrls(feed, "main", env);
-  if (urls.length === 1) return urls[0]!;
+  const [firstUrl] = urls;
+  if (urls.length === 1 && firstUrl !== undefined) return firstUrl;
   if (urls.length === 0) throw new Error(`feed ${feed.id} has no streamable url`);
   throw new Error(`feed ${feed.id} resolved to ${urls.length} urls; expected one`);
 }

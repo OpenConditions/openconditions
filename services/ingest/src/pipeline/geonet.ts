@@ -47,7 +47,11 @@ export async function acquireGeonet(
   let requests = 0;
   let bytes = 0;
   const hashes: string[] = [];
-  const payloads: Record<string, Buffer[]> = { solutions: [], detail: [], selected: [] };
+  const payloads: { solutions: Buffer[]; detail: Buffer[]; selected: Buffer[] } = {
+    solutions: [],
+    detail: [],
+    selected: [],
+  };
   const request = async (
     url: string,
     accept: string,
@@ -138,7 +142,7 @@ export async function acquireGeonet(
       await window(start, middle, updated);
       await window(middle - 1000, end, updated);
     } else if (res.status === 200) {
-      payloads["solutions"]!.push(res.body);
+      payloads.solutions.push(res.body);
       for (const s of geonetSolutions(res.body)) {
         add(s.id);
         solutions.set(s.id, geonetAddSolution(candidates, s, at));
@@ -162,8 +166,9 @@ export async function acquireGeonet(
     }
     if (detail.status !== 200) throw new Error("GeoNet detail incomplete");
     const features = geonetFeatures(detail.body);
-    if (features.length === 0) continue;
-    if (features.length !== 1 || properties(features[0]!)["publicID"] !== id)
+    const firstFeature = features[0];
+    if (firstFeature === undefined) continue;
+    if (features.length !== 1 || properties(firstFeature)["publicID"] !== id)
       throw new Error("GeoNet detail identity mismatch");
     const history = await request(`https://api.geonet.org.nz/quake/history/${id}`, GEONET_ACCEPT);
     if (![200, 204].includes(history.status)) throw new Error("GeoNet history incomplete");
@@ -172,11 +177,11 @@ export async function acquireGeonet(
       throw new Error("GeoNet history identity mismatch");
     const prior = previous[id]?.feature;
     const current = geonetRevision(
-      features[0]!,
+      firstFeature,
       [...historyRevisions, ...(prior ? [prior] : [])],
       at,
     );
-    const currentClock = properties(features[0]!)["modificationTime"];
+    const currentClock = properties(firstFeature)["modificationTime"];
     const priorClock = prior && properties(prior)["modificationTime"];
     if (
       currentClock &&
@@ -193,18 +198,19 @@ export async function acquireGeonet(
         "application/xml",
       );
       if (xml.status === 200) {
-        payloads["solutions"]!.push(xml.body);
+        payloads.solutions.push(xml.body);
         const selected = geonetSolutions(xml.body);
-        if (selected.length !== 1 || selected[0]!.id !== id)
+        const firstSelected = selected[0];
+        if (selected.length !== 1 || firstSelected === undefined || firstSelected.id !== id)
           throw new Error("GeoNet exact-event mismatch");
-        solution = geonetAddSolution(candidates, selected[0]!, at);
+        solution = geonetAddSolution(candidates, firstSelected, at);
       } else if (xml.status !== 204) throw new Error("GeoNet exact-event incomplete");
     }
     revisions[id] = { feature: current, solution };
-    payloads["detail"]!.push(
+    payloads.detail.push(
       Buffer.from(JSON.stringify({ type: "FeatureCollection", features: [current] })),
     );
-    if (solution) payloads["selected"]!.push(Buffer.from(JSON.stringify(solution)));
+    if (solution) payloads.selected.push(Buffer.from(JSON.stringify(solution)));
     const draft = geonetDraft(feed, current, solution, at);
     if (!draft) terminal.push(id);
     else if (

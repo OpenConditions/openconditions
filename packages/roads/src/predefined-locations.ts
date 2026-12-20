@@ -37,8 +37,9 @@ function geometryForRecord(r: RecordState): SiteGeometry | null {
   if (r.isLinear && r.points.length >= 2) {
     return { type: "LineString", coordinates: r.points };
   }
-  if (r.points.length >= 1) {
-    const [lon, lat] = r.points[0]!;
+  const first = r.points[0];
+  if (first) {
+    const [lon, lat] = first;
     return { type: "Point", coordinates: [lon, lat] };
   }
   return null;
@@ -63,8 +64,13 @@ export function createPredefinedLocationsParser(): SiteTableParser {
 
   const flushCoordinatePair = (): void => {
     if (record == null) return;
-    if (Number.isFinite(record.curLat) && Number.isFinite(record.curLon)) {
-      record.points.push([record.curLon!, record.curLat!]);
+    if (
+      record.curLat !== undefined &&
+      record.curLon !== undefined &&
+      Number.isFinite(record.curLat) &&
+      Number.isFinite(record.curLon)
+    ) {
+      record.points.push([record.curLon, record.curLat]);
     }
     record.curLat = undefined;
     record.curLon = undefined;
@@ -133,10 +139,11 @@ export function createPredefinedLocationsParser(): SiteTableParser {
     if (local === "predefinedLocation" && record != null) {
       const geometry = geometryForRecord(record);
       if (record.id != null && geometry != null) {
+        const singleLane = record.lanes.length === 1 ? record.lanes[0] : undefined;
         map.set(record.id, {
           geometry,
           // A location of exactly one lane is a lane-level site.
-          ...(record.lanes.length === 1 ? { lane: record.lanes[0]! } : {}),
+          ...(singleLane !== undefined ? { lane: singleLane } : {}),
           ...(record.name !== undefined ? { name: record.name } : {}),
           ...(record.nameLang !== undefined ? { nameLang: record.nameLang } : {}),
         });

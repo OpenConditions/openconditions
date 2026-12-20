@@ -52,9 +52,9 @@ export async function autoCorroborateOnLanding(
     kind: target.kind,
     type: target.type,
   });
-  if (rules === undefined) return [];
+  if (rules?.matchMetres === undefined) return [];
 
-  const nearby = await nearbySituations(sql, target, rules.matchMetres!, {
+  const nearby = await nearbySituations(sql, target, rules.matchMetres, {
     origins: ["crowd"],
     includeSuperseded: true,
   });

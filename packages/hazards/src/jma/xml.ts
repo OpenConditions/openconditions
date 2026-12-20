@@ -10,7 +10,9 @@ const parser = new XMLParser({
 const predefined: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 function characters(value: string): string {
   return value.replace(/&([^;]*);|&/g, (reference, entity: string | undefined) => {
-    if (entity !== undefined && Object.hasOwn(predefined, entity)) return predefined[entity]!;
+    const named =
+      entity !== undefined && Object.hasOwn(predefined, entity) ? predefined[entity] : undefined;
+    if (named !== undefined) return named;
     if (entity && /^(?:#[0-9]+|#x[0-9a-fA-F]+)$/.test(entity)) {
       const point = entity.startsWith("#x")
         ? Number.parseInt(entity.slice(2), 16)

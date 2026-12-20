@@ -15,18 +15,19 @@ shapely `LineString` regardless of how many vertices it has.
 
 from __future__ import annotations
 
+from collections.abc import Hashable, Iterable
 from dataclasses import dataclass
-from typing import Hashable, Iterable
 
+from openlr import FOW as OpenlrFOW
+from openlr import FRC as OpenlrFRC
 from openlr import Coordinates
-from openlr import FRC as OpenlrFRC, FOW as OpenlrFOW
+from openlr_dereferencer.maps import Line as AbstractLine
+from openlr_dereferencer.maps import MapReader
+from openlr_dereferencer.maps import Node as AbstractNode
+from openlr_dereferencer.maps.wgs84 import distance, line_string_length
 from shapely.geometry import LineString, Point
 
-from openlr_dereferencer.maps import MapReader
-from openlr_dereferencer.maps import Line as AbstractLine, Node as AbstractNode
-from openlr_dereferencer.maps.wgs84 import distance, line_string_length
-
-from ..frc_fow import Frc, Fow
+from ..frc_fow import Fow, Frc
 
 
 @dataclass(frozen=True)
@@ -55,7 +56,7 @@ class LineSpec:
 
 
 class _Line(AbstractLine):
-    def __init__(self, reader: "InMemoryMap", spec: LineSpec) -> None:
+    def __init__(self, reader: InMemoryMap, spec: LineSpec) -> None:
         self._reader = reader
         self._spec = spec
 
@@ -64,11 +65,11 @@ class _Line(AbstractLine):
         return self._spec.line_id
 
     @property
-    def start_node(self) -> "_Node":
+    def start_node(self) -> _Node:
         return self._reader.get_node(self._spec.start)
 
     @property
-    def end_node(self) -> "_Node":
+    def end_node(self) -> _Node:
         return self._reader.get_node(self._spec.end)
 
     @property
@@ -99,7 +100,7 @@ class _Line(AbstractLine):
 
 
 class _Node(AbstractNode):
-    def __init__(self, reader: "InMemoryMap", spec: NodeSpec) -> None:
+    def __init__(self, reader: InMemoryMap, spec: NodeSpec) -> None:
         self._reader = reader
         self._spec = spec
 

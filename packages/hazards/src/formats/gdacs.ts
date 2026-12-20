@@ -233,8 +233,8 @@ function toDraft(
   fetchedAt: string,
 ): RecordDraft | null {
   const start = gdacsTime(item["fromdate"]);
-  if (start === undefined) return null;
-  const type = TYPES[eventType]!;
+  const type = TYPES[eventType];
+  if (start === undefined || type === undefined) return null;
   const currency = str(item["iscurrent"])?.toLowerCase();
   if (currency !== undefined && currency !== "true" && currency !== "false") {
     recordSkipped(feed.id, "unknown_value");

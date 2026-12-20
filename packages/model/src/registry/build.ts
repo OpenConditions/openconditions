@@ -494,10 +494,13 @@ export function buildRegistry(modules: readonly RegistryModule[]): Registry {
     const key = kindKey(k.class, k.code);
     const hit = detailsSchemas.get(key);
     if (hit) return hit;
+    if (k.details === undefined) {
+      throw new RegistryError(`kind ${k.class}:${k.code}: details schema missing`);
+    }
     let schema = z.strictObject({
       kind: z.literal(k.code),
       v: z.literal(majorOf(k.version)),
-      ...k.details!(kernel),
+      ...k.details(kernel),
     });
     if (k.refineDetails) {
       const refine = k.refineDetails;
@@ -552,13 +555,20 @@ export function buildRegistry(modules: readonly RegistryModule[]): Registry {
     let schema: z.ZodType | undefined;
     if (cls === "observation") {
       const p = properties.get(code);
-      if (p) schema = observationSchema(kernel, p, observationParts.get(code)!, stage);
+      const parts = observationParts.get(code);
+      if (p && parts) schema = observationSchema(kernel, p, parts, stage);
     } else {
       const k = kinds.get(kindKey(cls, code));
       if (k?.class === "situation")
         schema = situationSchema(kernel, k, detailsSchema(k), selectorList, stage);
       if (k?.class === "feature") {
-        const comps = (k.components ?? []).map((c) => componentSchemas.get(c)!);
+        const comps = (k.components ?? []).map((c) => {
+          const comp = componentSchemas.get(c);
+          if (comp === undefined) {
+            throw new RegistryError(`kind ${k.class}:${k.code}: unknown component kind "${c}"`);
+          }
+          return comp;
+        });
         schema = featureSchema(kernel, k, detailsSchema(k), comps, stage);
       }
       if (k?.class === "offer") schema = offerSchema(kernel, k, stage);
@@ -580,10 +590,13 @@ export function buildRegistry(modules: readonly RegistryModule[]): Registry {
     provenance: provenanceSchema(kernel.vocab, "draft", z.any()),
   };
   const observationReadings = new Map(
-    [...properties.values()].map((p) => [
-      p.code,
-      observationSchema(kernel, p, observationParts.get(p.code)!, "draft", validatedParts),
-    ]),
+    [...properties.values()].map((p) => {
+      const parts = observationParts.get(p.code);
+      if (parts === undefined) {
+        throw new RegistryError(`property ${p.code}: missing observation parts`);
+      }
+      return [p.code, observationSchema(kernel, p, parts, "draft", validatedParts)];
+    }),
   );
 
   const validateAt =
@@ -622,19 +635,21 @@ export function buildRegistry(modules: readonly RegistryModule[]): Registry {
         };
       }
       if (recordClass !== "observation" && recordClass !== "offer") {
-        const entry = kinds.get(kindKey(recordClass, code as string))!;
-        const v = (rec["details"] as { v?: unknown } | undefined)?.v;
-        if (v !== majorOf(entry.version)) {
-          return {
-            ok: false,
-            issues: [
-              {
-                path: ["details", "v"],
-                code: "unsupported_version",
-                message: `${recordClass} ${String(code)} is at v${majorOf(entry.version)}, got v${String(v)}`,
-              },
-            ],
-          };
+        const entry = kinds.get(kindKey(recordClass, code as string));
+        if (entry !== undefined) {
+          const v = (rec["details"] as { v?: unknown } | undefined)?.v;
+          if (v !== majorOf(entry.version)) {
+            return {
+              ok: false,
+              issues: [
+                {
+                  path: ["details", "v"],
+                  code: "unsupported_version",
+                  message: `${recordClass} ${String(code)} is at v${majorOf(entry.version)}, got v${String(v)}`,
+                },
+              ],
+            };
+          }
         }
       }
       const parsed = schema.safeParse(input);

@@ -132,7 +132,7 @@ export async function landObservationReport(
 
       const [lon, lat] = claim.geometry.coordinates;
       const admission = await checkReportRate(tx, keyId, lon, lat, ctx.now);
-      if (!admission.ok) throw new ReportRateLimitError(admission.reason!);
+      if (!admission.ok) throw new ReportRateLimitError(admission.reason);
       const kinematicFlagged = await implausibleFromLast(tx, keyId, claim.geometry, ctx.now);
 
       if (held === undefined) {

@@ -50,7 +50,7 @@ const ATTRIBUTE_CONFIDENCE = 0.7;
 const PENDING_CONFIDENCE = 0.4;
 
 const textOf = (value: readonly { text: string }[] | undefined): string | undefined =>
-  value === undefined || value.length === 0 ? undefined : value[0]!.text;
+  value?.[0]?.text;
 
 const addressOf = (f: LinkableFeature): string | undefined => {
   const a = f.location.address;
@@ -144,12 +144,12 @@ function addressSimilarity(a: LinkableFeature, b: LinkableFeature): number {
 export function representativePoint(geometry: unknown): [number, number] | undefined {
   const g = geometry as { type?: string; coordinates?: unknown } | null;
   if (g === null || g === undefined || typeof g.type !== "string") return undefined;
-  const positions: number[][] = [];
+  const positions: [number, number][] = [];
   const walk = (value: unknown, depth: number): void => {
     if (!Array.isArray(value)) return;
     if (depth === 0) {
       if (typeof value[0] === "number" && typeof value[1] === "number") {
-        positions.push(value as number[]);
+        positions.push([value[0], value[1]]);
       }
       return;
     }
@@ -161,8 +161,8 @@ export function representativePoint(geometry: unknown): [number, number] | undef
   if (depth === undefined) return undefined;
   walk(g.coordinates, depth);
   if (positions.length === 0) return undefined;
-  const lon = positions.reduce((s, p) => s + p[0]!, 0) / positions.length;
-  const lat = positions.reduce((s, p) => s + p[1]!, 0) / positions.length;
+  const lon = positions.reduce((s, p) => s + p[0], 0) / positions.length;
+  const lat = positions.reduce((s, p) => s + p[1], 0) / positions.length;
   return [lon, lat];
 }
 
@@ -188,9 +188,13 @@ function conflictingIds(a: LinkableFeature, b: LinkableFeature, schemes: readonl
   for (const scheme of schemes) {
     const pairs = (a.externalIds ?? [])
       .filter((e) => e.scheme === scheme)
-      .flatMap((l) => (b.externalIds ?? []).filter((r) => comparable(l, r)).map((r) => [l, r]));
+      .flatMap((l) =>
+        (b.externalIds ?? [])
+          .filter((r) => comparable(l, r))
+          .map((r): readonly [ExternalIdRef, ExternalIdRef] => [l, r]),
+      );
     if (pairs.length === 0) continue;
-    if (!pairs.some(([l, r]) => l!.id === r!.id)) return scheme;
+    if (!pairs.some(([l, r]) => l.id === r.id)) return scheme;
   }
   return undefined;
 }
@@ -204,8 +208,9 @@ function conflictingIds(a: LinkableFeature, b: LinkableFeature, schemes: readonl
 function before(a: string, b: string): boolean {
   let i = 0;
   while (i < a.length && i < b.length) {
-    const x = a.codePointAt(i)!;
-    const y = b.codePointAt(i)!;
+    const x = a.codePointAt(i);
+    const y = b.codePointAt(i);
+    if (x === undefined || y === undefined) break;
     if (x !== y) return x < y;
     i += x > 0xffff ? 2 : 1;
   }

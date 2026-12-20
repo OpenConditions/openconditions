@@ -1,0 +1,361 @@
+import { coreLog, type RawTier } from "@openconditions/core/server";
+import type {
+  CatalogFeed,
+  Env,
+  FetchState,
+  HeldPayload,
+  ImpersonationOptions,
+  KeptItems,
+  LookupFn,
+  OAuthGrants,
+  SkipCounts,
+  StatusIndex,
+} from "@openconditions/ingest-framework";
+import {
+  dueRoles,
+  guardedFetch,
+  guardOptionsFromEnv,
+  holdPayload,
+  makeAuthorizedFetch,
+} from "@openconditions/ingest-framework";
+import type { MapMatchClient } from "@openconditions/openlr";
+import { createResolverClient } from "@openconditions/openlr";
+import type postgres from "postgres";
+import { formatOf } from "../domains.js";
+import { feedErrorMessage } from "../feed-error.js";
+import type { RawArchive } from "../raw/archive.js";
+import type { ParseGate } from "./parse-gate.js";
+import type { ParseProcess } from "./parse-process.js";
+import type { PollSteps } from "./poll-steps.js";
+import type { PollIdentity, WriteModel } from "./publish.js";
+import { smhiHttpPolicy } from "./smhi-http.js";
+import type { SmnWindow } from "./smn-messages.js";
+import type { SourcePollOutcome, SourceStatusUpdate } from "./source-status.js";
+
+export type Sql = postgres.Sql;
+
+export interface RunResult {
+  /**
+   * Records actually written this cycle: new, changed and restored situations
+   * of an event feed; new, changed and restored sites and situations and new
+   * readings of a flow feed (an unchanged one counts toward neither). 0 for an
+   * unchanged/304 poll and for every swallowed failure below — not the size of
+   * the parsed set.
+   */
+  count: number;
+  durationMs: number;
+  /**
+   * What the parser left unread this cycle, by reason: records dropped (no
+   * coordinate geometry, an unknown type, a malformed record, an unsupported
+   * version) and enumerated values it could not map. Absent when nothing was
+   * skipped. Surfaced per feed in `GET /feeds/status` so a source silently
+   * losing its records is visible rather than looking like a healthy, quiet feed.
+   */
+  skipped?: SkipCounts;
+  /**
+   * Set when the run swallowed a genuine failure (site-table cold failure,
+   * streaming-flow error, or fetch error) rather than throwing. Absent for a
+   * successful poll, including an unchanged (304/interval-gated) poll — that
+   * is a successful no-op, not a failure. Callers that need "did this run
+   * actually succeed" (e.g. the scheduler's status recording) must check
+   * this field, not just whether the call threw.
+   */
+  error?: string;
+  /**
+   * Set when no endpoint was due, so nothing was fetched and no attempt opened:
+   * not a poll, and not to be recorded as one.
+   */
+  notDue?: true;
+  outcome?: SourcePollOutcome;
+  activeEvents?: number;
+  inserted?: number;
+  updated?: number;
+  deleted?: number;
+  rejected?: number;
+  /**
+   * Readings of a flow feed kept as history in an hour or day the rollup had
+   * already closed: they never reach it. Absent when none.
+   */
+  pastRollup?: number;
+  /**
+   * Per-run source-record accounting for a complete-snapshot source. Bounded
+   * counts only — never record ids as metric labels and never record bodies.
+   * Counted from the reconciled selected versions, so a record served by two
+   * partitions is counted once. The restriction counts are of the effects the
+   * written situations carry: vehicle-specific rules and their issue codes.
+   */
+  snapshot?: {
+    inputCount: number;
+    uniqueCount: number;
+    accepted: number;
+    terminal: number;
+    unlocatable: number;
+    duplicates: number;
+    restrictionFacts: number;
+    restrictionIssues: Record<string, number>;
+  };
+}
+
+export interface RunDeps {
+  /** Native child entry override, matching ParseProcess entry injection for built-runtime tests. */
+  jmaNativeEntry?: URL;
+  fetchState?: FetchState;
+  acquisitionCheck?: () => void;
+  sql: Sql;
+  fetch: typeof fetch;
+  now: () => string;
+  openlrClient?: MapMatchClient | null;
+  /** Where the poll's raw payloads are archived; absent, none are kept. */
+  raw?: RawArchive;
+  /**
+   * Overrides the DNS resolver `guardedFetch` uses to pin egress connections.
+   * Left unset in production (the scheduler doesn't set it), so `guardedFetch`
+   * falls back to its default real `node:dns` lookup — pinning behavior is
+   * unchanged. Tests inject a fake here so a fake `fetch` used to serve
+   * fixtures doesn't still require live DNS to resolve the feed host first.
+   */
+  lookup?: LookupFn;
+  /** Replaces the impersonating client of an `impersonate` endpoint; tests only. */
+  impersonation?: ImpersonationOptions;
+  /** The registry records are sealed against and the instance id they are written as. */
+  model?: Partial<WriteModel>;
+  /** Where credentials are read; defaults to `process.env`. */
+  env?: Env;
+  /** Cancels PUN acquisition during scheduler shutdown. */
+  signal?: AbortSignal;
+  /** The process's OAuth2 grants, which a feed with `oauth2-authorization-code` auth reads. */
+  grants?: OAuthGrants;
+  /**
+   * What the feed's earlier polls fetched, which the scheduler keeps per feed:
+   * with it, a poll fetches only the data roles whose cadence is due and
+   * parses the others' latest payloads; without it, every data role is due.
+   */
+  roles?: RoleState;
+  /**
+   * Shared by the scheduler's feeds, so a large payload is parsed and written
+   * while no other large one is; without it, polls never wait for each other.
+   */
+  parseGate?: ParseGate;
+  /** Where a large payload is parsed off the event loop; without it, every parse runs inline. */
+  parseProcess?: ParseProcess;
+}
+
+/**
+ * A feed's data roles across polls: when each was last fetched, its latest
+ * payloads and, for a format that reads live states alone, where they
+ * belong. Nothing a parse produced is kept besides that index.
+ */
+export interface RoleState {
+  /** Epoch ms of each role's last fetch. */
+  lastFetchedAt: Record<string, number>;
+  /**
+   * Each role's latest payloads, kept only for a feed with more than one data
+   * role, whose roles fall due apart: a single-role poll holds them all. A
+   * large one is kept gzipped and read back only when a poll parses it.
+   */
+  payloads: Record<string, readonly HeldPayload[]>;
+  /**
+   * The URL each held payload came from, same order: where a role that walks
+   * another's listings resolves their links.
+   */
+  urls: Record<string, readonly string[]>;
+  /**
+   * A per-item role's items kept between polls, by URL: items not asked
+   * again while kept, and walked listings and files not asked again while
+   * their version stands. Replaced at each fetch by the items it named.
+   */
+  items: Record<string, KeptItems>;
+  /** The roles whose last fetch failed and fell back to a held payload, so an outage warns once. */
+  failing: Record<string, true>;
+  /**
+   * Each URL's latest answer of a tolerant `urls` role, by role and URL, and
+   * when it came: the stand-in for that URL while it fails.
+   */
+  answers: Record<string, Record<string, { at: number; body: HeldPayload }>>;
+  /**
+   * The status index of the last full parse that published, for a feed with
+   * a live status role: a poll that fetches only live states reads them
+   * through it, without the snapshot.
+   */
+  statusIndex?: StatusIndex;
+}
+
+/** A poll's open attempt row, and whether a status update has closed it yet. */
+export interface PollAttempt {
+  id: number;
+  at: string;
+  closed: boolean;
+}
+
+/** Archive destination and metadata for a poll's raw payloads. */
+export interface RawCaptureTarget {
+  archive: RawArchive;
+  meta: {
+    sourceId: string;
+    fetchId: number;
+    fetchedAt: Date;
+    tier: RawTier;
+  };
+}
+
+/** Mutable status metadata carried across fetch, parse and finish stages of one attempt. */
+export interface AttemptStatusState {
+  payloadHashes?: string[];
+  sourceClockNetworkValidated: boolean;
+}
+
+/** What the poll's last stages share once its payloads are parsed. */
+export interface PollContext {
+  smnWindow?: SmnWindow;
+  src: CatalogFeed;
+  deps: RunDeps;
+  attempt: PollAttempt;
+  start: number;
+  steps: PollSteps;
+  recordStatus: (update: SourceStatusUpdate) => Promise<void>;
+  identity: PollIdentity;
+  acceptFetch?: () => void;
+  /** A data role failed and its held payload stood in; shown on the attempt's status. */
+  warning?: string;
+  /** Every data role's states are in the parse: none was left out. */
+  statesComplete: boolean;
+  atomicCandidate: boolean;
+}
+
+export function createRoleState(): RoleState {
+  return { lastFetchedAt: {}, payloads: {}, urls: {}, items: {}, failing: {}, answers: {} };
+}
+
+/**
+ * The fetch every egress of a feed goes through: guarded at one seam
+ * (validate URL and DNS, re-check each redirect hop, cap size and time) and
+ * authorized with the feed's credentials on top. The guard pins the socket to
+ * the validated IP via an undici dispatcher, which only undici's fetch
+ * honours, so `deps.fetch` must be undici's fetch in production. Tests inject
+ * a fake fetch that serves fixtures and ignores the dispatcher. `role` names
+ * the endpoint whose `timeoutSec` applies.
+ */
+export function feedFetch(
+  src: CatalogFeed,
+  deps: { fetch: typeof fetch; lookup?: LookupFn; env?: Env; grants?: OAuthGrants },
+  role?: string,
+): typeof fetch {
+  const timeoutSec = role === undefined ? undefined : src.endpoints[role]?.timeoutSec;
+  return makeAuthorizedFetch(
+    src,
+    guardedFeedFetch(
+      deps,
+      timeoutSec,
+      role === undefined ? undefined : src.endpoints[role]?.maxResponseBytes,
+    ),
+    deps.env ?? process.env,
+    Date.now,
+    deps.grants,
+  );
+}
+
+/**
+ * The guarded fetch without any credential. `fetchEndpoint` takes this one and
+ * authorizes it itself, so a followed URL never receives the feed's
+ * authorization. An endpoint's `timeoutSec` lengthens the operator's
+ * `OPENCONDITIONS_FETCH_TIMEOUT_MS` for a publisher known to be slower; it
+ * never shortens it.
+ */
+export function guardedFeedFetch(
+  deps: { fetch: typeof fetch; lookup?: LookupFn },
+  timeoutSec?: number,
+  maxResponseBytes?: number,
+): typeof fetch {
+  const opts = guardOptionsFromEnv();
+  if (maxResponseBytes !== undefined) opts.maxBytes = Math.min(opts.maxBytes, maxResponseBytes);
+  if (timeoutSec !== undefined) opts.timeoutMs = Math.max(opts.timeoutMs, timeoutSec * 1000);
+  return guardedFetch(deps.fetch, opts, {}, deps.lookup);
+}
+
+/** The data endpoints of a feed: those its format parses itself, not reference data. */
+export function dataRoles(src: CatalogFeed): string[] {
+  return Object.entries(src.endpoints)
+    .filter(([, endpoint]) => endpoint.decoder === undefined)
+    .map(([role]) => role);
+}
+
+/** The data roles of a feed its format reads as live states only. */
+export function liveRoles(src: CatalogFeed): string[] {
+  const format = formatOf(src);
+  return dataRoles(src).filter((role) => format.endpoints[role]?.status === true);
+}
+
+/**
+ * The seconds between a feed's scheduler ticks: its cadence, at most an hour.
+ * Cron steps cannot span more than an hour of minutes, so a feed slower than
+ * that ticks hourly and polls on the tick its cadence ends.
+ */
+export function pollTickSec(cadenceSec: number): number {
+  return Math.min(cadenceSec, 3600);
+}
+
+/**
+ * The data roles due this poll. A cron tick fires a little after its slot, so
+ * a role counts as due half a tick early: the roles on the feed's own cadence
+ * are due every tick, and a slower role on the tick its cadence ends.
+ */
+export function rolesDue(src: CatalogFeed, roles: RoleState | undefined, now: number): string[] {
+  if (!roles) return dataRoles(src);
+  const due = dueRoles(src, roles.lastFetchedAt, now + pollTickSec(src.cadenceSec) * 500);
+  const ready = due.filter(
+    (role) =>
+      src.format !== "smhi-metobs" ||
+      smhiHttpPolicy(roles).ready(src.endpoints[role]?.urls ?? [], Date.now()),
+  );
+  return ready.length > 0 && src.rawRetention === "none" ? dataRoles(src) : ready;
+}
+
+/**
+ * The due roles in fetch order: a role another role reads its ids from
+ * (`each`) comes first, so the same poll's payload is the one they use; then
+ * the plain roles; the per-item roles last. A per-item sweep can take minutes
+ * (one request per id under the feed's rate limit), and the poll is read as
+ * of its start, so a role fetched after the sweep would carry states newer
+ * than the time they are dated to. The order within each group is the feed's
+ * own.
+ */
+export function fetchOrder(src: CatalogFeed, due: readonly string[]): string[] {
+  const sources = new Set(
+    Object.values(src.endpoints).flatMap((endpoint) => (endpoint.each ? [endpoint.each.role] : [])),
+  );
+  const perItem = (role: string) => src.endpoints[role]?.each !== undefined;
+  return [
+    ...due.filter((role) => sources.has(role)),
+    ...due.filter((role) => !sources.has(role) && !perItem(role)),
+    ...due.filter((role) => !sources.has(role) && perItem(role)),
+  ];
+}
+
+/**
+ * Creates a map-match client from OPENLR_RESOLVER_URL if the env var is set.
+ * Returns null when the variable is absent or empty.
+ */
+export function createOpenlrClient(): MapMatchClient | null {
+  const url = process.env["OPENLR_RESOLVER_URL"] || undefined;
+  if (!url) return null;
+  return createResolverClient(url);
+}
+
+/** Keeps a role's payloads between polls, gzipped when large. */
+export const holdAll = (buffers: readonly Buffer[]): Promise<HeldPayload[]> =>
+  Promise.all(buffers.map(holdPayload));
+
+/** Logs and records a fetch or parse stage failure, preserving last-good publication. */
+export async function failAttemptStage(
+  stage: "fetch" | "parse",
+  src: CatalogFeed,
+  env: Env,
+  start: number,
+  recordStatus: (update: SourceStatusUpdate) => Promise<void>,
+  err: unknown,
+): Promise<RunResult> {
+  const error = feedErrorMessage(src, err, env);
+  coreLog.error(`[ingest] ${stage} failed for source ${src.id}:`, error);
+  await recordStatus({ freshnessWindowSec: src.freshnessWindowSec, outcome: "error", error });
+  return { count: 0, durationMs: Date.now() - start, error };
+}

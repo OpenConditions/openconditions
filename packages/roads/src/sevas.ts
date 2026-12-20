@@ -53,17 +53,19 @@ export function parseSevasSnapshot(
   };
 
   function finishRecord() {
-    if (!p) return fail("member has no restriction segment");
-    const local = integer(p["segment_id"]);
+    const props = p;
+    if (!props) return fail("member has no restriction segment");
+    const local = integer(props["segment_id"]);
     if (local === undefined) return fail("missing or invalid segment_id");
     const id = `${src.id}:segment-${local}`;
-    if (!/^\d{3}(?:[.-]\d{1,2})?$/.test(p["typ"] ?? "")) return fail(`invalid sign type for ${id}`);
+    const sign = props["typ"];
+    if (!sign || !/^\d{3}(?:[.-]\d{1,2})?$/.test(sign)) return fail(`invalid sign type for ${id}`);
     const base = {
       id,
       version: null,
       versionTime: null,
       fingerprint: canonicalSnapshotValue({
-        properties: p,
+        properties: props,
         crs,
         dimension,
         position: position
@@ -72,12 +74,12 @@ export function parseSevasSnapshot(
           .map((token) => (Number.isFinite(Number(token)) ? Number(token) : token)),
       }),
     };
-    if (OUT_OF_SCOPE.has(p["typ"]!)) {
+    if (OUT_OF_SCOPE.has(sign)) {
       report.records.push({ ...base, disposition: "terminal" });
       return;
     }
     const numbers = position.trim().split(/\s+/).map(Number);
-    const coordinates: number[][] = [];
+    const coordinates: [number, number][] = [];
     const supported = crs === "urn:ogc:def:crs:EPSG::4326";
     if (
       supported &&
@@ -87,24 +89,29 @@ export function parseSevasSnapshot(
       numbers.length >= 4 &&
       numbers.length % 2 === 0
     ) {
-      for (let i = 0; i < numbers.length; i += 2) coordinates.push([numbers[i + 1]!, numbers[i]!]);
+      for (let i = 0; i < numbers.length; i += 2) {
+        const lat = numbers[i];
+        const lon = numbers[i + 1];
+        if (lat !== undefined && lon !== undefined) coordinates.push([lon, lat]);
+      }
     }
+    const firstCoord = coordinates[0];
     if (
       coordinates.length < 2 ||
+      !firstCoord ||
       coordinates.some(
         ([lon, lat]) =>
           !Number.isFinite(lon) ||
           !Number.isFinite(lat) ||
-          Math.abs(lon!) > 180 ||
-          Math.abs(lat!) > 90,
+          Math.abs(lon) > 180 ||
+          Math.abs(lat) > 90,
       ) ||
-      !coordinates.some((c) => c[0] !== coordinates[0]![0] || c[1] !== coordinates[0]![1])
+      !coordinates.some((c) => c[0] !== firstCoord[0] || c[1] !== firstCoord[1])
     ) {
       recordSkipped(src.id, "no_geometry", 1);
       report.records.push({ ...base, disposition: "unlocatable" });
       return;
     }
-    const sign = p["typ"];
     const classification =
       sign === "253"
         ? { kind: "restriction", type: "access", subtype: "truck_ban" }
@@ -116,11 +123,11 @@ export function parseSevasSnapshot(
             }
           : { kind: "restriction", type: "access" };
     const direction =
-      p["fahrtri"] === "0"
+      props["fahrtri"] === "0"
         ? "both"
-        : p["fahrtri"] === "1"
+        : props["fahrtri"] === "1"
           ? "positive"
-          : p["fahrtri"] === "2"
+          : props["fahrtri"] === "2"
             ? "negative"
             : "unknown";
     const event: RoadEvent = {
@@ -137,15 +144,15 @@ export function parseSevasSnapshot(
       status: "active",
       geometry: { type: "LineString", coordinates },
       directionRef: { basis: "geometry", value: direction },
-      headline: `SEVAS ${sign}${p["name"] ? `: ${p["name"]}` : ""}`,
-      roads: p["name"] ? [{ name: p["name"] }] : [],
+      headline: `SEVAS ${sign}${props["name"] ? `: ${props["name"]}` : ""}`,
+      roads: props["name"] ? [{ name: props["name"] }] : [],
       situation: {
         classification,
         externalIds: ["restrkn_id", "osm_id", "osm_vers"].flatMap((key) =>
-          p![key] ? [{ scheme: "provider", id: `${key}:${p![key]}`, authority: src.id }] : [],
+          props[key] ? [{ scheme: "provider", id: `${key}:${props[key]}`, authority: src.id }] : [],
         ),
       },
-      sourceRaw: p,
+      sourceRaw: props,
       origin: {
         kind: "feed",
         attribution: { provider: src.attribution, license: src.license, url: src.licenseUrl },
@@ -264,7 +271,7 @@ export function parseSevasSnapshot(
   parser.on("cdata", text);
   parser.on("closetag", (tag) => {
     if (field && stack.length === 4) {
-      p![field] = value.trim();
+      if (p) p[field] = value.trim();
       field = undefined;
     }
     if (member && stack.length === 3) finishRecord();
