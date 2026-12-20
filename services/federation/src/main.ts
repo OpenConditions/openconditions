@@ -7,6 +7,8 @@
 
 import {
   assertStoredCodesRegistered,
+  coreLog,
+  createManagedScheduler,
   resolveInstanceId,
   schemaWaitTimeoutMs,
   waitForInstanceId,
@@ -107,7 +109,7 @@ async function boot() {
     const { protocolVersion, protocolVersions } = settings.actor.capabilities;
     const offered = new Set([protocolVersion, ...(protocolVersions ?? [])]);
     if (!offered.has(FEDERATION_PROTOCOL_VERSION)) {
-      console.warn(
+      coreLog.warn(
         `[federation-api] the actor offers protocol ${[...offered].join(", ")}, ` +
           `not ${FEDERATION_PROTOCOL_VERSION}, the version this build speaks`,
       );
@@ -117,11 +119,11 @@ async function boot() {
   let waiting = false;
   const lock = await holdProcessLock(url, {
     onWait: () => {
-      if (!waiting) console.info("[federation-api] another federation process runs; waiting");
+      if (!waiting) coreLog.info("[federation-api] another federation process runs; waiting");
       waiting = true;
     },
     onLost: (reason) => {
-      console.error("[federation-api] lost the single-process lock; stopping:", reason);
+      coreLog.error("[federation-api] lost the single-process lock; stopping:", reason);
       process.exit(1);
     },
   });
@@ -134,16 +136,16 @@ async function boot() {
   await waitForSchemaVersion(sql, {
     timeoutMs: schemaWaitMs,
     onWait: (found, expected) =>
-      console.info(
+      coreLog.info(
         `[federation-api] waiting for the ingest service to migrate the database to ${expected.tag}: ${found}`,
       ),
   });
-  console.info("[federation-api] database schema is at this build's version");
+  coreLog.info("[federation-api] database schema is at this build's version");
   // An instance id other than the one the ingest service sealed stops the boot.
   await waitForInstanceId(sql, instanceId, {
     timeoutMs: schemaWaitMs,
     onWait: () =>
-      console.info("[federation-api] waiting for the ingest service to seal the instance id"),
+      coreLog.info("[federation-api] waiting for the ingest service to seal the instance id"),
   });
   await assertStoredCodesRegistered(sql, productionRegistry(), { sourceFormats: false });
 
@@ -154,20 +156,19 @@ async function boot() {
   // the journal regardless.
   await ensureJournalEpoch(sql, {
     now: new Date().toISOString(),
-    log: (line) => console.warn(`[federation-api] ${line}`),
+    log: (line) => coreLog.warn(`[federation-api] ${line}`),
   });
 
   // Journal seed: what a subscription wants of the records stored before it
   // (the capture journals only while one wants them), at boot and whenever a
   // peer subscribes or changes its filter. Single-flight; a request during a
   // run, or a source busy polling, has it run again.
-  // Set once the service closes, so background runs schedule no further work.
-  let closing = false;
+  // All periodic and retry timers are owned by one scheduler closed in `close()`.
+  const scheduler = createManagedScheduler();
   let seedRunning = false;
   let seedAgain = false;
-  let seedTimer: NodeJS.Timeout | undefined;
   const seed = async (): Promise<void> => {
-    if (closing) return;
+    if (scheduler.isClosed) return;
     if (seedRunning) {
       seedAgain = true;
       return;
@@ -175,22 +176,17 @@ async function boot() {
     seedRunning = true;
     try {
       do {
-        if (closing) break;
+        if (scheduler.isClosed) break;
         seedAgain = false;
         const { journalled, busy } = await seedFederation(sql);
-        if (journalled > 0) console.info(`[federation-api] journal seed: ${journalled} entries`);
-        if (busy.length > 0 && !closing) {
-          console.info(`[federation-api] journal seed: ${busy.join(", ")} busy, retried later`);
-          if (seedTimer) clearTimeout(seedTimer);
-          seedTimer = setTimeout(() => {
-            seedTimer = undefined;
-            void seed();
-          }, SEED_RETRY_MS);
-          seedTimer.unref();
+        if (journalled > 0) coreLog.info(`[federation-api] journal seed: ${journalled} entries`);
+        if (busy.length > 0 && !scheduler.isClosed) {
+          coreLog.info(`[federation-api] journal seed: ${busy.join(", ")} busy, retried later`);
+          scheduler.after("seed", SEED_RETRY_MS, seed, { unref: true });
         }
-      } while (seedAgain && !closing);
+      } while (seedAgain && !scheduler.isClosed);
     } catch (err) {
-      console.error("[federation-api] journal seed failed:", err);
+      coreLog.error("[federation-api] journal seed failed:", err);
     } finally {
       seedRunning = false;
     }
@@ -200,7 +196,6 @@ async function boot() {
   // one endorsed by the old so peers follow it. Once at boot, before the app
   // is built (which makes sure a key exists and so finds it current), so a
   // key created or rotated at boot is logged as on the timer.
-  let keyTimer: NodeJS.Timeout | undefined;
   if (settings.enabled) {
     // The ingest service seals the key check right after migrating; a key
     // other than the ingest service's stops the boot before an instance key
@@ -208,7 +203,7 @@ async function boot() {
     await waitForSecretsKeyCheck(sql, settings.secretsKey, {
       timeoutMs: schemaWaitMs,
       onWait: () =>
-        console.info("[federation-api] waiting for the ingest service to seal the key check"),
+        coreLog.info("[federation-api] waiting for the ingest service to seal the key check"),
     });
     await assertInstanceKeysOpen(sql, settings.secretsKey);
     const { instanceId: actorInstanceId } = settings.actor;
@@ -227,17 +222,17 @@ async function boot() {
           );
           const signing =
             kept.status === "rotated" ? `signing from ${signsFrom.toISOString()}` : "signing now";
-          console.info(
+          coreLog.info(
             `[federation-api] instance key ${kept.status}: ${kept.key.keyId}, valid until ` +
               `${kept.key.notAfter.toISOString()}, ${signing}`,
           );
         }
       } catch (err) {
-        console.error("[federation-api] instance key upkeep failed:", err);
+        coreLog.error("[federation-api] instance key upkeep failed:", err);
       }
     };
     await maintainKey();
-    keyTimer = setInterval(() => void maintainKey(), KEY_CYCLE_MS);
+    scheduler.every("key", KEY_CYCLE_MS, maintainKey);
   }
 
   // One per-peer limiter for what peers ask of this instance: their pushes to
@@ -250,7 +245,6 @@ async function boot() {
   // Webhook push cron: a latency optimization over pull. Egress is SSRF-guarded
   // (peerFetch), and a run only advances a subscription's cursor on a 2xx —
   // so a dropped push leaves the peer's pull catch-up gap-free.
-  let webhookTimer: NodeJS.Timeout | undefined;
   if (settings.enabled) {
     const partOf = `${settings.actor.baseUrl}/peer/outbox`;
     const egress = peerFetch(settings);
@@ -262,13 +256,10 @@ async function boot() {
     };
     // An inbox that asked to retry later is left alone that long.
     const backoff = new Map<string, number>();
-    // Single-flight: skip a tick while the previous cycle is still running, so a
-    // slow cycle can never overlap itself and regress a subscription's cursor or
-    // failure counter.
-    let cycleRunning = false;
+    // Single-flight via ManagedScheduler: skip a tick while the previous cycle
+    // is still running, so a slow cycle can never overlap itself and regress a
+    // subscription's cursor or failure counter.
     const runCycle = async () => {
-      if (cycleRunning) return;
-      cycleRunning = true;
       try {
         const signingKey = await loadSigningKey(sql, settings.secretsKey, new Date().toISOString());
         if (!signingKey) return;
@@ -281,19 +272,17 @@ async function boot() {
         });
         warnWithheld(pushed.withheld);
         for (const { subscriptionId, peerId, httpStatus } of pushed.disabled) {
-          console.warn(
+          coreLog.warn(
             `[federation-api] push to ${peerId} disabled after repeated failures ` +
               `(subscription ${subscriptionId}, last answer ${httpStatus ?? "none"}): ` +
               "it stays off until the peer mends its subscription; its pull still gets everything",
           );
         }
       } catch (err) {
-        console.error("[federation-api] webhook cycle failed:", err);
-      } finally {
-        cycleRunning = false;
+        coreLog.error("[federation-api] webhook cycle failed:", err);
       }
     };
-    webhookTimer = setInterval(() => void runCycle(), WEBHOOK_CYCLE_MS);
+    scheduler.every("webhook", WEBHOOK_CYCLE_MS, runCycle);
   }
 
   // Retention cron: trims the append-only outbox journal on the tier-bounded time
@@ -309,20 +298,20 @@ async function boot() {
     try {
       const { deleted, floorIso } = await pruneOutbox(sql, { now: new Date().toISOString() });
       if (deleted > 0) {
-        console.info(
+        coreLog.info(
           `[federation-api] outbox prune: deleted ${deleted} rows older than ${floorIso}`,
         );
       }
       // How far the transaction ids got, so the next boot can tell they went back.
       await advanceJournalSeenXid(sql);
     } catch (err) {
-      console.error("[federation-api] outbox prune failed:", err);
+      coreLog.error("[federation-api] outbox prune failed:", err);
     } finally {
       pruneRunning = false;
     }
   };
   void runPrune();
-  const pruneTimer = setInterval(() => void runPrune(), PRUNE_CYCLE_MS);
+  scheduler.every("prune", PRUNE_CYCLE_MS, runPrune);
 
   // Lease expiry: a subscription its peer stopped renewing is deleted, at boot
   // and hourly, so this instance stops journalling for a peer that went away.
@@ -334,29 +323,25 @@ async function boot() {
     try {
       const expired = await expireSubscriptions(sql, new Date().toISOString());
       for (const { id, peerId } of expired) {
-        console.info(`[federation-api] subscription ${id} of ${peerId} expired: not renewed`);
+        coreLog.info(`[federation-api] subscription ${id} of ${peerId} expired: not renewed`);
       }
     } catch (err) {
-      console.error("[federation-api] subscription expiry failed:", err);
+      coreLog.error("[federation-api] subscription expiry failed:", err);
     } finally {
       expiryRunning = false;
     }
   };
   void runExpiry();
-  const expiryTimer = setInterval(() => void runExpiry(), EXPIRY_CYCLE_MS);
+  scheduler.every("expiry", EXPIRY_CYCLE_MS, runExpiry);
 
   // Lag check: the journal's fence holds back every committed entry while an
   // older write transaction is open anywhere on the server. Warns while that
   // lasts longer than the convergence bound this instance advertises, naming
   // the session that holds it where this role may see it. Single-flight.
-  let lagTimer: NodeJS.Timeout | undefined;
   if (settings.enabled) {
     const boundSec = settings.actor.capabilities.convergenceBound;
     let watch: JournalLagWatch = { warnedAt: null };
-    let lagRunning = false;
     const checkLag = async () => {
-      if (lagRunning) return;
-      lagRunning = true;
       try {
         const nowIso = new Date().toISOString();
         const lag = await readJournalLag(sql, nowIso);
@@ -373,20 +358,18 @@ async function boot() {
                   : `, its transaction open ${Math.round(
                       (Date.parse(nowIso) - Date.parse(holder.xactStart)) / 1000,
                     )} s`);
-          console.warn(
+          coreLog.warn(
             `[federation-api] journal entries held back ${lag.lagSec} s, past the ` +
               `convergence bound of ${boundSec} s${held}`,
           );
         } else if (decided.notice === "recovered") {
-          console.info("[federation-api] journal lag back within the convergence bound");
+          coreLog.info("[federation-api] journal lag back within the convergence bound");
         }
       } catch (err) {
-        console.error("[federation-api] journal lag check failed:", err);
-      } finally {
-        lagRunning = false;
+        coreLog.error("[federation-api] journal lag check failed:", err);
       }
     };
-    lagTimer = setInterval(() => void checkLag(), LAG_CYCLE_MS);
+    scheduler.every("lag", LAG_CYCLE_MS, checkLag);
   }
 
   // Peer upkeep: what each pinned peer's actor document advertises, verified
@@ -397,8 +380,6 @@ async function boot() {
   // in which a peer could not be verified or a subscription not kept is tried
   // again after a minute, then after twice as long each time up to the hour,
   // so a peer that was down at boot is not left unverified for an hour.
-  let capabilitiesTimer: NodeJS.Timeout | undefined;
-  let registryTimer: NodeJS.Timeout | undefined;
   if (settings.enabled) {
     const egress = peerFetch(settings);
     let upkeepRunning = false;
@@ -419,7 +400,7 @@ async function boot() {
         );
         for (const { peer, capabilities, subscription, pullSubscription } of results) {
           if (!capabilities.ok) {
-            console.warn(
+            coreLog.warn(
               `[federation-api] capabilities of ${peer} not refreshed: ${capabilities.reason}`,
             );
           }
@@ -428,25 +409,21 @@ async function boot() {
             ["pull subscription", pullSubscription],
           ] as const) {
             if (outcome !== undefined && !outcome.ok) {
-              console.warn(`[federation-api] ${what} at ${peer} not kept: ${outcome.reason}`);
+              coreLog.warn(`[federation-api] ${what} at ${peer} not kept: ${outcome.reason}`);
             } else if (outcome?.ok && outcome.status !== "unchanged") {
-              console.info(`[federation-api] ${what} at ${peer} ${outcome.status}`);
+              coreLog.info(`[federation-api] ${what} at ${peer} ${outcome.status}`);
             }
           }
         }
       } catch (err) {
-        console.error("[federation-api] peer upkeep failed:", err);
+        coreLog.error("[federation-api] peer upkeep failed:", err);
       } finally {
         upkeepRunning = false;
         const next = complete ? CAPABILITIES_CYCLE_MS : upkeepRetryMs;
         upkeepRetryMs = complete
           ? UPKEEP_RETRY_MS
           : Math.min(upkeepRetryMs * 2, CAPABILITIES_CYCLE_MS);
-        if (capabilitiesTimer) clearTimeout(capabilitiesTimer);
-        if (!closing) {
-          capabilitiesTimer = setTimeout(() => void refreshAll(), next);
-          capabilitiesTimer.unref();
-        }
+        scheduler.after("capabilities", next, refreshAll, { unref: true });
       }
     };
     void refreshAll();
@@ -475,20 +452,20 @@ async function boot() {
             rootExpires !== undefined &&
             Date.parse(rootExpires) - Date.now() < REGISTRY_ROOT_WARN_DAYS * 86_400_000
           ) {
-            console.warn(
+            coreLog.warn(
               `[federation-api] registry: its trusted root expires ${rootExpires}; once it has, ` +
                 "no sync verifies until the registry publishes a newer root",
             );
           }
           if (added.length + removed.length + changed.length > 0) {
-            console.info(
+            coreLog.info(
               `[federation-api] registry: added ${added.join(", ") || "none"}, ` +
                 `removed ${removed.join(", ") || "none"}, changed ${changed.join(", ") || "none"}`,
             );
             void refreshAll();
           }
           if (storeError !== undefined) {
-            console.warn(
+            coreLog.warn(
               `[federation-api] registry: the verified peers could not be stored in ` +
                 `${discovery.file}, so a restart while the registry fails starts without them: ` +
                 storeError,
@@ -498,20 +475,20 @@ async function boot() {
           next = REGISTRY_RETRY_MS;
           const restored = await discovery.restore(new Date().toISOString());
           if (restored.status === "restored") {
-            console.warn(
+            coreLog.warn(
               `[federation-api] registry sync failed; the ${restored.peers} peers of the ` +
                 `verified sync of ${restored.syncedAt}, stored in ${restored.file}, stay:`,
               err,
             );
             if (restored.peers > 0) void refreshAll();
           } else if (restored.status === "absent") {
-            console.error(
+            coreLog.error(
               "[federation-api] registry sync failed, and no verified sync is stored: " +
                 "no peer of the registry is known until one succeeds:",
               err,
             );
           } else if (restored.status === "expired" || restored.status === "other-root") {
-            console.warn(
+            coreLog.warn(
               restored.status === "expired"
                 ? `[federation-api] the stored peers of the last verified sync in ${restored.file} ` +
                     `are older than the registry metadata allows (its targets metadata ` +
@@ -521,17 +498,17 @@ async function boot() {
                     "were verified under another registry root than the one configured: " +
                     "they are not taken back",
             );
-            console.error(
+            coreLog.error(
               "[federation-api] registry sync failed: no peer of the registry is known " +
                 "until one succeeds:",
               err,
             );
           } else if (restored.status === "unreadable") {
-            console.warn(
+            coreLog.warn(
               `[federation-api] the stored peers of the last verified sync in ${restored.file} ` +
                 `are ignored: ${restored.error}`,
             );
-            console.error(
+            coreLog.error(
               "[federation-api] registry sync failed: no peer of the registry is known " +
                 "until one succeeds:",
               err,
@@ -539,7 +516,7 @@ async function boot() {
           } else {
             const expired = discovery.expire(new Date().toISOString());
             if (expired !== undefined) {
-              console.error(
+              coreLog.error(
                 `[federation-api] registry sync failed, and the targets metadata its ` +
                   `${expired.peers} peers came from expired ${expired.expires}: they are no ` +
                   "longer trusted until a sync succeeds:",
@@ -547,7 +524,7 @@ async function boot() {
               );
               void refreshAll();
             } else {
-              console.error(
+              coreLog.error(
                 `[federation-api] registry sync failed; the ${peers.discovered().length} peers ` +
                   "of the last verified sync stay:",
                 err,
@@ -555,7 +532,7 @@ async function boot() {
             }
           }
         }
-        registryTimer = setTimeout(() => void syncRegistryNow(), next);
+        scheduler.after("registry", next, syncRegistryNow);
       };
       void syncRegistryNow();
     }
@@ -563,33 +540,27 @@ async function boot() {
 
   // A standalone mirror can maintain its own partitions. Under OpenMapX
   // the ingest service owns the table and handles partition upkeep.
-  let partitionTimer: NodeJS.Timeout | undefined;
   if (
     settings.enabled &&
     settings.peers.some((peer) => peer.pull !== undefined || peer.subscribe !== undefined) &&
     (await ownsObservationPartitions(sql))
   ) {
     const registry = productionRegistry();
-    let partitionsRunning = false;
     const keepPartitions = async () => {
-      if (partitionsRunning) return;
-      partitionsRunning = true;
       try {
         const { created, dropped } = await maintainObservationPartitions(sql, registry, new Date());
         if (created.length + dropped.length > 0) {
-          console.info(
+          coreLog.info(
             `[federation-api] observation partitions: ${created.length} created, ` +
               `${dropped.length} dropped`,
           );
         }
       } catch (err) {
-        console.error("[federation-api] observation partition upkeep failed:", err);
-      } finally {
-        partitionsRunning = false;
+        coreLog.error("[federation-api] observation partition upkeep failed:", err);
       }
     };
     await keepPartitions();
-    partitionTimer = setInterval(() => void keepPartitions(), PARTITION_CYCLE_MS);
+    scheduler.every("partition", PARTITION_CYCLE_MS, keepPartitions);
   }
 
   // Pull: each peer this instance pulls is read from its own cursor, so what
@@ -602,7 +573,6 @@ async function boot() {
   // here with the peer's state runs while one is due (after the peer's journal
   // started over, or a page said the cursor was beyond its window), in slices
   // as well, resuming where it stopped.
-  let pullTimer: NodeJS.Timeout | undefined;
   if (settings.enabled && settings.peers.some((peer) => peer.pull !== undefined)) {
     const egress = peerFetch(settings);
     // A peer's archive files are far larger and slower than its pages.
@@ -655,24 +625,24 @@ async function boot() {
             again = true;
           }
           if ("reset" in result && result.reset !== undefined) {
-            console.warn(
+            coreLog.warn(
               `[federation-api] pull of ${peer.instanceId}: the peer's journal started over ` +
                 `(${result.reset === "epoch" ? "a new epoch" : "the cursor is ahead of it"}); ` +
                 "reading it again from the start",
             );
           }
           if (result.error !== undefined) {
-            console.warn(`[federation-api] pull of ${peer.instanceId}: ${result.error}`);
+            coreLog.warn(`[federation-api] pull of ${peer.instanceId}: ${result.error}`);
           }
           if ("longAbsence" in result && result.longAbsence === true) {
-            console.info(
+            coreLog.info(
               `[federation-api] pull of ${peer.instanceId}: its first answer in over 30 days; ` +
                 "this instance's copies of its records are compared with its present state",
             );
           }
           if ("archive" in result && result.archive !== undefined) {
             const { accepted, stale, skipped } = result.archive;
-            console.info(
+            coreLog.info(
               `[federation-api] archive of ${peer.instanceId}: ${accepted} landed, ` +
                 `${stale} stale, ${skipped} skipped`,
             );
@@ -693,7 +663,7 @@ async function boot() {
           if (compared.status === "unsupported") {
             if ((unsupportedSaidAt.get(peer.instanceId) ?? 0) <= Date.now() - 86_400_000) {
               unsupportedSaidAt.set(peer.instanceId, Date.now());
-              console.warn(
+              coreLog.warn(
                 `[federation-api] reconcile of ${peer.instanceId} is due, but the peer speaks ` +
                   `protocol ${compared.protocolVersion ?? "unknown"}, before ` +
                   `${RECORD_STATE_PROTOCOL_VERSION}: its copies here stay as they are`,
@@ -713,7 +683,7 @@ async function boot() {
           }
           if (compared.status === "more" && compared.progressed) again = true;
           if (compared.status === "stopped" || compared.status === "failed") {
-            console.warn(`[federation-api] reconcile of ${peer.instanceId}: ${compared.error}`);
+            coreLog.warn(`[federation-api] reconcile of ${peer.instanceId}: ${compared.error}`);
           }
           if (compared.status === "stopped" && compared.retryAfterSec !== undefined) {
             retryAt.set(peer.instanceId, Date.now() + compared.retryAfterSec * 1000);
@@ -728,7 +698,7 @@ async function boot() {
               refused,
             } = reconciled.get(peer.instanceId) ?? compared.counts;
             reconciled.delete(peer.instanceId);
-            console.info(
+            coreLog.info(
               `[federation-api] reconcile of ${peer.instanceId}: ${n} compared, ` +
                 `${updated} updated, ${restored} restored, ${ended} ended, ${retired} retired, ` +
                 `${refused} refused`,
@@ -738,23 +708,13 @@ async function boot() {
       } finally {
         pullRunning = false;
       }
-      if (again && !closing) setImmediate(() => void pullAll());
+      if (again && !scheduler.isClosed) setImmediate(() => void pullAll());
     };
-    pullTimer = setInterval(() => void pullAll(), PULL_CYCLE_MS);
+    scheduler.every("pull", PULL_CYCLE_MS, pullAll);
   }
 
   const close = async () => {
-    closing = true;
-    if (seedTimer) clearTimeout(seedTimer);
-    if (webhookTimer) clearInterval(webhookTimer);
-    if (keyTimer) clearInterval(keyTimer);
-    if (capabilitiesTimer) clearTimeout(capabilitiesTimer);
-    if (registryTimer) clearTimeout(registryTimer);
-    if (pullTimer) clearInterval(pullTimer);
-    if (partitionTimer) clearInterval(partitionTimer);
-    if (lagTimer) clearInterval(lagTimer);
-    clearInterval(pruneTimer);
-    clearInterval(expiryTimer);
+    scheduler.close();
     await app.close();
     await sql.end();
     await lock.release();
@@ -763,10 +723,10 @@ async function boot() {
   process.on("SIGINT", close);
 
   await app.listen({ port: PORT, host: HOST });
-  console.info(`[federation-api] listening on ${HOST}:${PORT}`);
+  coreLog.info(`[federation-api] listening on ${HOST}:${PORT}`);
 }
 
 boot().catch((err) => {
-  console.error("[federation-api] fatal:", err);
+  coreLog.error("[federation-api] fatal:", err);
   process.exit(1);
 });

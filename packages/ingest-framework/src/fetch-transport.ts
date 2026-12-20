@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core";
 import type { Cell } from "./catalog/cells.js";
 import type { Env } from "./catalog/credentials.js";
 import { feedEndpoint, referencesCredential, resolveFeedTemplate } from "./catalog/templates.js";
@@ -382,7 +383,7 @@ export async function fetchFanout(
       } catch (err) {
         failures++;
         failed.add(url);
-        console.warn(
+        coreLog.warn(
           `[ingest] sub-feed fetch failed (${redact(redactUrl(url))}):`,
           redact(fetchErrorText(err)),
         );

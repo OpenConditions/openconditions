@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { borderDomain } from "@openconditions/border";
 import { camerasDomain } from "@openconditions/cameras";
 import { chargingDomain } from "@openconditions/charging";
+import { coreLog } from "@openconditions/core/server";
 import { fuelDomain } from "@openconditions/fuel";
 import { hazardsDomain } from "@openconditions/hazards";
 import {
@@ -52,7 +53,7 @@ export function loadIngestCatalog(env: NodeJS.ProcessEnv = process.env): Promise
   const remoteUrl = env["OPENCONDITIONS_FEEDS_REMOTE_URL"];
   const remoteEnabled = env["OPENCONDITIONS_FEEDS_REMOTE_ENABLED"] === "true";
   if (remoteEnabled && !remoteUrl) {
-    console.warn(
+    coreLog.warn(
       "[catalog] OPENCONDITIONS_FEEDS_REMOTE_ENABLED is true but OPENCONDITIONS_FEEDS_REMOTE_URL is not set; remote layer skipped",
     );
   }

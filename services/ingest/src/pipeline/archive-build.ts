@@ -3,7 +3,7 @@ import { createReadStream } from "node:fs";
 import { link, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { type QueryRunner, withPolledValidity } from "@openconditions/core";
-import { scanLatestObservations, scanRecords } from "@openconditions/core/server";
+import { coreLog, scanLatestObservations, scanRecords } from "@openconditions/core/server";
 import type { RecordClass, Registry } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
@@ -150,11 +150,11 @@ export async function pruneErasedArchives(sql: Sql, dir: string, now: string): P
         UPDATE conditions.archive_file SET sha256 = ${await sha256Of(file)}, bytes = ${size}
          WHERE file_name = ${name}`;
       removed += dropped;
-      console.info(`[archive] removed ${dropped} erased record(s) from ${file}`);
+      coreLog.info(`[archive] removed ${dropped} erased record(s) from ${file}`);
     } catch (err) {
       failed = true;
       await rm(temp, { force: true }).catch(() => {});
-      console.error(`[archive] failed to remove erased records from ${file}`, err);
+      coreLog.error(`[archive] failed to remove erased records from ${file}`, err);
     }
   }
   // An erasure is applied once every file is free of it; a file that failed
@@ -303,22 +303,22 @@ export async function buildDailyArchive(
     }
     await recordArchiveFiles(sql, result, nowIso);
     for (const cls of ARCHIVE_CLASSES) {
-      console.info(`[archive] wrote ${result[cls].path} (${result[cls].bytes} bytes)`);
+      coreLog.info(`[archive] wrote ${result[cls].path} (${result[cls].bytes} bytes)`);
     }
     try {
       await pruneOldNights(dir, deps.keepNights ?? archiveKeepNights());
     } catch (err) {
-      console.error(`[archive] failed to remove old nights from ${dir}`, err);
+      coreLog.error(`[archive] failed to remove old nights from ${dir}`, err);
     }
     try {
       await pruneErasedArchives(sql, dir, nowIso);
     } catch (err) {
-      console.error(`[archive] failed to remove erased records from ${dir}`, err);
+      coreLog.error(`[archive] failed to remove erased records from ${dir}`, err);
     }
     return result;
   } catch (err) {
     await Promise.all(temporary.map((t) => rm(t, { force: true }).catch(() => {})));
-    console.error(`[archive] failed to write the ${day} archive in ${dir}`, err);
+    coreLog.error(`[archive] failed to write the ${day} archive in ${dir}`, err);
     return null;
   }
 }

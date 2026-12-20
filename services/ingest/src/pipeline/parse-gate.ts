@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import type { FeedPayloads } from "@openconditions/ingest-framework";
 
 /**
@@ -27,7 +28,7 @@ export interface ParseGateOptions {
 }
 
 const logWait = (label: string, ms: number) => {
-  if (ms >= 1000) console.info(`[gate] ${label} waited ${Math.round(ms / 1000)}s for the gate`);
+  if (ms >= 1000) coreLog.info(`[gate] ${label} waited ${Math.round(ms / 1000)}s for the gate`);
 };
 
 export function createParseGate(

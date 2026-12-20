@@ -1,0 +1,9 @@
+engine biome(1.0)
+language js(typescript)
+
+or {
+  `setInterval($args)` => .,
+  `globalThis.setInterval($args)` => .
+} where {
+  register_diagnostic(span=$args, message="Avoid raw setInterval() in service modules — unmanaged intervals leak across graceful shutdowns and can overlap slow ticks. Use ManagedScheduler (`createManagedScheduler().every(...)`) from `@openconditions/core/server` instead.")
+}

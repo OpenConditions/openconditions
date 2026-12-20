@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core";
 import type { Env } from "./catalog/credentials.js";
 import { eachItemPath, resolveEachUrl } from "./catalog/templates.js";
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
@@ -110,7 +111,7 @@ async function fetchSlots(
           throw err;
         }
         failures++;
-        console.warn(
+        coreLog.warn(
           `[ingest] item fetch failed (${redact(redactUrl(url))}):`,
           redact(fetchErrorText(err)),
         );
@@ -312,7 +313,7 @@ async function fetchWalk(
       const copy = prior && { buffer: await heldBuffer(prior.body), url: listing.url };
       const message = `[ingest] listing matched no link (${redact(redactUrl(listing.url))})`;
       if (prior && copy && listedLinks(pattern, [copy]).length > 0) {
-        console.warn(`${message}: its kept copy stands in`);
+        coreLog.warn(`${message}: its kept copy stands in`);
         bodyFreshness = "held";
         read.push(copy);
         next.set(listing.url, prior);
@@ -321,7 +322,7 @@ async function fetchWalk(
       next.delete(listing.url);
       if (!tolerant)
         throw new Error(`a listing matched no link (${redact(redactUrl(listing.url))})`);
-      console.warn(message);
+      coreLog.warn(message);
       failures++;
       // A source listing was no request of the walk's.
       if (level === 0) total++;
@@ -417,7 +418,7 @@ export async function fetchEndpointEach(
   }
   const { items, refused } = eachItems(each, opts.eachSource);
   if (refused > 0) {
-    console.warn(`[ingest] ${feed.id}: ${role}: ${refused} items refused (not a plain path)`);
+    coreLog.warn(`[ingest] ${feed.id}: ${role}: ${refused} items refused (not a plain path)`);
   }
   const urls = items.map((item) => resolveEachUrl(feed, role, item, env, at));
   if (each.keepSec === undefined || feed.rawRetention === "none") {

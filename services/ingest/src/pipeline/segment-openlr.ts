@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import { encodeOpenlrLine } from "@openconditions/openlr";
 import type postgres from "postgres";
 
@@ -94,7 +95,7 @@ export async function encodeSegmentOpenlr(sql: Sql): Promise<{ encoded: number }
       updates.push({ segment_id: row.segment_id, openlr });
     } catch (err) {
       skipped++;
-      console.warn(`[ingest] segment-openlr: encode failed for ${row.segment_id}, skipping:`, err);
+      coreLog.warn(`[ingest] segment-openlr: encode failed for ${row.segment_id}, skipping:`, err);
     }
   }
 
@@ -107,7 +108,7 @@ export async function encodeSegmentOpenlr(sql: Sql): Promise<{ encoded: number }
   }
 
   if (skipped > 0) {
-    console.warn(
+    coreLog.warn(
       `[ingest] segment-openlr: skipped ${skipped} segment(s) with unencodable geometry`,
     );
   }

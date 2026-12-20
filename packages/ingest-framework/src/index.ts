@@ -1,3 +1,4 @@
+export { coreLog } from "@openconditions/core";
 export * from "./attribution.js";
 export * from "./auth.js";
 export * from "./catalog/cells.js";

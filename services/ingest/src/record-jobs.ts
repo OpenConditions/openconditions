@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
 import {
@@ -89,7 +90,7 @@ function singleFlight(name: string, run: () => Promise<void>): () => Promise<voi
     try {
       await run();
     } catch (err) {
-      console.error(`[records] ${name} failed`, err);
+      coreLog.error(`[records] ${name} failed`, err);
     } finally {
       running = false;
     }
@@ -132,7 +133,7 @@ export async function maintainPartitionsAtBoot(
       return;
     } catch (err) {
       if (!isLockTimeout(err) || attempt === BOOT_PARTITION_ATTEMPTS) throw err;
-      console.warn(`[records] partitions: a lock is held, trying again (${attempt})`);
+      coreLog.warn(`[records] partitions: a lock is held, trying again (${attempt})`);
       await pause(2_000 * attempt);
     }
   }
@@ -151,14 +152,14 @@ export async function maintainPartitionsHourly(
   try {
     const { created, dropped } = await maintainPartitions(sql, registry, now);
     if (created.length + dropped.length > 0) {
-      console.info(`[records] partitions +${created.length} -${dropped.length}`);
+      coreLog.info(`[records] partitions +${created.length} -${dropped.length}`);
     }
   } catch (err) {
     if (!isLockTimeout(err)) throw err;
-    console.warn("[records] partitions: a lock is held, left to the next run");
+    coreLog.warn("[records] partitions: a lock is held, left to the next run");
   }
   const analyzed = await analyzeClosedObservationPartitions(sql, { now });
-  if (analyzed.length > 0) console.info(`[records] analyzed ${analyzed.join(", ")}`);
+  if (analyzed.length > 0) coreLog.info(`[records] analyzed ${analyzed.join(", ")}`);
 }
 
 /**
@@ -207,7 +208,7 @@ export function startRecordJobs(
       historyDays,
     });
     if (result.evict.length + result.purged > 0) {
-      console.info(
+      coreLog.info(
         `[records] raw eviction: ${result.evict.length} evicted, ${result.purged} purged (rung ${result.rung})`,
       );
     }
@@ -235,7 +236,7 @@ export function startRecordJobs(
         period,
         now: at,
       });
-      if (rows > 0) console.info(`[records] ${period} rollup wrote ${rows} row(s)`);
+      if (rows > 0) coreLog.info(`[records] ${period} rollup wrote ${rows} row(s)`);
       if (period === "daily") {
         const pruned = await pruneRollups(maintenanceSql, {
           now: at,
@@ -244,7 +245,7 @@ export function startRecordJobs(
           registry: opts.registry,
         });
         if (pruned.retired > 0) {
-          console.info(
+          coreLog.info(
             `[records] pruned ${pruned.retired} rollup(s) of properties no longer rolled up`,
           );
         }
@@ -264,13 +265,13 @@ export function startRecordJobs(
       historyDays,
     });
     if (Object.values(counts).some((n) => n > 0)) {
-      console.info(`[records] sweep ${JSON.stringify(counts)}`);
+      coreLog.info(`[records] sweep ${JSON.stringify(counts)}`);
     }
     const revisions = await pruneRevisions(maintenanceSql, {
       now: now().toISOString(),
       historyDays,
     });
-    if (revisions > 0) console.info(`[records] pruned ${revisions} revision(s)`);
+    if (revisions > 0) coreLog.info(`[records] pruned ${revisions} revision(s)`);
   });
   jobs.push(new Cron(RECORD_SWEEP_CRON, { catch: true }, sweep));
 
@@ -281,7 +282,7 @@ export function startRecordJobs(
   );
   const fusionFlips = singleFlight("fusion freshness", async () => {
     const flipped = await flips();
-    if (flipped > 0) console.info(`[records] refreshed the fusions of ${flipped} source(s)`);
+    if (flipped > 0) coreLog.info(`[records] refreshed the fusions of ${flipped} source(s)`);
   });
   jobs.push(new Cron(FUSION_FLIP_CRON, { catch: true }, fusionFlips));
 

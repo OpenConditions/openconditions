@@ -1,6 +1,6 @@
 import { access, readdir, rm } from "node:fs/promises";
 import { join, sep } from "node:path";
-import type { RawTier } from "@openconditions/core/server";
+import { coreLog, type RawTier } from "@openconditions/core/server";
 import type postgres from "postgres";
 import { claimFeedsFor } from "../claims.js";
 
@@ -322,7 +322,7 @@ export async function evictRawPayloads(
     if (done) evicted.push(r);
   }
   if (plan.hotEvicted.length > 0) {
-    console.warn(
+    coreLog.warn(
       `[raw] over the cap: hot-window payloads evicted for ${plan.hotEvicted.join(", ")}`,
     );
     await sql`

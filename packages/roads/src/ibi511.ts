@@ -1,4 +1,4 @@
-import { toIsoTimestamp, validityBound } from "@openconditions/core";
+import { coreLog, toIsoTimestamp, validityBound } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework";
 import { IBI511, ibi511Classification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
@@ -226,7 +226,7 @@ export function parseIbi511(input: string | Buffer | unknown, src: SourceDescrip
   });
 
   if (skippedNoGeometry > 0) {
-    console.debug(
+    coreLog.debug(
       `[ibi511] ${src.id}: skipped ${skippedNoGeometry} record(s) with no usable geometry`,
     );
     recordSkipped(src.id, "no_geometry", skippedNoGeometry);
@@ -407,7 +407,7 @@ export function parseIbi511Conditions(
   });
 
   if (skippedNoGeometry > 0) {
-    console.debug(
+    coreLog.debug(
       `[ibi511] ${src.id}: skipped ${skippedNoGeometry} record(s) with no usable geometry`,
     );
     recordSkipped(src.id, "no_geometry", skippedNoGeometry);

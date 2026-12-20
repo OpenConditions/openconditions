@@ -5,6 +5,7 @@
  * serves or pushes journal pages, so the operator learns of it without a line
  * per page.
  */
+import { coreLog } from "@openconditions/core/server";
 import type { WithheldEntry } from "@openconditions/federation";
 
 const warned = new Set<string>();
@@ -12,7 +13,7 @@ const warned = new Set<string>();
 /** Warns of each withheld record not warned of before in this process. */
 export function warnWithheld(
   withheld: readonly WithheldEntry[],
-  warn: (line: string) => void = console.warn,
+  warn: (line: string) => void = coreLog.warn,
 ): void {
   for (const { recordClass, recordId, bytes } of withheld) {
     if (warned.has(recordId)) continue;

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import type { SecretsKey } from "@openconditions/core/server";
+import { coreLog, type SecretsKey } from "@openconditions/core/server";
 import {
   type Catalog,
   type CatalogFeed,
@@ -85,7 +85,7 @@ export function createBindingDrain(
       try {
         await drain();
       } catch (err) {
-        console.warn("[scheduler] binding queue drain failed", err);
+        coreLog.warn("[scheduler] binding queue drain failed", err);
       }
     } while (again && !stopped);
     running = false;
@@ -126,7 +126,7 @@ export async function runFeedOnce(
       // failures, returning {count:0, error} instead of throwing — record
       // those as errors too, or a down feed would look like a quiet success.
       const message = feedErrorMessage(src, result.error, deps.env);
-      console.error(`[scheduler] ${src.id}: ${message}`);
+      coreLog.error(`[scheduler] ${src.id}: ${message}`);
       statusStore.recordError(src.id, now(), message);
     } else {
       statusStore.recordSuccess(src.id, now(), result.count, result.durationMs, result.skipped);
@@ -135,7 +135,7 @@ export async function runFeedOnce(
     o.bindingDrain?.request();
   } catch (err) {
     const message = feedErrorMessage(src, err, deps.env);
-    console.error(`[scheduler] ${src.id}: ${message}`);
+    coreLog.error(`[scheduler] ${src.id}: ${message}`);
     statusStore.recordError(src.id, now(), message);
   }
 }
@@ -318,7 +318,7 @@ export function scheduleCatchUp(
   if (delayMs >= feed.cadenceSec * 1000) return undefined;
   const next = job.nextRun(new Date(nowMs));
   if (next !== null && next.getTime() <= nowMs + delayMs) return undefined;
-  console.info(
+  coreLog.info(
     `[scheduler] ${feed.id}: scheduling startup catch-up in ${Math.round(delayMs / 1000)}s`,
   );
   const timer = setTimeout(() => {
@@ -382,7 +382,7 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
   if (feed.format === "pun" && feed.disabled) return undefined;
   const missing = missingCredentials(feed, env);
   if (missing.length > 0) {
-    console.warn(
+    coreLog.warn(
       `[scheduler] ${feed.domain}/${feed.id}: skipped — set ${missing.join(", ")} to enable`,
     );
     void upsertSourceStatus(sql, feed.id, {
@@ -391,7 +391,7 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
       attemptAt: new Date().toISOString(),
       networkValidated: false,
       error: `missing required configuration: ${missing.join(", ")}`,
-    }).catch((err) => console.error(`[scheduler] ${feed.id}: status write failed`, err));
+    }).catch((err) => coreLog.error(`[scheduler] ${feed.id}: status write failed`, err));
     return undefined;
   }
 
@@ -406,13 +406,13 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
   let running = false;
   const job = new Cron(cronExpr, { catch: true }, async () => {
     if (running) {
-      console.debug(`[scheduler] ${feed.id}: skipping (previous run still active)`);
+      coreLog.debug(`[scheduler] ${feed.id}: skipping (previous run still active)`);
       void upsertSourceStatus(sql, feed.id, {
         freshnessWindowSec: feed.freshnessWindowSec,
         outcome: "skipped_overlap",
         attemptAt: new Date().toISOString(),
         networkValidated: false,
-      }).catch((err) => console.error(`[scheduler] ${feed.id}: overlap status failed`, err));
+      }).catch((err) => coreLog.error(`[scheduler] ${feed.id}: overlap status failed`, err));
       return;
     }
     running = true;
@@ -436,13 +436,13 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
     } finally {
       if (cachePath && deps.roles && deps.fetchState) {
         await saveAcquisitionCache(cachePath, cacheConfig, deps.roles, deps.fetchState).catch(
-          (error) => console.error(`[scheduler] ${feed.id}: cache write failed`, error),
+          (error) => coreLog.error(`[scheduler] ${feed.id}: cache write failed`, error),
         );
       }
       running = false;
     }
   });
-  console.info(
+  coreLog.info(
     `[scheduler] registered ${feed.domain}/${feed.id} every ${feed.cadenceSec}s (${cronExpr})`,
   );
   return job;
@@ -572,7 +572,7 @@ export function startScheduler(
           if (cancel) cancelCatchUps.push(cancel);
         }
       })
-      .catch((err: unknown) => console.warn("[scheduler] startup catch-up check failed", err));
+      .catch((err: unknown) => coreLog.warn("[scheduler] startup catch-up check failed", err));
   }
 
   if (!opts.primary) return stop;
@@ -592,12 +592,12 @@ export function startScheduler(
     try {
       await refreshSegmentSpeed(sql, () => new Date().toISOString());
     } catch (err) {
-      console.error("[scheduler] segment-speed refresh failed", err);
+      coreLog.error("[scheduler] segment-speed refresh failed", err);
     } finally {
       refreshingSegments = false;
     }
   });
-  console.info(`[scheduler] registered segment-speed refresh (${SEGMENT_SPEED_CRON})`);
+  coreLog.info(`[scheduler] registered segment-speed refresh (${SEGMENT_SPEED_CRON})`);
   jobs.push(segmentSpeedJob);
 
   // Poll history is independent of publishing a source's records. Keep each
@@ -608,9 +608,9 @@ export function startScheduler(
     pruningPollHistory = true;
     try {
       const { deleted } = await pruneSourcePollAttempts(maintenanceSql);
-      if (deleted > 0) console.info(`[scheduler] pruned ${deleted} old source-poll attempt(s)`);
+      if (deleted > 0) coreLog.info(`[scheduler] pruned ${deleted} old source-poll attempt(s)`);
     } catch (err) {
-      console.error("[scheduler] source-poll retention failed", err);
+      coreLog.error("[scheduler] source-poll retention failed", err);
     } finally {
       pruningPollHistory = false;
     }
@@ -629,10 +629,10 @@ export function startScheduler(
           now: () => new Date(),
           batchCap: 200,
         });
-        console.info(`[scheduler] fintraffic native baselines: ${updated} updated`);
+        coreLog.info(`[scheduler] fintraffic native baselines: ${updated} updated`);
       }
       const { upserted } = await deriveBaselines(maintenanceSql);
-      console.info(`[scheduler] baselines: upserted ${upserted}`);
+      coreLog.info(`[scheduler] baselines: upserted ${upserted}`);
 
       // Fills sensors that still lack any baseline (native/derived always win —
       // this only runs after both, so it never clobbers a better method).
@@ -642,14 +642,14 @@ export function startScheduler(
         batchCap: 200,
         overpassUrl,
       });
-      console.info(`[scheduler] osm-maxspeed fallback: ${osm.updated} baseline(s)`);
+      coreLog.info(`[scheduler] osm-maxspeed fallback: ${osm.updated} baseline(s)`);
     } catch (err) {
-      console.error("[scheduler] baseline derivation failed", err);
+      coreLog.error("[scheduler] baseline derivation failed", err);
     } finally {
       derivingBaselines = false;
     }
   });
-  console.info(`[scheduler] registered nightly baseline derivation (${BASELINE_CRON})`);
+  coreLog.info(`[scheduler] registered nightly baseline derivation (${BASELINE_CRON})`);
   jobs.push(baselineJob);
 
   const archiveCron = pickCronExpression(process.env, "ARCHIVE_CRON", ARCHIVE_CRON);
@@ -663,15 +663,15 @@ export function startScheduler(
         // this guard covers a read/serialize failure so it never crashes cron.
         await buildDailyArchive(maintenanceSql);
       } catch (err) {
-        console.error("[scheduler] archive build failed", err);
+        coreLog.error("[scheduler] archive build failed", err);
       } finally {
         buildingArchive = false;
       }
     });
-    console.info(`[scheduler] registered nightly static-archive build (${archiveCron})`);
+    coreLog.info(`[scheduler] registered nightly static-archive build (${archiveCron})`);
     jobs.push(archiveJob);
   } else {
-    console.info("[scheduler] nightly static-archive build disabled (ARCHIVE_CRON=off)");
+    coreLog.info("[scheduler] nightly static-archive build disabled (ARCHIVE_CRON=off)");
   }
 
   const segmentProfileCron = pickCronExpression(
@@ -688,19 +688,19 @@ export function startScheduler(
         const { upserted } = await deriveSegmentProfiles(maintenanceSql, () =>
           new Date().toISOString(),
         );
-        console.info(`[scheduler] segment profiles: upserted ${upserted}`);
+        coreLog.info(`[scheduler] segment profiles: upserted ${upserted}`);
       } catch (err) {
-        console.error("[scheduler] segment profile derivation failed", err);
+        coreLog.error("[scheduler] segment profile derivation failed", err);
       } finally {
         derivingProfiles = false;
       }
     });
-    console.info(
+    coreLog.info(
       `[scheduler] registered weekly segment profile derivation (${segmentProfileCron})`,
     );
     jobs.push(segmentProfileJob);
   } else {
-    console.info(
+    coreLog.info(
       "[scheduler] weekly segment profile derivation disabled (SEGMENT_PROFILE_CRON=off)",
     );
   }
@@ -717,20 +717,20 @@ export function startScheduler(
           now: () => new Date().toISOString(),
           overpassUrl,
         });
-        console.info(
+        coreLog.info(
           `[scheduler] segment rebuild: imported ${counts.imported}, built ${counts.built}, ` +
             `encoded ${counts.encoded}, matched ${counts.matched}, rebound ${counts.rebound}`,
         );
       } catch (err) {
-        console.error("[scheduler] segment rebuild failed", err);
+        coreLog.error("[scheduler] segment rebuild failed", err);
       } finally {
         rebuildingSegments = false;
       }
     });
-    console.info(`[scheduler] registered weekly segment rebuild (${segmentCron})`);
+    coreLog.info(`[scheduler] registered weekly segment rebuild (${segmentCron})`);
     jobs.push(segmentJob);
   } else {
-    console.info("[scheduler] weekly segment rebuild disabled (SEGMENT_REBUILD_CRON=off)");
+    coreLog.info("[scheduler] weekly segment rebuild disabled (SEGMENT_REBUILD_CRON=off)");
   }
 
   // Bind whatever is unbound or was bound by another resolver version (a new
@@ -739,9 +739,9 @@ export function startScheduler(
   // start are not blocked, and a failure here is never fatal.
   void rebindOnBoot(sql, { now: () => new Date().toISOString() })
     .then((r) => {
-      if (r.rebound > 0) console.info(`[scheduler] startup rebind: ${r.rebound} bindings`);
+      if (r.rebound > 0) coreLog.info(`[scheduler] startup rebind: ${r.rebound} bindings`);
     })
-    .catch((err: unknown) => console.warn("[scheduler] startup rebind failed", err));
+    .catch((err: unknown) => coreLog.warn("[scheduler] startup rebind failed", err));
 
   return stop;
 }

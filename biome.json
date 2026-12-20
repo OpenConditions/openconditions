@@ -110,7 +110,48 @@
       }
     },
     {
-      "includes": ["**/__tests__/**", "**/*.test.ts", "**/*.integration.ts"],
+      "includes": [
+        "packages/*/src/**",
+        "services/*/src/**",
+        "integrations/*/src/**",
+        "!packages/test-database/**",
+        "!**/__tests__/**",
+        "!**/*.test.ts",
+        "!**/*.test.tsx",
+        "!**/*.integration.ts"
+      ],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noConsole": "error"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "services/*/src/**",
+        "!**/__tests__/**",
+        "!**/*.test.ts",
+        "!**/*.integration.ts"
+      ],
+      "plugins": ["./scripts/biome-plugins/noRawServiceInterval.grit"]
+    },
+    {
+      "includes": ["integrations/**/*.tsx", "!**/__tests__/**", "!**/*.test.tsx"],
+      "linter": {
+        "domains": {
+          "react": "recommended"
+        },
+        "rules": {
+          "style": {
+            "noJsxLiterals": "error"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["**/__tests__/**", "**/*.test.ts", "**/*.test.tsx", "**/*.integration.ts"],
       "linter": {
         "rules": {
           "style": {

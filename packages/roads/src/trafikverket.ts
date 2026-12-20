@@ -1,4 +1,4 @@
-import { toIsoTimestamp, validityBound } from "@openconditions/core";
+import { coreLog, toIsoTimestamp, validityBound } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework";
 import { TRAFIKVERKET_SITUATIONS, trafikverketClassification } from "@openconditions/model-roads";
 import type { Geometry, Position } from "geojson";
@@ -320,7 +320,7 @@ export function parseTrafikverket(
   }
 
   if (skippedNoGeometry > 0) {
-    console.debug(
+    coreLog.debug(
       `[trafikverket] ${src.id}: skipped ${skippedNoGeometry} record(s) with no usable geometry`,
     );
     recordSkipped(src.id, "no_geometry", skippedNoGeometry);

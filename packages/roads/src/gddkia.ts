@@ -1,4 +1,4 @@
-import { toIsoTimestamp } from "@openconditions/core";
+import { coreLog, toIsoTimestamp } from "@openconditions/core";
 import {
   getXmlChild,
   getXmlChildren,
@@ -154,7 +154,7 @@ export function parseGddkia(input: string | Buffer, src: SourceDescriptor): Road
   }
 
   if (skippedNoGeometry > 0) {
-    console.debug(
+    coreLog.debug(
       `[gddkia] ${src.id}: skipped ${skippedNoGeometry} record(s) with no usable geometry`,
     );
     recordSkipped(src.id, "no_geometry", skippedNoGeometry);

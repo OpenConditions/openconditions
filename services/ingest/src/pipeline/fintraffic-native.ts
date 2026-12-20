@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import { type CatalogFeed, resolveEndpointUrls } from "@openconditions/ingest-framework";
 import { parseFintrafficSensorConstants, parseFintrafficStations } from "@openconditions/roads";
 import type postgres from "postgres";
@@ -111,7 +112,7 @@ export async function updateFintrafficNativeBaselines(
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     stationIds = [...parseFintrafficStations(await res.text()).keys()];
   } catch (err) {
-    console.warn(`[ingest] fintraffic native: station list failed:`, err);
+    coreLog.warn(`[ingest] fintraffic native: station list failed:`, err);
     return { updated: 0 };
   }
 
@@ -120,7 +121,7 @@ export async function updateFintrafficNativeBaselines(
     const oldestComputedAt = await loadStationPriority(sql, feed.id);
     orderedStationIds = orderStationsByPriority(stationIds, oldestComputedAt);
   } catch (err) {
-    console.warn(
+    coreLog.warn(
       `[ingest] fintraffic native: priority lookup failed, falling back to registry order:`,
       err,
     );
@@ -145,7 +146,7 @@ export async function updateFintrafficNativeBaselines(
         updated += 1;
       }
     } catch (err) {
-      console.warn(`[ingest] fintraffic native: station ${stationId} failed:`, err);
+      coreLog.warn(`[ingest] fintraffic native: station ${stationId} failed:`, err);
     }
   }
   return { updated };

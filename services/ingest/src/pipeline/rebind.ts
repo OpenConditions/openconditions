@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import { RESOLVER_VERSION } from "@openconditions/roads";
 import type postgres from "postgres";
 import { bindOptionsFromEnv, bindRecords } from "./bind-records.js";
@@ -46,7 +47,7 @@ async function bindIds(sql: Sql, ids: string[], deps: RebindDeps, force: boolean
     const r = await bindRecords(sql, slice, deps);
     rebound += r.attempted;
     if (r.writeErrors > 0) {
-      console.warn(
+      coreLog.warn(
         `[rebind] ${r.writeErrors} of ${r.attempted} bindings could not be written; ` +
           `those situations keep their previous binding until the next pass`,
       );

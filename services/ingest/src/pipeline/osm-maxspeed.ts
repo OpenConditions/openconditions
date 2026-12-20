@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import { fetchOverpass } from "@openconditions/ingest-framework";
 import { parseMaxspeedKph } from "@openconditions/roads";
 import type postgres from "postgres";
@@ -53,7 +54,7 @@ export async function resolveOsmMaxspeed(
       ORDER BY l.subject_key, h.hour_utc DESC
       LIMIT ${deps.batchCap}`;
   } catch (err) {
-    console.warn("[ingest] osm-maxspeed: target query failed:", err);
+    coreLog.warn("[ingest] osm-maxspeed: target query failed:", err);
     return { updated: 0 };
   }
 
@@ -78,7 +79,7 @@ export async function resolveOsmMaxspeed(
         DO UPDATE SET free_flow_kph = EXCLUDED.free_flow_kph, computed_at = EXCLUDED.computed_at`;
       updated += 1;
     } catch (err) {
-      console.warn(`[ingest] osm-maxspeed: site ${t.subject_key} failed:`, err);
+      coreLog.warn(`[ingest] osm-maxspeed: site ${t.subject_key} failed:`, err);
     }
   }
   return { updated };

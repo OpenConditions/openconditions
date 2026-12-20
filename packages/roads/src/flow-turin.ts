@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core";
 import {
   getXmlChild,
   getXmlChildren,
@@ -101,7 +102,7 @@ export function parseTurinFlow(
         ...(name ? { name, nameLang: "it" } : {}),
       });
     } catch (err) {
-      console.warn("[turin-flow] skipped malformed FDT_data:", err);
+      coreLog.warn("[turin-flow] skipped malformed FDT_data:", err);
       recordSkipped(src.id, "malformed");
     }
   }

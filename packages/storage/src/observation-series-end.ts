@@ -1,4 +1,4 @@
-import { seriesKeyOf } from "@openconditions/core";
+import { coreLog, seriesKeyOf } from "@openconditions/core";
 import { contentHash } from "@openconditions/model";
 import { type Sql, updateRows } from "./bulk.js";
 import { type EndedSeries, keyString, type Rec } from "./observation-rows.js";
@@ -66,13 +66,13 @@ export async function endUnstatedSeries(
       now: ctx.now,
     });
     if (!shrink.confirmed) {
-      console.warn(
+      coreLog.warn(
         `[ingest] ${sourceId}: the poll states ${stating} of ${held.length} readings in effect; ` +
           `none is ended (${shrink.polls} such poll(s) since ${shrink.since})`,
       );
       return { ended: [], withheld: ending.length };
     }
-    console.warn(
+    coreLog.warn(
       `[ingest] ${sourceId}: ${shrink.polls} complete polls since ${shrink.since} state ` +
         `${stating} of ${held.length} readings in effect; the other ${ending.length} end`,
     );

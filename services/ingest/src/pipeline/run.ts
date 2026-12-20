@@ -1,5 +1,5 @@
 import { deserialize, serialize } from "node:v8";
-import type { RawTier } from "@openconditions/core/server";
+import { coreLog, type RawTier } from "@openconditions/core/server";
 import type {
   CatalogFeed,
   ParseContext,
@@ -199,7 +199,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
         attemptId: attempt.id,
         error: feedErrorMessage(src, err, deps.env),
       }).catch((closeErr) =>
-        console.error(
+        coreLog.error(
           `[ingest] ${src.id}: could not close poll attempt ${attempt.id}`,
           feedErrorMessage(src, closeErr, deps.env),
         ),
@@ -292,7 +292,7 @@ async function runAttempt(
     // not the format requires the table. Treat it like a fetch failure: skip
     // the write and preserve the last good publication.
     const error = `${role} (${endpoint.decoder}) cold failure — no geometry map built`;
-    console.warn(`[ingest] ${src.id}: ${error} — skipping the write, preserving last-good`);
+    coreLog.warn(`[ingest] ${src.id}: ${error} — skipping the write, preserving last-good`);
     await recordStatus({ freshnessWindowSec: src.freshnessWindowSec, outcome: "error", error });
     return { count: 0, durationMs: Date.now() - start, error };
   }
@@ -354,7 +354,7 @@ async function runAttempt(
       steps.lap("stream");
     } catch (err) {
       const error = feedErrorMessage(src, err, env);
-      console.error(`[ingest] stream failed for source ${src.id}:`, error);
+      coreLog.error(`[ingest] stream failed for source ${src.id}:`, error);
       await recordStatus({
         freshnessWindowSec: src.freshnessWindowSec,
         outcome: "error",

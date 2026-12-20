@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { GeoJsonGeometry } from "@openconditions/core";
+import { coreLog, type GeoJsonGeometry } from "@openconditions/core";
 import {
   BIND_DEFAULTS,
   type BindInput,
@@ -541,7 +541,7 @@ export async function bindRecords(
       try {
         r = t.precise ? await resolveOnce(t) : failure("unresolved", "location_not_exact");
       } catch (err) {
-        console.warn(`[bind] ${t.input.id}: resolver error`, err);
+        coreLog.warn(`[bind] ${t.input.id}: resolver error`, err);
         r = failure("unresolved", "resolver_error");
       }
       if (r.reason === "resolver_error") retry.add(t.recordId);
@@ -555,7 +555,7 @@ export async function bindRecords(
         // One target's write must not take the whole pass down with it: a
         // concurrent binder or a transient database error leaves it on its old
         // binding, to be redone on the next run.
-        console.warn(`[bind] ${t.input.id}: write error`, err);
+        coreLog.warn(`[bind] ${t.input.id}: write error`, err);
         result.writeErrors++;
         unfinished.add(t.recordId);
         continue;

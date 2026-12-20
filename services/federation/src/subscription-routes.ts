@@ -20,6 +20,7 @@
  * check is independent of proxies/loopback test sockets.
  */
 
+import { createManagedScheduler } from "@openconditions/core/server";
 import {
   type CreateSubscriptionInput,
   createSubscription,
@@ -303,19 +304,19 @@ export function registerSubscriptionRoutes(
     );
 
     await pump.tick(); // initial snapshot from the start cursor
-    const poll = setInterval(() => void pump.tick(), STREAM_POLL_MS);
+    const scheduler = createManagedScheduler();
+    scheduler.every("poll", STREAM_POLL_MS, () => pump.tick());
     // The heartbeat stands down while paused or while the socket already needs a
     // drain, so an idle journal + a stalled peer cannot buffer pings unboundedly
     // (the exact backpressure class the pump guards for data frames).
-    const heartbeat = setInterval(() => {
+    scheduler.every("heartbeat", STREAM_POLL_MS, () => {
       if (!pump.isPaused && !reply.raw.writableNeedDrain) {
         reply.raw.write(`: ping ${pump.currentCursor}\n\n`);
       }
-    }, STREAM_POLL_MS);
+    });
     req.raw.on("close", () => {
       pump.stop();
-      clearInterval(poll);
-      clearInterval(heartbeat);
+      scheduler.close();
     });
     return reply;
   });

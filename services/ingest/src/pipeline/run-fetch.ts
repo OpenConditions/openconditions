@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import type {
   CatalogFeed,
   Env,
@@ -191,7 +192,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     if (failedUrls.length > 0) {
       const note = `${failedUrls.length}/${asked.size} URLs failed, ${failedUrls.length - gone} held answers stood in, ${gone} left out`;
       warnings.push(`${role}: ${note}`);
-      console.warn(`[ingest] ${src.id}: ${role}: ${note}`, { feed: src.id, role });
+      coreLog.warn(`[ingest] ${src.id}: ${role}: ${note}`, { feed: src.id, role });
     }
     return out;
   };
@@ -200,7 +201,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     warnings.push(`${role}: ${reason} (held payload used)`);
     if (deps.roles && !deps.roles.failing[role]) {
       deps.roles.failing[role] = true;
-      console.warn(`[ingest] ${src.id}: ${role} failed, using its held payload: ${reason}`, {
+      coreLog.warn(`[ingest] ${src.id}: ${role} failed, using its held payload: ${reason}`, {
         feed: src.id,
         role,
       });
@@ -294,7 +295,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         if (format.endpoints[role]?.required !== false) throw err;
         leftOut = true;
         warnings.push(`${role}: ${reason} (left out)`);
-        console.warn(`[ingest] ${src.id}: optional ${role} failed, left out: ${reason}`, {
+        coreLog.warn(`[ingest] ${src.id}: optional ${role} failed, left out: ${reason}`, {
           feed: src.id,
           role,
         });
@@ -336,7 +337,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       if (result.status === "partial" && eachPartial) {
         const { failed: failedCount, total } = result.partitions;
         warnings.push(`${role}: ${failedCount}/${total} items failed (left out)`);
-        console.warn(
+        coreLog.warn(
           `[ingest] ${src.id}: ${role}: ${failedCount}/${total} items failed, left out`,
           { feed: src.id, role },
         );
@@ -388,7 +389,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       if (result.status === "partial" && !eachPartial && !completed) {
         const { failed: failedCount, total } = result.partitions;
         const error = `partial snapshot: ${failedCount}/${total} partitions failed — preserving last-good publication`;
-        console.warn(`[ingest] ${src.id}: ${error}`);
+        coreLog.warn(`[ingest] ${src.id}: ${error}`);
         await recordStatus({
           freshnessWindowSec: src.freshnessWindowSec,
           outcome: "partial",

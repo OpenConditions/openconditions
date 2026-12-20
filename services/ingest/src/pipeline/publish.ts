@@ -1,5 +1,5 @@
 import { seriesKeyOf } from "@openconditions/core";
-import { resolveInstanceId } from "@openconditions/core/server";
+import { coreLog, resolveInstanceId } from "@openconditions/core/server";
 import type {
   CatalogFeed,
   FeedPayloads,
@@ -835,7 +835,7 @@ export function changedSituations(summary: WriteSummary): string[] {
 /** Logs the drafts a write rejected, with their first issues, so a parser defect is visible. */
 export function logRejections(sourceId: string, summary: WriteSummary): void {
   for (const r of summary.rejected.slice(0, 5)) {
-    console.warn(
+    coreLog.warn(
       `[ingest] ${sourceId}: rejected ${r.class} ${r.id ?? "(no id)"}: ` +
         r.issues
           .slice(0, 3)
@@ -844,6 +844,6 @@ export function logRejections(sourceId: string, summary: WriteSummary): void {
     );
   }
   if (summary.rejected.length > 5) {
-    console.warn(`[ingest] ${sourceId}: … and ${summary.rejected.length - 5} more rejected`);
+    coreLog.warn(`[ingest] ${sourceId}: … and ${summary.rejected.length - 5} more rejected`);
   }
 }

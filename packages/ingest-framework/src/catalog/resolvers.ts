@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
 import { type FileHandle, lstat, open } from "node:fs/promises";
+import { coreLog } from "@openconditions/core";
 import { guardedFetch } from "../egress.js";
 import type { IngestDomain } from "./domain.js";
 import { deriveFeedId } from "./ids.js";
@@ -233,7 +234,7 @@ export async function resolveWithSnapshot(
     try {
       await refreshSnapshotFile(resolver.snapshotPath, children);
     } catch (writeErr) {
-      console.warn(
+      coreLog.warn(
         `[catalog] ${resolver.id}: could not refresh snapshot ${resolver.snapshotPath}:`,
         writeErr instanceof Error ? writeErr.message : writeErr,
       );
@@ -242,12 +243,12 @@ export async function resolveWithSnapshot(
   } catch (liveErr) {
     const why = liveErr instanceof Error ? liveErr.message : String(liveErr);
     if (resolver.snapshot.length === 0) {
-      console.error(
+      coreLog.error(
         `[catalog] ${resolver.id}: live resolve failed (${why}) and the snapshot is empty`,
       );
       return [];
     }
-    console.warn(`[catalog] ${resolver.id}: live resolve failed (${why}); using vendored snapshot`);
+    coreLog.warn(`[catalog] ${resolver.id}: live resolve failed (${why}); using vendored snapshot`);
     return [...resolver.snapshot];
   }
 }

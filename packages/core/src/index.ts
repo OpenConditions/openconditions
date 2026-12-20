@@ -1,5 +1,6 @@
 export * from "./canonical.js";
 export * from "./coverage.js";
+export * from "./diagnostics/coreLog.js";
 export * from "./evidence.js";
 export * from "./feature-expand.js";
 export * from "./features.js";

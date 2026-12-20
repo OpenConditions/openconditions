@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import type {
   FeedFormat,
   FeedPayloads,
@@ -77,7 +78,7 @@ async function shrinkTripped(
   if (previous == null || previous <= 0 || fresh > previous * ratio) return undefined;
   const shrink = await noteShrink(sql, sourceId, "records", { stated: fresh, held: previous, now });
   if (!shrink.confirmed) return { previous, ratio, polls: shrink.polls };
-  console.warn(
+  coreLog.warn(
     `[ingest] ${sourceId}: ${shrink.polls} complete polls since ${shrink.since} state ` +
       `${fresh} of ${previous} records; publishing the shrink`,
   );
@@ -96,7 +97,7 @@ function failShrunk(
     `${what} feed shrank from ${previous} to ${fresh} ${unit} ` +
     `(tripwire ratio ${ratio}, ${polls} poll(s) in a row) — skipping the write to avoid a ` +
     "suspected partial-failure wipe";
-  console.warn(`[ingest] ${poll.src.id}: ${error}`);
+  coreLog.warn(`[ingest] ${poll.src.id}: ${error}`);
   return fail(poll, "error", error);
 }
 
@@ -129,7 +130,7 @@ async function fail(
  * fetches and publishes again.
  */
 function failPublish(poll: PollContext, err: unknown): Promise<RunResult> {
-  console.error(`[ingest] publish failed for source ${poll.src.id}:`, err);
+  coreLog.error(`[ingest] publish failed for source ${poll.src.id}:`, err);
   const message = err instanceof Error ? err.message : String(err);
   return fail(poll, "failed", isDbTimeout(err) ? `db_timeout: ${message}` : message);
 }
@@ -146,14 +147,14 @@ async function bindChanged(poll: PollContext, summary: WriteSummary): Promise<vo
   try {
     const bound = await bindRecords(poll.deps.sql, ids, { now: poll.deps.now });
     if (bound.attempted > 0 || bound.cleared > 0) {
-      console.info(
+      coreLog.info(
         `[ingest] ${poll.src.id}: bound ${bound.bound}/${bound.attempted} situations ` +
           `(cleared ${bound.cleared}, write errors ${bound.writeErrors}) ` +
           JSON.stringify(bound.byStatus),
       );
     }
   } catch (err) {
-    console.warn(`[ingest] ${poll.src.id}: graph binding failed:`, err);
+    coreLog.warn(`[ingest] ${poll.src.id}: graph binding failed:`, err);
   }
 }
 
@@ -298,7 +299,7 @@ async function finishEventPoll(
   const durationMs = Date.now() - poll.start;
   // Situations the OpenLR resolver could not place.
   const dropNote = dropped > 0 ? ` (${dropped} dropped — no geometry)` : "";
-  console.info(
+  coreLog.info(
     `[ingest] ${src.id}: situations created=${c.created} updated=${c.updated} ` +
       `restored=${c.restored} withdrawn=${c.withdrawn} unchanged=${c.unchanged} ` +
       `of ${situations.length} in ${durationMs}ms${dropNote}${skipNote(skipped)} ` +
@@ -353,7 +354,7 @@ async function finishFlowPoll(
     if (baselines.size > 0) output = enrichReadings(src, output, baselines);
   } catch (err) {
     baselinesLoaded = false;
-    console.warn(`[ingest] ${src.id}: baseline-map load failed, skipping enrichment:`, err);
+    coreLog.warn(`[ingest] ${src.id}: baseline-map load failed, skipping enrichment:`, err);
   }
   if (output.observations.length === 0 && mayBeEmpty) {
     await poll.recordStatus({
@@ -372,7 +373,7 @@ async function finishFlowPoll(
   // empty set without throwing.
   if (output.observations.length === 0) {
     const error = `flow feed produced zero measurements this cycle — skipping the write to keep the last good publication`;
-    console.warn(`[ingest] ${src.id}: ${error}`);
+    coreLog.warn(`[ingest] ${src.id}: ${error}`);
     return fail(poll, "error", error);
   }
   const stampOne = attributionStamp(src, new Date(poll.attempt.at));
@@ -410,11 +411,11 @@ async function finishFlowPoll(
 
   const { pastRollup } = summary.observations;
   if (pastRollup > 0) {
-    console.warn(`[ingest] ${src.id}: ${pastRollup} reading(s) arrived after their rollup closed`);
+    coreLog.warn(`[ingest] ${src.id}: ${pastRollup} reading(s) arrived after their rollup closed`);
   }
   const durationMs = Date.now() - poll.start;
   const o = summary.observations;
-  console.info(
+  coreLog.info(
     `[ingest] ${src.id}: ${stamped.features.length} sites, ${stamped.observations.length} readings ` +
       `(latest ${o.latest}, history ${o.history}, unchanged ${o.unchanged}), ` +
       `${counts.activeEvents} congestion situations in ${durationMs}ms (${poll.steps.describe()})`,
@@ -467,7 +468,7 @@ async function finishFeaturePoll(
   ) {
     const error =
       "features feed produced zero features from a non-empty payload — skipping the write to keep the last good publication";
-    console.warn(`[ingest] ${src.id}: ${error}`);
+    coreLog.warn(`[ingest] ${src.id}: ${error}`);
     return fail(poll, "failed", error);
   }
   if (parse.publication?.sourcePublishedAt !== undefined) {
@@ -523,7 +524,7 @@ async function finishFeaturePoll(
   if (summary.observations.withheld === undefined) poll.acceptFetch?.();
 
   const durationMs = Date.now() - poll.start;
-  console.info(
+  coreLog.info(
     `[ingest] ${src.id}: ${output.features.length} features, ${output.observations.length} readings, ` +
       `${output.offers.length} offers (${counts.inserted} inserted, ${counts.updated} updated, ` +
       `${counts.deleted} withdrawn, ${summary.observations.ended} readings ended) in ${durationMs}ms` +
@@ -583,7 +584,7 @@ export async function finishStatusPoll(
 
   const durationMs = Date.now() - poll.start;
   const o = summary.observations;
-  console.info(
+  coreLog.info(
     `[ingest] ${src.id}: status only, ${observations.length} readings ` +
       `(latest ${o.latest}, history ${o.history}, unchanged ${o.unchanged}), ` +
       `${output.rejected} rejected` +

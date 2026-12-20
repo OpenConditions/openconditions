@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import { requireCredential } from "@openconditions/ingest-framework";
 import postgres from "postgres";
 
@@ -143,7 +144,7 @@ async function main(): Promise<void> {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   main().catch((error) => {
-    console.error(error instanceof Error ? error.message : error);
+    coreLog.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   });
 }

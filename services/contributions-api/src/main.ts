@@ -7,6 +7,8 @@
 
 import {
   assertStoredCodesRegistered,
+  coreLog,
+  createManagedScheduler,
   resolveInstanceId,
   schemaWaitTimeoutMs,
   secretsKeyFromEnv,
@@ -65,24 +67,24 @@ async function boot() {
   await waitForSchemaVersion(sql, {
     timeoutMs: schemaWaitMs,
     onWait: (found, expected) =>
-      console.info(
+      coreLog.info(
         `[contributions-api] waiting for the ingest service to migrate the database to ${expected.tag}: ${found}`,
       ),
   });
-  console.info("[contributions-api] database schema is at this build's version");
+  coreLog.info("[contributions-api] database schema is at this build's version");
   // The ingest service seals the key check right after migrating; a key other
   // than the ingest service's stops the boot before an issuer key is sealed.
   await waitForSecretsKeyCheck(sql, secretsKey, {
     timeoutMs: schemaWaitMs,
     onWait: () =>
-      console.info("[contributions-api] waiting for the ingest service to seal the key check"),
+      coreLog.info("[contributions-api] waiting for the ingest service to seal the key check"),
   });
   // The crowd records it lands carry the instance id; one other than the id
   // the ingest service sealed stops the boot.
   await waitForInstanceId(sql, instanceId, {
     timeoutMs: schemaWaitMs,
     onWait: () =>
-      console.info("[contributions-api] waiting for the ingest service to seal the instance id"),
+      coreLog.info("[contributions-api] waiting for the ingest service to seal the instance id"),
   });
   const registry = productionRegistry();
   await assertStoredCodesRegistered(sql, registry, { sourceFormats: false });
@@ -91,7 +93,7 @@ async function boot() {
   // Feed-arrives-later cross-match cron: re-runs the cross-validation over
   // still-unresolved crowd reports so an official feed that lands AFTER a crowd
   // report retroactively routes it. Opt out with OPENCONDITIONS_CROSS_VALIDATE_SWEEP=off.
-  let sweepTimer: NodeJS.Timeout | undefined;
+  const scheduler = createManagedScheduler();
   if (isCrossValidateSweepEnabled(process.env)) {
     // Single-flight so a slow cycle can never overlap itself. Both the local
     // sweep and the starvation-safe federated sweep run in the SAME tick
@@ -100,49 +102,49 @@ async function boot() {
     const runSweep = singleFlight(async () => {
       try {
         const result = await sweepCrossValidate(sql, registry, new Date().toISOString(), {
-          log: (msg) => console.info(msg),
+          log: (msg) => coreLog.info(msg),
         });
         if (result.scanned > 0) {
-          console.info(
+          coreLog.info(
             `[contributions-api] cross-validate sweep: scanned ${result.scanned}, routed ${result.routed}`,
           );
         }
       } catch (err) {
-        console.error("[contributions-api] cross-validate sweep failed:", err);
+        coreLog.error("[contributions-api] cross-validate sweep failed:", err);
       }
       try {
         const fed = await sweepFederatedCrossValidate(sql, registry, new Date().toISOString(), {
-          log: (msg) => console.info(msg),
+          log: (msg) => coreLog.info(msg),
         });
         if (fed.scanned > 0) {
-          console.info(
+          coreLog.info(
             `[contributions-api] federated cross-validate sweep: scanned ${fed.scanned}, routed ${fed.routed}`,
           );
         }
       } catch (err) {
-        console.error("[contributions-api] federated cross-validate sweep failed:", err);
+        coreLog.error("[contributions-api] federated cross-validate sweep failed:", err);
       }
       try {
         const readings = await sweepCrossValidateObservations(
           sql,
           registry,
           new Date().toISOString(),
-          { log: (msg) => console.info(msg) },
+          { log: (msg) => coreLog.info(msg) },
         );
         if (readings.scanned > 0) {
-          console.info(
+          coreLog.info(
             `[contributions-api] observation cross-validate sweep: scanned ${readings.scanned}, resolved ${readings.routed}`,
           );
         }
       } catch (err) {
-        console.error("[contributions-api] observation cross-validate sweep failed:", err);
+        coreLog.error("[contributions-api] observation cross-validate sweep failed:", err);
       }
     });
-    sweepTimer = setInterval(() => void runSweep(), CROSS_VALIDATE_SWEEP_MS);
+    scheduler.every("cross-validate-sweep", CROSS_VALIDATE_SWEEP_MS, runSweep);
   }
 
   const close = async () => {
-    if (sweepTimer) clearInterval(sweepTimer);
+    scheduler.close();
     await app.close();
     await sql.end();
   };
@@ -150,10 +152,10 @@ async function boot() {
   process.on("SIGINT", close);
 
   await app.listen({ port: PORT, host: HOST });
-  console.info(`[contributions-api] listening on ${HOST}:${PORT}`);
+  coreLog.info(`[contributions-api] listening on ${HOST}:${PORT}`);
 }
 
 boot().catch((err) => {
-  console.error("[contributions-api] fatal:", err);
+  coreLog.error("[contributions-api] fatal:", err);
   process.exit(1);
 });

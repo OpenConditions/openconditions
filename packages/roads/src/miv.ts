@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core";
 import {
   getXmlChild,
   getXmlChildren,
@@ -159,7 +160,7 @@ export function parseMivFlow(
         ...(site.nameLang !== undefined ? { nameLang: site.nameLang } : {}),
       });
     } catch (err) {
-      console.warn("[miv-flow] skipped malformed meetpunt:", err);
+      coreLog.warn("[miv-flow] skipped malformed meetpunt:", err);
       recordSkipped(src.id, "malformed");
     }
   }

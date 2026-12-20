@@ -8,6 +8,7 @@
  * told, and must stop, so two never run at once.
  */
 import { setTimeout as sleep } from "node:timers/promises";
+import { createManagedScheduler } from "@openconditions/core/server";
 import postgres from "postgres";
 import { federationLockPoolOptions } from "./db.js";
 
@@ -48,8 +49,11 @@ export async function holdProcessLock(url: string, opts: ProcessLockOptions): Pr
   }
 
   let lost = false;
-  const check = setInterval(() => {
-    void (async () => {
+  const scheduler = createManagedScheduler();
+  scheduler.every(
+    "process-lock",
+    opts.checkMs ?? 30_000,
+    async () => {
       try {
         const [row] = await conn<{ held: boolean }[]>`
           SELECT EXISTS (
@@ -60,16 +64,16 @@ export async function holdProcessLock(url: string, opts: ProcessLockOptions): Pr
       } catch (err) {
         if (lost) return;
         lost = true;
-        clearInterval(check);
+        scheduler.close();
         opts.onLost(err);
       }
-    })();
-  }, opts.checkMs ?? 30_000);
-  check.unref();
+    },
+    { unref: true },
+  );
 
   return {
     async release() {
-      clearInterval(check);
+      scheduler.close();
       lost = true;
       try {
         await conn`SELECT pg_advisory_unlock(hashtext(${FEDERATION_LOCK}))`;

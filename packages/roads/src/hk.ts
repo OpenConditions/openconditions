@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core";
 import {
   getXmlChild,
   getXmlChildren,
@@ -197,7 +198,7 @@ export function parseHkRawFlow(
         ...(site.nameLang !== undefined ? { nameLang: site.nameLang } : {}),
       });
     } catch (err) {
-      console.warn("[hk-flow] skipped malformed detector:", err);
+      coreLog.warn("[hk-flow] skipped malformed detector:", err);
       recordSkipped(src.id, "malformed");
     }
   }

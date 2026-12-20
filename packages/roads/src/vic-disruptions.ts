@@ -1,4 +1,4 @@
-import { toIsoTimestamp, validityBound } from "@openconditions/core";
+import { coreLog, toIsoTimestamp, validityBound } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework";
 import { type Schedule, Schedule as ScheduleSchema } from "@openconditions/model";
 import { VIC_SITUATIONS, vicClassification } from "@openconditions/model-roads";
@@ -251,7 +251,7 @@ function parsePlanned(records: unknown[], src: SourceDescriptor, now: string): R
     });
   }
   if (skippedNoGeometry > 0) {
-    console.debug(
+    coreLog.debug(
       `[vic-disruptions] ${src.id}: skipped ${skippedNoGeometry} record(s) with no usable geometry`,
     );
     recordSkipped(src.id, "no_geometry", skippedNoGeometry);
@@ -320,7 +320,7 @@ function parseUnplanned(features: unknown[], src: SourceDescriptor, now: string)
     });
   }
   if (skippedNoGeometry > 0) {
-    console.debug(
+    coreLog.debug(
       `[vic-disruptions] ${src.id}: skipped ${skippedNoGeometry} record(s) with no usable geometry`,
     );
     recordSkipped(src.id, "no_geometry", skippedNoGeometry);
@@ -354,7 +354,7 @@ export function parseVicDisruptions(input: string | Buffer, src: SourceDescripto
 
   const nextPage = obj(body.nextPageDetails);
   if (nextPage?.hasMoreRecords === true) {
-    console.warn(
+    coreLog.warn(
       `[vic-disruptions] ${src.id}: the response reports more records than one page returns; token pagination is not wired, so coverage is truncated`,
     );
   }

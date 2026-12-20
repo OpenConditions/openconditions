@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework";
 import { LTA_SITUATIONS, ltaClassification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
@@ -135,7 +136,7 @@ export function parseLtaIncidents(
   }
 
   if (skippedNoGeometry > 0) {
-    console.debug(
+    coreLog.debug(
       `[lta] ${src.id}: skipped ${skippedNoGeometry} record(s) with no usable geometry`,
     );
     recordSkipped(src.id, "no_geometry", skippedNoGeometry);

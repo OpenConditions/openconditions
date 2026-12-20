@@ -1,4 +1,4 @@
-import type { Scope } from "@openconditions/core";
+import { coreLog, type Scope } from "@openconditions/core";
 import {
   type Catalog,
   type CatalogFeed,
@@ -204,7 +204,7 @@ export async function readThrough(
               p.outcome = outcome;
             },
             (err: unknown) => {
-              console.error(`[on-demand] ${id} cell ${cell.id}: fetch failed`, err);
+              coreLog.error(`[on-demand] ${id} cell ${cell.id}: fetch failed`, err);
               p.outcome = "failed";
             },
           );
@@ -212,7 +212,7 @@ export async function readThrough(
         });
         return { id, pending, backoff: stale.length > due.length };
       } catch (err) {
-        console.error(`[on-demand] ${id}: read-through failed`, err);
+        coreLog.error(`[on-demand] ${id}: read-through failed`, err);
         return { id, report: "failed" };
       }
     }),

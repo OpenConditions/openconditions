@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core";
 import {
   getXmlAttribute,
   getXmlChild,
@@ -535,7 +536,7 @@ export function resolveRecordGeometry(
 
 export function logGeometryStats(sourceId: string, stats: DatexGeometryStats): void {
   if (stats.resolvedFromTmc > 0) {
-    console.debug(
+    coreLog.debug(
       `[datex] ${sourceId}: placed ${stats.resolvedFromTmc} record(s) via TMC location table`,
     );
   }
@@ -562,7 +563,7 @@ export function logGeometryStats(sourceId: string, stats: DatexGeometryStats): v
       .slice(0, 3)
       .map(([shape, n]) => `${shape}×${n}`)
       .join(" ");
-    console.debug(
+    coreLog.debug(
       `[datex] ${sourceId}: skipped ${stats.skippedAlertCOnly} record(s) with no usable geometry` +
         (reasons ? ` (${reasons})` : "") +
         (shapes ? ` [${shapes}]` : ""),

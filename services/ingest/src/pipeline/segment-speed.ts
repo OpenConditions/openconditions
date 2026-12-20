@@ -1,4 +1,4 @@
-import { CONTRIBUTOR_RECEIPT_VERSION } from "@openconditions/core";
+import { CONTRIBUTOR_RECEIPT_VERSION, coreLog } from "@openconditions/core";
 import type postgres from "postgres";
 
 type Sql = postgres.Sql;
@@ -505,12 +505,12 @@ export async function refreshSegmentSpeed(
       const propagated = await propagateSegmentSpeed(tx, now);
       return { measured: fused.measured, estimated: propagated.estimated };
     });
-    console.info(
+    coreLog.info(
       `[ingest] segment-speed refresh: written ${written}, measured ${measured}, estimated ${estimated}`,
     );
     return { written, measured, estimated };
   } catch (err) {
-    console.error("[ingest] segment-speed refresh failed:", err);
+    coreLog.error("[ingest] segment-speed refresh failed:", err);
     return { written: 0, measured: 0, estimated: 0 };
   }
 }

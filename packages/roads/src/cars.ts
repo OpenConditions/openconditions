@@ -1,4 +1,4 @@
-import { type GeoJsonGeometry, scheduleTimezoneForGeometry } from "@openconditions/core";
+import { coreLog, type GeoJsonGeometry, scheduleTimezoneForGeometry } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework";
 import {
   CARS_SITUATIONS,
@@ -503,7 +503,7 @@ export function parseCarsSnapshot(
 export function parseCars(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
   const report = parseCarsSnapshot(input, src);
   for (const error of report.errors) {
-    console.warn(`[cars] ${src.id}: ${error.code} at ${error.sourcePath}`);
+    coreLog.warn(`[cars] ${src.id}: ${error.code} at ${error.sourcePath}`);
   }
   recordSkipped(src.id, "malformed", report.inputCount - report.records.length);
   // The events left out are no longer part of what is reconciled.

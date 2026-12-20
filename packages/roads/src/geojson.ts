@@ -1,4 +1,5 @@
 import {
+  coreLog,
   type Severity,
   type SourceTimes,
   sourceTimestamp,
@@ -428,7 +429,7 @@ export function featuresToRoadEvents(
   });
 
   if (skippedNoGeometry > 0) {
-    console.debug(
+    coreLog.debug(
       `[geojson] ${src.id}: skipped ${skippedNoGeometry} feature(s) with no usable geometry`,
     );
     recordSkipped(src.id, "no_geometry", skippedNoGeometry);

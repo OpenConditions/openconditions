@@ -1,4 +1,4 @@
-import type { RawTier } from "@openconditions/core/server";
+import { coreLog, type RawTier } from "@openconditions/core/server";
 import type {
   CatalogFeed,
   Env,
@@ -355,7 +355,7 @@ export async function failAttemptStage(
   err: unknown,
 ): Promise<RunResult> {
   const error = feedErrorMessage(src, err, env);
-  console.error(`[ingest] ${stage} failed for source ${src.id}:`, error);
+  coreLog.error(`[ingest] ${stage} failed for source ${src.id}:`, error);
   await recordStatus({ freshnessWindowSec: src.freshnessWindowSec, outcome: "error", error });
   return { count: 0, durationMs: Date.now() - start, error };
 }

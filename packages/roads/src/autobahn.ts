@@ -1,5 +1,5 @@
 import type { GeoJsonGeometry } from "@openconditions/core";
-import { deriveSeverity } from "@openconditions/core";
+import { coreLog, deriveSeverity } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework";
 import type { Schedule } from "@openconditions/model";
 import { AUTOBAHN_SITUATIONS, autobahnClassification } from "@openconditions/model-roads";
@@ -454,7 +454,7 @@ export function parseAutobahn(
     const str = Buffer.isBuffer(json) ? json.toString("utf8") : json;
     payload = (typeof str === "string" ? JSON.parse(str) : str) as AutobahnPayload;
   } catch (err) {
-    console.warn("[autobahn] failed to parse JSON input:", err);
+    coreLog.warn("[autobahn] failed to parse JSON input:", err);
     return [];
   }
 
@@ -479,7 +479,7 @@ export function parseAutobahn(
       }
       if (!geometry) {
         skippedNoGeometry++;
-        console.debug(
+        coreLog.debug(
           `[autobahn] skipped item with no usable geometry: ${String(item.identifier ?? item.id ?? "unknown")}`,
         );
         continue;
@@ -612,12 +612,12 @@ export function parseAutobahn(
       out.push(event);
     } catch (err) {
       malformed++;
-      console.warn("[autobahn] skipped malformed item:", item?.identifier ?? item?.id, err);
+      coreLog.warn("[autobahn] skipped malformed item:", item?.identifier ?? item?.id, err);
     }
   }
 
   if (skippedNoGeometry > 0) {
-    console.debug(`[autobahn] skipped ${skippedNoGeometry} item(s) with no usable geometry`);
+    coreLog.debug(`[autobahn] skipped ${skippedNoGeometry} item(s) with no usable geometry`);
     // Also counted per source so the loss shows up in GET /feeds/status.
     recordSkipped(src.id, "no_geometry", skippedNoGeometry);
   }

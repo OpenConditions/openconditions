@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import {
   type CatalogFeed,
   type Env,
@@ -115,7 +116,7 @@ export async function loadReference(
     cache.set(key, { data, fetchedAt: now() });
     return data;
   } catch (err) {
-    console.warn(
+    coreLog.warn(
       `[ingest] ${decoder} load failed for ${feed.id} (${role}):`,
       err instanceof Error ? redact(err.message) : err,
     );

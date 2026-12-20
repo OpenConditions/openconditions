@@ -107,9 +107,9 @@ function main() {
       const config =
         /^(biome\.jsonc?|\.gitignore|\.prettierignore|\.prettierrc(?:\..+)?|prettier\.config\..+|\.editorconfig|package\.json)$/.test(
           basename(entry.path),
-        );
+        ) || entry.path.endsWith(".grit");
       const selected = changed.has(entry.path) && regular;
-      const owner = /\.(?:[cm]?[jt]sx?|jsonc?)$/i.test(entry.path)
+      const owner = /\.(?:[cm]?[jt]sx?|jsonc?|grit)$/i.test(entry.path)
         ? biome
         : /\.(?:md|ya?ml)$/i.test(entry.path)
           ? prettier

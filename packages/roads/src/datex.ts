@@ -1,4 +1,4 @@
-import { normaliseSeverity } from "@openconditions/core";
+import { coreLog, normaliseSeverity } from "@openconditions/core";
 import {
   detectReprojector,
   elementType,
@@ -523,7 +523,7 @@ export function parseDatexSnapshot(
     const parsed = parseDatexInternal(input, src, true);
     return { inputCount: parsed.inputCount, records: parsed.records, errors: parsed.errors };
   } catch (err) {
-    console.warn(`[datex] ${src.id}: unreadable snapshot envelope:`, err);
+    coreLog.warn(`[datex] ${src.id}: unreadable snapshot envelope:`, err);
     return {
       inputCount: 0,
       records: [],

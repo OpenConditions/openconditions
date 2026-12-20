@@ -1,3 +1,4 @@
+import { createManagedScheduler, type ManagedScheduler } from "@openconditions/core/server";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { scopeOf } from "./api/scope.js";
 
@@ -42,7 +43,7 @@ export class RateLimiter {
   private readonly windowMs: number;
   private readonly keyFn: (req: FastifyRequest) => string;
   private readonly now: () => number;
-  private readonly cleanupTimer?: ReturnType<typeof setInterval>;
+  private readonly cleanupScheduler?: ManagedScheduler;
 
   constructor(opts: RateLimiterOptions) {
     this.max = opts.max;
@@ -52,8 +53,10 @@ export class RateLimiter {
     // Only sweep stale buckets under the real clock; tests inject `now` and
     // drive time manually, so they neither need nor want a background timer.
     if (opts.now === undefined) {
-      this.cleanupTimer = setInterval(() => this.cleanup(), 5 * 60_000);
-      this.cleanupTimer.unref?.();
+      this.cleanupScheduler = createManagedScheduler();
+      this.cleanupScheduler.every("rate-limit-cleanup", 5 * 60_000, () => this.cleanup(), {
+        unref: true,
+      });
     }
   }
 
@@ -98,7 +101,7 @@ export class RateLimiter {
 
   /** Stops the cleanup timer + drops all buckets (for graceful shutdown/tests). */
   destroy(): void {
-    if (this.cleanupTimer) clearInterval(this.cleanupTimer);
+    this.cleanupScheduler?.close();
     this.buckets.clear();
   }
 }
