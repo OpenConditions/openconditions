@@ -408,8 +408,9 @@ describe("GET /contrib/reviewer/flagged — the anomaly queue", () => {
 
 describe("GET /contrib/reviewer/flagged — composite (flagged_at, id) keyset cursor", () => {
   it("does not skip a same-flagged_at tie row split across a page boundary", async () => {
-    // Three rows; TWO share the EXACT same flagged_at, and the page boundary lands
-    // in the middle of that tie — the case a flagged_at-only cursor would skip.
+    // Only three flags among mostly unflagged situations. The page boundary lands
+    // in the middle of a tie that a timestamp-only cursor would skip.
+    for (let i = 0; i < 32; i++) await seedFeedSituation(sql, `unflagged-${i}`, {});
     const tie = "2027-01-01T00:00:01.000Z";
     const later = "2027-01-01T00:00:02.000Z";
     const newest = await insertFlagged("cursor-tie-newest", 11.0, later);
@@ -431,7 +432,7 @@ describe("GET /contrib/reviewer/flagged — composite (flagged_at, id) keyset cu
       `limit=2&before=${encodeURIComponent(b1.nextBefore!)}&beforeId=${encodeURIComponent(b1.nextBeforeId!)}`,
     );
     const p2Ids = b2.items.map((i) => i.record.id);
-    expect(p2Ids[0]).toBe(tieLo);
+    expect(p2Ids).toEqual([tieLo]);
 
     // Full set across both pages: no dup, no skip; every seeded row present.
     const seen = [...b1.items.map((i) => i.record.id), ...p2Ids].filter((id) => mine.has(id));

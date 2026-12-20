@@ -86,7 +86,27 @@ describe("runMigrations preconditions", () => {
           (key_id, pub_jwk, reputation_alpha, reputation_beta, entitlement_expires_at, created_at, last_active_at)
           VALUES ('legacy', '{"kty":"EC","crv":"P-256","x":"abc","y":"def","kid":"label","d":"private"}',
                   4, 3, now(), now(), now())`;
+        await sql`INSERT INTO conditions.situation
+          (id,record,canonical_id,kind,domain,temporality,source_id,source_record_id,origin,
+           access_mode,privacy_class,instance_id,revision,recorded_at,content_hash,fetched_at,
+           severity,certainty,planned,validity_status,flagged_at)
+          VALUES ('oc:situation:demo:7','{}','demo','incident','roads','live','demo','7','feed',
+            'bulk','authoritative','demo',1,now(),'hash',now(),'minor','observed',false,'active',now())`;
         await runMigrations(db.url);
+        expect(
+          await sql`SELECT id FROM conditions.situation
+          WHERE flagged_at IS NOT NULL AND tombstoned_at IS NULL`,
+        ).toEqual([{ id: "oc:situation:demo:7" }]);
+        expect(
+          await sql`SELECT indexdef FROM pg_indexes WHERE schemaname='conditions'
+            AND indexname='situation_review_queue_idx'`,
+        ).toEqual([
+          {
+            indexdef: expect.stringContaining(
+              "btree (flagged_at, id) WHERE ((flagged_at IS NOT NULL) AND (tombstoned_at IS NULL))",
+            ),
+          },
+        ]);
         expect(
           await sql`SELECT key_id, pub_jwk, reputation_alpha FROM conditions.reporter`,
         ).toEqual([

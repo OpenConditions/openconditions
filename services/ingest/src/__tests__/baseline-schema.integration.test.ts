@@ -61,6 +61,7 @@ const NAMED_BY_PURPOSE: Record<string, string> = {
   offer_id_rights_revoked_idx: "offer",
   report_evidence_merged_idx: "report_evidence",
   situation_evidence_state_crowd_idx: "situation",
+  situation_review_queue_idx: "situation",
   situation_id_bytes_idx: "situation",
   situation_id_rights_revoked_idx: "situation",
 };

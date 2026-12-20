@@ -1,0 +1,1 @@
+CREATE INDEX "situation_review_queue_idx" ON "conditions"."situation" USING btree ("flagged_at","id") WHERE "conditions"."situation"."flagged_at" IS NOT NULL AND "conditions"."situation"."tombstoned_at" IS NULL;
