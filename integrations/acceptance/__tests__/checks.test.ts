@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   CHECK_MIN_RETRY_MS,
   DEADLINE_MS,
-  formatResult,
   type Instance,
   installSettings,
   RETRY_MS,
@@ -26,9 +25,8 @@ const SITE_DOMAINS = [
 interface FakeOptions {
   missingRecord?: boolean;
   staleCrowdReads?: number;
-  emptyDomains?: string[];
+  emptyDomains?: readonly string[];
   unlistedDomain?: string;
-  borderHealthy?: boolean;
   borderSearchStatus?: number;
   removed?: boolean;
   compose?: Record<string, unknown>;
@@ -217,8 +215,6 @@ function fakeInstance(options: FakeOptions = {}): FakeInstance {
     },
     adminGet(path) {
       const url = new URL(path, "https://omx.test");
-      if (url.pathname === "/api/integrations/openconditions/border-waits/status")
-        return reply(200, { healthy: options.borderHealthy });
       if (url.pathname === "/api/admin/services") {
         const service = (id: string, status: string, health: string) => ({ id, status, health });
         const registered = options.registeredStatus ?? "not-running";
@@ -273,37 +269,51 @@ const resultOf = async (id: number, options: FakeOptions, phase: "install" | "re
   (await runChecks(fakeInstance(options), phase)).find((r) => r.id === id);
 
 describe("runChecks", () => {
-  const emptyBorder = { emptyDomains: ["border-crossings"], borderHealthy: true };
-
-  it("notes an empty border search after a successful poll", async () => {
-    const result = await resultOf(4, emptyBorder, "install");
-    expect(formatResult(result!)).toContain("ok 4 site domains served: border-crossings empty");
-    expect(result?.ok).toBe(true);
+  it("requires a real border record, a listed source and a successful search", async () => {
+    for (const [options, detail] of [
+      [{ emptyDomains: ["border-crossings"] }, "no record for border-crossings"],
+      [{ unlistedDomain: "border-crossings" }, "border-crossings is not listed"],
+      [{ borderSearchStatus: 503 }, "border-crossings search answered 503"],
+    ] as const) {
+      expect(await resultOf(4, options, "install")).toMatchObject({ ok: false, detail });
+    }
   });
 
-  it("fails an empty border search when the feed failed", async () => {
-    expect(await resultOf(4, { ...emptyBorder, borderHealthy: false }, "install")).toMatchObject({
+  it.each(["/webcam/search", "/road-conditions/events"])(
+    "counts a sign served before expiry while waiting for %s",
+    async (slowPath) => {
+      const instance = fakeInstance();
+      const get = instance.get;
+      instance.get = (path) => {
+        const elapsed = instance.now() - START;
+        if (
+          (path.includes("/message-signs/search") &&
+            (elapsed < 60_000 || elapsed >= 15 * 60_000)) ||
+          (path.includes(slowPath) && elapsed < 16 * 60_000)
+        ) {
+          return Promise.resolve({ status: 200, body: { data: [] } });
+        }
+        return get(path);
+      };
+      const results = await runChecks(instance, "install");
+      expect(instance.now() - START).toBeGreaterThanOrEqual(16 * 60_000);
+      expect(results.slice(0, 4)).toMatchObject([1, 2, 3, 4].map((id) => ({ id, ok: true })));
+    },
+  );
+
+  it("reports the initial HTTP failure as well as a persistent empty sign search", async () => {
+    const instance = fakeInstance({ emptyDomains: ["message-signs"] });
+    const get = instance.get;
+    instance.get = (path) =>
+      path.includes("/message-signs/search") && instance.now() === START
+        ? Promise.resolve({ status: 503, body: {} })
+        : get(path);
+    const results = await runChecks(instance, "reinstall");
+    expect(results.find((r) => r.id === 4)).toMatchObject({
       ok: false,
-      detail: expect.stringContaining("pl-granica-waits"),
+      detail:
+        "first attempt: message-signs search answered 503; last attempt: no record for message-signs",
     });
-  });
-
-  it("requires the border domain to be listed even with a healthy feed", async () => {
-    expect(
-      await resultOf(4, { ...emptyBorder, unlistedDomain: "border-crossings" }, "install"),
-    ).toMatchObject({
-      ok: false,
-      detail: "border-crossings is not listed",
-    });
-  });
-
-  it("requires a successful border search even with a healthy feed", async () => {
-    expect(await resultOf(4, { ...emptyBorder, borderSearchStatus: 503 }, "install")).toMatchObject(
-      {
-        ok: false,
-        detail: "border-crossings search answered 503",
-      },
-    );
   });
 
   it("fails the run when one domain returns no record", async () => {
@@ -510,7 +520,7 @@ describe("runChecks", () => {
 describe("installSettings", () => {
   it("asks for the feeds its boxes need", () => {
     expect(installSettings()).toEqual([
-      "ingestFeeds=fi-digitraffic-events,fi-digitraffic-cameras,fi-digitraffic-weather,fi-digitraffic-maintenance,fi-digitraffic-charging,fr-prixcarburants-fuel,pl-granica-waits,ch-bs-basel-parking,us-ca-caltrans-d04-signs,eu-meteoalarm-alerts,us-nws-alerts,usgs-quakes",
+      "ingestFeeds=fi-digitraffic-events,fi-digitraffic-cameras,fi-digitraffic-weather,fi-digitraffic-maintenance,fi-digitraffic-charging,fr-prixcarburants-fuel,ca-cbsa-waits,ch-bs-basel-parking,us-ca-caltrans-d04-signs,eu-meteoalarm-alerts,us-nws-alerts,usgs-quakes",
     ]);
   });
 });

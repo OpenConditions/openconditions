@@ -1,6 +1,6 @@
 /**
- * OpenConditions adapter integration: reads the OpenConditions HTTP API at the
- * `openconditions-ingest` service the registry resolved and registers its
+ * OpenConditions adapter integration: reads the OpenConditions HTTP API at a public
+ * HTTPS endpoint or the resolved local ingest service and registers its
  * road-conditions, fuel-stations, parking-sites, charging-sites, cameras,
  * message-signs, road-weather, service-vehicles, border-crossings and hazards
  * providers.
@@ -18,18 +18,15 @@
  * A list served in the public scope leaves out the restricted sources, whose
  * records that scope never serves.
  *
- * Egress target: the resolved ingest service (from the service registry,
- * never user-supplied). With the `operatorToken` setting stored, every read
- * sends it as a bearer token and OpenConditions answers in operator scope.
- * While the registry resolves no ingest service the integration registers
- * nothing.
+ * Only local ingest receives the operator token. With neither endpoint,
+ * report an unconfigured integration without starting the source poller.
  */
 import type { IntegrationContext } from "@openmapx/integration-sdk";
 import { createBorderCrossingProvider } from "./border/provider.js";
 import { createCameraProvider } from "./cameras/provider.js";
 import { createChargingSiteProvider } from "./charging/provider.js";
 import { createOpenConditionsClient } from "./client.js";
-import { createSiteEvidenceReader, type RawOperationalStatus } from "./evidence/read.js";
+import { createSiteEvidenceReader } from "./evidence/read.js";
 import { createFuelStationProvider } from "./fuel/provider.js";
 import { createHazardsProvider } from "./hazards/provider.js";
 import { createParkingSiteProvider } from "./parking/provider.js";
@@ -45,16 +42,36 @@ const FIRST_SOURCES_WAIT_MS = 3_000;
 /** How long the custom health check waits for the ingest service's `/status` endpoint. */
 const HEALTH_CHECK_TIMEOUT_MS = 5_000;
 
-function timestamp(value: unknown): number {
-  return typeof value === "string" ? Date.parse(value) : Number.NaN;
-}
-
 export async function setup(ctx: IntegrationContext): Promise<void> {
-  const service = ctx.getRequiredService("openconditions-ingest");
-  if (!service) return;
+  const remote = ctx.config.remoteEndpoint;
+  const url = typeof remote === "string" ? URL.parse(remote) : null;
+  if (
+    remote !== undefined &&
+    remote !== "" &&
+    (typeof remote !== "string" ||
+      !/^https:\/\/[^/@?#\s\\][^@?#\s\\]*$/.test(remote) ||
+      !url ||
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password)
+  ) {
+    ctx.registerHealthCheck(async () => ({
+      status: "unconfigured",
+      error: "Set a valid HTTPS remote endpoint without credentials, query or fragment.",
+    }));
+    return;
+  }
+  const service = url ? { url: url.href } : ctx.getRequiredService("openconditions-ingest");
+  if (!service) {
+    ctx.registerHealthCheck(async () => ({
+      status: "unconfigured",
+      error: "Enable openconditions-ingest or set the remote OpenConditions endpoint.",
+    }));
+    return;
+  }
   const client = createOpenConditionsClient(
     service,
-    await ctx.secrets.get("operatorToken"),
+    url ? null : await ctx.secrets.get("operatorToken"),
     ctx.http,
   );
   if (!client) return;
@@ -73,48 +90,10 @@ export async function setup(ctx: IntegrationContext): Promise<void> {
     }
   });
 
-  // Border crossings have no host operational evidence. Expose only the poll
-  // verdict, never the operator's feed catalogue or upstream diagnostics.
-  ctx.registerRoute(
-    "GET",
-    "/border-waits/status",
-    async (_req, reply) => {
-      reply.header("Cache-Control", "private, no-store");
-      try {
-        const status = await client.get<RawOperationalStatus>("/feeds/status");
-        const feed = status.feeds?.find((row) => row.id === "pl-granica-waits");
-        const collected = timestamp(status.collectedAt);
-        const success = timestamp(feed?.lastSuccessAt);
-        const window = feed?.freshnessWindowSec;
-        // Only the in-memory status lacks durable poll evidence.
-        const fresh =
-          feed?.freshnessDeadline === undefined &&
-          feed?.lastOutcome === undefined &&
-          feed?.publicationRevision === undefined
-            ? typeof window === "number" &&
-              Number.isSafeInteger(window) &&
-              window > 0 &&
-              collected - success < window * 1000
-            : collected < timestamp(feed?.freshnessDeadline) &&
-              (feed?.lastOutcome === "complete_empty" ||
-                feed?.lastOutcome === "changed" ||
-                feed?.lastOutcome === "validated_unchanged");
-        const healthy =
-          success <= collected &&
-          fresh &&
-          !feed?.lastError &&
-          (feed?.consecutiveFailures ?? 0) === 0;
-        reply.send({ healthy });
-      } catch {
-        reply.status(503).send({ healthy: false });
-      }
-    },
-    { requireAuth: true, rateLimitTier: "expensive" },
-  );
-
   const sources = createLiveSources();
   const scopes = createSourceScopes();
   const sync = startSourceSync(ctx, client, {
+    publicOnly: url !== null,
     onSources: (list) => sources.update(list),
     onDescribed: (list) => {
       scopes.update(list);

@@ -180,26 +180,52 @@ IRI, and the record id stays in `properties.id`.
 
 ## Using OpenConditions with OpenMapX
 
-OpenConditions installs into an OpenMapX deployment as an extension, in one step:
+OpenMapX can route without OpenConditions. Leave the extension uninstalled if you do not need its observations or closure avoidance.
+
+For either installation below, run the preview on the host. Review the code, grants, shared credentials and **Optional services to start**. Replace `<fingerprint>` with the confirmation from that preview. If you change which services to skip, preview again.
+
+### Run locally
+
+Choose a stable DNS name for [the instance id](#the-instance-id) and leave `remoteEndpoint` empty. Replace `maps.example.org` with your own name.
 
 ```bash
-pnpm openmapx ext install openconditions
+openmapx ext preview openconditions
+openmapx ext install openconditions --confirmation "<fingerprint>" --set instanceId=maps.example.org
 ```
 
-The extension (`extension.json`) needs an OpenMapX with the extension platform; older hosts refuse it. It carries four services and two integrations:
+OpenMapX starts `openconditions-ingest` and `openconditions-contributions-api` by default. Check their health in **Admin → System → Services** and look for an observation where your feeds have coverage. Federation and [heavy ingest](services/ingest/README.md#a-second-ingest-process) stay off until you enable them. Configure the heavy process’s `OPENCONDITIONS_INGEST_FEEDS` before enabling it.
 
-- **Services.** `openconditions-ingest` and `openconditions-contributions-api` start on install. `openconditions-ingest-heavy` (a second ingest process for the heavy feeds) and `openconditions-federation` are optional: the install review shows them and their grants, and they start only once the operator enables them in OpenMapX's Services. The heavy-feeds process also needs its own `OPENCONDITIONS_INGEST_FEEDS` setting (the feeds it runs), which the operator sets in its service settings before enabling it.
-- **Integrations.** `openconditions` reads the ingest service's API into ten OpenMapX domains: road conditions (the conditions overlay, routing avoidance and live traffic), fuel stations, parking sites, charging sites, cameras, message signs, road weather, service vehicles, border crossings and hazards. `crowd-reports` relays crowd reports to the contributions API and adds their map layer and reporting control.
+### Read another operator’s public data
 
-The extension's settings (`config` in `extension.json`) are entered or generated once for the whole extension and projected onto every service and integration that uses them:
+Choose a trusted public OpenConditions API base URL. Use HTTPS without credentials, a query or a fragment. Check that the base serves `/status` and `/sources`. Review the operator’s privacy and data terms. OpenMapX sends that server map and route areas, filters and record IDs. It requests public data only and never sends the local operator token.
 
-- `instanceId` is the one value the operator enters at install; it reaches every service as `OPENCONDITIONS_INSTANCE_ID` and never changes afterwards (see [the instance id](#the-instance-id)).
-- `secretsKey`, `grantSecret`, `reviewerToken`, `relayToken` and `operatorToken` are secrets the platform generates once, at install, and keeps across updates and across a reinstall after an uninstall that kept the data. The secrets key reaches all four services (see [secrets encrypted at rest](#secrets-encrypted-at-rest)); the grant secret and the reviewer token reach the contributions API; the relay token reaches the contributions API and the `crowd-reports` integration; the operator token reaches both ingest services, the `openconditions` integration and data-manager's `road-conditions-feed` capability, so OpenMapX always reads in the operator scope. Each secret reaches a service as a mounted file named by `<KEY>_FILE`. Nobody types or copies them, and a generated setting cannot be replaced by hand.
+To run without local services, skip both defaults in the preview and the install. Replace the example URL with the operator’s API base URL.
+
+```bash
+openmapx ext preview openconditions --skip-service openconditions-ingest --skip-service openconditions-contributions-api
+openmapx ext install openconditions --confirmation "<fingerprint>" --skip-service openconditions-ingest --skip-service openconditions-contributions-api --set remoteEndpoint=https://conditions.example.org/api
+```
+
+**Disable `crowd-reports` in Admin → Integrations** whenever you skip the contributions API. Otherwise the report button stays visible and submissions fail. Reports always go to the local contributions API. The remote endpoint supplies observations only. It does not provide Data Manager’s local traffic feed, Martin’s flow tiles or federation.
+
+### Change or update an installation
+
+An update from 0.10.0 keeps the selected services, including local ingest and contributions, along with your instance ID and secrets. Keep the instance ID unchanged. A reinstall applies the defaults again, so repeat both skip flags for a remote-only reinstall.
+
+Set `remoteEndpoint` under **Admin → Extensions → Installed → OpenConditions → Settings** to switch reads for road conditions, fuel, parking, charging, cameras, signs, road weather, service vehicles, border crossings and hazards. A remote endpoint takes precedence even during an outage. Setting it leaves running services alone. Clear it to return to local reads. If you leave the endpoint empty and skip ingest, the OpenConditions integration reports **unconfigured**, registers no providers and makes no requests. An invalid endpoint also leaves it idle.
+
+Check `openmapx ext preview --help` for `--skip-service`. Older extension hosts without this option also advertise platform `1.0`. They ignore the install defaults and leave both services off on a fresh install. Omit the skip flags on those hosts. For local data, set `instanceId` at install, then run `openmapx services enable openconditions-ingest` and `openmapx services start openconditions-ingest`. Once ingest is healthy, enable and start `openconditions-contributions-api` the same way. After manual selection changes run `openmapx services start api`, then `openmapx services start data-manager` and `openmapx system converge`.
+
+### Local settings and credentials
+
+OpenMapX shares these settings across the local components that use them:
+
+- `secretsKey`, `grantSecret`, `reviewerToken`, `relayToken` and `operatorToken` are secrets the platform generates once, at install, and keeps across updates and across a reinstall after an uninstall that kept the data. The secrets key reaches all four services (see [secrets encrypted at rest](#secrets-encrypted-at-rest)); the grant secret and the reviewer token reach the contributions API; the relay token reaches the contributions API and the `crowd-reports` integration; the operator token reaches both ingest services, the `openconditions` integration and data-manager's `road-conditions-feed` capability, so local reads use the operator scope. Each secret reaches a service as a mounted file named by `<KEY>_FILE`. Nobody types or copies them, and a generated setting cannot be replaced by hand.
 - `crowdLicense`, `crowdSourceUri` and `ingestFeeds` have defaults and can be changed in the extension's settings.
 
 The database is OpenMapX's own. The services do not take a database URL as a setting: the platform provisions the roles their manifests request in `requests.database.roles`, `openconditions_ingest` (which creates and owns the `conditions` schema, shared by both ingest processes), `openconditions_contributions` and `openconditions_federation` (which use that schema), and mounts each service's connection as the file `DATABASE_URL_FILE` names. See [database roles and grants](docs/database-migrations.md#database-roles-and-grants).
 
-Service-local knobs (the rate limits, feed credentials, the federation actor and peers, and the rest of each service's `configSchema`) are set in OpenMapX's admin services panel, or as `SERVICE_OPENCONDITIONS_INGEST_<KEY>` (and likewise for the other services) in OpenMapX's `.env`. Settings kept in OpenMapX's `.env` are applied with `pnpm openmapx services start openconditions-ingest` (which resets every setting saved only in the admin form, so keep all of them in one place). Settings saved in the form are applied with **Save & Apply**. See [services/ingest/README.md](services/ingest/README.md#configuration-under-openmapx).
+For feed credentials and other service settings, look up the variables under **Admin → System → Services**. Keep the host’s `infra/docker/.env` private (mode `0600`). After changing credentials, run `openmapx services update openconditions-ingest`. See [ingest configuration](services/ingest/README.md#configuration-under-openmapx).
 
 See OpenMapX's _Building an external extension_ guide for the full flow. A request to the ingest service's API carrying `Authorization: Bearer <OPENCONDITIONS_OPERATOR_TOKEN>` reads in the operator scope, which withholds nothing; without it a read is public-scope. Reads with a bbox fetch stale on-demand feeds first, waiting at most `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000). See [services/ingest/README.md](services/ingest/README.md).
 

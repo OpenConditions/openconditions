@@ -644,6 +644,30 @@ describe("road-conditions provider", () => {
 });
 
 describe("complete routing reads", () => {
+  it.each(["getEvents", "getRoutingEvents"] as const)(
+    "rejects a cursor cycle in %s",
+    async (read) => {
+      const cursors = ["a", "b", "a"];
+      const road = provider({
+        serve: () => ({ records: [], next: cursors.shift() ?? null }),
+      });
+      await expect(road[read]([4, 51, 6, 53])).rejects.toThrow(/repeated cursor/i);
+    },
+  );
+
+  it("rejects incomplete routing data when empty pages keep advancing the cursor", async () => {
+    let pages = 0;
+    const road = provider({
+      serve: () => {
+        pages++;
+        if (pages > 20) return new Error("unexpected extra request");
+        return { records: pages === 1 ? [situation("a")] : [], next: String(pages) };
+      },
+    });
+    await expect(road.getRoutingEvents([4, 51, 6, 53])).rejects.toThrow(/page limit/i);
+    expect(pages).toBe(20);
+  });
+
   it("reads every page, past the display cap, unfiltered", async () => {
     const calls: Params[] = [];
     const records = Array.from({ length: 6001 }, (_, i) =>

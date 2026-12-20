@@ -12,12 +12,16 @@
     {
       "repo": "https://github.com/OpenConditions/openconditions",
       "ref": "v0.10.0",
-      "service": "openconditions-ingest"
+      "service": "openconditions-ingest",
+      "optional": true,
+      "default": "on"
     },
     {
       "repo": "https://github.com/OpenConditions/openconditions",
       "ref": "v0.10.0",
-      "service": "openconditions-contributions-api"
+      "service": "openconditions-contributions-api",
+      "optional": true,
+      "default": "on"
     },
     {
       "repo": "https://github.com/OpenConditions/openconditions",
@@ -45,6 +49,16 @@
     }
   ],
   "config": [
+    {
+      "key": "remoteEndpoint",
+      "default": "",
+      "targets": [
+        {
+          "component": "integration:openconditions",
+          "key": "remoteEndpoint"
+        }
+      ]
+    },
     {
       "key": "instanceId",
       "targets": [
