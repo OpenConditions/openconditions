@@ -98,7 +98,7 @@ const NORMALIZATION_VALUES = new Set(["complete", "partial", "unsupported"]);
 const SUB_CLAIM_TYPES = new Set(["confirm", "negate", "flag"]);
 
 /** Signature-envelope fields a signable body must never carry itself. */
-export const ENVELOPE_FIELDS = ["alg", "keyId", "pubJwk", "signature"] as const;
+const ENVELOPE_FIELDS = ["alg", "keyId", "pubJwk", "signature"] as const;
 
 const MAX_REASON_CHARS = 2000;
 

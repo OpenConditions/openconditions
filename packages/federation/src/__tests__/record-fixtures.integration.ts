@@ -31,10 +31,10 @@ import type { RecordFilter } from "../record-filter.js";
 
 type Rec = Record<string, unknown>;
 
-export const registry: Registry = productionRegistry();
-export const INSTANCE = "test.local";
-export const PEER = "peer.example.net";
-export const FETCHED_AT = "2026-10-01T10:00:00.000Z";
+const registry: Registry = productionRegistry();
+const INSTANCE = "test.local";
+const PEER = "peer.example.net";
+const FETCHED_AT = "2026-10-01T10:00:00.000Z";
 export const WRITTEN_AT = "2026-10-01T10:00:05.000Z";
 
 /** The write context of this instance at `now`. */

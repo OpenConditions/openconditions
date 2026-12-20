@@ -173,7 +173,7 @@ function coverage(a: Part[], b: Part[], cos: number): number {
 }
 
 /** Whether two shapes' bounding boxes come within {@link COVER_M} of each other. */
-export function shapesNear(a: Shape, b: Shape): boolean {
+function shapesNear(a: Shape, b: Shape): boolean {
   const dLat = COVER_M / M_PER_DEG;
   const dLon = dLat / Math.max(0.1, Math.cos((((a.bbox[1] + a.bbox[3]) / 2) * Math.PI) / 180));
   return (

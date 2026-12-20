@@ -16,7 +16,7 @@ import { cellState, readLedger } from "./ledger.js";
 type BBox = [number, number, number, number];
 
 /** Why an on-demand source did not answer a read in full. */
-export type OnDemandShortfall =
+type OnDemandShortfall =
   | "too_many_cells"
   | "limited"
   | "failed"
@@ -58,7 +58,7 @@ export interface ReadThroughDeps extends FetchCellDeps {
 }
 
 /** The default of `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS`. */
-export const DEFAULT_DEADLINE_MS = 3000;
+const DEFAULT_DEADLINE_MS = 3000;
 
 /** `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS`, a positive integer; unset, blank or invalid is the default. */
 export function onDemandDeadlineMsFromEnv(env: NodeJS.ProcessEnv = process.env): number {

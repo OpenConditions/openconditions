@@ -174,7 +174,7 @@ function positionOf(
 }
 
 /** How far back a trail reaches: the trackings that ended within this of the vehicle's latest position. */
-export const TRAIL_SEC = 600;
+const TRAIL_SEC = 600;
 
 /** The most positions a trail keeps, its newest: a vehicle reporting every second for ten minutes stays bounded. */
 const MAX_TRAIL_POSITIONS = 200;

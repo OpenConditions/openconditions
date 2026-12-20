@@ -10,7 +10,7 @@ const mb = (bytes: number): number => Math.round(bytes / MB);
  * gap `rss − heap` is the off-heap footprint — the split that says whether an OOM
  * is a JS-heap leak or a Buffer/allocator problem.
  */
-export function memLine(tag: string): string {
+function memLine(tag: string): string {
   const m = process.memoryUsage();
   return `[mem] ${tag} rss=${mb(m.rss)}MB heap=${mb(m.heapUsed)}/${mb(m.heapTotal)}MB ext=${mb(m.external)}MB ab=${mb(m.arrayBuffers)}MB`;
 }

@@ -161,7 +161,7 @@ export function stored<T extends { id: string; provenance: object }>(draft: T, d
   };
 }
 
-export const allVehicles = { kind: "all" } as const;
+const allVehicles = { kind: "all" } as const;
 
 export function closure(id: string) {
   return {

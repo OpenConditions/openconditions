@@ -21,10 +21,7 @@ export function crsName(crs: unknown): string | undefined {
  * Recursively remap every coordinate pair of a geometry through `fn`, dropping
  * any now-stale `crs` member (coords become WGS84).
  */
-export function remapCoords(
-  geometry: Geometry,
-  fn: (p: [number, number]) => [number, number],
-): Geometry {
+function remapCoords(geometry: Geometry, fn: (p: [number, number]) => [number, number]): Geometry {
   const { crs: _crs, ...geom } = geometry as Geometry & { crs?: unknown };
   if (geom.type === "GeometryCollection") {
     return { ...geom, geometries: geom.geometries.map((g) => remapCoords(g, fn)) };

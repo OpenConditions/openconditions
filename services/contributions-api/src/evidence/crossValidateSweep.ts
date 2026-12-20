@@ -15,7 +15,7 @@ import { crossValidateObservation as defaultCrossValidateObservation } from "./c
 type Sql = postgres.Sql;
 
 /** At most this many candidates per cycle; the rest wait for the next one. */
-export const DEFAULT_SWEEP_MAX_BATCH = 500;
+const DEFAULT_SWEEP_MAX_BATCH = 500;
 
 export interface SweepCrossValidateDeps {
   crossValidateAgainstFeeds?: typeof defaultCrossValidate;

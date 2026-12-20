@@ -23,7 +23,7 @@
 import { encodeOutboxCursor, type OutboxEntry, type OutboxPage } from "@openconditions/federation";
 
 /** The socket surface the pump drives — the two `reply.raw` calls it needs. */
-export interface StreamWriter {
+interface StreamWriter {
   /** Writes one frame; returns `false` when the socket buffer is full. */
   write(frame: string): boolean;
   /** Registers a ONE-SHOT drain listener (fires once when the buffer empties). */

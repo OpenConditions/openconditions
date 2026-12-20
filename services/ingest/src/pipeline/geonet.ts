@@ -19,7 +19,7 @@ import type { WriteModel } from "./publish.js";
 
 type Rec = Record<string, unknown>;
 const properties = (f: Rec) => f["properties"] as Rec;
-export const GEONET_MAX_EVENTS = 512;
+const GEONET_MAX_EVENTS = 512;
 type RevisionState = Record<string, { feature?: Rec; solution?: GeonetSolution }>;
 export interface GeonetAcquisition {
   revisions: RevisionState;

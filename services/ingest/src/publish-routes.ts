@@ -42,14 +42,14 @@ import {
 
 type Sql = postgres.Sql;
 
-export interface FeedGraphStatus {
+interface FeedGraphStatus {
   generation: string | null;
   status: "ready" | "partial" | "missing" | "unknown";
   regions: string[];
 }
 export type FeedGraphStatusReader = () => Promise<FeedGraphStatus>;
 
-export async function readFeedGraphStatus(sql: Sql): Promise<FeedGraphStatus> {
+async function readFeedGraphStatus(sql: Sql): Promise<FeedGraphStatus> {
   const rows = await sql<{ generation: string; status: string; regions: unknown }[]>`
     SELECT generation, status, regions FROM conditions.road_graph_state WHERE singleton`;
   const row = rows[0];
@@ -93,7 +93,7 @@ function routingRights(rights: RoutingRights | null | undefined): RoutingRights 
  * disabled or only discovered), an unscheduled catalogue child's, and rows
  * whose licence is not public; the operator scope keeps every row.
  */
-export function hydrateSegmentRows(
+function hydrateSegmentRows(
   rows: SegmentConditionRow[],
   catalog: Catalog,
   scope: Scope,
@@ -250,7 +250,7 @@ function runner(sql: Sql) {
 }
 
 /** One row of the `GET /feeds/status` listing: feed metadata + its run status. */
-export type FeedStatusRow = {
+type FeedStatusRow = {
   id: string;
   name: string;
   domain: string;

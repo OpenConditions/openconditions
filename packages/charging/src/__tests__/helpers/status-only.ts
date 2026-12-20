@@ -9,7 +9,7 @@ import { chargingDomain } from "../../domain.js";
 import type { ChargingCatalogFeed } from "../../feed-schema.js";
 
 /** The roles a charging format reads status from. */
-export function statusRoles(format: string): string[] {
+function statusRoles(format: string): string[] {
   return Object.entries(chargingDomain.formats[format]!.endpoints)
     .filter(([, role]) => role.status === true)
     .map(([role]) => role);

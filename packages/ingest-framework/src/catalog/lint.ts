@@ -38,7 +38,7 @@ export function formatCatalogIssue(issue: CatalogIssue): string {
 }
 
 /** The `$schema` a region file of `domain` names, relative to the file. */
-export function regionFileSchemaRef(domain: string): string {
+function regionFileSchemaRef(domain: string): string {
   return `../schema/${domain}.schema.json`;
 }
 

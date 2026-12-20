@@ -55,7 +55,7 @@ export function resolveGeometry(
 
 /** Walk a location subtree (locationReference, groupOfLocations, alternativeRoute,
  * …) for any coordinate-bearing element and assemble a GeoJSON geometry. */
-export function resolveGeometryFrom(
+function resolveGeometryFrom(
   locRef: XmlObject | undefined,
   reproject?: Reprojector | null,
   lonFirst = false,

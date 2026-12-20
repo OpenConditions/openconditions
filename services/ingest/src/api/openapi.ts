@@ -353,7 +353,7 @@ function parameters(route: ApiRoute): unknown[] {
 }
 
 /** The record API's version: it changes with the API, not with each release of the service. */
-export const API_VERSION = "1.0.0";
+const API_VERSION = "1.0.0";
 
 /**
  * The OpenAPI 3.1 document of the record API and the routing, speed and

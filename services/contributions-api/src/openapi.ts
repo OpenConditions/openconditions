@@ -12,10 +12,10 @@ import { DEFAULT_RELAY_ENROLL_LIMIT_PER_MINUTE } from "./relay.js";
 import { ADVISORY_CREDIBLE_LEVEL } from "./reviewer/queue.js";
 
 /** HTTP method of a route in the contributions service. */
-export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 /** One OpenAPI parameter (path, query or header) on a route. */
-export interface ParameterSpec {
+interface ParameterSpec {
   name: string;
   in: "path" | "query" | "header";
   required: boolean;
@@ -24,7 +24,7 @@ export interface ParameterSpec {
 }
 
 /** One JSON request body specification on a route. */
-export interface RequestBodySpec {
+interface RequestBodySpec {
   description: string;
   required: boolean;
   mediaType?: string;
@@ -32,7 +32,7 @@ export interface RequestBodySpec {
 }
 
 /** One HTTP response specification on a route. */
-export interface ResponseSpec {
+interface ResponseSpec {
   description: string;
   mediaTypes?: readonly string[];
 }

@@ -43,7 +43,7 @@ export class InFlight implements BackgroundJob {
  * kill. Work still running then fails its writes and is resumed on the next
  * boot (a poll attempt is closed, a cell's claim lapses).
  */
-export const SHUTDOWN_BUDGET_MS = 8000;
+const SHUTDOWN_BUDGET_MS = 8000;
 
 export interface ServiceParts {
   /** Stops the timers: scheduler, record jobs, telemetry, limiter. */

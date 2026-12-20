@@ -51,7 +51,7 @@ const bbox = z
   });
 
 /** The longest time window a situation read may span. */
-export const MAX_WINDOW_DAYS = 400;
+const MAX_WINDOW_DAYS = 400;
 
 const DAY_MS = 86_400_000;
 

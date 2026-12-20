@@ -38,7 +38,7 @@ export function unpackJmaState(value: JmaPersistentState | PackedState): JmaPers
     },
   };
 }
-export function packJmaState(state: JmaPersistentState): PackedState {
+function packJmaState(state: JmaPersistentState): PackedState {
   // Refuse cardinality overflow before hashing or serializing large shared reports.
   if (
     Object.keys(state.native.areas).length > 20000 ||

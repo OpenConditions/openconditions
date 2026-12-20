@@ -8,7 +8,7 @@ import { stampAttribution } from "../pipeline/publish.js";
 import { resolveOpenLr } from "../pipeline/resolve.js";
 
 /** What one archived poll reads as now, against what it stored then. */
-export interface ReplayedPoll {
+interface ReplayedPoll {
   attemptId: number;
   attemptedAt: string;
   /** Hashes of the poll's payloads the archive no longer holds; the poll is then not diffed. */

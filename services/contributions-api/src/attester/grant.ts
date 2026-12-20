@@ -23,7 +23,7 @@ interface GrantPayload {
   exp: string;
 }
 
-export type GrantRefusal = "malformed" | "bad-mac" | "wrong-key" | "expired";
+type GrantRefusal = "malformed" | "bad-mac" | "wrong-key" | "expired";
 
 export interface GrantVerification {
   valid: boolean;

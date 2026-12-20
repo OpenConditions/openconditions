@@ -27,7 +27,7 @@ const { BLIND_RSA, BlindRSAMode, Issuer, getPublicKeyBytes } = publicVerif;
 export const DEFAULT_ISSUER_NAME = "contributions.openconditions.org";
 
 /** Issuer key validity window written at generation time. */
-export const ISSUER_KEY_VALIDITY_DAYS = 90;
+const ISSUER_KEY_VALIDITY_DAYS = 90;
 
 const privateKeyPlace = (keyId: string): SecretPlace => ({
   table: ISSUER_KEY_SECRETS.table,
@@ -71,7 +71,7 @@ async function sha256(bytes: Uint8Array): Promise<Uint8Array> {
 }
 
 /** Default bound on keypair regenerations when avoiding a truncated-id clash. */
-export const DEFAULT_MAX_KEY_GEN_ATTEMPTS = 64;
+const DEFAULT_MAX_KEY_GEN_ATTEMPTS = 64;
 
 /**
  * Fixed application-defined key for the transaction-scoped Postgres advisory
@@ -88,7 +88,7 @@ export const DEFAULT_MAX_KEY_GEN_ATTEMPTS = 64;
  * transaction end (commit or rollback). The constant is chosen once and must
  * never change (it is the ASCII bytes of "OCIK" — OpenConditions Issuer Key).
  */
-export const ISSUER_KEY_GEN_ADVISORY_LOCK = 0x4f43494b;
+const ISSUER_KEY_GEN_ADVISORY_LOCK = 0x4f43494b;
 
 export interface GenerateIssuerKeyOptions {
   notBefore?: string;

@@ -307,7 +307,7 @@ function bound(field: TableSchemaField, limit: number | string): number | string
  * The XML Schema regular expression of a `pattern` constraint as JavaScript:
  * XML Schema patterns match the whole value, so the pattern is anchored.
  */
-export const patternRegex = (pattern: string) => new RegExp(`^(?:${pattern})$`, "u");
+const patternRegex = (pattern: string) => new RegExp(`^(?:${pattern})$`, "u");
 
 /** Validates a CSV text against a Table Schema. */
 export function validateTable(schema: TableSchema, text: string, delimiter = ","): TableReport {

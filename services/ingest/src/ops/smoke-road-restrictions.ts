@@ -36,8 +36,8 @@ import { inspectSnapshotCompleteness } from "../pipeline/snapshot-inspection.js"
  * schema or validation failure IS a failure and exits nonzero.
  */
 
-export const SMOKE_SOURCE_IDS = ["fi-digitraffic-events", "nl-ndw-events"] as const;
-export type SmokeSourceId = (typeof SMOKE_SOURCE_IDS)[number];
+const SMOKE_SOURCE_IDS = ["fi-digitraffic-events", "nl-ndw-events"] as const;
+type SmokeSourceId = (typeof SMOKE_SOURCE_IDS)[number];
 
 export interface RunRestrictionSmokeOptions {
   sourceId: SmokeSourceId;

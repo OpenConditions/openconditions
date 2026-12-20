@@ -14,7 +14,7 @@ export type SourcePollOutcome =
   | "skipped_overlap"
   | "missing_configuration";
 
-export interface PublicationFacts {
+interface PublicationFacts {
   activeEvents: number;
   /** Legacy retained-row stock (events + measurements); keeps last_row_count semantics. */
   rowCount?: number;
@@ -281,7 +281,7 @@ export async function upsertSourceStatus(
  * `payload_hashes`), so attempts outlive the longest finite raw history
  * (30 days); keep-everything series carry the payload hash themselves.
  */
-export const POLL_ATTEMPT_RETENTION_DAYS = 31;
+const POLL_ATTEMPT_RETENTION_DAYS = 31;
 
 /** Prune one bounded batch independently of source publication transactions.
  * Skip locked rows so concurrent maintenance workers never wait on each other. */

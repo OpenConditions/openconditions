@@ -43,7 +43,7 @@ export const BACKFILL_WINDOW_TIER_0_SEC = 86_400;
 /** Tier 1 (peered) serves the last 30 days. */
 export const BACKFILL_WINDOW_TIER_1_SEC = 2_592_000;
 /** Tier 2 (governance) serves at least Tier 1's window (configurable longer). */
-export const BACKFILL_WINDOW_TIER_2_SEC = 2_592_000;
+const BACKFILL_WINDOW_TIER_2_SEC = 2_592_000;
 
 export interface BackfillWindow {
   /** How far back (seconds before `now`) this tier serves live. */
@@ -115,10 +115,10 @@ export interface BackfillQuery {
  * a night and a half, so a night whose build failed still leaves no gap, and
  * an archive that stopped being built never opens the journal further.
  */
-export const ARCHIVE_MAX_REACH_MS = 36 * 60 * 60 * 1000;
+const ARCHIVE_MAX_REACH_MS = 36 * 60 * 60 * 1000;
 
 /** The floor served: the tier's, or the archive's night where that is earlier, within reach. */
-export function servedFloorIso(tierFloor: string, archive: ArchiveManifest | undefined): string {
+function servedFloorIso(tierFloor: string, archive: ArchiveManifest | undefined): string {
   if (archive === undefined) return tierFloor;
   const floor = Date.parse(tierFloor);
   const reach = Math.max(Date.parse(archive.builtAt), floor - ARCHIVE_MAX_REACH_MS);
@@ -128,7 +128,7 @@ export function servedFloorIso(tierFloor: string, archive: ArchiveManifest | und
 /** An outbox page plus the beyond-window redirect: when the request's range
  *  reaches before the floor, `beyondWindow` is set and `archive` names the
  *  static archive's file of each class, which covers the pre-floor history. */
-export interface BackfillPage extends OutboxPage {
+interface BackfillPage extends OutboxPage {
   beyondWindow?: boolean;
   archive?: ArchiveManifest;
 }

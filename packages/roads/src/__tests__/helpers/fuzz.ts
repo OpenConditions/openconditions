@@ -14,7 +14,7 @@ import { feedToSourceDescriptor } from "../../feeds.js";
 import { situationParserOf } from "../../parse.js";
 
 const registry = buildRegistry([kernelModule, roadsModule]);
-export const FETCHED_AT = "2026-10-20T10:00:00.000Z";
+const FETCHED_AT = "2026-10-20T10:00:00.000Z";
 
 /** What one random document made: the parse output, its skips, and every problem found. */
 export interface FuzzResult {

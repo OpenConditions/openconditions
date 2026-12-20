@@ -85,7 +85,7 @@ import {
 } from "./puller.js";
 
 /** How long one round of a comparison runs before it yields. */
-export const RECONCILE_SLICE_MS = 20_000;
+const RECONCILE_SLICE_MS = 20_000;
 
 /**
  * Whether a comparison may run after this pull of the peer: only once the

@@ -36,7 +36,7 @@ export const registry: Registry = buildRegistry([
 const json = (file: string) => JSON.parse(readFileSync(path.join(MODEL_TESTS, file), "utf8"));
 
 /** The draft a sealed record was made from: sealing adds only these fields. */
-export function draftOf(sealed: Rec): Rec {
+function draftOf(sealed: Rec): Rec {
   const {
     canonicalId: _canonical,
     domain: _domain,

@@ -56,7 +56,7 @@ export function bindOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): {
 }
 
 /** Every vertex of any GeoJSON geometry, flattened — enough to take a bbox. */
-export function coordsOf(g: GeoJsonGeometry): [number, number][] {
+function coordsOf(g: GeoJsonGeometry): [number, number][] {
   const out: [number, number][] = [];
   const visit = (c: unknown): void => {
     if (!Array.isArray(c)) return;
@@ -71,7 +71,7 @@ export function coordsOf(g: GeoJsonGeometry): [number, number][] {
   return out;
 }
 
-export function insideAnyRegion(
+function insideAnyRegion(
   b: [number, number, number, number],
   regions: { bbox: [number, number, number, number] }[],
 ): boolean {
@@ -81,7 +81,7 @@ export function insideAnyRegion(
 }
 
 /** A failed/short-circuited binding: no spans, no debug detail, just the why. */
-export function failure(status: BindResult["status"], reason: string): BindResult {
+function failure(status: BindResult["status"], reason: string): BindResult {
   return {
     status,
     confidence: null,
@@ -94,7 +94,7 @@ export function failure(status: BindResult["status"], reason: string): BindResul
   };
 }
 
-export async function fetchSubgraph(
+async function fetchSubgraph(
   sql: Sql,
   bbox: [number, number, number, number],
 ): Promise<SpineSegment[]> {
@@ -129,7 +129,7 @@ export async function fetchSubgraph(
 }
 
 /** Resolves one input against the spine around it; `no_coverage` outside every imported region. */
-export async function resolveBinding(
+async function resolveBinding(
   sql: Sql,
   input: BindInput,
   regions: { bbox: [number, number, number, number] }[],

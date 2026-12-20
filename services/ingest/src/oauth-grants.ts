@@ -13,7 +13,7 @@ import {
 import type postgres from "postgres";
 
 /** How the operator logs a grant in, as a failing poll tells them. */
-export function grantLoginHint(key: string): string {
+function grantLoginHint(key: string): string {
   return `log in with "node dist/feed-auth.js login ${key}" in the ingest container (see feeds/credentials.jsonc)`;
 }
 
@@ -22,9 +22,6 @@ const GRANT_STORE_TABLE: SecretTable = {
   rowKey: "grant_key",
   columns: ["refresh_token", "access_token"],
 };
-
-/** The grants' table and the secrets it stores sealed. */
-export const OAUTH_GRANT_SECRETS: SecretTable = GRANT_STORE_TABLE;
 
 const place = (column: string, key: string): SecretPlace => ({
   table: GRANT_STORE_TABLE.table,

@@ -13,12 +13,12 @@ interface ContentStandard {
 }
 
 /** The public metadata of one Mobilithek offer. */
-export function mobilithekOfferMetadataUrl(offerId: string): string {
+function mobilithekOfferMetadataUrl(offerId: string): string {
   return `${METADATA_URL}/${encodeURIComponent(offerId)}`;
 }
 
 /** The public auxiliary-file URL of one file of an offer. */
-export function mobilithekReferenceFileUrl(offerId: string, fileName: string): string {
+function mobilithekReferenceFileUrl(offerId: string, fileName: string): string {
   return `https://mobilithek.info/mdp-api/files/aux/${encodeURIComponent(offerId)}/${encodeURIComponent(fileName)}`;
 }
 

@@ -40,7 +40,7 @@ export function runFormat(
  * one read is a repeat, terminal, rejected, skipped under a reason, or folded
  * into a situation that was published.
  */
-export function accountingGap(out: ParseOutput, skipped: SkipCounts): string | undefined {
+function accountingGap(out: ParseOutput, skipped: SkipCounts): string | undefined {
   const r = out.records;
   if (r === undefined) return undefined;
   const folded = Object.values(r.situationRecords).reduce((sum, n) => sum + n, 0);
@@ -62,7 +62,7 @@ export function accountingGap(out: ParseOutput, skipped: SkipCounts): string | u
  * skipped on its own, so a message is accounted for when it is a repeat,
  * terminal, skipped, or the source of a situation; the count is a floor.
  */
-export function capAccountingGap(out: ParseOutput, skipped: SkipCounts): string | undefined {
+function capAccountingGap(out: ParseOutput, skipped: SkipCounts): string | undefined {
   const r = out.records;
   if (r === undefined) return "no record accounting";
   const messages = new Set(

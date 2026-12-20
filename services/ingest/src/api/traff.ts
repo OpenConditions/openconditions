@@ -3,11 +3,11 @@ import type postgres from "postgres";
 
 const PAGE_SIZE = 5000;
 const MAX_SITUATIONS = 20_000;
-export const MAX_COMPLETE_FEED_BYTES = 32 * 1024 * 1024;
+const MAX_COMPLETE_FEED_BYTES = 32 * 1024 * 1024;
 export const MAX_TRAFF_BYTES = MAX_COMPLETE_FEED_BYTES;
 export const MAX_CIFS_BYTES = MAX_COMPLETE_FEED_BYTES;
 
-export class CompleteFeedTooLargeError extends Error {
+class CompleteFeedTooLargeError extends Error {
   constructor(feedName: string) {
     super(`${feedName} feed too large; narrow the bbox, source or time filters`);
   }
@@ -26,7 +26,7 @@ export class CifsFeedTooLargeError extends CompleteFeedTooLargeError {
 }
 
 /** Read a bounded, consistent public snapshot; never return a successful partial feed. */
-export async function readCompletePublicSnapshot(
+async function readCompletePublicSnapshot(
   sql: postgres.Sql,
   query: Omit<SituationQuery, "scope" | "cursor" | "limit"> & { at: Date },
   tooLarge: () => CompleteFeedTooLargeError = () => new CompleteFeedTooLargeError("Feed"),

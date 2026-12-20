@@ -73,7 +73,7 @@ export interface InboxRouteContext {
  * null when it is not attributable to a peer's integrity (an unpinned key, a
  * plain expiry). TRANSPORT signal only — never event truth.
  */
-export function healthFailureForReason(reason: FederationFailureReason): PeerHealthFailure | null {
+function healthFailureForReason(reason: FederationFailureReason): PeerHealthFailure | null {
   switch (reason) {
     case "replayed":
       return "replay";

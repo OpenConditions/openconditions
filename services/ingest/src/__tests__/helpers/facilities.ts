@@ -51,7 +51,7 @@ export const facilitiesRegistry: Registry = buildRegistry([
   },
 ]);
 
-export const TIERS: Record<string, string> = {
+const TIERS: Record<string, string> = {
   "de-bw-mobidata-charging": "aggregator",
   "de-bw-mobidata-parking": "aggregator",
   "nl-ndw-truck-parking": "authoritative",
@@ -108,7 +108,7 @@ export const TWIN = "oc:feature:es-fuel-test:3119";
  * A second source's copy of the ministry station with its E5 price, so the
  * two link into one canonical feature whose E5 price is fused from both.
  */
-export function twinOf(golden: Map<string, SourceDrafts>): SourceDrafts {
+function twinOf(golden: Map<string, SourceDrafts>): SourceDrafts {
   const minetur = golden.get("es-minetur-fuel")!;
   const station = minetur.features.find((f) => f["id"] === STATION)!;
   const e5 = minetur.observations.find(
@@ -138,7 +138,7 @@ export function twinOf(golden: Map<string, SourceDrafts>): SourceDrafts {
 }
 
 /** Registers the sources in the catalogue the fusion reads tiers from, and their last poll. */
-export async function seedSources(sql: postgres.Sql, now = NOW): Promise<void> {
+async function seedSources(sql: postgres.Sql, now = NOW): Promise<void> {
   await syncSources(
     sql,
     Object.entries(TIERS).map(([id, tier]) => ({

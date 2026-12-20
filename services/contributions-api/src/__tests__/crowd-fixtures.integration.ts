@@ -23,7 +23,7 @@ type Rec = Record<string, unknown>;
 export const registry = productionRegistry();
 export const INSTANCE = "maps.example.org";
 export const PEER = "peer.example.net";
-export const CROWD_ATTRIBUTION: Attribution = {
+const CROWD_ATTRIBUTION: Attribution = {
   provider: `OpenConditions contributors at ${INSTANCE}`,
   license: "ODbL-1.0",
 };

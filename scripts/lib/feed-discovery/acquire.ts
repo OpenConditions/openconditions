@@ -8,7 +8,7 @@ export const CATALOGS = {
   belgium: "https://transportdata.be/api/3/action/package_search",
   latvia: "https://transportdata.gov.lv/api/v1/subscriber/metadata_dcat",
 } as const;
-export const LIMITS = {
+const LIMITS = {
   pages: 20,
   rows: 100,
   datasets: 2000,
@@ -18,7 +18,7 @@ export const LIMITS = {
   catalogMs: 90000,
 } as const;
 /** Exact requests built by this tool; safe to expose their constant paging parameters. */
-export function metadataRequestUrl(catalog: CatalogId, start = 0): string {
+function metadataRequestUrl(catalog: CatalogId, start = 0): string {
   if (catalog === "latvia") return CATALOGS.latvia;
   const url = new URL(CATALOGS[catalog]);
   url.search = new URLSearchParams({
@@ -47,7 +47,7 @@ export function isMetadataRequestUrl(value: string): boolean {
   }
 }
 /** No environment-owned private-host exceptions or redirects. */
-export function metadataFetch(): typeof fetch {
+function metadataFetch(): typeof fetch {
   return guardedFetch(undefined, {
     maxBytes: LIMITS.responseBytes,
     timeoutMs: LIMITS.requestMs,
