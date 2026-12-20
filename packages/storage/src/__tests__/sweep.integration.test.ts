@@ -459,6 +459,21 @@ describe("sweepRecords retention", () => {
     ).toEqual([{ actor_key_id: null }, { actor_key_id: "recent" }]);
   });
 
+  it("prunes batches of superseded evidence only beyond admission plus clock skew", async () => {
+    await reporterActive("active", LATER);
+    await sql`INSERT INTO conditions.report_evidence
+      (record_class,record_id,evidence_kind,actor_key_id,occurred_at)
+      SELECT 'observation', 'old-' || i, 'report', 'active', ${LATER}::timestamptz - interval '24 hours 5 minutes 1 second'
+        FROM generate_series(1,501) i`;
+    await sql`INSERT INTO conditions.report_evidence
+      (record_class,record_id,evidence_kind,actor_key_id,occurred_at)
+      VALUES ('observation','boundary','report','active',${LATER}::timestamptz - interval '24 hours 5 minutes')`;
+    await sweep(LATER, { historyDays: 1 });
+    expect(await sql`SELECT record_id FROM conditions.report_evidence`).toEqual([
+      { record_id: "boundary" },
+    ]);
+  });
+
   it("deletes the token quotas of an ended UTC day and keeps today's and other epochs", async () => {
     await reporterActive("recent", "2026-09-30T00:00:00Z");
     for (const epoch of ["2026-09-29", "2026-09-30", "2026-10-01", "epoch-42"]) {

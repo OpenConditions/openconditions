@@ -1342,4 +1342,89 @@ describe("a deleted reporter's key", () => {
       expect(counts).toMatchObject({ reporters: 1, busy: 0 });
     });
   }, 60_000);
+
+  it("keeps replay and collision checks through admission, then retires the superseded and ended ledgers", async () => {
+    clock.now = "2026-10-02T10:00:00.000Z";
+    const { key, grant } = await reporter();
+    const at = "2026-10-02T09:59:00.000Z";
+    const original = await signReport(
+      registry,
+      claimOf({ subject: liveSubject, reportedAt: at }),
+      key,
+    );
+    const first = await post(original, grant);
+    expect(first.statusCode, first.body).toBe(200);
+    const oldId = first.json().record.id as string;
+    const second = await post(
+      await signReport(registry, claimOf({ subject: liveSubject }), key),
+      grant,
+    );
+    const currentId = second.json().record.id as string;
+    expect(await crowdRow(oldId)).toBeUndefined();
+    await sql`INSERT INTO conditions.sub_claim
+        (id, subject_class, subject_id, claim_type, key_id, reason, signature, created_at)
+      VALUES ('legacy-flag', 'observation', ${oldId}, 'flag', ${key.keyId}, 'spam', 'sig', ${clock.now})`;
+    const sweep = async () => {
+      const counts = await sweepRecords(sql, {
+        registry,
+        instanceId: INSTANCE,
+        now: clock.now,
+        maxAgeSec: 365 * 86400,
+        historyDays: 7,
+      });
+      expect(counts.busy).toBe(0);
+    };
+    await sweep();
+    expect((await post(original, grant)).json()).toMatchObject({ record: { id: oldId } });
+    expect(await evidence(oldId)).toHaveLength(1);
+    const other = await reporter();
+    const conflict = await post(
+      await signReport(
+        registry,
+        claimOf({
+          subject: liveSubject,
+          reportedAt: at,
+          result: { type: "category", value: "available", vocabulary: "evse_status" },
+        }),
+        other.key,
+      ),
+      other.grant,
+    );
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.json()).toMatchObject({ reason: "conflicting_report" });
+
+    clock.now = "2026-10-09T10:00:01.000Z";
+    await sweep();
+    expect(await evidence(oldId)).toHaveLength(0);
+    expect(await sql`SELECT id FROM conditions.sub_claim WHERE id='legacy-flag'`).toHaveLength(0);
+    const freshGrant = await createReportingGrant(key.keyId, clock.now, GRANT_SECRET);
+    const stale = await post(original, freshGrant);
+    expect(stale.statusCode, stale.body).toBe(422);
+    expect(stale.body).toContain("reported_too_long_ago");
+    expect(await evidence(currentId)).toHaveLength(1);
+    expect((await readingOf(currentId)).record).toMatchObject({
+      provenance: { reporter: { keyId: key.keyId } },
+    });
+
+    clock.now = "2026-10-11T10:00:00.000Z";
+    await sweep();
+    expect(await evidence(currentId)).toHaveLength(0);
+    expect((await readingOf(currentId)).record).not.toHaveProperty("provenance.reporter");
+    await sql`DELETE FROM conditions.reporter WHERE key_id = ${key.keyId}`;
+    expect(await rowsNaming(key.keyId)).toEqual({
+      readings: 0,
+      situations: 0,
+      revisions: 0,
+      journal: 0,
+    });
+    expect(
+      await sql`SELECT 1 FROM conditions.observation WHERE extra::text LIKE ${`%${key.keyId}%`}`,
+    ).toHaveLength(0);
+    expect(
+      await sql`SELECT 1 FROM conditions.report_evidence WHERE actor_key_id = ${key.keyId} OR details::text LIKE ${`%${key.keyId}%`}`,
+    ).toHaveLength(0);
+    expect(await sql`SELECT 1 FROM conditions.sub_claim WHERE key_id = ${key.keyId}`).toHaveLength(
+      0,
+    );
+  }, 60_000);
 });

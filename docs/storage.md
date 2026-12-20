@@ -193,6 +193,8 @@ publishes an ended record keeps it, and reads filter by time. A source whose
 lock stays held past the sweep's `lock_timeout` (a long publication) is left
 to the next sweep and counted as `busy`.
 
+The sweep removes old evidence and signed votes for superseded crowd observations after `OPENCONDITIONS_HISTORY_DAYS` (default 7), with a minimum of 24 hours and five minutes to cover admission and clock skew. For a reading still in the latest table, the sweep waits that long after expiry and removes the reporter from the reading before deleting its evidence. Until cleanup, a repeat submission with the same key and nonce returns the original ID. Afterwards the original signed report is too old to land.
+
 The crowd and federation bookkeeping is deleted in batches of 500 rows, one transaction each, so the sweep never holds a long lock on it. A row another transaction holds, such as a reporter enrolling at that moment, is skipped and left to the next sweep. A reporter batch takes the crowd's lock first, as a landing does, then its reporter rows; deleting a reporter also removes its key from its latest crowd readings, crowd situations, their revisions and their journal entries, through a trigger on `conditions.reporter` that a delete by hand fires too. A spent token is kept a day past its expiry, so a contributions service whose clock runs behind still finds it. A reporter's `last_active_at` and `entitlement_expires_at` are both required, and both must lie more than 12 months back. Enrolling again after the deletion starts a new reporter with the cohort's prior reputation; a key on the block list stays blocked, since the block list is kept.
 
 ## Observations

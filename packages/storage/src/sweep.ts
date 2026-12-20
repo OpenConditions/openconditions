@@ -1,5 +1,5 @@
 import type { RevisionedClass } from "@openconditions/core/server";
-import type { Registry } from "@openconditions/model";
+import { REPORT_ADMISSION_WINDOW_MS, type Registry } from "@openconditions/model";
 import type postgres from "postgres";
 import { updateCanonicalView } from "./canonical-view.js";
 import { isLockTimeout } from "./db-timeouts.js";
@@ -256,6 +256,7 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
     if (!isLockTimeout(err)) throw err;
     busy();
   }
+  await pruneObservationEvidence(sql, opts, busy);
   Object.assign(counts, await sweepRetention(sql, opts.now, busy));
   return counts;
 }
@@ -331,23 +332,74 @@ async function deleteInactiveReporters(
   busy: () => void,
   now: string,
 ): Promise<number> {
-  let n = 0;
-  for (;;) {
-    let taken: number;
-    try {
-      taken = (await sql.begin(async (tx) => {
-        await tx`SELECT pg_advisory_xact_lock(hashtext('crowd'))`;
-        const keys = (
-          await tx<{ key_id: string }[]>`
+  return crowdBatches(sql, busy, async (tx) => {
+    const keys = (
+      await tx<{ key_id: string }[]>`
             SELECT key_id FROM conditions.reporter
              WHERE last_active_at < ${now}::timestamptz
                      - make_interval(months => ${REPORTER_RETENTION_MONTHS})
                AND entitlement_expires_at < ${now}::timestamptz
                      - make_interval(months => ${REPORTER_RETENTION_MONTHS})
              LIMIT ${RETENTION_BATCH} FOR UPDATE SKIP LOCKED`
-        ).map((r) => r.key_id);
-        if (keys.length === 0) return 0;
-        return (await tx`DELETE FROM conditions.reporter WHERE key_id = ANY(${keys})`).count;
+    ).map((r) => r.key_id);
+    if (keys.length === 0) return 0;
+    return (await tx`DELETE FROM conditions.reporter WHERE key_id = ANY(${keys})`).count;
+  });
+}
+
+/**
+ * A superseded observation has no latest row. Keep its result and key/nonce
+ * through admission (including clock skew), which also covers the minute rate
+ * window. A retained row must have ended a full history window ago. Strip its
+ * reporter before dropping the ledger used by reporter_strip_key.
+ */
+async function pruneObservationEvidence(sql: postgres.Sql, opts: SweepOptions, busy: () => void) {
+  const cutoff = new Date(
+    Date.parse(opts.now) - Math.max(opts.historyDays * 86_400_000, REPORT_ADMISSION_WINDOW_MS),
+  );
+  await crowdBatches(sql, busy, async (tx) => {
+    const stripped = await tx`
+      UPDATE conditions.observation_latest
+         SET reading = reading #- '{provenance,reporter}'
+       WHERE series_id IN (
+         SELECT series_id FROM conditions.observation_latest
+          WHERE crowd_record_id IS NOT NULL AND expires_at < ${cutoff}
+            AND reading #> '{provenance,reporter}' IS NOT NULL
+          LIMIT ${RETENTION_BATCH} FOR UPDATE SKIP LOCKED)`;
+    const retained = (id: "subject_id" | "record_id") => tx`EXISTS (
+      SELECT 1 FROM conditions.observation_latest l
+       WHERE l.crowd_record_id = ${tx(id)}
+         AND (l.expires_at IS NULL OR l.expires_at >= ${cutoff}
+              OR l.reading #> '{provenance,reporter}' IS NOT NULL))`;
+    const claims = await tx`
+      DELETE FROM conditions.sub_claim WHERE id IN (
+        SELECT id FROM conditions.sub_claim
+         WHERE subject_class = 'observation' AND created_at < ${cutoff}
+           AND NOT ${retained("subject_id")}
+         LIMIT ${RETENTION_BATCH} FOR UPDATE SKIP LOCKED)`;
+    const evidence = await tx`
+      DELETE FROM conditions.report_evidence WHERE id IN (
+        SELECT id FROM conditions.report_evidence
+         WHERE record_class = 'observation' AND occurred_at < ${cutoff}
+           AND NOT ${retained("record_id")}
+         LIMIT ${RETENTION_BATCH} FOR UPDATE SKIP LOCKED)`;
+    return Math.max(stripped.count, claims.count, evidence.count);
+  });
+}
+
+/** Serialize each retention batch with landings, rekeys and reporter deletion. */
+async function crowdBatches(
+  sql: postgres.Sql,
+  busy: () => void,
+  batch: (tx: postgres.TransactionSql) => Promise<number>,
+): Promise<number> {
+  let n = 0;
+  for (;;) {
+    let taken: number;
+    try {
+      taken = (await sql.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(hashtext('crowd'))`;
+        return batch(tx);
       })) as number;
     } catch (err) {
       if (!isLockTimeout(err)) throw err;
