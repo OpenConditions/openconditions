@@ -329,8 +329,7 @@ Every decoded response a poll receives is archived once, as a zstd blob at
 `conditions.raw_payload`. A response already archived is only counted again. The
 archive is a bounded replay cache for parser bugs, not history: see
 [`docs/storage.md`](../../docs/storage.md#raw-payloads) for the tiers and the cap.
-A feed whose catalogue `rights.retention` is `false` is never archived; one
-without `rights` keeps 48 hours only.
+A feed whose catalogue `rights.retention` is `false` is never archived. When unset, the hot window defaults to 48 hours (`OPENCONDITIONS_RAW_HOT_HOURS`). The newest three payloads per source and [protected payloads](../../docs/storage.md#raw-payloads) can remain indefinitely, even under space pressure.
 
 | Env var                                    | Meaning                                                                       | Default      |
 | ------------------------------------------ | ----------------------------------------------------------------------------- | ------------ |

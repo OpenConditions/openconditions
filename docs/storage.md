@@ -423,11 +423,11 @@ response already held is only counted again.
 
 A source's `rights.retention` decides how long:
 
-| `rights.retention` | Kept                   |
-| ------------------ | ---------------------- |
-| `false`            | Nothing                |
-| Unset              | The last 48 hours      |
-| `true`             | Its tier's full window |
+| `rights.retention` | Kept                            |
+| ------------------ | ------------------------------- |
+| `false`            | Nothing                         |
+| Unset              | Hot window and exceptions below |
+| `true`             | Its tier's full window          |
 
 The tiers:
 
@@ -437,11 +437,11 @@ The tiers:
 | Flow feeds                      | 48 h              | 7 days               | Newest 3 per source |
 | Site tables, station registries | —                 | —                    | Newest 3 per source |
 
-Pinned payloads, and the payloads of each source's latest published poll (what
-is live now was read from), are never evicted. Nor is the newest payload of
-each URL a source fetched, which a poll may still read from what it holds: a
-site table's however old, a feed's within its tier's thinned window. A source
-kept for 48 hours only keeps nothing longer for this.
+The hot window defaults to 48 hours. Set `OPENCONDITIONS_RAW_HOT_HOURS` to change it. With `rights.retention` unset, older payloads skip the hourly tiers.
+
+Even under space pressure, every archived source keeps its three most recently seen payloads, pinned payloads, the latest published poll's payloads and any base needed by a retained delta. A quiet source can keep its last payloads indefinitely, even with retention unset.
+
+With retention enabled, the archive also protects the newest payload for each URL while a poll may reuse it. This lasts indefinitely for reference data and through the tier's thinned window for feeds.
 
 Over `OPENCONDITIONS_RAW_MAX_BYTES` (10 GiB), eviction climbs a ladder, each rung
 only while still over the cap:
