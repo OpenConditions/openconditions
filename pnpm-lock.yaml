@@ -1107,8 +1107,8 @@ importers:
         specifier: ^5.12.0
         version: 5.12.1
       hyparquet:
-        specifier: 1.33.2
-        version: 1.33.2
+        specifier: 1.35.2
+        version: 1.35.2
       hyparquet-writer:
         specifier: 0.18.1
         version: 0.18.1
@@ -1518,8 +1518,8 @@ importers:
         specifier: 5.1.7
         version: 5.1.7
       hyparquet:
-        specifier: 1.33.2
-        version: 1.33.2
+        specifier: 1.35.2
+        version: 1.35.2
       testcontainers:
         specifier: ^12.2.1
         version: 12.2.2
@@ -3228,6 +3228,9 @@ packages:
 
   hyparquet@1.33.2:
     resolution: {integrity: sha512-ShBSTCzDKG+ruyf2LpZ8DkNjYSmMA/VoBiFBQKi3lpQbste0NFGQfrAobgtnqLA+k+WU9dnXYM0wtIxmuid5Cg==}
+
+  hyparquet@1.35.2:
+    resolution: {integrity: sha512-ujMaGyAjBYrwtncVc51/E28vpKoSiAi2Cy6XT6XGb1Ghm2Dn/AIr/za4NOrLz2zMyudS61r9sPHdIbhqzsNr1A==}
 
   ieee754@1.2.1:
     resolution: {integrity: sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==}
@@ -5637,6 +5640,8 @@ snapshots:
       hyparquet: 1.33.2
 
   hyparquet@1.33.2: {}
+
+  hyparquet@1.35.2: {}
 
   ieee754@1.2.1: {}
 
