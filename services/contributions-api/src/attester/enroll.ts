@@ -5,10 +5,10 @@
  * HMAC reporting grant for non-blocked reporters.
  *
  * Re-enrollment NEVER resets reputation: the upsert's conflict branch touches
- * last_active_at, trust_signal, and entitlement_expires_at only.
+ * the public key, activity, trust signal, entitlement expiry and block status.
  */
 
-import { keyIdFromJwk } from "@openconditions/contrib-core";
+import { keyIdFromJwk, publicVerificationJwk } from "@openconditions/contrib-core";
 import type postgres from "postgres";
 import { createReportingGrant } from "./grant.js";
 import {
@@ -93,7 +93,8 @@ export async function enrollReporter(
   // Reject malformed optional proof fields at the trust boundary before any of
   // them reaches a verifier typed to trust their shape (throws TypeError → 400).
   validateDeviceProof(proof);
-  const thumbprint = await keyIdFromJwk(pubJwk);
+  const publicKey = await publicVerificationJwk(pubJwk);
+  const thumbprint = await keyIdFromJwk(publicKey);
   if (proof.keyId !== thumbprint) {
     throw new TypeError("enrollReporter: proof.keyId does not match the pubJwk thumbprint");
   }
@@ -188,10 +189,11 @@ export async function enrollReporter(
       (key_id, pub_jwk, reputation_alpha, reputation_beta, trust_signal,
        entitlement_expires_at, status, created_at, last_active_at)
     VALUES
-      (${thumbprint}, ${sql.json(pubJwk as never)}, ${ATTESTER_POLICY.cohortPriorAlpha},
+      (${thumbprint}, ${sql.json(publicKey as never)}, ${ATTESTER_POLICY.cohortPriorAlpha},
        ${ATTESTER_POLICY.cohortPriorBeta}, ${entitlement.trustSignal}, ${expiresAt},
        ${isBlockListed ? "blocked" : "active"}, ${now}, ${now})
     ON CONFLICT (key_id) DO UPDATE SET
+      pub_jwk = EXCLUDED.pub_jwk,
       last_active_at = EXCLUDED.last_active_at,
       trust_signal = EXCLUDED.trust_signal,
       entitlement_expires_at = EXCLUDED.entitlement_expires_at,

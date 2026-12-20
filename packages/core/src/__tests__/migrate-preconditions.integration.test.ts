@@ -82,7 +82,20 @@ describe("runMigrations preconditions", () => {
         expect(before).toHaveLength(2);
         const subscriptions = await leases();
 
+        await sql`INSERT INTO conditions.reporter
+          (key_id, pub_jwk, reputation_alpha, reputation_beta, entitlement_expires_at, created_at, last_active_at)
+          VALUES ('legacy', '{"kty":"EC","crv":"P-256","x":"abc","y":"def","kid":"label","d":"private"}',
+                  4, 3, now(), now(), now())`;
         await runMigrations(db.url);
+        expect(
+          await sql`SELECT key_id, pub_jwk, reputation_alpha FROM conditions.reporter`,
+        ).toEqual([
+          {
+            key_id: "legacy",
+            pub_jwk: { kty: "EC", crv: "P-256", x: "abc", y: "def" },
+            reputation_alpha: 4,
+          },
+        ]);
         await waitForSchemaVersion(sql, { timeoutMs: 1000 });
         expect(await leases()).toEqual(subscriptions);
         expect(await sql`SELECT * FROM conditions.federation_tombstone`).toEqual([]);
