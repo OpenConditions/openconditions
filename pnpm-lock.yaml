@@ -1110,8 +1110,8 @@ importers:
         specifier: 1.35.2
         version: 1.35.2
       hyparquet-writer:
-        specifier: 0.18.1
-        version: 0.18.1
+        specifier: 0.18.10
+        version: 0.18.10
     devDependencies:
       '@openconditions/conformance':
         specifier: workspace:*
@@ -1490,8 +1490,8 @@ importers:
         specifier: ^5.12.7
         version: 5.12.8
       hyparquet-writer:
-        specifier: 0.18.1
-        version: 0.18.1
+        specifier: 0.18.10
+        version: 0.18.10
       impit:
         specifier: ^0.14.7
         version: 0.14.9
@@ -3223,11 +3223,8 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
-  hyparquet-writer@0.18.1:
-    resolution: {integrity: sha512-UG3KALzvWcTD18FH3+mf8BOtPis31zSyeuvMtcr+omc+wZ7+AswCaHO6ugwDo7pMR2odPcTidAwjgm+p3WF1bg==}
-
-  hyparquet@1.33.2:
-    resolution: {integrity: sha512-ShBSTCzDKG+ruyf2LpZ8DkNjYSmMA/VoBiFBQKi3lpQbste0NFGQfrAobgtnqLA+k+WU9dnXYM0wtIxmuid5Cg==}
+  hyparquet-writer@0.18.10:
+    resolution: {integrity: sha512-tkLPoxjFnENNwdNfrN02emuwl+099j3SVackDJx4oYnR4NTPbUwqJqS9lYnv2/kmA5SFLhYb8oYl5EkujCX5fA==}
 
   hyparquet@1.35.2:
     resolution: {integrity: sha512-ujMaGyAjBYrwtncVc51/E28vpKoSiAi2Cy6XT6XGb1Ghm2Dn/AIr/za4NOrLz2zMyudS61r9sPHdIbhqzsNr1A==}
@@ -5635,11 +5632,9 @@ snapshots:
 
   husky@9.1.7: {}
 
-  hyparquet-writer@0.18.1:
+  hyparquet-writer@0.18.10:
     dependencies:
-      hyparquet: 1.33.2
-
-  hyparquet@1.33.2: {}
+      hyparquet: 1.35.2
 
   hyparquet@1.35.2: {}
 
