@@ -1,5 +1,11 @@
+import type postgres from "postgres";
 import { describe, expect, it } from "vitest";
-import { JOURNAL_LAG_REWARN_MS, type JournalLagWatch, journalLagNotice } from "../journal.js";
+import {
+  ensureJournalEpoch,
+  JOURNAL_LAG_REWARN_MS,
+  type JournalLagWatch,
+  journalLagNotice,
+} from "../journal.js";
 
 const BOUND = 300;
 const T0 = Date.parse("2026-10-01T10:00:00.000Z");
@@ -36,4 +42,21 @@ describe("journalLagNotice", () => {
       "warn",
     ]);
   });
+});
+
+it("locks out writers in a separate statement before taking the delete snapshot", async () => {
+  const statements: string[] = [];
+  const query = (parts: TemplateStringsArray) => {
+    const statement = parts.join("?").trim();
+    statements.push(statement);
+    return statement.startsWith("INSERT INTO conditions.federation_journal")
+      ? [{ epoch: "next" }]
+      : [];
+  };
+  const sql = Object.assign(query, { begin: (run: (tx: typeof query) => unknown) => run(query) });
+  await ensureJournalEpoch(sql as unknown as postgres.Sql, { now: new Date(T0).toISOString() });
+  const copy = statements.findIndex((s) => s.startsWith("CREATE TEMP TABLE"));
+  expect(statements[copy - 1]).toBe(
+    "LOCK TABLE conditions.federation_outbox IN ACCESS EXCLUSIVE MODE",
+  );
 });

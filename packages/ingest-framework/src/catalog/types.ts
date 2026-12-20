@@ -36,7 +36,7 @@ export interface CatalogFeed extends FeedDefinition {
   /** The smallest `cadenceSec` over endpoints without a decoder. */
   cadenceSec: number;
   /**
-   * The shared fields the feed reads, by ref (`@overpass.url`), as
+   * The shared fields the feed reads, by ref (`@overpass.urls`), as
    * `credentials.jsonc` declares them: where a shared field's `default` and
    * `optional` come from.
    */

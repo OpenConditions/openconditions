@@ -1,6 +1,6 @@
 {
   "id": "openconditions",
-  "version": "0.9.0",
+  "version": "0.11.0",
   "platform": "1.0",
   "author": "OpenConditions",
   "license": "AGPL-3.0-or-later",
@@ -18,13 +18,23 @@
     "border-crossings",
     "hazards"
   ],
-  "requires": [{ "service": "openconditions-ingest" }],
+  "requires": [{ "service": "openconditions-ingest", "optional": true }],
   "healthCheck": { "type": "custom" },
-  "backend": { "entry": "dist/backend/index.mjs", "routes": false },
+  "backend": { "entry": "dist/backend/index.mjs" },
   "runtimeDataSources": true,
   "configSchema": {
     "type": "object",
     "properties": {
+      "remoteEndpoint": {
+        "type": "string",
+        "title": "Remote OpenConditions endpoint",
+        "description": "Public HTTPS API base URL without credentials, query or fragment. Overrides local ingest. Leave empty to use local ingest.",
+        "format": "url",
+        "oneOf": [
+          { "const": "" },
+          { "type": "string", "format": "url", "pattern": "^https://[^/@?# ][^@?# ]*$" }
+        ]
+      },
       "operatorToken": {
         "type": "string",
         "title": "Operator token",

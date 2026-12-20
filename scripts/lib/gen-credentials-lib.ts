@@ -10,7 +10,7 @@ import {
  * What the credential artefacts are generated from: the polled feeds, the
  * disabled ones (whose access an operator may have to request before they can
  * be enabled), the shared groups, and the readers of a group of settings that
- * are no feed (the road-graph import reads `@overpass.url`), by group.
+ * are no feed (the road-graph import reads `@overpass.urls`), by group.
  */
 export type CredentialCatalog = Pick<Catalog, "feeds" | "credentials"> & {
   disabled?: readonly CatalogFeed[];
@@ -67,10 +67,7 @@ function keyedFeeds(catalog: CredentialCatalog): { feed: CatalogFeed; vars: Cred
 
 /** A var's own lines: its default, when it has one, then `VAR=`. */
 function varLines(v: CredentialVar): string[] {
-  return [
-    ...(v.field?.default === undefined ? [] : [`# Default: ${v.field.default}`]),
-    `${v.env}=`,
-  ];
+  return [...(v.field?.default ? [`# Default: ${v.field.default}`] : []), `${v.env}=`];
 }
 
 /**
@@ -251,7 +248,7 @@ export const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
   OPENCONDITIONS_EGRESS_ALLOWED_HOSTS: {
     title: "Egress allowed private hosts",
     description:
-      "Comma-separated hostnames the egress guard lets the service fetch although they resolve to private addresses, e.g. openmapx-overpass for OpenMapX's Overpass service. Empty: none.",
+      "Comma-separated private hostnames trusted for all feeds. Leave empty unless required. Local OSM interpreters granted by OpenMapX need no entry.",
     default: "",
   },
   OPENCONDITIONS_DOWNLOAD_MAX_BYTES: {
@@ -471,7 +468,8 @@ export function configSchemaPropertiesFor(catalog: CredentialCatalog): Record<st
         type: "string",
         title: field?.title ?? `${feed.name} — ${env}`,
         ...(field?.description ? { description: field.description } : {}),
-        ...(setting ? { default: field?.default } : {}),
+        // An older host may inject only OVERPASS_URL. A nonempty list default would override it.
+        ...(setting ? { default: env === "OVERPASS_URLS" ? "" : field?.default } : {}),
         "x-openmapx-secret": !setting,
         ...(field?.setup ? { "x-openmapx-setup": field.setup } : {}),
       };
@@ -540,7 +538,7 @@ export function credentialsDocFor(catalog: CredentialCatalog, serviceId: string)
           "|---|---|---|---|---|",
           ...[...settings].map(([env, { v, readers }]) => {
             const others = (catalog.settingReaders?.[v.group ?? ""] ?? []).map((r) => `\`${r}\``);
-            return `| \`${env}\` | \`${openmapxPrefix}${env}\` | \`${v.field?.default ?? ""}\` | ${[...readers, ...others].join(", ")} | ${v.field?.description ?? v.field?.title ?? ""} |`;
+            return `| \`${env}\` | \`${openmapxPrefix}${env}\` | ${v.field?.default ? `\`${v.field.default}\`` : "unset"} | ${[...readers, ...others].join(", ")} | ${v.field?.description ?? v.field?.title ?? ""} |`;
           }),
         ];
   return `${[...header, ...rows, ...settingRows].join("\n")}\n`;

@@ -17,6 +17,8 @@ const PROVIDER_ID = "road-conditions-openconditions";
 const DISPLAY_MAX = 2000;
 const DISPLAY_PAGE = 1000;
 const ROUTING_PAGE = 5000;
+/** Bound the read even when the server keeps returning empty pages with new cursors. */
+const MAX_SITUATION_PAGES = 20;
 
 type Rec = Record<string, unknown>;
 
@@ -81,10 +83,10 @@ function listed(record: Rec, sources: LiveSources): boolean {
  * orchestrator merges it with any other providers and serves the result to
  * the overlay and navigation.
  *
- * It fails closed on the live source list: until the first list arrives a
- * display or flow read is empty and a routing read rejects, as it does when
- * OpenConditions is down; after it, a feed record whose source is not
- * listed is left out.
+ * It fails closed on the live source list: until the first list arrives every
+ * read rejects, as it does when OpenConditions is down, since an empty answer
+ * would say there are no conditions; after it, a feed record whose source is
+ * not listed is left out.
  */
 export function createRoadConditionsProvider(
   client: OpenConditionsClient,
@@ -102,8 +104,12 @@ export function createRoadConditionsProvider(
   ): Promise<{ records: Rec[]; events: RoadConditionEvent[] }> {
     const records: Rec[] = [];
     const capturedEvents = new Map<Rec, RoadConditionEvent>();
+    const cursors = new Set<string>();
     let cursor: string | null = null;
     do {
+      if (cursors.size >= MAX_SITUATION_PAGES) {
+        throw new Error("Incomplete situation read: page limit exceeded");
+      }
       const page: SituationPage = await client.get<SituationPage>(
         "/situations",
         {
@@ -130,7 +136,11 @@ export function createRoadConditionsProvider(
         const event = situationToRoadConditionEvent(record, PROVIDER_ID);
         if (event) capturedEvents.set(record, { ...event, routingEvidence: {} });
       }
-      cursor = page.next as string | null;
+      cursor = page.next;
+      if (cursor !== null) {
+        if (cursors.has(cursor)) throw new Error("Incomplete situation read: repeated cursor");
+        cursors.add(cursor);
+      }
     } while (cursor !== null && (routing || records.length < DISPLAY_MAX));
     const without = new Set(opts?.excludedSourceIds ?? []);
     const allowed = records.filter((r) => listed(r, sources) && !excluded(r, without));
@@ -199,7 +209,7 @@ export function createRoadConditionsProvider(
      * the evidence read recovers.
      */
     async getEvents(bbox, opts) {
-      if (!sources.ready) return [];
+      if (!sources.ready) throw new Error("OpenConditions source list not read yet");
       const { records, events } = await readSituations(bbox, opts, false);
       try {
         return await withEvidence(bbox, records, false, events);
@@ -214,9 +224,9 @@ export function createRoadConditionsProvider(
     },
     /** Fused flow carries captured per-field contributor receipts when the producer supports them. */
     async getFlow(bbox) {
-      if (!sources.ready) return [];
+      if (!sources.ready) throw new Error("OpenConditions source list not read yet");
       const body = await client.get<unknown>("/segments.geojson", { bbox: bbox.join(",") });
-      return featureCollectionToRoadFlowSegments(body, PROVIDER_ID);
+      return featureCollectionToRoadFlowSegments(body, PROVIDER_ID, sources);
     },
     /**
      * A situation's bindings from `GET /situations/{id}`: its own place's and

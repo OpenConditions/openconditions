@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { resolveEndpointUrls } from "@openconditions/ingest-framework";
+import { fetchEndpoint, resolveEndpointUrls } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
 import { formatOf, INGEST_DOMAINS, loadIngestCatalog } from "../domains.js";
 import { testFeed } from "./helpers/catalog.js";
@@ -51,6 +51,7 @@ describe("loadIngestCatalog", () => {
     const osm = cat.feeds.find((f) => f.id === "osm-fuel")!;
     expect(resolveEndpointUrls(osm, "main", {})).toEqual([
       "https://overpass-api.de/api/interpreter",
+      "https://overpass.kumi.systems/api/interpreter",
     ]);
     expect(resolveEndpointUrls(osm, "main", { OVERPASS_URL: "http://overpass:80" })).toEqual([
       "http://overpass:80/api/interpreter",
@@ -63,6 +64,36 @@ describe("loadIngestCatalog", () => {
     expect(
       resolveEndpointUrls(osm, "main", { OVERPASS_URL: "http://overpass:80/api/interpreter" }),
     ).toEqual(["http://overpass:80/api/interpreter"]);
+  });
+
+  it.each([
+    [503, 200, ["one", "two"]],
+    [400, 200, ["one"]],
+    [503, 502, ["one", "two"]],
+  ] as const)("tries Overpass in order for HTTP %i then %i", async (first, second, attempts) => {
+    const feed = (await loadIngestCatalog({})).feeds.find((f) => f.id === "osm-fuel")!;
+    const calls: string[] = [];
+    const fetch = (async (input) => {
+      calls.push(String(input));
+      return new Response("answer", { status: calls.length === 1 ? first : second });
+    }) as typeof globalThis.fetch;
+    const result = fetchEndpoint(feed, "main", fetch, {
+      env: {
+        OVERPASS_URLS: "http://one, http://two/api/interpreter/",
+        OVERPASS_URL: "http://legacy",
+      },
+      cell: { id: "sample", west: 6.7, south: 51.2, east: 6.8, north: 51.3 },
+    });
+    if (first === 400 || second !== 200) {
+      await expect(result).rejects.toThrow(`HTTP ${first === 400 ? first : second}`);
+    } else {
+      await expect(result).resolves.toMatchObject({
+        status: "fetched",
+        urls: ["http://two/api/interpreter"],
+        buffers: [Buffer.from("answer")],
+      });
+    }
+    expect(calls).toEqual(attempts.map((host) => `http://${host}/api/interpreter`));
   });
 
   it("layers an operator's mount over the baked catalogue", async () => {

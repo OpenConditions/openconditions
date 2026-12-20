@@ -57,7 +57,7 @@ interface ExtensionConfigEntry {
 }
 
 interface ExtensionManifest extends Record<string, unknown> {
-  services: { repo: string; ref: string; service: string; optional?: boolean }[];
+  services: { repo: string; ref: string; service: string; optional?: boolean; default?: "on" }[];
   integrations?: { id: string; artifact: string; sha256: string }[];
   config?: ExtensionConfigEntry[];
 }
@@ -252,11 +252,15 @@ describe("service manifests on OpenMapX's config model", () => {
     for (const [, m] of manifests) expect(properties(m)).not.toHaveProperty("DATABASE_URL");
   });
 
-  test("the three services that share the ingest role declare it identically", () => {
+  test("only migration runners request schema ownership", () => {
     const ingestRole = { name: "openconditions_ingest", privileges: ["create-schema:conditions"] };
-    for (const dir of ["ingest", "ingest-heavy", "federation"]) {
+    for (const dir of ["ingest", "ingest-heavy"]) {
       expect(requestsOf(dir)?.database?.roles).toEqual([ingestRole]);
     }
+    expect(requestsOf("federation")?.database?.roles).toEqual([
+      { name: "openconditions_federation", privileges: ["use-schema:conditions"] },
+    ]);
+    expect(manifest("federation")).not.toHaveProperty("ownsSchema");
     expect(requestsOf("contributions-api")?.database?.roles).toEqual([
       { name: "openconditions_contributions", privileges: ["use-schema:conditions"] },
     ]);
@@ -367,8 +371,13 @@ describe("service manifests on OpenMapX's config model", () => {
       const read = variablesRead(sourceRoots(dir));
       // An operator's mounted catalogue: OpenMapX mounts no such directory.
       read.delete("OPENCONDITIONS_FEEDS_DIR");
+      // The shared egress guard reads the `platform-service:overpass` grant's
+      // variables. OpenMapX sets them on the ingest services only, and sets the
+      // marker itself, so elsewhere they stay unset.
+      read.delete("OPENMAPX_OSM_QUERY_ENGINE");
+      if (dir !== "ingest") for (const name of ["OVERPASS_URL", "OVERPASS_URLS"]) read.delete(name);
       // Pool sizes for a standalone deployment's own role. Under OpenMapX the
-      // services share a role with a fixed connection limit, so an operator
+      // roles have a fixed connection limit, so an operator
       // gets no setting that could push their pools past it.
       for (const name of STANDALONE_POOL_OVERRIDES) read.delete(name);
       for (const name of unreached[dir]!) {
@@ -496,12 +505,12 @@ describe("service manifests on OpenMapX's config model", () => {
     expect(properties(m)["OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS"]?.default).toBe("");
   });
 
-  test("heavy ingest and federation are optional members: reviewed, not started by the install", () => {
-    expect(extension.services.map((s) => [s.service, s.optional === true])).toEqual([
-      ["openconditions-ingest", false],
-      ["openconditions-contributions-api", false],
-      ["openconditions-ingest-heavy", true],
-      ["openconditions-federation", true],
+  test("all services are optional and only ingest and contributions start by default", () => {
+    expect(extension.services.map((s) => [s.service, s.optional, s.default])).toEqual([
+      ["openconditions-ingest", true, "on"],
+      ["openconditions-contributions-api", true, "on"],
+      ["openconditions-ingest-heavy", true, undefined],
+      ["openconditions-federation", true, undefined],
     ]);
   });
 
@@ -527,7 +536,7 @@ describe("service manifests on OpenMapX's config model", () => {
     expect(shared.every((e) => e.generated === true)).toBe(true);
   });
 
-  test("every required setting of a service the install starts is set by a config entry", () => {
+  test("extension settings cover the required keys for local ingest and contributions", () => {
     expect((extension.config ?? []).length).toBeGreaterThan(0);
     for (const dir of ["ingest", "contributions-api"]) {
       const requiredKeys = manifest(dir).configSchema?.required ?? [];
@@ -638,7 +647,7 @@ describe("OpenMapX's community manifest rules", () => {
   });
 });
 
-describe("shared openconditions_ingest database connection budget", () => {
+describe("ingest and federation database connection budgets", () => {
   // OpenMapX provisions every extension database role with `CONNECTION LIMIT 20`
   // (services/postgis/scripts/extension-roles.sh in OpenMapX).
   const OPENMAPX_ROLE_CONNECTION_LIMIT = 20;
@@ -664,14 +673,14 @@ describe("shared openconditions_ingest database connection budget", () => {
     return files.sort();
   }
 
-  test("every process and CLI sharing openconditions_ingest stays within OpenMapX's 20-connection role limit", () => {
+  test("ingest and federation each stay within OpenMapX's 20-connection role limit", () => {
     const servicesSharingRole = manifests
       .filter(([, m]) =>
         m.requests?.database?.roles.some((r) => r.name === "openconditions_ingest"),
       )
       .map(([dir]) => dir)
       .sort();
-    expect(servicesSharingRole).toEqual(["federation", "ingest", "ingest-heavy"]);
+    expect(servicesSharingRole).toEqual(["ingest", "ingest-heavy"]);
 
     const primaryEnv = manifest("ingest").container.environment ?? {};
     const heavyEnv = manifest("ingest-heavy").container.environment ?? {};
@@ -686,7 +695,7 @@ describe("shared openconditions_ingest database connection budget", () => {
       (federationPoolOptions({}).max ?? 0) + (federationLockPoolOptions().max ?? 0);
     const migrationMax = MIGRATION_POOL_MAX;
 
-    // Every runtime `postgres(...)` call of the services sharing the role is
+    // Every runtime `postgres(...)` call of both roles is
     // counted here: the long-running pools take the options summed above, and
     // each ops command opens a single connection.
     const pooledCalls: Record<string, RegExp> = {
@@ -721,10 +730,11 @@ describe("shared openconditions_ingest database connection budget", () => {
       "services/ingest/src/ops/road-conditions-readiness.ts",
     ]);
 
-    const total = primaryMax + heavyMax + federationMax + migrationMax + oneOpsCliMax;
+    const total = primaryMax + heavyMax + migrationMax + oneOpsCliMax;
     expect(primaryMax).toBe(10);
     expect(heavyMax).toBe(5);
     expect(federationMax).toBe(3);
+    expect(federationMax + oneOpsCliMax).toBeLessThanOrEqual(OPENMAPX_ROLE_CONNECTION_LIMIT);
     expect(migrationMax).toBe(1);
     expect(total).toBeLessThanOrEqual(OPENMAPX_ROLE_CONNECTION_LIMIT);
   });

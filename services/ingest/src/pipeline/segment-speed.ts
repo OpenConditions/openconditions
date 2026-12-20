@@ -31,8 +31,8 @@ const READING_LIFETIME_MIN = 15;
  * A site contributes its `traffic.speed` and `traffic.los` readings younger
  * than 15 minutes (`observation_latest`, site level), aged from the end of a
  * reading's period, so a 15-minute mean still counts when it is published.
- * A level of service is written only when it changes: it is aged from its
- * source's last successful poll, which restated it, when that is later.
+ * A change-only level of service ages from its last confirmation. An HTTP
+ * revalidation applies only to series in the most recent publication.
  * The LOS ladder mirrors the flow parsers' `losFromSpeedRatio` exactly,
  * computed on the aggregated means so a segment's classification reflects
  * its overall condition rather than any single site. `free_flow_kph` prefers
@@ -69,7 +69,8 @@ export async function writeSensorObservations(
             WHERE permission.license IS NOT NULL) END AS permission_licenses,
         COALESCE(l.effective_until, l.effective_from) AS input_at,
         CASE WHEN l.property = 'traffic.los'
-          THEN GREATEST(COALESCE(l.effective_until, l.effective_from), st.last_success_at)
+          THEN GREATEST(COALESCE(l.effective_until, l.effective_from), l.los_confirmed_at,
+            CASE WHEN l.los_confirmed_at = st.last_publication_at THEN st.last_success_at END)
           ELSE COALESCE(l.effective_until, l.effective_from) END AS at
       FROM conditions.sensor_segment ss
       JOIN conditions.observation_latest l ON l.subject_key = ss.subject_key
@@ -114,6 +115,12 @@ export async function writeSensorObservations(
       JOIN conditions.sensor_segment ss ON ss.subject_key = site.subject_key
       JOIN conditions.road_segment rs ON rs.segment_id = ss.segment_id
       WHERE site.speed IS NOT NULL OR site.los <> 'unknown'
+    ), outages AS (
+      DELETE FROM conditions.segment_observation o
+      USING site down, conditions.sensor_segment ss
+      WHERE down.los = 'unknown' AND ss.subject_key = down.subject_key
+        AND o.segment_id = ss.segment_id AND o.source = down.source AND o.source_tier = 'sensor'
+        AND NOT EXISTS (SELECT FROM bound b WHERE b.segment_id = o.segment_id AND b.source = o.source)
     )
     INSERT INTO conditions.segment_observation
       (segment_id, source, source_tier, current_kph, free_flow_kph, speed_ratio, los, confidence_score, sample_count, observed_at, expires_at, native_field_sources, field_sources, field_contributors, field_lineage_complete, permission_licenses)

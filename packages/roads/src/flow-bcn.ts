@@ -6,9 +6,10 @@ import type { SourceDescriptor } from "./types.js";
 
 /**
  * Barcelona's 0-6 congestion scale → DATEX status tokens the shared flow builder
- * derives level-of-service from. 0 = sensor down (no data) → left out.
+ * derives level-of-service from. 0 explicitly clears a previous congestion reading.
  */
 const STATUS_TO_DATEX: Record<string, string> = {
+  "0": "unknown", // sensor down
   "1": "freeFlow", // molt fluid
   "2": "freeFlow", // fluid
   "3": "heavy", // dens
@@ -29,9 +30,10 @@ function parseBcnTimestamp(raw: string): string | undefined {
  * Parse Barcelona's live "estat del trànsit" TRAMS feed — one `#`-delimited row
  * per segment: `tramId#YYYYMMDDHHMMSS#estatActual#estatPrevist15min`, the status
  * a 0-6 congestion scale. Geometry and name come from the TRAMS registry.
- * Categorical status only (no speed); segments with status 0 (sensor down) are
- * left out. A row without a tram id or with a status off the scale is skipped
- * as malformed, a segment the registry does not hold as having no geometry.
+ * Categorical status only (no speed); segments with status 0 (sensor down) report
+ * an unknown level so fusion can stop using their last known state.
+ * Rows without a tram id or with a status off the scale are malformed.
+ * Segments absent from the registry have no geometry.
  */
 export function parseBcnTramsFlow(
   input: string | Buffer,
@@ -62,7 +64,6 @@ export function parseBcnTramsFlow(
       continue;
     }
     sawRow = true;
-    if (status?.trim() === "0") continue; // sensor down: no data this cycle
     const trafficStatus = status != null ? STATUS_TO_DATEX[status.trim()] : undefined;
     if (!trafficStatus) {
       skip("malformed");
@@ -79,6 +80,7 @@ export function parseBcnTramsFlow(
       geometry: site.geometry,
       ...(at !== undefined ? { at } : {}),
       trafficStatus,
+      ...(trafficStatus === "unknown" ? { sensorDown: true as const } : {}),
       ...(site.name !== undefined ? { name: site.name, nameLang: "ca" } : {}),
     });
     if (reading) readings.push(reading);

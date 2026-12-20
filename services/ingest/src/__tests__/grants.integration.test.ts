@@ -5,6 +5,7 @@ import {
   contributionsRoleUrl,
   createTestDatabase,
   createTestRole,
+  FEDERATION_ROLE,
   type TestDatabase,
   type TestRole,
   TILES_OWNER_ROLE,
@@ -13,9 +14,9 @@ import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 /**
- * Every migrate grants OpenMapX's tile role and the contributions service's
- * role exactly what they use, by name, if they exist, through
- * `conditions.grant_consumer_roles()`. The integration run's server has both
+ * Every migrate grants OpenMapX's tile, contributions and federation
+ * roles exactly what they use, by name, if they exist, through
+ * `conditions.grant_consumer_roles()`. The integration run's server has all three
  * roles, created after the template was migrated.
  */
 
@@ -99,6 +100,66 @@ const CONTRIBUTIONS_GRANTS = [
   ),
 ].sort();
 
+const FEDERATION_GRANTS = [
+  "schema conditions USAGE",
+  ...[
+    "__drizzle_migrations",
+    "instance_identity",
+    "secrets_key_check",
+    "archive_file",
+    "source",
+    "source_status",
+    "source_poll_attempt",
+    "observation_rollup_progress",
+  ].map((table) => `table ${table} SELECT`),
+  ...[
+    "federation_journal",
+    "federation_subscription",
+    "federation_blocklist",
+    "feature_component",
+    "feature_link",
+    "observation",
+    "observation_latest",
+  ].flatMap((table) => ["SELECT", "INSERT", "UPDATE", "DELETE"].map((p) => `table ${table} ${p}`)),
+  ...[
+    "federation_instance_key",
+    "federation_peer_capabilities",
+    "federation_peer_cursor",
+    "federation_peer_health",
+    "federation_source_receipt",
+    "federation_tombstone",
+    "situation",
+    "feature",
+    "offer",
+    "binding_queue",
+  ].flatMap((table) => ["SELECT", "INSERT", "UPDATE"].map((p) => `table ${table} ${p}`)),
+  ...[
+    "federation_outbox",
+    "federation_peer_key",
+    "situation_revision",
+    "feature_revision",
+    "offer_revision",
+    "record_relation",
+    "situation_effect",
+    "feature_canonical",
+    "report_evidence",
+  ].flatMap((table) => ["SELECT", "INSERT", "DELETE"].map((p) => `table ${table} ${p}`)),
+  "table federation_outbox TRUNCATE",
+  "table federation_lapsed_copy SELECT",
+  "table federation_lapsed_copy DELETE",
+  "table contributor_receipt SELECT",
+  "table contributor_receipt INSERT",
+  "column report_evidence.record_id UPDATE",
+  "table sub_claim DELETE",
+  "column sub_claim.subject_id SELECT",
+  "column sub_claim.subject_class SELECT",
+  "column sub_claim.subject_id UPDATE",
+  "column reporter.key_id SELECT",
+  ...["reputation_alpha", "reputation_beta", "corroborated_count"].flatMap((column) =>
+    ["SELECT", "UPDATE"].map((p) => `column reporter.${column} ${p}`),
+  ),
+].sort();
+
 const databases: TestDatabase[] = [];
 const roles: TestRole[] = [];
 const clients: postgres.Sql[] = [];
@@ -139,6 +200,7 @@ describe("roles created before the first migrate", () => {
   }, 120_000);
 
   it("receive exactly their grants", async () => {
+    expect(await privileges(db.sql, FEDERATION_ROLE)).toEqual(FEDERATION_GRANTS);
     expect(await privileges(db.sql, TILES_OWNER_ROLE)).toEqual(TILE_GRANTS);
     expect(await privileges(db.sql, CONTRIBUTIONS_ROLE)).toEqual(CONTRIBUTIONS_GRANTS);
   });
@@ -149,6 +211,7 @@ describe("roles created before the first migrate", () => {
       await db.sql`
         SELECT has_function_privilege('public', ${fn}, 'EXECUTE') AS public,
           has_function_privilege(${TILES_OWNER_ROLE}, ${fn}, 'EXECUTE') AS tiles,
+          has_function_privilege(${FEDERATION_ROLE}, ${fn}, 'EXECUTE') AS federation,
           has_function_privilege(${CONTRIBUTIONS_ROLE}, ${fn}, 'EXECUTE') AS contributions,
           p.prosecdef AS definer, p.proconfig AS config
         FROM pg_proc p WHERE p.oid = ${fn}::regprocedure`,
@@ -157,6 +220,7 @@ describe("roles created before the first migrate", () => {
         public: false,
         tiles: false,
         contributions: false,
+        federation: false,
         definer: false,
         config: ["search_path=pg_catalog, pg_temp"],
       },
@@ -226,7 +290,9 @@ it("a role created after the migrate gets its grants at the next migrate", async
   databases.push(db);
   expect(await privileges(db.sql, TILES_OWNER_ROLE)).toEqual([]);
   expect(await privileges(db.sql, CONTRIBUTIONS_ROLE)).toEqual([]);
+  expect(await privileges(db.sql, FEDERATION_ROLE)).toEqual([]);
   await runMigrations(db.url);
+  expect(await privileges(db.sql, FEDERATION_ROLE)).toEqual(FEDERATION_GRANTS);
   expect(await privileges(db.sql, TILES_OWNER_ROLE)).toEqual(TILE_GRANTS);
   expect(await privileges(db.sql, CONTRIBUTIONS_ROLE)).toEqual(CONTRIBUTIONS_GRANTS);
 }, 60_000);

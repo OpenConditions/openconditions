@@ -15,6 +15,20 @@
       "when": 1795534168051,
       "tag": "0001_database_objects",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797045075642,
+      "tag": "0002_federation_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797066564793,
+      "tag": "0003_flow_confirmation",
+      "breakpoints": true
     }
   ]
 }

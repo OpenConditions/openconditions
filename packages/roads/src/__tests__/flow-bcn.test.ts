@@ -46,9 +46,11 @@ describe("Barcelona TRAMS flow", () => {
     expect(out.situations.map((s) => s["id"])).toEqual([`oc:situation:${FEED}:2:congestion`]);
   });
 
-  it("skips status 0 (sensor down) and segments with no known geometry", () => {
+  it("invalidates status 0 with an unknown level and skips unlocated segments", () => {
     const out = flows(feed, ["1#20260729131557#0#0", "999#20260729131557#3#3"].join("\n"), sites);
-    expect(out.features).toEqual([]);
+    expect(siteIds(out, FEED)).toEqual(["1"]);
+    expect(value(out, FEED, "1", "traffic.los")).toBe("unknown");
+    expect(out.situations).toEqual([]);
   });
 
   it("refuses an empty or garbage body as a hard parse failure", () => {

@@ -35,8 +35,8 @@ export interface SegmentRebuildSteps {
 export interface RunSegmentRebuildDeps {
   fetch: typeof fetch;
   now: () => string;
-  /** The Overpass interpreter a region without `pbfUrls` is imported from (`overpassInterpreterUrl`). */
-  overpassUrl: string;
+  /** Overpass interpreters in fallback order for regions without `pbfUrls`. */
+  overpassUrl: readonly string[] | string;
   /** Test-only overrides for individual stages; absent stages use the real pipeline functions. */
   steps?: Partial<SegmentRebuildSteps>;
 }

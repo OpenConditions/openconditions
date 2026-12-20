@@ -11,7 +11,7 @@ import { load } from "js-yaml";
 import {
   ACCEPTANCE_FEEDS,
   type Box,
-  CROWD_REPORT_POINT,
+  CROWD_REPORT_POINTS,
   ROAD_EVENTS,
   SITE_DOMAINS,
 } from "./boxes.js";
@@ -23,9 +23,19 @@ export interface InstanceResponse {
   body: unknown;
 }
 
+export interface TileResponse {
+  status: number;
+}
+
 /** A running OpenMapX instance, as the checks reach it. */
 export interface Instance {
+  /** A JSON read. */
   get(path: string): Promise<InstanceResponse>;
+  /**
+   * A vector tile read. Martin refuses a tile to a request that accepts only
+   * JSON, so this asks for the tile's own type; only the status is kept.
+   */
+  getTile(path: string): Promise<TileResponse>;
   /** A read with the administrator's session. */
   adminGet(path: string): Promise<InstanceResponse>;
   post(path: string, body: unknown): Promise<InstanceResponse>;
@@ -43,8 +53,28 @@ export interface CheckResult {
   detail?: string;
 }
 
-/** How long a run waits, in all, for the feeds to be polled for the first time. */
+export function formatResult(result: CheckResult): string {
+  const detail = result.detail ? `: ${result.detail}` : "";
+  return `${result.ok ? "ok" : "not ok"} ${result.id} ${result.name}${detail}`;
+}
+
+/**
+ * How long the checks of a run may keep retrying, counted from its start: the
+ * first poll of a feed can take minutes after an install.
+ */
 export const DEADLINE_MS = 20 * 60_000;
+/**
+ * How long each retrying check may keep retrying from its own first attempt,
+ * even past the deadline, so an earlier check that used the deadline up cannot
+ * leave a later one a single attempt. Two of data-manager's two-minute
+ * traffic-live cycles.
+ */
+export const CHECK_MIN_RETRY_MS = 4 * 60_000;
+/**
+ * No check retries past this, counted from the start of the run: the deadline
+ * plus the minimum windows of two checks after one that used it up.
+ */
+export const RUN_LIMIT_MS = DEADLINE_MS + 2 * CHECK_MIN_RETRY_MS;
 /** The pause before a failing check is tried again. */
 export const RETRY_MS = 15_000;
 
@@ -53,15 +83,11 @@ const RUNNING_SERVICES = ["openconditions-ingest", "openconditions-contributions
 const REGISTERED_SERVICES = ["openconditions-ingest-heavy", "openconditions-federation"] as const;
 const EXTENSION_SERVICES = [...RUNNING_SERVICES, ...REGISTERED_SERVICES];
 /** The networks the extension's grants add to a service's own. */
-const GRANTED_NETWORKS = new Set([
-  "openmapx-extensions",
-  "openmapx-ext-postgis",
-  "openmapx-ext-overpass",
-]);
+const GRANTED_NETWORKS = new Set(["openmapx-extensions", "openmapx-ext-postgis"]);
 const COMMUNITY_NETWORK_PREFIX = "openmapx-community-";
 const SEGMENT_FLOW_TILE = "/martin/segment_flow/6/36/18";
 
-type Outcome = { ok: true } | { ok: false; detail: string };
+type Outcome = { ok: true; detail?: string } | { ok: false; detail: string };
 
 interface Check {
   id: number;
@@ -183,6 +209,9 @@ function roadEventsServed(instance: Instance): Check {
 }
 
 function siteDomainsServed(instance: Instance): Check {
+  // Prove each search once per phase. Caltrans signs expire after 15 minutes,
+  // while a different domain can take up to 20 minutes to finish its first poll.
+  const served = new Set<string>();
   return {
     id: 4,
     name: "site domains served",
@@ -196,12 +225,15 @@ function siteDomainsServed(instance: Instance): Check {
           problems.push(`${domain} is not listed`);
           continue;
         }
+        if (served.has(domain)) continue;
         const search = await instance.get(
           `/api/integrations/data-source/${domain}/search?${boxQuery(box)}`,
         );
+        const data = record(search.body)?.data;
         if (search.status !== 200) problems.push(`${domain} search answered ${search.status}`);
-        else if (list(record(search.body)?.data).length === 0)
+        else if (!Array.isArray(data) || data.length === 0)
           problems.push(`no record for ${domain}`);
+        else served.add(domain);
       }
       return outcomeOf(problems);
     },
@@ -242,14 +274,14 @@ function memoryKeyStore(): DeviceKeyStore {
   };
 }
 
-function crowdClaim(): SituationClaim {
+function crowdClaim(point: { lon: number; lat: number }): SituationClaim {
   return {
     v: CLAIM_VERSION,
     claimClass: "situation",
     kind: "incident",
     type: "obstruction",
     subtype: "object",
-    geometry: { type: "Point", coordinates: [CROWD_REPORT_POINT.lon, CROWD_REPORT_POINT.lat] },
+    geometry: { type: "Point", coordinates: [point.lon, point.lat] },
     fuzziness: "exact",
     severityLevel: 3,
     reportedAt: new Date().toISOString(),
@@ -257,23 +289,24 @@ function crowdClaim(): SituationClaim {
   };
 }
 
-function crowdReportServed(instance: Instance): Check {
+function crowdReportServed(instance: Instance, phase: "install" | "reinstall"): Check {
+  const point = CROWD_REPORT_POINTS[phase];
   const around: Box = {
-    west: CROWD_REPORT_POINT.lon - 0.002,
-    south: CROWD_REPORT_POINT.lat - 0.002,
-    east: CROWD_REPORT_POINT.lon + 0.002,
-    north: CROWD_REPORT_POINT.lat + 0.002,
+    west: point.lon - 0.002,
+    south: point.lat - 0.002,
+    east: point.lon + 0.002,
+    north: point.lat + 0.002,
   };
   // A retry only looks for the report again: sending it twice would leave a
   // second crowd record on the instance.
-  let reported = false;
+  let reportId: string | null | undefined;
   return {
     id: 6,
     name: "crowd report served",
     async run() {
       const keys = await instance.get("/api/integrations/crowd-reports/issuer-keys");
       if (keys.status !== 200) return fail(`issuer keys answered ${keys.status}`);
-      if (!reported) {
+      if (reportId === undefined) {
         const key = await loadOrCreateDeviceKey(memoryKeyStore());
         const enrolment = await instance.post("/api/integrations/crowd-reports/enroll", {
           pubJwk: key.publicJwk,
@@ -282,17 +315,21 @@ function crowdReportServed(instance: Instance): Check {
         if (!ok2xx(enrolment.status)) return fail(`enrolment answered ${enrolment.status}`);
         const reportingGrant = record(enrolment.body)?.reportingGrant;
         if (reportingGrant == null) return fail("enrolment returned no reporting grant");
-        const report = await signReport(crowdClaim(), key);
+        const report = await signReport(crowdClaim(point), key);
         const sent = await instance.post("/api/integrations/crowd-reports/reports", {
           report,
           reportingGrant,
         });
         if (!ok2xx(sent.status)) return fail(`report answered ${sent.status}`);
-        reported = true;
+        const id = record(record(sent.body)?.record)?.id;
+        reportId = typeof id === "string" && id.trim() ? id : null;
       }
+      if (!reportId) return fail("report returned no record id");
       const res = await instance.get(eventsPath(around));
       if (res.status !== 200) return fail(`road-conditions events answered ${res.status}`);
-      return features(res.body).some((feature) => record(feature.properties)?.origin === "crowd")
+      return features(res.body).some(
+        (feature) => feature.id === reportId && record(feature.properties)?.origin === "crowd",
+      )
         ? pass
         : fail("the report is not among the road events at its location");
     },
@@ -304,7 +341,7 @@ function segmentFlowTile(instance: Instance): Check {
     id: 7,
     name: "segment flow tile",
     async run() {
-      const res = await instance.get(SEGMENT_FLOW_TILE);
+      const res = await instance.getTile(SEGMENT_FLOW_TILE);
       return res.status === 200 || res.status === 204
         ? pass
         : fail(`${SEGMENT_FLOW_TILE} answered ${res.status}`);
@@ -405,6 +442,40 @@ function capabilityEndpointProblems(dataManager: Record<string, unknown> | undef
     : ["data-manager holds no token file for openconditions-ingest"];
 }
 
+const LOCAL_ENGINES = new Map([
+  ["http://openmapx-overpass:80", "overpass"],
+  ["http://openmapx-regol-server:8080", "regol-server"],
+]);
+const PUBLIC_OVERPASS = "https://overpass-api.de,https://overpass.kumi.systems";
+
+/** Only local entries in the ordered grant authorize an engine bridge. */
+function osmGrant(env: Map<string, string>, id: string, problems: string[]) {
+  const marker = env.get("OPENMAPX_OSM_QUERY_ENGINE");
+  const first = env.get("OVERPASS_URL");
+  const list = env.get("OVERPASS_URLS") || first || "";
+  // Hosts predating engine selection granted only the Overpass bridge.
+  if (!marker && !env.get("OVERPASS_URLS"))
+    return { list, networks: ["openmapx-ext-overpass"], legacy: true };
+  const entries = list.split(",");
+  const engines: string[] = [];
+  for (const url of entries) {
+    const engine = LOCAL_ENGINES.get(url);
+    if (!engine) break;
+    engines.push(engine);
+  }
+  const tail = entries.slice(engines.length);
+  const validTail =
+    tail.length === 0 || tail.join(",") === PUBLIC_OVERPASS || list === "http://127.0.0.1:1";
+  if (
+    !validTail ||
+    new Set(engines).size !== engines.length ||
+    first !== entries[0] ||
+    marker !== (engines[0] ?? "none")
+  )
+    problems.push(`${id} has an invalid OSM query grant`);
+  return { list, networks: engines.map((engine) => `openmapx-ext-${engine}`) };
+}
+
 function composeIsolation(instance: Instance): Check {
   return {
     id: 9,
@@ -425,6 +496,7 @@ function composeIsolation(instance: Instance): Check {
         return fail(`the compose file is not YAML: ${(error as Error).message}`);
       }
       const problems = capabilityEndpointProblems(services["data-manager"]);
+      let ingestUrls: string | undefined;
       for (const id of EXTENSION_SERVICES) {
         const service = services[id];
         if (!service) {
@@ -435,7 +507,18 @@ function composeIsolation(instance: Instance): Check {
         const joined = networks(service);
         if (!joined.includes(`${COMMUNITY_NETWORK_PREFIX}${id}`))
           problems.push(`${id} is not on its own network`);
+        const ingest = id === "openconditions-ingest" || id === "openconditions-ingest-heavy";
+        const grant = ingest ? osmGrant(environment(service), id, problems) : undefined;
+        if (grant) {
+          if (ingestUrls !== undefined && ingestUrls !== grant.list)
+            problems.push(`${id} has a different OSM query list from the other ingest worker`);
+          ingestUrls = grant.list;
+          for (const network of grant.networks)
+            if (!grant.legacy && !joined.includes(network))
+              problems.push(`${id} is missing ${network}`);
+        }
         for (const network of joined) {
+          if (grant?.networks.includes(network)) continue;
           if (network !== `${COMMUNITY_NETWORK_PREFIX}${id}` && !GRANTED_NETWORKS.has(network))
             problems.push(`${id} joins ${network}`);
         }
@@ -480,33 +563,10 @@ function segmentFlowTileRemoved(instance: Instance): Check {
     id: 7,
     name: "segment flow tile removed",
     async run() {
-      const res = await instance.get(SEGMENT_FLOW_TILE);
+      const res = await instance.getTile(SEGMENT_FLOW_TILE);
       return res.status >= 500 ? pass : fail(`${SEGMENT_FLOW_TILE} answered ${res.status}`);
     },
   };
-}
-
-async function checksOf(instance: Instance, phase: Phase): Promise<Check[]> {
-  if (phase === "removed") return [integrationsRemoved(instance), segmentFlowTileRemoved(instance)];
-  // Read before any check waits, so every later traffic-live cycle counts.
-  let baseline: TrafficJob | null | string;
-  try {
-    const jobs = await trafficLiveJobs(instance);
-    baseline = typeof jobs === "string" ? jobs : (jobs[0] ?? null);
-  } catch (error) {
-    baseline = `the jobs could not be read: ${error instanceof Error ? error.message : String(error)}`;
-  }
-  return [
-    integrationsInstalled(instance),
-    servicesHealthy(instance),
-    roadEventsServed(instance),
-    siteDomainsServed(instance),
-    hazardsServed(instance),
-    crowdReportServed(instance),
-    segmentFlowTile(instance),
-    liveTrafficRan(instance, baseline),
-    composeIsolation(instance),
-  ];
 }
 
 async function attempt(check: Check): Promise<Outcome> {
@@ -518,24 +578,52 @@ async function attempt(check: Check): Promise<Outcome> {
 }
 
 /**
- * Runs the checks of a phase in order. A failing check is tried again until
- * the run's deadline, counted from its start, since the first poll of a feed
- * can take minutes after an install; once it has passed, each check runs once.
+ * Returns results in check order. A failing check is tried again until
+ * the run's deadline, or until its own minimum window from its first attempt
+ * ends if that is later, but never past the run's limit.
  */
 export async function runChecks(instance: Instance, phase: Phase): Promise<CheckResult[]> {
-  const deadline = instance.now() + DEADLINE_MS;
-  const results: CheckResult[] = [];
-  for (const check of await checksOf(instance, phase)) {
-    let outcome = await attempt(check);
-    while (!outcome.ok && check.retry !== false && instance.now() + RETRY_MS <= deadline) {
+  const start = instance.now();
+  const deadline = start + DEADLINE_MS;
+  const limit = start + RUN_LIMIT_MS;
+
+  async function run(check: Check): Promise<CheckResult> {
+    const until = Math.min(Math.max(deadline, instance.now() + CHECK_MIN_RETRY_MS), limit);
+    const first = await attempt(check);
+    let outcome = first;
+    while (!outcome.ok && check.retry !== false && instance.now() + RETRY_MS <= until) {
       await instance.sleep(RETRY_MS);
       outcome = await attempt(check);
     }
-    results.push(
-      outcome.ok
-        ? { id: check.id, name: check.name, ok: true }
-        : { id: check.id, name: check.name, ok: false, detail: outcome.detail },
-    );
+    if (!outcome.ok && !first.ok && first.detail !== outcome.detail) {
+      outcome = fail(`first attempt: ${first.detail}; last attempt: ${outcome.detail}`);
+    }
+    return { id: check.id, name: check.name, ...outcome };
   }
-  return results;
+
+  if (phase === "removed") {
+    return [await run(integrationsRemoved(instance)), await run(segmentFlowTileRemoved(instance))];
+  }
+
+  // A sign can expire while checks 1–3 retry. Start observing sites immediately.
+  const sites = run(siteDomainsServed(instance));
+  // Read before any check waits, so every later traffic-live cycle counts.
+  let baseline: TrafficJob | null | string;
+  try {
+    const jobs = await trafficLiveJobs(instance);
+    baseline = typeof jobs === "string" ? jobs : (jobs[0] ?? null);
+  } catch (error) {
+    baseline = `the jobs could not be read: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  return [
+    await run(integrationsInstalled(instance)),
+    await run(servicesHealthy(instance)),
+    await run(roadEventsServed(instance)),
+    await sites,
+    await run(hazardsServed(instance)),
+    await run(crowdReportServed(instance, phase)),
+    await run(segmentFlowTile(instance)),
+    await run(liveTrafficRan(instance, baseline)),
+    await run(composeIsolation(instance)),
+  ];
 }

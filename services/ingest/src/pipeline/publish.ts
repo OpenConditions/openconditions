@@ -1,3 +1,4 @@
+import { seriesKeyOf } from "@openconditions/core";
 import { resolveInstanceId } from "@openconditions/core/server";
 import type {
   CatalogFeed,
@@ -453,6 +454,32 @@ export async function publishFlows(
       (summary.rejected.length > 0 || summary.observations.withheld !== undefined)
     ) {
       throw new Error("atomic measurements: canonical rejection or withholding");
+    }
+    // Change-only readings can be cache hits. Confirm the stored value only
+    // when this payload actually repeated it, excluding superseded drafts.
+    const rejectedIds = new Set(
+      summary.rejected.filter((r) => r.class === "observation").map((r) => r.id),
+    );
+    const confirmations = [];
+    for (const draft of output.observations) {
+      if (draft["property"] !== "traffic.los" || rejectedIds.has(draft["id"] as string)) continue;
+      const { subjectKey, qualifierKey } = seriesKeyOf(draft);
+      const time = draft["phenomenonTime"] as { instant?: string; start?: string };
+      confirmations.push({
+        subject: subjectKey,
+        qualifier: qualifierKey,
+        value: (draft["result"] as RecordDraft)["value"],
+        starts_at: time.instant ?? time.start,
+      });
+    }
+    if (confirmations.length > 0) {
+      await tx`
+        UPDATE conditions.observation_latest l SET los_confirmed_at = ${input.poll.at}
+        FROM jsonb_to_recordset(${JSON.stringify(confirmations)}::text::jsonb)
+          AS c(subject text, qualifier text, value text, starts_at timestamptz)
+        WHERE l.source_id = ${src.id} AND l.property = 'traffic.los'
+          AND l.subject_key = c.subject AND l.qualifier_key = c.qualifier
+          AND l.value_text = c.value AND l.effective_from <= c.starts_at`;
     }
     const [live] = await tx<{ features: number; situations: number }[]>`
       SELECT (SELECT count(*)::int FROM conditions.feature

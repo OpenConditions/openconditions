@@ -1,0 +1,1 @@
+ALTER TABLE "conditions"."observation_latest" ADD COLUMN "los_confirmed_at" timestamp with time zone;

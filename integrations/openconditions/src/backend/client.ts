@@ -10,8 +10,8 @@ export interface OpenConditionsRequestOptions {
 }
 
 /**
- * Reads the OpenConditions HTTP API at the ingest service the registry
- * resolved. With an operator token, every read carries it as a bearer token:
+ * Reads the OpenConditions HTTP API at the selected endpoint.
+ * With a local operator token, every read carries it as a bearer token:
  * an OpenConditions instance that holds the same token then answers in
  * operator scope, restricted sources included, and marks the response
  * `Cache-Control: private, no-store`. One that holds none answers in public
@@ -34,7 +34,7 @@ export interface OpenConditionsClient {
   ): Promise<T | null>;
 }
 
-/** The client of the resolved OpenConditions instance, or null when no service is resolved. */
+/** The client of the selected OpenConditions instance, or null without a base URL. */
 export function createOpenConditionsClient(
   service: { url: string } | null,
   token: string | null,
