@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   importOsmRoads,
   loadOsmRegions,
-  overpassInterpreterUrl,
+  overpassInterpreterUrls,
   overpassSource,
 } from "../pipeline/osm-import.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
@@ -273,20 +273,21 @@ describe("loadOsmRegions", () => {
   });
 });
 
-describe("overpassInterpreterUrl", () => {
+describe("overpassInterpreterUrls", () => {
   const { credentials } = REPO_CATALOG;
 
-  it("is the catalogue's Overpass base URL, the public instance by default, plus /api/interpreter", () => {
-    expect(overpassInterpreterUrl(credentials, {})).toBe("https://overpass-api.de/api/interpreter");
-    expect(overpassInterpreterUrl(credentials, { OVERPASS_URL: "" })).toBe(
+  it("uses the catalogue defaults unless a single Overpass is configured", () => {
+    const defaults = [
       "https://overpass-api.de/api/interpreter",
-    );
-    expect(overpassInterpreterUrl(credentials, { OVERPASS_URL: "http://overpass:80" })).toBe(
-      "http://overpass:80/api/interpreter",
-    );
-    expect(overpassInterpreterUrl(credentials, { OVERPASS_URL: "http://overpass:80/" })).toBe(
-      "http://overpass:80/api/interpreter",
-    );
+      "https://overpass.kumi.systems/api/interpreter",
+    ];
+    expect(overpassInterpreterUrls(credentials, {})).toEqual(defaults);
+    expect(overpassInterpreterUrls(credentials, { OVERPASS_URL: "" })).toEqual(defaults);
+    for (const OVERPASS_URL of ["http://overpass:80", "http://overpass:80/"]) {
+      expect(overpassInterpreterUrls(credentials, { OVERPASS_URL })).toEqual([
+        "http://overpass:80/api/interpreter",
+      ]);
+    }
   });
 
   it("accepts the full interpreter URL as well as the base URL, as OpenMapX's OVERPASS_URL does", () => {
@@ -294,27 +295,27 @@ describe("overpassInterpreterUrl", () => {
       "http://overpass:80/api/interpreter",
       "http://overpass:80/api/interpreter/",
     ]) {
-      expect(overpassInterpreterUrl(credentials, { OVERPASS_URL })).toBe(
+      expect(overpassInterpreterUrls(credentials, { OVERPASS_URL })).toEqual([
         "http://overpass:80/api/interpreter",
-      );
+      ]);
     }
   });
 
-  it("is the URL the OSM fuel source posts to, so roads and fuel read one Overpass", () => {
+  it("uses the same interpreters as the OSM fuel source", () => {
     for (const env of [
       {},
       { OVERPASS_URL: "http://overpass:80" },
       { OVERPASS_URL: "http://o/" },
       { OVERPASS_URL: "http://overpass:80/api/interpreter" },
     ]) {
-      expect(resolveEndpointUrls(repoFeed("osm-fuel"), "main", env)).toEqual([
-        overpassInterpreterUrl(credentials, env),
-      ]);
+      expect(resolveEndpointUrls(repoFeed("osm-fuel"), "main", env)).toEqual(
+        overpassInterpreterUrls(credentials, env),
+      );
     }
   });
 
   it("throws when the catalogue declares no Overpass setting", () => {
-    expect(() => overpassInterpreterUrl({ groups: {} }, {})).toThrow(/@overpass\.url/);
+    expect(() => overpassInterpreterUrls({ groups: {} }, {})).toThrow(/@overpass\.url/);
   });
 
   it("an import posts its query to the configured Overpass", async () => {
@@ -323,7 +324,7 @@ describe("overpassInterpreterUrl", () => {
       posted.push(String(input));
       return new Response(fixture, { status: 200 });
     }) as unknown as typeof fetch;
-    const url = overpassInterpreterUrl(credentials, { OVERPASS_URL: "http://overpass:80" });
+    const url = overpassInterpreterUrls(credentials, { OVERPASS_URL: "http://overpass:80" });
     await importOsmRoads(sql, {
       source: overpassSource(recording, url),
       now: () => new Date().toISOString(),

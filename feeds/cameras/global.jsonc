@@ -97,7 +97,8 @@
       // `+`, `&` or `%`.
       "endpoints": {
         "main": {
-          "url": "${@overpass.url}/api/interpreter",
+          "url": "${@overpass.urls}/api/interpreter",
+          "expand": "@overpass.urls",
           "method": "POST",
           "body": "data=[out:json][timeout:25];(nwr[\"contact:webcam\"]({south},{west},{north},{east});nwr[\"man_made\"=\"surveillance\"][\"surveillance:type\"=\"webcam\"]({south},{west},{north},{east});nwr[\"webcam\"]({south},{west},{north},{east}););out center tags;",
           "headers": {

@@ -137,6 +137,8 @@ export function credentialRefs(
     for (const text of texts) for (const ref of placeholders(text)) add(ref);
     if (endpoint.expand) add(endpoint.expand);
   }
+  // The list also reads the single-URL setting on older installations.
+  if (found.has("@overpass.urls")) add("@overpass.url", true);
   return [...found].map(([ref, { optional }]) => ({ ref, optional }));
 }
 
@@ -165,7 +167,20 @@ export function sharedCredentialValue(
   if (!match) throw new Error(`${ref} is not a shared credential ref (@group.field)`);
   const field = groups[match[1] as string]?.[match[2] as string];
   if (!field) return undefined;
-  return resolveCredential(env, credentialEnvName("", ref)) ?? field.default;
+  return resolveSettingValue(ref, env, field.default);
+}
+
+/** Prefer explicit settings (including the legacy Overpass URL) over catalogue defaults. */
+export function resolveSettingValue(
+  ref: CredentialRef,
+  env: Env,
+  fallback?: string,
+): string | undefined {
+  return (
+    resolveCredential(env, credentialEnvName("", ref)) ??
+    (ref === "@overpass.urls" ? resolveCredential(env, "OVERPASS_URL") : undefined) ??
+    fallback
+  );
 }
 
 /** Every credential a feed reads (see {@link credentialRefs}) with its env name.

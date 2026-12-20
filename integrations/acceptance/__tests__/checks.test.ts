@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { DEADLINE_MS, type Instance, installSettings, runChecks } from "../src/checks.js";
+import {
+  CHECK_MIN_RETRY_MS,
+  DEADLINE_MS,
+  type Instance,
+  installSettings,
+  RETRY_MS,
+  RUN_LIMIT_MS,
+  runChecks,
+} from "../src/checks.js";
 
 const START = Date.parse("2026-12-06T10:00:00Z");
 
@@ -15,7 +23,11 @@ const SITE_DOMAINS = [
 ];
 
 interface FakeOptions {
-  emptyDomains?: string[];
+  missingRecord?: boolean;
+  staleCrowdReads?: number;
+  emptyDomains?: readonly string[];
+  unlistedDomain?: string;
+  borderSearchStatus?: number;
   removed?: boolean;
   compose?: Record<string, unknown>;
   /**
@@ -32,6 +44,8 @@ interface FakeOptions {
   }[];
   /** How long each read takes. */
   latencyMs?: number;
+  /** The status of a tile read; by default 204 when installed and 502 after removal. */
+  tileStatus?: number;
   registeredStatus?: string;
   acquisition?: { state: string; reason: string | null };
 }
@@ -46,6 +60,12 @@ function installedCompose(): Record<string, unknown> {
     ),
     environment: { OPENCONDITIONS_INSTANCE_ID: "acceptance.example.org" },
   });
+  const osm = {
+    OPENMAPX_OSM_QUERY_ENGINE: "regol-server",
+    OVERPASS_URL: "http://openmapx-regol-server:8080",
+    OVERPASS_URLS:
+      "http://openmapx-regol-server:8080,http://openmapx-overpass:80,https://overpass-api.de,https://overpass.kumi.systems",
+  };
   const endpoints = {
     "road-conditions-feed": [
       {
@@ -66,29 +86,38 @@ function installedCompose(): Record<string, unknown> {
         environment: { OPENMAPX_CAPABILITY_ENDPOINTS: JSON.stringify(endpoints) },
       },
       postgis: { networks: { openmapx: {}, "openmapx-ext-postgis": {} } },
-      "openconditions-ingest": community("openconditions-ingest", [
-        "openmapx-extensions",
-        "openmapx-ext-postgis",
-        "openmapx-ext-overpass",
-      ]),
+      "openconditions-ingest": {
+        ...community("openconditions-ingest", [
+          "openmapx-extensions",
+          "openmapx-ext-postgis",
+          "openmapx-ext-regol-server",
+          "openmapx-ext-overpass",
+        ]),
+        environment: osm,
+      },
       "openconditions-contributions-api": community("openconditions-contributions-api", [
         "openmapx-extensions",
         "openmapx-ext-postgis",
       ]),
-      "openconditions-ingest-heavy": community("openconditions-ingest-heavy", [
-        "openmapx-ext-postgis",
-        "openmapx-ext-overpass",
-      ]),
+      "openconditions-ingest-heavy": {
+        ...community("openconditions-ingest-heavy", [
+          "openmapx-ext-postgis",
+          "openmapx-ext-regol-server",
+          "openmapx-ext-overpass",
+        ]),
+        environment: osm,
+      },
       "openconditions-federation": community("openconditions-federation", ["openmapx-ext-postgis"]),
     },
   };
 }
 
-type FakeInstance = Instance & { posted: unknown[]; sleeps: number };
+type FakeInstance = Instance & { posted: unknown[]; sleeps: number; tileReads: string[] };
 
 function fakeInstance(options: FakeOptions = {}): FakeInstance {
   const posted: unknown[] = [];
   let reported = false;
+  let crowdReads = 0;
   let clock = START;
   let jobReads = 0;
   const trafficJobs = (options.trafficJobs ?? [{}]).map((job, index) => ({
@@ -120,6 +149,7 @@ function fakeInstance(options: FakeOptions = {}): FakeInstance {
   const instance: FakeInstance = {
     posted,
     sleeps: 0,
+    tileReads: [],
     composeFile: JSON.stringify(options.compose ?? installedCompose()),
     now: () => clock,
     sleep: (ms) => {
@@ -130,23 +160,39 @@ function fakeInstance(options: FakeOptions = {}): FakeInstance {
     get(path) {
       const url = new URL(path, "https://omx.test");
       if (url.pathname === "/api/integrations") return reply(200, { integrations });
-      if (url.pathname === "/martin/segment_flow/6/36/18")
-        return reply(options.removed ? 502 : 204, "");
+      // Martin refuses a tile to a JSON read, before it looks for the source.
+      if (url.pathname.startsWith("/martin/")) return reply(406, "");
       if (options.removed) return reply(404, { error: "Not found" });
       if (url.pathname === "/api/integrations/road-conditions/events") {
         if (!url.searchParams.get("bbox")) return reply(400, { error: "bbox required" });
         const feed = { type: "Feature", id: "fi-1", properties: { origin: "feed" } };
         const crowd = { type: "Feature", id: "crowd-1", properties: { origin: "crowd" } };
+        if (reported && crowdReads++ < (options.staleCrowdReads ?? 0)) {
+          return reply(
+            200,
+            featureCollection([
+              { ...crowd, id: "old" },
+              { ...crowd, properties: { origin: "feed" } },
+            ]),
+          );
+        }
         return reply(200, featureCollection(reported ? [feed, crowd] : [feed]));
       }
       if (url.pathname === "/api/integrations/data-source") {
-        return reply(200, { sources: SITE_DOMAINS.map((id) => ({ id, name: id })) });
+        return reply(200, {
+          sources: SITE_DOMAINS.filter((id) => id !== options.unlistedDomain).map((id) => ({
+            id,
+            name: id,
+          })),
+        });
       }
       const search = /^\/api\/integrations\/data-source\/([a-z-]+)\/search$/.exec(url.pathname);
       if (search?.[1]) {
         for (const side of ["west", "south", "east", "north"]) {
           if (!url.searchParams.has(side)) return reply(400, { error: "Invalid bbox coordinates" });
         }
+        if (search[1] === "border-crossings" && options.borderSearchStatus)
+          return reply(options.borderSearchStatus, { data: [] });
         const empty = options.emptyDomains?.includes(search[1]);
         return reply(200, { data: empty ? [] : [{ id: `${search[1]}-1` }] });
       }
@@ -161,6 +207,11 @@ function fakeInstance(options: FakeOptions = {}): FakeInstance {
         return reply(200, { keys: [] });
       }
       return reply(404, { error: "Not found" });
+    },
+    getTile(path) {
+      instance.tileReads.push(path);
+      if (path !== "/martin/segment_flow/6/36/18") return reply(404, undefined);
+      return reply(options.tileStatus ?? (options.removed ? 502 : 204), undefined);
     },
     adminGet(path) {
       const url = new URL(path, "https://omx.test");
@@ -205,6 +256,7 @@ function fakeInstance(options: FakeOptions = {}): FakeInstance {
         if (!report?.signature || reportingGrant === undefined)
           return reply(400, { error: "unsigned" });
         reported = true;
+        if (options.missingRecord) return reply(200, {});
         return reply(201, { record: { class: "situation", id: "crowd-1" }, evidenceState: null });
       }
       return reply(404, { error: "Not found" });
@@ -217,6 +269,53 @@ const resultOf = async (id: number, options: FakeOptions, phase: "install" | "re
   (await runChecks(fakeInstance(options), phase)).find((r) => r.id === id);
 
 describe("runChecks", () => {
+  it("requires a real border record, a listed source and a successful search", async () => {
+    for (const [options, detail] of [
+      [{ emptyDomains: ["border-crossings"] }, "no record for border-crossings"],
+      [{ unlistedDomain: "border-crossings" }, "border-crossings is not listed"],
+      [{ borderSearchStatus: 503 }, "border-crossings search answered 503"],
+    ] as const) {
+      expect(await resultOf(4, options, "install")).toMatchObject({ ok: false, detail });
+    }
+  });
+
+  it.each(["/webcam/search", "/road-conditions/events"])(
+    "counts a sign served before expiry while waiting for %s",
+    async (slowPath) => {
+      const instance = fakeInstance();
+      const get = instance.get;
+      instance.get = (path) => {
+        const elapsed = instance.now() - START;
+        if (
+          (path.includes("/message-signs/search") &&
+            (elapsed < 60_000 || elapsed >= 15 * 60_000)) ||
+          (path.includes(slowPath) && elapsed < 16 * 60_000)
+        ) {
+          return Promise.resolve({ status: 200, body: { data: [] } });
+        }
+        return get(path);
+      };
+      const results = await runChecks(instance, "install");
+      expect(instance.now() - START).toBeGreaterThanOrEqual(16 * 60_000);
+      expect(results.slice(0, 4)).toMatchObject([1, 2, 3, 4].map((id) => ({ id, ok: true })));
+    },
+  );
+
+  it("reports the initial HTTP failure as well as a persistent empty sign search", async () => {
+    const instance = fakeInstance({ emptyDomains: ["message-signs"] });
+    const get = instance.get;
+    instance.get = (path) =>
+      path.includes("/message-signs/search") && instance.now() === START
+        ? Promise.resolve({ status: 503, body: {} })
+        : get(path);
+    const results = await runChecks(instance, "reinstall");
+    expect(results.find((r) => r.id === 4)).toMatchObject({
+      ok: false,
+      detail:
+        "first attempt: message-signs search answered 503; last attempt: no record for message-signs",
+    });
+  });
+
   it("fails the run when one domain returns no record", async () => {
     const results = await runChecks(fakeInstance({ emptyDomains: ["parking"] }), "install");
     expect(results.find((r) => r.id === 4)).toMatchObject({
@@ -229,6 +328,28 @@ describe("runChecks", () => {
     const results = await runChecks(fakeInstance(), "install");
     expect(results.filter((r) => !r.ok)).toEqual([]);
     expect(results.map((r) => r.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
+  it("rejects a successful submission without a record id without posting twice", async () => {
+    const instance = fakeInstance({ missingRecord: true });
+    expect((await runChecks(instance, "reinstall")).find((r) => r.id === 6)?.ok).toBe(false);
+    expect(instance.posted).toHaveLength(2);
+  });
+
+  it("rejects a retained crowd feature and a matching feed id on reinstall", async () => {
+    expect((await resultOf(6, { staleCrowdReads: Infinity }, "reinstall"))?.ok).toBe(false);
+  });
+
+  it("retries reads for the submitted id and separates the two phase locations", async () => {
+    const install = fakeInstance();
+    const reinstall = fakeInstance({ staleCrowdReads: 1 });
+    await runChecks(install, "install");
+    expect((await runChecks(reinstall, "reinstall")).find((r) => r.id === 6)?.ok).toBe(true);
+    expect(reinstall.sleeps).toBeGreaterThan(install.sleeps);
+    expect(reinstall.posted).toHaveLength(2);
+    const geometry = (instance: FakeInstance) =>
+      (instance.posted[1] as { report: { claim: { geometry: unknown } } }).report.claim.geometry;
+    expect(geometry(reinstall)).not.toEqual(geometry(install));
   });
 
   it("enrols, then sends one signed report", async () => {
@@ -325,12 +446,81 @@ describe("runChecks", () => {
     await runChecks(instance, "install");
     expect(instance.now() - START).toBeLessThan(DEADLINE_MS + 5 * 60_000);
   });
+
+  it("reads the segment flow tile as a tile after install and after removal", async () => {
+    const installed = fakeInstance();
+    expect((await runChecks(installed, "install")).find((r) => r.id === 7)).toMatchObject({
+      ok: true,
+    });
+    expect(installed.tileReads).toEqual(["/martin/segment_flow/6/36/18"]);
+
+    const removed = fakeInstance({ removed: true });
+    expect((await runChecks(removed, "removed")).find((r) => r.id === 7)).toMatchObject({
+      ok: true,
+    });
+    expect(removed.tileReads).toEqual(["/martin/segment_flow/6/36/18"]);
+  });
+
+  it("still fails the removed phase when the tile renders", async () => {
+    const results = await runChecks(fakeInstance({ removed: true, tileStatus: 204 }), "removed");
+    expect(results.find((r) => r.id === 7)).toMatchObject({
+      ok: false,
+      detail: expect.stringContaining("204"),
+    });
+  });
+
+  it("gives live traffic its own retries after an earlier check used up the deadline", async () => {
+    const results = await runChecks(
+      fakeInstance({ emptyDomains: ["parking"], trafficJobs: [{ fromRead: 3 }] }),
+      "install",
+    );
+    expect(results.find((r) => r.id === 4)).toMatchObject({ ok: false });
+    expect(results.find((r) => r.id === 8)).toMatchObject({ ok: true });
+  });
+
+  it("gives live traffic its own retries after two earlier checks kept failing", async () => {
+    const instance = fakeInstance({
+      emptyDomains: ["parking"],
+      tileStatus: 406,
+      trafficJobs: [{ fromRead: 3 }],
+    });
+    const results = await runChecks(instance, "install");
+    expect(results.find((r) => r.id === 7)).toMatchObject({ ok: false });
+    expect(results.find((r) => r.id === 8)).toMatchObject({ ok: true });
+  });
+
+  it("gives every retrying check at least its own minimum window", async () => {
+    const instance = fakeInstance({ emptyDomains: ["parking"], tileStatus: 406 });
+    const tileReadsAt: number[] = [];
+    const getTile = instance.getTile.bind(instance);
+    instance.getTile = (path) => {
+      tileReadsAt.push(instance.now());
+      return getTile(path);
+    };
+    await runChecks(instance, "install");
+    const first = tileReadsAt[0] ?? Number.NaN;
+    const last = tileReadsAt.at(-1) ?? Number.NaN;
+    expect(first - START).toBeGreaterThanOrEqual(DEADLINE_MS);
+    expect(last - first).toBeGreaterThanOrEqual(CHECK_MIN_RETRY_MS - RETRY_MS);
+  });
+
+  it("keeps the whole run within its limit when every check keeps failing", async () => {
+    const instance = fakeInstance({
+      removed: true,
+      compose: {},
+      trafficJobs: [],
+      latencyMs: 10_000,
+    });
+    const results = await runChecks(instance, "install");
+    expect(results.every((r) => !r.ok)).toBe(true);
+    expect(instance.now() - START).toBeLessThanOrEqual(RUN_LIMIT_MS + 60_000);
+  });
 });
 
 describe("installSettings", () => {
   it("asks for the feeds its boxes need", () => {
     expect(installSettings()).toEqual([
-      "ingestFeeds=fi-digitraffic-events,fi-digitraffic-cameras,fi-digitraffic-weather,fi-digitraffic-maintenance,fi-digitraffic-charging,fr-prixcarburants-fuel,pl-granica-waits,ch-bs-basel-parking,us-ca-caltrans-d04-signs,eu-meteoalarm-alerts,us-nws-alerts,usgs-quakes",
+      "ingestFeeds=fi-digitraffic-events,fi-digitraffic-cameras,fi-digitraffic-weather,fi-digitraffic-maintenance,fi-digitraffic-charging,fr-prixcarburants-fuel,ca-cbsa-waits,ch-bs-basel-parking,us-ca-caltrans-d04-signs,eu-meteoalarm-alerts,us-nws-alerts,usgs-quakes",
     ]);
   });
 });

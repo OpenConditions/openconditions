@@ -1,6 +1,8 @@
+import { runMigrations, waitForSchemaVersion } from "@openconditions/core/server";
 import {
   blockPeer,
   createInMemoryRateLimiter,
+  ensureJournalEpoch,
   generateInstanceKey,
   getPeerHealth,
   type InstanceKey,
@@ -12,11 +14,13 @@ import {
 import { schemaVersions } from "@openconditions/model";
 import {
   createTestDatabase,
+  federationRoleUrl,
   TEST_SECRETS_KEY,
   type TestDatabase,
 } from "@openconditions/test-database";
-import type postgres from "postgres";
+import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ownsObservationPartitions } from "../db.js";
 import { build } from "../server.js";
 import { pageOf, peerSituation, registry } from "./record-fixtures.js";
 
@@ -71,7 +75,9 @@ const idOf = (local: string) => `oc:situation:nl-ndw-events:${local}`;
 
 beforeAll(async () => {
   db = await createTestDatabase({ pool: { max: 4 } });
-  sql = db.sql;
+  await runMigrations(db.url);
+  sql = postgres(federationRoleUrl(db), { max: 4, onnotice: () => {} });
+  await waitForSchemaVersion(sql, { timeoutMs: 1000 });
 
   const now = new Date().toISOString();
   peerA = await generateInstanceKey(now);
@@ -111,8 +117,16 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await sql?.end();
   await db?.close();
 }, 30_000);
+
+it("starts a journal epoch while leaving partition upkeep to the owner", async () => {
+  expect(await ownsObservationPartitions(db.sql)).toBe(true);
+  expect(await ownsObservationPartitions(sql)).toBe(false);
+  await db.sql`DELETE FROM conditions.federation_journal`;
+  expect((await ensureJournalEpoch(sql, { now: new Date().toISOString() })).started).toBe(true);
+});
 
 describe("POST /peer/inbox — the trust boundary", () => {
   it("serves 404 when federation is disabled", async () => {
@@ -237,7 +251,7 @@ describe("POST /peer/inbox — the trust boundary", () => {
       const firstLocal = `retry-first-${code}`;
       const secondLocal = `retry-second-${code}`;
       const app = await build({ sql, env: enabledEnv, logger: false });
-      await sql`CREATE FUNCTION conditions.fail_inbox_retry_test() RETURNS trigger AS $$
+      await db.sql`CREATE FUNCTION conditions.fail_inbox_retry_test() RETURNS trigger AS $$
       BEGIN
         IF NEW.id LIKE 'oc:situation:nl-ndw-events:retry-second-%' THEN
           RAISE EXCEPTION 'temporary local failure' USING ERRCODE = TG_ARGV[0];
@@ -245,7 +259,7 @@ describe("POST /peer/inbox — the trust boundary", () => {
         RETURN NEW;
       END;
     $$ LANGUAGE plpgsql`;
-      await sql.unsafe(`CREATE TRIGGER fail_inbox_retry_test BEFORE INSERT ON conditions.situation
+      await db.sql.unsafe(`CREATE TRIGGER fail_inbox_retry_test BEFORE INSERT ON conditions.situation
       FOR EACH ROW EXECUTE FUNCTION conditions.fail_inbox_retry_test('${code}')`);
       try {
         const page = pageOf([
@@ -261,7 +275,7 @@ describe("POST /peer/inbox — the trust boundary", () => {
         expect(await countRows(idOf(firstLocal))).toBe(1);
         expect(await countRows(idOf(secondLocal))).toBe(0);
 
-        await sql`DROP TRIGGER fail_inbox_retry_test ON conditions.situation`;
+        await db.sql`DROP TRIGGER fail_inbox_retry_test ON conditions.situation`;
         const retry = await signed(peerA, "POST", "/peer/inbox", page);
         const succeeded = await app.inject({ method: "POST", url: "/peer/inbox", ...retry });
         expect(succeeded.statusCode).toBe(200);
@@ -278,8 +292,8 @@ describe("POST /peer/inbox — the trust boundary", () => {
         expect(await countRows(idOf(secondLocal))).toBe(1);
         expect(await getPeerHealth(sql, "peer-a")).toEqual(before);
       } finally {
-        await sql`DROP TRIGGER IF EXISTS fail_inbox_retry_test ON conditions.situation`;
-        await sql`DROP FUNCTION conditions.fail_inbox_retry_test()`;
+        await db.sql`DROP TRIGGER IF EXISTS fail_inbox_retry_test ON conditions.situation`;
+        await db.sql`DROP FUNCTION conditions.fail_inbox_retry_test()`;
         await app.close();
       }
     },

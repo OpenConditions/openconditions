@@ -1,12 +1,14 @@
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { publishFlows, writeModel } from "../pipeline/publish.js";
 import {
   fuseSegmentSpeed,
   propagateSegmentSpeed,
   writeSensorObservations,
 } from "../pipeline/segment-speed.js";
-import { siteKey, writeSiteReadings } from "./helpers/flow-series.js";
+import { openPollAttempt, upsertSourceStatus } from "../pipeline/source-status.js";
+import { draft, seedFlowSource, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -510,31 +512,49 @@ describe("declared LoS fusion (Verkehrslage)", () => {
     expect(row.los).toBe("free_flow");
   }, 30_000);
 
-  it("a declared los stated long ago holds while its source polls, and lapses once it stops", async () => {
-    const hourAgo = "2025-12-31T23:00:00.000Z";
-    for (const [site, source, lastSuccess, segment] of [
-      ["los-e:1", "de-polled-los-flow", "2025-12-31T23:59:00.000Z", 405],
-      ["los-f:1", "de-stopped-los-flow", "2025-12-31T23:30:00.000Z", 406],
-    ] as const) {
+  it("renews only restated sites, including on validation, and clears a down sensor immediately", async () => {
+    const source = { id: "de-polled-los-flow", freshnessWindowSec: 300 };
+    await seedFlowSource(sql, source.id);
+    for (const segment of [405, 406]) {
       await seedSegment(`${segment}:f`, segment, 100);
-      sourceOf.set(site, source);
-      await writeSiteReadings(
-        sql,
-        source,
-        [{ site, geometry: SITE, at: hourAgo, los: "heavy" }],
-        hourAgo,
-      );
-      await sql`INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-        VALUES (${source}, ${lastSuccess}, 300)`;
-      await seedSensorSegment(site, `${segment}:f`);
+      sourceOf.set(String(segment), source.id);
+      await seedSensorSegment(String(segment), `${segment}:f`);
     }
+    const poll = async (at: string, sites: string[], value = "heavy") => {
+      const observations = sites.map((site) =>
+        draft(source.id, { site, at, geometry: SITE }, "traffic.los", {
+          type: "category",
+          value,
+          vocabulary: "los",
+        }),
+      );
+      const { summary } = await publishFlows(sql, source, {
+        output: { features: [], situations: [], observations },
+        model: writeModel({ instanceId: "test.local" }),
+        now: at,
+        durationMs: 1,
+        rejected: 0,
+        poll: { id: await openPollAttempt(sql, source.id, at), at },
+      });
+      expect(summary.rejected).toEqual([]);
+    };
+    await poll("2025-12-31T23:00:00.000Z", ["405", "406"]);
+    await poll("2025-12-31T23:55:00.000Z", ["405"]);
+    await upsertSourceStatus(sql, source.id, {
+      outcome: "validated_unchanged",
+      networkValidated: true,
+      attemptAt: "2025-12-31T23:59:00.000Z",
+      freshnessWindowSec: 300,
+    });
     await writeSensorObservations(sql, () => NOW);
-    const rows = await sql<{ segment_id: string; los: string; observed_at: Date }[]>`
-      SELECT segment_id, los, observed_at FROM conditions.segment_observation
-       WHERE segment_id IN ('405:f', '406:f')`;
-    expect(rows).toEqual([
+    const rows = () =>
+      sql`SELECT segment_id, los, observed_at FROM conditions.segment_observation WHERE source = ${source.id}`;
+    expect(await rows()).toEqual([
       { segment_id: "405:f", los: "heavy", observed_at: new Date("2025-12-31T23:59:00.000Z") },
     ]);
+    await poll(NOW, ["405"], "unknown");
+    await writeSensorObservations(sql, () => NOW);
+    expect(await rows()).toEqual([]);
   }, 30_000);
 
   it("two declared sites in one source-group fuse worst-first (blocked over queuing)", async () => {

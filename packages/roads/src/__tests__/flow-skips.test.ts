@@ -82,7 +82,7 @@ describe("flow parsers record their skips", () => {
       sites("1", "2", "3"),
       CTX,
     );
-    expect(out.readings.map((r) => r.site)).toEqual(["1"]);
+    expect(out.readings.map((r) => r.site)).toEqual(["1", "2"]);
     expect(drainSkipped(ID)).toEqual({ malformed: 2, no_geometry: 1 });
   });
 

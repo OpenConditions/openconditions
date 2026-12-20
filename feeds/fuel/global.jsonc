@@ -15,7 +15,8 @@
       // must contain no `+`, `&` or `%`.
       "endpoints": {
         "main": {
-          "url": "${@overpass.url}/api/interpreter",
+          "url": "${@overpass.urls}/api/interpreter",
+          "expand": "@overpass.urls",
           "method": "POST",
           "body": "data=[out:json][timeout:25];nwr[\"amenity\"=\"fuel\"]({south},{west},{north},{east});out center tags;",
           "headers": {

@@ -57,6 +57,8 @@ export interface FlowReading {
   /** The source's confidence in the reading, 0–1. */
   confidence?: number;
   los: Los;
+  /** An explicit outage clears a previously declared level of service. */
+  sensorDown?: true;
   /** Set when `los` was computed from speed and free-flow speed rather than stated. */
   losDerived?: true;
   freeFlowKph?: number;
@@ -184,6 +186,7 @@ export function saysSomething(r: FlowReading): boolean {
   return (
     r.speedKph !== undefined ||
     r.los !== "unknown" ||
+    r.sensorDown === true ||
     r.volume !== undefined ||
     r.occupancy !== undefined ||
     (r.classSpeeds !== undefined && Object.keys(r.classSpeeds).length > 0) ||

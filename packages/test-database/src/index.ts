@@ -105,15 +105,18 @@ export function dumpHolds(dump: string, secret: Uint8Array | string): boolean {
   return dump.includes(bytes.toString("utf8")) || dump.includes(bytes.toString("hex"));
 }
 
-/**
- * The roles the custom migration grants to by name: the one OpenMapX's
- * traffic tile function runs as, which cannot log in, and the contributions
- * service's login.
- */
+/** OpenMapX's traffic tile owner cannot log in. */
 export const TILES_OWNER_ROLE = "openmapx_tiles_owner";
+
+/** The contributions service's login on the throwaway test server. */
 export const CONTRIBUTIONS_ROLE = "openconditions_contributions";
 /** The contributions role's password on the throwaway test server. */
 const CONTRIBUTIONS_PASSWORD = "contributions";
+
+/** The federation service's login on the throwaway test server. */
+export const FEDERATION_ROLE = "openconditions_federation";
+/** The federation role's password on the throwaway test server. */
+const FEDERATION_PASSWORD = "federation";
 
 /**
  * Creates the roles the custom migration grants to, as an operator creates
@@ -126,6 +129,7 @@ export async function createGranteeRoles(adminUrl: string): Promise<void> {
     admin.unsafe(`
       CREATE ROLE ${TILES_OWNER_ROLE} NOLOGIN NOINHERIT;
       CREATE ROLE ${CONTRIBUTIONS_ROLE} LOGIN PASSWORD '${CONTRIBUTIONS_PASSWORD}';
+      CREATE ROLE ${FEDERATION_ROLE} LOGIN PASSWORD '${FEDERATION_PASSWORD}';
     `),
   );
 }
@@ -135,6 +139,14 @@ export function contributionsRoleUrl(database: TestDatabase): string {
   const url = new URL(database.url);
   url.username = CONTRIBUTIONS_ROLE;
   url.password = CONTRIBUTIONS_PASSWORD;
+  return url.toString();
+}
+
+/** `database`'s URL, logging in as the federation service's role. */
+export function federationRoleUrl(database: TestDatabase): string {
+  const url = new URL(database.url);
+  url.username = FEDERATION_ROLE;
+  url.password = FEDERATION_PASSWORD;
   return url.toString();
 }
 

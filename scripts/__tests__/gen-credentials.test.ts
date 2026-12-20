@@ -96,7 +96,7 @@ describe("gen-credentials", () => {
     const svc = JSON.parse(readFileSync(p.serviceJson, "utf8"));
     expect(svc.configSchema.properties.OVERPASS_URL).toMatchObject({
       type: "string",
-      default: "https://overpass-api.de",
+      default: "",
       "x-openmapx-secret": false,
     });
     // The environment is hand-written: the generator leaves it as it is.
@@ -171,7 +171,7 @@ describe("gen-credentials", () => {
     );
     expect(svc.container.environment).not.toHaveProperty("OVERPASS_URL");
     expect(svc.configSchema.properties.OVERPASS_URL).toMatchObject({
-      default: "https://overpass-api.de",
+      default: "",
       "x-openmapx-secret": false,
     });
   });

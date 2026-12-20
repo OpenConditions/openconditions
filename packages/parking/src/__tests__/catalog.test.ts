@@ -74,7 +74,7 @@ describe("feeds/parking", () => {
 
   it("reads OpenStreetMap through the instance's Overpass", () => {
     const osm = parkingCatalogue().get("osm-parking")!;
-    expect(osm.endpoints["main"]?.url).toBe("${@overpass.url}/api/interpreter");
+    expect(osm.endpoints["main"]?.url).toBe("${@overpass.urls}/api/interpreter");
     expect(osm.accessMode).toBe("on_demand");
   });
 });

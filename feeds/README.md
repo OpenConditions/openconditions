@@ -129,7 +129,7 @@ The other optional fields every feed may carry:
   it; reference data (endpoints with a `decoder`) is skipped. Write it when the
   data host is not the publisher's site (an API host), or when the URL is not
   `https` on the default port or has a placeholder in its host: a credential,
-  or a shared group of settings such as `${@overpass.url}`, whose base is the
+  or a shared group of settings such as `${@overpass.urls}`, whose base is the
   instance's own service (perhaps self-hosted, perhaps plain http) and no
   credit link (`feeds:lint` reports those). `GET /sources` serves it.
 - `acquisitionLimits`: optional cumulative worker limits for one poll: positive integer `requests`, `bytes` (response-body bytes) and `deadlineSec`. Every role shares the budget. Exhaustion or cancellation refuses publication and preserves last-good data. Per-response egress limits still apply.
@@ -651,39 +651,11 @@ cameras), `tw-tdx` (the TDX client pair of the charging and camera feeds),
 issuer's group is `<region>-<issuer>`. A group serves at least two feeds, which
 may be of different domains; a credential one feed uses stays on that feed.
 
-A group whose every field has a `default` holds instance settings rather than
-an account, and may serve a single feed: `overpass.url` is where this instance
-reaches Overpass (the public interpreter by default), read by every
-OpenStreetMap source as `${@overpass.url}/api/interpreter`.
+A group with a `default` on every field holds instance settings and may serve a single feed. The OpenStreetMap feeds expand `${@overpass.urls}/api/interpreter` into alternatives. Road imports and maxspeed lookups use the same order. Supply comma-separated base or interpreter URLs without queries or fragments. Trailing slashes and an existing `/api/interpreter` suffix are handled automatically.
 
-A setting is a base URL, which carries no query or fragment. Its trailing
-slashes are dropped, and when the template follows it with a path the value
-already ends with, that path is not written twice:
-`http://openmapx-overpass:80`, `http://openmapx-overpass:80/` and
-`http://openmapx-overpass:80/api/interpreter` all fill
-`${@overpass.url}/api/interpreter` as
-`http://openmapx-overpass:80/api/interpreter`.
-A value with a query or fragment is taken as written, apart from its trailing
-slashes. The road-graph import and the maxspeed lookup build their URL by the
-same rule. A feed's own credentials and the fields of an account group are
-filled verbatim.
+Standalone ingest reads `OVERPASS_URLS`, then the legacy `OVERPASS_URL`. With neither set, it tries `https://overpass-api.de` then `https://overpass.kumi.systems`. Add trusted private hosts to `OPENCONDITIONS_EGRESS_ALLOWED_HOSTS`. On managed OpenMapX installs the Overpass grant supplies the URLs and permits direct queries to the listed local engines.
 
-`pnpm gen:credentials` writes each setting into `services/ingest/service.json`
-as a non-secret `configSchema` field with its `default`, beside the
-credentials' secret fields and the service's own fields (`SERVICE_FIELDS` in
-`scripts/lib/gen-credentials-lib.ts`: the secrets key, the operator token, rate
-limits and the like); `pnpm check-credentials` checks it. Under OpenMapX
-the operator sets it as the service's config: in the admin services panel, or
-as `SERVICE_OPENCONDITIONS_INGEST_<NAME>` in OpenMapX's `.env`
-(`SERVICE_OPENCONDITIONS_INGEST_OVERPASS_URL`). Settings kept in OpenMapX's
-`.env` are applied with `pnpm openmapx services start openconditions-ingest`
-(which resets every setting saved only in the admin form, so keep all of them
-in one place). Settings saved in the form are applied with **Save & Apply**.
-OpenMapX writes a `${VAR}` in a
-community service's `container.environment` as a literal, so a setting is never
-passed through there, and the generator fails on an environment entry that
-names any config field. A private Overpass host also needs
-`OPENCONDITIONS_EGRESS_ALLOWED_HOSTS`.
+`pnpm gen:credentials` writes settings as non-secret fields in both ingest manifests. Both Overpass fields default to empty there so an older host can supply just `OVERPASS_URL`. Keep config fields out of `container.environment`, where OpenMapX treats `${VAR}` as literal text. Run `pnpm check-credentials` to check the generated files.
 
 Each credential is read from an environment variable (or `<NAME>_FILE`): a
 feed's own field from `<FEED_ID>_<FIELD>`, a shared field from

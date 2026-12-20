@@ -744,12 +744,7 @@ environment (or the service's `SEGMENT_REGIONS` setting):
 SEGMENT_REGIONS='[{"id":"de","bbox":[5.866,47.27,15.042,55.059],"tz":"Europe/Berlin","pbfUrls":["https://download.geofabrik.de/europe/germany-latest.osm.pbf"],"highwayClasses":["motorway","motorway_link"]}]'
 ```
 
-This is an operator example, not a built-in preset. Include additional region
-objects in the same array to retain other coverage. `pbfUrls` selects PBF import;
-without it, the region uses Overpass at `OVERPASS_URL`. There is no separate source
-selector. `SEGMENT_HIGHWAY_CLASSES` supplies the common road-class default;
-`highwayClasses` narrows or widens an individual region. Successful import
-fingerprints record that exact effective configuration.
+This example replaces the region list. Include the other regions in the same array to retain their coverage. A region with `pbfUrls` uses PBF import. Other regions use the [configured Overpass interpreters](../services/ingest/README.md#credentials). `SEGMENT_HIGHWAY_CLASSES` sets the default road classes and `highwayClasses` overrides them for one region. Successful imports record the effective configuration in their fingerprints.
 
 **Migration:** the old implicit NL/SE/FI/US-NY list and the newly introduced
 `OSM_REGION_PRESET` shortcut were removed. Deployments relying on either must set
