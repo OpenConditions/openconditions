@@ -1333,7 +1333,7 @@ importers:
         version: link:../../packages/storage
       fastify:
         specifier: ^5.12.7
-        version: 5.12.8
+        version: 5.12.10
       postgres:
         specifier: ^3.4.9
         version: 3.4.9(patch_hash=f166baacad93fb94d0375f423cf9d25a8eda7963bf438669d4a1e5a1ffb4d0a8)
@@ -1388,7 +1388,7 @@ importers:
         version: link:../../packages/storage
       fastify:
         specifier: ^5.12.7
-        version: 5.12.8
+        version: 5.12.10
       postgres:
         specifier: ^3.4.9
         version: 3.4.9(patch_hash=f166baacad93fb94d0375f423cf9d25a8eda7963bf438669d4a1e5a1ffb4d0a8)
@@ -1476,7 +1476,7 @@ importers:
         version: 11.0.1
       fastify:
         specifier: ^5.12.7
-        version: 5.12.8
+        version: 5.12.10
       hyparquet-writer:
         specifier: 0.18.10
         version: 0.18.10
@@ -3382,8 +3382,8 @@ packages:
     resolution: {integrity: sha512-wR8dO/fx+z8C5exuem1e7BKOWvjsuzvjS/tvA/Xu3Z1zQqJGcXrPzXbcAiaMgp2KjreEROcTkmnnisrcmJ2hYQ==}
     hasBin: true
 
-  fastify@5.12.8:
-    resolution: {integrity: sha512-moP8exb2sCHLUbJkwp+I6C0padhy4D8lp0SdmzY7HhSdZuqm7O/u3o2aq7u8okaQ//33QDzj3G/u+FsSdB8Qzw==}
+  fastify@5.12.10:
+    resolution: {integrity: sha512-ieKIElsU4FcDj/7IQ9y3WivB9MKY7z5c7g3MkKysqb+kW2aG5cQ9SPTY8DD7sM8uqWq1/PidFT/6GczhUZaaMg==}
 
   fastq@1.20.3:
     resolution: {integrity: sha512-XKv5nnLs6nLF71NgiKJLIZFLkPyIEuOselLG7ujZnGrRfQK8HpvY+WqKhAJUAdLomwVHErVS4LfxFlPq0/FTAw==}
@@ -5969,7 +5969,7 @@ snapshots:
       strnum: 2.5.1
       xml-naming: 0.3.0
 
-  fastify@5.12.8:
+  fastify@5.12.10:
     dependencies:
       '@fastify/ajv-compiler': 4.0.7
       '@fastify/error': 4.2.1
