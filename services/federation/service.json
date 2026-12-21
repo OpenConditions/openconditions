@@ -1,7 +1,7 @@
 {
   "id": "openconditions-federation",
   "name": "OpenConditions Federation",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "platform": "1.0",
   "description": "Exchanges road and traffic conditions with pinned peer instances: serves this instance's actor document and signed outbox, takes peers' subscriptions and pushes to their inboxes, lands their records through the same admission as crowd reports, and keeps this instance subscribed to the peers it follows — all over the shared PostGIS `conditions` schema. Off until OPENCONDITIONS_FEDERATION_ENABLED is true; peers reach it only through a public route the operator provides (see docs/federation-onboarding.md).",
   "author": "OpenConditions",
@@ -11,7 +11,7 @@
   "quality": "community",
   "container": {
     "image": "ghcr.io/openconditions/federation",
-    "tag": "0.11.0",
+    "tag": "0.12.0",
     "expose": [
       4300
     ],
@@ -45,7 +45,7 @@
       "retries": 5,
       "startPeriod": "30s"
     },
-    "digest": "sha256:ad245608a6bb6bf112d7c68e68b6cc253a4665cf01d01f9cf128f936ee7b58d9"
+    "digest": "sha256:37858fbc7503b22919a1bf83404aac735d964f280944b2bc84773c6c6846a045"
   },
   "volumes": [
     {

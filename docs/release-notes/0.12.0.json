@@ -1,0 +1,73 @@
+{
+  "acceptance": {
+    "archiveArtifactId": 17396418449,
+    "buildSourceSha": "473c812f3256984ff1b9b9ea4f00532fffa07446",
+    "sha256": "75f6ae4eb771151e847dc4f167efe9afe92aa810bb55fc831899714dc25216b2"
+  },
+  "imageSourceSha": "473c812f3256984ff1b9b9ea4f00532fffa07446",
+  "images": {
+    "contributions-api": {
+      "buildSourceSha": "473c812f3256984ff1b9b9ea4f00532fffa07446",
+      "digest": "sha256:0270f1d0fd843e9afa0650265d7475c36667c4427b5d6aab0d5d92580b1f72d8",
+      "platforms": [
+        "linux/amd64"
+      ],
+      "provenanceArtifactId": 17397073501,
+      "qualificationArtifactId": 17397192795,
+      "repository": "ghcr.io/openconditions/contributions-api",
+      "sbomArtifactId": 17397192795
+    },
+    "federation": {
+      "buildSourceSha": "473c812f3256984ff1b9b9ea4f00532fffa07446",
+      "digest": "sha256:37858fbc7503b22919a1bf83404aac735d964f280944b2bc84773c6c6846a045",
+      "platforms": [
+        "linux/amd64"
+      ],
+      "provenanceArtifactId": 17397073501,
+      "qualificationArtifactId": 17396593389,
+      "repository": "ghcr.io/openconditions/federation",
+      "sbomArtifactId": 17396593389
+    },
+    "ingest": {
+      "buildSourceSha": "473c812f3256984ff1b9b9ea4f00532fffa07446",
+      "digest": "sha256:dd166ab30fd5871d65cd1c780a3d75173fd8b85398028d3af38e3954421e8f58",
+      "platforms": [
+        "linux/amd64"
+      ],
+      "provenanceArtifactId": 17397073501,
+      "qualificationArtifactId": 17397560792,
+      "repository": "ghcr.io/openconditions/ingest",
+      "sbomArtifactId": 17397560792
+    },
+    "openlr-resolver": {
+      "buildSourceSha": "473c812f3256984ff1b9b9ea4f00532fffa07446",
+      "digest": "sha256:4b250d915e30ecc6eccaf52917a380e388f875901432db2f9105b147fe22d0ea",
+      "platforms": [
+        "linux/amd64"
+      ],
+      "provenanceArtifactId": 17397073501,
+      "qualificationArtifactId": 17397587029,
+      "repository": "ghcr.io/openconditions/openlr-resolver",
+      "sbomArtifactId": 17397587029
+    }
+  },
+  "integrations": {
+    "crowd-reports": {
+      "archiveArtifactId": 17396418449,
+      "buildSourceSha": "473c812f3256984ff1b9b9ea4f00532fffa07446",
+      "sha256": "397cdda130133ed0b0957d2263c4ec325502fab5f9f077f4458608518b977070"
+    },
+    "openconditions": {
+      "archiveArtifactId": 17396418449,
+      "buildSourceSha": "473c812f3256984ff1b9b9ea4f00532fffa07446",
+      "sha256": "97d3884f7798b0d45471347511521ff2ce3410d8b04ae40b876d52ee3921f7d5"
+    }
+  },
+  "producer": {
+    "runAttempt": 1,
+    "runId": 50702800541,
+    "workflowFile": ".github/workflows/ci.yml"
+  },
+  "schemaVersion": 1,
+  "version": "0.12.0"
+}
