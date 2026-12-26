@@ -37,6 +37,7 @@ PRODUCER_JOB = "trusted main image evidence"
 GATES = [
     "validate CI source",
     "typecheck / test",
+    *[f"test ({part}/3)" for part in (1, 2, 3)],
     "python lint / test (openlr-resolver)",
     "interop (libtraff, python-tuf)",
     "production dependency audit",

@@ -157,10 +157,12 @@ CI re-runs lint, typecheck, the full suite, the Python lint/tests, and both
 production dependency audits on every push and PR. The audits also run weekly
 so newly published advisories fail without waiting for a source change.
 
+The unit and integration tests run in three parallel jobs, `test (1/3)` to `test (3/3)`. Vitest gives each test file to one of them. To repeat one part locally, run `pnpm test --project unit --project integration --shard=1/3`. The `typecheck / test` job runs the static checks and the packed package tests.
+
 ### Main validation and required checks
 
 CI reports `required CI` after checking every applicable outcome: source
-validation, TypeScript, Python, independent interop, production audits and container image qualification. A
+validation, TypeScript, the split tests, Python, independent interop, production audits and container image qualification. A
 failed, cancelled, missing or unexpectedly skipped job fails the aggregate.
 The weekly CI schedule intentionally runs only the production audit and source
 validation; its skipped ordinary jobs are allowed only on that event.
