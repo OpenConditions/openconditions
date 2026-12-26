@@ -96,7 +96,7 @@ def verify_reports(directory, image, source, expected_execution):
         or not sbom.get("components")
     ):
         fail("missing/incorrect SBOM image binding")
-    if not any(t.get("name") == "trivy" and t.get("version") == "0.76.1" for t in tools):
+    if not any(t.get("name") == "trivy" and t.get("version") == "0.77.0" for t in tools):
         fail("unqualified SBOM scanner version")
     runtime = data["runtime.json"]
     if (

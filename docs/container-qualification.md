@@ -7,8 +7,8 @@ Untracked files, local dependencies, credentials and scratch do not enter the ar
 No branch title, body or ref supplies a build command or image path.
 
 The four-image matrix runs on ordinary Linux/amd64 PR/main CI with read-only repository permissions.
-Each image gets an isolated runner, disposable Docker 29.9.2 daemon with the containerd image store,
-and Buildx 0.38.1. At most two matrix jobs run concurrently. Local AMD64 execution on an ARM64 Docker
+Each image gets an isolated runner, disposable Docker 29.10.2 daemon with the containerd image store,
+and Buildx 0.39.1. At most two matrix jobs run concurrently. Local AMD64 execution on an ARM64 Docker
 host is emulated; it does not qualify native AMD64 performance, ARM64 images, production deployments,
 or an architecture support matrix. Existing tag publication is unchanged and is never dispatched here.
 There is no registry login, push, package write, OIDC or privileged artifact consumer in this pipeline.
@@ -31,7 +31,7 @@ count as confirmed cleanup. Cleanup failure prevents qualification. Build caches
 
 ## Scan and artifact identity
 
-The pinned Trivy 0.76.1 container scans the verified OCI layout without a Docker socket. It receives
+The pinned Trivy 0.77.0 container scans the verified OCI layout without a Docker socket. It receives
 only the read-only layout, a disposable DB cache and its output directory. It runs with the invoking
 numeric UID/GID and an explicit `/cache` path so Linux bind mounts remain writable with all capabilities
 dropped. Scanner errors fail, all
@@ -66,7 +66,7 @@ this aggregate on full events. Weekly audit-only CI deliberately skips image wor
 
 ## Local use and limits
 
-With Python 3.14, Docker 29 with OCI import/containerd storage and Buildx 0.38.1:
+With Python 3.15, Docker 29 with OCI import/containerd storage and Buildx 0.39.1:
 
 ```bash
 python scripts/qualify-container-images.py qualify --image ingest --source "$(git rev-parse HEAD)" --output /tmp/unique-image-evidence

@@ -35,8 +35,8 @@ For on-demand research into additional public catalog listings, use the [catalog
 
 Requirements:
 
-- Node 24+ (`.nvmrc` is authoritative)
-- pnpm 11+ (the version is pinned in `package.json` `packageManager`)
+- Node 26 (`.nvmrc` is authoritative)
+- pnpm 12 (the version is pinned in `package.json` `packageManager`)
 - Docker if you want to run the testcontainers-based suites or PostGIS locally
 - Python 3.12+ only if you work on the OpenLR resolver
 
@@ -104,7 +104,7 @@ Local `python -m pytest` defaults to optional database availability; missing Doc
 Testcontainers skips the database cases. Required mode fails if those cases are skipped
 or omitted. Use optional mode for focused non-database tests; unknown mode values fail.
 
-Independent implementations (CI's `interop` job; JDK 17+, Python 3.14 and network
+Independent implementations (CI's `interop` job; JDK 17+, Python 3.15 and network
 access, after `pnpm build`):
 
 ```bash
