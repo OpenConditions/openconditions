@@ -350,6 +350,7 @@ function effectEvents(
   diagnostics: ProjectionDiagnostics,
 ) {
   let diversion = false;
+  let seen: Set<string> | undefined;
   const byType = new Map<string, { effect: Effect; semantics: string }[]>();
   for (const context of effects) {
     const { effect, validity } = context;
@@ -394,11 +395,18 @@ function effectEvents(
     const semantics = effectSemantics(effect, validity);
     prior.push({ effect, semantics });
     byType.set(e.type, prior);
-    // Delay pairs remain independent observations (not competing restrictions).
-    if (!out.some((o) => JSON.stringify(o) === JSON.stringify(e))) out.push(e);
+    // Keep every effect for conflict checks, even when the wire events are identical.
+    if (out.length > 0) {
+      seen ??= new Set(out.map((item) => JSON.stringify(item)));
+      const key = JSON.stringify(e);
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    out.push(e);
   }
   let conflict = false;
   for (const [type, entries] of byType) {
+    // Delay pairs remain independent observations (not competing restrictions).
     if (type.startsWith("DELAY_") || new Set(entries.map((e) => e.semantics)).size < 2) continue;
     conflict = true;
     for (const { effect } of entries)
@@ -459,11 +467,15 @@ export function traffEventsOf(
   return effectEvents(here, at, out, diagnostics);
 }
 
-/**
- * The messages of one situation: itself at its place, then one per effect
- * holding at a place of its own (a grouped record on another road), at that
- * place, so a consumer never closes the wrong road.
- */
+/** Match sameInterval: absent bounds compare equal, unparseable ones never do. */
+function intervalKey({ start, end }: Validity): string | undefined {
+  const from = start === undefined ? undefined : Date.parse(start);
+  const to = end === undefined ? undefined : Date.parse(end);
+  if (Number.isNaN(from) || Number.isNaN(to)) return undefined;
+  return `${from}/${to}`;
+}
+
+/** The main message, then separate intervals and places in first-seen order. */
 function messagesOf(
   registry: Registry,
   situation: Rec,
@@ -477,23 +489,17 @@ function messagesOf(
     events.length > 0 ? buildMessage(situation, events, diagnostics, "/location") : undefined;
   const out = main === undefined ? [] : [main];
   const validity = situation["validity"] as Validity;
-  const groups: ProjectionEffect[][] = [];
+  const groups = new Map<string | ProjectionEffect, ProjectionEffect[]>();
   for (const context of projectionEffects(situation)) {
-    if (hasOwnPlace(context.effect)) groups.push([context]);
-    else if (!sameInterval(context.validity, validity)) {
-      const group = groups.find((g) => {
-        const head = g[0];
-        return (
-          head !== undefined &&
-          !hasOwnPlace(head.effect) &&
-          sameInterval(head.validity, context.validity)
-        );
-      });
-      if (group) group.push(context);
-      else groups.push([context]);
-    }
+    const ownPlace = hasOwnPlace(context.effect);
+    if (!ownPlace && sameInterval(context.validity, validity)) continue;
+    // Each context is unique, so own places and invalid intervals stay singletons.
+    const key = ownPlace ? context : (intervalKey(context.validity) ?? context);
+    const group = groups.get(key);
+    if (group) group.push(context);
+    else groups.set(key, [context]);
   }
-  for (const group of groups) {
+  for (const group of groups.values()) {
     // Stable against input order; do not bypass collision checks when splitting.
     group.sort((a, b) => a.effect.id.localeCompare(b.effect.id));
     const first = group[0];

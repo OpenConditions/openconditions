@@ -178,6 +178,56 @@ it("keeps equivalent timestamp offsets in the parent interval", () => {
   };
   expect(messages(situation({ effects: [effect({ validity: same })] }))[0]["@_id"]).toBe("timing");
 });
+
+it("joins equivalent open intervals in first-seen order while keeping own places separate", () => {
+  const validity = { status: "active", start: "2026-10-24T08:00:00Z" };
+  const location = { geometry: { type: "Point", coordinates: [8, 53] } };
+  const out = messages(
+    situation({
+      effects: [
+        effect({ id: "own", validity, location }),
+        effect({ id: "z", validity }),
+        effect({ id: "bounded", validity: { ...validity, end: parent.end } }),
+        effect({ id: "elsewhere", validity, location }),
+        effect({ id: "no-start", validity: { status: "active", end: parent.end } }),
+      ],
+      details: {
+        phases: [
+          {
+            validity: { status: "active", start: "2026-10-24T10:00:00+02:00" },
+            effects: [effect({ id: "a", kind: "delay", delay: { value: 120, unit: "s" } })],
+          },
+        ],
+      },
+    }),
+  );
+  expect(out).toMatchObject([
+    { "@_id": "timing#own", location: { at: "+53 +8" } },
+    {
+      "@_id": "timing#a",
+      location: { at: "+52 +7" },
+      events: { event: [{ "@_q_duration": "0:02" }, { "@_type": "RESTRICTION_CLOSED" }] },
+    },
+    { "@_id": "timing#bounded", "@_end_time": parent.end },
+    { "@_id": "timing#elsewhere", location: { at: "+53 +8" } },
+    { "@_id": "timing#no-start", "@_end_time": parent.end },
+  ]);
+});
+
+it.each(["start", "end"])("never groups invalid %s values for TraFF diagnostics", (field) => {
+  const validity = { ...window, [field]: "invalid" };
+  const effects = ["z", "a"].map((id) =>
+    effect({ id, validity, issues: [{ code: "invalid_window" }] }),
+  );
+  const diagnostics: ExportDiagnostic[] = [];
+  const xml = situationsToTraff(registry, [situation({ effects })], at, (d) => diagnostics.push(d));
+  expect(xml).not.toContain("<message ");
+  expect(diagnostics).toMatchObject([
+    { code: "effect_time_unknown", effectId: "z", path: "/effects/0/issues" },
+    { code: "effect_time_unknown", effectId: "a", path: "/effects/1/issues" },
+  ]);
+});
+
 it.each(["traff", "datex"] as const)(
   "reports unknown phase lifecycle at the inherited status path in %s",
   (format) => {
