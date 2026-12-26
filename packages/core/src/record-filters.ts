@@ -17,6 +17,20 @@ export interface RecordFilters {
   origins?: readonly string[];
 }
 
+// With one source, ordering by (source_id, id) preserves id order and lets
+// PostgreSQL start at that feed in the composite index. Keep id alone when
+// another filter could narrow the scan. Callers also check class-specific filters.
+export function hasOnlySourceFilter(f: RecordFilters): boolean {
+  return (
+    f.sources?.length === 1 &&
+    !f.bbox &&
+    !f.kinds?.length &&
+    !f.types?.length &&
+    !f.domain &&
+    !f.origins?.length
+  );
+}
+
 /**
  * The WHERE clauses `scope` adds over the table aliased `t`, which has a
  * `source_id`: none for the operator, and for the public no record of a

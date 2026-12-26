@@ -7,7 +7,12 @@ import {
 } from "@openconditions/model";
 import type { CanonicalFeature } from "./db/records.js";
 import type { QueryRunner } from "./query-runner.js";
-import { binder, type RecordFilters, recordFilterClauses } from "./record-filters.js";
+import {
+  binder,
+  hasOnlySourceFilter,
+  type RecordFilters,
+  recordFilterClauses,
+} from "./record-filters.js";
 
 type Rec = Record<string, unknown>;
 
@@ -53,7 +58,7 @@ export async function listFeatures(db: QueryRunner, q: FeatureQuery): Promise<Fe
   const rows = await db.execute<{ id: string; record: Rec }[]>(
     `SELECT f.id, f.record FROM conditions.feature f
       WHERE ${clauses.join(" AND ")}
-      ORDER BY f.id
+      ORDER BY ${hasOnlySourceFilter(q) ? "f.source_id, f.id" : "f.id"}
       LIMIT ${p(q.limit + 1)}`,
     params,
   );

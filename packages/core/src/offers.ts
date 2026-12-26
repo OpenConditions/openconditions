@@ -1,6 +1,11 @@
 import { liveOfferClauses } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
-import { binder, type RecordFilters, recordFilterClauses } from "./record-filters.js";
+import {
+  binder,
+  hasOnlySourceFilter,
+  type RecordFilters,
+  recordFilterClauses,
+} from "./record-filters.js";
 
 type Rec = Record<string, unknown>;
 
@@ -38,10 +43,12 @@ export async function listOffers(db: QueryRunner, q: OfferQuery): Promise<OfferP
     );
   }
   if (q.cursor !== undefined) clauses.push(`o.id > ${p(q.cursor)}`);
+  const order =
+    hasOnlySourceFilter(q) && q.horizonDays === undefined ? "o.source_id, o.id" : "o.id";
   const rows = await db.execute<{ id: string; record: Rec }[]>(
     `SELECT o.id, o.record FROM conditions.offer o
       WHERE ${clauses.join(" AND ")}
-      ORDER BY o.id
+      ORDER BY ${order}
       LIMIT ${p(q.limit + 1)}`,
     params,
   );
