@@ -184,18 +184,58 @@ test("non-withdrawing offsets accept repeated IDs for parser integrity reconcili
   ).rejects.toThrow(/repeated/);
 });
 
-test("non-withdrawing acquisition walks short positive pages by returned offset and still accounts for every hit", async () => {
+test("non-withdrawing acquisition parses each short page once and counts repeated IDs in offsets", async () => {
   const feed = qualified();
   feed.endpoints["main"]!.geofa = { nonWithdrawing: true, pageSize: 500 };
+  const pages = [[rows[0], rows[1]], [rows[1]], [rows[2], rows[3]]].map((features) =>
+    JSON.stringify({ type: "FeatureCollection", features }),
+  );
   const offsets: number[] = [];
-  const result = await fetchEndpoint(feed, "main", (async (input: RequestInfo | URL) => {
+  const fetcher = (async (input: RequestInfo | URL) => {
     const u = new URL(String(input));
     if (u.searchParams.has("resultType"))
-      return new Response('<wfs:FeatureCollection numberMatched="501"/>');
-    const offset = Number(u.searchParams.get("startIndex"));
-    offsets.push(offset);
-    return response(rows.slice(offset, offset + (offset === 0 ? 100 : 500)));
-  }) as typeof fetch);
-  expect(result.status).toBe("fetched");
-  expect(offsets).toEqual([0, 100]);
+      return new Response('<wfs:FeatureCollection numberMatched="5"/>');
+    offsets.push(Number(u.searchParams.get("startIndex")));
+    return new Response(pages[offsets.length - 1]);
+  }) as typeof fetch;
+  const parse = vi.spyOn(JSON, "parse");
+  try {
+    const result = await fetchEndpoint(feed, "main", fetcher);
+    expect(result.status).toBe("fetched");
+    expect(offsets).toEqual([0, 2, 3]);
+    expect(parse.mock.calls.map(([text]) => text).filter((text) => pages.includes(text))).toEqual(
+      pages,
+    );
+  } finally {
+    parse.mockRestore();
+  }
+});
+
+test.each([
+  { crs: "EPSG:25832", error: /acquisition CRS changed/ },
+  { crs: "EPSG:4326", error: /invalid collection/ },
+])("GeoFA checks $crs before validating the collection", async ({ crs, error }) => {
+  const body = JSON.stringify({
+    type: "Feature",
+    crs: { properties: { name: crs } },
+    features: [],
+  });
+  await expect(
+    fetchEndpoint(qualified([]), "main", (async () => new Response(body)) as typeof fetch),
+  ).rejects.toThrow(error);
+});
+
+test.each([
+  { failure: "empty page", next: [], error: /generation count changed/ },
+  { failure: "too many rows", next: rows.slice(2, 4), error: /generation count changed/ },
+  { failure: "decreasing ID", next: [rows[0]], error: /unordered identity/ },
+])("GeoFA rejects a later short page with $failure", async ({ next, error }) => {
+  const feed = qualified();
+  feed.endpoints["main"]!.geofa = { nonWithdrawing: true, pageSize: 500 };
+  const fetcher = (async (input: RequestInfo | URL) => {
+    const params = new URL(String(input)).searchParams;
+    if (params.has("resultType")) return new Response('<wfs:FeatureCollection numberMatched="3"/>');
+    return response(params.get("startIndex") === "0" ? rows.slice(0, 2) : next);
+  }) as typeof fetch;
+  await expect(fetchEndpoint(feed, "main", fetcher)).rejects.toThrow(error);
 });

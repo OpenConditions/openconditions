@@ -20,13 +20,17 @@ export function geofaDigest(features: readonly unknown[]): string {
     .digest("hex");
 }
 
+function collectionFeatures(doc: {
+  type?: unknown;
+  features?: unknown;
+}): Record<string, unknown>[] {
+  if (doc?.type !== "FeatureCollection" || !Array.isArray(doc.features))
+    throw new Error("GeoFA: invalid collection");
+  return doc.features;
+}
+
 export function geofaFeatures(buffers: readonly Buffer[]): Record<string, unknown>[] {
-  return buffers.flatMap((buffer) => {
-    const doc = JSON.parse(buffer.toString("utf8"));
-    if (doc?.type !== "FeatureCollection" || !Array.isArray(doc.features))
-      throw new Error("GeoFA: invalid collection");
-    return doc.features;
-  });
+  return buffers.flatMap((buffer) => collectionFeatures(JSON.parse(buffer.toString("utf8"))));
 }
 
 /** A pinned, reviewed publication is required because WFS paging is not transaction safe. */
@@ -88,10 +92,11 @@ export async function fetchGeofa(
       return count;
     };
     const expected = q?.count ?? (await hits());
+    let count = 0;
     for (let page = 0; page < 100; page++) {
       const next = new URL(base);
       next.searchParams.set("count", String(pageSize));
-      next.searchParams.set("startIndex", String(geofaFeatures(buffers).length));
+      next.searchParams.set("startIndex", String(count));
       const response = await fetcher(next.toString(), { signal: controller.signal });
       if (!response.ok)
         throw new Error(`GeoFA: page failed HTTP ${response.status}; retry on next daily poll`);
@@ -106,10 +111,11 @@ export async function fetchGeofa(
         chunks.push(chunk);
       }
       const buffer = Buffer.concat(chunks);
-      const crs = JSON.parse(buffer.toString("utf8")).crs?.properties?.name;
+      const doc = JSON.parse(buffer.toString("utf8"));
+      const crs = doc.crs?.properties?.name;
       if (crs !== undefined && crs !== "urn:ogc:def:crs:OGC:1.3:CRS84" && crs !== "EPSG:4326")
         throw new Error("GeoFA: acquisition CRS changed");
-      const rows = geofaFeatures([buffer]);
+      const rows = collectionFeatures(doc);
       for (const row of rows) {
         const id = (row["properties"] as Record<string, unknown>)?.["objekt_id"];
         if (
@@ -124,7 +130,7 @@ export async function fetchGeofa(
       buffers.push(buffer);
       urls.push(next.toString());
       payloads.push(digestPayload(next.toString(), buffer));
-      const count = geofaFeatures(buffers).length;
+      count += rows.length;
       if ((rows.length === 0 && count !== expected) || rows.length > pageSize || count > expected)
         throw new Error("GeoFA: generation count changed");
       if (count === expected || (rows.length < pageSize && !config.nonWithdrawing)) {
