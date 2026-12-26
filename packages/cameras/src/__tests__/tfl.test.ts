@@ -170,26 +170,24 @@ describe("tfl", () => {
       process.execPath,
       [
         "--max-old-space-size=96",
-        "--import",
-        "tsx",
         "--input-type=module",
         "-e",
         `
         import assert from "node:assert/strict";
         const { parseTfl } = await import(process.argv[1]);
-        const { catalogFeed, parseContext } = await import(process.argv[2]);
-        const out = parseTfl(catalogFeed("gb-eng-tfl-cameras"), { main: [Buffer.from(JSON.stringify([
+        const { feed, ctx } = JSON.parse(process.argv[2]);
+        const out = parseTfl(feed, { main: [Buffer.from(JSON.stringify([
           { id: "bounded", lon: -0.1, lat: 51.5, additionalProperties: [
             { key: "view", value: "North" + "(".repeat(100_000) },
           ] },
-        ]))] }, parseContext("2026-10-08T07:00:00Z"));
+        ]))] }, ctx);
         assert.equal(out.features.length, 1);
         assert.deepEqual(out.features[0].components[0].details.direction,
           { value: "unknown", basis: "compass", compass: "N" });
         console.log("decoded");
       `,
-        new URL("../formats/tfl.ts", import.meta.url).href,
-        new URL("./helpers/cameras-feed.ts", import.meta.url).href,
+        new URL("../../dist/index.js", import.meta.url).href,
+        JSON.stringify({ feed: tflFeed(), ctx: parseContext(FETCHED, 3600) }),
       ],
       { encoding: "utf8", timeout: 2000, maxBuffer: 4096 },
     );
