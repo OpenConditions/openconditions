@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { describe, expect, it } from "vitest";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { downloadLargeArtifact } from "../download.js";
 
 const md5 = (s: string) => createHash("md5").update(s).digest("hex");
@@ -17,6 +19,11 @@ function fakeFetch(map: Record<string, { status?: number; body?: string }>): typ
 }
 
 describe("downloadLargeArtifact", () => {
+  const failures = [
+    { status: 404, cancel: () => new Promise<void>(() => {}) },
+    { status: 503, cancel: () => Promise.reject(new Error("connection dropped")) },
+  ];
+
   it("streams the body to a temp file and returns bytes + md5", async () => {
     const data = "PBF-BYTES-123";
     const f = fakeFetch({
@@ -54,6 +61,24 @@ describe("downloadLargeArtifact", () => {
     }
   });
 
+  it.each(failures)(
+    "cancels a $status sidecar without delaying the download",
+    async ({ status, cancel }) => {
+      const onCancel = vi.fn(cancel);
+      const sidecar = new Response(new ReadableStream({ cancel: onCancel }), { status });
+      const r = await downloadLargeArtifact("http://x/a.pbf", {
+        fetchImpl: async (url) => (String(url).endsWith(".md5") ? sidecar : new Response("DATA")),
+      });
+      try {
+        expect(onCancel).toHaveBeenCalledOnce();
+        expect(r.md5).toBe(md5("DATA"));
+        expect(readFileSync(r.path, "utf8")).toBe("DATA");
+      } finally {
+        await rm(r.dir, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("names the temp file from the URL basename so osmium can infer the format", async () => {
     const f = fakeFetch({ "http://x/europe/netherlands-latest.osm.pbf": { body: "PBF" } });
     const r = await downloadLargeArtifact("http://x/europe/netherlands-latest.osm.pbf", {
@@ -66,12 +91,23 @@ describe("downloadLargeArtifact", () => {
     }
   });
 
-  it("throws on a non-ok download response", async () => {
-    const f = fakeFetch({ "http://x/a.pbf": { status: 500, body: "" } });
-    await expect(downloadLargeArtifact("http://x/a.pbf", { fetchImpl: f })).rejects.toThrow(
-      /HTTP 500/,
-    );
-  });
+  it.each(failures)(
+    "cancels a $status artifact and cleans up before reporting the HTTP error",
+    async ({ status, cancel }) => {
+      const onCancel = vi.fn(cancel);
+      const response = new Response(new ReadableStream({ cancel: onCancel }), { status });
+      const tmpDir = await mkdtemp(join(tmpdir(), "oc-download-test-"));
+      try {
+        await expect(
+          downloadLargeArtifact("http://x/a.pbf", { tmpDir, fetchImpl: async () => response }),
+        ).rejects.toThrow(`download failed for http://x/a.pbf: HTTP ${status}`);
+        expect(await readdir(tmpDir)).toEqual([]);
+        expect(onCancel).toHaveBeenCalledOnce();
+      } finally {
+        await rm(tmpDir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("gives a download its own deadline, not the shorter one of a feed fetch", async () => {
     // A country extract streams for minutes; feed fetches are cut at one.

@@ -97,7 +97,10 @@ export async function downloadLargeArtifact(
   const hash = createHash("md5");
   try {
     const res = await fetchImpl(url, { signal: controller.signal });
-    if (!res.ok) throw new Error(`download failed for ${url}: HTTP ${res.status}`);
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      throw new Error(`download failed for ${url}: HTTP ${res.status}`);
+    }
     if (!res.body) throw new Error(`download for ${url} returned no body`);
     const hasher = new Transform({
       transform(chunk, _enc, cb) {
@@ -147,8 +150,10 @@ async function verifyMd5Sidecar(
   } catch {
     return; // sidecar unreachable — nothing to verify against
   }
-  if (res.status === 404) return;
-  if (!res.ok) return;
+  if (!res.ok) {
+    void res.body?.cancel().catch(() => {});
+    return;
+  }
   const body = (await res.text()).trim();
   const expected = body.split(/\s+/)[0]?.toLowerCase();
   if (!expected || !/^[0-9a-f]{32}$/.test(expected)) return; // not a usable digest
