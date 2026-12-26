@@ -1,4 +1,4 @@
-import type { SEVERITY_LABELS } from "@openconditions/model";
+import { type SEVERITY_LABELS, UpstreamSource } from "@openconditions/model";
 import { EVIDENCE, withEvidence } from "./db/records.js";
 import type { QueryRunner } from "./query-runner.js";
 import { binder, inBox, type Scope, scopeClauses } from "./record-filters.js";
@@ -164,6 +164,47 @@ function roadRefs(record: Rec): Set<string> {
   );
 }
 
+// Leave malformed arrays to the usual location readers, which can throw on them.
+function coordinatesPresent(value: unknown): boolean {
+  return Array.isArray(value) && (typeof value[0] === "number" || value.every(coordinatesPresent));
+}
+
+function canSkipLocation(location: Rec | undefined): boolean {
+  const roads = location?.["roads"];
+  if (roads !== undefined && (!Array.isArray(roads) || !roads.every(Boolean))) return false;
+  const geometry = location?.["geometry"] as Rec | undefined;
+  if (!geometry) return true;
+  const parts = geometry["geometries"];
+  if (geometry["type"] === "GeometryCollection") {
+    return Array.isArray(parts) && parts.every((part) => coordinatesPresent(part?.coordinates));
+  }
+  return parts === undefined && coordinatesPresent(geometry["coordinates"]);
+}
+
+function canSkipEffects(effects: unknown): boolean {
+  return !Array.isArray(effects) || effects.every((effect) => canSkipLocation(effect?.location));
+}
+
+function canSkipDedupe(records: readonly Rec[]): boolean {
+  const source = (records[0]?.["provenance"] as Rec | undefined)?.["sourceId"];
+  // Stored provenance and upstream snapshots share the same source identity schema.
+  if (typeof source !== "string" || !UpstreamSource.shape.sourceId.safeParse(source).success)
+    return false;
+  for (const record of records) {
+    const provenance = record?.["provenance"] as Rec | undefined;
+    if (provenance?.["sourceId"] !== source || Array.isArray(provenance)) return false;
+    if (
+      !canSkipLocation(record["location"] as Rec | undefined) ||
+      !canSkipEffects(record["effects"])
+    )
+      return false;
+    const phases = (record["details"] as Rec | undefined)?.["phases"];
+    if (Array.isArray(phases) && !phases.every((phase) => canSkipEffects(phase?.effects)))
+      return false;
+  }
+  return true;
+}
+
 /**
  * Folds situations that describe one phenomenon from several sources: same
  * traffic meaning, precise compatible locations and different sources. Every
@@ -183,6 +224,9 @@ function roadRefs(record: Rec): Set<string> {
  * reading those would turn each page into a scan of the walk so far.
  */
 export function dedupeSituations(records: readonly Rec[]): Rec[] {
+  // Both ways of folding reports require different sources.
+  if (canSkipDedupe(records)) return records.slice();
+
   type Member = { source: unknown; point: [number, number]; roads: Set<string> };
   type Group = {
     record: Rec;

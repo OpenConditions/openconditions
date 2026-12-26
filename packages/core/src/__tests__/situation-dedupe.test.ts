@@ -53,6 +53,81 @@ const retains = (a: Rec, b: Rec) =>
   expect(ids(dedupeSituations([a, b]))).toEqual([a["id"], b["id"]]);
 
 describe("conservative situation deduplication", () => {
+  it.each([
+    { source: "one", compare: false },
+    { source: "peer.example", compare: false },
+    { source: "", compare: true },
+    { source: "bad id", compare: true },
+  ])("skips comparisons only for a valid common source ($source)", ({ source, compare }) => {
+    const first = situation(source, "b");
+    const next = situation(source, "a");
+    let compared = false;
+    const second = {
+      ...next,
+      get severity() {
+        compared = true;
+        return next["severity"];
+      },
+    };
+    const page = Object.freeze([first, second]);
+    const result = dedupeSituations(page);
+    expect(result).not.toBe(page);
+    expect(result).toHaveLength(2);
+    expect(result[0]).toBe(first);
+    expect(result[1]).toBe(second);
+    expect(compared).toBe(compare);
+  });
+
+  it("folds a compatible report even when only the last source differs", () => {
+    const a = situation("one");
+    const b = situation("one", "b");
+    const c = situation("two", "c");
+    const result = dedupeSituations([a, b, c]);
+    expect(ids(result)).toEqual([a["id"], b["id"]]);
+    expect((result[0]!["provenance"] as Rec)["mergedSources"]).toEqual([
+      expect.objectContaining({ source: "two", recordId: "c" }),
+    ]);
+    expect(result[1]).toBe(b);
+  });
+
+  it("retains records without a source id and preserves errors on missing provenance", () => {
+    const a = situation("one");
+    const b = situation("one", "b");
+    delete (a["provenance"] as Rec)["sourceId"];
+    delete (b["provenance"] as Rec)["sourceId"];
+    retains(a, b);
+    delete b["provenance"];
+    expect(() => dedupeSituations([situation("one"), b])).toThrow(TypeError);
+    expect(dedupeSituations([{}, {}])).toEqual([{}, {}]);
+  });
+
+  it("does not skip holes in an otherwise single-source page", () => {
+    const sparse = [situation("one"), situation("one", "b")];
+    delete sparse[1];
+    expect(() => dedupeSituations(sparse)).toThrow(TypeError);
+  });
+
+  it.each([
+    { geometry: { type: "Point" } },
+    { geometry: { type: "LineString", coordinates: [[6.81, 51.2], null] } },
+    { geometry: { type: "GeometryCollection", geometries: [null] } },
+    { roads: {} },
+    { roads: [null] },
+  ])("preserves errors on malformed locations from one source (%j)", (change) => {
+    const record = situation("one");
+    Object.assign(location(record), change);
+    expect(() => dedupeSituations([record])).toThrow(TypeError);
+  });
+
+  it("preserves malformed road errors in both direct and phased effects", () => {
+    const record = situation("one");
+    effects(record)[0]!["location"] = { roads: {} };
+    expect(() => dedupeSituations([record])).toThrow(TypeError);
+    record["details"] = { phases: [{ validity: record["validity"], effects: effects(record) }] };
+    record["effects"] = [];
+    expect(() => dedupeSituations([record])).toThrow(TypeError);
+  });
+
   it("retains upstream publisher credits when folding a compatible report", () => {
     const a = situation("one"),
       b = situation("two", "b");
