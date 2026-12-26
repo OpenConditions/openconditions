@@ -297,7 +297,7 @@ export interface CursorStanding {
  * below the xmin of its time, and xmin never goes back within one history).
  */
 export async function readCursorStanding(
-  sql: postgres.Sql,
+  sql: postgres.ISql,
   cursor: OutboxCursor | string,
 ): Promise<CursorStanding> {
   const { txid } = normalizeCursor(cursor);
@@ -339,7 +339,7 @@ export async function readCursorStanding(
  * Every page carries the journal's epoch, and says `cursorAhead` for a cursor
  * this journal never handed out ({@link readCursorStanding}).
  */
-export async function readOutbox(sql: postgres.Sql, q: OutboxQuery): Promise<OutboxRead> {
+export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<OutboxRead> {
   const after = normalizeCursor(q.after);
   const limit = Math.min(Math.max(q.limit ?? OUTBOX_DEFAULT_LIMIT, 1), OUTBOX_MAX_LIMIT);
   const partOf = q.partOf ?? "/peer/outbox";
@@ -363,8 +363,7 @@ export async function readOutbox(sql: postgres.Sql, q: OutboxQuery): Promise<Out
     FROM conditions.federation_outbox o
     LEFT JOIN conditions.source src ON src.id = CASE o.operation
       WHEN 'liveness' THEN o.record_id ELSE o.snapshot #>> '{provenance,sourceId}' END
-    WHERE (o.txid > ${after.txid}::xid8
-           OR (o.txid = ${after.txid}::xid8 AND o.seq > ${after.seq}))
+    WHERE (o.txid, o.seq) > (${after.txid}::xid8, ${after.seq}::bigint)
       AND o.txid < pg_snapshot_xmin(pg_current_snapshot())
       ${priorityClause}
       ${floorClause}
