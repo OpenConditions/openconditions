@@ -28,8 +28,7 @@ export const REPORT_RATE_RULE: RateRule = {
 };
 
 export type RateDecision =
-  | { ok: true; reason?: undefined }
-  | { ok: false; reason: "per-key" | "per-key-cell" };
+  { ok: true; reason?: undefined } | { ok: false; reason: "per-key" | "per-key-cell" };
 
 /**
  * Per-(key, area, window) report-rate guard. Counts the key's reports in the

@@ -18,9 +18,7 @@ const XML_ARRAY_TAGS = new Set<string>([
 export type PlainObject = Record<string, unknown>;
 
 export type FieldRead =
-  | { state: "absent" }
-  | { state: "ok"; value: string }
-  | { state: "malformed"; raw: unknown };
+  { state: "absent" } | { state: "ok"; value: string } | { state: "malformed"; raw: unknown };
 
 export type TimestampRead =
   | { state: "absent" }

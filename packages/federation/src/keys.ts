@@ -439,8 +439,7 @@ export async function rotateInstanceKey(
 }
 
 export type KeyMaintenance =
-  | { status: "current"; expiresAt: Date }
-  | { status: "created" | "rotated"; key: InstanceKey };
+  { status: "current"; expiresAt: Date } | { status: "created" | "rotated"; key: InstanceKey };
 
 /**
  * Keeps `instanceId`'s keys current: the first key on first boot, a rotation
