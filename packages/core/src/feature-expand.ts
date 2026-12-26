@@ -110,6 +110,41 @@ interface ReadingRow extends Rec {
   record: Rec;
 }
 
+interface ReadingCluster extends CanonicalComponents {
+  lookups: number;
+  index?: { next: number; keysByMember: Map<string, Map<string, string>> };
+}
+
+function readingComponentKey(
+  cluster: ReadingCluster,
+  featureId: string,
+  componentKey: string,
+): string | undefined {
+  // Avoid allocating an index for a handful of visible member readings.
+  if (cluster.lookups++ < 16) return canonicalKeyOf(cluster, featureId, componentKey);
+
+  // Extend this read's index only as far as the requested component.
+  cluster.index ??= { next: 0, keysByMember: new Map() };
+  const index = cluster.index;
+  let key = index.keysByMember.get(featureId)?.get(componentKey);
+  while (key === undefined) {
+    const component = cluster.components[index.next];
+    if (component === undefined) break;
+    index.next++;
+    for (const member of component.members) {
+      let keys = index.keysByMember.get(member.featureId);
+      if (!keys) {
+        keys = new Map();
+        index.keysByMember.set(member.featureId, keys);
+      }
+      // Match canonicalKeyOf: the first component containing this pair wins.
+      if (!keys.has(member.key)) keys.set(member.key, component.key);
+    }
+    key = index.keysByMember.get(featureId)?.get(componentKey);
+  }
+  return key;
+}
+
 /**
  * The readings in effect of each of `q.features`, keyed by its id (an empty
  * list for a feature without any). Per source, a feature's own readings.
@@ -138,10 +173,10 @@ export async function latestOfFeatures(
     ownerOf.set(f.id, f.id);
     if (q.canonical) for (const m of f.memberIds ?? []) ownerOf.set(m, f.id);
   }
-  const clusters = new Map<string, CanonicalComponents>();
+  const clusters = new Map<string, ReadingCluster>();
   if (q.canonical) {
     for (const f of q.features) {
-      if (f.components !== undefined) clusters.set(f.id, { components: f.components });
+      if (f.components !== undefined) clusters.set(f.id, { components: f.components, lookups: 0 });
     }
     const missing = q.features.filter((f) => f.components === undefined).map((f) => f.id);
     if (missing.length > 0) {
@@ -152,7 +187,9 @@ export async function latestOfFeatures(
           WHERE canonical_feature_id = ANY($1::text[])`,
         [missing],
       );
-      for (const r of rows) clusters.set(r.canonical_feature_id, { components: r.components });
+      for (const r of rows) {
+        clusters.set(r.canonical_feature_id, { components: r.components, lookups: 0 });
+      }
     }
   }
   const params: unknown[] = [q.at.toISOString()];
@@ -214,7 +251,7 @@ export async function latestOfFeatures(
       // A member's component the cluster does not hold has no canonical
       // subject to serve it under, as fusion skips it.
       const cluster = clusters.get(owner);
-      componentKey = cluster && canonicalKeyOf(cluster, row.feature_id, componentKey);
+      componentKey = cluster && readingComponentKey(cluster, row.feature_id, componentKey);
       if (componentKey === undefined) continue;
     }
     const reading = readingOf(record, componentKey, fused ? (row.fused_sources ?? []) : undefined);
