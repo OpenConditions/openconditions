@@ -34,9 +34,10 @@
   "devDependencies": {
     "@openconditions/conformance": "workspace:*",
     "@openconditions/model-roads": "workspace:*",
+    "@typescript/native": "npm:typescript@^7.1.2",
     "fast-check": "^5.0.1",
     "tsup": "^9.0.0",
-    "typescript": "^6.0.3",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vitest": "^5.1.2"
   },
   "private": true

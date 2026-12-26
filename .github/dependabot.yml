@@ -33,8 +33,9 @@ updates:
           - "@vitest/*"
           - "testcontainers"
     ignore:
-      # TypeScript 7 drops the compiler API that tsup's declaration build and
-      # the import-boundary check use; move compiler majors as one migration.
+      # `tsc` is TypeScript 7. It drops the compiler API that tsup's declaration
+      # build and the policy checks use, so `typescript` is Microsoft's
+      # TypeScript 6 compatibility package. Move compiler majors by hand.
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
       # The public OCPI package ships @types/node as a dependency for its Buffer
