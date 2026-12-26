@@ -210,6 +210,33 @@ describe("border-crossings-openconditions", () => {
     );
   });
 
+  test.each([
+    { cursors: ["a", "a"], hours: "24/7" },
+    { cursors: ["a", "b", "a"], hours: "08:00-16:00" },
+  ])(
+    "keeps the last member hours before a cursor repeats in $cursors",
+    async ({ cursors, hours }) => {
+      const member = { id: `oc:feature:${CBP}:090101`, provenance: { sourceId: CBP } };
+      let page = 0;
+      const http = fakeHttpClient((req: FakeHttpRequest) => {
+        if (req.url !== `${BASE_URL}/features`) return undefined;
+        if (req.options?.params?.canonical !== 0) return body();
+        const osm = ["24/7", "08:00-16:00", "10:00-14:00"][page];
+        return { records: [{ ...member, openingHours: { osm } }], next: cursors[page++] ?? null };
+      });
+      const client = connectedClient({ url: BASE_URL }, null, http);
+      const provider = createBorderCrossingProvider(client, EVERY_SOURCE, { now: () => NOW });
+
+      const { crossings, partial } = await provider.searchCrossings(BBOX);
+      expect(crossings).toHaveLength(5);
+      expect(crossings.find((c) => c.name === "Peace Bridge")?.openingHours).toBe(hours);
+      expect(partial).toBeUndefined();
+      expect(http.calls.filter((c) => c.options?.params?.canonical === 0)).toHaveLength(
+        cursors.length,
+      );
+    },
+  );
+
   test("a crossing's detail finds a member up to the linking distance away", async () => {
     // The CBP member stands 1.5 km north of the CBSA survivor the crossing is placed at.
     const memberAt: readonly [lon: number, lat: number] = [-78.9056, 42.9204];

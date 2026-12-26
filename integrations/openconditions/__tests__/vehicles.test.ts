@@ -207,6 +207,23 @@ describe("service-vehicles-openconditions", () => {
     expect(limited.http.calls).toHaveLength(3);
   });
 
+  test.each([
+    { cursors: ["17", "17"], kept: ["2026-10-14T23:18:21Z"] },
+    { cursors: ["17", "23", "17"], kept: ["2026-10-14T23:18:21Z", "2026-10-14T23:19:22Z"] },
+  ])("keeps only positions before the repeated cursor in $cursors", async ({ cursors, kept }) => {
+    const { records } = body();
+    let page = 0;
+    const { http, provider } = providerWith(() => ({
+      records: records.slice(page, page + 1),
+      next: cursors[page++] ?? null,
+    }));
+
+    const { vehicles, partial } = await provider.searchVehicles(BBOX);
+    expect(vehicles.map((v) => v.observedAt)).toEqual(kept);
+    expect(partial).toBe("area");
+    expect(http.calls).toHaveLength(cursors.length);
+  });
+
   test("opens a position by reading the box around the place its id carries", async () => {
     const searched = providerWith(() => body());
     const { vehicles } = await searched.provider.searchVehicles(BBOX);
