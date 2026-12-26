@@ -43,7 +43,7 @@ describe("SegmentGrid", () => {
       const next = lcg(lat + 7);
       const segments = scatter(next, lat, 600);
       const reachM = 40;
-      const grid = new SegmentGrid(segments, reachM);
+      const grid = new SegmentGrid(segments, reachM, true);
       let within = 0;
       for (let i = 0; i < 400; i++) {
         const p: LngLat = [10 + next() * 0.2, lat + next() * 0.2];
@@ -52,11 +52,41 @@ describe("SegmentGrid", () => {
           if (projectOntoPolyline(p, s.coords).offsetM > reachM) continue;
           within++;
           expect(near.has(s)).toBe(true);
+          expect(grid.mayReach(p, s)).toBe(true);
         }
       }
       expect(within).toBeGreaterThan(10);
     });
   }
+
+  it("keeps projections exactly on the offset boundary, including zero-length ways", () => {
+    for (const lat of [-85, 0, 60, 89.8]) {
+      const s = segment(1, [
+        [-10, lat],
+        [-10, lat],
+      ]);
+      const points: LngLat[] = [
+        [-10.005, lat],
+        [-10, lat + 0.0002],
+      ];
+      for (const p of points) {
+        const reachM = projectOntoPolyline(p, s.coords).offsetM;
+        const grid = new SegmentGrid([s], reachM, true);
+        expect(grid.mayReach(p, s)).toBe(true);
+      }
+    }
+  });
+
+  it("leaves sub-metre offsets and ordinary point searches to the exact projection", () => {
+    const s = segment(1, [
+      [10, 51],
+      [10.001, 51],
+    ]);
+    const p: LngLat = [10.009, 51];
+    expect(new SegmentGrid([s], 0.5, true).mayReach(p, s)).toBe(true);
+    expect(new SegmentGrid([s], 40).mayReach(p, s)).toBe(true);
+    expect(new SegmentGrid([s], 40, true).mayReach(p, s)).toBe(false);
+  });
 
   it("leaves out segments far from the point and keeps the spine's order", () => {
     const a = segment(1, [

@@ -171,7 +171,7 @@ function candidatesFor(
 ): Candidate[] {
   const out: Candidate[] = [];
   for (const s of grid.near(p)) {
-    if (s.coords.length === 0) continue;
+    if (s.coords.length === 0 || !grid.mayReach(p, s)) continue;
     const pr = projectOntoPolyline(p, s.coords);
     if (pr.offsetM > maxOffsetM) continue;
     const delta = bearing == null ? null : bearingDelta(bearing, pr.bearing);
@@ -236,13 +236,18 @@ function pathFit(
   path: SpineSegment[],
   samples: LngLat[],
   maxOffsetM: number,
+  grid: SegmentGrid,
 ): { coverage: number; meanOffsetM: number } {
   if (samples.length === 0) return { coverage: 0, meanOffsetM: maxOffsetM };
   let covered = 0;
   let sum = 0;
   for (const p of samples) {
     let best = Infinity;
-    for (const s of path) best = Math.min(best, projectOntoPolyline(p, s.coords).offsetM);
+    // Offsets beyond the radius all contribute the same capped distance, even
+    // when no segment is close enough. Heading and identity play no part here.
+    for (const s of path) {
+      if (grid.mayReach(p, s)) best = Math.min(best, projectOntoPolyline(p, s.coords).offsetM);
+    }
     if (best <= maxOffsetM) covered++;
     sum += Math.min(best, maxOffsetM);
   }
@@ -562,7 +567,7 @@ function bindLine(
     minMarginDeg = Math.min(minMarginDeg, nearestDelta - (chosen.bearingDelta ?? 0));
   }
 
-  const { coverage, meanOffsetM } = pathFit(path, points, maxOffsetM);
+  const { coverage, meanOffsetM } = pathFit(path, points, maxOffsetM, grid);
   // A path near only a sliver of the line follows some other road (one the
   // spine lacks, such as a road under construction), not this one.
   if (coverage < MIN_LINE_COVERAGE) {
@@ -967,7 +972,8 @@ export function bindEvent(
     return failure("unresolved", "subgraph_too_large");
 
   const graph = new SegmentGraph(spine.segments);
-  const grid = new SegmentGrid(spine.segments, maxOffsetM);
+  const isLine = shape.kind === "line" && shape.coords.length > 1;
+  const grid = new SegmentGrid(spine.segments, maxOffsetM, isLine);
   // With a stated number or street name, paths run only over segments it does not contradict.
   const onRef = (s: SpineSegment): boolean => identityScore(input, s) !== 0;
 

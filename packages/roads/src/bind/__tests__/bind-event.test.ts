@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bindEvent, toBindInput } from "../bind-event.js";
+import * as geo from "../geo.js";
 import { polylineLengthM, projectOntoPolyline } from "../geo.js";
 import type { SpineSegment, SpineSubgraph } from "../types.js";
 
@@ -232,6 +233,117 @@ for (const s of [
   s.lengthM = 700;
 
 describe("bindEvent", () => {
+  it("projects only nearby ways while matching a line and measuring its coverage", () => {
+    const point = (i: number): geo.LngLat => [8 + i * 0.001, 49];
+    const segments = Array.from({ length: 40 }, (_, i) =>
+      seg(`${i}:f`, [point(i), point(i + 1)], { lengthM: 73 }),
+    );
+    const project = vi.spyOn(geo, "projectOntoPolyline");
+    try {
+      const r = bindEvent(
+        {
+          id: "corridor",
+          type: "closure",
+          refs: ["A46"],
+          geometry: { type: "LineString", coordinates: [point(0), point(40)] },
+        },
+        { segments },
+      );
+      expect(r.status).toBe("exact");
+      expect(r.segments.map((s) => s.segmentId)).toEqual(segments.map((s) => s.segmentId));
+      expect(r.debug.coverage).toBe(1);
+      // Only a few 73 m ways can meet a 40 m radius, even within one grid cell.
+      expect(project.mock.calls.length).toBeLessThan(6 * r.debug.samples.length);
+    } finally {
+      project.mockRestore();
+    }
+  });
+
+  it.each([
+    {
+      name: "dateline",
+      coordinates: [
+        [179.9998, 0],
+        [179.99995, 0],
+        [-179.99995, 0],
+      ],
+    },
+    {
+      name: "pole",
+      coordinates: [
+        [10, 89.99999],
+        [10.001, 89.99999],
+        [45, 89.99999],
+      ],
+    },
+  ] satisfies { name: string; coordinates: geo.LngLat[] }[])(
+    "counts a sample outside the candidate cells at the $name when measuring path fit",
+    ({ coordinates }) => {
+      const way = seg("1:f", coordinates.slice(0, 2));
+      const r = bindEvent(
+        { id: "edge", type: "closure", refs: [], geometry: { type: "LineString", coordinates } },
+        { segments: [way] },
+        { sampleSpacingM: 500 },
+      );
+      const samples = r.debug.samples;
+      expect(samples.at(-1)?.candidates).toEqual([]);
+      expect(r.debug.coverage).toBe(1);
+      expect(r.debug.meanOffsetM).toBe(
+        samples.reduce((sum, s) => sum + offsetTo(way, s.point), 0) / samples.length,
+      );
+    },
+  );
+
+  it("preserves tied candidates and counts heading vetoes and missed samples in path fit", () => {
+    const coordinates: geo.LngLat[] = [
+      [0, 0],
+      [0.001, 0],
+      [0.0005, 0],
+      [0.0005, 0.001],
+    ];
+    const segments = ["2:f", "1:f"].map((id) => seg(id, coordinates.slice(0, 2)));
+    const r = bindEvent(
+      { id: "turn", type: "closure", refs: [], geometry: { type: "LineString", coordinates } },
+      { segments },
+      { maxOffsetM: 28, sampleSpacingM: 500 },
+    );
+    expect(r.debug.samples.map((s) => s.candidates.map((c) => c.segment.segmentId))).toEqual([
+      ["2:f", "1:f"],
+      ["2:f", "1:f"],
+      [],
+      [],
+    ]);
+    expect(r.segments.map((s) => s.segmentId)).toEqual(["2:f"]);
+    // The third sample lies on the way but faces back. Only the fourth misses.
+    expect(r.debug.coverage).toBe(0.75);
+    expect(r.debug.meanOffsetM).toBe(7);
+  });
+
+  it("reports a conflicting road right at the offset limit and no candidate just beyond it", () => {
+    const way = seg("1:f", [
+      [0, 0],
+      [0.001, 0],
+    ]);
+    const coordinates: geo.LngLat[] = [
+      [0, 0.0002],
+      [0.001, 0.0002],
+    ];
+    const distance = offsetTo(way, coordinates[0]!);
+    const bind = (maxOffsetM: number) =>
+      bindEvent(
+        {
+          id: "limit",
+          type: "closure",
+          refs: ["B9"],
+          geometry: { type: "LineString", coordinates },
+        },
+        { segments: [way] },
+        { maxOffsetM },
+      );
+    expect(bind(distance)).toMatchObject({ status: "unresolved", reason: "road_mismatch" });
+    expect(bind(distance - 0.001)).toMatchObject({ status: "unresolved", reason: "no_candidates" });
+  });
+
   it("binds an eastbound LineString closure to the eastbound carriageway only, with fractions", () => {
     const r = bindEvent(
       toBindInput({
