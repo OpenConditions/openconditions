@@ -94,15 +94,17 @@ export function reprojectorFor(
   if (!code || code === "EPSG:3857") return null;
 
   const prefixed = ZONE_PREFIXED[code];
+  const source = prefixed?.base ?? code;
+  if (!proj4.defs(source)) return null;
+  // External definitions can change between points. Only reuse our own grids.
+  if (!EPSG_DEFS[source]) return (p) => rounded(proj4(source, "WGS84", p));
+
+  const transform = proj4(source, "WGS84");
   if (prefixed) {
-    const { zone, base } = prefixed;
-    return ([x, y]: [number, number]) =>
-      rounded(proj4(base, "WGS84", [x - zone * 1_000_000, y]) as [number, number]);
+    const offset = prefixed.zone * 1_000_000;
+    return ([x, y]) => rounded(transform.forward([x - offset, y]));
   }
-  if (proj4.defs(code)) {
-    return (p: [number, number]) => rounded(proj4(code, "WGS84", p) as [number, number]);
-  }
-  return null;
+  return (p) => rounded(transform.forward(p));
 }
 
 /**

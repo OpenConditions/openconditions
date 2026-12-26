@@ -1,7 +1,48 @@
-import { describe, expect, it } from "vitest";
+import proj4 from "proj4";
+import { describe, expect, it, vi } from "vitest";
 import { epsgCode, mercToWgs84, reprojectorFor } from "../reproject.js";
 
+vi.mock("proj4", { spy: true });
+
 describe("reproject", () => {
+  it("sets up one transform per reprojector and leaves input positions untouched", () => {
+    vi.mocked(proj4).mockClear();
+    const project = reprojectorFor("EPSG:31370")!;
+    const point: [number, number] = [154002.27, 214715.4];
+    Object.freeze(point);
+    expect(project(point)).toEqual([4.4260701, 51.2423418]);
+    expect(project([150000, 160000])).toEqual([4.3687508, 50.7505149]);
+    expect(proj4).toHaveBeenCalledTimes(1);
+
+    expect(reprojectorFor("EPSG:31370")!(point)).toEqual([4.4260701, 51.2423418]);
+    expect(proj4).toHaveBeenCalledTimes(2);
+  });
+
+  it("strips each German zone prefix on every call without mixing zones", () => {
+    vi.mocked(proj4).mockClear();
+    const zone32 = reprojectorFor("EPSG:5652")!;
+    const zone33 = reprojectorFor("EPSG:5650")!;
+    expect(zone32([32_500_000, 5_650_000])).toEqual([9, 51.0015747]);
+    expect(zone33([33_500_000, 5_650_000])).toEqual([15, 51.0015747]);
+    expect(zone32([32_342_865.123, 5_987_654.321])).toEqual([6.6018312, 54.013222]);
+    expect(zone33([33_342_865.123, 5_987_654.321])).toEqual([12.6018312, 54.013222]);
+    expect(proj4).toHaveBeenCalledTimes(2);
+  });
+
+  it("picks up changes to an externally registered CRS", () => {
+    const code = "EPSG:990001";
+    const previous = proj4.defs(code);
+    try {
+      proj4.defs(code, proj4.defs("EPSG:25832"));
+      const project = reprojectorFor(code)!;
+      expect(project([500000, 5650000])).toEqual([9, 51.0015747]);
+      proj4.defs(code, proj4.defs("EPSG:25833"));
+      expect(project([500000, 5650000])).toEqual([15, 51.0015747]);
+    } finally {
+      proj4.defs(code, previous);
+    }
+  });
+
   it("reprojects EPSG:3812 (Belgian Lambert 2008) to WGS84 (Brussels control point)", () => {
     const fn = reprojectorFor("EPSG:3812")!;
     expect(fn).toBeTypeOf("function");
