@@ -9,6 +9,7 @@ import {
 } from "./catalog/credentials.js";
 import type { CatalogFeed } from "./catalog/types.js";
 import { guardedFetch, guardOptionsFromEnv } from "./egress.js";
+import { abortable } from "./fetch-transport.js";
 import type { AuthorizationCodeAuth, GrantRequest, OAuthGrants } from "./oauth-grant.js";
 
 /**
@@ -112,11 +113,9 @@ function oauthClientCredentialsFetch(
   now: () => number,
 ): typeof fetch {
   let cache: { token: string; expiresAt: number } | null = null;
+  const pending = new WeakMap<AbortSignal, Promise<string>>();
 
-  async function token(): Promise<string> {
-    const t = now();
-    // 30 s skew so a token never expires mid-request.
-    if (cache && cache.expiresAt > t + 30_000) return cache.token;
+  async function acquire(t: number, signal?: AbortSignal): Promise<string> {
     const body = new URLSearchParams({
       grant_type: "client_credentials",
       client_id: credentials.need(auth.clientId),
@@ -127,17 +126,43 @@ function oauthClientCredentialsFetch(
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body,
+      signal,
     });
-    if (!res.ok) throw new Error(`OAuth token request failed: HTTP ${res.status}`);
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      throw new Error(`OAuth token request failed: HTTP ${res.status}`);
+    }
     const json = (await res.json()) as TokenResponse;
-    if (!json.access_token) throw new Error("OAuth token response missing access_token");
-    cache = { token: json.access_token, expiresAt: t + (json.expires_in ?? 3600) * 1000 };
+    signal?.throwIfAborted();
+    if (typeof json?.access_token !== "string" || !/^[\x21-\x7e]+$/.test(json.access_token))
+      throw new Error("OAuth token response missing access_token");
+    const expiresAt = t + (json.expires_in ?? 3600) * 1000;
+    if (!Number.isFinite(expiresAt) || expiresAt <= now())
+      throw new Error("OAuth token response has an invalid or expired lifetime");
+    cache = { token: json.access_token, expiresAt };
     return cache.token;
   }
 
+  function token(signal?: AbortSignal): Promise<string> {
+    const t = now();
+    // 30 s skew so a token never expires mid-request.
+    if (cache && cache.expiresAt > t + 30_000) return Promise.resolve(cache.token);
+    // Strict siblings share one cancellation signal. Independent deadlines
+    // and unsignalled tolerant requests must not share a token failure.
+    if (!signal) return acquire(t);
+    const current = pending.get(signal);
+    if (current) return current;
+    const request = abortable(acquire(t, signal), signal).finally(() => pending.delete(signal));
+    pending.set(signal, request);
+    return request;
+  }
+
   return async (input, init) => {
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    signal?.throwIfAborted();
     const headers = new Headers(init?.headers);
-    headers.set("Authorization", `Bearer ${await token()}`);
+    headers.set("Authorization", `Bearer ${await token(signal)}`);
+    signal?.throwIfAborted();
     return baseFetch(input, { ...init, headers });
   };
 }
