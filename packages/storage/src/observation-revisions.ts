@@ -1,5 +1,6 @@
+import type { ObservationRevision } from "@openconditions/ingest-framework";
 import { jcs } from "@openconditions/model";
-import type { Sql } from "./bulk.js";
+import { BATCH, insertRows, type Sql, upsertClause } from "./bulk.js";
 import type { SnapshotDrafts, WriteContext } from "./write-records.js";
 
 type Rec = Record<string, unknown>;
@@ -35,6 +36,50 @@ export async function guardRetainedRights(tx: Sql, source: string, drafts: Snaps
   }
 }
 
+const REVISION_COLUMNS = [
+  { name: "source_id", type: "text" },
+  { name: "feature_id", type: "text" },
+  { name: "property", type: "text" },
+  { name: "measured_at", type: "timestamptz" },
+  { name: "rank", type: "text" },
+  { name: "signature", type: "text" },
+  { name: "suppressed", type: "boolean" },
+];
+const REVISION_CONFLICT = upsertClause(["source_id", "feature_id", "property"], REVISION_COLUMNS);
+
+interface StoredRevision {
+  measured_at: Date;
+  rank: string;
+  signature: string;
+}
+
+const keyOf = (r: ObservationRevision) => `${r.featureId}/${r.property}`;
+
+async function loadRevision(tx: Sql, source: string, revision: ObservationRevision) {
+  const [prior] = await tx<StoredRevision[]>`
+    SELECT measured_at, rank, signature FROM conditions.observation_revision
+    WHERE source_id=${source} AND feature_id=${revision.featureId} AND property=${revision.property}`;
+  return prior;
+}
+
+async function loadDistinctRevisions(
+  tx: Sql,
+  source: string,
+  batch: readonly ObservationRevision[],
+) {
+  // A repeated key must see the preceding write. Keep point lookups for those batches and singletons.
+  if (batch.length === 1 || new Set(batch.map(keyOf)).size !== batch.length) return;
+  const keys = batch.map((r) => ({ feature_id: r.featureId, property: r.property }));
+  type Row = StoredRevision & { feature_id: string; property: string };
+  const held = await tx<Row[]>`
+    SELECT feature_id, property, measured_at, rank, signature
+    FROM conditions.observation_revision
+    JOIN jsonb_to_recordset(${tx.json(keys)}) AS k(feature_id text, property text)
+      USING (feature_id, property)
+    WHERE source_id=${source}`;
+  return new Map(held.map((r) => [`${r.feature_id}/${r.property}`, r]));
+}
+
 /** Called only under the source publication lock; the authority survives process/cache restarts. */
 export async function applyObservationRevisions(
   tx: Sql,
@@ -44,41 +89,72 @@ export async function applyObservationRevisions(
 ) {
   const blocked = new Set<string>();
   const ended: { featureId: string; property: string }[] = [];
-  for (const revision of ctx.observationRevisions ?? []) {
-    const key = `${revision.featureId}/${revision.property}`;
-    const [prior] = await tx<
-      { measured_at: Date; rank: string; signature: string; suppressed: boolean }[]
-    >`
-      SELECT measured_at, rank, signature, suppressed FROM conditions.observation_revision
-      WHERE source_id=${source} AND feature_id=${revision.featureId} AND property=${revision.property}`;
-    const clock = Date.parse(revision.measuredAt);
-    const previous = prior?.measured_at.getTime();
-    if (
-      prior &&
-      previous === clock &&
-      prior.rank === revision.rank &&
-      prior.signature !== revision.signature
-    )
-      throw new Error("atomic candidate rejected: ambiguous equal-time provider correction");
-    if (
-      prior &&
-      ((previous ?? -Infinity) > clock || (previous === clock && prior.rank > revision.rank))
-    ) {
-      blocked.add(key);
-      continue;
-    }
-    await tx`INSERT INTO conditions.observation_revision
-      (source_id, feature_id, property, measured_at, rank, signature, suppressed)
-      VALUES (${source}, ${revision.featureId}, ${revision.property}, ${revision.measuredAt}, ${revision.rank}, ${revision.signature}, ${revision.suppressed})
-      ON CONFLICT (source_id, feature_id, property) DO UPDATE SET
-      measured_at=excluded.measured_at, rank=excluded.rank, signature=excluded.signature, suppressed=excluded.suppressed`;
-    if (!revision.suppressed) continue;
-    blocked.add(key);
-    await tx`UPDATE conditions.observation_latest l SET expires_at=${ctx.now}::timestamptz,
-      reading=jsonb_set(jsonb_set(l.reading, '{freshness,expiresAt}', to_jsonb(${ctx.now}::text)), '{validUntil}', to_jsonb(${ctx.now}::text)), effective_until=${ctx.now}::timestamptz, updated_at=${ctx.now}::timestamptz
-      WHERE source_id=${source} AND feature_id=${revision.featureId} AND property=${revision.property}
+
+  async function expire(revision: ObservationRevision) {
+    const { featureId, property } = revision;
+    blocked.add(keyOf(revision));
+    await tx`UPDATE conditions.observation_latest l SET
+      expires_at=${ctx.now}::timestamptz,
+      reading=jsonb_set(jsonb_set(l.reading, '{freshness,expiresAt}', to_jsonb(${ctx.now}::text)),
+        '{validUntil}', to_jsonb(${ctx.now}::text)),
+      effective_until=${ctx.now}::timestamptz, updated_at=${ctx.now}::timestamptz
+      WHERE source_id=${source} AND feature_id=${featureId} AND property=${property}
       AND (expires_at IS NULL OR expires_at > ${ctx.now}::timestamptz)`;
-    ended.push({ featureId: revision.featureId, property: revision.property });
+    ended.push({ featureId, property });
+  }
+
+  const revisions = ctx.observationRevisions ?? [];
+  for (let i = 0; i < revisions.length; i += BATCH) {
+    const batch = revisions.slice(i, i + BATCH);
+    const priors = await loadDistinctRevisions(tx, source, batch);
+    const accepted: ObservationRevision[] = [];
+    for (const revision of batch) {
+      const key = keyOf(revision);
+      const prior = priors ? priors.get(key) : await loadRevision(tx, source, revision);
+      const clock = Date.parse(revision.measuredAt);
+      const previous = prior?.measured_at.getTime();
+      if (
+        prior &&
+        previous === clock &&
+        prior.rank === revision.rank &&
+        prior.signature !== revision.signature
+      )
+        throw new Error("atomic candidate rejected: ambiguous equal-time provider correction");
+      if (
+        prior &&
+        ((previous ?? -Infinity) > clock || (previous === clock && prior.rank > revision.rank))
+      ) {
+        blocked.add(key);
+        continue;
+      }
+      if (priors) {
+        accepted.push(revision);
+        continue;
+      }
+      await tx`INSERT INTO conditions.observation_revision
+        (source_id, feature_id, property, measured_at, rank, signature, suppressed)
+        VALUES (${source}, ${revision.featureId}, ${revision.property}, ${revision.measuredAt}, ${revision.rank}, ${revision.signature}, ${revision.suppressed})
+        ON CONFLICT (source_id, feature_id, property) DO UPDATE SET
+        measured_at=excluded.measured_at, rank=excluded.rank, signature=excluded.signature, suppressed=excluded.suppressed`;
+      if (revision.suppressed) await expire(revision);
+    }
+    if (accepted.length === 0) continue;
+    await insertRows(
+      tx,
+      "observation_revision",
+      REVISION_COLUMNS,
+      accepted.map((r) => ({
+        source_id: source,
+        feature_id: r.featureId,
+        property: r.property,
+        measured_at: r.measuredAt,
+        rank: r.rank,
+        signature: r.signature,
+        suppressed: r.suppressed,
+      })),
+      REVISION_CONFLICT,
+    );
+    for (const revision of accepted) if (revision.suppressed) await expire(revision);
   }
   return {
     observations: observations.filter(
