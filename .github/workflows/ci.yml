@@ -75,17 +75,6 @@ jobs:
           RELEASE_HEAD: ${{ github.event.pull_request.head.sha }}
         run: pnpm check:release-information --base "$RELEASE_BASE" --head "$RELEASE_HEAD"
 
-      # The OpenLR encoder's output is cross-checked against the Python
-      # openlr library (packages/openlr/src/__tests__/python-openlr.test.ts).
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.15"
-          cache: pip
-          cache-dependency-path: packages/openlr/python/requirements.txt
-
-      - name: Install the OpenLR cross-check library
-        run: pip install --require-hashes -r packages/openlr/python/requirements.txt
-
       - name: Restore Turbo cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -93,19 +82,6 @@ jobs:
           key: turbo-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
             turbo-${{ runner.os }}-
-
-      # The conformance suites check feeds against official schemas that are
-      # fetched, never vendored, and pinned by SHA-256 (packages/conformance).
-      # Several come from the Internet Archive, which sometimes refuses
-      # connections for minutes. Every cached file is checked against its pin
-      # before use, so a restored older set is safe and only new pins download.
-      - name: Restore pinned conformance schemas
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: node_modules/.cache/conformance
-          key: conformance-${{ hashFiles('packages/conformance/src/standards/**') }}
-          restore-keys: |
-            conformance-
 
       - name: Lint
         run: pnpm lint
@@ -128,10 +104,9 @@ jobs:
       - name: Migrations match the schema code
         run: pnpm check:migrations
 
-      - name: Test
-        run: pnpm test
-        env:
-          OPENLR_CROSSCHECK: required
+      # The unit and integration projects run in the "tests" job.
+      - name: Test the packed packages
+        run: pnpm test --project packed
 
       - name: Qualify public package tarballs
         run: pnpm check:packed-packages --output "$RUNNER_TEMP/public-packages"
@@ -143,6 +118,75 @@ jobs:
           path: ${{ runner.temp }}/public-packages/
           if-no-files-found: error
           retention-days: 3
+
+  tests:
+    needs: source
+    if: github.event_name != 'schedule'
+    # Vitest gives each test file to exactly one part.
+    name: test (${{ matrix.part }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    env:
+      TURBO_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # The OpenLR encoder's output is cross-checked against the Python
+      # openlr library (packages/openlr/src/__tests__/python-openlr.test.ts).
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: packages/openlr/python/requirements.txt
+
+      - name: Install the OpenLR cross-check library
+        run: pip install --require-hashes -r packages/openlr/python/requirements.txt
+
+      # The "ci" job saves this cache.
+      - name: Restore Turbo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            turbo-${{ runner.os }}-
+
+      # The conformance suites check feeds against official schemas that are
+      # fetched, never vendored, and pinned by SHA-256 (packages/conformance).
+      # Several come from the Internet Archive, which sometimes refuses
+      # connections for minutes. Every cached file is checked against its pin
+      # before use, so a restored older set is safe and only new pins download.
+      # A part only fetches the schemas its own tests need, so each part keeps
+      # its own set.
+      - name: Restore pinned conformance schemas
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.cache/conformance
+          key: conformance-${{ hashFiles('packages/conformance/src/standards/**') }}-${{ matrix.part }}
+          restore-keys: |
+            conformance-
+
+      - name: Test
+        run: pnpm test --project unit --project integration --shard=${{ matrix.part }}/3
+        env:
+          OPENLR_CROSSCHECK: required
 
   python-ci:
     needs: source
@@ -296,7 +340,6 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
         image: [ingest, contributions-api, federation, openlr-resolver]
     steps:
@@ -439,7 +482,7 @@ jobs:
   required-ci:
     name: required CI
     if: always()
-    needs: [source, ci, python-ci, interop, production-audit, images, integrations]
+    needs: [source, ci, tests, python-ci, interop, production-audit, images, integrations]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -460,7 +503,8 @@ jobs:
     if: >-
       always() && github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    needs: [source, ci, python-ci, interop, production-audit, images, integrations, required-ci]
+    needs:
+      [source, ci, tests, python-ci, interop, production-audit, images, integrations, required-ci]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
