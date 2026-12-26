@@ -243,6 +243,63 @@ describe("a contributor's source going stale, or fresh again", () => {
   const flips = (from: string, to: string) =>
     refreshFlippedFusions(sql, registry, { from, to, instanceId: INSTANCE });
 
+  test("checks continuously fresh sources without reading a day of earlier polls", async () => {
+    const reader = postgres(db.url, { max: 1 });
+    try {
+      await reader`BEGIN`;
+      // Interleave a day of minute polls for the register, mirror and relay.
+      await reader`
+        INSERT INTO conditions.source_poll_attempt
+          (source, attempted_at, finished_at, outcome, network_validated)
+        SELECT source, t, t + interval '1 second', 'changed', true
+          FROM conditions.source_status
+         CROSS JOIN generate_series(${LATER}::timestamptz - interval '1 day',
+                                    ${LATER}::timestamptz, interval '1 minute') t
+         ORDER BY t`;
+      await reader`ANALYZE conditions.source_poll_attempt, conditions.source_status`;
+      const visits = async () => {
+        const [stats] = await reader<{ fetched: number }[]>`
+          SELECT (seq_tup_read + idx_tup_fetch)::int AS fetched
+            FROM pg_stat_xact_user_tables WHERE relid = 'conditions.source_poll_attempt'::regclass`;
+        return stats!.fetched;
+      };
+      const before = await visits();
+      expect(
+        await refreshFlippedFusions(reader, registry, {
+          from: NOW,
+          to: "2026-09-22T12:06:00Z",
+          instanceId: INSTANCE,
+        }),
+      ).toBe(0);
+      // Each source needs its last finish and a recent previous success.
+      const fetched = (await visits()) - before;
+      expect(fetched).toBeGreaterThanOrEqual(6);
+      expect(fetched).toBeLessThan(30);
+    } finally {
+      await reader`ROLLBACK`;
+      await reader.end();
+    }
+  });
+
+  test("an earlier poll finishing exactly at the freshness cutoff prevents a false recovery", async () => {
+    // The mirror's first success alone cannot be a recovery.
+    expect(await flips(NOW, LATER)).toBe(0);
+    try {
+      await sql`
+        INSERT INTO conditions.source_poll_attempt
+          (source, attempted_at, finished_at, outcome, network_validated)
+        VALUES (${RESTRICTED}, '2026-09-22T11:10:00Z', '2026-09-22T11:50:00Z', 'changed', true),
+               (${RESTRICTED}, '2026-09-22T11:20:00Z', '2026-09-22T11:21:00Z', 'changed', true),
+               (${RESTRICTED}, '2026-09-22T12:04:00Z', '2026-09-22T12:04:30Z', 'failed', false)`;
+      expect(await flips(NOW, LATER)).toBe(0);
+      await sql`UPDATE conditions.source_poll_attempt SET finished_at = '2026-09-22T11:49:59Z'
+                  WHERE source = ${RESTRICTED} AND attempted_at = '2026-09-22T11:10:00Z'`;
+      expect(await flips(NOW, LATER)).toBe(1);
+    } finally {
+      await sql`DELETE FROM conditions.source_poll_attempt WHERE source = ${RESTRICTED}`;
+    }
+  });
+
   test("refuses the fusion its stale winner held, and gives it back when it polls again", async () => {
     // The mirror's newer price wins while every source is fresh.
     expect(amountOf(await full())).toBe("1.999");

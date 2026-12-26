@@ -743,11 +743,14 @@ export async function refreshFlippedFusions(
        AND EXISTS (SELECT 1 FROM conditions.source_poll_attempt pa
                     WHERE pa.source = last.source AND pa.network_validated
                       AND pa.attempted_at < last.last_success_at)
-       AND NOT EXISTS (SELECT 1 FROM conditions.source_poll_attempt pa
-                        WHERE pa.source = last.source AND pa.network_validated
-                          AND pa.attempted_at < last.last_success_at
-                          AND COALESCE(pa.finished_at, pa.attempted_at)
-                                >= last.ended_at - make_interval(secs => last.freshness_window_sec))`;
+       -- Search newest first so a fresh source usually needs one index hit.
+       -- Filter before limiting since an older attempt can finish later.
+       AND (SELECT 1 FROM conditions.source_poll_attempt pa
+             WHERE pa.source = last.source AND pa.network_validated
+               AND pa.attempted_at < last.last_success_at
+               AND COALESCE(pa.finished_at, pa.attempted_at)
+                     >= last.ended_at - make_interval(secs => last.freshness_window_sec)
+             ORDER BY pa.attempted_at DESC LIMIT 1) IS NULL`;
   if (flipped.length === 0) return 0;
   const fusable = [...fusableProperties(registry)];
   const features = await sql<{ feature_id: string }[]>`
