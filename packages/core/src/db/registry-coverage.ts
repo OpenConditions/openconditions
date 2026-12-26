@@ -2,6 +2,30 @@ import { assertRegistryCovers, type HeldCodes, type Registry } from "@opencondit
 import type postgres from "postgres";
 
 /**
+ * Each non-null code column leads a B-tree index. Seek past all copies of
+ * the previous code in one step. The lateral query returns no row at the
+ * end, so the walk stops even for an empty table or an unknown last code.
+ */
+function distinctCodes(
+  sql: postgres.Sql,
+  table: "situation" | "feature" | "feature_component" | "offer" | "observation_latest",
+) {
+  const column = sql(table === "observation_latest" ? "property" : "kind");
+  return sql`(
+    WITH RECURSIVE codes(code) AS (
+      (SELECT ${column} FROM conditions.${sql(table)} ORDER BY ${column} LIMIT 1)
+      UNION ALL
+      SELECT successor.code FROM codes
+      CROSS JOIN LATERAL (
+        SELECT ${column} FROM conditions.${sql(table)}
+        WHERE ${column} > codes.code ORDER BY ${column} LIMIT 1
+      ) AS successor(code)
+    )
+    SELECT code FROM codes
+  )`;
+}
+
+/**
  * The registry-governed codes stored rows hold: the wire formats of the
  * loaded sources (a source no longer loaded keeps its row, inactive, and
  * nothing reads its format), the kinds of every class table and component, and the
@@ -13,13 +37,13 @@ export async function storedRegistryCodes(sql: postgres.Sql): Promise<HeldCodes>
   const kinds = await sql<
     { class: "feature" | "component" | "situation" | "offer"; code: string }[]
   >`
-    SELECT 'situation' AS class, kind AS code FROM conditions.situation
-    UNION SELECT 'feature', kind FROM conditions.feature
-    UNION SELECT 'component', kind FROM conditions.feature_component
-    UNION SELECT 'offer', kind FROM conditions.offer
+    SELECT 'situation' AS class, code FROM ${distinctCodes(sql, "situation")} AS s
+    UNION ALL SELECT 'feature', code FROM ${distinctCodes(sql, "feature")} AS f
+    UNION ALL SELECT 'component', code FROM ${distinctCodes(sql, "feature_component")} AS c
+    UNION ALL SELECT 'offer', code FROM ${distinctCodes(sql, "offer")} AS o
     ORDER BY class, code`;
   const properties = await sql<{ property: string }[]>`
-    SELECT DISTINCT property FROM conditions.observation_latest ORDER BY property`;
+    SELECT code AS property FROM ${distinctCodes(sql, "observation_latest")} AS p ORDER BY property`;
   return {
     sourceFormats: formats.map((r) => r.format),
     kinds: kinds.map((r) => ({ class: r.class, code: r.code })),
