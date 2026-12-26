@@ -63,7 +63,7 @@
     "@types/node": "^26.6.6",
     "@vitest/coverage-v8": "^5.0.5",
     "husky": "^9.1.7",
-    "knip": "6.43.0",
+    "knip": "6.57.0",
     "postgres": "^3.4.9",
     "prettier": "^3.9.10",
     "saxes": "^6.0.0",
