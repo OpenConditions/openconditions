@@ -21,6 +21,9 @@ const sourceCommit = {
 const coverage = [
   "validate CI source",
   "typecheck / test",
+  "test (1/3)",
+  "test (2/3)",
+  "test (3/3)",
   "python lint / test (openlr-resolver)",
   "interop (libtraff, python-tuf)",
   "production dependency audit",

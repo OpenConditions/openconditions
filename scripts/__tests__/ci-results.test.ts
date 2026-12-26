@@ -2,10 +2,13 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import config from "../../vitest.config.js";
+import { coverage } from "../reconcile-main-validation.mjs";
 
 const jobs = {
   source: { result: "success" },
   ci: { result: "success" },
+  tests: { result: "success" },
   "python-ci": { result: "success" },
   interop: { result: "success" },
   images: { result: "success" },
@@ -103,6 +106,7 @@ describe("required CI command", () => {
     const scheduled = {
       ...jobs,
       ci: { result: "skipped" },
+      tests: { result: "skipped" },
       "python-ci": { result: "skipped" },
       interop: { result: "skipped" },
       images: { result: "skipped" },
@@ -118,6 +122,62 @@ describe("required CI command", () => {
     ).toBe(1);
     expect(run("results", {}, scheduled).status).toBe(1);
     expect(run("results", { GITHUB_EVENT_NAME: "schedule" }).status).toBe(1);
+  });
+});
+
+describe("split test jobs", () => {
+  const { jobs: workflow } = parse(readFileSync(".github/workflows/ci.yml", "utf8"));
+  const commands: string[] = Object.values<{ steps: { run?: string }[] }>(workflow)
+    .flatMap((job) => job.steps.map((step) => step.run ?? ""))
+    .filter((command) => command.startsWith("pnpm test"));
+
+  it("runs every Vitest project in exactly one job", () => {
+    const projects = (config.test?.projects ?? []).map(
+      (project) => (project as { test: { name: string } }).test.name,
+    );
+    const selected = commands.flatMap((command) =>
+      [...command.matchAll(/--project (\S+)/g)].map((match) => match[1]),
+    );
+    expect(projects.length).toBeGreaterThan(0);
+    expect(selected.sort()).toEqual(projects.sort());
+  });
+
+  it("runs every part of the split", () => {
+    const parts: number[] = workflow.tests.strategy.matrix.part;
+    expect(parts).toEqual(parts.map((_, i) => i + 1));
+    expect(workflow.tests.name).toBe(`test (\${{ matrix.part }}/${parts.length})`);
+    expect(commands.filter((command) => command.includes("--shard"))).toEqual([
+      expect.stringMatching(new RegExp(` --shard=\\$\\{\\{ matrix\\.part \\}\\}/${parts.length}$`)),
+    ]);
+  });
+
+  it("names every job in the main reconciliation and the release evidence", () => {
+    const names = Object.values<{
+      name: string;
+      strategy?: { matrix: Record<string, unknown[]> };
+    }>(workflow).flatMap(({ name, strategy }) => {
+      const [axis] = Object.entries(strategy?.matrix ?? {});
+      return axis
+        ? axis[1].map((value) => name.replace(`\${{ matrix.${axis[0]} }}`, String(value)))
+        : [name];
+    });
+    const evidence = spawnSync(
+      "python3",
+      [
+        "-c",
+        "import json, runpy; m = runpy.run_path('scripts/trusted-main-image-evidence.py'); print(json.dumps([*m['GATES'], m['PRODUCER_JOB']]))",
+      ],
+      { encoding: "utf8" },
+    );
+    expect(evidence.status, evidence.stderr).toBe(0);
+    expect(JSON.parse(evidence.stdout).sort()).toEqual([...names].sort());
+    // The reconciliation reads the image jobs through their aggregate, and the
+    // evidence job only starts after full main qualification.
+    expect([...coverage].sort()).toEqual(
+      names
+        .filter((name) => !name.startsWith("image (") && name !== "trusted main image evidence")
+        .sort(),
+    );
   });
 });
 

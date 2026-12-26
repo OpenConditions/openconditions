@@ -67,7 +67,7 @@ beforeEach(() => {
   vi.unstubAllEnvs();
   vi.stubEnv("OC_TEST_POSTGIS_PROFILE", undefined);
   vi.resetAllMocks();
-  state.query.mockResolvedValue([{ server_version_num: "160004" }]);
+  state.query.mockResolvedValue([{ server_version_num: "190000" }]);
   state.end.mockResolvedValue(undefined);
   state.stop.mockResolvedValue(undefined);
   state.host.mockReturnValue("localhost");
@@ -89,10 +89,12 @@ beforeEach(() => {
 });
 
 describe("disposable storage database profiles and cleanup", () => {
-  it.each([undefined, "pg16"])("preserves the PG16 default for %s", async (profile) => {
+  it.each([undefined, "pg19"])("selects pinned PG19 for %s", async (profile) => {
     if (profile !== undefined) vi.stubEnv("OC_TEST_POSTGIS_PROFILE", profile);
     const db = await createDedicatedTestDatabase();
-    expect(state.construct).toHaveBeenCalledWith("postgis/postgis:16-3.4");
+    expect(state.construct).toHaveBeenCalledWith(
+      "ghcr.io/baosystems/postgis:19-3.7@sha256:3b2dd2f3245f62658591f8e8ca18fc39c3c4d0421d2b48cdcb3dc545a284e731",
+    );
     expect(state.postgres).toHaveBeenCalledWith(expect.any(String), {
       max: 4,
       onnotice: expect.any(Function),
@@ -109,19 +111,24 @@ describe("disposable storage database profiles and cleanup", () => {
     expect(state.stop).toHaveBeenCalledOnce();
   });
 
-  it("selects pinned PG18 and reads the profile on each call", async () => {
+  it.each([
+    [
+      "pg18",
+      "180006",
+      "ghcr.io/baosystems/postgis:18-3.7@sha256:33dc892c3ec28845dd63e562cdfaef69c8b1aaa99abbde08faab3eee2b768974",
+    ],
+    ["pg16", "160004", "postgis/postgis:16-3.4"],
+  ])("selects %s and reads the profile on each call", async (profile, version, image) => {
     const first = await createDedicatedTestDatabase();
     await first.close();
-    vi.stubEnv("OC_TEST_POSTGIS_PROFILE", "pg18");
-    state.query.mockResolvedValue([{ server_version_num: "180006" }]);
+    vi.stubEnv("OC_TEST_POSTGIS_PROFILE", profile);
+    state.query.mockResolvedValue([{ server_version_num: version }]);
     const second = await createDedicatedTestDatabase();
-    expect(state.construct).toHaveBeenLastCalledWith(
-      "ghcr.io/baosystems/postgis:18-3.6@sha256:4117c8beae9081e76a23a1577c64d05260a61fb0a3c212f37596054ef4c190d8",
-    );
+    expect(state.construct).toHaveBeenLastCalledWith(image);
     await second.close();
   });
 
-  it.each(["", "unsupported", "PG18", "pg18 "])(
+  it.each(["", "unsupported", "PG19", "pg19 "])(
     "rejects unsupported profile %s before starting any container",
     async (profile) => {
       vi.stubEnv("OC_TEST_POSTGIS_PROFILE", profile);
@@ -134,7 +141,7 @@ describe("disposable storage database profiles and cleanup", () => {
     },
   );
 
-  it.each(["180006", undefined, 160004, "NaN", "160004junk", "9007199254740992"])(
+  it.each(["160004", "180006", undefined, 190000, "NaN", "190000junk", "9007199254740992"])(
     "rejects mismatched or malformed actual server version %s and cleans up",
     async (version) => {
       state.query.mockResolvedValue([{ server_version_num: version }]);

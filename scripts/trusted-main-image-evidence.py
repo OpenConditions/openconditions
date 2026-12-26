@@ -37,6 +37,7 @@ PRODUCER_JOB = "trusted main image evidence"
 GATES = [
     "validate CI source",
     "typecheck / test",
+    *[f"test ({part}/3)" for part in (1, 2, 3)],
     "python lint / test (openlr-resolver)",
     "interop (libtraff, python-tuf)",
     "production dependency audit",
@@ -309,8 +310,11 @@ def inspect_run(api, source, run_id, attempt, now, completed):
         "attempt authority changed",
     )
     started = timestamp(run["run_started_at"])
+    # Use the run's own creation time. GitHub writes the attempt record after the
+    # attempt starts, so its created_at can be later than run_started_at.
     require(
-        timestamp(run["created_at"]) <= started <= now, "run authority time mismatch"
+        timestamp(current["created_at"]) <= started <= now,
+        "run authority time mismatch",
     )
     jobs = api.pages(f"{route}/attempts/{attempt}/jobs", "jobs")
     require(

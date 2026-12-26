@@ -17,7 +17,7 @@ import {
   type FeedPayloads,
   skippedRecords,
 } from "@openconditions/ingest-framework";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { beforeAll, describe, expect, test } from "vitest";
 import { vehiclesDomain } from "../domain.js";
 import { MAX_POSITION_AGE_SEC } from "../formats/digitraffic.js";
@@ -89,11 +89,11 @@ describe("digitraffic maintenance tracking, mutated within the road OpenAPI's va
   ]) {
     test(
       name!,
-      ({ skip }) => {
+      async ({ skip }) => {
         if (unavailable) skip(unavailable);
         const fetchedAt = "2026-10-14T23:24:56Z";
         const base = json(file!);
-        fc.assert(
+        await fc.assert(
           fc.property(mutations(), (list) => {
             const { doc, applied } = mutateJson(base, list, { within: below("features"), enums });
             check({ main: [body(doc)] }, fetchedAt, applied, trackingsOf(doc, fetchedAt));
@@ -107,13 +107,13 @@ describe("digitraffic maintenance tracking, mutated within the road OpenAPI's va
 
   test(
     "the routes behind the paired capture",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
       const PAIRED = "2026-10-15T07:04:51Z";
       const latest = json("fi-digitraffic-maintenance-latest-paired.json");
       const routes = json("fi-digitraffic-maintenance-routes.json");
       const trackings = trackingsOf(latest, PAIRED);
-      fc.assert(
+      await fc.assert(
         fc.property(mutations(), (list) => {
           const { doc, applied } = mutateJson(routes, list, { within: below("features"), enums });
           check({ main: [body(latest)], routes: [body(doc)] }, PAIRED, applied, trackings);

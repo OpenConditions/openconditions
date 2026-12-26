@@ -240,7 +240,7 @@ async function seedReporter(opts: {
 async function onlyFlagged(ids: readonly string[]): Promise<void> {
   await sql`
     UPDATE conditions.situation SET flagged_at = NULL
-    WHERE flagged_at IS NOT NULL AND id <> ALL(${sql.array([...ids])})`;
+    WHERE flagged_at IS NOT NULL AND id <> ALL(${[...ids]})`;
 }
 
 interface ReporterSignalShape {

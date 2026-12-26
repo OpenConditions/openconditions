@@ -16,8 +16,7 @@ export interface ResolvedCrowdRules {
 
 /** What a crowd report is about: a situation kind and type, or a property. */
 export type CrowdTarget =
-  | { class: "situation"; kind: string; type: string }
-  | { class: "observation"; property: string };
+  { class: "situation"; kind: string; type: string } | { class: "observation"; property: string };
 
 const DEFAULT_MATCH_METRES = 250;
 const DEFAULT_REACH_METRES = 300;

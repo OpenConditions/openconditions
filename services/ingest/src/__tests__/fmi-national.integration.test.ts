@@ -21,7 +21,7 @@ const fixture = (n: string) =>
     ),
   );
 const oracle = JSON.parse(fixture("oracle.json").toString());
-test("national FMI capture survives ordinary guarded acquisition, native child, PG16, paginated API and source expiry", async () => {
+test("national FMI capture survives ordinary guarded acquisition, native child, PostGIS, paginated API and source expiry", async () => {
   const registry = productionRegistry();
   const feed = structuredClone(repoFeed("fi-fmi-weather"));
   expect(feed.disabled).toBeUndefined();

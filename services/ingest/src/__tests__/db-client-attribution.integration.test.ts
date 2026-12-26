@@ -182,9 +182,9 @@ describe("database client attribution", () => {
     "exposes all configured names on an owned PostgreSQL 18 instance",
     async () => {
       const { GenericContainer, Wait } = await import("testcontainers");
-      const actual = await vi.importActual<{ default: typeof import("postgres") }>("postgres");
+      const actual = await vi.importActual<typeof import("postgres")>("postgres");
       const container = await new GenericContainer(
-        "ghcr.io/baosystems/postgis:18-3.6@sha256:4117c8beae9081e76a23a1577c64d05260a61fb0a3c212f37596054ef4c190d8",
+        "ghcr.io/baosystems/postgis:18-3.7@sha256:33dc892c3ec28845dd63e562cdfaef69c8b1aaa99abbde08faab3eee2b768974",
       )
         .withEnvironment({
           POSTGRES_DB: "attribution_test",

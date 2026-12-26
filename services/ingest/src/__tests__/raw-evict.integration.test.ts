@@ -73,7 +73,7 @@ async function poll(
     INSERT INTO conditions.source_poll_attempt (source, attempted_at, finished_at, outcome,
       network_validated, published, payload_hashes)
     VALUES (${source}, ${at}, ${at}, ${published ? "changed" : "failed"}, ${published},
-      ${published}, ${hashes ? sql.array([...hashes]) : null}::text[])`;
+      ${published}, ${hashes ? [...hashes] : null}::text[])`;
 }
 
 const policy = (over: { maxBytes?: number } = {}) => ({

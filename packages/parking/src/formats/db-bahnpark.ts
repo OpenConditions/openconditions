@@ -129,8 +129,7 @@ function integer(value: unknown): number | undefined {
 }
 
 type Placed =
-  | { stationId: string; point: [number, number] }
-  | { skip: "malformed" | "no_geometry" };
+  { stationId: string; point: [number, number] } | { skip: "malformed" | "no_geometry" };
 
 /**
  * A facility's id and point, or why it gives no site: `malformed` without an

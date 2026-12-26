@@ -77,10 +77,7 @@ export interface CatalogResult {
   };
 }
 export type Priority =
-  | "research_gap"
-  | "research_extension"
-  | "review_constraints"
-  | "already_configured";
+  "research_gap" | "research_extension" | "review_constraints" | "already_configured";
 export interface Candidate extends Omit<Distribution, "datasetName"> {
   id: string;
   status: "needs_review";

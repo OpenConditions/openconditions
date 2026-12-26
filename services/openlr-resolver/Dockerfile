@@ -7,7 +7,7 @@
 # PostGIS. Currently dormant — no open feed in the ingest carries OpenLR — so the
 # service is published for completeness and activates when an OpenLR-bearing feed
 # is configured. See README.md.
-FROM python:3.14.11-alpine3.24@sha256:648478d95d4e8bc6962522ad90027fbef3ffce2cfe17f964138dfab8f2c5b6c7 AS builder
+FROM python:3.15.3-alpine3.25@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b AS builder
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -23,10 +23,10 @@ COPY requirements.txt ./
 RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip install --require-hashes -r requirements.txt
 RUN rm -rf /opt/venv/bin/pip* \
-              /opt/venv/lib/python3.14/site-packages/pip \
-              /opt/venv/lib/python3.14/site-packages/pip-*.dist-info
+              /opt/venv/lib/python3.15/site-packages/pip \
+              /opt/venv/lib/python3.15/site-packages/pip-*.dist-info
 
-FROM python:3.14.11-alpine3.24@sha256:648478d95d4e8bc6962522ad90027fbef3ffce2cfe17f964138dfab8f2c5b6c7 AS runner
+FROM python:3.15.3-alpine3.25@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b AS runner
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -41,8 +41,8 @@ WORKDIR /app
 RUN apk upgrade --no-cache \
     && apk add --no-cache expat zlib libbz2 libstdc++ libgcc \
     && rm -rf /usr/local/bin/pip* \
-              /usr/local/lib/python3.14/site-packages/pip \
-              /usr/local/lib/python3.14/site-packages/pip-*.dist-info
+              /usr/local/lib/python3.15/site-packages/pip \
+              /usr/local/lib/python3.15/site-packages/pip-*.dist-info
 
 COPY --from=builder /opt/venv /opt/venv
 

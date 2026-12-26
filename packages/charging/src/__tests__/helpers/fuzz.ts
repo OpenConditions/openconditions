@@ -16,7 +16,7 @@ import {
   type SkipCounts,
   skippedRecords,
 } from "@openconditions/ingest-framework";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { chargingDomain } from "../../domain.js";
 import { catalogFeed, parseContext } from "./charging-feed.js";
 import { sealFailures } from "./seal.js";
@@ -96,13 +96,13 @@ function report(applied: readonly string[], problems: readonly string[]): void {
  * Asserts `check` finds nothing wrong with any mutation of a JSON document.
  * `check` gets the mutated document; a parser that throws fails the run.
  */
-export function fuzzJson(
+export async function fuzzJson(
   doc: unknown,
   options: JsonMutationOptions & { runs: number; keepTypes?: boolean },
   check: (mutated: Rec | unknown[]) => string[],
-): void {
+): Promise<void> {
   const lists = mutations({ keepTypes: options.keepTypes ?? false });
-  fc.assert(
+  await fc.assert(
     fc.property(lists, (list: Mutation[]) => {
       const { doc: mutated, applied } = mutateJson(doc, list, options);
       report(applied, check(mutated as Rec));
@@ -112,12 +112,12 @@ export function fuzzJson(
 }
 
 /** {@link fuzzJson} for an XML document, mutated with its well-formedness kept. */
-export function fuzzXml(
+export async function fuzzXml(
   xml: string,
   options: XmlMutationOptions & { runs: number },
   check: (mutated: string) => string[],
-): void {
-  fc.assert(
+): Promise<void> {
+  await fc.assert(
     fc.property(mutations(), (list: Mutation[]) => {
       const { xml: mutated, applied } = mutateXml(xml, list, options);
       report(applied, check(mutated));

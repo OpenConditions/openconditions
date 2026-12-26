@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 #
 # OpenConditions ingest service image.
 #
@@ -16,11 +16,15 @@
 # so only fastify, postgres, croner and impit (a native binary, loaded on first
 # use) remain as external runtime dependencies.
 
-FROM node:24.24.0-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS base
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS base
 # Read the pnpm version from the repo root package.json so lockfile resolution
 # stays reproducible across local and CI Docker builds.
 COPY package.json /tmp/package.json
-RUN corepack enable && corepack prepare $(node -e "console.log(require('/tmp/package.json').packageManager)") --activate
+# Node images no longer bundle Corepack.
+RUN npm install --global corepack@0.37.0 \
+    && corepack enable \
+    && corepack prepare "$(node -e "console.log(require('/tmp/package.json').packageManager)")" --activate \
+    && pnpm --version
 ENV HUSKY=0
 
 # Production runtime dependencies only (fastify, postgres, croner, impit —
@@ -28,7 +32,6 @@ ENV HUSKY=0
 FROM base AS prod-deps
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY patches/ patches/
 COPY packages/core/package.json packages/core/
 COPY packages/datex2/package.json packages/datex2/
 COPY packages/ocpi/package.json packages/ocpi/
@@ -65,7 +68,6 @@ RUN pnpm install --filter @openconditions/ingest... --frozen-lockfile --prod --i
 FROM base AS builder
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
-COPY patches/ patches/
 COPY packages/core/package.json packages/core/
 COPY packages/datex2/package.json packages/datex2/
 COPY packages/ocpi/package.json packages/ocpi/
@@ -137,7 +139,7 @@ RUN pnpm --filter @openconditions/ingest... build
 # docs/plans/conditions/pbf-extract-source-design.md §3.1). Multi-stage so only
 # the tiny binary + its shared libs reach the runtime image. Pinned to git tags;
 # bump on a base-image change. Validated to build + run on musl (osmium 1.19.1).
-FROM node:24.24.0-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS osmium-build
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS osmium-build
 RUN apk add --no-cache cmake make g++ git boost-dev expat-dev bzip2-dev zlib-dev lz4-dev nlohmann-json
 RUN git clone --depth 1 -b v1.8.2 https://github.com/mapbox/protozero /src/protozero \
  && git clone --depth 1 -b v2.23.1 https://github.com/osmcode/libosmium /src/libosmium \
@@ -148,7 +150,7 @@ RUN cmake -S /src/osmium-tool -B /build -DCMAKE_BUILD_TYPE=Release \
  && cmake --build /build -j"$(nproc)"
 
 # Production image.
-FROM node:24.24.0-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS runner
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runner
 WORKDIR /app
 
 # Apply Alpine security fixes that landed after the immutable base was published.

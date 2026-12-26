@@ -15,7 +15,7 @@ import { createRoleState, runSource } from "../pipeline/run.js";
 // External immutable capture plus an independently computed oracle. No provider requests,
 // timestamp edits or source-clock changes are made by this opt-in qualification.
 test.runIf(Boolean(process.env["ECCC_CAPTURE_DIR"]))(
-  "national captured cohort through guarded acquisition, child, PG16 and public surfaces",
+  "national captured cohort through guarded acquisition, child, PostGIS and public surfaces",
   async () => {
     const dir = process.env["ECCC_CAPTURE_DIR"]!;
     const oracle = JSON.parse(readFileSync(join(dir, "oracle.json"), "utf8")) as {

@@ -14,7 +14,7 @@ import {
   type ParseOutput,
   skippedRecords,
 } from "@openconditions/ingest-framework";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { fuelDomain } from "../domain.js";
 import {
@@ -147,8 +147,8 @@ describe("fuel formats over mutated fixtures", () => {
   for (const c of CASES) {
     it(
       c.name,
-      () => {
-        fc.assert(
+      async () => {
+        await fc.assert(
           fc.property(mutations(), (list) => run(c, list)),
           fuzzParameters(150),
         );

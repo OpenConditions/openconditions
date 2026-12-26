@@ -30,9 +30,9 @@ describe("DATEX II v3 energy infrastructure", () => {
   ] as const) {
     test(
       label,
-      ({ skip }) => {
+      async ({ skip }) => {
         if (unavailable) skip(unavailable);
-        fuzzXml(
+        await fuzzXml(
           datexFixture(name).toString("utf8"),
           { enumerations, within: inTable, runs: 100 },
           (xml) => parseProblems(parseFeed(feed, { main: [Buffer.from(xml)] })),
@@ -44,10 +44,10 @@ describe("DATEX II v3 energy infrastructure", () => {
 
   test(
     "a status publication",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
       const main = [datexFixture("si-nap-energy.xml")];
-      fuzzXml(
+      await fuzzXml(
         datexFixture("lt-energy-status.xml").toString("utf8"),
         { enumerations, within: inTable, runs: 100 },
         (xml) => parseProblems(parseFeed("es-dgt-charging", { main, status: [Buffer.from(xml)] })),

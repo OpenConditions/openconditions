@@ -56,7 +56,7 @@ The review artifact contains the exact descriptors, candidate, notes, integratio
 
 The local-service rehearsal starts the original ingest and contributions-api images on an owned internal network with synthetic configuration and remote feeds disabled. It checks migrations and health, writes a synthetic marker, stops the service, dumps the migrated schema, drops and restores it, verifies the marker, then restarts and checks health. Owned resources are cleaned up, and failed cleanup fails the operation. Separate integration fixtures exercise representative rights/privacy behavior against disposable databases.
 
-This is bounded Linux amd64/PostgreSQL 16 installation and recovery evidence, not a new production support policy or comprehensive certification. It does not prove an upgrade from an actual prior deployment, optional federation/TUF, every provider/privacy contract, live feeds or other platforms. Review these limits and the release-specific notes when deciding whether to approve. The workflow never accesses an operator database or performs a live installation.
+This is bounded Linux amd64/PostgreSQL 19 installation and recovery evidence, not a new production support policy or comprehensive certification. It does not prove an upgrade from an actual prior deployment, optional federation/TUF, every provider/privacy contract, live feeds or other platforms. Review these limits and the release-specific notes when deciding whether to approve. The workflow never accesses an operator database or performs a live installation.
 
 ## Conflicts and interrupted publication
 

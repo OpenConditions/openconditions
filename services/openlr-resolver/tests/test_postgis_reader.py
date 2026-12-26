@@ -24,6 +24,12 @@ from app.matcher import NoMatchError, match
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tiny_roads.osm"
 
+# The image that OpenMapX installs, as in packages/test-database/src/profile.ts.
+POSTGIS_IMAGE = (
+    "ghcr.io/baosystems/postgis:19-3.7@sha256:"
+    "3b2dd2f3245f62658591f8e8ca18fc39c3c4d0421d2b48cdcb3dc545a284e731"
+)
+
 # Matches the secondary road A-B-C in tiny_roads.osm.
 NODE_A = (8.0000, 50.0000)
 NODE_B = (8.0027, 50.0000)
@@ -60,7 +66,7 @@ def pg_url(postgis_required):
 
     import app.maps.postgis  # noqa: F401
 
-    with PostgresContainer("postgis/postgis:16-3.4", driver=None) as pg:
+    with PostgresContainer(POSTGIS_IMAGE, driver=None) as pg:
         yield pg.get_connection_url()
 
 
@@ -81,7 +87,7 @@ def pg_reader(pg_url, record_testsuite_property):
             version_row = conn.execute("SHOW server_version_num").fetchone()
             assert version_row is not None
             version = int(version_row[0])
-            assert version // 10000 == 16, f"Expected PostgreSQL 16, got {version}"
+            assert version // 10000 == 19, f"Expected PostgreSQL 19, got {version}"
             record_testsuite_property("postgis_server_version_num", version)
             postgis_row = conn.execute("SELECT PostGIS_Version()").fetchone()
             assert postgis_row is not None

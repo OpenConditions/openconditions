@@ -158,7 +158,7 @@ pytest                 # unit + PostGIS-testcontainer integration tests
 python -m app          # run the service (PORT defaults to 4200)
 ```
 
-The PostGIS integration tests use their own disposable PostgreSQL 16/PostGIS container;
+The PostGIS integration tests use their own disposable PostgreSQL 19/PostGIS container;
 they never use the service's `DATABASE_URL`. Locally, `OPENLR_POSTGIS_TESTS=optional`
 (the default) skips those tests if Docker or Testcontainers is unavailable. Container
 startup failures still fail the run.
@@ -180,17 +180,17 @@ including requested extras, SHA256 records and matching runtime versions in the 
 unsupported requirement syntax instead of silently ignoring it; it does not replace dependency
 resolution, clean installs or audits.
 
-Regenerate with Python 3.14, pip-tools 7.6.2 and pip 26.2.1. The wrapper checks these versions, compiles
+Regenerate with Python 3.15, pip-tools 7.7.0 and pip 26.3.1. The wrapper checks these versions, compiles
 build/runtime/dev locks in order, retains existing compatible resolutions and does not request a
 general upgrade. One way to obtain that isolated compiler environment is:
 
 ```sh
-uv tool run --from pip-tools==7.6.2 --with pip==26.2.1 --python 3.14 python -m scripts.lock_dependencies
+uv tool run --from pip-tools==7.7.0 --with pip==26.3.1 --python 3.15 python -m scripts.lock_dependencies
 ```
 
 Review the resulting version changes, rerun parity, install both runtime and dev locks into clean
 environments using the commands above, run `python -m pip check`, Ruff, pytest and production audits.
-The application metadata still supports Python 3.12 and newer; the compiler/CI line is Python 3.14.
+The application metadata still supports Python 3.12 and newer; the compiler/CI line is Python 3.15.
 An install or runtime claim applies only to the interpreter and platform actually checked.
 
 CI installs the wheel-only build-tool lock first, then verifies runtime/dev distributions with

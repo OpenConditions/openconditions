@@ -6,8 +6,8 @@
 #   python -m scripts.lock_dependencies
 -r requirements.txt
 pytest==9.2.0
-httpx2==2.16.0
+httpx2==2.18.1
 testcontainers==4.15.0
-ruff==0.17.5
+ruff==0.17.8
 mypy==2.5.0
 pip-audit==2.10.1

@@ -230,7 +230,7 @@ def runtime_smoke(image, identity, source, output, *, exercise=None):
         physical = command(
             [*sql, "select current_setting('server_version_num'),postgis_lib_version()"]
         ).stdout.strip()
-        if not re.fullmatch(r"16[0-9]{4}\|3\.[0-9.]+", physical):
+        if not re.fullmatch(r"19[0-9]{4}\|3\.[0-9.]+", physical):
             fail("unexpected physical PostGIS version")
         record["physicalPostGIS"] = physical
         if image in ("contributions-api", "federation"):

@@ -11,7 +11,7 @@ import {
   drainSkipped,
   type ParseOutput,
 } from "@openconditions/ingest-framework";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { borderDomain } from "../domain.js";
 import { cbpFeed, cbsaFeed, fixture, parseContext } from "./helpers/border-feed.js";
@@ -47,9 +47,9 @@ function parsed(feed: CatalogFeed, body: string, fetchedAt: string, applied: rea
 describe("border formats over mutated fixtures", () => {
   it(
     "CBP's wait times",
-    () => {
+    async () => {
       const base = JSON.parse(fixture("cbp-bwtnew.json").toString("utf8")) as unknown;
-      fc.assert(
+      await fc.assert(
         fc.property(mutations(), (list) => {
           const { doc, applied } = mutateJson(base, list, { within: (path) => path.length >= 1 });
           parsed(cbpFeed(), JSON.stringify(doc), "2026-10-14T23:38:05Z", applied);
@@ -62,11 +62,11 @@ describe("border formats over mutated fixtures", () => {
 
   it(
     "CBSA's wait times, its table's cells mutated",
-    () => {
+    async () => {
       const text = fixture("cbsa-bwt-eng.csv").toString("utf8");
       const [header, ...rows] = text.split(/\r?\n/);
       const table = rows.filter((r) => r.trim() !== "").map((r) => r.split(";;"));
-      fc.assert(
+      await fc.assert(
         fc.property(mutations({ keepTypes: true }), (list) => {
           const { doc, applied } = mutateJson(table, list);
           // A cell's text cannot hold the table's own separators.

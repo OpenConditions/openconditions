@@ -28,8 +28,8 @@ it("runs the selected physical major in an actually migrated database", async ()
   if (!db) throw new Error("Disposable profile database was not created");
   const [versionRow] = await db.sql`SHOW server_version_num`;
   const serverVersionNum = versionRow?.["server_version_num"];
-  const profile = process.env["OC_TEST_POSTGIS_PROFILE"] ?? "pg16";
-  expect(Math.floor(Number(serverVersionNum) / 10000)).toBe(profile === "pg18" ? 18 : 16);
+  const profile = process.env["OC_TEST_POSTGIS_PROFILE"] ?? "pg19";
+  expect(`pg${Math.floor(Number(serverVersionNum) / 10000)}`).toBe(profile);
   const [schema] = await db.sql`SELECT to_regclass('conditions.feature') AS feature`;
   expect(schema?.["feature"]).toBe("conditions.feature");
   console.info(

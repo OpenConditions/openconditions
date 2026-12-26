@@ -1,20 +1,23 @@
 import type postgres from "postgres";
 
-export type PostgisProfile = "pg16" | "pg18";
+export type PostgisProfile = "pg16" | "pg18" | "pg19";
 
-/** The image each explicit test profile runs; ordinary CI remains PG16. */
+const MAJORS: Record<PostgisProfile, number> = { pg16: 16, pg18: 18, pg19: 19 };
+
+/** The image each test profile runs. CI uses PG19, on the image that OpenMapX installs. */
 export const POSTGIS_IMAGES: Record<PostgisProfile, string> = {
   pg16: "postgis/postgis:16-3.4",
-  pg18: "ghcr.io/baosystems/postgis:18-3.6@sha256:4117c8beae9081e76a23a1577c64d05260a61fb0a3c212f37596054ef4c190d8",
+  pg18: "ghcr.io/baosystems/postgis:18-3.7@sha256:33dc892c3ec28845dd63e562cdfaef69c8b1aaa99abbde08faab3eee2b768974",
+  pg19: "ghcr.io/baosystems/postgis:19-3.7@sha256:3b2dd2f3245f62658591f8e8ca18fc39c3c4d0421d2b48cdcb3dc545a284e731",
 };
 
-/** Read before constructing a container, preserving PG16 when unset. */
+/** Read before constructing a container; PG19 when unset. */
 export function postgisProfile(): PostgisProfile {
-  const profile = process.env["OC_TEST_POSTGIS_PROFILE"] ?? "pg16";
-  if (profile !== "pg16" && profile !== "pg18") {
+  const profile = process.env["OC_TEST_POSTGIS_PROFILE"] ?? "pg19";
+  if (!Object.hasOwn(POSTGIS_IMAGES, profile)) {
     throw new Error(`Unsupported OC_TEST_POSTGIS_PROFILE: ${profile}`);
   }
-  return profile;
+  return profile as PostgisProfile;
 }
 
 export function runsProfile(serverVersionNum: unknown, profile: PostgisProfile): boolean {
@@ -22,7 +25,7 @@ export function runsProfile(serverVersionNum: unknown, profile: PostgisProfile):
     typeof serverVersionNum === "string" &&
     /^\d+$/.test(serverVersionNum) &&
     Number.isSafeInteger(Number(serverVersionNum)) &&
-    Math.floor(Number(serverVersionNum) / 10000) === (profile === "pg18" ? 18 : 16)
+    Math.floor(Number(serverVersionNum) / 10000) === MAJORS[profile]
   );
 }
 
