@@ -233,6 +233,82 @@ describe("charging-sites-openconditions", () => {
     expect(site.evses).toHaveLength(3);
   });
 
+  test("keeps duplicate EVSEs and connectors in input order even when children come first", () => {
+    const answer = body();
+    const evse = { kind: "evse", key: "EVSE-2" };
+    const connector = {
+      kind: "connector",
+      parentKey: evse.key,
+      key: "EVSE-2/1",
+      details: { standard: "IEC_62196_T2" },
+    };
+    recordOf(answer).components = [
+      connector,
+      { ...connector, parentKey: [evse.key] },
+      { ...connector, key: "" },
+      { ...connector, details: null },
+      { ...connector, kind: "other" },
+      evse,
+      { ...connector, key: "EVSE-2/2" },
+      { ...evse, key: "EVSE-1" },
+      { ...connector, details: { standard: "IEC_62196_T2_COMBO" } },
+      { ...evse, details: { quantity: 4 } },
+    ];
+
+    const points = mappedSite(answer).evses;
+    const connectors = [
+      { key: "EVSE-2/1", standard: "IEC_62196_T2", status: "charging" },
+      { key: "EVSE-2/2", standard: "IEC_62196_T2" },
+      { key: "EVSE-2/1", standard: "IEC_62196_T2_COMBO", status: "charging" },
+    ];
+    expect(points).toMatchObject([
+      { key: "EVSE-2", quantity: 1, status: "occupied", connectors },
+      { key: "EVSE-1", status: "available", connectors: [] },
+      { key: "EVSE-2", quantity: 4, connectors },
+    ]);
+    expect(points[2]).not.toHaveProperty("status");
+  });
+
+  test("an allowed connector reading keeps an excluded point and the first credit on a tie", () => {
+    const answer = body();
+    const key = "osm-charging/socket/1";
+    const readings = latestOf(answer, SITE_ID);
+    const first = {
+      ...nth(readings, 2),
+      componentKey: key,
+      provenance: { sourceId: MOBIDATA, attribution: { name: "First" } },
+    };
+    const newer = { instant: "2026-10-06T03:00:00Z" };
+    readings.push(
+      { ...first, phenomenonTime: { instant: "invalid" }, result: { value: "blocked" } },
+      first,
+      {
+        ...first,
+        result: { value: "available" },
+        provenance: { sourceId: MOBIDATA, attribution: { name: "Second" } },
+      },
+      { ...first, phenomenonTime: newer, property: "charging.evse_status", result: null },
+      {
+        ...first,
+        phenomenonTime: newer,
+        source: "@fused",
+        contributors: [OSM, MOBIDATA],
+        result: null,
+      },
+    );
+
+    const site = mappedSite(answer, (sourceId) => sourceId === OSM);
+    const contributors = [{ sourceId: MOBIDATA, name: "First" }];
+    expect(site.evses.at(-1)).toMatchObject({
+      key: "osm-charging/socket",
+      contributors,
+      connectors: [{ key, status: "charging", contributors }],
+    });
+    expect(site.attributions.at(-1)).toEqual(contributors[0]);
+    // With both feeds allowed the newest value is malformed. Do not fall back to an older status.
+    expect(mappedSite(answer).evses.at(-1)?.connectors[0]).not.toHaveProperty("status");
+  });
+
   test("connector tariffIds point at the site's tariffs; an unreferenced tariff applies site-wide", async () => {
     const site = nth((await providerWith(listing(body())).provider.searchSites(BBOX)).sites, 0);
     expect(site.tariffs.map((t) => t.id)).toEqual([TARIFF, OSM_TARIFF]);
