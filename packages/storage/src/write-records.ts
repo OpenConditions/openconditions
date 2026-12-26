@@ -409,6 +409,10 @@ export async function refreshExpiries(tx: Sql, cls: RevisionedClass, drafts: rea
   );
 }
 
+// Cap the list even for partial polls. Sending and planning 1,000 IDs cost
+// more than reading by source when the source itself held only 1,000 rows.
+const PARTIAL_LOOKUP_LIMIT = 500;
+
 async function writeClass(
   tx: Sql,
   cls: RevisionedClass,
@@ -418,25 +422,31 @@ async function writeClass(
   summary: WriteSummary,
 ): Promise<void> {
   const counts = summary.counts[cls];
+  const complete = completeFor(ctx, cls);
+  const byId = new Map(drafts.map((d) => [d["id"], d]));
+  // Complete classes need every stored row to detect withdrawals. Partial lookups
+  // run before validation, so only bind IDs that can occur in a Postgres text column.
+  const ids =
+    !complete && byId.size <= PARTIAL_LOOKUP_LIMIT
+      ? [...byId.keys()].filter((id): id is string => typeof id === "string" && !id.includes("\0"))
+      : undefined;
   const existing = new Map(
     (
       await tx.unsafe<(Stored & { id: string })[]>(
         `SELECT id, content_hash, revision, tombstoned_at IS NOT NULL AS tombstoned, expires_at,
                 instance_id
-           FROM conditions.${cls} WHERE source_id = $1`,
-        [sourceId],
+           FROM conditions.${cls} WHERE source_id = $1${ids ? " AND id = ANY($2::text[])" : ""}`,
+        ids ? [sourceId, ids] : [sourceId],
       )
     ).map((r) => [r.id, r]),
   );
 
-  const seen = new Set<string>();
   const sealed: { record: Rec; prev: Stored | undefined }[] = [];
   const expiryMoved: Rec[] = [];
   let handled = 0;
-  for (const draft of new Map(drafts.map((d) => [d["id"] as string, d])).values()) {
+  for (const draft of byId.values()) {
     if (++handled % RECORDS_PER_TURN === 0) await pause();
     const id = typeof draft["id"] === "string" ? draft["id"] : undefined;
-    if (id !== undefined) seen.add(id);
     const owner = (draft["provenance"] as Rec | undefined)?.["sourceId"];
     if (draft["class"] !== cls || owner !== sourceId) {
       summary.rejected.push({
@@ -509,11 +519,11 @@ async function writeClass(
   await storeRecords(tx, cls, records, ctx.registry);
   await insertRows(tx, `${cls}_revision`, REVISION_COLUMNS(cls), revisions);
 
-  if (completeFor(ctx, cls)) {
+  if (complete) {
     // Only this instance's own records: a peer's copy of the same source ends
     // when the peer says so, or two instances polling it would flap.
     const gone = [...existing.entries()]
-      .filter(([id, r]) => !r.tombstoned && !seen.has(id) && r.instance_id === ctx.instanceId)
+      .filter(([id, r]) => !r.tombstoned && !byId.has(id) && r.instance_id === ctx.instanceId)
       .map(([id]) => id);
     await tombstoneRecords(tx, cls, gone, "withdrawn", ctx, summary);
     counts.withdrawn += gone.length;

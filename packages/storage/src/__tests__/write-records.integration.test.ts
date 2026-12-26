@@ -77,15 +77,19 @@ async function revisions(table: "situation" | "feature", id: string) {
 
 async function observeClassScans<T>(run: () => Promise<T>) {
   const scans: string[] = [];
+  const queries: { query: string; parameters: postgres.ParameterOrJSON<never>[] }[] = [];
   const debug = sql.options.debug;
-  sql.options.debug = (_connection, query) => {
+  sql.options.debug = (_connection, query, parameters) => {
     const match = query.match(
       /^SELECT id, content_hash, revision,[\s\S]*FROM conditions\.(feature|situation|offer) WHERE source_id = \$1/,
     );
-    if (match) scans.push(match[1]!);
+    if (match) {
+      scans.push(match[1]!);
+      queries.push({ query, parameters: [...parameters] });
+    }
   };
   try {
-    return { result: await run(), scans };
+    return { result: await run(), scans, queries };
   } finally {
     sql.options.debug = debug;
   }
@@ -520,10 +524,10 @@ describe("writeSnapshot", () => {
     expect(scans).toEqual(["feature", "situation", "offer"]);
   });
 
-  it("still scans and revises a nonempty incomplete class without withdrawing missing records", async () => {
+  it("reads only the requested feature for a partial update and keeps the others", async () => {
     await seedMetadata();
     await writeSnapshot(sql, "nl-ndw-flow", { features: [featureDraft("s2")] }, ctx(T1, false));
-    const { result, scans } = await observeClassScans(() =>
+    const { result, scans, queries } = await observeClassScans(() =>
       writeSnapshot(
         sql,
         "nl-ndw-flow",
@@ -544,6 +548,80 @@ describe("writeSnapshot", () => {
       { id: "oc:feature:nl-ndw-flow:s2", revision: 1 },
     ]);
     expect(scans).toEqual(["feature"]);
+    const { query, parameters } = queries[0]!;
+    expect(parameters[0]).toBe("nl-ndw-flow");
+    const rows = await sql.unsafe(query, parameters);
+    expect(rows.map((row) => row["id"])).toEqual([featureId("s1")]);
+  });
+
+  it("keeps malformed IDs out of a partial lookup and processes the last draft for each ID", async () => {
+    const source = "nl-ndw-events";
+    await writeSnapshot(sql, source, { situations: [situationDraft("held")] }, ctx(T1));
+    const result = await writeSnapshot(
+      sql,
+      source,
+      {
+        situations: [
+          situationDraft("held"),
+          situationDraft("new", { certainty: "possible" }),
+          situationDraft("missing", { id: undefined }),
+          situationDraft("numeric", { id: 42 }),
+          situationDraft("nul", { id: "invalid\0id" }),
+          situationDraft("held", { kind: "volcano" }),
+          situationDraft("new"),
+        ],
+      },
+      ctx(T2, false),
+    );
+    expect(result.rejected.map((r) => r.id)).toEqual([
+      "oc:situation:nl-ndw-events:held",
+      undefined,
+      undefined,
+      "invalid\0id",
+    ]);
+    expect(result.counts.situation).toEqual({ ...zeroCounts, created: 1 });
+    expect(
+      await sql`SELECT source_record_id, certainty, revision FROM conditions.situation
+      WHERE tombstoned_at IS NULL ORDER BY id`,
+    ).toEqual([
+      { source_record_id: "held", certainty: "observed", revision: 1 },
+      { source_record_id: "new", certainty: "observed", revision: 1 },
+    ]);
+  });
+
+  it("restores tombstones, takes over peer copies and refreshes unchanged expiry in a partial poll", async () => {
+    const source = "nl-ndw-events";
+    const a = situationDraft("a");
+    const b = situationDraft("b");
+    const c = situationDraft("c");
+    await writeSnapshot(sql, source, { situations: [a, b] }, ctx(T1));
+    await writeSnapshot(sql, source, { situations: [b] }, ctx(T2));
+    await writeSnapshot(
+      sql,
+      source,
+      { situations: [c] },
+      { ...ctx(T2, false), instanceId: "peer.example" },
+    );
+    const result = await writeSnapshot(
+      sql,
+      source,
+      { situations: [a, { ...b, freshness: { fetchedAt: T3, expiresAt: T4 } }, c] },
+      ctx(T3, false),
+    );
+    expect(result.counts.situation).toEqual({
+      ...zeroCounts,
+      restored: 1,
+      unchanged: 1,
+      updated: 1,
+    });
+    expect(
+      await sql`SELECT source_record_id, revision, expires_at FROM conditions.situation
+      WHERE tombstoned_at IS NULL AND instance_id = 'test.local' ORDER BY id`,
+    ).toEqual([
+      { source_record_id: "a", revision: 3, expires_at: null },
+      { source_record_id: "b", revision: 1, expires_at: new Date(T4) },
+      { source_record_id: "c", revision: 2, expires_at: null },
+    ]);
   });
 
   it("still ends unstated observation states and writes reading history with incomplete metadata", async () => {
@@ -873,18 +951,18 @@ describe("writeSnapshot", () => {
       "nl-ndw-flow",
       {
         features: [featureDraft("s1"), featureDraft("s2")],
-        situations: [flowSituation("a")],
+        situations: [flowSituation("a"), flowSituation("b")],
       },
       ctx(T1),
     );
     const next = await writeSnapshot(
       sql,
       "nl-ndw-flow",
-      { features: [featureDraft("s1")], situations: [] },
+      { features: [featureDraft("s1")], situations: [flowSituation("a")] },
       { ...ctx(T2), complete: { situation: true } },
     );
     expect(next.counts.feature).toMatchObject({ unchanged: 1, withdrawn: 0 });
-    expect(next.counts.situation).toMatchObject({ withdrawn: 1 });
+    expect(next.counts.situation).toMatchObject({ unchanged: 1, withdrawn: 1 });
     const live =
       await sql`SELECT id FROM conditions.feature WHERE tombstoned_at IS NULL ORDER BY id`;
     expect(live.map((r) => r["id"])).toEqual([
@@ -918,8 +996,11 @@ describe("writeSnapshot", () => {
     // A transaction's advisory locks share max_locks_per_transaction × max_connections
     // slots (6400 by default, with some slack); NDW's first poll writes ~30k sites.
     const sites = Array.from({ length: 30_000 }, (_, i) => featureDraft(`s${i}`, 1));
-    const summary = await writeSnapshot(sql, "nl-ndw-flow", { features: sites }, ctx(T1, false));
-    expect(summary.counts.feature.created).toBe(30_000);
+    const { result, queries } = await observeClassScans(() =>
+      writeSnapshot(sql, "nl-ndw-flow", { features: sites }, ctx(T1, false)),
+    );
+    expect(result.counts.feature.created).toBe(30_000);
+    expect(queries.map((q) => q.parameters)).toEqual([["nl-ndw-flow"]]);
   }, 240_000);
 
   it("rejects an invalid draft without losing the rest of the poll or its stored version", async () => {
