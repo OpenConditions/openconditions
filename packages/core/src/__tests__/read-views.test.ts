@@ -79,6 +79,33 @@ describe("canonicalFeatureRecord", () => {
     expect((record["provenance"] as Rec)["mergedSources"]).toBeUndefined();
   });
 
+  it("resolves a large member in canonical order without rescanning it for every key", () => {
+    const keys = Array.from({ length: 128 }, (_, i) => `bay-${i}`);
+    let reads = 0;
+    const bays = keys.map((key) => ({
+      get key() {
+        reads++;
+        return key;
+      },
+      label: key,
+    }));
+    bays.splice(2, 0, { key: "bay-0", label: "duplicate" });
+    const order = [...keys.slice(1), "bay-0"];
+    const components = order.map((key) => ({
+      key: `site/${key}`,
+      kind: "parking_space",
+      members: [{ featureId: cluster.survivorId, key }],
+    }));
+    const member = { ...a, kind: "parking_site", components: bays };
+    const record = canonicalFeatureRecord({ ...cluster, components }, [member])!;
+    expect(record["components"]).toEqual(order.map((key) => ({ key: `site/${key}`, label: key })));
+    expect(reads).toBeLessThan(4 * keys.length);
+
+    reads = 0;
+    canonicalFeatureRecord({ ...cluster, components: components.slice(-1) }, [member]);
+    expect(reads).toBeLessThan(keys.length);
+  });
+
   it("stands on the first member left when the survivor is not given, and on none without members", () => {
     const record = canonicalFeatureRecord(cluster, [b])!;
     expect((record["provenance"] as Rec)["sourceId"]).toBe("b");

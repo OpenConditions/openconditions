@@ -172,10 +172,31 @@ export function canonicalFeatureRecord(
   const survivor = byId.get(cluster.survivorId) ?? [...presentMembers].sort(byRank)[0];
   if (survivor === undefined) return undefined;
   const survivorId = survivor["id"] as string;
-  const componentOf = (featureId: string, key: string) =>
-    ((byId.get(featureId)?.["components"] as Rec[] | undefined) ?? []).find(
-      (c) => c["key"] === key,
-    );
+  // A large member can supply thousands of canonical components. Index only
+  // the prefix each lookup needs, keeping the first occurrence of each key.
+  const indexes = new Map<
+    string,
+    { lookups: number; byKey: Map<unknown, Rec>; remaining: ArrayIterator<Rec> }
+  >();
+  const componentOf = (featureId: string, key: string) => {
+    const list = byId.get(featureId)?.["components"] as Rec[] | undefined;
+    if (list == null) return undefined;
+    let index = indexes.get(featureId);
+    if (!index && Array.isArray(list) && Math.min(cluster.components.length, list.length) >= 48) {
+      index = { lookups: 0, byKey: new Map(), remaining: list.values() };
+      indexes.set(featureId, index);
+    }
+    // A large cluster may only need a handful of keys from this member.
+    if (!index || index.lookups++ < 8) return list.find((c) => c["key"] === key);
+    const found = index.byKey.get(key);
+    if (found !== undefined) return found;
+    for (const component of index.remaining) {
+      const sourceKey = component["key"];
+      if (!index.byKey.has(sourceKey)) index.byKey.set(sourceKey, component);
+      if (sourceKey === key) return component;
+    }
+    return undefined;
+  };
   const keys = new Set<string>();
   const components: Rec[] = [];
   for (const canonical of cluster.components) {
