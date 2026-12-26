@@ -9,12 +9,16 @@ mkdir -p "$interop_tmp/jars" "$interop_tmp/classes" "$interop_tmp/feeds"
 # Pinned independent reader and its declared runtime dependencies; never install into the workspace.
 git clone --quiet https://gitlab.com/traffxml/libtraff.git "$interop_tmp/libtraff"
 git -C "$interop_tmp/libtraff" checkout --quiet ae6e2ae72c6950949864306d64dabd8091bd0f15
-curl --fail --silent --show-error --location \
-  https://repo.maven.apache.org/maven2/org/simpleframework/simple-xml/2.7.1/simple-xml-2.7.1.jar \
-  -o "$interop_tmp/jars/simple-xml.jar"
-curl --fail --silent --show-error --location \
-  https://repo.maven.apache.org/maven2/org/slf4j/slf4j-api/1.7.12/slf4j-api-1.7.12.jar \
-  -o "$interop_tmp/jars/slf4j-api.jar"
+# Maven Central sometimes answers 429 to shared CI runners. curl waits longer
+# before each retry, or as long as the server asks.
+download() {
+  curl --fail --silent --show-error --location \
+    --retry 6 --retry-connrefused --retry-max-time 180 "$1" -o "$2"
+}
+download https://repo.maven.apache.org/maven2/org/simpleframework/simple-xml/2.7.1/simple-xml-2.7.1.jar \
+  "$interop_tmp/jars/simple-xml.jar"
+download https://repo.maven.apache.org/maven2/org/slf4j/slf4j-api/1.7.12/slf4j-api-1.7.12.jar \
+  "$interop_tmp/jars/slf4j-api.jar"
 node --input-type=module - "$interop_tmp" <<'JS'
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
