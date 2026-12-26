@@ -11,9 +11,9 @@ from pathlib import Path
 
 
 def main() -> None:
-    if sys.version_info[:2] != (3, 14):
-        raise SystemExit("Regenerate locks with Python 3.14; see README.md.")
-    for package, version in [("pip-tools", "7.6.2"), ("pip", "26.2.1")]:
+    if sys.version_info[:2] != (3, 15):
+        raise SystemExit("Regenerate locks with Python 3.15; see README.md.")
+    for package, version in [("pip-tools", "7.7.0"), ("pip", "26.3.1")]:
         try:
             actual = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError:

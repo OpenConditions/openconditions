@@ -10,7 +10,7 @@ import {
   pinnedOrUnavailable,
 } from "@openconditions/conformance";
 import { DIGITRAFFIC_ROAD } from "@openconditions/conformance/standards/digitraffic-road";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { beforeAll, describe, expect, it } from "vitest";
 import { eventAccounting, parseFuzzed, quiet, report } from "./helpers/fuzz.js";
 import { testFeed } from "./helpers/test-feeds.js";
@@ -140,9 +140,9 @@ function snapshotAccounting(feedId: string, payload: Buffer, count: number): str
 describe("JSON situation formats over random documents", () => {
   it(
     "read or count every record, and every draft seals",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
-      fc.assert(
+      await fc.assert(
         fc.property(fc.nat(), mutations({ max: 5 }), (pick, list) => {
           const { feed: feedId, path, records, doc } = documents[pick % documents.length]!;
           // Inside the records only: a broken envelope is an unreadable payload.

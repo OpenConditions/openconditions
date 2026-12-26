@@ -15,7 +15,7 @@ import {
   type ParseOutput,
   skippedRecords,
 } from "@openconditions/ingest-framework";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { expect } from "vitest";
 import { camerasDomain } from "../../domain.js";
 import { catalogFeed, parseContext } from "./cameras-feed.js";
@@ -84,11 +84,11 @@ function accounted(
 }
 
 /** Mutated copies of a JSON fixture through the real parser. */
-export function fuzzJson(
+export async function fuzzJson(
   c: FuzzCase<unknown>,
   options: JsonMutationOptions & { keepTypes?: boolean },
-): void {
-  fc.assert(
+): Promise<void> {
+  await fc.assert(
     fc.property(mutations({ keepTypes: options.keepTypes ?? false }), (list: Mutation[]) => {
       const { doc, applied } = mutateJson(c.base, list, options);
       const result = parsed(
@@ -114,8 +114,8 @@ export const childText = (element: string, name: string): string | undefined =>
   new RegExp(`<${name}(?:\\s[^>]*)?>([^<]*)</${name}>`).exec(element)?.[1];
 
 /** Mutated copies of an XML fixture through the real parser. */
-export function fuzzXml(c: FuzzCase<string>, options: XmlMutationOptions): void {
-  fc.assert(
+export async function fuzzXml(c: FuzzCase<string>, options: XmlMutationOptions): Promise<void> {
+  await fc.assert(
     fc.property(mutations(), (list: Mutation[]) => {
       const { xml, applied } = mutateXml(c.base, list, options);
       const result = parsed(c.feed, { ...c.others, [c.role]: [Buffer.from(xml)] }, applied);

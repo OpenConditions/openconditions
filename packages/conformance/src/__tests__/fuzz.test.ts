@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { XMLValidator } from "fast-xml-parser";
 import { describe, expect, it } from "vitest";
 import {
@@ -14,9 +14,9 @@ import {
 const DOC = { items: [{ id: "a", status: "OPEN", n: 3, ok: true, tags: ["x", "y"] }], total: 1 };
 
 describe("mutateJson", () => {
-  it("leaves the input alone and keeps to the places it is given", () => {
+  it("leaves the input alone and keeps to the places it is given", async () => {
     const before = JSON.stringify(DOC);
-    fc.assert(
+    await fc.assert(
       fc.property(mutations({ max: 6 }), (list) => {
         const { doc } = mutateJson(DOC, list, { within: (path) => path[0] === "items" });
         expect(JSON.stringify(DOC)).toBe(before);
@@ -66,8 +66,8 @@ describe("mutateJson", () => {
 describe("mutateXml", () => {
   const XML = `<?xml version="1.0" encoding="UTF-8"?><r xmlns="urn:x"><a lang="de">OPEN</a><b>2026-10-20T10:00:00Z</b><c>4.5</c></r>`;
 
-  it("always gives a well-formed document", () => {
-    fc.assert(
+  it("always gives a well-formed document", async () => {
+    await fc.assert(
       fc.property(mutations({ max: 6 }), (list) => {
         const { xml } = mutateXml(XML, list, { enumerations: [["OPEN", "CLOSED"]] });
         expect(XMLValidator.validate(xml)).toBe(true);

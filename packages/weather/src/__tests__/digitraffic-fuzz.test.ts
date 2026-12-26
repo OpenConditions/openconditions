@@ -17,7 +17,7 @@ import {
   type FeedPayloads,
   skippedRecords,
 } from "@openconditions/ingest-framework";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { beforeAll, describe, expect, test } from "vitest";
 import { weatherDomain } from "../domain.js";
 import { sealFailures } from "./helpers/seal.js";
@@ -121,10 +121,10 @@ describe("digitraffic-weather, mutated within the road OpenAPI's value lists", (
 
   test(
     "the station list",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
       const base = json(CAPTURE.sites);
-      fc.assert(
+      await fc.assert(
         fc.property(mutations(), (list) => {
           const { doc, applied } = mutateJson(base, list, { within: below("features"), enums });
           check(payloads("sites", [doc]), applied, stationsOf(doc));
@@ -137,12 +137,12 @@ describe("digitraffic-weather, mutated within the road OpenAPI's value lists", (
 
   test(
     "the details and the values",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
       const stations = stationsOf(json(CAPTURE.sites));
       const details = CAPTURE.details.map(json);
       const data = json(CAPTURE.status);
-      fc.assert(
+      await fc.assert(
         fc.property(mutations(), fc.nat(details.length - 1), (list, which) => {
           const { doc, applied } = mutateJson(details[which], list, {
             within: (p) => p.length > 0,
@@ -159,7 +159,7 @@ describe("digitraffic-weather, mutated within the road OpenAPI's value lists", (
         }),
         fuzzParameters(100),
       );
-      fc.assert(
+      await fc.assert(
         fc.property(mutations(), (list) => {
           const { doc, applied } = mutateJson(data, list, { within: below("stations"), enums });
           check(payloads("status", [doc]), applied, stations);

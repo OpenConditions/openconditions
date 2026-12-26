@@ -888,12 +888,12 @@ describe("readOutbox: the journal's epoch", () => {
 });
 
 /** Writes an own incident inside an open transaction, on a reserved connection. */
-async function writeIn(conn: postgres.ReservedSql, local: string): Promise<void> {
-  await writeRecordIn(conn, { draft: incidentDraft(local) }, writeCtx());
+async function writeIn(conn: postgres.ISql, local: string): Promise<void> {
+  await writeRecordIn(conn as postgres.TransactionSql, { draft: incidentDraft(local) }, writeCtx());
 }
 
 async function entryCursor(
-  conn: postgres.Sql,
+  conn: postgres.ISql,
   local: string,
 ): Promise<{ txid: string; seq: number }> {
   const [row] = await conn<{ txid: string; seq: string }[]>`

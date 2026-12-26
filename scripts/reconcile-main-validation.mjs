@@ -2,9 +2,12 @@ import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const workflowPath = ".github/workflows/ci.yml";
-const coverage = [
+export const coverage = [
   "validate CI source",
   "typecheck / test",
+  "test (1/3)",
+  "test (2/3)",
+  "test (3/3)",
   "python lint / test (openlr-resolver)",
   "interop (libtraff, python-tuf)",
   "production dependency audit",

@@ -138,7 +138,10 @@ function snapshot(repo, sha, dest, scratch) {
   ]);
   // Paths/modes were checked before extraction: Git cannot contribute link or
   // traversal entries. All output is confined to this private temporary root.
-  command(repo, "tar", ["-xf", tar, "-C", dest]);
+  // -m stamps files with the extraction time. The archive carries the commit's
+  // whole-second time, and BuildKit keeps the file from an earlier context with
+  // the same folder name when size and modification time both match.
+  command(repo, "tar", ["-xmf", tar, "-C", dest]);
   for (const entry of tree) {
     const path = join(dest, entry.path);
     const { bytes } = regular(path);
@@ -152,7 +155,7 @@ function snapshot(repo, sha, dest, scratch) {
 }
 const PRODUCER_SCRIPT = "scripts/qualify-container-images.py";
 const PRODUCER_HELPER_DIR = "scripts/lib/container_images";
-const PRODUCER_MANIFEST_SHA256 = "23318ca6591f918e020ca5ef77309d6689b47d45769bd8a9a6020508f8fb33a6";
+const PRODUCER_MANIFEST_SHA256 = "1c4a157324959ab98fd00250b1b6f34a1143304eaf90e7f5183c0d55eeb57d36";
 
 function regularDirInventory(root, dirPrefix, { allowMissing = false } = {}) {
   const safePrefix = safePath(dirPrefix);

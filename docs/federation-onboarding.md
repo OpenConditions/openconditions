@@ -117,7 +117,7 @@ What TUF gives the registry:
   Both directions cover a valid release, a 2-of-3 threshold met and missed, root
   rotation with and without the old root's signatures, expiry, snapshot and
   target tampering, and rollback against a retained cache. Run it locally with
-  Python 3.14 after `pnpm build`.
+  Python 3.15 after `pnpm build`.
 
 ### Honesty about what secures what
 

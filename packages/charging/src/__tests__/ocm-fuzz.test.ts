@@ -59,16 +59,19 @@ describe("Open Charge Map", () => {
   for (const keepTypes of [true, false]) {
     test(
       `POIs, ${keepTypes ? "schema-shaped" : "with values of the wrong type"}`,
-      ({ skip }) => {
+      async ({ skip }) => {
         if (unavailable) skip(unavailable);
         // Below each POI: the answer stays a list of objects.
-        fuzzJson(POIS, { enums, keepTypes, within: (path) => path.length > 1, runs: 150 }, (pois) =>
-          parseProblems(parseFeed("ocm-charging", { main: [json(pois)] }), {
-            expected: distinct(pois as unknown[], (p: Rec) =>
-              typeof p["ID"] === "number" && published(p) ? p["ID"] : undefined,
-            ),
-            produced: providerIds,
-          }),
+        await fuzzJson(
+          POIS,
+          { enums, keepTypes, within: (path) => path.length > 1, runs: 150 },
+          (pois) =>
+            parseProblems(parseFeed("ocm-charging", { main: [json(pois)] }), {
+              expected: distinct(pois as unknown[], (p: Rec) =>
+                typeof p["ID"] === "number" && published(p) ? p["ID"] : undefined,
+              ),
+              produced: providerIds,
+            }),
         );
       },
       fuzzTimeout(5_000),

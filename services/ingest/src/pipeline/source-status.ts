@@ -147,7 +147,7 @@ export async function upsertSourceStatus(
   const durationMs = update.durationMs == null ? null : Math.max(0, Math.round(update.durationMs));
   const p = update.partitions;
 
-  const hashes = update.payloadHashes ? sql.array([...update.payloadHashes]) : null;
+  const hashes = update.payloadHashes ? [...update.payloadHashes] : null;
   if (update.attemptId !== undefined) {
     // The attempt was opened when the poll began; close it with what happened.
     // It finishes now, not when its transaction began: a publication's

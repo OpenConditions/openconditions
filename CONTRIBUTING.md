@@ -35,8 +35,8 @@ For on-demand research into additional public catalog listings, use the [catalog
 
 Requirements:
 
-- Node 24+ (`.nvmrc` is authoritative)
-- pnpm 11+ (the version is pinned in `package.json` `packageManager`)
+- Node 26 (`.nvmrc` is authoritative)
+- pnpm 12 (the version is pinned in `package.json` `packageManager`)
 - Docker if you want to run the testcontainers-based suites or PostGIS locally
 - Python 3.12+ only if you work on the OpenLR resolver
 
@@ -68,7 +68,7 @@ TypeScript / Node:
 ```bash
 pnpm lint        # Biome + the import-boundary gate
 pnpm check:policy # egress HTTP, code hygiene, declared imports, integration strings, dead files & Knip
-pnpm typecheck   # tsc across the workspace (turbo)
+pnpm typecheck   # TypeScript 7 across the workspace (turbo)
 pnpm check-credentials
 pnpm check:migrations # migrations match the schema code (on a committed tree)
 pnpm check:model
@@ -99,12 +99,12 @@ OPENLR_POSTGIS_TESTS=required python -m pytest
 ```
 
 This matches CI and requires Docker plus the resolver's locked development dependencies.
-PostGIS tests use their own disposable PostgreSQL 16 server, never an operator database.
+PostGIS tests use their own disposable PostgreSQL 19 server, never an operator database.
 Local `python -m pytest` defaults to optional database availability; missing Docker or
 Testcontainers skips the database cases. Required mode fails if those cases are skipped
 or omitted. Use optional mode for focused non-database tests; unknown mode values fail.
 
-Independent implementations (CI's `interop` job; JDK 17+, Python 3.14 and network
+Independent implementations (CI's `interop` job; JDK 17+, Python 3.15 and network
 access, after `pnpm build`):
 
 ```bash
@@ -157,10 +157,12 @@ CI re-runs lint, typecheck, the full suite, the Python lint/tests, and both
 production dependency audits on every push and PR. The audits also run weekly
 so newly published advisories fail without waiting for a source change.
 
+The unit and integration tests run in three parallel jobs, `test (1/3)` to `test (3/3)`. Vitest gives each test file to one of them. To repeat one part locally, run `pnpm test --project unit --project integration --shard=1/3`. The `typecheck / test` job runs the static checks and the packed package tests.
+
 ### Main validation and required checks
 
 CI reports `required CI` after checking every applicable outcome: source
-validation, TypeScript, Python, independent interop, production audits and container image qualification. A
+validation, TypeScript, the split tests, Python, independent interop, production audits and container image qualification. A
 failed, cancelled, missing or unexpectedly skipped job fails the aggregate.
 The weekly CI schedule intentionally runs only the production audit and source
 validation; its skipped ordinary jobs are allowed only on that event.
@@ -208,21 +210,22 @@ coverage until that migration is read back.
 Tests run from one root `vitest.config.ts`, with `unit`, `integration` and `packed` projects covering packages, services and scripts. The OpenMapX integrations in `integrations/` have their own Vitest configuration and run with `pnpm integrations:check` (see the quality bar). The packed-package process tests run after integration, with one worker, so their external installs and compilers do not overlap the application suites. They remain part of `pnpm test`; use `pnpm exec vitest run --project packed` for a focused run. The
 integration project runs after the unit project, two files at a time, against
 one PostGIS container its global setup starts and migrates as a template
-(`OC_TEST_POSTGIS_PROFILE=pg16|pg18` picks the server, PG16 by default). Dedicated
+(`OC_TEST_POSTGIS_PROFILE=pg16|pg18|pg19` picks the server, PG19 by default). Dedicated
 federation/storage servers and the disposable restriction smoke honor the same
 profile while keeping their own containers and transaction horizons. Each checks
 and logs its physical server major before migrations; an invalid profile fails
 before container startup. The opt-in public-stream benchmark keeps its PG16
 baseline, and the opt-in client-attribution experiment deliberately uses PG18.
-Explicit PG18 runs qualify that cohort only; ordinary CI and the support policy
-remain unchanged. Run
-from the repo root:
+CI runs PG19, the server OpenMapX installs. Before you use SQL that depends on
+the server version, also run the tests on PG18 for OpenMapX installations that
+have not upgraded, and on PG16 for other operators' databases. The PG16 image
+runs on amd64 only. Run from the repo root:
 
 ```bash
 pnpm test                                  # build, then both projects
 pnpm test:unit                             # build, then tests without Docker
 pnpm test:integration                      # build, then disposable database tests
-OC_TEST_POSTGIS_PROFILE=pg18 pnpm test:integration # explicit PG18 cohort
+OC_TEST_POSTGIS_PROFILE=pg18 pnpm test:integration # the same on PG18
 pnpm exec vitest run --project unit packages/core # targeted run after building
 pnpm test:coverage                         # V8 coverage report (written to coverage/)
 ```

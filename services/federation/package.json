@@ -22,16 +22,17 @@
     "@openconditions/model-registry": "workspace:*",
     "@openconditions/publishers": "workspace:*",
     "@openconditions/storage": "workspace:*",
-    "fastify": "^5.12.7",
-    "postgres": "^3.4.9"
+    "fastify": "^5.12.10",
+    "postgres": "^4.3.0"
   },
   "devDependencies": {
     "@openconditions/test-database": "workspace:*",
-    "@types/node": "^26.6.6",
-    "testcontainers": "^12.2.1",
+    "@types/node": "^26.6.12",
+    "@typescript/native": "npm:typescript@^7.1.2",
+    "testcontainers": "^12.2.3",
     "tsup": "^9.0.0",
-    "tsx": "^4.23.15",
-    "typescript": "^6.0.3",
-    "vitest": "^5.0.5"
+    "tsx": "^4.23.16",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vitest": "^5.1.2"
   }
 }

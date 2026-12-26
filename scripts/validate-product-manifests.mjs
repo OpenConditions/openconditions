@@ -106,9 +106,9 @@ export function consumerPackageManager(cwd, env) {
     throw Error("Resolve installed pinned pnpm from the trusted root before contract validation");
   const manager = realpathSync(selected.stdout.trim());
   const version = run(manager, ["--version"], cwd, env);
-  if (version.status !== 0 || version.stdout.trim() !== "12.16.1")
+  if (version.status !== 0 || version.stdout.trim() !== "12.30.1")
     throw Error(
-      "Pinned pnpm must run directly in the isolated consumer (12.16.1 required): " +
+      "Pinned pnpm must run directly in the isolated consumer (12.30.1 required): " +
         version.stdout +
         version.stderr,
     );

@@ -103,7 +103,7 @@ function reports(image = "contributions-api") {
     identity,
     passed: true,
     health: "healthy",
-    physicalPostGIS: "160004|3.4.3",
+    physicalPostGIS: "190000|3.7.0",
     dockerRuntimeImageId: identity.configDigest,
     checks:
       image === "openlr-resolver"
@@ -168,7 +168,7 @@ function reports(image = "contributions-api") {
       bomFormat: "CycloneDX",
       components: [{ name: "fixture" }],
       metadata: {
-        tools: { components: [{ name: "trivy", version: "0.76.1" }] },
+        tools: { components: [{ name: "trivy", version: "0.77.0" }] },
         component: {
           properties: [{ name: "aquasecurity:trivy:ImageID", value: identity.configDigest }],
         },

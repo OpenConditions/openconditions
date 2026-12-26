@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { freemem, loadavg, totalmem } from "node:os";
 import { performance } from "node:perf_hooks";
 import { sealRecord, sha256Hex } from "@openconditions/model";
+import { POSTGIS_IMAGES, postgisProfile, runsProfile } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { reconcileFederation } from "../federation-reconcile.js";
@@ -25,7 +26,7 @@ type Mode = "expression" | "generated";
 const NOW = "2026-10-01T10:00:05.000Z";
 const LATER = "2026-10-01T10:01:05.000Z";
 const INSTANCE = "test.local";
-const PROFILE = process.env["OC_TEST_POSTGIS_PROFILE"] ?? "pg16";
+const PROFILE = postgisProfile();
 const RUN_BENCHMARK = process.env["OC_RUN_EXTERNAL_ID_BENCHMARK"] === "1";
 const GENERATED_INDEX = "feature_external_ids_idx_generated_probe";
 const BENEFIT_BUDGET = {
@@ -36,10 +37,7 @@ const BENEFIT_BUDGET = {
   timingDecision: "variance analysis required; host contention may make timing INCONCLUSIVE",
   migrationDecision: "DEFER: no representative restore or approved availability budget",
 };
-const EXPECTED_IMAGE =
-  PROFILE === "pg18"
-    ? "ghcr.io/baosystems/postgis:18-3.6@sha256:4117c8beae9081e76a23a1577c64d05260a61fb0a3c212f37596054ef4c190d8"
-    : "postgis/postgis:16-3.4";
+const EXPECTED_IMAGE = POSTGIS_IMAGES[PROFILE];
 
 let db: Awaited<ReturnType<typeof createDedicatedTestDatabase>>;
 let sql: postgres.Sql;
@@ -417,9 +415,7 @@ function assertFirstRegisterSemantics(
 describe("external-ID generated representation experiment", () => {
   it("runs the selected physical PostgreSQL version", async () => {
     const [versionRow] = await sql`SHOW server_version_num`;
-    expect(Math.floor(Number(versionRow?.["server_version_num"]) / 10000)).toBe(
-      PROFILE === "pg18" ? 18 : 16,
-    );
+    expect(runsProfile(versionRow?.["server_version_num"], PROFILE)).toBe(true);
     console.info(
       "external-ID profile",
       JSON.stringify({ profile: PROFILE, image: EXPECTED_IMAGE, version }),

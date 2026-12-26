@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 #
 # OpenConditions contributions-api service image.
 #
@@ -16,11 +16,15 @@
 # dist/drizzle, so only fastify, postgres and @cloudflare/privacypass-ts remain
 # as external runtime dependencies.
 
-FROM node:24.24.0-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS base
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS base
 # Read the pnpm version from the repo root package.json so lockfile resolution
 # stays reproducible across local and CI Docker builds.
 COPY package.json /tmp/package.json
-RUN corepack enable && corepack prepare $(node -e "console.log(require('/tmp/package.json').packageManager)") --activate
+# Node images no longer bundle Corepack.
+RUN npm install --global corepack@0.37.0 \
+    && corepack enable \
+    && corepack prepare "$(node -e "console.log(require('/tmp/package.json').packageManager)")" --activate \
+    && pnpm --version
 ENV HUSKY=0
 
 # Production runtime dependencies only (fastify, postgres, @cloudflare/privacypass-ts
@@ -28,7 +32,6 @@ ENV HUSKY=0
 FROM base AS prod-deps
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY patches/ patches/
 COPY packages/core/package.json packages/core/
 COPY packages/contrib-core/package.json packages/contrib-core/
 COPY packages/datex2/package.json packages/datex2/
@@ -68,7 +71,6 @@ RUN pnpm install --filter @openconditions/contributions-api... --frozen-lockfile
 FROM base AS builder
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
-COPY patches/ patches/
 COPY packages/core/package.json packages/core/
 COPY packages/contrib-core/package.json packages/contrib-core/
 COPY packages/datex2/package.json packages/datex2/
@@ -141,7 +143,7 @@ COPY services/contributions-api/ services/contributions-api/
 RUN pnpm --filter @openconditions/contributions-api... build
 
 # Production image.
-FROM node:24.24.0-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS runner
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runner
 WORKDIR /app
 
 # Apply Alpine security fixes that landed after the immutable base was published.

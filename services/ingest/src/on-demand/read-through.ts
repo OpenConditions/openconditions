@@ -17,11 +17,7 @@ type BBox = [number, number, number, number];
 
 /** Why an on-demand source did not answer a read in full. */
 type OnDemandShortfall =
-  | "too_many_cells"
-  | "limited"
-  | "failed"
-  | "deadline"
-  | "missing_configuration";
+  "too_many_cells" | "limited" | "failed" | "deadline" | "missing_configuration";
 
 /** Which on-demand sources a read's area was complete for. */
 export interface OnDemandCoverage {

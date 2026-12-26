@@ -27,12 +27,7 @@ export type Confidence = "observed" | "likely" | "possible" | "unknown";
  * `*_unknown` values mark an open-ended or missing extent boundary.
  */
 export type Fuzziness =
-  | "exact"
-  | "low_res"
-  | "medium_res"
-  | "end_unknown"
-  | "start_unknown"
-  | "extent_unknown";
+  "exact" | "low_res" | "medium_res" | "end_unknown" | "start_unknown" | "extent_unknown";
 
 /**
  * The privacy tier a record was produced under. Governs how it may be
@@ -40,11 +35,7 @@ export type Fuzziness =
  * intentionally NOT part of this enum — a defaulting seam assigns a real class.)
  */
 export type PrivacyClass =
-  | "authoritative"
-  | "aggregate"
-  | "k_anon"
-  | "dp_noised"
-  | "crowd_pseudonym";
+  "authoritative" | "aggregate" | "k_anon" | "dp_noised" | "crowd_pseudonym";
 
 /** Outcome of binding an event to the directed segment spine (derived, never parser-supplied). */
 export const BINDING_STATUSES = [

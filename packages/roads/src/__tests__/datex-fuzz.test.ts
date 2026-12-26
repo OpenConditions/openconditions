@@ -10,7 +10,7 @@ import {
 } from "@openconditions/conformance";
 import { DATEX2_V2 } from "@openconditions/conformance/standards/datex2-v2";
 import { DATEX2_V3 } from "@openconditions/conformance/standards/datex2-v3";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { beforeAll, describe, expect, it } from "vitest";
 import { eventAccounting, parseFuzzed, quiet, report } from "./helpers/fuzz.js";
 import { testFeed } from "./helpers/test-feeds.js";
@@ -76,9 +76,9 @@ function distinctRecords(xml: string): number {
 describe("DATEX II parser over random situation publications", () => {
   it(
     "reads or counts every situation record, and every draft seals",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
-      fc.assert(
+      await fc.assert(
         fc.property(fc.nat(), mutations({ max: 5 }), (pick, list) => {
           const { feed: feedId, path, xml } = documents[pick % documents.length]!;
           const { xml: mutated, applied } = mutateXml(xml, list, {
@@ -107,9 +107,9 @@ describe("DATEX II parser over random situation publications", () => {
 
   it(
     "accounts for every record of a complete snapshot, or refuses it",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
-      fc.assert(
+      await fc.assert(
         fc.property(fc.nat(), mutations({ max: 3 }), (pick, list) => {
           const { feed: feedId, path, xml } = documents[pick % documents.length]!;
           const { xml: mutated, applied } = mutateXml(xml, list, {
