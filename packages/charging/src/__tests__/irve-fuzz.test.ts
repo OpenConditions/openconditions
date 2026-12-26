@@ -85,10 +85,10 @@ describe("IRVE", () => {
 
   test(
     "the static consolidation",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
       const status = [fixture("irve-dynamic.csv")];
-      fuzzJson(STATIC.rows, { within: cells, enums: staticEnums, runs: 200 }, (rows) =>
+      await fuzzJson(STATIC.rows, { within: cells, enums: staticEnums, runs: 200 }, (rows) =>
         parseProblems(parseFeed(FEED, { main: [csv(STATIC.header, rows as unknown[])], status }), {
           expected: distinct(
             rows as unknown[],
@@ -103,10 +103,10 @@ describe("IRVE", () => {
 
   test(
     "the dynamic consolidation",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
       const main = [fixture("irve-static.csv")];
-      fuzzJson(DYNAMIC.rows, { within: cells, enums: dynamicEnums, runs: 100 }, (rows) =>
+      await fuzzJson(DYNAMIC.rows, { within: cells, enums: dynamicEnums, runs: 100 }, (rows) =>
         parseProblems(parseFeed(FEED, { main, status: [csv(DYNAMIC.header, rows as unknown[])] })),
       );
     },

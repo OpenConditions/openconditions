@@ -250,7 +250,7 @@ export async function seedHourly(
     INSERT INTO conditions.observation_rollup_hourly
       (series_id, hour_utc, sample_count, bins, counts, min, max, mean, contributor_receipt_ids, lineage_complete)
     VALUES (${seriesId}, ${hour instanceof Date ? hour.toISOString() : hour}, ${total},
-      ${sql.array(bins as number[])}::smallint[], ${sql.array(counts as number[])}::int[],
+      ${bins as number[]}::smallint[], ${counts as number[]}::int[],
       ${Math.min(...bins) * 2}, ${Math.max(...bins) * 2 + 2}, ${mean}, ${receiptIds}::text[], ${receiptIds !== null})
     ON CONFLICT (series_id, hour_utc) DO UPDATE SET
       sample_count = excluded.sample_count, bins = excluded.bins, counts = excluded.counts,

@@ -66,9 +66,9 @@ describe("OCPI locations and tariffs", () => {
   for (const keepTypes of [true, false]) {
     test(
       `NDW locations, ${keepTypes ? "schema-shaped" : "with values of the wrong type"}`,
-      ({ skip }) => {
+      async ({ skip }) => {
         if (unavailable) skip(unavailable);
-        fuzzJson(LOCATIONS, { enums, keepTypes, runs: 150 }, (locations) =>
+        await fuzzJson(LOCATIONS, { enums, keepTypes, runs: 150 }, (locations) =>
           parseProblems(parseFeed("nl-ndw-charging", { main: [json(locations)], tariffs }), {
             expected: publishedLocations(locations as unknown[]),
             produced: providerIds,
@@ -81,10 +81,10 @@ describe("OCPI locations and tariffs", () => {
 
   test(
     "NDW tariffs",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
       const main = [ocpiFixture("ndw-locations.json")];
-      fuzzJson(read("ndw-tariffs.json"), { enums, runs: 150 }, (list) =>
+      await fuzzJson(read("ndw-tariffs.json"), { enums, runs: 150 }, (list) =>
         parseProblems(parseFeed("nl-ndw-charging", { main, tariffs: [json(list)] })),
       );
     },
@@ -93,7 +93,7 @@ describe("OCPI locations and tariffs", () => {
 
   test(
     "OCPDB locations with their tariffs, associations and sources",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
       const rest = {
         tariffs: [ocpiFixture("ocpdb-tariffs.json")],
@@ -101,7 +101,7 @@ describe("OCPI locations and tariffs", () => {
         sources: [ocpiFixture("ocpdb-sources.json")],
       };
       // The page envelope stays as it is: only its records change.
-      fuzzJson(
+      await fuzzJson(
         read("ocpdb-locations.json"),
         { enums, within: (path) => path.length > 2, runs: 100 },
         (page) =>
@@ -121,9 +121,9 @@ describe("Digitraffic's OCPI as GeoJSON", () => {
 
   test(
     "locations",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
-      fuzzJson(
+      await fuzzJson(
         read("digitraffic-locations.json"),
         { enums, within: inList("features"), runs: 150 },
         (doc) =>
@@ -145,9 +145,9 @@ describe("Digitraffic's OCPI as GeoJSON", () => {
 
   test(
     "statuses and tariffs",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
-      fuzzJson(
+      await fuzzJson(
         read("digitraffic-statuses.json"),
         { enums, within: inList("statuses"), runs: 100 },
         (doc) =>
@@ -155,7 +155,7 @@ describe("Digitraffic's OCPI as GeoJSON", () => {
             parseFeed("fi-digitraffic-charging", { main, status: [json(doc)], tariffs }),
           ),
       );
-      fuzzJson(
+      await fuzzJson(
         read("digitraffic-tariffs.json"),
         { enums, within: inList("tariffs"), runs: 100 },
         (doc) =>

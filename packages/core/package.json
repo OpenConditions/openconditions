@@ -45,13 +45,13 @@
     "drizzle-kit": "^0.31.11",
     "tsup": "^9.0.0",
     "typescript": "^6.0.3",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@openconditions/model": "workspace:*",
     "@photostructure/tz-lookup": "^11.8.0",
     "drizzle-orm": "^0.45.4",
-    "postgres": "^3.4.9"
+    "postgres": "^4.3.0"
   },
   "private": true
 }

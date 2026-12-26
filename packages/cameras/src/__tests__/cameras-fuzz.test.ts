@@ -60,9 +60,9 @@ describe("Digitraffic weather cameras, mutated within the road OpenAPI's value l
 
   test(
     "the station list",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
-      fuzzJson(
+      await fuzzJson(
         {
           feed: "fi-digitraffic-cameras",
           role: "sites",
@@ -78,7 +78,7 @@ describe("Digitraffic weather cameras, mutated within the road OpenAPI's value l
 
   test(
     "a station's details and the image times",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
       const sites = json("fi-digitraffic-stations.json");
       const stations = listAt(sites, ["features"]).map((f) => idOf(at(f, "properties.id")));
@@ -92,7 +92,7 @@ describe("Digitraffic weather cameras, mutated within the road OpenAPI's value l
         ],
         ["status", json("fi-digitraffic-data.json"), { ...list, details: details.details }],
       ] as const) {
-        fuzzJson(
+        await fuzzJson(
           {
             feed: "fi-digitraffic-cameras",
             role,
@@ -136,9 +136,9 @@ describe("DGT's DATEX II device publication, mutated within the schemas' enumera
 
   test(
     "devices",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
-      fuzzXml(
+      await fuzzXml(
         {
           feed: "es-dgt-cameras",
           role: "main",
@@ -225,8 +225,8 @@ describe("camera formats without a pinned schema, mutated from their captures", 
 
   test.each(cases)(
     "%s",
-    (_name, feed, file, list, id) => {
-      fuzzJson(
+    async (_name, feed, file, list, id) => {
+      await fuzzJson(
         {
           feed,
           role: "main",
@@ -245,8 +245,8 @@ describe("camera formats without a pinned schema, mutated from their captures", 
 
   test(
     "hk-td",
-    () => {
-      fuzzXml(
+    async () => {
+      await fuzzXml(
         {
           feed: "hk-td-cameras",
           role: "main",
@@ -262,8 +262,8 @@ describe("camera formats without a pinned schema, mutated from their captures", 
 
   test(
     "cars-cctv",
-    () => {
-      fuzzXml(
+    async () => {
+      await fuzzXml(
         {
           feed: "us-ny-511-cameras",
           role: "main",

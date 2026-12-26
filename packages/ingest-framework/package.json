@@ -29,18 +29,18 @@
   "dependencies": {
     "@openconditions/core": "workspace:*",
     "@openconditions/model": "workspace:*",
-    "fast-xml-parser": "^5.12.0",
-    "impit": "^0.14.7",
+    "fast-xml-parser": "^5.12.1",
+    "impit": "^0.14.10",
     "jsonc-parser": "^3.3.1",
-    "proj4": "^2.22.0",
-    "undici": "^8.12.3",
+    "proj4": "^2.23.0",
+    "undici": "^8.14.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/geojson": "^7946.0.16",
     "tsup": "^9.0.0",
     "typescript": "^6.0.3",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "private": true
 }

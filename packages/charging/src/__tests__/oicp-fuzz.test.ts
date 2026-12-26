@@ -58,10 +58,10 @@ describe("OICP 2.3", () => {
   for (const keepTypes of [true, false]) {
     test(
       `EVSE data, ${keepTypes ? "schema-shaped" : "with values of the wrong type"}`,
-      ({ skip }) => {
+      async ({ skip }) => {
         if (unavailable) skip(unavailable);
         const status = [fixture("oicp-status.json")];
-        fuzzJson(DATA, { enums, keepTypes, within: inRecords, runs: 150 }, (doc) =>
+        await fuzzJson(DATA, { enums, keepTypes, within: inRecords, runs: 150 }, (doc) =>
           parseProblems(parseFeed(FEED, { main: [json(doc)], status }), {
             expected: evseIds(doc as Rec),
             produced: evseComponents,
@@ -74,10 +74,10 @@ describe("OICP 2.3", () => {
 
   test(
     "EVSE status",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
       const main = [fixture("oicp-data.json")];
-      fuzzJson(STATUS, { enums, within: inRecords, runs: 100 }, (doc) =>
+      await fuzzJson(STATUS, { enums, within: inRecords, runs: 100 }, (doc) =>
         parseProblems(parseFeed(FEED, { main, status: [json(doc)] })),
       );
     },

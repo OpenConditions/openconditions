@@ -12,7 +12,7 @@ import {
 } from "@openconditions/conformance";
 import { CAP_V1_2 } from "@openconditions/conformance/standards/cap-v1.2";
 import { NWS_API } from "@openconditions/conformance/standards/nws-api";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { HazardsCatalogFeed } from "../feed-schema.js";
 import { capSchema } from "./helpers/cap-xsd.js";
@@ -145,13 +145,13 @@ describe("hazards formats over mutated captures", () => {
   it.for(JSON_CASES)(
     "$name: never fails, seals every draft and accounts for every record",
     { timeout: fuzzTimeout(15_000) },
-    ({ format, feed, fetchedAt, payloads, records, accounting }, { skip }) => {
+    async ({ format, feed, fetchedAt, payloads, records, accounting }, { skip }) => {
       if (unavailable) skip(unavailable);
       const docs = Object.fromEntries(
         Object.entries(payloads).map(([role, files]) => [role, files.map(json)]),
       );
       const role = Object.keys(payloads)[0]!;
-      fc.assert(
+      await fc.assert(
         fc.property(fc.nat(), mutations({ max: 5 }), (pick, list: Mutation[]) => {
           const which = pick % docs[role]!.length;
           const mutated = mutateJson(docs[role]![which], list, { within: below(records), enums });
@@ -192,11 +192,11 @@ describe("hazards formats over mutated captures", () => {
   ])(
     "CAP 1.2 ($name): never fails, seals every draft and accounts for every message",
     { timeout: fuzzTimeout(15_000) },
-    ({ feed, fetchedAt, files, areas }, { skip }) => {
+    async ({ feed, fetchedAt, files, areas }, { skip }) => {
       if (unavailable) skip(unavailable);
       const texts = files.map((f) => feeds.fixture(f).toString("utf8"));
       const shapes = areas.map(feeds.fixture);
-      fc.assert(
+      await fc.assert(
         fc.property(fc.nat(), mutations({ max: 5 }), (pick, list) => {
           const which = pick % texts.length;
           // The other messages stay as captured, so the parse always has one that reads.
@@ -210,11 +210,11 @@ describe("hazards formats over mutated captures", () => {
     },
   );
 
-  it("GDACS: never fails and seals every draft", ({ skip }) => {
+  it("GDACS: never fails and seals every draft", async ({ skip }) => {
     if (unavailable) skip(unavailable);
     const rss = feeds.fixture("gdacs-rss.xml").toString("utf8");
     const cap = feeds.fixture("gdacs-cap.xml").toString("utf8");
-    fc.assert(
+    await fc.assert(
       fc.property(fc.boolean(), mutations({ max: 5 }), (inRss, list) => {
         const { xml, applied } = mutateXml(inRss ? rss : cap, list, {
           enumerations: capValues,
@@ -255,7 +255,7 @@ describe("hazards formats over mutated captures", () => {
   ])(
     "$name: never fails and seals every reading",
     { timeout: fuzzTimeout(15_000) },
-    ({ format, feed, fetchedAt, role, files, extra }) => {
+    async ({ format, feed, fetchedAt, role, files, extra }) => {
       const tables = files.map((f) =>
         feeds
           .fixture(f)
@@ -267,7 +267,7 @@ describe("hazards formats over mutated captures", () => {
         rows
           .map((row) => row.map((c) => (typeof c === "string" ? c : JSON.stringify(c))).join(","))
           .join("\n");
-      fc.assert(
+      await fc.assert(
         fc.property(fc.nat(), mutations({ keepTypes: true, max: 5 }), (pick, list) => {
           const which = pick % tables.length;
           const table = tables[which]!;

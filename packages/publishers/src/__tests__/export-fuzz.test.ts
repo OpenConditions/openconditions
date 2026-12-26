@@ -15,7 +15,7 @@ import {
   MESSAGE_CONTAINER_SCHEMA,
 } from "@openconditions/conformance/standards/datex2-v3";
 import { GEOJSON } from "@openconditions/conformance/standards/geojson";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { parquetReadObjects } from "hyparquet";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -92,7 +92,7 @@ describe("situationsToDatex over random situations", () => {
     async ({ skip }) => {
       if (unavailable) skip(unavailable);
       await fc.assert(
-        fc.asyncProperty(batch, async (situations) => {
+        fc.property(batch, async (situations) => {
           const xml = situationsToDatex(situations, AT, INFO, "de");
           expect(xmlProblems(xml)).toEqual([]);
           expect(await xsdErrors(xml, schemas, MESSAGE_CONTAINER_SCHEMA, "fuzz.xml")).toEqual([]);
@@ -119,7 +119,7 @@ describe("situationsToCifs over random situations", () => {
     async ({ skip }) => {
       if (unavailable) skip(unavailable);
       await fc.assert(
-        fc.asyncProperty(batch, async (situations) => {
+        fc.property(batch, async (situations) => {
           const diagnostics: ExportDiagnostic[] = [];
           const xml = situationsToCifsXml(situations, AT, INFO, (d) => diagnostics.push(d));
           const json = situationsToCifsJson(situations, AT, INFO);
@@ -185,8 +185,8 @@ function traffProblems(xml: string): string[] {
 describe("situationsToTraff over random situations", () => {
   it(
     "writes well-formed XML whose times, coordinates and quantifiers TraFF can read",
-    () => {
-      fc.assert(
+    async () => {
+      await fc.assert(
         fc.property(batch, (situations) => {
           const diagnostics: ExportDiagnostic[] = [];
           const xml = situationsToTraff(registry, situations, AT, (d) => diagnostics.push(d));
@@ -221,10 +221,10 @@ describe("GeoJSON emitters over random situations", () => {
 
   it(
     "write valid RFC 7946 collections that survive JSON",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
       const valid = validators!.get("FeatureCollection")!;
-      fc.assert(
+      await fc.assert(
         fc.property(batch, (situations) => {
           for (const doc of [
             situationsToGeoJSON(situations, INFO, { at: AT }),
@@ -251,9 +251,9 @@ describe("GeoJSON emitters over random situations", () => {
 describe("routing emitters over the effects of random situations", () => {
   it(
     "list bound effects with valid spans and turn them into Valhalla exclusions",
-    () => {
+    async () => {
       const rows = fc.tuple(batch, fc.array(wayGeometry, { minLength: 1, maxLength: 3 }));
-      fc.assert(
+      await fc.assert(
         fc.property(rows, ([situations, geometries]) => {
           const bound = situations.flatMap((s) =>
             (s["effects"] as Rec[]).map((effect) =>
@@ -294,8 +294,8 @@ describe("routing emitters over the effects of random situations", () => {
 describe("stream and archive emitters over random situations", () => {
   it(
     "frame each record as one Server-Sent Event and diff the set by id",
-    () => {
-      fc.assert(
+    async () => {
+      await fc.assert(
         fc.property(batch, (situations) => {
           const { changed, removed, next } = diffRecords(new Map(), situations);
           expect(changed).toHaveLength(situations.length);
@@ -323,7 +323,7 @@ describe("stream and archive emitters over random situations", () => {
     "write a GeoParquet archive that reads back to the published records",
     async () => {
       await fc.assert(
-        fc.asyncProperty(batch, async (situations) => {
+        fc.property(batch, async (situations) => {
           const records = situations as unknown as ArchivableRecord[];
           const buffer = recordArchiveBuffer("situation", records, NOW);
           const file = buffer.buffer.slice(
