@@ -1,7 +1,7 @@
 import { productionRegistry } from "@openconditions/model-registry";
 import { TRAFF } from "@openconditions/model-roads";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { validateXML } from "xmllint-wasm";
 import { situationsToTraff, traffEventsOf } from "../situation-traff.js";
 
@@ -212,6 +212,7 @@ describe("traffEventsOf", () => {
   });
 
   it("preserves queue length and distinct delay durations without summing them", () => {
+    const diagnostics: string[] = [];
     const s = situation({
       effects: [
         effect("a", "delay", {
@@ -219,13 +220,19 @@ describe("traffEventsOf", () => {
           queueLength: { value: 2400, unit: "m" },
         }),
         effect("b", "delay", { delay: { value: 1200, unit: "s" } }),
+        effect("rounded", "delay", {
+          delay: { value: 601, unit: "s" },
+          queueLength: { value: 2400, unit: "m" },
+        }),
         effect("duplicate", "delay", { delay: { value: 1200, unit: "s" } }),
       ],
     });
-    expect(traffEventsOf(registry, s, AT).filter((e) => e.type === "DELAY_DELAY")).toEqual([
+    const events = traffEventsOf(registry, s, AT, (d) => diagnostics.push(d.path));
+    expect(events.filter((e) => e.type === "DELAY_DELAY")).toEqual([
       { cls: "DELAY", type: "DELAY_DELAY", quantifiers: { length: 2400, q_duration: "0:10" } },
       { cls: "DELAY", type: "DELAY_DELAY", quantifiers: { q_duration: "0:20" } },
     ]);
+    expect(diagnostics).toEqual(["/effects/2/delay"]);
   });
 
   it("tells a delay without a length by its description, and reports what TraFF cannot say", () => {
@@ -408,6 +415,35 @@ describe("situationsToTraff — effects with their own place", () => {
 });
 
 describe("situationsToTraff", () => {
+  it("avoids pairwise serialization and date parsing in dense situations", () => {
+    const count = 64;
+    const delays = Array.from({ length: count }, (_, i) =>
+      effect(`delay-${i}`, "delay", { queueLength: { value: i + 1, unit: "m" } }),
+    );
+    const windows = Array.from({ length: count }, (_, i) =>
+      effect(`closure-${i}`, "closure", {
+        scope: "road",
+        validity: { status: "active", start: new Date(+AT + i * 1000).toISOString() },
+      }),
+    );
+    const input = [situation({ effects: [...delays, ...windows] })];
+    const stringify = vi.spyOn(JSON, "stringify");
+    const parse = vi.spyOn(Date, "parse");
+    try {
+      const xml = situationsToTraff(registry, input, AT);
+      const serializations = stringify.mock.calls.length;
+      const parses = parse.mock.calls.length;
+      expect(xml.match(/<message /g)).toHaveLength(count + 1);
+      expect(xml.match(/<event /g)).toHaveLength(2 * count + 1);
+      // Allow for projection, conflict checks and XML formatting, but not a full rescan.
+      expect.soft(serializations).toBeLessThan(10 * count);
+      expect.soft(parses).toBeLessThan(50 * count);
+    } finally {
+      parse.mockRestore();
+      stringify.mockRestore();
+    }
+  });
+
   it("writes one message per tellable situation with its times, urgency and location", () => {
     const xml = situationsToTraff(
       registry,
