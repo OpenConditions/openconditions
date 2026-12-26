@@ -272,21 +272,22 @@ export function proposeLink(
   const distance = haversineMetres(pa, pb);
   if (distance >= rules.neverMetres) return undefined;
 
+  const metres = `${distance.toFixed(1)} m`;
+  if (distance <= rules.alwaysMetres) {
+    return link("spatial_attribute", NEAR_CONFIDENCE, "accepted", [metres]);
+  }
+
   const stopwords = new Set(rules.nameStopwords ?? []);
   const scores = {
     name: tokenSimilarity(textOf(a.name), textOf(b.name), stopwords),
     operator: tokenSimilarity(textOf(a.operator?.name), textOf(b.operator?.name)),
     address: addressSimilarity(a, b),
   };
-  const metres = `${distance.toFixed(1)} m`;
   const agreeing = (thresholds: LinkingRules["attribute"]) =>
     (Object.entries(thresholds) as [keyof typeof scores, number][])
       .filter(([field, min]) => scores[field] >= min)
       .map(([field]) => `${field} ${scores[field].toFixed(2)}`);
 
-  if (distance <= rules.alwaysMetres) {
-    return link("spatial_attribute", NEAR_CONFIDENCE, "accepted", [metres]);
-  }
   // An attribute that may decide only nearby says nothing further out.
   const within = rules.attributeWithinMetres ?? {};
   const accepted = agreeing(rules.attribute).filter((reason) => {

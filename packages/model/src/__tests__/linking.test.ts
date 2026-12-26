@@ -4,6 +4,7 @@ import type { LinkingRules } from "../index.js";
 import {
   canonicalClusters,
   type FeatureLink,
+  haversineMetres,
   houseNumbersDiffer,
   type LinkableFeature,
   matchOsm,
@@ -116,6 +117,35 @@ describe("proposeLink", () => {
     expect(link?.method).toBe("spatial_attribute");
     expect(link?.status).toBe("accepted");
     expect(link?.confidence).toBe(0.9);
+  });
+
+  it("skips name scoring at the inclusive distance limit, even when the names agree", () => {
+    let nameReads = 0;
+    const a = {
+      ...site("oc:feature:a:1", 8.4, 49),
+      get name() {
+        nameReads++;
+        return name("Rathausgarage");
+      },
+    };
+    const b = site("oc:feature:b:1", 8.4, 49.0001, { name: name("Rathausgarage") });
+    const distance = haversineMetres([8.4, 49], [8.4, 49.0001]);
+    const rules = { ...RULES, alwaysMetres: distance };
+
+    expect(proposeLink(b, a, rules)).toEqual({
+      aId: a.id,
+      bId: b.id,
+      method: "spatial_attribute",
+      status: "accepted",
+      confidence: 0.9,
+      reasons: ["11.1 m"],
+    });
+    expect(nameReads).toBe(0);
+    expect(proposeLink(a, b, { ...rules, neverMetres: distance })).toBeUndefined();
+    expect(proposeLink(a, b, { ...rules, alwaysMetres: distance - 0.001 })).toMatchObject({
+      confidence: 0.7,
+      reasons: ["11.1 m", "name 1.00"],
+    });
   });
 
   it("needs an agreeing attribute between the always- and never-distance", () => {

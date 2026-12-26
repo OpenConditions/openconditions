@@ -238,6 +238,20 @@ describe("parking sites against OpenStreetMap", () => {
   const links = linkAll(parkapi, osm, parkingRules);
   const accepted = links.filter((l) => l.status === "accepted");
 
+  it("uses distance alone for the library garage only when the parking types are compatible", () => {
+    const garage = parkapi.find(
+      (f) => f.name?.[0]?.text === "Parkgarage Badische Landesbibliothek (BLB)",
+    )!;
+    const library = osm.find((f) => f.name?.[0]?.text === "Landesbibliothek")!;
+    const offStreet = { ...garage, type: "off_street" };
+    expect(proposeLink(offStreet, library, parkingRules)).toMatchObject({
+      status: "accepted",
+      confidence: 0.9,
+      reasons: ["18.7 m"],
+    });
+    expect(proposeLink(offStreet, { ...library, type: "on_street" }, parkingRules)).toBeUndefined();
+  });
+
   it("links a garage both sources name the same, just beyond the close window", () => {
     const pairs = named(accepted, [...parkapi, ...osm]);
     expect(pairs).toEqual(
