@@ -393,7 +393,7 @@ async function fetchRole(
     redact,
   );
 
-  if (results.every((r) => !r.changed)) {
+  if (results.length === 0) {
     return { status: "not-modified", validatedAtNetwork: true };
   }
   return {
