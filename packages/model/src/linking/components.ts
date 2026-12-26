@@ -87,7 +87,8 @@ export function canonicalComponents(
           : jcs(identity.fields.map((f) => component.details[f] ?? null));
       const parent =
         component.parentKey === undefined ? undefined : placed.get(component.parentKey)?.key;
-      const match = survivor
+      const skipSearch = survivor || (ids.size === 0 && fields === undefined);
+      const match = skipSearch
         ? undefined
         : set.find(
             (c) =>

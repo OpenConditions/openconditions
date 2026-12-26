@@ -104,11 +104,32 @@ describe("canonical components", () => {
     ]);
   });
 
-  it("never matches by position or name, only by identity fields where a kind has no ids", () => {
+  it("skips pairwise comparisons for EVSEs with no eligible ids", () => {
+    // Each candidate comparison reads the incoming kind. Count that work instead of timing it.
+    let kindReads = 0;
+    const components = Array.from({ length: 32 }, (_, i) => ({
+      key: String(i),
+      get kind() {
+        kindReads++;
+        return "evse";
+      },
+      externalIds: i % 2 === 0 ? [] : [{ scheme: "provider", id: String(i) }],
+      details: {},
+    }));
+    const set = canonicalComponents(crowdRegistry, cluster(cpo.id, [cpo.id, aggregator.id]), [
+      { ...cpo, components },
+      { ...aggregator, components },
+    ]);
+    expect(set).toHaveLength(2 * components.length);
+    expect(set.every((c) => c.members.length === 1)).toBe(true);
+    expect(kindReads).toBeLessThanOrEqual(4 * set.length);
+  });
+
+  it("matches by identity fields, treating missing fields as null and taking each member once", () => {
     const station = (
       id: string,
       sourceId: string,
-      grades: [string, string?][],
+      grades: [string, (string | null)?][],
     ): ComponentHolder => ({
       id,
       provenance: { sourceId },
@@ -121,13 +142,19 @@ describe("canonical components", () => {
     const a = station("oc:feature:it-mimit:1", "it-mimit", [
       ["e5", "self"],
       ["e5", "served"],
+      ["diesel"],
     ]);
-    const b = station("oc:feature:it-osm:1", "it-osm", [["e5", "served"], ["diesel"]]);
+    const b = station("oc:feature:it-osm:1", "it-osm", [
+      ["e5", "served"],
+      ["diesel", null],
+      ["diesel"],
+    ]);
     const set = canonicalComponents(crowdRegistry, cluster(a.id, [a.id, b.id]), [a, b]);
     expect(set.map((c) => [c.key, c.members.map((m) => m.key)])).toEqual([
       ["p0", ["p0"]],
       ["p1", ["p1", "p0"]],
-      ["it-osm/p1", ["p1"]],
+      ["p2", ["p2", "p1"]],
+      ["it-osm/p2", ["p2"]],
     ]);
   });
 
