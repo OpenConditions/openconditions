@@ -2,7 +2,7 @@ import { assertStoredCodesRegistered, storedRegistryCodes } from "@opencondition
 import { PRIVACY_CLASSES, RegistryCoverageError } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
-import type postgres from "postgres";
+import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 /**
@@ -124,12 +124,14 @@ describe("boot coverage check", () => {
     await sql`DELETE FROM conditions.observation_latest`;
   }, 30_000);
 
-  it("matches the ordered full scans for repeated, unknown and shared codes in every class", async () => {
+  it("matches the ordered full scans while batching distinct codes and skipping duplicate runs", async () => {
     expect(await storedRegistryCodes(sql)).toEqual({
       sourceFormats: [],
       kinds: [],
       properties: [],
     });
+    await insertSource("one", "shared");
+    await insertSource("two", "shared");
     await insertRecord("feature", "f", "shared");
     await insertRecord("feature", "g", "shared");
     await insertRecord("feature", "h", "fuel_station");
@@ -150,12 +152,15 @@ describe("boot coverage check", () => {
              origin, access_mode, privacy_class, instance_id, revision, recorded_at, content_hash,
              fetched_at, 'feature', id, 'EUR'
         FROM conditions.feature`;
+    // Triples cross batch boundaries. One long duplicate run interrupts the short ones.
     await sql`
       INSERT INTO conditions.observation_latest (subject_key, property, source_id, subject_kind,
         reading, template, template_hash, access_mode, result_type, effective_from, since_at)
-      SELECT n::text, 'unknown.' || (n % 1025), 'one', 'location', '{}', '{}', '', 'on_demand',
+      SELECT n::text, CASE WHEN n > 3075 THEN 'unknown.5' ELSE 'unknown.' || (n % 1025) END,
+             'one', 'location', '{}', '{}', '', 'on_demand',
              'quantity', now(), now()
-        FROM generate_series(1, 2050) AS n`;
+        FROM generate_series(1, 4096) AS n`;
+    await sql`ANALYZE conditions.observation_latest`;
 
     const kinds = await sql`
       SELECT 'situation' AS class, kind AS code FROM conditions.situation
@@ -165,15 +170,39 @@ describe("boot coverage check", () => {
       ORDER BY class, code`;
     const properties = await sql`
       SELECT DISTINCT property FROM conditions.observation_latest ORDER BY property`;
-    expect(await storedRegistryCodes(sql)).toEqual({
-      sourceFormats: [],
-      kinds: [...kinds],
-      properties: properties.map((row) => row.property),
+    // A fresh connection isolates the scan counts from the fixture and reference queries.
+    let statements = 0;
+    const connection = postgres(db.url, {
+      max: 1,
+      debug: () => {
+        statements++;
+      },
     });
+    try {
+      await connection`BEGIN`;
+      statements = 0;
+      expect(await storedRegistryCodes(connection)).toEqual({
+        sourceFormats: ["shared"],
+        kinds: [...kinds],
+        properties: properties.map((row) => row.property),
+      });
+      expect(statements).toBe(1);
+      const [stats] = await connection<{ scans: number; rows: number }[]>`
+        SELECT (seq_scan + idx_scan)::int AS scans, (seq_tup_read + idx_tup_fetch)::int AS rows
+        FROM pg_stat_xact_user_tables
+        WHERE relid = 'conditions.observation_latest'::regclass`;
+      expect(stats?.scans).toBeGreaterThan(0);
+      expect(stats?.scans).toBeLessThan(properties.length / 2);
+      expect(stats?.rows).toBeLessThan(4096);
+      await connection`ROLLBACK`;
+    } finally {
+      await connection.end();
+    }
     await sql`DELETE FROM conditions.offer`;
     await sql`DELETE FROM conditions.situation`;
     await sql`DELETE FROM conditions.feature`;
     await sql`DELETE FROM conditions.observation_latest`;
+    await sql`DELETE FROM conditions.source`;
   });
 });
 
