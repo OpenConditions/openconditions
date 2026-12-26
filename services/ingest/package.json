@@ -47,7 +47,7 @@
     "@openconditions/test-database": "workspace:*",
     "@types/node": "^26.6.12",
     "eventsource": "5.1.7",
-    "hyparquet": "1.35.2",
+    "hyparquet": "1.35.3",
     "testcontainers": "^12.2.3",
     "tsup": "^9.0.0",
     "tsx": "^4.23.16",
