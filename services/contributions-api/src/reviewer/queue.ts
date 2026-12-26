@@ -193,6 +193,11 @@ export async function listFlagged(sql: Sql, params: ListFlaggedParams = {}): Pro
   const limit = clampLimit(params.limit);
   const before = params.before ?? null;
   const beforeId = params.beforeId ?? null;
+  // An OR for the first page would turn the index bound into a filter in generic plans.
+  const cursor =
+    before === null
+      ? sql``
+      : sql`AND (o.flagged_at, o.id) < (${before}::timestamptz, ${beforeId}::text)`;
   // A malformed `params.now` (only server code supplies it, but be defensive)
   // must not silently produce NaN tenureDays — fall back to the wall clock.
   const parsedNow = params.now ? Date.parse(params.now) : Date.now();
@@ -230,11 +235,7 @@ export async function listFlagged(sql: Sql, params: ListFlaggedParams = {}): Pro
     LEFT JOIN conditions.reporter r ON r.key_id = orig.actor_key_id
     WHERE o.flagged_at IS NOT NULL
       AND o.tombstoned_at IS NULL
-      AND (
-        ${before}::timestamptz IS NULL
-        OR o.flagged_at < ${before}::timestamptz
-        OR (o.flagged_at = ${before}::timestamptz AND o.id < ${beforeId}::text)
-      )
+      ${cursor}
     ORDER BY o.flagged_at DESC, o.id DESC
     LIMIT ${limit}
   `;
