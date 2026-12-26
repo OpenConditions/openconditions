@@ -290,8 +290,9 @@ async function acquirePunGeneration(
       return digestPayload(url, b);
     }),
     accept: () => {
+      const retainedUrls = new Set(urls);
       for (const key of state.conditional.keys())
-        if (key.startsWith("pun\0") && !staged.has(key) && !urls.includes(key.slice(4)))
+        if (key.startsWith("pun\0") && !staged.has(key) && !retainedUrls.has(key.slice(4)))
           state.conditional.delete(key);
       for (const [key, value] of staged) state.conditional.set(key, value);
     },

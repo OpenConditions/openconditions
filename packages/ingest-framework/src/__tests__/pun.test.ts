@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { createFetchState, fetchEndpoint } from "../fetch.js";
-import { PUN_BUDGET, punHostFetch } from "../pun.js";
+import { PUN_BUDGET, PUN_ROOT, punHostFetch } from "../pun.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
 
 vi.mock("../pun-coordination.js", () => ({
@@ -298,6 +298,86 @@ it("reuses a digest-matching accepted shard without spending another municipal r
     expect(shards).toBe(1);
   });
 });
+it("prunes obsolete PUN validators without rescanning the generation for each reused shard", async () => {
+  const state = createFetchState();
+  const files = Array.from({ length: 64 }, (_, i) => ({
+    ...entry,
+    key: `pun/${100000 + i}.json`,
+  }));
+  for (const file of files) {
+    state.conditional.set(`pun\0${PUN_ROOT}${file.key}`, {
+      body: { data: shard, bytes: shard.length, gzipped: false },
+      etag: file.key,
+    });
+  }
+  state.conditional.set("other#main\0url", { etag: "unrelated" });
+  const retained = new Map(state.conditional);
+  const obsolete = `pun\0${PUN_ROOT}${entry.key}`;
+  state.conditional.set(obsolete, { etag: "obsolete" });
+  const result = await clock(() =>
+    fetchEndpoint(feed, "main", async () => new Response(manifest(files)), { state, env }),
+  );
+  if (result.status !== "fetched") throw Error("expected a complete generation");
+  expect(state.conditional.has(obsolete)).toBe(true);
+
+  // Count URL reads during acceptance so the regression test needs no timing threshold.
+  let reads = 0;
+  for (const [i, url] of result.urls.entries()) {
+    Object.defineProperty(result.urls, i, {
+      get() {
+        reads++;
+        return url;
+      },
+    });
+  }
+  result.accept();
+  expect(state.conditional).toEqual(retained);
+  expect(reads).toBeLessThanOrEqual(2 * result.urls.length);
+});
+it.each(["accept", "generation change", "abort"])(
+  "stages a replacement validator until publication (%s)",
+  async (mode) => {
+    const state = createFetchState();
+    const key = `pun\0${PUN_ROOT}${entry.key}`;
+    state.conditional.set(key, {
+      etag: '"old"',
+      body: { data: Buffer.alloc(shard.length), bytes: shard.length, gzipped: false },
+    });
+    const obsolete = `pun\0${PUN_ROOT}pun/111111.json`;
+    state.conditional.set(obsolete, { etag: "obsolete" });
+    const before = new Map(state.conditional);
+    const controller = new AbortController();
+    let manifests = 0;
+    const fn: typeof fetch = async (input, init) => {
+      if (String(input).endsWith("manifest.json")) {
+        if (++manifests === 2) {
+          if (mode === "abort") controller.abort(Error("poll interrupted"));
+          if (mode === "generation change")
+            return new Response(manifest([{ ...entry, key: "pun/123456.json" }]));
+        }
+        return new Response(manifest());
+      }
+      expect(new Headers(init?.headers).get("If-None-Match")).toBe('"old"');
+      return new Response(shard, { headers: { etag: '"new"' } });
+    };
+    const request = clock(() =>
+      fetchEndpoint(feed, "main", fn, { state, env, signal: controller.signal }),
+    );
+    if (mode !== "accept") {
+      await expect(request).rejects.toThrow(
+        mode === "abort" ? /poll interrupted/ : /generation changed/,
+      );
+      expect(state.conditional).toEqual(before);
+      return;
+    }
+    const result = await request;
+    if (result.status !== "fetched") throw Error("expected a complete generation");
+    expect(state.conditional).toEqual(before);
+    result.accept();
+    expect(state.conditional.get(key)).toMatchObject({ etag: '"new"', body: { data: shard } });
+    expect(state.conditional.has(obsolete)).toBe(false);
+  },
+);
 it("rejects repeated manifest paths before starting any municipal requests", async () => {
   const fn = vi.fn(async () => new Response(manifest([entry, entry])));
   await expect(clock(() => run(fn))).rejects.toThrow(/duplicate manifest paths/);
