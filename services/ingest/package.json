@@ -36,7 +36,7 @@
     "@openconditions/weather": "workspace:*",
     "croner": "^11.2.0",
     "fastify": "^5.12.10",
-    "hyparquet-writer": "0.18.10",
+    "hyparquet-writer": "0.18.12",
     "impit": "^0.14.10",
     "postgres": "^4.3.0",
     "undici": "^8.14.1",
