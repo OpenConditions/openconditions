@@ -33,7 +33,7 @@
     "@openconditions/model-roads": "workspace:*",
     "@openconditions/roads": "workspace:*",
     "fast-xml-parser": "^5.12.1",
-    "hyparquet": "1.35.2",
+    "hyparquet": "1.35.3",
     "hyparquet-writer": "0.18.12"
   },
   "devDependencies": {
