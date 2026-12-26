@@ -158,7 +158,7 @@ pytest                 # unit + PostGIS-testcontainer integration tests
 python -m app          # run the service (PORT defaults to 4200)
 ```
 
-The PostGIS integration tests use their own disposable PostgreSQL 16/PostGIS container;
+The PostGIS integration tests use their own disposable PostgreSQL 19/PostGIS container;
 they never use the service's `DATABASE_URL`. Locally, `OPENLR_POSTGIS_TESTS=optional`
 (the default) skips those tests if Docker or Testcontainers is unavailable. Container
 startup failures still fail the run.

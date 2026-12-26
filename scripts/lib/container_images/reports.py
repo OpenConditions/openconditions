@@ -109,8 +109,8 @@ def verify_reports(directory, image, source, expected_execution):
         r.get("absent") is True and r.get("removalExit") == 0 for r in runtime["cleanup"]
     ):
         fail("runtime resources not cleaned")
-    if not re.fullmatch(r"16[0-9]{4}\|3\.[0-9.]+", runtime.get("physicalPostGIS", "")):
-        fail("missing physical PG16 evidence")
+    if not re.fullmatch(r"19[0-9]{4}\|3\.[0-9.]+", runtime.get("physicalPostGIS", "")):
+        fail("missing physical PG19 evidence")
     expected_checks = (
         {"openlrGraphHttpNative"}
         if image == "openlr-resolver"

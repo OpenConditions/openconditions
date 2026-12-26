@@ -171,7 +171,7 @@ def image_bundle(root, role):
             "identity": identity,
             "passed": True,
             "health": "healthy",
-            "physicalPostGIS": "160004|3.4.3",
+            "physicalPostGIS": "190000|3.7.0",
             "checks": checks,
             "dockerRuntimeImageId": identity["configDigest"],
             "loadedImageCleanup": {"owned": False},
