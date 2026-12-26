@@ -749,7 +749,10 @@ export function parseParkApiV3(
   const spotsOfSite = new Map<string, PlacedSpot[]>();
   for (const placed of spots) {
     const site = idOf(placed.spot.parking_site_id);
-    if (site !== undefined) spotsOfSite.set(site, [...(spotsOfSite.get(site) ?? []), placed]);
+    if (site === undefined) continue;
+    const bays = spotsOfSite.get(site);
+    if (bays === undefined) spotsOfSite.set(site, [placed]);
+    else bays.push(placed);
   }
   const sourceOf = (record: { source_id?: number; source_uid?: string }) =>
     (record.source_id === undefined ? undefined : byId.get(record.source_id)) ??
