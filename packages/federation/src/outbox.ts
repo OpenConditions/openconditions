@@ -297,7 +297,7 @@ export interface CursorStanding {
  * below the xmin of its time, and xmin never goes back within one history).
  */
 export async function readCursorStanding(
-  sql: postgres.Sql,
+  sql: postgres.ISql,
   cursor: OutboxCursor | string,
 ): Promise<CursorStanding> {
   const { txid } = normalizeCursor(cursor);
@@ -339,7 +339,7 @@ export async function readCursorStanding(
  * Every page carries the journal's epoch, and says `cursorAhead` for a cursor
  * this journal never handed out ({@link readCursorStanding}).
  */
-export async function readOutbox(sql: postgres.Sql, q: OutboxQuery): Promise<OutboxRead> {
+export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<OutboxRead> {
   const after = normalizeCursor(q.after);
   const limit = Math.min(Math.max(q.limit ?? OUTBOX_DEFAULT_LIMIT, 1), OUTBOX_MAX_LIMIT);
   const partOf = q.partOf ?? "/peer/outbox";
