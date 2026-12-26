@@ -480,9 +480,11 @@ describe("parking-sites-openconditions", () => {
     await expect(failing.searchSites(BBOX)).rejects.toThrow(/timeout/);
   });
 
-  test("a searched site opens by the id the search gave it, after its cluster changed", async () => {
+  test("a changed cluster still opens by survivor id and falls back directly for the old canonical id", async () => {
     let answer = body();
-    const { provider } = providerWith((req) => (req.method === "getResponse" ? NOT_FOUND : answer));
+    const { http, provider } = providerWith((req) =>
+      req.method === "getResponse" ? NOT_FOUND : answer,
+    );
     const [searched] = (await provider.searchSites(BBOX)).sites;
     assert.isDefined(searched);
 
@@ -499,6 +501,12 @@ describe("parking-sites-openconditions", () => {
 
     const opened = await provider.getSite(searched.id);
     expect(opened).toMatchObject({ id: MOBIDATA_MEMBER, name: "Karstadt", available: 160 });
+
+    http.calls.length = 0;
+    expect(await provider.getSite(SITE_ID)).toBeNull();
+    expect(http.calls.map((call) => call.url)).toEqual([
+      `${BASE_URL}/features/${encodeURIComponent(SITE_ID)}`,
+    ]);
   });
 
   test("getSite of an id no search returned reads one feature", async () => {

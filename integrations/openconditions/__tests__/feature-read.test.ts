@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { OpenConditionsClient } from "../src/backend/client.js";
-import { readFeaturePages } from "../src/backend/features/read.js";
+import { FeaturePositions, readFeaturePages } from "../src/backend/features/read.js";
 
 type Rec = Record<string, unknown>;
 
@@ -25,6 +25,49 @@ const partialOf = async (coverage: Rec | undefined) => {
   for await (const p of pages) read.push(p.partial);
   return read;
 };
+
+describe("FeaturePositions", () => {
+  test("a survivor loses its old canonical and member ids when its membership changes", () => {
+    const positions = new FeaturePositions(1);
+    positions.set(["site", "old", "departed", "kept"], [8, 49]);
+    positions.set(["site", "new", "kept"], [9, 50]);
+
+    expect(positions.get("old")).toBeUndefined();
+    expect(positions.get("departed")).toBeUndefined();
+    for (const id of ["site", "new", "kept"]) expect(positions.get(id)).toEqual([9, 50]);
+
+    positions.set(["other"], [10, 51]);
+    positions.set(["site"], [11, 52]);
+    for (const id of ["old", "departed", "new", "kept"]) {
+      expect(positions.get(id)).toBeUndefined();
+    }
+  });
+
+  test("replacing or evicting the former owner leaves a transferred id with its new owner", () => {
+    const positions = new FeaturePositions(2);
+    positions.set(["a", "member"], [8, 49]);
+    positions.set(["b", "member"], [9, 50]);
+    positions.set(["a"], [10, 51]);
+    expect(positions.get("member")).toEqual([9, 50]);
+
+    positions.set(["a", "member"], [11, 52]);
+    positions.set(["c"], [12, 53]);
+    expect(positions.get("b")).toBeUndefined();
+    expect(positions.get("member")).toEqual([11, 52]);
+  });
+
+  test("setting the same ids again updates the position, ownership and recency", () => {
+    const positions = new FeaturePositions(2);
+    positions.set(["a", "member"], [8, 49]);
+    positions.set(["b", "member"], [9, 50]);
+    positions.set(["a", "member"], [10, 51]);
+    positions.set(["c"], [11, 52]);
+
+    expect(positions.get("b")).toBeUndefined();
+    expect(positions.get("a")).toEqual([10, 51]);
+    expect(positions.get("member")).toEqual([10, 51]);
+  });
+});
 
 describe("the shared feature reader's coverage", () => {
   test("a source missing its configuration is no gap: zooming in or waiting never helps it", async () => {

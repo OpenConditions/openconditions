@@ -161,14 +161,23 @@ export class FeaturePositions {
   set(ids: readonly string[], at: [number, number]): void {
     const key = ids[0];
     if (key === undefined) return;
-    this.features.delete(key);
+    this.forget(key, ids);
     this.features.set(key, { at, ids: [...ids] });
     for (const id of ids) this.byId.set(id, key);
     if (this.features.size > this.capacity) {
-      const [oldest, entry] = this.features.entries().next().value as [string, { ids: string[] }];
-      this.features.delete(oldest);
-      // An id a newer feature took over stays with that feature.
-      for (const id of entry.ids) if (this.byId.get(id) === oldest) this.byId.delete(id);
+      const oldest = this.features.keys().next().value;
+      if (oldest !== undefined) this.forget(oldest);
+    }
+  }
+
+  private forget(key: string, replacement?: readonly string[]): void {
+    const entry = this.features.get(key);
+    if (!entry) return;
+    this.features.delete(key);
+    for (let i = 0; i < entry.ids.length; i++) {
+      const id = entry.ids[i];
+      // Skip unchanged ids. The caller reindexes moved ids, and another feature may own a former id.
+      if (id !== replacement?.[i] && this.byId.get(id) === key) this.byId.delete(id);
     }
   }
 }
