@@ -123,6 +123,58 @@ describe("boot coverage check", () => {
     expect((error as RegistryCoverageError).gaps).toEqual(['property "air.pm10"']);
     await sql`DELETE FROM conditions.observation_latest`;
   }, 30_000);
+
+  it("matches the ordered full scans for repeated, unknown and shared codes in every class", async () => {
+    expect(await storedRegistryCodes(sql)).toEqual({
+      sourceFormats: [],
+      kinds: [],
+      properties: [],
+    });
+    await insertRecord("feature", "f", "shared");
+    await insertRecord("feature", "g", "shared");
+    await insertRecord("feature", "h", "fuel_station");
+    await insertRecord("situation", "s", "shared");
+    await insertRecord("situation", "t", "volcano");
+    await sql`UPDATE conditions.situation SET tombstone_reason = 'rights_revoked',
+      tombstoned_at = now() WHERE id = 't'`;
+    await sql`
+      INSERT INTO conditions.feature_component (feature_id, key, kind, details, content_hash)
+      VALUES ('f', 'a', 'shared', '{}', 'h'), ('f', 'b', 'shared', '{}', 'h'),
+             ('g', 'c', '', '{}', 'h')`;
+    await sql`
+      INSERT INTO conditions.offer (id, record, canonical_id, kind, domain, temporality,
+        source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
+        recorded_at, content_hash, fetched_at, subject_class, subject_id, currency)
+      SELECT id, record, canonical_id, CASE WHEN id = 'h' THEN 'tariff' ELSE kind END,
+             domain, temporality, source_id, source_record_id,
+             origin, access_mode, privacy_class, instance_id, revision, recorded_at, content_hash,
+             fetched_at, 'feature', id, 'EUR'
+        FROM conditions.feature`;
+    await sql`
+      INSERT INTO conditions.observation_latest (subject_key, property, source_id, subject_kind,
+        reading, template, template_hash, access_mode, result_type, effective_from, since_at)
+      SELECT n::text, 'unknown.' || (n % 1025), 'one', 'location', '{}', '{}', '', 'on_demand',
+             'quantity', now(), now()
+        FROM generate_series(1, 2050) AS n`;
+
+    const kinds = await sql`
+      SELECT 'situation' AS class, kind AS code FROM conditions.situation
+      UNION SELECT 'feature', kind FROM conditions.feature
+      UNION SELECT 'component', kind FROM conditions.feature_component
+      UNION SELECT 'offer', kind FROM conditions.offer
+      ORDER BY class, code`;
+    const properties = await sql`
+      SELECT DISTINCT property FROM conditions.observation_latest ORDER BY property`;
+    expect(await storedRegistryCodes(sql)).toEqual({
+      sourceFormats: [],
+      kinds: [...kinds],
+      properties: properties.map((row) => row.property),
+    });
+    await sql`DELETE FROM conditions.offer`;
+    await sql`DELETE FROM conditions.situation`;
+    await sql`DELETE FROM conditions.feature`;
+    await sql`DELETE FROM conditions.observation_latest`;
+  });
 });
 
 /** A class-table row with only its required columns; the record body is irrelevant here. */
