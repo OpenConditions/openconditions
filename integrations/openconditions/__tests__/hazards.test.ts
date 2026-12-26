@@ -401,8 +401,7 @@ describe("natural hazards", () => {
     const vertices = geometry.coordinates.flatMap((polygon) => found(polygon[0]).slice(0, -1));
     const meanLng = vertices.reduce((sum, p) => sum + found(p[0]), 0) / vertices.length;
     const meanLat = vertices.reduce((sum, p) => sum + found(p[1]), 0) / vertices.length;
-    expect(fire.point[0]).toBeCloseTo(meanLng, 9);
-    expect(fire.point[1]).toBeCloseTo(meanLat, 9);
+    expect(fire.point).toEqual([meanLng, meanLat]);
     expect(fire).toMatchObject({
       type: "wildfire",
       subtype: "wildfire_perimeter",
@@ -415,6 +414,72 @@ describe("natural hazards", () => {
       region: "US-ID",
     });
     expect(fire.geometry.type).toBe("MultiPolygon");
+  });
+
+  test("a wildfire with 150,000 perimeter vertices still returns its geometry and mark", async () => {
+    const fire = found(naturalAnswer.records.find((r) => r.type === "wildfire"));
+    const ring = Array.from({ length: 150_000 }, (_, i) => {
+      const angle = (2 * Math.PI * i) / 150_000;
+      return [-115 + Math.cos(angle), 49 + Math.sin(angle)];
+    });
+    ring.push(ring[0]);
+    const geometry = { type: "Polygon", coordinates: [ring] };
+    const { provider } = providerWith(() => ({
+      records: [{ ...fire, location: { ...fire.location, geometry } }],
+      next: null,
+    }));
+    const { hazards } = await provider.getNaturalHazards(BBOX, { types: ["wildfire"] });
+    const hazard = found(hazards[0]);
+    expect(hazard.point[0]).toBeCloseTo(-115, 9);
+    expect(hazard.point[1]).toBeCloseTo(49, 9);
+    assert(hazard.geometry.type === "Polygon");
+    expect(hazard.geometry.coordinates[0]).toHaveLength(150_001);
+  });
+
+  test("each outer ring drops its last valid position unless it is the only one", () => {
+    const outer = [[1, 2], null, [3, 4], [150, -20], [3]];
+    const hole = [
+      [10, 10],
+      [11, 10],
+      [11, 11],
+      [10, 10],
+    ];
+    const single = [null, [5, 6, 9], ["7", 8]];
+    const invalid = [null, [], [1, "2"]];
+    expect(
+      pointOf({ type: "MultiPolygon", coordinates: [[outer, hole], [single], [invalid]] }),
+    ).toEqual([3, 4]);
+    expect(pointOf({ type: "Polygon", coordinates: [invalid, hole] })).toBeNull();
+  });
+
+  test("nested geometries sum the same vertices in order across the antimeridian", () => {
+    const lons = [178.8, -179.2, -178.4, -177.6, 178.9, 179.2, -179.1, 178.3, -177.8];
+    const points = lons.map((lon, i) => [lon, i]);
+    const collection = {
+      type: "GeometryCollection",
+      geometries: [
+        { type: "Point", coordinates: points[0] },
+        { type: "MultiPoint", coordinates: points.slice(1, 3) },
+        {
+          type: "GeometryCollection",
+          geometries: [
+            { type: "LineString", coordinates: points.slice(3, 5) },
+            { type: "MultiLineString", coordinates: [points.slice(5, 7), points.slice(7)] },
+          ],
+        },
+      ],
+    };
+    const wrapped = lons.reduce((sum, lon) => sum + (lon < 0 ? lon + 360 : lon), 0);
+    expect(pointOf(collection)).toEqual([wrapped / points.length - 360, 4]);
+    expect(
+      pointOf({
+        type: "MultiPoint",
+        coordinates: [
+          [-90, 0],
+          [90, 0],
+        ],
+      }),
+    ).toEqual([0, 0]);
   });
 
   test("the vertex mean of a ring leaves out its closing position", () => {
