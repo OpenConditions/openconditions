@@ -19,7 +19,10 @@ export function bodyStreamFrom(
 ): BodyStreamFactory {
   return async (url, init) => {
     const res = await fetchFn(url, init);
-    if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${label(url)}`);
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      throw new Error(`HTTP ${res.status} fetching ${label(url)}`);
+    }
     if (!res.body) throw new Error(`empty body fetching ${label(url)}`);
     return Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]);
   };
