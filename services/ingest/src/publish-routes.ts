@@ -1,6 +1,7 @@
 import {
   CONTRIBUTOR_RECEIPT_VERSION,
   type Contributor,
+  type RoadConditionRoutingEvidence,
   readSegmentConditionRows,
   type Scope,
   type SegmentConditionRow,
@@ -218,6 +219,27 @@ function capturedPermissionHeader(
         licenses.add(/^[\x20-\x7e]+$/.test(license) ? license : "unknown");
   }
   return licenses.size ? [...licenses].sort().join(", ") : "unknown";
+}
+
+const DEADLINE_FIELDS = ["fresh_until", "expires_at", "valid_to", "next_transition_at"] as const;
+type Deadlines = Pick<RoadConditionRoutingEvidence, (typeof DEADLINE_FIELDS)[number]>;
+
+export function valhallaMaxAge(
+  conditions: readonly { routing_evidence: Deadlines }[],
+  evaluatedAt: Date,
+): number {
+  // Dense responses can exceed the argument limit of Math.min(...deadlines).
+  let earliest = Infinity;
+  for (const { routing_evidence: evidence } of conditions) {
+    for (const field of DEADLINE_FIELDS) {
+      const value = evidence[field];
+      if (value == null) continue;
+      const deadline = Date.parse(value);
+      if (Number.isFinite(deadline)) earliest = Math.min(earliest, deadline);
+    }
+  }
+  if (earliest === Infinity) return 0;
+  return Math.max(0, Math.min(90, Math.floor((earliest - evaluatedAt.getTime()) / 1000)));
 }
 
 /** First/last local hour (inclusive) of Valhalla's `constrained` window --
@@ -441,24 +463,7 @@ export function registerPublishRoutes(
       evaluatedAt,
     });
     reply.header("Content-Type", "application/json");
-    const deadlines = projected.conditions.flatMap((condition) =>
-      [
-        condition.routing_evidence.fresh_until,
-        condition.routing_evidence.expires_at,
-        condition.routing_evidence.valid_to,
-        condition.routing_evidence.next_transition_at,
-      ]
-        .filter((value): value is string => value != null)
-        .map((value) => Date.parse(value))
-        .filter(Number.isFinite),
-    );
-    const maxAge =
-      deadlines.length === 0
-        ? 0
-        : Math.max(
-            0,
-            Math.min(90, Math.floor((Math.min(...deadlines) - evaluatedAt.getTime()) / 1000)),
-          );
+    const maxAge = valhallaMaxAge(projected.conditions, evaluatedAt);
     reply.header("Cache-Control", `public, max-age=${maxAge}`);
     const licenses = new Set(projected.conditions.map((c) => c.routing_evidence.source_license));
     reply.header("X-Data-License", licenses.size > 0 ? [...licenses].sort().join(", ") : "unknown");
