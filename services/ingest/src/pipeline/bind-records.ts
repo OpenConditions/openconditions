@@ -408,17 +408,22 @@ async function clearStale(
     await tx`
       SELECT pg_advisory_xact_lock(hashtext('record_binding'), hashtext(id))
         FROM unnest(${ids}::text[]) AS id ORDER BY id`;
+    const batchSize = 500;
     let removed = 0;
-    for (const s of stale) {
-      await tx`
-        DELETE FROM conditions.record_segment
-         WHERE record_class = 'situation' AND record_id = ${s.record_id}
-           AND effect_id = ${s.effect_id}`;
-      const gone = await tx`
-        DELETE FROM conditions.record_binding
-         WHERE record_class = 'situation' AND record_id = ${s.record_id}
-           AND effect_id = ${s.effect_id}
-        RETURNING record_id`;
+    for (let i = 0; i < stale.length; i += batchSize) {
+      const batch = stale.slice(i, i + batchSize);
+      // Avoid a join for one pair. Match larger batches by position because
+      // an effect stale on one record may be live on another.
+      const single = batch.length === 1 ? batch[0] : undefined;
+      const match = single
+        ? tx`WHERE d.record_class = 'situation' AND d.record_id = ${single.record_id}
+               AND d.effect_id = ${single.effect_id}`
+        : tx`USING unnest(${batch.map((s) => s.record_id)}::text[],
+                          ${batch.map((s) => s.effect_id)}::text[]) AS k(record_id, effect_id)
+             WHERE d.record_class = 'situation'
+               AND (d.record_id, d.effect_id) = (k.record_id, k.effect_id)`;
+      await tx`DELETE FROM conditions.record_segment d ${match}`;
+      const gone = await tx`DELETE FROM conditions.record_binding d ${match} RETURNING d.record_id`;
       removed += gone.length;
     }
     return removed;
