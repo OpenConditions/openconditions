@@ -40,12 +40,7 @@ export interface GeoJsonPoint {
  * How precisely the geometry/extent is known (deliberate coarsening included).
  */
 export type Fuzziness =
-  | "exact"
-  | "low_res"
-  | "medium_res"
-  | "end_unknown"
-  | "start_unknown"
-  | "extent_unknown";
+  "exact" | "low_res" | "medium_res" | "end_unknown" | "start_unknown" | "extent_unknown";
 
 /** Localised text; the first entry is the reporter's primary language. */
 export type LocalizedText = { lang: string; text: string; machine?: true }[];

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { AWKWARD_TEXT } from "@openconditions/conformance";
 import { type Registry, sealRecord } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 type Rec = Record<string, unknown>;
 type Schema = Rec;

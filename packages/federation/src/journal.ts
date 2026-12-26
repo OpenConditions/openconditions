@@ -41,10 +41,7 @@ import type postgres from "postgres";
 
 /** Why a new epoch started. */
 export type JournalRestartReason =
-  | "requested"
-  | "database-replaced"
-  | "transaction-ids-went-back"
-  | "timeline-changed";
+  "requested" | "database-replaced" | "transaction-ids-went-back" | "timeline-changed";
 
 /**
  * Which database the journal is in: its OID, and the cluster's system

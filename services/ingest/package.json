@@ -16,7 +16,7 @@
     "feed-auth": "tsx src/ops/feed-auth.ts"
   },
   "dependencies": {
-    "@fastify/proxy-addr": "^5.1.2",
+    "@fastify/proxy-addr": "^6.0.0",
     "@openconditions/border": "workspace:*",
     "@openconditions/cameras": "workspace:*",
     "@openconditions/charging": "workspace:*",
@@ -34,24 +34,24 @@
     "@openconditions/storage": "workspace:*",
     "@openconditions/vehicles": "workspace:*",
     "@openconditions/weather": "workspace:*",
-    "croner": "^11.0.0",
-    "fastify": "^5.12.7",
+    "croner": "^11.2.0",
+    "fastify": "^5.12.10",
     "hyparquet-writer": "0.18.10",
-    "impit": "^0.14.7",
-    "postgres": "^3.4.9",
-    "undici": "^8.12.3",
+    "impit": "^0.14.10",
+    "postgres": "^4.3.0",
+    "undici": "^8.14.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@openconditions/federation": "workspace:*",
     "@openconditions/test-database": "workspace:*",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.12",
     "eventsource": "5.1.7",
     "hyparquet": "1.35.2",
-    "testcontainers": "^12.2.1",
+    "testcontainers": "^12.2.3",
     "tsup": "^9.0.0",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   }
 }

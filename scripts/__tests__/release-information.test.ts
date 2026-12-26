@@ -1,7 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -197,10 +196,8 @@ function versionFixture(
         // Test inputs are the already verified repository lock, not fresh resolution.
         trustLockfile: true,
         overrides: workspace.overrides,
-        patchedDependencies: workspace.patchedDependencies,
       }),
     );
-    cpSync(join(root, "patches"), join(dir, "patches"), { recursive: true });
     writeFileSync(
       join(dir, "scripts/public-packages.json"),
       JSON.stringify({ packages: [{ name: "@openconditions/ocpi", directory: "packages/ocpi" }] }),
@@ -460,7 +457,7 @@ it("keeps title validation lightweight and source validation in ordinary Node CI
   expect(title.jobs.validate.permissions).toEqual({ "pull-requests": "read", statuses: "write" });
   expect(title.jobs.validate.steps).toHaveLength(1);
   expect(title.jobs.validate.steps[0].uses).toBe(
-    "amannn/action-semantic-pull-request@48f256284bd46cdaab1048c3721360e808335d50",
+    "amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5",
   );
   expect(title.jobs.validate.steps[0].with.wip).toBe(true);
   expect(title.jobs.validate).not.toHaveProperty("if");

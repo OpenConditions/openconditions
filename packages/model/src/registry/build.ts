@@ -49,8 +49,7 @@ export interface ValidationIssue {
 }
 
 export type ValidationResult<T = Record<string, unknown>> =
-  | { ok: true; value: T }
-  | { ok: false; issues: ValidationIssue[] };
+  { ok: true; value: T } | { ok: false; issues: ValidationIssue[] };
 
 export interface Registry {
   kernelVersion: string;

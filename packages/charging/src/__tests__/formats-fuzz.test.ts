@@ -23,15 +23,18 @@ const records = (doc: Rec, list: string) =>
 describe("charging formats without a schema", () => {
   test(
     "NOBIL's charger stations",
-    () => {
-      fuzzJson(read("nobil.json"), { within: inRecords("chargerstations"), runs: 150 }, (doc) =>
-        parseProblems(parseFeed("no-nobil-charging", { main: [json(doc)] }), {
-          expected: distinct(records(doc as Rec, "chargerstations"), (s) => {
-            const csmd = s["csmd"];
-            return typeof csmd === "object" && csmd !== null ? (csmd as Rec)["id"] : undefined;
+    async () => {
+      await fuzzJson(
+        read("nobil.json"),
+        { within: inRecords("chargerstations"), runs: 150 },
+        (doc) =>
+          parseProblems(parseFeed("no-nobil-charging", { main: [json(doc)] }), {
+            expected: distinct(records(doc as Rec, "chargerstations"), (s) => {
+              const csmd = s["csmd"];
+              return typeof csmd === "object" && csmd !== null ? (csmd as Rec)["id"] : undefined;
+            }),
+            produced: providerIds,
           }),
-          produced: providerIds,
-        }),
       );
     },
     fuzzTimeout(5_000),
@@ -39,8 +42,8 @@ describe("charging formats without a schema", () => {
 
   test(
     "AFDC's fuel stations",
-    () => {
-      fuzzJson(read("afdc.json"), { within: inRecords("fuel_stations"), runs: 150 }, (doc) =>
+    async () => {
+      await fuzzJson(read("afdc.json"), { within: inRecords("fuel_stations"), runs: 150 }, (doc) =>
         parseProblems(parseFeed("us-afdc-charging", { main: [json(doc)] }), {
           expected: distinct(records(doc as Rec, "fuel_stations"), (s) =>
             typeof s["id"] === "number" || typeof s["id"] === "string"
@@ -58,8 +61,8 @@ describe("charging formats without a schema", () => {
   // not a site of this domain, so Overpass answers are not counted here.
   test(
     "OpenStreetMap's charging stations from Overpass",
-    () => {
-      fuzzJson(
+    async () => {
+      await fuzzJson(
         read("overpass-charging.json"),
         { within: inRecords("elements"), runs: 150 },
         (doc) => parseProblems(parseFeed("osm-charging", { main: [json(doc)] })),
@@ -70,8 +73,8 @@ describe("charging formats without a schema", () => {
 
   test(
     "LTA's charging points",
-    () => {
-      fuzzJson(read("lta-batch.json"), { within: inRecords("value"), runs: 100 }, (doc) =>
+    async () => {
+      await fuzzJson(read("lta-batch.json"), { within: inRecords("value"), runs: 100 }, (doc) =>
         parseProblems(parseFeed("sg-lta-charging", { main: [json(doc)] })),
       );
     },
@@ -80,8 +83,8 @@ describe("charging formats without a schema", () => {
 
   test(
     "NZTA's EVRoam sites",
-    () => {
-      fuzzJson(read("evroam.geojson"), { within: inRecords("features"), runs: 100 }, (doc) =>
+    async () => {
+      await fuzzJson(read("evroam.geojson"), { within: inRecords("features"), runs: 100 }, (doc) =>
         parseProblems(parseFeed("nz-nzta-charging", { main: [json(doc)] })),
       );
     },
@@ -90,10 +93,12 @@ describe("charging formats without a schema", () => {
 
   test(
     "TDX's stations, rates and live status",
-    () => {
+    async () => {
       const rest = { tariffs: [fixture("tdx-rate.json")], status: [fixture("tdx-live.json")] };
-      fuzzJson(read("tdx-station.json"), { within: inRecords("Stations"), runs: 100 }, (doc) =>
-        parseProblems(parseFeed("tw-tdx-charging", { sites: [json(doc)], ...rest })),
+      await fuzzJson(
+        read("tdx-station.json"),
+        { within: inRecords("Stations"), runs: 100 },
+        (doc) => parseProblems(parseFeed("tw-tdx-charging", { sites: [json(doc)], ...rest })),
       );
     },
     fuzzTimeout(5_000),

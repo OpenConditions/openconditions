@@ -18,7 +18,7 @@ import { DATEX2_V3 } from "@openconditions/conformance/standards/datex2-v3";
 import { PARKAPI_V3 as PARKAPI_SCHEMA } from "@openconditions/conformance/standards/parkapi-v3";
 import type { ParseOutput } from "@openconditions/ingest-framework";
 import { PARKAPI_V3 } from "@openconditions/model-parking";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { ParkingCatalogFeed } from "../feed-schema.js";
 import { runFormat, runProblems } from "./helpers/fuzz.js";
@@ -215,13 +215,13 @@ describe("parking formats over mutated captures", () => {
   it.for(CASES)(
     "$name: never fails, seals every draft and accounts for every site",
     { timeout: fuzzTimeout(15_000) },
-    ({ format, feed, fetchedAt, payloads, records, sites }, { skip }) => {
+    async ({ format, feed, fetchedAt, payloads, records, sites }, { skip }) => {
       if (unavailable) skip(unavailable);
       const docs = Object.fromEntries(
         Object.entries(payloads).map(([role, files]) => [role, files.map(json)]),
       );
       const roles = Object.keys(payloads);
-      fc.assert(
+      await fc.assert(
         fc.property(fc.nat(), fc.nat(), mutations({ max: 5 }), (r, d, list: Mutation[]) => {
           const role = roles[r % roles.length]!;
           const which = d % docs[role]!.length;
@@ -254,12 +254,12 @@ describe("parking formats over mutated captures", () => {
     },
   );
 
-  it("ParkAPI v3: a site its OpenAPI document allows is published or counted", ({ skip }) => {
+  it("ParkAPI v3: a site its OpenAPI document allows is published or counted", async ({ skip }) => {
     if (unavailable) skip(unavailable);
     const capture = (json("parkapi-v3-sites.json") as { items: Json[] }).items;
     const sources = feeds.fixture("parkapi-v3-sources.json");
     let valid = 0;
-    fc.assert(
+    await fc.assert(
       fc.property(fc.nat(), mutations({ keepTypes: true, max: 4 }), (pick, list) => {
         const base = capture[pick % capture.length]!;
         const { doc, applied } = mutateJson(base, list, { enums });
@@ -299,13 +299,13 @@ describe("parking formats over mutated captures", () => {
   ])(
     "$name: never fails and seals every draft",
     { timeout: fuzzTimeout(15_000) },
-    ({ feed, files }, { skip }) => {
+    async ({ feed, files }, { skip }) => {
       if (unavailable) skip(unavailable);
       const [table, status] = files.map((f) => feeds.fixture(f).toString("utf8")) as [
         string,
         string,
       ];
-      fc.assert(
+      await fc.assert(
         fc.property(fc.boolean(), mutations({ max: 5 }), (inTable, list) => {
           const { xml, applied } = mutateXml(inTable ? table : status, list, {
             enumerations: datexValues,

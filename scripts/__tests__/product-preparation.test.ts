@@ -415,7 +415,7 @@ it("binds the consumer to the resolved pinned manager rather than a cwd-sensitiv
 const {readFileSync}=require("node:fs"),{dirname,join}=require("node:path");
 const manager=JSON.parse(readFileSync(join(dirname(process.argv[1]),"manager.json"))).manager;
 if(process.argv[2]==="exec") { console.log(manager); }
-else if(process.argv[2]==="--version" && process.cwd()!==dirname(process.argv[1])) { console.log("12.16.1"); }
+else if(process.argv[2]==="--version" && process.cwd()!==dirname(process.argv[1])) { console.log("12.30.1"); }
 else { console.error("ERR_PNPM_NO_OFFLINE_META owned bootstrap control");process.exitCode=1; }
 `,
   );
@@ -444,7 +444,7 @@ console.log(JSON.stringify({manager,status:r.status,stdout:r.stdout,stderr:r.std
   expect(control.stderr).toContain("ERR_PNPM_NO_OFFLINE_META owned bootstrap control");
   const result = invokeManager();
   expect(result.status, result.stderr).toBe(0);
-  expect(JSON.parse(result.stdout)).toMatchObject({ manager, status: 0, stdout: "12.16.1\n" });
+  expect(JSON.parse(result.stdout)).toMatchObject({ manager, status: 0, stdout: "12.30.1\n" });
   // A wrapper's root version report cannot qualify an unusable resolved command.
   writeFileSync(join(dir, "manager.json"), JSON.stringify({ manager: wrapper }));
   const bad = invokeManager();

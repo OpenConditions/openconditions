@@ -133,7 +133,7 @@ export function partitionCoverage(now: number): (days: number, start: number) =>
  * window to `aheadDays` ahead. Idempotent; returns the partitions it created.
  */
 export async function ensureObservationPartitions(
-  sql: postgres.Sql,
+  sql: postgres.ISql,
   opts: { classes: readonly number[]; now: Date; aheadDays?: number },
 ): Promise<string[]> {
   const now = opts.now.getTime();
@@ -175,7 +175,7 @@ export async function ensureObservationPartitions(
  * stays until the rollup has passed them. Returns the partitions it dropped.
  */
 export async function dropExpiredObservationPartitions(
-  sql: postgres.Sql,
+  sql: postgres.ISql,
   opts: { now: Date; registry: Registry },
 ): Promise<string[]> {
   const now = opts.now.getTime();
@@ -334,7 +334,7 @@ export async function analyzeClosedObservationPartitions(
 }
 
 /** Every partition below `conditions.observation`, at any depth. */
-async function partitionNames(sql: postgres.Sql): Promise<string[]> {
+async function partitionNames(sql: postgres.ISql): Promise<string[]> {
   const rows = await sql<{ name: string }[]>`
     WITH RECURSIVE tree AS (
       SELECT inhrelid FROM pg_inherits WHERE inhparent = 'conditions.observation'::regclass

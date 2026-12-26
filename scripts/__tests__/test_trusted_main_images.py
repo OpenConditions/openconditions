@@ -196,7 +196,7 @@ def image_bundle(root, role):
             "bomFormat": "CycloneDX",
             "components": [{"name": "fixture"}],
             "metadata": {
-                "tools": {"components": [{"name": "trivy", "version": "0.76.1"}]},
+                "tools": {"components": [{"name": "trivy", "version": "0.77.0"}]},
                 "component": {
                     "properties": [
                         {

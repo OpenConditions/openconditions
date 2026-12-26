@@ -11,13 +11,13 @@
     "@openmapx/extension-contracts": "file:.sdk/openmapx-extension-contracts.tgz",
     "@openmapx/integration-sdk": "file:.sdk/openmapx-integration-sdk.tgz",
     "@openmapx/web-sdk": "file:.sdk/openmapx-web-sdk.tgz",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.12",
     "esbuild": "0.28.2",
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.3.0",
     "typescript": "^6.0.3",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
-  "packageManager": "pnpm@12.16.1",
+  "packageManager": "pnpm@12.30.1",
   "engines": {
     "node": ">=24"
   }

@@ -86,8 +86,7 @@ export interface SourceLivenessEntry {
 
 /** One entry of an outbox page. */
 export type OutboxEntry<R extends FederatedRecord = FederatedRecord> =
-  | RecordOutboxEntry<R>
-  | SourceLivenessEntry;
+  RecordOutboxEntry<R> | SourceLivenessEntry;
 
 export interface RecordFilter {
   /** [west, south, east, north]; kept when the geometry's bbox intersects. */

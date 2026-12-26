@@ -28,7 +28,7 @@ it.each([undefined, "pg16", "pg18"])(
     expect(selected.profile).toBe(profile ?? "pg16");
     expect(selected.image).toBe(
       profile === "pg18"
-        ? "ghcr.io/baosystems/postgis:18-3.6@sha256:4117c8beae9081e76a23a1577c64d05260a61fb0a3c212f37596054ef4c190d8"
+        ? "ghcr.io/baosystems/postgis:18-3.7@sha256:33dc892c3ec28845dd63e562cdfaef69c8b1aaa99abbde08faab3eee2b768974"
         : "postgis/postgis:16-3.4",
     );
   },

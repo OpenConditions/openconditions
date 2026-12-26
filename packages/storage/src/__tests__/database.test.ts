@@ -116,7 +116,7 @@ describe("disposable storage database profiles and cleanup", () => {
     state.query.mockResolvedValue([{ server_version_num: "180006" }]);
     const second = await createDedicatedTestDatabase();
     expect(state.construct).toHaveBeenLastCalledWith(
-      "ghcr.io/baosystems/postgis:18-3.6@sha256:4117c8beae9081e76a23a1577c64d05260a61fb0a3c212f37596054ef4c190d8",
+      "ghcr.io/baosystems/postgis:18-3.7@sha256:33dc892c3ec28845dd63e562cdfaef69c8b1aaa99abbde08faab3eee2b768974",
     );
     await second.close();
   });

@@ -16,7 +16,7 @@ import {
   WZDX_V41,
   WZDX_V42,
 } from "@openconditions/conformance/standards/wzdx";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { beforeAll, describe, expect, it } from "vitest";
 import { eventAccounting, parseFuzzed, quiet, report } from "./helpers/fuzz.js";
 import { testFeed } from "./helpers/test-feeds.js";
@@ -63,9 +63,9 @@ beforeAll(async () => {
 describe("WZDx parser over random feeds", () => {
   it(
     "reads or counts every road event, and every draft seals",
-    ({ skip }) => {
+    async ({ skip }) => {
       if (unavailable) skip(unavailable);
-      fc.assert(
+      await fc.assert(
         fc.property(fc.nat(), mutations({ max: 5 }), (pick, list) => {
           const { name, doc } = documents[pick % documents.length]!;
           const { doc: mutated, applied } = mutateJson(doc, list, {
