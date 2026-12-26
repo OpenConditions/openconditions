@@ -423,6 +423,52 @@ describe("parking-sites-openconditions", () => {
     expect(http.calls).toEqual([]);
   });
 
+  test.each([
+    { cursors: ["a", "a"] },
+    { cursors: ["a", "b", "a"] },
+    { cursors: ["a", ...Array.from({ length: 32 }, (_, i) => String(i)), "a"] },
+  ])("keeps earlier sites once when a page repeats a cursor in $cursors", async ({ cursors }) => {
+    let page = 0;
+    const { http, provider } = providerWith(() => {
+      const next = cursors[page++] ?? null;
+      return next === "a" ? { ...body(), next } : { records: [], next };
+    });
+
+    const { sites, partial } = await provider.searchSites(BBOX);
+    expect(sites.map((site) => site.id)).toEqual([MOBIDATA_MEMBER]);
+    expect(partial).toBe("area");
+    expect(http.calls).toHaveLength(cursors.length);
+  });
+
+  test.each([
+    { period: 1, maxCalls: 2 },
+    { period: 37, maxCalls: 150 },
+  ])(
+    "stops a cursor cycle of length $period on empty feature pages",
+    async ({ period, maxCalls }) => {
+      let page = 0;
+      const { http, provider } = providerWith(() => ({
+        records: [],
+        next: page < maxCalls ? String(page++ % period) : null,
+      }));
+
+      expect(await provider.searchSites(BBOX)).toEqual({ sites: [], partial: "area" });
+      expect(http.calls.length).toBeLessThanOrEqual(maxCalls);
+    },
+  );
+
+  test("follows advancing cursors through empty pages to a site", async () => {
+    const { http, provider } = providerWith((req) => {
+      const cursor = Number((req.options?.params as Rec | undefined)?.cursor ?? 0);
+      return cursor < 128 ? { records: [], next: String(cursor + 1) } : body();
+    });
+
+    const { sites, partial } = await provider.searchSites(BBOX);
+    expect(sites.map((site) => site.id)).toEqual([MOBIDATA_MEMBER]);
+    expect(partial).toBeUndefined();
+    expect(http.calls).toHaveLength(129);
+  });
+
   test("a search follows next pages up to 2000 sites and is partial when it stops there", async () => {
     const page = (n: number, next: string | null) => ({
       records: Array.from({ length: 400 }, (_, i) => {

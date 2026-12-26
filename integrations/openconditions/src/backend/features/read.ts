@@ -86,6 +86,35 @@ const CUT_SHORT: FeaturePage = {
 };
 
 /**
+ * Check each next cursor before accepting its page. The record cap bounds
+ * the number of nonempty pages, so we can remember all their cursors and
+ * discard replays. Egress can filter out every record on any number of pages.
+ * Keep a short history for immediate repeats there, plus one checkpoint at
+ * powers of two (Brent's algorithm) to catch longer cycles in constant space.
+ */
+export function createCursorGuard() {
+  const nonempty = new Set<string>();
+  const recentEmpty: string[] = [];
+  let checkpoint: string | undefined;
+  let emptyPages = 0;
+  let nextCheckpoint = 1;
+  return (next: string, recordCount: number): boolean => {
+    if (nonempty.has(next) || recentEmpty.includes(next) || next === checkpoint) return true;
+    if (recordCount > 0) {
+      nonempty.add(next);
+    } else {
+      if (recentEmpty.length === 8) recentEmpty.shift();
+      recentEmpty.push(next);
+      if (++emptyPages === nextCheckpoint) {
+        checkpoint = next;
+        nextCheckpoint *= 2;
+      }
+    }
+    return false;
+  };
+}
+
+/**
  * The canonical features of `q.kind` in `q.bbox`, page by page, following
  * `next` until the area is read or `q.max` features are. The first page's
  * failure is the read's; a later page's (a timeout behind a slow page) ends
@@ -96,6 +125,7 @@ export async function* readFeaturePages(
   client: OpenConditionsClient,
   q: FeaturePageQuery,
 ): AsyncIterable<FeaturePage> {
+  const repeated = createCursorGuard();
   let read = 0;
   let cursor: string | null = null;
   do {
@@ -122,6 +152,10 @@ export async function* readFeaturePages(
       throw new Error("Malformed feature page");
     }
     cursor = (page.next as string | null | undefined) ?? null;
+    if (cursor !== null && repeated(cursor, page.records.length)) {
+      yield CUT_SHORT;
+      return;
+    }
     const all = page.records as Rec[];
     const records = all.slice(0, q.max - read);
     read += records.length;
