@@ -3,6 +3,7 @@ import type { Env } from "./catalog/credentials.js";
 import { eachItemPath, resolveEachUrl } from "./catalog/templates.js";
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
 import {
+  abortable,
   assertDenseUrls,
   FANOUT_CONCURRENCY,
   fetchErrorText,
@@ -71,8 +72,8 @@ function eachItems(
 
 /**
  * Fetches each URL with bounded concurrency, each answer in its URL's slot
- * and a failed one left empty. Without `tolerant` the first failure rejects
- * and no further request is sent; with it a failed URL is logged and counted.
+ * and a failed one left empty. The first strict failure cancels queued and
+ * in-flight siblings. Tolerant batches log and count each failed URL.
  * `html` takes an HTML page as an answer (a directory listing) instead of a
  * sign of an error page. No validator is read or written: an item's response
  * is never conditional on another's, and the list of items changes with its
@@ -93,26 +94,29 @@ async function fetchSlots(
   const slots = new Array<{ buffer: Buffer; payload: PayloadDigest } | undefined>(urls.length);
   let failures = 0;
   let cursor = 0;
-  // Without `tolerant` the role has failed at its first failed item: the
-  // other workers send no further request, which would only spend the
-  // publisher's quota on a result that is thrown away.
-  let stopped = false;
+  const { signal: caller, ...options } = init ?? {};
+  const batch = !tolerant && urls.length > 1 ? new AbortController() : undefined;
+  const signal =
+    batch && caller ? AbortSignal.any([batch.signal, caller]) : (batch?.signal ?? caller);
+  // The pacer and guarded body stream honor the signal. As in fetchAllBounded,
+  // keep it out of responseBytes so successful reads still use arrayBuffer().
+  const send: FetchFn = signal ? (url, request) => fetchFn(url, { ...request, signal }) : fetchFn;
   async function worker(): Promise<void> {
-    while (!stopped && cursor < urls.length) {
+    while (!signal?.aborted && cursor < urls.length) {
       const i = cursor++;
       const url = urls[i];
       if (url === undefined) {
         throw new Error(`missing URL at index ${i}`);
       }
       try {
-        const { buffer, payload } = await fetchOne(url, fetchFn, init, undefined, false, redact);
+        const { buffer, payload } = await fetchOne(url, send, options, undefined, false, redact);
         if (!html && looksLikeHtml(buffer)) {
           throw new Error("returned an HTML page, not feed data");
         }
         slots[i] = { buffer, payload };
       } catch (err) {
         if (!tolerant) {
-          stopped = true;
+          batch?.abort(err);
           throw err;
         }
         failures++;
@@ -123,9 +127,11 @@ async function fetchSlots(
       }
     }
   }
-  await Promise.all(
+  const workers = Promise.all(
     Array.from({ length: Math.min(FANOUT_CONCURRENCY, urls.length) }, () => worker()),
   );
+  // A sibling abort must not replace the first worker's rejection.
+  await abortable(workers, caller);
   return { slots, failures };
 }
 
@@ -404,8 +410,11 @@ export async function fetchEndpointEach(
   if (!opts.eachSource) {
     throw new Error(`each: no ${each.role} payload to read ids from`);
   }
-  const init = requestInit(feed, role, env, undefined, at);
   const tolerant = endpoint.fanout === "tolerant";
+  const init = {
+    ...requestInit(feed, role, env, undefined, at),
+    signal: tolerant ? undefined : opts.signal,
+  };
   if (each.links !== undefined) {
     const sourceUrls = opts.eachSourceUrls;
     if (sourceUrls === undefined || sourceUrls.length !== opts.eachSource.length) {

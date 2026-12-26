@@ -210,7 +210,12 @@ export const BODY_HEADERS: ReadonlySet<string> = new Set([
 
 /** Wait for an operation without letting an unresponsive DNS resolver or body outlive the deadline. */
 export function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
-  signal.throwIfAborted();
+  if (signal.aborted) {
+    // A request budget can abort synchronously while creating this promise.
+    // Observe its rejection even though the caller already has the reason.
+    void operation.catch(() => {});
+    throw signal.reason;
+  }
   return new Promise<T>((resolve, reject) => {
     const aborted = () => reject(signal.reason);
     signal.addEventListener("abort", aborted, { once: true });
@@ -370,6 +375,7 @@ export function guardedFetch(
           resolvePublicIps(host, lookup, { allowPrivate }),
           signal,
         );
+        signal.throwIfAborted();
         const pinned = addrs.map(({ address, family }) => ({ address, family }));
 
         // Per-hop dispatcher that dials only the validated IPs. `connect.lookup`
