@@ -231,30 +231,40 @@ export async function fetchOverpass(
   throw new Error("No Overpass interpreter configured");
 }
 
-export async function fetchOne(
+type FetchAnswer = { changed: boolean; buffer: Buffer; payload: PayloadDigest; headers: Headers };
+type ReadCached = () => Promise<FetchAnswer>;
+
+/** Individual callers, including SMN, always need the answer's bytes immediately. */
+export async function fetchOne(...args: Parameters<typeof fetchOrDefer>): Promise<FetchAnswer> {
+  const answer = await fetchOrDefer(...args);
+  return typeof answer === "function" ? answer() : answer;
+}
+
+async function fetchOrDefer(
   url: string,
   fetchFn: typeof fetch,
   init?: RequestInit,
   state?: FetchState,
   cacheBody = false,
   redact: (s: string) => string = (s) => s,
-): Promise<{ changed: boolean; buffer: Buffer; payload: PayloadDigest; headers: Headers }> {
+): Promise<FetchAnswer | ReadCached> {
   const prior = state?.conditional.get(url);
   const headers = new Headers(init?.headers);
   if (prior?.etag) headers.set("If-None-Match", prior.etag);
   if (prior?.lastModified) headers.set("If-Modified-Since", prior.lastModified);
 
   const res = await fetchFn(url, { ...init, headers });
-  // A 304 body is only consumed for a multi-URL feed's partial-304 re-parse
-  // (where `cacheBody` is true and `prior.body` was retained). A single-URL 304
-  // returns this empty buffer, which the caller discards on its "unchanged" path.
   if (res.status === 304 && prior) {
-    const buffer = prior.body === undefined ? EMPTY_BUFFER : await heldBuffer(prior.body);
-    return {
-      changed: false,
-      buffer,
-      payload: prior.payload ?? digestPayload(redact(redactUrl(url)), buffer),
-      headers: res.headers,
+    // Capture the entry that supplied this request's validators. A concurrent
+    // 200 for the same URL can replace it before the batch needs these bytes.
+    return async () => {
+      const buffer = prior.body === undefined ? EMPTY_BUFFER : await heldBuffer(prior.body);
+      return {
+        changed: false,
+        buffer,
+        payload: prior.payload ?? digestPayload(redact(redactUrl(url)), buffer),
+        headers: res.headers,
+      };
     };
   }
   if (!res.ok) {
@@ -429,9 +439,8 @@ export async function fetchFanout(
  * Fetches every url with bounded concurrency, preserving order, threading the
  * conditional-GET `state` through each request. Unlike the tolerant catalog
  * fan-out, a single failure rejects the whole batch (matching the prior
- * Promise.all semantics for static feed URL sets). Returns the per-URL
- * `{changed, buffer}` so the caller can decide the source is unchanged when
- * every URL replied 304.
+ * Promise.all semantics for static feed URL sets). Returns an empty array
+ * when every URL replied 304, or one answer per URL for a full parse.
  */
 export async function fetchAllBounded(
   urls: string[],
@@ -442,7 +451,8 @@ export async function fetchAllBounded(
   redact: (s: string) => string = (s) => s,
 ): Promise<{ changed: boolean; buffer: Buffer; payload: PayloadDigest }[]> {
   assertDenseUrls(urls);
-  const out = new Array<{ changed: boolean; buffer: Buffer; payload: PayloadDigest }>(urls.length);
+  const out = new Array<FetchAnswer>(urls.length);
+  const cached: { index: number; read: ReadCached }[] = [];
   let cursor = 0;
   async function worker(): Promise<void> {
     while (cursor < urls.length) {
@@ -451,10 +461,21 @@ export async function fetchAllBounded(
       if (url === undefined) {
         throw new Error(`missing URL at index ${i}`);
       }
-      out[i] = await fetchOne(url, fetchFn, init, state, cacheBody, redact);
+      const answer = await fetchOrDefer(url, fetchFn, init, state, cacheBody, redact);
+      if (typeof answer === "function") cached.push({ index: i, read: answer });
+      else out[i] = answer;
     }
   }
   const workerCount = Math.min(FANOUT_CONCURRENCY, urls.length);
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  if (cached.length === urls.length) return [];
+  // Only a mixed batch needs the held bodies. Bound inflations just like requests.
+  for (let start = 0; start < cached.length; start += FANOUT_CONCURRENCY) {
+    await Promise.all(
+      cached.slice(start, start + FANOUT_CONCURRENCY).map(async ({ index, read }) => {
+        out[index] = await read();
+      }),
+    );
+  }
   return out;
 }

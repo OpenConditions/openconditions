@@ -929,6 +929,73 @@ describe("fetchEndpoint — conditional GET", () => {
     if (second.status === "fetched") expect(second.bodyFreshness).toBe("held");
   });
 
+  it("leaves compressed bodies unread when every URL replies 304", async () => {
+    const urls = ["https://h.test/a", "https://h.test/b"];
+    const feed = makeFeed("unchanged", { urls });
+    const state = createFetchState();
+    const large = "x".repeat(2 * 1024 * 1024);
+    const initial = async () => new Response(large, { headers: { etag: '"v1"' } });
+    const seed = await fetchEndpoint(feed, "main", initial, { state });
+    if (seed.status !== "fetched") throw new Error("expected first snapshot");
+    seed.accept();
+    let reads = 0;
+    for (const url of urls) {
+      const body = state.conditional.get(`${feed.id}#main\0${url}`)!.body!;
+      expect(body.gzipped).toBe(true);
+      const data = body.data;
+      Object.defineProperty(body, "data", {
+        get: () => {
+          reads++;
+          return data;
+        },
+      });
+    }
+
+    const validators: (string | null)[] = [];
+    const result = await fetchEndpoint(
+      feed,
+      "main",
+      async (_, init) => {
+        validators.push(new Headers(init?.headers).get("if-none-match"));
+        return new Response(null, { status: 304 });
+      },
+      { state },
+    );
+    expect(result).toEqual({ status: "not-modified", validatedAtNetwork: true });
+    expect(validators).toEqual(['"v1"', '"v1"']);
+    expect(reads).toBe(0);
+  });
+
+  it("uses the body validated by a 304 even if a duplicate URL supplies a new version", async () => {
+    const url = "https://h.test/a?token=SECRET";
+    const feed = makeFeed("duplicate", { urls: [url, url] });
+    const state = createFetchState();
+    const initial = async () => new Response("old", { headers: { etag: '"v1"' } });
+    const seed = await fetchEndpoint(feed, "main", initial, { state });
+    if (seed.status !== "fetched") throw new Error("expected first snapshot");
+    seed.accept();
+    // Exercise digest reconstruction from the original bytes, including URL redaction.
+    const prior = state.conditional.get(`${feed.id}#main\0${url}`)!;
+    delete prior.payload;
+    let requests = 0;
+    const mixed = await fetchEndpoint(
+      feed,
+      "main",
+      async (_, init) => {
+        expect(new Headers(init?.headers).get("if-none-match")).toBe('"v1"');
+        return ++requests === 1
+          ? new Response(null, { status: 304 })
+          : new Response("new", { headers: { etag: '"v2"' } });
+      },
+      { state },
+    );
+    if (mixed.status !== "fetched") throw new Error("expected mixed snapshot");
+    expect(mixed.buffers.map(String)).toEqual(["old", "new"]);
+    expect(mixed.payloads).toEqual(
+      ["old", "new"].map((body) => digestPayload("https://h.test/a?token=***", Buffer.from(body))),
+    );
+  });
+
   it("keeps a large multi-url body gzipped until a 304 needs it again", async () => {
     const a = "https://h.test/a.csv";
     const b = "https://h.test/b.csv";
