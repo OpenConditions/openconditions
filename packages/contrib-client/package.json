@@ -30,7 +30,7 @@
     "canonicalize": "5.1.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.12",
+    "@types/node": "^24.19.5",
     "fake-indexeddb": "6.2.9",
     "tsup": "^9.0.0",
     "typescript": "^6.0.3",

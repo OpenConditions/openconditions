@@ -33,7 +33,7 @@
     "@openconditions/contributions-api": "workspace:*",
     "@openconditions/core": "workspace:*",
     "@openconditions/test-database": "workspace:*",
-    "@types/node": "^26.6.12",
+    "@types/node": "^24.19.5",
     "postgres": "^4.3.0",
     "tsup": "^9.0.0",
     "typescript": "^6.0.3",

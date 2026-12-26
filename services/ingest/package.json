@@ -45,7 +45,7 @@
   "devDependencies": {
     "@openconditions/federation": "workspace:*",
     "@openconditions/test-database": "workspace:*",
-    "@types/node": "^26.6.12",
+    "@types/node": "^24.19.5",
     "eventsource": "5.1.7",
     "hyparquet": "1.35.3",
     "testcontainers": "^12.2.3",

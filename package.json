@@ -60,7 +60,7 @@
     "@openconditions/model-registry": "workspace:*",
     "@openconditions/roads": "workspace:*",
     "@openconditions/test-database": "workspace:*",
-    "@types/node": "^26.6.12",
+    "@types/node": "^24.19.5",
     "@vitest/coverage-v8": "^5.1.2",
     "husky": "^9.1.7",
     "knip": "6.57.0",
