@@ -208,6 +208,7 @@ export function createHazardsProvider(
       if (!sources.ready) return unavailable({ cells: [], sources: [] });
       const feeds = fireFeeds(q.instrument, q.excludedSourceIds);
       if (feeds.length === 0) return { cells: [], sources: [] };
+      const controller = new AbortController();
       const answers = await Promise.all(
         gridStrips(bbox, q.cellDeg).map((strip) =>
           client.get<{ cells?: unknown; sources?: unknown; cell_contributors?: unknown }>(
@@ -220,10 +221,14 @@ export function createHazardsProvider(
               source: feeds.join(","),
               ...confidenceParams(q.excludeLowConfidence),
             },
-            { maxResponseBytes: MAX_RESPONSE_BYTES },
+            { maxResponseBytes: MAX_RESPONSE_BYTES, signal: controller.signal },
           ),
         ),
-      );
+      ).catch((error: unknown) => {
+        // A failed strip invalidates this read. Stop downloading the remaining strips.
+        controller.abort();
+        throw error;
+      });
       // A detection exactly on a strip edge is in both strips' boxes, so the cell east of the
       // edge can come back from both: the strip that owns it holds every one of its detections.
       const byCell = new Map<string, FireDensityCell>();

@@ -5,6 +5,7 @@ import { DEFAULT_FETCH_JSON_MAX_BYTES } from "@openmapx/integration-sdk/http";
 export type OpenConditionsParams = Record<string, string | number | undefined>;
 
 export interface OpenConditionsRequestOptions {
+  signal?: AbortSignal;
   timeoutMs?: number;
   maxResponseBytes?: number;
 }
@@ -49,6 +50,7 @@ export function createOpenConditionsClient(
   const optionsOf = (params?: OpenConditionsParams, opts?: OpenConditionsRequestOptions) => ({
     ...(params ? { params } : {}),
     headers,
+    ...(opts?.signal ? { signal: opts.signal } : {}),
     ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
   });
   return {
