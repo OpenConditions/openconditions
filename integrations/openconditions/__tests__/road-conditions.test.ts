@@ -68,7 +68,7 @@ function situation(local: string, over: Rec = {}): Rec {
 }
 
 /** `/segments/conditions.json` v2 evidence of one effect of a record revision. */
-function evidence(recordId: string, effectId: string, revision = 1): Rec {
+function evidence(recordId: string, effectId: string, revision = 1) {
   return {
     routing_evidence: {
       schema_version: 2,
@@ -698,16 +698,84 @@ describe("complete routing reads", () => {
     });
   });
 
-  it("fails rather than route on evidence of a revision it did not read", async () => {
-    const a = situation("a", { revision: 3 });
-    const conditions = {
-      schema_version: 2,
-      complete: true,
-      conditions: [evidence(String(a.id), "a/closure", 4)],
-    };
-    await expect(
-      provider({ serve: api([a], conditions) }).getRoutingEvents([4, 51, 6, 53]),
-    ).rejects.toThrow(/changed during routing read/);
+  it("keeps evidence in snapshot order with own keys and the last value for each effect", async () => {
+    const ids = ["constructor", "toString", "__proto__"];
+    const a = situation("a", { effects: ids.map((id) => effect(id, "closure")) });
+    const b = situation("b", { effects: [effect("__proto__", "closure")] });
+    const first = evidence(String(a.id), "__proto__");
+    const last = { ...first.routing_evidence, binding_revision: 2 };
+    const road = provider({
+      serve: api([a, b], {
+        schema_version: 2,
+        complete: true,
+        conditions: [
+          evidence(String(b.id), "__proto__"),
+          first,
+          evidence(String(a.id), "constructor"),
+          { routing_evidence: last },
+          evidence(String(a.id), "toString"),
+        ],
+      }),
+    });
+    const { events } = await road.getRoutingEvents([4, 51, 6, 53]);
+    expect(events.map((e) => e.id)).toEqual([a.id, b.id]);
+    const attached = events[0]?.routingEvidence;
+    assert.isDefined(attached);
+    expect(Object.getPrototypeOf(attached)).toBe(Object.prototype);
+    expect(Object.keys(attached)).toEqual(["__proto__", "constructor", "toString"]);
+    expect(Object.getOwnPropertyDescriptor(attached, "__proto__")).toEqual({
+      value: last,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+    expect(Object.entries(events[1]?.routingEvidence ?? {})).toEqual([
+      ["__proto__", expect.objectContaining({ record_id: b.id })],
+    ]);
+  });
+
+  it.each([
+    ["revision", "a/closure", 2],
+    ["effect", "b/closure", 1],
+  ] as const)(
+    "isolates a changed %s on display and rejects it for routing",
+    async (_, id, revision) => {
+      const a = situation("a", {
+        effects: [effect("a/closure", "closure"), effect("a/second", "closure")],
+      });
+      const b = situation("b");
+      const road = provider({
+        serve: api([a, b], {
+          schema_version: 2,
+          complete: true,
+          conditions: [
+            evidence(String(a.id), "a/closure"),
+            evidence(String(a.id), id, revision),
+            evidence(String(b.id), "b/closure"),
+            evidence(String(a.id), "a/second"),
+          ],
+        }),
+      });
+      const shown = await road.getEvents([4, 51, 6, 53]);
+      expect(shown.map((e) => Object.keys(e.routingEvidence ?? {}))).toEqual([[], ["b/closure"]]);
+      await expect(road.getRoutingEvents([4, 51, 6, 53])).rejects.toThrow(
+        /changed during routing read/,
+      );
+    },
+  );
+
+  it("never leaks partially attached evidence into the display fallback", async () => {
+    const a = situation("a");
+    const road = provider({
+      serve: api([a], {
+        schema_version: 2,
+        complete: true,
+        conditions: [evidence(String(a.id), "a/closure"), null],
+      }),
+    });
+    const [shown] = await road.getEvents([4, 51, 6, 53]);
+    expect(shown?.routingEvidence).toEqual({});
+    await expect(road.getRoutingEvents([4, 51, 6, 53])).rejects.toThrow();
   });
 
   it("leaves out evidence of a situation the walk did not return", async () => {
