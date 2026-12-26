@@ -249,12 +249,12 @@ interface Status {
 
 /** What the reading of `property` about one component says, and whether it has outlived its validity. */
 function statusOf(
-  readings: readonly LatestReading[],
+  readings: ReadonlyMap<string | undefined, readonly LatestReading[]>,
   property: string,
   componentKey: string,
   now: Date,
 ): Status {
-  const reading = newestReading(readings, property, componentKey);
+  const reading = newestReading(readings.get(componentKey) ?? [], property, componentKey);
   const status = oneOf<EvseStatus>(EVSE_STATUSES, rec(reading?.result)["value"]);
   if (!reading || status === undefined) return { stale: false, used: [] };
   const until = reading.validUntil === undefined ? Number.NaN : Date.parse(reading.validUntil);
@@ -299,8 +299,12 @@ export function recordToChargingSite(
     record,
     all.map((s) => s.id),
   );
-  const readings = allowedReadings(latest, excluded);
+  const readings = Map.groupBy(allowedReadings(latest, excluded), (r) => r.componentKey);
   const components = list(record["components"]);
+  const connectorsByParent = Map.groupBy(
+    components.filter((c) => c["kind"] === "connector"),
+    (c) => c["parentKey"],
+  );
   const sourceOf = (key: string) => splitKey(key, prefixes).source ?? survivor.id;
 
   const tariffs = offers
@@ -325,9 +329,9 @@ export function recordToChargingSite(
 
     const connectors: ChargingConnector[] = [];
     const used = [...own.used];
-    for (const child of components) {
+    for (const child of connectorsByParent.get(key) ?? []) {
       const connectorKey = str(child["key"]);
-      if (child["kind"] !== "connector" || !connectorKey || child["parentKey"] !== key) continue;
+      if (!connectorKey) continue;
       const cDetails = rec(child["details"]);
       const standard = str(cDetails["standard"]);
       if (!standard) continue;
