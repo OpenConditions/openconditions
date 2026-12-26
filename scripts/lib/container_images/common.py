@@ -23,8 +23,8 @@ TRIVY = (
     "6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
 )
 POSTGIS = (
-    "postgis/postgis:16-3.4@sha256:"
-    "44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5"
+    "ghcr.io/baosystems/postgis:19-3.7@sha256:"
+    "3b2dd2f3245f62658591f8e8ca18fc39c3c4d0421d2b48cdcb3dc545a284e731"
 )
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 

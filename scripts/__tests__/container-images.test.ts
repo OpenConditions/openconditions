@@ -103,7 +103,7 @@ function reports(image = "contributions-api") {
     identity,
     passed: true,
     health: "healthy",
-    physicalPostGIS: "160004|3.4.3",
+    physicalPostGIS: "190000|3.7.0",
     dockerRuntimeImageId: identity.configDigest,
     checks:
       image === "openlr-resolver"

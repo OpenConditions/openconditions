@@ -84,11 +84,11 @@ function reference(tx: postgres.TransactionSql): Sql {
   }) as Sql;
 }
 
-async function snapshot(sql: postgres.Sql, container: StartedTestContainer, pg18: boolean) {
+async function snapshot(sql: postgres.Sql, container: StartedTestContainer, pg16: boolean) {
   await sql`SELECT pg_stat_force_next_flush()`;
   await sql`SELECT pg_stat_clear_snapshot()`;
   const [io] = await sql.unsafe(
-    `SELECT sum(${pg18 ? "write_bytes" : "writes*op_bytes"})::float8 AS writes FROM pg_stat_io WHERE object='relation'`,
+    `SELECT sum(${pg16 ? "writes*op_bytes" : "write_bytes"})::float8 AS writes FROM pg_stat_io WHERE object='relation'`,
   );
   const [table] =
     await sql`SELECT n_tup_upd::float8 AS updates,n_tup_hot_upd::float8 AS hot,autovacuum_count::float8 AS vacuums FROM pg_stat_user_tables WHERE relid='conditions.observation_latest'::regclass`;
@@ -296,7 +296,7 @@ it.runIf(process.env["OC_RUN_FUSED_WRITE_BENCHMARK"] === "1")(
         await sql`SELECT name,setting,unit FROM pg_settings WHERE name IN ('shared_buffers','fsync','full_page_writes','synchronous_commit','autovacuum','autovacuum_naptime','wal_compression') ORDER BY name`;
       for (const key of ["fsync", "full_page_writes", "synchronous_commit", "autovacuum"])
         expect(settings.find((r) => r["name"] === key)?.["setting"]).toBe("on");
-      const before = await snapshot(sql, container, profile === "pg18");
+      const before = await snapshot(sql, container, profile === "pg16");
       const latency: number[] = [],
         counts = { native: 0, history: 0, fused: 0 };
       for (let cycle = 1; cycle <= cycles; cycle++) {
@@ -315,7 +315,7 @@ it.runIf(process.env["OC_RUN_FUSED_WRITE_BENCHMARK"] === "1")(
       await sql.unsafe("VACUUM (ANALYZE) conditions.observation");
       await sql`CHECKPOINT`;
       await sql`SELECT pg_sleep(1.1)`;
-      const after = await snapshot(sql, container, profile === "pg18");
+      const after = await snapshot(sql, container, profile === "pg16");
       const [wal] =
         await sql`SELECT pg_wal_lsn_diff(${after.lsn}::pg_lsn,${before.lsn}::pg_lsn)::float8 AS bytes`;
       const [records] =
