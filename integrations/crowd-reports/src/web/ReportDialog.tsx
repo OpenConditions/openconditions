@@ -101,6 +101,26 @@ function readableOn(hex: string): string {
   return 0.299 * r + 0.587 * g + 0.114 * b > 180 ? "rgba(0,0,0,0.78)" : "#fff";
 }
 
+// Only this button needs live GPS updates. The minimap shows the chosen point.
+function CurrentLocationButton() {
+  const t = useTranslations();
+  const userLocation = useUserLocation();
+  const setLocation = useCrowdReportStore((s) => s.setLocation);
+
+  return (
+    <Button
+      variant="outlined"
+      fullWidth
+      startIcon={<MyLocationIcon />}
+      disabled={!userLocation}
+      onClick={() => userLocation && setLocation(userLocation)}
+      sx={{ textTransform: "none" }}
+    >
+      {t("useCurrentLocation")}
+    </Button>
+  );
+}
+
 /**
  * The report dialog: pick a category, how far the condition extends (fuzziness),
  * an optional severity, then submit. Location comes from the store (map center,
@@ -114,8 +134,6 @@ export function ReportDialog() {
   const location = useCrowdReportStore((s) => s.location);
   const closeDialog = useCrowdReportStore((s) => s.closeDialog);
   const startPicking = useCrowdReportStore((s) => s.startPicking);
-  const setLocation = useCrowdReportStore((s) => s.setLocation);
-  const userLocation = useUserLocation();
   // The dialog stays open and shows a failed submit beside its actions.
   const submit = useSubmitReport();
 
@@ -338,16 +356,7 @@ export function ReportDialog() {
               </Box>
             )}
             <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
-              <Button
-                variant="outlined"
-                fullWidth
-                startIcon={<MyLocationIcon />}
-                disabled={!userLocation}
-                onClick={() => userLocation && setLocation(userLocation)}
-                sx={{ textTransform: "none" }}
-              >
-                {t("useCurrentLocation")}
-              </Button>
+              <CurrentLocationButton />
               <Button
                 variant="outlined"
                 fullWidth
