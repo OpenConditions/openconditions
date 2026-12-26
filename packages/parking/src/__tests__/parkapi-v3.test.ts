@@ -561,6 +561,26 @@ describe("parkapi-v3", () => {
     expect(drainSkipped(mobidataFeed().id)).toEqual({});
   });
 
+  test("ParkAPI v3: interleaved bays keep their order per site and repeated IDs keep both readings", () => {
+    const out = withSpots(
+      spotsWith(([attached, live, alone]) => [
+        { ...live, parking_site_id: 19776, name: "First" },
+        { ...attached, parking_site_id: 19780 },
+        { ...alone, parking_site_id: "19776" },
+        { ...live, parking_site_id: 19776, name: "Later", realtime_status: "AVAILABLE" },
+      ]),
+    );
+    expect(site(out, "19776")?.["components"]).toMatchObject([
+      { key: "spot:762", name: [{ text: "First" }] },
+      { key: "spot:141" },
+    ]);
+    expect(site(out, "19780")?.["components"]).toMatchObject([{ key: "spot:5661" }]);
+    const bayReadings = out.observations.filter(
+      (o) => (o["subject"] as { componentKey?: string }).componentKey === "spot:762",
+    );
+    expect(bayReadings).toMatchObject([{ result: { value: 0 } }, { result: { value: 1 } }]);
+  });
+
   test("ParkAPI v3: a bay of no kept site is a site of one space", () => {
     const out = withSpots(fixture("parkapi-v3-spots.json"));
     // Bay 5661's site 17760 is not in the trimmed capture.
