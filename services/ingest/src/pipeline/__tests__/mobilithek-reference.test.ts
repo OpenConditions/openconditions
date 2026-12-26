@@ -80,6 +80,15 @@ describe("resolveMobilithekReference", () => {
       /HTTP 404/,
     );
   });
+
+  it("preserves the offer error if cancelling the metadata body fails", async () => {
+    const cancel = vi.fn(() => Promise.reject(new Error("connection dropped")));
+    const response = new Response(new ReadableStream({ cancel }), { status: 503 });
+    await expect(resolveMobilithekReference(REFERENCE, async () => response)).rejects.toThrow(
+      new Error("HTTP 503 fetching Mobilithek offer 748580849261105152"),
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+  });
 });
 
 describe("loadReference — a Mobilithek reference endpoint", () => {

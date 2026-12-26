@@ -250,6 +250,28 @@ describe("loadCatalog", () => {
     expect(cat.feeds.map((f) => f.id)).toContain("de-ndw-events");
   });
 
+  test("cancels a failed remote response without delaying snapshot fallback", async () => {
+    const snapshotPath = path.join(dir, "remote-snapshot.json");
+    const good = bundle([feed("snap")]);
+    await writeFile(snapshotPath, good);
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const response = new Response(new ReadableStream({ cancel }), { status: 503 });
+    const cat = await loadCatalog(
+      [testDomain],
+      {
+        baked: fixture("baked"),
+        remote: { url: "https://atlas.example.test/b.json", snapshotPath },
+      },
+      { remoteFetch: async () => response },
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(console.warn).toHaveBeenCalledWith(
+      "[catalog] remote catalogue failed (HTTP 503); using snapshot",
+    );
+    expect(cat.feeds.map((f) => f.id)).toContain("de-snap-events");
+    expect(await readFile(snapshotPath, "utf8")).toBe(good);
+  });
+
   test("a remote bundle with a private URL is rejected for the snapshot", async () => {
     const snapshotPath = path.join(dir, "remote-snapshot.json");
     await writeFile(snapshotPath, bundle([feed("snap")]));

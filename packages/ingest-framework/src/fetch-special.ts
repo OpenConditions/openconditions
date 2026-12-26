@@ -24,11 +24,15 @@ export function createCaltransCmsTracker(
     // Conditional validation keeps the established no-renewal path. It does
     // not turn a held body into a newly verified display.
     if (!response.ok) return response;
+    function rejectFreshness(reason: string): never {
+      void response.body?.cancel().catch(() => {});
+      throw new Error(`Caltrans transport freshness: ${reason}`);
+    }
     const age = response.headers.get("age");
     const date = response.headers.get("date");
     if (age !== null) {
       if (!/^\d+$/.test(age) || !Number.isSafeInteger(Number(age)))
-        throw new Error("Caltrans transport freshness: malformed Age");
+        rejectFreshness("malformed Age");
       // Age plus response delay (RFC 9111): anchor at request start, so
       // network/body time cannot grant extra verification lifetime.
       expires = Math.min(expires, requestAt + lifetime - Number(age) * 1000);
@@ -36,13 +40,12 @@ export function createCaltransCmsTracker(
     if (date !== null) {
       const instant = Date.parse(date);
       if (!Number.isFinite(instant) || new Date(instant).toUTCString() !== date)
-        throw new Error("Caltrans transport freshness: malformed Date");
+        rejectFreshness("malformed Date");
       // Future server clocks never extend the local lifetime. Last-Modified
       // and ETags are deliberately absent from this calculation.
       expires = Math.min(expires, instant + lifetime);
     }
-    if (expires <= at + performance.now() - started)
-      throw new Error("Caltrans transport freshness: stale response");
+    if (expires <= at + performance.now() - started) rejectFreshness("stale response");
     return response;
   };
   const stampExpiry = (result: FetchResult): void => {

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { autobahnIndexResolver } from "../autobahn.js";
 import { roadChildren } from "../child-schema.js";
 import vendored from "../snapshots/autobahn-index.json" with { type: "json" };
@@ -103,6 +103,15 @@ describe("autobahnIndexResolver", () => {
     await expect(autobahnIndexResolver.resolve(PARENT, jsonResponder("", 503))).rejects.toThrow(
       /503/,
     );
+  });
+
+  it("reports the index error without waiting for body cancellation", async () => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const response = new Response(new ReadableStream({ cancel }), { status: 503 });
+    await expect(autobahnIndexResolver.resolve(PARENT, async () => response)).rejects.toThrow(
+      new Error("HTTP 503 fetching the Autobahn road index"),
+    );
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it("returns no children when the index has no roads array", async () => {
