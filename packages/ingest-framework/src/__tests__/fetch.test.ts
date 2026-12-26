@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import type { CatalogResolver, ChildFeed } from "../catalog/resolvers.js";
@@ -586,6 +587,127 @@ describe("fetchEndpoint — static url forms (regression)", () => {
     const bufs = await fetchBuffers(feed, fetchFn);
     expect(bufs).toHaveLength(20);
     expect(maxInFlight).toBe(8);
+  });
+});
+
+describe("fetchEndpoint — strict multi-URL cancellation", () => {
+  const urls = Array.from({ length: 16 }, (_, i) => `https://api.test/${i}`);
+  const feed = makeFeed("strict", { urls });
+
+  async function acceptedState() {
+    const state = createFetchState();
+    const seed = await fetchEndpoint(
+      feed,
+      "main",
+      async () => new Response("old", { headers: { etag: "v1" } }),
+      { state },
+    );
+    if (seed.status !== "fetched") throw new Error("expected first snapshot");
+    seed.accept();
+    return state;
+  }
+
+  it("aborts siblings on a body error and stops taking URLs even if a transport ignores abort", async () => {
+    const state = await acceptedState();
+    const dropped = new Error("connection dropped");
+    const body = new TransformStream<Uint8Array>();
+    const writer = body.writable.getWriter();
+    const caller = new AbortController();
+    const starts: string[] = [];
+    let aborted = 0;
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pending = fetchEndpoint(
+      feed,
+      "main",
+      async (url, init) => {
+        starts.push(String(url));
+        if (url === urls[0]) return new Response(body.readable);
+        if (url !== urls[1]) {
+          init?.signal?.addEventListener("abort", () => aborted++);
+          await delayed;
+        }
+        return new Response("new", { headers: { etag: "v2" } });
+      },
+      { state, signal: caller.signal },
+    );
+    await writer.write(Buffer.from("partial"));
+    await setImmediate();
+    const beforeDrop = starts.length;
+    const failed = expect(pending).rejects.toBe(dropped);
+    await writer.abort(dropped);
+    await failed;
+    release();
+    await setImmediate();
+    expect(beforeDrop).toBeLessThan(urls.length);
+    expect(starts).toHaveLength(beforeDrop);
+    expect(aborted).toBe(beforeDrop - 2);
+    expect(caller.signal.aborted).toBe(false);
+    expect(state.conditional.size).toBe(urls.length);
+    expect([...state.conditional.values()].every((entry) => entry.etag === "v1")).toBe(true);
+  });
+
+  it("preserves the first rejection even when it is not an Error", async () => {
+    for (const reason of [undefined, { code: "dropped" }]) {
+      const fn: typeof fetch = (url) =>
+        Promise.reject(url === urls[0] ? reason : new Error("sibling failed"));
+      await expect(fetchEndpoint(feed, "main", fn, { state: createFetchState() })).rejects.toBe(
+        reason,
+      );
+    }
+  });
+
+  it.each([1, 15])(
+    "stops a mixed batch cancelled during the first of %i cached reads",
+    async (count) => {
+      const state = await acceptedState();
+      const caller = new AbortController();
+      const stop = new Error("cancel during reconstruction");
+      let reads = 0;
+      for (const { body } of state.conditional.values()) {
+        const data = body!.data;
+        Object.defineProperty(body, "data", {
+          get: () => {
+            if (++reads === 1) queueMicrotask(() => caller.abort(stop));
+            return data;
+          },
+        });
+      }
+      const unchanged = new Set(urls.slice(0, count));
+      const pending = fetchEndpoint(
+        feed,
+        "main",
+        async (url) =>
+          unchanged.has(String(url)) ? new Response(null, { status: 304 }) : new Response("new"),
+        { state, signal: caller.signal },
+      );
+      await expect(pending).rejects.toBe(stop);
+      await setImmediate();
+      expect(reads).toBe(Math.min(count, 8));
+    },
+  );
+
+  it("honors caller cancellation between starts and before an unpaced poll", async () => {
+    const caller = new AbortController();
+    const opts = { state: createFetchState(), signal: caller.signal };
+    const stop = new Error("stop poll");
+    const signals: RequestInit["signal"][] = [];
+    const fn: typeof fetch = async (_, init) => {
+      signals.push(init?.signal);
+      await setImmediate();
+      return new Response("ok");
+    };
+    const pending = fetchEndpoint(feed, "main", fn, opts);
+    const started = signals.length;
+    caller.abort(stop);
+    await expect(pending).rejects.toBe(stop);
+    await expect(fetchEndpoint(feed, "main", fn, opts)).rejects.toBe(stop);
+    await setImmediate();
+    expect(started).toBeGreaterThan(0);
+    expect(signals).toHaveLength(started);
+    expect(signals.every((signal) => signal?.reason === stop)).toBe(true);
   });
 });
 

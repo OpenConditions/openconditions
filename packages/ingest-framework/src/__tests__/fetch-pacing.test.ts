@@ -44,6 +44,28 @@ describe("fetchEndpoint pacing by requestLimits.perMinute", () => {
     expect(Math.max(...starts) - begun).toBeGreaterThanOrEqual(60_000);
   });
 
+  it("drops queued turns on failure but charges the started request to the next poll", async () => {
+    const feed = catalogFeed({
+      requestLimits: { perMinute: 1 },
+      endpoints: { main: { urls: SIX, cadenceSec: 86400 } },
+    });
+    const state = createFetchState();
+    const dropped = new Error("dropped");
+    const first = clockedApi(() => {
+      throw dropped;
+    });
+    await expect(fetchEndpoint(feed, "main", first.fn, { state })).rejects.toBe(dropped);
+
+    const retry = clockedApi();
+    const pending = fetchEndpoint(feed, "main", retry.fn, { state });
+    await vi.runAllTimersAsync();
+    expect(await pending).toMatchObject({ status: "fetched", urls: SIX });
+    expect(first.starts).toHaveLength(1);
+    expect(retry.starts).toHaveLength(6);
+    expect(retry.starts[0]).toBe(first.starts[0]! + 60_000);
+    expect(busiestMinute([...first.starts, ...retry.starts])).toBe(1);
+  });
+
   it("paces the pages of a paginated endpoint", async () => {
     const { fn, starts } = clockedApi((url) => {
       const offset = Number(new URL(url).searchParams.get("offset"));

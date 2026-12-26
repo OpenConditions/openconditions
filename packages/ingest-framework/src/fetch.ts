@@ -337,6 +337,7 @@ async function fetchRole(
       undefined,
       false,
       redact,
+      opts.signal,
     );
     return {
       status: "fetched",
@@ -391,6 +392,7 @@ async function fetchRole(
     feed.rawRetention === "none" ? undefined : provisional,
     urls.length > 1,
     redact,
+    opts.signal,
   );
 
   if (results.length === 0) {

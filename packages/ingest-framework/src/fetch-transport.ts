@@ -449,33 +449,53 @@ export async function fetchAllBounded(
   state: FetchState | undefined,
   cacheBody: boolean,
   redact: (s: string) => string = (s) => s,
+  callerSignal = init?.signal,
 ): Promise<{ changed: boolean; buffer: Buffer; payload: PayloadDigest }[]> {
   assertDenseUrls(urls);
+  const batch = urls.length > 1 ? new AbortController() : undefined;
+  const signal =
+    batch && callerSignal ? AbortSignal.any([batch.signal, callerSignal]) : batch?.signal;
+  // The pacer and guarded transport (including its body stream) honor this
+  // signal. Keep it out of responseBytes so successful reads use arrayBuffer().
+  const send: typeof fetch = signal
+    ? (url, options) => fetchFn(url, { ...options, signal })
+    : fetchFn;
   const out = new Array<FetchAnswer>(urls.length);
   const cached: { index: number; read: ReadCached }[] = [];
   let cursor = 0;
   async function worker(): Promise<void> {
-    while (cursor < urls.length) {
-      const i = cursor++;
-      const url = urls[i];
-      if (url === undefined) {
-        throw new Error(`missing URL at index ${i}`);
+    try {
+      while (cursor < urls.length && !signal?.aborted) {
+        const i = cursor++;
+        const url = urls[i];
+        if (url === undefined) {
+          throw new Error(`missing URL at index ${i}`);
+        }
+        const answer = await fetchOrDefer(url, send, init, state, cacheBody, redact);
+        if (typeof answer === "function") cached.push({ index: i, read: answer });
+        else out[i] = answer;
       }
-      const answer = await fetchOrDefer(url, fetchFn, init, state, cacheBody, redact);
-      if (typeof answer === "function") cached.push({ index: i, read: answer });
-      else out[i] = answer;
+    } catch (error) {
+      batch?.abort(error);
+      throw error;
     }
   }
-  const workerCount = Math.min(FANOUT_CONCURRENCY, urls.length);
-  await Promise.all(Array.from({ length: workerCount }, () => worker()));
-  if (cached.length === urls.length) return [];
-  // Only a mixed batch needs the held bodies. Bound inflations just like requests.
-  for (let start = 0; start < cached.length; start += FANOUT_CONCURRENCY) {
-    await Promise.all(
-      cached.slice(start, start + FANOUT_CONCURRENCY).map(async ({ index, read }) => {
-        out[index] = await read();
-      }),
-    );
+  async function collect() {
+    const workerCount = Math.min(FANOUT_CONCURRENCY, urls.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    if (cached.length === urls.length) return [];
+    // Only a mixed batch needs the held bodies. Bound inflations just like requests.
+    for (let start = 0; start < cached.length; start += FANOUT_CONCURRENCY) {
+      signal?.throwIfAborted();
+      await Promise.all(
+        cached.slice(start, start + FANOUT_CONCURRENCY).map(async ({ index, read }) => {
+          out[index] = await read();
+        }),
+      );
+    }
+    return out;
   }
-  return out;
+  // Only the caller can interrupt collection. Let the failing worker supply
+  // the original rejection, even when abort(undefined) creates an AbortError.
+  return abortable(collect(), batch && callerSignal);
 }
