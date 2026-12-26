@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { isInEffectAt, nextScheduleTransition } from "../schedule/in-effect.js";
 
 const BERLIN = "Europe/Berlin";
@@ -160,9 +160,83 @@ describe("nextScheduleTransition", () => {
     );
   });
 
-  it("finds the end of the current half-open occurrence", () => {
-    expect(nextScheduleTransition(nightly, new Date("2026-09-11T20:00:00.000Z"))).toBe(
-      "2026-09-12T03:00:00.000Z",
+  it("finds tonight's end without converting a year of future wall clocks", () => {
+    const conversions = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
+    try {
+      expect(nextScheduleTransition(nightly, new Date("2026-09-11T20:00:00.000Z"))).toBe(
+        "2026-09-12T03:00:00.000Z",
+      );
+      expect(conversions.mock.calls.length).toBeLessThan(64);
+    } finally {
+      conversions.mockRestore();
+    }
+  });
+
+  it("skips boundaries covered by a schedule in another zone", () => {
+    const newYork = { startTime: "22:00", duration: "PT3H", scheduleTimezone: "America/New_York" };
+    expect(nextScheduleTransition([...nightly, newYork], new Date("2026-09-11T20:00Z"))).toBe(
+      "2026-09-12T05:00:00.000Z",
     );
+  });
+
+  it("keeps the complete lookback and carries later ends into the full search", () => {
+    const once = {
+      scheduleTimezone: "UTC",
+      startDate: "2026-08-25",
+      endDate: "2026-08-25",
+      startTime: "22:00",
+    };
+    const at = new Date("2026-09-11T20:00Z");
+    expect(nextScheduleTransition([{ ...once, duration: "P17D" }], at)).toBe(
+      "2026-09-11T22:00:00.000Z",
+    );
+    expect(nextScheduleTransition([{ ...once, duration: "P27D" }], at)).toBe(
+      "2026-09-21T22:00:00.000Z",
+    );
+  });
+
+  it("includes the exact week boundary even when a zone skipped a calendar day", () => {
+    const apia = { scheduleTimezone: "Pacific/Apia", startDate: "2011-12-31", duration: "PT1H" };
+    expect(nextScheduleTransition([apia], new Date("2011-12-23T10:00Z"))).toBe(
+      "2011-12-30T10:00:00.000Z",
+    );
+  });
+
+  it("orders the first unscanned local date before a later candidate across the date line", () => {
+    // At 23:59 on Dec 24 in Apia, Jan 3 is ten local dates away. Samoa skipped Dec 30.
+    const apia = { scheduleTimezone: "Pacific/Apia", startDate: "2012-01-03", duration: "PT2H" };
+    const utc = {
+      scheduleTimezone: "UTC",
+      startDate: "2012-01-02",
+      startTime: "11:00",
+      duration: "PT2H",
+    };
+    expect(nextScheduleTransition([utc, apia], new Date("2011-12-25T09:59:59.999Z"))).toBe(
+      "2012-01-02T10:00:00.000Z",
+    );
+  });
+
+  it.each(["2026-03-29", "2026-10-25"])("keeps Berlin's DST resolution on %s", (day) => {
+    const schedule = { scheduleTimezone: BERLIN, startTime: "02:30", duration: "PT1H" };
+    expect(nextScheduleTransition([schedule], new Date(`${day}T00:00Z`))).toBe(
+      `${day}T01:30:00.000Z`,
+    );
+  });
+
+  it("includes local day 366 and excludes day 367", () => {
+    const at = new Date("2026-01-01T00:00Z");
+    const sparse = { scheduleTimezone: "UTC", startDate: "2027-01-02", duration: "PT2H" };
+    expect(nextScheduleTransition([sparse], at)).toBe("2027-01-02T00:00:00.000Z");
+    expect(nextScheduleTransition([{ ...sparse, exceptDate: ["2027-01-02"] }], at)).toBeNull();
+  });
+
+  it("keeps an unevaluable schedule in the aggregate even when it supplies no candidates", () => {
+    const unreadable = { scheduleTimezone: "Nowhere/Atlantis" };
+    expect(nextScheduleTransition([ONE_OFF, unreadable], new Date("2026-10-05T12:00Z"))).toBeNull();
+  });
+
+  it("returns null when overlapping occurrences keep the schedule continuously active", () => {
+    const continuous = { scheduleTimezone: "UTC", duration: "PT25H" };
+    expect(nextScheduleTransition([continuous], new Date("2026-09-11T20:00Z"))).toBeNull();
   });
 });
