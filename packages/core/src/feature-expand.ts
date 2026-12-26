@@ -157,9 +157,16 @@ export async function latestOfFeatures(
   }
   const params: unknown[] = [q.at.toISOString()];
   const p = binder(params);
+  const featureIds = p([...ownerOf.keys()]);
+  // For one feature, repeating the ID filter lets PostgreSQL hash the component
+  // keys once. Repeating a whole page of IDs can make both subqueries slower.
+  const sameFeature =
+    ownerOf.size === 1
+      ? `f.id = ANY(${featureIds}::text[]) AND f.id = l.feature_id`
+      : "f.id = l.feature_id";
   const clauses = [
     ...currentReadingClauses("l", "$1", q.scope),
-    `l.feature_id = ANY(${p([...ownerOf.keys()])}::text[])`,
+    `l.feature_id = ANY(${featureIds}::text[])`,
     // Partial inventories may retain a removed component's stored series.
     // Where a stored feature supplies membership, only its current components
     // can be subjects. ID-only callers may also expand readings without a feature row.
@@ -167,11 +174,11 @@ export async function latestOfFeatures(
       ? []
       : [
           `(l.component_key IS NULL
-          OR NOT EXISTS (SELECT 1 FROM conditions.feature f WHERE f.id = l.feature_id)
+          OR NOT EXISTS (SELECT 1 FROM conditions.feature f WHERE ${sameFeature})
           OR EXISTS (
           SELECT 1 FROM conditions.feature f,
             jsonb_array_elements(COALESCE(f.record->'components', '[]'::jsonb)) AS component
-          WHERE f.id = l.feature_id AND component->>'key' = l.component_key
+          WHERE ${sameFeature} AND component->>'key' = l.component_key
         ))`,
         ]),
     // The scope's clauses leave the one fused row the scope reads, so a
