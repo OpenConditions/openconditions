@@ -154,22 +154,23 @@ const HR_COUNTY_TABLE: ShapeTable = {
 let hrCounties: Map<string, Geometry | null> | undefined;
 
 /**
- * Croatia's counties keyed `NUTS3:<code>`, built on first use. MeteoAlarm's
+ * Simplify each Croatian county the first time a warning needs it. MeteoAlarm's
  * Croatian land areas carry EMMA ids its geocode file does not have and NUTS
  * 2021 level-3 codes its alias file does not list, so they are drawn from the
  * State Geodetic Administration's outlines the hazards package carries
- * (`pnpm tsx scripts/gen-hr-county-shapes.ts` refreshes them). The key keeps
- * the code's type, because Croatia's EMMA ids and NUTS codes overlap: EMMA
- * `HR031` is Zagreb, NUTS3 `HR031` Primorje-Gorski Kotar.
+ * (`pnpm tsx scripts/gen-hr-county-shapes.ts` refreshes them). Check the code
+ * type because EMMA `HR031` is Zagreb and NUTS3 `HR031` is Primorje-Gorski Kotar.
  */
-function croatianCounties(): Map<string, Geometry | null> {
-  hrCounties ??= new Map(
-    hrSnapshot.counties.map((c) => [
-      `NUTS3:${c.nuts3}`,
-      derivedShape(c.geometry, DERIVED_SHAPE_TOLERANCE_DEG),
-    ]),
-  );
-  return hrCounties;
+function croatianCounty(name: string, value: string): Geometry | null {
+  if (name !== "NUTS3") return null;
+  const known = hrCounties?.get(value);
+  if (known !== undefined) return known;
+  const county = hrSnapshot.counties.find((c) => c.nuts3 === value);
+  if (!county) return null;
+  const shape = derivedShape(county.geometry, DERIVED_SHAPE_TOLERANCE_DEG);
+  hrCounties ??= new Map();
+  hrCounties.set(county.nuts3, shape);
+  return shape;
 }
 
 /**
@@ -211,17 +212,16 @@ export function parseMeteoAlarm(
   }
   if (bodies.length > 0 && unreadablePayloads === bodies.length) throw firstError;
 
-  const regions = emmaRegions(payloads["geocodes"] ?? []);
+  let regions: Map<string, unknown> | undefined;
   const shapes = new Map<string, Geometry | null>();
   const shapeOf = (code: string): Geometry | null => {
     const known = shapes.get(code);
     if (known !== undefined) return known;
+    regions ??= emmaRegions(payloads["geocodes"] ?? []);
     const shape = derivedShape(regions.get(code), DERIVED_SHAPE_TOLERANCE_DEG);
     shapes.set(code, shape);
     return shape;
   };
-  const aliases = emmaAliases();
-  const counties = croatianCounties();
   const geometryOf = (area: CapArea): DerivedShape | undefined => {
     // The hub writes the JSON, but an entry that is no name and string value is skipped, not a failed parse.
     const codes = (Array.isArray(area.geocode) ? area.geocode : []).flatMap((g: unknown) =>
@@ -236,10 +236,10 @@ export function parseMeteoAlarm(
       emma.length > 0
         ? emma
         : codes.flatMap((c) =>
-            (aliases.get(`${c.name}:${c.value}`) ?? []).flatMap((id) => shapeOf(id) ?? []),
+            (emmaAliases().get(`${c.name}:${c.value}`) ?? []).flatMap((id) => shapeOf(id) ?? []),
           );
     if (found.length === 0) {
-      const county = codes.flatMap((c) => counties.get(`${c.name}:${c.value}`) ?? []);
+      const county = codes.flatMap((c) => croatianCounty(c.name, c.value) ?? []);
       const geometry = unionPolygons(county);
       return geometry === null
         ? undefined

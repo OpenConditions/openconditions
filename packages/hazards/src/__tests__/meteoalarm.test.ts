@@ -399,6 +399,31 @@ describe("the meteoalarm format: shapes", () => {
   const austria = (geocodeFile: Buffer[]) =>
     parse({ alerts: [fixture("meteoalarm-austria.json")], geocodes: geocodeFile }, AUSTRIA_AT);
 
+  test("the first shape for each code wins across files and each poll reads the current bytes", () => {
+    const triangle = (lon: number) => ({
+      type: "Polygon",
+      coordinates: [
+        [
+          [lon, 47],
+          [lon + 1, 47],
+          [lon, 48],
+          [lon, 47],
+        ],
+      ],
+    });
+    const west = triangle(9);
+    const east = triangle(10);
+    const first = buffer({ features: [{ properties: { code: "AT803" }, geometry: west }] });
+    const second = buffer({
+      features: ["AT803", "AT804"].map((code) => ({ properties: { code }, geometry: east })),
+    });
+    const files = [first, Buffer.from("not JSON"), second];
+    const shapes = () => austria(files).situations.map((s) => locationOf(s).geometry);
+    expect(shapes()).toEqual([west, east]);
+    first.fill(32);
+    expect(shapes()).toEqual([east, east]);
+  });
+
   test("a region shape with a position out of range is skipped; that area keeps its code", () => {
     const file = json("meteoalarm-geocodes.json") as {
       features: { properties: { code: string }; geometry: { coordinates: number[][][] } }[];
