@@ -196,11 +196,18 @@ export async function listLatestObservations(
   const confident = q.minConfidence && minConfidenceClause("l", q.minConfidence, p);
   if (confident) clauses.push(confident);
   if (q.cursor !== undefined) clauses.push(`l.series_id > ${p(q.cursor)}`);
+  // For one source, its constant id preserves series order and lets the
+  // (source_id, series_id) index start at that feed. Keep the original order
+  // when PostgreSQL can intersect the source index with another filter's index.
+  const order =
+    q.sources?.length === 1 && !q.bbox && !properties && q.since === undefined
+      ? "l.source_id, l.series_id"
+      : "l.series_id";
   const rows = await db.execute<Rec[]>(
     `SELECT l.series_id::text AS series_id, ${readingColumns("l")}
        FROM conditions.observation_latest l
       WHERE ${clauses.join(" AND ")}
-      ORDER BY l.series_id
+      ORDER BY ${order}
       LIMIT ${p(q.limit + 1)}`,
     params,
   );
