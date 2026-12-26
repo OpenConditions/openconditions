@@ -283,6 +283,41 @@ describe("alerts", () => {
     expect(result.alerts.map((a) => a.sources)).toEqual([[NWS]]);
   });
 
+  test.each([{ cursors: ["a", "a"] }, { cursors: ["a", "b", "a"] }])(
+    "rejects a cursor cycle in empty alert pages ($cursors)",
+    async ({ cursors }) => {
+      let page = 0;
+      const { provider, calls } = providerWith(() => ({
+        records: [],
+        next: cursors[page++] ?? null,
+      }));
+
+      await expect(provider.getAlerts(BBOX)).rejects.toThrow(/repeated cursor/i);
+      expect(calls).toHaveLength(cursors.length);
+    },
+  );
+
+  test("follows advancing cursors through empty pages to alerts", async () => {
+    const { provider, calls } = providerWith((_, params) => {
+      const cursor = Number(params.cursor ?? 0);
+      return cursor < 128 ? { records: [], next: String(cursor + 1) } : alertsAnswer;
+    });
+
+    const result = await provider.getAlerts(BBOX);
+    expect(result.alerts.map((a) => a.sources)).toEqual([[METEOALARM], [NWS]]);
+    expect(result.partial).toBeUndefined();
+    expect(calls).toHaveLength(129);
+  });
+
+  test("a dropped later page fails the whole alert read", async () => {
+    const { provider, calls } = providerWith((_, params) => {
+      if (params.cursor === "more") throw new Error("connection dropped");
+      return { ...alertsAnswer, next: "more" };
+    });
+    await expect(provider.getAlerts(BBOX)).rejects.toThrow(/connection dropped/);
+    expect(calls).toHaveLength(2);
+  });
+
   test("reads pages up to 20,000 situations and says the area is partly covered beyond", async () => {
     const template = found((alertsAnswer.records as unknown as Rec[])[0]);
     const records = Array.from({ length: 25_000 }, (_, i) => ({ ...template, id: `a${i}` }));
@@ -690,6 +725,14 @@ describe("fire detections", () => {
       sources: [SLSTR],
     });
     expect(result.pixels[0]?.contributors?.map((c) => c.sourceId)).toContain(SLSTR);
+  });
+
+  test("a repeated cursor fails the fire read even if the replay would fill the limit", async () => {
+    const { provider, calls } = providerWith(() => ({ records: [fire.records[0]], next: "1" }));
+    await expect(
+      provider.getFirePixels(BBOX, { since, instrument: "viirs", limit: 2 }),
+    ).rejects.toThrow(/repeated cursor/i);
+    expect(calls).toHaveLength(2);
   });
 
   test("a read stops at the limit and says the area is partly covered", async () => {
