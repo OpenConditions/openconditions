@@ -5,7 +5,7 @@ export type PostgisProfile = "pg16" | "pg18";
 /** The image each explicit test profile runs; ordinary CI remains PG16. */
 export const POSTGIS_IMAGES: Record<PostgisProfile, string> = {
   pg16: "postgis/postgis:16-3.4",
-  pg18: "ghcr.io/baosystems/postgis:18-3.6@sha256:4117c8beae9081e76a23a1577c64d05260a61fb0a3c212f37596054ef4c190d8",
+  pg18: "ghcr.io/baosystems/postgis:18-3.7@sha256:33dc892c3ec28845dd63e562cdfaef69c8b1aaa99abbde08faab3eee2b768974",
 };
 
 /** Read before constructing a container, preserving PG16 when unset. */
