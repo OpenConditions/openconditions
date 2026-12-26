@@ -1,5 +1,5 @@
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
-import type postgres from "postgres";
+import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bindRecords } from "../pipeline/bind-records.js";
 import { situationDraft, writeSituations } from "./helpers/situations.js";
@@ -578,6 +578,80 @@ describe("bindRecords", () => {
     expect(r.cleared).toBe(1);
     expect(await bindings()).toEqual([]);
     expect(await spans(id("line"))).toEqual([]);
+  });
+
+  it("clears only stale record and effect pairs in the situation class", async () => {
+    const draft = situationDraft("live");
+    const closure = (draft["effects"] as Rec[])[0]!;
+    await writeSituations(sql, "de-autobahn-events", [
+      { ...draft, effects: [{ ...closure, location: { fuzziness: "exact" } }] },
+    ]);
+    await bindRecords(sql, [id("live")], { now });
+    expect(await spans(id("live"), "live/closure")).toEqual(["10:f", "11:f"]);
+
+    const seed = async (recordClass: string, recordId: string, effectId: string) => {
+      await sql`INSERT INTO conditions.record_binding
+        (record_class, record_id, effect_id, status, direction_mode, resolver_version,
+         geom_hash, record_revision, bound_at)
+        VALUES (${recordClass}, ${recordId}, ${effectId}, 'exact', 'single', 'v1', 'h', 1, now())`;
+      await sql`INSERT INTO conditions.record_segment
+        (record_class, record_id, effect_id, seq, segment_id, way_id, dir, start_fraction, end_fraction)
+        VALUES (${recordClass}, ${recordId}, ${effectId}, 0, '10:f', 10, 'f', 0, 1)`;
+    };
+    const snapshot = async () => ({
+      bindings:
+        await sql`SELECT * FROM conditions.record_binding ORDER BY record_class, record_id, effect_id`,
+      segments:
+        await sql`SELECT * FROM conditions.record_segment ORDER BY record_class, record_id, effect_id, seq`,
+    });
+    await seed("feature", id("gone"), "");
+    await seed("observation", id("live"), "old");
+    await seed("situation", id("unqueued"), "old");
+    const retained = await snapshot();
+
+    // The live record still needs both its own location ("") and "live/closure".
+    await seed("situation", id("gone"), "");
+    await seed("situation", id("gone"), "live/closure");
+    await seed("situation", id("live"), "old");
+    const result = await bindRecords(sql, [id("gone"), id("live")], { now });
+    expect(result).toMatchObject({ cleared: 3, attempted: 0, skippedUnchanged: 2 });
+    expect(await snapshot()).toEqual(retained);
+  });
+
+  it("batches stale effects even when they all belong to one record", async () => {
+    await sql`INSERT INTO conditions.record_binding
+      (record_class, record_id, effect_id, status, direction_mode, resolver_version,
+       geom_hash, record_revision, bound_at)
+      SELECT 'situation', ${id("gone")}, i::text, 'exact', 'single', 'v1', 'h', 1, now()
+        FROM generate_series(1, 501) i`;
+    await sql`INSERT INTO conditions.record_segment
+      (record_class, record_id, effect_id, seq, segment_id, way_id, dir, start_fraction, end_fraction)
+      SELECT record_class, record_id, effect_id, 0, '10:f', 10, 'f', 0, 1 FROM conditions.record_binding`;
+
+    const deletes: string[] = [];
+    const traced = postgres(db.url, {
+      max: 1,
+      debug: (_, query) => {
+        const table = query.match(
+          /DELETE FROM conditions\.(record_segment|record_binding)\b/i,
+        )?.[1];
+        if (table) deletes.push(table);
+      },
+    });
+    try {
+      const result = await bindRecords(traced, [id("gone")], { now });
+      expect(result.cleared).toBe(501);
+      expect(await bindings()).toEqual([]);
+      expect(await sql`SELECT * FROM conditions.record_segment`).toEqual([]);
+      expect(deletes).toEqual([
+        "record_segment",
+        "record_binding",
+        "record_segment",
+        "record_binding",
+      ]);
+    } finally {
+      await traced.end();
+    }
   });
 
   it("does not bind before the graph is ready", async () => {
