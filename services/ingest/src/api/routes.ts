@@ -1,5 +1,5 @@
 import { readCoverage } from "@openconditions/core";
-import { jsonSchemaArtifacts, RECORD_ID_MAX_BYTES } from "@openconditions/model";
+import { createJsonSchemaResolver, RECORD_ID_MAX_BYTES } from "@openconditions/model";
 import type { FastifyInstance } from "fastify";
 import type postgres from "postgres";
 import { registerFeatureRoutes } from "./feature-routes.js";
@@ -44,7 +44,7 @@ export function registerApiRoutes(
 ): void {
   const ctx = createApiContext(sql, deps);
   const { db, now } = ctx;
-  let artifacts: Map<string, unknown> | undefined;
+  let resolveSchema: ReturnType<typeof createJsonSchemaResolver> | undefined;
   let taxonomy: ReturnType<typeof taxonomyOf> | undefined;
 
   registerSituationRoutes(app, ctx);
@@ -58,9 +58,9 @@ export function registerApiRoutes(
   });
 
   app.get("/schemas/*", async (req, reply) => {
-    artifacts ??= jsonSchemaArtifacts(deps.registry);
+    resolveSchema ??= createJsonSchemaResolver(deps.registry);
     const path = (req.params as { "*": string })["*"];
-    const schema = artifacts.get(path);
+    const schema = resolveSchema(path);
     if (schema === undefined) return reply.status(404).send({ error: "no such schema" });
     reply.header("Content-Type", "application/schema+json");
     reply.header("Cache-Control", "public, max-age=3600");

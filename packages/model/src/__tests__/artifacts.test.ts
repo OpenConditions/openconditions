@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { kernelModule } from "../kernel/module.js";
 import {
+  createJsonSchemaResolver,
   enumArrayCheckSql,
   enumCheckSql,
   jsonSchemaArtifacts,
   registryMarkdown,
 } from "../registry/artifacts.js";
-import { buildRegistry } from "../registry/build.js";
+import { buildRegistry, type Registry } from "../registry/build.js";
 import { registry } from "./fixtures.js";
 
 describe("jsonSchemaArtifacts", () => {
@@ -47,6 +48,26 @@ describe("jsonSchemaArtifacts", () => {
   it("builds for the kernel alone", () => {
     const files = jsonSchemaArtifacts(buildRegistry([kernelModule]));
     expect([...files.keys()]).toContain("selector/features@1.json");
+  });
+
+  it("reports missing schemas eagerly for tools and retries failed lookups on demand", () => {
+    let missing = true;
+    const incomplete: Registry = {
+      ...registry,
+      recordSchema(cls, code, stage) {
+        return missing && code === "incident" ? undefined : registry.recordSchema(cls, code, stage);
+      },
+    };
+    const error = "missing schema for situation:incident";
+    expect(() => jsonSchemaArtifacts(incomplete)).toThrow(error);
+    const resolve = createJsonSchemaResolver(incomplete);
+    expect(resolve("index.json")).toBeDefined();
+    expect(() => resolve("situation/incident@1.json")).toThrow(error);
+    missing = false;
+    const incident = resolve("situation/incident@1.json");
+    expect(incident).toBeDefined();
+    expect(resolve("situation/incident@1.json")).toBe(incident);
+    expect(jsonSchemaArtifacts(incomplete).get("situation/incident@1.json")).not.toBe(incident);
   });
 });
 
