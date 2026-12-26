@@ -158,36 +158,87 @@ export function situationToAlert(
   };
 }
 
-/** The positions of a geometry's outer rings, a ring's closing position left out. */
-function outerVertices(geometry: Rec): [number, number][] {
-  const type = geometry["type"];
-  const coordinates = geometry["coordinates"];
-  const position = (p: unknown): [number, number][] =>
-    Array.isArray(p) && typeof p[0] === "number" && typeof p[1] === "number" ? [[p[0], p[1]]] : [];
-  const ring = (r: unknown): [number, number][] => {
-    const positions = Array.isArray(r) ? r.flatMap(position) : [];
-    return positions.length > 1 ? positions.slice(0, -1) : positions;
-  };
-  switch (type) {
-    case "Point":
-      return position(coordinates);
-    case "MultiPoint":
-    case "LineString":
-      return Array.isArray(coordinates) ? coordinates.flatMap(position) : [];
-    case "MultiLineString":
-      return Array.isArray(coordinates)
-        ? coordinates.flatMap((l) => (Array.isArray(l) ? l.flatMap(position) : []))
-        : [];
-    case "Polygon":
-      return Array.isArray(coordinates) ? ring(coordinates[0]) : [];
-    case "MultiPolygon":
-      return Array.isArray(coordinates)
-        ? coordinates.flatMap((p) => (Array.isArray(p) ? ring(p[0]) : []))
-        : [];
-    case "GeometryCollection":
-      return list(geometry["geometries"]).flatMap(outerVertices);
-    default:
-      return [];
+type Position = [number, number, ...unknown[]];
+
+function isPosition(p: unknown): p is Position {
+  return Array.isArray(p) && typeof p[0] === "number" && typeof p[1] === "number";
+}
+
+class VertexMean {
+  private min = Infinity;
+  private max = -Infinity;
+  private count = 0;
+  private x = 0;
+  private wrappedX = 0;
+  private y = 0;
+
+  private add(p: Position) {
+    const lon = p[0];
+    this.min = Math.min(this.min, lon);
+    this.max = Math.max(this.max, lon);
+    // Keep both sums in vertex order until the full longitude span is known.
+    this.x += lon;
+    this.wrappedX += lon < 0 ? lon + 360 : lon;
+    this.y += p[1];
+    this.count++;
+  }
+
+  private addLine(positions: unknown, ring = false) {
+    if (!Array.isArray(positions)) return;
+    const start = this.count;
+    let pending: Position | undefined;
+    for (const p of positions) {
+      if (!isPosition(p)) continue;
+      if (ring) {
+        // Hold back the last valid position as the closing vertex.
+        if (pending) this.add(pending);
+        pending = p;
+      } else {
+        this.add(p);
+      }
+    }
+    if (pending && this.count === start) this.add(pending);
+  }
+
+  addGeometry(geometry: Rec) {
+    const coordinates = geometry["coordinates"];
+    switch (geometry["type"]) {
+      case "Point":
+        if (isPosition(coordinates)) this.add(coordinates);
+        break;
+      case "MultiPoint":
+      case "LineString":
+        this.addLine(coordinates);
+        break;
+      case "MultiLineString":
+        if (Array.isArray(coordinates)) {
+          for (const part of coordinates) this.addLine(part);
+        }
+        break;
+      case "Polygon":
+        if (Array.isArray(coordinates)) this.addLine(coordinates[0], true);
+        break;
+      case "MultiPolygon":
+        if (Array.isArray(coordinates)) {
+          for (const polygon of coordinates) {
+            if (Array.isArray(polygon)) this.addLine(polygon[0], true);
+          }
+        }
+        break;
+      case "GeometryCollection": {
+        const parts = geometry["geometries"];
+        if (Array.isArray(parts)) {
+          for (const part of parts) this.addGeometry(rec(part));
+        }
+      }
+    }
+  }
+
+  point(): [number, number] | null {
+    if (this.count === 0) return null;
+    const crosses = this.max - this.min > 180;
+    const lon = (crosses ? this.wrappedX : this.x) / this.count;
+    return [crosses && lon > 180 ? lon - 360 : lon, this.y / this.count];
   }
 }
 
@@ -199,16 +250,9 @@ function outerVertices(geometry: Rec): [number, number][] {
  * back into -180..180. Null for a geometry without a position.
  */
 export function pointOf(geometry: unknown): [number, number] | null {
-  const vertices = outerVertices(rec(geometry));
-  if (vertices.length === 0) return null;
-  const lons = vertices.map(([x]) => x);
-  const crosses = Math.max(...lons) - Math.min(...lons) > 180;
-  const x = vertices.reduce((sum, [lon]) => sum + (crosses && lon < 0 ? lon + 360 : lon), 0);
-  const lon = x / vertices.length;
-  return [
-    crosses && lon > 180 ? lon - 360 : lon,
-    vertices.reduce((sum, [, lat]) => sum + lat, 0) / vertices.length,
-  ];
+  const mean = new VertexMean();
+  mean.addGeometry(rec(geometry));
+  return mean.point();
 }
 
 function severityOf(value: unknown): NaturalHazard["severity"] | undefined {
