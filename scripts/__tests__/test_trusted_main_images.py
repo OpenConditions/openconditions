@@ -273,6 +273,7 @@ class CandidateTests(unittest.TestCase):
             "created_at": START,
             "run_started_at": START,
         }
+        self.attempt_changes: dict[str, Any] = {}
         self.jobs = []
         for i, name in enumerate(M.GATES):
             steps = []
@@ -414,11 +415,10 @@ class CandidateTests(unittest.TestCase):
             value = REPO
         elif route == prefix + "/actions/workflows/ci.yml":
             value = {"id": M.WORKFLOW_ID, "path": M.WORKFLOW, "state": "active"}
-        elif route in [
-            prefix + "/actions/runs/123",
-            prefix + "/actions/runs/123/attempts/2",
-        ]:
+        elif route == prefix + "/actions/runs/123":
             value = self.workflow_run
+        elif route == prefix + "/actions/runs/123/attempts/2":
+            value = {**self.workflow_run, **self.attempt_changes}
         elif route == prefix + "/actions/runs/123/attempts/2/jobs?per_page=100&page=1":
             value = {"total_count": len(self.jobs), "jobs": self.jobs}
         elif route == prefix + "/actions/runs/123/artifacts?per_page=100&page=1":
@@ -597,6 +597,28 @@ class CandidateTests(unittest.TestCase):
                 original = self.workflow_run[key]
                 self.workflow_run[key] = value
                 with self.assertRaisesRegex(ValueError, "authority"):
+                    self.assemble()
+                self.workflow_run[key] = original
+                self.assertFalse((self.root / "candidate/candidate.json").exists())
+
+    def test_attempt_record_created_after_the_attempt_started(self):
+        # GitHub writes the attempt record up to seconds after run_started_at.
+        self.workflow_run["created_at"] = "2026-10-27T11:00:00Z"
+        self.attempt_changes["created_at"] = "2026-10-27T12:00:01Z"
+        self.complete()
+        self.assertEqual(
+            M.validate(self.api, SHA, 123, 2, now=NOW)["producer"]["runAttempt"], 2
+        )
+
+    def test_run_times_out_of_order(self):
+        for key, value in [
+            ("created_at", "2026-10-27T12:00:01Z"),
+            ("run_started_at", "2026-10-27T12:30:01Z"),
+        ]:
+            with self.subTest(key=key):
+                original = self.workflow_run[key]
+                self.workflow_run[key] = value
+                with self.assertRaisesRegex(ValueError, "run authority time mismatch"):
                     self.assemble()
                 self.workflow_run[key] = original
                 self.assertFalse((self.root / "candidate/candidate.json").exists())
