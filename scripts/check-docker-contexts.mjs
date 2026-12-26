@@ -138,7 +138,10 @@ function snapshot(repo, sha, dest, scratch) {
   ]);
   // Paths/modes were checked before extraction: Git cannot contribute link or
   // traversal entries. All output is confined to this private temporary root.
-  command(repo, "tar", ["-xf", tar, "-C", dest]);
+  // -m stamps files with the extraction time. The archive carries the commit's
+  // whole-second time, and BuildKit keeps the file from an earlier context with
+  // the same folder name when size and modification time both match.
+  command(repo, "tar", ["-xmf", tar, "-C", dest]);
   for (const entry of tree) {
     const path = join(dest, entry.path);
     const { bytes } = regular(path);

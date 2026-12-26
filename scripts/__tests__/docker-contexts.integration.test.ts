@@ -2,11 +2,12 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { check, commit, fixture, images, put, run } from "./docker-context-fixtures.js";
 
 const owned: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const p of owned.splice(0)) rmSync(p, { recursive: true, force: true });
 });
 function setup() {
@@ -204,5 +205,27 @@ describe("real BuildKit effective contexts (Docker required)", () => {
       ]),
     );
     expect(report.images[3].differences).toEqual(expect.arrayContaining(["LICENSE", "NOTICE"]));
+  }, 180_000);
+
+  it("exports the current bytes when size, commit time and folder name match an earlier context", () => {
+    // BuildKit keeps a synced file when its size and modification time match the
+    // last context with the same folder name, so equal commit times must not leak.
+    vi.stubEnv("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z");
+    const { repo, a } = setup();
+    put(repo, "packages/core/src/index.ts", "export const fixture = 2;\n");
+    put(repo, "services/openlr-resolver/app/__main__.py", "fixture = 2\n");
+    const b = commit(repo);
+    for (const [from, to] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      const report = result(check(repo, from, to));
+      for (const image of report.images)
+        expect(image.differences).toEqual(
+          image.image === "openlr-resolver"
+            ? ["app/__main__.py"]
+            : ["packages/core/src/index.ts", "services/openlr-resolver/app/__main__.py"],
+        );
+    }
   }, 180_000);
 });

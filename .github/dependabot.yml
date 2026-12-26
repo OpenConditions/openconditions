@@ -38,10 +38,11 @@ updates:
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
       # The public OCPI package ships @types/node as a dependency for its Buffer
-      # signatures and supports Node 24, so its typings stay on the Node 24 line.
-      # Move @types/node majors with the Node runtime, not via Dependabot.
+      # signatures and supports Node 24, so its typings stay on the Node 24 line
+      # while the rest of the workspace follows the Node runtime. Dependabot moves
+      # a dependency to one version everywhere, which would downgrade the rest, so
+      # update @types/node by hand together with the runtime.
       - dependency-name: "@types/node"
-        update-types: ["version-update:semver-major"]
 
   # The OpenMapX integrations are a separate pnpm workspace with their own
   # lockfile, whose runtime dependencies are bundled into the released archives.
