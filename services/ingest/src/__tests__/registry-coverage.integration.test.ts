@@ -132,6 +132,8 @@ describe("boot coverage check", () => {
     });
     await insertSource("one", "shared");
     await insertSource("two", "shared");
+    const unusual = 'z,"NULL"\\{ü}\n';
+    await insertSource("three", unusual);
     await insertRecord("feature", "f", "shared");
     await insertRecord("feature", "g", "shared");
     await insertRecord("feature", "h", "fuel_station");
@@ -142,7 +144,7 @@ describe("boot coverage check", () => {
     await sql`
       INSERT INTO conditions.feature_component (feature_id, key, kind, details, content_hash)
       VALUES ('f', 'a', 'shared', '{}', 'h'), ('f', 'b', 'shared', '{}', 'h'),
-             ('g', 'c', '', '{}', 'h')`;
+             ('g', 'c', '', '{}', 'h'), ('g', 'd', ${unusual}, '{}', 'h')`;
     await sql`
       INSERT INTO conditions.offer (id, record, canonical_id, kind, domain, temporality,
         source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
@@ -172,21 +174,31 @@ describe("boot coverage check", () => {
       SELECT DISTINCT property FROM conditions.observation_latest ORDER BY property`;
     // A fresh connection isolates the scan counts from the fixture and reference queries.
     let statements = 0;
+    let resultRows = 0;
     const connection = postgres(db.url, {
       max: 1,
       debug: () => {
         statements++;
       },
+      transform: {
+        row(row) {
+          resultRows++;
+          return row;
+        },
+      },
     });
     try {
       await connection`BEGIN`;
       statements = 0;
+      resultRows = 0;
       expect(await storedRegistryCodes(connection)).toEqual({
-        sourceFormats: ["shared"],
+        sourceFormats: ["shared", unusual],
         kinds: [...kinds],
         properties: properties.map((row) => row.property),
       });
       expect(statements).toBe(1);
+      expect(resultRows).toBeGreaterThan(0);
+      expect(resultRows).toBeLessThan(properties.length / 2);
       const [stats] = await connection<{ scans: number; rows: number }[]>`
         SELECT (seq_scan + idx_scan)::int AS scans, (seq_tup_read + idx_tup_fetch)::int AS rows
         FROM pg_stat_xact_user_tables
