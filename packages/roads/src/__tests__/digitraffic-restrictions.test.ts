@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { isRoadRestrictionDetails } from "@openconditions/model-roads";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseDigitraffic, parseDigitrafficSnapshot } from "../digitraffic.js";
 import { digitrafficRestrictionDetails } from "../digitraffic-restrictions.js";
 import { reconcileRoadSnapshots } from "../snapshot.js";
@@ -139,6 +139,21 @@ describe("digitraffic v2 restriction extraction", () => {
         repeatFrequency: "P1W",
       },
     ]);
+  });
+
+  it("reuses the Helsinki formatter across summer and winter phase bounds", () => {
+    const hours = () =>
+      digitrafficRestrictionDetails(propsOf("GUID50465935"), src)!.facts[0]!.context.workingHours;
+    // The phase starts at 21:00Z in July and ends at 21:59Z in December.
+    const dates = { startDate: "2026-07-20", endDate: "2026-12-14" };
+    expect(hours()).toMatchObject([dates]);
+    const formatters = vi.spyOn(Intl, "DateTimeFormat");
+    try {
+      expect(hours()).toMatchObject([dates]);
+      expect(formatters).not.toHaveBeenCalled();
+    } finally {
+      formatters.mockRestore();
+    }
   });
 
   it("preserves phase location identity and references without a graph binding", () => {

@@ -206,13 +206,15 @@ function locatedOn(description: string | undefined): "slip_road" | "carriageway"
 // unrecognized is left null (fail-safe → treated as ongoing/active).
 
 const BERLIN_TZ = "Europe/Berlin";
+let berlinOffsetFormatter: Intl.DateTimeFormat | undefined;
 
 /** Minutes Europe/Berlin is ahead of UTC at `utcMs` (60 = CET, 120 = CEST). */
 function berlinOffsetMinutes(utcMs: number): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
+  berlinOffsetFormatter ??= new Intl.DateTimeFormat("en-US", {
     timeZone: BERLIN_TZ,
     timeZoneName: "shortOffset",
-  }).formatToParts(new Date(utcMs));
+  });
+  const parts = berlinOffsetFormatter.formatToParts(new Date(utcMs));
   const tz = parts.find((p) => p.type === "timeZoneName")?.value ?? "GMT+0";
   const m = tz.match(/GMT([+-])(\d{1,2})(?::?(\d{2}))?/);
   if (!m) return 0;

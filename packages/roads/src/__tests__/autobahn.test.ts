@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseAutobahn } from "../autobahn.js";
 
 const FIXTURE_PATH = join(import.meta.dirname, "fixtures/autobahn/warning.json");
@@ -545,6 +545,27 @@ describe("parseAutobahn — delaySeconds from congestion delayTimeValue", () => 
 });
 
 describe("parseAutobahn — structured validity (Europe/Berlin)", () => {
+  it("reuses the Berlin formatter but resolves each side of the DST change separately", () => {
+    const start = (date: string) => {
+      const item = {
+        identifier: "dst",
+        coordinate: { lat: 50.8, long: 6.5 },
+        startTimestamp: `${date} 10:00`,
+      };
+      return parseAutobahn({ warning: [item] }, AUTOBAHN_SOURCE, "warning")[0]!.validFrom;
+    };
+    expect(start("28.03.2026")).toBe("2026-03-28T09:00:00.000Z");
+    const formatters = vi.spyOn(Intl, "DateTimeFormat");
+    try {
+      expect(start("29.03.2026")).toBe("2026-03-29T08:00:00.000Z");
+      expect(start("invalid")).toBeNull();
+      expect(start("28.03.2026")).toBe("2026-03-28T09:00:00.000Z");
+      expect(formatters).not.toHaveBeenCalled();
+    } finally {
+      formatters.mockRestore();
+    }
+  });
+
   it("parses 'Ende: DD.MM.YY um HH:MM Uhr' into validTo as a Berlin-local instant (CEST → -02:00)", () => {
     const feed = {
       warning: [

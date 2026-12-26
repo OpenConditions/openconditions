@@ -193,21 +193,38 @@ export function dropSupersededRoadEvents(
 ): RoadEvent[] {
   const followUps = events.filter(isFollowUp);
   if (followUps.length === 0) return events;
-  const replaced = (e: RoadEvent) => {
+
+  const facts = (e: RoadEvent) => {
     const at = updatedMs(e);
-    if (!Number.isFinite(at)) return false;
-    const pt = representativePoint(e.geometry);
-    const ownFollowUp = isFollowUp(e);
-    return followUps.some((f) => {
-      if (f === e || f.type !== e.type) return false;
+    const pt = Number.isFinite(at) ? representativePoint(e.geometry) : undefined;
+    return { event: e, at, pt };
+  };
+  const candidates = followUps.map(facts);
+  const byEvent = new Map(candidates.map((f) => [f.event, f]));
+
+  // One degree of latitude spans over 110 km on the sphere used by haversineMeters.
+  const maxLatDiff = MERGE_DISTANCE_M / 110_000;
+  const replaced = (e: RoadEvent) => {
+    const ownFollowUp = byEvent.get(e);
+    const { at, pt } = ownFollowUp ?? facts(e);
+    if (!pt) return false;
+    for (const { event: f, at: fAt, pt: fPt } of candidates) {
+      if (f === e || f.type !== e.type) continue;
       // A feed's own types are finer than the coarse type many of them map to.
       if (f.subtype !== undefined && e.subtype !== undefined && f.subtype !== e.subtype) {
-        return false;
+        continue;
       }
-      const fAt = updatedMs(f);
-      if (!Number.isFinite(fAt) || fAt < at || (fAt === at && ownFollowUp)) return false;
-      return haversineMeters(representativePoint(f.geometry), pt) <= MERGE_DISTANCE_M;
-    });
+      if (!fPt || fAt < at || (fAt === at && ownFollowUp)) continue;
+      if (
+        Math.abs(fPt[1] - pt[1]) > maxLatDiff &&
+        Math.abs(fPt[1]) <= 90 &&
+        Math.abs(pt[1]) <= 90
+      ) {
+        continue;
+      }
+      if (haversineMeters(fPt, pt) <= MERGE_DISTANCE_M) return true;
+    }
+    return false;
   };
   return events.filter((e) => !replaced(e));
 }

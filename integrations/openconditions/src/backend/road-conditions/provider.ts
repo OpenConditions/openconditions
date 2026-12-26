@@ -176,6 +176,17 @@ export function createRoadConditionsProvider(
     }
     const byId = new Map(records.map((r) => [String(r["id"]), r]));
     const events = new Map(capturedEvents.map((e) => [e.id, { ...e, routingEvidence: {} }]));
+    const effectIds = new Map<string, Set<string>>();
+    function hasEffect(event: RoadConditionEvent, id: string): boolean {
+      if (event.effects.length === 1) return event.effects[0].id === id;
+      let ids = effectIds.get(event.id);
+      if (!ids) {
+        ids = new Set(event.effects.map((effect) => effect.id));
+        effectIds.set(event.id, ids);
+      }
+      return ids.has(id);
+    }
+
     const changed = new Set<string>();
     for (const condition of snapshot.conditions) {
       const evidence = condition.routing_evidence;
@@ -184,14 +195,19 @@ export function createRoadConditionsProvider(
       const event = events.get(evidence.record_id);
       if (record === undefined || event === undefined) continue;
       const current =
-        record["revision"] === evidence.record_revision &&
-        event.effects.some((effect) => effect.id === evidence.effect_id);
+        record["revision"] === evidence.record_revision && hasEffect(event, evidence.effect_id);
       if (!current) {
         if (strict) throw new Error(`Situation changed during routing read: ${evidence.record_id}`);
         changed.add(event.id);
         continue;
       }
-      event.routingEvidence = { ...event.routingEvidence, [evidence.effect_id]: evidence };
+      // Define an own data property even for "__proto__", without copying earlier evidence.
+      Object.defineProperty(event.routingEvidence, evidence.effect_id, {
+        value: evidence,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     // A display read never attaches part of a changed situation's evidence.
     for (const id of changed) {

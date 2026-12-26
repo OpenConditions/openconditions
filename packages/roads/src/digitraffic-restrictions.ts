@@ -210,17 +210,20 @@ function sourceLocationRefs(phase: unknown, announcement: unknown): RestrictionT
   return refs;
 }
 
+let helsinkiDateFormatter: Intl.DateTimeFormat | undefined;
+
 /** Local date in Helsinki for an ISO instant, used to bound working hours. */
 function helsinkiDate(instant: string | null): string | undefined {
   if (instant === null) return undefined;
   const epoch = Date.parse(instant);
   if (!Number.isFinite(epoch)) return undefined;
-  return new Intl.DateTimeFormat("en-CA", {
+  helsinkiDateFormatter ??= new Intl.DateTimeFormat("en-CA", {
     timeZone: HELSINKI_TZ,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).format(new Date(epoch));
+  });
+  return helsinkiDateFormatter.format(new Date(epoch));
 }
 
 /**

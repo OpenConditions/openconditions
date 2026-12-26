@@ -111,7 +111,10 @@ export async function updateFintrafficNativeBaselines(
   let stationIds: string[];
   try {
     const res = await deps.fetch(regUrl, { headers });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      throw new Error(`HTTP ${res.status}`);
+    }
     stationIds = [...parseFintrafficStations(await res.text()).keys()];
   } catch (err) {
     coreLog.warn(`[ingest] fintraffic native: station list failed:`, err);
@@ -136,7 +139,10 @@ export async function updateFintrafficNativeBaselines(
       const res = await deps.fetch(`${CONSTANTS_BASE}/${stationId}/sensor-constants`, {
         headers,
       });
-      if (!res.ok) continue;
+      if (!res.ok) {
+        void res.body?.cancel().catch(() => {});
+        continue;
+      }
       const rows = parseFintrafficSensorConstants(await res.text(), { stationId, on });
       for (const r of rows) {
         await sql`

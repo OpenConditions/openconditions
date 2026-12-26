@@ -56,14 +56,28 @@ function partsAt(timeZone: string, epochMs: number): WallClockParts {
   return parts;
 }
 
+// Bound both the number and length of feed-supplied names, including case variants.
+const KNOWN_TIME_ZONES = new Set<string>();
+const MAX_CACHED_ZONES = 64;
+const MAX_CACHED_ZONE_LENGTH = 64;
+
 /** Whether `timeZone` is an IANA zone this runtime can evaluate. */
 export function isKnownTimeZone(timeZone: string): boolean {
+  const cacheable = typeof timeZone === "string" && timeZone.length <= MAX_CACHED_ZONE_LENGTH;
+  if (cacheable && KNOWN_TIME_ZONES.has(timeZone)) return true;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone });
-    return true;
   } catch {
     return false;
   }
+  if (cacheable) {
+    if (KNOWN_TIME_ZONES.size >= MAX_CACHED_ZONES) {
+      const oldest = KNOWN_TIME_ZONES.values().next().value;
+      if (oldest !== undefined) KNOWN_TIME_ZONES.delete(oldest);
+    }
+    KNOWN_TIME_ZONES.add(timeZone);
+  }
+  return true;
 }
 
 /** `YYYY-MM-DD` of the instant `at` as seen on a wall clock in `timeZone`. */
