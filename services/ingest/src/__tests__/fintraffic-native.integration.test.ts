@@ -1,6 +1,6 @@
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { updateFintrafficNativeBaselines } from "../pipeline/fintraffic-native.js";
 import { testFeed } from "./helpers/catalog.js";
 
@@ -130,6 +130,74 @@ describe("updateFintrafficNativeBaselines", () => {
     // The failing station is skipped; the healthy one still updates.
     expect(updated).toBe(1);
   }, 30_000);
+
+  it("preserves the registry HTTP error when cancelling its body rejects", async () => {
+    const cancel = vi.fn(async () => {
+      throw new Error("connection dropped");
+    });
+    const response = new Response(new ReadableStream({ cancel }), { status: 503 });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const result = await updateFintrafficNativeBaselines(sql, feed, {
+        fetch: async () => response,
+        now: () => new Date(),
+        batchCap: 50,
+      });
+      expect(result.updated).toBe(0);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("station list"),
+        new Error("HTTP 503"),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps polling when station cancellation stalls or rejects and writes only the success", async () => {
+    const mixed = { ...feed, id: "fi-fintraffic-mixed" };
+    const registry = Response.json({
+      type: "FeatureCollection",
+      features: [23002, 23003, 23004, 23001].map((id) => ({
+        type: "Feature",
+        id,
+        properties: {},
+        geometry: { type: "Point", coordinates: [24.9, 60.2] },
+      })),
+    });
+    const cancel = vi
+      .fn<() => Promise<void>>()
+      .mockReturnValueOnce(new Promise<void>(() => {}))
+      .mockRejectedValueOnce(new Error("cancel failed"));
+    const dropped = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.error(new Error("connection dropped"));
+        },
+      }),
+    );
+    const result = await updateFintrafficNativeBaselines(sql, mixed, {
+      fetch: async (url) => {
+        if (String(url).includes("/23004/")) return dropped;
+        if (String(url).includes("/23001/")) return new Response(constants);
+        if (String(url).endsWith("/sensor-constants")) {
+          return new Response(new ReadableStream({ cancel }), { status: 503 });
+        }
+        return registry;
+      },
+      now: () => new Date("2026-07-15T00:00:00Z"),
+      batchCap: 50,
+    });
+
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(dropped.bodyUsed).toBe(true);
+    expect(result.updated).toBe(1);
+    const rows = await sql`
+      SELECT subject_key, free_flow_kph FROM conditions.sensor_baseline WHERE source = ${mixed.id}`;
+    expect(rows).toEqual([
+      { subject_key: "feature:oc:feature:fi-fintraffic-mixed:23001-1", free_flow_kph: 118 },
+    ]);
+  });
 
   it("never throws when the station-registry fetch itself fails", async () => {
     const bad = (async () => {
