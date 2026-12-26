@@ -363,8 +363,7 @@ export async function readOutbox(sql: postgres.Sql, q: OutboxQuery): Promise<Out
     FROM conditions.federation_outbox o
     LEFT JOIN conditions.source src ON src.id = CASE o.operation
       WHEN 'liveness' THEN o.record_id ELSE o.snapshot #>> '{provenance,sourceId}' END
-    WHERE (o.txid > ${after.txid}::xid8
-           OR (o.txid = ${after.txid}::xid8 AND o.seq > ${after.seq}))
+    WHERE (o.txid, o.seq) > (${after.txid}::xid8, ${after.seq}::bigint)
       AND o.txid < pg_snapshot_xmin(pg_current_snapshot())
       ${priorityClause}
       ${floorClause}

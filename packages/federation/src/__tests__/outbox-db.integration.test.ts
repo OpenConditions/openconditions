@@ -652,6 +652,65 @@ describe("readOutbox maps journal rows to record entries", () => {
 });
 
 describe("readOutbox: the composite (txid, seq) cursor page", () => {
+  it("resumes within a large transaction without reading the prefix again", async () => {
+    const offset = Number.MAX_SAFE_INTEGER - 5000;
+    await sql`
+      INSERT INTO conditions.federation_outbox
+        (seq, operation, record_class, record_id, kind, domain, tombstone_reason)
+      SELECT ${offset}::bigint + n, 'delete', 'situation', 'row-' || n, 'incident', 'roads', 'withdrawn'
+      FROM generate_series(1, 5000) n`;
+    await sql`ANALYZE conditions.federation_outbox`;
+    const { txid } = await frontier();
+
+    // Count only this reader's heap visits, independent of timing and plan shape.
+    const reader = await sql.reserve();
+    try {
+      await reader`BEGIN`;
+      const visits = async () => {
+        const [stats] = await reader<{ fetched: number }[]>`
+          SELECT (seq_tup_read + idx_tup_fetch)::int AS fetched
+          FROM pg_stat_xact_user_tables
+          WHERE relid = 'conditions.federation_outbox'::regclass`;
+        return stats!.fetched;
+      };
+      const before = await visits();
+      const page = await readOutbox(reader, {
+        after: `${txid}.${offset + 4000}`,
+        limit: 2,
+        now: NOW,
+      });
+      expect(ids(page.orderedItems)).toEqual(["row-4001", "row-4002"]);
+      expect(page.highWaterMark).toBe(`${txid}.${offset + 4002}`);
+      expect((await visits()) - before).toBe(2);
+    } finally {
+      await reader`ROLLBACK`;
+      reader.release();
+    }
+  });
+
+  it("applies the time floor and priority restriction before limiting a resumed page", async () => {
+    await sql.begin(async (tx) => {
+      for (const draft of [
+        incidentDraft("cursor"),
+        incidentDraft("old"),
+        roadworksDraft("ordinary"),
+        incidentDraft("at-floor"),
+      ]) {
+        await writeRecordIn(tx, { draft }, writeCtx());
+      }
+    });
+    await sql`
+      UPDATE conditions.federation_outbox SET created_at =
+        CASE WHEN record_id = ${situationId("old")} THEN ${WRITTEN_AT}::timestamptz
+             ELSE ${LATER}::timestamptz END`;
+    const after = await entryCursor(sql, "cursor");
+    const query = { priorityOnly: true, minCreatedAt: LATER, limit: 1, now: NOW };
+    const page = await readOutbox(sql, { after, ...query });
+    expect(ids(page.orderedItems)).toEqual([situationId("at-floor")]);
+    expect(page.highWaterMark).toBe(encodeOutboxCursor(await entryCursor(sql, "at-floor")));
+    expect(page.priorityRestricted).toBe(true);
+  });
+
   it("returns entries after the cursor in order, respecting the limit", async () => {
     const base = await frontier();
     await writeOwn(sql, incidentDraft("page-a"));
