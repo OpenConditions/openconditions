@@ -24,7 +24,8 @@ describe("a transaction whose connection the server closes", () => {
       }, 200);
       await tx`SELECT pg_sleep(5)`;
     });
-    await expect(transaction).rejects.toMatchObject({ code: "CONNECTION_CLOSED" });
+    // The server's own reason, admin_shutdown, not just that the connection closed.
+    await expect(transaction).rejects.toMatchObject({ code: "57P01" });
     // The rollback the transaction sends on its way out must not reach a gone socket.
     await new Promise((resolve) => setTimeout(resolve, 200));
     const [after] = await client<{ ok: number }[]>`SELECT 1 AS ok`;
