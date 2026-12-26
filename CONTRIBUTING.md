@@ -68,7 +68,7 @@ TypeScript / Node:
 ```bash
 pnpm lint        # Biome + the import-boundary gate
 pnpm check:policy # egress HTTP, code hygiene, declared imports, integration strings, dead files & Knip
-pnpm typecheck   # tsc across the workspace (turbo)
+pnpm typecheck   # TypeScript 7 across the workspace (turbo)
 pnpm check-credentials
 pnpm check:migrations # migrations match the schema code (on a committed tree)
 pnpm check:model

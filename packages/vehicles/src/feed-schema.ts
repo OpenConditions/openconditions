@@ -5,7 +5,7 @@ import { type CatalogFeed, feedBaseShape } from "@openconditions/ingest-framewor
  * vehicles format reads a fixed publisher shape, so a feed needs no mapping
  * block.
  */
-export const vehiclesFeedShape = { ...feedBaseShape } as const;
+export const vehiclesFeedShape: typeof feedBaseShape = { ...feedBaseShape };
 
 /** A loaded vehicles feed. */
 export type VehiclesCatalogFeed = CatalogFeed;
