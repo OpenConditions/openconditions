@@ -401,6 +401,52 @@ describe("road-conditions provider", () => {
     expect(seen.every(([, auth]) => auth === "Bearer op-token")).toBe(true);
   });
 
+  it.each([
+    {
+      reason: "the severity filter matches nothing",
+      records: [],
+      query: { minSeverity: "critical" as const },
+    },
+    {
+      reason: "the caller excludes the only source",
+      records: [situation("a")],
+      query: { excludedSourceIds: ["nl-ndw-events"] },
+    },
+    {
+      reason: "the only situation has no geometry",
+      records: [situation("a", { location: {} })],
+      query: {},
+    },
+  ])("skips display evidence when $reason", async ({ records, query }) => {
+    const calls: string[] = [];
+    const road = provider({ serve: api(records), capture: (url) => calls.push(url) });
+    expect(await road.getEvents([4, 51, 6, 53], query)).toEqual([]);
+    expect(calls).toEqual([`${BASE_URL}/situations`]);
+  });
+
+  it("attaches evidence when a later page supplies the first display event", async () => {
+    const a = situation("a");
+    const closure = evidence(String(a.id), "a/closure");
+    const road = provider({
+      serve: (url, params) => {
+        if (url.endsWith("/segments/conditions.json")) {
+          return { schema_version: 2, complete: true, conditions: [closure] };
+        }
+        return params?.cursor === "second"
+          ? { records: [a], next: null }
+          : { records: [], next: "second" };
+      },
+    });
+    expect(await road.getEvents([4, 51, 6, 53])).toMatchObject([
+      { id: a.id, routingEvidence: { "a/closure": closure.routing_evidence } },
+    ]);
+  });
+
+  it("rejects a failed situation read even when no events have arrived", async () => {
+    const road = provider({ serve: () => new Error("503") });
+    await expect(road.getEvents([4, 51, 6, 53])).rejects.toThrow("503");
+  });
+
   it("attaches evidence to a display read when it can, and keeps the situations when it cannot", async () => {
     const a = situation("a", { revision: 2 });
     const b = situation("b", { revision: 5 });
@@ -800,6 +846,8 @@ describe("complete routing reads", () => {
       api(records, { schema_version: 2, complete: false, conditions: [] }),
       api(records, { schema_version: 1, complete: true, conditions: [] }),
       api(records, {}),
+      api([], new Error("503")),
+      api([], { schema_version: 2, complete: false, conditions: [] }),
     ]) {
       await expect(provider({ serve }).getRoutingEvents([4, 51, 6, 53])).rejects.toThrow();
     }

@@ -227,6 +227,7 @@ export function createRoadConditionsProvider(
     async getEvents(bbox, opts) {
       if (!sources.ready) throw new Error("OpenConditions source list not read yet");
       const { records, events } = await readSituations(bbox, opts, false);
+      if (events.length === 0) return events;
       try {
         return await withEvidence(bbox, records, false, events);
       } catch {
