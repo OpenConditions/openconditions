@@ -245,6 +245,47 @@ const byKey = (readings: readonly LatestReading[] | undefined) =>
   Object.fromEntries((readings ?? []).map((r) => [r.componentKey ?? "", r]));
 
 describe("latestOfFeatures", () => {
+  test("bounds both membership checks to the requested ID only on single-feature reads", async () => {
+    const statements: string[] = [];
+    const capture: QueryRunner = {
+      execute<T>(query: string, params?: unknown[]) {
+        statements.push(query);
+        return runner.execute<T>(query, params);
+      },
+    };
+    const read = (...ids: string[]) =>
+      latestOfFeatures(capture, {
+        registry,
+        features: ids.map((id) => ({ id })),
+        canonical: false,
+        scope: "operator",
+        at: AT,
+      });
+
+    // The station stopped selling E5, but its series remains. The twin has no feature row.
+    await sql`
+      INSERT INTO conditions.feature
+        (id, record, canonical_id, kind, domain, temporality, source_id, source_record_id, origin,
+         access_mode, privacy_class, instance_id, revision, recorded_at, content_hash, fetched_at, lifecycle)
+      VALUES (${STATION}, ${sql.json({ id: STATION, components: [{ key: "diesel" }] })}, ${STATION},
+              'fuel_station', 'fuel', 'static', ${PUBLIC}, '1', 'feed', 'bulk', 'authoritative',
+              'test.local', 1, now(), 'h', now(), 'operational')`;
+    try {
+      const single = await read(STATION);
+      const page = await read(STATION, TWIN);
+      expect(single.get(STATION)?.map((r) => r.componentKey)).toEqual(["diesel"]);
+      expect(page.get(STATION)).toEqual(single.get(STATION));
+      expect(page.get(TWIN)?.map((r) => r.componentKey)).toEqual(["e5"]);
+      expect((await read(TWIN)).get(TWIN)).toEqual(page.get(TWIN));
+      // Repeating the page array inside the subqueries can make wide reads much slower.
+      expect(statements[0]).toContain("l.feature_id = ANY($2::text[])");
+      expect(statements[0]?.match(/f\.id = ANY\(\$2::text\[\]\)/g) ?? []).toHaveLength(2);
+      expect(statements[1]).not.toContain("f.id = ANY");
+    } finally {
+      await sql`DELETE FROM conditions.feature WHERE id = ${STATION}`;
+    }
+  });
+
   test("returns each feature's latest readings, component keys included, in one query", async () => {
     calls = 0;
     const latest = await latestOfFeatures(runner, {
