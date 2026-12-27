@@ -5,13 +5,11 @@ import {
 import type { FuelProduct, FuelStation } from "@openmapx/integration-sdk/sites";
 import {
   addressOf,
-  allowedReadings,
   type CreditSources,
   countryOf,
   credit,
   firstText,
   instantOf,
-  itemIdOf,
   keyPrefixesOf,
   type LatestReading,
   list,
@@ -19,11 +17,10 @@ import {
   NO_SOURCES,
   newestReading,
   osmOpeningHoursOf,
-  pointOf,
+  pointFeature,
   type Rec,
   readingCredits,
   rec,
-  sourcesOf,
   splitKey,
   str,
   stringsOf,
@@ -69,7 +66,7 @@ function lorryOnly(details: Rec): "hgv" | undefined {
  * is not a placeable fuel station, or when the record's survivor is excluded:
  * the name, brand, address and opening hours are the survivor's and cannot be
  * told apart from it. A credit the record carries without a link takes its
- * source's link from `sources`, and its licence name from there too.
+ * source's link from `sources`.
  */
 export function recordToFuelStation(
   record: Rec,
@@ -77,22 +74,11 @@ export function recordToFuelStation(
   excluded: (sourceId: string) => boolean = () => false,
   sources: CreditSources = NO_SOURCES,
 ): FuelStation | null {
-  const id = itemIdOf(record);
-  const location = rec(record["location"]);
-  const coordinates = pointOf(location);
-  if (!id || record["kind"] !== "fuel_station" || !coordinates) return null;
-  const all = sourcesOf(record);
-  const survivor = all[0]?.id;
-  if (survivor === undefined || excluded(survivor)) return null;
-  const kept = all.filter((s) => !excluded(s.id));
-  const prefixes = keyPrefixesOf(
-    record,
-    all.map((s) => s.id),
-  );
+  const point = pointFeature(record, "fuel_station", latest, excluded);
+  if (!point) return null;
+  const { id, location, coordinates, kept, readings, survivor } = point;
+  const prefixes = keyPrefixesOf(record, point.all);
 
-  // The product may show no price where the allowed source alone had one: a
-  // fused reading with an excluded contributor goes as a whole.
-  const readings = allowedReadings(latest, excluded);
   const reading = (property: string, componentKey: string) =>
     newestReading(readings, property, componentKey);
 
@@ -104,7 +90,7 @@ export function recordToFuelStation(
     const per = details["per"];
     if (component["kind"] !== "fuel_product" || !rawKey || !grade) continue;
     if (typeof per !== "string" || !UNITS.has(per) || !postedProduct(details)) continue;
-    const { source = survivor, key } = splitKey(rawKey, prefixes);
+    const { source = survivor.id, key } = splitKey(rawKey, prefixes);
     const vehicleScope = lorryOnly(details);
     const held = products.findIndex((p) => p.key === key);
     // Two products under one key are one product: a priced one replaces an unpriced one.

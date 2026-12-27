@@ -6,14 +6,11 @@ import { featureCollectionToRoadFlowSegments } from "../src/backend/road-conditi
 import { createRoadConditionsProvider } from "../src/backend/road-conditions/provider.js";
 import { situationToRoadConditionEvent } from "../src/backend/road-conditions/situation.js";
 import { createLiveSources, type LiveSources } from "../src/backend/sources.js";
-import { connectedClient, licensingOf } from "./support.js";
+import { BASE_URL, connectedClient, EVERY_SOURCE, licensingOf, listed } from "./support.js";
 
 type Rec = Record<string, unknown>;
 type Params = Record<string, unknown> | undefined;
 
-const BASE_URL = "http://openconditions.test:4100";
-
-/** A situation record as `GET /situations` serves it. */
 /** A mapped situation; the test fails if the record maps to no event. */
 function roadEvent(situationRecord: Rec) {
   const event = situationToRoadConditionEvent(situationRecord);
@@ -130,23 +127,6 @@ function provider(
   return created;
 }
 
-/** A live list that lists every source, for the tests that are not about the list. */
-const EVERY_SOURCE: LiveSources = {
-  ready: true,
-  has: () => true,
-  link: () => undefined,
-  crowd: () => undefined,
-  noticeOf: () => undefined,
-  fireSources: () => [],
-};
-
-/** A live list of `ids`, as the `/sources` sync fills it. */
-function listed(...ids: string[]) {
-  const live = createLiveSources();
-  live.update(ids.map((sourceId) => ({ sourceId, url: `https://${sourceId}.example` })));
-  return live;
-}
-
 describe("road-conditions provider and the live source list", () => {
   const BBOX: [number, number, number, number] = [4, 51, 6, 53];
   const fi = situation("f", {
@@ -237,7 +217,6 @@ describe("road-conditions provider and the live source list", () => {
     assert.isDefined(event);
     expect(event.attribution.provider).toBe("NDW");
     expect(formatLicensing(licensingOf(event.attribution))).toBe("NDW terms of use");
-    assert.isDefined(p.getRoutingEvents);
     const [routed] = (await p.getRoutingEvents(BBOX)).events;
     assert.isDefined(routed);
     expect(formatLicensing(licensingOf(routed.attribution))).toBe("NDW terms of use");
@@ -745,11 +724,10 @@ describe("road-conditions provider", () => {
   });
 
   it("getFlow fetches /segments.geojson at the ingest service with the bbox as a comma-joined param", async () => {
-    const fakeFc = flowFc;
     let capturedUrl = "";
     let capturedParams: Params;
     const segments = await provider({
-      serve: () => fakeFc,
+      serve: () => flowFc,
       capture: (url, params) => {
         capturedUrl = url;
         capturedParams = params;
@@ -1414,7 +1392,6 @@ describe("featureCollectionToRoadFlowSegments", () => {
       "road-conditions-openconditions",
       sources,
     );
-    expect(segments).toHaveLength(2);
     expect(segments.map((s) => s.id)).toEqual(["500:f", "700:f"]);
   });
 

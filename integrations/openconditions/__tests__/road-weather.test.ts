@@ -1,19 +1,12 @@
 import type { BBox } from "@openmapx/integration-sdk/geo";
-import {
-  createMockIntegrationContext,
-  type FakeHttpRequest,
-  fakeHttpClient,
-} from "@openmapx/integration-sdk/testing";
+import { type FakeHttpRequest, fakeHttpClient } from "@openmapx/integration-sdk/testing";
 import { describe, expect, test } from "vitest";
 import type { LatestReading } from "../src/backend/features/record.js";
-import { setup } from "../src/backend/index.js";
 import { recordToRoadWeatherStation } from "../src/backend/road-weather/map.js";
 import { createRoadWeatherProvider } from "../src/backend/road-weather/provider.js";
 import type { LiveSources } from "../src/backend/sources.js";
-import stringsDe from "../strings/de.json" with { type: "json" };
-import stringsEn from "../strings/en.json" with { type: "json" };
 import featuresResponse from "./fixtures/features-weather.json" with { type: "json" };
-import { connectedClient, found, nth } from "./support.js";
+import { BASE_URL, connectedClient, EVERY_SOURCE, found, nth } from "./support.js";
 
 /*
  * `features-weather.json` is the `GET /features?kind=weather_station&canonical=1&expand=components,latest`
@@ -22,7 +15,6 @@ import { connectedClient, found, nth } from "./support.js";
 
 type Rec = Record<string, unknown>;
 
-const BASE_URL = "http://openconditions.test:4100";
 const BBOX: BBox = [24.5, 60.1, 27.5, 63.4];
 const NUPURI = "oc:feature:fi-digitraffic-weather:1001";
 const VUOSAARI = "oc:feature:fi-digitraffic-weather:1071";
@@ -34,15 +26,6 @@ const NOW = new Date("2026-10-14T23:30:00Z");
 type Body = { records: Rec[]; latest: Record<string, LatestReading[]> };
 const body = () => structuredClone(featuresResponse) as unknown as Body;
 const latest = (answer: Body, id: string) => found(answer.latest[id], `readings of ${id}`);
-
-const EVERY_SOURCE: LiveSources = {
-  ready: true,
-  has: () => true,
-  link: () => undefined,
-  crowd: () => undefined,
-  noticeOf: () => undefined,
-  fireSources: () => [],
-};
 
 function providerWith(answer: unknown, sources: LiveSources = EVERY_SOURCE, now = NOW) {
   const http = fakeHttpClient((req: FakeHttpRequest) =>
@@ -290,27 +273,5 @@ describe("road-weather-openconditions", () => {
     const box = String(http.calls[1]?.options?.params?.bbox).split(",").map(Number);
     expect(box[0]).toBeLessThan(27.450941);
     expect(box[2]).toBeGreaterThan(27.450941);
-  });
-
-  test("setup registers the road-weather provider; none without a resolved ingest service", async () => {
-    const ctx = createMockIntegrationContext({
-      id: "openconditions",
-      requiredServices: { "openconditions-ingest": BASE_URL },
-    });
-    await setup(ctx);
-    expect(ctx.registered.roadWeather.map((p) => p.id)).toEqual(["road-weather-openconditions"]);
-
-    const bare = createMockIntegrationContext({ id: "openconditions" });
-    await setup(bare);
-    expect(bare.registered.roadWeather).toEqual([]);
-  });
-
-  test("the data-flow disclosure names what stations send and receive", () => {
-    for (const strings of [stringsEn, stringsDe]) {
-      const domain = strings.dataSources["domain:road-weather"];
-      expect(domain.purpose).toBeTruthy();
-      expect(domain.dataSent).toBeTruthy();
-      expect(domain.dataReceived).toBeTruthy();
-    }
   });
 });

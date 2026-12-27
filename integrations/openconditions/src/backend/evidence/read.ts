@@ -5,6 +5,7 @@ import type {
   OperationalFeedEvidence,
 } from "@openmapx/integration-sdk/road";
 import type { OpenConditionsClient } from "../client.js";
+import { isRecord } from "../features/record.js";
 import type { SourceScopes } from "../sources.js";
 
 const MAX_OPERATIONAL_FEEDS = 500;
@@ -206,9 +207,6 @@ export function operationalEvidenceOf(
   };
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
 /** The rows of a `/coverage` answer; throws on an answer that is not one. */
 function coverageRowsOf(answer: unknown): CoverageRow[] {
   const rows = isRecord(answer) ? answer.coverage : undefined;
@@ -357,6 +355,15 @@ function entriesOf(groups: Held): OperationalFeedCoverage[] {
       ];
     })
     .sort((a, b) => order(a) - order(b));
+}
+
+export interface SiteProviderOptions {
+  /** How many searched places to remember. Defaults to 10,000. */
+  remembered?: number;
+  /** The clock readings are judged stale by. */
+  now?: () => Date;
+  /** Shared place coverage reader. Without it the provider has no operational evidence. */
+  evidence?: SiteEvidenceReader;
 }
 
 /** Reads the coverage evidence of the place domains. */

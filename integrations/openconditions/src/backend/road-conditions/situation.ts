@@ -7,21 +7,23 @@ import {
   type RoadConditionRoadRef,
   type RoadConditionValidity,
 } from "@openmapx/integration-sdk/road";
-import { derivedShown, locationTableCredits, recordCredits } from "../features/record.js";
+import {
+  derivedShown,
+  isRecord,
+  locationTableCredits,
+  optionalRec,
+  type Rec,
+  rec,
+  recordCredits,
+  str,
+} from "../features/record.js";
 
-type Rec = Record<string, unknown>;
-
-const obj = (v: unknown): Rec | undefined =>
-  v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : undefined;
-const str = (v: unknown): string | undefined =>
-  typeof v === "string" && v.length > 0 ? v : undefined;
 /** `{ [key]: v }` when `v` is a non-empty string, else nothing to spread. */
 const strField = <K extends string>(key: K, v: unknown): Partial<Record<K, string>> => {
   const s = str(v);
   return s === undefined ? {} : ({ [key]: s } as Record<K, string>);
 };
-const records = (v: unknown): Rec[] =>
-  Array.isArray(v) ? v.filter((item): item is Rec => obj(item) !== undefined) : [];
+const records = (v: unknown): Rec[] => (Array.isArray(v) ? v.filter(isRecord) : []);
 
 /** Drops the parser's own trace (source path and tokens); the host has no use for it. */
 function hostEffect(effect: Rec, validity?: unknown): RoadConditionEffect {
@@ -37,7 +39,7 @@ function hostEffect(effect: Rec, validity?: unknown): RoadConditionEffect {
  */
 function effectsOf(record: Rec): RoadConditionEffect[] {
   const own = records(record.effects).map((e) => hostEffect(e));
-  const phases = records(obj(record.details)?.phases);
+  const phases = records(optionalRec(record.details)?.phases);
   return [
     ...own,
     ...phases.flatMap((phase) => records(phase.effects).map((e) => hostEffect(e, phase.validity))),
@@ -92,14 +94,14 @@ export function situationToRoadConditionEvent(
   record: Rec,
   provider = "",
 ): RoadConditionEvent | null {
-  const location = obj(record.location) ?? {};
-  const geometry = obj(location.geometry);
+  const location = rec(record.location);
+  const geometry = optionalRec(location.geometry);
   if (geometry === undefined) return null;
-  const provenance = obj(record.provenance) ?? {};
-  const attribution = obj(provenance.attribution) ?? {};
-  const freshness = obj(record.freshness) ?? {};
-  const severity = obj(record.severity) ?? {};
-  const evidence = obj(record.evidence);
+  const provenance = rec(record.provenance);
+  const attribution = rec(provenance.attribution);
+  const freshness = rec(record.freshness);
+  const severity = rec(record.severity);
+  const evidence = optionalRec(record.evidence);
   const licensing = parseLicensing(attribution.licensing);
   const parentSourceId = str(attribution.parentSourceId);
   const notice = str(attribution.notice);
@@ -110,7 +112,7 @@ export function situationToRoadConditionEvent(
     recordCredits(record, { modified: derivedShown(record, { severity: true }) }),
     locationTableCredits(record, sourceId),
   );
-  const direction = obj(location.direction);
+  const direction = optionalRec(location.direction);
   const roads = roadsOf(location);
   return {
     id: String(record.id),
@@ -147,7 +149,7 @@ export function situationToRoadConditionEvent(
           },
         }
       : {}),
-    validity: validityOf(obj(record.validity) ?? { status: "unknown" }),
+    validity: validityOf(optionalRec(record.validity) ?? { status: "unknown" }),
     effects: effectsOf(record),
     origin: (str(provenance.origin) ?? "feed") as RoadConditionEvent["origin"],
     ...(evidence

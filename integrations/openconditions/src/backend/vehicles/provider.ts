@@ -143,7 +143,6 @@ export function createServiceVehicleProvider(
   return {
     id: PROVIDER_ID,
     async searchVehicles(bbox, q) {
-      // No list yet: every vehicle is missing until it arrives, whatever the view.
       if (!sources.ready) return { vehicles: [], partial: "unavailable" };
       const { vehicles, partArea } = await read(bbox, excludedBy(sources, q?.excludedSourceIds));
       return partArea ? { vehicles, partial: "area" } : { vehicles };

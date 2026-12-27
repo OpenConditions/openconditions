@@ -4,17 +4,11 @@ import {
 } from "@openmapx/integration-sdk/attribution";
 import type { BBox } from "@openmapx/integration-sdk/geo";
 import type { HazardsProvider } from "@openmapx/integration-sdk/hazards";
-import {
-  createMockIntegrationContext,
-  type FakeHttpRequest,
-  fakeHttpClient,
-  nth,
-} from "@openmapx/integration-sdk/testing";
+import { type FakeHttpRequest, fakeHttpClient, nth } from "@openmapx/integration-sdk/testing";
 import type * as GeoJSON from "geojson";
 import { assert, describe, expect, test } from "vitest";
 import { pointOf, textOf } from "../src/backend/hazards/map.js";
 import { createHazardsProvider } from "../src/backend/hazards/provider.js";
-import { setup } from "../src/backend/index.js";
 import {
   createLiveSources,
   type LiveSources,
@@ -22,14 +16,12 @@ import {
   toDataSource,
   type UpdatableLiveSources,
 } from "../src/backend/sources.js";
-import stringsDe from "../strings/de.json" with { type: "json" };
-import stringsEn from "../strings/en.json" with { type: "json" };
 import fire from "./fixtures/observations-fire.json" with { type: "json" };
 import grid from "./fixtures/observations-grid.json" with { type: "json" };
 import alertsAnswer from "./fixtures/situations-alerts.json" with { type: "json" };
 import naturalAnswer from "./fixtures/situations-natural.json" with { type: "json" };
 import sourcesAnswer from "./fixtures/sources-hazards.json" with { type: "json" };
-import { connectedClient, found } from "./support.js";
+import { BASE_URL, connectedClient, found } from "./support.js";
 
 /*
  * The fixtures are OpenConditions answers built from the parsers of its
@@ -38,7 +30,6 @@ import { connectedClient, found } from "./support.js";
 
 type Rec = Record<string, unknown>;
 
-const BASE_URL = "http://openconditions.test:4100";
 const SERVICE = { url: BASE_URL };
 const BBOX: BBox = [-180, -90, 180, 90];
 const METEOALARM = "eu-meteoalarm-alerts";
@@ -103,8 +94,6 @@ function liveSources(list: OcSource[] = ocSources()): UpdatableLiveSources {
 
   return live;
 }
-
-const situationIds = (answer: { records: Rec[] }) => answer.records.map((r) => String(r.id));
 
 type Responder = (path: string, params: Record<string, unknown>) => unknown;
 
@@ -1009,36 +998,14 @@ describe("text", () => {
   });
 });
 
-describe("setup and legal disclosure", () => {
-  test("setup registers the hazards provider; none without a resolved ingest service", async () => {
-    const ctx = createMockIntegrationContext({
-      id: "openconditions",
-      requiredServices: { "openconditions-ingest": BASE_URL },
-    });
-    await setup(ctx);
-    expect(ctx.registered.hazards.map((p) => p.id)).toEqual(["hazards-openconditions"]);
-
-    const bare = createMockIntegrationContext({ id: "openconditions" });
-    await setup(bare);
-    expect(bare.registered.hazards).toEqual([]);
-  });
-
-  test("the hazards domain has its data-flow disclosure in both languages", () => {
-    for (const strings of [stringsEn, stringsDe]) {
-      const flow = strings.dataSources["domain:hazards"];
-      expect(flow.purpose.length).toBeGreaterThan(0);
-      expect(flow.dataSent.length).toBeGreaterThan(0);
-      expect(flow.dataReceived.length).toBeGreaterThan(0);
-    }
-  });
-
+describe("hazard source fixtures", () => {
   test("the answers in the fixtures name the sources the list carries", () => {
     const ids = new Set(ocSources().map((s) => s.id));
     const named = [...fire.records, ...alertsAnswer.records, ...naturalAnswer.records].map(
       (r) => (r as unknown as { provenance: { sourceId: string } }).provenance.sourceId,
     );
     expect(named.every((id) => ids.has(id))).toBe(true);
-    expect(situationIds(alertsAnswer as unknown as { records: Rec[] })).toHaveLength(3);
+    expect(alertsAnswer.records).toHaveLength(3);
   });
 });
 

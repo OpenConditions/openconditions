@@ -20,8 +20,6 @@ export interface OpenConditionsRequestOptions {
  * host for a shared cache, so an operator answer is never stored.
  */
 export interface OpenConditionsClient {
-  /** The service URL without a trailing slash. */
-  baseUrl: string;
   get<T>(
     path: string,
     params?: OpenConditionsParams,
@@ -54,7 +52,6 @@ export function createOpenConditionsClient(
     ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
   });
   return {
-    baseUrl,
     async get<T>(path: string, params?: OpenConditionsParams, opts?: OpenConditionsRequestOptions) {
       return http.get<T>(`${baseUrl}${path}`, {
         ...optionsOf(params, opts),

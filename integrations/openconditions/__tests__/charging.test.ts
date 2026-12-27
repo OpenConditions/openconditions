@@ -1,21 +1,28 @@
 import type { BBox } from "@openmapx/integration-sdk/geo";
-import {
-  createMockIntegrationContext,
-  type FakeHttpRequest,
-  fakeHttpClient,
-} from "@openmapx/integration-sdk/testing";
+import { fakeHttpClient } from "@openmapx/integration-sdk/testing";
 import { assert, describe, expect, test } from "vitest";
 import { recordToChargingSite } from "../src/backend/charging/map.js";
 import { createChargingSiteProvider } from "../src/backend/charging/provider.js";
 import { type LatestReading, NO_SOURCES } from "../src/backend/features/record.js";
-import { setup } from "../src/backend/index.js";
 import type { LiveSources } from "../src/backend/sources.js";
 import stringsDe from "../strings/de.json" with { type: "json" };
 import stringsEn from "../strings/en.json" with { type: "json" };
-import { CROWD_PROVENANCE, CROWD_READING_CREDIT, CROWD_SOURCES } from "./fixtures/crowd.js";
+import { CROWD_PROVENANCE, CROWD_READING_CREDIT } from "./fixtures/crowd.js";
 import featureResponse from "./fixtures/feature-charging.json" with { type: "json" };
 import featuresResponse from "./fixtures/features-charging.json" with { type: "json" };
-import { connectedClient, latestOf, nth, offersOf, recordOf } from "./support.js";
+import {
+  BASE_URL,
+  type SiteBody as Body,
+  connectedClient,
+  EVERY_SOURCE,
+  latestOf,
+  listing,
+  NOT_FOUND,
+  nth,
+  offersOf,
+  type Responder,
+  recordOf,
+} from "./support.js";
 
 /*
  * The fixtures are hand-built OpenConditions answers that follow the shape
@@ -30,7 +37,6 @@ import { connectedClient, latestOf, nth, offersOf, recordOf } from "./support.js
 
 type Rec = Record<string, unknown>;
 
-const BASE_URL = "http://openconditions.test:4100";
 const BBOX: BBox = [8.41, 49.008, 8.412, 49.009];
 const SITE_ID =
   "oc:feature:test.local:5d1c2a7e9b0f4c36a81d7e52f3b9c40d6e18a7b2c5f09d34e1a6b8c7d2f05e91";
@@ -44,40 +50,13 @@ const FRESH = new Date("2026-10-06T03:10:00.000Z");
 /** After it. */
 const LATER = new Date("2026-10-06T03:40:00.000Z");
 
-const clone = <T>(value: T): T => structuredClone(value);
-
-type Body = {
-  records: Rec[];
-  latest: Record<string, LatestReading[]>;
-  offers: Record<string, Rec[]>;
-};
-
-const body = () => clone(featuresResponse) as unknown as Body & Rec;
-
-type Responder = (req: FakeHttpRequest) => unknown;
-
-/** A live list that lists every source, for the tests that are not about the list. */
-const EVERY_SOURCE: LiveSources = {
-  ready: true,
-  has: () => true,
-  link: () => undefined,
-  crowd: () => undefined,
-  noticeOf: () => undefined,
-  fireSources: () => [],
-};
+const body = () => structuredClone(featuresResponse) as unknown as Body & Rec;
 
 function providerWith(respond: Responder, sources: LiveSources = EVERY_SOURCE, now = FRESH) {
   const http = fakeHttpClient(respond);
   const client = connectedClient({ url: BASE_URL }, null, http);
   return { http, provider: createChargingSiteProvider(client, sources, { now: () => now }) };
 }
-
-const listing =
-  (answer: unknown): Responder =>
-  (req) =>
-    req.url === `${BASE_URL}/features` ? answer : undefined;
-
-const NOT_FOUND = { status: 404, headers: {}, body: { error: "no such feature" } };
 
 const mapped = (b: Body, excluded: (id: string) => boolean = () => false, now = FRESH) =>
   recordToChargingSite(
@@ -408,7 +387,7 @@ describe("charging-sites-openconditions", () => {
       latestOf(answer, SITE_ID),
       offersOf(answer, SITE_ID),
       () => false,
-      CROWD_SOURCES,
+      NO_SOURCES,
       FRESH,
     );
     assert.isNotNull(site);
@@ -443,12 +422,9 @@ describe("charging-sites-openconditions", () => {
 
   test("serves nothing before the first source list", async () => {
     const { http, provider } = providerWith(listing(body()), {
+      ...EVERY_SOURCE,
       ready: false,
       has: () => false,
-      link: () => undefined,
-      crowd: () => undefined,
-      noticeOf: () => undefined,
-      fireSources: () => [],
     });
     expect(await provider.searchSites(BBOX)).toEqual({ sites: [], partial: "unavailable" });
     expect(await provider.getSite(MOBIDATA_MEMBER)).toBeNull();
@@ -460,7 +436,7 @@ describe("charging-sites-openconditions", () => {
       const answer = body();
       const site = recordOf(answer);
       answer.records = Array.from({ length: 9000 }, (_, i) => {
-        const copy = clone(site);
+        const copy = structuredClone(site);
         const recordId = `KA-${i}`;
         (copy.provenance as Rec).recordId = recordId;
         (copy.provenance as Rec).derivedFrom = {
@@ -489,7 +465,7 @@ describe("charging-sites-openconditions", () => {
     const id = "oc:feature:de-bw-mobidata-charging:KA-2";
     const { http, provider } = providerWith((req) =>
       req.method === "getResponse" && req.url === `${BASE_URL}/features/${encodeURIComponent(id)}`
-        ? { status: 200, headers: {}, body: clone(featureResponse) }
+        ? { status: 200, headers: {}, body: structuredClone(featureResponse) }
         : undefined,
     );
 
@@ -653,31 +629,10 @@ describe("charging-sites-openconditions", () => {
   });
 });
 
-describe("setup", () => {
-  test("setup registers the charging provider beside fuel and parking; none without a resolved ingest service", async () => {
-    const ctx = createMockIntegrationContext({
-      id: "openconditions",
-      requiredServices: { "openconditions-ingest": BASE_URL },
-    });
-    await setup(ctx);
-    expect(ctx.registered.fuelStations).toHaveLength(1);
-    expect(ctx.registered.parkingSites).toHaveLength(1);
-    expect(ctx.registered.chargingSites.map((p) => p.id)).toEqual([
-      "charging-sites-openconditions",
-    ]);
-
-    const bare = createMockIntegrationContext({ id: "openconditions" });
-    await setup(bare);
-    expect(bare.registered.chargingSites).toEqual([]);
-  });
-});
-
 describe("data-flow disclosures", () => {
   test("the charging data-sent text names no source", () => {
     for (const strings of [stringsEn, stringsDe]) {
       const flow = strings.dataSources["domain:charging-sites"];
-      expect(flow.purpose.length).toBeGreaterThan(0);
-      expect(flow.dataReceived.length).toBeGreaterThan(0);
       expect(flow.dataSent).not.toMatch(
         /OpenStreetMap|Overpass|Open Charge Map|MobiData|NDW|BNetzA|Bundesnetzagentur|Karlsruhe/i,
       );

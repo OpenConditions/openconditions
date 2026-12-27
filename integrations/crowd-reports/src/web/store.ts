@@ -17,7 +17,6 @@ interface CrowdReportState {
   closeDialog: () => void;
   setLocation: (location: LngLat) => void;
   startPicking: () => void;
-  stopPicking: () => void;
 }
 
 export const useCrowdReportStore = create<CrowdReportState>((set) => ({
@@ -28,5 +27,4 @@ export const useCrowdReportStore = create<CrowdReportState>((set) => ({
   closeDialog: () => set({ open: false, picking: false }),
   setLocation: (location) => set({ location, picking: false, open: true }),
   startPicking: () => set({ picking: true, open: false }),
-  stopPicking: () => set({ picking: false }),
 }));

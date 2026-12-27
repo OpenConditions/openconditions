@@ -4,9 +4,8 @@ import {
 } from "@openmapx/integration-sdk/attribution";
 import type { RoadFlowSegment } from "@openmapx/integration-sdk/road";
 
+import { optionalRec, type Rec, rec, str } from "../features/record.js";
 import type { LiveSources } from "../sources.js";
-
-type Rec = Record<string, unknown>;
 
 const LOS_VALUES: readonly RoadFlowSegment["los"][] = [
   "free_flow",
@@ -22,14 +21,6 @@ const CONFIDENCE_VALUES: readonly RoadFlowSegment["confidence"][] = [
   "typical",
   "unknown",
 ];
-
-function obj(v: unknown): Rec | undefined {
-  return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : undefined;
-}
-
-function str(v: unknown): string | undefined {
-  return typeof v === "string" && v.length > 0 ? v : undefined;
-}
 
 function num(v: unknown): number | undefined {
   return typeof v === "number" && Number.isFinite(v) ? v : undefined;
@@ -76,7 +67,7 @@ function asDerived(fields: FieldContributors | undefined): FieldContributors | u
 // if any selected value lacks complete credits. Catalogue children already
 // carry their parent ID in the receipt. OSM alone can supply a baseline.
 function listedFlow(p: Rec, fields: FieldContributors | undefined, sources: LiveSources): boolean {
-  const complete = obj(p["field_lineage_complete"]);
+  const complete = optionalRec(p["field_lineage_complete"]);
   for (const [property, field] of [
     ["current_kph", "speed"],
     ["free_flow_kph", "freeFlow"],
@@ -111,8 +102,8 @@ function featureToRoadFlowSegment(
   providerId: string,
   sources: LiveSources,
 ): RoadFlowSegment | null {
-  const geometry = obj(feature["geometry"]);
-  const p = obj(feature["properties"]) ?? {};
+  const geometry = optionalRec(feature["geometry"]);
+  const p = rec(feature["properties"]);
   const id = str(p["segment_id"]);
   if (geometry?.["type"] !== "LineString" || !Array.isArray(geometry["coordinates"]) || !id) {
     return null;
@@ -146,10 +137,10 @@ export function featureCollectionToRoadFlowSegments(
   providerId: string,
   sources: LiveSources,
 ): RoadFlowSegment[] {
-  const features = obj(body)?.["features"];
+  const features = optionalRec(body)?.["features"];
   if (!Array.isArray(features)) throw new Error("Malformed flow collection");
   return features.flatMap((feature) => {
-    const record = obj(feature);
+    const record = optionalRec(feature);
     const segment = record ? featureToRoadFlowSegment(record, providerId, sources) : null;
     return segment ? [segment] : [];
   });

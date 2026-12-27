@@ -10,7 +10,7 @@ import { isValidWgs84Bounds } from "@openmapx/integration-sdk/geo";
 import type { FireInstrument } from "@openmapx/integration-sdk/hazards";
 import { parseMediaHostEntry } from "@openmapx/integration-sdk/media";
 import type { OpenConditionsClient } from "./client.js";
-import { CROWD } from "./features/record.js";
+import { CROWD, isRecord } from "./features/record.js";
 
 /** A right as OpenConditions states it: granted, denied, or not stated (null). */
 type Right = boolean | null;
@@ -206,9 +206,6 @@ export function toDataSource(source: OcSource): IntegrationDataSource | undefine
   };
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
 interface ReadList {
   list: IntegrationDataSource[];
   /** Ids of the entries that are not a source OpenConditions describes. */
@@ -397,12 +394,6 @@ export function createSourceScopes(): UpdatableSourceScopes {
   };
 }
 
-/** Copied attribution metadata only; serving rights still use the live source list. */
-export interface CapturedSourceCredits {
-  contributors(sourceId: string): readonly Attribution[] | undefined;
-  noticeOf(sourceId: string): string | undefined;
-}
-
 /**
  * The sources the instance lists, as the providers check them: no source is
  * listed until the first list arrives, so a provider serves nothing it
@@ -413,15 +404,10 @@ export interface LiveSources {
   readonly ready: boolean;
   /** Whether the list holds the source; `crowd` while the list states the crowd's credit. */
   has(sourceId: string): boolean;
-  /** The crowd's credit as the list states it; none while it states none. */
-  crowd(): Attribution | undefined;
   /** Captured exact metadata; callers receive an independent copy. */
   contributors?(sourceId: string): readonly Attribution[] | undefined;
-  /** Immutable catalogue for an acquisition whose exact source arrives in the response. */
-  captureCredits?(): CapturedSourceCredits;
   /** The source's credit link: its homepage. */
   link(sourceId: string): string | undefined;
-  /** The readable name a listed source gives a licence id; none before the first list. */
   /** The notice the source's publisher requires to accompany any display of its data. */
   noticeOf(sourceId: string): string | undefined;
   /**
@@ -442,10 +428,6 @@ export interface UpdatableLiveSources extends MediaSources {
     list: readonly (Pick<IntegrationDataSource, "sourceId" | "url" | "mediaHosts"> &
       Partial<IntegrationDataSource>)[],
   ): void;
-  /**
-   * Takes the licence names from the sources as OpenConditions describes
-   * them: the accepted data sources carry the readable name in place of the id.
-   */
   /** Takes the formats, qualifiers and notices from the sources as OpenConditions describes them. */
   updateDescribed(list: readonly Pick<OcSource, "id" | "format" | "qualifier" | "notice">[]): void;
   /** Takes the crowd's credit; undefined when the list states none. */
@@ -465,43 +447,19 @@ export function createLiveSources(): UpdatableLiveSources {
   let media: ReadonlyMap<string, readonly string[]> = new Map();
   let notices: ReadonlyMap<string, string> = new Map();
   let fire: ReadonlyMap<FireInstrument, readonly string[]> = new Map();
-  let crowd: Attribution | undefined;
+  let crowdListed = false;
   return {
     get ready() {
       return links !== undefined;
     },
     has: (sourceId) =>
-      links !== undefined && (sourceId === CROWD ? crowd !== undefined : links.has(sourceId)),
-    crowd: () => (crowd ? snapshotContributors([crowd])[0] : undefined),
+      links !== undefined && (sourceId === CROWD ? crowdListed : links.has(sourceId)),
     contributors: (sourceId) => {
       if (!links?.has(sourceId)) return undefined;
       const captured = receipts.get(sourceId);
       if (!captured) return undefined;
       const notice = notices.get(sourceId);
       return snapshotContributors(captured, notice ? [{ sourceId, name: notice }] : []);
-    },
-    captureCredits() {
-      const captured = new Map(
-        Array.from(links?.keys() ?? [], (sourceId) => {
-          const notice = notices.get(sourceId);
-          return [
-            sourceId,
-            snapshotContributors(
-              receipts.get(sourceId) ?? [],
-              notice === undefined ? [] : [{ sourceId, name: notice }],
-            ),
-          ];
-        }),
-      );
-      const capturedNotices = new Map(notices);
-      return {
-        contributors: (sourceId) => {
-          const credits = captured.get(sourceId);
-          return credits === undefined ? undefined : snapshotContributors(credits);
-        },
-        noticeOf: (sourceId) =>
-          captured.has(sourceId) ? capturedNotices.get(sourceId) : undefined,
-      };
     },
     link: (sourceId) => links?.get(sourceId),
     mediaHosts: (sourceId) => media.get(sourceId) ?? [],
@@ -545,7 +503,7 @@ export function createLiveSources(): UpdatableLiveSources {
       );
     },
     updateCrowd(credit) {
-      crowd = credit;
+      crowdListed = credit !== undefined;
     },
   };
 }

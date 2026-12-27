@@ -3,6 +3,7 @@ import {
   type Effect,
   type Fuzziness,
   type SituationClaim,
+  toBase64Url,
 } from "@openconditions/contrib-client";
 
 /**
@@ -140,21 +141,9 @@ export function defaultSeverityForCategory(category: ReportCategory): 1 | 2 | 3 
   return DEFAULT_SEVERITY_BY_CATEGORY[category];
 }
 
-const NONCE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
-/**
- * A random nonce that satisfies the wire contract (16..64 chars of
- * `[A-Za-z0-9_-]`). Uses platform CSPRNG; defaults to 24 chars.
- */
-export function generateNonce(length = 24): string {
-  const n = Math.min(64, Math.max(16, length));
-  const bytes = new Uint8Array(n);
-  globalThis.crypto.getRandomValues(bytes);
-  let out = "";
-  for (const b of bytes) {
-    out += NONCE_ALPHABET[b % NONCE_ALPHABET.length];
-  }
-  return out;
+/** Eighteen random bytes encode to 24 unpadded URL-safe characters. */
+export function generateNonce(): string {
+  return toBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(18)));
 }
 
 export interface BuildReportClaimInput {

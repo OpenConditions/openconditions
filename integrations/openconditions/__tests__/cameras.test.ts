@@ -1,21 +1,26 @@
 import { formatLicensing, licensingFromDeclaration } from "@openmapx/integration-sdk/attribution";
 import type { BBox } from "@openmapx/integration-sdk/geo";
-import {
-  createMockIntegrationContext,
-  type FakeHttpRequest,
-  fakeHttpClient,
-} from "@openmapx/integration-sdk/testing";
+import { fakeHttpClient } from "@openmapx/integration-sdk/testing";
 import { assert, describe, expect, test } from "vitest";
 import { recordToCamera } from "../src/backend/cameras/map.js";
 import { createCameraProvider } from "../src/backend/cameras/provider.js";
 import { itemIdOf, type LatestReading } from "../src/backend/features/record.js";
-import { setup } from "../src/backend/index.js";
 import type { MediaSources } from "../src/backend/sources.js";
 import stringsDe from "../strings/de.json" with { type: "json" };
 import stringsEn from "../strings/en.json" with { type: "json" };
 import featureResponse from "./fixtures/feature-camera.json" with { type: "json" };
 import featuresResponse from "./fixtures/features-cameras.json" with { type: "json" };
-import { connectedClient, latestOf, licensingOf, recordOf } from "./support.js";
+import {
+  EVERY_SOURCE as BASE_SOURCES,
+  BASE_URL,
+  connectedClient,
+  latestOf,
+  licensingOf,
+  listing,
+  NOT_FOUND,
+  type Responder,
+  recordOf,
+} from "./support.js";
 
 /*
  * The fixtures are recorded OpenConditions answers: the ingest API of the
@@ -34,7 +39,6 @@ import { connectedClient, latestOf, licensingOf, recordOf } from "./support.js";
 
 type Rec = Record<string, unknown>;
 
-const BASE_URL = "http://openconditions.test:4100";
 const BBOX: BBox = [23.9, 60.0, 24.1, 60.1];
 const CANONICAL_ID =
   "oc:feature:test.local:d4e916bf9486620900bc5336a7a9cf4421a46c4582aae57acae91e8903d3023b";
@@ -45,12 +49,11 @@ const OSM_STILL = "https://example.org/inkoo/live.jpg";
 /** The time of the recording: before the station's readings' `validUntil` (07:50). */
 const NOW = new Date("2026-10-08T07:20:00.000Z");
 
-const clone = <T>(value: T): T => structuredClone(value);
 const rec = (value: unknown) => value as Rec;
 
 type Body = { records: Rec[]; latest: Record<string, LatestReading[]> };
 
-const body = () => clone(featuresResponse) as unknown as Body & Rec;
+const body = () => structuredClone(featuresResponse) as unknown as Body & Rec;
 function readingOf(b: Body, key: string): LatestReading {
   const reading = latestOf(b, CANONICAL_ID).find((r) => r.componentKey === key);
   assert.isDefined(reading, `no reading for ${key}`);
@@ -69,29 +72,15 @@ const HOSTS: Record<string, string[]> = { [DIGITRAFFIC]: ["weathercam.digitraffi
 
 /** A live list that lists every source; Digitraffic declares its image host, OSM none. */
 const EVERY_SOURCE: MediaSources = {
-  ready: true,
-  has: () => true,
-  link: () => undefined,
-  crowd: () => undefined,
-  noticeOf: () => undefined,
-  fireSources: () => [],
+  ...BASE_SOURCES,
   mediaHosts: (id) => HOSTS[id] ?? [],
 };
-
-type Responder = (req: FakeHttpRequest) => unknown;
 
 function providerWith(respond: Responder, sources: MediaSources = EVERY_SOURCE, now = NOW) {
   const http = fakeHttpClient(respond);
   const client = connectedClient({ url: BASE_URL }, null, http);
   return { http, provider: createCameraProvider(client, sources, { now: () => now }) };
 }
-
-const listing =
-  (answer: unknown): Responder =>
-  (req) =>
-    req.url === `${BASE_URL}/features` ? answer : undefined;
-
-const NOT_FOUND = { status: 404, headers: {}, body: { error: "no such feature" } };
 
 const mapped = (b: Body, sources: MediaSources = EVERY_SOURCE, excluded = (_: string) => false) =>
   recordToCamera(recordOf(b), latestOf(b, CANONICAL_ID), excluded, sources, NOW);
@@ -498,12 +487,9 @@ describe("cameras-openconditions", () => {
 
   test("serves nothing before the first source list", async () => {
     const { http, provider } = providerWith(listing(body()), {
+      ...EVERY_SOURCE,
       ready: false,
       has: () => false,
-      link: () => undefined,
-      crowd: () => undefined,
-      noticeOf: () => undefined,
-      fireSources: () => [],
       mediaHosts: () => [],
     });
     expect(await provider.searchCameras(BBOX)).toEqual({ cameras: [], partial: "unavailable" });
@@ -515,7 +501,7 @@ describe("cameras-openconditions", () => {
     const id = "oc:feature:fi-digitraffic-cameras:C01632";
     const { http, provider } = providerWith((req) =>
       req.method === "getResponse" && req.url === `${BASE_URL}/features/${encodeURIComponent(id)}`
-        ? { status: 200, headers: {}, body: clone(featureResponse) }
+        ? { status: 200, headers: {}, body: structuredClone(featureResponse) }
         : undefined,
     );
 
@@ -559,27 +545,10 @@ describe("cameras-openconditions", () => {
   });
 });
 
-describe("setup", () => {
-  test("setup registers the cameras provider; none without a resolved ingest service", async () => {
-    const ctx = createMockIntegrationContext({
-      id: "openconditions",
-      requiredServices: { "openconditions-ingest": BASE_URL },
-    });
-    await setup(ctx);
-    expect(ctx.registered.cameras.map((p) => p.id)).toEqual(["cameras-openconditions"]);
-
-    const bare = createMockIntegrationContext({ id: "openconditions" });
-    await setup(bare);
-    expect(bare.registered.cameras).toEqual([]);
-  });
-});
-
 describe("data-flow disclosures", () => {
   test("the cameras data-sent text says video and players load in the browser after consent", () => {
     for (const strings of [stringsEn, stringsDe]) {
       const flow = strings.dataSources["domain:cameras"];
-      expect(flow.purpose.length).toBeGreaterThan(0);
-      expect(flow.dataReceived.length).toBeGreaterThan(0);
       expect(flow.dataSent).not.toMatch(/OpenStreetMap|Overpass|Windy|Digitraffic|Trafikverket/i);
     }
     expect(stringsEn.dataSources["domain:cameras"].dataSent).toMatch(/browser/);

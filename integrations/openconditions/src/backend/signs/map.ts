@@ -4,21 +4,19 @@ import type {
   MessageSignType,
 } from "@openmapx/integration-sdk/road";
 import {
-  allowedReadings,
   type CreditSources,
   countryOf,
   credit,
   firstText,
-  itemIdOf,
   type LatestReading,
   list,
   NO_SOURCES,
   newestReading,
-  pointOf,
+  oneOf,
+  pointFeature,
   type Rec,
   readingCredits,
   rec,
-  sourcesOf,
   str,
   upstreamCredits,
 } from "../features/record.js";
@@ -41,10 +39,6 @@ const SIGN_STATUSES: ReadonlySet<string> = new Set<MessageSignStatus>([
   "unknown",
 ]);
 const COMPASS: ReadonlySet<string> = new Set(["N", "NE", "E", "SE", "S", "SW", "W", "NW"]);
-
-function oneOf<T extends string>(set: ReadonlySet<string>, value: unknown): T | undefined {
-  return typeof value === "string" && set.has(value) ? (value as T) : undefined;
-}
 
 /** A message's pages as text lines: each line is a Text, its first language's text taken. */
 function pagesOf(value: Rec): string[][] {
@@ -73,15 +67,9 @@ export function recordToMessageSign(
   excluded: (sourceId: string) => boolean = () => false,
   sources: CreditSources = NO_SOURCES,
 ): MessageSign | null {
-  const id = itemIdOf(record);
-  const location = rec(record.location);
-  const coordinates = pointOf(location);
-  if (!id || record.kind !== "vms" || !coordinates) return null;
-  const all = sourcesOf(record);
-  const survivor = all[0];
-  if (survivor === undefined || excluded(survivor.id)) return null;
-  const kept = all.filter((s) => !excluded(s.id));
-  const readings = allowedReadings(latest, excluded);
+  const point = pointFeature(record, "vms", latest, excluded);
+  if (!point) return null;
+  const { id, location, coordinates, kept, readings } = point;
   const face =
     list(record.components)
       .filter((c) => c.kind === "sign_face")

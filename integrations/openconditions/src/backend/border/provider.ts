@@ -155,7 +155,6 @@ export function createBorderCrossingProvider(
   return {
     id: PROVIDER_ID,
     async searchCrossings(bbox, q) {
-      // No list yet: every crossing is missing until it arrives, whatever the view.
       if (!sources.ready) return { crossings: [], partial: "unavailable" };
       const excluded = excludedBy(sources, q?.excludedSourceIds);
       const { items, partArea } = await reader.search(bbox, excluded);

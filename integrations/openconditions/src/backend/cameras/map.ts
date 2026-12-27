@@ -5,21 +5,19 @@ import {
 import { matchesMediaHost } from "@openmapx/integration-sdk/media";
 import type { Camera, CameraStatus, CameraType, CameraView } from "@openmapx/integration-sdk/road";
 import {
-  allowedReadings,
   countryOf,
   credit,
   firstText,
-  itemIdOf,
   keyPrefixesOf,
   type LatestReading,
   list,
   newestReading,
-  pointOf,
+  oneOf,
+  pointFeature,
   type Rec,
   readingCredits,
   readingFeeds,
   rec,
-  sourcesOf,
   splitKey,
   str,
   upstreamCredits,
@@ -51,21 +49,12 @@ const STREAM_TYPES: ReadonlySet<string> = new Set<NonNullable<CameraView["stream
   "mp4",
 ]);
 
-/**
- * What the mapper asks of the live sources: each source's credit link, the
- * crowd's credit, and each source's declared image hosts.
- */
-export type CameraSources = Pick<MediaSources, "link" | "crowd" | "mediaHosts">;
+export type CameraSources = Pick<MediaSources, "link" | "mediaHosts">;
 
 const NO_SOURCES: CameraSources = {
   link: () => undefined,
-  crowd: () => undefined,
   mediaHosts: () => [],
 };
-
-function oneOf<T extends string>(set: ReadonlySet<string>, value: unknown): T | undefined {
-  return typeof value === "string" && set.has(value) ? (value as T) : undefined;
-}
 
 function positive(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
@@ -125,19 +114,10 @@ export function recordToCamera(
   sources: CameraSources = NO_SOURCES,
   now: Date = new Date(),
 ): Camera | null {
-  const id = itemIdOf(record);
-  const location = rec(record.location);
-  const coordinates = pointOf(location);
-  if (!id || record.kind !== "camera" || !coordinates) return null;
-  const all = sourcesOf(record);
-  const survivor = all[0];
-  if (survivor === undefined || excluded(survivor.id)) return null;
-  const kept = all.filter((s) => !excluded(s.id));
-  const prefixes = keyPrefixesOf(
-    record,
-    all.map((s) => s.id),
-  );
-  const readings = allowedReadings(latest, excluded);
+  const point = pointFeature(record, "camera", latest, excluded);
+  if (!point) return null;
+  const { id, location, coordinates, kept, readings, survivor } = point;
+  const prefixes = keyPrefixesOf(record, point.all);
   const details = rec(record.details);
   const refreshSec = positive(details.refreshSec);
   const cameraPage = webUrl(details.detailUrl);

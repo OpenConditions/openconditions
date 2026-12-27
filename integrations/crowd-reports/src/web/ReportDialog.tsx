@@ -82,10 +82,6 @@ const CATEGORY_ICONS: Record<ReportCategory, SvgIconComponent> = {
   other: MoreHorizIcon,
 };
 
-/**
- * Per-fuzziness icon, sketching where the condition sits: a pin here, an arrow
- * up the road ahead, the tail of a queue, or a whole segment.
- */
 const FUZZINESS_ICONS: Record<FuzzinessChoice, SvgIconComponent> = {
   here: PlaceIcon,
   ahead: ArrowUpwardIcon,
@@ -134,7 +130,6 @@ export function ReportDialog() {
   const location = useCrowdReportStore((s) => s.location);
   const closeDialog = useCrowdReportStore((s) => s.closeDialog);
   const startPicking = useCrowdReportStore((s) => s.startPicking);
-  // The dialog stays open and shows a failed submit beside its actions.
   const submit = useSubmitReport();
 
   const [category, setCategory] = useState<ReportCategory>("hazard_object");
@@ -167,12 +162,7 @@ export function ReportDialog() {
       lat: location[1],
       severityLevel: severity ?? undefined,
     });
-    submit.mutate(claim, {
-      onSuccess: () => {
-        submit.reset();
-        closeDialog();
-      },
-    });
+    submit.mutate(claim, { onSuccess: handleClose });
   };
 
   return (
@@ -257,8 +247,6 @@ export function ReportDialog() {
             <Typography variant="subtitle2" sx={{ mb: 1 }}>
               {t("severityLabel")}
             </Typography>
-            {/* Large round buttons spread across a capped width, each tinted on
-                its severity color with a translucent (not solid) fill. */}
             <Box
               sx={{
                 display: "flex",
@@ -284,8 +272,6 @@ export function ReportDialog() {
                       p: 0,
                       borderRadius: "50%",
                       border: "2px solid",
-                      // Selected reads as a solid colored disc (with legible
-                      // number); unselected stays a faint tint.
                       borderColor: isSelected ? color : alpha(color, 0.45),
                       bgcolor: isSelected ? color : alpha(color, 0.14),
                       color: isSelected ? readableOn(color) : "text.primary",

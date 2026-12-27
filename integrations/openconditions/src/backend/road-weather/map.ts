@@ -7,24 +7,22 @@ import type {
   RoadWeatherValue,
 } from "@openmapx/integration-sdk/road";
 import {
-  allowedReadings,
   type CreditSources,
   countryOf,
   credit,
   firstText,
   instantOf,
-  itemIdOf,
   type LatestReading,
   list,
   NO_SOURCES,
   newestReading,
   noticeCredits,
-  pointOf,
+  observedAt,
+  pointFeature,
   type Rec,
   readingCredits,
   readingCurrent,
   rec,
-  sourcesOf,
   str,
   upstreamCredits,
 } from "../features/record.js";
@@ -128,12 +126,6 @@ function deviceStatusOf(
   return { value, ...(since ? { since } : {}) };
 }
 
-function timeOf(reading: LatestReading): number {
-  const at = instantOf(reading.phenomenonTime);
-  const ms = at === undefined ? Number.NaN : Date.parse(at);
-  return Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY;
-}
-
 /**
  * Whether a reading is current at `now`: a measured value within its
  * freshness window, a change-only one (the surface state, the precipitation
@@ -182,15 +174,9 @@ export function recordToRoadWeatherStation(
   sources: CreditSources = NO_SOURCES,
   now: Date = new Date(),
 ): RoadWeatherStation | null {
-  const id = itemIdOf(record);
-  const location = rec(record.location);
-  const coordinates = pointOf(location);
-  if (!id || record.kind !== "weather_station" || !coordinates) return null;
-  const all = sourcesOf(record);
-  const survivor = all[0];
-  if (survivor === undefined || excluded(survivor.id)) return null;
-  const kept = all.filter((s) => !excluded(s.id));
-  const allowed = allowedReadings(latest, excluded);
+  const point = pointFeature(record, "weather_station", latest, excluded);
+  if (!point) return null;
+  const { id, location, coordinates, kept, readings: allowed } = point;
   // The device status is the station's own state, not a value it measures.
   const readings = allowed.filter((r) => r.property !== DEVICE_STATUS);
   const at = now.getTime();
@@ -250,7 +236,7 @@ export function recordToRoadWeatherStation(
   }
 
   const newest = readings.reduce<LatestReading | undefined>(
-    (found, r) => (found === undefined || timeOf(r) > timeOf(found) ? r : found),
+    (found, r) => (found === undefined || observedAt(r) > observedAt(found) ? r : found),
     undefined,
   );
   const updatedAt = newest ? instantOf(newest.phenomenonTime) : undefined;

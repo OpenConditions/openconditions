@@ -26,7 +26,7 @@ import { CROWD_CREDIT } from "./fixtures/crowd.js";
 import featuresResponse from "./fixtures/features-fuel.json" with { type: "json" };
 import sourcesAnswer from "./fixtures/sources.json" with { type: "json" };
 import conditionsSources from "./fixtures/sources-conditions.json" with { type: "json" };
-import { connectedClient } from "./support.js";
+import { BASE_URL, connectedClient, expectProviders, PROVIDERS } from "./support.js";
 
 /** An OC source the integration maps; the test fails if it maps to no domain. */
 function dataSource(source: Parameters<typeof toDataSource>[0]) {
@@ -35,7 +35,6 @@ function dataSource(source: Parameters<typeof toDataSource>[0]) {
   return mapped;
 }
 
-const BASE_URL = "http://openconditions.test:4100";
 const SERVICE = { url: BASE_URL };
 const INGEST = { "openconditions-ingest": BASE_URL };
 const OPERATOR_TOKEN = "t".repeat(32);
@@ -727,6 +726,18 @@ describe("startSourceSync logging", () => {
 });
 
 describe("data-flow disclosures", () => {
+  test.each([
+    ["en", stringsEn],
+    ["de", stringsDe],
+  ] as const)("has each required field for every expected domain in %s", (language, strings) => {
+    for (const [, domain] of PROVIDERS) {
+      const flow = strings.dataSources[`domain:${domain}` as const];
+      for (const field of ["purpose", "dataSent", "dataReceived"] as const) {
+        expect(flow?.[field], `${language} ${domain} ${field}`).toMatch(/\S/);
+      }
+    }
+  });
+
   test("describe the domain's flows without naming a source, which the instance decides", () => {
     for (const strings of [stringsEn, stringsDe]) {
       for (const [key, flow] of Object.entries(strings.dataSources)) {
@@ -763,12 +774,9 @@ describe("createLiveSources", () => {
 
     live.update([dataSource(NDW)]);
     expect(live.has("crowd")).toBe(true);
-    expect(live.crowd()).toEqual(CROWD_CREDIT);
-    expect(live.crowd()).not.toBe(live.crowd());
 
     live.updateCrowd(undefined);
     expect(live.has("crowd")).toBe(false);
-    expect(live.crowd()).toBeUndefined();
   });
 
   test("captures self-contained licence definitions independently of later source lists", () => {
@@ -789,10 +797,9 @@ describe("createLiveSources", () => {
     };
     const live = createLiveSources();
     live.update([dataSource(ocSource({ licensing }))]);
-    assert.isDefined(live.captureCredits);
-    const captured = live.captureCredits();
+    const captured = live.contributors?.("de-tankerkoenig-fuel");
     live.update([]);
-    expect(captured.contributors("de-tankerkoenig-fuel")?.[0]?.licensing).toEqual(licensing);
+    expect(captured?.[0]?.licensing).toEqual(licensing);
   });
 });
 
@@ -807,9 +814,7 @@ describe("setup", () => {
       requiredServices: INGEST,
     });
     await setup(ctx);
-    expect(ctx.registered.roadConditions).toHaveLength(1);
-    expect(ctx.registered.fuelStations).toHaveLength(1);
-    expect(ctx.registered.parkingSites).toHaveLength(1);
+    expectProviders(ctx.registered, "configured");
     expect(ctx.registered.dataSourceLists).toHaveLength(0);
 
     // Without a list nothing can be gated, so nothing is served.

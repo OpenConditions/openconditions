@@ -1,9 +1,5 @@
 import { licensingFromDeclaration } from "@openmapx/integration-sdk/attribution";
-import {
-  createMockIntegrationContext,
-  type FakeHttpRequest,
-  fakeHttpClient,
-} from "@openmapx/integration-sdk/testing";
+import { createMockIntegrationContext, fakeHttpClient } from "@openmapx/integration-sdk/testing";
 import { assert, describe, expect, test } from "vitest";
 import { createCameraProvider } from "../src/backend/cameras/provider.js";
 import { createChargingSiteProvider } from "../src/backend/charging/provider.js";
@@ -15,13 +11,13 @@ import { createParkingSiteProvider } from "../src/backend/parking/provider.js";
 import { createRoadConditionsProvider } from "../src/backend/road-conditions/provider.js";
 import {
   createSourceScopes,
-  type LiveSources,
   type OcSource,
   type SourceScope,
   type SourceScopes,
 } from "../src/backend/sources.js";
 import coverageAnswer from "./fixtures/coverage.json" with { type: "json" };
 import statusAnswer from "./fixtures/feeds-status.json" with { type: "json" };
+import { BASE_URL, EVERY_SOURCE, type Responder } from "./support.js";
 
 /*
  * The fixtures follow the shapes OpenConditions serves: `coverage.json` is a
@@ -32,16 +28,6 @@ import statusAnswer from "./fixtures/feeds-status.json" with { type: "json" };
  * recordings: an instance with every site domain configured. `SCOPES` is
  * what that instance's `/sources` list says of each source.
  */
-
-const BASE_URL = "http://openconditions.test:4100";
-const EVERY_SOURCE: LiveSources = {
-  ready: true,
-  has: () => true,
-  link: () => undefined,
-  crowd: () => undefined,
-  noticeOf: () => undefined,
-  fireSources: () => [],
-};
 
 const SCOPES: Record<string, SourceScope> = {
   "de-bnetza-charging": { accessMode: "bulk", country: "DE" },
@@ -62,8 +48,6 @@ const scopesOf = (scopes: Record<string, SourceScope> = SCOPES): SourceScopes =>
   ready: true,
   get: (id) => scopes[id],
 });
-
-type Responder = (req: FakeHttpRequest) => unknown;
 
 const clone = <T>(value: T): T => structuredClone(value);
 
