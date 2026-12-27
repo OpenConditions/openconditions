@@ -48,7 +48,10 @@ async function resolve(parent: CatalogParent, fetchFn: typeof fetch): Promise<Ch
   // Each road sits under the index path, written with or without its trailing slash.
   const base = new URL(index);
   if (!base.pathname.endsWith("/")) base.pathname += "/";
-  if (!res.ok) throw new Error(`HTTP ${res.status} fetching the Autobahn road index`);
+  if (!res.ok) {
+    void res.body?.cancel().catch(() => {});
+    throw new Error(`HTTP ${res.status} fetching the Autobahn road index`);
+  }
 
   const data = (await res.json()) as AutobahnIndex;
   const rawRoads = Array.isArray(data.roads) ? data.roads : [];

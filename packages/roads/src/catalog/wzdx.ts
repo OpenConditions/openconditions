@@ -138,7 +138,10 @@ function str(v: unknown): string {
  */
 async function resolve(parent: CatalogParent, fetchFn: typeof fetch): Promise<ChildFeed[]> {
   const res = await fetchFn(registryUrl(parent, RESOLVER_ID));
-  if (!res.ok) throw new Error(`HTTP ${res.status} fetching the WZDx feed registry`);
+  if (!res.ok) {
+    void res.body?.cancel().catch(() => {});
+    throw new Error(`HTTP ${res.status} fetching the WZDx feed registry`);
+  }
 
   const rows = (await res.json()) as unknown;
   if (!Array.isArray(rows)) return [];

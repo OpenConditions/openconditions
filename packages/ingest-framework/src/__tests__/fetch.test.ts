@@ -1335,34 +1335,33 @@ describe("Caltrans transport freshness", () => {
     { url: "https://example.test/cms" },
     { format: "caltrans-cms", freshnessWindowSec: 900 },
   );
-  it.each(["900", "86400", "-1", "1.5", "wat", "999999999999999999999999"])(
-    "rejects stale or malformed Age %s before accepting validators",
-    async (age) => {
-      const state = createFetchState();
-      await expect(
-        fetchEndpoint(
-          feed,
-          "main",
-          (async () => new Response("old", { headers: { age, etag: '"old"' } })) as typeof fetch,
-          { state, at },
-        ),
-      ).rejects.toThrow(/freshness/);
-      expect(state.conditional.size).toBe(0);
-    },
-  );
-  it.each([{ date: "Fri, 06 Nov 2026 08:00:00 GMT" }, { date: "bad" }])(
-    "rejects explicit stale or malformed Date %j",
-    async (headers) => {
-      await expect(
-        fetchEndpoint(
-          feed,
-          "main",
-          (async () => new Response("old", { headers })) as typeof fetch,
-          { state: createFetchState(), at },
-        ),
-      ).rejects.toThrow(/freshness/);
-    },
-  );
+  it.each([
+    [{ age: "900" }, "stale response"],
+    [{ age: "86400" }, "stale response"],
+    [{ age: "-1" }, "malformed Age"],
+    [{ age: "1.5" }, "malformed Age"],
+    [{ age: "wat" }, "malformed Age"],
+    [{ age: "999999999999999999999999" }, "malformed Age"],
+    [{ date: "Fri, 06 Nov 2026 08:00:00 GMT" }, "stale response"],
+    [{ date: "bad" }, "malformed Date"],
+  ])("cancels the body for %j without accepting validators", async (headers, reason) => {
+    const state = createFetchState();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const response = new Response(new ReadableStream({ cancel }), {
+      headers: { ...headers, etag: '"old"' },
+    });
+    await expect(fetchEndpoint(feed, "main", async () => response, { state, at })).rejects.toThrow(
+      new Error(`Caltrans transport freshness: ${reason}`),
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(state.conditional.size).toBe(0);
+  });
+  it("preserves the freshness error when there is no body", async () => {
+    const response = new Response(null, { headers: { age: "bad" } });
+    await expect(
+      fetchEndpoint(feed, "main", async () => response, { state: createFetchState(), at }),
+    ).rejects.toThrow(new Error("Caltrans transport freshness: malformed Age"));
+  });
   it("requests revalidation and caps accepted age without using Last-Modified", async () => {
     let request: RequestInit | undefined;
     const result = await fetchEndpoint(
@@ -1381,7 +1380,10 @@ describe("Caltrans transport freshness", () => {
       { state: createFetchState(), at },
     );
     expect(new Headers(request?.headers).get("cache-control")).toBe("no-cache");
-    expect(result).toMatchObject({ publicationExpiresAt: "2026-11-07T08:12:00.000Z" });
+    expect(result).toMatchObject({
+      publicationExpiresAt: "2026-11-07T08:12:00.000Z",
+      buffers: [Buffer.from("current")],
+    });
   });
 });
 

@@ -48,6 +48,7 @@ export async function resolveMobilithekReference(
 ): Promise<string> {
   const res = await fetchFn(mobilithekOfferMetadataUrl(reference.offerId));
   if (!res.ok) {
+    void res.body?.cancel().catch(() => {});
     throw new Error(`HTTP ${res.status} fetching Mobilithek offer ${reference.offerId}`);
   }
   const body: unknown = await res.json();

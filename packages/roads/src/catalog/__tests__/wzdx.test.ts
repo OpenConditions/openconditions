@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { type ChildFeed, materializeCatalogChildren } from "@openconditions/ingest-framework";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { roadFeed } from "../../__tests__/helpers/road-feed.js";
 import { roadsDomain } from "../../domain.js";
 import { wzdxRegistryResolver } from "../wzdx.js";
@@ -239,6 +239,15 @@ describe("wzdxRegistryResolver", () => {
     await expect(wzdxRegistryResolver.resolve(PARENT, jsonResponder("", 500))).rejects.toThrow(
       /500/,
     );
+  });
+
+  it("preserves the registry error if body cancellation fails", async () => {
+    const cancel = vi.fn(() => Promise.reject(new Error("connection dropped")));
+    const response = new Response(new ReadableStream({ cancel }), { status: 503 });
+    await expect(wzdxRegistryResolver.resolve(PARENT, async () => response)).rejects.toThrow(
+      new Error("HTTP 503 fetching the WZDx feed registry"),
+    );
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it("returns no children when the payload is not an array", async () => {

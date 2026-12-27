@@ -386,7 +386,10 @@ async function remoteLayer(
   try {
     assertPublicUrl(remote.url);
     const res = await fetchFn(remote.url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      throw new Error(`HTTP ${res.status}`);
+    }
     const text = await res.text();
     const layer = admitRemote(parseBundle(remote.url, text, ctx.domains), ctx, remote.url);
     try {
