@@ -30,6 +30,16 @@ describe("invariant 6: same-operator Helper is test-only", () => {
     expect(() => assertHelperIndependentForProduction(topology)).toThrow(/endpoint/);
   });
 
+  it("trims only trailing slashes and compares the entire remaining path", () => {
+    const endpoint = `https://leader.example.org${"/".repeat(4096)}dap`;
+    const leader = { ...INDEPENDENT.leader, endpoint };
+    const helper = { ...INDEPENDENT.helper, endpoint: ` ${endpoint.toUpperCase()}/// ` };
+    expect(isSameOperator({ environment: "production", leader, helper })).toBe(true);
+    expect(isSameOperator({ environment: "production", leader: INDEPENDENT.leader, helper })).toBe(
+      false,
+    );
+  });
+
   it("THROWS in production when Leader and Helper share an HPKE config id", () => {
     const topology: AggregatorTopology = {
       environment: "production",

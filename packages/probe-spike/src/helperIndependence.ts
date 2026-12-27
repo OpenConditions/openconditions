@@ -30,7 +30,10 @@ export class SameOperatorHelperError extends Error {
 }
 
 function normalize(value: string): string {
-  return value.trim().toLowerCase().replace(/\/+$/, "");
+  const normalized = value.trim().toLowerCase();
+  let end = normalized.length;
+  while (end > 0 && normalized[end - 1] === "/") end--;
+  return normalized.slice(0, end);
 }
 
 /** True when Leader and Helper are plausibly the same operator. */
