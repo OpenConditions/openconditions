@@ -126,7 +126,6 @@ export async function fuzzXml(
   );
 }
 
-/** A JSON body. */
 export const json = (value: unknown): Buffer => Buffer.from(JSON.stringify(value));
 
 /** The distinct values `key` gives the records that have one. */

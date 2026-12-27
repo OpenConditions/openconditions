@@ -9,6 +9,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { chargingDomain } from "../domain.js";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
+import { type Component, components, siteFor } from "./helpers/components.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-06T03:00:00Z";
@@ -27,16 +28,7 @@ function parse(
   return out;
 }
 
-type Component = {
-  key: string;
-  parentKey?: string;
-  kind: string;
-  lifecycle?: string;
-  details: Record<string, unknown>;
-};
-const components = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) as Component[];
-const site = (out: ParseOutput, id: string) =>
-  out.features.find((f) => f["id"] === `oc:feature:ocm-charging:${id}`);
+const site = siteFor("ocm-charging");
 const upstreamOf = (draft: RecordDraft | undefined) =>
   (draft?.["provenance"] as { upstream?: unknown } | undefined)?.upstream;
 const plugs = (draft: RecordDraft | undefined) =>

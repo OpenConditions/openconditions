@@ -22,6 +22,7 @@ import {
   salzburgFeed,
   viennaFeed,
 } from "./helpers/parking-feed.js";
+import { readingsByProperty } from "./helpers/parking-output.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-05T03:12:30Z";
@@ -37,15 +38,7 @@ function parse(feed: ParkingCatalogFeed, file: string): ParseOutput {
 const site = (out: ParseOutput, stationId: string) =>
   out.features.find((f) => String(f["id"]).endsWith(`:${stationId}`));
 
-/** A site's readings as `property → value`. */
-function readings(out: ParseOutput, stationId: string): Record<string, unknown> {
-  const featureId = site(out, stationId)?.["id"];
-  return Object.fromEntries(
-    out.observations
-      .filter((o) => (o["subject"] as { featureId: string }).featureId === featureId)
-      .map((o) => [o["property"], (o["result"] as { value: unknown }).value]),
-  );
-}
+const readings = readingsByProperty(site);
 
 const readingAt = (out: ParseOutput, stationId: string): unknown => {
   const featureId = site(out, stationId)?.["id"];

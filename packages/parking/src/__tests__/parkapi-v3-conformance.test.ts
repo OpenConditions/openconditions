@@ -260,6 +260,36 @@ describe("ParkAPI v3 against its OpenAPI document", () => {
   });
 
   describe("enumerations, through the parser", () => {
+    const restrictionKeys: Readonly<Record<string, string>> = {
+      DISABLED: "car:disabled",
+      WOMEN: "car:women",
+      FAMILY: "car:family",
+      CHARGING: "car:ev_charging",
+      CARSHARING: "car:car_sharing",
+      RESIDENT: "car:residents",
+      TRUCK: "truck:any",
+      BUS: "bus:any",
+      CARAVAN: "caravan:any",
+      TAXI: "car:taxi",
+      DELIVERY: "car:delivery",
+      CUSTOMER: "car:customers",
+      CARGOBIKE: "cargo_bike:any",
+    };
+
+    const ring = [
+      [8.4, 49],
+      [8.41, 49],
+      [8.41, 49.01],
+      [8.4, 49],
+    ];
+    const segment = ring.slice(0, 2);
+    const shape: Readonly<Record<string, unknown>> = {
+      Polygon: [ring],
+      MultiPolygon: [[ring]],
+      LineString: segment,
+      MultiLineString: [segment],
+    };
+
     it("ParkAPI record types", ({ skip }) => {
       if (unavailable) skip(unavailable);
       const types = Object.keys((doc["components"] as Json)["schemas"] as Json);
@@ -430,27 +460,12 @@ describe("ParkAPI v3 against its OpenAPI document", () => {
 
     it("ParkingSiteRestriction.type", ({ skip }) => {
       if (unavailable) skip(unavailable);
-      const area: Readonly<Record<string, string>> = {
-        DISABLED: "car:disabled",
-        WOMEN: "car:women",
-        FAMILY: "car:family",
-        CHARGING: "car:ev_charging",
-        CARSHARING: "car:car_sharing",
-        RESIDENT: "car:residents",
-        TRUCK: "truck:any",
-        BUS: "bus:any",
-        CARAVAN: "caravan:any",
-        TAXI: "car:taxi",
-        DELIVERY: "car:delivery",
-        CUSTOMER: "car:customers",
-        CARGOBIKE: "cargo_bike:any",
-      };
       assertCovered("restrictions.type", values("ParkingSiteRestriction/properties/type"), {
         handled: (type) =>
           reads({ restrictions: [{ type, capacity: 10 }] }, ({ feature }) =>
             expect(feature?.["components"]).toEqual([
               expect.objectContaining({
-                key: area[type],
+                key: restrictionKeys[type],
                 details: expect.objectContaining({ capacity: 10 }),
               }),
             ]),
@@ -467,13 +482,7 @@ describe("ParkAPI v3 against its OpenAPI document", () => {
 
     it("bay layout: orientation, side, parking_type, linear_parking_position", ({ skip }) => {
       if (unavailable) skip(unavailable);
-      const line = {
-        type: "LineString",
-        coordinates: [
-          [8.4, 49],
-          [8.41, 49],
-        ],
-      };
+      const line = { type: "LineString", coordinates: segment };
       const meaning: Readonly<Record<string, Readonly<Record<string, Json>>>> = {
         orientation: {
           PARALLEL: { bays: { orientation: "parallel" } },
@@ -505,36 +514,6 @@ describe("ParkAPI v3 against its OpenAPI document", () => {
 
     it("ParkingSite.geojson.type", ({ skip }) => {
       if (unavailable) skip(unavailable);
-      const shape: Readonly<Record<string, unknown>> = {
-        Polygon: [
-          [
-            [8.4, 49],
-            [8.41, 49],
-            [8.41, 49.01],
-            [8.4, 49],
-          ],
-        ],
-        MultiPolygon: [
-          [
-            [
-              [8.4, 49],
-              [8.41, 49],
-              [8.41, 49.01],
-              [8.4, 49],
-            ],
-          ],
-        ],
-        LineString: [
-          [8.4, 49],
-          [8.41, 49],
-        ],
-        MultiLineString: [
-          [
-            [8.4, 49],
-            [8.41, 49],
-          ],
-        ],
-      };
       // The site stays placed at its lat/lon; the shape is its outline.
       assertCovered("geojson.type", values("ParkingSite/properties/geojson/properties/type"), {
         handled: (type) =>
@@ -609,27 +588,13 @@ describe("ParkAPI v3 against its OpenAPI document", () => {
             expect(readings).toEqual(state[status]),
           ),
       });
-      const area: Readonly<Record<string, string>> = {
-        DISABLED: "car:disabled",
-        WOMEN: "car:women",
-        FAMILY: "car:family",
-        CHARGING: "car:ev_charging",
-        CARSHARING: "car:car_sharing",
-        RESIDENT: "car:residents",
-        TRUCK: "truck:any",
-        BUS: "bus:any",
-        CARAVAN: "caravan:any",
-        TAXI: "car:taxi",
-        DELIVERY: "car:delivery",
-        CARGOBIKE: "cargo_bike:any",
-      };
       assertCovered("spot restrictions.type", values("ParkingSpotRestriction/properties/type"), {
         handled: (type) =>
           readsSpot({ restrictions: [{ type }] }, ({ feature }) =>
             type === "CUSTOMER"
               ? expect(feature?.["access"]).toMatchObject({ audience: "customers" })
               : expect((feature?.["components"] as Json[] | undefined)?.[0]).toMatchObject({
-                  key: area[type],
+                  key: restrictionKeys[type],
                 }),
           ),
       });
@@ -656,19 +621,6 @@ describe("ParkAPI v3 against its OpenAPI document", () => {
             ),
         },
       );
-      const ring = [
-        [8.4, 49],
-        [8.41, 49],
-        [8.41, 49.01],
-        [8.4, 49],
-      ];
-      const line = ring.slice(0, 2);
-      const shape: Readonly<Record<string, unknown>> = {
-        Polygon: [ring],
-        MultiPolygon: [[ring]],
-        LineString: line,
-        MultiLineString: [line],
-      };
       assertCovered("spot geojson.type", values("ParkingSpot/properties/geojson/properties/type"), {
         handled: (type) =>
           readsSpot({ geojson: { type, coordinates: shape[type] } }, ({ feature }) =>

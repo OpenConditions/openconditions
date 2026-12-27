@@ -292,18 +292,10 @@ describe("Open Charge Map through the parser", () => {
       expect([...Object.keys(read), ...Object.keys(unread)].sort()).toEqual([...fields].sort());
       const base = published(parse([probe({})]));
       for (const [name, value] of Object.entries(read)) {
-        expect([schema, name, published(parse([probe({ [name]: value })])) !== base]).toEqual([
-          schema,
-          name,
-          true,
-        ]);
+        expect(published(parse([probe({ [name]: value })])), `${schema}.${name}`).not.toBe(base);
       }
       for (const [name, [value]] of Object.entries(unread)) {
-        expect([schema, name, published(parse([probe({ [name]: value })])) === base]).toEqual([
-          schema,
-          name,
-          true,
-        ]);
+        expect(published(parse([probe({ [name]: value })])), `${schema}.${name}`).toBe(base);
       }
     }
   });

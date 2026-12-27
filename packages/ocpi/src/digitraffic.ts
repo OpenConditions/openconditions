@@ -89,7 +89,6 @@ export function digitrafficLocation(feature: unknown): OcpiLocation {
   }
   const properties = feature.properties;
   const operator = isRecord(properties.operator) ? properties.operator : {};
-  const details = isRecord(operator.details) ? operator.details : {};
   const address = isRecord(properties.address) ? properties.address : {};
   return normaliseLocation({
     country_code: operator.countryCode,
@@ -105,10 +104,7 @@ export function digitrafficLocation(feature: unknown): OcpiLocation {
     evses: Array.isArray(properties.evses) ? properties.evses.map(evse) : [],
     parking_places: snakeKeys(properties.parkingPlaces),
     directions: properties.directions,
-    operator:
-      details.name === undefined
-        ? undefined
-        : { name: details.name, website: details.website, logo: details.logo },
+    operator: operator.details,
     // Opening times are local to Finland, and the location names no zone.
     time_zone: "Europe/Helsinki",
     opening_times: snakeKeys(properties.openingTimes),

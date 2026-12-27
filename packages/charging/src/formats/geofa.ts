@@ -87,27 +87,25 @@ export function parseGeofa(
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
-  const seen = new Set<string>();
+  const fetchedAt = Date.parse(ctx.fetchedAt);
   const evseOwners = new Map<string, Set<string>>();
   const buffers = payloads["main"] ?? [];
-  const features = geofaFeatures(buffers);
+  const pages = buffers.map((buffer) => geofaFeatures([buffer]));
+  const features = pages.flat();
   const q = feed.endpoints?.["main"]?.geofa?.qualification;
   if (q && (q.count !== features.length || q.sha256 !== geofaDigest(features)))
     throw new Error("GeoFA: unqualified publication");
   const nonWithdrawing = feed.endpoints?.["main"]?.geofa?.nonWithdrawing === true;
   out.qualifiedFeatureSnapshot = q !== undefined && !nonWithdrawing;
-  const documents = buffers.map((body) => JSON.parse(body.toString("utf8")));
   // GeoFA's requested EPSG:4326 GeoJSON is longitude/latitude (CRS84 axes).
   // Missing declarations need acquisition evidence bound to these exact bytes,
   // not an invented declaration or an assumption made by a direct parser caller.
-  const systems = documents.map((doc, i) => {
-    const crs = doc.crs?.properties?.name;
+  const systems = buffers.map((buffer, i) => {
+    const crs = JSON.parse(buffer.toString("utf8")).crs?.properties?.name;
     if (crs === undefined) {
       const evidence = ctx.payloadEvidence?.["main"]?.[i];
       const configured = feed.endpoints?.["main"]?.url;
-      const buffer = buffers[i];
-      if (!evidence || !configured || buffer === undefined)
-        throw new Error("GeoFA: missing CRS request evidence");
+      if (!evidence || !configured) throw new Error("GeoFA: missing CRS request evidence");
       const request = new URL(evidence.url);
       const base = new URL(configured);
       const digest = digestPayload(evidence.url, buffer);
@@ -166,6 +164,11 @@ export function parseGeofa(
       versions.set(id, text(p["versions_id"]) ? [String(p["versions_id"])] : []);
     }
   }
+  // Only the first validated version of each facility participates in publication.
+  const active = new Map<
+    Record<string, unknown>,
+    { id: string; ids: string[]; until: number | undefined }
+  >();
   for (const [id, feature] of unique) {
     const p = feature["properties"] as Record<string, unknown>;
     if (!eligible(p)) continue;
@@ -173,39 +176,24 @@ export function parseGeofa(
     const until = day(p["gyldig_til"], true);
     if (from !== undefined && until !== undefined && from >= until)
       throw new Error("GeoFA: reversed validity");
-    if (
-      (from !== undefined && Date.parse(ctx.fetchedAt) < from) ||
-      (until !== undefined && Date.parse(ctx.fetchedAt) >= until)
-    )
+    if ((from !== undefined && fetchedAt < from) || (until !== undefined && fetchedAt >= until))
       continue;
-    for (const raw of idsFor(p)) {
+    const ids = idsFor(p).sort();
+    active.set(feature, { id, ids, until });
+    for (const raw of ids) {
       const key = normaliseEmi3(raw);
       const owners = evseOwners.get(key) ?? new Set<string>();
       owners.add(id);
       evseOwners.set(key, owners);
     }
   }
-  for (const doc of documents) {
-    const crs = doc.crs?.properties?.name;
-    if (crs !== undefined && !/CRS84$|EPSG(?::|::)4326$|EPSG(?::|::)25832$/.test(crs))
-      throw new Error("GeoFA: unsupported CRS");
-    const project = reprojectorFor(crs);
-    for (const feature of doc.features) {
-      const p = feature["properties"];
-      const id = text(p["objekt_id"]);
-      if (!id) throw new Error("GeoFA: missing objekt_id");
-      if (seen.has(id)) continue;
-      seen.add(id);
-      if (!eligible(p)) continue;
-      const from = day(p["gyldig_fra"]);
-      const until = day(p["gyldig_til"], true);
-      if (from !== undefined && until !== undefined && from >= until)
-        throw new Error("GeoFA: reversed validity");
-      if (
-        (from !== undefined && Date.parse(ctx.fetchedAt) < from) ||
-        (until !== undefined && Date.parse(ctx.fetchedAt) >= until)
-      )
-        continue;
+  for (const [page, rows] of pages.entries()) {
+    const project = reprojectorFor(systems[page]);
+    for (const feature of rows) {
+      const facility = active.get(feature);
+      if (facility === undefined) continue;
+      const { id, ids, until } = facility;
+      const p = feature["properties"] as Record<string, unknown>;
       const g = feature["geometry"];
       const coords =
         isRecord(g) &&
@@ -223,17 +211,12 @@ export function parseGeofa(
       const xy = project ? project(coords as [number, number]) : (coords as [number, number]);
       const point = placeAt(xy[1], xy[0]);
       if (!point) throw new Error("GeoFA: unplaceable point");
-      const ids = idsFor(p);
-      const distinct = [...new Set(ids)].sort();
       const count = p["antal_ladepunkter"];
       const ambiguous = ids.some((raw) => (evseOwners.get(normaliseEmi3(raw))?.size ?? 0) > 1);
       if (ambiguous && !nonWithdrawing) throw new Error("GeoFA: conflicting EVSE identity");
       const resolved =
-        typeof count === "number" &&
-        Number.isInteger(count) &&
-        count > 0 &&
         count === ids.length &&
-        distinct.length === ids.length &&
+        count > 0 &&
         new Set(ids.map(normaliseEmi3)).size === ids.length &&
         !ambiguous;
       if (!resolved) recordSkipped(feed.id, "unknown_value");
@@ -243,10 +226,10 @@ export function parseGeofa(
           : p["planstatus_kode"] === 2
             ? "planned"
             : "unknown";
-      if (resolved && new Set(distinct.map(evseKey)).size !== distinct.length)
+      if (resolved && new Set(ids.map(evseKey)).size !== ids.length)
         throw new Error("GeoFA: conflicting EVSE component key");
       const evses: EvseInput[] = resolved
-        ? distinct.map((id) => {
+        ? ids.map((id) => {
             // A facility-wide plug label cannot assign connectors among several EVSEs.
             const standard = /^type\s*2$/i.test(text(p["stiktype"]) ?? "")
               ? "IEC_62196_T2"
@@ -255,7 +238,7 @@ export function parseGeofa(
               key: id,
               evseId: id,
               lifecycle,
-              connectors: distinct.length === 1 && standard ? [{ id: "1", standard }] : [],
+              connectors: ids.length === 1 && standard ? [{ id: "1", standard }] : [],
             };
           })
         : [];
@@ -283,7 +266,7 @@ export function parseGeofa(
         ctx.fetchedAt,
       );
       if (nonWithdrawing) {
-        const expiresAt = Math.min(Date.parse(ctx.fetchedAt) + 172800000, until ?? Infinity);
+        const expiresAt = Math.min(fetchedAt + 172800000, until ?? Infinity);
         draft["freshness"] = {
           fetchedAt: ctx.fetchedAt,
           expiresAt: new Date(expiresAt).toISOString(),

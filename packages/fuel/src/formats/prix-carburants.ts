@@ -3,7 +3,6 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
-  type RecordDraft,
   recordSkipped,
 } from "@openconditions/ingest-framework";
 import { zonedWallClockToInstant } from "@openconditions/model";
@@ -19,6 +18,7 @@ import {
   stationPosition,
   utcInstant,
 } from "../station.js";
+import { coordinate, text } from "./station-fields.js";
 
 /** Each grade the ministry prices: its field prefix, its name in the availability lists, the model grade. */
 const GRADES: readonly { field: string; name: string; grade: FuelGrade }[] = [
@@ -80,10 +80,6 @@ const SERVICES: Readonly<Record<string, Service>> = {
 
 type Station = Record<string, unknown>;
 
-/** A coordinate: undefined when absent, NaN when present but not a number. */
-const coordinate = (value: unknown): number | undefined =>
-  value === undefined || value === null ? undefined : typeof value === "number" ? value : NaN;
-
 const ZONELESS = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)(?:\.\d+)?(?:Z|[+-]00:?00)?$/;
 const OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?[+-]\d{2}:?\d{2}$/;
 
@@ -123,9 +119,6 @@ function updateTime(value: unknown): string | undefined {
 
 const names = (value: unknown): Set<string> =>
   new Set(Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
-
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
 const DEPARTEMENT = /^(\d{2}|2[AB])$/;
 
@@ -325,10 +318,9 @@ export function parsePrixCarburants(
         })),
       });
       out.features.push(feature);
-      const readings: RecordDraft[] = [];
       for (const { grade, inStock, price } of products) {
         if (price) {
-          readings.push(
+          out.observations.push(
             priceDraft(feature, {
               componentKey: grade,
               amount: price.amount,
@@ -339,7 +331,7 @@ export function parsePrixCarburants(
         }
         // Stock is as the poll found it: a stock-out's start can predate a
         // reading taken before the flux reported it.
-        readings.push(
+        out.observations.push(
           availabilityDraft(feature, {
             componentKey: grade,
             available: inStock,
@@ -347,7 +339,6 @@ export function parsePrixCarburants(
           }),
         );
       }
-      out.observations.push(...readings);
     }
   }
   return out;

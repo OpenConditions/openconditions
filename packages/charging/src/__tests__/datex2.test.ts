@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import { chargingDomain } from "../domain.js";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import { catalogFeed, datexFixture, parseContext } from "./helpers/charging-feed.js";
+import { components } from "./helpers/components.js";
 import { lithuanianTable } from "./helpers/lithuanian-table.js";
 import { sealFailures } from "./helpers/seal.js";
 import { byReadingId, fullAndStatus } from "./helpers/status-only.js";
@@ -15,14 +16,6 @@ function parse(feed: ChargingCatalogFeed, payloads: FeedPayloads): ParseOutput {
   return out;
 }
 
-type Component = {
-  key: string;
-  parentKey?: string;
-  kind: string;
-  externalIds?: { scheme: string; id: string }[];
-  details: Record<string, unknown>;
-};
-const components = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) as Component[];
 const byId = (records: RecordDraft[], id: string) => records.find((r) => r["id"] === id);
 
 describe("datex2", () => {

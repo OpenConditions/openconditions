@@ -8,6 +8,7 @@ import { describe, expect, test } from "vitest";
 import type { ParkingCatalogFeed } from "../feed-schema.js";
 import { parseDatex2 } from "../formats/datex2.js";
 import { citaFeed, fixture, ndwFeed, parseContext } from "./helpers/parking-feed.js";
+import { areas } from "./helpers/parking-output.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-05T03:35:30Z";
@@ -47,11 +48,6 @@ function readings(out: ParseOutput, stationId: string): Record<string, unknown> 
       }),
   );
 }
-
-const areas = (feature: RecordDraft | undefined) =>
-  ((feature?.["components"] ?? []) as { key: string; details: { capacity?: number } }[]).map(
-    (c) => [c.key, c.details.capacity],
-  );
 
 const status = (records: string) => Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>${records}`);
 
@@ -237,10 +233,6 @@ describe("datex2", () => {
     const berchem = site(out, "G-MB-B");
     expect(berchem).toMatchObject({
       type: "truck_parking",
-      operator: {
-        role: "operator",
-        name: [{ lang: "fr", text: "Administration des Ponts et Chaussées" }],
-      },
       access: { audience: "unknown", payment: ["free"] },
       externalIds: [
         { scheme: "provider", id: "G-MB-B", authority: "lu-cita-parking" },

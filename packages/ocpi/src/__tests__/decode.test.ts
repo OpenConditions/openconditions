@@ -31,9 +31,8 @@ describe("decodeOcpiList", () => {
     expect(bare).toHaveLength(4);
     expect(envelope).toEqual(bare);
     expect(page).toEqual(bare);
-    expect(bare.map((l) => normaliseLocation(l).id)).toEqual(
-      envelope.map((l) => normaliseLocation(l).id),
-    );
+    const locations: OcpiLocation[] = bare.map(normaliseLocation);
+    expect(locations[0]?.evses[0]?.status).toBe("CHARGING");
   });
 
   test("the Lithuanian envelope on the wire decodes to its data", () => {
@@ -427,13 +426,5 @@ describe("normaliseEmi3", () => {
     expect(normaliseEmi3("DE*MUC*E*CO1")).toBe("DEMUCECO1");
     expect(normaliseEmi3("DEMUCECO1")).toBe("DEMUCECO1");
     expect(normaliseEmi3(" de*muc *e*co1 ")).toBe("DEMUCECO1");
-  });
-});
-
-describe("wire types", () => {
-  test("a normalised location satisfies OcpiLocation", () => {
-    const [first] = decodeOcpiList<unknown>(fixture("ndw-locations.json"));
-    const location: OcpiLocation = normaliseLocation(first);
-    expect(location.evses.length).toBeGreaterThan(0);
   });
 });

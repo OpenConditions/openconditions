@@ -19,6 +19,8 @@ import {
   type SiteInput,
   siteDraft,
 } from "../site.js";
+import { osmDays } from "./osm-days.js";
+import { finite, text } from "./values.js";
 
 type Localized = { en?: string; de?: string; fr?: string; it?: string };
 
@@ -81,7 +83,6 @@ const CATEGORIES: Readonly<Record<string, ParkingUserGroup>> = {
 const RESERVABLE = "RESERVABLE_PARKING_SPACE";
 
 const DAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
-const OSM_DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
 /** Links to the facility, in order of preference. */
 const LINKS = ["externalDesktop", "externalMobile", "sbbDesktop", "sbbMobile"] as const;
@@ -91,11 +92,6 @@ const PT_DISCOUNT = "public_transport_season_ticket";
 
 /** How long an occupancy estimate stays current. */
 const ESTIMATE_SEC = 3600;
-
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
-
-const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
 /**
  * The first usable point of a feature's geometry, or why it has none:
@@ -127,21 +123,6 @@ const unknownCategories = (p: SbbProperties): number =>
     );
   }).length;
 
-/** A contiguous run of days as `Mo-Fr`, separate days as `Mo,We`. */
-function dayRanges(indices: number[]): string {
-  const runs: [number, number][] = [];
-  for (const i of indices) {
-    const last = runs.at(-1);
-    if (last !== undefined && last[1] === i - 1) last[1] = i;
-    else runs.push([i, i]);
-  }
-  return runs
-    .map(([a, b]) =>
-      a === b ? OSM_DAYS[a] : `${OSM_DAYS[a]}${b === a + 1 ? "," : "-"}${OSM_DAYS[b]}`,
-    )
-    .join(",");
-}
-
 /**
  * OSM opening hours of the one span every listed day shares: `24/7` for
  * midnight to midnight on every day, a closing time of midnight as `24:00`.
@@ -153,12 +134,12 @@ function openingHoursOf(time: SbbProperties["operationTime"]): string | undefine
   if (from === undefined || to === undefined || !hhmm.test(from) || !hhmm.test(to)) {
     return undefined;
   }
-  const indices = [...new Set((time?.daysOfWeek ?? []).map((d) => DAYS.indexOf(d)))]
-    .filter((i) => i >= 0)
-    .sort((a, b) => a - b);
+  const indices = [...new Set((time?.daysOfWeek ?? []).map((d) => DAYS.indexOf(d)))].filter(
+    (i) => i >= 0,
+  );
   if (indices.length === 0) return undefined;
   if (indices.length === 7 && from === "00:00" && to === "00:00") return "24/7";
-  return `${dayRanges(indices)} ${from}-${to === "00:00" ? "24:00" : to}`;
+  return `${osmDays(indices)} ${from}-${to === "00:00" ? "24:00" : to}`;
 }
 
 function websiteOf(cta: SbbProperties["callToAction"]): string | undefined {

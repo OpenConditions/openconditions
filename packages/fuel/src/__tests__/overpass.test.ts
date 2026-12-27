@@ -1,6 +1,7 @@
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
 import { fuelDomain } from "../domain.js";
+import { readingsFor } from "./helpers/component-readings.js";
 import { fixture, osmFuelFeed, parseContext } from "./helpers/fuel-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
@@ -22,16 +23,7 @@ const featureId = (element: string) => `oc:feature:osm-fuel:${element}`;
 const station = (features: Draft[], element: string) =>
   features.find((f) => f["id"] === featureId(element));
 
-const readings = (observations: Draft[], element: string, property: string) =>
-  new Map(
-    observations
-      .filter(
-        (o) =>
-          o["property"] === property &&
-          (o["subject"] as { featureId: string }).featureId === featureId(element),
-      )
-      .map((o) => [(o["subject"] as { componentKey: string }).componentKey, o["result"]]),
-  );
+const readings = readingsFor(featureId, (o) => o["result"]);
 
 const components = (feature: Draft | undefined) =>
   (feature?.["components"] as { key: string; details: Draft }[] | undefined) ?? [];

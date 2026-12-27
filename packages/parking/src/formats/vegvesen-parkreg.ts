@@ -8,11 +8,10 @@ import {
 } from "@openconditions/ingest-framework";
 import type { ParkingCatalogFeed } from "../feed-schema.js";
 import { type AreaInput, lonLat, type SiteInput, siteDraft } from "../site.js";
+import { text } from "./values.js";
 
 const object = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
-const text = (v: unknown): string | undefined =>
-  typeof v === "string" && v.trim() ? v.trim() : undefined;
 const validId = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 // The API documents int32 counts. Subsets are not additional spaces.

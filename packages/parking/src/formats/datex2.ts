@@ -54,6 +54,7 @@ import {
   trendDraft,
   zonedInstant,
 } from "../site.js";
+import { osmDays } from "./osm-days.js";
 
 type Target = Extract<MappingTarget, "datex2_v2" | "datex2_v3">;
 
@@ -130,15 +131,11 @@ const LAYOUTS: Readonly<Record<string, ParkingLayout>> = {
 };
 
 /**
- * Vehicle types the crosswalk does not name: v2's `fourWheelDrive` (the
- * crosswalk spells it `fourWheelDriveVehicle`, which no DATEX version
- * does), the car-sized types and v2's `VehicleType2Enum`, whose goods
- * vehicles are vans or lorries and whose motorhome parks in a caravan bay. A
- * car with a trailer still parks as a car.
+ * The additional car-sized types and v2 goods vehicles fit car or lorry bays.
+ * A motorhome parks in a caravan bay and a car with a trailer still parks as a car.
  */
 const VEHICLE_TYPES: Readonly<Record<string, ParkingVehicleType>> = {
   ...DATEX2_PARKING_VEHICLE_TYPES,
-  fourWheelDrive: "car",
   carOrLightVehicle: "car",
   carWithTrailer: "car",
   passengerCar: "car",
@@ -339,25 +336,7 @@ const OSM_DAYS: Readonly<Record<string, number>> = {
   saturday: 5,
   sunday: 6,
 };
-const OSM_DAY_NAMES = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const SPEC_DAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] as const;
-
-/** Days as OSM writes them: runs as `Mo-Fr`, single days and pairs listed. */
-function osmDays(indices: readonly number[]): string {
-  const runs: [number, number][] = [];
-  for (const i of [...indices].sort((a, b) => a - b)) {
-    const last = runs.at(-1);
-    if (last !== undefined && last[1] === i - 1) last[1] = i;
-    else runs.push([i, i]);
-  }
-  return runs
-    .map(([a, b]) =>
-      a === b
-        ? OSM_DAY_NAMES[a]
-        : `${OSM_DAY_NAMES[a]}${b === a + 1 ? "," : "-"}${OSM_DAY_NAMES[b]}`,
-    )
-    .join(",");
-}
 
 /** A span's end as OSM writes it: midnight after its start is `24:00`. */
 const osmEnd = (from: string, to: string) => (to === "00:00" && from !== "00:00" ? "24:00" : to);

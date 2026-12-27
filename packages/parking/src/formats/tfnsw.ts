@@ -7,6 +7,7 @@ import {
 } from "@openconditions/ingest-framework";
 import type { ParkingCatalogFeed } from "../feed-schema.js";
 import { instantIn, lonLat, occupancyDrafts, type SiteInput, siteDraft } from "../site.js";
+import { bareArray, text } from "./values.js";
 
 /** One car park of `/v1/carpark/full-list`, in the per-facility shape of the API documentation §2.1.5. */
 interface NswFacility {
@@ -28,9 +29,6 @@ interface NswFacility {
 
 const TIME_ZONE = "Australia/Sydney";
 
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
-
 /** A count written as a string of digits. */
 function count(value: unknown): number | undefined {
   const t = text(value);
@@ -48,13 +46,6 @@ function pointOf(f: NswFacility): [number, number] | "no_geometry" | "malformed"
   const lat = Number.parseFloat(latText);
   const lon = Number.parseFloat(lonText);
   return lonLat(lon, lat) ?? "malformed";
-}
-
-/** The car parks of a body: a bare array. */
-function facilitiesOf(body: Buffer): NswFacility[] {
-  const doc = JSON.parse(body.toString("utf8")) as unknown;
-  if (!Array.isArray(doc)) throw new Error("tfnsw: full-list body is not an array");
-  return doc as NswFacility[];
 }
 
 function siteInput(
@@ -109,7 +100,7 @@ export function parseTfnsw(
   const out = emptyParseOutput();
   const seen = new Set<string>();
   for (const body of payloads["main"] ?? []) {
-    for (const f of facilitiesOf(body)) {
+    for (const f of bareArray<NswFacility>(body, "tfnsw: full-list")) {
       const stationId = typeof f === "object" && f !== null ? text(f.facility_id) : undefined;
       if (stationId === undefined) {
         recordSkipped(feed.id, "malformed");

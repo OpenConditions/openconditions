@@ -2,6 +2,7 @@ import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { observationId } from "@openconditions/model";
 import { beforeEach, describe, expect, test } from "vitest";
 import { fuelDomain } from "../domain.js";
+import { readingsFor } from "./helpers/component-readings.js";
 import { fixture, parseContext, tankerkoenigFeed } from "./helpers/fuel-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
@@ -31,16 +32,7 @@ const featureId = (id: string) => `oc:feature:de-tankerkoenig-fuel:${id}`;
 const TOTAL = "474e5046-deaf-4f9b-9a32-9797b778f047";
 const DIESEL_ONLY = "60c0eefa-d2a8-4f5c-82cc-b5244ecae955";
 
-const readings = (observations: Draft[], id: string, property: string) =>
-  new Map(
-    observations
-      .filter(
-        (o) =>
-          o["property"] === property &&
-          (o["subject"] as { featureId: string }).featureId === featureId(id),
-      )
-      .map((o) => [(o["subject"] as { componentKey: string }).componentKey, o]),
-  );
+const readings = readingsFor(featureId);
 
 const keys = (feature: Draft | undefined) =>
   (feature?.["components"] as { key: string }[] | undefined)?.map((c) => c.key);

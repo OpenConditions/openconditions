@@ -1,32 +1,16 @@
-import type { ParseOutput, RecordDraft } from "@openconditions/ingest-framework";
+import type { RecordDraft } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
-import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { fixture } from "./helpers/charging-feed.js";
+import { chargingParser } from "./helpers/charging-parser.js";
+import { components, siteFor } from "./helpers/components.js";
 
 // The capture was taken on 2026-10-06 at 04:08 UTC.
 const FETCHED = "2026-10-06T04:10:00Z";
 
-function parse(body: Buffer = fixture("cynap.xml")): ParseOutput {
-  const out = chargingDomain.formats["cynap"]!.parse(
-    catalogFeed("cy-cynap-charging"),
-    { main: [body] },
-    parseContext(FETCHED, 86400),
-  );
-  expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
-  return out;
-}
+const parsePayloads = chargingParser("cynap", "cy-cynap-charging", FETCHED, 86400);
+const parse = (body: Buffer = fixture("cynap.xml")) => parsePayloads({ main: [body] });
 
-type Component = {
-  key: string;
-  parentKey?: string;
-  kind: string;
-  details: Record<string, unknown>;
-  externalIds?: { scheme: string; id: string }[];
-};
-const components = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) as Component[];
-const site = (out: ParseOutput, id: string) =>
-  out.features.find((f) => f["id"] === `oc:feature:cy-cynap-charging:${id}`);
+const site = siteFor("cy-cynap-charging");
 const plugs = (draft: RecordDraft | undefined) =>
   components(draft)
     .filter((c) => c.kind === "connector")

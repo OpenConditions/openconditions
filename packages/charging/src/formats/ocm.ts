@@ -26,6 +26,7 @@ import {
   positiveNumber,
   type Raw,
   text,
+  threePhaseStandard,
   unplacedReason,
 } from "./raw.js";
 
@@ -89,9 +90,7 @@ const IEC60309: Readonly<Record<string, "single" | "three">> = {
 function iec60309(phases: "single" | "three", amps: number | undefined): string {
   if (amps === undefined) return "UNKNOWN";
   if (phases === "single") return amps <= 16 ? "IEC_60309_2_single_16" : "UNKNOWN";
-  if (amps <= 16) return "IEC_60309_2_three_16";
-  if (amps <= 32) return "IEC_60309_2_three_32";
-  return "IEC_60309_2_three_64";
+  return threePhaseStandard(amps);
 }
 
 /** `CurrentType`: 10 AC single-phase, 20 AC three-phase, 30 DC. */

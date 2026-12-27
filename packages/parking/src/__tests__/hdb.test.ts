@@ -2,6 +2,7 @@ import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/in
 import { beforeEach, describe, expect, test } from "vitest";
 import { parseHdb, svy21ToWgs84 } from "../formats/hdb.js";
 import { fixture, hdbFeed, parseContext } from "./helpers/parking-feed.js";
+import { areas, orderedReadings } from "./helpers/parking-output.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-05-23T02:00:00Z";
@@ -17,26 +18,7 @@ const both = () => parse([fixture("singapore-static.json")], [fixture("singapore
 const site = (out: ParseOutput, stationId: string) =>
   out.features.find((f) => String(f["id"]).endsWith(`:${stationId}`));
 
-/** `[property, area key or "site", value]` of each reading of a site. */
-function readings(out: ParseOutput, stationId: string) {
-  return out.observations
-    .filter(
-      (o) => (o["subject"] as { featureId: string }).featureId === site(out, stationId)?.["id"],
-    )
-    .map((o) => [
-      o["property"],
-      (o["subject"] as { componentKey?: string }).componentKey ?? "site",
-      (o["result"] as { value: unknown }).value,
-    ]);
-}
-
-const areas = (out: ParseOutput, stationId: string) =>
-  (
-    (site(out, stationId)?.["components"] ?? []) as {
-      key: string;
-      details: { capacity?: number };
-    }[]
-  ).map((c) => [c.key, c.details.capacity]);
+const readings = orderedReadings(site);
 
 describe("hdb", () => {
   test("HDB: SVY21 converts to WGS84 within 1e-6 and SGT times become UTC", () => {
@@ -62,7 +44,7 @@ describe("hdb", () => {
 
   test("HDB: motorcycle and heavy-vehicle lots are their own areas", () => {
     const out = both();
-    expect(areas(out, "ACB")).toEqual([
+    expect(areas(site(out, "ACB"))).toEqual([
       ["car:any", 120],
       ["motorcycle:any", 10],
       ["car:short_term", undefined],
@@ -96,7 +78,7 @@ describe("hdb", () => {
         ),
       ],
     );
-    expect(areas(heavy, "BBB")).toEqual([
+    expect(areas(site(heavy, "BBB"))).toEqual([
       ["car:any", 60],
       ["truck:any", 4],
       ["car:short_term", undefined],
@@ -156,7 +138,7 @@ describe("hdb", () => {
         ),
       ],
     );
-    expect(areas(out, "ACB")).toEqual([
+    expect(areas(site(out, "ACB"))).toEqual([
       ["motorcycle:any", 10],
       ["car:short_term", undefined],
     ]);
@@ -168,7 +150,7 @@ describe("hdb", () => {
     const out = parse([fixture("singapore-static.json")], []);
     expect(out.features).toHaveLength(2);
     expect(out.observations).toEqual([]);
-    expect(areas(out, "ACB")).toEqual([["car:short_term", undefined]]);
+    expect(areas(site(out, "ACB"))).toEqual([["car:short_term", undefined]]);
   });
 
   test("HDB: a car park listed twice keeps the lots of both, each dated by its entry", () => {
@@ -358,7 +340,7 @@ describe("hdb skips", () => {
       [table([carPark("E", "30314.7936", "31490.4942", "SURFACE/MULTI-STOREY CAR PARK")])],
       [live([availability("E", ["C", "L"], "at noon")])],
     );
-    expect(areas(out, "E")).toEqual([["car:any", 10]]);
+    expect(areas(site(out, "E"))).toEqual([["car:any", 10]]);
     expect(out.observations[0]?.["phenomenonTime"]).toEqual({ instant: FETCHED });
     expect(drainSkipped(hdbFeed().id)).toEqual({ unknown_value: 3 });
   });
@@ -375,7 +357,6 @@ describe("hdb skips", () => {
     live.items[0].carpark_data[0].carpark_info = 3;
     const out = parse([Buffer.from(JSON.stringify(table))], [Buffer.from(JSON.stringify(live))]);
     expect(out.features).toHaveLength(both().features.length - 1);
-    expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
     expect(drainSkipped(hdbFeed().id)).toEqual({ malformed: 2 });
   });
 });

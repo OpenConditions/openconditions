@@ -19,6 +19,7 @@ import {
   type SiteInput,
   siteDraft,
 } from "../site.js";
+import { finite, text } from "./values.js";
 
 /** One facility of DB BahnPark's Parking Information API v2, as far as it is read. */
 interface BahnparkFacility {
@@ -116,11 +117,6 @@ function clearanceM(value: unknown): number | undefined {
   const rounded = Math.round(metres * 100) / 100;
   return rounded > 0 ? rounded : undefined;
 }
-
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
-
-const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
 /** A whole number written as a number or a string. */
 function integer(value: unknown): number | undefined {

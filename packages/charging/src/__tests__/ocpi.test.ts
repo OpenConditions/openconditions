@@ -10,6 +10,7 @@ import { describe, expect, test } from "vitest";
 import { chargingDomain } from "../domain.js";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import { catalogFeed, ocpiFixture, parseContext } from "./helpers/charging-feed.js";
+import { components } from "./helpers/components.js";
 import { sealFailures } from "./helpers/seal.js";
 import { byReadingId, fullAndStatus } from "./helpers/status-only.js";
 
@@ -25,15 +26,6 @@ function parse(feed: ChargingCatalogFeed, payloads: FeedPayloads, cadenceSec = 3
   return out;
 }
 
-type Component = {
-  key: string;
-  parentKey?: string;
-  kind: string;
-  lifecycle?: string;
-  externalIds?: { scheme: string; id: string }[];
-  details: Record<string, unknown>;
-};
-const components = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) as Component[];
 const byId = (records: RecordDraft[], id: string) => records.find((r) => r["id"] === id);
 const readingsOf = (out: ParseOutput, featureId: string) =>
   out.observations.filter((o) => (o["subject"] as { featureId: string }).featureId === featureId);
@@ -51,6 +43,55 @@ const ocpdbPayloads = (): FeedPayloads => ({
   sources: [ocpiFixture("ocpdb-sources.json")],
 });
 const ocpdb = () => parse(catalogFeed("de-bw-mobidata-charging"), ocpdbPayloads());
+
+function ocpdbOverrides() {
+  // OCPDB's `evses` endpoint: bare EVSEs, polled more often than the locations.
+  const evses = {
+    items: [
+      // A register row the role now reports live.
+      { uid: "259994189", status: "CHARGING", status_last_updated: "2026-10-06T02:50:00Z" },
+      // One point of 308745 taken away: its connector and its tariff go with it.
+      { uid: "262347507", status: "REMOVED", last_updated: "2026-10-06T02:40:00Z" },
+      // Every point of 308744 taken away: the location goes.
+      ...["262347500", "262347501", "262347502", "262347503"].map((uid) => ({
+        uid,
+        status: "REMOVED",
+      })),
+      // No EVSE of the locations has this uid.
+      { uid: "999", status: "AVAILABLE" },
+    ],
+  };
+  return Buffer.from(JSON.stringify(evses));
+}
+
+function lithuanianTwins(uids: "suffix" | "repeat") {
+  const body = json("lt-locations.json") as { data: Record<string, unknown>[] };
+  const loc258 = body.data.find((l) => l["id"] === 258)!;
+  // A second location per charger 5 m north, as Lithuania lists them.
+  const twin = {
+    ...structuredClone(loc258),
+    id: 1258,
+    coordinates: { latitude: "54.6746020", longitude: "25.2243550" },
+    evses: (loc258["evses"] as Record<string, unknown>[]).map((e) => ({
+      ...e,
+      uid: uids === "suffix" ? `${String(e["uid"])}0` : e["uid"],
+      evse_id: undefined,
+    })),
+  };
+  body.data.push(twin);
+  return Buffer.from(JSON.stringify(body));
+}
+
+function ndwTariffAndLocation() {
+  const tariffs = json("ndw-tariffs.json") as Record<string, unknown>[];
+  const base = tariffs.find((t) => t["id"] === "A0")!;
+  const locations = json("ndw-locations.json") as Record<string, unknown>[];
+  const qwc = structuredClone(locations.find((l) => l["party_id"] === "QWC")!) as {
+    evses: { connectors: { tariff_ids: string[] }[] }[];
+    coordinates: { latitude: string; longitude: string };
+  } & Record<string, unknown>;
+  return { base, qwc };
+}
 
 describe("ocpi", () => {
   test("OCPDB: a relayed register charge point has no reading and credits its upstream", () => {
@@ -164,25 +205,9 @@ describe("ocpi", () => {
   });
 
   test("OCPDB: the status role overrides the locations' own states by uid", () => {
-    // OCPDB's `evses` endpoint: bare EVSEs, polled more often than the locations.
-    const evses = {
-      items: [
-        // A register row the role now reports live.
-        { uid: "259994189", status: "CHARGING", status_last_updated: "2026-10-06T02:50:00Z" },
-        // One point of 308745 taken away: its connector and its tariff go with it.
-        { uid: "262347507", status: "REMOVED", last_updated: "2026-10-06T02:40:00Z" },
-        // Every point of 308744 taken away: the location goes.
-        ...["262347500", "262347501", "262347502", "262347503"].map((uid) => ({
-          uid,
-          status: "REMOVED",
-        })),
-        // No EVSE of the locations has this uid.
-        { uid: "999", status: "AVAILABLE" },
-      ],
-    };
     const out = parse(catalogFeed("de-bw-mobidata-charging"), {
       ...ocpdbPayloads(),
-      status: [Buffer.from(JSON.stringify(evses))],
+      status: [ocpdbOverrides()],
     });
     expect(keyed(out, "oc:feature:de-bw-mobidata-charging:72555")).toEqual([
       ["259994189", "charging"],
@@ -299,22 +324,8 @@ describe("ocpi", () => {
   });
 
   test("one operator's locations within 15 m are one site, with their readings and tariffs", () => {
-    const body = json("lt-locations.json") as { data: Record<string, unknown>[] };
-    const loc258 = body.data.find((l) => l["id"] === 258)!;
-    // A second location per charger 5 m north, as Lithuania lists them.
-    const twin = {
-      ...structuredClone(loc258),
-      id: 1258,
-      coordinates: { latitude: "54.6746020", longitude: "25.2243550" },
-      evses: (loc258["evses"] as Record<string, unknown>[]).map((e) => ({
-        ...e,
-        uid: `${String(e["uid"])}0`,
-        evse_id: undefined,
-      })),
-    };
-    body.data.push(twin);
     const out = parse(catalogFeed("lt-vialietuva-charging"), {
-      main: [Buffer.from(JSON.stringify(body))],
+      main: [lithuanianTwins("suffix")],
       tariffs: [ocpiFixture("lt-tariffs.json")],
     });
     expect(byId(out.features, "oc:feature:lt-vialietuva-charging:LT*IBG*1258")).toBeUndefined();
@@ -345,21 +356,10 @@ describe("ocpi", () => {
   });
 
   test("OCPDB: the status role alone, through the full parse's index, gives the full parse's readings", () => {
-    const evses = {
-      items: [
-        { uid: "259994189", status: "CHARGING", status_last_updated: "2026-10-06T02:50:00Z" },
-        { uid: "262347507", status: "REMOVED", last_updated: "2026-10-06T02:40:00Z" },
-        ...["262347500", "262347501", "262347502", "262347503"].map((uid) => ({
-          uid,
-          status: "REMOVED",
-        })),
-        { uid: "999", status: "AVAILABLE" },
-      ],
-    };
     const { full, status } = fullAndStatus(
       "ocpi",
       catalogFeed("de-bw-mobidata-charging"),
-      { ...ocpdbPayloads(), status: [Buffer.from(JSON.stringify(evses))] },
+      { ...ocpdbPayloads(), status: [ocpdbOverrides()] },
       parseContext(FETCHED),
     );
     expect(full.observations.length).toBeGreaterThan(0);
@@ -397,21 +397,8 @@ describe("ocpi", () => {
   });
 
   test("status alone reads a location's own state where the role names no EVSE, on the site it merged into", () => {
-    const body = json("lt-locations.json") as { data: Record<string, unknown>[] };
-    const loc258 = body.data.find((l) => l["id"] === 258)!;
-    // A second location 5 m north whose EVSEs repeat the first's uids.
-    const twin = {
-      ...structuredClone(loc258),
-      id: 1258,
-      coordinates: { latitude: "54.6746020", longitude: "25.2243550" },
-      evses: (loc258["evses"] as Record<string, unknown>[]).map((e) => ({
-        ...e,
-        evse_id: undefined,
-      })),
-    };
-    body.data.push(twin);
     const payloads = {
-      main: [Buffer.from(JSON.stringify(body))],
+      main: [lithuanianTwins("repeat")],
       tariffs: [ocpiFixture("lt-tariffs.json")],
       status: [
         Buffer.from(
@@ -438,13 +425,7 @@ describe("ocpi", () => {
 
   test("a tariff with a restriction it cannot read is no offer, no connector's ref and one malformed record", () => {
     drainSkipped("nl-ndw-charging");
-    const tariffs = json("ndw-tariffs.json") as Record<string, unknown>[];
-    const base = tariffs.find((t) => t["id"] === "A0")!;
-    const locations = json("ndw-locations.json") as Record<string, unknown>[];
-    const qwc = structuredClone(locations.find((l) => l["party_id"] === "QWC")!) as {
-      evses: { connectors: { tariff_ids: string[] }[] }[];
-      coordinates: { latitude: string; longitude: string };
-    } & Record<string, unknown>;
+    const { base, qwc } = ndwTariffAndLocation();
     qwc.evses[0]!.connectors[0]!.tariff_ids = ["ok", "odd"];
     const far = structuredClone(qwc);
     far["id"] = "far-1";
@@ -480,12 +461,7 @@ describe("ocpi", () => {
   });
 
   test("two tariff ids of one site that reduce to the same offer key stay two offers", () => {
-    const tariffs = json("ndw-tariffs.json") as Record<string, unknown>[];
-    const base = tariffs.find((t) => t["id"] === "A0")!;
-    const locations = json("ndw-locations.json") as Record<string, unknown>[];
-    const qwc = structuredClone(locations.find((l) => l["party_id"] === "QWC")!) as {
-      evses: { connectors: { tariff_ids: string[] }[] }[];
-    } & Record<string, unknown>;
+    const { base, qwc } = ndwTariffAndLocation();
     for (const ids of [["A/B", "A_B"], ["A_B", "A/B"], ["A_B"]]) {
       qwc.evses[0]!.connectors[0]!.tariff_ids = ids;
       const out = parse(catalogFeed("nl-ndw-charging"), {

@@ -4,6 +4,15 @@ export type Raw = Record<string, unknown>;
 export const isRecord = (value: unknown): value is Raw =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** The records of an answer: the wrapper's list, or the list itself. */
+export function rowsOf(bodies: readonly Buffer[] | undefined, key = "data"): Raw[] {
+  return (bodies ?? []).flatMap((body) => {
+    const doc = JSON.parse(body.toString("utf8")) as unknown;
+    const rows = isRecord(doc) ? doc[key] : doc;
+    return Array.isArray(rows) ? rows.filter(isRecord) : [];
+  });
+}
+
 /** A trimmed non-empty string, or a number as text; undefined for anything else. */
 export const text = (value: unknown): string | undefined => {
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
@@ -24,6 +33,14 @@ export const positiveInteger = (value: unknown): number | undefined => {
   const n = positiveNumber(value);
   return n !== undefined && Number.isSafeInteger(n) ? n : undefined;
 };
+
+/** The three-phase IEC 60309 plug a facility's current rating names; unknown without one. */
+export function threePhaseStandard(amperes: number | undefined): string {
+  if (amperes === undefined) return "UNKNOWN";
+  if (amperes <= 16) return "IEC_60309_2_three_16";
+  if (amperes <= 32) return "IEC_60309_2_three_32";
+  return "IEC_60309_2_three_64";
+}
 
 /** A `[lon, lat]` the model can place: inside the globe and not the null island. */
 export function placeAt(lat: number, lon: number): [number, number] | undefined {

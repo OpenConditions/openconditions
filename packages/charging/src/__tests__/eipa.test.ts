@@ -1,43 +1,22 @@
-import {
-  __resetSkips,
-  drainSkipped,
-  type FeedPayloads,
-  type ParseOutput,
-  type RecordDraft,
-} from "@openconditions/ingest-framework";
+import { __resetSkips, drainSkipped, type FeedPayloads } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { chargingParser } from "./helpers/charging-parser.js";
+import {
+  type Component,
+  components,
+  connectorsOf,
+  evsesOf,
+  siteFor,
+} from "./helpers/components.js";
 import { byReadingId, fullAndStatus } from "./helpers/status-only.js";
 
 // The documentation's example statuses are stamped 2026-07-29.
 const FETCHED = "2026-07-29T04:00:00Z";
 
-function parse(payloads: FeedPayloads, fetchedAt = FETCHED): ParseOutput {
-  const out = chargingDomain.formats["eipa"]!.parse(
-    catalogFeed("pl-eipa-charging"),
-    payloads,
-    parseContext(fetchedAt),
-  );
-  expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
-  return out;
-}
+const parse = chargingParser("eipa", "pl-eipa-charging", FETCHED);
 
-type Component = {
-  key: string;
-  parentKey?: string;
-  kind: string;
-  details: Record<string, unknown>;
-  externalIds?: { scheme: string; id: string }[];
-};
-const components = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) as Component[];
-const site = (out: ParseOutput, id: string) =>
-  out.features.find((f) => f["id"] === `oc:feature:pl-eipa-charging:${id}`);
-const evsesOf = (draft: RecordDraft | undefined) =>
-  components(draft).filter((c) => c.kind === "evse");
-const connectorsOf = (draft: RecordDraft | undefined, evse: string) =>
-  components(draft).filter((c) => c.kind === "connector" && c.parentKey === evse);
+const site = siteFor("pl-eipa-charging");
 
 type Envelope = { data: Record<string, unknown>[]; generated: string };
 const json = (name: string) => JSON.parse(fixture(name).toString("utf8")) as Envelope;

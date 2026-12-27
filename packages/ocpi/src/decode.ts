@@ -58,11 +58,16 @@ export function num(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-function textList(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const list = value.map(text).filter((v): v is string => v !== undefined);
-  return list.length > 0 ? list : undefined;
+/** Optional lists omit unreadable entries and disappear when no entries remain. */
+function optionalList<T>(decode: (value: unknown) => T | undefined) {
+  return (value: unknown): T[] | undefined => {
+    if (!Array.isArray(value)) return undefined;
+    const list = value.map(decode).filter((entry): entry is T => entry !== undefined);
+    return list.length > 0 ? list : undefined;
+  };
 }
+
+const textList = optionalList(text);
 
 function drop<T extends object>(value: T): T {
   for (const key of Object.keys(value) as (keyof T)[]) {
@@ -160,11 +165,7 @@ function image(value: unknown): OcpiImage | undefined {
   });
 }
 
-function images(value: unknown): OcpiImage[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const list = value.map(image).filter((i): i is OcpiImage => i !== undefined);
-  return list.length > 0 ? list : undefined;
-}
+const images = optionalList(image);
 
 function businessDetails(value: unknown): OcpiBusinessDetails | undefined {
   if (!isRecord(value)) return undefined;
@@ -242,6 +243,8 @@ function parkingPlace(value: unknown): OcpiParking | undefined {
     apds_reference: text(value.apds_reference),
   });
 }
+
+const parkingPlaces = optionalList(parkingPlace);
 
 function coordinates(value: unknown): { latitude: number; longitude: number } | undefined {
   if (!isRecord(value)) return undefined;
@@ -392,12 +395,6 @@ export function normaliseLocation(raw: unknown): OcpiLocation {
     source: text(raw.source),
     original_id: text(raw.original_id),
   });
-}
-
-function parkingPlaces(value: unknown): OcpiParking[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const list = value.map(parkingPlace).filter((p): p is OcpiParking => p !== undefined);
-  return list.length > 0 ? list : undefined;
 }
 
 /**

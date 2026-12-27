@@ -216,11 +216,9 @@ function connectorOf(
   kw: number | undefined,
   level: string | undefined,
 ) {
-  const plug = own(PLUGS, code);
-  if (plug === undefined) recordSkipped(feedId, "unknown_value");
+  const plug = coded(feedId, PLUGS, code);
   // Level 1 and 2 are AC, DC fast is DC.
-  const fromLevel = own(LEVELS, level);
-  if (level !== undefined && fromLevel === undefined) recordSkipped(feedId, "unknown_value");
+  const fromLevel = coded(feedId, LEVELS, level);
   const current = fromLevel ?? plug?.current;
   return {
     id: code,
@@ -402,9 +400,7 @@ function siteOf(
       : hours === undefined
         ? {}
         : { openingHoursText: hours }),
-    ...(text(station["station_phone"]) === undefined
-      ? {}
-      : { hotline: text(station["station_phone"]) }),
+    hotline: text(station["station_phone"]),
     ...(directions.length === 0 ? {} : { directions }),
     tariffText: text(station["ev_pricing"]),
     evses,

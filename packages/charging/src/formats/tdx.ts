@@ -30,6 +30,7 @@ import {
   positiveInteger,
   positiveNumber,
   type Raw,
+  rowsOf,
   text,
   unplacedReason,
 } from "./raw.js";
@@ -109,15 +110,6 @@ function standardOf(feedId: string, type: string | undefined): string {
 /** `220V`, `32A`, `7kW`: the number before its unit. */
 const rating = (value: unknown): number | undefined =>
   positiveNumber(text(value)?.match(/^\s*(\d+(?:\.\d+)?)/)?.[1]);
-
-/** The records of an answer: the wrapper's list, or the list itself. */
-function rowsOf(bodies: readonly Buffer[] | undefined, key: string): Raw[] {
-  return (bodies ?? []).flatMap((body) => {
-    const doc = JSON.parse(body.toString("utf8")) as unknown;
-    const rows = isRecord(doc) ? doc[key] : doc;
-    return Array.isArray(rows) ? rows.filter(isRecord) : [];
-  });
-}
 
 const byStation = (rows: Raw[]) => {
   const map = new Map<string, Raw[]>();
@@ -534,9 +526,7 @@ export function parseTdx(
             : { openingHoursOsm: hours }),
           tariffText: text(station["ChargingRate"]),
           notes,
-          ...(text(station["Telephone"]) === undefined
-            ? {}
-            : { hotline: text(station["Telephone"]) }),
+          hotline: text(station["Telephone"]),
           ...(floorsText === undefined
             ? {}
             : { directions: [{ lang: "zh-TW", text: floorsText }] }),

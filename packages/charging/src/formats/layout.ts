@@ -5,6 +5,7 @@ import {
   type FieldRef,
   fieldId,
   type LayoutRow,
+  matchesFilters,
   type ParseContext,
   type ParseOutput,
   type RecordSkipReason,
@@ -87,16 +88,6 @@ function countOf(fields: Record<string, unknown>, ref: FieldRef | undefined): nu
   const t = text(fields, ref);
   if (t === undefined || !/^\d+$/.test(t)) return undefined;
   return Number(t);
-}
-
-function kept(fields: Record<string, unknown>, mapping: ChargingMapping): boolean {
-  return (mapping.filter ?? []).every((f) => {
-    const value = text(fields, f.field);
-    const among = (list: readonly (string | number)[]) =>
-      value !== undefined && list.some((v) => String(v) === value);
-    if (f.include !== undefined && !among(f.include)) return false;
-    return !(f.exclude !== undefined && among(f.exclude));
-  });
 }
 
 /** The site id: one field, or the parts of a composite id joined with `,`. */
@@ -459,7 +450,7 @@ export function parseLayout(
   const skip = (reason: RecordSkipReason) => recordSkipped(feed.id, reason);
   for (const body of bodies) {
     for (const row of decodeLayout(kind, body, feed.layout ?? {}, skip)) {
-      if (!kept(row.fields, mapping)) continue;
+      if (!matchesFilters(row.fields, mapping.filter)) continue;
       // A composite id may be built of the position, so the position is checked first.
       if (row.point === undefined) {
         skip(row.unplaced ?? "no_geometry");

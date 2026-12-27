@@ -1,7 +1,13 @@
-import { __resetSkips, drainSkipped, type FeedPayloads } from "@openconditions/ingest-framework";
+import {
+  __resetSkips,
+  drainSkipped,
+  type FeedPayloads,
+  type ParseOutput,
+} from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
 import { chargingDomain } from "../domain.js";
 import { catalogFeed, parseContext } from "./helpers/charging-feed.js";
+import { components } from "./helpers/components.js";
 import { sealFailures } from "./helpers/seal.js";
 
 /**
@@ -21,6 +27,14 @@ function parse(format: string, feedId: string, payloads: FeedPayloads) {
   );
   expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
   return { out, skipped: drainSkipped(feedId) };
+}
+
+function expectUnknownPlug(out: ParseOutput) {
+  expect(out.features).toHaveLength(1);
+  expect(out.observations).toEqual([]);
+  const connector = components(out.features[0]).find((c) => c.kind === "connector");
+  expect(connector?.details).toMatchObject({ standard: "UNKNOWN" });
+  expect(connector?.details).not.toHaveProperty("chargingModes");
 }
 
 describe("inherited property names are unknown values", () => {
@@ -54,13 +68,7 @@ describe("inherited property names are unknown values", () => {
         }),
       ],
     });
-    expect(out.features).toHaveLength(1);
-    expect(out.observations).toEqual([]);
-    const connector = (out.features[0]!["components"] as { kind: string; details: object }[]).find(
-      (c) => c.kind === "connector",
-    );
-    expect(connector?.details).toMatchObject({ standard: "UNKNOWN" });
-    expect(connector?.details).not.toHaveProperty("chargingModes");
+    expectUnknownPlug(out);
     // Plug, mode, authentication, payment, accessibility, location, energy,
     // calibration law, day, status.
     expect(skipped).toEqual({ unknown_value: 10 });
@@ -78,15 +86,8 @@ describe("inherited property names are unknown values", () => {
       main: [table],
       status: [status],
     });
-    expect(out.features).toHaveLength(1);
-    expect(out.observations).toEqual([]);
-    const connector = (out.features[0]!["components"] as { kind: string; details: object }[]).find(
-      (c) => c.kind === "connector",
-    );
-    expect(connector?.details).toMatchObject({ standard: "UNKNOWN" });
-    expect(connector?.details).not.toHaveProperty("chargingModes");
-    // Method, connector type, charging mode, energy source, and the status twice:
-    // the status publication's and the reading's.
+    expectUnknownPlug(out);
+    // Method, connector type, charging mode, energy source and status.
     expect(skipped).toEqual({ unknown_value: 5 });
   });
 
@@ -122,7 +123,7 @@ describe("inherited property names are unknown values", () => {
           uid: "E1",
           status: "constructor",
           status_schedule: [{ period_begin: "2026-11-01T00:00:00Z", status: "toString" }],
-          connectors: [{ id: "1", standard: "constructor" }],
+          connectors: [{ id: "1", standard: "constructor", tariff_ids: ["T1"] }],
         },
       ],
     };
@@ -140,19 +141,7 @@ describe("inherited property names are unknown values", () => {
       ],
     };
     const { out, skipped } = parse("ocpi", "nl-ndw-charging", {
-      main: [
-        json([
-          {
-            ...location,
-            evses: [
-              {
-                ...location.evses[0],
-                connectors: [{ id: "1", standard: "constructor", tariff_ids: ["T1"] }],
-              },
-            ],
-          },
-        ]),
-      ],
+      main: [json([location])],
       tariffs: [json([tariff])],
     });
     expect(out.features).toHaveLength(1);

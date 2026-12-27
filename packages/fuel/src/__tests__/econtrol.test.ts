@@ -1,6 +1,7 @@
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
 import { fuelDomain } from "../domain.js";
+import { readingsFor } from "./helpers/component-readings.js";
 import { econtrolFeed, fixture, parseContext } from "./helpers/fuel-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
@@ -26,16 +27,8 @@ const FEED = "at-econtrol-fuel";
 const featureId = (id: number) => `oc:feature:at-econtrol-fuel:${id}`;
 const station = (features: Draft[], id: number) => features.find((f) => f["id"] === featureId(id));
 
-const prices = (observations: Draft[], id: number) =>
-  new Map(
-    observations
-      .filter(
-        (o) =>
-          o["property"] === "fuel.price" &&
-          (o["subject"] as { featureId: string }).featureId === featureId(id),
-      )
-      .map((o) => [(o["subject"] as { componentKey: string }).componentKey, o["result"]]),
-  );
+const readings = readingsFor(featureId, (o) => o["result"]);
+const prices = (observations: Draft[], id: number) => readings(observations, id, "fuel.price");
 
 const components = (feature: Draft | undefined) =>
   (feature?.["components"] as { key: string; details: Draft }[] | undefined) ?? [];

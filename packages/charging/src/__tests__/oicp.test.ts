@@ -1,35 +1,14 @@
-import {
-  __resetSkips,
-  drainSkipped,
-  type FeedPayloads,
-  type ParseOutput,
-  type RecordDraft,
-} from "@openconditions/ingest-framework";
+import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { chargingParser } from "./helpers/charging-parser.js";
+import { components } from "./helpers/components.js";
 import { byReadingId, fullAndStatus } from "./helpers/status-only.js";
 
 const FETCHED = "2026-10-06T02:45:56Z";
 
-function parse(payloads: FeedPayloads): ParseOutput {
-  const out = chargingDomain.formats["oicp"]!.parse(
-    catalogFeed("ch-bfe-charging"),
-    payloads,
-    parseContext(FETCHED),
-  );
-  expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
-  return out;
-}
+const parse = chargingParser("oicp", "ch-bfe-charging", FETCHED);
 
-type Component = {
-  key: string;
-  parentKey?: string;
-  kind: string;
-  details: Record<string, unknown>;
-};
-const components = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) as Component[];
 const statusOf = (out: ParseOutput, evse: string) =>
   out.observations.find((o) => (o["subject"] as { componentKey: string }).componentKey === evse)?.[
     "result"
@@ -37,6 +16,22 @@ const statusOf = (out: ParseOutput, evse: string) =>
 
 const swiss = () =>
   parse({ main: [fixture("oicp-data.json")], status: [fixture("oicp-status.json")] });
+
+function reservedAndUnknown(operatorName?: string) {
+  const status = {
+    EVSEStatuses: [
+      {
+        OperatorID: "CH*MIG",
+        ...(operatorName === undefined ? {} : { OperatorName: operatorName }),
+        EVSEStatusRecord: [
+          { EvseID: "CH*MIG*E*247297", EVSEStatus: "Reserved" },
+          { EvseID: "CH*MIG*E*999999", EVSEStatus: "Available" },
+        ],
+      },
+    ],
+  };
+  return Buffer.from(JSON.stringify(status));
+}
 
 describe("oicp", () => {
   beforeEach(() => __resetSkips());
@@ -227,21 +222,9 @@ describe("oicp", () => {
   });
 
   test("OICP: Reserved is reserved; a status of an EVSE the data does not list is no reading", () => {
-    const status = {
-      EVSEStatuses: [
-        {
-          OperatorID: "CH*MIG",
-          OperatorName: "M-Charge",
-          EVSEStatusRecord: [
-            { EvseID: "CH*MIG*E*247297", EVSEStatus: "Reserved" },
-            { EvseID: "CH*MIG*E*999999", EVSEStatus: "Available" },
-          ],
-        },
-      ],
-    };
     const out = parse({
       main: [fixture("oicp-data.json")],
-      status: [Buffer.from(JSON.stringify(status))],
+      status: [reservedAndUnknown("M-Charge")],
     });
     expect(out.observations).toHaveLength(1);
     expect(statusOf(out, "CH*MIG*E*247297")).toEqual({
@@ -262,23 +245,12 @@ describe("oicp", () => {
 
   test("OICP: a status of an EVSE the index does not name is rejected", () => {
     const feed = catalogFeed("ch-bfe-charging");
-    const unknown = {
-      EVSEStatuses: [
-        {
-          OperatorID: "CH*MIG",
-          EVSEStatusRecord: [
-            { EvseID: "CH*MIG*E*247297", EVSEStatus: "Reserved" },
-            { EvseID: "CH*MIG*E*999999", EVSEStatus: "Available" },
-          ],
-        },
-      ],
-    };
     const { status } = fullAndStatus(
       "oicp",
       feed,
       { main: [fixture("oicp-data.json")], status: [fixture("oicp-status.json")] },
       parseContext(FETCHED),
-      { status: [Buffer.from(JSON.stringify(unknown))] },
+      { status: [reservedAndUnknown()] },
     );
     expect(status.observations).toHaveLength(1);
     expect(status.rejected).toBe(1);

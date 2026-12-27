@@ -6,6 +6,7 @@ import {
   type ParseOutput,
   type RecordSkipReason,
   recordSkipped,
+  osmTag as tag,
 } from "@openconditions/ingest-framework";
 import type { AUDIENCES } from "@openconditions/model";
 import type {
@@ -67,11 +68,6 @@ const AREA_TAGS: readonly [string, ParkingUserGroup][] = [
   ["capacity:parent", "family"],
 ];
 
-const tag = (tags: Record<string, string>, key: string): string | undefined => {
-  const value = tags[key]?.trim();
-  return value ? value : undefined;
-};
-
 const count = (value: string | undefined): number | undefined =>
   value !== undefined && /^\d+$/.test(value) ? Number(value) : undefined;
 
@@ -132,12 +128,10 @@ export function parseOverpassParking(
       }
       const type = typeOf(tags);
       const parking = tag(tags, "parking");
-      const layout =
-        parking !== undefined && Object.hasOwn(LAYOUTS, parking) ? LAYOUTS[parking] : undefined;
+      const layout = entryOf(LAYOUTS, parking);
       if (parking !== undefined && layout === undefined && !ON_STREET.has(parking)) unknown();
       const access = tag(tags, "access");
-      const audience =
-        access !== undefined && Object.hasOwn(AUDIENCE, access) ? AUDIENCE[access] : undefined;
+      const audience = entryOf(AUDIENCE, access);
       if (access !== undefined && audience === undefined) unknown();
       const country = tag(tags, "addr:country");
       const orientation = tag(tags, "orientation");

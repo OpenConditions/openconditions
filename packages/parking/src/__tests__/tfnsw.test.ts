@@ -2,6 +2,7 @@ import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/in
 import { beforeEach, describe, expect, test } from "vitest";
 import { parseTfnsw } from "../formats/tfnsw.js";
 import { fixture, parseContext, tfnswFeed } from "./helpers/parking-feed.js";
+import { areas, orderedReadings } from "./helpers/parking-output.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2024-11-25T00:10:00Z";
@@ -19,25 +20,7 @@ const json = (value: unknown) => Buffer.from(JSON.stringify(value));
 const site = (out: ParseOutput, stationId: string) =>
   out.features.find((f) => f["id"] === `oc:feature:au-nsw-tfnsw-parking:${stationId}`);
 
-/** `[property, area key or "site", value]` of each reading of a site. */
-const readings = (out: ParseOutput, stationId: string) =>
-  out.observations
-    .filter(
-      (o) => (o["subject"] as { featureId: string }).featureId === site(out, stationId)?.["id"],
-    )
-    .map((o) => [
-      o["property"],
-      (o["subject"] as { componentKey?: string }).componentKey ?? "site",
-      (o["result"] as { value: unknown }).value,
-    ]);
-
-const areas = (out: ParseOutput, stationId: string) =>
-  (
-    (site(out, stationId)?.["components"] ?? []) as {
-      key: string;
-      details: { capacity?: number };
-    }[]
-  ).map((c) => [c.key, c.details.capacity]);
+const readings = orderedReadings(site);
 
 /** A facility of the documented shape, with the given zones. */
 const facility = (zones: unknown[]) => ({
@@ -134,7 +117,7 @@ describe("tfnsw", () => {
 
   test("TfNSW: zones are no areas and give no readings", () => {
     // The documented single zone is the car park itself.
-    expect(areas(fullList(), "26")).toEqual([]);
+    expect(areas(site(fullList(), "26"))).toEqual([]);
     const zoned = parse(
       json([
         facility([
@@ -143,7 +126,7 @@ describe("tfnsw", () => {
         ]),
       ]),
     );
-    expect(areas(zoned, "27")).toEqual([]);
+    expect(areas(site(zoned, "27"))).toEqual([]);
     expect(readings(zoned, "27")).toEqual([
       ["parking.available", "site", 355],
       ["parking.occupied", "site", 100],

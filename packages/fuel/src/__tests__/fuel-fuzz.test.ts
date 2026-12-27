@@ -2,6 +2,7 @@ import {
   draftProblems,
   fuzzParameters,
   fuzzTimeout,
+  fuzzRecordId as idOf,
   type JsonPath,
   type Mutation,
   mutateJson,
@@ -39,14 +40,6 @@ import { sealFailures } from "./helpers/seal.js";
 type Rec = Record<string, unknown>;
 
 const json = (name: string): unknown => JSON.parse(fixture(name).toString("utf8"));
-
-/** A record's id as the parsers read one: text, or a finite number's decimal text. */
-const idOf = (value: unknown): string | undefined =>
-  typeof value === "number" && Number.isFinite(value)
-    ? String(value)
-    : typeof value === "string" && value.trim() !== ""
-      ? value.trim()
-      : undefined;
 
 interface FuzzCase {
   name: string;

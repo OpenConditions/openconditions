@@ -9,14 +9,11 @@ import { OICP_2_3 } from "@openconditions/conformance/standards/oicp";
 import {
   __resetSkips,
   drainSkipped,
-  type FeedPayloads,
   type ParseOutput,
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
-import { catalogFeed, parseContext } from "./helpers/charging-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { chargingParser } from "./helpers/charging-parser.js";
 
 /**
  * Hubject OICP 2.3, held to the EMP OpenAPI description: every value of
@@ -78,15 +75,7 @@ const page = (records: Json[]) =>
     }),
   );
 
-function parse(payloads: FeedPayloads): ParseOutput {
-  const out = chargingDomain.formats["oicp"]!.parse(
-    catalogFeed(FEED_ID),
-    payloads,
-    parseContext(FETCHED),
-  );
-  expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
-  return out;
-}
+const parse = chargingParser("oicp", FEED_ID, FETCHED);
 const one = (over: Json = {}) => parse({ main: [page([record(over)])] });
 
 type Component = { key: string; kind: string; details: Json } & Json;
@@ -495,16 +484,7 @@ describe("OICP fields as the model holds them", () => {
       HardwareManufacturer: "Alpitronic",
       ChargingStationImage: "https://example.org/evse.jpg",
       SubOperatorName: "Sub GmbH",
-      Address: {
-        Country: "DEU",
-        City: "Berlin",
-        Street: "Test Street",
-        PostalCode: "10829",
-        HouseNum: "22",
-        Floor: "2",
-        Region: "Berlin",
-        ParkingSpot: "E36",
-      },
+      Address: READ["Address"],
       ChargingFacilities: [
         {
           PowerType: "AC_3_PHASE",

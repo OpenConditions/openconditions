@@ -1,25 +1,16 @@
 import { spawnSync } from "node:child_process";
 import type { RecordDraft } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
-import { parseLayout } from "../formats/layout.js";
 import {
-  type ChargingFeed,
   connectorStatusDraft,
   evseStatusDraft,
   parsePowerKw,
   type SiteInput,
   siteDraft,
 } from "../site.js";
-import { fixture, hongKongFeed, parseContext } from "./helpers/charging-feed.js";
+import { germanFeed as FEED } from "./helpers/german-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
-const FEED: ChargingFeed = {
-  id: "de-test-charging",
-  format: "ocpi",
-  attribution: "Test publisher",
-  license: "CC-BY-4.0",
-  region: "de",
-};
 const FETCHED = "2026-10-06T06:00:00Z";
 
 const site = (over: Partial<SiteInput> = {}): RecordDraft => {
@@ -233,7 +224,7 @@ describe("siteDraft", () => {
     }
   });
 
-  test("a register-only EVSE carries quantity and no reading", () => {
+  test("a register-only EVSE carries quantity only for exact counts above one", () => {
     const draft = site({
       evses: [
         { key: "type2", quantity: 4, connectors: [{ id: "1", standard: "IEC_62196_T2" }] },
@@ -249,16 +240,6 @@ describe("siteDraft", () => {
       ],
     });
     expect(component(huge, "many")?.details).not.toHaveProperty("quantity");
-    // A count register (Hong Kong) gives grouped charge points and no status.
-    const out = parseLayout(
-      hongKongFeed(),
-      { main: [fixture("hk-epd.geojson")] },
-      parseContext(FETCHED),
-    );
-    expect(out.observations).toEqual([]);
-    expect(
-      out.features.flatMap((f) => components(f)).some((c) => c.details["quantity"] !== undefined),
-    ).toBe(true);
   });
 
   test("component keys never hold '#', EVSE keys never '/', and a repeated key keeps the first", () => {

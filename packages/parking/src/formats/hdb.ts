@@ -18,6 +18,7 @@ import {
   type SiteInput,
   siteDraft,
 } from "../site.js";
+import { text } from "./values.js";
 
 /** One car park of the HDB car park information table (`datastore_search`). */
 interface HdbCarPark {
@@ -153,9 +154,6 @@ const LOT_TYPES: Readonly<Record<string, ParkingVehicleType>> = {
 const BOUNDS = { minLat: 1.1, maxLat: 1.5, minLon: 103.5, maxLon: 104.1 };
 
 const TIME_ZONE = "Asia/Singapore";
-
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
 /** A number, or a numeric string as the tables write counts and coordinates. */
 function number(value: unknown): number | undefined {

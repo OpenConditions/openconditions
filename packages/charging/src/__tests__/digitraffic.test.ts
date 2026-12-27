@@ -1,33 +1,28 @@
-import {
-  __resetSkips,
-  drainSkipped,
-  type ParseOutput,
-  type RecordDraft,
-} from "@openconditions/ingest-framework";
+import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
 import { chargingDomain } from "../domain.js";
 import { catalogFeed, ocpiFixture, parseContext } from "./helpers/charging-feed.js";
+import { components } from "./helpers/components.js";
 import { sealFailures } from "./helpers/seal.js";
 import { byReadingId, fullAndStatus } from "./helpers/status-only.js";
 
 const FETCHED = "2026-10-06T00:05:00Z";
 
+const digitrafficPayloads = () => ({
+  main: [ocpiFixture("digitraffic-locations.json")],
+  status: [ocpiFixture("digitraffic-statuses.json")],
+  tariffs: [ocpiFixture("digitraffic-tariffs.json")],
+});
+
 function parse(): ParseOutput {
   const out = chargingDomain.formats["digitraffic"]!.parse(
     catalogFeed("fi-digitraffic-charging"),
-    {
-      main: [ocpiFixture("digitraffic-locations.json")],
-      status: [ocpiFixture("digitraffic-statuses.json")],
-      tariffs: [ocpiFixture("digitraffic-tariffs.json")],
-    },
+    digitrafficPayloads(),
     parseContext(FETCHED),
   );
   expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
   return out;
 }
-
-type Component = { key: string; kind: string; details: Record<string, unknown> };
-const components = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) as Component[];
 
 describe("digitraffic", () => {
   test("Digitraffic: a status from the status role lands on its EVSE", () => {
@@ -70,15 +65,10 @@ describe("digitraffic", () => {
   });
 
   test("Digitraffic: the statuses alone, through the full parse's index, give the full parse's readings", () => {
-    const payloads = {
-      main: [ocpiFixture("digitraffic-locations.json")],
-      status: [ocpiFixture("digitraffic-statuses.json")],
-      tariffs: [ocpiFixture("digitraffic-tariffs.json")],
-    };
     const { full, status } = fullAndStatus(
       "digitraffic",
       catalogFeed("fi-digitraffic-charging"),
-      payloads,
+      digitrafficPayloads(),
       parseContext(FETCHED),
     );
     expect(full.observations).toHaveLength(8);

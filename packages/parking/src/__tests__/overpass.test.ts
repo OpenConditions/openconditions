@@ -4,6 +4,7 @@ import { PARKING_KINDS } from "@openconditions/model-parking";
 import { beforeEach, describe, expect, test } from "vitest";
 import { parseOverpassParking } from "../formats/overpass.js";
 import { fixture, osmParkingFeed, parseContext } from "./helpers/parking-feed.js";
+import { areas } from "./helpers/parking-output.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-05T03:43:24Z";
@@ -18,11 +19,6 @@ const osm = () => parse(fixture("overpass-parking.json"));
 
 const site = (out: ParseOutput, element: string) =>
   out.features.find((f) => f["id"] === `oc:feature:osm-parking:${element}`);
-
-const areas = (out: ParseOutput, element: string) =>
-  (
-    (site(out, element)?.["components"] ?? []) as { key: string; details: { capacity?: number } }[]
-  ).map((c) => [c.key, c.details.capacity]);
 
 const RULES = PARKING_KINDS.find((k) => k.code === "parking_site")!.linking!;
 
@@ -61,7 +57,7 @@ describe("overpass", () => {
       access: { audience: "customers", payment: ["free"] },
       details: { capacityTotal: 2 },
     });
-    expect(areas(out, "node/1336906453")).toEqual([["car:disabled", 2]]);
+    expect(areas(site(out, "node/1336906453"))).toEqual([["car:disabled", 2]]);
   });
 
   test("Overpass: a multi-storey car park keeps its tags as a site", () => {
@@ -88,7 +84,7 @@ describe("overpass", () => {
         heightLimit: { value: 2.1, unit: "m" },
       },
     });
-    expect(areas(out, "node/1725394191")).toEqual([
+    expect(areas(site(out, "node/1725394191"))).toEqual([
       ["car:disabled", 5],
       ["car:women", 20],
     ]);
@@ -135,7 +131,7 @@ describe("overpass", () => {
     );
     expect(out.features).toHaveLength(1);
     expect(site(out, "node/1")?.["details"]).toEqual({ kind: "parking_site", v: 1 });
-    expect(areas(out, "node/1")).toEqual([["car:ev_charging", undefined]]);
+    expect(areas(site(out, "node/1"))).toEqual([["car:ev_charging", undefined]]);
   });
 });
 
@@ -176,7 +172,6 @@ describe("skips", () => {
   });
 
   test("tags naming an inherited property give no layout, kerb position or supervision", () => {
-    drainSkipped(osmParkingFeed().id);
     const out = parse(
       Buffer.from(
         JSON.stringify({
@@ -211,7 +206,6 @@ describe("skips", () => {
   });
 
   test("an element that is no car park is counted as an unknown type, not dropped unseen", () => {
-    drainSkipped(osmParkingFeed().id);
     const out = parse(
       Buffer.from(
         JSON.stringify({
@@ -271,6 +265,6 @@ describe("skips", () => {
         supervision: "supervised",
       },
     });
-    expect(areas(kerb, "node/1")).toEqual([["car:family", 4]]);
+    expect(areas(site(kerb, "node/1"))).toEqual([["car:family", 4]]);
   });
 });

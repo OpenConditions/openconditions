@@ -17,6 +17,7 @@ import {
   type SiteInput,
   siteDraft,
 } from "../site.js";
+import { finite, text } from "./values.js";
 
 /** One `ParkingStation` of the Open Data Hub mobility API's flat view. */
 interface OdhStation {
@@ -88,11 +89,6 @@ const GROUPS: Readonly<Record<string, ParkingUserGroup>> = {
   _short_term: "short_term",
   _subscribers: "long_term",
 };
-
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
-
-const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
 /** The `data` array of a flat-view body. */
 function dataOf<T>(body: Buffer, role: string): T[] {

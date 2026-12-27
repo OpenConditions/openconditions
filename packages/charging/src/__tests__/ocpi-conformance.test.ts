@@ -476,11 +476,7 @@ describe("OCPI enumerations, each handled by the real decoder and mapping or lis
       test(`${version} ${name}`, ({ skip }) => {
         if (unavailable) skip(unavailable);
         const values = definitionEnum(docs.get(version)!.get(module), name);
-        // A value 2.3.0 adds is listed as unsupported only where that version defines it.
-        const unsupported = Object.fromEntries(
-          Object.entries(spec.unsupported ?? {}).filter(([v]) => values.includes(v)),
-        );
-        assertCovered(`OCPI ${version} ${name}`, values, { handled: spec.handled, unsupported });
+        assertCovered(`OCPI ${version} ${name}`, values, spec);
       });
     }
   }

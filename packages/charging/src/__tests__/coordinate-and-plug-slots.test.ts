@@ -1,24 +1,16 @@
 import { drainSkipped, type FeedPayloads } from "@openconditions/ingest-framework";
 import { expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
-import { catalogFeed, parseContext } from "./helpers/charging-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { chargingParser } from "./helpers/charging-parser.js";
 
 const json = (value: unknown) => [Buffer.from(JSON.stringify(value))];
-function parse(id: string, payloads: FeedPayloads) {
-  const feed = catalogFeed(id);
+function parse(format: string, id: string, payloads: FeedPayloads) {
   drainSkipped(id);
-  const out = chargingDomain.formats[feed.format]!.parse(
-    feed,
-    payloads,
-    parseContext("2026-10-06T06:00:00Z"),
-  );
-  expect(sealFailures(out.features)).toEqual([]);
+  const out = chargingParser(format, id, "2026-10-06T06:00:00Z")(payloads);
   return { sites: out.features, skipped: drainSkipped(id) };
 }
 
 test("EIPA falls back past missing pool and station ordinates without inventing point positions", () => {
-  const { sites, skipped } = parse("pl-eipa-charging", {
+  const { sites, skipped } = parse("eipa", "pl-eipa-charging", {
     pools: json([{ id: 1, latitude: null, longitude: 16 }]),
     stations: json([
       { pool_id: 1, id: 2, type: "E", latitude: 50, longitude: " " },
@@ -44,13 +36,13 @@ test("EVRoam rejects a blank ordinate before deriving the site ID and keeps a re
     [175, " "],
     [0, 52],
   ].map((coordinates) => ({ properties: { name: "A" }, geometry: { type: "Point", coordinates } }));
-  const { sites, skipped } = parse("nz-nzta-charging", { main: json({ features }) });
+  const { sites, skipped } = parse("evroam", "nz-nzta-charging", { main: json({ features }) });
   expect(sites).toMatchObject([{ id: "oc:feature:nz-nzta-charging:52,0,a" }]);
   expect(skipped).toEqual({ no_geometry: 1 });
 });
 
 test("TDX requires both ordinates and accepts a zero latitude", () => {
-  const { sites, skipped } = parse("tw-tdx-charging", {
+  const { sites, skipped } = parse("tdx", "tw-tdx-charging", {
     sites: json(
       [null, 0].map((PositionLat, i) => ({ StationID: String(i), PositionLat, PositionLon: 121 })),
     ),
@@ -59,7 +51,7 @@ test("TDX requires both ordinates and accepts a zero latitude", () => {
   expect(skipped).toEqual({ no_geometry: 1 });
 });
 
-const oicp = (...records: unknown[]) => parse("ch-bfe-charging", { main: json(records) });
+const oicp = (...records: unknown[]) => parse("oicp", "ch-bfe-charging", { main: json(records) });
 const charger = { EvseID: "DE*ABC*E1", GeoCoordinates: { Google: "52.1 13" } };
 test("OICP checks both decimal and Google coordinates, including the entrance", () => {
   const { sites, skipped } = oicp(

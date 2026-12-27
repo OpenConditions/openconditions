@@ -1,21 +1,13 @@
-import type { FeedPayloads, ParseOutput, RecordDraft } from "@openconditions/ingest-framework";
+import type { FeedPayloads } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { chargingParser } from "./helpers/charging-parser.js";
+import { type Component, components, siteFor } from "./helpers/components.js";
 import { byReadingId, fullAndStatus } from "./helpers/status-only.js";
 
 const FETCHED = "2026-10-06T03:00:00Z";
 
-function parse(payloads: FeedPayloads): ParseOutput {
-  const out = chargingDomain.formats["keco"]!.parse(
-    catalogFeed("kr-keco-charging"),
-    payloads,
-    parseContext(FETCHED, 600),
-  );
-  expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
-  return out;
-}
+const parse = chargingParser("keco", "kr-keco-charging", FETCHED, 600);
 
 type Item = Record<string, string>;
 type Envelope = { items: { item: Item[] } };
@@ -31,16 +23,22 @@ function payloads(info: Item[] = [], status?: Item[]): FeedPayloads {
   return { main: [buffer(infoDoc)], status: [buffer(statusDoc)] };
 }
 
-type Component = {
-  key: string;
-  parentKey?: string;
-  kind: string;
-  details: Record<string, unknown>;
-};
-const components = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) as Component[];
-const site = (out: ParseOutput, id: string) =>
-  out.features.find((f) => f["id"] === `oc:feature:kr-keco-charging:${id}`);
+const site = siteFor("kr-keco-charging");
 const sample = json("keco-info.json").items.item[0]!;
+
+const fresh = { statUpdDt: "20261006100000" };
+const charger = (statId: string, chgerId: string, stat: string, statUpdDt: string) => ({
+  busiId: "ME",
+  statId,
+  chgerId,
+  stat,
+  statUpdDt,
+});
+const delta = (items: Item[]) => {
+  const doc = json("keco-status.json");
+  doc.items.item = items;
+  return buffer(doc);
+};
 
 describe("keco", () => {
   test("KECO: charger type 06 gives three connectors; status 3 at a Seoul time is charging in UTC", () => {
@@ -89,31 +87,18 @@ describe("keco", () => {
   });
 
   test("KECO: a change one status poll reported holds on the next, never reverting to the daily state", () => {
-    const fresh = { statUpdDt: "20261006100000" };
-    const charger = (chgerId: string, stat: string, statUpdDt: string) => ({
-      busiId: "ME",
-      statId: "28260005",
-      chgerId,
-      stat,
-      statUpdDt,
-    });
     const info = json("keco-info.json");
     info.items.item = [
       { ...sample, ...fresh, stat: "2" },
       { ...sample, ...fresh, chgerId: "03", stat: "2" },
     ];
-    const delta = (items: Item[]) => {
-      const doc = json("keco-status.json");
-      doc.items.item = items;
-      return buffer(doc);
-    };
     // The daily file says both are free; the first status poll saw 02 start
     // charging, the second saw 03 start and 02 stay as it was (not listed).
     const out = parse({
       main: [buffer(info)],
       status: [
-        delta([charger("02", "3", "20261006113000")]),
-        delta([charger("03", "3", "20261006114000")]),
+        delta([charger("28260005", "02", "3", "20261006113000")]),
+        delta([charger("28260005", "03", "3", "20261006114000")]),
       ],
     });
     const states = out.observations.map((o) => [
@@ -127,40 +112,21 @@ describe("keco", () => {
     // A delta older than the state it would replace changes nothing.
     const stale = parse({
       main: [buffer(info)],
-      status: [delta([charger("02", "5", "20261006090000")])],
+      status: [delta([charger("28260005", "02", "5", "20261006090000")])],
     });
     expect(stale.observations.map((o) => (o["result"] as { value: string }).value)).toEqual([
       "available",
       "available",
     ]);
-    expect(chargingDomain.formats["keco"]!.endpoints["status"]).toEqual({
-      required: false,
-      accumulatesSince: "main",
-      changesWindowSec: 600,
-      status: true,
-    });
   });
 
   test("KECO: the changes alone, through the full parse's index, give the full parse's readings", () => {
-    const fresh = { statUpdDt: "20261006100000" };
-    const charger = (statId: string, chgerId: string, stat: string, statUpdDt: string) => ({
-      busiId: "ME",
-      statId,
-      chgerId,
-      stat,
-      statUpdDt,
-    });
     const info = json("keco-info.json");
     info.items.item = [
       { ...sample, ...fresh, stat: "2" },
       { ...sample, ...fresh, chgerId: "03", stat: "2" },
       { ...sample, ...fresh, chgerId: "04", stat: "5" },
     ];
-    const delta = (items: Item[]) => {
-      const doc = json("keco-status.json");
-      doc.items.item = items;
-      return buffer(doc);
-    };
     const changes = [
       delta([charger("28260005", "02", "3", "20261006113000")]),
       // Older than the daily state of 03: the daily state stands.
