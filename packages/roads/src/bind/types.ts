@@ -10,7 +10,7 @@ import type { TravelDirection } from "./direction.js";
 import type { LngLat } from "./geo.js";
 
 /** Bumped whenever the resolver's inputs or maths change a stored binding. */
-export const RESOLVER_VERSION = "2.7.0";
+export const RESOLVER_VERSION = "2.8.0";
 
 export const BIND_DEFAULTS = {
   /** Candidate search radius around a sample, in metres. */
@@ -55,7 +55,7 @@ export interface BindInput {
   names?: string[];
   /** The record's prose, normalized, where its names were read from it (see identity.ts). */
   prose?: string;
-  /** The source's direction as text; kept for inspection, not interpreted. */
+  /** Source text. A known city pair can break an ambiguous motorway point tie. */
   direction?: string;
   /**
    * The direction of travel the location applies to (`travelDirectionOf`).

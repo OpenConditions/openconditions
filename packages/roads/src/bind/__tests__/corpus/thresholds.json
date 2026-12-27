@@ -1,6 +1,6 @@
 {
   "statusAccuracy": 0.98,
-  "segmentPrecision": 0.96,
-  "segmentRecall": 0.97,
+  "segmentPrecision": 0.98,
+  "segmentRecall": 0.98,
   "wrongDirectionRate": 0.02
 }
