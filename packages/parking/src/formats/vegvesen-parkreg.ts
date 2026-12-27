@@ -137,9 +137,12 @@ export function parseVegvesenParkreg(
     }
     const kind = v["typeParkeringsomrade"];
     const ride = v["innfartsparkering"];
-    if (!["LANGS_KJOREBANE", "AVGRENSET_OMRADE", "PARKERINGSHUS"].includes(String(kind)))
+    if (
+      typeof kind !== "string" ||
+      !["LANGS_KJOREBANE", "AVGRENSET_OMRADE", "PARKERINGSHUS"].includes(kind)
+    )
       throw new Error("parkreg: unspecified or unknown area type");
-    if (!["JA", "NEI", "IKKE_VALGT"].includes(String(ride)))
+    if (typeof ride !== "string" || !["JA", "NEI", "IKKE_VALGT"].includes(ride))
       recordSkipped(feed.id, "unknown_value");
     const input: SiteInput = {
       stationId: String(id),

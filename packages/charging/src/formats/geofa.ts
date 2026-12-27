@@ -10,6 +10,7 @@ import {
   reprojectorFor,
 } from "@openconditions/ingest-framework";
 import { zonedWallClockToInstant } from "@openconditions/model";
+import { normaliseEmi3 } from "@openconditions/ocpi";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import { type EvseInput, evseKey, siteDraft } from "../site.js";
 import { isRecord, placeAt, text } from "./raw.js";
@@ -129,7 +130,6 @@ export function parseGeofa(
   if (nonWithdrawing && new Set(systems).size > 1) throw new Error("GeoFA: mixed acquisition CRS");
   const versions = new Map<string, string[]>();
   const unique = new Map<string, Record<string, unknown>>();
-  const identity = (id: string) => id.replaceAll("*", "").toUpperCase();
   const eligible = (p: Record<string, unknown>) =>
     ["off_kode", "statuskode", "ladefacilitet_type_kode", "tilgaengelighed_type_kode"].every(
       (k, i) => p[k] === [1, 3, 1, 1][i],
@@ -179,7 +179,7 @@ export function parseGeofa(
     )
       continue;
     for (const raw of idsFor(p)) {
-      const key = identity(raw);
+      const key = normaliseEmi3(raw);
       const owners = evseOwners.get(key) ?? new Set<string>();
       owners.add(id);
       evseOwners.set(key, owners);
@@ -226,7 +226,7 @@ export function parseGeofa(
       const ids = idsFor(p);
       const distinct = [...new Set(ids)].sort();
       const count = p["antal_ladepunkter"];
-      const ambiguous = ids.some((raw) => (evseOwners.get(identity(raw))?.size ?? 0) > 1);
+      const ambiguous = ids.some((raw) => (evseOwners.get(normaliseEmi3(raw))?.size ?? 0) > 1);
       if (ambiguous && !nonWithdrawing) throw new Error("GeoFA: conflicting EVSE identity");
       const resolved =
         typeof count === "number" &&
@@ -234,7 +234,7 @@ export function parseGeofa(
         count > 0 &&
         count === ids.length &&
         distinct.length === ids.length &&
-        new Set(ids.map(identity)).size === ids.length &&
+        new Set(ids.map(normaliseEmi3)).size === ids.length &&
         !ambiguous;
       if (!resolved) recordSkipped(feed.id, "unknown_value");
       const lifecycle =

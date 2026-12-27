@@ -346,7 +346,7 @@ function unknownPricedColumns(station: Station): number {
  * The Spanish ministry's file of every station and every grade's price
  * (`EstacionesTerrestres`): decimal commas, an empty string for a grade the
  * station does not sell, and one publication time for the whole file. The
- * file lists every grade, so the station's products are complete. `Horario`
+ * product list is complete unless a priced column is unmapped. `Horario`
  * gives the opening hours and `Tipo Venta` who may buy. An address on a road
  * with a kilometre point places the station on that road, with the side of
  * it `Margen` names (`sideOf`). A biodiesel or bioethanol is the blend its
@@ -384,7 +384,8 @@ export function parseMinetur(
         recordSkipped(feed.id, position.skip);
         continue;
       }
-      recordSkipped(feed.id, "unknown_value", unknownPricedColumns(station));
+      const omitted = unknownPricedColumns(station);
+      recordSkipped(feed.id, "unknown_value", omitted);
       const priced = pricedGrades(station, feed.id);
       const sign = text(station["Rótulo"]);
       const provinceCode = text(station["IDProvincia"]);
@@ -419,7 +420,7 @@ export function parseMinetur(
         ...(road === undefined ? {} : { road }),
         ...(direction === undefined ? {} : { direction }),
         audience: audienceOf(text(station["Tipo Venta"]), feed.id),
-        productsComplete: true,
+        productsComplete: omitted === 0,
         products,
       });
       out.features.push(feature);

@@ -30,7 +30,7 @@ import {
 } from "../site.js";
 import { indexStatus, type StatusIndexDraft, statusReader, subjectsOf } from "../status.js";
 import { tariffDraft } from "../tariff.js";
-import { isRecord, placeAt, type Raw, text, unplacedReason } from "./raw.js";
+import { isRecord, placeFromText, type Raw, text, unplacedReason } from "./raw.js";
 
 const ZONE = "Europe/Warsaw";
 
@@ -310,14 +310,11 @@ export function parseEipa(
     const poolStations = stationsOf.get(poolId);
     if (poolStations === undefined || seen.has(poolId)) continue;
     seen.add(poolId);
-    const fallback = poolStations.find(
-      (s) => placeAt(Number(s["latitude"]), Number(s["longitude"])) !== undefined,
-    );
-    const point =
-      placeAt(Number(pool["latitude"]), Number(pool["longitude"])) ??
-      (fallback === undefined
-        ? undefined
-        : placeAt(Number(fallback["latitude"]), Number(fallback["longitude"])));
+    let point = placeFromText(pool["latitude"], pool["longitude"]);
+    for (const station of poolStations) {
+      if (point !== undefined) break;
+      point = placeFromText(station["latitude"], station["longitude"]);
+    }
     if (point === undefined) {
       const written = [pool, ...poolStations].some(
         (row) => unplacedReason(row["latitude"], row["longitude"]) === "malformed",
@@ -336,7 +333,7 @@ export function parseEipa(
     const evses: EvseInput[] = [];
     const tariffs = new Map<string, OcpiTariff>();
     for (const station of poolStations) {
-      const stationPoint = placeAt(Number(station["latitude"]), Number(station["longitude"]));
+      const stationPoint = placeFromText(station["latitude"], station["longitude"]);
       const stationImages = imagesOf(station, "equipment");
       for (const p of pointsOf.get(idOf(station["id"]) ?? "") ?? []) {
         const pointId = idOf(p["id"]);

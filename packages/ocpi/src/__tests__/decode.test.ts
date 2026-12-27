@@ -169,14 +169,33 @@ describe("normaliseLocation", () => {
 });
 
 describe("connector power", () => {
-  const power = (c: Record<string, unknown>): number | undefined =>
-    connectorPowerKw(
-      normaliseLocation({
-        id: "1",
-        coordinates: { latitude: 1, longitude: 2 },
-        evses: [{ uid: "e", connectors: [{ id: "1", standard: "X", ...c }] }],
-      }).evses[0]?.connectors[0] as never,
-    );
+  const connector = (c: Record<string, unknown>) =>
+    normaliseLocation({
+      id: "1",
+      coordinates: { latitude: 1, longitude: 2 },
+      evses: [{ uid: "e", connectors: [{ id: "1", standard: "X", ...c }] }],
+    }).evses[0]!.connectors[0]!;
+  const power = (c: Record<string, unknown>) => connectorPowerKw(connector(c));
+
+  test("three-phase fallback accepts the adapter's casing and preserves published power", () => {
+    const c = connector({ power_type: "ac_3_phase", max_voltage: 230, max_amperage: 16 });
+    expect(c.power_type).toBe("ac_3_phase");
+    expect(connectorPowerKw(c)).toBe(11.04);
+    expect(connectorPowerKw({ ...c, max_electric_power: 7000 })).toBe(7);
+  });
+
+  test("overflowing watt strings and kW conversions are absent before computing fallback power", () => {
+    for (const value of ["9".repeat(310), `${"9".repeat(308)} kW`]) {
+      const c = connector({ max_electric_power: value, max_voltage: 230, max_amperage: 16 });
+      expect(c).not.toHaveProperty("max_electric_power");
+      expect(connectorPowerKw(c)).toBe(3.68);
+    }
+  });
+
+  test("the calculator omits nonfinite supplied and derived power", () => {
+    expect(connectorPowerKw({ id: "1", max_electric_power: Infinity })).toBeUndefined();
+    expect(power({ max_voltage: Number.MAX_VALUE, max_amperage: 2 })).toBeUndefined();
+  });
 
   test("watts become kilowatts", () => {
     expect(power({ max_electric_power: 22000 })).toBe(22);

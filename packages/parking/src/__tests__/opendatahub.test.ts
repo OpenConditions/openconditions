@@ -250,6 +250,25 @@ describe("opendatahub skips", () => {
     expect(drainSkipped(opendatahubFeed().id)).toEqual({ no_geometry: 1, malformed: 1 });
   });
 
+  test("future counts cannot displace current counts or create readings", () => {
+    const out = parse(
+      [fixture("opendatahub-it-stations.json")],
+      [
+        json({
+          data: [
+            measurement("BZ-001", 5),
+            measurement("BZ-001", 4, "2099-01-01T00:00:00Z"),
+            measurement("MR-014", 3, "2026-05-23T12:00:01Z"),
+            measurement("BR-007", 2, FETCHED),
+          ],
+        }),
+      ],
+    );
+    expect(readings(out, "BZ-001")).toEqual([["parking.available", 5, "2026-05-23T11:50:00Z"]]);
+    expect(readings(out, "MR-014")).toEqual([]);
+    expect(readings(out, "BR-007")).toEqual([["parking.available", 2, FETCHED]]);
+  });
+
   test("Open Data Hub: current measurements of a station the table lacks have no site", () => {
     const out = parse(
       [

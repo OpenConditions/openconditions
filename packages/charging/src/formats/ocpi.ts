@@ -41,14 +41,16 @@ import { colocateSites } from "../colocate.js";
 import { ocpiEnergyMix } from "../energy-mix.js";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import { osmOpeningHours } from "../hours.js";
-import { languageOf, own, type Upstream } from "../records.js";
+import { languageOf, own, reserveKey, type Upstream } from "../records.js";
 import {
   type BayInput,
   type BayPosition,
+  bayKey,
   type ConnectorInput,
   type EvseInput,
   type EvseStatus,
   emi3Of,
+  evseKey,
   type ImageCategory,
   type ImageInput,
   instantIn,
@@ -346,6 +348,23 @@ const zonedTariff = (tariff: OcpiTariff, zone: string): OcpiTariff => {
 };
 
 /**
+ * Keep literal UIDs first, then assign escaped UIDs in a stable order. Bays
+ * share the namespace. Status and tariff lookups still use the raw UIDs.
+ */
+function pointKeys(evses: readonly OcpiEvse[], parking: OcpiLocation["parking_places"]) {
+  const reserved = new Set((parking ?? []).map((p) => bayKey(p.id)));
+  const uids = new Set(evses.map((e) => e.uid));
+  const collisions: string[] = [];
+  for (const uid of [...uids].sort()) {
+    const key = evseKey(uid);
+    if (reserved.has(key) || (uid !== key && uids.has(key))) collisions.push(uid);
+    else reserved.add(key);
+  }
+  // An escaped UID can itself occupy a suffix. Reserve all originals first.
+  return new Map(collisions.map((uid) => [uid, reserveKey(reserved, evseKey(uid))]));
+}
+
+/**
  * OCPI locations as charging sites: an EVSE per charge point (removed ones
  * left out, and a location whose points are all removed with them), its
  * connectors below it, the site's tariffs as offers its connectors name, and
@@ -389,6 +408,7 @@ export function mapOcpi(
     const upstream =
       loc.source === undefined ? undefined : upstreamOf(loc.source, input.sources, loc.original_id);
     const evses: (OcpiEvse & { state?: EvseState })[] = [];
+    const keys = pointKeys(loc.evses, loc.parking_places);
     for (const evse of loc.evses) {
       const own = ownState(evse);
       if (own !== undefined && !knownState(own.status)) unread();
@@ -400,7 +420,7 @@ export function mapOcpi(
       const read = own !== undefined && readable(own, zone, ctx.fetchedAt) ? own : undefined;
       indexStatus(index, evse.uid, {
         stationId,
-        evseKey: evse.uid,
+        evseKey: keys.get(evse.uid) ?? evse.uid,
         point,
         timeZone: zone,
         ...(upstream === undefined ? {} : { upstream: structuredClone(upstream) }),
@@ -448,7 +468,7 @@ export function mapOcpi(
       const images = imagesOf(evse.images, unread);
       const directions = displayTexts(evse.directions);
       return {
-        key: evse.uid,
+        key: keys.get(evse.uid) ?? evse.uid,
         ...(emi3Of(evse.evse_id) === undefined ? {} : { evseId: evse.evse_id }),
         ...(evse.uid === evse.evse_id ? {} : { uid: evse.uid }),
         ...(evse.state?.status.toUpperCase() === "PLANNED"

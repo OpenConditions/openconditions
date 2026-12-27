@@ -113,6 +113,10 @@ function updateTime(value: unknown): string | undefined {
     return at === null ? undefined : utcInstant(at);
   }
   if (!OFFSET.test(time)) return undefined;
+  // Check the civil date before applying an offset that can change the UTC day.
+  const day = time.slice(0, 10);
+  const date = new Date(day);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== day) return undefined;
   const ms = Date.parse(time);
   return Number.isFinite(ms) ? utcInstant(new Date(ms)) : undefined;
 }
@@ -218,11 +222,11 @@ function roadClassOf(station: Station, feedId: string): "motorway" | undefined {
  * France's instant fuel-price flux (`prix-des-carburants-en-france-flux-instantane-v2`
  * on data.economie.gouv.fr): every station with each grade's price and its own
  * update time, its ruptures, hours, services and whether it is on a
- * motorway. The flux covers the six grades the ministry tracks, so a
- * station's products are complete: a grade with neither a price nor a
- * temporary rupture is one it does not sell, and so is a grade under a
- * definitive rupture. Natural gas, which the flux does not price, is a
- * product when the service list names it.
+ * motorway. The product list is complete unless an available grade is
+ * unmapped. A definitive rupture means the station no longer sells that
+ * grade. For the other grades, a price, temporary rupture or availability
+ * listing indicates a sale. The service list identifies natural gas, which
+ * the flux does not price.
  */
 export function parsePrixCarburants(
   feed: FuelFeed,
@@ -239,7 +243,7 @@ export function parsePrixCarburants(
         (typeof station["id"] === "number" || typeof station["id"] === "string")
           ? String(station["id"])
           : undefined;
-      if (stationId === undefined) {
+      if (!stationId?.trim()) {
         recordSkipped(feed.id, "malformed");
         continue;
       }
@@ -251,9 +255,12 @@ export function parsePrixCarburants(
       }
       const available = names(station["carburants_disponibles"]);
       const unavailable = names(station["carburants_indisponibles"]);
-      // A grade the lists name that the ministry did not track before is lost to the station.
+      // An unknown name in the unavailable list alone is no evidence of a sale.
+      let productsComplete = true;
       for (const name of new Set([...available, ...unavailable])) {
-        if (!GRADE_NAMES.has(name)) recordSkipped(feed.id, "unknown_value");
+        if (GRADE_NAMES.has(name)) continue;
+        recordSkipped(feed.id, "unknown_value");
+        if (available.has(name)) productsComplete = false;
       }
       const products: {
         grade: FuelGrade;
@@ -311,7 +318,7 @@ export function parsePrixCarburants(
         ...(services.cardTerminal ? { payment: ["credit_card", "debit_card"] as const } : {}),
         amenities: services.amenities,
         ...(services.truckSuitable ? { truckSuitable: true } : {}),
-        productsComplete: true,
+        productsComplete,
         products: [...products.map(({ grade }) => grade), ...listedGrades].map((grade) => ({
           key: grade,
           grade,

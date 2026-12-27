@@ -26,7 +26,6 @@ import {
   type ParseOutput,
   type RecordDraft,
 } from "@openconditions/ingest-framework";
-import { DATEX2_V2_FACILITIES } from "@openconditions/model-parking";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { parseDatex2 } from "../formats/datex2.js";
 import { parseDatex2Light } from "../formats/datex2-light.js";
@@ -208,6 +207,21 @@ const VEHICLES_UNSUPPORTED = {
   withOddNumberedRegistrationPlates: "a plate rule, not a vehicle",
   other: OTHER,
 };
+const VEHICLES_V3_UNSUPPORTED = {
+  ...VEHICLES_UNSUPPORTED,
+  articulatedBus: NO_BAY,
+  articulatedTrolleyBus: NO_BAY,
+  heavyDutyTransporter: NO_BAY,
+  heavyVehicle: NO_BAY,
+  lightCommercialVehicle: NO_BAY,
+  largeGoodsVehicle: NO_BAY,
+  lightCommercialVehicleWithTrailer: NO_BAY,
+  longHeavyLorry: NO_BAY,
+  metro: NO_BAY,
+  trolleyBus: NO_BAY,
+  unknown: UNKNOWN,
+  _extended: EXTENDED,
+};
 const VEHICLES2_UNSUPPORTED = {
   lightGoodsVehicleWithTrailer: "a van with a trailer fits neither a car bay nor is it a lorry",
   unknown: UNKNOWN,
@@ -229,6 +243,101 @@ const USERS: Record<string, string> = {
   hotelGuests: "customers",
 };
 const NO_GROUP = "no area of its own in the model";
+
+const USERS_UNSUPPORTED = {
+  subscribers: NO_GROUP,
+  reservationHolders: NO_GROUP,
+  seasonTicketHolders: NO_GROUP,
+  hearingImpaired: NO_GROUP,
+  visuallyImpaired: NO_GROUP,
+  elderlyUsers: NO_GROUP,
+  men: NO_GROUP,
+  pregnantWomen: NO_GROUP,
+  pensioners: NO_GROUP,
+  students: NO_GROUP,
+  staff: NO_GROUP,
+  employees: NO_GROUP,
+  visitors: NO_GROUP,
+  members: NO_GROUP,
+  overnightParker: NO_GROUP,
+  sportEventAwaySupporters: NO_GROUP,
+  sportEventHomeSupporters: NO_GROUP,
+  commuters: NO_GROUP,
+  parkAndRideUsers: NO_GROUP,
+  parkAndWalkUser: NO_GROUP,
+  parkAndCycleUser: NO_GROUP,
+  other: OTHER,
+  unknown: UNKNOWN,
+};
+
+const EQUIPMENT: Record<string, string> = {
+  toilet: "toilets",
+  shower: "shower",
+  informationPoint: "information_point",
+  informatonStele: "information_point",
+  internetTerminal: "internet_terminal",
+  internetWireless: "wifi",
+  payDesk: "payment_machine",
+  paymentMachine: "payment_machine",
+  cashMachine: "cash_machine",
+  vendingMachine: "vending_machine",
+  safeDeposit: "safe_deposit",
+  luggageLocker: "luggage_locker",
+  publicPhone: "public_phone",
+  publicCoinPhone: "public_phone",
+  publicCardPhone: "public_phone",
+  elevator: "elevator",
+  picnicFacilities: "picnic_facilities",
+  dumpingStation: "dumping_station",
+  freshWater: "fresh_water",
+  wasteDisposal: "waste_disposal",
+  refuseBin: "refuse_bin",
+  playground: "playground",
+  electricChargingStation: "charging_station",
+  bikeParking: "bike_parking",
+  tollTerminal: "toll_terminal",
+  defibrillator: "defibrillator",
+  firstAidEquipment: "first_aid",
+  fireExtingiusher: "fire_extinguisher",
+  fireHydrant: "fire_hydrant",
+};
+const SERVICES: Record<string, string> = {
+  hotel: "hotel",
+  motel: "motel",
+  overnightAccommodation: "overnight_accommodation",
+  shop: "shop",
+  kiosk: "kiosk",
+  foodShopping: "food_shopping",
+  cafe: "cafe",
+  restaurant: "restaurant",
+  restaurantSelfService: "self_service_restaurant",
+  motorwayRestaurant: "motorway_restaurant",
+  motorwayRestaurantSmall: "motorway_restaurant",
+  sparePartsShopping: "spare_parts_shop",
+  petrolStation: "petrol_station",
+  vehicleMaintenance: "vehicle_maintenance",
+  tyreRepair: "tyre_repair",
+  truckRepair: "truck_repair",
+  truckWash: "truck_wash",
+  carWash: "car_wash",
+  pharmacy: "pharmacy",
+  medicalFacility: "medical_facility",
+  police: "police",
+  touristInformation: "tourist_information",
+  bikeSharing: "bike_sharing",
+  docstop: "docstop",
+  laundry: "laundry",
+  leisureActivities: "leisure",
+};
+const SERVICES_UNSUPPORTED = { unknown: UNKNOWN, other: OTHER };
+const EQUIPMENT_UNSUPPORTED = {
+  ...SERVICES_UNSUPPORTED,
+  faxMachineOrService: "office service",
+  copyMachineOrService: "office service",
+  fireHose: "part of the building",
+  iceFreeScaffold: "no corresponding amenity",
+  none: "no equipment offered",
+};
 
 const SITE_STATUSES: Record<string, string> = {
   spacesAvailable: "spaces_available",
@@ -573,29 +682,18 @@ describe("DATEX II parking through the parking parser", () => {
           version,
           `<parkingEquipmentOrServiceFacility equipmentOrServiceFacilityIndex="1"><parkingEquipmentOrServiceFacility xsi:type="${element === "equipmentType" ? "Equipment" : "ServiceFacility"}"><${element}>${v}</${element}></parkingEquipmentOrServiceFacility></parkingEquipmentOrServiceFacility>`,
         );
-      for (const [element, name] of [
-        ["equipmentType", "EquipmentTypeEnum"],
-        ["serviceFacilityType", "ServiceFacilityTypeEnum"],
+      for (const [element, name, expected, excluded] of [
+        ["equipmentType", "EquipmentTypeEnum", EQUIPMENT, EQUIPMENT_UNSUPPORTED],
+        ["serviceFacilityType", "ServiceFacilityTypeEnum", SERVICES, SERVICES_UNSUPPORTED],
       ] as const) {
-        const mapped = (v: string) => DATEX2_V2_FACILITIES[`${element}:${v}`];
-        const values_ = values(version, name);
-        assertCovered(name, values_, {
-          handled: (v) =>
-            typeof mapped(v) === "string" &&
-            same(site(parse(facility(element, v)))?.["amenities"], [mapped(v)]),
-          unsupported: withExtended(
-            version,
-            Object.fromEntries(
-              values_
-                .filter((v) => v !== "_extended" && mapped(v) === null)
-                .map((v) => [
-                  v,
-                  v === "unknown" || v === "other" || v === "none"
-                    ? "says nothing is offered, or not what"
-                    : "an office service or part of the building, no amenity a visitor looks for",
-                ]),
-            ),
-          ),
+        const unsupported = withExtended(version, excluded);
+        assertCovered(name, values(version, name), {
+          handled: (v) => {
+            const feature = site(parse(facility(element, v)));
+            if (Object.hasOwn(unsupported, v)) expect(feature, v).not.toHaveProperty("amenities");
+            return expected[v] !== undefined && same(feature?.["amenities"], [expected[v]]);
+          },
+          unsupported,
         });
       }
     });
@@ -620,18 +718,7 @@ describe("DATEX II parking through the parking parser", () => {
             ),
             [`${VEHICLES[v]}:any`],
           ),
-        unsupported: Object.fromEntries(
-          vehicleTypes
-            .filter((v) => VEHICLES[v] === undefined)
-            .map((v) => [
-              v,
-              v === "_extended"
-                ? EXTENDED
-                : v === "unknown"
-                  ? UNKNOWN
-                  : ((VEHICLES_UNSUPPORTED as Record<string, string>)[v] ?? NO_BAY),
-            ]),
-        ),
+        unsupported: version === "v2.3" ? VEHICLES_UNSUPPORTED : VEHICLES_V3_UNSUPPORTED,
       });
       if (version !== "v2.3") return;
       assertCovered("VehicleType2Enum", values(version, "VehicleType2Enum"), {
@@ -657,11 +744,7 @@ describe("DATEX II parking through the parking parser", () => {
             areaKeys(parse(table(version, group(`<applicableForUser>${v}</applicableForUser>`)))),
             [`any:${USERS[v]}`],
           ),
-        unsupported: Object.fromEntries(
-          users
-            .filter((v) => USERS[v] === undefined)
-            .map((v) => [v, v === "_extended" ? EXTENDED : v === "unknown" ? UNKNOWN : NO_GROUP]),
-        ),
+        unsupported: withExtended(version, USERS_UNSUPPORTED),
       });
     });
 

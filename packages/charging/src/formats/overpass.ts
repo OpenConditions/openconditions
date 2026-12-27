@@ -215,7 +215,11 @@ function evsesOf(tags: Record<string, string>, unknown: () => void): EvseInput[]
     // Several counts each with its own output are groups of points; else one group of all.
     const groups =
       counts.length > 1 && counts.length === outputs.length
-        ? counts.map((c, i) => ({ count: Number(c), power: outputs[i], suffix: `-${i + 1}` }))
+        ? counts.map((c, i) => ({
+            count: /^\d+$/.test(c) ? Number(c) : undefined,
+            power: outputs[i],
+            suffix: `-${i + 1}`,
+          }))
         : [
             {
               count: counts.every((c) => /^\d+$/.test(c))
@@ -226,6 +230,7 @@ function evsesOf(tags: Record<string, string>, unknown: () => void): EvseInput[]
             },
           ];
     for (const { count, power, suffix } of groups) {
+      if (count === 0) continue;
       const connector: ConnectorInput = {
         id: "1",
         standard: socket.standard,

@@ -1,7 +1,15 @@
 import { fuzzTimeout } from "@openconditions/conformance";
-import { describe, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { fixture } from "./helpers/charging-feed.js";
-import { distinct, fuzzJson, json, parseFeed, parseProblems, providerIds } from "./helpers/fuzz.js";
+import {
+  distinct,
+  fuzzJson,
+  json,
+  type Parsed,
+  parseFeed,
+  parseProblems,
+  providerIds,
+} from "./helpers/fuzz.js";
 
 /**
  * Random documents of the charging formats that publish no machine-readable
@@ -19,6 +27,27 @@ const read = (name: string) => JSON.parse(fixture(name).toString("utf8")) as Rec
 const inRecords = (list: string) => (path: Path) => path[0] === list && path.length > 2;
 const records = (doc: Rec, list: string) =>
   Array.isArray(doc[list]) ? (doc[list] as unknown[]) : [];
+
+// Keep the full mutation space, including malformed inputs that produce no sites.
+// A second pass leaves the first eligible record intact while mutating its neighbours.
+async function fuzzSites(
+  doc: Rec,
+  { list, runs, sites, firstId }: { list: string; runs: number; sites: number; firstId: string },
+  parse: (doc: unknown) => Parsed,
+) {
+  const baseline = parse(doc);
+  expect(parseProblems(baseline)).toEqual([]);
+  expect(baseline.out.features).toHaveLength(sites);
+  const within = inRecords(list);
+  await fuzzJson(doc, { within, runs }, (mutated) => parseProblems(parse(mutated)));
+  await fuzzJson(doc, { within: (path) => within(path) && path[1] !== 0, runs: 25 }, (mutated) => {
+    const parsed = parse(mutated);
+    const problems = parseProblems(parsed);
+    if (!parsed.out.features.some((f) => f["id"] === firstId))
+      problems.push(`lost unchanged site ${firstId}`);
+    return problems;
+  });
+}
 
 describe("charging formats without a schema", () => {
   test(
@@ -62,10 +91,15 @@ describe("charging formats without a schema", () => {
   test(
     "OpenStreetMap's charging stations from Overpass",
     async () => {
-      await fuzzJson(
+      await fuzzSites(
         read("overpass-charging.json"),
-        { within: inRecords("elements"), runs: 150 },
-        (doc) => parseProblems(parseFeed("osm-charging", { main: [json(doc)] })),
+        {
+          list: "elements",
+          runs: 150,
+          sites: 12,
+          firstId: "oc:feature:osm-charging:node/3194635651",
+        },
+        (doc) => parseFeed("osm-charging", { main: [json(doc)] }),
       );
     },
     fuzzTimeout(5_000),
@@ -74,8 +108,10 @@ describe("charging formats without a schema", () => {
   test(
     "LTA's charging points",
     async () => {
-      await fuzzJson(read("lta-batch.json"), { within: inRecords("value"), runs: 100 }, (doc) =>
-        parseProblems(parseFeed("sg-lta-charging", { main: [json(doc)] })),
+      await fuzzSites(
+        read("lta-batch.json"),
+        { list: "value", runs: 100, sites: 2, firstId: "oc:feature:sg-lta-charging:123456123456" },
+        (doc) => parseFeed("sg-lta-charging", { main: [json(doc)] }),
       );
     },
     fuzzTimeout(5_000),
@@ -84,8 +120,15 @@ describe("charging formats without a schema", () => {
   test(
     "NZTA's EVRoam sites",
     async () => {
-      await fuzzJson(read("evroam.geojson"), { within: inRecords("features"), runs: 100 }, (doc) =>
-        parseProblems(parseFeed("nz-nzta-charging", { main: [json(doc)] })),
+      await fuzzSites(
+        read("evroam.geojson"),
+        {
+          list: "features",
+          runs: 100,
+          sites: 6,
+          firstId: "oc:feature:nz-nzta-charging:-36.9649,174.9126,ormiston-town-centre",
+        },
+        (doc) => parseFeed("nz-nzta-charging", { main: [json(doc)] }),
       );
     },
     fuzzTimeout(5_000),
@@ -95,10 +138,15 @@ describe("charging formats without a schema", () => {
     "TDX's stations, rates and live status",
     async () => {
       const rest = { tariffs: [fixture("tdx-rate.json")], status: [fixture("tdx-live.json")] };
-      await fuzzJson(
+      await fuzzSites(
         read("tdx-station.json"),
-        { within: inRecords("Stations"), runs: 100 },
-        (doc) => parseProblems(parseFeed("tw-tdx-charging", { sites: [json(doc)], ...rest })),
+        {
+          list: "Stations",
+          runs: 100,
+          sites: 4,
+          firstId: "oc:feature:tw-tdx-charging:33029464-STP6360001",
+        },
+        (doc) => parseFeed("tw-tdx-charging", { sites: [json(doc)], ...rest }),
       );
     },
     fuzzTimeout(5_000),

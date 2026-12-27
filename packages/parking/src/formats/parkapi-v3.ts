@@ -792,10 +792,17 @@ export function parseParkApiV3(
       unreadValues(site) +
         bays.reduce((n, { spot }) => n + unreadValues(spot) + Number(unreadState(spot)), 0),
     );
-    out.features.push(siteDraft(feed, input, ctx.fetchedAt));
+    // The feature includes every bay. A bay reading uses only its site and that bay.
+    const upstream = [...(input.upstream ?? [])];
+    const bayReadings = bays.flatMap((bay) => {
+      const credit = upstreamOf(feed, bay.spot, sourceOf(bay.spot)) ?? [];
+      upstream.push(...credit);
+      return spaceReadings(feed, bay, stationId, ctx, [...(input.upstream ?? []), ...credit]);
+    });
+    out.features.push(siteDraft(feed, { ...input, upstream }, ctx.fetchedAt));
     out.observations.push(
       ...readingsOf(feed, site, stationId, point, ctx, input.upstream, areas),
-      ...bays.flatMap((bay) => spaceReadings(feed, bay, stationId, ctx, input.upstream)),
+      ...bayReadings,
     );
   };
   const kept = new Set<string>();

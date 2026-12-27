@@ -56,7 +56,7 @@ const readingAt = (out: ParseOutput, stationId: string): unknown => {
 };
 
 describe("geojson", () => {
-  test("Salzburg: '207 (34%)' is 207 free at Vienna local time; 'nicht bekannt' is no reading", () => {
+  test("Salzburg: '490 (79%)' is 490 free at Vienna local time; 'nicht bekannt' is no reading", () => {
     const out = parse(salzburgFeed(), "salzburg.geojson");
     expect(out.features).toHaveLength(5);
     expect(readings(out, "22101")).toEqual({

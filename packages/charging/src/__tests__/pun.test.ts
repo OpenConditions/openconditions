@@ -122,11 +122,11 @@ it("refuses mixed generations and preserves absent connector detail without dupl
     },
   ]);
   expect(sealFailures(out.features)).toEqual([]);
-  expect(
-    ((out.features[0]?.["components"] ?? []) as { kind: string }[]).filter(
-      (c) => c.kind === "connector",
-    ),
-  ).toHaveLength(0);
+  expect(out.features).toMatchObject([
+    {
+      components: [{ kind: "evse", key: capture.punti[0].id_evse }],
+    },
+  ]);
 });
 
 it("preserves unknown representative connector tokens as diagnostics without losing an EVSE", () => {

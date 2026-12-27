@@ -334,9 +334,14 @@ describe("ocpi", () => {
       "5350",
       "120320",
     ]);
-    for (const offer of out.offers.filter((o) => String(o["id"]).includes("LT*IBG*1258"))) {
-      expect(offer["subject"]).toEqual({ class: "feature", id: site?.["id"] });
-    }
+    const moved = out.offers.filter((o) => String(o["id"]).includes("LT*IBG*1258"));
+    expect(moved.map((o) => o["id"])).toEqual([
+      "oc:offer:lt-vialietuva-charging:LT*IBG*1258:d37ff71c-0a3d-11f0-9a21-06a2d3719779",
+    ]);
+    expect(moved[0]!["subject"]).toEqual({
+      class: "feature",
+      id: "oc:feature:lt-vialietuva-charging:LT*IBG*258",
+    });
   });
 
   test("OCPDB: the status role alone, through the full parse's index, gives the full parse's readings", () => {

@@ -107,7 +107,7 @@ function parseWatts(value: unknown): number | undefined {
   if (!match) return undefined;
   const amount = Number(match[1]?.replace(",", "."));
   const watts = match[2]?.toLowerCase() === "kw" ? amount * 1000 : amount;
-  return watts > 0 ? watts : undefined;
+  return Number.isFinite(watts) && watts > 0 ? watts : undefined;
 }
 
 /**
@@ -116,11 +116,11 @@ function parseWatts(value: unknown): number | undefined {
  * `AC_3_PHASE`, otherwise 1), else undefined.
  */
 export function connectorPowerKw(connector: OcpiConnector): number | undefined {
-  const kw = (watts: number): number => Math.round(watts) / 1000;
+  const kw = (watts: number) => (Number.isFinite(watts) ? Math.round(watts) / 1000 : undefined);
   if (connector.max_electric_power !== undefined) return kw(connector.max_electric_power);
   const { max_voltage: volts, max_amperage: amps } = connector;
   if (volts === undefined || amps === undefined || volts <= 0 || amps <= 0) return undefined;
-  const phases = connector.power_type === "AC_3_PHASE" ? 3 : 1;
+  const phases = connector.power_type?.toUpperCase() === "AC_3_PHASE" ? 3 : 1;
   return kw(volts * amps * phases);
 }
 

@@ -225,6 +225,8 @@ function degreesOf(value: unknown): number | undefined {
   return m[1] === "-" ? -degrees : degrees;
 }
 
+const googlePair = (value: string) => value.split(value.includes(",") ? "," : /\s+/);
+
 /**
  * A position from any of OICP's three coordinate formats; `[lon, lat]`.
  * `Google` is `{ Coordinates: "lat lon" }`, which the Swiss federal file
@@ -239,12 +241,12 @@ function pointOf(geo: unknown): [number, number] | undefined {
   const decimal = field(geo, "DecimalDegree");
   const dms = field(geo, "DegreeMinuteSeconds");
   if (google !== undefined) {
-    const [a, b] = google.split(/[\s,]+/).map(Number);
-    lat = a;
-    lon = b;
+    const [a, b] = googlePair(google);
+    lat = Number(text(a));
+    lon = Number(text(b));
   } else if (isRecord(decimal)) {
-    lat = Number(field(decimal, "Latitude"));
-    lon = Number(field(decimal, "Longitude"));
+    lat = Number(textOf(decimal, "Latitude"));
+    lon = Number(textOf(decimal, "Longitude"));
   } else if (isRecord(dms)) {
     lat = degreesOf(field(dms, "Latitude"));
     lon = degreesOf(field(dms, "Longitude"));
@@ -261,7 +263,7 @@ function unplacedOf(geo: unknown): "no_geometry" | "malformed" {
   const googleField = field(geo, "Google");
   const google = text(isRecord(googleField) ? field(googleField, "Coordinates") : googleField);
   if (google !== undefined) {
-    const [lat, lon] = google.split(/[\s,]+/);
+    const [lat, lon] = googlePair(google);
     return unplacedReason(lat, lon);
   }
   for (const format of ["DecimalDegree", "DegreeMinuteSeconds"]) {
@@ -292,9 +294,11 @@ type Unread = () => void;
  * counted.
  */
 function connectorsOf(record: Raw, unread: Unread): ConnectorInput[] {
-  const facilities = listOf(field(record, "ChargingFacilities")).filter(isRecord);
-  const plugs = strings(field(record, "Plugs"));
-  return plugs.map((plug, i) => {
+  const facilities = listOf(field(record, "ChargingFacilities"));
+  const plugs = listOf(field(record, "Plugs"));
+  return plugs.flatMap((raw, i): ConnectorInput[] => {
+    const plug = text(raw);
+    if (plug === undefined) return [];
     const facility =
       facilities.length === 1
         ? facilities[0]
@@ -317,18 +321,20 @@ function connectorsOf(record: Raw, unread: Unread): ConnectorInput[] {
       known?.standard === "IEC_60309_2_three"
         ? threePhase(amperage)
         : (known?.standard ?? "UNKNOWN");
-    return {
-      id: String(i + 1),
-      standard,
-      ...(known?.format === undefined ? {} : { format: known.format }),
-      ...(powerType !== undefined && POWER_TYPES.has(powerType)
-        ? { powerType: powerType as PowerType }
-        : {}),
-      ...(power === undefined ? {} : { maxPowerKw: power }),
-      ...(voltage === undefined ? {} : { maxVoltage: voltage }),
-      ...(amperage === undefined ? {} : { maxAmperage: amperage }),
-      ...(modes.length === 0 ? {} : { chargingModes: modes }),
-    };
+    return [
+      {
+        id: String(i + 1),
+        standard,
+        ...(known?.format === undefined ? {} : { format: known.format }),
+        ...(powerType !== undefined && POWER_TYPES.has(powerType)
+          ? { powerType: powerType as PowerType }
+          : {}),
+        ...(power === undefined ? {} : { maxPowerKw: power }),
+        ...(voltage === undefined ? {} : { maxVoltage: voltage }),
+        ...(amperage === undefined ? {} : { maxAmperage: amperage }),
+        ...(modes.length === 0 ? {} : { chargingModes: modes }),
+      },
+    ];
   });
 }
 
@@ -616,7 +622,11 @@ export function parseOicp(
             ...(operator === undefined ? {} : { operator }),
             records: [record],
           });
-        } else pool.records.push(record);
+        } else {
+          // A position can group several operators. Only attribute a shared name.
+          if (pool.operator !== operator) delete pool.operator;
+          pool.records.push(record);
+        }
         indexStatus(index, evseId, { stationId, evseKey: evseId, point: pool?.point ?? point });
       }
     }

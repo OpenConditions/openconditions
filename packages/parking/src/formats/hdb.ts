@@ -181,7 +181,6 @@ interface Lots {
 }
 
 interface Availability {
-  at?: string;
   lots: Lots[];
   /** The values left unread: lot types it does not know, an unreadable time. */
   unknownValues: number;
@@ -237,7 +236,7 @@ function availabilityOf(
           ...(at === undefined ? {} : { at }),
         });
       }
-      out.set(id, { ...((seen?.at ?? at) ? { at: seen?.at ?? at } : {}), lots, unknownValues });
+      out.set(id, { lots, unknownValues });
     }
   }
   return out;
@@ -263,7 +262,14 @@ function pointOf(carPark: HdbCarPark): [number, number] | "no_geometry" | "malfo
   const y = number(carPark.y_coord);
   if (x === undefined || y === undefined) return "malformed";
   const { lat, lon } = svy21ToWgs84(y, x);
-  if (lat < BOUNDS.minLat || lat > BOUNDS.maxLat || lon < BOUNDS.minLon || lon > BOUNDS.maxLon) {
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lon) ||
+    lat < BOUNDS.minLat ||
+    lat > BOUNDS.maxLat ||
+    lon < BOUNDS.minLon ||
+    lon > BOUNDS.maxLon
+  ) {
     return "malformed";
   }
   return [lon, lat];
@@ -273,8 +279,10 @@ function pointOf(carPark: HdbCarPark): [number, number] | "no_geometry" | "malfo
 function clock(raw: string): string | undefined {
   const [, h, m, half] = raw.match(/^(\d{1,2})(?:[.:](\d{2}))?(AM|PM)$/) ?? [];
   if (h === undefined || half === undefined) return undefined;
-  const hours = (Number(h) % 12) + (half === "PM" ? 12 : 0);
-  return hours > 23 ? undefined : `${String(hours).padStart(2, "0")}:${m ?? "00"}`;
+  const hour = Number(h);
+  if (hour < 1 || hour > 12 || Number(m ?? 0) > 59) return undefined;
+  const hours = (hour % 12) + (half === "PM" ? 12 : 0);
+  return `${String(hours).padStart(2, "0")}:${m ?? "00"}`;
 }
 
 /**
@@ -352,7 +360,9 @@ function readingsOf(
   // Only lots with a count above zero are areas, and only car lots so counted are the site's.
   const counted = live.lots.filter((l) => l.total !== undefined && l.total > 0);
   const car = counted.find((l) => l.vehicleType === "car");
-  if (car !== undefined) out.push(...occupancyDrafts(feed, reading, counts(car), ctx));
+  if (car !== undefined) {
+    out.push(...occupancyDrafts(feed, { ...reading, at: car.at ?? reading.at }, counts(car), ctx));
+  }
   for (const lots of counted) {
     const area = { vehicleType: lots.vehicleType, userGroup: "any" as const };
     const at = lots.at ?? reading.at;
@@ -418,7 +428,7 @@ export function parseHdb(
           }
           out.features.push(draft);
           if (live === undefined) return;
-          const reading = { stationId, at: live.at ?? ctx.fetchedAt, point };
+          const reading = { stationId, at: ctx.fetchedAt, point };
           out.observations.push(...readingsOf(feed, reading, live, ctx));
         },
         out,

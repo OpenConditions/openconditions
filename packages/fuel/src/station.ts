@@ -139,11 +139,13 @@ export const isObject = (value: unknown): value is Record<string, unknown> =>
 
 /**
  * A price as the decimal text a money result carries, to the tenth of a
- * cent; undefined for a number that is no price: not positive, or so large
- * that it would print in exponent form, which no money amount is written in.
+ * cent. Reject prices that round to zero, are negative, or would print in
+ * exponent form.
  */
 export function priceText(value: unknown): string | undefined {
-  return typeof value === "number" && value > 0 && value < 1e21 ? value.toFixed(3) : undefined;
+  if (typeof value !== "number" || !(value > 0 && value < 1e21)) return undefined;
+  const amount = value.toFixed(3);
+  return amount === "0.000" ? undefined : amount;
 }
 
 /** An instant in UTC at second precision, as the drafts carry it. */

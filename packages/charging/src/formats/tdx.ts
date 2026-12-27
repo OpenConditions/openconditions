@@ -26,7 +26,7 @@ import { indexStatus, type StatusIndexDraft, statusReader, subjectsOf } from "..
 import { tariffDraft } from "../tariff.js";
 import {
   isRecord,
-  placeAt,
+  placeFromText,
   positiveInteger,
   positiveNumber,
   type Raw,
@@ -123,7 +123,10 @@ const byStation = (rows: Raw[]) => {
   const map = new Map<string, Raw[]>();
   for (const row of rows) {
     const id = text(row["StationID"]);
-    if (id !== undefined) map.set(id, [...(map.get(id) ?? []), row]);
+    if (id === undefined) continue;
+    const group = map.get(id);
+    if (group === undefined) map.set(id, [row]);
+    else group.push(row);
   }
   return map;
 };
@@ -192,10 +195,13 @@ function hash(value: string): string {
  */
 function tariffOf(row: Raw, unread: () => void): OcpiTariff | undefined {
   const rates = (Array.isArray(row["Rates"]) ? row["Rates"] : [])
-    .filter(isRecord)
-    .map((rate, i) => ({ rate, order: positiveInteger(rate["RateSequence"]) ?? i }))
+    .map((rate, i) =>
+      isRecord(rate)
+        ? { element: elementOf(rate), order: positiveInteger(rate["RateSequence"]) ?? i }
+        : { element: null, order: i },
+    )
     .sort((a, b) => a.order - b.order)
-    .map(({ rate }) => elementOf(rate));
+    .map(({ element }) => element);
   for (const element of rates) if (element === null) unread();
   if (rates.length === 0 || rates.some((e) => e === null)) return undefined;
   const elements = rates as OcpiTariffElement[];
@@ -360,7 +366,7 @@ export function parseTdx(
       recordSkipped(feed.id, "malformed");
       continue;
     }
-    const point = placeAt(Number(station["PositionLat"]), Number(station["PositionLon"]));
+    const point = placeFromText(station["PositionLat"], station["PositionLon"]);
     if (point === undefined) {
       recordSkipped(feed.id, unplacedReason(station["PositionLat"], station["PositionLon"]));
       continue;
@@ -378,13 +384,18 @@ export function parseTdx(
       return powers.size === 1 ? own(CURRENTS, power) : undefined;
     };
 
-    const tariffs = new Map<string, OcpiTariff>();
+    const offered = new Set<string>();
     const tariffOfConnector = new Map<string, string>();
     for (const row of rates.get(stationId) ?? []) {
       const tariff = tariffOf(row, unread);
       const connectorId = text(row["ConnectorID"]);
       if (tariff === undefined) continue;
-      tariffs.set(tariff.id, tariff);
+      if (!offered.has(tariff.id)) {
+        const offer = tariffDraft(feed, stationId, tariff, { fetchedAt: ctx.fetchedAt, point });
+        if (offer === undefined) continue;
+        out.offers.push(offer);
+        offered.add(tariff.id);
+      }
       if (connectorId !== undefined) tariffOfConnector.set(connectorId, tariff.id);
     }
 
@@ -413,6 +424,10 @@ export function parseTdx(
       if (pointId === undefined || connectorId === undefined) continue;
       const plug = plugs.get(connectorId);
       const type = text(row["ConnectorType"]) ?? text(plug?.["Type"]);
+      const standard = standardOf(feed.id, type);
+      // Repeated rows are readings of one plug, each read once from liveRows below.
+      const ref = connectorRef(stationId, pointId, connectorId);
+      if (index.has(ref)) continue;
       const current = own(CURRENTS, text(plug?.["Power"])) ?? currentOf(type);
       const tariff = tariffOfConnector.get(connectorId);
       const kw = rating(plug?.["PowerRating"]);
@@ -424,7 +439,7 @@ export function parseTdx(
         ...(points.get(pointId) ?? []),
         {
           id: connectorId,
-          standard: standardOf(feed.id, type),
+          standard,
           ...(current === undefined ? {} : { current }),
           ...(kw === undefined ? {} : { maxPowerKw: kw }),
           ...(volts === undefined ? {} : { maxVoltage: volts }),
@@ -432,7 +447,7 @@ export function parseTdx(
           ...(tariff === undefined ? {} : { tariffIds: [tariff] }),
         },
       ]);
-      indexStatus(index, connectorRef(stationId, pointId, connectorId), {
+      indexStatus(index, ref, {
         stationId,
         evseKey: pointId,
         connectorId,
@@ -543,10 +558,6 @@ export function parseTdx(
         ctx.fetchedAt,
       ),
     );
-    for (const tariff of tariffs.values()) {
-      const offer = tariffDraft(feed, stationId, tariff, { fetchedAt: ctx.fetchedAt, point });
-      if (offer !== undefined) out.offers.push(offer);
-    }
   }
   out.statusIndex = index;
   out.observations = tdxStatusReadings(feed, liveRows, index, ctx).observations;

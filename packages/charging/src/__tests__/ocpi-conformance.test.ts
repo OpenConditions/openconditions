@@ -196,7 +196,14 @@ const COVERAGE: Readonly<Record<string, CoverageSpec & { module: string; since?:
       const out = parseOne(
         location({ evses: [evse({ uid: "E0", evse_id: "NL*ABC*E0" }), evse({ status: value })] }),
       );
-      if (value === "REMOVED") return evseNamed(out, "E1") === undefined;
+      if (value === "REMOVED") {
+        return (
+          evseNamed(out, "E0") !== undefined &&
+          readingOf(out, "E0") === "available" &&
+          evseNamed(out, "E1") === undefined &&
+          readingOf(out, "E1") === undefined
+        );
+      }
       if (value === "PLANNED") {
         return evseNamed(out, "E1")?.lifecycle === "planned" && !readingOf(out, "E1");
       }

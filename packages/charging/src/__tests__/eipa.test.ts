@@ -124,7 +124,11 @@ describe("eipa", () => {
     const refs = connectorsOf(pool, "PL*2DT*E9FX7M3CL").map((c) => c.details["tariffRefs"]);
     expect(refs).toHaveLength(7);
     expect(refs.every((r) => JSON.stringify(r) === JSON.stringify([offer["id"]]))).toBe(true);
-    expect(connectorsOf(pool, "PL*2DT*E2NDPOINT")[0]?.details["tariffRefs"]).toBeUndefined();
+    const unpriced = connectorsOf(pool, "PL*2DT*E2NDPOINT");
+    expect(unpriced).toMatchObject([
+      { key: "PL*2DT*E2NDPOINT/1.2", details: { standard: "CHADEMO", maxPowerKw: 50 } },
+    ]);
+    expect(unpriced[0]!.details).not.toHaveProperty("tariffRefs");
   });
 
   test("EIPA: every interface is a connector; a point's availability and occupancy are its status", () => {

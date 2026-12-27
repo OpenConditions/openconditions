@@ -1,6 +1,6 @@
 import { normaliseTariff } from "@openconditions/ocpi";
 import { describe, expect, test } from "vitest";
-import { type ChargingFeed, siteId } from "../site.js";
+import { type ChargingFeed, siteDraft, siteId } from "../site.js";
 import { tariffDraft, tariffOfferId, unreadableTariff } from "../tariff.js";
 import { sealFailures } from "./helpers/seal.js";
 
@@ -397,10 +397,23 @@ describe("tariffDraft", () => {
   test("long tariff ids keep their native provenance and agree with connector references", () => {
     const id = "車".repeat(200);
     const draft = offer({ id, elements: [{ price_components: [{ type: "FLAT", price: 1 }] }] });
-    expect(draft).toMatchObject({
-      id: tariffOfferId(FEED, "LOC1", id),
-      provenance: { recordId: id },
-    });
+    expect(draft).toMatchObject({ provenance: { recordId: id } });
+    const site = siteDraft(
+      FEED,
+      {
+        stationId: "LOC1",
+        point: CTX.point,
+        evses: [
+          { key: "E1", connectors: [{ id: "1", standard: "IEC_62196_T2", tariffIds: [id] }] },
+        ],
+      },
+      CTX.fetchedAt,
+    );
+    expect(sealFailures([site])).toEqual([]);
+    expect(site["components"]).toMatchObject([
+      { kind: "evse", key: "E1" },
+      { kind: "connector", parentKey: "E1", details: { tariffRefs: [draft!["id"]] } },
+    ]);
     expect(Buffer.byteLength(String(draft?.["id"]))).toBeLessThanOrEqual(512);
   });
 

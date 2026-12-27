@@ -279,7 +279,12 @@ describe("ocm", () => {
     gric!.AddressInfo["Latitude"] = 49.5;
     gric!.AddressInfo["Longitude"] = 6.0;
     gric!.UsageType = { ...gric!.UsageType, ID: 7, Title: "Public - Notice Required" };
-    const body = Buffer.from(JSON.stringify([neudorf, gric]));
+    const boundary = {
+      ...gric,
+      ID: 777,
+      AddressInfo: { ...gric!.AddressInfo, Latitude: 49.75, Longitude: 6.1 },
+    };
+    const body = Buffer.from(JSON.stringify([neudorf, gric, boundary]));
     const luxembourg: Cell = { id: "0.25/24/198", west: 6, south: 49.5, east: 6.25, north: 49.75 };
     const out = parse(luxembourg, catalogFeed("ocm-charging"), body);
     // The west and south edges are the cell's own.
@@ -288,6 +293,10 @@ describe("ocm", () => {
     const east: Cell = { id: "0.25/25/198", west: 6.25, south: 49.5, east: 6.5, north: 49.75 };
     expect(parse(east, catalogFeed("ocm-charging"), body).features.map((f) => f["id"])).toEqual([
       "oc:feature:ocm-charging:32021",
+    ]);
+    const north: Cell = { id: "0.25/24/199", west: 6, south: 49.75, east: 6.25, north: 50 };
+    expect(parse(north, catalogFeed("ocm-charging"), body).features.map((f) => f["id"])).toEqual([
+      "oc:feature:ocm-charging:777",
     ]);
   });
 });

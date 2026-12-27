@@ -228,7 +228,8 @@ function countsOf(
   bodies: readonly Buffer[],
   fetchedAt: string,
 ): Map<string, Counts> {
-  const oldest = Date.parse(fetchedAt) - MAX_AGE_MS;
+  const latest = Date.parse(fetchedAt);
+  const oldest = latest - MAX_AGE_MS;
   const out = new Map<string, Counts>();
   for (const body of bodies) {
     for (const m of dataOf<OdhMeasurement>(body, "status")) {
@@ -245,12 +246,13 @@ function countsOf(
           recordSkipped(feed.id, "malformed");
           return;
         }
-        if (Date.parse(at) < oldest) return;
+        const measuredAt = Date.parse(at);
+        if (measuredAt < oldest || measuredAt > latest) return;
         const counts = out.get(scode) ?? { groups: new Map(), measured: 0 };
         counts.measured++;
         const own = counts.groups.get(group) ?? {};
         const held = own[kind];
-        if (held === undefined || Date.parse(at) > Date.parse(held.at)) {
+        if (held === undefined || measuredAt > Date.parse(held.at)) {
           own[kind] = { value: m.mvalue, at };
         }
         counts.groups.set(group, own);

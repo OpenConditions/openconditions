@@ -279,7 +279,7 @@ function areasOf(site: LightSite): AreaInput[] {
 }
 
 function isParkAndRide(site: LightSite, stationId: string): boolean {
-  const named = [site.name, site.description, ...(site.zoneDescription ?? [])].some(
+  const named = [site.name, site.description, ...lines(site.zoneDescription)].some(
     (t) => typeof t === "string" && PARK_AND_RIDE.test(t),
   );
   return (
