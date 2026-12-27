@@ -105,7 +105,9 @@ export function createRoadConditionsProvider(
     const records: Rec[] = [];
     const capturedEvents = new Map<Rec, RoadConditionEvent>();
     const cursors = new Set<string>();
+    let without = new Set<string>();
     let cursor: string | null = null;
+    let readNextPage: boolean;
     do {
       if (cursors.size >= MAX_SITUATION_PAGES) {
         throw new Error("Incomplete situation read: page limit exceeded");
@@ -131,7 +133,15 @@ export function createRoadConditionsProvider(
       if (!Array.isArray(page.records) || (page.next !== null && typeof page.next !== "string")) {
         throw new Error("Malformed situation page");
       }
+      // Count the whole page toward the display cap, including excluded records.
+      readNextPage =
+        page.next !== null && (routing || records.length + page.records.length < DISPLAY_MAX);
+      // Exclusions can change across awaits. Capture earlier events with their original
+      // credits and skip conversion only once the final page has arrived.
+      if (!readNextPage && opts?.excludedSourceIds?.length)
+        without = new Set(opts.excludedSourceIds);
       for (const record of page.records as Rec[]) {
+        if (without.size > 0 && excluded(record, without)) continue;
         records.push(record);
         const event = situationToRoadConditionEvent(record, PROVIDER_ID);
         if (event) capturedEvents.set(record, { ...event, routingEvidence: {} });
@@ -141,8 +151,7 @@ export function createRoadConditionsProvider(
         if (cursors.has(cursor)) throw new Error("Incomplete situation read: repeated cursor");
         cursors.add(cursor);
       }
-    } while (cursor !== null && (routing || records.length < DISPLAY_MAX));
-    const without = new Set(opts?.excludedSourceIds ?? []);
+    } while (readNextPage);
     const allowed = records.filter((r) => listed(r, sources) && !excluded(r, without));
     return { records: allowed, events: allowed.flatMap((r) => capturedEvents.get(r) ?? []) };
   }

@@ -255,6 +255,38 @@ describe("road-conditions provider and the live source list", () => {
       "oc:situation:crowd:r",
     ]);
   });
+
+  it("uses the final exclusions and live list but keeps credits from the page that supplied them", async () => {
+    const live = listed("fi-digitraffic-events", "nl-parent");
+    const excludedSourceIds = ["nl-ndw-events"];
+    const attribution = { provider: "NDW", notice: "Original notice" };
+    const first = situation("a", {
+      provenance: { origin: "feed", sourceId: "nl-ndw-events", attribution },
+    });
+    const road = provider({
+      sources: live,
+      serve(url, params) {
+        if (url.endsWith("/segments/conditions.json")) {
+          return { schema_version: 2, complete: true, conditions: [] };
+        }
+        if (!params?.cursor) return { records: [first, fi, child], next: "second" };
+        excludedSourceIds[0] = "nl-parent";
+        live.update([
+          { sourceId: "nl-ndw-events", url: "https://www.ndw.nu" },
+          { sourceId: "nl-parent", url: "https://nl-parent.example" },
+        ]);
+        attribution.notice = "Replacement notice";
+        return { records: [crowd], next: null };
+      },
+    });
+    const events = await road.getEvents(BBOX, { excludedSourceIds });
+    expect(events.map((e) => e.id)).toEqual([first.id, crowd.id]);
+    expect(events[0]?.attribution.notice).toBe("Original notice");
+    expect(events[0]?.contributors).toContainEqual({
+      sourceId: "nl-ndw-events",
+      name: "Original notice",
+    });
+  });
 });
 
 describe("road-conditions provider", () => {
@@ -479,6 +511,46 @@ describe("road-conditions provider", () => {
       situation(`s${String(i).padStart(4, "0")}`),
     );
     expect(await provider({ serve: api(records) }).getEvents([4, 51, 6, 53])).toHaveLength(2000);
+  });
+
+  it("counts excluded records toward the display cap without converting the last page", async () => {
+    const records = Array.from({ length: 2000 }, (_, i) => situation(String(i)));
+    let reads = 0;
+    Object.defineProperty(records[1999], "location", {
+      get() {
+        reads++;
+        return {};
+      },
+    });
+    records.push(situation("past-cap", { provenance: { sourceId: "other" } }));
+    const road = provider({ serve: api(records) });
+    expect(await road.getEvents([4, 51, 6, 53], { excludedSourceIds: ["nl-ndw-events"] })).toEqual(
+      [],
+    );
+    expect(reads).toBe(0);
+  });
+
+  it("skips a blocked child's event and keeps evidence for an allowed duplicate ID", async () => {
+    const first = situation("a");
+    const blocked = situation("a", {
+      revision: 2,
+      provenance: { sourceId: "child", attribution: { parentSourceId: "parent" } },
+    });
+    let reads = 0;
+    Object.defineProperty(blocked, "contributors", {
+      get() {
+        reads++;
+        return [];
+      },
+    });
+    const closure = evidence(String(first.id), "a/closure");
+    const road = provider({
+      serve: api([first, blocked], { schema_version: 2, complete: true, conditions: [closure] }),
+    });
+    expect(await road.getEvents([4, 51, 6, 53], { excludedSourceIds: ["parent"] })).toMatchObject([
+      { id: first.id, routingEvidence: { "a/closure": closure.routing_evidence } },
+    ]);
+    expect(reads).toBe(0);
   });
 
   it("removes excluded sources and their catalogue children", async () => {
