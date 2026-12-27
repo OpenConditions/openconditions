@@ -1,10 +1,23 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { CatalogFeed } from "../catalog/types.js";
+import { createFetchState, fetchEndpoint } from "../fetch.js";
 import { smnLinks } from "../smn-rss.js";
+import { catalogFeed } from "./helpers/catalog-feed.js";
 
 const root = new URL("../../../hazards/src/__tests__/fixtures/smn/", import.meta.url);
 const fixture = (name: string) => readFileSync(new URL(name, root));
 const at = Date.parse("2026-11-07T15:48:00Z");
+const indexUrl = "https://ssl.smn.gob.ar/CAP/AR.php";
+
+const arFeed = (requestLimits?: CatalogFeed["requestLimits"]) =>
+  catalogFeed({
+    domain: "hazards",
+    format: "cap",
+    requestLimits,
+    endpoints: { alerts: { url: indexUrl, smnRss: "ar", cadenceSec: 180 } },
+  });
+
 describe("SMN RSS discovery", () => {
   it("validates the ordinary index and deduplicates official sibling CAP links", () => {
     const links = smnLinks(fixture("ar-rss.xml"), "ar", at);
@@ -31,15 +44,8 @@ describe("SMN RSS discovery", () => {
 });
 
 it("revalidates unversioned children even on index 304 and stages validators until acceptance", async () => {
-  const { createFetchState, fetchEndpoint } = await import("../fetch.js");
-  const { catalogFeed } = await import("./helpers/catalog-feed.js");
-  const indexUrl = "https://ssl.smn.gob.ar/CAP/AR.php";
   const childUrl = "https://ssl.smn.gob.ar/feeds/CAP/xml_generados/CAP_test.xml";
-  const feed = catalogFeed({
-    domain: "hazards",
-    format: "cap",
-    endpoints: { alerts: { url: indexUrl, smnRss: "ar", cadenceSec: 180 } },
-  });
+  const feed = arFeed();
   const index = `<rss version="2.0"><channel><lastBuildDate>Sat, 07 Nov 2026 15:48:00 GMT</lastBuildDate><copyright>Licencia CC BY 4.0</copyright><item><link>${childUrl}</link></item><item><link>${childUrl}</link></item></channel></rss>`;
   const state = createFetchState();
   const calls: { url: string; conditional: string | null }[] = [];
@@ -94,8 +100,6 @@ it("revalidates unversioned children even on index 304 and stages validators unt
 });
 
 it("returns an accounted ACP zero without requesting the sentinel HTML target", async () => {
-  const { fetchEndpoint, createFetchState } = await import("../fetch.js");
-  const { catalogFeed } = await import("./helpers/catalog-feed.js");
   const calls: string[] = [];
   const feed = catalogFeed({
     domain: "hazards",
@@ -125,17 +129,8 @@ it("returns an accounted ACP zero without requesting the sentinel HTML target", 
 });
 
 it("refuses a final child that overruns the shared deadline", async () => {
-  const { vi } = await import("vitest");
-  const { fetchEndpoint, createFetchState } = await import("../fetch.js");
-  const { catalogFeed } = await import("./helpers/catalog-feed.js");
   const state = createFetchState();
-  const feed = catalogFeed({
-    domain: "hazards",
-    format: "cap",
-    endpoints: {
-      alerts: { url: "https://ssl.smn.gob.ar/CAP/AR.php", smnRss: "ar", cadenceSec: 180 },
-    },
-  });
+  const feed = arFeed();
   let clock = at;
   const spy = vi.spyOn(Date, "now").mockImplementation(() => clock);
   const signals: (AbortSignal | null | undefined)[] = [];
@@ -167,19 +162,10 @@ it("refuses a final child that overruns the shared deadline", async () => {
 
 for (const stalled of ["index", "child", "body"] as const) {
   it(`aborts an in-flight ${stalled} at the shared deadline without accepting validators`, async () => {
-    const { vi } = await import("vitest");
-    const { fetchEndpoint, createFetchState } = await import("../fetch.js");
-    const { catalogFeed } = await import("./helpers/catalog-feed.js");
     vi.useFakeTimers();
     vi.setSystemTime(at);
     const state = createFetchState();
-    const feed = catalogFeed({
-      domain: "hazards",
-      format: "cap",
-      endpoints: {
-        alerts: { url: "https://ssl.smn.gob.ar/CAP/AR.php", smnRss: "ar", cadenceSec: 180 },
-      },
-    });
+    const feed = arFeed();
     const child = "https://ssl.smn.gob.ar/feeds/CAP/xml_generados/CAP_test.xml";
     const index = `<rss version="2.0"><channel><lastBuildDate>${new Date(at).toUTCString()}</lastBuildDate><copyright>Licencia CC BY 4.0</copyright><item><link>${child}</link></item></channel></rss>`;
     const signals: AbortSignal[] = [];
@@ -222,20 +208,10 @@ for (const stalled of ["index", "child", "body"] as const) {
 }
 
 it("cancels pacing waits and queued turns without late requests or poisoning the next poll", async () => {
-  const { vi } = await import("vitest");
-  const { fetchEndpoint, createFetchState } = await import("../fetch.js");
-  const { catalogFeed } = await import("./helpers/catalog-feed.js");
   vi.useFakeTimers();
   vi.setSystemTime(at);
   const state = createFetchState();
-  const feed = catalogFeed({
-    domain: "hazards",
-    format: "cap",
-    requestLimits: { perMinute: 1 },
-    endpoints: {
-      alerts: { url: "https://ssl.smn.gob.ar/CAP/AR.php", smnRss: "ar", cadenceSec: 180 },
-    },
-  });
+  const feed = arFeed({ perMinute: 1 });
   const links = [1, 2, 3].map((n) => `https://ssl.smn.gob.ar/feeds/CAP/xml_generados/CAP_${n}.xml`);
   const index = () =>
     `<rss version="2.0"><channel><lastBuildDate>${new Date(Date.now()).toUTCString()}</lastBuildDate><copyright>Licencia CC BY 4.0</copyright>${links.map((link) => `<item><link>${link}</link></item>`).join("")}</channel></rss>`;

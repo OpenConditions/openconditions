@@ -106,3 +106,22 @@ export function lookupField<T>(
   onUnknown?.(key);
   return undefined;
 }
+
+interface FieldFilter {
+  field: FieldRef;
+  include?: readonly (string | number)[];
+  exclude?: readonly (string | number)[];
+}
+
+export function matchesFilters(
+  fields: Record<string, unknown>,
+  filters: readonly FieldFilter[] | undefined,
+): boolean {
+  return (filters ?? []).every((f) => {
+    const value = fieldText(fields, f.field);
+    const among = (list: readonly (string | number)[]) =>
+      value !== undefined && list.some((v) => String(v) === value);
+    if (f.include !== undefined && !among(f.include)) return false;
+    return !(f.exclude !== undefined && among(f.exclude));
+  });
+}

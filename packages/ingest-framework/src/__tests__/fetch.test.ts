@@ -386,21 +386,6 @@ describe("fetchEndpoint — catalog fan-out", () => {
     ).rejects.toThrow(/ghost/);
   });
 
-  it("tolerates a failing sub-feed and returns the rest", async () => {
-    const urls = ["https://x.test/ok1", "https://x.test/bad", "https://x.test/ok2"];
-    const { feed, opts } = cataloguedFeed("tol", urls);
-    const bufs = await fetchBuffers(
-      feed,
-      okFor(
-        (u) => `body:${u}`,
-        (u) => u.endsWith("/bad"),
-      ),
-      opts,
-    );
-    expect(bufs).toHaveLength(2);
-    expect(bufs.map((b) => b.toString("utf8"))).not.toContain("body:https://x.test/bad");
-  });
-
   it("reports the partial-failure signal (failures/total) alongside the surviving buffers", async () => {
     const urls = ["https://x.test/ok1", "https://x.test/bad", "https://x.test/ok2"];
     const { feed, opts } = cataloguedFeed("tol-signal", urls);
@@ -415,7 +400,10 @@ describe("fetchEndpoint — catalog fan-out", () => {
     );
     expect(res.status).toBe("partial");
     if (res.status !== "partial") throw new Error("unreachable");
-    expect(res.buffers).toHaveLength(2);
+    expect(res.buffers.map(String).sort()).toEqual([
+      "body:https://x.test/ok1",
+      "body:https://x.test/ok2",
+    ]);
     expect(res.partitions).toEqual({ succeeded: 2, failed: 1, total: 3 });
   });
 
@@ -464,37 +452,9 @@ describe("fetchEndpoint — catalog fan-out", () => {
       validatedAtNetwork: false,
     });
   });
-
-  it("bounds concurrency to 8 in-flight fetches", async () => {
-    let inFlight = 0;
-    let maxInFlight = 0;
-    const fetchFn = (async (input: string | URL | Request) => {
-      inFlight++;
-      maxInFlight = Math.max(maxInFlight, inFlight);
-      await new Promise((r) => setTimeout(r, 5));
-      inFlight--;
-      return new Response(String(input), { status: 200 });
-    }) as unknown as typeof fetch;
-
-    const urls = Array.from({ length: 20 }, (_, i) => `https://x.test/${i}`);
-    const { feed, opts } = cataloguedFeed("conc", urls);
-    const bufs = await fetchBuffers(feed, fetchFn, opts);
-    expect(bufs).toHaveLength(20);
-    expect(maxInFlight).toBe(8);
-  });
 });
 
 describe("fetchEndpoint — static url forms (regression)", () => {
-  it("fetches a single url", async () => {
-    const feed = makeFeed("s", { url: "https://x.test/one" });
-    const bufs = await fetchBuffers(
-      feed,
-      okFor((u) => `body:${u}`),
-    );
-    expect(bufs).toHaveLength(1);
-    expect(bufs[0]!.toString("utf8")).toBe("body:https://x.test/one");
-  });
-
   it("reports complete partition coverage on the non-fanout static path", async () => {
     const feed = makeFeed("s-no-partial", { url: "https://x.test/one" });
     const res = await fetchEndpoint(
@@ -504,6 +464,7 @@ describe("fetchEndpoint — static url forms (regression)", () => {
     );
     expect(res.status).toBe("fetched");
     if (res.status !== "fetched") throw new Error("unreachable");
+    expect(res.buffers.map(String)).toEqual(["body:https://x.test/one"]);
     expect(res.partitions).toEqual({ succeeded: 1, failed: 0, total: 1 });
   });
 
@@ -579,24 +540,29 @@ describe("fetchEndpoint — static url forms (regression)", () => {
       ),
     ).rejects.toThrow(/reference/);
   });
+});
 
-  it("bounds concurrency to 8 on the static url-array path", async () => {
-    let inFlight = 0;
-    let maxInFlight = 0;
-    const fetchFn = (async (input: string | URL | Request) => {
-      inFlight++;
-      maxInFlight = Math.max(maxInFlight, inFlight);
-      await new Promise((r) => setTimeout(r, 5));
-      inFlight--;
-      return new Response(String(input), { status: 200 });
-    }) as unknown as typeof fetch;
-
-    const urls = Array.from({ length: 20 }, (_, i) => `https://x.test/${i}`);
-    const feed = makeFeed("conc-static", { urls });
-    const bufs = await fetchBuffers(feed, fetchFn);
-    expect(bufs).toHaveLength(20);
-    expect(maxInFlight).toBe(8);
-  });
+it.each([
+  { name: "catalog", create: (urls: string[]) => cataloguedFeed("conc", urls) },
+  {
+    name: "strict static",
+    create: (urls: string[]) => ({ feed: makeFeed("conc-static", { urls }), opts: {} }),
+  },
+])("bounds concurrency to 8 in-flight $name requests", async ({ create }) => {
+  const urls = Array.from({ length: 20 }, (_, i) => `https://x.test/${i}`);
+  const { feed, opts } = create(urls);
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const fetchFn: typeof fetch = async (input) => {
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    inFlight--;
+    return new Response(String(input));
+  };
+  const bufs = await fetchBuffers(feed, fetchFn, { ...opts, state: createFetchState() });
+  expect(bufs.map(String).sort()).toEqual([...urls].sort());
+  expect(maxInFlight).toBe(8);
 });
 
 describe("fetchEndpoint — caller cancellation", () => {
@@ -886,20 +852,6 @@ describe("fetchEndpoint — tolerant fan-out of a urls list", () => {
     for (const h of seen) expect(new Headers(h).get("Accept-Encoding")).toBe("gzip");
   });
 
-  it("tolerates a failing url and returns the buffers from the rest", async () => {
-    const urls = ["https://x.test/ok1", "https://x.test/bad", "https://x.test/ok2"];
-    const feed = makeFeed("fanout-tol", { urls, fanout: "tolerant" });
-    const bufs = await fetchBuffers(
-      feed,
-      okFor(
-        (u) => `body:${u}`,
-        (u) => u.endsWith("/bad"),
-      ),
-    );
-    expect(bufs).toHaveLength(2);
-    expect(bufs.map((b) => b.toString("utf8"))).not.toContain("body:https://x.test/bad");
-  });
-
   it("reports the partial-failure signal for a tolerant urls list", async () => {
     const urls = ["https://x.test/ok1", "https://x.test/bad", "https://x.test/ok2"];
     const feed = makeFeed("fanout-tol-signal", { urls, fanout: "tolerant" });
@@ -913,7 +865,10 @@ describe("fetchEndpoint — tolerant fan-out of a urls list", () => {
     );
     expect(res.status).toBe("partial");
     if (res.status !== "partial") throw new Error("unreachable");
-    expect(res.buffers).toHaveLength(2);
+    expect(res.buffers.map(String).sort()).toEqual([
+      "body:https://x.test/ok1",
+      "body:https://x.test/ok2",
+    ]);
     expect(res.partitions).toEqual({ succeeded: 2, failed: 1, total: 3 });
   });
 
@@ -952,32 +907,6 @@ describe("fetchEndpoint — tolerant fan-out of a urls list", () => {
         ),
       ).rejects.toThrow();
     }
-  });
-
-  it("leaves a single-url tolerant endpoint on the normal static path (conditional GET still applies)", async () => {
-    const feed = makeFeed(
-      "fanout-tol-single",
-      { url: "https://h.test/${sub}", expand: "sub", fanout: "tolerant" },
-      { credentials: { sub: { title: "Subscriptions" } } },
-    );
-    const env = { FANOUT_TOL_SINGLE_SUB: "f.xml" };
-    const state = createFetchState();
-    let call = 0;
-    const fetchFn = (async (_input: string | URL | Request, init?: RequestInit) => {
-      call += 1;
-      if (call === 1) {
-        return new Response("payload-v1", { status: 200, headers: { ETag: 'W/"v1"' } });
-      }
-      const inm = new Headers(init?.headers).get("If-None-Match");
-      expect(inm).toBe('W/"v1"');
-      return new Response(null, { status: 304 });
-    }) as unknown as typeof fetch;
-
-    const first = await fetchEndpoint(feed, "main", fetchFn, { state, env });
-    if (first.status === "fetched") first.accept();
-    expect(first.status).toBe("fetched");
-    const second = await fetchEndpoint(feed, "main", fetchFn, { state, env });
-    expect(second).toMatchObject({ status: "not-modified", validatedAtNetwork: true });
   });
 });
 
@@ -1099,28 +1028,33 @@ describe("fetchEndpoint — redaction", () => {
 });
 
 describe("fetchEndpoint — conditional GET", () => {
-  it("returns unchanged and reuses the cached buffer on a 304", async () => {
-    const feed = makeFeed("cond", { url: "https://h.test/f.xml" });
+  it.each([
+    { name: "a plain URL", feed: makeFeed("cond", { url: "https://h.test/f.xml" }), env: {} },
+    {
+      name: "one expanded tolerant subscription",
+      feed: makeFeed(
+        "fanout-tol-single",
+        { url: "https://h.test/${sub}", expand: "sub", fanout: "tolerant" },
+        { credentials: { sub: { title: "Subscriptions" } } },
+      ),
+      env: { FANOUT_TOL_SINGLE_SUB: "f.xml" },
+    },
+  ])("returns unchanged on a validated 304 for $name", async ({ feed, env }) => {
     const state = createFetchState();
-    let call = 0;
-    const fetchFn = (async (_input: string | URL | Request, init?: RequestInit) => {
-      call += 1;
-      if (call === 1) {
-        return new Response("payload-v1", { status: 200, headers: { ETag: 'W/"v1"' } });
-      }
-      const inm = new Headers(init?.headers).get("If-None-Match");
-      expect(inm).toBe('W/"v1"');
-      return new Response(null, { status: 304 });
-    }) as unknown as typeof fetch;
-
-    const first = await fetchEndpoint(feed, "main", fetchFn, { state });
-    if (first.status === "fetched") first.accept();
-    expect(first.status).toBe("fetched");
-    expect(first.status === "fetched" && first.buffers[0]!.toString()).toBe("payload-v1");
-
-    const second = await fetchEndpoint(feed, "main", fetchFn, { state });
-    expect(second).toMatchObject({ status: "not-modified", validatedAtNetwork: true });
-    expect(call).toBe(2);
+    const validators: (string | null)[] = [];
+    const fetchFn: typeof fetch = async (_, init) => {
+      validators.push(new Headers(init?.headers).get("If-None-Match"));
+      return validators.length === 1
+        ? new Response("payload-v1", { headers: { ETag: 'W/"v1"' } })
+        : new Response(null, { status: 304 });
+    };
+    const first = await fetchEndpoint(feed, "main", fetchFn, { state, env });
+    if (first.status !== "fetched") throw Error(first.status);
+    expect(first.buffers.map(String)).toEqual(["payload-v1"]);
+    first.accept();
+    const second = await fetchEndpoint(feed, "main", fetchFn, { state, env });
+    expect(second).toEqual({ status: "not-modified", validatedAtNetwork: true });
+    expect(validators).toEqual([null, 'W/"v1"']);
   });
 
   it("keeps validators but does NOT retain the body for a single-url endpoint", async () => {
@@ -1585,38 +1519,19 @@ it("keeps the transport policy scoped to CMS", async () => {
   expect(result.status).toBe("fetched");
 });
 
-describe("fetchEndpoint — sparse URL rejection", () => {
-  it("rejects sparse URL arrays on ordinary multi-URL fetches before issuing requests", async () => {
+it.each(["ordinary", "tolerant"] as const)(
+  "rejects a sparse %s URL array before dispatch",
+  async (mode) => {
     const urls = new Array<string>(2);
     urls[0] = "https://example.test/a";
-    const calls: string[] = [];
-    const fetchFn = (async (input: string | URL | Request) => {
-      calls.push(String(input));
-      return new Response("ok", { status: 200 });
-    }) as unknown as typeof fetch;
-
+    const fetchFn = vi.fn(async () => new Response("ok"));
+    const feed = makeFeed(`sparse-${mode}`, {
+      urls,
+      ...(mode === "tolerant" ? { fanout: mode } : {}),
+    });
     await expect(
-      fetchEndpoint(makeFeed("sparse-ordinary", { urls }), "main", fetchFn, {
-        state: createFetchState(),
-      }),
-    ).rejects.toThrow(/missing URL at index 1/);
-    expect(calls).toEqual([]);
-  });
-
-  it("rejects sparse URL arrays on tolerant multi-URL fetches before issuing requests", async () => {
-    const urls = new Array<string>(2);
-    urls[0] = "https://example.test/a";
-    const calls: string[] = [];
-    const fetchFn = (async (input: string | URL | Request) => {
-      calls.push(String(input));
-      return new Response("ok", { status: 200 });
-    }) as unknown as typeof fetch;
-
-    await expect(
-      fetchEndpoint(makeFeed("sparse-tolerant", { urls, fanout: "tolerant" }), "main", fetchFn, {
-        state: createFetchState(),
-      }),
-    ).rejects.toThrow(/missing URL at index 1/);
-    expect(calls).toEqual([]);
-  });
-});
+      fetchEndpoint(feed, "main", fetchFn, { state: createFetchState() }),
+    ).rejects.toThrow("missing URL at index 1");
+    expect(fetchFn).not.toHaveBeenCalled();
+  },
+);

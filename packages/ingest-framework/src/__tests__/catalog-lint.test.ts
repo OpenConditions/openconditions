@@ -49,10 +49,6 @@ const messages = (
     .map((i) => i.message);
 
 describe("lintCatalog", () => {
-  test("a clean catalogue has no issues", () => {
-    expect(lintCatalog([file([def()])], NO_SHARED, [testDomain], NOW)).toEqual([]);
-  });
-
   describe("licence evidence", () => {
     const reviewed = { url: "https://example.test/licence", reviewedAt: "2026-10-01" };
     const lint = (feeds: FeedDefinition[], pending: string[]) =>

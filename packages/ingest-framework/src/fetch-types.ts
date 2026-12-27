@@ -18,12 +18,10 @@ export interface Pacer {
  * endpoint was last fetched under. A long-lived scheduler shares one instance
  * across cycles so conditional headers accumulate; tests pass a fresh one.
  *
- * `body` (the last decompressed body, gzipped in memory when large) is
- * retained ONLY for multi-URL endpoints, where a URL that replies 304 must be
- * re-combined with a sibling URL that changed before the feed is re-parsed.
- * Single-URL endpoints skip entirely on 304 (see `fetchEndpoint`), so
- * caching their bodies — often tens of MB each, ~1 GB across the ~30 datex
- * feeds — only bloats off-heap memory and is omitted.
+ * Ordinary conditional fetches keep bodies only for multi-URL endpoints,
+ * where a 304 may need to be combined with a changed sibling. A singleton
+ * skips parsing on 304, saving tens of MB per large feed. SMN indexes and
+ * linked alerts, and PUN shards, use separate caches with their own keys.
  */
 export interface FetchState {
   conditional: Map<

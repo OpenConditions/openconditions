@@ -13,11 +13,16 @@ const SITES = Buffer.from(JSON.stringify({ features: [{ id: "C1" }, { id: "C 2" 
 
 const EACH = { role: "sites", records: "features", field: "id" };
 
-function feedWith(over: Partial<CatalogFeed> = {}, each = EACH): CatalogFeed {
+function feedWith(over: Partial<CatalogFeed> = {}, each = EACH, fanout?: "tolerant"): CatalogFeed {
   return catalogFeed({
     endpoints: {
       sites: { url: "https://api.test/sites", cadenceSec: 3600 },
-      details: { url: "https://api.test/stations/{item}", cadenceSec: 86400, each },
+      details: {
+        url: "https://api.test/stations/{item}",
+        cadenceSec: 86400,
+        each,
+        ...(fanout ? { fanout } : {}),
+      },
     },
     ...over,
   });
@@ -250,17 +255,7 @@ describe("fetchEndpoint each", () => {
 
     it("with fanout tolerant, a failing item leaves the rest and a partial result", async () => {
       const up = upstream(["https://api.test/stations/C1"]);
-      const feed = catalogFeed({
-        endpoints: {
-          sites: { url: "https://api.test/sites", cadenceSec: 3600 },
-          details: {
-            url: "https://api.test/stations/{item}",
-            cadenceSec: 86400,
-            each: EACH,
-            fanout: "tolerant",
-          },
-        },
-      });
+      const feed = feedWith({}, EACH, "tolerant");
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       try {
         const res = await fetchEndpoint(feed, "details", up.fn, {
@@ -269,7 +264,9 @@ describe("fetchEndpoint each", () => {
         });
         expect(res.status).toBe("partial");
         if (res.status !== "partial") return;
-        expect(res.buffers).toHaveLength(1);
+        expect(res.buffers.map((b) => JSON.parse(b.toString()).url)).toEqual([
+          "https://api.test/stations/C%202",
+        ]);
         expect(res.partitions).toEqual({ succeeded: 1, failed: 1, total: 2 });
         expect(warn).toHaveBeenCalled();
       } finally {
@@ -534,7 +531,7 @@ describe("fetchEndpoint each walking links", () => {
     const tree = capturedTree();
     const up = datamart(tree);
     const res = await walk(tree, up);
-    if (res.status === "fetched") expect(res.bodyFreshness).toBe("acquired");
+    expect(res.bodyFreshness).toBe("acquired");
     expect(up.calls).toEqual([
       OFFICE,
       `${OFFICE}18/`,

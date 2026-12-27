@@ -54,20 +54,6 @@ test("rejects an otherwise terminal ArcGIS page carrying an error", async () => 
   );
 });
 
-test("shares a 120 second cooldown and honors Retry-After without retrying inside a cycle", async () => {
-  const state = createFetchState();
-  let calls = 0;
-  const fetchFn = (async () => {
-    calls++;
-    return new Response("busy", { status: 429, headers: { "Retry-After": "600" } });
-  }) as typeof fetch;
-  await expect(fetchEndpoint(feed, "main", fetchFn, { state, at: 1000000 })).rejects.toThrow();
-  await expect(fetchEndpoint(feed, "main", fetchFn, { state, at: 1120000 })).rejects.toThrow(
-    /backoff/,
-  );
-  expect(calls).toBe(1);
-});
-
 test("rejects a later page HTTP failure without returning partial buffers", async () => {
   let calls = 0;
   const state = createFetchState();

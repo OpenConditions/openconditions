@@ -45,8 +45,8 @@ export function abortable<T>(work: Promise<T>, signal?: AbortSignal | null): Pro
   });
 }
 
-async function responseBytes(res: Response, signal?: AbortSignal | null): Promise<ArrayBuffer> {
-  if (!signal || !res.body) return res.arrayBuffer();
+async function responseBytes(res: Response, signal?: AbortSignal | null): Promise<Buffer> {
+  if (!signal || !res.body) return Buffer.from(await res.arrayBuffer());
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   const cancel = () => {
@@ -62,7 +62,7 @@ async function responseBytes(res: Response, signal?: AbortSignal | null): Promis
       if (done) break;
       chunks.push(value);
     }
-    return Uint8Array.from(Buffer.concat(chunks)).buffer;
+    return Buffer.concat(chunks);
   } finally {
     signal.removeEventListener("abort", cancel);
     reader.releaseLock();
@@ -275,8 +275,7 @@ async function fetchOrDefer(
     void res.body?.cancel().catch(() => {});
     throw new HttpStatusError(res.status, redact(redactUrl(url)));
   }
-  const arrayBuf = await responseBytes(res, init?.signal);
-  const raw = Buffer.from(arrayBuf);
+  const raw = await responseBytes(res, init?.signal);
   const buffer = isGzip(raw)
     ? decodedFromGzip(await boundedGunzip(raw, MAX_DECOMPRESSED_BYTES), raw)
     : raw;
@@ -341,28 +340,6 @@ export function followedInit(
 }
 
 /**
- * Fetches a resolved catalog URL set with bounded concurrency and per-URL tolerance:
- * a single failing sub-feed is logged and skipped rather than aborting the
- * whole batch (many registry feeds require operator-supplied keys and will
- * fail). Throws only if *every* sub-feed fails, so the caller preserves the
- * last-good rows instead of swapping in an empty set.
- *
- * Returns `failures`/`total` alongside the successful buffers (rather than a
- * bare `Buffer[]`) so a caller can tell a mostly-healthy fan-out from a
- * mass-failure one that merely stayed above the all-failed floor — without
- * this, `runSource` swapped in whatever fragment survived even when e.g. 9 of
- * 10 sub-feeds failed, and the diff-upsert's delete-missing step then wiped
- * every row belonging to the 9 failed sub-feeds as "no longer present".
- *
- * FUTURE refinement: once a per-sub-feed last-good buffer is available here
- * (the `cacheBody`/`FetchState.conditional` plumbing `fetchOne` already
- * supports for the static multi-URL path, but `fetchFanout` doesn't thread a
- * `state` through today), a failed sub-feed could contribute its cached
- * buffer instead of vanishing from `out` — so no rows would be pruned even
- * below the ratio threshold below. Not built here: it depends on that
- * in-progress per-URL body-caching work landing first.
- */
-/**
  * Rejects sparse URL arrays or undefined slots before any worker is dispatched
  * so missing URLs never silently turn into skipped requests or zero-failure batches.
  */
@@ -374,6 +351,37 @@ export function assertDenseUrls(urls: readonly string[]): void {
   }
 }
 
+/** Dispatch dense URL lists with one shared cursor. Strict batches cancel siblings on failure. */
+async function forEachUrl(
+  urls: readonly string[],
+  visit: (url: string, index: number) => Promise<void>,
+  signal?: AbortSignal | null,
+  batch?: AbortController,
+): Promise<void> {
+  assertDenseUrls(urls);
+  let cursor = 0;
+  async function worker(): Promise<void> {
+    try {
+      while (cursor < urls.length && !signal?.aborted) {
+        const i = cursor++;
+        const url = urls[i];
+        if (url === undefined) throw new Error(`missing URL at index ${i}`);
+        await visit(url, i);
+      }
+    } catch (error) {
+      batch?.abort(error);
+      throw error;
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(FANOUT_CONCURRENCY, urls.length) }, worker));
+}
+
+/**
+ * Fetch a tolerant URL set, logging individual failures and throwing if all fail.
+ * Report failures and totals so an incomplete snapshot cannot erase last-good
+ * rows for missing partitions. The ingest service's run-fetch policy can fill
+ * eligible static partitions with held answers and rejects other partial snapshots.
+ */
 export async function fetchFanout(
   urls: string[],
   fetchFn: typeof fetch,
@@ -385,21 +393,14 @@ export async function fetchFanout(
   // The role is a directory listing another role walks: an HTML page is its data.
   html = false,
 ): Promise<ItemsFetch> {
-  assertDenseUrls(urls);
   const out: Buffer[] = [];
   const answered: string[] = [];
   const payloads: PayloadDigest[] = [];
   const failed = new Set<string>();
   let failures = 0;
-  let cursor = 0;
-
-  async function worker(): Promise<void> {
-    while (cursor < urls.length) {
-      const i = cursor++;
-      const url = urls[i];
-      if (url === undefined) {
-        throw new Error(`missing URL at index ${i}`);
-      }
+  await forEachUrl(
+    urls,
+    async (url) => {
       try {
         const { buffer, payload } = await fetchOne(url, fetchFn, init, undefined, false, redact);
         if (!html && looksLikeHtml(buffer)) {
@@ -417,11 +418,10 @@ export async function fetchFanout(
           redact(fetchErrorText(err)),
         );
       }
-    }
-  }
-
-  const workerCount = Math.min(FANOUT_CONCURRENCY, urls.length);
-  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    },
+    init?.signal,
+  );
+  init?.signal?.throwIfAborted();
 
   if (urls.length > 0 && out.length === 0) {
     throw new Error(`all ${urls.length} sub-feeds failed (${failures} failures)`);
@@ -453,7 +453,6 @@ export async function fetchAllBounded(
   redact: (s: string) => string = (s) => s,
   callerSignal = init?.signal,
 ): Promise<{ changed: boolean; buffer: Buffer; payload: PayloadDigest }[]> {
-  assertDenseUrls(urls);
   const batch = urls.length > 1 ? new AbortController() : undefined;
   const signal =
     batch && callerSignal
@@ -468,27 +467,17 @@ export async function fetchAllBounded(
   const request = callerSignal ? { ...init, signal } : init;
   const out = new Array<FetchAnswer>(urls.length);
   const cached: { index: number; read: ReadCached }[] = [];
-  let cursor = 0;
-  async function worker(): Promise<void> {
-    try {
-      while (cursor < urls.length && !signal?.aborted) {
-        const i = cursor++;
-        const url = urls[i];
-        if (url === undefined) {
-          throw new Error(`missing URL at index ${i}`);
-        }
+  async function collect() {
+    await forEachUrl(
+      urls,
+      async (url, i) => {
         const answer = await fetchOrDefer(url, send, request, state, cacheBody, redact);
         if (typeof answer === "function") cached.push({ index: i, read: answer });
         else out[i] = answer;
-      }
-    } catch (error) {
-      batch?.abort(error);
-      throw error;
-    }
-  }
-  async function collect() {
-    const workerCount = Math.min(FANOUT_CONCURRENCY, urls.length);
-    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+      },
+      signal,
+      batch,
+    );
     if (cached.length === urls.length) return [];
     // Only a mixed batch needs the held bodies. Bound inflations just like requests.
     for (let start = 0; start < cached.length; start += FANOUT_CONCURRENCY) {

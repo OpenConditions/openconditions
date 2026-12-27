@@ -68,12 +68,9 @@ export async function createTestRole(database: TestDatabase): Promise<TestRole> 
   await administer(shared.adminUrl, (admin) =>
     admin.unsafe(`CREATE ROLE "${name}" LOGIN PASSWORD '${password}'`),
   );
-  const url = new URL(database.url);
-  url.username = name;
-  url.password = password;
   return {
     name,
-    url: url.toString(),
+    url: roleUrl(database, name, password),
     async drop() {
       await administer(shared.adminUrl, (admin) => admin.unsafe(`DROP ROLE IF EXISTS "${name}"`));
     },
@@ -134,20 +131,21 @@ export async function createGranteeRoles(adminUrl: string): Promise<void> {
   );
 }
 
+function roleUrl(database: TestDatabase, name: string, password: string): string {
+  const url = new URL(database.url);
+  url.username = name;
+  url.password = password;
+  return url.toString();
+}
+
 /** `database`'s URL, logging in as the contributions service's role. */
 export function contributionsRoleUrl(database: TestDatabase): string {
-  const url = new URL(database.url);
-  url.username = CONTRIBUTIONS_ROLE;
-  url.password = CONTRIBUTIONS_PASSWORD;
-  return url.toString();
+  return roleUrl(database, CONTRIBUTIONS_ROLE, CONTRIBUTIONS_PASSWORD);
 }
 
 /** `database`'s URL, logging in as the federation service's role. */
 export function federationRoleUrl(database: TestDatabase): string {
-  const url = new URL(database.url);
-  url.username = FEDERATION_ROLE;
-  url.password = FEDERATION_PASSWORD;
-  return url.toString();
+  return roleUrl(database, FEDERATION_ROLE, FEDERATION_PASSWORD);
 }
 
 /**

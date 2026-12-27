@@ -39,7 +39,7 @@ function remapCoords(geometry: Geometry, fn: (p: [number, number]) => [number, n
 }
 
 /** Whether a value is a GeoJSON geometry that carries shape. */
-export function hasShape(value: unknown): value is Geometry {
+function hasShape(value: unknown): value is Geometry {
   if (!value || typeof value !== "object") return false;
   const g = value as { type?: unknown; coordinates?: unknown; geometries?: unknown };
   if (g.type === "GeometryCollection") {
@@ -110,7 +110,7 @@ function vertices(geometry: Geometry): [number, number][] {
  * Whether {@link geometryPoint} computes the point (a vertex mean) rather than
  * taking a published one: a Point, or a collection holding one, gives its own.
  */
-export function pointIsComputed(geometry: Geometry): boolean {
+function pointIsComputed(geometry: Geometry): boolean {
   if (geometry.type === "GeometryCollection" || geometry.type === "Point") return false;
   return !(geometry.type === "MultiPoint" && geometry.coordinates.length === 1);
 }
@@ -119,13 +119,29 @@ export function pointIsComputed(geometry: Geometry): boolean {
  * A single point for a geometry: a Point itself, the vertex mean of a line or
  * polygon, the first Point of a collection.
  */
-export function geometryPoint(geometry: Geometry): [number, number] | undefined {
+function geometryPoint(geometry: Geometry): [number, number] | undefined {
   if (geometry.type === "GeometryCollection") {
     const first = geometry.geometries.find((g) => g.type === "Point");
     return first ? geometryPoint(first) : undefined;
   }
   const mean = vertexMean(vertices(geometry));
   return mean && placeable(mean[0], mean[1]);
+}
+
+/** Prefer a published field position, then try the row's geometry. */
+export function geometryRow(
+  fields: Record<string, unknown>,
+  block: LayoutBlock,
+  geometry: unknown,
+  collectionCrs?: string,
+): LayoutRow {
+  let point = pointFromFields(fields, block);
+  let pointDerived = false;
+  if (!point && hasShape(geometry)) {
+    point = geometryPoint(reprojectGeometry(geometry, collectionCrs, block.crs));
+    pointDerived = pointIsComputed(geometry);
+  }
+  return layoutRow(fields, point, namesPosition(fields, block) || geometry != null, pointDerived);
 }
 
 /**
@@ -142,15 +158,7 @@ export function decodeGeoJson(text: string, block: LayoutBlock): LayoutRow[] {
       f.properties && typeof f.properties === "object"
         ? (f.properties as Record<string, unknown>)
         : {};
-    let point = pointFromFields(fields, block);
-    let pointDerived = false;
-    if (!point && hasShape(f.geometry)) {
-      point = geometryPoint(reprojectGeometry(f.geometry, collection.crs, block.crs));
-      pointDerived = pointIsComputed(f.geometry);
-    }
-    rows.push(
-      layoutRow(fields, point, namesPosition(fields, block) || f.geometry != null, pointDerived),
-    );
+    rows.push(geometryRow(fields, block, f.geometry, collection.crs));
   }
   return rows;
 }

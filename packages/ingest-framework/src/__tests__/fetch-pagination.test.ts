@@ -297,18 +297,21 @@ describe("fetchEndpoint link pagination (OCPI)", () => {
   });
 });
 
+const resultOffsetFeed = (pageSize: number) =>
+  catalogFeed({
+    endpoints: {
+      main: {
+        url: "https://example.test/query",
+        cadenceSec: 300,
+        pagination: { skipParam: "resultOffset", pageSize, recordsPath: "features" },
+      },
+    },
+  });
+
 it.each([true, false])(
   "rejects ArcGIS short pages reporting transfer limits (nested=%s)",
   async (nested) => {
-    const endpoint = catalogFeed({
-      endpoints: {
-        main: {
-          url: "https://example.test/query",
-          cadenceSec: 300,
-          pagination: { skipParam: "resultOffset", pageSize: 2000, recordsPath: "features" },
-        },
-      },
-    });
+    const endpoint = resultOffsetFeed(2000);
     const fn = (async () =>
       new Response(
         JSON.stringify({
@@ -337,15 +340,7 @@ it.each([
 ] as const)(
   "rejects error and truncated GeoJSON pages before publishing %s",
   async (payload, diagnostic) => {
-    const endpoint = catalogFeed({
-      endpoints: {
-        main: {
-          url: "https://example.test/query",
-          cadenceSec: 300,
-          pagination: { skipParam: "resultOffset", pageSize: 2000, recordsPath: "features" },
-        },
-      },
-    });
+    const endpoint = resultOffsetFeed(2000);
     const fn = (async () => new Response(payload)) as typeof fetch;
     await expect(
       fetchEndpoint(endpoint, "main", fn, { state: createFetchState() }),
@@ -354,15 +349,7 @@ it.each([
 );
 
 it("continues a full transfer-limited page and accepts a genuine empty terminal page", async () => {
-  const endpoint = catalogFeed({
-    endpoints: {
-      main: {
-        url: "https://example.test/query",
-        cadenceSec: 300,
-        pagination: { skipParam: "resultOffset", pageSize: 2, recordsPath: "features" },
-      },
-    },
-  });
+  const endpoint = resultOffsetFeed(2);
   const offsets: string[] = [];
   const fn = (async (url: string | URL | Request) => {
     offsets.push(new URL(String(url)).searchParams.get("resultOffset")!);

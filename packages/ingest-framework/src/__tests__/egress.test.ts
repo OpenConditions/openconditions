@@ -15,6 +15,8 @@ import {
   guardedFetch,
   guardOptionsFromEnv,
   isPublicUrl,
+  type LookupAddress,
+  type LookupFn,
   maxFeedBytes,
   parseAllowedHosts,
   resolvePublicIps,
@@ -54,9 +56,10 @@ describe("assertPublicUrl", () => {
   });
 });
 
-type LookupAddr = { address: string; family: number };
-const fakeLookup = (addrs: LookupAddr[]) =>
-  (async () => addrs) as unknown as Parameters<typeof assertResolvesToPublicIp>[1];
+const fakeLookup =
+  (addresses: LookupAddress[]): LookupFn =>
+  async () =>
+    addresses;
 
 describe("assertResolvesToPublicIp", () => {
   it("rejects a hostname that resolves to a private IPv4 (DNS rebinding)", async () => {
@@ -170,9 +173,6 @@ describe("allowlist (parseAllowedHosts + assertPublicUrl)", () => {
 // the literal locally (no network) and passes assertResolvesToPublicIp.
 const PUBLIC = "http://93.184.216.34/";
 const OPTS = { maxBytes: 1_000, timeoutMs: 1_000, maxRedirects: 3 };
-// A lookup that pins any hostname to a fixed set of addresses, for the wiring tests.
-const pinLookup = (addrs: LookupAddr[]) =>
-  (async () => addrs) as unknown as Parameters<typeof guardedFetch>[3];
 
 describe("guardedFetch", () => {
   it.each([
@@ -180,7 +180,7 @@ describe("guardedFetch", () => {
     ["overpass", "http://openmapx-overpass:80"],
   ])("admits only a direct interpreter request for the matching %s grant", async (engine, base) => {
     const url = `${base}/api/interpreter`;
-    const lookup = pinLookup([{ address: "172.18.0.13", family: 4 }]);
+    const lookup = fakeLookup([{ address: "172.18.0.13", family: 4 }]);
     const opts = guardOptionsFromEnv({ OPENMAPX_OSM_QUERY_ENGINE: engine, OVERPASS_URL: base });
     const fetch = (async () => new Response("osm")) as typeof globalThis.fetch;
     const request = guardedFetch(fetch, opts, {}, lookup);
@@ -213,7 +213,7 @@ describe("guardedFetch", () => {
       OVERPASS_URLS:
         "http://openmapx-overpass:80,http://openmapx-regol-server:8080,https://overpass-api.de",
     };
-    const lookup = pinLookup([{ address: "172.18.0.13", family: 4 }]);
+    const lookup = fakeLookup([{ address: "172.18.0.13", family: 4 }]);
     const fetch = (async () => new Response("osm")) as typeof globalThis.fetch;
     const post = (url: string, settings: NodeJS.ProcessEnv = env) =>
       guardedFetch(
@@ -266,7 +266,7 @@ describe("guardedFetch", () => {
       base,
       opts,
       {},
-      pinLookup([{ address: "172.18.0.13", family: 4 }]),
+      fakeLookup([{ address: "172.18.0.13", family: 4 }]),
     )("http://overpass/api/interpreter");
     expect(await res.text()).toBe("osm");
   });
@@ -287,70 +287,61 @@ describe("guardedFetch", () => {
         base,
         opts,
         {},
-        pinLookup([{ address: "172.18.0.13", family: 4 }]),
+        fakeLookup([{ address: "172.18.0.13", family: 4 }]),
       )("http://overpass/"),
     ).rejects.toThrow(/internal\/private/);
   });
 
-  it("follows a public redirect and returns the final response", async () => {
-    const base = (async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url === PUBLIC) {
-        return new Response(null, {
-          status: 302,
-          headers: { location: "http://93.184.216.34/next" },
-        });
-      }
-      return new Response("ok", { status: 200 });
-    }) as unknown as typeof fetch;
-    const res = await guardedFetch(base, OPTS)(PUBLIC);
-    expect(await res.text()).toBe("ok");
-  });
-
-  it("strips the Authorization header on a cross-origin redirect", async () => {
-    const start = "http://198.51.100.7/";
-    const seenAuth: Array<string | null> = [];
-    const base = (async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      seenAuth.push(new Headers(init?.headers).get("authorization"));
-      if (url === start) {
-        return new Response(null, {
-          status: 302,
-          headers: { location: "http://93.184.216.34/next" },
-        });
-      }
-      return new Response("ok", { status: 200 });
-    }) as unknown as typeof fetch;
-    const res = await guardedFetch(base, OPTS)(start, {
+  it.each<{
+    name: string;
+    start: string;
+    headers?: Record<string, string>;
+    expected: Record<string, string>;
+  }>([
+    {
+      name: "follows a public redirect without init",
+      start: PUBLIC,
+      headers: undefined,
+      expected: {},
+    },
+    {
+      name: "strips Authorization across hosts",
+      start: "http://198.51.100.7/",
       headers: { Authorization: "Bearer SEKRET" },
-    });
-    expect(await res.text()).toBe("ok");
-    expect(seenAuth).toEqual(["Bearer SEKRET", null]);
-  });
-
-  it("keeps only content-neutral headers on a cross-origin redirect, so a header key stays home", async () => {
-    const start = "http://198.51.100.7/";
-    const seen: Record<string, string>[] = [];
-    const base = (async (input: string | URL | Request, init?: RequestInit) => {
-      seen.push(Object.fromEntries(new Headers(init?.headers)));
-      if (String(input) === start) {
-        return new Response(null, {
-          status: 302,
-          headers: { location: "http://93.184.216.34/next" },
-        });
-      }
-      return new Response("ok", { status: 200 });
-    }) as unknown as typeof fetch;
-    const res = await guardedFetch(base, OPTS)(start, {
+      expected: {},
+    },
+    {
+      name: "keeps only content-neutral headers across hosts",
+      start: "http://198.51.100.7/",
       headers: {
         "X-Api-Key": "SEKRET",
         AccountKey: "SEKRET2",
         Accept: "application/json",
         "User-Agent": "OpenConditions",
       },
-    });
+      expected: { accept: "application/json", "user-agent": "OpenConditions" },
+    },
+    {
+      name: "preserves Authorization on the same host",
+      start: PUBLIC,
+      headers: { Authorization: "Bearer SEKRET" },
+      expected: { authorization: "Bearer SEKRET" },
+    },
+  ])("$name", async ({ start, headers, expected }) => {
+    const target = "http://93.184.216.34/next";
+    const seen: { url: string; headers: Record<string, string> }[] = [];
+    const request = guardedFetch(async (input, init) => {
+      seen.push({ url: String(input), headers: Object.fromEntries(new Headers(init?.headers)) });
+      return String(input) === start
+        ? new Response(null, { status: 302, headers: { location: target } })
+        : new Response("ok");
+    }, OPTS);
+    const res = headers ? await request(start, { headers }) : await request(start);
     expect(await res.text()).toBe("ok");
-    expect(seen[1]).toEqual({ accept: "application/json", "user-agent": "OpenConditions" });
+    expect(seen).toEqual([
+      { url: start, headers: Object.fromEntries(new Headers(headers)) },
+      { url: target, headers: expected },
+    ]);
   });
 
   it("refuses to replay a request body to another host, and follows it on the same host", async () => {
@@ -409,26 +400,6 @@ describe("guardedFetch", () => {
     });
   });
 
-  it("preserves the Authorization header on a same-host redirect", async () => {
-    const seenAuth: Array<string | null> = [];
-    const base = (async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      seenAuth.push(new Headers(init?.headers).get("authorization"));
-      if (url === PUBLIC) {
-        return new Response(null, {
-          status: 302,
-          headers: { location: "http://93.184.216.34/next" },
-        });
-      }
-      return new Response("ok", { status: 200 });
-    }) as unknown as typeof fetch;
-    const res = await guardedFetch(base, OPTS)(PUBLIC, {
-      headers: { Authorization: "Bearer SEKRET" },
-    });
-    expect(await res.text()).toBe("ok");
-    expect(seenAuth).toEqual(["Bearer SEKRET", "Bearer SEKRET"]);
-  });
-
   it("aborts a body that streams past maxBytes", async () => {
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -476,7 +447,7 @@ describe("guardedFetch", () => {
       base,
       OPTS,
       {},
-      pinLookup([{ address: "93.184.216.34", family: 4 }]),
+      fakeLookup([{ address: "93.184.216.34", family: 4 }]),
     )("https://rebind.example.com/");
     expect(await res.text()).toBe("ok");
     // undici's Agent exposes a `dispatch` method — a plain object would not.
@@ -484,26 +455,42 @@ describe("guardedFetch", () => {
     expect(typeof (seen.dispatcher as { dispatch?: unknown }).dispatch).toBe("function");
   });
 
-  it("falls back to the next validated address when the first one refuses the connection", async () => {
-    const server = createServer((_req, res) => res.end("second address"));
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const { port } = server.address() as AddressInfo;
-    try {
-      // Nothing listens on ::1 at that port: the first address refuses.
-      const res = await guardedFetch(
-        undefined,
-        { ...OPTS, timeoutMs: 5_000, allowedHosts: new Set(["fallback.test"]) },
-        {},
-        pinLookup([
-          { address: "::1", family: 6 },
-          { address: "127.0.0.1", family: 4 },
-        ]),
-      )(`http://fallback.test:${port}/`);
-      expect(await res.text()).toBe("second address");
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-  });
+  it.each([
+    { host: "pinned.example.test", addresses: [{ address: "127.0.0.1", family: 4 }], body: "ok" },
+    // The listener binds IPv4 only, so the first connection to ::1 is refused.
+    {
+      host: "fallback.test",
+      addresses: [
+        { address: "::1", family: 6 },
+        { address: "127.0.0.1", family: 4 },
+      ],
+      body: "second address",
+    },
+  ])(
+    "dials the validated addresses for $host while preserving Host",
+    async ({ host, addresses, body }) => {
+      let receivedHost: string | undefined;
+      const server = createServer((req, res) => {
+        receivedHost = req.headers.host;
+        res.writeHead(200).end(body);
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address() as AddressInfo;
+      try {
+        const res = await guardedFetch(
+          undefined,
+          { ...OPTS, timeoutMs: 5_000, allowedHosts: new Set([host]) },
+          {},
+          fakeLookup(addresses),
+        )(`http://${host}:${port}/`);
+        expect(res.status).toBe(200);
+        expect(await res.text()).toBe(body);
+        expect(receivedHost).toBe(`${host}:${port}`);
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    },
+  );
 
   it("asks for HTTP/1.1 even from a server that offers HTTP/2", async () => {
     // An HTTP/2 publisher resets a stream whose window stays full while a
@@ -548,7 +535,7 @@ describe("guardedFetch", () => {
         undefined,
         { ...OPTS, timeoutMs: 5_000, allowedHosts: new Set(["h2.test"]) },
         {},
-        pinLookup([{ address: "127.0.0.1", family: 4 }]),
+        fakeLookup([{ address: "127.0.0.1", family: 4 }]),
       )(`https://h2.test:${port}/`);
       expect(await res.text()).toBe("1.1");
     } finally {
@@ -566,7 +553,7 @@ describe("guardedFetch", () => {
         base,
         OPTS,
         {},
-        pinLookup([
+        fakeLookup([
           { address: "93.184.216.34", family: 4 },
           { address: "10.0.0.5", family: 4 },
         ]),
@@ -582,7 +569,7 @@ describe("guardedFetch", () => {
         base,
         OPTS,
         {},
-        pinLookup([{ address: "10.0.0.5", family: 4 }]),
+        fakeLookup([{ address: "10.0.0.5", family: 4 }]),
       )("https://rebind.example.com/"),
     ).rejects.toThrow(/private IP/);
     expect(base).not.toHaveBeenCalled();

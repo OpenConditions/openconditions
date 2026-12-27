@@ -42,34 +42,6 @@ function followTarget(
 }
 
 /**
- * Fetches each URL with the feed's authorization, takes the next URL out of
- * the response and fetches that with `baseFetch`, the guarded fetch that
- * carries no credential, and `nextInit`, which carries none either.
- */
-async function fetchFollowing(
-  urls: string[],
-  follow: NonNullable<FeedEndpoint["follow"]>,
-  authorizedFetch: FetchFn,
-  baseFetch: FetchFn,
-  init: RequestInit | undefined,
-  nextInit: RequestInit | undefined,
-  redact: (s: string) => string,
-): Promise<{ buffers: Buffer[]; urls: string[]; payloads: PayloadDigest[] }> {
-  const buffers: Buffer[] = [];
-  const targets: string[] = [];
-  const payloads: PayloadDigest[] = [];
-  for (const url of urls) {
-    const page = await fetchOne(url, authorizedFetch, init, undefined, false, redact);
-    const target = followTarget(follow, page.buffer, url);
-    const followed = await fetchOne(target, baseFetch, nextInit, undefined, false, redact);
-    buffers.push(followed.buffer);
-    targets.push(target);
-    payloads.push(followed.payload);
-  }
-  return { buffers, urls: targets, payloads };
-}
-
-/**
  * Executes a `follow` endpoint: fetches the page URLs with authorization,
  * extracts the target download URLs, and fetches them without credentials.
  */
@@ -89,19 +61,25 @@ export async function fetchEndpointFollow(
   if (pageUrls.length === 0) {
     return { status: "no-endpoint", reason: "missing-configuration", validatedAtNetwork: false };
   }
-  const followed = await fetchFollowing(
-    pageUrls,
-    follow,
-    authorizedFetch,
-    baseFetch,
-    { ...requestInit(feed, role, env, cell, at), signal },
-    { ...followedInit(feed, role, env, cell, at), signal },
-    redact,
-  );
+  const pageInit = { ...requestInit(feed, role, env, cell, at), signal };
+  const targetInit = { ...followedInit(feed, role, env, cell, at), signal };
+  const buffers: Buffer[] = [];
+  const targets: string[] = [];
+  const payloads: PayloadDigest[] = [];
+  for (const url of pageUrls) {
+    const page = await fetchOne(url, authorizedFetch, pageInit, undefined, false, redact);
+    const target = followTarget(follow, page.buffer, url);
+    const followed = await fetchOne(target, baseFetch, targetInit, undefined, false, redact);
+    buffers.push(followed.buffer);
+    targets.push(target);
+    payloads.push(followed.payload);
+  }
   return {
     status: "fetched",
     accept: () => {},
-    ...followed,
+    buffers,
+    urls: targets,
+    payloads,
     bodyFreshness: "acquired",
     validatedAtNetwork: true,
     partitions: { succeeded: pageUrls.length, failed: 0, total: pageUrls.length },
