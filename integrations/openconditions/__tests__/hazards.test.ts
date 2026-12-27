@@ -825,6 +825,35 @@ describe("fire detections", () => {
     expect(result.sources).toEqual([MODIS, VIIRS]);
   });
 
+  test.each([
+    new Error("dropped connection"),
+    new DOMException("request aborted", "AbortError"),
+    new DOMException("deadline exceeded", "TimeoutError"),
+  ])("a strip's $name cancels only the other requests in that density read", async (error) => {
+    const first = Promise.withResolvers<never>();
+    const slow = Promise.withResolvers<typeof grid>();
+    let requests = 0;
+    const { provider, calls } = providerWith(() =>
+      requests++ === 0 ? first.promise : slow.promise,
+    );
+    const query = { since, instrument: "viirs", cellDeg: 0.25 } as const;
+    const failed = provider.getFireDensity(BBOX, query);
+    const siblings = calls.slice(1);
+    expect(siblings).toHaveLength(21);
+    const independent = provider.getFireDensity(BBOX, query);
+
+    first.reject(error);
+    await expect(failed).rejects.toBe(error);
+    for (const call of siblings) expect(call.options?.signal?.aborted).toBe(true);
+
+    slow.resolve(grid);
+    const result = await independent;
+    expect(result.cells).toHaveLength(7);
+    expect(result.sources).toEqual([MODIS, VIIRS]);
+    expect(result.partial).toBeUndefined();
+    for (const call of calls.slice(22)) expect(call.options?.signal?.aborted).toBe(false);
+  });
+
   test("a read that leaves out low-confidence detections asks for nominal confidence or more", async () => {
     const { provider, calls } = providerWith((path, params) =>
       path === "/observations/grid" ? clone(grid) : serve(path, params),
