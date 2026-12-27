@@ -75,6 +75,28 @@ describe("conformance with @openconditions/contrib-core", () => {
   });
 });
 
+async function expectVerified(
+  pubJwk: JsonWebKey | undefined,
+  rawSig: Uint8Array<ArrayBuffer>,
+  body: unknown,
+) {
+  expect(pubJwk).toBeDefined();
+  const publicKey = await globalThis.crypto.subtle.importKey(
+    "jwk",
+    pubJwk!,
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["verify"],
+  );
+  const ok = await globalThis.crypto.subtle.verify(
+    { name: "ECDSA", hash: "SHA-256" },
+    publicKey,
+    rawSig,
+    canonicalClaimBytes(body),
+  );
+  expect(ok).toBe(true);
+}
+
 describe("round-trip signing", () => {
   it("signReport produces a low-S signature that verifies against the recomputed claim bytes", async () => {
     const key = await generateDeviceKey();
@@ -89,20 +111,7 @@ describe("round-trip signing", () => {
     // low-S: s must be in the lower half of the group order.
     expect(signatureS(rawSig) <= P256_HALF_ORDER).toBe(true);
 
-    const publicKey = await globalThis.crypto.subtle.importKey(
-      "jwk",
-      signed.pubJwk as JsonWebKey,
-      { name: "ECDSA", namedCurve: "P-256" },
-      false,
-      ["verify"],
-    );
-    const ok = await globalThis.crypto.subtle.verify(
-      { name: "ECDSA", hash: "SHA-256" },
-      publicKey,
-      rawSig,
-      canonicalClaimBytes(signed.claim),
-    );
-    expect(ok).toBe(true);
+    await expectVerified(signed.pubJwk, rawSig, signed.claim);
   });
 
   it("signSubClaim signs the body without the envelope fields and stays low-S", async () => {
@@ -127,19 +136,6 @@ describe("round-trip signing", () => {
       reportedAt: signed.reportedAt,
       nonce: signed.nonce,
     };
-    const publicKey = await globalThis.crypto.subtle.importKey(
-      "jwk",
-      signed.pubJwk as JsonWebKey,
-      { name: "ECDSA", namedCurve: "P-256" },
-      false,
-      ["verify"],
-    );
-    const ok = await globalThis.crypto.subtle.verify(
-      { name: "ECDSA", hash: "SHA-256" },
-      publicKey,
-      rawSig,
-      canonicalClaimBytes(reconstructed),
-    );
-    expect(ok).toBe(true);
+    await expectVerified(signed.pubJwk, rawSig, reconstructed);
   });
 });

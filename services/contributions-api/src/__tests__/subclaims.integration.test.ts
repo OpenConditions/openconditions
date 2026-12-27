@@ -21,8 +21,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createReportingGrant } from "../attester/grant.js";
 import { build } from "../server.js";
 import {
+  createEnrollment,
   feedSituationDraft,
   INSTANCE,
+  readPosterior,
   registry,
   reportAs,
   seedFeedSituation,
@@ -36,7 +38,7 @@ const GRANT_SECRET = new TextEncoder().encode(GRANT_SECRET_VALUE);
 let db: TestDatabase;
 let sql: postgres.Sql;
 let app: FastifyInstance;
-let ipCounter = 0;
+const { enroll } = createEnrollment(() => app, "203.0.113");
 let nowValue = NOW;
 
 beforeAll(async () => {
@@ -62,22 +64,6 @@ afterAll(async () => {
 beforeEach(() => {
   nowValue = NOW;
 });
-
-/** A fresh per-call source IP so the enrollment per-IP limiter never trips. */
-function nextIp(): string {
-  ipCounter += 1;
-  return `203.0.113.${ipCounter % 250}`;
-}
-
-async function enroll(key: ReporterKey): Promise<string> {
-  const res = await app.inject({
-    method: "POST",
-    url: "/contrib/enroll",
-    payload: { pubJwk: key.publicJwk, proof: { keyId: key.keyId } },
-    remoteAddress: nextIp(),
-  });
-  return (res.json() as { reportingGrant: string }).reportingGrant;
-}
 
 /**
  * Distinct phenomenon per landed report: landing auto-corroborates two
@@ -193,12 +179,6 @@ async function countSubClaims(id: string, keyId: string, claimType: string): Pro
   return rows[0]!.n;
 }
 
-async function readPosterior(keyId: string): Promise<{ alpha: number; beta: number }> {
-  const rows = await sql<{ reputation_alpha: number; reputation_beta: number }[]>`
-    SELECT reputation_alpha, reputation_beta FROM conditions.reporter WHERE key_id = ${keyId}`;
-  return { alpha: rows[0]!.reputation_alpha, beta: rows[0]!.reputation_beta };
-}
-
 describe("POST /contrib/reports/situation/:id/confirm — corroboration never routes", () => {
   it("two distinct keys corroborate: state corroborated, routing STILL false, score 0.525, expiry extended", async () => {
     const { id } = await landSituation("confirm-land-0000001");
@@ -272,9 +252,9 @@ describe("POST /contrib/reports/situation/:id/confirm — crowd agreement never 
 
     // Peer confirmation moved the evidence STATE but must not have touched a
     // single posterior.
-    expect(await readPosterior(originator.keyId)).toEqual({ alpha: 2, beta: 2 });
+    expect(await readPosterior(sql, originator.keyId)).toEqual({ alpha: 2, beta: 2 });
     for (const colluder of colluders) {
-      expect(await readPosterior(colluder.keyId)).toEqual({ alpha: 2, beta: 2 });
+      expect(await readPosterior(sql, colluder.keyId)).toEqual({ alpha: 2, beta: 2 });
     }
   }, 120_000);
 });

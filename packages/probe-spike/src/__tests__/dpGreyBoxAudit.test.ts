@@ -75,7 +75,6 @@ describe("invariant 6: grey-box add/remove-one-device-epoch audit", () => {
     }
     expect(aAffected.values).toHaveLength(0);
     expect(bAffected.values).toEqual([90]);
-    expect(bAffected.values.length).toBe(aAffected.values.length + 1);
   });
 
   describe("guard tests: each buggy variant MUST trip the audit", () => {
@@ -130,7 +129,6 @@ describe("invariant 6: grey-box add/remove-one-device-epoch audit", () => {
       const buggyB = run(NEIGHBOR, { skipEmptyPartitions: true });
       expect(buggyA.mechanism.selectPartitionCount).toBe(2);
       expect(buggyB.mechanism.selectPartitionCount).toBe(3);
-      expect(buggyA.mechanism.selectPartitionCount).not.toBe(buggyB.mechanism.selectPartitionCount);
       expect(buggyA.mechanism.controlTrace()).not.toEqual(buggyB.mechanism.controlTrace());
       expect(buggyA.result.controlTrace).not.toEqual(buggyB.result.controlTrace);
     });
@@ -165,34 +163,24 @@ describe("invariant 6: grey-box add/remove-one-device-epoch audit", () => {
     });
 
     it("catches fresh-noise-on-retry (retry re-invoking the mechanism and re-spending)", () => {
-      const dataset = BASE;
-      const manifest = standardManifest();
-      const params = standardParams();
-
       // Correct behavior: retry is served from the committed marker.
       {
-        const mechanism = standardMechanism(2);
-        const ledger = new BudgetLedger(params.budget);
-        const store = new ReleaseStore();
-        releaseWithDp(dataset, manifest, params, mechanism, ledger, store);
+        const { manifest, params, mechanism, ledger, store } = run(BASE);
         const afterFirst = mechanism.boundedSumCount;
         const spentFirst = ledger.spent("U1").epsilon;
-        releaseWithDp(dataset, manifest, params, mechanism, ledger, store);
+        releaseWithDp(BASE, manifest, params, mechanism, ledger, store);
         expect(mechanism.boundedSumCount).toBe(afterFirst);
         expect(ledger.spent("U1").epsilon).toBe(spentFirst);
       }
 
       // Buggy behavior: ignoring the marker re-draws noise and double-spends.
       {
-        const mechanism = standardMechanism(2);
-        const ledger = new BudgetLedger(params.budget);
-        const store = new ReleaseStore();
-        releaseWithDp(dataset, manifest, params, mechanism, ledger, store, {
+        const { manifest, params, mechanism, ledger, store } = run(BASE, {
           ignoreRetryMarker: true,
         });
         const afterFirst = mechanism.boundedSumCount;
         const spentFirst = ledger.spent("U1").epsilon;
-        releaseWithDp(dataset, manifest, params, mechanism, ledger, store, {
+        releaseWithDp(BASE, manifest, params, mechanism, ledger, store, {
           ignoreRetryMarker: true,
         });
         expect(mechanism.boundedSumCount).toBe(afterFirst * 2);

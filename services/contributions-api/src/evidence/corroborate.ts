@@ -1,7 +1,7 @@
 import type { Registry } from "@openconditions/model";
 import { tombstoneRecords } from "@openconditions/storage";
 import type postgres from "postgres";
-import { actorOf, lockCrowd, type StoredSituation } from "../crowd.js";
+import { actorOf, loadSituation, lockCrowd, type StoredSituation } from "../crowd.js";
 import { recomputeEvidence } from "./recompute.js";
 
 type Sql = postgres.Sql;
@@ -98,29 +98,8 @@ async function lockInOrder(tx: Tx, ids: readonly string[]): Promise<Map<string, 
   // same pair from opposite directions can never deadlock.
   const locked = new Map<string, StoredSituation>();
   for (const id of [...new Set(ids)].sort()) {
-    const [row] = await tx<
-      {
-        id: string;
-        kind: string;
-        type: string;
-        record: Record<string, unknown>;
-        tombstone_reason: string | null;
-        flagged_at: Date | null;
-      }[]
-    >`SELECT id, kind, type, record, tombstone_reason, flagged_at
-      FROM conditions.situation WHERE id = ${id} FOR UPDATE`;
-    if (row !== undefined) {
-      locked.set(id, {
-        id: row.id,
-        kind: row.kind,
-        type: row.type,
-        record: row.record,
-        evidenceState: null,
-        routingEligible: false,
-        flaggedAt: row.flagged_at,
-        tombstoneReason: row.tombstone_reason,
-      });
-    }
+    const row = await loadSituation(tx, id, { forUpdate: true });
+    if (row !== undefined) locked.set(id, row);
   }
   return locked;
 }
@@ -189,9 +168,7 @@ export async function mergePair(
     const actor = actorOf(merged.record);
     const landedAt = (merged.record["freshness"] as { fetchedAt: string }).fetchedAt;
 
-    // The merged report's record still names its reporter after the
-    // reporter was deleted; the evidence then credits no key, like the
-    // reporter's other evidence.
+    // Keyless history still counts as evidence. Credit a reporter only if the key still exists.
     await tx`
       INSERT INTO conditions.report_evidence
         (record_class, record_id, evidence_kind, actor_key_id, source_id, occurred_at, details)

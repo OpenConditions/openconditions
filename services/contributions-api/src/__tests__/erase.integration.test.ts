@@ -1,41 +1,12 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { buildRegistry } from "@openconditions/model";
-import { productionModules } from "@openconditions/model-registry";
 import { writeSnapshot } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import { ERASURE_REASON, eraseRecord, isErased } from "../federation/tombstone.js";
 import { INSTANCE, registry, seedFeedSituation } from "./crowd-fixtures.integration.js";
+import { draftOf, fuelRecords, fuelStation } from "./facility-fixtures.integration.js";
 
 type Rec = Record<string, unknown>;
-
-/** The ministry's fuel stations from the facilities golden records (MINETUR, CC BY 4.0). */
-const facilityRegistry = buildRegistry(productionModules);
-/** A golden record as the draft it was sealed from: sealing adds only these fields. */
-const goldenFeature = (id: string): Rec => {
-  const {
-    canonicalId: _canonical,
-    domain: _domain,
-    revision: _revision,
-    recordedAt: _recorded,
-    contentHash: _hash,
-    ...draft
-  } = (
-    JSON.parse(
-      readFileSync(
-        path.resolve(
-          import.meta.dirname,
-          "../../../../packages/model-registry/src/__tests__/golden/facilities.json",
-        ),
-        "utf8",
-      ),
-    ) as Rec[]
-  ).find((r) => r["id"] === id)!;
-  const { instanceId: _instance, ...provenance } = draft["provenance"] as Rec;
-  return { ...draft, provenance };
-};
 
 const T0 = "2026-07-12T07:00:00.000Z";
 const T1 = "2026-07-12T07:30:00.000Z";
@@ -247,7 +218,7 @@ describe("eraseRecord", () => {
   }, 30_000);
 
   it("takes an erased feature out of the canonical feature it was linked into", async () => {
-    const station = goldenFeature("oc:feature:es-minetur-fuel:3119");
+    const station = draftOf(fuelStation(fuelRecords()));
     const twin = {
       ...station,
       id: "oc:feature:es-fuel-test:3119",
@@ -258,7 +229,7 @@ describe("eraseRecord", () => {
         sql,
         source,
         { features: [feature] },
-        { registry: facilityRegistry, instanceId: INSTANCE, now: T0, complete: false },
+        { registry: registry, instanceId: INSTANCE, now: T0, complete: false },
       );
     await write("es-minetur-fuel", station);
     await write("es-fuel-test", twin);
@@ -270,13 +241,7 @@ describe("eraseRecord", () => {
     expect(await membersOf(twin.id)).toEqual([twin.id, station["id"]]);
 
     expect(
-      await eraseRecord(
-        sql,
-        facilityRegistry,
-        { class: "feature", id: twin.id },
-        ERASED_AT,
-        INSTANCE,
-      ),
+      await eraseRecord(sql, registry, { class: "feature", id: twin.id }, ERASED_AT, INSTANCE),
     ).toBe("erased");
 
     expect(await membersOf(station["id"] as string)).toEqual([station["id"]]);

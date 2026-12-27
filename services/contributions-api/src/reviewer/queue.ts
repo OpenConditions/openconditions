@@ -56,10 +56,7 @@ export interface ReporterSignal {
   corroboratedCount: number;
   /** Age of the reporter key in days: `(now − created_at)/86400000`. */
   tenureDays: number;
-  /**
-   * When the posterior was last touched. The raw posterior carries no inactivity
-   * decay, so a dormant reporter's reliability is stale — this makes that legible.
-   */
+  /** When this reporter key last enrolled. */
   lastActiveAt: string;
   /** The advisory disclaimer ({@link ADVISORY_REPUTATION_NOTE}). */
   note: string;

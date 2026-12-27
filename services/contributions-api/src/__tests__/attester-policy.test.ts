@@ -35,23 +35,31 @@ describe("assessEntitlement — trustSignal policy table", () => {
     const ent = assessEntitlement(proofFor(), { now: NOW });
     expect(ent.trustSignal).toBeCloseTo(0.3, 10);
     expect(ent.grantTokens).toBe(ATTESTER_POLICY.grantTokensPerEpoch);
+    expect(ent.reportingGrant).toBe("");
+    expect(typeof ent.reason).toBe("string");
+    expect(ent.reason.length).toBeGreaterThan(0);
     expect(ent.grantTokens).toBe(20);
   });
 
-  it("server tenure of 7 days adds one step", () => {
+  // No attestation (e.g. GrapheneOS) is needed for full eligibility at any tenure.
+  it.each([
+    [0, 0.3],
+    [6, 0.3],
+    [7, 0.5],
+    [29, 0.5],
+    [30, 0.7],
+    [10_000, 0.7],
+  ])("server tenure of %i days earns trust %f and a full grant", (days, expected) => {
     const ent = assessEntitlement(proofFor(), {
       now: NOW,
-      reporterRow: reporterFor({ createdAt: seenDaysAgo(7) }),
+      reporterRow: reporterFor({ createdAt: seenDaysAgo(days) }),
     });
-    expect(ent.trustSignal).toBeCloseTo(0.5, 10);
-  });
-
-  it("server tenure of 30 days adds both age steps", () => {
-    const ent = assessEntitlement(proofFor(), {
-      now: NOW,
-      reporterRow: reporterFor({ createdAt: seenDaysAgo(30) }),
-    });
-    expect(ent.trustSignal).toBeCloseTo(0.7, 10);
+    expect(ent.trustSignal).toBeCloseTo(expected, 10);
+    expect(ent.grantTokens).toBe(20);
+    if (days >= 7) {
+      expect(ent.reason).toMatch(/tenure/i);
+      expect(ent.reason).toMatch(/server-observed/i);
+    }
   });
 
   it("a client-declared accountAgeDays is IGNORED on a first enrollment (no prior row)", () => {
@@ -73,16 +81,8 @@ describe("assessEntitlement — trustSignal policy table", () => {
 
   it("a brand-new reporter (no prior row) earns no tenure bump", () => {
     const ent = assessEntitlement(proofFor(), { now: NOW, reporterRow: null });
+    expect(ent.grantTokens).toBe(20);
     expect(ent.trustSignal).toBeCloseTo(0.3, 10);
-  });
-
-  it("the reason string names the server-observed tenure so clients see the derivation", () => {
-    const ent = assessEntitlement(proofFor(), {
-      now: NOW,
-      reporterRow: reporterFor({ createdAt: seenDaysAgo(30) }),
-    });
-    expect(ent.reason).toMatch(/tenure/i);
-    expect(ent.reason).toMatch(/server-observed/i);
   });
 
   it("a VERIFIED attestation adds 0.1 (advisory only, never a gate)", () => {
@@ -171,15 +171,6 @@ describe("assessEntitlement — trustSignal policy table", () => {
     expect(ent.trustSignal).toBeCloseTo(1, 10);
     expect(ent.trustSignal).toBeLessThanOrEqual(1);
   });
-
-  it("GrapheneOS profile (no attestation, 30-day tenure) stays fully eligible", () => {
-    const ent = assessEntitlement(proofFor(), {
-      now: NOW,
-      reporterRow: reporterFor({ createdAt: seenDaysAgo(30) }),
-    });
-    expect(ent.grantTokens).toBe(20);
-    expect(ent.trustSignal).toBeCloseTo(0.7, 10);
-  });
 });
 
 describe("assessEntitlement — the only zero path is a blocked reporter", () => {
@@ -222,36 +213,6 @@ describe("assessEntitlement — the only zero path is a blocked reporter", () =>
     });
     expect(ent.grantTokens).toBe(0);
     expect(ent.reason).toMatch(/blocked/i);
-  });
-
-  it("absence of every signal never zeroes the grant", () => {
-    const ent = assessEntitlement(proofFor(), { now: NOW, reporterRow: null });
-    expect(ent.grantTokens).toBe(20);
-    expect(ent.trustSignal).toBeGreaterThan(0);
-  });
-});
-
-describe("assessEntitlement — shape", () => {
-  it("is pure policy: reportingGrant is left empty for the caller to mint", () => {
-    const ent = assessEntitlement(proofFor(), { now: NOW });
-    expect(ent.reportingGrant).toBe("");
-    expect(typeof ent.reason).toBe("string");
-    expect(ent.reason.length).toBeGreaterThan(0);
-  });
-
-  it.each([
-    [0, 0.3],
-    [6, 0.3],
-    [7, 0.5],
-    [29, 0.5],
-    [30, 0.7],
-    [10_000, 0.7],
-  ])("server tenure of %i days earns trust %f", (days, expected) => {
-    const ent = assessEntitlement(proofFor(), {
-      now: NOW,
-      reporterRow: reporterFor({ createdAt: seenDaysAgo(days) }),
-    });
-    expect(ent.trustSignal).toBeCloseTo(expected, 10);
   });
 });
 

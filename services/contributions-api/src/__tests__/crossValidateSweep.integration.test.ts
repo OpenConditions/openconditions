@@ -1,5 +1,4 @@
 import type { ReporterKey } from "@openconditions/contrib-core";
-import { writeRecord } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -9,11 +8,11 @@ import { sweepCrossValidate, sweepFederatedCrossValidate } from "../evidence/cro
 import {
   enrolledKey,
   evidenceOf,
-  feedSituationDraft,
-  INSTANCE,
+  externalEvidenceCount,
   landAs,
-  peerRecord,
   registry,
+  reporterSnapshot,
+  seedFederatedFeed,
   seedFeedSituation,
   seedPeerCrowdReport,
   situationClaim,
@@ -82,37 +81,10 @@ function seedFeed(local: string, coordinates = east(0)): Promise<string> {
   return seedFeedSituation(sql, local, { location: pointAt(coordinates) }, T_FEED);
 }
 
-async function seedFederatedFeed(local: string, coordinates = east(0)): Promise<string> {
-  const record = peerRecord(feedSituationDraft(local, { location: pointAt(coordinates) }));
-  const written = await writeRecord(
-    sql,
-    { stored: record },
-    { registry, instanceId: INSTANCE, now: T_FEED },
-  );
-  if (written.status === "rejected") throw new Error(JSON.stringify(written.issues));
-  return record["id"] as string;
-}
-
 async function readAlpha(key: ReporterKey): Promise<number> {
   const [row] = await sql<{ reputation_alpha: number }[]>`
     SELECT reputation_alpha FROM conditions.reporter WHERE key_id = ${key.keyId}`;
   return row!.reputation_alpha;
-}
-
-/** Byte-snapshot of the WHOLE reporter table — proves a route trained NOBODY. */
-async function reporterSnapshot(): Promise<string> {
-  const rows = await sql<{ key_id: string; a: number; b: number; c: number }[]>`
-    SELECT key_id, reputation_alpha AS a, reputation_beta AS b, corroborated_count AS c
-    FROM conditions.reporter ORDER BY key_id`;
-  return JSON.stringify(rows);
-}
-
-async function externalEvidenceCount(id: string): Promise<number> {
-  const [row] = await sql<{ n: number }[]>`
-    SELECT count(*)::int AS n FROM conditions.report_evidence
-    WHERE record_class = 'situation' AND record_id = ${id}
-      AND evidence_kind IN ('official_match', 'reviewer_accept', 'reviewer_reject')`;
-  return row!.n;
 }
 
 async function setExpiry(id: string, expiresAt: string | null): Promise<void> {
@@ -143,7 +115,7 @@ describe("sweepCrossValidate — feed-arrives-later periodic cross-match", () =>
       routing_eligible: true,
     });
     expect(await readAlpha(reporter)).toBe(3);
-    expect(await externalEvidenceCount(id)).toBe(1);
+    expect(await externalEvidenceCount(sql, id)).toBe(1);
   }, 30_000);
 
   it("scans but does not route a candidate with no agreeing feed (left unchanged)", async () => {
@@ -154,7 +126,7 @@ describe("sweepCrossValidate — feed-arrives-later periodic cross-match", () =>
       evidence_state: "self_reported",
       routing_eligible: false,
     });
-    expect(await externalEvidenceCount(id)).toBe(0);
+    expect(await externalEvidenceCount(sql, id)).toBe(0);
     expect(await readAlpha(reporter)).toBe(2);
   }, 30_000);
 
@@ -165,7 +137,7 @@ describe("sweepCrossValidate — feed-arrives-later periodic cross-match", () =>
     expect(await evidenceOf(sql, id)).toMatchObject({ routing_eligible: true });
 
     expect(await sweepCrossValidate(sql, registry, T_SWEEP)).toEqual({ scanned: 0, routed: 0 });
-    expect(await externalEvidenceCount(id)).toBe(1);
+    expect(await externalEvidenceCount(sql, id)).toBe(1);
     expect(await readAlpha(reporter)).toBe(3);
   }, 30_000);
 
@@ -176,7 +148,7 @@ describe("sweepCrossValidate — feed-arrives-later periodic cross-match", () =>
 
     expect(await sweepCrossValidate(sql, registry, T_SWEEP)).toEqual({ scanned: 1, routed: 0 });
     expect(await evidenceOf(sql, id)).toMatchObject({ routing_eligible: false });
-    expect(await externalEvidenceCount(id)).toBe(0);
+    expect(await externalEvidenceCount(sql, id)).toBe(0);
     expect(await readAlpha(reporter)).toBe(2);
   }, 30_000);
 
@@ -202,11 +174,11 @@ describe("sweepCrossValidate — feed-arrives-later periodic cross-match", () =>
 
   it("scans a candidate but never routes it against a FEDERATED-only feed", async () => {
     const { id, reporter } = await seedCrowdReport();
-    await seedFederatedFeed("sw-federated");
+    await seedFederatedFeed(sql, "sw-federated", pointAt(east(0)), T_FEED);
 
     expect(await sweepCrossValidate(sql, registry, T_SWEEP)).toEqual({ scanned: 1, routed: 0 });
     expect(await evidenceOf(sql, id)).toMatchObject({ routing_eligible: false });
-    expect(await externalEvidenceCount(id)).toBe(0);
+    expect(await externalEvidenceCount(sql, id)).toBe(0);
     expect(await readAlpha(reporter)).toBe(2);
   }, 30_000);
 
@@ -272,7 +244,7 @@ describe("sweepFederatedCrossValidate — starvation-safe federated feed-arrives
 
     await seedFeed("fsw-late");
 
-    const before = await reporterSnapshot();
+    const before = await reporterSnapshot(sql);
     expect(await sweepFederatedCrossValidate(sql, registry, T_SWEEP)).toEqual({
       scanned: 1,
       routed: 1,
@@ -281,20 +253,20 @@ describe("sweepFederatedCrossValidate — starvation-safe federated feed-arrives
       evidence_state: "externally_resolved",
       routing_eligible: true,
     });
-    expect(await externalEvidenceCount(report)).toBe(1);
-    expect(await reporterSnapshot()).toBe(before);
+    expect(await externalEvidenceCount(sql, report)).toBe(1);
+    expect(await reporterSnapshot(sql)).toBe(before);
   }, 30_000);
 
   it("scans but does NOT route a peer's crowd report agreeing only with a FEDERATED feed", async () => {
     const report = await seedPeerCrowdReport(sql, "fsw-vs-fedfeed", east(0), T_REPORT);
-    await seedFederatedFeed("fsw-fedfeed");
+    await seedFederatedFeed(sql, "fsw-fedfeed", pointAt(east(0)), T_FEED);
 
     expect(await sweepFederatedCrossValidate(sql, registry, T_SWEEP)).toEqual({
       scanned: 1,
       routed: 0,
     });
     expect(await evidenceOf(sql, report)).toMatchObject({ routing_eligible: false });
-    expect(await externalEvidenceCount(report)).toBe(0);
+    expect(await externalEvidenceCount(sql, report)).toBe(0);
   }, 30_000);
 
   it("does NOT enumerate a LOCAL crowd report (it carries a key; the local sweep owns it)", async () => {

@@ -39,8 +39,6 @@ export interface ObservationLandingResult {
   evidenceState: EvidenceState | null;
   /** False when nothing new landed: a replay, or the same reading the same key already gave. */
   inserted: boolean;
-  /** True when the report was taken as a confirmation of the same reading another key gave. */
-  confirmed: boolean;
   /**
    * True when reaching where this report was made from the key's previous
    * report implies an impossible speed. An observation has no flag column:
@@ -124,7 +122,6 @@ export async function landObservationReport(
             record: { class: "observation" as const, id },
             evidenceState: held.evidenceState,
             inserted: false,
-            confirmed: false,
             kinematicFlagged: false,
           };
         }
@@ -163,7 +160,6 @@ export async function landObservationReport(
         record: { class: "observation" as const, id },
         evidenceState: result?.state ?? null,
         inserted: true,
-        confirmed: held !== undefined,
         kinematicFlagged,
       };
     });
@@ -200,7 +196,6 @@ async function replay(
     record: { class: "observation", id: row.record_id },
     evidenceState: row.evidence_state,
     inserted: false,
-    confirmed: false,
     kinematicFlagged: false,
   };
 }

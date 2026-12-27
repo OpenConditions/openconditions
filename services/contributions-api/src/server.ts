@@ -34,18 +34,18 @@ import {
   type Registry,
 } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
-import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
+import Fastify, {
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyServerOptions,
+} from "fastify";
 import type postgres from "postgres";
 import { ReportRateLimitError } from "./abuse/rate.js";
 import { enrollReporter } from "./attester/enroll.js";
 import { resolveGrantSecret, verifyReportingGrant } from "./attester/grant.js";
 import { ATTESTER_POLICY, type DeviceProof } from "./attester/policy.js";
-import {
-  type AttestationVerifier,
-  type OsmAuthVerifier,
-  UNVERIFIED_ATTESTATION,
-  UNVERIFIED_OSM_AUTH,
-} from "./attester/verifier.js";
+import type { AttestationVerifier, OsmAuthVerifier } from "./attester/verifier.js";
+import { bearerToken } from "./bearer.js";
 import { captureCrowdAttribution } from "./crowd-attribution.js";
 import { autoCorroborateOnLanding } from "./evidence/autoCorroborate.js";
 import { crossValidateAgainstFeeds } from "./evidence/crossValidate.js";
@@ -130,18 +130,11 @@ export interface BuildOptions {
    */
   crossValidateObservation?: LandingHook<string | null>;
   /**
-   * Platform-attestation verifier for the enrollment flow. Defaults to
-   * {@link UNVERIFIED_ATTESTATION} (confirms nothing — no real platform verifier
-   * is wired yet), so a fabricated attestation blob grants no trust. A real
-   * Play Integrity / App Attest verifier plugs in here as a mobile follow-on.
+   * Platform-attestation verifier for enrollment. By default {@link enrollReporter}
+   * grants no trust for a presented attestation.
    */
   attestationVerifier?: AttestationVerifier;
-  /**
-   * OSM-auth verifier for the enrollment flow. Defaults to
-   * {@link UNVERIFIED_OSM_AUTH} (confirms nothing — no real OSM API verifier is
-   * wired yet), so a presented osmAuth token grants no trust. A real OSM OAuth
-   * verifier plugs in here as a follow-on.
-   */
+  /** OSM auth verifier for enrollment. The default grants no trust for a presented token. */
   osmAuthVerifier?: OsmAuthVerifier;
 }
 
@@ -216,6 +209,19 @@ class EnrollLimiter {
   }
 }
 
+function sendLandingError(reply: FastifyReply, err: unknown) {
+  if (err instanceof ClaimRefusedError) {
+    return reply.status(422).send({ error: "claim refused", issues: err.issues });
+  }
+  if (err instanceof ReportRateLimitError) {
+    return reply.status(429).send({ error: err.message, reason: err.reason });
+  }
+  if (err instanceof GeometryInvalidError) {
+    return reply.status(422).send({ error: "implausible report", reasons: ["geometry_invalid"] });
+  }
+  throw err;
+}
+
 export async function build(options: BuildOptions): Promise<FastifyInstance> {
   const { sql } = options;
   const registry = options.registry ?? productionRegistry();
@@ -223,14 +229,9 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   const now = options.now ?? (() => new Date().toISOString());
   const streetCompleteCheck = options.streetCompleteCheck ?? flagOntoOpenFlagged;
   const autoCorroborate = options.autoCorroborate ?? autoCorroborateOnLanding;
-  const crossValidate: LandingHook<string | null> =
-    options.crossValidateAgainstFeeds ??
-    ((db, reg, id, at) => crossValidateAgainstFeeds(db, reg, id, at));
-  const crossValidateReading: LandingHook<string | null> =
-    options.crossValidateObservation ??
-    ((db, reg, id, at) => crossValidateObservation(db, reg, id, at));
-  const attestationVerifier = options.attestationVerifier ?? UNVERIFIED_ATTESTATION;
-  const osmAuthVerifier = options.osmAuthVerifier ?? UNVERIFIED_OSM_AUTH;
+  const crossValidate = options.crossValidateAgainstFeeds ?? crossValidateAgainstFeeds;
+  const crossValidateReading = options.crossValidateObservation ?? crossValidateObservation;
+  const { attestationVerifier, osmAuthVerifier } = options;
   const issuerName = env["OPENCONDITIONS_ISSUER_NAME"] || DEFAULT_ISSUER_NAME;
   // The issuer keys' private halves are sealed with it: a missing or malformed
   // key fails boot, and so does one that cannot open the stored keys.
@@ -464,35 +465,26 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       return reply.status(422).send({ error: "implausible report", reasons: geometryReasons });
     }
 
+    const landingCtx: LandingContext = {
+      instanceId,
+      now: nowIso,
+      attribution: crowdAttribution,
+    };
+
     // 5. A reading of a feature, a component or a place lands on the
     // canonical subject as a crowd observation.
     if (claim.claimClass === "observation") {
       let landed: Awaited<ReturnType<typeof landObservationReport>>;
       try {
-        landed = await landObservationReport(sql, registry, report, {
-          instanceId,
-          now: nowIso,
-          attribution: crowdAttribution,
-        });
+        landed = await landObservationReport(sql, registry, report, landingCtx);
       } catch (err) {
-        if (err instanceof ClaimRefusedError) {
-          return reply.status(422).send({ error: "claim refused", issues: err.issues });
-        }
         if (err instanceof ConflictingReportError) {
           return reply.status(409).send({
             error: "another reporter gave a different reading of this subject at this instant",
             reason: "conflicting_report",
           });
         }
-        if (err instanceof ReportRateLimitError) {
-          return reply.status(429).send({ error: err.message, reason: err.reason });
-        }
-        if (err instanceof GeometryInvalidError) {
-          return reply
-            .status(422)
-            .send({ error: "implausible report", reasons: ["geometry_invalid"] });
-        }
-        throw err;
+        return sendLandingError(reply, err);
       }
       const observationId = landed.record.id;
       if (landed.kinematicFlagged) {
@@ -533,27 +525,11 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
 
     // 6. Land the claim as a crowd situation + initial evidence + recompute, all
     // in one transaction.
-    const landingCtx: LandingContext = {
-      instanceId,
-      now: nowIso,
-      attribution: crowdAttribution,
-    };
     let result: Awaited<ReturnType<typeof landReport>>;
     try {
       result = await landReport(sql, registry, report, landingCtx);
     } catch (err) {
-      if (err instanceof ClaimRefusedError) {
-        return reply.status(422).send({ error: "claim refused", issues: err.issues });
-      }
-      if (err instanceof ReportRateLimitError) {
-        return reply.status(429).send({ error: err.message, reason: err.reason });
-      }
-      if (err instanceof GeometryInvalidError) {
-        return reply
-          .status(422)
-          .send({ error: "implausible report", reasons: ["geometry_invalid"] });
-      }
-      throw err;
+      return sendLandingError(reply, err);
     }
     const situationId = result.record.id;
     if (result.kinematicFlagged) {
@@ -564,11 +540,10 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
         "kinematically implausible reporter transition; new report flagged",
       );
     }
-    // StreetComplete rule: a fresh landing onto an already-disputed element is
-    // flagged for review. Post-hoc — the report has already landed and its row
-    // is committed. This best-effort hook must NEVER fail the landing: any error
-    // is logged and swallowed so the client still gets its 200.
+    // The landing has committed. Log each hook failure independently so
+    // the remaining hooks run and the client still receives its receipt.
     if (result.inserted) {
+      // Flag reports that agree with an already disputed situation for review.
       try {
         const pileOn = await streetCompleteCheck(sql, registry, situationId, nowIso);
         if (pileOn) {
@@ -584,11 +559,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
         );
       }
 
-      // Evidence-ladder step 2: auto-corroborate the fresh landing against any
-      // INDEPENDENT report of the same phenomenon already nearby. Post-hoc and
-      // best-effort like the StreetComplete hook — the report has landed 200 and
-      // a matcher error must NEVER fail it. Corroboration merges the later report
-      // onto the earlier survivor; it never routes and never trains reputation.
+      // Merge independent witnesses without routing or training reputation.
       try {
         const corroborated = await autoCorroborate(sql, registry, situationId, nowIso);
         if (corroborated.length > 0) {
@@ -601,13 +572,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
         req.log.warn({ err, situationId }, "auto-corroboration failed; landing is unaffected");
       }
 
-      // Official cross-validation: if the fresh crowd report agrees with a
-      // situation this instance's own feeds publish, route it via external
-      // resolution (which makes it routing-eligible AND trains the reporter).
-      // Post-hoc and best-effort like the hooks above — the report has landed
-      // 200 and a matcher error must NEVER fail it. Crowd↔crowd agreement is
-      // handled by autoCorroborate above and never routes; only a FEED match
-      // routes here.
+      // An agreeing local feed can resolve the report, route it and train its reporter.
       try {
         const matchedFeedId = await crossValidate(sql, registry, situationId, nowIso);
         if (matchedFeedId !== null) {
@@ -729,38 +694,17 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
 
     // 7. Crowd evidence lives on situations and crowd observations; a feature
     // or an offer takes corrections, which are not votes.
-    if (recordClass === "observation") {
-      let voted: Awaited<ReturnType<typeof castObservationVote>>;
-      try {
-        voted = await castObservationVote(sql, registry, id, subClaim, nowIso);
-      } catch (err) {
-        if (err instanceof GeometryInvalidError) {
-          return reply
-            .status(422)
-            .send({ error: "implausible sub-claim geometry", reasons: ["geometry_invalid"] });
-        }
-        throw err;
-      }
-      if (voted.code === 422)
-        return reply.status(422).send({ error: voted.error, reason: voted.reason });
-      if (voted.code !== 200) return reply.status(voted.code).send({ error: voted.error });
-      return reply.status(200).send({
-        record: voted.record,
-        evidenceState: voted.evidenceState,
-        action: voted.action,
-      });
-    }
-    if (recordClass !== "situation") {
+    if (recordClass !== "observation" && recordClass !== "situation") {
       return reply.status(422).send({
         error: "this instance takes votes on situations and crowd observations only",
         reason: "unsupported_record_class",
       });
     }
 
-    // 8-10. Lock the situation, store the sub-claim, append evidence, recompute.
-    let outcome: Awaited<ReturnType<typeof castSubClaimVote>>;
+    const castVote = recordClass === "observation" ? castObservationVote : castSubClaimVote;
+    let outcome: Awaited<ReturnType<typeof castVote>>;
     try {
-      outcome = await castSubClaimVote(sql, registry, id, subClaim, nowIso);
+      outcome = await castVote(sql, registry, id, subClaim, nowIso);
     } catch (err) {
       if (err instanceof GeometryInvalidError) {
         return reply
@@ -769,11 +713,11 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       }
       throw err;
     }
-    if (outcome.code === 404) {
-      return reply.status(404).send({ error: outcome.error });
+    if (outcome.code === 422) {
+      return reply.status(422).send({ error: outcome.error, reason: outcome.reason });
     }
-    if (outcome.code === 409) {
-      return reply.status(409).send({ error: outcome.error });
+    if (outcome.code !== 200) {
+      return reply.status(outcome.code).send({ error: outcome.error });
     }
     if (outcome.action === "flag") {
       return reply.status(200).send({ flagged: true });
@@ -781,7 +725,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     return reply.status(200).send({
       record: outcome.record,
       evidenceState: outcome.evidenceState,
-      routingEligible: outcome.routingEligible,
+      ...("routingEligible" in outcome ? { routingEligible: outcome.routingEligible } : {}),
       action: outcome.action,
     });
   });
@@ -801,10 +745,8 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       },
     },
     async (req, reply) => {
-      const auth = req.headers["authorization"];
-      const grant =
-        typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7) : undefined;
-      if (grant === undefined || grant.length === 0) {
+      const grant = bearerToken(req);
+      if (grant.length === 0) {
         return reply.status(401).send({ error: "reporting grant required" });
       }
       const verified = await verifyReportingGrant(grant, grantSecret, now());

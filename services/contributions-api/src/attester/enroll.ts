@@ -100,50 +100,38 @@ export async function enrollReporter(
     throw new TypeError("enrollReporter: proof.keyId does not match the pubJwk thumbprint");
   }
 
-  // Resolve the attestation verdict OUT of the pure policy: a present blob only
-  // earns the trust bump when the injected verifier confirms it. Absent or
-  // unverified attestation is never a gate — the reporter stays fully eligible.
-  const verifier = deps.attestationVerifier ?? UNVERIFIED_ATTESTATION;
-  let attestationVerified = false;
-  if (proof.attestation !== undefined) {
+  // Verification is advisory. On failure log only the sanitized error and
+  // withhold the corresponding trust bump.
+  async function verifySignal(
+    verify: () => Promise<{ verified: boolean }>,
+    secret: string,
+    warning: string,
+  ): Promise<boolean> {
     try {
-      const outcome = await verifier.verify(proof.attestation, { keyId: thumbprint });
-      attestationVerified = outcome.verified;
+      return (await verify()).verified;
     } catch (err) {
-      // A verifier fault is treated as "unverified" — attestation is advisory
-      // and must NEVER gate enrollment. The reporter stays fully eligible; it
-      // simply earns no attestation trust bump. Scrub the attestation blob from
-      // the logged error: a real Play Integrity / App Attest verifier's error
-      // could embed the blob in its message/stack.
-      attestationVerified = false;
-      deps.log.warn(
-        { err: redactSecretFromError(err, proof.attestation.blob), keyId: thumbprint },
-        "attestation verifier threw; treating as unverified",
-      );
+      deps.log.warn({ err: redactSecretFromError(err, secret), keyId: thumbprint }, warning);
+      return false;
     }
   }
 
-  // Resolve the OSM-auth verdict the same way: a present token only earns the
-  // trust bump when the injected verifier confirms it. Absent or unverified
-  // osmAuth is never a gate — the reporter stays fully eligible.
+  const { attestation, osmAuth } = proof;
+  const verifier = deps.attestationVerifier ?? UNVERIFIED_ATTESTATION;
+  const attestationVerified =
+    attestation !== undefined &&
+    (await verifySignal(
+      () => verifier.verify(attestation, { keyId: thumbprint }),
+      attestation.blob,
+      "attestation verifier threw; treating as unverified",
+    ));
   const osmAuthVerifier = deps.osmAuthVerifier ?? UNVERIFIED_OSM_AUTH;
-  let osmAuthVerified = false;
-  if (proof.osmAuth !== undefined) {
-    try {
-      const outcome = await osmAuthVerifier.verify(proof.osmAuth, { keyId: thumbprint });
-      osmAuthVerified = outcome.verified;
-    } catch (err) {
-      // A verifier fault is treated as "unverified" — osmAuth is advisory and
-      // must NEVER gate enrollment. Scrub the token from the logged error: a real
-      // OSM verifier's error could embed the token value in its message/stack, so
-      // the raw Error is never passed to the logger.
-      osmAuthVerified = false;
-      deps.log.warn(
-        { err: redactSecretFromError(err, proof.osmAuth), keyId: thumbprint },
-        "osm auth verifier threw; treating as unverified",
-      );
-    }
-  }
+  const osmAuthVerified =
+    osmAuth !== undefined &&
+    (await verifySignal(
+      () => osmAuthVerifier.verify(osmAuth, { keyId: thumbprint }),
+      osmAuth,
+      "osm auth verifier threw; treating as unverified",
+    ));
 
   // The advisory verifiers can take arbitrarily long. Only take the lock
   // once they finish, then read both sources of block status and issue the

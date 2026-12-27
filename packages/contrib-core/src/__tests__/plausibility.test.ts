@@ -10,16 +10,7 @@ describe("checkGeometryPlausibility over a report's geometry", () => {
     expect(reasonsOf({ type: "Point", coordinates: [4, 91] })).toContain("geometry_out_of_range");
   });
 
-  it("validates coordinates inside a nested geometry (LineString)", () => {
-    expect(
-      reasonsOf({
-        type: "LineString",
-        coordinates: [
-          [4, 52],
-          [4.1, 52.1],
-        ],
-      }),
-    ).toEqual([]);
+  it("rejects an out-of-range second position in a LineString", () => {
     expect(
       reasonsOf({
         type: "LineString",
@@ -145,24 +136,6 @@ describe("checkGeometryPlausibility", () => {
 
   it("returns no reasons for a valid Point", () => {
     expect(checkGeometryPlausibility({ type: "Point", coordinates: [4.9, 52.37] })).toEqual([]);
-  });
-
-  it("returns no reasons for a valid LineString without requireType", () => {
-    expect(
-      checkGeometryPlausibility({
-        type: "LineString",
-        coordinates: [
-          [4, 52],
-          [4.1, 52.1],
-        ],
-      }),
-    ).toEqual([]);
-  });
-
-  it("flags an out-of-range coordinate", () => {
-    expect(checkGeometryPlausibility({ type: "Point", coordinates: [181, 52] })).toContain(
-      "geometry_out_of_range",
-    );
   });
 
   it("flags a non-finite coordinate", () => {

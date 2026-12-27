@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { generateReporterKey, type ReporterKey } from "@openconditions/contrib-core";
-import { crowdLocalId } from "@openconditions/model";
 import {
   createTestDatabase,
   TEST_SECRETS_KEY,
@@ -12,7 +11,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { coReportingClusters } from "../abuse/coreporting.js";
 import { checkReportRate, type RateRule } from "../abuse/rate.js";
 import { build } from "../server.js";
-import { evidenceOf, INSTANCE, reportAs, situationClaim } from "./crowd-fixtures.integration.js";
+import {
+  createEnrollment,
+  crowdId,
+  evidenceOf,
+  INSTANCE,
+  reportAs,
+  situationClaim,
+} from "./crowd-fixtures.integration.js";
 
 const BASE_NOW = "2026-07-12T08:00:00.000Z";
 const GRANT_SECRET_VALUE = "abuse-route-test-secret";
@@ -21,7 +27,7 @@ let db: TestDatabase;
 let sql: postgres.Sql;
 let app: FastifyInstance;
 let currentNow = BASE_NOW;
-let ipCounter = 0;
+const { enroll } = createEnrollment(() => app, "203.0.113");
 
 beforeAll(async () => {
   db = await createTestDatabase({ pool: { max: 10 } });
@@ -43,39 +49,19 @@ afterAll(async () => {
   await db?.close();
 }, 30_000);
 
-/** A fresh per-call source IP so the enrollment per-IP limiter never trips. */
-function nextIp(): string {
-  ipCounter += 1;
-  return `203.0.113.${ipCounter % 250}`;
-}
-
-/** The id a crowd report from a key with a nonce lands under here. */
-function crowdId(key: ReporterKey, nonce: string): string {
-  return `oc:situation:${INSTANCE}:${crowdLocalId(key.keyId, nonce)}`;
-}
-
-async function enroll(key: ReporterKey): Promise<string> {
-  const res = await app.inject({
-    method: "POST",
-    url: "/contrib/enroll",
-    payload: { pubJwk: key.publicJwk, proof: { keyId: key.keyId } },
-    remoteAddress: nextIp(),
-  });
-  return (res.json() as { reportingGrant: string }).reportingGrant;
-}
-
 async function report(
   key: ReporterKey,
   grant: string,
   nonce: string,
   lon: number,
   lat: number,
+  reportedAt = currentNow,
 ): Promise<{ statusCode: number; body: Record<string, unknown> }> {
   const signed = await reportAs(
     key,
     situationClaim({
       geometry: { type: "Point", coordinates: [lon, lat] },
-      reportedAt: currentNow,
+      reportedAt,
       nonce,
     }),
   );
@@ -216,20 +202,8 @@ describe("report rate limiting — per key per coarse cell", () => {
 describe("report rate limiting — refused reports count", () => {
   /** A report the landing refuses: made a day and a half before it arrived. */
   async function stale(key: ReporterKey, grant: string, nonce: string, lon: number, lat: number) {
-    const signed = await reportAs(
-      key,
-      situationClaim({
-        geometry: { type: "Point", coordinates: [lon, lat] },
-        reportedAt: new Date(Date.parse(currentNow) - 36 * 3_600_000).toISOString(),
-        nonce,
-      }),
-    );
-    const res = await app.inject({
-      method: "POST",
-      url: "/contrib/reports",
-      payload: { report: signed, reportingGrant: grant },
-    });
-    return { statusCode: res.statusCode, body: res.json() as Record<string, unknown> };
+    const reportedAt = new Date(Date.parse(currentNow) - 36 * 3_600_000).toISOString();
+    return report(key, grant, nonce, lon, lat, reportedAt);
   }
 
   const refusals = async (keyId: string) =>
@@ -304,19 +278,14 @@ describe("checkReportRate — reusable limiter contract", () => {
     currentNow = "2026-07-12T12:30:00.000Z";
     const key = await generateReporterKey();
     const grant = await enroll(key);
-    const signed = await reportAs(
+    const res = await report(
       key,
-      situationClaim({
-        geometry: { type: "Point", coordinates: [7.7, 48.6] },
-        reportedAt: "2026-07-12T12:20:00.000Z",
-        nonce: "backdated-00000000001",
-      }),
+      grant,
+      "backdated-00000000001",
+      7.7,
+      48.6,
+      "2026-07-12T12:20:00.000Z",
     );
-    const res = await app.inject({
-      method: "POST",
-      url: "/contrib/reports",
-      payload: { report: signed, reportingGrant: grant },
-    });
     expect(res.statusCode).toBe(200);
     const rule: RateRule = { windowSec: 60, maxPerKey: 1, maxPerKeyCell: 1 };
     expect(await checkReportRate(sql, key.keyId, 7.7, 48.6, currentNow, rule)).toEqual({

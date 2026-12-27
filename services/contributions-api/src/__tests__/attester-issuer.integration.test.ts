@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { publicVerif, type Token } from "@cloudflare/privacypass-ts";
+import { publicVerif } from "@cloudflare/privacypass-ts";
 import { generateReporterKey, type ReporterKey } from "@openconditions/contrib-core";
 import {
   SecretsKey,
@@ -16,7 +16,7 @@ import {
 } from "@openconditions/test-database";
 import type { FastifyInstance } from "fastify";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { enrollReporter } from "../attester/enroll.js";
 import { verifyReportingGrant } from "../attester/grant.js";
 import type { DeviceProof } from "../attester/policy.js";
@@ -271,87 +271,48 @@ describe("enrollReporter", () => {
     expect(rows[0]!.trust_signal).toBeCloseTo(0.4, 10);
   }, 30_000);
 
-  it("a throwing osmAuth verifier never gates enrollment and never logs the token", async () => {
-    const OSM_TOKEN = "super-secret-osm-token-value";
-    const warnCalls: { obj: Record<string, unknown>; msg?: string }[] = [];
-    const capturingLog = {
-      info: () => {},
-      warn: (obj: Record<string, unknown>, msg?: string) => warnCalls.push({ obj, msg }),
-      error: () => {},
-    };
-    const faulty = {
-      verify: async () => {
-        // A real OSM verifier's error could embed the token; simulate it.
-        throw new Error(`OSM API rejected token ${OSM_TOKEN}`);
-      },
-    };
-    const key = await generateReporterKey();
-    const entitlement = await enrollReporter(
-      sql,
-      key.publicJwk,
-      proofFor(key, { osmAuth: OSM_TOKEN }),
-      NOW,
-      { grantSecret: GRANT_SECRET, log: capturingLog, osmAuthVerifier: faulty },
-    );
-    // Fail-safe: still fully eligible, no bump.
-    expect(entitlement.grantTokens).toBe(20);
-    expect(entitlement.reportingGrant).not.toBe("");
-    expect(entitlement.trustSignal).toBeCloseTo(0.3, 10);
-    // The warn log carries only { err, keyId } at the top level...
-    expect(warnCalls.length).toBeGreaterThan(0);
-    const logged = warnCalls[0]!;
-    expect(Object.keys(logged.obj).sort()).toEqual(["err", "keyId"]);
-    expect(logged.obj["keyId"]).toBe(key.keyId);
-    // ...and the logged error is a scrubbed { name, message } shape whose message
-    // has the token redacted and no stack — inspecting the ACTUAL error content
-    // (this FAILS if the raw Error were logged, since err.message embeds the
-    // token). The whole serialized line must also be token-free.
-    const loggedErr = logged.obj["err"] as { name?: string; message: string; stack?: string };
-    expect(loggedErr).not.toBeInstanceOf(Error);
-    expect(loggedErr.stack).toBeUndefined();
-    expect(loggedErr.message).not.toContain(OSM_TOKEN);
-    expect(loggedErr.message).toContain("[redacted-secret]");
-    expect(JSON.stringify(logged.obj)).not.toContain(OSM_TOKEN);
-  }, 30_000);
+  it.each([
+    ["osmAuthVerifier", "super-secret-osm-token-value", "OSM API rejected token"],
+    ["attestationVerifier", "super-secret-attestation-blob-value", "Play Integrity rejected blob"],
+  ] as const)(
+    "a throwing %s leaves enrollment eligible and redacts its secret",
+    async (verifier, secret, message) => {
+      const warn = vi.fn<(obj: Record<string, unknown>, msg?: string) => void>();
+      const verify = vi.fn(async () => {
+        throw new Error(`${message} ${secret}`);
+      });
+      const key = await generateReporterKey();
+      const proof = proofFor(
+        key,
+        verifier === "osmAuthVerifier"
+          ? { osmAuth: secret }
+          : { attestation: { kind: "play-integrity", blob: secret } },
+      );
+      const entitlement = await enrollReporter(sql, key.publicJwk, proof, NOW, {
+        grantSecret: GRANT_SECRET,
+        log: { ...noopLog, warn },
+        [verifier]: { verify },
+      });
+      expect(verify).toHaveBeenCalledOnce();
+      expect(entitlement.grantTokens).toBe(20);
+      expect(entitlement.reportingGrant).not.toBe("");
+      expect(entitlement.trustSignal).toBeCloseTo(0.3, 10);
 
-  it("a throwing attestation verifier never logs the attestation blob", async () => {
-    const BLOB = "super-secret-attestation-blob-value";
-    const warnCalls: { obj: Record<string, unknown>; msg?: string }[] = [];
-    const capturingLog = {
-      info: () => {},
-      warn: (obj: Record<string, unknown>, msg?: string) => warnCalls.push({ obj, msg }),
-      error: () => {},
-    };
-    const faulty = {
-      verify: async () => {
-        // A real platform verifier's error could embed the blob; simulate it.
-        throw new Error(`Play Integrity rejected blob ${BLOB}`);
-      },
-    };
-    const key = await generateReporterKey();
-    const entitlement = await enrollReporter(
-      sql,
-      key.publicJwk,
-      proofFor(key, { attestation: { kind: "play-integrity", blob: BLOB } }),
-      NOW,
-      { grantSecret: GRANT_SECRET, log: capturingLog, attestationVerifier: faulty },
-    );
-    expect(entitlement.grantTokens).toBe(20);
-    expect(entitlement.trustSignal).toBeCloseTo(0.3, 10);
-    expect(warnCalls.length).toBeGreaterThan(0);
-    const loggedErr = warnCalls[0]!.obj["err"] as { message: string; stack?: string };
-    expect(loggedErr).not.toBeInstanceOf(Error);
-    expect(loggedErr.stack).toBeUndefined();
-    expect(loggedErr.message).not.toContain(BLOB);
-    expect(loggedErr.message).toContain("[redacted-secret]");
-    expect(JSON.stringify(warnCalls[0]!.obj)).not.toContain(BLOB);
-  }, 30_000);
+      expect(warn).toHaveBeenCalledOnce();
+      const [logged] = warn.mock.calls[0]!;
+      expect(Object.keys(logged).sort()).toEqual(["err", "keyId"]);
+      expect(logged["keyId"]).toBe(key.keyId);
+      // JSON serialization alone can hide a raw Error's message and stack.
+      const loggedErr = logged["err"] as { message: string; stack?: string };
+      expect(loggedErr).not.toBeInstanceOf(Error);
+      expect(loggedErr.stack).toBeUndefined();
+      expect(loggedErr.message).not.toContain(secret);
+      expect(loggedErr.message).toBe(`${message} [redacted-secret]`);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(secret);
+    },
+    30_000,
+  );
 });
-
-interface MintedToken {
-  token: Token;
-  tokenBytes: Uint8Array;
-}
 
 /** Full client-side Privacy Pass flow against the DIRECT issueToken API. */
 async function mintDirect(
@@ -359,7 +320,7 @@ async function mintDirect(
   epoch: string,
   ctx: PublicContext,
   opts: { pickKeyId?: string } = {},
-): Promise<MintedToken> {
+): Promise<Uint8Array> {
   const keys = await ensureIssuerKeys(sql, secrets, NOW, DEFAULT_ISSUER_NAME);
   const issuerKey =
     opts.pickKeyId === undefined ? keys[0]! : keys.find((k) => k.keyId === opts.pickKeyId)!;
@@ -374,7 +335,7 @@ async function mintDirect(
   });
   if (!result.issued) throw new Error(`issuance refused: ${result.reason}`);
   const token = await client.finalize(TokenResponse.deserialize(result.tokenResponse));
-  return { token, tokenBytes: token.serialize() };
+  return token.serialize();
 }
 
 describe("issuer keys", () => {
@@ -460,7 +421,7 @@ describe("issuance + redemption round-trip (real privacypass-ts client)", () => 
     const key = await generateReporterKey();
     await enroll(key);
     const ctx: PublicContext = { purpose: "report", epoch: "2026-07-12" };
-    const { tokenBytes } = await mintDirect(key.keyId, "2026-07-12", ctx);
+    const tokenBytes = await mintDirect(key.keyId, "2026-07-12", ctx);
 
     const verifier = new TokenVerifier({ issuerName: DEFAULT_ISSUER_NAME, log: noopLog });
     await expect(verifier.verify(sql, tokenBytes, ctx, NOW)).resolves.toBe(true);
@@ -476,7 +437,7 @@ describe("issuance + redemption round-trip (real privacypass-ts client)", () => 
     await enroll(key);
     const ctxA: PublicContext = { purpose: "report", epoch: "2026-07-12" };
     const ctxB: PublicContext = { purpose: "probe", taskId: "task-abc", epoch: "2026-07-12" };
-    const { tokenBytes } = await mintDirect(key.keyId, "2026-07-12", ctxA);
+    const tokenBytes = await mintDirect(key.keyId, "2026-07-12", ctxA);
 
     const verifier = new TokenVerifier({ issuerName: DEFAULT_ISSUER_NAME, log: noopLog });
     await expect(verifier.verify(sql, tokenBytes, ctxB, NOW)).resolves.toBe(false);
@@ -555,7 +516,7 @@ describe("issuer key rotation", () => {
     const key = await generateReporterKey();
     await enroll(key);
     const ctx: PublicContext = { purpose: "report", taskId: "rotation", epoch: "2026-07-12" };
-    const { tokenBytes } = await mintDirect(key.keyId, "2026-07-12", ctx, {
+    const tokenBytes = await mintDirect(key.keyId, "2026-07-12", ctx, {
       pickKeyId: old.keyId,
     });
 
@@ -803,25 +764,14 @@ describe("HTTP surface + end-to-end flow with log separation", () => {
     const entitlement = enrollRes.json() as { reportingGrant: string; grantTokens: number };
     expect(entitlement.grantTokens).toBe(20);
 
-    const keysRes = await app.inject({ method: "GET", url: "/contrib/issuer-keys" });
-    const { keys } = keysRes.json() as { keys: { keyId: string; publicKey: string }[] };
-    const publicKeyBytes = new Uint8Array(Buffer.from(keys[0]!.publicKey, "base64url"));
-
-    const ctx = SERVER_REPORT_CTX;
-    const client = new Client(BlindRSAMode.PSS);
-    const origin = new Origin(BlindRSAMode.PSS);
-    const challenge = origin.createTokenChallenge(
-      DEFAULT_ISSUER_NAME,
-      await redemptionContext(ctx),
-    );
-    const request = await client.createTokenRequest(challenge, publicKeyBytes);
+    const { client, blindedRequest } = await tokenRequestBody();
 
     const tokensRes = await app.inject({
       method: "POST",
       url: "/contrib/tokens",
       payload: {
         reportingGrant: entitlement.reportingGrant,
-        blindedRequest: Buffer.from(request.serialize()).toString("base64url"),
+        blindedRequest,
       },
     });
     expect(tokensRes.statusCode).toBe(200);
@@ -830,9 +780,9 @@ describe("HTTP surface + end-to-end flow with log separation", () => {
       TokenResponse.deserialize(new Uint8Array(Buffer.from(tokenResponseB64, "base64url"))),
     );
 
-    const verified = await app.tokenVerifier.verify(sql, token.serialize(), ctx, NOW);
+    const verified = await app.tokenVerifier.verify(sql, token.serialize(), SERVER_REPORT_CTX, NOW);
     expect(verified).toBe(true);
-    const replay = await app.tokenVerifier.verify(sql, token.serialize(), ctx, NOW);
+    const replay = await app.tokenVerifier.verify(sql, token.serialize(), SERVER_REPORT_CTX, NOW);
     expect(replay).toBe(false);
 
     // Log separation: the issuer and origin loggers must never see the
@@ -866,7 +816,7 @@ describe("HTTP surface + end-to-end flow with log separation", () => {
     }
   }, 120_000);
 
-  async function grantFor(remoteAddress: string): Promise<string> {
+  async function grantFor(remoteAddress: string) {
     const key = await generateReporterKey();
     const res = await app.inject({
       method: "POST",
@@ -874,11 +824,14 @@ describe("HTTP surface + end-to-end flow with log separation", () => {
       payload: { pubJwk: key.publicJwk, proof: proofFor(key) },
       remoteAddress,
     });
-    return (res.json() as { reportingGrant: string }).reportingGrant;
+    expect(res.statusCode, res.body).toBe(200);
+    const { reportingGrant } = res.json<{ reportingGrant: string }>();
+    return { key, reportingGrant };
   }
 
-  async function tokenRequestBody(): Promise<string> {
+  async function tokenRequestBody() {
     const keysRes = await app.inject({ method: "GET", url: "/contrib/issuer-keys" });
+    expect(keysRes.statusCode).toBe(200);
     const { keys } = keysRes.json() as { keys: { publicKey: string }[] };
     const client = new Client(BlindRSAMode.PSS);
     const origin = new Origin(BlindRSAMode.PSS);
@@ -890,18 +843,11 @@ describe("HTTP surface + end-to-end flow with log separation", () => {
       challenge,
       new Uint8Array(Buffer.from(keys[0]!.publicKey, "base64url")),
     );
-    return Buffer.from(request.serialize()).toString("base64url");
+    return { client, blindedRequest: Buffer.from(request.serialize()).toString("base64url") };
   }
 
   it("over-quota issuance is 429 (quota keyed on the server-derived epoch)", async () => {
-    const key = await generateReporterKey();
-    const enrollRes = await app.inject({
-      method: "POST",
-      url: "/contrib/enroll",
-      payload: { pubJwk: key.publicJwk, proof: proofFor(key) },
-      remoteAddress: "203.0.113.20",
-    });
-    const { reportingGrant } = enrollRes.json() as { reportingGrant: string };
+    const { key, reportingGrant } = await grantFor("203.0.113.20");
 
     // Seed the SERVER day epoch at cap — a client-chosen epoch cannot dodge it.
     await sql`INSERT INTO conditions.token_quota (key_id, epoch, issued)
@@ -912,7 +858,7 @@ describe("HTTP surface + end-to-end flow with log separation", () => {
       url: "/contrib/tokens",
       payload: {
         reportingGrant,
-        blindedRequest: await tokenRequestBody(),
+        blindedRequest: (await tokenRequestBody()).blindedRequest,
         epoch: "2099-01-01",
       },
     });
@@ -920,20 +866,13 @@ describe("HTTP surface + end-to-end flow with log separation", () => {
   }, 60_000);
 
   it("two token requests from one grant in the same UTC day share ONE quota row", async () => {
-    const key = await generateReporterKey();
-    const enrollRes = await app.inject({
-      method: "POST",
-      url: "/contrib/enroll",
-      payload: { pubJwk: key.publicJwk, proof: proofFor(key) },
-      remoteAddress: "203.0.113.21",
-    });
-    const { reportingGrant } = enrollRes.json() as { reportingGrant: string };
+    const { key, reportingGrant } = await grantFor("203.0.113.21");
 
     for (let i = 0; i < 2; i++) {
       const res = await app.inject({
         method: "POST",
         url: "/contrib/tokens",
-        payload: { reportingGrant, blindedRequest: await tokenRequestBody() },
+        payload: { reportingGrant, blindedRequest: (await tokenRequestBody()).blindedRequest },
       });
       expect(res.statusCode).toBe(200);
     }
@@ -946,27 +885,16 @@ describe("HTTP surface + end-to-end flow with log separation", () => {
   }, 60_000);
 
   it("ignores a client-supplied epoch and taskId; the token verifies under the server context", async () => {
-    const reportingGrant = await grantFor("203.0.113.22");
-    const keysRes = await app.inject({ method: "GET", url: "/contrib/issuer-keys" });
-    const { keys } = keysRes.json() as { keys: { publicKey: string }[] };
-    const client = new Client(BlindRSAMode.PSS);
-    const origin = new Origin(BlindRSAMode.PSS);
-    // Client blinds against the SERVER context, but the body lies about epoch/taskId.
-    const challenge = origin.createTokenChallenge(
-      DEFAULT_ISSUER_NAME,
-      await redemptionContext(SERVER_REPORT_CTX),
-    );
-    const request = await client.createTokenRequest(
-      challenge,
-      new Uint8Array(Buffer.from(keys[0]!.publicKey, "base64url")),
-    );
+    const { reportingGrant } = await grantFor("203.0.113.22");
+    // The request is blinded against the server context, but the payload lies about epoch/taskId.
+    const { client, blindedRequest } = await tokenRequestBody();
 
     const res = await app.inject({
       method: "POST",
       url: "/contrib/tokens",
       payload: {
         reportingGrant,
-        blindedRequest: Buffer.from(request.serialize()).toString("base64url"),
+        blindedRequest,
         epoch: "2099-01-01",
         taskId: "x",
       },
@@ -988,13 +916,13 @@ describe("HTTP surface + end-to-end flow with log separation", () => {
   }, 60_000);
 
   it("rejects a non-report purpose with 400 (only 'report' is served here)", async () => {
-    const reportingGrant = await grantFor("203.0.113.23");
+    const { reportingGrant } = await grantFor("203.0.113.23");
     const res = await app.inject({
       method: "POST",
       url: "/contrib/tokens",
       payload: {
         reportingGrant,
-        blindedRequest: await tokenRequestBody(),
+        blindedRequest: (await tokenRequestBody()).blindedRequest,
         purpose: "probe",
       },
     });

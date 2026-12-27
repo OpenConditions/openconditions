@@ -215,6 +215,26 @@ describe("signSubClaim / verifySubClaim", () => {
     },
   );
 
+  it("checks body size and structure before decoding the signature", async () => {
+    const key = await generateReporterKey();
+    const signed = await signSubClaim(makeBody(), key);
+    const malformed = {
+      ...signed,
+      signature: "!",
+      geometry: { type: "Point", coordinates: [181, 0] },
+    } as SignedSubClaim;
+    await expect(verifySubClaim(malformed)).resolves.toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/geometry/),
+    });
+    await expect(
+      verifySubClaim({ ...malformed, reason: "a".repeat(65536) }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/subClaim body exceeds the 64 KiB/),
+    });
+  });
+
   it("accepts an optional geometry and covers it with the signature", async () => {
     const key = await generateReporterKey();
     const body = makeBody({ geometry: { type: "Point", coordinates: [6.08, 50.77] } });

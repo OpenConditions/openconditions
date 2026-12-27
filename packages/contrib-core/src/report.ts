@@ -5,13 +5,7 @@ import type { ReporterKey } from "./keys.js";
 import { normalizeLowS } from "./lowS.js";
 import type { ReportClaim, SignedReport, VerifyResult } from "./types.js";
 import { assertReportClaim } from "./validate.js";
-import {
-  decodeRawSignature,
-  ECDSA_SIGN_PARAMS,
-  errorMessage,
-  importVerifyKey,
-  resolveVerificationJwk,
-} from "./verifyCommon.js";
+import { ECDSA_SIGN_PARAMS, verifyEnvelope } from "./verifyCommon.js";
 
 /**
  * Sign a report claim: ES256 (WebCrypto ECDSA P-256 + SHA-256) over the
@@ -54,31 +48,9 @@ export async function verifyReport(
   report: SignedReport,
   knownJwk?: JsonWebKey,
 ): Promise<VerifyResult> {
-  try {
-    if (report === null || typeof report !== "object") {
-      return { ok: false, error: "report must be an object" };
-    }
-    if (report.alg !== "ES256") {
-      return { ok: false, error: `alg must be exactly "ES256", got "${String(report.alg)}"` };
-    }
-    const resolved = await resolveVerificationJwk(report.keyId, report.pubJwk, knownJwk);
-    if ("error" in resolved) {
-      return { ok: false, error: resolved.error };
-    }
+  return verifyEnvelope(report, "report", knownJwk, () => {
     const bytes = boundedCanonicalBytes(report.claim, "claim");
     assertReportClaim(registry, report.claim);
-    const signature = decodeRawSignature(report.signature);
-    const publicKey = await importVerifyKey(resolved.jwk);
-    const ok = await globalThis.crypto.subtle.verify(
-      ECDSA_SIGN_PARAMS,
-      publicKey,
-      signature,
-      bytes,
-    );
-    return ok
-      ? { ok: true, keyId: report.keyId }
-      : { ok: false, keyId: report.keyId, error: "signature verification failed" };
-  } catch (err) {
-    return { ok: false, error: errorMessage(err) };
-  }
+    return bytes;
+  });
 }

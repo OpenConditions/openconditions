@@ -8,6 +8,7 @@ import {
   enrolledKey,
   evidenceOf,
   landAs,
+  readPosterior,
   registry,
   seedFeedSituation,
   seedPeerCrowdReport,
@@ -78,12 +79,6 @@ async function confirmRowCount(id: string): Promise<number> {
     SELECT count(*)::int AS n FROM conditions.report_evidence
     WHERE record_class = 'situation' AND record_id = ${id} AND evidence_kind = 'confirm'`;
   return row!.n;
-}
-
-async function posterior(key: ReporterKey): Promise<{ alpha: number; beta: number }> {
-  const [row] = await sql<{ reputation_alpha: number; reputation_beta: number }[]>`
-    SELECT reputation_alpha, reputation_beta FROM conditions.reporter WHERE key_id = ${key.keyId}`;
-  return { alpha: row!.reputation_alpha, beta: row!.reputation_beta };
 }
 
 async function confidence(id: string): Promise<number | null> {
@@ -248,7 +243,7 @@ describe("autoCorroborateOnLanding — corroboration-chain re-crediting", () => 
 
     // Corroboration never trains reputation.
     for (const key of [a.key, b.key, c.key]) {
-      expect(await posterior(key)).toEqual({ alpha: 2, beta: 2 });
+      expect(await readPosterior(sql, key.keyId)).toEqual({ alpha: 2, beta: 2 });
     }
   }, 60_000);
 
@@ -338,7 +333,7 @@ describe("autoCorroborateOnLanding — corroboration-chain re-crediting", () => 
     });
     expect(await confidence(head.id)).toBeCloseTo(0.6375, 4);
     for (const key of [a.key, b.key, c.key]) {
-      expect(await posterior(key)).toEqual({ alpha: 2, beta: 2 });
+      expect(await readPosterior(sql, key.keyId)).toEqual({ alpha: 2, beta: 2 });
     }
   }, 60_000);
 });

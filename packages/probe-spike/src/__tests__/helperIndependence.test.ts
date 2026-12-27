@@ -49,6 +49,16 @@ describe("invariant 6: same-operator Helper is test-only", () => {
     expect(() => assertHelperIndependentForProduction(topology)).toThrow(/HPKE/);
   });
 
+  it("reports the first normalized conflict using the original operator spelling", () => {
+    const topology: AggregatorTopology = {
+      environment: "production",
+      leader: { ...INDEPENDENT.leader, operatorId: "Org-A", hpkeConfigId: "hpke-1" },
+      helper: { ...INDEPENDENT.leader, operatorId: " org-a ", hpkeConfigId: "hpke-1" },
+    };
+    expect(isSameOperator(topology)).toBe(true);
+    expect(() => assertHelperIndependentForProduction(topology)).toThrow('operator id "Org-A"');
+  });
+
   it("PASSES for an independent production topology", () => {
     const topology: AggregatorTopology = { environment: "production", ...INDEPENDENT };
     expect(() => assertHelperIndependentForProduction(topology)).not.toThrow();

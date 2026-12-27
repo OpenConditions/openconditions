@@ -16,9 +16,11 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { build } from "../server.js";
 import {
+  createEnrollment,
   evidenceOf,
   feedSituationDraft,
   INSTANCE,
+  readPosterior,
   reportAs,
   seedFeedSituation,
   seedPeerCrowdReport,
@@ -38,7 +40,7 @@ const ENV = {
 let db: TestDatabase;
 let sql: postgres.Sql;
 let app: FastifyInstance;
-let ipCounter = 0;
+const { enroll, enrollRaw } = createEnrollment(() => app, "198.51.100");
 let nowValue = NOW;
 
 beforeAll(async () => {
@@ -55,26 +57,6 @@ afterAll(async () => {
 beforeEach(() => {
   nowValue = NOW;
 });
-
-/** A fresh per-call source IP so the enrollment per-IP limiter never trips. */
-function nextIp(): string {
-  ipCounter += 1;
-  return `198.51.100.${ipCounter % 250}`;
-}
-
-async function enroll(key: ReporterKey): Promise<string> {
-  const res = await enrollRaw(key);
-  return (res.json() as { reportingGrant: string }).reportingGrant;
-}
-
-async function enrollRaw(key: ReporterKey) {
-  return app.inject({
-    method: "POST",
-    url: "/contrib/enroll",
-    payload: { pubJwk: key.publicJwk, proof: { keyId: key.keyId } },
-    remoteAddress: nextIp(),
-  });
-}
 
 async function landReportFrom(
   key: ReporterKey,
@@ -169,12 +151,6 @@ async function readSituation(id: string): Promise<SituationRow | undefined> {
            revision, record
     FROM conditions.situation WHERE id = ${id}`;
   return rows[0];
-}
-
-async function readPosterior(keyId: string): Promise<{ alpha: number; beta: number }> {
-  const rows = await sql<{ reputation_alpha: number; reputation_beta: number }[]>`
-    SELECT reputation_alpha, reputation_beta FROM conditions.reporter WHERE key_id = ${keyId}`;
-  return { alpha: rows[0]!.reputation_alpha, beta: rows[0]!.reputation_beta };
 }
 
 async function countEvidence(id: string, kind: string): Promise<number> {
@@ -407,40 +383,45 @@ describe("GET /contrib/reviewer/flagged — the anomaly queue", () => {
 });
 
 describe("GET /contrib/reviewer/flagged — composite (flagged_at, id) keyset cursor", () => {
-  it("does not skip a same-flagged_at tie row split across a page boundary", async () => {
-    // Only three flags among mostly unflagged situations. The page boundary lands
-    // in the middle of a tie that a timestamp-only cursor would skip.
-    for (let i = 0; i < 32; i++) await seedFeedSituation(sql, `unflagged-${i}`, {});
-    const tie = "2027-01-01T00:00:01.000Z";
-    const later = "2027-01-01T00:00:02.000Z";
-    const newest = await insertFlagged("cursor-tie-newest", 11.0, later);
-    const tieA = await insertFlagged("cursor-tie-a", 12.0, tie);
-    const tieB = await insertFlagged("cursor-tie-b", 13.0, tie);
-    const mine = new Set([newest, tieA, tieB]);
-    const [tieHi, tieLo] = [tieA, tieB].sort((x, y) => (x < y ? 1 : -1)); // id DESC
-    await onlyFlagged([...mine]);
+  it.each(["plain", "repeated evidence"])(
+    "paginates a flagged_at tie with %s",
+    async (mode) => {
+      // A timestamp-only cursor would skip the remaining tie on page two.
+      const prefix = mode === "plain" ? "cursor" : "trust";
+      for (let i = 0; i < 32; i++) await seedFeedSituation(sql, `${prefix}-unflagged-${i}`);
+      const tie = "2027-01-01T00:00:01.000Z";
+      const later = "2027-01-01T00:00:02.000Z";
+      const newest = await insertFlagged(`${prefix}-tie-newest`, 11.0, later);
+      const tieA = await insertFlagged(`${prefix}-tie-a`, 12.0, tie);
+      const tieB = await insertFlagged(`${prefix}-tie-b`, 13.0, tie);
+      if (mode === "repeated evidence") {
+        // A reporter join without LIMIT 1 would multiply tieA on page two.
+        const keyA = "trust-tie-a-key";
+        await seedReporter({ keyId: keyA });
+        await seedReportEvidence(tieA, keyA, "2026-06-01T00:00:00.000Z");
+        await seedReportEvidence(tieA, keyA, "2026-06-02T00:00:00.000Z");
+        await seedReportEvidence(tieA, keyA, "2026-06-03T00:00:00.000Z");
+      }
+      await onlyFlagged([newest, tieA, tieB]);
+      const [tieHi, tieLo] = [tieA, tieB].sort((x, y) => (x < y ? 1 : -1)); // id DESC
 
-    // Page 1: newest first, boundary in the middle of the tie (limit 2).
-    const b1 = await flaggedPage("limit=2");
-    expect(b1.items.map((i) => i.record.id)).toEqual([newest, tieHi]);
-    expect(b1.nextBefore).toBe(tie);
-    expect(b1.nextBeforeId).toBe(tieHi);
+      // Page 1: newest first, boundary in the middle of the tie (limit 2).
+      const b1 = await flaggedPage("limit=2");
+      expect(b1.items.map((i) => i.record.id)).toEqual([newest, tieHi]);
+      expect(b1.nextBefore).toBe(tie);
+      expect(b1.nextBeforeId).toBe(tieHi);
 
-    // Page 2: with BOTH cursor fields, the remaining tie row must appear — a
-    // flagged_at-only cursor (before=tie) would have excluded it entirely.
-    const b2 = await flaggedPage(
-      `limit=2&before=${encodeURIComponent(b1.nextBefore!)}&beforeId=${encodeURIComponent(b1.nextBeforeId!)}`,
-    );
-    const p2Ids = b2.items.map((i) => i.record.id);
-    expect(p2Ids).toEqual([tieLo]);
-
-    // Full set across both pages: no dup, no skip; every seeded row present.
-    const seen = [...b1.items.map((i) => i.record.id), ...p2Ids].filter((id) => mine.has(id));
-    expect(new Set(seen).size).toBe(seen.length);
-    expect(new Set(seen)).toEqual(mine);
-    // Global order across pages is (flagged_at DESC, id DESC).
-    expect(seen).toEqual([newest, tieHi, tieLo]);
-  }, 90_000);
+      // Page 2: with BOTH cursor fields, the remaining tie row must appear — a
+      // flagged_at-only cursor (before=tie) would have excluded it entirely.
+      const b2 = await flaggedPage(
+        `limit=2&before=${encodeURIComponent(b1.nextBefore!)}&beforeId=${encodeURIComponent(b1.nextBeforeId!)}`,
+      );
+      expect(b2.items.map((i) => i.record.id)).toEqual([tieLo]);
+      expect(b2.nextBefore).toBeNull();
+      expect(b2.nextBeforeId).toBeNull();
+    },
+    90_000,
+  );
 
   it("rejects a before without a beforeId with 400", async () => {
     const res = await reviewerInject(
@@ -505,7 +486,7 @@ describe("POST /contrib/reviewer/situation/:id/accept", () => {
     });
     expect(await countEvidence(id, "reviewer_accept")).toBe(1);
     // The originating reporter was trained confirmed (Beta(2,2) -> (3,2)).
-    expect(await readPosterior(key.keyId)).toEqual({ alpha: 3, beta: 2 });
+    expect(await readPosterior(sql, key.keyId)).toEqual({ alpha: 3, beta: 2 });
     expect(await fetchFlaggedItem(id)).toBeUndefined();
   }, 60_000);
 
@@ -578,7 +559,7 @@ describe("POST /contrib/reviewer/situation/:id/reject — tombstone", () => {
     expect(await countEvidence(id, "report")).toBe(1);
     expect(await countEvidence(id, "reviewer_reject")).toBe(1);
     // The originating reporter was trained rejected (Beta(2,2) -> (2,3)).
-    expect(await readPosterior(key.keyId)).toEqual({ alpha: 2, beta: 3 });
+    expect(await readPosterior(sql, key.keyId)).toEqual({ alpha: 2, beta: 3 });
     // A tombstoned report leaves the queue.
     expect(await fetchFlaggedItem(id)).toBeUndefined();
   }, 60_000);
@@ -845,41 +826,6 @@ describe("GET /contrib/reviewer/flagged — originating-reporter advisory trust 
     expect(item!.reporter!.reliabilityLowerBound).toBeGreaterThan(0.1);
     expect(item!.reporter!.reliabilityLowerBound).toBeLessThan(0.3);
   }, 60_000);
-
-  it("keeps the (flagged_at, id) tie-break exact when the LATERAL reporter join is present", async () => {
-    // Each tie row's originating reporter has MULTIPLE report rows: a
-    // non-LIMIT-1 join would multiply rows and corrupt the keyset.
-    const tie = "2027-03-01T00:00:01.000Z";
-    const later = "2027-03-01T00:00:02.000Z";
-    const newest = await insertFlagged("trust-tie-newest", 21.0, later);
-    const tieA = await insertFlagged("trust-tie-a", 22.0, tie);
-    const tieB = await insertFlagged("trust-tie-b", 23.0, tie);
-    const keyA = "trust-tie-a-key";
-    await seedReporter({ keyId: keyA });
-    await seedReportEvidence(tieA, keyA, "2026-06-01T00:00:00.000Z");
-    await seedReportEvidence(tieA, keyA, "2026-06-02T00:00:00.000Z");
-    await seedReportEvidence(tieA, keyA, "2026-06-03T00:00:00.000Z");
-    const mine = new Set([newest, tieA, tieB]);
-    const [tieHi, tieLo] = [tieA, tieB].sort((x, y) => (x < y ? 1 : -1)); // id DESC
-    await onlyFlagged([...mine]);
-
-    const b1 = await flaggedPage("limit=2");
-    // Exactly two rows despite tieA's three report rows — no multiplication.
-    expect(b1.items.map((i) => i.record.id)).toEqual([newest, tieHi]);
-    expect(b1.nextBefore).toBe(tie);
-    expect(b1.nextBeforeId).toBe(tieHi);
-
-    const b2 = await flaggedPage(
-      `limit=2&before=${encodeURIComponent(b1.nextBefore!)}&beforeId=${encodeURIComponent(b1.nextBeforeId!)}`,
-    );
-    const p2Ids = b2.items.map((i) => i.record.id);
-    expect(p2Ids[0]).toBe(tieLo);
-
-    const seen = [...b1.items.map((i) => i.record.id), ...p2Ids].filter((id) => mine.has(id));
-    expect(new Set(seen).size).toBe(seen.length);
-    expect(new Set(seen)).toEqual(mine);
-    expect(seen).toEqual([newest, tieHi, tieLo]);
-  }, 90_000);
 });
 
 describe("StreetComplete rule — piling onto a disputed element", () => {
@@ -922,49 +868,5 @@ describe("StreetComplete rule — piling onto a disputed element", () => {
       geometry: { type: "Point", coordinates: [6.9, 50.9] },
     });
     expect((await readSituation(id))!.flagged_at).toBeNull();
-  }, 60_000);
-
-  it("still lands 200 when the post-hoc flag check throws (never fails the landing)", async () => {
-    const calls: string[] = [];
-    const throwingApp = await build({
-      sql,
-      env: ENV,
-      logger: false,
-      now: () => nowValue,
-      streetCompleteCheck: async (_sql, _registry, id) => {
-        calls.push(id);
-        throw new Error("boom: matcher blew up");
-      },
-    });
-    try {
-      const key = await generateReporterKey();
-      const enrollRes = await throwingApp.inject({
-        method: "POST",
-        url: "/contrib/enroll",
-        payload: { pubJwk: key.publicJwk, proof: { keyId: key.keyId } },
-        remoteAddress: nextIp(),
-      });
-      const grant = (enrollRes.json() as { reportingGrant: string }).reportingGrant;
-      const report = await reportAs(
-        key,
-        situationClaim({
-          nonce: "sc-throws-00000001",
-          geometry: { type: "Point", coordinates: [7.5, 47.5] },
-          reportedAt: nowValue,
-        }),
-      );
-      const res = await throwingApp.inject({
-        method: "POST",
-        url: "/contrib/reports",
-        payload: { report, reportingGrant: grant },
-      });
-      // The landing still succeeds despite the hook throwing.
-      expect(res.statusCode).toBe(200);
-      const id = (res.json() as { record: { id: string } }).record.id;
-      expect(calls).toEqual([id]);
-      expect((await readSituation(id))!.tombstone_reason).toBeNull();
-    } finally {
-      await throwingApp.close();
-    }
   }, 60_000);
 });

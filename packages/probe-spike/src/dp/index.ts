@@ -10,6 +10,7 @@ export { BudgetLedger, type UnitBudget, type UnitSpend } from "./budget.js";
 export {
   buildReleaseManifest,
   listPartitions,
+  listPartitions as plannedPartitions,
   OverlappingWindowError,
   type Partition,
   partitionKey,
@@ -29,7 +30,6 @@ export {
   type SelectPartitionCall,
 } from "./mechanism.js";
 export {
-  plannedPartitions,
   type ReleasedRow,
   type ReleaseFaults,
   type ReleaseParams,

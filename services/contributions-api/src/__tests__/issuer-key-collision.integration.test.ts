@@ -64,10 +64,10 @@ async function keyIdOf(pair: KeyPair): Promise<string> {
   return Buffer.from(digest).toString("hex");
 }
 
-/** Generate `n` keypairs whose truncated token-key-id bytes are pairwise distinct. */
-async function distinctKeyPairs(n: number): Promise<KeyPair[]> {
+/** Pairwise-distinct truncated bytes, none in `avoid`. */
+async function distinctKeyPairs(n: number, avoid?: ReadonlySet<number>): Promise<KeyPair[]> {
   const out: KeyPair[] = [];
-  const seen = new Set<number>();
+  const seen = new Set<number>(avoid);
   while (out.length < n) {
     const pair = await genKeyPair();
     const b = await truncByteOf(pair);
@@ -79,9 +79,12 @@ async function distinctKeyPairs(n: number): Promise<KeyPair[]> {
 }
 
 /** A keypair generator that hands back a scripted sequence and counts calls. */
-function scriptedGenerator(sequence: KeyPair[]) {
+function scriptedGenerator(sequence: KeyPair[], barrier?: () => Promise<void>) {
   const state = { calls: 0 };
   const generate = async (): Promise<KeyPair> => {
+    // Wait just after the reserved-set read to expose stale reads under concurrency.
+    // A serialized loser must never wait again when retrying.
+    if (state.calls === 0 && barrier) await barrier();
     const pair = sequence[Math.min(state.calls, sequence.length - 1)]!;
     state.calls += 1;
     return pair;
@@ -101,20 +104,6 @@ async function collidingGroup(size: number): Promise<{ byte: number; pairs: KeyP
     if (arr.length >= size) return { byte: b, pairs: arr.slice(0, size) };
   }
   throw new Error(`could not assemble a colliding group of ${size}`);
-}
-
-/** `n` keypairs with pairwise-distinct truncated bytes, none in `avoid`. */
-async function distinctSingles(n: number, avoid: Set<number>): Promise<KeyPair[]> {
-  const out: KeyPair[] = [];
-  const seen = new Set<number>(avoid);
-  while (out.length < n) {
-    const pair = await genKeyPair();
-    const b = await truncByteOf(pair);
-    if (seen.has(b)) continue;
-    seen.add(b);
-    out.push(pair);
-  }
-  return out;
 }
 
 /**
@@ -142,24 +131,6 @@ function windowBarrier(n: number, timeoutMs: number) {
     }
     await gate;
   };
-}
-
-/**
- * Like `scriptedGenerator` but waits on `barrier` the FIRST time it is called
- * (i.e. right after generateIssuerKey has read the reserved set). This widens
- * the read→insert window deterministically — standing in for the real
- * RSA-keygen latency — so concurrent unserialized calls all observe a stale
- * reserved set. Retries (a serialized loser regenerating) do not re-block.
- */
-function barrieredGenerator(sequence: KeyPair[], barrier: () => Promise<void>) {
-  const state = { calls: 0 };
-  const generate = async (): Promise<KeyPair> => {
-    if (state.calls === 0) await barrier();
-    const pair = sequence[Math.min(state.calls, sequence.length - 1)]!;
-    state.calls += 1;
-    return pair;
-  };
-  return { generate, state };
 }
 
 describe("truncated-key-id reserved-byte derivation", () => {
@@ -267,17 +238,17 @@ describe("generateIssuerKey concurrent generation is serialized", () => {
     const { byte, pairs: colliders } = await collidingGroup(collideCount);
     // One distinct-byte fallback per call (colliders retry into theirs; the
     // non-colliding calls use theirs directly). All differ from `byte`.
-    const singles = await distinctSingles(N, new Set([byte]));
+    const singles = await distinctKeyPairs(N, new Set([byte]));
 
     // All N calls pass their reserved-set read before any of them inserts.
     const barrier = windowBarrier(N, 2000);
     const generators: Array<() => Promise<KeyPair>> = [];
     for (let i = 0; i < collideCount; i++) {
       // First candidate collides on `byte`; a serialized loser retries into singles[i].
-      generators.push(barrieredGenerator([colliders[i]!, singles[i]!], barrier).generate);
+      generators.push(scriptedGenerator([colliders[i]!, singles[i]!], barrier).generate);
     }
     for (let i = collideCount; i < N; i++) {
-      generators.push(barrieredGenerator([singles[i]!], barrier).generate);
+      generators.push(scriptedGenerator([singles[i]!], barrier).generate);
     }
 
     const results = await Promise.all(

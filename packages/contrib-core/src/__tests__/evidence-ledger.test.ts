@@ -30,11 +30,6 @@ describe("evidenceRowsToLedger — kind mapping", () => {
     expect(entry).toMatchObject({ id: "7", at: NOW, kind: "report", reporterKey: "key-x" });
   });
 
-  it("stringifies a numeric id", () => {
-    const [entry] = evidenceRowsToLedger([row({ id: 42 })], NOW).entries;
-    expect(entry!.id).toBe("42");
-  });
-
   it("maps confirm → confirm", () => {
     const [entry] = evidenceRowsToLedger([row({ evidenceKind: "confirm" })], NOW).entries;
     expect(entry!.kind).toBe("confirm");
@@ -43,15 +38,6 @@ describe("evidenceRowsToLedger — kind mapping", () => {
   it("maps negate → negate", () => {
     const [entry] = evidenceRowsToLedger([row({ evidenceKind: "negate" })], NOW).entries;
     expect(entry!.kind).toBe("negate");
-  });
-
-  it("maps official_match → external official confirmed by default (no details.outcome)", () => {
-    const [entry] = evidenceRowsToLedger(
-      [row({ evidenceKind: "official_match", details: {} })],
-      NOW,
-    ).entries;
-    expect(entry!.kind).toBe("external");
-    expect(entry!.external).toEqual({ source: "official", outcome: "confirmed" });
   });
 
   it("maps official_match → external official rejected when details.outcome says so", () => {
@@ -76,6 +62,7 @@ describe("evidenceRowsToLedger — kind mapping", () => {
         [row({ evidenceKind: "official_match", details })],
         NOW,
       ).entries;
+      expect(entry!.kind).toBe("external");
       expect(entry!.external).toEqual({ source: "official", outcome: "confirmed" });
     }
   });

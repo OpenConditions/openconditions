@@ -95,50 +95,29 @@ async function boot() {
   // report retroactively routes it. Opt out with OPENCONDITIONS_CROSS_VALIDATE_SWEEP=off.
   const scheduler = createManagedScheduler();
   if (isCrossValidateSweepEnabled(process.env)) {
-    // Single-flight so a slow cycle can never overlap itself. Both the local
-    // sweep and the starvation-safe federated sweep run in the SAME tick
-    // under the one guard — no second cron. Each is wrapped in its own try so a
-    // failure in one never skips the other.
-    const runSweep = singleFlight(async () => {
+    // Each sweep gets a fresh clock and an independent failure boundary.
+    const run = async (
+      sweep: typeof sweepCrossValidate | typeof sweepCrossValidateObservations,
+      label: string,
+      verb: "routed" | "resolved" = "routed",
+    ) => {
       try {
-        const result = await sweepCrossValidate(sql, registry, new Date().toISOString(), {
+        const result = await sweep(sql, registry, new Date().toISOString(), {
           log: (msg) => coreLog.info(msg),
         });
         if (result.scanned > 0) {
           coreLog.info(
-            `[contributions-api] cross-validate sweep: scanned ${result.scanned}, routed ${result.routed}`,
+            `[contributions-api] ${label}: scanned ${result.scanned}, ${verb} ${result.routed}`,
           );
         }
       } catch (err) {
-        coreLog.error("[contributions-api] cross-validate sweep failed:", err);
+        coreLog.error(`[contributions-api] ${label} failed:`, err);
       }
-      try {
-        const fed = await sweepFederatedCrossValidate(sql, registry, new Date().toISOString(), {
-          log: (msg) => coreLog.info(msg),
-        });
-        if (fed.scanned > 0) {
-          coreLog.info(
-            `[contributions-api] federated cross-validate sweep: scanned ${fed.scanned}, routed ${fed.routed}`,
-          );
-        }
-      } catch (err) {
-        coreLog.error("[contributions-api] federated cross-validate sweep failed:", err);
-      }
-      try {
-        const readings = await sweepCrossValidateObservations(
-          sql,
-          registry,
-          new Date().toISOString(),
-          { log: (msg) => coreLog.info(msg) },
-        );
-        if (readings.scanned > 0) {
-          coreLog.info(
-            `[contributions-api] observation cross-validate sweep: scanned ${readings.scanned}, resolved ${readings.routed}`,
-          );
-        }
-      } catch (err) {
-        coreLog.error("[contributions-api] observation cross-validate sweep failed:", err);
-      }
+    };
+    const runSweep = singleFlight(async () => {
+      await run(sweepCrossValidate, "cross-validate sweep");
+      await run(sweepFederatedCrossValidate, "federated cross-validate sweep");
+      await run(sweepCrossValidateObservations, "observation cross-validate sweep", "resolved");
     });
     scheduler.every("cross-validate-sweep", CROSS_VALIDATE_SWEEP_MS, runSweep);
   }

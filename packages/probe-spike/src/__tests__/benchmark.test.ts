@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { type RegionSpec, runEncodeBenchmark } from "../index.js";
-
-const REGION: RegionSpec = {
-  regionId: "region-nl-utrecht-coarse",
-  window: "2026-07-14T08:00Z/1h",
-  segmentCount: 16,
-  speedBucketCount: 8,
-};
+import { runEncodeBenchmark } from "../index.js";
+import { REGION } from "./utrechtRegion.js";
 
 describe("invariant 5: encode benchmark (A) private one-hot vs (B) coarse partition", () => {
   it("produces report byte size + encode CPU time for both approaches within sane bounds", async () => {

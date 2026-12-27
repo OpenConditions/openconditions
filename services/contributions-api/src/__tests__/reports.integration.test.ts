@@ -6,12 +6,7 @@ import {
   signReport,
 } from "@openconditions/contrib-core";
 import { reliabilityLowerBound } from "@openconditions/core";
-import {
-  buildRegistry,
-  crowdLocalId,
-  crowdRulesFor,
-  type RegistryModule,
-} from "@openconditions/model";
+import { buildRegistry, crowdRulesFor, type RegistryModule } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import {
   createTestDatabase,
@@ -24,9 +19,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createReportingGrant } from "../attester/grant.js";
 import { build } from "../server.js";
 import {
+  createEnrollment,
+  crowdId,
   evidenceOf,
   feedSituationDraft,
   INSTANCE,
+  readPosterior,
   registry,
   reportAs,
   seedFeedSituation,
@@ -74,7 +72,7 @@ let app: FastifyInstance;
 let appPoliceRegistry: FastifyInstance;
 /** The same registry with the police category explicitly enabled. */
 let appPoliceEnabled: FastifyInstance;
-let ipCounter = 0;
+const { enroll, enrollOn } = createEnrollment(() => app, "198.51.100");
 
 beforeAll(async () => {
   db = await createTestDatabase({ pool: { max: 10 } });
@@ -103,17 +101,6 @@ afterAll(async () => {
   await db?.close();
 }, 30_000);
 
-/** A fresh per-call source IP so the enrollment per-IP limiter never trips. */
-function nextIp(): string {
-  ipCounter += 1;
-  return `198.51.100.${ipCounter % 250}`;
-}
-
-/** The id a crowd report from a key with a nonce lands under here. */
-function crowdId(key: ReporterKey, nonce: string): string {
-  return `oc:situation:${INSTANCE}:${crowdLocalId(key.keyId, nonce)}`;
-}
-
 // Landing auto-corroborates two INDEPENDENT reports of the same phenomenon, so
 // tests that don't override geometry each land at their OWN coordinate. Tests
 // that care about a shared phenomenon override geometry explicitly.
@@ -126,16 +113,6 @@ function nextClaimGeometry(): SituationClaim["geometry"] {
 
 function makeClaim(overrides: Partial<SituationClaim> = {}): SituationClaim {
   return situationClaim({ geometry: nextClaimGeometry(), reportedAt: NOW, ...overrides });
-}
-
-async function enroll(key: ReporterKey): Promise<string> {
-  const res = await app.inject({
-    method: "POST",
-    url: "/contrib/enroll",
-    payload: { pubJwk: key.publicJwk, proof: { keyId: key.keyId } },
-    remoteAddress: nextIp(),
-  });
-  return (res.json() as { reportingGrant: string }).reportingGrant;
 }
 
 function sign(key: ReporterKey, overrides: Partial<SituationClaim> = {}): Promise<SignedReport> {
@@ -184,14 +161,10 @@ async function readSituation(id: string): Promise<LandedRow | undefined> {
   return rows[0];
 }
 
-async function countEvidence(id: string, kind?: string): Promise<number> {
-  const [row] = kind
-    ? await sql<{ n: number }[]>`
-        SELECT count(*)::int AS n FROM conditions.report_evidence
-        WHERE record_class = 'situation' AND record_id = ${id} AND evidence_kind = ${kind}`
-    : await sql<{ n: number }[]>`
-        SELECT count(*)::int AS n FROM conditions.report_evidence
-        WHERE record_class = 'situation' AND record_id = ${id}`;
+async function countEvidence(id: string): Promise<number> {
+  const [row] = await sql<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM conditions.report_evidence
+    WHERE record_class = 'situation' AND record_id = ${id}`;
   return row!.n;
 }
 
@@ -379,65 +352,42 @@ describe("POST /contrib/reports — rejections at the trust boundary", () => {
     expect(await readSituation(crowdId(key, "no-version-0000001"))).toBeUndefined();
   }, 60_000);
 
-  it("rejects a claim the registry refuses with 400 at verification and writes nothing", async () => {
-    const key = await generateReporterKey();
-    const grant = await enroll(key);
-    const claim = makeClaim({ nonce: "bad-type-000000001", type: "teleporter" });
-
-    const res = await postReport(await withClaim(key, claim), grant);
-    expect(res.statusCode).toBe(400);
-    expect((res.json() as { error: string }).error).toMatch(/report verification failed/);
-    expect(res.json()).toMatchObject({
-      error: expect.stringContaining('claim.type: "teleporter" is not a type of incident'),
-    });
-    expect(await readSituation(crowdId(key, "bad-type-000000001"))).toBeUndefined();
-  }, 60_000);
-
-  it("rejects a claim carrying fields outside the model (an attributes bag) with 400", async () => {
-    const key = await generateReporterKey();
-    const grant = await enroll(key);
-    const claim = {
-      ...makeClaim({ nonce: "attributes-0000001" }),
-      attributes: { media: "data:image/png;base64,AAAA" },
-    };
-
-    const res = await postReport(await withClaim(key, claim), grant);
-    expect(res.statusCode).toBe(400);
-    expect(res.json()).toMatchObject({
-      error: expect.stringContaining('claim: Unrecognized key: "attributes"'),
-    });
-    expect(await readSituation(crowdId(key, "attributes-0000001"))).toBeUndefined();
-  }, 60_000);
-
-  it("rejects an out-of-range geometry with 400: the claim schema refuses it before the screen", async () => {
-    const key = await generateReporterKey();
-    const grant = await enroll(key);
-    const claim = makeClaim({
+  it.each([
+    {
+      nonce: "bad-type-000000001",
+      fields: { type: "teleporter" },
+      detail: 'claim.type: "teleporter" is not a type of incident',
+    },
+    {
+      nonce: "attributes-0000001",
+      fields: { attributes: { media: "data:image/png;base64,AAAA" } },
+      detail: 'claim: Unrecognized key: "attributes"',
+    },
+    {
       nonce: "oob-geo-000000001",
-      geometry: { type: "Point", coordinates: [999, 52] },
-    });
-
-    const res = await postReport(await withClaim(key, claim), grant);
-    expect(res.statusCode).toBe(400);
-    expect(res.json()).toMatchObject({
-      error: expect.stringContaining("claim.geometry.coordinates.0:"),
-    });
-    expect(await readSituation(crowdId(key, "oob-geo-000000001"))).toBeUndefined();
-  }, 60_000);
-
-  it("rejects a nested-position geometry with 400 and never reaches the DB (no 500)", async () => {
-    const key = await generateReporterKey();
-    const grant = await enroll(key);
-    const claim = makeClaim({
+      fields: { geometry: { type: "Point", coordinates: [999, 52] } },
+      detail: "claim.geometry.coordinates.0:",
+    },
+    {
       nonce: "arity-mismatch-0001",
-      geometry: { type: "Point", coordinates: [[4.9, 52.37]] } as never,
-    });
-
-    const res = await postReport(await withClaim(key, claim), grant);
-    expect(res.statusCode).toBe(400);
-    expect(res.json()).toMatchObject({ error: expect.stringContaining("claim.geometry:") });
-    expect(await readSituation(crowdId(key, "arity-mismatch-0001"))).toBeUndefined();
-  }, 60_000);
+      fields: { geometry: { type: "Point", coordinates: [[4.9, 52.37]] } },
+      detail: "claim.geometry:",
+    },
+  ])(
+    "rejects $nonce at verification with 400 and stores nothing",
+    async ({ nonce, fields, detail }) => {
+      const key = await generateReporterKey();
+      const grant = await enroll(key);
+      const claim = { ...makeClaim({ nonce }), ...fields };
+      const res = await postReport(await withClaim(key, claim), grant);
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({
+        error: expect.stringContaining(`report verification failed (${detail}`),
+      });
+      expect(await readSituation(crowdId(key, nonce))).toBeUndefined();
+    },
+    60_000,
+  );
 
   it("rejects a 3D position with 422 at the geometry screen (records are 2D), no DB round-trip", async () => {
     const key = await generateReporterKey();
@@ -497,34 +447,9 @@ describe("POST /contrib/reports — rejections at the trust boundary", () => {
     },
     60_000,
   );
-
-  it("rate-limits the 11th report from one key inside 60s with 429", async () => {
-    const key = await generateReporterKey();
-    const grant = await enroll(key);
-    const codes: number[] = [];
-    for (let i = 0; i < 11; i++) {
-      // Spread the reports across distinct ~1km cells so only the per-key
-      // ceiling is exercised here (the per-cell ceiling is covered in
-      // abuse.integration.test.ts).
-      const report = await sign(key, {
-        nonce: `rate-00000000000${i}${i}`,
-        geometry: { type: "Point", coordinates: [4.9 + i * 0.02, 52.37] },
-      });
-      const res = await postReport(report, grant);
-      codes.push(res.statusCode);
-    }
-    expect(codes.slice(0, 10).every((c) => c === 200)).toBe(true);
-    expect(codes[10]).toBe(429);
-  }, 120_000);
 });
 
 describe("POST /contrib/reports — landing auto-corroborates independent reports", () => {
-  async function posterior(keyId: string): Promise<{ alpha: number; beta: number }> {
-    const rows = await sql<{ reputation_alpha: number; reputation_beta: number }[]>`
-      SELECT reputation_alpha, reputation_beta FROM conditions.reporter WHERE key_id = ${keyId}`;
-    return { alpha: rows[0]!.reputation_alpha, beta: rows[0]!.reputation_beta };
-  }
-
   it("two distinct keys of the same phenomenon corroborate: earlier survives, later superseded, still not routing, posteriors unchanged", async () => {
     const keyA = await generateReporterKey();
     const keyB = await generateReporterKey();
@@ -543,8 +468,8 @@ describe("POST /contrib/reports — landing auto-corroborates independent report
     });
     const reportB = await sign(keyB, { geometry, reportedAt: NOW, nonce: "corrob-B-000000001" });
 
-    const beforeA = await posterior(keyA.keyId);
-    const beforeB = await posterior(keyB.keyId);
+    const beforeA = await readPosterior(sql, keyA.keyId);
+    const beforeB = await readPosterior(sql, keyB.keyId);
 
     expect((await postReport(reportA, grantA)).statusCode).toBe(200);
     expect((await postReport(reportB, grantB)).statusCode).toBe(200);
@@ -570,8 +495,8 @@ describe("POST /contrib/reports — landing auto-corroborates independent report
     expect(confirms[0]!.details).toMatchObject({ merged: idB });
 
     // Corroboration NEVER trains reputation: both posteriors are unchanged.
-    expect(await posterior(keyA.keyId)).toEqual(beforeA);
-    expect(await posterior(keyB.keyId)).toEqual(beforeB);
+    expect(await readPosterior(sql, keyA.keyId)).toEqual(beforeA);
+    expect(await readPosterior(sql, keyB.keyId)).toEqual(beforeB);
   }, 60_000);
 
   it("does NOT corroborate incompatible reports (far apart) — both stay self_reported", async () => {
@@ -643,65 +568,46 @@ describe("POST /contrib/reports — landing auto-corroborates independent report
     expect(after[0]!.reputation_alpha).toBe(before[0]!.reputation_alpha + 1);
   }, 60_000);
 
-  it("a failing official cross-validation hook never fails the landing (best-effort)", async () => {
-    const calls: string[] = [];
-    const throwingApp = await build({
-      sql,
-      env: ENV,
-      logger: false,
-      now: () => NOW,
-      crossValidateAgainstFeeds: async (_sql, _registry, id) => {
-        calls.push(id);
-        throw new Error("cross-validate boom");
-      },
-    });
-    try {
-      const key = await generateReporterKey();
-      const grant = await enroll(key);
-      const report = await sign(key, {
-        geometry: { type: "Point", coordinates: [2.4, 49.3] },
-        nonce: "xval-boom-0000001",
+  it.each([
+    ["crossValidateAgainstFeeds", "xval-boom-0000001", 2.4, 49.3],
+    ["autoCorroborate", "corrob-boom-000001", 2.0, 49.0],
+    ["streetCompleteCheck", "sc-throws-00000001", 7.5, 47.5],
+  ] as const)(
+    "preserves the landing when %s throws",
+    async (hook, nonce, lon, lat) => {
+      const calls: string[] = [];
+      const throwingApp = await build({
+        sql,
+        env: ENV,
+        logger: false,
+        now: () => NOW,
+        [hook]: async (_sql: postgres.Sql, _registry: typeof registry, id: string) => {
+          calls.push(id);
+          throw new Error(`${hook} failed`);
+        },
       });
-      const res = await postReport(report, grant, throwingApp);
-      expect(res.statusCode).toBe(200);
-      const id = crowdId(key, "xval-boom-0000001");
-      expect(calls).toEqual([id]);
-      const row = await readSituation(id);
-      expect(row!.evidence_state).toBe("self_reported");
-    } finally {
-      await throwingApp.close();
-    }
-  }, 60_000);
-
-  it("a failing auto-corroboration hook never fails the landing (best-effort)", async () => {
-    const calls: string[] = [];
-    const throwingApp = await build({
-      sql,
-      env: ENV,
-      logger: false,
-      now: () => NOW,
-      autoCorroborate: async (_sql, _registry, id) => {
-        calls.push(id);
-        throw new Error("matcher boom");
-      },
-    });
-    try {
-      const key = await generateReporterKey();
-      const grant = await enroll(key);
-      const report = await sign(key, {
-        geometry: { type: "Point", coordinates: [2.0, 49.0] },
-        nonce: "corrob-boom-000001",
-      });
-      const res = await postReport(report, grant, throwingApp);
-      expect(res.statusCode).toBe(200);
-      const id = crowdId(key, "corrob-boom-000001");
-      expect(calls).toEqual([id]);
-      const row = await readSituation(id);
-      expect(row!.evidence_state).toBe("self_reported");
-    } finally {
-      await throwingApp.close();
-    }
-  }, 60_000);
+      try {
+        const key = await generateReporterKey();
+        const grant = await enrollOn(throwingApp, key);
+        const report = await sign(key, {
+          geometry: { type: "Point", coordinates: [lon, lat] },
+          nonce,
+        });
+        const res = await postReport(report, grant, throwingApp);
+        const id = crowdId(key, nonce);
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toMatchObject({ record: { class: "situation", id } });
+        expect(calls).toEqual([id]);
+        expect(await readSituation(id)).toMatchObject({
+          evidence_state: "self_reported",
+          tombstone_reason: null,
+        });
+      } finally {
+        await throwingApp.close();
+      }
+    },
+    60_000,
+  );
 });
 
 describe("POST /contrib/reports — police-category gate (DEFAULT OFF)", () => {

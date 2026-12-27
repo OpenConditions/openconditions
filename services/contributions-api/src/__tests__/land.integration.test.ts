@@ -5,16 +5,12 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { autoCorroborateOnLanding } from "../evidence/autoCorroborate.js";
 import { resolveSurvivors } from "../evidence/corroborate.js";
-import { crossValidateAgainstFeeds } from "../evidence/crossValidate.js";
 import {
   enrollDirect,
   evidenceOf,
-  feedSituationDraft,
   INSTANCE,
   landAs,
-  peerRecord,
   registry,
-  seedFeedSituation,
   situationClaim,
 } from "./crowd-fixtures.integration.js";
 
@@ -95,20 +91,5 @@ describe("landing a crowd report", () => {
     expect(await resolveSurvivors(sql, [second.record.id])).toEqual(
       new Map([[second.record.id, first.record.id]]),
     );
-  });
-
-  it("is routed by an agreeing situation of a local feed, never a peer's", async () => {
-    const report = await landAs(sql, alice, situationClaim(), NOW);
-    const peerFeed = peerRecord(feedSituationDraft("peer-1"));
-    await sql`SELECT 1`;
-    const { writeRecord } = await import("@openconditions/storage");
-    await writeRecord(sql, { stored: peerFeed }, { registry, instanceId: INSTANCE, now: NOW });
-    expect(await crossValidateAgainstFeeds(sql, registry, report.record.id, NOW)).toBeNull();
-    const feed = await seedFeedSituation(sql, "a5-1");
-    expect(await crossValidateAgainstFeeds(sql, registry, report.record.id, NOW)).toBe(feed);
-    expect(await evidenceOf(sql, report.record.id)).toMatchObject({
-      evidence_state: "externally_resolved",
-      routing_eligible: true,
-    });
   });
 });

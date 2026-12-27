@@ -1,6 +1,7 @@
 import { fromBase64Url } from "./base64url.js";
 import { assertCanonicalSignature } from "./lowS.js";
 import { keyIdFromJwk } from "./thumbprint.js";
+import type { SignedReport, SignedSubClaim, VerifyResult } from "./types.js";
 
 /**
  * Shared verification plumbing for reports and sub-claims: envelope checks,
@@ -13,32 +14,32 @@ export const ECDSA_SIGN_PARAMS = { name: "ECDSA", hash: "SHA-256" } as const;
 const ECDSA_IMPORT_PARAMS = { name: "ECDSA", namedCurve: "P-256" } as const;
 
 /**
- * Assert that a JWK is a plausible P-256 public verification key. `key_ops`,
- * `ext`, `use` and `alg` are deliberately ignored — only the curve point
- * matters — but any private-key material is rejected outright.
+ * Snapshot the validated P-256 point so the thumbprint and WebCrypto import
+ * use the same material. Ignore key_ops, ext, use and alg. Reject private keys.
  *
  * @throws TypeError naming the violated rule.
  */
-function assertPublicP256Jwk(jwk: JsonWebKey, label: string): void {
+function publicP256Jwk(jwk: JsonWebKey, label: string): JsonWebKey {
   if (jwk === null || typeof jwk !== "object") {
     throw new TypeError(`${label} must be a JWK object`);
   }
   if ((jwk as { d?: unknown }).d !== undefined) {
     throw new TypeError(`${label} contains private key material ("d"); supply only the public key`);
   }
-  if (jwk.kty !== "EC" || jwk.crv !== "P-256") {
+  const { kty, crv } = jwk;
+  if (kty !== "EC" || crv !== "P-256") {
     throw new TypeError(`${label} must be an EC P-256 public JWK`);
   }
-  if (typeof jwk.x !== "string" || !jwk.x || typeof jwk.y !== "string" || !jwk.y) {
+  const { x, y } = jwk;
+  if (typeof x !== "string" || !x || typeof y !== "string" || !y) {
     throw new TypeError(`${label} is missing the "x"/"y" coordinates`);
   }
+  return { kty, crv, x, y };
 }
 
 /** Validate enrollment keys with the same checks and WebCrypto import as verification. */
 export async function publicVerificationJwk(input: JsonWebKey): Promise<JsonWebKey> {
-  assertPublicP256Jwk(input, "pubJwk");
-  const { kty, crv, x, y } = input;
-  const jwk = { kty, crv, x, y };
+  const jwk = publicP256Jwk(input, "pubJwk");
   try {
     await importVerifyKey(jwk);
   } catch {
@@ -54,27 +55,24 @@ export async function publicVerificationJwk(input: JsonWebKey): Promise<JsonWebK
  * equal the resolved key's thumbprint, binding the unsigned envelope to the
  * signed bytes.
  */
-export async function resolveVerificationJwk(
+async function resolveVerificationJwk(
   keyId: string,
   pubJwk: JsonWebKey | undefined,
   knownJwk: JsonWebKey | undefined,
 ): Promise<{ jwk: JsonWebKey } | { error: string }> {
-  if (pubJwk !== undefined) assertPublicP256Jwk(pubJwk, "pubJwk");
-  if (knownJwk !== undefined) assertPublicP256Jwk(knownJwk, "knownJwk");
-  const jwk = knownJwk ?? pubJwk;
+  const embedded = pubJwk === undefined ? undefined : publicP256Jwk(pubJwk, "pubJwk");
+  const known = knownJwk === undefined ? undefined : publicP256Jwk(knownJwk, "knownJwk");
+  const jwk = known ?? embedded;
   if (jwk === undefined) {
     return { error: "no public key: the envelope carries no pubJwk and no known key was supplied" };
   }
-  if (knownJwk !== undefined && pubJwk !== undefined) {
-    const [knownThumbprint, embeddedThumbprint] = await Promise.all([
-      keyIdFromJwk(knownJwk),
-      keyIdFromJwk(pubJwk),
-    ]);
-    if (knownThumbprint !== embeddedThumbprint) {
-      return { error: "embedded pubJwk does not match the known key for this reporter" };
-    }
+  const [thumbprint, embeddedThumbprint] = await Promise.all([
+    keyIdFromJwk(jwk),
+    known && embedded ? keyIdFromJwk(embedded) : undefined,
+  ]);
+  if (embeddedThumbprint !== undefined && thumbprint !== embeddedThumbprint) {
+    return { error: "embedded pubJwk does not match the known key for this reporter" };
   }
-  const thumbprint = await keyIdFromJwk(jwk);
   if (thumbprint !== keyId) {
     return {
       error: `keyId does not match the RFC 7638 thumbprint of the verification key ("${thumbprint}")`,
@@ -120,6 +118,40 @@ export function decodeRawSignature(signature: string): Uint8Array<ArrayBuffer> {
 }
 
 /** Normalize a thrown validation/crypto error into a verify-result message. */
-export function errorMessage(err: unknown): string {
+function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/** Check the envelope, then validate the exact body bytes before decoding the signature. */
+export async function verifyEnvelope(
+  envelope: SignedReport | SignedSubClaim,
+  label: "report" | "sub-claim",
+  knownJwk: JsonWebKey | undefined,
+  bodyBytes: () => Uint8Array<ArrayBuffer>,
+): Promise<VerifyResult> {
+  try {
+    if (envelope === null || typeof envelope !== "object") {
+      return { ok: false, error: `${label} must be an object` };
+    }
+    if (envelope.alg !== "ES256") {
+      return { ok: false, error: `alg must be exactly "ES256", got "${String(envelope.alg)}"` };
+    }
+    const keyId = envelope.keyId;
+    const resolved = await resolveVerificationJwk(keyId, envelope.pubJwk, knownJwk);
+    if ("error" in resolved) {
+      return { ok: false, error: resolved.error };
+    }
+    const bytes = bodyBytes();
+    const signature = decodeRawSignature(envelope.signature);
+    const publicKey = await importVerifyKey(resolved.jwk);
+    const ok = await globalThis.crypto.subtle.verify(
+      ECDSA_SIGN_PARAMS,
+      publicKey,
+      signature,
+      bytes,
+    );
+    return ok ? { ok: true, keyId } : { ok: false, keyId, error: "signature verification failed" };
+  } catch (err) {
+    return { ok: false, error: errorMessage(err) };
+  }
 }

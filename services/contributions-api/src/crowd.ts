@@ -1,4 +1,4 @@
-import type { AgreeingSituation, EvidenceState, Validity } from "@openconditions/model";
+import type { AgreeingSituation, Validity } from "@openconditions/model";
 import type postgres from "postgres";
 
 type Db = postgres.Sql | postgres.TransactionSql;
@@ -31,22 +31,11 @@ export interface StoredSituation {
   kind: string;
   type: string;
   record: Record<string, unknown>;
-  evidenceState: EvidenceState | null;
-  routingEligible: boolean;
   flaggedAt: Date | null;
   tombstoneReason: string | null;
 }
 
-const COLUMNS = [
-  "id",
-  "kind",
-  "type",
-  "record",
-  "evidence_state",
-  "routing_eligible",
-  "flagged_at",
-  "tombstone_reason",
-];
+const COLUMNS = ["id", "kind", "type", "record", "flagged_at", "tombstone_reason"];
 const columns = (alias: string) => COLUMNS.map((c) => `${alias}.${c}`).join(", ");
 
 interface Row {
@@ -54,8 +43,6 @@ interface Row {
   kind: string;
   type: string;
   record: Record<string, unknown>;
-  evidence_state: EvidenceState | null;
-  routing_eligible: boolean;
   flagged_at: Date | null;
   tombstone_reason: string | null;
 }
@@ -66,8 +53,6 @@ function toSituation(row: Row): StoredSituation {
     kind: row.kind,
     type: row.type,
     record: row.record,
-    evidenceState: row.evidence_state,
-    routingEligible: row.routing_eligible,
     flaggedAt: row.flagged_at,
     tombstoneReason: row.tombstone_reason,
   };

@@ -25,9 +25,9 @@ import {
   encodePrivateSegment,
   ensureBatchSchema,
   PROBE_TOKENS_PER_EPOCH,
-  type RegionSpec,
   type TokenRedeemer,
 } from "../index.js";
+import { REGION } from "./utrechtRegion.js";
 
 const { BlindRSAMode, Client, Origin, TokenResponse } = publicVerif;
 
@@ -35,13 +35,6 @@ const NOW = "2026-07-14T08:00:00.000Z";
 const GRANT_SECRET = new TextEncoder().encode("probe-spike-token-test-secret");
 const noopLog = { info: () => {}, warn: () => {}, error: () => {} };
 const secrets = SecretsKey.parse(TEST_SECRETS_KEY);
-
-const REGION: RegionSpec = {
-  regionId: "region-nl-utrecht-coarse",
-  window: "2026-07-14T08:00Z/1h",
-  segmentCount: 16,
-  speedBucketCount: 8,
-};
 
 let db: TestDatabase;
 let sql: postgres.Sql;

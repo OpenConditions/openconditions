@@ -189,6 +189,16 @@ describe("signReport / verifyReport", () => {
     expect(result.error).toMatch(/thumbprint/i);
   });
 
+  it("binds the keyId even when both verification keys agree", async () => {
+    const key = await generateReporterKey();
+    const report = await sign(makeClaim(), key);
+    const knownJwk = { ...key.publicJwk };
+    await expect(verify(report, knownJwk)).resolves.toEqual({ ok: true, keyId: key.keyId });
+    const result = await verify({ ...report, keyId: "incorrect" }, knownJwk);
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/thumbprint/i);
+  });
+
   it("prefers knownJwk and fails when the embedded pubJwk disagrees with it", async () => {
     const [key, other] = await Promise.all([generateReporterKey(), generateReporterKey()]);
     const report = await sign(makeClaim(), key);

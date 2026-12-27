@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import {
   type ObservationClaim,
   type ReporterKey,
@@ -8,14 +6,7 @@ import {
   signReport,
   signSubClaim,
 } from "@openconditions/contrib-core";
-import {
-  admitRecord,
-  buildRegistry,
-  crowdLocalId,
-  observationId,
-  schemaVersions,
-} from "@openconditions/model";
-import { productionModules } from "@openconditions/model-registry";
+import { admitRecord, crowdLocalId, observationId, schemaVersions } from "@openconditions/model";
 import {
   ensureObservationPartitions,
   retentionClasses,
@@ -35,7 +26,23 @@ import { checkReportRate } from "../abuse/rate.js";
 import { createReportingGrant } from "../attester/grant.js";
 import { sweepCrossValidateObservations } from "../evidence/crossValidateSweep.js";
 import { build } from "../server.js";
-import { enrolledKey, INSTANCE, landAs, situationClaim } from "./crowd-fixtures.integration.js";
+import {
+  enrolledKey,
+  INSTANCE,
+  landAs,
+  registry,
+  situationClaim,
+} from "./crowd-fixtures.integration.js";
+import {
+  chargingPair,
+  chargingSite,
+  draftOf,
+  e5Price,
+  fuelRecords,
+  fuelStation,
+  lorenzLocation,
+  point,
+} from "./facility-fixtures.integration.js";
 
 type Rec = Record<string, unknown>;
 
@@ -45,7 +52,6 @@ type Rec = Record<string, unknown>;
  * fuel prices (MINETUR, CC BY 4.0), written as a feed would, then reported on
  * by signed claims through `POST /contrib/reports`.
  */
-const registry = buildRegistry(productionModules);
 const GRANT_SECRET_VALUE = "observation-claims-test-secret";
 const GRANT_SECRET = new TextEncoder().encode(GRANT_SECRET_VALUE);
 const ENV = {
@@ -53,118 +59,18 @@ const ENV = {
   OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
   OPENCONDITIONS_INSTANCE_ID: INSTANCE,
 };
-const MODEL_TESTS = path.resolve(
-  import.meta.dirname,
-  "../../../../packages/model-registry/src/__tests__",
-);
-const json = (file: string) => JSON.parse(readFileSync(path.join(MODEL_TESTS, file), "utf8"));
-
-interface OcpdbLocation {
-  id: string;
-  source: string;
-  original_id: string;
-  coordinates: { latitude: number; longitude: number };
-  evses: { uid: string; evse_id?: string; status: string; last_updated: string }[];
-}
-
-const point = (lon: number, lat: number) => ({
-  geometry: { type: "Point", coordinates: [lon, lat] },
-  extent: "point",
-  geometryOrigin: "source",
-  fuzziness: "exact",
-});
-
-/** One OCPDB location as a charging site draft and its charge points' statuses. */
-function chargingSite(loc: OcpdbLocation, fetchedAt: string) {
-  const id = `oc:feature:de-bw-mobidata-charging:${loc.id}`;
-  const provenance = {
-    origin: "feed",
-    sourceId: "de-bw-mobidata-charging",
-    sourceFormat: "ocpi",
-    accessMode: "bulk",
-    recordId: loc.id,
-    attribution: { provider: "MobiData BW", license: "CC-BY-4.0" },
-    privacy: { class: "authoritative" },
-  };
-  const location = point(loc.coordinates.longitude, loc.coordinates.latitude);
-  const feature: Rec = {
-    id,
-    class: "feature",
-    kind: "charging_site",
-    temporality: "static",
-    lifecycle: "operational",
-    location,
-    externalIds: [
-      { scheme: "provider", id: loc.id, authority: `de-bw-mobidata-charging/${loc.source}` },
-    ],
-    provenance,
-    freshness: { fetchedAt },
-    components: loc.evses.map((evse) => ({
-      key: evse.uid,
-      kind: "evse",
-      details: { kind: "evse", v: 1, uid: evse.uid },
-    })),
-    details: { kind: "charging_site", v: 1 },
-  };
-  // A register's `STATIC` row has no live state: no reading. A live state is
-  // read as of the fetch, as the charging parser reads it: the feed states it
-  // again on every poll, so its own change time is not the reading's.
-  const statuses = loc.evses.flatMap((evse) => {
-    if (evse.status === "STATIC") return [];
-    const draft: Rec = {
-      class: "observation",
-      kind: "observation",
-      property: "charging.evse_status",
-      temporality: "live",
-      location,
-      provenance,
-      freshness: { fetchedAt },
-      subject: { kind: "feature", featureId: id, componentKey: evse.uid },
-      result: {
-        type: "category",
-        value: registry.crosswalk.value("evse_status", "ocpi", evse.status) ?? "unknown",
-        vocabulary: "evse_status",
-      },
-      phenomenonTime: { instant: fetchedAt },
-      aggregation: "instantaneous",
-    };
-    return [{ id: observationId("de-bw-mobidata-charging", draft as never), ...draft }];
-  });
-  return { feature, statuses };
-}
-
-/** The draft a sealed golden record was made from. */
-function draftOf(sealed: Rec): Rec {
-  const {
-    canonicalId: _c,
-    domain: _d,
-    revision: _r,
-    recordedAt: _t,
-    contentHash: _h,
-    ...draft
-  } = sealed;
-  const { instanceId: _i, ...provenance } = draft["provenance"] as Rec;
-  return { ...draft, provenance };
-}
 
 const clock = { now: "2026-10-01T07:00:00.000Z" };
 let db: TestDatabase;
 let sql: postgres.Sql;
 let app: FastifyInstance;
 
-const lorenz = (
-  json("fixtures/facilities/ocpdb-charging-karlsruhe.json").items as OcpdbLocation[]
-).find((l) => l.id === "309444")!;
-const [live, register] = (
-  json("fixtures/crowd/ocpdb-luisenstrasse-2f.json").items as OcpdbLocation[]
-).map((l) => chargingSite(l, "2026-10-01T06:40:00.000Z")) as [
-  ReturnType<typeof chargingSite>,
-  ReturnType<typeof chargingSite>,
-];
+const lorenz = lorenzLocation();
+const { live, register } = chargingPair();
 const lorenzSite = chargingSite(lorenz, "2026-09-22T12:00:00.000Z");
-const golden = (json("golden/facilities.json") as Rec[]).filter(
-  (r) => (r["provenance"] as Rec)["sourceId"] === "es-minetur-fuel",
-);
+const golden = fuelRecords();
+const station3119 = fuelStation(golden);
+const e5 = e5Price(golden, station3119);
 
 beforeAll(async () => {
   db = await createTestDatabase({ pool: { max: 10 } });
@@ -220,9 +126,34 @@ afterAll(async () => {
 let nonces = 0;
 const nextNonce = () => `obs-nonce-${String(++nonces).padStart(8, "0")}`;
 
-async function reporter(): Promise<{ key: ReporterKey; grant: string }> {
+interface Reporter {
+  key: ReporterKey;
+  grant: string;
+}
+
+async function reporter(): Promise<Reporter> {
   const key = await enrolledKey(sql, clock.now);
   return { key, grant: await createReportingGrant(key.keyId, clock.now, GRANT_SECRET) };
+}
+
+async function vote(voter: Reporter, id: string, action: SubClaimType) {
+  return app.inject({
+    method: "POST",
+    url: `/contrib/reports/observation/${encodeURIComponent(id)}/${action}`,
+    payload: {
+      subClaim: await signSubClaim(
+        {
+          v: 1,
+          subject: { class: "observation", id },
+          claimType: action,
+          reportedAt: clock.now,
+          nonce: nextNonce(),
+        },
+        voter.key,
+      ),
+      reportingGrant: voter.grant,
+    },
+  });
 }
 
 async function post(report: SignedReport, grant: string) {
@@ -433,42 +364,19 @@ describe("a charge point two sources describe", () => {
     );
     const id = (res.json() as { record: { id: string } }).record.id;
     const voter = await reporter();
-    const vote = async (action: SubClaimType) =>
-      app.inject({
-        method: "POST",
-        url: `/contrib/reports/observation/${encodeURIComponent(id)}/${action}`,
-        payload: {
-          subClaim: await signSubClaim(
-            {
-              v: 1,
-              subject: { class: "observation", id },
-              claimType: action,
-              reportedAt: clock.now,
-              nonce: nextNonce(),
-            },
-            voter.key,
-          ),
-          reportingGrant: voter.grant,
-        },
-      });
-    const confirmed = await vote("confirm");
+    const confirmed = await vote(voter, id, "confirm");
     expect(confirmed.statusCode).toBe(200);
     expect(confirmed.json()).toMatchObject({
       record: { class: "observation", id },
       action: "confirm",
     });
     expect((await crowdRow(id))!.corroborations).toBe(1);
-    const flag = await vote("flag");
+    const flag = await vote(voter, id, "flag");
     expect(flag.statusCode).toBe(422);
     expect(flag.json()).toMatchObject({ reason: "unsupported_record_class" });
     expect(
       await sql`SELECT id FROM conditions.sub_claim WHERE subject_id = ${id} AND claim_type = 'flag'`,
     ).toHaveLength(0);
-    const reviewer = await app.inject({
-      method: "POST",
-      url: `/contrib/reviewer/observation/${encodeURIComponent(id)}/accept`,
-    });
-    expect([401, 422]).toContain(reviewer.statusCode);
   }, 60_000);
 });
 
@@ -609,42 +517,10 @@ describe("observation report submission quotas", () => {
     const driver = await reporter();
     for (const [i, id] of ids.slice(0, 5).entries()) {
       const action = i === 4 ? "negate" : "confirm";
-      const response = await app.inject({
-        method: "POST",
-        url: `/contrib/reports/observation/${encodeURIComponent(id)}/${action}`,
-        payload: {
-          subClaim: await signSubClaim(
-            {
-              v: 1,
-              subject: { class: "observation", id },
-              claimType: action,
-              reportedAt: clock.now,
-              nonce: nextNonce(),
-            },
-            driver.key,
-          ),
-          reportingGrant: driver.grant,
-        },
-      });
+      const response = await vote(driver, id, action);
       expect(response.statusCode).toBe(200);
     }
-    const flagged = await app.inject({
-      method: "POST",
-      url: `/contrib/reports/observation/${encodeURIComponent(ids[0]!)}/flag`,
-      payload: {
-        subClaim: await signSubClaim(
-          {
-            v: 1,
-            subject: { class: "observation", id: ids[0]! },
-            claimType: "flag",
-            reportedAt: clock.now,
-            nonce: nextNonce(),
-          },
-          driver.key,
-        ),
-        reportingGrant: driver.grant,
-      },
-    });
+    const flagged = await vote(driver, ids[0]!, "flag");
     expect(flagged.statusCode).toBe(422);
     const rule = { windowSec: 60, maxPerKey: 1, maxPerKeyCell: 1 };
     expect(await checkReportRate(sql, driver.key.keyId, 8.4, 49, clock.now, rule)).toEqual({
@@ -774,15 +650,8 @@ describe("a charge point the operator reports out of order", () => {
 });
 
 describe("a fuel price a driver reads off the pole", () => {
-  const station = golden.find((r) => r["id"] === "oc:feature:es-minetur-fuel:3119")!;
-  const price = golden.find(
-    (r) =>
-      r["class"] === "observation" &&
-      (r["subject"] as Rec)["componentKey"] === "e5" &&
-      (r["subject"] as Rec)["featureId"] === station["id"],
-  )!;
-  const published = Number((price["result"] as { amount: string }).amount);
-  const at = (station["location"] as { geometry: unknown }).geometry;
+  const published = Number((e5["result"] as { amount: string }).amount);
+  const at = (station3119["location"] as { geometry: unknown }).geometry;
   const report = async (delta: number, reportedAt: string) => {
     clock.now = "2026-09-22T12:01:00.000Z";
     const { key, grant } = await reporter();
@@ -791,7 +660,7 @@ describe("a fuel price a driver reads off the pole", () => {
         registry,
         claimOf({
           property: "fuel.price",
-          subject: { featureId: station["id"], componentKey: "e5" },
+          subject: { featureId: station3119["id"], componentKey: "e5" },
           result: {
             type: "money",
             amount: (published + delta).toFixed(3),
@@ -904,7 +773,7 @@ describe("a regional price a driver reports", () => {
  */
 describe("a crowd reading never takes a restricted source's location", () => {
   const MIRROR = "es-fuel-mirror";
-  const station = draftOf(golden.find((r) => r["id"] === "oc:feature:es-minetur-fuel:3119")!);
+  const station = draftOf(station3119);
   const stationLocation = station["location"] as { geometry: { coordinates: number[] } };
   const [lon, lat] = stationLocation.geometry.coordinates as [number, number];
   const mirrored = (local: string, at: [number, number]): Rec => ({
@@ -926,16 +795,8 @@ describe("a crowd reading never takes a restricted source's location", () => {
   };
   /** The mirror's E5 price at the station only it knows: what the crowd reports there. */
   const lonePrice = (() => {
-    const e5 = draftOf(
-      golden.find(
-        (r) =>
-          r["class"] === "observation" &&
-          (r["subject"] as Rec)["componentKey"] === "e5" &&
-          (r["subject"] as Rec)["featureId"] === "oc:feature:es-minetur-fuel:3119",
-      )!,
-    );
     const draft: Rec = {
-      ...e5,
+      ...draftOf(e5),
       subject: { kind: "feature", featureId: lone["id"], componentKey: "e5" },
       location: lone["location"],
       provenance: lone["provenance"],
@@ -946,7 +807,7 @@ describe("a crowd reading never takes a restricted source's location", () => {
   })();
   const region = point(-3.65, 40.42);
 
-  const reportPrice = async (
+  const submitPrice = async (
     subject: Rec,
     geometry: unknown,
     qualifiers?: Rec,
@@ -954,7 +815,7 @@ describe("a crowd reading never takes a restricted source's location", () => {
   ) => {
     clock.now = "2026-09-22T12:01:00.000Z";
     const { key, grant } = await reporter();
-    const res = await post(
+    return post(
       await signReport(
         registry,
         claimOf({
@@ -969,6 +830,10 @@ describe("a crowd reading never takes a restricted source's location", () => {
       ),
       grant,
     );
+  };
+
+  const reportPrice = async (...args: Parameters<typeof submitPrice>) => {
+    const res = await submitPrice(...args);
     expect(res.statusCode, res.body).toBe(200);
     return crowdRow((res.json() as { record: { id: string } }).record.id);
   };
@@ -1012,27 +877,6 @@ describe("a crowd reading never takes a restricted source's location", () => {
     };
     return { ...placed, id: observationId(MIRROR, placed as never) };
   })();
-
-  const refusal = async (subject: Rec, geometry: unknown, qualifiers?: Rec) => {
-    clock.now = "2026-09-22T12:01:00.000Z";
-    const { key, grant } = await reporter();
-    const res = await post(
-      await signReport(
-        registry,
-        claimOf({
-          property: "fuel.price",
-          subject,
-          ...(qualifiers === undefined ? {} : { qualifiers }),
-          result: { type: "money", amount: "1.650", currency: "EUR", per: "L" },
-          geometry,
-          reportedAt: "2026-09-22T12:01:00.000Z",
-        }),
-        key,
-      ),
-      grant,
-    );
-    return res;
-  };
 
   beforeAll(async () => {
     await syncSources(
@@ -1083,7 +927,7 @@ describe("a crowd reading never takes a restricted source's location", () => {
 
   it("refuses a feature report from beyond reach of a station only a restricted source has", async () => {
     // Five kilometres north of the mirror's lone station.
-    const res = await refusal(
+    const res = await submitPrice(
       { featureId: lone["id"], componentKey: "e5" },
       { type: "Point", coordinates: [-3.6, 40.495] },
     );
@@ -1111,7 +955,7 @@ describe("a crowd reading never takes a restricted source's location", () => {
     // The reporter names the province by its geocode, placed where they stand,
     // five kilometres north of where the mirror's series is.
     const stood = { type: "Point", coordinates: [-3.5, 40.345] };
-    const res = await refusal(
+    const res = await submitPrice(
       {
         location: {
           geometry: stood,

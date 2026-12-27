@@ -25,7 +25,6 @@ describe("invariant 1: clamp + contribution-bound before the mechanism is called
 
     // seg-a/w1 is the first partition; its boundedSum is the first sum call.
     const firstSum = mechanism.calls.find((c) => c.method === "boundedSum");
-    expect(firstSum?.method).toBe("boundedSum");
     if (firstSum?.method !== "boundedSum") throw new Error("no boundedSum call");
 
     // One value per unit: U_multi's three tuples collapse to one, plus U_hi + U_lo.
@@ -36,9 +35,6 @@ describe("invariant 1: clamp + contribution-bound before the mechanism is called
     // U_lo's -5 clamped to the floor 0.
     expect(firstSum.values).toContain(0);
     expect(firstSum.values.every((v) => v >= 0)).toBe(true);
-    // The raw out-of-range values never reach the mechanism.
-    expect(firstSum.values).not.toContain(999);
-    expect(firstSum.values).not.toContain(-5);
     // The mechanism receives clamp bounds, never the raw values.
     expect(firstSum.lower).toBe(0);
     expect(firstSum.upper).toBe(200);

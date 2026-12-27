@@ -11,9 +11,15 @@ import {
   type SituationClaim,
   signReport,
 } from "@openconditions/contrib-core";
-import { type Attribution, type EvidenceState, sealRecord } from "@openconditions/model";
+import {
+  type Attribution,
+  crowdLocalId,
+  type EvidenceState,
+  sealRecord,
+} from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import { writeRecord } from "@openconditions/storage";
+import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import type postgres from "postgres";
 import { recomputeEvidence } from "../evidence/recompute.js";
 import { type LandingResult, landReport } from "../landing/land.js";
@@ -27,6 +33,39 @@ const CROWD_ATTRIBUTION: Attribution = {
   provider: `OpenConditions contributors at ${INSTANCE}`,
   license: "ODbL-1.0",
 };
+
+/** Expected id, computed independently of the HTTP response. */
+export function crowdId(key: ReporterKey, nonce: string): string {
+  return `oc:situation:${INSTANCE}:${crowdLocalId(key.keyId, nonce)}`;
+}
+
+/** Keep one address sequence per suite, including requests to injected servers. */
+export function createEnrollment(getApp: () => FastifyInstance, prefix: string) {
+  let counter = 0;
+  function request(app: FastifyInstance, key: ReporterKey) {
+    return app.inject({
+      method: "POST",
+      url: "/contrib/enroll",
+      payload: { pubJwk: key.publicJwk, proof: { keyId: key.keyId } },
+      remoteAddress: `${prefix}.${++counter % 250}`,
+    });
+  }
+
+  async function enrollOn(app: FastifyInstance, key: ReporterKey): Promise<string> {
+    const res = await request(app, key);
+    if (res.statusCode !== 200)
+      throw new Error(`enrollment failed (${res.statusCode}): ${res.body}`);
+    const { reportingGrant } = res.json<{ reportingGrant?: string }>();
+    if (!reportingGrant) throw new Error("enrollment returned no reporting grant");
+    return reportingGrant;
+  }
+
+  return {
+    enroll: (key: ReporterKey) => enrollOn(getApp(), key),
+    enrollRaw: (key: ReporterKey): Promise<LightMyRequestResponse> => request(getApp(), key),
+    enrollOn,
+  };
+}
 
 /** A crowd report of an obstruction (debris on the road) at a point. */
 export function situationClaim(over: Partial<SituationClaim> = {}): SituationClaim {
@@ -176,30 +215,20 @@ export function peerCrowdReport(local: string, over: Rec = {}): Rec {
   });
 }
 
-/** The evidence a situation row carries. */
-export async function evidenceOf(
-  sql: postgres.Sql,
-  id: string,
-): Promise<{
+interface SituationEvidence {
   evidence_state: EvidenceState | null;
   routing_eligible: boolean;
   corroborations: number;
   flagged_at: Date | null;
   tombstone_reason: string | null;
   expires_at: Date | null;
-}> {
-  const [row] = await sql<
-    {
-      evidence_state: EvidenceState | null;
-      routing_eligible: boolean;
-      corroborations: number;
-      flagged_at: Date | null;
-      tombstone_reason: string | null;
-      expires_at: Date | null;
-    }[]
-  >`SELECT evidence_state, routing_eligible, corroborations, flagged_at, tombstone_reason,
-           expires_at
-      FROM conditions.situation WHERE id = ${id}`;
+}
+
+/** The evidence a situation row carries. */
+export async function evidenceOf(sql: postgres.Sql, id: string): Promise<SituationEvidence> {
+  const [row] = await sql<SituationEvidence[]>`
+    SELECT evidence_state, routing_eligible, corroborations, flagged_at, tombstone_reason, expires_at
+    FROM conditions.situation WHERE id = ${id}`;
   if (row === undefined) throw new Error(`no situation ${id}`);
   return row;
 }
@@ -246,4 +275,53 @@ export async function seedPeerCrowdReport(
   return id;
 }
 
-export type { LandingResult };
+/** A local crowd report of an obstruction at the base point, by a fresh reporter. */
+export async function seedCrowdReport(
+  sql: postgres.Sql,
+  now: string,
+): Promise<{ id: string; reporter: ReporterKey }> {
+  const reporter = await enrolledKey(sql, now);
+  const landed = await landAs(sql, reporter, situationClaim({ reportedAt: now }), now);
+  return { id: landed.record.id, reporter };
+}
+
+/** A feed situation a peer federated here (it carries an origin-chain hop). */
+export async function seedFederatedFeed(
+  sql: postgres.Sql,
+  local: string,
+  location: Rec,
+  now: string,
+): Promise<string> {
+  const record = peerRecord(feedSituationDraft(local, { location }));
+  const written = await writeRecord(
+    sql,
+    { stored: record },
+    { registry, instanceId: INSTANCE, now },
+  );
+  if (written.status === "rejected") throw new Error(JSON.stringify(written.issues));
+  return record["id"] as string;
+}
+
+export async function readPosterior(sql: postgres.Sql, keyId: string) {
+  const [row] = await sql<{ alpha: number; beta: number }[]>`
+    SELECT reputation_alpha AS alpha, reputation_beta AS beta
+    FROM conditions.reporter WHERE key_id = ${keyId}`;
+  if (!row) throw new Error(`no reporter ${keyId}`);
+  return row;
+}
+
+/** A stable snapshot of every reporter's trainable columns, to assert nobody was trained. */
+export async function reporterSnapshot(sql: postgres.Sql): Promise<string> {
+  const rows = await sql<{ key_id: string; a: number; b: number; c: number }[]>`
+    SELECT key_id, reputation_alpha AS a, reputation_beta AS b, corroborated_count AS c
+    FROM conditions.reporter ORDER BY key_id`;
+  return JSON.stringify(rows);
+}
+
+export async function externalEvidenceCount(sql: postgres.Sql, id: string): Promise<number> {
+  const [row] = await sql<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM conditions.report_evidence
+    WHERE record_class = 'situation' AND record_id = ${id}
+      AND evidence_kind IN ('official_match', 'reviewer_accept', 'reviewer_reject')`;
+  return row!.n;
+}

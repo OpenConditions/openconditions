@@ -1,11 +1,6 @@
 import type { FastifyRequest } from "fastify";
 import { describe, expect, it } from "vitest";
-import {
-  DEFAULT_RELAY_ENROLL_LIMIT_PER_MINUTE,
-  isRelayed,
-  relayStatus,
-  resolveRelayTrust,
-} from "../relay.js";
+import { DEFAULT_RELAY_ENROLL_LIMIT_PER_MINUTE, relayStatus, resolveRelayTrust } from "../relay.js";
 
 const TOKEN = "r".repeat(32);
 
@@ -50,21 +45,13 @@ describe("resolveRelayTrust", () => {
   });
 });
 
-describe("isRelayed", () => {
+describe("relayStatus", () => {
   const relay = { token: TOKEN, enrollLimitPerMinute: 600 };
 
-  it("is true only for the configured token as the bearer", () => {
-    expect(isRelayed(request(`Bearer ${TOKEN}`), relay)).toBe(true);
-    expect(isRelayed(request(`Bearer ${TOKEN}x`), relay)).toBe(false);
-    expect(isRelayed(request(TOKEN), relay)).toBe(false);
-    expect(isRelayed(request(), relay)).toBe(false);
-  });
-
-  it("is never true without a configured relay", () => {
-    expect(isRelayed(request(`Bearer ${TOKEN}`), undefined)).toBe(false);
-  });
-
   it("tells another bearer apart from none, only when a relay is configured", () => {
+    expect(relayStatus(request(TOKEN), relay)).toBe("none");
+    expect(relayStatus(request(`Bearer ${TOKEN}x`), relay)).toBe("other-bearer");
+    expect(relayStatus(request(`Bearer ${TOKEN}`), undefined)).toBe("none");
     expect(relayStatus(request(`Bearer ${TOKEN}`), relay)).toBe("relayed");
     expect(relayStatus(request("Bearer not-the-token"), relay)).toBe("other-bearer");
     expect(relayStatus(request(), relay)).toBe("none");

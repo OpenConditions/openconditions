@@ -74,8 +74,3 @@ export function relayStatus(
   if (constantTimeEquals(provided, relay.token)) return "relayed";
   return provided === "" ? "none" : "other-bearer";
 }
-
-/** Whether the request's bearer is the relay token. */
-export function isRelayed(req: FastifyRequest, relay: RelayTrust | undefined): boolean {
-  return relayStatus(req, relay) === "relayed";
-}

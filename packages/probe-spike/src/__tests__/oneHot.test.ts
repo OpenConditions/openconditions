@@ -7,18 +7,11 @@ import {
   histogramForRegion,
   measurementCell,
   prepareReport,
-  type RegionSpec,
   reportByteSize,
   shardStructured,
   speedToBucket,
 } from "../index.js";
-
-const REGION: RegionSpec = {
-  regionId: "region-nl-utrecht-coarse",
-  window: "2026-07-14T08:00Z/1h",
-  segmentCount: 16,
-  speedBucketCount: 8,
-};
+import { REGION } from "./utrechtRegion.js";
 
 describe("invariant 1: one-hot segment enforcement", () => {
   it("produces exactly two input shares (Leader + Helper), never a single aggregator", async () => {
