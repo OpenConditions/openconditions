@@ -28,6 +28,7 @@
   },
   "dependencies": {
     "@cloudflare/privacypass-ts": "0.9.0",
+    "@fastify/rate-limit": "^11.3.1",
     "@openconditions/contrib-core": "workspace:*",
     "@openconditions/core": "workspace:*",
     "@openconditions/federation": "workspace:*",

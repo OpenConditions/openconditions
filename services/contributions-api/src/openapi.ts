@@ -821,6 +821,10 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
         description: "Reporter is not enrolled",
         mediaTypes: JSON_MEDIA,
       },
+      "429": {
+        description: `More than ${ATTESTER_POLICY.reporterReadLimitPerMinute} reputation requests per minute from this client address. Retry after the interval in Retry-After.`,
+        mediaTypes: JSON_MEDIA,
+      },
     },
   },
   {

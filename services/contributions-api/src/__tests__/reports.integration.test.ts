@@ -865,6 +865,26 @@ describe("GET /contrib/reporter/me — advisory own-reputation read", () => {
     expect(res.statusCode).toBe(404);
   }, 60_000);
 
+  it("limits the reputation read before verifying grants and isolates client addresses", async () => {
+    const key = await generateReporterKey();
+    const grant = await enroll(key);
+    const read = (address: string, token: string) =>
+      app.inject({
+        method: "GET",
+        url: "/contrib/reporter/me",
+        remoteAddress: address,
+        headers: { authorization: `Bearer ${token}` },
+      });
+
+    for (let i = 0; i < 600; i++) {
+      expect((await read("192.0.2.10", `invalid-${i}`)).statusCode).toBe(401);
+    }
+    const limited = await read("192.0.2.10", grant);
+    expect(limited.statusCode).toBe(429);
+    expect(Number(limited.headers["retry-after"])).toBeGreaterThan(0);
+    expect((await read("192.0.2.11", grant)).statusCode).toBe(200);
+  });
+
   it("401s a missing grant", async () => {
     const res = await app.inject({ method: "GET", url: "/contrib/reporter/me" });
     expect(res.statusCode).toBe(401);

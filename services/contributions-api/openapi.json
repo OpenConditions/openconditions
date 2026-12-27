@@ -1852,6 +1852,12 @@
             "content": {
               "application/json": {}
             }
+          },
+          "429": {
+            "description": "More than 600 reputation requests per minute from this client address. Retry after the interval in Retry-After.",
+            "content": {
+              "application/json": {}
+            }
           }
         }
       }

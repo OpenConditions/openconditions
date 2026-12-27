@@ -10,6 +10,7 @@
  * enrolled key and a token issuance/redemption stay unlinkable in the logs.
  */
 
+import rateLimit from "@fastify/rate-limit";
 import {
   CLAIM_VERSION,
   checkGeometryPlausibility,
@@ -273,7 +274,9 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   const verifier = new TokenVerifier({ issuerName, log: originLog });
   app.decorate("tokenVerifier", verifier);
 
-  // The only address-keyed limit: a relayed request is counted in the relay's
+  await app.register(rateLimit, { global: false });
+
+  // A relayed enrollment is counted in the relay's
   // bucket, since the relay forwards no client address (see relay.ts).
   const enrollLimiter = new EnrollLimiter(ATTESTER_POLICY.enrollRateLimitPerMinute, 60_000);
   const relayEnrollLimiter =
@@ -790,37 +793,47 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   // reliability lower bound — explicitly NOT a probability of truth and NOT a
   // Sybil-resistance guarantee. A blocked reporter still gets its reputation
   // (with status), so it can see it is blocked. Single read, no mutation.
-  app.get("/contrib/reporter/me", async (req, reply) => {
-    const auth = req.headers["authorization"];
-    const grant =
-      typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7) : undefined;
-    if (grant === undefined || grant.length === 0) {
-      return reply.status(401).send({ error: "reporting grant required" });
-    }
-    const verified = await verifyReportingGrant(grant, grantSecret, now());
-    if (!verified.valid || verified.keyId === undefined) {
-      return reply.status(401).send({ error: `invalid reporting grant (${verified.reason})` });
-    }
-    const keyId = verified.keyId;
-    const rows = await sql<{ reputation_alpha: number; reputation_beta: number; status: string }[]>`
+  app.get(
+    "/contrib/reporter/me",
+    {
+      config: {
+        rateLimit: { max: ATTESTER_POLICY.reporterReadLimitPerMinute, timeWindow: 60_000 },
+      },
+    },
+    async (req, reply) => {
+      const auth = req.headers["authorization"];
+      const grant =
+        typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7) : undefined;
+      if (grant === undefined || grant.length === 0) {
+        return reply.status(401).send({ error: "reporting grant required" });
+      }
+      const verified = await verifyReportingGrant(grant, grantSecret, now());
+      if (!verified.valid || verified.keyId === undefined) {
+        return reply.status(401).send({ error: `invalid reporting grant (${verified.reason})` });
+      }
+      const keyId = verified.keyId;
+      const rows = await sql<
+        { reputation_alpha: number; reputation_beta: number; status: string }[]
+      >`
         SELECT reputation_alpha, reputation_beta, status
         FROM conditions.reporter WHERE key_id = ${keyId}
       `;
-    const reporter = rows[0];
-    if (reporter === undefined) {
-      return reply.status(404).send({ error: "reporter is not enrolled" });
-    }
-    const lowerBound = reliabilityLowerBound(
-      { alpha: reporter.reputation_alpha, beta: reporter.reputation_beta },
-      ADVISORY_CREDIBLE_LEVEL,
-    );
-    return reply.status(200).send({
-      keyId,
-      reliabilityLowerBound: lowerBound,
-      status: reporter.status,
-      note: ADVISORY_REPUTATION_NOTE,
-    });
-  });
+      const reporter = rows[0];
+      if (reporter === undefined) {
+        return reply.status(404).send({ error: "reporter is not enrolled" });
+      }
+      const lowerBound = reliabilityLowerBound(
+        { alpha: reporter.reputation_alpha, beta: reporter.reputation_beta },
+        ADVISORY_CREDIBLE_LEVEL,
+      );
+      return reply.status(200).send({
+        keyId,
+        reliabilityLowerBound: lowerBound,
+        status: reporter.status,
+        note: ADVISORY_REPUTATION_NOTE,
+      });
+    },
+  );
 
   // Reviewer / moderation surface — POST-HOC only, nothing gates before publish.
   // Every route is operator-authenticated with the bearer token (never a device
