@@ -212,10 +212,12 @@ describe("road-weather-openconditions", () => {
       const { validUntil: _validUntil, ...rest } = r;
       return rest;
     });
-    expect(
-      recordToRoadWeatherStation(nth(answer.records, 0), unbounded, undefined, undefined, NOW)
-        ?.surface[0]?.state,
-    ).toBeUndefined();
+    const withoutValidity = found(
+      recordToRoadWeatherStation(nth(answer.records, 0), unbounded, undefined, undefined, NOW),
+    );
+    const surface = nth(withoutValidity.surface, 0);
+    expect(surface.state).toBeUndefined();
+    expect(surface.temperatureC?.value).toBe(9.6);
   });
 
   test("a change-only value past the validity OpenConditions gives it is no current one", () => {
@@ -251,7 +253,9 @@ describe("road-weather-openconditions", () => {
       undefined,
       NOW,
     );
-    expect(station?.air.temperatureC).toBeUndefined();
+    const air = found(station).air;
+    expect(air.temperatureC).toBeUndefined();
+    expect(air.dewPointC?.value).toBe(8.8);
   });
 
   test("serves nothing until the source list arrives, and nothing of a source it does not list", async () => {

@@ -15,7 +15,7 @@ import {
   type WaitValue,
   waitDraft,
 } from "../records.js";
-import { zonedInstant } from "../time.js";
+import { validWallClock, zonedInstant } from "../time.js";
 
 const OFFICE = "Customs Office";
 const LOCATION = "Location";
@@ -60,7 +60,7 @@ export function cbsaFlow(cell: string | undefined): WaitValue | undefined {
   const value = cell?.trim() ?? "";
   if (value === "" || value === "--" || /^not applicable$/i.test(value)) return undefined;
   if (/^no delay$/i.test(value)) return { status: "no_delay" };
-  if (/closed$/i.test(value)) return { status: "closed" };
+  if (/^(?:temporarily\s+)?closed$/i.test(value)) return { status: "closed" };
   const wait = /^(?:(\d+)\s*hours?)?\s*(?:(\d+)\s*minutes?)?$/i.exec(value);
   if (wait !== null && (wait[1] !== undefined || wait[2] !== undefined)) {
     return { status: "delay", waitMinutes: Number(wait[1] ?? 0) * 60 + Number(wait[2] ?? 0) };
@@ -79,6 +79,7 @@ function updatedAt(cell: string | undefined, crossing: BorderCrossing): number |
   const [, date, hour, minute, zone] = m;
   if (date === undefined || hour === undefined || minute === undefined) return undefined;
   const time = `${hour.padStart(2, "0")}:${minute}`;
+  if (!validWallClock(date, time)) return undefined;
   const offset = zone === undefined ? undefined : ZONE_OFFSETS[zone];
   const at =
     offset === undefined

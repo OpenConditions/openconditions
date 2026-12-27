@@ -27,8 +27,10 @@ import { type EnergyMixInput, energyMixDraft } from "./energy-mix.js";
 import {
   type ChargingFeed,
   clean,
+  compareIds,
   freshness,
   languageOf,
+  naturalOrder,
   pointLocation,
   provenance,
   siteId,
@@ -305,8 +307,7 @@ export function parsePowerKw(value: unknown, bareUnit: "kW" | "W" = "kW"): numbe
     amount = Number(m[1].replace(",", "."));
     if (m[2] !== undefined) unit = m[2].toLowerCase() === "kw" ? "kW" : "W";
   } else return undefined;
-  if (!Number.isFinite(amount) || amount <= 0) return undefined;
-  return unit === "W" ? Math.round(amount) / 1000 : amount;
+  return positive(unit === "W" ? Math.round(amount) / 1000 : amount);
 }
 
 /** The country a feed's region names; none for `eu` and `global`. */
@@ -436,14 +437,10 @@ export const bayKey = (key: string) => `bay:${key.trim().replace(/[#/]/g, "_")}`
 const currentOf = (c: ConnectorInput): "ac" | "dc" | undefined =>
   c.current ?? (c.powerType === undefined ? undefined : c.powerType === "DC" ? "dc" : "ac");
 
-const POINT_ORDER = new Intl.Collator("en", { numeric: true });
-
 /** Charge points by their EVSE id (else their key), so a register listing them in another order states the same site. */
 function byEvse(a: EvseInput, b: EvseInput): number {
   const [ka, kb] = [evseKey(a.key), evseKey(b.key)];
-  return (
-    POINT_ORDER.compare(clean(a.evseId) ?? ka, clean(b.evseId) ?? kb) || POINT_ORDER.compare(ka, kb)
-  );
+  return naturalOrder(clean(a.evseId) ?? ka, clean(b.evseId) ?? kb) || compareIds(ka, kb);
 }
 
 /**
@@ -532,7 +529,7 @@ function evseComponents(
         ...(schedule.length === 0 ? {} : { statusSchedule: schedule.map((s) => ({ ...s })) }),
       },
     });
-    for (const connector of [...evse.connectors].sort((a, b) => POINT_ORDER.compare(a.id, b.id))) {
+    for (const connector of [...evse.connectors].sort((a, b) => compareIds(a.id, b.id))) {
       if (connector.id.trim() === "") continue;
       const childKey = connectorKey(key, connector.id);
       if (seen.has(childKey)) continue;
@@ -574,7 +571,7 @@ function evseComponents(
 function bayComponents(bays: readonly BayInput[]): RecordDraft[] {
   const seen = new Set<string>();
   const out: RecordDraft[] = [];
-  for (const bay of [...bays].sort((a, b) => POINT_ORDER.compare(a.key, b.key))) {
+  for (const bay of [...bays].sort((a, b) => compareIds(a.key, b.key))) {
     const key = bayKey(bay.key);
     if (bay.key.trim() === "" || seen.has(key)) continue;
     seen.add(key);

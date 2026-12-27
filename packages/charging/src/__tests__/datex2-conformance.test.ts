@@ -402,11 +402,19 @@ describe("DATEX II v3.7 energy infrastructure through the charging parser", () =
           components(parse(table({ ns, points: [{ type: v }, {}] })).features[0]).filter(
             (c) => c.kind === "evse",
           ).length === 2,
-        unsupported: Object.fromEntries(
-          xsdSubtypes(types, `{${ns}}RefillPoint`)
-            .filter((v) => v !== "ElectricChargingPoint")
-            .map((v) => [v, fuel]),
-        ),
+        unsupported:
+          ns === AFIR
+            ? {
+                AlternativeFuelsRefillPoint: fuel,
+                DieselRefillPoint: fuel,
+                PetrolRefillPoint: fuel,
+              }
+            : {
+                DieselRefillPoint: fuel,
+                HydrogenRefillPoint: fuel,
+                OrganicGasRefillPoint: fuel,
+                PetrolRefillPoint: fuel,
+              },
       });
     });
 

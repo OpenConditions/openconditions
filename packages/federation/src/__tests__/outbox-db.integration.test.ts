@@ -88,8 +88,8 @@ async function journalSize(): Promise<number> {
 async function frontier(): Promise<OutboxCursor> {
   const [row] = await sql<{ txid: string; seq: string }[]>`
     SELECT txid::text AS txid, seq::text AS seq
-    FROM conditions.federation_outbox
-    ORDER BY txid DESC, seq DESC
+    FROM conditions.federation_outbox o
+    ORDER BY o.txid DESC, o.seq DESC
     LIMIT 1`;
   return row ? { txid: row.txid, seq: Number(row.seq) } : { txid: "0", seq: 0 };
 }
@@ -999,6 +999,17 @@ describe("readOutbox: the xmin fence (no permanent skip)", () => {
 });
 
 describe("readOutbox: the composite cursor closes the interleaving skip", () => {
+  it("takes the numeric maximum of both journal cursor components", async () => {
+    await sql`
+      INSERT INTO conditions.federation_outbox
+        (txid, seq, operation, record_class, record_id, kind, domain, tombstone_reason, revision)
+      VALUES
+        ('9'::xid8, 8, 'delete', 'situation', 'a', 'incident', 'roads', 'withdrawn', 1),
+        ('10'::xid8, 9, 'delete', 'situation', 'b', 'incident', 'roads', 'withdrawn', 1),
+        ('10'::xid8, 10, 'delete', 'situation', 'c', 'incident', 'roads', 'withdrawn', 1)`;
+    expect(await frontier()).toEqual({ txid: "10", seq: 10 });
+  });
+
   // R1 (earlier BEGIN, lower txid) holds seqs that interleave ABOVE R2 (later
   // BEGIN, higher txid). A bare seq cursor fenced only by xmin would serve R1's
   // higher seqs, advance past them, and skip R2's lower seq once R2 commits.
@@ -1024,7 +1035,11 @@ describe("readOutbox: the composite cursor closes the interleaving skip", () => 
 
       await r1`COMMIT`;
       const afterR1 = await readOutbox(sql, { after: base, limit: 500, now: NOW });
-      expect(ids(afterR1.orderedItems)).not.toContain(situationId("r2-only"));
+      expect(ids(afterR1.orderedItems)).toEqual([
+        situationId("r1-first"),
+        situationId("r1-second"),
+      ]);
+      expect(afterR1.highWaterMark).toBe(encodeOutboxCursor(r1Second));
 
       await r2`COMMIT`;
     } finally {
@@ -1057,10 +1072,16 @@ describe("readOutbox: the composite cursor closes the interleaving skip", () => 
       await writeIn(r2, "skip-r2");
       await writeIn(r1, "skip-r1b");
 
+      const lastR1 = await entryCursor(r1, "skip-r1b");
       // The reader advances over R1's rows while R2 is still open: under a bare
       // seq cursor this is where R2's lower seq would be lost.
       await r1`COMMIT`;
       const firstPoll = await readOutbox(sql, { after: base, limit: 500, now: NOW });
+      expect(ids(firstPoll.orderedItems)).toEqual([
+        situationId("skip-r1a"),
+        situationId("skip-r1b"),
+      ]);
+      expect(firstPoll.highWaterMark).toBe(encodeOutboxCursor(lastR1));
 
       await r2`COMMIT`;
       const secondPoll = await readOutbox(sql, {

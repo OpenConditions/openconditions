@@ -4,9 +4,9 @@ import { sealFailures } from "./helpers/seal.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/weather-feed.js";
 
 const at = "2026-11-08T01:10:00Z";
-const payloads = () => ({
+const payloads = (body: Buffer = status({})) => ({
   sites: [fixture("eccc/stations.json")],
-  status: [fixture("eccc/caab.json")],
+  status: [body],
 });
 const format = () => weatherDomain.formats["eccc-swob"]!;
 const feed = () => catalogFeed("ca-eccc-weather");
@@ -17,8 +17,7 @@ function status(change: Record<string, unknown>) {
   d.links = [];
   return Buffer.from(JSON.stringify(d));
 }
-const parse = (body = status({})) =>
-  format().parse(feed(), { ...payloads(), status: [body] }, parseContext(at));
+const parse = (body?: Buffer) => format().parse(feed(), payloads(body), parseContext(at));
 describe("MSC/CA SWOB", () => {
   test("station-level readings have exact captured values, source times and canonical units", () => {
     const out = parse();
@@ -53,8 +52,8 @@ describe("MSC/CA SWOB", () => {
   });
   test("future, stale, unmatched, wrong provider and dataset never publish readings", () => {
     for (const change of [
-      { "date_tm-value": "2101-06-16T00:00:00Z" },
-      { "date_tm-value": "2026-11-07T23:00:00Z" },
+      { "date_tm-value": "2026-11-08T01:10:01Z", obs_date_tm: "2026-11-08T01:10:01Z" },
+      { "date_tm-value": "2026-11-08T00:10:00Z", obs_date_tm: "2026-11-08T00:10:00Z" },
       { "msc_id-value": "unknown" },
       { "msc_id-value": [8400416] },
       { "data_pvdr-value": "DFO" },
@@ -64,6 +63,8 @@ describe("MSC/CA SWOB", () => {
     }
   });
   test("incomplete counts, duplicates and next links cannot withdraw metadata", () => {
+    const read = (p: ReturnType<typeof payloads>) => format().parse(feed(), p, parseContext(at));
+    expect(read(payloads()).observations).toHaveLength(5);
     for (const change of [
       { numberMatched: 3 },
       { numberMatched: "unknown" },
@@ -75,7 +76,30 @@ describe("MSC/CA SWOB", () => {
       const d = JSON.parse(p.sites[0]!.toString());
       Object.assign(d, change);
       p.sites = [Buffer.from(JSON.stringify(d))];
-      expect(() => format().parse(feed(), p, parseContext(at))).toThrow();
+      expect(() => read(p)).toThrow(/incomplete collection/);
+    }
+    const p = payloads();
+    const d = JSON.parse(p.sites[0]!.toString());
+    d.features.push(d.features[0]);
+    d.numberMatched = d.numberReturned = d.features.length;
+    p.sites = [Buffer.from(JSON.stringify(d))];
+    expect(() => read(p)).toThrow(/duplicate identity/);
+  });
+  test("a later suppression in the same second wins in either response order", () => {
+    const d = JSON.parse(status({}).toString());
+    const later = structuredClone(d.features[0]);
+    later.id = later.properties.id = "later.xml";
+    later.properties["date_tm-value"] = later.properties.obs_date_tm = "2026-11-08T01:00:00.900Z";
+    later.properties["air_temp-qa"] = -10;
+    d.features.push(later);
+    d.numberMatched = d.numberReturned = 2;
+    for (const features of [d.features, d.features.toReversed()]) {
+      const out = parse(Buffer.from(JSON.stringify({ ...d, features })));
+      expect(out.observations).toHaveLength(4);
+      expect(out.observations.some((o) => o["property"] === "weather.air_temperature")).toBe(false);
+      expect(
+        out.observationRevisions?.find((r) => r.property === "weather.air_temperature"),
+      ).toMatchObject({ measuredAt: "2026-11-08T01:00:00.900Z", suppressed: true });
     }
   });
   test("corrections use processing time, with ambiguous equal ranks refused", () => {
@@ -92,6 +116,14 @@ describe("MSC/CA SWOB", () => {
     expect(forward[0]).toHaveProperty("result.value", 2);
     corrected.properties.processed_date_tm = "2026-11-08T01:01:12.669Z";
     expect(() => parse(Buffer.from(JSON.stringify(d)))).toThrow(/ambiguous/);
+    const higher = structuredClone(corrected);
+    higher.id = higher.properties.id = "cca.xml";
+    higher.properties["cor-value"] = "CCA";
+    d.features.unshift(higher);
+    d.numberMatched = d.numberReturned = 3;
+    expect(() => parse(Buffer.from(JSON.stringify(d)))).toThrow(/ambiguous/);
+    d.features.reverse();
+    expect(() => parse(Buffer.from(JSON.stringify(d)))).toThrow(/ambiguous/);
   });
   test("real marine/future, suppressed and unmatched captures stay out", () => {
     const out = parse();
@@ -106,6 +138,19 @@ describe("MSC/CA SWOB", () => {
         out.statusIndex!,
       );
       expect(result.observations).toEqual([]);
+    }
+  });
+  test("the approved notice appears once alongside any distinct catalogue credit", () => {
+    const notice = "Data Source: Environment and Climate Change Canada";
+    const p = payloads(status({ "data_attrib_not-value": notice }));
+    for (const [attribution, expected] of [
+      [notice, notice],
+      ["Local feed", `Local feed; ${notice}`],
+    ] as const) {
+      const out = format().parse({ ...feed(), attribution }, p, parseContext(at));
+      expect(out.observations).toHaveLength(5);
+      for (const o of out.observations)
+        expect(o).toHaveProperty("provenance.attribution.provider", expected);
     }
   });
   test("unknown notices, wrong units and timestamp disagreement fail closed", () => {

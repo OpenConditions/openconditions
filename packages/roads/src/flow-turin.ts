@@ -48,7 +48,9 @@ export function parseTurinFlow(
   } catch {
     return { readings: [], failed: true };
   }
-  const root = isXmlObject(doc) ? (getXmlChild(doc, "traffic_data") ?? doc) : null;
+  const wrapped = doc["traffic_data"];
+  if (wrapped === "") return { readings: [] };
+  const root = isXmlObject(wrapped) ? wrapped : Object.hasOwn(doc, "FDT_data") ? doc : undefined;
   if (!root) return { readings: [], failed: true };
 
   const genTime = xmlText(root["@_generation_time"]);

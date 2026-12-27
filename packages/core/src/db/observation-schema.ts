@@ -96,6 +96,8 @@ export const observationLatest = conditionsSchema.table(
     fusedFrom: text("fused_from").array(),
     /** A fused row's contributing sources (their rows' `source_id`), in contributor order without repeats. */
     fusedSources: text("fused_sources").array(),
+    /** The member whose feature supplied the fused geometry, even when it contributed no reading. */
+    fusedLocationSource: text("fused_location_source"),
     evidenceState: text("evidence_state"),
     geom: geometry("geom"),
     reading: jsonb("reading").notNull(),

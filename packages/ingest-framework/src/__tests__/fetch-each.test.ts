@@ -115,7 +115,16 @@ describe("fetchEndpoint each", () => {
     const up = upstream();
     const state = createFetchState();
     for (let poll = 0; poll < 2; poll++) {
-      await fetchEndpoint(feedWith(), "details", up.fn, { state, eachSource: [SITES] });
+      const result = await fetchEndpoint(feedWith(), "details", up.fn, {
+        state,
+        eachSource: [SITES],
+      });
+      if (result.status !== "fetched") throw Error(result.status);
+      result.accept();
+      expect(up.calls.slice(poll * 2).map((c) => c.url)).toEqual([
+        "https://api.test/stations/C1",
+        "https://api.test/stations/C%202",
+      ]);
     }
     expect(up.calls.every((c) => !c.headers.has("If-None-Match"))).toBe(true);
   });

@@ -21,7 +21,8 @@ describe("Taipei XML", () => {
     expect(out.features).toHaveLength(5);
     expect(JSON.stringify(out.features)).toContain("TPE0201U03");
     expect(out.observations.length).toBeGreaterThan(0);
-    expect(out.features.every((f) => f["capacityTotal"] === undefined)).toBe(true);
+    for (const feature of out.features)
+      expect(feature["details"]).not.toHaveProperty("capacityTotal");
     expect(out.publication).toMatchObject({
       featuresComplete: false,
       offersComplete: false,

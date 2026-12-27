@@ -15,7 +15,7 @@ import {
   publicRecords,
   withoutReporter,
 } from "@openconditions/ingest-framework";
-import { parseRecordId, type Registry } from "@openconditions/model";
+import { featureSubjectKey, parseRecordId, type Registry } from "@openconditions/model";
 import { type FeedInfo, nextEffectTransition } from "@openconditions/publishers";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type postgres from "postgres";
@@ -217,6 +217,7 @@ export function pointOf(record: Rec): [number, number] | undefined {
  */
 export function subjectKeyOf(subject: string, component: string | undefined): string {
   const parts = parseRecordId(subject);
+  if (parts?.class === "feature") return featureSubjectKey(subject, component);
   const key = parts === null ? subject : `${parts.class}:${subject}`;
   return component === undefined ? key : `${key}#${component}`;
 }

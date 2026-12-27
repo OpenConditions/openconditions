@@ -69,7 +69,7 @@ function evidenceKindFor(
  * transaction (e.g. a reviewer reject that resolves then tombstones); the
  * caller then holds the crowd lock.
  *
- * Returns null when the situation does not exist.
+ * Returns null for a missing record or an official match on a disputed or ended situation.
  */
 export async function applyExternalResolution(
   sql: Sql,
@@ -108,7 +108,9 @@ async function resolveWithin(
     recordClass === "situation"
       ? await tx<{ evidence_state: EvidenceState; routing_eligible: boolean }[]>`
           SELECT evidence_state, routing_eligible FROM conditions.situation
-          WHERE id = ${situationId} FOR UPDATE
+          WHERE id = ${situationId}
+            AND (${resolution.source !== "official"} OR (flagged_at IS NULL AND tombstoned_at IS NULL))
+          FOR UPDATE
         `
       : await tx<{ evidence_state: EvidenceState; routing_eligible: boolean }[]>`
           SELECT evidence_state, false AS routing_eligible FROM conditions.observation_latest

@@ -1,3 +1,4 @@
+import { drainSkipped } from "@openconditions/ingest-framework";
 import { expect, test } from "vitest";
 import { parkregAcquisitionHash, parseVegvesenParkreg } from "../formats/vegvesen-parkreg.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/parking-feed.js";
@@ -59,7 +60,7 @@ test("unknown enums and garages do not invent layouts or access", () => {
     expect((site["details"] as Record<string, unknown>)["layout"]).toBeUndefined();
     expect(site["access"]).toBeUndefined();
   }
-  for (const type of ["IKKE_VALGT", "NEW", null]) {
+  for (const type of ["IKKE_VALGT", "NEW", null, ["LANGS_KJOREBANE"]]) {
     const r = rows();
     r[0].aktivVersjon.typeParkeringsomrade = type;
     expect(() => parse(r)).toThrow(/type/);
@@ -67,6 +68,16 @@ test("unknown enums and garages do not invent layouts or access", () => {
   const r = rows();
   r[0].aktivVersjon.innfartsparkering = "JA";
   expect(parse(r).features[0]?.["type"]).toBe("park_and_ride");
+});
+
+test("a non-string ride flag is counted and leaves the area type intact", () => {
+  drainSkipped(feed().id);
+  const records = rows();
+  records[0].aktivVersjon.innfartsparkering = ["JA"];
+  const out = parse(records);
+  expect(out.features[0]?.["type"]).toBe("on_street");
+  expect(out.featureSnapshotComplete).toBe(true);
+  expect(drainSkipped(feed().id)).toEqual({ unknown_value: 1 });
 });
 
 for (const field of [

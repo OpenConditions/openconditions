@@ -31,7 +31,7 @@ export interface OsmRegion {
    * extracts) whose union covers `bbox`. When present, the PBF-extract source is
    * used for this region instead of Overpass (see `pbfExtractSource`); a bbox
    * that straddles a border needs every covering extract listed (border overlap
-   * is deduped by the way_id upsert). Absent ⇒ Overpass.
+   * is deduped before the regional swap). Absent ⇒ Overpass.
    */
   pbfUrls?: string[];
   /** Optional class restriction; otherwise uses SEGMENT_HIGHWAY_CLASSES. */
@@ -214,7 +214,7 @@ export interface PbfExtractSourceDeps {
  * {@link OsmWaySource} backed by `.osm.pbf` extracts (§ PBF-extract design).
  * For each unique `region.pbfUrls` entry: download (SSRF-guarded, md5-verified),
  * run osmium filter→clip→export, parse, and concatenate. Border overlap between
- * extracts is deduped by the `way_id` upsert in `importOsmRoads`, so no merge
+ * extracts is deduped before counting ways in `importOsmRoads`, so no merge
  * step is needed. Any URL failing fails the whole region (its `fetchRegion`
  * throws) — a knowingly-partial fetch must not reach the swap; the undercoverage
  * guard is the backstop. Each URL's temp dir is removed in a `finally`.
@@ -353,9 +353,12 @@ export async function importOsmRoads(
   const failedRegions: string[] = [];
   for (const region of deps.regions) {
     try {
-      const ways = await deps.source.fetchRegion(region);
+      // A border way may occur in multiple extracts. Count it once for coverage
+      // and never send the same conflict key twice in one INSERT. Last input wins.
+      const ways = new Map<number, OsmWay>();
+      for (const way of await deps.source.fetchRegion(region)) ways.set(way.wayId, way);
       const importedAt = deps.now();
-      const rows = ways.map((way) => osmRoadRowOf(way, region, importedAt));
+      const rows = Array.from(ways.values(), (way) => osmRoadRowOf(way, region, importedAt));
 
       await sql.begin(async (tx) => {
         // Undercoverage guard: throwing here rolls back the transaction BEFORE

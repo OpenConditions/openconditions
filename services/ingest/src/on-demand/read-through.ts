@@ -171,51 +171,68 @@ export async function readThrough(
   });
   if (sources.length === 0) return undefined;
 
-  const plans = await Promise.all(
-    sources.map(async ({ feed, area, onDemand }): Promise<Plan> => {
-      const id = feed.id;
-      if (!hasCredentials(feed, env)) return { id, report: "missing_configuration" };
-      if (cellCount(area, onDemand.cellDeg) > onDemand.maxCellsPerRead) {
-        return { id, report: "too_many_cells" };
-      }
-      try {
-        const cells = cellsCovering(area, onDemand.cellDeg);
-        const ledger = await readLedger(
-          sql,
-          id,
-          cells.map((c) => c.id),
-        );
-        const states = cells.map((cell) => ({ cell, state: cellState(ledger.get(cell.id), now) }));
-        const stale = states.filter((s) => s.state !== "fresh");
-        if (stale.length === 0) return { id, report: "complete" };
-        const due = stale
-          .filter((s) => s.state === "due")
-          .map((s) => s.cell)
-          .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-        const pending = due.map((cell): Pending => {
-          const p: Pending = { settled: Promise.resolve() };
-          const fetched = fetchCell(sql, feed, cell, deps);
-          p.settled = (deps.inFlight?.track(fetched) ?? fetched).then(
-            (outcome) => {
-              p.outcome = outcome;
-            },
-            (err: unknown) => {
-              coreLog.error(`[on-demand] ${id} cell ${cell.id}: fetch failed`, err);
-              p.outcome = "failed";
-            },
+  // One deadline for planning and fetching. A late ledger must not start new
+  // work after the response, but already-started fetches can still publish.
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), deps.deadlineMs);
+    timer.unref();
+  });
+  let plans: Plan[];
+  try {
+    plans = await Promise.all(
+      sources.map(async ({ feed, area, onDemand }): Promise<Plan> => {
+        const id = feed.id;
+        if (!hasCredentials(feed, env)) return { id, report: "missing_configuration" };
+        if (cellCount(area, onDemand.cellDeg) > onDemand.maxCellsPerRead) {
+          return { id, report: "too_many_cells" };
+        }
+        try {
+          const cells = cellsCovering(area, onDemand.cellDeg);
+          const reading = readLedger(
+            sql,
+            id,
+            cells.map((c) => c.id),
           );
-          return p;
-        });
-        return { id, pending, backoff: stale.length > due.length };
-      } catch (err) {
-        coreLog.error(`[on-demand] ${id}: read-through failed`, err);
-        return { id, report: "failed" };
-      }
-    }),
-  );
+          const ledger = await Promise.race([deps.inFlight?.track(reading) ?? reading, deadline]);
+          if (!ledger) return { id, report: "deadline" };
+          const states = cells.map((cell) => ({
+            cell,
+            state: cellState(ledger.get(cell.id), now),
+          }));
+          const stale = states.filter((s) => s.state !== "fresh");
+          if (stale.length === 0) return { id, report: "complete" };
+          const due = stale
+            .filter((s) => s.state === "due")
+            .map((s) => s.cell)
+            .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+          const pending = due.map((cell): Pending => {
+            const p: Pending = { settled: Promise.resolve() };
+            const fetched = fetchCell(sql, feed, cell, deps);
+            p.settled = (deps.inFlight?.track(fetched) ?? fetched).then(
+              (outcome) => {
+                p.outcome = outcome;
+              },
+              (err: unknown) => {
+                coreLog.error(`[on-demand] ${id} cell ${cell.id}: fetch failed`, err);
+                p.outcome = "failed";
+              },
+            );
+            return p;
+          });
+          return { id, pending, backoff: stale.length > due.length };
+        } catch (err) {
+          coreLog.error(`[on-demand] ${id}: read-through failed`, err);
+          return { id, report: "failed" };
+        }
+      }),
+    );
 
-  const waiting = plans.flatMap((p) => ("pending" in p ? p.pending.map((c) => c.settled) : []));
-  if (waiting.length > 0) await settledWithin(waiting, deps.deadlineMs);
+    const waiting = plans.flatMap((p) => ("pending" in p ? p.pending.map((c) => c.settled) : []));
+    if (waiting.length > 0) await Promise.race([Promise.all(waiting), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 
   const reports = plans.map((plan): OnDemandCoverage["sources"][number] => {
     const reason = "report" in plan ? plan.report : shortfallOf(plan.pending, plan.backoff);
@@ -239,18 +256,4 @@ function shortfallOf(cells: readonly Pending[], backoff: boolean): OnDemandShort
   if (backoff || cells.some((c) => c.outcome === "failed")) return "failed";
   if (cells.some((c) => c.outcome === undefined || c.outcome === "busy")) return "deadline";
   return "complete";
-}
-
-/** Waits until every promise settles or `ms` pass, leaving no timer behind. */
-async function settledWithin(promises: readonly Promise<void>[], ms: number): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, ms);
-    timer.unref();
-  });
-  try {
-    await Promise.race([Promise.all(promises), deadline]);
-  } finally {
-    clearTimeout(timer);
-  }
 }

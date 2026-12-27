@@ -37,7 +37,9 @@ describe("invariant 2: private selection, no exact-k", () => {
 
     const result = releaseWithDp(dataset, manifest, params, mechanism, ledger, store);
 
+    expect(result.rows).toHaveLength(1);
     for (const row of result.rows) {
+      expect(row.noisySum).toBe(42); // the mechanism's sum, not 42 / 2 contributors
       expect(Object.keys(row).sort()).toEqual(["noisySum", "segmentId", "windowId"]);
       const asRecord = row as unknown as Record<string, unknown>;
       expect(asRecord.k).toBeUndefined();

@@ -282,7 +282,7 @@ const subscriptionsAtA = () =>
     SELECT peer_id, inbox_url, status, priority_only FROM conditions.federation_subscription`;
 
 describe("two peered instances", () => {
-  it("subscribes B at A from B's peers config, once", async () => {
+  it("subscribes B at A once and delivers existing records, updates and source liveness", async () => {
     const [upkeep] = await refreshPeers(sqlB, settingsB, peersB, {
       fetchImpl,
       now: new Date().toISOString(),
@@ -311,9 +311,7 @@ describe("two peered instances", () => {
       now: new Date().toISOString(),
     });
     expect(fromA).toEqual({ peer: B, capabilities: expect.objectContaining({ ok: true }) });
-  }, 60_000);
 
-  it("lands at B what A held before, what A publishes, and A's liveness of the source", async () => {
     // What A's service does once a peer subscribed.
     expect(await seedFederation(sqlA)).toEqual({ journalled: 1, busy: [] });
     const now = new Date().toISOString();
@@ -353,15 +351,14 @@ describe("two peered instances", () => {
         partOf: `https://${A}/peer/outbox`,
       }),
     ).toMatchObject({ attempted: 1, delivered: 0 });
-  }, 60_000);
 
-  it("resumes a push A disabled at B's next upkeep", async () => {
+    // B's next upkeep resumes a push disabled by A.
     await sqlA`UPDATE conditions.federation_subscription SET status = 'push_disabled'`;
-    const [upkeep] = await refreshPeers(sqlB, settingsB, peersB, {
+    const [resumed] = await refreshPeers(sqlB, settingsB, peersB, {
       fetchImpl,
       now: new Date().toISOString(),
     });
-    expect(upkeep!.subscription).toMatchObject({ ok: true, status: "updated" });
+    expect(resumed!.subscription).toMatchObject({ ok: true, status: "updated" });
     expect((await subscriptionsAtA()).map((s) => s.status)).toEqual(["active"]);
   }, 60_000);
 

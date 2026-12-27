@@ -271,9 +271,10 @@ describe("the nws format: VTEC", () => {
     ]);
     // An event under way until further notice states neither time.
     const flood = out.situations.find((s) => capOf(s)["msgType"] === "update")!;
-    expect(capOf(flood)["vtec"]).toEqual([
-      expect.not.objectContaining({ begin: expect.anything(), end: expect.anything() }),
-    ]);
+    const events = capOf(flood)["vtec"];
+    expect(events).toMatchObject([{ office: "KTBW", phenomenon: "FL", eventNumber: 9 }]);
+    expect(events).not.toHaveProperty("0.begin");
+    expect(events).not.toHaveProperty("0.end");
   });
 
   test("a continued event stays in force until its ends; NWS's ends is kept verbatim", () => {

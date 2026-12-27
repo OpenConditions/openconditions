@@ -5,6 +5,7 @@ import {
   digitrafficClassification,
   gddkiaClassification,
   ltaClassification,
+  natureFromCauses,
   ohgoClassification,
   registeredClassification,
   trafikverketClassification,
@@ -22,6 +23,12 @@ describe("registeredClassification", () => {
       kind: "incident",
       type: "accident",
     });
+  });
+
+  it("accepts a registered empty subtype list but rejects inherited types", () => {
+    expect(registeredClassification("other.other")).toEqual({ kind: "other", type: "other" });
+    expect(registeredClassification("incident.constructor")).toBeUndefined();
+    expect(registeredClassification("incident.toString.other")).toBeUndefined();
   });
 
   it("refuses an unregistered or malformed code", () => {
@@ -68,6 +75,17 @@ describe("digitrafficClassification", () => {
 });
 
 describe("provider classifications", () => {
+  it("skips inherited causes and retains all evidence with the first known nature", () => {
+    const causes = ["constructor", "unknown", "debris", "accident"];
+    expect(natureFromCauses(causes)).toEqual({
+      kind: "incident",
+      type: "obstruction",
+      subtype: "debris",
+      causes,
+    });
+    expect(natureFromCauses(["__proto__"])).toBeUndefined();
+  });
+
   it("LTA: reads the Type case-insensitively, a diversion names no nature", () => {
     expect(ltaClassification("Vehicle breakdown")).toEqual({
       kind: "incident",

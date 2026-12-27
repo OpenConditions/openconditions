@@ -16,9 +16,11 @@ import {
 import { chargingCrosswalk } from "@openconditions/model-charging";
 import { colocateSites } from "../colocate.js";
 import type { ChargingCatalogFeed, ChargingMapping } from "../feed-schema.js";
+import { reserveKey } from "../records.js";
 import {
   type ConnectorInput,
   type EvseInput,
+  evseKey,
   type ParkingType,
   type PowerType,
   parsePowerKw,
@@ -301,15 +303,15 @@ function evsesOf(
   }
   // One connector per record: records sharing an EVSE key are one charge point;
   // a record without one is its own, keyed apart from every source key.
+  const sourceKeys = rows.map((row) => text(row.fields, mapping.evse?.key));
+  const reserved = new Set(sourceKeys.flatMap((key) => (key === undefined ? [] : [evseKey(key)])));
   const byKey = new Map<string, EvseInput>();
+  const firstRow = new Map<string, LayoutRow>();
   rows.forEach((row, i) => {
     const entry = rowEntry(row.fields, connectors.row, unknown);
-    const key = text(row.fields, mapping.evse?.key);
-    if (key === undefined) {
-      const evse = evseOf(`row-${i + 1}`, entry);
-      if (evse !== undefined) byKey.set(`\u0000${i}`, evse);
-      return;
-    }
+    const source = sourceKeys[i];
+    const key = source ?? reserveKey(reserved, `row-${i + 1}`);
+    if (!firstRow.has(key)) firstRow.set(key, row);
     const known = byKey.get(key);
     if (known !== undefined) {
       if (entry.count !== 0) {
@@ -319,17 +321,12 @@ function evsesOf(
     }
     const evse = evseOf(key, entry);
     if (evse === undefined) return;
-    const evseId = text(row.fields, mapping.evse?.evseId);
+    const evseId = source === undefined ? undefined : text(row.fields, mapping.evse?.evseId);
     byKey.set(key, evseId === undefined ? evse : { ...evse, evseId });
   });
   const restrictions = mapping.evse?.parkingRestrictions;
   if (restrictions !== undefined) {
     // The first record of each charge point says who may park there.
-    const firstRow = new Map<string, LayoutRow>();
-    rows.forEach((row, i) => {
-      const key = text(row.fields, mapping.evse?.key) ?? `\u0000${i}`;
-      if (!firstRow.has(key)) firstRow.set(key, row);
-    });
     for (const [key, evse] of byKey) {
       const row = firstRow.get(key);
       const read = row === undefined ? [] : restrictionsOf(row.fields, restrictions, unknown);

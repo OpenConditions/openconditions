@@ -144,6 +144,22 @@ describe("the effis format over EU-style countries and missing values", () => {
 describe("the effis format over features that do not read", () => {
   beforeEach(() => __resetSkips());
 
+  test("rejects a rolled fire date and retains a fractional leap day to the second", () => {
+    const c = collection("effis-burnt-areas.geojson");
+    const feature = c.features[0]!;
+    c.features = ["2026-02-30 12:00:00", "2024-02-29T12:00:00.123456"].map((FIREDATE, i) => ({
+      ...feature,
+      properties: { ...feature.properties, id: String(i), FIREDATE },
+    }));
+    expect(parse({ main: [buffer(c)] }).situations).toMatchObject([
+      {
+        validity: { start: "2024-02-29T12:00:00Z" },
+        details: { discoveredAt: "2024-02-29T12:00:00Z" },
+      },
+    ]);
+    expect(drainSkipped(feed.id)).toEqual({ malformed: 1 });
+  });
+
   test("a feature with no id, geometry, polygon or fire date is skipped, the rest publish", () => {
     const c = collection("effis-el-ks-zero.geojson");
     const [a, b, d] = c.features as [Collection["features"][0], ...Collection["features"]];

@@ -343,7 +343,8 @@ export function historyRowOf(
   const rawRef = provenance["rawRef"] as
     | { hash: string; part?: string; pointer?: string }
     | undefined;
-  const rawPart = rawRef ? (poll.payloadHashes?.indexOf(rawRef.hash) ?? -1) : -1;
+  const rawPart =
+    rawRef && poll.fetchId !== undefined ? (poll.payloadHashes?.indexOf(rawRef.hash) ?? -1) : -1;
   // A raw history row owns these terms even if the series later changes.
   // Storage interns them in contributor_receipt before inserting the row.
   const extraProvenance: Rec = {
@@ -385,7 +386,7 @@ export function historyRowOf(
     quality: record["quality"] ?? null,
     baseline: record["baseline"] ?? null,
     fetch_id: rawPart >= 0 ? (poll.fetchId ?? null) : null,
-    raw_part: rawPart >= 0 && poll.fetchId !== undefined ? rawPart : null,
+    raw_part: rawPart >= 0 ? rawPart : null,
     extra: Object.keys(extra).length > 0 ? extra : null,
   };
 }

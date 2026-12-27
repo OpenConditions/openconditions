@@ -254,9 +254,9 @@ export function restatesDigest(): RestatesDigest {
     return text;
   };
   return (result, credit, baseline) => {
-    const { attribution, upstream } = credit as Rec;
+    const { attribution, mergedSources, upstream } = credit as Rec;
     // The canonical text of [result, credit, baseline], credit's keys in order.
-    const text = `[${jcs(result)},{"attribution":${canonical(attribution)},"upstream":${jcs(upstream)}},${jcs(baseline)}]`;
+    const text = `[${jcs(result)},{"attribution":${canonical(attribution)},"mergedSources":${jcs(mergedSources)},"upstream":${jcs(upstream)}},${jcs(baseline)}]`;
     return createHash("sha256").update(text).digest("base64");
   };
 }

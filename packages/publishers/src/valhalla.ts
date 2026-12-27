@@ -1,5 +1,6 @@
 import { routingEvidenceReasons } from "@openconditions/core";
 import { isInEffectAt } from "@openconditions/model";
+import { polylineLengthM } from "@openconditions/roads";
 import type { Geometry } from "geojson";
 import type { SegmentConditionJson } from "./segment-conditions.js";
 
@@ -21,7 +22,8 @@ export interface ValhallaExclusions {
 
 export interface ValhallaExclusionOptions {
   /** Max spacing (metres) between points sampled along a linear closure, so even
-   * a sparsely-digitised closed segment is blocked edge to edge. Default 45. */
+   * a sparsely-digitised closed segment is blocked edge to edge. Must be finite and positive.
+   * Sampling requests above one million intermediate points per line throw. Default 45. */
   maxSpacingMeters?: number;
   /** Cap on points contributed to `exclude_locations` per linear closure (a long
    * line is evenly downsampled to this), bounding the payload. Default 200. */
@@ -66,6 +68,11 @@ function haversineMeters(a: [number, number], b: [number, number]): number {
 function densify(coords: [number, number][], maxSpacing: number, cap: number): [number, number][] {
   const first = coords[0];
   if (coords.length <= 1 || first === undefined) return coords.slice();
+  // Each edge adds at most its length / spacing plus one (rounded up).
+  // Bound allocation before densifying, even when the output cap is small.
+  const estimated = coords.length + polylineLengthM(coords) / maxSpacing;
+  if (!Number.isFinite(estimated) || estimated > 1_000_000)
+    throw new RangeError("Closure sampling exceeds the intermediate point limit");
   const out: [number, number][] = [first];
   for (let i = 1; i < coords.length; i++) {
     const a = coords[i - 1];
@@ -225,6 +232,8 @@ export function segmentConditionsToExclusions(
   opts: ValhallaExclusionOptions = {},
 ): ValhallaExclusions & { speed_caps: SegmentSpeedCap[] } {
   const maxSpacing = opts.maxSpacingMeters ?? DEFAULT_MAX_SPACING_M;
+  if (!Number.isFinite(maxSpacing) || maxSpacing <= 0)
+    throw new RangeError("maxSpacingMeters must be finite and positive");
   const cap = opts.maxPointsPerClosure ?? DEFAULT_MAX_POINTS;
   const maxTotal = opts.maxTotalPoints ?? DEFAULT_MAX_TOTAL_POINTS;
   const activeAt = opts.activeAt ?? new Date();
@@ -255,7 +264,16 @@ export function segmentConditionsToExclusions(
     if (evidence.segments.some((span) => span.from_fraction !== 0 || span.to_fraction !== 1)) {
       continue;
     }
+    // The evidence labels the aggregate. A path can change way direction
+    // without covering the opposite direction of any individual way.
+    const forward = new Set<number>();
+    const reverse = new Set<number>();
     for (const span of condition.segments) {
+      if (span.start_fraction !== 0 || span.end_fraction !== 1) continue;
+      (span.dir === "f" ? forward : reverse).add(span.way_id);
+    }
+    for (const span of condition.segments) {
+      if (!forward.has(span.way_id) || !reverse.has(span.way_id)) continue;
       if (!span.geometry || span.start_fraction !== 0 || span.end_fraction !== 1) continue;
       addGeometry(span.geometry, ex, maxSpacing, cap, true);
     }

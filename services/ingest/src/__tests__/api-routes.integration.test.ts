@@ -95,19 +95,24 @@ describe("GET /situations", () => {
       sql,
       "de-autobahn-events",
       [
-        ...[0, 1, 3, 4, 5].map((i) => at(`k${i}`, 6.8, 51.2)),
+        ...[0, 1, 3, 5].map((i) => at(`k${i}`, 6.8, 51.2)),
         at("k2b", 6.8, 51.2),
-        at("k9", 6.8, 51.2, { headline: [{ lang: "de", text: "geändert" }] }),
+        at("k9", 6.8, 51.2),
+        at("k4", 6.8, 51.2, { headline: [{ lang: "de", text: "geändert" }] }),
       ],
       "2026-09-06T10:01:00.000Z",
     );
-    const seen = [...ids(first.body)];
+    const records = [...(first.body["records"] as Rec[])];
     let cursor = first.body["next"] as string | null;
     while (cursor !== null) {
       const { body } = await get(`/situations?${AT}&limit=2&cursor=${encodeURIComponent(cursor)}`);
-      seen.push(...ids(body));
+      records.push(...(body["records"] as Rec[]));
       cursor = body["next"] as string | null;
     }
+    const seen = records.map((r) => r["id"]);
+    expect(
+      records.find((r) => r["id"] === "oc:situation:de-autobahn-events:k4")?.["headline"],
+    ).toEqual([{ lang: "de", text: "geändert" }]);
     expect(new Set(seen).size).toBe(seen.length);
     for (const i of [0, 1, 3, 4, 5])
       expect(seen).toContain(`oc:situation:de-autobahn-events:k${i}`);

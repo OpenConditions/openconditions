@@ -261,6 +261,17 @@ describe("prix-carburants", () => {
     expect(prices.has("e10")).toBe(true);
   });
 
+  test("a price rounded to zero is omitted while independent stock evidence survives", () => {
+    const { observations } = parse(patched(38230003, { gazole_prix: 0.0001, sp95_prix: 0.0005 }));
+    const prices = readings(observations, 38230003, "fuel.price");
+    expect(prices.has("diesel")).toBe(false);
+    expect(prices.get("e5")).toHaveProperty("result.amount", "0.001");
+    expect(readings(observations, 38230003, "fuel.product_available").get("diesel")).toHaveProperty(
+      "result.value",
+      true,
+    );
+  });
+
   test("a price without a readable update time is no reading", () => {
     const { observations } = parse(
       patched(38230003, { gazole_maj: null, sp95_maj: "yesterday", e10_maj: "" }),
@@ -284,6 +295,22 @@ describe("prix-carburants", () => {
     const prices = readings(observations, 38230003, "fuel.price");
     expect(prices.get("diesel")!["phenomenonTime"]).toEqual({ instant: "2026-10-03T07:29:00Z" });
     expect(prices.get("e5")!["phenomenonTime"]).toEqual({ instant: "2026-10-03T08:29:00Z" });
+  });
+
+  test("a nonzero offset cannot roll an impossible date into the next month", () => {
+    const { observations } = parse(
+      patched(38230003, {
+        gazole_maj: "2026-02-31T12:00:00+01:00",
+        sp95_maj: "2024-02-29T00:15:00.900+02:00",
+      }),
+    );
+    const prices = readings(observations, 38230003, "fuel.price");
+    expect(prices.has("diesel")).toBe(false);
+    expect(prices.get("e5")).toHaveProperty("phenomenonTime.instant", "2024-02-28T22:15:00.900Z");
+    expect(readings(observations, 38230003, "fuel.product_available").get("diesel")).toHaveProperty(
+      "result.value",
+      true,
+    );
   });
 
   test("a +00:00 update time is Paris wall-clock in summer and in winter time", () => {
@@ -321,15 +348,32 @@ describe("prix-carburants", () => {
     expect(drainSkipped(FEED)).toEqual({ no_geometry: 1 });
   });
 
-  test("a station without an id is skipped as malformed", () => {
-    const out = parse(patched(38230003, { id: null }));
+  test.each([null, "", "  "])("station ID %j is skipped as malformed", (id) => {
+    const out = parse(patched(38230003, { id }));
     expect(out.features).toHaveLength(4);
     expect(drainSkipped(FEED)).toEqual({ malformed: 1 });
   });
 
-  test("a grade the availability lists name but the parser does not know is a value not read", () => {
+  test("numeric zero and native leading zeroes remain distinct station IDs", () => {
+    const stations = [0, "00"].map((id) => ({ id, geom: { lon: 5.2, lat: 45.7 } }));
+    const { features } = parse(Buffer.from(JSON.stringify(stations)));
+    expect(features.map((f) => f["id"])).toEqual([
+      featureId(0),
+      "oc:feature:fr-prixcarburants-fuel:00",
+    ]);
+    expect(sealFailures(features)).toEqual([]);
+  });
+
+  test("only available unknown grades make the product list incomplete", () => {
     const out = parse(patched(38230003, { carburants_disponibles: ["Gazole", "SP95", "B100"] }));
     expect(out.features).toHaveLength(5);
+    expect(station(out.features, 38230003)).toHaveProperty("details.productsComplete", false);
+    expect(drainSkipped(FEED)).toEqual({ unknown_value: 1 });
+    const unavailable = parse(patched(38230003, { carburants_indisponibles: ["B100"] }));
+    expect(station(unavailable.features, 38230003)).toHaveProperty(
+      "details.productsComplete",
+      true,
+    );
     expect(drainSkipped(FEED)).toEqual({ unknown_value: 1 });
   });
 

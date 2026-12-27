@@ -1,12 +1,15 @@
 import { readFileSync } from "node:fs";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
-import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { JMA_DAILY_BYTES, JmaAcquisition } from "../jma-acquisition.js";
 import { jmaDownloadStore } from "../jma-download-store.js";
 
 let db: TestDatabase;
 beforeAll(async () => {
   db = await createTestDatabase();
+});
+beforeEach(async () => {
+  await db.sql`TRUNCATE conditions.jma_download, conditions.jma_budget`;
 });
 afterAll(async () => {
   await db?.close();
@@ -155,7 +158,13 @@ test("cold recovery reads both windows and filters families before payload reque
     transport,
     lookup,
   );
-  // The payload from the earlier test is durably cached, so only indexes are requested.
+  await new JmaAcquisition(
+    jmaDownloadStore(db.sql),
+    "recovery",
+    at,
+    async () => new Response(body),
+    lookup,
+  ).read(url, signal());
   const result = await acquisition.poll("eqvol", ["VXSE52"], undefined, signal());
   expect(result.gap).toBe(true);
   expect(result.reports).toHaveLength(1);
@@ -228,13 +237,13 @@ test("quake retention floor prevents replay after tombstone cleanup", async () =
 });
 
 test("cache-only index polls do not validate the network or change payload acquisition time", async () => {
-  const index = `https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml`;
-  await db.sql`DELETE FROM conditions.jma_download WHERE url=${index}`;
   let now = at();
-  const transport = (async () =>
+  const transport: typeof fetch = async (input) =>
     new Response(
-      `<feed xmlns="http://www.w3.org/2005/Atom"><updated>2026-11-07T01:00:00Z</updated><entry><id>${url}</id><link href="${url}"/></entry></feed>`,
-    )) as typeof fetch;
+      String(input) === url
+        ? body
+        : `<feed xmlns="http://www.w3.org/2005/Atom"><updated>2026-11-07T01:00:00Z</updated><entry><id>${url}</id><link href="${url}"/></entry></feed>`,
+    );
   const first = await new JmaAcquisition(
     jmaDownloadStore(db.sql),
     "freshness",

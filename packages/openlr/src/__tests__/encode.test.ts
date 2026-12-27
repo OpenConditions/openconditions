@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decodeOpenLrBinary } from "../decode.js";
-import { encodeOpenlrLine } from "../encode.js";
+import { encodeOpenLrBinary, encodeOpenlrLine } from "../encode.js";
 
 // A short motorway stretch through central Amsterdam, three vertices.
 const MOTORWAY_LINE: [number, number][] = [
@@ -78,7 +78,58 @@ describe("encodeOpenlrLine", () => {
     }
   });
 
+  it.each([
+    [4, 4.35, 70],
+    [179.99, -179.99, 0],
+  ])(
+    "refuses longitude %f to %f at latitude %f instead of wrapping the endpoint",
+    (from, to, lat) => {
+      expect(() =>
+        encodeOpenlrLine({
+          coords: [
+            [from, lat],
+            [to, lat],
+          ],
+          frc: 3,
+          fow: 3,
+        }),
+      ).toThrow(/relative coordinates/);
+    },
+  );
+
   it("throws on fewer than two coordinates", () => {
     expect(() => encodeOpenlrLine({ coords: [[4.9, 52.37]], frc: 0, fow: 1 })).toThrow();
+  });
+});
+
+describe("OpenLR signed 16-bit relative coordinates", () => {
+  function encode(longitude: number, latitude: number) {
+    const first = {
+      longitude: 0,
+      latitude: 0,
+      bearing: 90,
+      frc: 3,
+      fow: 3,
+      lfrcnp: 3,
+      distanceToNext: 100,
+    };
+    return encodeOpenLrBinary({
+      points: [first, { ...first, longitude, latitude, distanceToNext: 0, lfrcnp: null }],
+    });
+  }
+
+  it("accepts both limits after rounding to units of 0.00001 degrees", () => {
+    const last = decodeOpenLrBinary(encode(0.327674, -0.327684)).points[1]!;
+    expect(last.longitude).toBeCloseTo(0.32767, 5);
+    expect(last.latitude).toBeCloseTo(-0.32768, 5);
+  });
+
+  it.each([
+    [0.327676, 0],
+    [-0.327686, 0],
+    [0, 0.327676],
+    [0, -0.327686],
+  ])("rejects a rounded delta outside the signed range (%f, %f)", (lon, lat) => {
+    expect(() => encode(lon, lat)).toThrow(/relative coordinates/);
   });
 });

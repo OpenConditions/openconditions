@@ -106,7 +106,13 @@ export function parseHkRawFlow(
   } catch {
     return { readings: [], failed: true };
   }
-  const root = isXmlObject(doc) ? (getXmlChild(doc, "raw_speed_volume_list") ?? doc) : null;
+  const wrapped = doc["raw_speed_volume_list"];
+  if (wrapped === "") return { readings: [] };
+  const root = isXmlObject(wrapped)
+    ? wrapped
+    : Object.hasOwn(doc, "period") || Object.hasOwn(doc, "periods")
+      ? doc
+      : undefined;
   if (!root) return { readings: [], failed: true };
 
   const periods = getXmlChildren(getXmlChild(root, "periods") ?? root, "period");

@@ -253,6 +253,7 @@ async function fetchOrDefer(
   if (prior?.etag) headers.set("If-None-Match", prior.etag);
   if (prior?.lastModified) headers.set("If-Modified-Since", prior.lastModified);
 
+  init?.signal?.throwIfAborted();
   const res = await fetchFn(url, { ...init, headers });
   if (res.status === 304 && prior) {
     // Capture the entry that supplied this request's validators. A concurrent
@@ -408,6 +409,7 @@ export async function fetchFanout(
         answered.push(url);
         payloads.push(payload);
       } catch (err) {
+        init?.signal?.throwIfAborted();
         failures++;
         failed.add(url);
         coreLog.warn(
@@ -454,12 +456,16 @@ export async function fetchAllBounded(
   assertDenseUrls(urls);
   const batch = urls.length > 1 ? new AbortController() : undefined;
   const signal =
-    batch && callerSignal ? AbortSignal.any([batch.signal, callerSignal]) : batch?.signal;
-  // The pacer and guarded transport (including its body stream) honor this
-  // signal. Keep it out of responseBytes so successful reads use arrayBuffer().
-  const send: typeof fetch = signal
-    ? (url, options) => fetchFn(url, { ...options, signal })
-    : fetchFn;
+    batch && callerSignal
+      ? AbortSignal.any([batch.signal, callerSignal])
+      : (batch?.signal ?? callerSignal);
+  // Pass caller cancellation through body reads, even for an unguarded
+  // transport. A batch-only signal can use the guard's fast arrayBuffer path.
+  const send: typeof fetch =
+    batch && !callerSignal
+      ? (url, options) => fetchFn(url, { ...options, signal: batch.signal })
+      : fetchFn;
+  const request = callerSignal ? { ...init, signal } : init;
   const out = new Array<FetchAnswer>(urls.length);
   const cached: { index: number; read: ReadCached }[] = [];
   let cursor = 0;
@@ -471,7 +477,7 @@ export async function fetchAllBounded(
         if (url === undefined) {
           throw new Error(`missing URL at index ${i}`);
         }
-        const answer = await fetchOrDefer(url, send, init, state, cacheBody, redact);
+        const answer = await fetchOrDefer(url, send, request, state, cacheBody, redact);
         if (typeof answer === "function") cached.push({ index: i, read: answer });
         else out[i] = answer;
       }
@@ -497,5 +503,5 @@ export async function fetchAllBounded(
   }
   // Only the caller can interrupt collection. Let the failing worker supply
   // the original rejection, even when abort(undefined) creates an AbortError.
-  return abortable(collect(), batch && callerSignal);
+  return abortable(collect(), callerSignal);
 }

@@ -310,14 +310,17 @@ describe("nightly static archive", () => {
       const good = await readFile(dated);
       await writeFile(dated, "not parquet");
       const failed = vi.spyOn(console, "error").mockImplementation(() => {});
-      expect(await pruneErasedArchives(sql, dir, "2026-09-08T10:00:00Z")).toBe(0);
-      expect(failed).not.toHaveBeenCalled();
+      try {
+        expect(await pruneErasedArchives(sql, dir, "2026-09-08T10:00:00Z")).toBe(0);
+        expect(failed).not.toHaveBeenCalled();
 
-      // A new erasure is scanned for, and stays pending while a file fails.
-      await erase("later", "2026-09-08T11:00:00Z");
-      expect(await pruneErasedArchives(sql, dir, "2026-09-08T12:00:00Z")).toBe(0);
-      expect(failed).toHaveBeenCalled();
-      failed.mockRestore();
+        // A new erasure is scanned for, and stays pending while a file fails.
+        await erase("later", "2026-09-08T11:00:00Z");
+        expect(await pruneErasedArchives(sql, dir, "2026-09-08T12:00:00Z")).toBe(0);
+        expect(failed).toHaveBeenCalled();
+      } finally {
+        failed.mockRestore();
+      }
       await writeFile(dated, good);
       expect(await pruneErasedArchives(sql, dir, "2026-09-09T10:00:00Z")).toBe(1);
       expect(await readIds(dated)).toEqual(["oc:situation:de-autobahn-events:kept"]);
@@ -343,9 +346,12 @@ describe("nightly static archive", () => {
       // A later night's file the scan would choke on: it was built without the record.
       await writeFile(path.join(dir, "archive-situation-2026-09-09.parquet"), "not parquet");
       const failed = vi.spyOn(console, "error").mockImplementation(() => {});
-      expect(await pruneErasedArchives(sql, dir, "2026-09-09T10:00:00Z")).toBe(1);
-      expect(failed).not.toHaveBeenCalled();
-      failed.mockRestore();
+      try {
+        expect(await pruneErasedArchives(sql, dir, "2026-09-09T10:00:00Z")).toBe(1);
+        expect(failed).not.toHaveBeenCalled();
+      } finally {
+        failed.mockRestore();
+      }
       expect(await readIds(path.join(dir, "archive-situation-2026-09-07.parquet"))).toEqual([
         "oc:situation:de-autobahn-events:kept",
       ]);
@@ -397,19 +403,23 @@ describe("nightly static archive", () => {
   it("warns and does not throw when the output dir is unwritable", async () => {
     // Point the output dir at a path *under a regular file* so mkdir fails with
     // ENOTDIR — the job must log and return null, never throw.
-    const filePath = path.join(await mkdtemp(path.join(tmpdir(), "oc-archive-")), "not-a-dir");
-    await writeFile(filePath, "x");
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const dir = await mkdtemp(path.join(tmpdir(), "oc-archive-"));
     try {
-      const result = await buildDailyArchive(sql, {
-        now: () => new Date("2026-09-07T03:30:00Z"),
-        outputDir: path.join(filePath, "sub"),
-      });
-      expect(result).toBeNull();
-      expect(errorSpy).toHaveBeenCalled();
+      const filePath = path.join(dir, "not-a-dir");
+      await writeFile(filePath, "x");
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        const result = await buildDailyArchive(sql, {
+          now: () => new Date("2026-09-07T03:30:00Z"),
+          outputDir: path.join(filePath, "sub"),
+        });
+        expect(result).toBeNull();
+        expect(errorSpy).toHaveBeenCalled();
+      } finally {
+        errorSpy.mockRestore();
+      }
     } finally {
-      errorSpy.mockRestore();
-      await rm(filePath, { force: true });
+      await rm(dir, { recursive: true, force: true });
     }
   }, 30_000);
 

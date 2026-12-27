@@ -375,13 +375,16 @@ describe("CHECK constraints", () => {
 });
 
 describe("unique sub_claim (subject, key, type)", () => {
-  it("rejects a duplicate (subject, key, claim_type) sub-claim", async () => {
+  beforeAll(async () => {
     await sql`INSERT INTO conditions.reporter (key_id, pub_jwk, reputation_alpha, reputation_beta,
         entitlement_expires_at, created_at, last_active_at)
       VALUES ('key-dup', '{}'::jsonb, 1, 1, now(), now(), now())`;
     await sql`INSERT INTO conditions.sub_claim
         (id, subject_class, subject_id, claim_type, key_id, signature, created_at)
       VALUES ('sc-1', 'situation', 'subj-dup', 'confirm', 'key-dup', 'sig-1', now())`;
+  }, 30_000);
+
+  it("rejects a duplicate (subject, key, claim_type) sub-claim", async () => {
     await expect(
       sql`INSERT INTO conditions.sub_claim
           (id, subject_class, subject_id, claim_type, key_id, signature, created_at)

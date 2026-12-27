@@ -94,6 +94,38 @@ describe("IndexedDB device key store", () => {
     expect(second.privateKey.extractable).toBe(false);
   });
 
+  it.each(["absent", "invalid"])(
+    "returns the persisted winner when two stores read an %s record",
+    async (initial) => {
+      const options = { databaseName: "crowd", recordKey: "identity", indexedDB: new IDBFactory() };
+      const left = indexedDbDeviceKeyStore(options);
+      const right = indexedDbDeviceKeyStore(options);
+      if (initial === "invalid") {
+        await loadOrCreateDeviceKey(left);
+        await left.set({ ...((await left.get()) as StoredDeviceKey), keyId: "wrong" });
+      }
+      // Both connections must observe the old record before either starts generation.
+      let readers = 0;
+      let release: () => void;
+      const ready = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      for (const store of [left, right]) {
+        const read = store.get;
+        store.get = async () => {
+          const value = await read();
+          if (++readers === 2) release();
+          await ready;
+          return value;
+        };
+      }
+      const keys = await Promise.all([loadOrCreateDeviceKey(left), loadOrCreateDeviceKey(right)]);
+      const persisted = await loadOrCreateDeviceKey(indexedDbDeviceKeyStore(options));
+      expect(persisted.keyId).not.toBe("wrong");
+      expect(keys.map((key) => key.keyId)).toEqual([persisted.keyId, persisted.keyId]);
+    },
+  );
+
   it("closes its connection so the database can be deleted while it is open", async () => {
     const indexedDB = new IDBFactory();
     const options = { databaseName: "openmapx:crowd", recordKey: "openmapx:crowd:device-key" };

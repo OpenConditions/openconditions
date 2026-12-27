@@ -118,19 +118,19 @@ export async function* scanLatestObservations(
   opts: { pageSize?: number } = {},
 ): AsyncGenerator<Rec[]> {
   const pageSize = opts.pageSize ?? 1000;
-  let after = 0;
+  let after = "0";
   for (;;) {
     const rows = await sql<{ series_id: string; record: Rec }[]>`
-      SELECT series_id::text AS series_id,
+      SELECT l.series_id::text AS series_id,
              conditions.observation_record(template, reading) AS record
-        FROM conditions.observation_latest
-      WHERE series_id > ${after} ORDER BY series_id LIMIT ${pageSize}`;
+        FROM conditions.observation_latest l
+       WHERE l.series_id > ${after}::bigint ORDER BY l.series_id LIMIT ${pageSize}`;
     if (rows.length === 0) return;
     yield rows.map((r) => r.record);
     if (rows.length < pageSize) return;
     const last = rows[rows.length - 1];
     if (last === undefined) return;
-    after = Number(last.series_id);
+    after = last.series_id;
   }
 }
 

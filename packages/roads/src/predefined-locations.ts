@@ -58,9 +58,8 @@ export function createPredefinedLocationsParser(): SiteTableParser {
   parser.on("doctype", () => {
     throw new Error("XML DOCTYPE/entity declarations are not allowed");
   });
-  parser.on("error", () => {
-    failed = true;
-  });
+  // Leave SAX errors unhandled so they abort the current write immediately.
+  // The write and close guards retain the sites completed before the error.
 
   const flushCoordinatePair = (): void => {
     if (record == null) return;

@@ -1288,6 +1288,11 @@ describe("road network fit", () => {
 
   it("counts blackspot collisions by their worst outcome", () => {
     const spots = tiiBlackspots();
+    expect(spots).toHaveLength(5);
+    expect(spots.find((s) => s.provenance.recordId === "N16LM_015.0")?.["details"]).toMatchObject({
+      accidents: 6,
+      bySeverity: { fatal: 1, serious: 0, slight: 2, injury: 3, damageOnly: 3 },
+    });
     expect(sealAll(spots)).toEqual([]);
     for (const s of spots) {
       const d = s["details"] as { accidents: number; bySeverity: Record<string, number> };

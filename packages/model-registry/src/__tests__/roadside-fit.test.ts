@@ -735,6 +735,9 @@ describe("roadside fit", () => {
 
   it("seals CBSA's Canada-bound queues, keyed by office name", () => {
     const { features, observations } = cbsaCrossings();
+    expect(features).toHaveLength(9);
+    expect(features.map((f) => f["id"])).toContain("oc:feature:ca-cbsa-waits:st-stephen");
+    expect(observations.filter((o) => o["property"] === "border.wait")).toHaveLength(16);
     expect(sealAll([...features, ...observations])).toEqual([]);
     expect(
       features.every((f) => (f["details"] as { countries: string[] }).countries.includes("CA")),
@@ -774,11 +777,26 @@ describe("roadside fit", () => {
   });
 
   it("seals weigh stations from both registers", () => {
-    expect(sealAll([...nvdbWeighStations(), ...iowaWeighStations()])).toEqual([]);
+    const norwegian = nvdbWeighStations();
+    const iowa = iowaWeighStations();
+    expect(norwegian.filter((f) => f["kind"] === "weigh_station")).toHaveLength(4);
+    expect(iowa.filter((f) => f["kind"] === "weigh_station")).toHaveLength(3);
+    expect(sealAll([...norwegian, ...iowa])).toEqual([]);
   });
 
   it("seals ferry connections and quays with their national timetable ids", () => {
-    expect(sealAll(nvdbFerries())).toEqual([]);
+    const ferries = nvdbFerries();
+    const routes = ferries.filter((f) => f["kind"] === "ferry_route");
+    const quays = ferries.filter((f) => f["kind"] === "ferry_terminal");
+    expect(routes).toHaveLength(3);
+    expect(quays).toHaveLength(3);
+    expect(routes.find((r) => r.provenance.recordId === "1013506715")?.["externalIds"]).toEqual([
+      { scheme: "netex:line", id: "MOR:Line:1054" },
+    ]);
+    expect(quays.find((q) => q.provenance.recordId === "117614052")?.["externalIds"]).toEqual([
+      { scheme: "netex:stop_place", id: "NSR:StopPlace:58092" },
+    ]);
+    expect(sealAll(ferries)).toEqual([]);
   });
 
   it("observes whether an Ontario ferry service runs", () => {

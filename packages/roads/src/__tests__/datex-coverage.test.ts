@@ -339,8 +339,9 @@ describe.each(VERSIONS)(
           const expected = CONSTRICTION[constriction];
           return (
             skipped.unknown_value === undefined &&
-            event?.roadState === expected?.roadState &&
-            event?.situation?.closureScope === expected?.closureScope
+            event !== undefined &&
+            event.roadState === expected?.roadState &&
+            event.situation?.closureScope === expected?.closureScope
           );
         },
         unsupported:
@@ -387,7 +388,11 @@ describe.each(VERSIONS)(
             recordClass: "MaintenanceWorks",
             body: `<:mobility><:mobilityType>${mobility}</:mobilityType></:mobility><:roadMaintenanceType>roadworks</:roadMaintenanceType>`,
           });
-          return skipped.unknown_value === undefined && event?.workZoneType === expected[mobility];
+          return (
+            event !== undefined &&
+            skipped.unknown_value === undefined &&
+            event.workZoneType === expected[mobility]
+          );
         },
         unsupported:
           version === "v3" ? { _extended: `${EXTENDED}; the work zone reads as neither` } : {},
@@ -612,14 +617,13 @@ describe.each(VERSIONS)(
               `<:complianceOption>mandatory</:complianceOption><:applicableForTrafficDirection>${direction}</:applicableForTrafficDirection>`,
             ),
           });
+          if (event === undefined || skipped.unknown_value !== undefined) return false;
           const expected = DIRECTION[direction];
+          const effects = effectsAt(event, location);
           return (
-            event !== undefined &&
-            skipped.unknown_value === undefined &&
             expected !== undefined &&
-            effectsAt(event, location).every(
-              (e) => JSON.stringify(e.direction) === JSON.stringify(expected),
-            )
+            effects.length > 0 &&
+            effects.every((e) => JSON.stringify(e.direction) === JSON.stringify(expected))
           );
         },
         unsupported:

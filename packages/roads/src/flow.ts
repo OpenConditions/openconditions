@@ -62,7 +62,7 @@ export function parseDigitrafficFlow(
   // An unreadable body or a non-object is an error page, not an empty feed.
   if (!payload || typeof payload !== "object") return { readings: [], failed: true };
   const features = (payload as Record<string, unknown>)["features"];
-  if (!Array.isArray(features)) return { readings: [] };
+  if (!Array.isArray(features)) return { readings: [], failed: true };
 
   const readings: FlowReading[] = [];
   for (const rawFeature of features) {

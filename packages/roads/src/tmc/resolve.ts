@@ -71,15 +71,18 @@ export type TmcResolution =
     }
   | { ok: false; reason: TmcUnresolvedReason };
 
-/** "B 462" / "BAB A7" / "a7" all compare equal to the table's "A7". */
+/** "B 462" names B462, and "BAB A7" and "a7" both name A7. */
 function sameRoad(a: string | undefined, b: string | undefined): boolean {
   if (!a || !b) return false;
-  const norm = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  // Keep the entire road number and class. A final digit cannot identify
+  // a road, and a BAB prefix is an alias only for a motorway designation.
+  const norm = (s: string) =>
+    s
+      .toUpperCase()
+      .replace(/[\s-]/g, "")
+      .replace(/^BAB(?=A\d)/, "");
   const x = norm(a);
-  const y = norm(b);
-  if (!x || !y) return false;
-  // One side often carries a prefix the other omits ("BAB A7" vs "A7").
-  return x === y || x.endsWith(y) || y.endsWith(x);
+  return x !== "" && x === norm(b);
 }
 
 /** Does this table describe the country/table the record names? */
@@ -98,8 +101,13 @@ function matchesTable(table: TmcLocationTable, ref: AlertCReference): boolean {
 /** Normalised version comparison — "22.0" and "22.00" name the same table. */
 function sameVersion(a: string, b: string): boolean {
   const norm = (v: string) => {
-    const n = Number.parseFloat(v);
-    return Number.isFinite(n) ? n.toFixed(2) : v.trim().toUpperCase();
+    const token = v.trim().toUpperCase();
+    // Only a complete decimal token admits insignificant fractional zeros.
+    if (!/^\d+\.\d+$/.test(token)) return token;
+    let end = token.length;
+    while (token[end - 1] === "0") end--;
+    if (token[end - 1] === ".") end--;
+    return token.slice(0, end);
   };
   return norm(a) === norm(b);
 }

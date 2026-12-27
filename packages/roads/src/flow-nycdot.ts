@@ -45,7 +45,7 @@ export function parseNycDotFlow(
   _ctx: FlowContext,
 ): FlowParse {
   const rows = parseJson(input);
-  if (!Array.isArray(rows)) return { readings: [] };
+  if (!Array.isArray(rows)) return { readings: [], failed: true };
 
   const readings: FlowReading[] = [];
   for (const raw of rows as Link[]) {

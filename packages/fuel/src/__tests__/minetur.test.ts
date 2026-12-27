@@ -166,7 +166,12 @@ describe("MINETUR", () => {
   test("a priced column of a grade the parser does not know is a value not read", () => {
     const { features } = parse(patched("15959", { "Precio Gasolina 100": "2,019" }));
     expect(features).toHaveLength(2);
+    expect(station(features, "15959")).toHaveProperty("details.productsComplete", false);
+    expect(station(features, "15083")).toHaveProperty("details.productsComplete", true);
     expect(drainSkipped(FEED)).toEqual({ unknown_value: 2, no_geometry: 1 });
+    const empty = parse(patched("15959", { "Precio Gasolina 100": "0,000" }));
+    expect(station(empty.features, "15959")).toHaveProperty("details.productsComplete", true);
+    expect(drainSkipped(FEED)).toEqual({ unknown_value: 1, no_geometry: 1 });
   });
 
   test("a station on a road with a kilometre point stands beside the side Margen names", () => {
@@ -307,6 +312,7 @@ describe("MINETUR", () => {
     "D-L: 24H",
     "L-V: 24H; V-D: 06:00-22:00",
     "L-D: 06:00-06:00",
+    "L-D: 24:00-00:00",
   ])("Horario %j is not read and is counted", (horario) => {
     const { features } = parse(patched("15959", { Horario: horario }));
     expect(station(features, "15959")!["openingHours"]).toBeUndefined();
@@ -329,6 +335,8 @@ describe("MINETUR", () => {
 
   test("every drafted record seals", () => {
     const { features, observations } = parse();
+    expect(features.length).toBeGreaterThan(0);
+    expect(observations.length).toBeGreaterThan(0);
     expect(sealFailures([...features, ...observations])).toEqual([]);
   });
 

@@ -427,10 +427,11 @@ export function enumsByProperty(
 
 type XmlNode = Record<string, unknown>;
 
+const ATTRIBUTE_PREFIX = "@_";
 const xmlParser = new XMLParser({
   preserveOrder: true,
   ignoreAttributes: false,
-  attributeNamePrefix: "@_",
+  attributeNamePrefix: ATTRIBUTE_PREFIX,
   parseTagValue: false,
   parseAttributeValue: false,
   trimValues: false,
@@ -440,7 +441,7 @@ const xmlParser = new XMLParser({
 const xmlBuilder = new XMLBuilder({
   preserveOrder: true,
   ignoreAttributes: false,
-  attributeNamePrefix: "@_",
+  attributeNamePrefix: ATTRIBUTE_PREFIX,
   processEntities: true,
   suppressEmptyNode: false,
 });
@@ -567,7 +568,12 @@ export function mutateXml(
         break;
       case "language": {
         const attrs = node[":@"] as Record<string, string> | undefined;
-        const langKey = attrs && Object.keys(attrs).find((k) => /(^|:)lang$/.test(k));
+        const langKey =
+          attrs &&
+          Object.keys(attrs).find(
+            (k) =>
+              k.startsWith(ATTRIBUTE_PREFIX) && /(^|:)lang$/.test(k.slice(ATTRIBUTE_PREFIX.length)),
+          );
         if (attrs && langKey) {
           attrs[langKey] = op.value;
           done = `lang ${JSON.stringify(op.value)}`;
@@ -590,7 +596,15 @@ export function mutateXml(
 
 /** The model's time fields: `fetchedAt`, `expiresAt` and the like, and the bounds of a period. */
 const TIME_FIELD = /^(?:\w+At|start|end|instant)$/;
-const ISO_INSTANT = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/;
+const ISO_INSTANT = /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/;
+
+function isInstant(value: string): boolean {
+  if (!ISO_INSTANT.test(value) || !Number.isFinite(Date.parse(value))) return false;
+  // Date.parse rolls excess days into the next month. Check the written date
+  // on its own since an offset can legitimately change the UTC day.
+  return new Date(value.slice(0, 10)).getUTCDate() === Number(value.slice(8, 10));
+}
+
 const GEOMETRY_TYPES = new Set([
   "Point",
   "MultiPoint",
@@ -666,7 +680,7 @@ export function draftProblems(drafts: readonly unknown[]): string[] {
     if (typeof v === "function") out.push(`${at}: a function`);
     else if (typeof v === "number" && !Number.isFinite(v)) out.push(`${at}: ${v}`);
     else if (typeof v === "string") {
-      if (TIME_FIELD.test(key) && (!ISO_INSTANT.test(v) || !Number.isFinite(Date.parse(v))))
+      if (TIME_FIELD.test(key) && !isInstant(v))
         out.push(`${at}: not an instant ${JSON.stringify(v)}`);
     } else if (Array.isArray(v)) for (const [i, x] of v.entries()) walk(x, `${at}[${i}]`, key);
     else if (typeof v === "object" && v !== null) {

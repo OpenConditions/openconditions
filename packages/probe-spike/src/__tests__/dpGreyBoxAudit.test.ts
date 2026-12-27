@@ -135,6 +135,21 @@ describe("invariant 6: grey-box add/remove-one-device-epoch audit", () => {
       expect(buggyA.result.controlTrace).not.toEqual(buggyB.result.controlTrace);
     });
 
+    it("catches a single unit filling a cell past the selection threshold", () => {
+      const crowded = [120, 80, 90].map((speed) => ({
+        privacyUnitId: "U1",
+        segmentId: "seg-a",
+        timestampMs: 1000,
+        speed,
+      }));
+      const clean = run(crowded);
+      expect(allSumValues(clean.mechanism)).toEqual([80]);
+      expect(clean.result.rows).toEqual([]);
+      const buggy = run(crowded, { skipContributionBound: true });
+      expect(allSumValues(buggy.mechanism)).toEqual([80, 90, 120]);
+      expect(buggy.result.rows).toHaveLength(1);
+    });
+
     it("catches multi-partition influence from one unit beyond the bound", () => {
       const spread: SpeedTuple[] = [
         { privacyUnitId: "U_multi", segmentId: "seg-a", timestampMs: 1_000, speed: 173 },

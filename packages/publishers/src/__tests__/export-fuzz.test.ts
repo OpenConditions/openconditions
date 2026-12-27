@@ -51,13 +51,36 @@ const arbitraries = situationArbitraries();
 const { registry } = arbitraries;
 /** A batch of situations per document: XSD validation costs per document, not per record. */
 const batch = arbitraries.situations(8);
+// A nonempty draft array can still seal to zero records. Count only surviving
+// batches for the XML checks, while allowing every input to be withheld.
+const sealedBatch = batch.filter((situations) => situations.length > 0);
+const control = {
+  id: "oc:situation:control:works",
+  kind: "roadworks",
+  type: "works",
+  effects: [],
+  validity: { status: "active", start: NOW },
+  provenance: {},
+  freshness: { fetchedAt: NOW },
+  location: {
+    geometry: {
+      type: "LineString",
+      coordinates: [
+        [9.18, 48.78],
+        [9.19, 48.79],
+      ],
+    },
+    roads: [{ ref: "B10" }],
+    direction: { value: "both", basis: "geometry" },
+  },
+};
 
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: "@_",
   parseTagValue: false,
   parseAttributeValue: false,
-  isArray: (name) => name === "message" || name === "event",
+  isArray: (name) => ["message", "event", "incident", "lane"].includes(name),
 });
 
 /** What makes an emitted XML document unreadable: malformed text or characters XML 1.0 forbids. */
@@ -72,7 +95,10 @@ function xmlProblems(xml: string): string[] {
 /** What is wrong with an export diagnostic: each names a code, a scope and a JSON pointer. */
 const diagnosticProblems = (diagnostics: readonly ExportDiagnostic[]) =>
   diagnostics.flatMap((d) =>
-    typeof d.code === "string" && typeof d.path === "string" && d.path.startsWith("/")
+    typeof d.code === "string" &&
+    ["situation", "message", "effect", "field"].includes(d.scope) &&
+    typeof d.path === "string" &&
+    d.path.startsWith("/")
       ? []
       : [JSON.stringify(d)],
   );
@@ -104,6 +130,47 @@ describe("situationsToDatex over random situations", () => {
   );
 });
 
+/** Decode only XML's structural differences. Compare every shared field,
+ * including nested lane order, independently of incident order. */
+function expectCifsParity(xml: string, json: ReturnType<typeof situationsToCifsJson>) {
+  type XmlIncident = { "@_id": string; parent_event?: { "@_id": string }; lanes?: { lane: Rec[] } };
+  const root = xmlParser.parse(xml).incidents as {
+    "@_timestamp": string;
+    incident?: XmlIncident[];
+  };
+  expect(root["@_timestamp"]).toBe(json.timestamp);
+  const decoded = (root.incident ?? []).map(({ "@_id": id, parent_event, lanes, ...fields }) => ({
+    id,
+    ...fields,
+    ...(parent_event ? { parent_event: { id: parent_event["@_id"] } } : {}),
+    ...(lanes ? { lanes: lanes.lane.map((l) => ({ ...l, order: Number(l["order"]) })) } : {}),
+  }));
+  const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  expect(new Set(decoded.map((i) => i.id)).size).toBe(decoded.length);
+  // XML normalizes CR and CRLF in text to LF.
+  const expected = JSON.parse(
+    JSON.stringify(json.incidents, (_key, value) =>
+      typeof value === "string" ? value.replace(/\r\n?/g, "\n") : value,
+    ),
+  );
+  expect(decoded.sort(byId)).toStrictEqual(expected.sort(byId));
+}
+
+it("exports a known roadworks incident in both CIFS formats and accepts an empty feed", () => {
+  const json = situationsToCifsJson([control], AT, INFO);
+  expect(json.incidents).toMatchObject([
+    {
+      id: control.id,
+      type: "HAZARD",
+      subtype: "HAZARD_ON_ROAD_CONSTRUCTION",
+      street: "B10",
+      direction: "BOTH_DIRECTIONS",
+    },
+  ]);
+  expectCifsParity(situationsToCifsXml([control], AT, INFO), json);
+  expectCifsParity(situationsToCifsXml([], AT, INFO), { timestamp: NOW, incidents: [] });
+});
+
 describe("situationsToCifs over random situations", () => {
   let schemas: SchemaFile[] = [];
   let unavailable: string | undefined;
@@ -119,13 +186,13 @@ describe("situationsToCifs over random situations", () => {
     async ({ skip }) => {
       if (unavailable) skip(unavailable);
       await fc.assert(
-        fc.property(batch, async (situations) => {
+        fc.property(sealedBatch, async (situations) => {
           const diagnostics: ExportDiagnostic[] = [];
           const xml = situationsToCifsXml(situations, AT, INFO, (d) => diagnostics.push(d));
           const json = situationsToCifsJson(situations, AT, INFO);
           expect(xmlProblems(xml)).toEqual([]);
           expect(diagnosticProblems(diagnostics)).toEqual([]);
-          expect(Array.isArray(json.incidents)).toBe(true);
+          expectCifsParity(xml, json);
           expect(await xsdErrors(xml, schemas, CIFS_SCHEMA, "fuzz-cifs.xml")).toEqual([]);
         }),
         fuzzParameters(25),
@@ -144,6 +211,7 @@ const TRAFF_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 function traffProblems(xml: string): string[] {
   const out: string[] = [];
   const feed = (xmlParser.parse(xml) as { feed?: { message?: Rec[] } | "" }).feed;
+  if (feed === undefined) return ["missing TraFF feed root"];
   const messages = typeof feed === "object" ? (feed.message ?? []) : [];
   for (const m of messages) {
     const id = String(m["@_id"]);
@@ -182,12 +250,25 @@ function traffProblems(xml: string): string[] {
   return out;
 }
 
+it("requires a TraFF feed and preserves an eligible message alongside withheld inputs", () => {
+  const withheld = { ...control, id: "withheld", validity: { status: "ended" } };
+  expect(traffProblems("<other/>")).toEqual(["missing TraFF feed root"]);
+  const empty = situationsToTraff(registry, [withheld], AT);
+  expect(traffProblems(empty)).toEqual([]);
+  expect(xmlParser.parse(empty).feed).toBe("");
+  const xml = situationsToTraff(registry, [withheld, control], AT);
+  expect(traffProblems(xml)).toEqual([]);
+  expect(xmlParser.parse(xml).feed.message).toMatchObject([
+    { "@_id": control.id, events: { event: [{ "@_type": "CONSTRUCTION_ROADWORKS" }] } },
+  ]);
+});
+
 describe("situationsToTraff over random situations", () => {
   it(
     "writes well-formed XML whose times, coordinates and quantifiers TraFF can read",
     async () => {
       await fc.assert(
-        fc.property(batch, (situations) => {
+        fc.property(sealedBatch, (situations) => {
           const diagnostics: ExportDiagnostic[] = [];
           const xml = situationsToTraff(registry, situations, AT, (d) => diagnostics.push(d));
           expect(xmlProblems(xml)).toEqual([]);

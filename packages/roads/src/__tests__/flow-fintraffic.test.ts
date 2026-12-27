@@ -59,10 +59,18 @@ describe("Fintraffic TMS flow", () => {
     );
   });
 
-  it("drafts nothing for malformed input, absent sensor values or stations", () => {
-    const empty = { features: [], observations: [], situations: [] };
-    expect(flows(feed, "not json", sites)).toEqual(empty);
-    expect(flows(feed, JSON.stringify({ stations: [{ id: 23001 }] }), sites)).toEqual(empty);
-    expect(flows(feed, JSON.stringify({ dataUpdatedTime: "now" }), sites)).toEqual(empty);
+  it("drafts nothing for stations without sensor values", () => {
+    expect(flows(feed, JSON.stringify({ stations: [{ id: 23001 }] }), sites)).toEqual({
+      features: [],
+      observations: [],
+      situations: [],
+    });
+  });
+
+  it("refuses unreadable JSON or a payload without stations", () => {
+    expect(() => flows(feed, "not json", sites)).toThrow("hard parse failure");
+    expect(() => flows(feed, JSON.stringify({ dataUpdatedTime: "now" }), sites)).toThrow(
+      "hard parse failure",
+    );
   });
 });

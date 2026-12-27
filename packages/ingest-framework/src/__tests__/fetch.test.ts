@@ -529,6 +529,15 @@ describe("fetchEndpoint — static url forms (regression)", () => {
     expect(bufs[0]!.toString("utf8")).toContain("<?xml");
   });
 
+  it("passes recognizable HTML through the single static URL path", async () => {
+    const html = "<!DOCTYPE html><html><body>listing</body></html>";
+    const buffers = await fetchBuffers(
+      makeFeed("single-html", { url: "https://x.test/index" }),
+      okFor(() => html),
+    );
+    expect(buffers.map(String)).toEqual([html]);
+  });
+
   it("fetches the requested role", async () => {
     const feed = catalogFeed({
       endpoints: {
@@ -588,6 +597,126 @@ describe("fetchEndpoint — static url forms (regression)", () => {
     expect(bufs).toHaveLength(20);
     expect(maxInFlight).toBe(8);
   });
+});
+
+describe("fetchEndpoint — caller cancellation", () => {
+  it("cancels the catalogue request before starting any children", async () => {
+    const { feed, opts } = cataloguedFeed("cancel-registry", []);
+    const resolver = opts.resolvers![0]!;
+    resolver.resolve = async (_, fetchFn) => {
+      await fetchFn("https://registry.test/index");
+      return [];
+    };
+    const controller = new AbortController();
+    const reason = new Error("cancel registry");
+    const calls: RequestInit[] = [];
+    const result = fetchEndpoint(
+      feed,
+      "main",
+      async (_, init = {}) => {
+        calls.push(init);
+        await setImmediate();
+        return new Response("[]");
+      },
+      { ...opts, state: createFetchState(), signal: controller.signal },
+    );
+    controller.abort(reason);
+    await expect(result).rejects.toBe(reason);
+    expect(calls.map((init) => init.signal?.reason)).toEqual([reason]);
+  });
+
+  it("propagates cancellation without sharing token failures across tolerant siblings", async () => {
+    const feed = makeFeed(
+      "token",
+      { urls: ["https://h.test/a", "https://h.test/b"], fanout: "tolerant" },
+      {
+        auth: {
+          kind: "oauth2-client-credentials",
+          tokenUrl: "https://h.test/token",
+          clientId: "id",
+          clientSecret: "secret",
+        },
+      },
+    );
+    const caller = new AbortController();
+    let attempts = 0;
+    const result = await fetchEndpoint(
+      feed,
+      "main",
+      async (input, init) => {
+        if (String(input).endsWith("/token")) {
+          const n = ++attempts;
+          await setImmediate();
+          return n === 1
+            ? new Response(null, { status: 503 })
+            : Response.json({ access_token: "access" });
+        }
+        expect(init?.signal).toBeDefined();
+        return new Response("ok");
+      },
+      {
+        signal: caller.signal,
+        env: { TOKEN_ID: "id", TOKEN_SECRET: "secret" },
+        state: createFetchState(),
+      },
+    );
+    expect(result).toMatchObject({
+      status: "partial",
+      urls: ["https://h.test/b"],
+      failedUrls: ["https://h.test/a"],
+    });
+  });
+
+  it("never dispatches a pre-aborted singleton", async () => {
+    const error = new Error("cancelled");
+    const upstream = vi.fn(async () => new Response("late"));
+    await expect(
+      fetchEndpoint(catalogFeed(), "main", upstream, {
+        state: createFetchState(),
+        signal: AbortSignal.abort(error),
+      }),
+    ).rejects.toBe(error);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it.each(["ordinary", "paced", "tolerant", "pagination", "follow"])(
+    "interrupts the %s request and cancels a stalled body",
+    async (mode) => {
+      const feed = makeFeed(
+        "cancel",
+        mode === "tolerant"
+          ? { urls: ["https://h.test/a", "https://h.test/b"], fanout: "tolerant" }
+          : {
+              url: "https://h.test/a",
+              ...(mode === "pagination" ? { pagination: { skipParam: "start", pageSize: 1 } } : {}),
+              ...(mode === "follow" ? { follow: { path: "target" } } : {}),
+            },
+        mode === "paced" ? { requestLimits: { perMinute: 60 } } : {},
+      );
+      const controller = new AbortController();
+      const reason = new Error("cancel during read");
+      const cancel = vi.fn();
+      const stream = new ReadableStream<Uint8Array>({ cancel });
+      let signal: AbortSignal | null | undefined;
+      const upstream: typeof fetch = async (input, init) => {
+        if (mode === "follow" && String(input).endsWith("/a"))
+          return Response.json({ target: "https://h.test/b" });
+        if (mode === "tolerant" && String(input).endsWith("/a")) return new Response("ok");
+        signal = init?.signal;
+        return new Response(stream);
+      };
+      const pending = fetchEndpoint(feed, "main", upstream, {
+        signal: controller.signal,
+        state: createFetchState(),
+      });
+      await setImmediate();
+      const rejected = expect(pending).rejects.toBe(reason);
+      controller.abort(reason);
+      await rejected;
+      expect(signal?.reason).toBe(reason);
+      expect(cancel).toHaveBeenCalledWith(reason);
+    },
+  );
 });
 
 describe("fetchEndpoint — strict multi-URL cancellation", () => {
@@ -864,11 +993,11 @@ describe("fetchEndpoint — url templates", () => {
       seen.push(String(input));
       return new Response("ok", { status: 200 });
     }) as unknown as typeof fetch;
-    process.env.TPL_KEY = "secret";
+    vi.stubEnv("TPL_KEY", "secret");
     try {
       await fetchEndpoint(feed, "main", fetchFn);
     } finally {
-      delete process.env.TPL_KEY;
+      vi.unstubAllEnvs();
     }
     expect(seen).toEqual(["https://h.test/f?k=secret"]);
   });
@@ -1185,6 +1314,47 @@ describe("fetchEndpoint — conditional GET", () => {
     expect(seen).toEqual([null, null]);
     expect([...state.conditional.keys()]).toEqual([`roles#main\0${url}`]);
   });
+
+  it.each([
+    ["a", "a,b"],
+    ["a,b", "a"],
+    ["a,b", "a,c"],
+  ])(
+    "refetches strict subscriptions when membership changes from %s to %s",
+    async (before, after) => {
+      const feed = makeFeed(
+        "dynamic",
+        { url: "https://h.test/${sub}", expand: "sub" },
+        { credentials: { sub: { title: "Subscriptions" } } },
+      );
+      const state = createFetchState();
+      const headers: (string | null)[] = [];
+      const upstream: typeof fetch = async (input, init) => {
+        const validator = new Headers(init?.headers).get("If-None-Match");
+        headers.push(validator);
+        return validator
+          ? new Response(null, { status: 304 })
+          : new Response(new URL(String(input)).pathname, { headers: { etag: '"v1"' } });
+      };
+      const poll = (items: string) =>
+        fetchEndpoint(feed, "main", upstream, { state, env: { DYNAMIC_SUB: items } });
+      const first = await poll(before);
+      if (first.status !== "fetched") throw Error(first.status);
+      first.accept();
+      const old = new Map(state.conditional);
+      headers.length = 0;
+      const next = await poll(after);
+      if (next.status !== "fetched") throw Error(next.status);
+      expect(next.buffers.map(String)).toEqual(after.split(",").map((s) => `/${s}`));
+      expect(headers).toEqual(after.split(",").map(() => null));
+      expect(state.conditional).toEqual(old);
+      // A refused publication leaves the previous set authoritative.
+      expect((await poll(before)).status).toBe("not-modified");
+      next.accept();
+      expect(state.conditional.size).toBe(after.split(",").length);
+      expect((await poll(after)).status).toBe("not-modified");
+    },
+  );
 
   it("drops a feed's validators when its definition changes", async () => {
     const url = "https://h.test/f.xml";

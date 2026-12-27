@@ -39,16 +39,25 @@ function edge(index: number, cellDeg: number): number {
 /** A coordinate in grid units, rounded so an edge on a grid line is exactly an integer
  *  (0.3 / 0.1 is 2.9999999999999996). */
 function gridUnits(degrees: number, cellDeg: number): number {
-  return Number((degrees / cellDeg).toFixed(9));
+  const units = degrees / cellDeg;
+  const nearest = Math.round(units);
+  // Very fine grids can lose more than a billionth of a cell in a single division.
+  if (Math.abs(units - nearest) <= Number.EPSILON * Math.abs(units)) return nearest;
+  return Number(units.toFixed(9));
 }
 
 /** The grid indices, first and last on each axis, of the cells covering a bbox. */
 function gridRange(bbox: [number, number, number, number], cellDeg: number) {
+  // Edges are published to nine decimal places. Finer cells can collapse to zero width.
+  if (!Number.isFinite(cellDeg) || cellDeg < 1e-9) throw new RangeError("invalid cell precision");
   const [west, south, east, north] = bbox;
   const ix0 = Math.floor(gridUnits(west, cellDeg));
   const iy0 = Math.floor(gridUnits(south, cellDeg));
   const ix1 = Math.max(ix0, Math.ceil(gridUnits(east, cellDeg)) - 1);
   const iy1 = Math.max(iy0, Math.ceil(gridUnits(north, cellDeg)) - 1);
+  if (![ix0, iy0, ix1, iy1, ix1 + 1, iy1 + 1].every(Number.isSafeInteger)) {
+    throw new RangeError("unsafe cell index");
+  }
   return { ix0, iy0, ix1, iy1 };
 }
 

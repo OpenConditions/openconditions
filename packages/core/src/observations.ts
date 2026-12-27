@@ -609,8 +609,10 @@ export async function readSeries(
           ORDER BY hour_utc LIMIT $5`
       : `SELECT day_utc::text AS start, sample_count, min, max, mean, contributor_receipt_ids, lineage_complete
            FROM conditions.observation_rollup_daily
-          WHERE series_id = $1 AND day_utc >= $2::timestamptz::date AND day_utc < $3::timestamptz::date
-            AND ($4::timestamptz IS NULL OR day_utc > $4::timestamptz::date)
+          WHERE series_id = $1
+            AND day_utc >= ($2::timestamptz AT TIME ZONE 'UTC')
+            AND day_utc < ($3::timestamptz AT TIME ZONE 'UTC')
+            AND ($4::timestamptz IS NULL OR day_utc > ($4::timestamptz AT TIME ZONE 'UTC'))
           ORDER BY day_utc LIMIT $5`,
     [series.series_id, from, to, q.cursor ?? null, q.limit + 1],
   );

@@ -1,5 +1,6 @@
 import type { HttpClient, Logger } from "@openmapx/integration-sdk";
 import {
+  createFencedMemoryCache,
   createMockIntegrationContext,
   createNoopLogger,
   type FakeHttpClient,
@@ -321,16 +322,28 @@ describe("crowd-reports setup", () => {
     expect(captured.body).toEqual({ reason: "unsupported_record_class" });
   });
 
-  it("GET /issuer-keys does not cache a non-2xx upstream response", async () => {
-    const http = upstream(503, { error: "down" });
-    const handler = await handlerFor("GET /issuer-keys", http);
-    const { reply, captured } = fakeReply();
-
-    await handler(routeRequest({ query: {} }), reply as never);
-
+  it("GET /issuer-keys retries after a 503 and caches the next success", async () => {
+    let calls = 0;
+    const http = fakeHttpClient(() =>
+      ++calls === 1
+        ? { status: 503, headers: {}, body: { error: "down" } }
+        : { status: 200, headers: {}, body: { keys: ["fresh"] } },
+    );
+    const handler = await handlerFor("GET /issuer-keys", http, {
+      cache: createFencedMemoryCache(),
+    });
+    async function read() {
+      const { reply, captured } = fakeReply();
+      await handler(routeRequest({ query: {} }), reply as never);
+      return captured;
+    }
+    expect(await read()).toMatchObject({ status: 503, headers: { "Cache-Control": "no-cache" } });
     expect(http.calls[0]?.method).toBe("getResponse");
-    expect(captured.status).toBe(503);
-    expect(captured.headers["Cache-Control"]).toBe("no-cache");
+    const fresh = await read();
+    expect(fresh).toMatchObject({ status: 200, body: { keys: ["fresh"] } });
+    expect(http.calls).toHaveLength(2);
+    expect(await read()).toEqual(fresh);
+    expect(http.calls).toHaveLength(2);
   });
 
   it("returns 502 when the contributions service is unreachable", async () => {

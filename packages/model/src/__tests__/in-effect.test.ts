@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { isInEffectAt, nextScheduleTransition } from "../schedule/in-effect.js";
+import { isInEffectAt, nextScheduleTransition, scheduleStateAt } from "../schedule/in-effect.js";
+import { zonedWallClockToInstant } from "../schedule/wall-clock.js";
 
 const BERLIN = "Europe/Berlin";
 
@@ -108,10 +109,32 @@ describe("isInEffectAt", () => {
     expect(isInEffectAt(ev, new Date("2026-09-07T08:00:00Z"))).toBe(false); // excepted day
   });
 
-  it("is DST-correct: 02:30 local on the spring-forward day resolves, not throws", () => {
-    const ev = { schedule: [{ startTime: "02:30", duration: "PT1H", scheduleTimezone: BERLIN }] };
-    expect(() => isInEffectAt(ev, new Date("2026-03-29T01:00:00Z"))).not.toThrow();
-  });
+  it.each([
+    [BERLIN, "2026-03-29T02:30", "2026-03-29T01:30:00.000Z"],
+    ["America/New_York", "2026-03-08T02:30", "2026-03-08T07:30:00.000Z"],
+    ["Australia/Lord_Howe", "2026-10-04T02:15", "2026-10-03T15:45:00.000Z"],
+    [BERLIN, "2026-10-25T02:30", "2026-10-25T01:30:00.000Z"],
+    ["America/New_York", "2026-11-01T01:30", "2026-11-01T05:30:00.000Z"],
+    ["America/New_York", "2026-03-08T03:30", "2026-03-08T07:30:00.000Z"],
+  ])(
+    "resolves %s %s forward through gaps and keeps repeated and ordinary times",
+    (zone, clock, expected) => {
+      expect(zonedWallClockToInstant(zone, clock)?.toISOString()).toBe(expected);
+    },
+  );
+
+  it.each(["14:90:00", "14:05:80", "24:00:00"])(
+    "rejects overflowing clock components in %s",
+    (clock) => {
+      expect(zonedWallClockToInstant("UTC", `2026-04-04T${clock}`)).toBeNull();
+      expect(
+        scheduleStateAt(
+          { scheduleTimezone: "UTC", startTime: clock },
+          new Date("2026-04-04T12:00Z"),
+        ),
+      ).toBe("unevaluable");
+    },
+  );
 
   it("a zone-less schedule never suppresses", () => {
     const ev = { schedule: [{ startTime: "20:00", duration: "PT1H" } as never] };
@@ -148,6 +171,97 @@ describe("isInEffectAt", () => {
       schedule: [{ startTime: "20:00", duration: "PT1H", scheduleTimezone: "Nowhere/Atlantis" }],
     };
     expect(isInEffectAt(ev, new Date("2026-09-08T10:00:00Z"))).toBe(true);
+  });
+});
+
+describe("recurrence and duration", () => {
+  const daily = { startDate: "2026-10-01", duration: "PT1H", scheduleTimezone: "UTC" };
+  it("stops a daily rule once its only occurrence has ended", () => {
+    const once = { ...daily, repeatCount: 1 };
+    const at = new Date("2026-10-02T00:15Z");
+    expect(scheduleStateAt(once, at)).toBe("out");
+    expect(nextScheduleTransition([once], at)).toBeNull();
+  });
+  it("counts only eligible starts and lets the last occurrence run overnight", () => {
+    const rule = {
+      ...daily,
+      repeatCount: 2,
+      byDay: ["TH", "FR", "SA"],
+      exceptDate: ["2026-10-02"],
+      startTime: "23:00",
+      duration: "PT2H",
+    };
+    expect(nextScheduleTransition([rule], new Date("2026-10-02T12:00Z"))).toBe(
+      "2026-10-03T23:00:00.000Z",
+    );
+    expect(scheduleStateAt(rule, new Date("2026-10-04T00:15Z"))).toBe("in");
+    expect(nextScheduleTransition([rule], new Date("2026-10-04T00:15Z"))).toBe(
+      "2026-10-04T01:00:00.000Z",
+    );
+    expect(nextScheduleTransition([rule], new Date("2026-10-04T01:00Z"))).toBeNull();
+  });
+  it.each([
+    ["P1W", "2026-10-08"],
+    ["P2W", "2026-10-15"],
+    ["P2D", "2026-10-03"],
+  ])("honours %s between local starts", (repeatFrequency, next) => {
+    const rule = { ...daily, repeatFrequency };
+    const at = new Date("2026-10-02T00:15Z");
+    expect(scheduleStateAt(rule, at)).toBe("out");
+    expect(nextScheduleTransition([rule], at)).toBe(`${next}T00:00:00.000Z`);
+  });
+  it("selects several weekdays per week across a change in UTC offset", () => {
+    const rule = {
+      scheduleTimezone: BERLIN,
+      repeatFrequency: "P1W",
+      byDay: ["MO", "FR"],
+      startTime: "09:00",
+      duration: "PT1H",
+    };
+    expect(scheduleStateAt(rule, new Date("2026-10-23T07:05Z"))).toBe("in");
+    expect(nextScheduleTransition([rule], new Date("2026-10-23T09:00Z"))).toBe(
+      "2026-10-26T08:00:00.000Z",
+    );
+  });
+  it("keeps the end of a full week when a shorter spring day pushes it past midnight", () => {
+    const rule = {
+      scheduleTimezone: BERLIN,
+      startDate: "2026-03-23",
+      repeatCount: 1,
+      startTime: "23:30",
+      duration: "P1W",
+    };
+    const at = new Date("2026-03-30T22:15Z");
+    expect(scheduleStateAt(rule, at)).toBe("in");
+    expect(nextScheduleTransition([rule], at)).toBe("2026-03-30T22:30:00.000Z");
+  });
+  it("uses the week containing the first permitted start as the first of alternating weeks", () => {
+    const rule = { ...daily, repeatFrequency: "P2W", byDay: ["MO", "FR"] };
+    expect(nextScheduleTransition([rule], new Date("2026-10-02T00:00Z"))).toBe(
+      "2026-10-02T01:00:00.000Z",
+    );
+    expect(nextScheduleTransition([rule], new Date("2026-10-03T00:00Z"))).toBe(
+      "2026-10-12T00:00:00.000Z",
+    );
+  });
+  it("retains a week-long occurrence past its last eligible start date", () => {
+    const week = { ...daily, duration: "P1W", endDate: daily.startDate };
+    const at = new Date("2026-10-03T12:00Z");
+    expect(scheduleStateAt(week, at)).toBe("in");
+    expect(nextScheduleTransition([week], at)).toBe("2026-10-08T00:00:00.000Z");
+  });
+  it.each([
+    { duration: "P1M" },
+    { duration: "P1Y" },
+    { repeatFrequency: "PT2H" },
+    { repeatFrequency: "P0D" },
+    { startDate: undefined, repeatCount: 1 },
+    { startDate: undefined, repeatFrequency: "P1W" },
+  ])("treats unsupported or unanchored rules as unevaluable (%j)", (over) => {
+    const rule = { ...daily, ...over };
+    const at = new Date("2026-10-03T12:00Z");
+    expect(scheduleStateAt(rule, at)).toBe("unevaluable");
+    expect(nextScheduleTransition([rule], at)).toBeNull();
   });
 });
 

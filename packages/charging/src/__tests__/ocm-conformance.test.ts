@@ -204,11 +204,19 @@ describe("Open Charge Map through the parser", () => {
         const expected = CONNECTIONS[Number(v)];
         return noneUnread() && expected !== undefined && read?.details["standard"] === expected;
       },
-      unsupported: Object.fromEntries(
-        (reference["ConnectionTypes"] ?? [])
-          .filter((r) => CONNECTIONS[r.ID] === undefined)
-          .map((r) => [String(r.ID), `${r.Title}: ${NO_OCPI}`]),
-      ),
+      unsupported: {
+        5: `Large paddle inductive: ${NO_OCPI}`,
+        6: `Small paddle inductive: ${NO_OCPI}`,
+        7: `Avcon SAE J1772-2001: ${NO_OCPI}`,
+        14: `NEMA 6-20: ${NO_OCPI}`,
+        15: `NEMA 6-15: ${NO_OCPI}`,
+        18: `CEE+ 7 pin: ${NO_OCPI}`,
+        21: `XLR 4 pin: ${NO_OCPI}`,
+        24: "wireless charging has no physical plug",
+        31: "Tesla battery swap exchanges the battery without a plug",
+        1041: `AS/NZS 3123 three-phase: ${NO_OCPI}`,
+        1042: `NEMA TT-30R: ${NO_OCPI}`,
+      },
     });
   });
 
@@ -245,13 +253,21 @@ describe("Open Charge Map through the parser", () => {
     });
   });
 
+  const currentHandled = (v: string) => {
+    const read = connector(parse([poi({}, { CurrentTypeID: Number(v) })]));
+    const expected = CURRENTS[Number(v)];
+    return noneUnread() && expected !== undefined && read?.details["powerType"] === expected;
+  };
+
+  test("an unknown current fails its own probe and leaves the next probe clean", () => {
+    expect(currentHandled("999")).toBe(false);
+    expect(currentHandled("10")).toBe(true);
+  });
+
   test("current types", ({ skip }) => {
     if (unavailable) skip(unavailable);
     assertCovered("CurrentTypes", ids("CurrentTypes"), {
-      handled: (v) =>
-        noneUnread() &&
-        connector(parse([poi({}, { CurrentTypeID: Number(v) })]))?.details["powerType"] ===
-          CURRENTS[Number(v)],
+      handled: currentHandled,
     });
   });
 

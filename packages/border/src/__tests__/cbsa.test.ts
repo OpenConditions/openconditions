@@ -118,6 +118,16 @@ describe("parseCbsa", () => {
     expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
   });
 
+  it.each(["2026-10-13 23:99", "2026-10-13 24:00 CDT", "2026-02-30 17:51 CDT", "2026-02-30 17:51"])(
+    "uses fetch time for the impossible update %s",
+    (updated) => {
+      const out = parse(
+        [HEADER, `Emerson;; Manitoba;; ${updated};; --;; --;; No Delay;; --;;`].join("\n"),
+      );
+      expect(readings(out.observations, "emerson")["passenger"]?.at).toBe(FETCHED);
+    },
+  );
+
   it("skips an office the crossing table lacks as unplaced, and one with no flow as malformed", () => {
     const out = parse(
       [
@@ -132,11 +142,11 @@ describe("parseCbsa", () => {
     expect(drainSkipped(cbsaFeed().id)).toEqual({ no_geometry: 1, malformed: 1 });
   });
 
-  it("reads a flow it does not know as an unknown state, counted as a value not read", () => {
+  it.each(["Delayed", "Not closed", "Undisclosed"])("counts %s as an unknown flow", (flow) => {
     const out = parse(
       [
         HEADER,
-        "Douglas;; Surrey, BC/Blaine, WA;; 2026-10-14 16:20 PDT;; Not Applicable;; --;; Delayed;; --;; ",
+        `Douglas;; Surrey, BC/Blaine, WA;; 2026-10-14 16:20 PDT;; Not Applicable;; --;; ${flow};; --;; `,
       ].join("\n"),
     );
     expect(readings(out.observations, "douglas")["passenger"]?.value).toEqual({

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { createFetchState } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
@@ -26,7 +27,12 @@ beforeAll(async () => {
 afterAll(async () => {
   await db?.close();
 }, 30000);
-async function poll(shards = [capture], mode = "ok", signal?: AbortSignal) {
+async function poll(
+  shards = [capture],
+  mode = "ok",
+  signal?: AbortSignal,
+  corrupted: string[] = [],
+) {
   const bodies = shards.map((s) => Buffer.from(JSON.stringify(s)));
   const files = bodies.map((b, i) => ({
     key: `pun/${String(92090 + i).padStart(6, "0")}.json`,
@@ -36,6 +42,7 @@ async function poll(shards = [capture], mode = "ok", signal?: AbortSignal) {
   let manifests = 0;
   return runSource(feed, {
     sql: db.sql,
+    ...(mode === "digest" ? { fetchState: createFetchState() } : {}),
     ...(signal ? { signal } : {}),
     env: {},
     fetch: async (input) => {
@@ -58,9 +65,16 @@ async function poll(shards = [capture], mode = "ok", signal?: AbortSignal) {
         );
       }
       const index = files.findIndex((f) => url.endsWith(f.key));
+      if (mode === "digest" && index === 1) {
+        const altered = Buffer.from(bodies[index]!);
+        altered[0] = altered[0]! ^ 1;
+        expect(altered).toHaveLength(files[index]!.size);
+        corrupted.push(files[index]!.key);
+        return new Response(altered);
+      }
       return mode === "partial" && index === 1
         ? new Response(null, { status: 404 })
-        : new Response(mode === "digest" ? "bad" : bodies[index]);
+        : new Response(bodies[index]);
     },
     lookup: async () => [{ address: "93.184.216.34", family: 4 }],
     now: () => "2026-11-07T12:00:00Z",
@@ -78,7 +92,17 @@ it("acquisition → real pipeline → PostGIS → public API; errors retain last
   expect(first.outcome).toBe("changed");
   expect(await live()).toHaveLength(18);
   const before = await live();
-  for (const mode of ["error", "mixed", "digest", "partial"]) {
+  const corrupted: string[] = [];
+  const digest = await poll(
+    [capture, { ...capture, punti: capture.punti.slice(0, 1) }],
+    "digest",
+    undefined,
+    corrupted,
+  );
+  expect(corrupted).toEqual(["pun/092091.json"]);
+  expect(digest.error).toContain("PUN size/digest mismatch: pun/092091.json");
+  expect(await live()).toEqual(before);
+  for (const mode of ["error", "mixed", "partial"]) {
     const result = await poll([capture, capture], mode);
     expect(result.outcome).not.toBe("changed");
     expect(await live()).toEqual(before);

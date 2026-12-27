@@ -346,7 +346,7 @@ export function datexRestrictionDetails(
       if (characteristic.name === "heightCharacteristic") {
         const node = characteristic.node;
         if (!isXmlObject(node)) {
-          issues.push({ code: "invalid_value", factId, sourcePath });
+          issues.push({ code: "invalid_value", factId: null, sourcePath });
           return;
         }
         const rawOperator = leafText(node, "comparisonOperator");
@@ -357,7 +357,7 @@ export function datexRestrictionDetails(
         if (operator === undefined) {
           issues.push({
             code: "unsupported_operator",
-            factId,
+            factId: null,
             sourcePath,
             ...(rawOperator !== null ? { sourceText: rawOperator } : {}),
             sourceTokens: { comparisonOperator: rawOperator },
@@ -373,7 +373,7 @@ export function datexRestrictionDetails(
         if (normalized === null) {
           issues.push({
             code: "invalid_value",
-            factId,
+            factId: null,
             sourcePath,
             ...(rawValue !== null ? { sourceText: rawValue } : {}),
             sourceTokens: { vehicleHeight: rawValue, comparisonOperator: rawOperator },
@@ -403,7 +403,7 @@ export function datexRestrictionDetails(
         if (raw === null || mapped === undefined) {
           issues.push({
             code: "unknown_vehicle",
-            factId,
+            factId: null,
             sourcePath,
             ...(raw !== null ? { sourceText: raw } : {}),
             sourceTokens: { [characteristic.name]: raw },

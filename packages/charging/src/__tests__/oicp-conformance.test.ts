@@ -97,8 +97,6 @@ const components = (out: ParseOutput) => (site(out)?.["components"] ?? []) as Co
 const evse = (out: ParseOutput) => components(out).find((c) => c.kind === "evse");
 const connector = (out: ParseOutput) => components(out).find((c) => c.kind === "connector");
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-/** Whether parsing left nothing unread. */
-const noneUnread = () => drainSkipped(FEED_ID)["unknown_value"] === undefined;
 
 /** What each plug is, by the specification's description, as an OCPI standard and format. */
 const PLUGS: Readonly<Record<string, [string, string?]>> = {
@@ -190,26 +188,28 @@ const STATUSES: Readonly<Record<string, string>> = {
   Unknown: "unknown",
 };
 
-const COVERAGE: Readonly<Record<string, CoverageSpec & { pointer: string }>> = {
+interface EnumProbe {
+  pointer: string;
+  probe: (value: string) => ParseOutput;
+  matches: (out: ParseOutput, value: string) => boolean;
+  unsupported?: CoverageSpec["unsupported"];
+}
+
+const COVERAGE: Readonly<Record<string, EnumProbe>> = {
   Plug: {
     pointer: `${SCHEMAS}/Plug`,
-    handled: (v) => {
-      const c = connector(one({ Plugs: [v] }))?.details;
+    probe: (v) => one({ Plugs: [v] }),
+    matches: (out, v) => {
+      const c = connector(out)?.details;
       const [standard, format] = PLUGS[v] ?? [];
-      return (
-        noneUnread() &&
-        standard !== undefined &&
-        c?.["standard"] === standard &&
-        c?.["format"] === format
-      );
+      return standard !== undefined && c?.["standard"] === standard && c?.["format"] === format;
     },
   },
   AuthenticationMode: {
     pointer: `${SCHEMAS}/AuthenticationMode`,
-    handled: (v) => {
-      const out = one({ AuthenticationModes: [v] });
+    probe: (v) => one({ AuthenticationModes: [v] }),
+    matches: (out, v) => {
       return (
-        noneUnread() &&
         AUTHENTICATION[v] !== undefined &&
         same(access(out)["authentication"], [AUTHENTICATION[v]]) &&
         (v === "Direct Payment") === (details(out)["adHocCharging"] === true)
@@ -218,9 +218,8 @@ const COVERAGE: Readonly<Record<string, CoverageSpec & { pointer: string }>> = {
   },
   PaymentOption: {
     pointer: `${SCHEMAS}/PaymentOption`,
-    handled: (v) => {
-      const out = one({ PaymentOptions: [v] });
-      if (!noneUnread()) return false;
+    probe: (v) => one({ PaymentOptions: [v] }),
+    matches: (out, v) => {
       // "Free"; "i. e. Subscription"; "e. g. Cash, Card, SMS": ad hoc, by no one means.
       if (v === "No Payment") return same(access(out)["payment"], ["free"]);
       if (v === "Contract") return same(access(out)["payment"], ["membership"]);
@@ -231,9 +230,8 @@ const COVERAGE: Readonly<Record<string, CoverageSpec & { pointer: string }>> = {
   },
   ValueAddedService: {
     pointer: `${SCHEMAS}/ValueAddedService`,
-    handled: (v) => {
-      const out = one({ ValueAddedServices: [v] });
-      if (!noneUnread()) return false;
+    probe: (v) => one({ ValueAddedServices: [v] }),
+    matches: (out, v) => {
       if (v === "Reservation") {
         return (
           access(out)["reservation"] === true &&
@@ -258,10 +256,9 @@ const COVERAGE: Readonly<Record<string, CoverageSpec & { pointer: string }>> = {
   },
   Accessibility: {
     pointer: `${SCHEMAS}/Accessibility`,
-    handled: (v) =>
-      noneUnread() &&
-      ACCESSIBILITY[v] !== undefined &&
-      access(one({ Accessibility: v }))["audience"] === ACCESSIBILITY[v],
+    probe: (v) => one({ Accessibility: v }),
+    matches: (out, v) =>
+      ACCESSIBILITY[v] !== undefined && access(out)["audience"] === ACCESSIBILITY[v],
     unsupported: {
       "Test Station":
         '"just for testing purposes. Access may be restricted": says neither who may charge nor that the station is not in operation',
@@ -269,85 +266,64 @@ const COVERAGE: Readonly<Record<string, CoverageSpec & { pointer: string }>> = {
   },
   AccessibilityLocation: {
     pointer: `${SCHEMAS}/PullEvseDataRecord/properties/AccessibilityLocation`,
-    handled: (v) =>
-      noneUnread() &&
-      LOCATIONS[v] !== undefined &&
-      details(one({ AccessibilityLocation: v }))["parkingType"] === LOCATIONS[v],
+    probe: (v) => one({ AccessibilityLocation: v }),
+    matches: (out, v) => LOCATIONS[v] !== undefined && details(out)["parkingType"] === LOCATIONS[v],
   },
   PowerType: {
     pointer: `${SCHEMAS}/ChargingFacility/properties/PowerType`,
-    handled: (v) =>
-      noneUnread() &&
-      connector(one({ ChargingFacilities: [{ PowerType: v, Power: 22 }] }))?.details[
-        "powerType"
-      ] === v,
+    probe: (v) => one({ ChargingFacilities: [{ PowerType: v, Power: 22 }] }),
+    matches: (out, v) => connector(out)?.details["powerType"] === v,
   },
   ChargingMode: {
     pointer: `${SCHEMAS}/ChargingFacility/properties/ChargingModes/items`,
-    handled: (v) =>
-      noneUnread() &&
+    probe: (v) => one({ ChargingFacilities: [{ PowerType: "DC", Power: 50, ChargingModes: [v] }] }),
+    matches: (out, v) =>
       ["Mode_1", "Mode_2", "Mode_3", "Mode_4", "CHAdeMO"].includes(v) &&
-      same(
-        connector(one({ ChargingFacilities: [{ PowerType: "DC", Power: 50, ChargingModes: [v] }] }))
-          ?.details["chargingModes"],
-        [v === "CHAdeMO" ? "chademo" : `mode${v.slice(-1)}`],
-      ),
+      same(connector(out)?.details["chargingModes"], [
+        v === "CHAdeMO" ? "chademo" : `mode${v.slice(-1)}`,
+      ]),
   },
   Energy: {
     pointer: `${SCHEMAS}/EnergySource/properties/Energy`,
-    handled: (v) =>
-      noneUnread() &&
+    probe: (v) => one({ RenewableEnergy: true, EnergySource: [{ Energy: v, Percentage: 99 }] }),
+    matches: (out, v) =>
       ENERGY[v] !== undefined &&
-      same(
-        details(one({ RenewableEnergy: true, EnergySource: [{ Energy: v, Percentage: 99 }] }))[
-          "energyMix"
-        ],
-        { isGreen: true, sources: [{ source: ENERGY[v], pct: 99 }] },
-      ),
+      same(details(out)["energyMix"], { isGreen: true, sources: [{ source: ENERGY[v], pct: 99 }] }),
   },
   CalibrationLawDataAvailability: {
     pointer: `${SCHEMAS}/PullEvseDataRecord/properties/CalibrationLawDataAvailability`,
-    handled: (v) => {
-      const expected = CALIBRATION[v];
-      return (
-        noneUnread() &&
-        expected !== undefined &&
-        details(one({ CalibrationLawDataAvailability: v }))["calibrationLaw"] === expected
-      );
-    },
+    probe: (v) => one({ CalibrationLawDataAvailability: v }),
+    matches: (out, v) =>
+      CALIBRATION[v] !== undefined && details(out)["calibrationLaw"] === CALIBRATION[v],
   },
   DynamicInfoAvailable: {
     pointer: `${SCHEMAS}/PullEvseDataRecord/properties/DynamicInfoAvailable`,
-    handled: (v) =>
-      noneUnread() &&
-      ["true", "false", "auto"].includes(v) &&
-      details(one({ DynamicInfoAvailable: v }))["dynamicInfoAvailable"] === v,
+    probe: (v) => one({ DynamicInfoAvailable: v }),
+    matches: (out, v) =>
+      ["true", "false", "auto"].includes(v) && details(out)["dynamicInfoAvailable"] === v,
   },
   OpeningDay: {
     pointer: `${SCHEMAS}/OpeningTimes/properties/on`,
-    handled: (v) => {
-      const out = one({
+    probe: (v) =>
+      one({
         IsOpen24Hours: false,
         OpeningTimes: [{ Period: [{ begin: "08:00", end: "18:00" }], on: v }],
-      });
-      return (
-        noneUnread() &&
-        DAYS[v] !== undefined &&
-        (site(out)?.["openingHours"] as Json)?.["osm"] === DAYS[v]
-      );
-    },
+      }),
+    matches: (out, v) =>
+      DAYS[v] !== undefined && (site(out)?.["openingHours"] as Json)?.["osm"] === DAYS[v],
   },
   DeltaType: {
     pointer: `${SCHEMAS}/PullEvseDataRecord/properties/deltaType`,
+    probe: (v) => one({ deltaType: v }),
     // A record an update deletes is no EVSE; one it inserts or updates is.
-    handled: (v) =>
+    matches: (out, v) =>
       ["insert", "update", "delete"].includes(v) &&
-      one({ deltaType: v }).features.length === (v === "delete" ? 0 : 1),
+      out.features.length === (v === "delete" ? 0 : 1),
   },
   EvseStatus: {
     pointer: `${SCHEMAS}/EvseStatus`,
-    handled: (v) => {
-      const out = parse({
+    probe: (v) =>
+      parse({
         main: [page([record()])],
         status: [
           Buffer.from(
@@ -363,9 +339,10 @@ const COVERAGE: Readonly<Record<string, CoverageSpec & { pointer: string }>> = {
             }),
           ),
         ],
-      });
+      }),
+    matches: (out, v) => {
       const value = (out.observations[0]?.["result"] as Json | undefined)?.["value"];
-      return noneUnread() && STATUSES[v] !== undefined && value === STATUSES[v];
+      return STATUSES[v] !== undefined && value === STATUSES[v];
     },
   },
 };
@@ -460,21 +437,31 @@ describe("OICP 2.3 through the parser", () => {
     expect(drainSkipped(FEED_ID)).toEqual({});
   });
 
-  for (const [name, { pointer, ...spec }] of Object.entries(COVERAGE)) {
+  for (const [name, { pointer, probe, matches, unsupported }] of Object.entries(COVERAGE)) {
+    const handled = (v: string) => {
+      const out = probe(v);
+      const skips = drainSkipped(FEED_ID);
+      return Object.keys(skips).length === 0 && matches(out, v);
+    };
+
     test(`${name}: every value is read as OICP describes it`, ({ skip }) => {
       if (unavailable) skip(unavailable);
       const values = jsonSchemaEnums(doc).get(pointer);
       expect(values, pointer).toBeDefined();
-      assertCovered(`OICP 2.3 ${name}`, values!, spec);
+      assertCovered(`OICP 2.3 ${name}`, values!, { handled, unsupported });
+    });
+
+    test(`${name}: an undefined value fails coverage and has the expected diagnostic`, () => {
+      const unknown = "X_NOT_OICP";
+      expect(handled(unknown)).toBe(false);
+      expect(drainSkipped(FEED_ID)).toEqual({});
+      const out = probe(unknown);
+      expect(matches(out, unknown)).toBe(false);
+      // Only a delete delta removes the EVSE. Other deltas pass through without a diagnostic.
+      expect(out.features).toHaveLength(1);
+      expect(drainSkipped(FEED_ID)).toEqual(name === "DeltaType" ? {} : { unknown_value: 1 });
     });
   }
-
-  test("no predicate holds for a value OICP does not define, and each is counted", () => {
-    for (const [name, { handled }] of Object.entries(COVERAGE)) {
-      __resetSkips();
-      expect([name, (handled as (value: string) => boolean)("X_NOT_OICP")]).toEqual([name, false]);
-    }
-  });
 
   test("every field of a pulled record is read or listed as unread", ({ skip }) => {
     if (unavailable) skip(unavailable);

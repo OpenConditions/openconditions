@@ -289,15 +289,26 @@ test("partial present-group shrink never exposes readings for removed components
     await db.sql`SELECT reading FROM conditions.observation_latest WHERE feature_id = ${id}`;
   expect(held).toHaveLength(2);
   for (const row of held) expect(row.reading.validUntil).toBeUndefined();
+  const [cluster] = await db.sql<{ canonical_feature_id: string; survivor_id: string }[]>`
+    SELECT canonical_feature_id, survivor_id FROM conditions.feature_canonical WHERE ${id} = ANY(member_ids)`;
+  expect(cluster).toBeDefined();
   for (const canonical of [false, true]) {
+    const target = canonical ? cluster!.canonical_feature_id : id;
+    const prefix = canonical && cluster!.survivor_id !== id ? `${partial.id}/` : "";
+    const native = (key: string) => (prefix ? key.startsWith(prefix) : !key.includes("/"));
     for (const expand of ["latest", "components,latest"]) {
       const response = await app.inject({
         url: `/features?kind=camera&expand=${expand}&canonical=${canonical ? 1 : 0}&bbox=-140,48,-114,61&limit=1000`,
       });
       expect(response.statusCode, response.body).toBe(200);
       const body = response.json() as Body;
-      if (!canonical) {
-        expect(body.latest[id]?.map((r) => r.componentKey)).toEqual(["520"]);
+      const station = body.records.find((r) => r.id === target);
+      expect(station).toBeDefined();
+      expect(body.latest[target]?.map((r) => r.componentKey).filter(native)).toEqual([
+        `${prefix}520`,
+      ]);
+      if (expand.includes("components")) {
+        expect(station!.components.map((c) => c.key).filter(native)).toEqual([`${prefix}520`]);
       }
       for (const feature of body.records) {
         if (expand.includes("components")) {

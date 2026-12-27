@@ -41,22 +41,20 @@ describe("Iowa AVL", () => {
     });
     expect(JSON.stringify(out)).not.toMatch(/plowUp|plowing|trail|GARAGE|ROADTEMP/);
   });
-  test.each(["NONE", "SOLID", "LIQUID", "LIQUID_SOLID", null, "OTHER"])(
-    "material %s has only documented meaning",
-    (material) => {
-      const doc = historical();
-      doc.features[0].attributes.ACTIVE_MATERIAL = material;
-      const value = (parse(doc).observations[0]!["result"] as { value: Record<string, unknown> })
-        .value;
-      expect(value.spreaderOn).toBe(
-        material === "NONE"
-          ? false
-          : ["SOLID", "LIQUID", "LIQUID_SOLID"].includes(material as string)
-            ? true
-            : undefined,
-      );
-    },
-  );
+  test.each([
+    ["NONE", false],
+    ["SOLID", true],
+    ["LIQUID", true],
+    ["LIQUID_SOLID", true],
+    [null, undefined],
+    ["OTHER", undefined],
+  ])("material %s has only documented meaning", (material, expected) => {
+    const doc = historical();
+    doc.features[0].attributes.ACTIVE_MATERIAL = material;
+    const value = (parse(doc).observations[0]!["result"] as { value: Record<string, unknown> })
+      .value;
+    expect(value.spreaderOn).toBe(expected);
+  });
   test("null and unknown optional readings remain unknown, including numeric blade codes", () => {
     const doc = historical();
     Object.assign(doc.features[0].attributes, {
@@ -82,12 +80,17 @@ describe("Iowa AVL", () => {
     doc.features[0].attributes.LABEL = label;
     expect(() => parse(doc)).toThrow();
   });
-  test("rejects duplicate identities", () => {
-    const doc = historical();
-    doc.features.push(structuredClone(doc.features[0]));
-    expect(() => parse(doc)).toThrow();
-  });
-  test.each([null, 0, NaN, Date.parse(at) + 1])(
+  test.each([{ OBJECTID: 7654 }, { LABEL: "A35675" }])(
+    "rejects a duplicate identity even with a distinct %j",
+    (change) => {
+      const doc = historical();
+      const duplicate = structuredClone(doc.features[0]);
+      Object.assign(duplicate.attributes, change);
+      doc.features.push(duplicate);
+      expect(() => parse(doc)).toThrow(/ambiguous identity/);
+    },
+  );
+  test.each([null, 0, Date.parse(at) - 0.5, Date.parse(at) + 1])(
     "does not replace an invalid/future ping %s using LOGDT or retrieval",
     (ping) => {
       const doc = historical();
@@ -104,10 +107,17 @@ describe("Iowa AVL", () => {
     { features: {} },
     { spatialReference: { wkid: 3857 }, features: [] },
   ])("rejects malformed/error/CRS envelopes", (doc) => expect(() => parse(doc)).toThrow());
-  test("rejects projected coordinates and positions outside Iowa", () => {
+  test.each([-10000000, -89])("rejects longitude %s outside Iowa", (x) => {
     const doc = historical();
-    doc.features[0].geometry.x = -10000000;
-    expect(() => parse(doc)).toThrow();
+    doc.features[0].geometry.x = x;
+    expect(() => parse(doc)).toThrow(/outside Iowa/);
+  });
+  test("requires consistent WGS84 identifiers on each geometry that declares a CRS", () => {
+    const doc = historical();
+    doc.features[0].geometry.spatialReference = { wkid: 4326, latestWkid: 4326 };
+    expect(parse(doc).observations).toHaveLength(1);
+    doc.features[0].geometry.spatialReference.latestWkid = 3857;
+    expect(() => parse(doc)).toThrow(/projected geometry/);
   });
 });
 

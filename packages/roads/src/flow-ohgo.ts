@@ -33,7 +33,7 @@ export function parseOhgoFlow(
   _ctx: FlowContext,
 ): FlowParse {
   const payload = parseJson(input) as { Results?: unknown } | undefined;
-  if (!Array.isArray(payload?.Results)) return { readings: [] };
+  if (!Array.isArray(payload?.Results)) return { readings: [], failed: true };
 
   const readings: FlowReading[] = [];
   for (const r of payload.Results as Result[]) {

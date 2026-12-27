@@ -63,12 +63,15 @@ test("stale observations and old station intervals cannot be made current by ret
 test.each([
   (s: string) => s.replace("TT_10", "BROKEN"),
   (s: string) => s.replace(/;\s*4\.6;/, ";wat;"),
-  (s) => s + "\n" + s.split("\n")[1],
   (s: string) => s.replace("202611070000", "202602300000"),
   (s: string) => s.replace("202611070000", "202711070000"),
-])("corrupt rows/required fields and duplicate clocks fail the generation", (change) =>
+])("corrupt rows or required fields fail the generation", (change) =>
   expect(() => parseDwd(feed(), altered("tu", change), ctx())).toThrow(),
 );
+test("a repeated measurement clock fails the generation", () => {
+  const p = altered("tu", (s) => `${s.trimEnd()}\n${s.split(/\r?\n/)[1]}`);
+  expect(() => parseDwd(feed(), p, ctx())).toThrow("DWD duplicate measurement timestamp");
+});
 test("missing role or ZIP error fails the generation", () => {
   const p = payloads();
   delete p.ff;

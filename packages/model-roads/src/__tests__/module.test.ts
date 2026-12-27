@@ -112,6 +112,12 @@ describe("roads module", () => {
 });
 
 describe("roads severity rule", () => {
+  it("ignores inherited severity defaults without suppressing actual impacts", () => {
+    expect(severityOf("incident", "constructor", [])).toBeUndefined();
+    expect(severityOf("other", "toString", [closure])).toBe("major");
+    expect(severityOf("other", "toString", [delay(DELAY_FLOOR_SECONDS)])).toBe("major");
+  });
+
   it("reads the effects before the type default", () => {
     expect(severityOf("roadworks", "works", [closure])).toBe("major");
     expect(severityOf("roadworks", "works", [lanes(3)])).toBe("major");

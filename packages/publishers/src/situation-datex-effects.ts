@@ -5,6 +5,7 @@ import {
   DATEX2_SEVERITIES,
 } from "@openconditions/model-roads";
 import type { ExportDiagnosticSink, ProjectionDiagnostics } from "./export-diagnostics.js";
+import { isAffirmativeLaneClosure, ROAD_CLOSURE_SCOPES } from "./road-management.js";
 import { posList } from "./situation-datex-location.js";
 import {
   camelCase,
@@ -56,6 +57,7 @@ const CLOSURE_BY_SCOPE: Readonly<Record<string, string>> = {
 export function effectCode(effect: Effect): string | undefined {
   switch (effect.kind) {
     case "closure":
+      if (!ROAD_CLOSURE_SCOPES.has(effect.scope)) return undefined;
       return `RoadOrCarriagewayOrLaneManagement:${CLOSURE_BY_SCOPE[effect.scope] ?? "roadClosed"}`;
     case "lane_restriction":
       if (effect.vehicleImpact === "all_lanes_closed") {
@@ -63,14 +65,15 @@ export function effectCode(effect: Effect): string | undefined {
       }
       // A lane closure measure with every lane open states no lane restricted,
       // as the publishers who report one write it.
-      if (effect.vehicleImpact === "all_lanes_open") {
+      if (
+        effect.vehicleImpact === "all_lanes_open" &&
+        (effect.lanesRestricted ?? effect.lanesClosed ?? 0) === 0
+      ) {
         return "RoadOrCarriagewayOrLaneManagement:laneClosures";
       }
-      // Lanes restricted in a way no one states, none of them known closed,
-      // are managed lanes, not lane closures.
-      return effect.vehicleImpact === "unknown" && !((effect.lanesClosed ?? 0) > 0)
-        ? "RoadOrCarriagewayOrLaneManagement:other"
-        : "RoadOrCarriagewayOrLaneManagement:laneClosures";
+      return isAffirmativeLaneClosure(effect)
+        ? "RoadOrCarriagewayOrLaneManagement:laneClosures"
+        : "RoadOrCarriagewayOrLaneManagement:other";
     case "contraflow":
       return "RoadOrCarriagewayOrLaneManagement:contraflow";
     case "speed_limit":

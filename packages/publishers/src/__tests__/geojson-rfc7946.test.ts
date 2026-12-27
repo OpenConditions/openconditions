@@ -387,6 +387,38 @@ describe("GeoJSON emitters against RFC 7946", () => {
 });
 
 describe("rfc7946Geometry at the antimeridian", () => {
+  it("interpolates opposite finite heights without overflow on lines and clipped rings", () => {
+    const a = [179, 0, 1e308];
+    const b = [-179, 0, -1e308];
+    const line = rfc7946Geometry({ type: "LineString", coordinates: [a, b] });
+    expect(line).toEqual({
+      type: "MultiLineString",
+      coordinates: [
+        [a, [180, 0, 0]],
+        [[-180, 0, 0], b],
+      ],
+    });
+    const area = rfc7946Geometry({
+      type: "Polygon",
+      coordinates: [[a, b, [-179, 2, -1e308], [179, 2, 1e308], a]],
+    });
+    expect(area?.type).toBe("MultiPolygon");
+    if (area?.type === "MultiPolygon") {
+      const seam = area.coordinates.flat(2).filter(([x]) => Math.abs(x!) === 180);
+      expect(seam.length).toBeGreaterThanOrEqual(4);
+      for (const point of seam) expect(point[2]).toBe(0);
+    }
+    expect(rfc7946Geometry({ type: "LineString", coordinates: [a, [-179, 0]] })).toMatchObject({
+      coordinates: [
+        [a, [180, 0]],
+        [
+          [-180, 0],
+          [-179, 0],
+        ],
+      ],
+    });
+  });
+
   it("cuts the RFC's line from 170°E to 170°W into its MultiLineString", () => {
     expect(
       rfc7946Geometry({

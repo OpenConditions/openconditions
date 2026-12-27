@@ -28,7 +28,7 @@ describe("OHGO travel delays", () => {
     );
   });
 
-  it("drafts nothing for malformed input", () => {
-    expect(flows(feed, "x")).toEqual({ features: [], observations: [], situations: [] });
+  it("refuses unreadable JSON as a hard parse failure", () => {
+    expect(() => flows(feed, "x")).toThrow("hard parse failure");
   });
 });

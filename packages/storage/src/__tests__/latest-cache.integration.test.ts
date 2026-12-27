@@ -34,6 +34,7 @@ afterAll(async () => {
 const clear = async () => {
   await sql`TRUNCATE conditions.observation_latest CASCADE`;
   await sql`TRUNCATE conditions.observation, conditions.source_shrink`;
+  await sql`TRUNCATE conditions.feature, conditions.feature_link, conditions.feature_canonical, conditions.record_relation CASCADE`;
 };
 
 beforeEach(clear);
@@ -85,6 +86,7 @@ function counting(tx: postgres.TransactionSql, lookups: number[]): Sql {
 }
 
 interface Outcome {
+  features: unknown;
   observations: unknown;
   latest: unknown;
   history: unknown;
@@ -127,6 +129,7 @@ async function run(
     }
     lookups.push(asked.reduce((a, b) => a + b, 0));
     outcomes.push({
+      features: await sql`SELECT id, record FROM conditions.feature ORDER BY id`,
       observations,
       latest: await sql`
         SELECT subject_key, property, qualifier_key, source_id, reading, template, template_hash,

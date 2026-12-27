@@ -42,7 +42,7 @@ export function runFormat(
  */
 function accountingGap(out: ParseOutput, skipped: SkipCounts): string | undefined {
   const r = out.records;
-  if (r === undefined) return undefined;
+  if (r === undefined) return "no record accounting";
   const folded = Object.values(r.situationRecords).reduce((sum, n) => sum + n, 0);
   const accounted =
     r.duplicates +
@@ -77,7 +77,7 @@ function capAccountingGap(out: ParseOutput, skipped: SkipCounts): string | undef
 /** Everything wrong with a run: a throw, a draft that does not seal or is not sound, a record lost. */
 export function runProblems(
   run: FuzzRun,
-  options: { accounting?: boolean | "cap" } = {},
+  options: { accounting?: "cap"; inputCount: number } | { accounting: false },
 ): string[] {
   if (run.error !== undefined) {
     const e = run.error as Error;
@@ -89,7 +89,11 @@ export function runProblems(
     ...sealFailures(drafts).map((f) => `does not seal: ${JSON.stringify(f).slice(0, 600)}`),
     ...draftProblems(drafts),
   ];
-  if (options.accounting ?? true) {
+  if (options.accounting !== false) {
+    if (out.records && out.records.inputCount !== options.inputCount)
+      problems.push(
+        `source contained ${options.inputCount} records, read ${out.records.inputCount}`,
+      );
     const gap =
       options.accounting === "cap"
         ? capAccountingGap(out, run.skipped)

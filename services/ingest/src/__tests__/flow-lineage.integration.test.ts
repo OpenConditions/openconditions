@@ -2,7 +2,7 @@ import { captureLicensing } from "@openconditions/ingest-framework";
 import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { fuseSegmentSpeed, propagateSegmentSpeed } from "../pipeline/segment-speed.js";
 import { captureFlowAttribution } from "./helpers/flow-series.js";
 
@@ -37,6 +37,11 @@ async function captureWrittenScalars(segmentId: string, source: string) {
 beforeAll(async () => {
   db = await createTestDatabase();
   sql = db.sql;
+}, 120000);
+
+beforeEach(async () => {
+  await sql`TRUNCATE conditions.segment_speed, conditions.segment_observation, conditions.sensor_segment,
+    conditions.road_segment, conditions.observation_latest, conditions.source, conditions.source_status CASCADE`;
   await syncSources(
     sql,
     ["parent-a", "child-a", "sensor-b", "los-c", "los-d"].map((id) => ({
@@ -96,6 +101,7 @@ it("captures only selected field suppliers, parent notices, and all native right
   expect(held!.field_contributors.speed[0].attributionText).toBe("Required credit");
 });
 it("propagates the speed receipt but recomputes ratio with target OSM free flow", async () => {
+  await fuseSegmentSpeed(sql, () => NOW);
   await propagateSegmentSpeed(sql, () => NOW);
   const [row] = await sql`SELECT * FROM conditions.segment_speed WHERE segment_id='2:f'`;
   expect(row!.field_sources).toEqual({
@@ -132,7 +138,7 @@ it("fallback LOS follows the speed snapshot and an unknown crowd source keeps it
   ]);
 });
 
-it("tracks native, OSM-enriched and graph-fallback sensor denominators from stored reading inputs", async () => {
+async function seedDenominators() {
   const { siteKey, writeSiteReadings } = await import("./helpers/flow-series.js");
   const { writeSensorObservations } = await import("../pipeline/segment-speed.js");
   for (const [id, baseline] of [
@@ -165,8 +171,13 @@ it("tracks native, OSM-enriched and graph-fallback sensor denominators from stor
   }
   await writeSensorObservations(sql, () => NOW);
   await fuseSegmentSpeed(sql, () => NOW);
+}
+
+it("tracks native, OSM-enriched and graph-fallback sensor denominators from stored reading inputs", async () => {
+  await seedDenominators();
   const rows =
     await sql`SELECT segment_id,field_sources,native_field_sources FROM conditions.segment_speed WHERE segment_id IN ('3:f','4:f','5:f') ORDER BY segment_id`;
+  expect(rows.map((row) => row.segment_id)).toEqual(["3:f", "4:f", "5:f"]);
   expect(rows[0]!.field_sources.freeFlow).toEqual(["sensor-3"]);
   for (const row of rows.slice(1)) {
     expect(row.field_sources.freeFlow).toEqual(["openstreetmap"]);
@@ -176,6 +187,7 @@ it("tracks native, OSM-enriched and graph-fallback sensor denominators from stor
 });
 
 it("GeoJSON and decoded MVT expose matching receipts and withhold restricted legacy/new speeds", async () => {
+  await seedDenominators();
   const { mvtProperties } = await import("./helpers/mvt-properties.js");
   const { registerPublishRoutes } = await import("../publish-routes.js");
   const { FeedStatusStore } = await import("../feed-status.js");
@@ -220,6 +232,7 @@ it("GeoJSON and decoded MVT expose matching receipts and withhold restricted leg
 });
 
 it("keeps sensor receipts immutable while the selected measurement is unchanged", async () => {
+  await seedDenominators();
   const { writeSensorObservations } = await import("../pipeline/segment-speed.js");
   const [original] =
     await sql`SELECT field_contributors FROM conditions.segment_observation WHERE segment_id='3:f'`;
@@ -231,6 +244,7 @@ it("keeps sensor receipts immutable while the selected measurement is unchanged"
 });
 
 it("preserves legacy speed values while omitting unproven propagated ratio and LOS receipts", async () => {
+  await seedDenominators();
   const { writeSensorObservations } = await import("../pipeline/segment-speed.js");
   await sql`UPDATE conditions.segment_speed SET field_sources=NULL,field_contributors=NULL,native_field_sources=NULL WHERE segment_id='1:f'`;
   await sql`INSERT INTO conditions.road_segment
@@ -258,6 +272,7 @@ it("preserves legacy speed values while omitting unproven propagated ratio and L
 });
 
 it("refreshes captured rights when the actual selected input provenance changes at the same measured value", async () => {
+  await seedDenominators();
   const { writeSensorObservations } = await import("../pipeline/segment-speed.js");
   const { writeSiteReadings } = await import("./helpers/flow-series.js");
   await writeSiteReadings(
@@ -295,7 +310,7 @@ it("refreshes captured rights when the actual selected input provenance changes 
   );
 });
 
-it("retains native child identity for every sensor field while publishing canonical parent credits", async () => {
+async function seedChildSensor() {
   const { siteKey, writeSiteReadings } = await import("./helpers/flow-series.js");
   const { writeSensorObservations } = await import("../pipeline/segment-speed.js");
   await sql`INSERT INTO conditions.road_segment
@@ -319,6 +334,10 @@ it("retains native child identity for every sensor field while publishing canoni
   await sql`INSERT INTO conditions.sensor_segment(subject_key,segment_id,fraction,offset_m,matched_at)
     VALUES (${siteKey("child-a", "parent-sensor")},'7:f',0.5,0,${NOW})`;
   await writeSensorObservations(sql, () => NOW);
+}
+
+it("retains native child identity for every sensor field while publishing canonical parent credits", async () => {
+  await seedChildSensor();
   const [row] =
     await sql`SELECT native_field_sources,field_sources,field_contributors FROM conditions.segment_observation WHERE segment_id='7:f'`;
   expect(row!.native_field_sources).toEqual({
@@ -333,6 +352,8 @@ it("retains native child identity for every sensor field while publishing canoni
 });
 
 it("uses a new direct writer snapshot when that selected measurement changes", async () => {
+  await fuseSegmentSpeed(sql, () => NOW);
+  await sql`UPDATE conditions.source SET attribution='Later catalogue' WHERE id='parent-a'`;
   await sql`UPDATE conditions.segment_observation SET current_kph=25,speed_ratio=0.25,observed_at='2026-01-01T00:01:00Z' WHERE segment_id='1:f' AND source='child-a'`;
   await captureWrittenScalars("1:f", "child-a");
   await fuseSegmentSpeed(sql, () => "2026-01-01T00:01:00Z");
@@ -345,6 +366,7 @@ it("uses a new direct writer snapshot when that selected measurement changes", a
 });
 
 it("declared-only measured confidence credits the worst LOS ties and propagated confidence does not require a denominator", async () => {
+  await seedChildSensor();
   await sql`UPDATE conditions.segment_observation SET current_kph=NULL,free_flow_kph=NULL,speed_ratio=NULL,los='unknown' WHERE segment_id='1:f' AND source='child-a'`;
   await sql`UPDATE conditions.segment_observation SET current_kph=NULL,free_flow_kph=NULL,speed_ratio=NULL,los='blocked' WHERE segment_id='1:f' AND source IN ('los-c','los-d')`;
   await sql`DELETE FROM conditions.segment_observation WHERE segment_id='1:f' AND source='sensor-b'`;
@@ -395,6 +417,7 @@ it("does not invent precise lineage for a legacy raw non-sensor observation duri
 });
 
 it("keeps an unchanged speed receipt when a LOS heartbeat or independent LOS value changes", async () => {
+  await seedChildSensor();
   const { writeSensorObservations } = await import("../pipeline/segment-speed.js");
   const { writeSiteReadings } = await import("./helpers/flow-series.js");
   await writeSiteReadings(
@@ -444,6 +467,7 @@ it("keeps an unchanged speed receipt when a LOS heartbeat or independent LOS val
 });
 
 it("composes a changed ratio from the preserved numerator receipt and the new denominator receipt", async () => {
+  await seedChildSensor();
   const { siteKey, writeSiteReadings } = await import("./helpers/flow-series.js");
   const { writeSensorObservations } = await import("../pipeline/segment-speed.js");
   const [before] =

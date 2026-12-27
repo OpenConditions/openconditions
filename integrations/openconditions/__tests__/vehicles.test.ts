@@ -251,13 +251,29 @@ describe("service-vehicles-openconditions", () => {
     expect(http.calls).toHaveLength(1);
   });
 
+  test("rejects empty record and coordinate tokens before lookup", async () => {
+    const { http, provider } = providerWith(() => body());
+    for (const id of ["~27.119327~68.100155", "  ~0~0", "id~~0", "id~0~", "id~ ~0", "id~0~  "]) {
+      await expect(provider.getVehicle(id)).resolves.toBeNull();
+    }
+    expect(http.calls).toEqual([]);
+
+    const zero = "record~embedded~0.000000~0.000000";
+    await provider.getVehicle(zero);
+    expect(http.calls).toHaveLength(1);
+  });
+
   test("serves nothing until the source list arrives", async () => {
     const waiting = providerWith(() => body(), { ...EVERY_SOURCE, ready: false });
     await expect(waiting.provider.searchVehicles(BBOX)).resolves.toEqual({
       vehicles: [],
       partial: "unavailable",
     });
-    await expect(waiting.provider.getVehicle("x")).resolves.toBeNull();
+    await expect(
+      waiting.provider.getVehicle(
+        "oc:observation:fi-digitraffic-maintenance:earlier~26.800866~61.385386",
+      ),
+    ).resolves.toBeNull();
     expect(waiting.http.calls).toEqual([]);
   });
 

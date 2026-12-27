@@ -98,9 +98,13 @@ async function fetchSlots(
   const batch = !tolerant && urls.length > 1 ? new AbortController() : undefined;
   const signal =
     batch && caller ? AbortSignal.any([batch.signal, caller]) : (batch?.signal ?? caller);
-  // The pacer and guarded body stream honor the signal. As in fetchAllBounded,
-  // keep it out of responseBytes so successful reads still use arrayBuffer().
-  const send: FetchFn = signal ? (url, request) => fetchFn(url, { ...request, signal }) : fetchFn;
+  // Keep the fast arrayBuffer path for batch-only cancellation. Callers
+  // can also interrupt a body returned by an unguarded transport.
+  const send: FetchFn =
+    batch && !caller
+      ? (url, request) => fetchFn(url, { ...request, signal: batch.signal })
+      : fetchFn;
+  const request = caller ? { ...options, signal } : options;
   async function worker(): Promise<void> {
     while (!signal?.aborted && cursor < urls.length) {
       const i = cursor++;
@@ -109,12 +113,13 @@ async function fetchSlots(
         throw new Error(`missing URL at index ${i}`);
       }
       try {
-        const { buffer, payload } = await fetchOne(url, send, options, undefined, false, redact);
+        const { buffer, payload } = await fetchOne(url, send, request, undefined, false, redact);
         if (!html && looksLikeHtml(buffer)) {
           throw new Error("returned an HTML page, not feed data");
         }
         slots[i] = { buffer, payload };
       } catch (err) {
+        caller?.throwIfAborted();
         if (!tolerant) {
           batch?.abort(err);
           throw err;
@@ -413,7 +418,7 @@ export async function fetchEndpointEach(
   const tolerant = endpoint.fanout === "tolerant";
   const init = {
     ...requestInit(feed, role, env, undefined, at),
-    signal: tolerant ? undefined : opts.signal,
+    signal: opts.signal,
   };
   if (each.links !== undefined) {
     const sourceUrls = opts.eachSourceUrls;

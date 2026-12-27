@@ -126,7 +126,7 @@ test("rejects duplicate singleton instructions instead of losing warning text", 
   expect(() => parse(Buffer.from(xml))).toThrow();
 });
 
-test("constructed CAP Update/Cancel references supersede only the same publisher incident", () => {
+function revisionPair() {
   const xml = body.toString();
   const object = xml.match(/<contentObject>[\s\S]*?<\/contentObject>/)?.[0];
   const id = object?.match(/<identifier>(.*?)<\/identifier>/)?.[1];
@@ -139,9 +139,31 @@ test("constructed CAP Update/Cancel references supersede only the same publisher
     .replace(`<identifier>${id}</identifier>`, "<identifier>constructed-update</identifier>")
     .replace("<msgType>Alert</msgType>", "<msgType>Update</msgType>")
     .replace("<incidents>", `${refs}<incidents>`);
-  const out = parse(
-    Buffer.from(xml.replace("</EDXLDistribution>", `${updated}</EDXLDistribution>`)),
+  const cancelled = updated
+    .replace("constructed-update", "constructed-cancel")
+    .replace("<msgType>Update</msgType>", "<msgType>Cancel</msgType>");
+  const append = (revision: string) =>
+    Buffer.from(xml.replace("</EDXLDistribution>", `${revision}</EDXLDistribution>`));
+  return { id, sent, updated, cancelled, append };
+}
+
+test("rejects a blank native identifier before publishing a wildfire", () => {
+  const blank = body.toString().replace(/<identifier>[^<]+/, "<identifier>   ");
+  expect(() => parse(Buffer.from(blank))).toThrow("RFS: invalid CAP identity/header");
+});
+
+test("a blank-id no-info cancellation cannot suppress a verified parent", () => {
+  const { cancelled, append } = revisionPair();
+  const noInfo = cancelled.replace(/<info>[\s\S]*?<\/info>/, "");
+  expect(parse(append(noInfo)).situations).toHaveLength(parse().situations.length - 1);
+  expect(() => parse(append(noInfo.replace("constructed-cancel", "")))).toThrow(
+    "RFS: invalid CAP identity/header",
   );
+});
+
+test("constructed CAP Update/Cancel references supersede only the same publisher incident", () => {
+  const { id, sent, updated, cancelled, append } = revisionPair();
+  const out = parse(append(updated));
   expect(out.situations).toHaveLength(parse().situations.length);
   const update = out.situations.find((s) =>
     JSON.stringify(s["externalIds"]).includes("constructed-update"),
@@ -151,31 +173,12 @@ test("constructed CAP Update/Cancel references supersede only the same publisher
     details: { cap: { msgType: "update", references: [{ identifier: id, sent }] } },
   });
   expect(sealFailures(out.situations)).toEqual([]);
-  const cancelled = updated
-    .replace("constructed-update", "constructed-cancel")
-    .replace("<msgType>Update</msgType>", "<msgType>Cancel</msgType>");
-  const result = parse(
-    Buffer.from(xml.replace("</EDXLDistribution>", `${cancelled}</EDXLDistribution>`)),
-  );
+  const result = parse(append(cancelled));
   expect(
     result.situations.find((s) => JSON.stringify(s["externalIds"]).includes("constructed-cancel")),
   ).toMatchObject({ validity: { status: "cancelled" } });
   expect(sealFailures(result.situations)).toEqual([]);
-  const noInfo = cancelled.replace(/<info>[\s\S]*?<\/info>/, "");
-  expect(
-    parse(Buffer.from(xml.replace("</EDXLDistribution>", `${noInfo}</EDXLDistribution>`)))
-      .situations,
-  ).toHaveLength(parse().situations.length - 1);
-  expect(() =>
-    parse(
-      Buffer.from(
-        xml.replace(
-          "</EDXLDistribution>",
-          `${updated.replace(sent, "2020-01-01T00:00:00Z")}</EDXLDistribution>`,
-        ),
-      ),
-    ),
-  ).toThrow();
+  expect(() => parse(append(updated.replace(sent, "2020-01-01T00:00:00Z")))).toThrow();
 });
 
 test.each([2, 4])("rejects a constructed %i-node equal-time revision cycle", (count) => {
@@ -209,28 +212,25 @@ test.each(malformedInfo)(
 test.each(["excluded", "expired", "cancelled"])(
   "validates structure and notices before %s disposition",
   (branch) => {
-    let xml = body.toString();
-    if (branch === "excluded")
-      xml = xml.replace("<value>Bush Fire</value>", "<value>Planned Event</value>");
-    if (branch === "expired")
-      xml = xml.replace(/<expires>[^<]+/, "<expires>2026-11-07T00:00:00+11:00");
-    if (branch === "cancelled") {
-      const id = xml.match(/<identifier>(.*?)<\/identifier>/)![1];
-      const sent = xml.match(/<sent>(.*?)<\/sent>/)![1];
-      xml = xml
-        .replace("<msgType>Alert</msgType>", "<msgType>Cancel</msgType>")
-        .replace(
-          "<incidents>",
-          `<references>webmaster@rfs.nsw.gov.au,missing-parent,${sent}</references><incidents>`,
-        );
-      expect(id).toBeTruthy();
-    }
+    const { cancelled, append } = revisionPair();
+    const target = branch === "cancelled" ? cancelled : body.toString();
+    const xml =
+      branch === "excluded"
+        ? target.replace("<value>Bush Fire</value>", "<value>Planned Event</value>")
+        : branch === "expired"
+          ? target.replace(/<expires>[^<]+/, "<expires>2026-11-07T00:00:00+11:00")
+          : target;
+    const run = (message: string) =>
+      parse(branch === "cancelled" ? append(message) : Buffer.from(message));
+    expect(run(xml).situations).toHaveLength(
+      parse().situations.length - (branch === "cancelled" ? 0 : 1),
+    );
     expect(() =>
-      parse(Buffer.from(xml.replace("<info>", "<info><parameter><value>lost</value></parameter>"))),
-    ).toThrow();
-    expect(() =>
-      parse(Buffer.from(xml.replace("<headline>", "<headline>No redistribution. "))),
-    ).toThrow(/restricted/);
+      run(xml.replace("<info>", "<info><parameter><value>lost</value></parameter>")),
+    ).toThrow("RFS: expected one valueName");
+    expect(() => run(xml.replace("<headline>", "<headline>No redistribution. "))).toThrow(
+      /restricted/,
+    );
   },
 );
 

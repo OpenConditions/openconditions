@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { isRoadEventType } from "../model.js";
 import { parseOpen511 } from "../open511.js";
 import { situationDrafts } from "../situation/assemble.js";
 
@@ -59,7 +60,7 @@ describe("parseOpen511 — DriveBC fixture", () => {
     const events = parseOpen511(json, DRIVEBC_SOURCE);
 
     for (const ev of events) {
-      expect(ev.type).toBeDefined();
+      expect(isRoadEventType(ev.type), ev.id).toBe(true);
     }
   });
 
@@ -121,9 +122,10 @@ describe("parseOpen511 — DriveBC fixture", () => {
     const json = readFileSync(FIXTURE_PATH, "utf8");
     const events = parseOpen511(json, DRIVEBC_SOURCE);
 
-    const withInterval = events.find((ev) => ev.validFrom != null);
-    expect(withInterval).toBeDefined();
-    expect(withInterval!.validFrom).toMatch(/^\d{4}-\d{2}-\d{2}/);
+    expect(events.find((ev) => ev.id === "ca-bc-drivebc-events:DBC-90617")).toMatchObject({
+      validFrom: "2026-04-29T18:34",
+      validTo: "2026-10-02T06:59",
+    });
   });
 
   it("parses roads[] into RoadRef array", () => {

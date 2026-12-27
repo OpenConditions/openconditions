@@ -7,6 +7,7 @@ import {
   type ProjectionEffect,
   projectionEffects,
 } from "./export-validity.js";
+import { isAffirmativeLaneClosure } from "./road-management.js";
 import {
   type BuiltCandidate,
   buildCandidateBuckets,
@@ -20,7 +21,6 @@ import {
   descriptionOf,
   effectSemantics,
   extractCompleteLanes,
-  isAffirmativeLaneClosure,
   laneStatementSignature,
   parentEventOf,
   refineAccidentCode,
@@ -123,6 +123,36 @@ function cifsIncidentsInternal(
       }
     }
 
+    // Record every bucket's lane claim (including all_lanes_open) for cross-bucket overlap checks.
+    const bucketGeometry = bucket.location["geometry"] as Geometry | null | undefined;
+    const bucketSchedule = cifsScheduleOf(bucket.validity, bucketGeometry);
+    if (laneEffects.length > 0 && bucketSchedule !== "unsupported") {
+      const probeGeom = serializeGeometryAndDirection(
+        bucketGeometry,
+        bucket.direction,
+        false,
+        diagnostics,
+        bucket.locationPath,
+        bucket.directionPath,
+        bucket.anchorEffect,
+        false,
+      );
+      if (probeGeom) {
+        const signatures = new Set(laneEffects.map((c) => laneStatementSignature(c.effect)));
+        const tz = scheduleTimezoneForGeometry(bucketGeometry) ?? undefined;
+        for (const signature of signatures)
+          laneClaims.push({
+            bucketIndex,
+            polyline: probeGeom.polyline,
+            direction: probeGeom.direction,
+            validity: bucket.validity,
+            schedule: bucketSchedule,
+            tz,
+            signature,
+          });
+      }
+    }
+
     // Detect conflicting distinct lane_restriction effects in the same bucket (including all_lanes_open).
     if (laneEffects.length > 1) {
       const distinct = new Set(laneEffects.map((c) => effectSemantics(c.effect, c.validity)));
@@ -138,34 +168,6 @@ function cifsIncidentsInternal(
           );
         }
         continue;
-      }
-    }
-
-    // Record every bucket's lane claim (including all_lanes_open) for cross-bucket overlap checks.
-    const bucketGeometry = bucket.location["geometry"] as Geometry | null | undefined;
-    const bucketSchedule = cifsScheduleOf(bucket.validity, bucketGeometry);
-    const firstLaneEffect = laneEffects[0];
-    if (firstLaneEffect !== undefined && bucketSchedule !== "unsupported") {
-      const probeGeom = serializeGeometryAndDirection(
-        bucketGeometry,
-        bucket.direction,
-        false,
-        diagnostics,
-        bucket.locationPath,
-        bucket.directionPath,
-        bucket.anchorEffect,
-        false,
-      );
-      if (probeGeom) {
-        laneClaims.push({
-          bucketIndex,
-          polyline: probeGeom.polyline,
-          direction: probeGeom.direction,
-          validity: bucket.validity,
-          schedule: bucketSchedule,
-          tz: scheduleTimezoneForGeometry(bucketGeometry) ?? undefined,
-          signature: laneStatementSignature(firstLaneEffect.effect),
-        });
       }
     }
 

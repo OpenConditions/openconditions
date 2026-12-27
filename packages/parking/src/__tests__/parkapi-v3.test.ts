@@ -516,6 +516,60 @@ describe("parkapi-v3", () => {
     return out;
   };
 
+  test("attached bays credit their own source and original ID without relicensing other readings", () => {
+    const sources = [
+      { id: 12, uid: "city", name: "City", attribution_license: "CC BY 4.0" },
+      { id: 55, name: "Bay operator", attribution_license: "ODbL-1.0" },
+    ];
+    const out = parseParkApiV3(
+      mobidataFeed(),
+      {
+        main: [sitesWith((items) => items.filter((s) => s["id"] === 19776))],
+        sources: [Buffer.from(JSON.stringify(sources))],
+        spots: [
+          spotsWith(([attached, live]) => [
+            { ...live, parking_site_id: 19776 },
+            {
+              ...live,
+              id: 763,
+              parking_site_id: 19776,
+              source_id: undefined,
+              source_uid: "city",
+              original_uid: "B",
+              realtime_status: "UNKNOWN",
+            },
+            { ...attached, parking_site_id: 19776, source_id: 12, original_uid: "C" },
+          ]),
+        ],
+      },
+      parseContext(FETCHED),
+    );
+    expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
+    const city = { publisher: "City", recordId: "66", license: "CC-BY-4.0" };
+    const operator = {
+      publisher: "Bay operator",
+      recordId: "Toräckerstraße_11",
+      license: "ODbL-1.0",
+    };
+    const second = { ...city, recordId: "B" };
+    const third = { ...city, recordId: "C" };
+    const feature = site(out, "19776")!;
+    expect(feature["provenance"]).toMatchObject({ upstream: [city, operator, second, third] });
+    expect(isPublicRecord(feature as unknown as EgressRecord)).toBe(false);
+    expect(out.observations).toMatchObject([
+      { property: "parking.available", provenance: { upstream: [city] } },
+      { property: "parking.status", provenance: { upstream: [city] } },
+      { subject: { componentKey: "spot:762" }, provenance: { upstream: [city, operator] } },
+      { subject: { componentKey: "spot:763" }, provenance: { upstream: [city, second] } },
+    ]);
+    expect(out.observations.map((o) => isPublicRecord(o as unknown as EgressRecord))).toEqual([
+      true,
+      true,
+      false,
+      true,
+    ]);
+  });
+
   test("ParkAPI v3: a bay of a kept site is its space, with its live state", () => {
     drainSkipped(mobidataFeed().id);
     const out = withSpots(

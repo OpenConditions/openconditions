@@ -1,4 +1,4 @@
-import type { FetchFn } from "./catalog/types.js";
+import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
 
 /** Tighten the caller's egress limits for a bulk endpoint, including the streamed body. */
 export function budgetFetch(
@@ -69,5 +69,25 @@ export function budgetFetch(
       controller.abort(error);
       throw error;
     }
+  };
+}
+
+/** Apply the role policy to the actual transport, including certificate-pinned requests. */
+export function endpointFetch(
+  transport: FetchFn,
+  endpoint: FeedEndpoint,
+  retention: CatalogFeed["rawRetention"],
+): FetchFn {
+  const bounded = endpoint.budget ? budgetFetch(transport, endpoint.budget) : transport;
+  if (retention !== "none") return bounded;
+  return async (url, init) => {
+    const headers = new Headers(init?.headers);
+    headers.delete("if-none-match");
+    headers.delete("if-modified-since");
+    const response = await bounded(url, { ...init, headers });
+    // No prior body exists to reconstruct a complete snapshot. Retry once.
+    if (response.status !== 304) return response;
+    init?.signal?.throwIfAborted();
+    return bounded(url, { ...init, headers });
   };
 }

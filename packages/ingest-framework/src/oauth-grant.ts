@@ -167,14 +167,18 @@ export function pastedAuthorization(text: string): { code: string; state?: strin
   return code ? { code, ...(state ? { state } : {}) } : undefined;
 }
 
-/** Whether a stored grant must be refreshed before its access token is used. */
-function needsRefresh(grant: StoredGrant, auth: AuthorizationCodeAuth, now: number): boolean {
-  if (grant.accessToken === null || grant.accessExpiresAt === null) return true;
-  if (grant.accessExpiresAt - ACCESS_MARGIN_MS <= now) return true;
-  // Renewed at half its life however long the access token lasts, so a
-  // refresh token never lapses while its feeds poll.
+/** Access expiry or the refresh token's half-life, whichever comes first. */
+function refreshAt(grant: StoredGrant, auth: AuthorizationCodeAuth): number {
+  if (grant.accessToken === null || grant.accessExpiresAt === null) return -Infinity;
+  const access = grant.accessExpiresAt - ACCESS_MARGIN_MS;
   const ttlMs = (auth.refreshTokenTtlSec ?? 0) * 1000;
-  return ttlMs > 0 && now - grant.refreshIssuedAt >= ttlMs / 2;
+  if (ttlMs <= 0) return access;
+  const renewal = grant.refreshIssuedAt + ttlMs / 2;
+  // A successful refresh need not rotate the token. Keep its actual issue time
+  // without requesting another refresh on every use of the new access token.
+  return grant.updatedAt >= renewal && grant.lastError === null
+    ? access
+    : Math.min(access, renewal);
 }
 
 /** The grant as a token answer leaves it; a provider that does not rotate keeps the refresh token. */
@@ -202,7 +206,7 @@ function granted(answer: TokenAnswer, prior: StoredGrant | undefined, now: numbe
  * nothing to the provider until they do.
  */
 export class OAuthGrants {
-  private readonly memo = new Map<string, { token: string; expiresAt: number }>();
+  private readonly memo = new Map<string, { token: string; refreshAt: number }>();
   private readonly now: () => number;
   private readonly loginHint: (key: string) => string;
 
@@ -228,17 +232,17 @@ export class OAuthGrants {
   async accessToken(grant: GrantRequest): Promise<string> {
     const now = this.now();
     const memo = this.memo.get(grant.key);
-    if (memo && memo.expiresAt - ACCESS_MARGIN_MS > now) return memo.token;
+    if (memo && memo.refreshAt > now) return memo.token;
     const stored = await this.store.read(grant.key);
     if (stored === undefined) throw this.missing(grant.key);
     if (stored.rejectedAt !== null) throw this.refused(grant.key, stored);
-    if (!needsRefresh(stored, grant.auth, now)) return this.remember(grant.key, stored);
+    if (refreshAt(stored, grant.auth) > now) return this.remember(grant, stored);
 
     const outcome = await this.store.locked(grant.key, async (current, write) => {
       if (current === undefined) return { error: this.missing(grant.key) };
       if (current.rejectedAt !== null) return { error: this.refused(grant.key, current) };
       // Another holder refreshed it while this one waited for the lock.
-      if (!needsRefresh(current, grant.auth, this.now())) return { grant: current };
+      if (refreshAt(current, grant.auth) > this.now()) return { grant: current };
       const answer = await tokenRequest(grant, {
         grant_type: "refresh_token",
         refresh_token: current.refreshToken,
@@ -265,12 +269,12 @@ export class OAuthGrants {
       };
     });
     if ("error" in outcome) throw outcome.error;
-    return this.remember(grant.key, outcome.grant);
+    return this.remember(grant, outcome.grant);
   }
 
-  private remember(key: string, grant: StoredGrant): string {
+  private remember({ key, auth }: GrantRequest, grant: StoredGrant): string {
     if (grant.accessToken === null || grant.accessExpiresAt === null) throw this.missing(key);
-    this.memo.set(key, { token: grant.accessToken, expiresAt: grant.accessExpiresAt });
+    this.memo.set(key, { token: grant.accessToken, refreshAt: refreshAt(grant, auth) });
     return grant.accessToken;
   }
 

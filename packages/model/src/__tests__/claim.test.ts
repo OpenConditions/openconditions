@@ -39,6 +39,29 @@ describe("report claims", () => {
     ]);
   });
 
+  it.each(["constructor", "toString", "__proto__"])(
+    "rejects inherited type %s with or without a subtype",
+    (type) => {
+      for (const subtype of [undefined, "overturned"]) {
+        expect(messages(validateClaim(crowdRegistry, accidentClaim({ type, subtype })))).toEqual([
+          `type: "${type}" is not a type of incident`,
+        ]);
+      }
+    },
+  );
+
+  it("requires a location inside a reported geometry collection", () => {
+    const claim = (geometries: unknown[]) =>
+      validateClaim(
+        crowdRegistry,
+        accidentClaim({
+          geometry: { type: "GeometryCollection", geometries },
+        }),
+      );
+    expect(claim([{ type: "Point", coordinates: [8.4, 49] }]).ok).toBe(true);
+    expect(messages(claim([]))).toEqual([expect.stringMatching(/^geometry\.geometries: /)]);
+  });
+
   it("takes the details a kind requires from the claim", () => {
     const jam = accidentClaim({ kind: "congestion", type: "congestion" });
     expect(messages(validateClaim(crowdRegistry, jam))).toEqual([

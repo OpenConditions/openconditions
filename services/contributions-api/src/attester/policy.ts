@@ -142,6 +142,8 @@ export const ATTESTER_POLICY = {
    * token share the relay's own limit instead (see relay.ts).
    */
   enrollRateLimitPerMinute: 10,
+  /** Reputation reads per address, including all users behind a relay. */
+  reporterReadLimitPerMinute: 600,
   /** Additive trustSignal weights (clamped to [0, 1] after summing). */
   trust: {
     base: 0.3,

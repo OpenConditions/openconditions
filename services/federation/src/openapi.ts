@@ -734,7 +734,8 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
         name: "subscriptionId",
         in: "query",
         required: true,
-        description: "Id of an unexpired subscription owned by the authenticated peer.",
+        description:
+          "Id of an unexpired subscription owned by the authenticated peer with a bounded push filter.",
         schema: { type: "string", minLength: 1 },
       },
       {
@@ -767,6 +768,10 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
       "403": PEER_OWNERSHIP_OR_GATE_403,
       "404": {
         description: "Subscription not found, lease expired, or federation disabled",
+        mediaTypes: JSON_MEDIA,
+      },
+      "422": {
+        description: "The subscription filter is invalid or too broad for push",
         mediaTypes: JSON_MEDIA,
       },
     },

@@ -129,7 +129,7 @@ function main() {
   const seen = new Set<string>();
 
   for (const r of rows) {
-    const key = `${r.source}|${r.prim}|${r.sec}|${r.gj.slice(0, 120)}`;
+    const key = JSON.stringify([r.source, r.ver, r.prim, r.sec, r.gj]);
     if (seen.has(key) || !r.gj) continue;
     seen.add(key);
 

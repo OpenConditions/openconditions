@@ -111,7 +111,10 @@ export function claimSchema(registry: Registry): z.ZodType<ReportClaim> {
       kind: enumOrNever(crowdKinds.map((e) => e.code)),
       type: z.string().min(1),
       subtype: z.string().min(1).optional(),
-      geometry: k.Geometry,
+      geometry: k.Geometry.refine(
+        (geometry) => geometry.type !== "GeometryCollection" || geometry.geometries.length > 0,
+        { path: ["geometries"], message: "a reported geometry collection needs a geometry" },
+      ),
       fuzziness: z.enum(FUZZINESS),
       severityLevel: z.number().int().min(1).max(5).optional(),
       effects: z.array(k.Effect).min(1).optional(),
@@ -123,7 +126,8 @@ export function claimSchema(registry: Registry): z.ZodType<ReportClaim> {
     .superRefine((c, ctx) => {
       const entry = registry.kind("situation", c.kind);
       if (entry === undefined) return;
-      const subtypes = entry.types?.[c.type];
+      const subtypes =
+        entry.types && Object.hasOwn(entry.types, c.type) ? entry.types[c.type] : undefined;
       if (subtypes === undefined) {
         ctx.addIssue({
           code: "custom",

@@ -1,8 +1,10 @@
 import { fuzzTimeout, pinnedOrUnavailable, xsdEnumerations } from "@openconditions/conformance";
 import { DATEX2_V3 } from "@openconditions/conformance/standards/datex2-v3";
-import { beforeAll, describe, test } from "vitest";
-import { datexFixture } from "./helpers/charging-feed.js";
+import { beforeAll, describe, expect, test } from "vitest";
+import { catalogFeed, datexFixture, parseContext } from "./helpers/charging-feed.js";
 import { fuzzXml, parseFeed, parseProblems } from "./helpers/fuzz.js";
+import { lithuanianTable } from "./helpers/lithuanian-table.js";
+import { fullAndStatus } from "./helpers/status-only.js";
 
 /**
  * Random DATEX II v3 energy infrastructure publications through the real
@@ -42,15 +44,42 @@ describe("DATEX II v3 energy infrastructure", () => {
     );
   }
 
+  test("a status publication for different sites leaves every reading unplaced", () => {
+    const { full, status } = fullAndStatus(
+      "datex2",
+      catalogFeed("es-dgt-charging"),
+      {
+        main: [datexFixture("si-nap-energy.xml")],
+        status: [datexFixture("lt-energy-status.xml")],
+      },
+      parseContext("2026-10-17T08:00:00Z"),
+    );
+    expect(full.features).toHaveLength(2);
+    expect(full.observations).toEqual([]);
+    expect(status.observations).toEqual([]);
+    expect(status.rejected).toBe(17);
+  });
+
   test(
     "a status publication",
     async ({ skip }) => {
       if (unavailable) skip(unavailable);
-      const main = [datexFixture("si-nap-energy.xml")];
-      await fuzzXml(
-        datexFixture("lt-energy-status.xml").toString("utf8"),
-        { enumerations, within: inTable, runs: 100 },
-        (xml) => parseProblems(parseFeed("es-dgt-charging", { main, status: [Buffer.from(xml)] })),
+      const main = [Buffer.from(lithuanianTable)];
+      const status = datexFixture("lt-energy-status.xml");
+      const baseline = parseFeed("es-dgt-charging", { main, status: [status] });
+      expect(parseProblems(baseline)).toEqual([]);
+      expect(baseline.out.observations).toContainEqual(
+        expect.objectContaining({
+          subject: {
+            kind: "feature",
+            featureId: "oc:feature:es-dgt-charging:EGI-S-258",
+            componentKey: "0",
+          },
+          result: expect.objectContaining({ value: "available" }),
+        }),
+      );
+      await fuzzXml(status.toString("utf8"), { enumerations, within: inTable, runs: 100 }, (xml) =>
+        parseProblems(parseFeed("es-dgt-charging", { main, status: [Buffer.from(xml)] })),
       );
     },
     fuzzTimeout(10_000),

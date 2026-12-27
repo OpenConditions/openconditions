@@ -49,7 +49,7 @@ import type postgres from "postgres";
 import { loadArchive } from "./archive.js";
 import { readBackfill } from "./backfill.js";
 import { registerBackfillRoutes } from "./backfill-routes.js";
-import { resolveFederationSettings } from "./config.js";
+import { type FederationSettings, resolveFederationSettings } from "./config.js";
 import { registerInboxRoutes } from "./inbox-routes.js";
 import { OutboxQueryError, parseOutboxQuery } from "./outbox-query.js";
 import { PeerBook } from "./peer-book.js";
@@ -85,6 +85,8 @@ const JOURNAL_STATUS_PATH = "/status/journal";
 export interface BuildOptions {
   sql: postgres.Sql;
   env?: Record<string, string | undefined>;
+  /** The validated boot snapshot shared with the scheduled jobs. */
+  settings?: FederationSettings;
   logger?: FastifyServerOptions["logger"];
   /** Injectable clock (ISO 8601); defaults to the real clock. */
   now?: () => string;
@@ -110,7 +112,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   const now = options.now ?? (() => new Date().toISOString());
 
   // Throws (failing the boot closed) when enabled with a bad config.
-  const settings = resolveFederationSettings(env);
+  const settings = options.settings ?? resolveFederationSettings(env);
   // Who verified a peer's client certificate: the injected resolver, a
   // TLS-terminating proxy's header, or else this process's own socket.
   const mtlsContextFor =
@@ -320,7 +322,9 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
 
     // Build the fenced page first, then derive the ETag from THIS page's own
     // frontier (highWaterMark) — one consistent snapshot, so the ETag height can
-    // never lag the body it labels. `limit` and the requester's tier are folded
+    // never lag the body it labels. Hash the exact bytes signed below because
+    // age filters can change the page without moving its frontier.
+    // `limit` and the requester's tier are folded
     // into the ETag: a different page size or window is a different
     // representation, not a false 304. The page is the tier-bounded live tail —
     // the SAME composite-cursor primitive as /peer/backfill (shared tier floor);
@@ -338,6 +342,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     });
     warnWithheld(read.withheld);
     const page = wirePage(read);
+    const body = Buffer.from(JSON.stringify(page));
     const etag = outboxEtag(
       page.highWaterMark,
       page.epoch,
@@ -346,6 +351,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       parsed.filter,
       tier,
       archive?.builtAt,
+      body,
     );
 
     if (req.headers["if-none-match"] === etag) {
@@ -366,7 +372,6 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
 
     // The whole body — highWaterMark included — is covered by the signed
     // Content-Digest, which is what makes the high-water mark itself signed.
-    const body = Buffer.from(JSON.stringify(page));
     const signed = await signMessage({
       ...answered,
       headers: { "content-type": FEDERATION_JSON, etag },

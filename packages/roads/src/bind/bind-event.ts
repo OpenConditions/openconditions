@@ -23,6 +23,7 @@ import {
 } from "./geo.js";
 import { nodeKey, SegmentGraph } from "./graph.js";
 import { identityScore, roadIdentity } from "./identity.js";
+import { preferRival } from "./point-direction.js";
 import { scoreCandidate } from "./score.js";
 import { SegmentGrid } from "./segment-grid.js";
 import {
@@ -312,7 +313,7 @@ function failure(
 }
 
 /**
- * A single point: the nearest carriageway wins. A bidirectional way binds both
+ * A point normally selects the nearest carriageway. A bidirectional way binds both
  * of its directions; a rival way leaves the direction unknown and caps
  * confidence, so routing never closes a guessed carriageway.
  */
@@ -327,18 +328,32 @@ function bindPoint(
   const samples = [{ point, candidates }];
   const best = candidates[0];
   if (!best) return failure("unresolved", unmatched(vetoes), 0, samples);
-  const twin = candidates.find(
-    (c) => c.segment.wayId === best.segment.wayId && c.segment.dir !== best.segment.dir,
-  );
+  const twinOf = (s: SpineSegment) =>
+    candidates.find((c) => c.segment.wayId === s.wayId && c.segment.dir !== s.dir);
+  const twin = twinOf(best.segment);
   const rival = candidates.find((c) => isRival(c, best));
   const ambiguity = rival ? rival.score / best.score : 0;
   const directionMode: DirectionMode = twin ? "both" : rival ? "unknown" : "single";
 
-  const segments = [best, ...(twin ? [twin] : [])].map((c) =>
+  const selected =
+    !twin &&
+    rival &&
+    ambiguity >= LIKELY_MAX_AMBIGUITY &&
+    !twinOf(rival.segment) &&
+    preferRival(point, input, best, rival)
+      ? rival
+      : best;
+  const segments = [selected, ...(twin ? [twin] : [])].map((c) =>
     span(c.segment, c.fraction, c.fraction),
   );
   const confidence = confidenceOf(
-    { coverage: 1, meanOffsetM: best.offsetM, identity: best.identity, directionMode, ambiguity },
+    {
+      coverage: 1,
+      meanOffsetM: selected.offsetM,
+      identity: selected.identity,
+      directionMode,
+      ambiguity,
+    },
     maxOffsetM,
   );
 
@@ -349,7 +364,13 @@ function bindPoint(
     candidateCount: candidates.length,
     alternativeConfidence: rival ? ambiguity * confidence : null,
     segments,
-    debug: { samples, pathScore: best.score, coverage: 1, meanOffsetM: best.offsetM, ambiguity },
+    debug: {
+      samples,
+      pathScore: selected.score,
+      coverage: 1,
+      meanOffsetM: selected.offsetM,
+      ambiguity,
+    },
   };
 }
 

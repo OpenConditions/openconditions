@@ -82,7 +82,7 @@ export async function crossValidateAgainstFeeds(
   const match = feeds.find((feed) => situationsAgree(registry, agreeing(target), agreeing(feed)));
   if (match === undefined) return null;
 
-  await resolve(
+  const result = await resolve(
     sql,
     registry,
     situationId,
@@ -97,5 +97,6 @@ export async function crossValidateAgainstFeeds(
     },
     now,
   );
-  return match.id;
+  // A dispute can reach the crowd lock before this match.
+  return result?.routingEligible ? match.id : null;
 }

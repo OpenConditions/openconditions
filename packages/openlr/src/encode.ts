@@ -196,6 +196,13 @@ export interface OpenLrLineInput {
   negativeOffset?: number;
 }
 
+// Binary v3 stores each delta in signed 16-bit units of 10⁻⁵ degrees.
+// Match the writer's rounding before it silently truncates larger values.
+function fitsRelativeCoordinate(delta: number): boolean {
+  const units = Math.round(delta * 100_000);
+  return units >= -32768 && units <= 32767;
+}
+
 /**
  * The physical layer: a line location's LRPs and offsets as OpenLR binary
  * version 3, base64-encoded. Coordinates, bearing sectors, DNP intervals and
@@ -212,6 +219,16 @@ export function encodeOpenLrBinary(location: OpenLrLineInput): string {
     const isLast = i === points.length - 1;
     if (!isLast && p.lfrcnp === null) {
       throw new Error(`OpenLR LRP ${i + 1} needs the lowest FRC to the next point`);
+    }
+    const previous = points[i - 1];
+    if (
+      previous &&
+      (!fitsRelativeCoordinate(p.longitude - previous.longitude) ||
+        !fitsRelativeCoordinate(p.latitude - previous.latitude))
+    ) {
+      throw new RangeError(
+        `OpenLR LRP ${i + 1} relative coordinates exceed the signed 16-bit range`,
+      );
     }
     return LocationReferencePoint.fromValues(
       i + 1,

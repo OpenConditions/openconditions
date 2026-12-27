@@ -19,6 +19,7 @@ import { createTestDatabase, type TestDatabase } from "@openconditions/test-data
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createRoleState, runSource } from "../pipeline/run.js";
+import { clearPriceReceipts } from "./helpers/price-receipts.js";
 
 const FORMAT = "station-items";
 
@@ -361,7 +362,7 @@ describe("each keep and held payload age", () => {
       const down = new Set<string>();
       const h = offices("walk-kept", down, true);
       expect((await h.tick(0)).error).toBeUndefined();
-      await sql`UPDATE conditions.observation_latest SET contributor_receipt_id=NULL WHERE source_id=${h.feed.id}`;
+      const expectLegacy = await clearPriceReceipts(sql, h.feed.id);
 
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       try {
@@ -372,9 +373,7 @@ describe("each keep and held payload age", () => {
         expect(result.outcome).not.toBe("partial");
         expect(h.requested).toContain(`${root}CWUL/`);
         expect(await h.liveFeatures()).toEqual(["a", "b"]);
-        const [held] =
-          await sql`SELECT count(*)::int AS known FROM conditions.observation_latest WHERE source_id=${h.feed.id} AND contributor_receipt_id IS NOT NULL`;
-        expect(held!.known, "walk stand-ins cannot upgrade historical receipt pointers").toBe(0);
+        await expectLegacy();
       } finally {
         warn.mockRestore();
       }
@@ -405,16 +404,14 @@ describe("each keep and held payload age", () => {
 
     expect((await h.tick(0)).error).toBeUndefined();
     expect(details()).toHaveLength(2);
-    await sql`UPDATE conditions.observation_latest SET contributor_receipt_id=NULL WHERE source_id=${h.feed.id}`;
+    const expectLegacy = await clearPriceReceipts(sql, h.feed.id);
 
     h.requested.length = 0;
     const second = await h.tick(40_000);
     expect(second.error).toBeUndefined();
     expect(h.requested).toEqual(["https://example.test/each-keep/sites.json"]);
     expect(await h.liveFeatures()).toEqual(["a", "b"]);
-    const [held] =
-      await sql`SELECT count(*)::int AS known FROM conditions.observation_latest WHERE source_id=${h.feed.id} AND contributor_receipt_id IS NOT NULL`;
-    expect(held!.known, "keepSec cache replay cannot upgrade historical receipts").toBe(0);
+    await expectLegacy();
 
     ids = ["b"];
     h.requested.length = 0;

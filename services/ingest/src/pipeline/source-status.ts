@@ -1,4 +1,4 @@
-import { redactSecrets, redactUrl } from "@openconditions/ingest-framework";
+import { redactSecrets, redactUrl, type SkipCounts } from "@openconditions/ingest-framework";
 import { clearShrink, journalSourceLiveness } from "@openconditions/storage";
 import type postgres from "postgres";
 import { inScope, type SourceScope } from "../ingest-role.js";
@@ -32,6 +32,7 @@ export interface SourceStatusUpdate {
   /** False when transport validation cannot renew publisher freshness. Legacy polls default to true. */
   publicationFresh?: boolean;
   publication?: PublicationFacts;
+  skipped?: SkipCounts;
   durationMs?: number;
   error?: string;
   partitions?: { succeeded: number; failed: number; total: number };
@@ -93,6 +94,7 @@ export interface SourceOperationalStatus {
   lastUpdated?: number;
   lastDeleted?: number;
   lastRejected?: number;
+  lastSkipped?: SkipCounts;
   lastDurationMs?: number;
   consecutiveFailures: number;
   lastError?: string;
@@ -146,6 +148,8 @@ export async function upsertSourceStatus(
   const error = sanitizeError(update.error);
   const durationMs = update.durationMs == null ? null : Math.max(0, Math.round(update.durationMs));
   const p = update.partitions;
+  const skipped =
+    update.skipped && Object.keys(update.skipped).length > 0 ? sql.json(update.skipped) : null;
 
   const hashes = update.payloadHashes ? [...update.payloadHashes] : null;
   if (update.attemptId !== undefined) {
@@ -184,7 +188,7 @@ export async function upsertSourceStatus(
       source, last_attempt_at, last_success_at, last_network_success_at,
       freshness_deadline, last_publication_at, publication_revision, last_outcome,
       freshness_window_sec, last_row_count, active_event_count,
-      last_inserted, last_updated, last_deleted, last_rejected, last_duration_ms,
+      last_inserted, last_updated, last_deleted, last_rejected, last_skipped, last_duration_ms,
       consecutive_failures, last_error, last_error_at, updated_at
     ) VALUES (
       ${sourceId}, ${attemptedAt}, ${fresh ? attemptedAt : null},
@@ -194,7 +198,7 @@ export async function upsertSourceStatus(
       ${update.freshnessWindowSec}, ${publication?.rowCount ?? publication?.activeEvents ?? null},
       ${publication?.activeEvents ?? null}, ${publication?.inserted ?? null},
       ${publication?.updated ?? null}, ${publication?.deleted ?? null},
-      ${publication?.rejected ?? null}, ${durationMs}, ${outcome === "failed" ? 1 : 0},
+      ${publication?.rejected ?? null}, ${skipped}, ${durationMs}, ${outcome === "failed" ? 1 : 0},
       ${error ?? null}, ${error ? attemptedAt : null}, now()
     )
     ON CONFLICT (source) DO UPDATE SET
@@ -246,6 +250,11 @@ export async function upsertSourceStatus(
       last_rejected = CASE WHEN excluded.last_publication_at IS NOT NULL
         AND (conditions.source_status.last_publication_at IS NULL OR excluded.last_publication_at >= conditions.source_status.last_publication_at)
         THEN excluded.last_rejected ELSE conditions.source_status.last_rejected END,
+      last_skipped = CASE WHEN excluded.last_network_success_at IS NOT NULL
+        AND excluded.last_outcome IN ('changed', 'complete_empty', 'validated_unchanged', 'partial')
+        AND (conditions.source_status.last_network_success_at IS NULL
+          OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
+        THEN excluded.last_skipped ELSE conditions.source_status.last_skipped END,
       consecutive_failures = CASE
         WHEN excluded.last_attempt_at < conditions.source_status.last_attempt_at THEN conditions.source_status.consecutive_failures
         WHEN excluded.last_outcome = 'failed' THEN conditions.source_status.consecutive_failures + 1
@@ -334,6 +343,7 @@ export async function readSourceOperationalStatus(
       last_updated: number | null;
       last_deleted: number | null;
       last_rejected: number | null;
+      last_skipped: SkipCounts | null;
       last_duration_ms: number | null;
       consecutive_failures: number;
       last_error: string | null;
@@ -342,7 +352,7 @@ export async function readSourceOperationalStatus(
   >`
     SELECT source, last_attempt_at, last_network_success_at, freshness_deadline,
       last_publication_at, publication_revision, last_outcome, active_event_count,
-      last_inserted, last_updated, last_deleted, last_rejected, last_duration_ms,
+      last_inserted, last_updated, last_deleted, last_rejected, last_skipped, last_duration_ms,
       consecutive_failures, last_error, last_error_at FROM conditions.source_status
   `;
   return new Map(
@@ -365,6 +375,7 @@ export async function readSourceOperationalStatus(
         ...(row.last_updated != null ? { lastUpdated: row.last_updated } : {}),
         ...(row.last_deleted != null ? { lastDeleted: row.last_deleted } : {}),
         ...(row.last_rejected != null ? { lastRejected: row.last_rejected } : {}),
+        ...(row.last_skipped ? { lastSkipped: row.last_skipped } : {}),
         ...(row.last_duration_ms != null ? { lastDurationMs: row.last_duration_ms } : {}),
         consecutiveFailures: row.consecutive_failures,
         ...(row.last_error ? { lastError: row.last_error } : {}),

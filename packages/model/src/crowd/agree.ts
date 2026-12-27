@@ -76,13 +76,16 @@ export function distanceToGeometryMetres(point: Position, geometry: unknown): nu
   const [lon0, lat0] = point;
   const kx = Math.cos(lat0 * RAD) * EARTH_RADIUS_M * RAD;
   const ky = EARTH_RADIUS_M * RAD;
-  const project = (ring: readonly Position[]): Position[] =>
-    ring.map(([lon, lat]) => {
-      let d = lon - lon0;
-      if (d > 180) d -= 360;
-      if (d < -180) d += 360;
-      return [d * kx, (lat - lat0) * ky];
+  const project = (ring: readonly Position[]): Position[] => {
+    // Unwrap each edge from the preceding vertex. Wrapping both endpoints
+    // around the reporter can draw the opposite meridian through the origin.
+    let previous = 0;
+    return ring.map(([lon, lat]) => {
+      const d = lon - lon0;
+      previous = d - 360 * Math.round((d - previous) / 360);
+      return [previous * kx, (lat - lat0) * ky];
     });
+  };
   const { lines, polygons } = partsOf(geometry);
   let best = Infinity;
   const measure = (ring: Position[]) => {

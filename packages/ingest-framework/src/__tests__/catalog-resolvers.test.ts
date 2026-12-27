@@ -173,11 +173,11 @@ describe("materializeCatalogChildren", () => {
   });
 
   it("refuses an approved child whose rights do not admit it", () => {
-    const unreviewed = child("kansas", true, { license: "NOASSERTION", terms: { note: "?" } });
+    const unreviewed = child("kansas", true, { license: "NOASSERTION" });
     expect(() => materializeCatalogChildren([parent], [domainWith([unreviewed])])).toThrow(
       /us-wzdx-kansas-events lacks affirmative admission evidence/,
     );
-    const notSelected = child("kansas", false, { license: "CC0-1.0", terms: undefined });
+    const notSelected = child("kansas", true, { selectionState: "discovered" });
     expect(() => materializeCatalogChildren([parent], [domainWith([notSelected])])).toThrow(
       /admission evidence/,
     );

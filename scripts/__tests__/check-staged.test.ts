@@ -157,11 +157,12 @@ describe("staged checker command", () => {
   it("rejects unformatted staged JSON and YAML and accepts their formatted replacements", () => {
     const { root, scratch } = fixture();
     stage(root, "data.json", '{"a":1}\n');
-    stage(root, "data.yml", "a:    1\n");
-    const bad = run(root, scratch);
-    expect(bad.status).toBe(1);
-    unchanged(root, bad.index);
+    const json = run(root, scratch);
+    expect(json.status).toBe(1);
+    expect(json.output).toContain("data.json");
+    unchanged(root, json.index);
     stage(root, "data.json", '{ "a": 1 }\n');
+    stage(root, "data.yml", "a:    1\n");
     const yaml = run(root, scratch);
     expect(yaml.status).toBe(1);
     expect(yaml.output).toContain("data.yml");
@@ -220,6 +221,7 @@ describe("staged checker command", () => {
       env: { ...process.env, GIT_INDEX_FILE: alternate, TMPDIR: scratch },
     });
     expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("Checked 1 staged file(s)");
     expect(readFileSync(alternate)).toEqual(before);
     expect(readFileSync(join(root, ".git/index"))).toEqual(actual);
     expect(readdirSync(scratch)).toEqual([]);

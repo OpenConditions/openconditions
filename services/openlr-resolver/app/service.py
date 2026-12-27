@@ -57,6 +57,8 @@ def health() -> dict[str, str]:
 def resolve(request: ResolveRequest) -> ResolveResponse:
     # Validate the request shape before touching the (database-backed) reader,
     # so a malformed body is a 400 rather than a connection error.
+    if request.location is not None and request.openlr is not None:
+        raise HTTPException(status_code=400, detail="Provide only one of 'location' or 'openlr'")
     if request.location is not None:
         reference = location_to_reference(request.location)
     elif request.openlr is not None:

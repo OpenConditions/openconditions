@@ -100,6 +100,9 @@ export function snapshotFingerprint(event: SnapshotEvent): string {
   const e = event as SnapshotEvent & Record<string, unknown>;
   return canonicalSnapshotValue({
     id: e.id,
+    situation: event.situation ?? null,
+    situationId: event.situationId ?? null,
+    relatedIds: event.relatedIds ?? null,
     type: e["type"] ?? null,
     subtype: e["subtype"] ?? null,
     category: e["category"] ?? null,
@@ -123,8 +126,13 @@ export function snapshotFingerprint(event: SnapshotEvent): string {
     validFrom: e["validFrom"] ?? null,
     validTo: e["validTo"] ?? null,
     schedule: e["schedule"] ?? null,
+    scheduleExceptions: event.scheduleExceptions ?? null,
     externalRefs: e["externalRefs"] ?? null,
-    dataUpdatedAt: e["dataUpdatedAt"] ?? null,
+    // CARS falls back to retrieval time when the publisher states no update.
+    dataUpdatedAt:
+      event.sourceFormat === "cars"
+        ? (event.situation?.sourceUpdatedAt ?? null)
+        : (event.dataUpdatedAt ?? null),
   });
 }
 

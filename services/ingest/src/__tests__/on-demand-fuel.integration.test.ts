@@ -103,7 +103,7 @@ const read = async (operator: boolean) => {
 };
 
 describe("on-demand fuel read-through", () => {
-  test("an on-demand fuel read fetches Tankerkönig and OSM cells and returns linked canonical stations", async () => {
+  test("links Tankerkönig and OSM stations, hides restricted cells and limits a second search", async () => {
     const body = await read(true);
 
     expect(body.coverage).toEqual({
@@ -158,20 +158,17 @@ describe("on-demand fuel read-through", () => {
       (r) => r["property"] === "fuel.product_available",
     );
     expect(available.length).toBeGreaterThan(0);
-  });
-
-  test("the same read without the token returns no restricted fuel source", async () => {
-    const before = asked.length;
-    const body = await read(false);
+    const warmed = asked.length;
+    expect((await read(true)).records).toHaveLength(1);
+    expect(asked).toHaveLength(warmed);
+    const publicBody = await read(false);
     // The cells are fresh: nothing is fetched again.
-    expect(asked).toHaveLength(before);
-    expect(body.records).toEqual([]);
-    expect(JSON.stringify({ records: body.records, latest: body.latest })).not.toMatch(
+    expect(asked).toHaveLength(warmed);
+    expect(publicBody.records).toEqual([]);
+    expect(JSON.stringify({ records: publicBody.records, latest: publicBody.latest })).not.toMatch(
       /tankerkoenig|osm-fuel/,
     );
-  });
 
-  test("a public read fetches no restricted source, even one it names; the operator's does", async () => {
     // Cells no read has fetched yet.
     const elsewhere = "/features?bbox=13.71,52.71,13.72,52.72&kind=fuel_station";
     const get = async (url: string, operator: boolean) => {

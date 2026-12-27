@@ -98,6 +98,8 @@ export const feedAuthSchema = z.discriminatedUnion("kind", [
 /** The capturing groups of a pattern, or undefined when it is no regular expression. */
 function patternGroups(pattern: string): number | undefined {
   try {
+    // Check the raw expression first so a trailing escape cannot consume the added pipe.
+    new RegExp(pattern);
     // An alternative that matches the empty string reports every group.
     return (new RegExp(`${pattern}|`).exec("")?.length ?? 1) - 1;
   } catch {
@@ -554,7 +556,7 @@ export const feedBaseShape = {
     .optional(),
   onDemand: z
     .object({
-      cellDeg: z.number().positive().max(1),
+      cellDeg: z.number().min(1e-9).max(1),
       ttlSec: z.number().int().positive(),
       maxCellsPerRead: z.number().int().min(1).max(64),
       probe: z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)]),

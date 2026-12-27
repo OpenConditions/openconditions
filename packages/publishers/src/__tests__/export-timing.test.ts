@@ -2,7 +2,8 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { XMLParser } from "fast-xml-parser";
 import { describe, expect, it } from "vitest";
 import type { ExportDiagnostic } from "../export-diagnostics.js";
-import { datexRecordsOf } from "../situation-datex.js";
+import { datexRecordsOf, situationsToDatex } from "../situation-datex.js";
+import { effectStatesAt, nextEffectTransition } from "../situation-geojson.js";
 import { situationsToTraff } from "../situation-traff.js";
 
 type Rec = Record<string, unknown>;
@@ -37,6 +38,40 @@ const parser = new XMLParser({
   isArray: (name) => name === "message" || name === "event",
 });
 const messages = (s: Rec) => parser.parse(situationsToTraff(registry, [s], at)).feed.message ?? [];
+
+it("evaluates inherited phase validity and explicit overrides for GeoJSON transitions", () => {
+  const phaseStart = "2026-10-24T10:00:15Z";
+  const s = situation({
+    effects: [],
+    details: {
+      phases: [
+        {
+          validity: { ...parent, start: phaseStart },
+          effects: [effect(), effect({ id: "override", validity: parent })],
+        },
+      ],
+    },
+  });
+  expect(effectStatesAt(s, at)).toEqual({
+    closure: { state: "scheduled", nextTransitionAt: phaseStart },
+    override: { state: "active", nextTransitionAt: "2026-10-27T00:00:00.000Z" },
+  });
+  expect(nextEffectTransition([s], at)).toBe(phaseStart);
+});
+
+it("chooses the earliest transition by instant and retains its offset", () => {
+  const scheduled = (start: string) => situation({ validity: { ...parent, start } });
+  const early = "2026-10-24T12:00:15+02:00";
+  const later = "2026-10-24T10:00:45Z";
+  expect(nextEffectTransition([scheduled(later), scheduled(early)], at)).toBe(early);
+  expect(
+    nextEffectTransition(
+      [scheduled("2026-10-24T10:00:15.500Z"), scheduled("2026-10-24T10:00:15Z")],
+      at,
+    ),
+  ).toBe("2026-10-24T10:00:15Z");
+  expect(nextEffectTransition([situation({ effects: [] })], at)).toBeNull();
+});
 
 it("gives a future same-place closure its own exact interval without a broad nature closure", () => {
   const out = messages(situation({ effects: [effect({ validity: window })] }));
@@ -79,9 +114,9 @@ it("keeps same-interval conflicts withheld after splitting and uses order-indepe
   for (const effects of [speeds, [...speeds].reverse()])
     expect(messages(situation({ kind: "no_mapping", type: "no_mapping", effects }))).toEqual([]);
   const compatible = [effect({ id: "b", validity: window }), effect({ id: "a", validity: window })];
-  expect(messages(situation({ effects: compatible }))).toEqual(
-    messages(situation({ effects: [...compatible].reverse() })),
-  );
+  const grouped = messages(situation({ effects: compatible }));
+  expect(grouped).toMatchObject([{ "@_id": "timing#a" }]);
+  expect(grouped).toEqual(messages(situation({ effects: [...compatible].reverse() })));
 });
 it.each(["traff", "datex"] as const)(
   "does not resurrect an ended matching nature in %s",
@@ -92,6 +127,161 @@ it.each(["traff", "datex"] as const)(
     expect(format === "traff" ? messages(s) : datexRecordsOf(s, at)).toEqual([]);
   },
 );
+
+const berlin = { geometry: { type: "Point", coordinates: [13.4, 52.5] } };
+const weekly = { repeatFrequency: "P1W", byDay: ["MO"], scheduleTimezone: "Europe/Berlin" };
+const timed = { ...weekly, startTime: "08:00", endTime: "12:00", duration: "PT4H" };
+
+it.each([
+  { ...timed, startTime: "25:61", endTime: "29:61" },
+  { ...timed, startTime: "08:00:60" },
+  { ...timed, endTime: "12:00:99" },
+  { ...weekly, endDate: "2026-99-99" },
+  { ...weekly, endDate: "2026-02-29" },
+  { ...weekly, startDate: "2026-04-31" },
+  { ...weekly, endDate: "9999-12-31" },
+])("withholds invalid DATEX periods without aborting a batch (%j)", (period) => {
+  const invalid = situation({
+    id: "invalid",
+    location: berlin,
+    validity: { ...parent, periods: [period] },
+  });
+  const diagnostics: ExportDiagnostic[] = [];
+  expect(datexRecordsOf(invalid, at, (d) => diagnostics.push(d))).toEqual([]);
+  expect(diagnostics).toContainEqual(
+    expect.objectContaining({ code: "unsupported_timing", path: "/validity/periods" }),
+  );
+  const xml = situationsToDatex([invalid, situation()], at);
+  expect(xml).not.toContain('id="invalid"');
+  expect(xml).toContain('id="timing"');
+});
+
+it("ends an all-day weekly DATEX period after its inclusive last local date", () => {
+  const validity = { ...parent, periods: [{ ...weekly, endDate: "2026-10-26" }] };
+  expect(datexRecordsOf(situation({ location: berlin, validity }), at)).toMatchObject([
+    {
+      "sit:validity": {
+        "com:validityTimeSpecification": {
+          "com:validPeriod": [{ "com:endOfPeriod": "2026-10-26T23:00:00.000Z" }],
+        },
+      },
+    },
+  ]);
+});
+
+it("checks inherited recurrence only where the effect uses it", () => {
+  const validity = { ...parent, periods: [timed] };
+  const speed = effect({
+    kind: "speed_limit",
+    id: "speed",
+    limit: { value: 40, unit: "km/h" },
+    location: { geometry: { type: "Point", coordinates: [-0.1, 51.5] } },
+  });
+  const phased = (phase: Rec) =>
+    situation({
+      validity,
+      location: berlin,
+      details: { phases: [{ ...phase, effects: [speed] }] },
+    });
+  expect(datexRecordsOf(phased({}), at)).toEqual([]);
+  expect(datexRecordsOf(phased({ validity }), at)).toEqual([]);
+  const records = datexRecordsOf(phased({ validity: parent }), at);
+  expect(records).toHaveLength(2);
+  expect(JSON.stringify(records[0])).toContain("com:validPeriod");
+  expect(JSON.stringify(records[1])).not.toContain("com:validPeriod");
+});
+
+it("retains a redundant start-only period on a delay only when the overall bound covers it", () => {
+  const validity = { status: "active", start: "2026-10-24T10:00:00.123Z" };
+  const project = (startTime: string) => {
+    const period = {
+      startDate: "2026-10-24",
+      startTime,
+      scheduleTimezone: "Europe/Berlin",
+      repeatFrequency: "P1D",
+      duration: "PT25H",
+    };
+    const delay = effect({
+      kind: "delay",
+      id: "delay",
+      delay: { value: 300, unit: "s" },
+      validity: { ...validity, periods: [period] },
+    });
+    return datexRecordsOf(
+      situation({ location: berlin, validity, effects: [effect(), delay] }),
+      at,
+    );
+  };
+  expect(JSON.stringify(project("12:00:00"))).toContain('"sit:delayTimeValue":300');
+  expect(JSON.stringify(project("12:00:01"))).not.toContain("sit:delayTimeValue");
+});
+
+it.each(["periods", "exceptions"])("attaches a delay only when DATEX %s match", (field) => {
+  const validity = { ...parent, [field]: [timed] };
+  const delay = effect({ id: "delay", kind: "delay", delay: { value: 300, unit: "s" }, validity });
+  const diagnostics: ExportDiagnostic[] = [];
+  const base = { location: berlin, effects: [effect(), delay] };
+  const mismatch = datexRecordsOf(situation(base), at, (d) => diagnostics.push(d));
+  expect(mismatch).toHaveLength(1);
+  expect(JSON.stringify(mismatch)).not.toContain("sit:delayTimeValue");
+  expect(diagnostics).toContainEqual(
+    expect.objectContaining({
+      code: "field_not_exported",
+      effectId: "delay",
+      path: "/effects/1/delay",
+    }),
+  );
+  const matching = {
+    ...parent,
+    start: "2026-10-24T02:00:00+02:00",
+    [field]: [{ duration: "PT4H", ...weekly, startTime: "08:00", endTime: "12:00" }],
+  };
+  expect(datexRecordsOf(situation({ ...base, validity: matching }), at)).toMatchObject([
+    { "sit:impact": { "sit:delays": { "sit:delayTimeValue": 300 } } },
+  ]);
+});
+
+it.each(["sidewalk", "cycleway", "facility", "rest_area", "junction"])(
+  "does not widen a %s closure through the effect or its classification",
+  (scope) => {
+    const s = situation({ effects: [effect({ scope })] });
+    expect(datexRecordsOf(s, at)).toEqual([]);
+    expect(messages(s)).toEqual([]);
+  },
+);
+
+it.each([
+  "all_lanes_open_shift_left",
+  "all_lanes_open_shift_right",
+  "flagging",
+  "alternating_one_way",
+  "temporary_traffic_signal",
+  "unknown",
+])("reports %s lane management without claiming a lane is closed", (vehicleImpact) => {
+  const s = situation({
+    subtype: "lane",
+    effects: [effect({ kind: "lane_restriction", vehicleImpact })],
+  });
+  expect(datexRecordsOf(s, at)).toMatchObject([
+    { "sit:roadOrCarriagewayOrLaneManagementType": "other" },
+  ]);
+  expect(messages(s)).toMatchObject([
+    { events: { event: [{ "@_type": "RESTRICTION_RESTRICTIONS" }] } },
+  ]);
+});
+
+it("keeps literal TraFF IDs apart from split IDs across polls and XML whitespace normalization", () => {
+  const base = situation({ id: "X", effects: [effect(), effect({ id: "b", validity: window })] });
+  const raw = ["X#b", "X%23b", "X\tb", "X b"].map((id) => situation({ id }));
+  const ids = (batch: Rec[]) =>
+    parser.parse(situationsToTraff(registry, batch, at)).feed.message.map((m: Rec) => m["@_id"]);
+  expect(ids([base])).toEqual(["X", "X#b"]);
+  expect(ids(raw)).toEqual(["X%23b", "X%2523b", "X%09b", "X b"]);
+  expect(ids([base, ...raw])).toEqual(["X", "X#b", "X%23b", "X%2523b", "X%09b", "X b"]);
+  expect(
+    ids([situation({ id: "X#b", effects: [effect({ id: "c#d", validity: window })] })]),
+  ).toEqual(["X%23b#c%23d"]);
+});
 
 const schedules = [
   { scheduleTimezone: "Europe/Berlin", startTime: "20:00", duration: "PT9H", byDay: ["SA", "SU"] },

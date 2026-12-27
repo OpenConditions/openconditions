@@ -79,8 +79,17 @@ describe("fromDigitraffic", () => {
     expect(fromDigitraffic(fixture("digitraffic-locations.json"))).toEqual(locations);
   });
 
-  test("features without an id or coordinates are rejected", () => {
-    expect(() => fromDigitraffic([{ type: "Feature", properties: {} }])).toThrow();
+  test("a feature with coordinates but no id is malformed", () => {
+    const geometry = { type: "Point", coordinates: [25, 60] };
+    expect(() => fromDigitraffic([{ type: "Feature", properties: {}, geometry }])).toThrow(
+      expect.objectContaining({ reason: "malformed" }),
+    );
+  });
+
+  test("a feature with an id but no coordinates has no geometry", () => {
+    expect(() => fromDigitraffic([{ type: "Feature", properties: { id: "1" } }])).toThrow(
+      expect.objectContaining({ reason: "no_geometry" }),
+    );
   });
 });
 

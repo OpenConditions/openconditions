@@ -1,3 +1,4 @@
+import { Schedule } from "@openconditions/model";
 import { z } from "zod";
 import {
   RESTRICTION_TEXT_LIMIT,
@@ -66,8 +67,11 @@ export function boundRestrictionIssue(issue: RestrictionIssue): RestrictionIssue
   const clip = (value: unknown, depth = 0): unknown => {
     if (typeof value === "string") {
       if (value.length <= RESTRICTION_TEXT_LIMIT) return value;
+      // Only inspect a bounded prefix, even for arbitrarily large source strings.
+      const points = [...value.slice(0, 2 * RESTRICTION_TEXT_LIMIT + 1)];
+      if (points.length <= RESTRICTION_TEXT_LIMIT) return value;
       truncated = true;
-      return `${value.slice(0, RESTRICTION_TEXT_LIMIT - 1)}…`;
+      return `${points.slice(0, RESTRICTION_TEXT_LIMIT - 1).join("")}…`;
     }
     if (value === null || typeof value === "boolean") return value;
     if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -139,7 +143,7 @@ const httpUrl = z
   .string()
   .refine((v) => /^https?:\/\/\S+$/i.test(v), { message: "expected an http(s) URL" });
 
-const scheduleSchema = z.object({
+const workingHoursSchema = z.object({
   repeatFrequency: z.string().optional(),
   repeatCount: z.number().int().nonnegative().optional(),
   startDate: z.string().optional(),
@@ -207,10 +211,10 @@ const factBaseShape = {
   }),
   validFrom: instantSchema.nullable(),
   validTo: instantSchema.nullable(),
-  schedule: z.array(scheduleSchema).optional(),
+  schedule: z.array(Schedule).optional(),
   sourceTokens: tokensSchema,
   context: z.object({
-    workingHours: z.array(scheduleSchema).optional(),
+    workingHours: z.array(workingHoursSchema).optional(),
     restrictionsLiftable: z.boolean().nullable(),
     compliance: z.enum(["mandatory", "advisory", "unknown"]),
     operatorActionStatus: z.string().nullable(),

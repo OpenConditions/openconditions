@@ -63,7 +63,9 @@ function instantMs(value: unknown): number | undefined {
   const s = text(value);
   if (s === undefined || !INSTANT.test(s)) return undefined;
   const ms = Date.parse(s);
-  return Number.isNaN(ms) ? undefined : ms;
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 19) === s.slice(0, 19)
+    ? ms
+    : undefined;
 }
 
 interface Dated {

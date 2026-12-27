@@ -81,7 +81,14 @@ async function buildApp() {
   const app = Fastify({ logger: false });
   registerSubscriptionRoutes(app, {
     sql: {} as postgres.Sql,
-    peers: new PeerBook([]),
+    peers: new PeerBook([
+      {
+        instanceId: "peer-a",
+        actorUrl: "https://peer-a.example/actor",
+        trustTier: 0,
+        pinnedKeys: ["test-key"],
+      },
+    ]),
     baseUrl: "https://me.example.org",
     nonceStore: new InMemoryNonceStore(),
     now: () => "2026-07-13T00:00:00.000Z",
@@ -100,7 +107,11 @@ describe("GET /peer/stream disconnect lifecycle", () => {
   });
 
   it("closes streamScheduler and schedules no timers if the client disconnects during the initial poll", async () => {
-    mockAuthenticatePeerRequest.mockResolvedValue({ ok: true, peerId: "peer-a" });
+    mockAuthenticatePeerRequest.mockResolvedValue({
+      ok: true,
+      peerId: "peer-a",
+      keyId: "test-key",
+    });
     mockIsPeerBlocked.mockResolvedValue(false);
     mockGetSubscription.mockResolvedValue(SUBSCRIPTION);
     mockReadCursorStanding.mockResolvedValue({
@@ -185,7 +196,11 @@ describe("GET /peer/stream disconnect lifecycle", () => {
   });
 
   it("closes streamScheduler cleanly when the client disconnects after timers have started", async () => {
-    mockAuthenticatePeerRequest.mockResolvedValue({ ok: true, peerId: "peer-a" });
+    mockAuthenticatePeerRequest.mockResolvedValue({
+      ok: true,
+      peerId: "peer-a",
+      keyId: "test-key",
+    });
     mockIsPeerBlocked.mockResolvedValue(false);
     mockGetSubscription.mockResolvedValue(SUBSCRIPTION);
     mockReadCursorStanding.mockResolvedValue({

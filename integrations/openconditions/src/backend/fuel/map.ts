@@ -15,6 +15,7 @@ import {
   keyPrefixesOf,
   type LatestReading,
   list,
+  moneyAmount,
   NO_SOURCES,
   newestReading,
   osmOpeningHoursOf,
@@ -34,9 +35,9 @@ const WIKIDATA_ITEM = /^Q[1-9][0-9]*$/;
 
 function priceOf(reading: LatestReading | undefined): FuelProduct["price"] | undefined {
   const result = rec(reading?.result);
-  const amount = Number(result["amount"]);
+  const amount = moneyAmount(result);
   const currency = str(result["currency"]);
-  if (result["type"] !== "money" || !Number.isFinite(amount) || !currency) return undefined;
+  if (result["type"] !== "money" || amount === undefined || !currency) return undefined;
   return { amount, currency };
 }
 

@@ -127,6 +127,46 @@ describe("cars-cctv", () => {
     expect(parse().rejected).toBe(1);
   });
 
+  test.each(["broken", "ftp://example.org/still.jpg"])(
+    "rejects unusable media %s even without a host list",
+    (media) => {
+      const feed = nyFeed();
+      delete feed.cameras;
+      const xml = fixture("us-ny-511-cctv.xml")
+        .toString()
+        .replace(/https:\/\/nyctmc\.org\/[^<]+/, media);
+      const out = camerasDomain.formats["cars-cctv"]!.parse(
+        feed,
+        { main: [Buffer.from(xml)] },
+        parseContext(FETCHED),
+      );
+      expect(out.features).toHaveLength(2);
+      expect(out.observations).toHaveLength(2);
+      expect(out.rejected).toBe(1);
+    },
+  );
+
+  test("an off-host still needs a usable stream to admit its camera", () => {
+    const withVideo = (video: string) => {
+      const xml = fixture("us-ny-511-cctv.xml")
+        .toString()
+        .replace(
+          "<device-id>90003</device-id>",
+          `<device-id>90003</device-id><video-url>${video}</video-url>`,
+        );
+      return camerasDomain.formats["cars-cctv"]!.parse(
+        nyFeed(),
+        { main: [Buffer.from(xml)] },
+        parseContext(FETCHED),
+      );
+    };
+    expect(withVideo("not a URL")).toEqual(parse());
+    const stream = "rtsps://example.org/video";
+    const out = withVideo(stream);
+    expect(out.observations[2]).toMatchObject({ result: { value: { streamUrl: stream } } });
+    expect(out.rejected ?? 0).toBe(0);
+  });
+
   test("an item without a device id is malformed, one without a position has no geometry", () => {
     const xml = Buffer.from(
       "<cctvInventories><cctvInventory><inventory><inventory-item><device-name>No id</device-name></inventory-item><inventory-item><device-id>7</device-id><video-url>https://example.org/7.m3u8</video-url></inventory-item></inventory></cctvInventory></cctvInventories>",

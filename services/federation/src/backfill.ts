@@ -158,12 +158,12 @@ async function lastPreFloorEntry(
 ): Promise<OutboxCursor | null> {
   const [row] = await sql<{ txid: string; seq: string }[]>`
     SELECT txid::text AS txid, seq::text AS seq
-      FROM conditions.federation_outbox
+      FROM conditions.federation_outbox o
      WHERE (txid > ${after.txid}::xid8
             OR (txid = ${after.txid}::xid8 AND seq > ${after.seq}))
        AND txid < pg_snapshot_xmin(pg_current_snapshot())
        AND created_at < ${floorIso}::timestamptz
-     ORDER BY txid DESC, seq DESC
+     ORDER BY o.txid DESC, o.seq DESC
      LIMIT 1`;
   return row === undefined ? null : { txid: row.txid, seq: Number(row.seq) };
 }

@@ -482,7 +482,7 @@ export async function pullPeer(
     if (!(await verifyPeerResponse(peer, signed, sent, ctx.nonceStore))) {
       return refuse("signature", "the page does not carry the peer's signature");
     }
-    let page: {
+    let page: null | {
       highWaterMark?: unknown;
       epoch?: unknown;
       cursorAhead?: unknown;
@@ -495,6 +495,9 @@ export async function pullPeer(
       page = JSON.parse(Buffer.from(body).toString("utf8")) as typeof page;
     } catch {
       return refuse("schema", "the page is not JSON");
+    }
+    if (page === null || typeof page !== "object" || Array.isArray(page)) {
+      return refuse("schema", "the page carries no cursor or no entries");
     }
     const frontier = typeof page.highWaterMark === "string" ? page.highWaterMark : "";
     if (decodeOutboxCursor(frontier) === null || !Array.isArray(page.orderedItems)) {

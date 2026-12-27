@@ -114,6 +114,15 @@ const CANNOT_EXPRESS: Record<string, { reason: string; fixtures: string[] }> = {
     reason: "As /effects/closure/source/tokens/locationRefs/primaryLocation.",
     fixtures: ["ndw"],
   },
+  "/effects/delay/effectiveValidity/periods": {
+    reason:
+      "The delay inherits a start-only period already covered by the overall start. After folding, it inherits the continuous closure window instead (see /validity/periods).",
+    fixtures: ["ndw-restrictions"],
+  },
+  "/effects/delay/effectiveValidity/start": {
+    reason: "The delay inherits the folded closure's millisecond start (see /validity/start).",
+    fixtures: ["ndw-restrictions"],
+  },
   "/validity/periods": {
     reason:
       "A nature record an effect folds into states the effect's validity. The restriction contract gives its effects their own validity (to the millisecond, without the record's start-only period), so the situation's reads back as the effect's.",
@@ -210,7 +219,14 @@ const recordOf = (ref: unknown) => (typeof ref === "string" ? ref.replace(/\/\d+
 
 function effectsOf(s: Rec): Rec[] {
   const phases = ((s["details"] as Rec | undefined)?.["phases"] as Rec[] | undefined) ?? [];
-  return [...(s["effects"] as Rec[]), ...phases.flatMap((p) => (p["effects"] as Rec[]) ?? [])];
+  // Pairing can change phase grouping. Resolve each window independently
+  // before discarding the groups, without calling the publisher's projection.
+  const resolved = (owner: Rec) =>
+    ((owner["effects"] as Rec[] | undefined) ?? []).map((effect) => ({
+      ...effect,
+      effectiveValidity: effect["validity"] ?? owner["validity"] ?? s["validity"],
+    }));
+  return [...resolved(s), ...phases.flatMap(resolved)];
 }
 
 /** Pass-1 effects paired with pass 2's: by source record and kind, else by kind in order. */
@@ -270,6 +286,19 @@ function situationDifferences(first: Rec, second: Rec, sourceId: string): Set<st
   );
 }
 
+it("detects a changed inherited window even when the flattened effects match", () => {
+  const phased = (start: string) => ({
+    effects: [],
+    validity: { status: "active" },
+    details: {
+      phases: [{ validity: { status: "active", start }, effects: [{ kind: "closure", id: "a" }] }],
+    },
+  });
+  expect([
+    ...situationDifferences(phased("2026-09-06T09:00:00Z"), phased("2026-09-06T10:00:00Z"), "test"),
+  ]).toEqual(["/effects/closure/effectiveValidity/start"]);
+});
+
 const seal = (draft: Rec) => {
   const sealed = sealRecord(registry, draft, {
     instanceId: "roundtrip.test",
@@ -315,13 +344,29 @@ describe("DATEX II round trip of the real situation fixtures", () => {
       }
       const second = parseEvents(source, [Buffer.from(xml)], { fetchedAt }).situations.map(seal);
 
+      // Pin the only two delays with the inherited, redundant start-only period.
+      // The loss ledger alone would allow an arbitrary change on those paths.
+      if (name === "ndw-restrictions") {
+        const delays = second.flatMap((s) =>
+          effectsOf(s)
+            .filter((e) => e["kind"] === "delay")
+            .map((e) => e["effectiveValidity"]),
+        );
+        expect(delays).toEqual([
+          { status: "active", start: "2026-08-16T05:15:13.121Z" },
+          { status: "active", start: "2026-09-02T15:59:46.903Z" },
+        ]);
+      }
       const note = (key: string) => {
         const fixtures = observed.get(key) ?? new Set();
         observed.set(key, fixtures.add(name));
       };
-      const byOrigin = new Map(
-        second.map((s) => [(s["externalIds"] as { id: string }[])[0]?.id, s] as const),
+      const origins = second.map(
+        (s) => (s["externalIds"] as { id: string }[] | undefined)?.[0]?.id,
       );
+      expect(origins.every((id) => typeof id === "string" && id.trim().length > 0)).toBe(true);
+      expect(new Set(origins).size).toBe(second.length);
+      const byOrigin = new Map(second.map((s, i) => [origins[i], s] as const));
       let exported = 0;
       for (const s of first) {
         const own = diagnostics.filter((d) => d.situationId === s["id"]);

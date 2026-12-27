@@ -120,6 +120,7 @@ export function zonedWallClockToInstant(timeZone: string, wallClock: string): Da
     minute: +minute,
     second: +(second ?? 0),
   };
+  if (want.hour > 23 || want.minute > 59 || want.second > 59) return null;
   const naive = Date.UTC(want.year, want.month - 1, want.day, want.hour, want.minute, want.second);
   const d = new Date(naive);
   if (
@@ -131,10 +132,14 @@ export function zonedWallClockToInstant(timeZone: string, wallClock: string): Da
   }
   let guess = naive;
   try {
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 3; i++) {
       const p = partsAt(timeZone, guess);
       const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
-      guess += naive - asUtc;
+      if (asUtc === naive) break;
+      const next = guess + (naive - asUtc);
+      // A time in a spring gap oscillates between the offsets on
+      // either side. Keep the later of the two instants in either zone.
+      guess = i === 2 ? Math.max(guess, next) : next;
     }
   } catch {
     return null;

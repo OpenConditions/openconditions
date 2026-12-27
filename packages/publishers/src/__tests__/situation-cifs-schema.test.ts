@@ -1,6 +1,7 @@
 import { pinnedOrUnavailable, type SchemaFile, xsdErrors } from "@openconditions/conformance";
 import { CIFS_SCHEMA, CIFS_V2 } from "@openconditions/conformance/standards/cifs-v2";
 import { CIFS_INCIDENTS } from "@openconditions/model-roads";
+import { XMLParser } from "fast-xml-parser";
 import { beforeAll, describe, expect, it } from "vitest";
 import { situationsToCifsXml } from "../situation-cifs.js";
 
@@ -173,7 +174,29 @@ describe("CIFS v2 XML schema conformance", () => {
   it("validates every mapped classification and variant against cifsv2.xsd", async ({ skip }) => {
     if (unavailable) skip(unavailable);
     const xml = situationsToCifsXml([...everyMappedNature, ...variants], AT, INFO);
-    expect(xml).toContain("<incident ");
+    const parser = new XMLParser({
+      ignoreAttributes: false,
+      isArray: (name) => name === "incident" || name === "lane",
+    });
+    const incidents = parser.parse(xml).incidents.incident as Rec[];
+    const expected = [...everyMappedNature, ...variants].map((s) => s["id"]);
+    expect(incidents).toHaveLength(expected.length);
+    expect(incidents.map((i) => i["@_id"]).sort()).toEqual(expected.sort());
+    const multi = incidents.find(
+      (i) => i["@_id"] === "oc:situation:test:lanes-and-source-and-schedule",
+    )!;
+    expect(Object.keys(multi["schedule"] as Rec)).toEqual([
+      "monday",
+      "thursday",
+      "friday",
+      "sunday",
+    ]);
+    expect(multi["lanes"]).toEqual({
+      lane: [
+        { order: 1, type: "LANE", status: "CLOSED" },
+        { order: 2, type: "LANE", status: "OPEN" },
+      ],
+    });
     expect(await xsdErrors(xml, schemas, CIFS_SCHEMA, "cifs-variants.xml")).toEqual([]);
   });
 

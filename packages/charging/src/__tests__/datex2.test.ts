@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import { chargingDomain } from "../domain.js";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import { catalogFeed, datexFixture, parseContext } from "./helpers/charging-feed.js";
+import { lithuanianTable } from "./helpers/lithuanian-table.js";
 import { sealFailures } from "./helpers/seal.js";
 import { byReadingId, fullAndStatus } from "./helpers/status-only.js";
 
@@ -276,25 +277,6 @@ describe("datex2", () => {
   });
 
   test("DATEX: a status reading lands on its refill point, joined on site, station and point", () => {
-    // Lithuania numbers its refill points within a station: `0` is a point of
-    // every station, so a status names its site and station too.
-    const table = `<?xml version="1.0" encoding="UTF-8"?>
-<d2:payload xmlns:d2="http://datex2.eu/schema/3/d2Payload" xmlns:egi="http://datex2.eu/schema/3/energyInfrastructure" xmlns:fac="http://datex2.eu/schema/3/facilities" xmlns:loc="http://datex2.eu/schema/3/locationReferencing" xmlns:com="http://datex2.eu/schema/3/common" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="egi:EnergyInfrastructureTablePublication" modelBaseVersion="3">
-  <egi:energyInfrastructureTable id="t">
-    ${["257", "258"]
-      .map(
-        (n) => `<egi:energyInfrastructureSite id="EGI-S-${n}">
-      <fac:name><com:values><com:value lang="lt">Site ${n}</com:value></com:values></fac:name>
-      <fac:locationReference xsi:type="loc:PointLocation"><loc:coordinatesForDisplay><loc:latitude>54.6${n}</loc:latitude><loc:longitude>25.2</loc:longitude></loc:coordinatesForDisplay></fac:locationReference>
-      <egi:energyInfrastructureStation id="EGI-ST-${n}">
-        <egi:refillPoint xsi:type="egi:ElectricChargingPoint" id="0"><egi:connector><egi:connectorType>iec62196T2</egi:connectorType></egi:connector></egi:refillPoint>
-        <egi:refillPoint xsi:type="egi:ElectricChargingPoint" id="1"><egi:connector><egi:connectorType>iec62196T2</egi:connectorType></egi:connector></egi:refillPoint>
-      </egi:energyInfrastructureStation>
-    </egi:energyInfrastructureSite>`,
-      )
-      .join("\n")}
-  </egi:energyInfrastructureTable>
-</d2:payload>`;
     // A point of site 258 being built, in a status publication of its own.
     const planned = `<?xml version="1.0" encoding="UTF-8"?>
 <d2:payload xmlns:d2="https://datex2.eu/schema/3/d2Payload" xmlns:egi="https://datex2.eu/schema/3/energyInfrastructure" xmlns:fac="https://datex2.eu/schema/3/facilities" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="egi:EnergyInfrastructureStatusPublication" modelBaseVersion="3">
@@ -306,7 +288,7 @@ describe("datex2", () => {
   </egi:energyInfrastructureSiteStatus>
 </d2:payload>`;
     const out = parse(catalogFeed("es-dgt-charging"), {
-      main: [Buffer.from(table)],
+      main: [Buffer.from(lithuanianTable)],
       status: [datexFixture("lt-energy-status.xml"), Buffer.from(planned)],
     });
     const reading = (site: string, key: string) =>

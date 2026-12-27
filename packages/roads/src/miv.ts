@@ -103,7 +103,9 @@ export function parseMivFlow(
   } catch {
     return { readings: [], failed: true };
   }
-  const root = isXmlObject(doc) ? (getXmlChild(doc, "miv") ?? doc) : null;
+  const wrapped = doc["miv"];
+  if (wrapped === "") return { readings: [] };
+  const root = isXmlObject(wrapped) ? wrapped : Object.hasOwn(doc, "meetpunt") ? doc : undefined;
   if (!root) return { readings: [], failed: true };
 
   const readings: FlowReading[] = [];

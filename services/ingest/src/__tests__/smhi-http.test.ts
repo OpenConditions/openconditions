@@ -123,12 +123,9 @@ test("429 without Retry-After applies bounded exponential backoff", async () => 
 
 test("revalidation preserves conditional headers and caller cancellation", async () => {
   const abort = new AbortController();
+  let options: RequestInit | undefined;
   const request = new SmhiHttpPolicy().wrap((async (_url, init) => {
-    const headers = new Headers(init?.headers);
-    expect(headers.get("cache-control")).toBe("no-cache");
-    expect(headers.get("if-none-match")).toBe('"published"');
-    expect(headers.get("if-modified-since")).toBe("Mon, 09 Nov 2026 14:00:00 GMT");
-    expect(init?.signal).toBe(abort.signal);
+    options = init;
     init?.signal?.throwIfAborted();
     return new Response("body");
   }) as typeof fetch);
@@ -141,5 +138,10 @@ test("revalidation preserves conditional headers and caller cancellation", async
       },
       signal: abort.signal,
     }),
-  ).rejects.toThrow();
+  ).rejects.toBe(abort.signal.reason);
+  const headers = new Headers(options?.headers);
+  expect(headers.get("cache-control")).toBe("no-cache");
+  expect(headers.get("if-none-match")).toBe('"published"');
+  expect(headers.get("if-modified-since")).toBe("Mon, 09 Nov 2026 14:00:00 GMT");
+  expect(options?.signal).toBe(abort.signal);
 });

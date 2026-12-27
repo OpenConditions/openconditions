@@ -53,7 +53,7 @@ export interface FeedCheck {
   feed: CatalogFeed;
   feedId: string;
   level: "ok" | "skipped" | "warning" | "error";
-  skipReason?: "keyed" | "disabled" | "configuration";
+  skipReason?: "keyed" | "disabled" | "unprobed" | "configuration";
   message?: string;
   /** Records the feed parsed into, when it was fetched. */
   records?: number;
@@ -164,7 +164,7 @@ async function checkFeed(
         "skipped",
         "PUN full-generation acquisition requires the separate qualification route",
       ),
-      skipReason: "configuration",
+      skipReason: "unprobed",
     };
   if (keylessOnly && (feed.auth || feedCredentialNames(feed).some((name) => !name.setting))) {
     return {
@@ -508,6 +508,7 @@ export async function runFeedsCheck(
     skipped: {
       keyed: results.filter((r) => r.skipReason === "keyed").length,
       disabled: results.filter((r) => r.skipReason === "disabled").length,
+      unprobed: results.filter((r) => r.skipReason === "unprobed").length,
       configuration: results.filter((r) => r.skipReason === "configuration").length,
     },
     onDemandProbes: results.filter((r) => r.level !== "skipped" && r.feed.onDemand).length,
@@ -541,7 +542,7 @@ export async function runFeedsCheck(
       "",
       `Started: ${startedAt}. Checked: ${checkedAt}. Checker execution: ${checksComplete ? "complete" : "INCOMPLETE"}. Applicable coverage: ${applicableComplete ? "complete within the selected scope" : "PARTIAL/UNKNOWN"}. Selection: ${files.length ? "selected files" : "whole catalogue"}. Provider outcome among checked feeds: ${providerOutcome}.`,
       "",
-      `Coverage: ${coverage.completed}/${coverage.planned ?? "unknown"} outcomes; ${coverage.checked} checked; ${coverage.skipped.keyed} keyed, ${coverage.skipped.disabled} disabled and ${coverage.skipped.configuration} configuration skips. On-demand feeds use only their configured probe cell (${coverage.onDemandProbes} checked).`,
+      `Coverage: ${coverage.completed}/${coverage.planned ?? "unknown"} outcomes; ${coverage.checked} checked; ${coverage.skipped.keyed} keyed, ${coverage.skipped.disabled} disabled, ${coverage.skipped.unprobed} deliberately unprobed and ${coverage.skipped.configuration} configuration skips. On-demand feeds use only their configured probe cell (${coverage.onDemandProbes} checked).`,
       "",
       `${keylessOnly ? "Keyed and skipped feeds were not assessed." : "Configured credentials were permitted; skipped feeds were not assessed."} No automatic issue state change is performed. A healthy applicable run permits maintainer review of an earlier report against the checked IDs and scope; it does not prove recovery of disabled, removed or untested feeds.`,
       "",

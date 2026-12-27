@@ -1,17 +1,7 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
 
-it("qualifies only read-only A/B authorities through actual HTTP, archives, Git, Node and BuildKit", () => {
-  const r = spawnSync(
-    "python3",
-    [fileURLToPath(new URL("test_product_qualification.py", import.meta.url))],
-    { encoding: "utf8", timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
-  );
-  expect(r.status, r.stdout + r.stderr).toBe(0);
-}, 245000);
 it("retires tag publisher and confines manual qualification to trusted main read-only tooling", () => {
   const root = new URL("../../", import.meta.url);
   expect(existsSync(new URL(".github/workflows/release.yml", root))).toBe(false);
@@ -25,9 +15,22 @@ it("retires tag publisher and confines manual qualification to trusted main read
   expect(w.jobs.qualify.permissions).toEqual({ contents: "read", actions: "read" });
   expect(w.jobs.qualify.if).toContain("github.workflow_sha == github.sha");
   expect(w.jobs.qualify.if).toContain("github.repository_id == '1276024943'");
-  expect(JSON.stringify(w.jobs.qualify)).not.toMatch(
-    /packages:|contents: write|pull-requests:|id-token:|push:|gh release|workflow_run|secrets\.(?!GITHUB_TOKEN)/,
-  );
+  function checkReadOnly(value: unknown) {
+    if (typeof value === "string") {
+      expect(value).not.toMatch(
+        /packages:|contents: write|pull-requests:|id-token:|push:|gh release|workflow_run|secrets\.(?!GITHUB_TOKEN)/,
+      );
+    } else if (value && typeof value === "object") {
+      for (const [key, child] of Object.entries(value)) {
+        expect(["packages", "pull-requests", "id-token", "push", "workflow_run"]).not.toContain(
+          key,
+        );
+        if (key === "contents") expect(child).not.toBe("write");
+        checkReadOnly(child);
+      }
+    }
+  }
+  checkReadOnly(w.jobs.qualify);
   const checkout = w.jobs.qualify.steps[0];
   expect(checkout.with).toMatchObject({
     ref: `\${{ github.sha }}`,

@@ -5,7 +5,7 @@ import { buildRegistry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import { createTestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { createParseProcess } from "../pipeline/parse-process.js";
@@ -27,6 +27,7 @@ const captures = JSON.parse(readFileSync(new URL("provenance.json", dir), "utf8"
 const at = "2026-11-09T07:11:40Z";
 it("publishes all independent current captured variants as partial scope with lossless durable originals", async () => {
   const db = await createTestDatabase();
+  onTestFinished(() => db.close());
   let parser = createParseProcess({ minBytes: 1 });
   const registry = buildRegistry(productionModules);
   const app = Fastify();
@@ -49,9 +50,9 @@ it("publishes all independent current captured variants as partial scope with lo
     calls.push(capture.url);
     return new Response(readFileSync(new URL(capture.file, dir)), { headers: capture.headers });
   }) as typeof globalThis.fetch;
-  registerScope(app, "test-operator-token-351-generation");
-  registerApiRoutes(app, db.sql, { registry, now: () => new Date(at), catalog: REPO_CATALOG });
   try {
+    registerScope(app, "test-operator-token-351-generation");
+    registerApiRoutes(app, db.sql, { registry, now: () => new Date(at), catalog: REPO_CATALOG });
     // Synthetic one-link index over an unchanged real CAP establishes last-good state.
     const seed = messages[0]!;
     const seedFetch = (async (input: string | URL | Request) =>
@@ -226,7 +227,6 @@ it("publishes all independent current captured variants as partial scope with lo
   } finally {
     await parser.close();
     await app.close();
-    await db.close();
   }
 });
 
@@ -237,6 +237,7 @@ for (const order of [
 ]) {
   it(`retains both byte variants and canonical records across restart and mutation poll ${order.join(" -> ")}`, async () => {
     const db = await createTestDatabase();
+    onTestFinished(() => db.close());
     let parser = createParseProcess({ minBytes: 1 });
     const registry = buildRegistry(productionModules);
     const feed = { ...repoFeed("ar-smn-alerts"), requestLimits: undefined };
@@ -269,9 +270,9 @@ for (const order of [
       db.sql`SELECT id, record FROM conditions.situation WHERE source_id=${feed.id} AND tombstoned_at IS NULL ORDER BY id`;
     const durable = () =>
       db.sql`SELECT identifier, body, retain_until FROM conditions.smn_cap_message WHERE source_id=${feed.id} ORDER BY identifier, variant`;
-    registerScope(app, "test-operator-token-351-collision");
-    registerApiRoutes(app, db.sql, { registry, now: () => new Date(at), catalog: REPO_CATALOG });
     try {
+      registerScope(app, "test-operator-token-351-collision");
+      registerApiRoutes(app, db.sql, { registry, now: () => new Date(at), catalog: REPO_CATALOG });
       expect(readCapXml(originals[0]!, true).identifier).toBe(
         readCapXml(originals[1]!, true).identifier,
       );
@@ -354,7 +355,6 @@ for (const order of [
     } finally {
       await parser.close();
       await app.close();
-      await db.close();
     }
   });
 }
@@ -383,6 +383,7 @@ it.each(["severity", "grouped-event"])(
   "refuses expired malformed %s lifecycle actions without changing durable or public last-good state",
   async (mode) => {
     const db = await createTestDatabase();
+    onTestFinished(() => db.close());
     const parser = createParseProcess({ minBytes: 1 });
     const registry = buildRegistry(productionModules);
     const feed = { ...repoFeed("ar-smn-alerts"), requestLimits: undefined };
@@ -416,9 +417,9 @@ it.each(["severity", "grouped-event"])(
     const rows = () => db.sql`SELECT id,record,tombstoned_at FROM conditions.situation ORDER BY id`;
     const decisions = () => db.sql`SELECT * FROM conditions.smn_cap_decision`;
     const app = Fastify();
-    registerScope(app, "synthetic-expired-malformed");
-    registerApiRoutes(app, db.sql, { registry, now: () => new Date(at), catalog: REPO_CATALOG });
     try {
+      registerScope(app, "synthetic-expired-malformed");
+      registerApiRoutes(app, db.sql, { registry, now: () => new Date(at), catalog: REPO_CATALOG });
       expect((await tick()).error).toBeUndefined();
       const before = {
         originals: await originals(),
@@ -456,7 +457,6 @@ it.each(["severity", "grouped-event"])(
     } finally {
       await parser.close();
       await app.close();
-      await db.close();
     }
   },
 );

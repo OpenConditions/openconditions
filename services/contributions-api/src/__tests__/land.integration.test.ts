@@ -50,7 +50,12 @@ describe("landing a crowd report", () => {
       routingEligible: false,
       inserted: true,
     });
-    expect(landed.record.id).toMatch(new RegExp(`^oc:situation:${INSTANCE}:[0-9a-f]{64}$`));
+    expect(landed.record.id.split(":")).toEqual([
+      "oc",
+      "situation",
+      INSTANCE,
+      expect.stringMatching(/^[0-9a-f]{64}$/),
+    ]);
     const ttl = crowdRulesFor(registry, {
       class: "situation",
       kind: "incident",

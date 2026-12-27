@@ -443,27 +443,39 @@ describe("digitraffic v2 event fields", () => {
     expect(withData.records[0]!.event!.dataUpdatedAt).toBe("2026-09-01T00:00:00.000Z");
 
     delete props["dataUpdatedTime"];
-    const withRelease = parseDigitrafficSnapshot(
-      {
-        type: "FeatureCollection",
-        features: [
-          {
-            type: "Feature",
-            geometry: { type: "Point", coordinates: [23.5, 60.1] },
-            properties: props,
-          },
-        ],
-      },
-      src,
-      { fetchedAt: FETCHED_AT },
-    );
+    const releaseInput = {
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [23.5, 60.1] },
+          properties: props,
+        },
+      ],
+    };
+    const withRelease = parseDigitrafficSnapshot(releaseInput, src, { fetchedAt: FETCHED_AT });
     expect(withRelease.records[0]!.event!.dataUpdatedAt).toBe("2026-06-15T10:48:25.057Z");
+
+    delete props["releaseTime"];
+    const withoutSourceTime = parseDigitrafficSnapshot(releaseInput, src, {
+      fetchedAt: FETCHED_AT,
+    });
+    expect(withoutSourceTime.records).toEqual([]);
+    expect(withoutSourceTime.errors).toEqual([
+      {
+        code: "missing_update_time",
+        id: "fi-digitraffic-events:GUID50465935",
+        sourcePath: "features[0]",
+      },
+    ]);
   });
 
   it("keeps the event's working hours off its applicability schedule", () => {
-    for (const event of parseDigitraffic(raw, src)) {
-      if (event.restrictionDetails !== undefined) expect(event.schedule).toBeUndefined();
-    }
+    const restricted = parseDigitraffic(raw, src).filter(
+      (event) => event.restrictionDetails !== undefined,
+    );
+    expect(restricted).toHaveLength(5);
+    for (const event of restricted) expect(event.schedule).toBeUndefined();
   });
 
   it("accounts for an explicitly closed or cancelled record as terminal", () => {

@@ -103,7 +103,7 @@ describe("metadata-only acquisition", () => {
       diagnostics: ["repeated_id"],
     });
   });
-  it("reports page and dataset caps without silent truncation", async () => {
+  it("rejects a declared total above the dataset cap before admitting the first page", async () => {
     let i = 0;
     const found = await acquire(
       "belgium",
@@ -111,7 +111,9 @@ describe("metadata-only acquisition", () => {
     );
     expect(found.result.complete).toBe(false);
     expect(found.result.diagnostics).toContain("page_limit");
-    expect(found.result.datasets).toBeLessThanOrEqual(2000);
+    expect(i).toBe(1);
+    expect(found.result.datasets).toBe(0);
+    expect(found.distributions).toEqual([]);
   });
   it("caps streamed bytes even without Content-Length", async () => {
     const body = new Uint8Array(1024 * 1024);

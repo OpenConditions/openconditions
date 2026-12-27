@@ -371,6 +371,7 @@ export const DATEX2_PARKING_VEHICLE_TYPES: Readonly<Record<string, ParkingVehicl
   anyVehicle: "any",
   car: "car",
   van: "car",
+  fourWheelDrive: "car",
   fourWheelDriveVehicle: "car",
   vehicleWithCatalyticConverter: "car",
   vehicleWithoutCatalyticConverter: "car",

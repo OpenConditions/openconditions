@@ -70,18 +70,18 @@ function bboxOf(segments: SpineSegment[]): [number, number, number, number] {
  * `oneway` is false only where the capture also holds the paired backward
  * segment, so this never invents a bidirectional road.
  */
-function spineToWays(segments: SpineSegment[]): OsmWay[] {
-  const backward = new Set(
-    segments.filter((segment) => segment.dir === "b").map((segment) => String(segment.wayId)),
-  );
+export function spineToWays(segments: SpineSegment[]): OsmWay[] {
+  const forward = new Set(segments.filter((s) => s.dir === "f").map((s) => s.wayId));
+  const backward = new Set(segments.filter((s) => s.dir === "b").map((s) => s.wayId));
   return segments
-    .filter((segment) => segment.dir === "f")
-    .map((segment) => ({
-      wayId: segment.wayId,
-      coords: segment.coords as [number, number][],
-      highway: segment.highway,
-      oneway: !backward.has(String(segment.wayId)),
-      ...(segment.ref ? { ref: segment.ref } : {}),
+    .filter((s) => s.dir === "f" || !forward.has(s.wayId))
+    .map(({ wayId, coords, dir, highway, ref }) => ({
+      wayId,
+      coords: (dir === "b" ? coords.toReversed() : coords).map(([lon, lat]) => [lon, lat]),
+      highway,
+      oneway: dir === "b" || !backward.has(wayId),
+      ...(dir === "b" ? { onewayReversed: true } : {}),
+      ...(ref ? { ref } : {}),
     }));
 }
 

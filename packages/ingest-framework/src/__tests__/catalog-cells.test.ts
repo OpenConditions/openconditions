@@ -43,6 +43,15 @@ describe("cells", () => {
     ]);
   });
 
+  test("rejects unrepresentable grids before counting or walking them", () => {
+    expect(() => cellCount([1, 0, 1, 0], 1e-16)).toThrow(RangeError);
+    expect(() => cellCount([0, 0, 1e16, 1], 1)).toThrow(RangeError);
+    expect(() => cellsCovering([0, 0, 0, 0], 1e-10)).toThrow(RangeError);
+    expect(cellsCovering([1, 0, 1, 0], 1e-9)).toEqual([
+      expect.objectContaining({ west: 1, south: 0, east: 1.000000001, north: 1e-9 }),
+    ]);
+  });
+
   test("cell edges carry no float noise", () => {
     const [cell] = cellsCovering([0.35, 0.35, 0.36, 0.36], 0.1);
     expect(cell).toMatchObject({ west: 0.3, south: 0.3, east: 0.4, north: 0.4 });

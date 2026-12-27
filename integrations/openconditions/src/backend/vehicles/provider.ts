@@ -44,12 +44,16 @@ function placedId(recordId: string, [lon, lat]: [number, number]): string {
 function placeOf(id: string): { recordId: string; at: [number, number] } | undefined {
   const parts = id.split(PLACE_SEPARATOR);
   if (parts.length < 3) return undefined;
-  const lat = Number(parts.pop());
-  const lon = Number(parts.pop());
+  const latitude = parts.pop();
+  const longitude = parts.pop();
+  const recordId = parts.join(PLACE_SEPARATOR);
+  if (!latitude?.trim() || !longitude?.trim() || !recordId.trim()) return undefined;
+  const lat = Number(latitude);
+  const lon = Number(longitude);
   if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lon) > 180 || Math.abs(lat) > 90) {
     return undefined;
   }
-  return { recordId: parts.join(PLACE_SEPARATOR), at: [lon, lat] };
+  return { recordId, at: [lon, lat] };
 }
 
 interface WirePage {

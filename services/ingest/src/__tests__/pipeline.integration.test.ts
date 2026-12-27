@@ -256,6 +256,13 @@ describe("pipeline — open511 (DriveBC)", () => {
   }, 60_000);
 
   it("all DriveBC geometries are valid PostGIS geometries", async () => {
+    const seeded = await runSource(drivebcFeed, {
+      sql,
+      fetch: async () => new Response(readFileSync(DRIVEBC_FIXTURE_PATH)),
+      now: () => new Date().toISOString(),
+      lookup: fakeLookup,
+    });
+    expect(seeded.error).toBeUndefined();
     expect(await liveSituations("ca-bc-drivebc-events")).toBeGreaterThan(0);
     const invalid = await sql<{ count: string }[]>`
       SELECT COUNT(*)::text AS count
@@ -351,6 +358,15 @@ describe("flow feed — e2e pipeline (NDW site-table join)", () => {
   const poll = (fetchFn: typeof fakeFetch, now = () => new Date().toISOString()) =>
     runSource(ndwFlowFeed, { sql, fetch: fetchFn as typeof fetch, now, lookup: fakeLookup });
 
+  async function seedFlow() {
+    clearReferenceCaches();
+    const seeded = await poll(fakeFetch);
+    expect(seeded.error).toBeUndefined();
+    const series = await seriesOf(ndwFlowFeed.id);
+    expect(series.length).toBeGreaterThan(0);
+    return series;
+  }
+
   /** Synthetic historical samples explicitly use an actual sealed test acquisition's terms. */
   async function seedDerivedBaseline(): Promise<void> {
     const subjectKey = "feature:oc:feature:nl-ndw-flow:PZH01_MST_STANDSTILL_00";
@@ -415,6 +431,7 @@ describe("flow feed — e2e pipeline (NDW site-table join)", () => {
   }, 60_000);
 
   it("records the digest of the decoded streamed document on the poll attempt", async () => {
+    await seedFlow();
     const attempts = await sql<{ payload_hashes: string[] | null }[]>`
       SELECT payload_hashes FROM conditions.source_poll_attempt
       WHERE source = 'nl-ndw-flow' ORDER BY id DESC LIMIT 1
@@ -424,6 +441,7 @@ describe("flow feed — e2e pipeline (NDW site-table join)", () => {
   });
 
   it("writes a real Point geometry resolved from the site table, and valid geometries only", async () => {
+    await seedFlow();
     const rows = await sql<{ gtype: string; lon: number; lat: number }[]>`
       SELECT ST_GeometryType(geom) AS gtype, ST_X(geom) AS lon, ST_Y(geom) AS lat
       FROM conditions.feature
@@ -442,6 +460,7 @@ describe("flow feed — e2e pipeline (NDW site-table join)", () => {
   }, 30_000);
 
   it("stores the site speed, keeps no history of a lane, and stamps the catalogue's rights", async () => {
+    await seedFlow();
     const rows = await sql<
       {
         value_num: number;
@@ -462,6 +481,7 @@ describe("flow feed — e2e pipeline (NDW site-table join)", () => {
   }, 30_000);
 
   it("keeps a site one poll does not report, as a live feature with its last reading", async () => {
+    expect(await seedFlow()).toContain("traffic.speed@PZH01_MST_0029-00");
     clearReferenceCaches();
     const without0029 = Buffer.from(
       speedPayload
@@ -471,6 +491,7 @@ describe("flow feed — e2e pipeline (NDW site-table join)", () => {
           "",
         ),
     );
+    expect(without0029.toString()).not.toContain('id="PZH01_MST_0029-00"');
     const result = await poll(fetchServing(without0029));
     expect(result.error).toBeUndefined();
     expect(await liveFeatures("nl-ndw-flow")).toBe(3);
@@ -576,8 +597,7 @@ describe("flow feed — e2e pipeline (NDW site-table join)", () => {
   }, 60_000);
 
   it("preserves the last good publication on a cold site-table failure", async () => {
-    const before = await seriesOf("nl-ndw-flow");
-    expect(before.length).toBeGreaterThan(0);
+    const before = await seedFlow();
     // Clear the cache so there is NO cached site map — the failure is cold.
     clearReferenceCaches();
     const partialFetch = async (url: string | URL | Request): Promise<Response> => {
@@ -1423,8 +1443,18 @@ describe("scheduled polls — due endpoints and their latest payloads", () => {
       return new Response(eventsBody(`main v${++mainRevision}`));
     }) as typeof globalThis.fetch;
     const parse = vi.spyOn(formatOf(feed), "parse");
-    const tick = (offsetMs: number) =>
-      runSource(feed, { sql, fetch, now: () => at(offsetMs), lookup: fakeLookup, roles });
+    const tick = async (offsetMs: number) => {
+      parse.mockClear();
+      const result = await runSource(feed, {
+        sql,
+        fetch,
+        now: () => at(offsetMs),
+        lookup: fakeLookup,
+        roles,
+      });
+      expect(parse).toHaveBeenCalledOnce();
+      return result;
+    };
     const parsedClosures = () =>
       parse.mock.calls.at(-1)![1]["closures"]!.map((b) => b.toString("utf8"));
 

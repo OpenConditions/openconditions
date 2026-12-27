@@ -24,5 +24,5 @@ export function freshnessNow(
   const updatedMs = new Date(dataUpdatedAt).getTime();
   const ageMs = now.getTime() - updatedMs;
   const ageSeconds = Math.floor(ageMs / 1000);
-  return { isStale: ageSeconds >= windowSec, ageSeconds };
+  return { isStale: ageMs >= windowSec * 1000, ageSeconds };
 }

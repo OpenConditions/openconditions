@@ -11,6 +11,7 @@ import {
   pointOf,
 } from "./values.js";
 import { isXmlObject, stripXmlNamespace, type XmlObject } from "./xml.js";
+import { xmlBoolean } from "./xml-leaves.js";
 
 /**
  * DATEX II parking table and status publications, decoded to plain records.
@@ -165,12 +166,6 @@ function nonNegative(raw: string | undefined): number | undefined {
   return Number.isFinite(n) && n >= 0 ? n : undefined;
 }
 
-function bool(raw: string | undefined): boolean | undefined {
-  if (raw === "true") return true;
-  if (raw === "false") return false;
-  return undefined;
-}
-
 function firstText(node: unknown): string | undefined {
   return multilingual(node)[0]?.value;
 }
@@ -266,9 +261,6 @@ function facilitiesOf(rec: XmlObject): string[] {
   return unique(out);
 }
 
-/** Whether a publishing agreement says yes, in either of xsd:boolean's spellings. */
-const agreed = (raw: string | undefined) => raw !== undefined && /^(?:true|1)$/.test(raw.trim());
-
 /**
  * The first contact of these elements. Its telephone, e-mail and web page
  * are a contact's details, published only where its `publishingAgreement`
@@ -283,7 +275,7 @@ function contactOf(
 ): DatexParkingContact | undefined {
   const contact = contacts[0];
   if (contact === undefined) return undefined;
-  const published = agreed(localChildText(contact, "publishingAgreement"));
+  const published = xmlBoolean(localChildText(contact, "publishingAgreement")) === true;
   const organisation = firstText(localChild(contact, "contactOrganisationName"));
   const name = role === "operator" || published ? organisation : undefined;
   const phone = published ? localChildText(contact, "contactDetailsTelephoneNumber") : undefined;
@@ -351,8 +343,8 @@ function openingTimesOf(rec: XmlObject): DatexOpeningTimes | undefined {
   const times = localChild(rec, "openingTimes");
   if (times === undefined) return undefined;
   if (
-    bool(localChildText(times, "openingTimesUnknown")) === true ||
-    bool(localChildText(times, "openingTimesNotSpecified")) === true
+    xmlBoolean(localChildText(times, "openingTimesUnknown")) === true ||
+    xmlBoolean(localChildText(times, "openingTimesNotSpecified")) === true
   ) {
     return undefined;
   }
@@ -428,7 +420,7 @@ function parkingRecord(
   const labelSecurityLevel = localChildText(standards, "labelSecurityLevel");
   const labelServiceLevel = localChildText(standards, "labelServiceLevel");
   const payment = localChild(rec, "tariffsAndPayment");
-  const freeOfCharge = bool(localChildText(payment, "freeOfCharge"));
+  const freeOfCharge = xmlBoolean(localChildText(payment, "freeOfCharge"));
   const url = localChildText(rec, "urlLinkAddress");
   const tariffUrl = localChildText(payment, "urlLinkAddress");
   const photoUrl = localChildText(rec, "photoUrl");

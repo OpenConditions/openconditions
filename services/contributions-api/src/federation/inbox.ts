@@ -47,6 +47,7 @@ import type { Registry } from "@openconditions/model";
 import {
   DECIDED_TOMBSTONE_REASONS,
   isLapsedCopy,
+  PEER_LIVENESS_LAPSE_SEC,
   restoreLapsedCopies,
   tombstoneRecords,
   writeRecordIn,
@@ -137,8 +138,8 @@ export async function ingestFederatedPage(
     const held = received.get(sourceId);
     if (held === undefined || Date.parse(at) > Date.parse(held)) received.set(sourceId, at);
   };
-  /** The sources whose liveness this page carried, each with the cadence the peer stated. */
-  const alive = new Map<string, number | null>();
+  // A delivery can be newer than the latest poll on the same page.
+  const alive = new Map<string, Poll>();
 
   for (const item of page["orderedItems"]) {
     // Advance the processed frontier over EVERY entry that carries a usable
@@ -161,11 +162,12 @@ export async function ingestFederatedPage(
     }
     const entry = read.entry;
     if (entry.operation === "liveness") {
-      receive(
-        entry.sourceId,
-        Date.parse(entry.polledAt) < Date.parse(ctx.now) ? entry.polledAt : ctx.now,
-      );
-      alive.set(entry.sourceId, entry.cadenceSec ?? alive.get(entry.sourceId) ?? null);
+      const at = Date.parse(entry.polledAt) < Date.parse(ctx.now) ? entry.polledAt : ctx.now;
+      receive(entry.sourceId, at);
+      const prior = alive.get(entry.sourceId);
+      if (prior === undefined || Date.parse(at) >= Date.parse(prior.at)) {
+        alive.set(entry.sourceId, { at, cadence: entry.cadenceSec ?? prior?.cadence ?? null });
+      }
       result.liveness += 1;
       continue;
     }
@@ -191,6 +193,17 @@ export async function ingestFederatedPage(
   for (const sourceId of alive.keys()) {
     await sql.begin(async (tx) => {
       await tx`SELECT pg_advisory_xact_lock(hashtext(${sourceId}))`;
+      // Match the sweep's PEER_LAPSED cutoff against the effective receipt.
+      // A late replay must leave the markers for the next current delivery.
+      const current = await tx`
+        SELECT 1 FROM conditions.federation_source_receipt fr
+          LEFT JOIN conditions.source s ON s.id = fr.source_id
+         WHERE fr.peer_instance_id = ${ctx.peerInstanceId} AND fr.source_id = ${sourceId}
+           AND fr.last_received_at >= ${ctx.now}::timestamptz
+             - make_interval(secs => GREATEST(${PEER_LIVENESS_LAPSE_SEC}::int,
+                                               4 * COALESCE(fr.cadence_sec, s.cadence_sec, 0)))
+         FOR UPDATE OF fr`;
+      if (current.length === 0) return;
       await restoreLapsedCopies(tx, ctx.registry, ctx.peerInstanceId, sourceId, {
         instanceId: ctx.localInstanceId,
         now: ctx.now,
@@ -199,6 +212,11 @@ export async function ingestFederatedPage(
   }
   result.maxCursor = max === null ? null : `${max.txid}.${max.seq}`;
   return result;
+}
+
+interface Poll {
+  at: string;
+  cadence: number | null;
 }
 
 /**
@@ -212,24 +230,26 @@ async function recordReceipts(
   sql: Sql,
   ctx: InboxContext,
   sources: ReadonlyMap<string, string>,
-  alive: ReadonlyMap<string, number | null>,
+  alive: ReadonlyMap<string, Poll>,
 ): Promise<void> {
   if (sources.size === 0) return;
   const keys = [...sources.keys()];
   await sql`
     INSERT INTO conditions.federation_source_receipt
       (peer_instance_id, source_id, last_received_at, liveness_at, cadence_sec)
-    SELECT ${ctx.peerInstanceId}, r.s, r.at, CASE WHEN l.s IS NOT NULL THEN r.at END, l.cadence
-      FROM unnest(${keys}::text[], ${[...sources.values()]}::timestamptz[]) AS r(s, at)
-      LEFT JOIN unnest(${[...alive.keys()]}::text[], ${[...alive.values()]}::int[])
-        AS l(s, cadence) ON l.s = r.s
+    SELECT ${ctx.peerInstanceId}, r.s, r.at, r.polled_at, r.cadence
+      FROM unnest(${keys}::text[], ${[...sources.values()]}::timestamptz[],
+                  ${keys.map((key) => alive.get(key)?.at ?? null)}::timestamptz[],
+                  ${keys.map((key) => alive.get(key)?.cadence ?? null)}::int[])
+        AS r(s, at, polled_at, cadence)
     ON CONFLICT (peer_instance_id, source_id) DO UPDATE
       SET last_received_at = GREATEST(conditions.federation_source_receipt.last_received_at,
                                       excluded.last_received_at),
           liveness_at = GREATEST(conditions.federation_source_receipt.liveness_at,
                                  excluded.liveness_at),
-          cadence_sec = COALESCE(excluded.cadence_sec,
-                                 conditions.federation_source_receipt.cadence_sec)`;
+          cadence_sec = CASE WHEN excluded.liveness_at < conditions.federation_source_receipt.liveness_at
+                             THEN conditions.federation_source_receipt.cadence_sec
+                             ELSE COALESCE(excluded.cadence_sec, conditions.federation_source_receipt.cadence_sec) END`;
 }
 
 /**

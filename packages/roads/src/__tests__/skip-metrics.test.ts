@@ -136,13 +136,14 @@ describe("event parsers report malformed records and unknown values", () => {
   });
 
   it("geojson: a type with no typeMap to read it takes the feed's default, not unknown", () => {
-    parseGeoJson(
+    const events = parseGeoJson(
       json({
         type: "FeatureCollection",
         features: [{ type: "Feature", properties: { id: "a", kind: "meteor" }, geometry: point }],
       }),
       { ...src("g"), geojson: { idField: "id", typeField: "kind", defaultType: "hazard" } },
     );
+    expect(events.map((event) => event.type)).toEqual(["hazard"]);
     expect(drainSkipped("g")).toEqual({});
   });
 

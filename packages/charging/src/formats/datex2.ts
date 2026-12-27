@@ -628,8 +628,8 @@ export function parseDatex2(
  */
 const pointKey = (siteId: string | undefined, stationId: string | undefined, pointId: string) =>
   siteId !== undefined && stationId !== undefined
-    ? `${siteId}|${stationId}|${pointId}`
-    : `|${pointId}`;
+    ? JSON.stringify([siteId, stationId, pointId])
+    : JSON.stringify([pointId]);
 
 /**
  * The statuses of the status bodies by the key they name their refill point
@@ -670,7 +670,8 @@ function datexStatusReadings(
     const subjects = subjectsOf(index, key);
     if (subjects.length === 0) reader.reject();
     for (const subject of subjects) {
-      if (key.startsWith("|")) bare.push([subject, status]);
+      if (status.siteId === undefined || status.stationId === undefined)
+        bare.push([subject, status]);
       else chosen.set(subject, status);
     }
   }

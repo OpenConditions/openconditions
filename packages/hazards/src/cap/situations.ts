@@ -100,7 +100,7 @@ const WMO_OID = /^(?:urn:oid:)?2\.49\.0\.[01]\.(\d{3})\./;
 function countryOf(alert: CapAlert, feed: HazardsFeed): string | undefined {
   const numeric = WMO_OID.exec(alert.identifier)?.[1];
   if (numeric !== undefined && Object.hasOwn(WMO_COUNTRIES, numeric)) return WMO_COUNTRIES[numeric];
-  if ((alert.code ?? []).some((c) => typeof c === "string" && c.startsWith("profile:CAP-CP:"))) {
+  if (list(alert.code).some((c) => typeof c === "string" && c.startsWith("profile:CAP-CP:"))) {
     return "CA";
   }
   return feed.country;
@@ -132,13 +132,12 @@ const unreadTimes = (info: CapInfo) =>
  * when it names none, and `und` when it names one that is no such tag
  * (CAP's `xs:language` also allows `i-` and `x-` tags).
  */
-const languageOf = (info: CapInfo): string => {
+const validLanguage = (info: CapInfo): string | undefined => {
   const tag = string(info.language) ?? "en-US";
-  return Bcp47.safeParse(tag).success ? tag : "und";
+  return Bcp47.safeParse(tag).success ? tag : undefined;
 };
 
-const unreadLanguage = (info: CapInfo) =>
-  string(info.language) !== undefined && languageOf(info) === "und" ? 1 : 0;
+const languageOf = (info: CapInfo) => validLanguage(info) ?? "und";
 
 const list = <T>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
 
@@ -243,6 +242,7 @@ function capGeometry(
 function capLocation(
   infos: readonly CapInfo[],
   country: string | undefined,
+  zones: readonly string[],
   geometryOf: CapSituationOptions["geometryOf"],
 ): Record<string, unknown> | undefined {
   const areas = list(infos[0]?.area);
@@ -267,7 +267,7 @@ function capLocation(
       .join("; "),
   );
   // A zone's type is part of its name: fire and forecast zones share ids.
-  const external = [...new Set(areas.flatMap((a) => list(a.zones)))].flatMap((zone) => {
+  const external = [...new Set(zones)].flatMap((zone) => {
     const [type, id] = zone.split("/");
     return type && id ? [{ system: `nws:${type}`, code: id }] : [];
   });
@@ -559,6 +559,7 @@ export function capDrafts(
   const country = opts.countryOf?.(alert) ?? countryOf(alert, feed);
   const sent = string(alert.sent) ?? alert.sent;
   // An empty `<code/>` names no profile.
+  if (alert.code !== undefined && !Array.isArray(alert.code)) skipped.unknown_value = 1;
   const codes = list(alert.code).flatMap((c) => string(c) ?? []);
   // Every hazard of a message is one warning: the first VTEC event of any of them names it.
   const groupId =
@@ -584,7 +585,20 @@ export function capDrafts(
     };
     const label = value("severity", info.severity);
     const certainty = value("certainty", info.certainty);
-    const location = capLocation(infos, country, opts.geometryOf);
+    // Only the NWS decoder supplies zone keys. Raw CAP JSON is untrusted.
+    let unreadZones = 0;
+    const zones = list(info.area).flatMap((area) => {
+      if (area.zones === undefined) return [];
+      if (
+        feed.format === "nws" &&
+        Array.isArray(area.zones) &&
+        area.zones.every((z) => typeof z === "string")
+      )
+        return area.zones;
+      unreadZones++;
+      return [];
+    });
+    const location = capLocation(infos, country, zones, opts.geometryOf);
     if (
       Object.values(cap).includes(undefined) ||
       category.length === 0 ||
@@ -607,7 +621,8 @@ export function capDrafts(
       unreadResources +
       untimedReferences +
       unreadTimes(info) +
-      infos.reduce((sum, i) => sum + unreadLanguage(i), 0);
+      unreadZones +
+      infos.filter((i) => validLanguage(i) === undefined).length;
     if (unknown > 0) skipped.unknown_value = (skipped.unknown_value ?? 0) + unknown;
     // The first hazard keeps the message's id, so a reference to the message names a record.
     const baseId = opts.localId ?? alert.identifier;

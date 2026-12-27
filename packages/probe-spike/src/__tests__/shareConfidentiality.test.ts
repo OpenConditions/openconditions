@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   aggregateBatch,
   cellCount,
+  encodeCoarsePartition,
+  encodePrivateSegment,
   freshVerifyKey,
   histogramForRegion,
   measurementCell,
@@ -61,23 +63,35 @@ describe("invariant 4: share confidentiality", () => {
     expect(aggregate.reduce((a, b) => a + b, 0)).toBe(1);
   });
 
-  it("enumerates exactly what public metadata each aggregator sees", () => {
-    const seen = PUBLIC_METADATA_DISCLOSURE.aggregatorSees;
-    expect(seen).toContain("task id (the DAP task identifier)");
-    expect(seen).toContain("report id / 16-byte VDAF nonce");
-    expect(seen).toContain(
-      "this aggregator's own input share (an additive share that reveals nothing alone)",
-    );
+  it("pins the complete public and private disclosure inventory", () => {
+    expect(PUBLIC_METADATA_DISCLOSURE).toEqual({
+      aggregatorSees: [
+        "task id (the DAP task identifier)",
+        "VDAF type and parameters (Prio3Histogram length + chunk length, or Prio3Sum bit width)",
+        "coarse region id (approach A) or the public segment/region partition (approach B)",
+        "batch window (the coarse time window / epoch)",
+        "report id / 16-byte VDAF nonce",
+        "public share (VDAF joint-randomness parts)",
+        "this aggregator's own input share (an additive share that reveals nothing alone)",
+      ],
+      neverVisibleToOneAggregator: [
+        "the private segment index (approach A)",
+        "the clamped speed value",
+        "the reporter identity or admission key id",
+        "any coordinate, map-match, or raw trajectory",
+        "the other aggregator's input share",
+      ],
+    });
+  });
 
-    // The private fields must never appear in what an aggregator sees.
-    const seenText = seen.join(" | ");
-    expect(seenText).not.toMatch(/clamped speed value/);
-    expect(seenText).not.toMatch(/private segment index/);
-
-    const never = PUBLIC_METADATA_DISCLOSURE.neverVisibleToOneAggregator;
-    expect(never).toContain("the private segment index (approach A)");
-    expect(never).toContain("the clamped speed value");
-    expect(never).toContain("the reporter identity or admission key id");
-    expect(never).toContain("the other aggregator's input share");
+  it("keeps raw fields out of both encoded envelopes", async () => {
+    // These are client-side envelopes with both shares, before transport to recipients.
+    for (const report of [
+      await encodePrivateSegment(REGION, { segmentIndex: 3, clampedSpeed: 90 }),
+      await encodeCoarsePartition(90),
+    ]) {
+      expect(Object.keys(report).sort()).toEqual(["inputShares", "nonce", "publicShare"]);
+      expect(report.inputShares).toHaveLength(2);
+    }
   });
 });

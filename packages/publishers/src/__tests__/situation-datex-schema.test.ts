@@ -4,6 +4,7 @@ import {
   MESSAGE_CONTAINER_SCHEMA,
 } from "@openconditions/conformance/standards/datex2-v3";
 import { DATEX2_RECORDS } from "@openconditions/model-roads";
+import { XMLParser } from "fast-xml-parser";
 import { beforeAll, describe, expect, it } from "vitest";
 import { datexRecordsOf, situationsToDatex } from "../situation-datex.js";
 
@@ -445,7 +446,13 @@ describe("situationsToDatex against the DATEX II v3 schemas", () => {
     // Every situation is written, so the schema checks what each one adds.
     expect(situations.filter((s) => datexRecordsOf(s, AT).length === 0)).toEqual([]);
     const xml = situationsToDatex(situations, AT, INFO, "de");
-    expect(xml).toContain("<sit:situationRecord");
+    const parser = new XMLParser({
+      ignoreAttributes: false,
+      isArray: (name) => name === "sit:situation",
+    });
+    const emitted = parser.parse(xml).messageContainer.payload["sit:situation"] as Rec[];
+    expect(emitted.map((s) => s["@_id"]).sort()).toEqual(situations.map((s) => s["id"]).sort());
+    expect(emitted.every((s) => s["sit:situationRecord"] !== undefined)).toBe(true);
     expect(await validate(xml)).toEqual([]);
   });
 

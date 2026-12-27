@@ -78,6 +78,44 @@ describe("GeoNet exact authority and preferred solutions", () => {
     expect(draft["details"]).not.toHaveProperty("mmi");
     expect(sealFailures([draft])).toEqual([]);
   });
+  it("resolves a BED prefix inherited from eventParameters", () => {
+    const xml = body("event.xml").toString();
+    const prefixed = xml
+      .replace("<eventParameters ", '<eventParameters xmlns:b="http://quakeml.org/xmlns/bed/1.2" ')
+      .replaceAll("preferredOriginID>", "b:preferredOriginID>");
+    expect(geonetSolutions(Buffer.from(prefixed))).toEqual(geonetSolutions(body("event.xml")));
+  });
+
+  it("checks the namespace of each repeated origin in its own scope", () => {
+    const bed = "http://quakeml.org/xmlns/bed/1.2";
+    const xml = body("event.xml")
+      .toString()
+      .replace(
+        "<origin ",
+        `<bed:origin xmlns:bed="${bed}" publicID="unused"/><bed:origin xmlns:bed="${bed}" `,
+      )
+      .replace("</origin>", "</bed:origin>");
+    expect(geonetSolutions(Buffer.from(xml))).toEqual(geonetSolutions(body("event.xml")));
+    const rebound = xml.replace(
+      `xmlns:bed="${bed}" publicID="smi:`,
+      'xmlns:bed="urn:other" publicID="smi:',
+    );
+    expect(() => geonetSolutions(Buffer.from(rebound))).toThrow(
+      "Invalid GeoNet XML namespace: bed:origin",
+    );
+  });
+
+  it("ignores an anonymous magnitude and its clocks without an explicit preference", () => {
+    const xml = body("event.xml")
+      .toString()
+      .replace(/<preferredMagnitudeID>[^<]+<\/preferredMagnitudeID>/, "")
+      .replace(/<magnitude publicID="[^"]+">/, "<magnitude>");
+    const solution = geonetSolutions(Buffer.from(xml))[0]!;
+    expect(solution.preferredMagnitude).toBeUndefined();
+    expect(solution).not.toHaveProperty("magnitude");
+    expect(solution.clocks.magnitude).toEqual({});
+  });
+
   it("selects history by modification time regardless of response order", () => {
     const h = history();
     const f = newest();
@@ -86,6 +124,30 @@ describe("GeoNet exact authority and preferred solutions", () => {
     expect(geonetRevision(f, [...h].reverse(), AT)).toEqual(geonetRevision(f, h, AT));
     expect(geonetRevision(f, [], AT)).toBe(f);
   });
+  it.each([
+    ["2026-11-06T20:06:22.536Z", "2026-11-06T20:06:22.536000Z"],
+    ["2026-11-06T20:06:22.000Z", "2026-11-06T20:06:22Z"],
+  ])(
+    "prefers exact clock evidence over the millisecond bucket %s in either order",
+    (bucket, exact) => {
+      const detail = newest(),
+        a = newest(),
+        b = newest();
+      delete props(detail)["modificationTime"];
+      props(a)["modificationTime"] = bucket;
+      props(b)["modificationTime"] = exact;
+      const solution = geonetSolutions(body("event.xml"))[0]!;
+      for (const order of [
+        [a, b],
+        [b, a],
+      ]) {
+        const current = geonetRevision(detail, order, AT);
+        expect(props(current)["modificationTime"]).toBe(exact);
+        expect(() => geonetDraft(feed(), current, solution, AT)).toThrow("revision conflict");
+      }
+    },
+  );
+
   it("does not let older history override a newer dated detail", () => {
     const detail = newest();
     props(detail)["modificationTime"] = "2026-11-07T10:00:00Z";

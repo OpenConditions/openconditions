@@ -184,8 +184,26 @@ describe("econtrol", () => {
       website: "https://example.org/",
     };
     const { features, observations } = parse([patchedDiesel(6083, { contact })]);
+    expect(station(features, 6083)).toBeDefined();
+    expect(prices(observations, 6083).get("diesel")).toMatchObject({ amount: "2.094" });
     const text = JSON.stringify([...features, ...observations]);
     for (const value of Object.values(contact)) expect(text).not.toContain(value);
+  });
+
+  test("blank station IDs are counted before merging and native IDs retain their spelling", () => {
+    const rows = ["", "", "  ", 0, "001"].map((id) => ({
+      id,
+      location: { longitude: 16.3, latitude: 48.2 },
+      prices: [{ fuelType: "DIE", amount: 1.99 }],
+    }));
+    const out = parse([Buffer.from(JSON.stringify(rows))]);
+    expect(out.features.map((f) => f["id"])).toEqual([
+      featureId(0),
+      "oc:feature:at-econtrol-fuel:001",
+    ]);
+    expect(out.observations).toHaveLength(2);
+    expect(drainSkipped(FEED)).toEqual({ malformed: 3 });
+    expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
   });
 
   test("a station without an id or a position is skipped; an unknown fuel type is a value not read", () => {
@@ -307,6 +325,8 @@ describe("econtrol", () => {
 
   test("every drafted record seals", () => {
     const { features, observations } = parse();
+    expect(features.length).toBeGreaterThan(0);
+    expect(observations.length).toBeGreaterThan(0);
     expect(sealFailures([...features, ...observations])).toEqual([]);
   });
 

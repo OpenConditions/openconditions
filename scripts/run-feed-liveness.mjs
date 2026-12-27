@@ -222,7 +222,7 @@ async function publish(api, report) {
   );
   return { success: true, issue: written.number, bodySha256: hash(body) };
 }
-function validateChecker(value, context, startedAt, report, exit) {
+export function validateChecker(value, context, startedAt, report, exit) {
   assert(
     value?.version === 1 &&
       same(value.context, context) &&
@@ -257,7 +257,7 @@ function validateChecker(value, context, startedAt, report, exit) {
     "incomplete checker inventory",
   );
   const counts = { ok: 0, warning: 0, error: 0, skipped: 0 };
-  const skips = { keyed: 0, disabled: 0, configuration: 0 };
+  const skips = { keyed: 0, disabled: 0, unprobed: 0, configuration: 0 };
   const ids = new Set();
   for (const row of value.results) {
     assert(
@@ -279,7 +279,7 @@ function validateChecker(value, context, startedAt, report, exit) {
       same(coverage.skipped, skips) &&
       skips.configuration === 0 &&
       coverage.checked === counts.ok + counts.warning + counts.error &&
-      counts.skipped === skips.keyed + skips.disabled,
+      counts.skipped === skips.keyed + skips.disabled + skips.unprobed,
     "inconsistent/partial coverage",
   );
   const unhealthy = counts.warning + counts.error > 0;

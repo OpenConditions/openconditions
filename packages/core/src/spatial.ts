@@ -10,5 +10,5 @@ export function haversineMeters(a: [number, number], b: [number, number]): numbe
   const h =
     sinDLat * sinDLat +
     Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * sinDLng * sinDLng;
-  return 2 * R * Math.asin(Math.sqrt(h));
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }

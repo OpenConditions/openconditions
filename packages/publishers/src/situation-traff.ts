@@ -14,7 +14,8 @@ import {
   projectionStateAt,
   sameInterval,
 } from "./export-validity.js";
-import { buildXmlDocument } from "./xml.js";
+import { isAffirmativeLaneClosure, ROAD_CLOSURE_SCOPES } from "./road-management.js";
+import { buildXmlDocument, xmlIdPart } from "./xml.js";
 
 type Rec = Record<string, unknown>;
 
@@ -135,16 +136,14 @@ function wholeQuantifier(
 function effectEvent(effect: Effect, diagnostics: ProjectionDiagnostics): TraffEvent | undefined {
   switch (effect.kind) {
     case "closure":
+      if (!ROAD_CLOSURE_SCOPES.has(effect.scope)) return undefined;
       return event(CLOSURE_BY_SCOPE[effect.scope] ?? "RESTRICTION_CLOSED");
     case "lane_restriction":
       if (effect.vehicleImpact === "all_lanes_closed") return event("RESTRICTION_CLOSED");
       if (effect.vehicleImpact === "all_lanes_open") return undefined;
-      // Lanes restricted in a way no one states, none of them known closed,
-      // are restrictions, not a lane closure.
-      if (effect.vehicleImpact === "unknown" && !((effect.lanesClosed ?? 0) > 0)) {
-        return event("RESTRICTION_RESTRICTIONS");
-      }
-      return event("RESTRICTION_LANE_CLOSED");
+      return event(
+        isAffirmativeLaneClosure(effect) ? "RESTRICTION_LANE_CLOSED" : "RESTRICTION_RESTRICTIONS",
+      );
     case "contraflow":
       return event("RESTRICTION_CONTRAFLOW");
     case "speed_limit": {
@@ -510,7 +509,7 @@ function messagesOf(
     const message = buildMessage(
       {
         ...situation,
-        id: `${String(situation["id"])}#${first.effect.id}`,
+
         validity: first.validity,
         location: {
           ...(situation["location"] as Rec),
@@ -521,6 +520,7 @@ function messagesOf(
       diagnostics,
       ownPlace ? `${diagnostics.effectPath(first.effect)}/location` : "/location",
       ownPlace ? first.effect : undefined,
+      first.effect.id,
     );
     if (message !== undefined) out.push(message);
   }
@@ -547,6 +547,7 @@ function buildMessage(
   diagnostics: ProjectionDiagnostics,
   path: string,
   effect?: Effect,
+  splitId?: string,
 ): Record<string, unknown> | undefined {
   const location = buildLocation(situation, diagnostics, path, effect);
   if (location === undefined) return undefined;
@@ -557,7 +558,8 @@ function buildMessage(
     (provenance["sourceUpdatedAt"] as string | undefined) ?? (freshness["fetchedAt"] as string);
   const expiration = (freshness["expiresAt"] as string | undefined) ?? validity.end;
   return {
-    "@_id": situation["id"],
+    "@_id":
+      xmlIdPart(String(situation["id"])) + (splitId === undefined ? "" : `#${xmlIdPart(splitId)}`),
     "@_receive_time": wireTime(freshness["fetchedAt"] as string),
     "@_update_time": wireTime(updated),
     "@_urgency": urgencyOf(situation["severity"]),

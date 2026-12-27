@@ -415,6 +415,9 @@ describe("contributions-api OpenAPI document", () => {
         },
       });
       expect(missingClaimClassRes.statusCode).toBe(400);
+      expect(missingClaimClassRes.json()).toMatchObject({
+        error: expect.stringContaining("claim.claimClass:"),
+      });
 
       const { reportedAt: _droppedReportAt, ...claimWithoutReportedAt } =
         validSituationReport.claim;
@@ -427,6 +430,9 @@ describe("contributions-api OpenAPI document", () => {
         },
       });
       expect(missingClaimReportedAtRes.statusCode).toBe(400);
+      expect(missingClaimReportedAtRes.json()).toMatchObject({
+        error: expect.stringContaining("claim.reportedAt:"),
+      });
 
       const { result: _droppedResult, ...obsWithoutResult } = observationClaim;
       const missingObsResultRes = await app.inject({
@@ -438,6 +444,9 @@ describe("contributions-api OpenAPI document", () => {
         },
       });
       expect(missingObsResultRes.statusCode).toBe(400);
+      expect(missingObsResultRes.json()).toMatchObject({
+        error: expect.stringContaining("claim.result:"),
+      });
 
       // Valid signed sub-claim passes schema, envelope, signature, and route checks (403).
       const validSubClaim = await signSubClaim(
@@ -500,6 +509,9 @@ describe("contributions-api OpenAPI document", () => {
         payload: { report: emptyEffectReport, reportingGrant },
       });
       expect(emptyEffectRes.statusCode).toBe(400);
+      expect(emptyEffectRes.json()).toMatchObject({
+        error: expect.stringContaining("claim.effects.0.kind:"),
+      });
 
       // 2. Empty `GeometryCollection`
       const emptyCollectionReport = {
@@ -515,6 +527,9 @@ describe("contributions-api OpenAPI document", () => {
         payload: { report: emptyCollectionReport, reportingGrant },
       });
       expect(emptyCollectionRes.statusCode).toBe(400);
+      expect(emptyCollectionRes.json()).toMatchObject({
+        error: expect.stringContaining("claim.geometry.geometries:"),
+      });
 
       // 3. Situation sub-claim with `subject.componentKey` (only valid on features)
       const badComponentSubRes = await app.inject({
@@ -529,6 +544,11 @@ describe("contributions-api OpenAPI document", () => {
         },
       });
       expect(badComponentSubRes.statusCode).toBe(400);
+      expect(badComponentSubRes.json()).toMatchObject({
+        error: expect.stringContaining(
+          "subClaim.subject.componentKey: only a feature has components",
+        ),
+      });
 
       // Verify OpenAPI schemas mirror all three structural constraints.
       const doc = openApiDocument();

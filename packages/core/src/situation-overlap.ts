@@ -76,9 +76,15 @@ export function shapeOf(record: Rec): Shape | undefined {
   };
   const geometry = object(object(record["location"])?.["geometry"]);
   if (!geometry) return undefined;
+  const addGeometry = (g: Rec | undefined) => {
+    const coords = g?.["coordinates"];
+    if (g?.["type"] === "MultiPoint" && Array.isArray(coords)) {
+      for (const point of coords) walk(point);
+    } else walk(coords);
+  };
   const nested = geometry["geometries"];
-  if (Array.isArray(nested)) for (const g of nested) walk(object(g)?.["coordinates"]);
-  else walk(geometry["coordinates"]);
+  if (Array.isArray(nested)) for (const g of nested) addGeometry(object(g));
+  else addGeometry(geometry);
   if (parts.length === 0) return undefined;
   // A coordinate that is no longitude/latitude makes the record no shape to compare.
   const valid = ([x, y]: [number, number]) =>
@@ -194,19 +200,27 @@ const WORKS_OR_CLOSURE = new Set(["roadworks", "closure"]);
 const kindsAgree = (a: unknown, b: unknown) =>
   a === b || (WORKS_OR_CLOSURE.has(a as string) && WORKS_OR_CLOSURE.has(b as string));
 
-/** An effect not completely read, or binding vehicles it does not name. */
-function restrictionEvidence(record: Rec): boolean {
+/** The overlap pass must protect restrictions in roadworks phases too. */
+function statedEffects(record: Rec): unknown[] {
   const effects = record["effects"];
+  const root: unknown[] = Array.isArray(effects) ? effects : [];
+  const phases = object(record["details"])?.["phases"];
+  if (!Array.isArray(phases)) return root;
+  return root.concat(
+    phases.flatMap((phase) => {
+      const nested = object(phase)?.["effects"];
+      return Array.isArray(nested) ? nested : [];
+    }),
+  );
+}
+
+/** An effect not completely read, or binding vehicles it does not name. */
+function restrictionEvidence(value: unknown): boolean {
+  const effect = object(value);
   return (
-    Array.isArray(effects) &&
-    effects.some((value) => {
-      const effect = object(value);
-      return (
-        effect !== undefined &&
-        (object(effect["applicability"])?.["kind"] === "unknown" ||
-          effect["normalization"] !== "complete")
-      );
-    })
+    effect !== undefined &&
+    (object(effect["applicability"])?.["kind"] === "unknown" ||
+      effect["normalization"] !== "complete")
   );
 }
 
@@ -261,19 +275,9 @@ function roadsConflict(a: Rec, b: Rec): boolean {
 }
 
 const sourceOf = (record: Rec) => object(record["provenance"])?.["sourceId"];
-const stated = (effects: unknown) => Array.isArray(effects) && effects.length > 0;
 /** The kinds of effect a record states, as one comparable key. */
-const effectKinds = (record: Rec) =>
-  [
-    ...new Set(
-      (Array.isArray(record["effects"]) ? (record["effects"] as unknown[]) : []).map(
-        (e) => object(e)?.["kind"],
-      ),
-    ),
-  ]
-    .map(String)
-    .sort()
-    .join(",");
+const effectKinds = (effects: unknown[]) =>
+  [...new Set(effects.map((e) => object(e)?.["kind"]))].map(String).sort().join(",");
 
 /**
  * Whether `a` and `b`, of different sources, are one measure: undefined when
@@ -281,10 +285,12 @@ const effectKinds = (record: Rec) =>
  */
 export function sameMeasureAcrossSources(a: Rec, sa: Shape, b: Rec, sb: Shape): Rec | undefined {
   if (sourceOf(a) === sourceOf(b) || !kindsAgree(a["kind"], b["kind"])) return undefined;
-  if (stated(a["effects"]) && stated(b["effects"]) && effectKinds(a) !== effectKinds(b))
+  const effectsA = statedEffects(a);
+  const effectsB = statedEffects(b);
+  if (effectsA.length && effectsB.length && effectKinds(effectsA) !== effectKinds(effectsB))
     return undefined;
-  const evidenceA = restrictionEvidence(a);
-  const evidenceB = restrictionEvidence(b);
+  const evidenceA = effectsA.some(restrictionEvidence);
+  const evidenceB = effectsB.some(restrictionEvidence);
   if (evidenceA && evidenceB) return undefined;
   const va = object(a["validity"]);
   const vb = object(b["validity"]);
@@ -316,8 +322,8 @@ export function sameMeasureAcrossSources(a: Rec, sa: Shape, b: Rec, sb: Shape): 
   if (evidenceA) return a;
   if (evidenceB) return b;
   // Stated effects (a closure, a limit) are what routing reads: their record stays.
-  if (stated(a["effects"])) return a;
-  if (stated(b["effects"])) return b;
+  if (effectsA.length && !effectsB.length) return a;
+  if (effectsB.length && !effectsA.length) return b;
   // `b` lies further along `a` than `a` along `b`: `a` covers it. Equal, the earlier stays.
   return aInB > bInA ? b : a;
 }

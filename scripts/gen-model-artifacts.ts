@@ -66,8 +66,9 @@ export async function staleModelArtifacts(root = ROOT): Promise<string[]> {
 }
 
 async function write(root = ROOT): Promise<void> {
+  const rendered = await renderModelArtifacts(root);
   rmSync(join(root, SCHEMA_DIR), { recursive: true, force: true });
-  for (const [path, content] of await renderModelArtifacts(root)) {
+  for (const [path, content] of rendered) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), content);
   }

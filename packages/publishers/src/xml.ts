@@ -13,6 +13,18 @@ export function xmlChars(value: string): string {
   return value.replace(NOT_XML_CHAR, "\uFFFD");
 }
 
+/** A root or split XML ID component. Keep literal separators, escapes and
+ * attribute whitespace distinct, independent of the other records in a poll. */
+export function xmlIdPart(value: string): string {
+  return value
+    .replace(/%/g, "%25")
+    .replace(/#/g, "%23")
+    .replace(/\t/g, "%09")
+    .replace(/\n/g, "%0A")
+    .replace(/\r/g, "%0D")
+    .replace(NOT_XML_CHAR, (ch) => `%u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 const sanitize = (_name: string, value: unknown) =>
   typeof value === "string" ? xmlChars(value) : value;
 

@@ -4,7 +4,7 @@ import { sourceRecordId } from "@openconditions/model";
 import { capReferences } from "@openconditions/model-hazards";
 import { XMLBuilder, XMLParser, XMLValidator } from "fast-xml-parser";
 import { accountSituations } from "../accounting.js";
-import { currentMessages } from "../cap/messages.js";
+import { capToken, currentMessages } from "../cap/messages.js";
 import { capDrafts, capInstant } from "../cap/situations.js";
 import type { CapAlert } from "../cap/types.js";
 import { CAP_1_2_NAMESPACE, readCapXml } from "../cap/xml.js";
@@ -297,6 +297,7 @@ export function parseNswRfs(
       ),
     ) as CapAlert;
     if (
+      !capToken(alert.identifier) ||
       alert.sender !== SENDER ||
       !/^\d+$/.test(alert.incidents ?? "") ||
       !capInstant(alert.sent) ||

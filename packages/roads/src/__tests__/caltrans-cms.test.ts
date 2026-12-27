@@ -146,6 +146,8 @@ it("bounds each sign to its own verification, independently of old message-chang
   const row = structuredClone(rows[0]);
   row.cms.message.messageTimestamp = { messageDate: "2020-01-01", messageTime: "12:00:00" };
   const out = parse([row], { ...feed, freshnessWindowSec: 900 });
+  expect(out.features).toHaveLength(1);
+  expect(out.observations).toHaveLength(1);
   for (const record of [...out.features, ...out.observations]) {
     expect(record.freshness).toMatchObject({
       fetchedAt: ctx.fetchedAt,

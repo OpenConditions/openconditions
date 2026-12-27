@@ -164,7 +164,8 @@ function hoursOf(row: DelimitedRow, unread: () => void): Hours {
       periods.push({ day, from: span[1], to: span[2] });
     }
   });
-  const osm = periods.length === days.length ? osmOpeningHours(periods) : undefined;
+  const paired = times.length === 1 || times.length === days.length;
+  const osm = paired && periods.length === days.length ? osmOpeningHours(periods) : undefined;
   return osm === undefined ? { text: `${days.join(", ")}: ${times.join(", ")}` } : { osm };
 }
 

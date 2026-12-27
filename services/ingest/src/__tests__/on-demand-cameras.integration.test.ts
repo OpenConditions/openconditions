@@ -124,11 +124,14 @@ const wctx = {
   complete: true,
 };
 
+const osmPath =
+  "/features?bbox=11.34,47.25,11.46,47.32&kind=camera&source=osm-cameras&expand=components,latest";
+
+const windyPath = "/features?bbox=11.38,47.26,11.41,47.32&kind=camera&source=windy-cameras";
+
 describe("on-demand cameras", () => {
   test("an OSM read fills its cell once, with every camera expiring at the cell's lifetime", async () => {
-    const path =
-      "/features?bbox=11.34,47.25,11.46,47.32&kind=camera&source=osm-cameras&expand=components,latest";
-    const body = await read(path, true);
+    const body = await read(osmPath, true);
     expect(body.coverage).toEqual({
       partial: false,
       sources: [{ id: "osm-cameras", complete: true }],
@@ -181,16 +184,13 @@ describe("on-demand cameras", () => {
 
     // The cell is fresh, so a second read inside its lifetime fetches nothing.
     const before = asked.length;
-    const again = await read(path, true);
+    const again = await read(osmPath, true);
     expect(asked).toHaveLength(before);
     expect(again.records).toHaveLength(3);
   });
 
   test("a Windy read sends the key in its header and keeps the cameras of its cell", async () => {
-    const body = await read(
-      "/features?bbox=11.38,47.26,11.41,47.32&kind=camera&source=windy-cameras",
-      true,
-    );
+    const body = await read(windyPath, true);
     expect(body.coverage).toEqual({
       partial: false,
       sources: [{ id: "windy-cameras", complete: true }],
@@ -211,6 +211,8 @@ describe("on-demand cameras", () => {
   });
 
   test("the public scope is given no Windy, OSM or 511 state camera; TfL's are open", async () => {
+    expect((await read(osmPath, true)).records).toHaveLength(3);
+    expect((await read(windyPath, true)).records).toHaveLength(2);
     const parse = (feed: typeof georgia, name: string, cadenceSec: number) =>
       camerasDomain.formats[feed.format]!.parse(
         feed as CamerasCatalogFeed,

@@ -29,12 +29,15 @@ describe("feeds:lint", () => {
     ]);
   });
 
-  it("refuses a pending-review list that is unsorted or repeats an id", () => {
-    const dir = mkdtempSync(join(tmpdir(), "feeds-lint-"));
-    dirs.push(dir);
-    writeFileSync(join(dir, "rights-pending-review.json"), '{ "feeds": ["b", "a"] }');
-    expect(lintFeeds(dir).errors).toEqual([
-      "feeds/rights-pending-review.json: feeds must be sorted and unique",
-    ]);
-  });
+  it.each([{ feeds: ["b", "a"] }, { feeds: ["a", "a"] }])(
+    "refuses unsorted or repeated pending-review ids in %j",
+    (list) => {
+      const dir = mkdtempSync(join(tmpdir(), "feeds-lint-"));
+      dirs.push(dir);
+      writeFileSync(join(dir, "rights-pending-review.json"), JSON.stringify(list));
+      expect(lintFeeds(dir).errors).toEqual([
+        "feeds/rights-pending-review.json: feeds must be sorted and unique",
+      ]);
+    },
+  );
 });

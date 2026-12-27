@@ -69,9 +69,25 @@ describe("PUN acquisition", () => {
       "/data/manifest.json",
     ]);
     expect(result.status).toBe("fetched");
-    if (result.status === "fetched") expect(result.buffers).toHaveLength(3);
+    if (result.status !== "fetched") throw Error(result.status);
+    expect(result.bodyFreshness).toBe("acquired");
+    expect(result.buffers).toEqual([Buffer.from(manifest()), shard, Buffer.from(manifest())]);
+    expect(result.payloads.map((p) => p.url)).toEqual(urls);
+    expect(result.responses ?? result.buffers).toEqual(result.buffers);
   });
-  it.each(["digest", "missing", "generation", "empty", "path"])(
+  it.each([
+    ["size", Buffer.from("bad")],
+    ["digest", Buffer.alloc(shard.length)],
+  ] as const)("rejects a shard with a mismatched %s", async (_, bad) => {
+    await expect(
+      clock(() =>
+        run(
+          async (input) => new Response(String(input).endsWith("manifest.json") ? manifest() : bad),
+        ),
+      ),
+    ).rejects.toThrow("PUN size/digest mismatch: pun/092090.json");
+  });
+  it.each(["missing", "generation", "empty", "path"])(
     "refuses %s without accepting a partial bundle",
     async (mode) => {
       let manifests = 0;
@@ -92,7 +108,7 @@ describe("PUN acquisition", () => {
             }
             return mode === "missing"
               ? new Response("missing", { status: 404 })
-              : new Response(mode === "digest" ? Buffer.from("bad") : shard);
+              : new Response(shard);
           }),
         ),
       ).rejects.toThrow();
@@ -120,22 +136,28 @@ describe("PUN acquisition", () => {
   });
   it("revalidates a 304 cached body against the current manifest", async () => {
     const state = createFetchState();
-    let cached = false;
+    const validators: (string | null)[] = [];
     let corrupt = false;
-    const fn: typeof fetch = async (input) =>
-      String(input).endsWith("manifest.json")
-        ? new Response(manifest([{ ...entry, ...(corrupt ? { md5: "0".repeat(32) } : {}) }]))
-        : cached
-          ? new Response(null, { status: 304 })
-          : new Response(shard, { headers: { etag: '"v1"' } });
+    const fn: typeof fetch = async (input, init) => {
+      if (String(input).endsWith("manifest.json")) {
+        return new Response(manifest([{ ...entry, ...(corrupt ? { md5: "0".repeat(32) } : {}) }]));
+      }
+      validators.push(new Headers(init?.headers).get("If-None-Match"));
+      return validators.length > 1
+        ? new Response(null, { status: 304 })
+        : new Response(shard, { headers: { etag: '"v1"' } });
+    };
     await clock(async () => {
       const first = await fetchEndpoint(feed, "main", fn, { state, env });
       if (first.status !== "fetched") throw Error();
       first.accept();
-      cached = true;
-      await fetchEndpoint(feed, "main", fn, { state, env });
+      expect((await fetchEndpoint(feed, "main", fn, { state, env })).status).toBe("fetched");
+      expect(validators).toEqual([null]);
       corrupt = true;
-      await expect(fetchEndpoint(feed, "main", fn, { state, env })).rejects.toThrow();
+      await expect(fetchEndpoint(feed, "main", fn, { state, env })).rejects.toThrow(
+        "PUN size/digest mismatch: pun/092090.json",
+      );
+      expect(validators).toEqual([null, '"v1"']);
     });
   });
 });
@@ -296,7 +318,46 @@ it("reuses a digest-matching accepted shard without spending another municipal r
     const next = await fetchEndpoint(feed, "main", fn, { state, env });
     expect(next.status).toBe("fetched");
     expect(shards).toBe(1);
+    if (next.status !== "fetched") throw Error(next.status);
+    expect(next.validatedAtNetwork).toBe(true);
+    expect(next.bodyFreshness).toBe("held");
+    expect(next.buffers).toEqual([Buffer.from(manifest()), shard, Buffer.from(manifest())]);
+    const index = "https://cruscotto-italia.dati.gov.it/data/manifest.json";
+    expect(next.urls).toEqual([
+      index,
+      "https://cruscotto-italia.dati.gov.it/data/pun/092090.json",
+      index,
+    ]);
+    expect(next.payloads.map((p) => p.url)).toEqual([index, index]);
+    expect(next.responses).toEqual([Buffer.from(manifest()), Buffer.from(manifest())]);
   });
+});
+it("none bypasses the shared PUN shard cache and leaves retained entries untouched", async () => {
+  const state = createFetchState();
+  const key = `pun\0${PUN_ROOT}${entry.key}`;
+  state.conditional.set(key, {
+    etag: '"saved"',
+    body: { data: shard, bytes: shard.length, gzipped: false },
+  });
+  const before = new Map(state.conditional);
+  const validators: (string | null)[] = [];
+  await clock(async () => {
+    const result = await fetchEndpoint(
+      { ...feed, rawRetention: "none" },
+      "main",
+      async (input, init) => {
+        if (String(input).endsWith("manifest.json")) return new Response(manifest());
+        validators.push(new Headers(init?.headers).get("If-None-Match"));
+        return new Response(shard, { headers: { etag: '"new"' } });
+      },
+      { state, env },
+    );
+    if (result.status !== "fetched") throw Error(result.status);
+    expect(result.buffers).toHaveLength(3);
+    result.accept();
+  });
+  expect(validators).toEqual([null]);
+  expect(state.conditional).toEqual(before);
 });
 it("prunes obsolete PUN validators without rescanning the generation for each reused shard", async () => {
   const state = createFetchState();

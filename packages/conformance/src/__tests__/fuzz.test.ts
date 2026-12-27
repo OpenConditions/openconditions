@@ -77,6 +77,14 @@ describe("mutateXml", () => {
     );
   });
 
+  it.each(["lang", "xml:lang"])("mutates only the %s attribute", (name) => {
+    const { xml, applied } = mutateXml(`<r><a slang="en" ${name}="de">Hallo</a></r>`, [
+      { at: 0, op: { kind: "language", value: "fr" } },
+    ]);
+    expect(xml).toContain(`<a slang="en" ${name}="fr">`);
+    expect(applied).toEqual(['r/a: lang "fr"']);
+  });
+
   it("swaps an enumerated text within its enumeration", () => {
     const { xml } = mutateXml(XML, [{ at: 0, op: { kind: "enum", pick: 1 } }], {
       enumerations: [["OPEN", "CLOSED"]],
@@ -98,6 +106,25 @@ describe("draftProblems", () => {
     ]);
     expect(problems).toHaveLength(4);
     expect(draftProblems([{ validity: { start: "2026-10-20T10:00:00.5+02:00" } }])).toEqual([]);
+  });
+
+  it.each([
+    "2026-02-29T00:00:00Z",
+    "2024-04-31T23:00:00-03:00",
+    "2026-01-01T10:00Z",
+    "2026-01-01T24:00:00Z",
+  ])("rejects %s as a draft instant", (fetchedAt) => {
+    expect(draftProblems([{ fetchedAt }])).toEqual([
+      `[0].fetchedAt: not an instant "${fetchedAt}"`,
+    ]);
+  });
+
+  it("checks calendar days before converting a valid offset to UTC", () => {
+    expect(
+      draftProblems([
+        { start: "2024-02-29T23:59:59.123456789-02:00", end: "2024-03-01T03:00:00Z" },
+      ]),
+    ).toEqual([]);
   });
 
   it("holds only the model's time fields to be instants", () => {

@@ -33,6 +33,30 @@ describe("invariant 3: tumbling windows fixed in a versioned manifest before dat
     ).toThrow(OverlappingWindowError);
   });
 
+  const duplicate = {
+    version: "duplicate",
+    segmentIds: ["seg-a", "seg-a"],
+    windows: [{ windowId: "w1", startMs: 0, endMs: HOUR_MS }],
+  };
+
+  it("rejects duplicate segments before one charge can cover two queries of the same cell", () => {
+    expect(() => buildReleaseManifest(duplicate)).toThrow(/duplicate segment id/);
+  });
+
+  it("refuses a duplicate segment even when a caller supplies a manifest directly", () => {
+    const params = standardParams();
+    const mechanism = standardMechanism(1);
+    const ledger = new BudgetLedger(params.budget);
+    const store = new ReleaseStore();
+    const dataset = [{ privacyUnitId: "U1", segmentId: "seg-a", timestampMs: 1_000, speed: 100 }];
+    expect(() => releaseWithDp(dataset, duplicate, params, mechanism, ledger, store)).toThrow(
+      /duplicate segment id/,
+    );
+    expect(mechanism.calls).toEqual([]);
+    expect(ledger.snapshot()).toEqual({});
+    expect(store.has(duplicate.version)).toBe(false);
+  });
+
   it("places any contribution in at most one window (end-exclusive)", () => {
     const manifest = standardManifest();
     // A timestamp on the boundary belongs to exactly one window.

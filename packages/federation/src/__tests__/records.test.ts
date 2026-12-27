@@ -16,6 +16,8 @@ import {
   applyRecordFilter,
   type FederatedRecord,
   federatedSnapshot,
+  OUTBOX_CURSOR_START,
+  outboxEtag,
   type RecordOutboxEntry,
   readInboundEntry,
 } from "../index.js";
@@ -259,6 +261,20 @@ describe("the subscriber filter on records", () => {
     expect(applyRecordFilter([old], { maxAgeSec: 3600 }, NOW)).toEqual([]);
   });
 
+  it("changes the ETag when the only situation ages out at the same scanned cursor", () => {
+    const filter = { maxAgeSec: 60 };
+    const tag = (now: string, count: number) => {
+      const orderedItems = applyRecordFilter([entries[0]!], filter, now);
+      expect(orderedItems).toHaveLength(count);
+      const body = Buffer.from(JSON.stringify({ highWaterMark: "1000.1", orderedItems }));
+      return outboxEtag("1000.1", "epoch", OUTBOX_CURSOR_START, 10, filter, 1, undefined, body);
+    };
+    const before = tag("2026-10-01T11:00:59Z", 1);
+    const after = tag("2026-10-01T11:01:01Z", 0);
+    expect(after).not.toBe(before);
+    expect(tag("2026-10-01T11:01:02Z", 0)).toBe(after);
+  });
+
   it("filters by age and box, and always passes a retraction", () => {
     expect(ids({ maxAgeSec: 1800 })).toEqual([3]);
     expect(ids({ bbox: [5, 52, 6, 53] })).toEqual([]);
@@ -289,9 +305,37 @@ describe("receiving a peer's record", () => {
   });
 
   it("never keeps a reporter's key, even when a peer sent one", () => {
-    const admitted = admitFederatedRecord(registry, receipt, crowdAccident("corroborated"));
-    expect(admitted.admitted && admitted.record["provenance"]).not.toHaveProperty("reporter");
+    const sent = crowdAccident("corroborated");
+    expect(sent.provenance.reporter).toBeDefined();
+    const admitted = admitFederatedRecord(registry, receipt, sent);
+    expect(admitted.admitted).toBe(true);
+    if (admitted.admitted) expect(admitted.record["provenance"]).not.toHaveProperty("reporter");
   });
+
+  it.each(["create", "update"])(
+    "refuses null provenance on %s and admits the next entry",
+    (operation) => {
+      const record = feedClosure();
+      const page = [
+        { ...entry(record, 1), operation, record: { ...record, provenance: null } },
+        entry(record, 2),
+      ];
+      const outcomes = page.map((item) => {
+        const read = readInboundEntry(item);
+        if (!read.ok || !("record" in read.entry)) throw new Error("expected a change entry");
+        return admitFederatedRecord(registry, receipt, read.entry.record);
+      });
+      expect(outcomes).toMatchObject([
+        {
+          admitted: false,
+          issues: [
+            { path: ["provenance"], code: "invalid_type", message: "provenance is missing" },
+          ],
+        },
+        { admitted: true, record: { id: record.id } },
+      ]);
+    },
+  );
 
   it("refuses another instance's record, an on-demand answer, and a non-object", () => {
     expect(
@@ -395,8 +439,17 @@ describe("reading a peer's outbox entry", () => {
       ok: false,
       reason: "a create carries its record",
     });
-    expect(readInboundEntry({ ...head, recordClass: "event", operation: "create" })).toMatchObject({
+    expect(
+      readInboundEntry({
+        ...head,
+        recordClass: "feature",
+        operation: "create",
+        record: { ...feedClosure(), class: "feature" },
+      }),
+    ).toEqual({
       ok: false,
+      recordId: head.recordId,
+      reason: "malformed entry",
     });
     expect(readInboundEntry("x")).toEqual({ ok: false, reason: "malformed entry" });
   });

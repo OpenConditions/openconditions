@@ -161,6 +161,33 @@ describe("OAuthGrants.accessToken", () => {
     expect(memory.rows.get("acme")?.refreshIssuedAt).toBe(NOW);
   });
 
+  it("stops reusing a memoized access token exactly at refresh half-life", async () => {
+    const memory = memoryStore({ acme: grant({ refreshIssuedAt: NOW - 15 * 24 * HOUR }) });
+    const endpoint = tokenEndpoint();
+    let now = NOW - 1;
+    const holder = grants(memory.store, () => now);
+    const get = () => holder.accessToken(request(endpoint.fn));
+    expect(await get()).toBe("access-1");
+    now = NOW;
+    expect(await Promise.all([get(), get()])).toEqual(["access-2", "access-2"]);
+    expect(endpoint.requests).toHaveLength(1);
+    expect(memory.rows.get("acme")?.refreshIssuedAt).toBe(NOW);
+  });
+
+  it("preserves the original issue time when the provider omits a replacement", async () => {
+    const refreshIssuedAt = NOW - 15 * 24 * HOUR;
+    const memory = memoryStore({ acme: grant({ refreshIssuedAt }) });
+    const endpoint = tokenEndpoint({
+      status: 200,
+      body: { access_token: "new", expires_in: 3600 },
+    });
+    const holder = grants(memory.store);
+    expect(await holder.accessToken(request(endpoint.fn))).toBe("new");
+    expect(memory.rows.get("acme")).toMatchObject({ refreshToken: "refresh-1", refreshIssuedAt });
+    expect(await holder.accessToken(request(endpoint.fn))).toBe("new");
+    expect(endpoint.requests).toHaveLength(1);
+  });
+
   it("refreshes once when two processes find the token expired together", async () => {
     const memory = memoryStore({ acme: grant({ accessExpiresAt: NOW - 1 }) });
     const endpoint = tokenEndpoint();

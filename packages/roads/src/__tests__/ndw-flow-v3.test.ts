@@ -69,9 +69,11 @@ describe("NDW DATEX II v3 flow migration", () => {
   });
 
   it("does not invent lane assignments absent from the v3 table", () => {
-    expect(parse().readings).toHaveLength(2);
-    for (const r of parse().readings) {
-      for (const c of r.channels ?? []) expect(c.lane).toBeUndefined();
+    const { readings } = parse();
+    expect(readings).toHaveLength(2);
+    for (const reading of readings) {
+      expect(reading.channels?.length, reading.site).toBeGreaterThan(0);
+      for (const channel of reading.channels!) expect(channel.lane).toBeUndefined();
     }
   });
 

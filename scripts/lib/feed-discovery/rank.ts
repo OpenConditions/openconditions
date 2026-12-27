@@ -182,7 +182,7 @@ export function buildReport(
     if (/(?:^|[\s/])push(?:$|[\s/])/i.test(access)) caveats.push("push_subscription_unqualified");
     if (/unresolved:/i.test(access)) caveats.push("unresolved_rights_or_access");
     if (/mqtt/i.test(access)) caveats.push("mqtt_subscription_unqualified");
-    if (/fee|contract|registration|restricted|permission|authentication/i.test(access))
+    if (/fee(?!d)|contract|registration|restricted|permission|authentication/i.test(access))
       caveats.push("access_or_usage_requires_review");
     if (!d.downloadUrls.length)
       caveats.push(
@@ -257,14 +257,18 @@ export function buildReport(
   candidates.sort(
     (a, b) => a.id.localeCompare(b.id) || JSON.stringify(a).localeCompare(JSON.stringify(b)),
   );
+  const reserved = new Set(candidates.map((candidate) => candidate.id));
   const counts = new Map<string, number>();
   for (const candidate of candidates) {
-    const n = (counts.get(candidate.id) ?? 0) + 1;
-    counts.set(candidate.id, n);
+    const base = candidate.id;
+    let n = (counts.get(base) ?? 0) + 1;
     if (n > 1) {
-      candidate.id += `:collision-${n}`;
+      while (reserved.has(`${base}:collision-${n}`)) n++;
+      candidate.id = `${base}:collision-${n}`;
+      reserved.add(candidate.id);
       collisions++;
     }
+    counts.set(base, n);
   }
   const byEndpoint = new Map<string, Candidate[]>();
   for (const candidate of candidates) {

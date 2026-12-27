@@ -21,9 +21,7 @@ it("keeps qualified PUN in scheduler input and normal checker makes zero provide
     fetch,
   });
   expect(fetch).not.toHaveBeenCalled();
-  expect(results).toEqual([
-    expect.objectContaining({ level: "skipped", skipReason: "configuration" }),
-  ]);
+  expect(results).toEqual([expect.objectContaining({ level: "skipped", skipReason: "unprobed" })]);
 });
 
 it("rejects implicit qualification without loading or fetching provider data", async () => {
@@ -47,9 +45,7 @@ it("normal checker excludes an enabled PUN entry with default runtime settings",
       fetch,
       env: {},
     });
-    expect(result).toEqual([
-      expect.objectContaining({ level: "skipped", skipReason: "configuration" }),
-    ]);
+    expect(result).toEqual([expect.objectContaining({ level: "skipped", skipReason: "unprobed" })]);
     expect(fetch).not.toHaveBeenCalled();
   } finally {
     rmSync(dir, { recursive: true, force: true });

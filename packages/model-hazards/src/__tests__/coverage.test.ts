@@ -6,6 +6,7 @@ import {
 } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import {
+  CAP_AU_CLASSES,
   CAP_CP_CLASSES,
   DWD_II_CLASSES,
   METEOALARM_CLASSES,
@@ -35,6 +36,7 @@ const sorted = (values: Iterable<string>) => [...new Set(values)].sort();
 const keys = (prefix: string, list: Readonly<Record<string, string>>) =>
   sorted(Object.keys(list).map((code) => `${prefix}${code}`));
 const TABLES = [
+  CAP_AU_CLASSES,
   DWD_II_CLASSES,
   CAP_CP_CLASSES,
   VTEC_CLASSES,
@@ -63,6 +65,18 @@ describe("CAP event list coverage", () => {
     );
     expect(sorted(Object.keys(NWS_CLASSES))).toEqual(keys("NWS:", NWS_PRODUCTS));
     expect(sorted(Object.keys(SAME_CLASSES))).toEqual(keys("SAME:", SAME_EVENTS));
+  });
+
+  it("resolves both CAP-AU wildfire codes through the registry", () => {
+    const codes = ["CAP-AU:bushFire", "CAP-AU:grassFire"];
+    expect(sorted(Object.keys(CAP_AU_CLASSES))).toEqual(codes);
+    for (const code of codes) {
+      expect(registry.crosswalk.situation("cap", code), code).toEqual({
+        kind: "alert",
+        type: "fire",
+        subtype: "wildfire",
+      });
+    }
   });
 
   it("maps only onto registered classifications", () => {

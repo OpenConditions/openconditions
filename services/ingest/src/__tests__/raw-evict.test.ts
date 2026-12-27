@@ -53,8 +53,12 @@ describe("planEviction without a cap", () => {
 
   it("thins observation feeds over a shorter window", () => {
     const rows = series("nl-ndw-flow", "observation", 10 * 24);
-    const kept = rows.filter((r) => !planEviction(rows, policy()).evict.includes(r));
-    expect(Math.max(...ages(kept))).toBeLessThanOrEqual(7 * 24);
+    const { evict } = planEviction(rows, policy());
+    const kept = ages(rows.filter((r) => !evict.includes(r)));
+    expect(kept.filter((age) => age <= 48)).toHaveLength(97);
+    // NOW is on the hour. Each older UTC hour retains its newer half-hour sample.
+    expect(kept.filter((age) => age > 48)).toEqual(Array.from({ length: 120 }, (_, i) => 48.5 + i));
+    expect(Math.max(...kept)).toBeLessThanOrEqual(7 * 24);
   });
 
   it("keeps only the hot window of a hot-only source, and the newest three of a reference table", () => {

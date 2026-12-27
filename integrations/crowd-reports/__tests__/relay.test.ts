@@ -98,6 +98,7 @@ describe("relayContribution", () => {
 
 describe("isSubClaimAction", () => {
   it("accepts the allowed actions and rejects anything else", () => {
+    expect([...SUBCLAIM_ACTIONS].sort()).toEqual(["confirm", "flag", "negate"]);
     for (const a of SUBCLAIM_ACTIONS) expect(isSubClaimAction(a)).toBe(true);
     expect(isSubClaimAction("delete")).toBe(false);
     expect(isSubClaimAction("../admin")).toBe(false);
@@ -107,6 +108,7 @@ describe("isSubClaimAction", () => {
 
 describe("isRecordClass", () => {
   it("accepts the record classes and rejects anything else", () => {
+    expect([...RECORD_CLASSES].sort()).toEqual(["feature", "observation", "offer", "situation"]);
     for (const c of RECORD_CLASSES) expect(isRecordClass(c)).toBe(true);
     expect(isRecordClass("report")).toBe(false);
     expect(isRecordClass("..")).toBe(false);

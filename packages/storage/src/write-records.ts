@@ -332,13 +332,12 @@ export async function writeSnapshotIn(
     ? await endUnstatedSeries(tx, sourceId, drafts.observations ?? [], ctx)
     : { ended: [], withheld: 0 };
   const ended = [
-    ...authority.ended,
     ...unstated.ended,
     ...(ctx.restatesTransient
       ? await endUnrestatedTransient(tx, sourceId, drafts.observations ?? [], ctx)
       : []),
   ];
-  summary.observations.ended = ended.length;
+  summary.observations.ended = authority.ended + ended.length;
   if (unstated.withheld > 0) summary.observations.withheld = unstated.withheld;
   if (ctx.statesComplete || ctx.restatesTransient) lap("ended");
   if (ctx.atomicCandidate && summary.rejected.length > 0)
@@ -350,7 +349,7 @@ export async function writeSnapshotIn(
       sourceId,
       featureIds: summary.changed.filter((c) => c.class === "feature").map((c) => c.id),
       observations: drafts.observations ?? [],
-      ended: ended.flatMap((e) =>
+      ended: [...authority.invalidated, ...ended].flatMap((e) =>
         e.featureId === null ? [] : [{ featureId: e.featureId, properties: [e.property] }],
       ),
     },

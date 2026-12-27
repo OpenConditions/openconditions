@@ -1,7 +1,7 @@
 import type { GeoJsonGeometry } from "@openconditions/core";
 import { coreLog, deriveSeverity } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework";
-import type { Schedule } from "@openconditions/model";
+import { type Schedule, zonedWallClockToInstant } from "@openconditions/model";
 import { AUTOBAHN_SITUATIONS, autobahnClassification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
 import type { LaneStatus, Restriction, RoadEvent, RoadEventType, RoadRef } from "./model.js";
@@ -113,12 +113,8 @@ function coerceTimestamp(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   if (raw.trim() === "") return null;
 
-  const d = new Date(raw);
-  if (!Number.isNaN(d.getTime())) {
-    return d.toISOString();
-  }
-
-  const german = raw.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})\s+(\d{1,2}):(\d{2})/);
+  // Date.parse may accept a dotted German date as month first in the host zone.
+  const german = raw.trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})\s+(\d{1,2}):(\d{2})/);
   if (german) {
     const [, day, month, year, hour, minute] = german;
     if (day && month && year && hour && minute) {
@@ -127,7 +123,8 @@ function coerceTimestamp(raw: unknown): string | null {
     }
   }
 
-  return null;
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
 function joinDescription(raw: unknown): string | undefined {
@@ -206,27 +203,8 @@ function locatedOn(description: string | undefined): "slip_road" | "carriageway"
 // unrecognized is left null (fail-safe → treated as ongoing/active).
 
 const BERLIN_TZ = "Europe/Berlin";
-let berlinOffsetFormatter: Intl.DateTimeFormat | undefined;
 
-/** Minutes Europe/Berlin is ahead of UTC at `utcMs` (60 = CET, 120 = CEST). */
-function berlinOffsetMinutes(utcMs: number): number {
-  berlinOffsetFormatter ??= new Intl.DateTimeFormat("en-US", {
-    timeZone: BERLIN_TZ,
-    timeZoneName: "shortOffset",
-  });
-  const parts = berlinOffsetFormatter.formatToParts(new Date(utcMs));
-  const tz = parts.find((p) => p.type === "timeZoneName")?.value ?? "GMT+0";
-  const m = tz.match(/GMT([+-])(\d{1,2})(?::?(\d{2}))?/);
-  if (!m) return 0;
-  return (m[1] === "-" ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3] ?? 0));
-}
-
-/**
- * Resolve a German wall-clock to an absolute ISO instant in Europe/Berlin,
- * DST-aware. Two-digit years are 20xx. Returns null on an invalid date. Treats
- * the parts as Berlin local, then subtracts Berlin's offset at that instant —
- * so "13.07.26 05:00" (CEST) becomes 03:00Z, not 05:00Z.
- */
+/** A local Berlin time. The provider also writes the following midnight as 24:00. */
 function berlinWallClockToISO(
   year: string,
   month: string,
@@ -234,16 +212,19 @@ function berlinWallClockToISO(
   hour: string,
   minute: string,
 ): string | null {
-  const y = year.length === 2 ? 2000 + Number(year) : Number(year);
-  const mo = Number(month);
-  const d = Number(day);
-  const h = Number(hour);
-  const mi = Number(minute);
-  if (![y, mo, d, h, mi].every(Number.isFinite)) return null;
-  let ms = Date.UTC(y, mo - 1, d, h, mi);
-  ms -= berlinOffsetMinutes(ms) * 60000;
-  const dt = new Date(ms);
-  return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
+  if (Number(minute) > 59) return null;
+  let date = localDate(year, month, day);
+  if (hour === "24" && minute === "00") {
+    const midnight = new Date(`${date}T00:00:00Z`);
+    if (Number.isNaN(midnight.getTime()) || midnight.toISOString().slice(0, 10) !== date)
+      return null;
+    midnight.setUTCDate(midnight.getUTCDate() + 1);
+    date = midnight.toISOString().slice(0, 10);
+    hour = "00";
+  }
+  return (
+    zonedWallClockToInstant(BERLIN_TZ, `${date}T${localTime(hour, minute)}`)?.toISOString() ?? null
+  );
 }
 
 function pad2(s: string): string {
@@ -460,6 +441,7 @@ export function parseAutobahn(
     return [];
   }
 
+  if (payload === null) throw new Error("[autobahn] null JSON document");
   const resolvedService = service ?? detectService(payload);
   if (!resolvedService) return [];
 

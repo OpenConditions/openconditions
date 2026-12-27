@@ -228,7 +228,10 @@ test("real worker publishes public station channels, canonical units and credit,
     await db.sql`SELECT id,tombstoned_at FROM conditions.feature WHERE source_id=${feed.id}`;
   failing = true;
   now = "2026-11-08T01:05:00Z";
-  await tick();
+  const beforeFailure = calls.length;
+  const failure = await tick();
+  expect(calls.slice(beforeFailure)).toContain(feed.endpoints.tu_listing!.url);
+  expect(failure.error).toContain("503");
   expect(
     await db.sql`SELECT id,tombstoned_at FROM conditions.feature WHERE source_id=${feed.id}`,
   ).toEqual(featuresBefore);
@@ -313,11 +316,25 @@ test.each(["no poll", "failed poll", "failed ZIP", "role restart"])(
       fetchedAt: "2026-11-07T23:06:00Z",
       expiresAt: "2026-11-07T23:20:00Z",
     });
+    const beforeAttempt = calls.length;
     if (mode !== "no poll") {
       if (mode === "role restart") roles = createRoleState();
       if (mode === "failed ZIP") badZip = true;
       else failing = true;
-      await tick();
+      const attempt = await tick();
+      const requested = calls.slice(beforeAttempt);
+      expect(requested).toContain(feed.endpoints.tu_listing!.url);
+      if (mode === "failed ZIP") {
+        expect(requested.some((url) => url.endsWith("/10minutenwerte_TU_00044_now.zip"))).toBe(
+          true,
+        );
+        expect(attempt.error).toMatch(/zip/i);
+      } else {
+        expect(attempt.error).toContain("503");
+        if (mode === "failed poll") expect(attempt.error).toContain("held payload used");
+      }
+    } else {
+      expect(calls).toHaveLength(beforeAttempt);
     }
     now = "2026-11-07T23:20:00Z";
     expect(await publicAir()).toEqual([]);

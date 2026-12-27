@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { multilingual, parseXmlDocument, pointOf } from "../index.js";
+import { displayCoordinates, multilingual, parseXmlDocument, pointOf } from "../index.js";
 
 const node = (xml: string) => parseXmlDocument(xml)["n"];
 
@@ -15,6 +15,17 @@ describe("multilingual", () => {
     ]);
   });
 
+  test("keeps plain and tagged leaves in order and skips duplicates and blanks", () => {
+    const n =
+      node(`<n xmlns:c="c"><c:values><c:value>Hallo</c:value><c:value lang="de">Hallo</c:value>
+      <c:value> </c:value><c:value> Hallo </c:value><c:value>Bye</c:value></c:values></n>`);
+    expect(multilingual(n)).toEqual([
+      { lang: "und", value: "Hallo" },
+      { lang: "de", value: "Hallo" },
+      { lang: "und", value: "Bye" },
+    ]);
+  });
+
   test("reads prefixed v3 values", () => {
     const n = node(
       `<n xmlns:com="c"><com:values><com:value lang="de">Parkhaus</com:value></com:values></n>`,
@@ -27,6 +38,17 @@ describe("multilingual", () => {
     expect(multilingual(node("<n><values/></n>"))).toEqual([]);
     expect(multilingual(undefined)).toEqual([]);
   });
+});
+
+test("display coordinates reject blank axes while retaining real zeroes and projection order", () => {
+  const coords = node(`<n><a><latitude/><longitude>14</longitude></a>
+    <b><latitude>25</latitude><longitude> </longitude></b>
+    <c><latitude>0</latitude><longitude>13</longitude></c>
+    <d><latitude>23</latitude><longitude>0</longitude></d></n>`);
+  expect(displayCoordinates(coords, ([x, y]) => [x + 1, y + 2])).toEqual([
+    [14, 2],
+    [1, 25],
+  ]);
 });
 
 describe("pointOf", () => {

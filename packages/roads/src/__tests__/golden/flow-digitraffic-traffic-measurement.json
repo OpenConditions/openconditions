@@ -872,6 +872,7 @@
       "class": "situation",
       "kind": "congestion",
       "type": "congestion",
+      "subtype": "stationary",
       "planned": false,
       "certainty": "unknown",
       "severity": {
@@ -886,7 +887,7 @@
       "details": {
         "kind": "congestion",
         "v": 1,
-        "los": "unknown",
+        "los": "stationary",
         "derivedFrom": {
           "class": "feature",
           "id": "oc:feature:fi-digitraffic-flow:DT_FLOW_STATIONARY"
@@ -897,7 +898,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "2a0b228eaba0df45de1cc29a2413f4f3774a3eff97437260b65475920cdf325b"
+      "contentHash": "d5de11b98eff395fca5d027ddc0d1d920c3325357b55000a0af20f6fc399e6a2"
     },
     {
       "id": "oc:situation:fi-digitraffic-flow:DT_FLOW_QUEUING:congestion",
@@ -959,6 +960,7 @@
       "class": "situation",
       "kind": "congestion",
       "type": "congestion",
+      "subtype": "queuing",
       "planned": false,
       "certainty": "unknown",
       "severity": {
@@ -973,7 +975,7 @@
       "details": {
         "kind": "congestion",
         "v": 1,
-        "los": "unknown",
+        "los": "queuing",
         "derivedFrom": {
           "class": "feature",
           "id": "oc:feature:fi-digitraffic-flow:DT_FLOW_QUEUING"
@@ -984,7 +986,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "27efe758d018dc50be4984b5fe580c7c961dbdf61c8a54365852565001caca89"
+      "contentHash": "406fb0d12f717a567a72eccfda56d9fa4a578c4f73b44b29eca3e18ee778ddca"
     }
   ]
 }

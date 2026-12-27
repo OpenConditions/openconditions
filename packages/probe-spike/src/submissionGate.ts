@@ -8,8 +8,8 @@
  *     (spent_token INSERT-first, domain-separated redemptionContext). A replayed
  *     token, or a token minted for another purpose/task/epoch, redeems false.
  *  2. Admit the report id / VDAF nonce into the batch. A report id already in the
- *     batch is a replay and is refused — the same report cannot enter two
- *     batches, and a fresh token cannot re-land an already-batched report id.
+ *     batch is a replay and is refused. A different batch requires a fresh
+ *     admission bound to that batch's context.
  *
  * The gate never persists the raw `(segment, window, speed)` tuple — only the
  * encrypted VDAF shares the protocol carries and the report-id dedup marker.
@@ -78,12 +78,8 @@ export function batchKey(context: ContributionContext): string {
   return `${context.purpose}:${context.taskId ?? "-"}:${context.epoch}`;
 }
 
-// The (batch, report_id) dedup is PER-BATCH scoped: the same report id in a
-// DIFFERENT batch is not blocked by this primary key. That is intentional —
-// landing the same report id in another batch requires a fresh admission token,
-// and admission is capped at one per key/epoch (PROBE_TOKENS_PER_EPOCH). So
-// "cannot enter two batches" is ultimately enforced at the ADMISSION layer, not
-// by this dedup PK; the PK only stops a double-land WITHIN one batch.
+// Report IDs are unique within a batch. A separately admitted key in another
+// task can reuse the same ID. The quota applies per key and epoch.
 
 function toHex(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString("hex");

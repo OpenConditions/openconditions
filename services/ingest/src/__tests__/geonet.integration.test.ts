@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { geonetDraft, hazardsDomain } from "@openconditions/hazards";
@@ -32,7 +32,7 @@ const feed = toCatalogFeed(file.feeds[0]!, {
   maintainers: file.maintainers,
 }) as CatalogFeed;
 const registry = productionRegistry();
-const rawDir = mkdtempSync(join(tmpdir(), "geonet-raw-"));
+let rawDir: string;
 const EVENT = "2026p837394";
 const ID = `oc:situation:nz-geonet-quakes:${EVENT}`;
 const capturedXml = readFileSync(
@@ -131,6 +131,7 @@ const cursor = async () =>
 
 beforeAll(async () => {
   db = await createTestDatabase();
+  rawDir = mkdtempSync(join(tmpdir(), "geonet-raw-"));
   await syncSources(db.sql, [
     { ...feed, restricted: false },
     {
@@ -143,7 +144,11 @@ beforeAll(async () => {
   ]);
 }, 180_000);
 afterAll(async () => {
-  await db?.close();
+  try {
+    await db?.close();
+  } finally {
+    if (rawDir) rmSync(rawDir, { recursive: true, force: true });
+  }
 }, 30_000);
 
 describe("GeoNet bounded worker and durable publication lifecycle", () => {
@@ -228,6 +233,8 @@ describe("GeoNet bounded worker and durable publication lifecycle", () => {
     }
   });
   it("keeps GeoNet and USGS separate at an identical epicentre and enforces upstream public rights", async () => {
+    now = "2026-11-07T12:01:00Z";
+    expect((await poll()).error).toBeUndefined();
     const draft = geonetDraft(feed, feature, undefined, now)!;
     draft["id"] = "oc:situation:usgs-quakes:synthetic-same-epicentre";
     draft["externalIds"] = [{ scheme: "usgs:event", id: "synthetic-same-epicentre" }];
@@ -270,7 +277,13 @@ describe("GeoNet bounded worker and durable publication lifecycle", () => {
       await app.close();
     }
   });
-  it("keeps stable identity through MMI 3 to 2 and a revision crossing a window boundary", async () => {
+  it("keeps stable identity through MMI 3 to 2 and a revision crossing a window boundary, then retains it across cap rollover and 204", async () => {
+    now = "2026-11-07T12:02:00Z";
+    expect((await poll()).error).toBeUndefined();
+    expect((await kept()).record).toMatchObject({ id: ID, extras: { geonetLocalityMmi: 3 } });
+    const previous = await cursor();
+    expect(Date.parse(previous!)).toBe(Date.parse(now));
+    const start = calls.length;
     feature.properties.mmi = 2;
     feature.properties.depth = 10;
     feature.properties.time = "2026-11-05T11:59:59Z";
@@ -287,9 +300,11 @@ describe("GeoNet bounded worker and durable publication lifecycle", () => {
       details: { depth: { value: 10000, unit: "m" } },
       validity: { start: "2026-11-05T11:59:59Z" },
     });
-    expect(calls.some((u) => u.searchParams.has("updatedafter"))).toBe(true);
-  });
-  it("retains cap rollover and 204 across process role-state restarts", async () => {
+    expect(calls.slice(start).flatMap((u) => u.searchParams.getAll("updatedafter"))).toEqual([
+      new Date(Date.parse(previous!) - 60_000).toISOString(),
+    ]);
+
+    // Each poll creates a fresh role state against the same durable publication.
     recent = false;
     noData = true;
     now = "2026-11-07T12:20:00Z";
@@ -414,6 +429,8 @@ describe("GeoNet conflicting and malformed revisions retain publication atomical
     expect((await poll()).error).toBeUndefined();
     const before = await kept();
     const beforeCursor = await cursor();
+    const [baseline] = await db.sql<{ id: string }[]>`
+      SELECT max(id) AS id FROM conditions.source_poll_attempt WHERE source = ${feed.id}`;
     if (scenario.startsWith("stale")) {
       delete feature.properties.modificationTime;
       const h = structuredClone(captured);
@@ -463,9 +480,9 @@ describe("GeoNet conflicting and malformed revisions retain publication atomical
     expect((await poll()).error).toBeDefined();
     expect(await kept()).toEqual(before);
     expect(await cursor()).toBe(beforeCursor);
-    const status =
-      await db.sql`SELECT outcome FROM conditions.source_poll_attempt WHERE source = ${feed.id} AND attempted_at = ${now}::timestamptz`;
-    expect(status.at(-1)?.outcome).toBe("failed");
+    const attempts = await db.sql`SELECT outcome FROM conditions.source_poll_attempt
+      WHERE source = ${feed.id} AND id > ${baseline!.id}`;
+    expect(attempts.map((row) => row.outcome)).toEqual(["failed"]);
   });
   it("accepts a newer exact earthquake after an older window reclassification", async () => {
     // Independent intra-acquisition ordering scenario, not the preceding durable generation.

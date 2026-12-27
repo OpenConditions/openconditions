@@ -67,7 +67,7 @@ async function poll() {
   });
 }
 async function rows() {
-  return db.sql`SELECT reading FROM conditions.observation_latest WHERE source_id=${base.id}`;
+  return db.sql`SELECT series_id, reading FROM conditions.observation_latest WHERE source_id=${base.id} ORDER BY series_id`;
 }
 function advance(minute: number, body: string) {
   now = `2026-11-07T08:${String(minute + 1).padStart(2, "0")}:00Z`;
@@ -100,6 +100,12 @@ it("publishes sealed components and rights, retains failures and unqualified omi
   expect(written.rejected).toEqual([]);
   const initial = await rows();
   expect(initial.length).toBeGreaterThan(0);
+  const seriesIds = initial.map((r) => r.series_id);
+  async function expectSeries(ended: boolean) {
+    const current = await rows();
+    expect(current.map((r) => r.series_id)).toEqual(seriesIds);
+    for (const row of current) expect(row.reading.validUntil !== undefined).toBe(ended);
+  }
   // Same snapshot fetched later cannot refresh source success or counts.
   now = "2026-11-07T08:12:00Z";
   expect((await poll()).count).toBe(0);
@@ -121,7 +127,7 @@ it("publishes sealed components and rights, retains failures and unqualified omi
   qualified = false;
   advance(15, row("-9"));
   await poll();
-  expect((await rows()).every((r) => r.reading.validUntil === undefined)).toBe(true);
+  await expectSeries(false);
   expect(
     await db.sql`SELECT id FROM conditions.feature WHERE source_id=${base.id} AND tombstoned_at IS NULL`,
   ).toHaveLength(5);
@@ -130,7 +136,7 @@ it("publishes sealed components and rights, retains failures and unqualified omi
     advance(minute, row("-9"));
     await poll();
   }
-  expect((await rows()).every((r) => r.reading.validUntil !== undefined)).toBe(true);
+  await expectSeries(true);
   expect(
     await db.sql`SELECT id FROM conditions.feature WHERE source_id=${base.id} AND tombstoned_at IS NULL`,
   ).toHaveLength(4);
@@ -146,7 +152,7 @@ it("publishes sealed components and rights, retains failures and unqualified omi
     advance(minute, row("-6"));
     await poll();
   }
-  expect((await rows()).every((r) => r.reading.validUntil !== undefined)).toBe(true);
+  await expectSeries(true);
   advance(55, row("2"));
   await poll();
   expect(

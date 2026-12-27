@@ -157,10 +157,22 @@ export async function applyCorroboration(
   idB: string,
   now: string,
 ): Promise<void> {
+  await mergePair(sql, registry, idA, idB, now, "manual");
+}
+
+/** Only an automatic merge requires two undisputed witnesses at commit time. */
+export async function mergePair(
+  sql: Sql,
+  registry: Registry,
+  idA: string,
+  idB: string,
+  now: string,
+  mode: "manual" | "automatic",
+): Promise<boolean> {
   if (idA === idB) {
     throw new TypeError("applyCorroboration: a report cannot corroborate itself");
   }
-  await sql.begin(async (tx) => {
+  return sql.begin(async (tx) => {
     await lockCrowd(tx);
     const locked = await lockInOrder(tx, [idA, idB]);
     const a = locked.get(idA);
@@ -170,7 +182,8 @@ export async function applyCorroboration(
         `applyCorroboration: situation "${a === undefined ? idA : idB}" does not exist`,
       );
     }
-    if (a.tombstoneReason !== null || b.tombstoneReason !== null) return;
+    if (a.tombstoneReason !== null || b.tombstoneReason !== null) return false;
+    if (mode === "automatic" && (a.flaggedAt !== null || b.flaggedAt !== null)) return false;
 
     const [survivor, merged] = isEarlier(a, b) ? [a, b] : [b, a];
     const actor = actorOf(merged.record);
@@ -210,5 +223,6 @@ export async function applyCorroboration(
     `;
     await tombstoneRecords(tx, "situation", [merged.id], "superseded", { registry, now });
     await recomputeEvidence(sql, registry, survivor.id, now, tx);
+    return true;
   });
 }

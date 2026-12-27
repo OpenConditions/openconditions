@@ -223,7 +223,7 @@ describe("readings", () => {
     expect(sealFailures([site, area])).toEqual([]);
   });
 
-  test("an occupied count above capacity, a negative count and -1 produce no reading", () => {
+  test("rejects invalid counts and excess free spaces but retains over-capacity occupancy", () => {
     expect(availableDraft(baselFeed(), { stationId: "1", at: AT, count: -1 }, ctx)).toBeUndefined();
     expect(availableDraft(baselFeed(), { stationId: "1", at: AT, count: -7 }, ctx)).toBeUndefined();
     expect(

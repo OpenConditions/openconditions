@@ -13,10 +13,10 @@ export const FEDERATION_POOL_DEFAULTS = {
 function parsePoolMax(env: NodeJS.ProcessEnv, key: string, fallback: number): number {
   const raw = env[key]?.trim();
   if (!raw) return fallback;
-  if (!/^[1-9]\d*$/.test(raw)) {
+  if (!/^[1-9]\d*$/.test(raw) || Number(raw) >= 2 ** 32) {
     throw new Error(`${key}: "${env[key]}" must be a positive integer`);
   }
-  return Number.parseInt(raw, 10);
+  return Number(raw);
 }
 
 /**

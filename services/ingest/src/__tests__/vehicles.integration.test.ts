@@ -10,7 +10,7 @@ import {
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify, { type FastifyInstance } from "fastify";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { createRoleState, type RunResult, runSource } from "../pipeline/run.js";
@@ -63,7 +63,7 @@ afterAll(async () => {
   await db?.close();
 }, 30_000);
 
-describe("fi-digitraffic-maintenance through the pipeline", () => {
+it("tracks anonymous Digitraffic positions through repeated polls, movement, an empty result and expiry", async () => {
   let body = LATEST;
   const asked: string[] = [];
   const feed = repoFeed(SOURCE) as CatalogFeed;
@@ -99,76 +99,68 @@ describe("fi-digitraffic-maintenance through the pipeline", () => {
     return (res.json() as { records: Rec[] }).records;
   };
 
-  it("writes each current tracking as an anonymous position, once per series", async () => {
-    const first = await poll(CAPTURED);
-    expect(first.error).toBeUndefined();
-    // The routes are asked for the ten minutes before the poll's minute.
-    expect(asked).toContain(
-      "https://tie.digitraffic.fi/api/maintenance/v1/tracking/routes?endFrom=2026-10-14T23:14:00Z&domain=state-roads",
-    );
-    const written = await series();
-    expect(written).toHaveLength(8);
-    expect(written.every((s) => s.subject_kind === "location" && s.feature_id === null)).toBe(true);
+  const first = await poll(CAPTURED);
+  expect(first.error).toBeUndefined();
+  // The routes are asked for the ten minutes before the poll's minute.
+  expect(asked).toContain(
+    "https://tie.digitraffic.fi/api/maintenance/v1/tracking/routes?endFrom=2026-10-14T23:14:00Z&domain=state-roads",
+  );
+  const written = await series();
+  expect(written).toHaveLength(8);
+  expect(written.every((s) => s.subject_kind === "location" && s.feature_id === null)).toBe(true);
 
-    const again = await poll("2026-10-14T23:25:56.000Z");
-    expect(again.error).toBeUndefined();
-    expect(await series()).toHaveLength(8);
+  const again = await poll("2026-10-14T23:25:56.000Z");
+  expect(again.error).toBeUndefined();
+  expect(await series()).toHaveLength(8);
 
-    const read = await positions("2026-10-14T23:26:00.000Z");
-    expect(read).toHaveLength(8);
-    expect(read[0]).toMatchObject({
-      property: "vehicle.position",
-      subject: { kind: "location" },
-      provenance: { sourceId: SOURCE, upstream: [{ publisher: "Harja/Väylävirasto" }] },
-    });
-    // Ten minutes after 23:21:16 only the last two reports stand.
-    expect(await positions("2026-10-14T23:31:30.000Z")).toHaveLength(1);
-  }, 60_000);
+  const read = await positions("2026-10-14T23:26:00.000Z");
+  expect(read).toHaveLength(8);
+  expect(read[0]).toMatchObject({
+    property: "vehicle.position",
+    subject: { kind: "location" },
+    provenance: { sourceId: SOURCE, upstream: [{ publisher: "Harja/Väylävirasto" }] },
+  });
+  // Ten minutes after 23:21:16 only the last two reports stand.
+  expect(await positions("2026-10-14T23:31:30.000Z")).toHaveLength(1);
 
-  it("ends the position a vehicle moved on from with the poll that no longer states it", async () => {
-    // Digitraffic's next answer holds the vehicle of 202635031 under a new tracking, further north.
-    const doc = JSON.parse(LATEST) as { features: { properties: Rec; geometry: Rec }[] };
-    const moved = doc.features.find((f) => f.properties["id"] === 202635031)!;
-    moved.properties["id"] = 202635100;
-    moved.properties["time"] = "2026-10-14T23:26:10Z";
-    moved.geometry["coordinates"] = [25.508, 65.019, 0];
-    body = JSON.stringify(doc);
-    const result = await poll("2026-10-14T23:26:30.000Z");
-    expect(result.error).toBeUndefined();
+  // Digitraffic's next answer holds the vehicle of 202635031 under a new tracking, further north.
+  const doc = JSON.parse(LATEST) as { features: { properties: Rec; geometry: Rec }[] };
+  const moved = doc.features.find((f) => f.properties["id"] === 202635031)!;
+  moved.properties["id"] = 202635100;
+  moved.properties["time"] = "2026-10-14T23:26:10Z";
+  moved.geometry["coordinates"] = [25.508, 65.019, 0];
+  body = JSON.stringify(doc);
+  const afterMove = await poll("2026-10-14T23:26:30.000Z");
+  expect(afterMove.error).toBeUndefined();
 
-    const written = await series();
-    expect(written).toHaveLength(9);
-    expect(
-      written.filter((s) => s.expires_at.toISOString() === "2026-10-14T23:26:30.000Z"),
-    ).toHaveLength(1);
-    const read = await positions("2026-10-14T23:26:31.000Z");
-    expect(read).toHaveLength(8);
-    const ids = read.map((r) => (r["provenance"] as Rec)["recordId"]);
-    expect(ids).toContain("202635100");
-    expect(ids).not.toContain("202635031");
-  }, 60_000);
+  const updated = await series();
+  expect(updated).toHaveLength(9);
+  expect(
+    updated.filter((s) => s.expires_at.toISOString() === "2026-10-14T23:26:30.000Z"),
+  ).toHaveLength(1);
+  const current = await positions("2026-10-14T23:26:31.000Z");
+  expect(current).toHaveLength(8);
+  const ids = current.map((r) => (r["provenance"] as Rec)["recordId"]);
+  expect(ids).toContain("202635100");
+  expect(ids).not.toContain("202635031");
 
-  it("closes a poll with no vehicle out as a complete empty answer, keeping the earlier positions", async () => {
-    body = EMPTY;
-    const result = await poll("2026-10-14T23:27:00.000Z");
-    expect(result.error).toBeUndefined();
-    expect(result.outcome).toBe("complete_empty");
-    const [status] = await sql<{ last_error: string | null }[]>`
+  body = EMPTY;
+  const result = await poll("2026-10-14T23:27:00.000Z");
+  expect(result.error).toBeUndefined();
+  expect(result.outcome).toBe("complete_empty");
+  const [status] = await sql<{ last_error: string | null }[]>`
       SELECT last_error FROM conditions.source_status WHERE source = ${SOURCE}`;
-    expect(status!.last_error).toBeNull();
-    expect(await series()).toHaveLength(9);
-    expect(await positions("2026-10-14T23:27:01.000Z")).toHaveLength(8);
-  }, 60_000);
+  expect(status!.last_error).toBeNull();
+  expect(await series()).toHaveLength(9);
+  expect(await positions("2026-10-14T23:27:01.000Z")).toHaveLength(8);
 
-  it("the sweep ends every position once it has expired", async () => {
-    const swept = await sweepRecords(sql, {
-      registry,
-      instanceId: "test.local",
-      now: "2026-10-14T23:40:00.000Z",
-      maxAgeSec: 3600,
-      historyDays: 90,
-    });
-    expect(swept.transient).toBe(9);
-    expect(await series()).toEqual([]);
-  }, 60_000);
-});
+  const swept = await sweepRecords(sql, {
+    registry,
+    instanceId: "test.local",
+    now: "2026-10-14T23:40:00.000Z",
+    maxAgeSec: 3600,
+    historyDays: 90,
+  });
+  expect(swept.transient).toBe(9);
+  expect(await series()).toEqual([]);
+}, 60_000);

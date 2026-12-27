@@ -811,6 +811,53 @@ describe("recordToFuelStation", () => {
     (sourceId: string) =>
       !listed.includes(sourceId);
 
+  test.each(["@fused", "@fused-public"])(
+    "rejects malformed %s contributors even with a captured receipt",
+    (source) => {
+      const station = canonical([fuelProduct("diesel")]);
+      for (const contributors of [
+        undefined,
+        null,
+        [],
+        "crowd",
+        [""],
+        [SURVIVOR, " "],
+        [1],
+        ["@fused"],
+        ["bad id"],
+      ]) {
+        const reading = {
+          ...price("diesel", 1.55, "2026-10-04T10:00:00Z", source),
+          contributors,
+          provenance: CROWD_PROVENANCE,
+        } as LatestReading;
+        const result = fuelStation(station, [reading]);
+        expect(result.products[0]).not.toHaveProperty("price");
+        expect(result.attributions.map((a) => a.sourceId)).not.toContain("crowd");
+      }
+    },
+  );
+
+  test("requires a decimal or finite number before a price can establish availability", () => {
+    const product = (amount: unknown) =>
+      fuelStation(canonical([fuelProduct("diesel")]), [
+        {
+          ...price("diesel", 1, "2026-10-04T10:00:00Z", SURVIVOR),
+          result: { type: "money", amount, currency: "EUR" },
+        },
+      ]).products[0];
+    for (const amount of [null, false, "", "  ", [], "1e2", "0x1", Number.POSITIVE_INFINITY]) {
+      expect(product(amount)).toMatchObject({ available: "unknown" });
+      expect(product(amount)).not.toHaveProperty("price");
+    }
+    for (const amount of [0, "0.00", "-1.50"]) {
+      expect(product(amount)).toMatchObject({
+        price: { amount: Number(amount), currency: "EUR" },
+        available: true,
+      });
+    }
+  });
+
   test("of two member readings the newest wins, whatever their source ids", () => {
     const station = fuelStation(canonical([fuelProduct("diesel")]), [
       price("diesel", 1.5, "2026-10-04T09:00:00Z", "aa-older-fuel"),

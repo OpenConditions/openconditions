@@ -10,11 +10,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, expect, test, vi } from "vitest";
 
 // @ts-expect-error Node module is also loaded directly by github-script.
 import { checkRegistry, publish, validate } from "../link-monitor.mjs";
 
+const script = fileURLToPath(new URL("../link-monitor.mjs", import.meta.url));
 const fixture = (name: string) =>
   JSON.parse(
     readFileSync(new URL(`./fixtures/link-monitor/${name}.json`, import.meta.url), "utf8"),
@@ -121,8 +123,7 @@ test.each([
   writeFileSync(join(output, "version.txt"), "lychee 0.24.2\n");
   if (mode === "registry-missing") rmSync(join(output, "registry.json"));
   if (mode === "report-failure") mkdirSync(join(output, "report.json"));
-  const script = new URL("../link-monitor.mjs", import.meta.url);
-  const result = spawnSync(process.execPath, [script.pathname, "validate"], {
+  const result = spawnSync(process.execPath, [script, "validate"], {
     cwd: dir,
     encoding: "utf8",
     env: {
@@ -171,6 +172,7 @@ test("healthy recovery performs no issue API requests", async () => {
   const c = client();
   await publish(c.github, validate(inputs()));
   expect(c.github.paginate).not.toHaveBeenCalled();
+  for (const method of Object.values(c.github.rest.issues)) expect(method).not.toHaveBeenCalled();
 });
 test("updates only bot-owned fixed-title body, preserving legacy and outside text", async () => {
   const c = client();
@@ -255,22 +257,18 @@ test("real registry CLI strips reporting tokens before executing every curl chil
   dirs.push(dir);
   copyFileSync(new URL("./fixtures/link-monitor/curl.sh", import.meta.url), join(dir, "curl"));
   chmodSync(join(dir, "curl"), 0o700);
-  const result = spawnSync(
-    process.execPath,
-    [new URL("../link-monitor.mjs", import.meta.url).pathname, "registry"],
-    {
-      cwd: dir,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PATH: dir,
-        GITHUB_TOKEN: "private",
-        GH_TOKEN: "private",
-        GITHUB_OUTPUT: "private",
-        GITHUB_STEP_SUMMARY: "private",
-      },
+  const result = spawnSync(process.execPath, [script, "registry"], {
+    cwd: dir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: dir,
+      GITHUB_TOKEN: "private",
+      GH_TOKEN: "private",
+      GITHUB_OUTPUT: "private",
+      GITHUB_STEP_SUMMARY: "private",
     },
-  );
+  });
   expect(result.status, result.stderr).toBe(0);
   expect(JSON.parse(readFileSync(join(dir, "lychee/registry.json"), "utf8"))).toEqual(rows());
 });

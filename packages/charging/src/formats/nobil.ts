@@ -392,9 +392,16 @@ function siteOf(
   const st = isRecord(attr["st"]) ? attr["st"] : {};
   const entries = entriesOf(attr["conn"]);
   const availability = valued(st, ATTR.availability, AVAILABILITY, unread);
+  const authentication: (typeof AUTHENTICATION_METHODS)[number][] = [];
+  const payment: (typeof PAYMENT_METHODS)[number][] = [];
   const evses = entries.flatMap(({ index, attrs }) => {
+    // Count unknown codes even on excluded entries, but advertise only charging methods.
+    const auth = valued(attrs, ATTR.accessibility, ACCESSIBILITY, unread);
+    const methods = valued(attrs, ATTR.payment, PAYMENT, unread);
     const evse = evseOf(index, attrs, unread);
     if (evse === undefined) return [];
+    if (auth != null) authentication.push(auth);
+    if (methods !== undefined) payment.push(...methods);
     return availability?.restriction === undefined
       ? [evse]
       : [{ ...evse, parkingRestrictions: [availability.restriction] }];
@@ -402,12 +409,6 @@ function siteOf(
   const countryCode = (text(csmd["Land_code"]) ?? "").toLowerCase();
   const lang = own(LANGUAGES, countryCode) ?? "und";
   const location = valued(st, ATTR.location, LOCATION, unread);
-  const authentication = entries.flatMap(
-    ({ attrs }) => valued(attrs, ATTR.accessibility, ACCESSIBILITY, unread) ?? [],
-  );
-  const payment = entries.flatMap(
-    ({ attrs }) => valued(attrs, ATTR.payment, PAYMENT, unread) ?? [],
-  );
   const open24h = valued(st, ATTR.open24h, YES_NO, unread);
   const realTime = valued(st, ATTR.realTime, YES_NO, unread);
   const owner = text(csmd["Owned_by"]);

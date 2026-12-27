@@ -1,6 +1,6 @@
 import type { ObservationRevision } from "@openconditions/ingest-framework";
-import { jcs } from "@openconditions/model";
-import { BATCH, insertRows, type Sql, upsertClause } from "./bulk.js";
+import { contentHash, jcs } from "@openconditions/model";
+import { BATCH, insertRows, type Sql, updateRows, upsertClause } from "./bulk.js";
 import type { SnapshotDrafts, WriteContext } from "./write-records.js";
 
 type Rec = Record<string, unknown>;
@@ -88,19 +88,45 @@ export async function applyObservationRevisions(
   ctx: WriteContext,
 ) {
   const blocked = new Set<string>();
-  const ended: { featureId: string; property: string }[] = [];
+  const invalidated: { featureId: string; property: string }[] = [];
+  let ended = 0;
 
   async function expire(revision: ObservationRevision) {
     const { featureId, property } = revision;
     blocked.add(keyOf(revision));
-    await tx`UPDATE conditions.observation_latest l SET
-      expires_at=${ctx.now}::timestamptz,
-      reading=jsonb_set(jsonb_set(l.reading, '{freshness,expiresAt}', to_jsonb(${ctx.now}::text)),
-        '{validUntil}', to_jsonb(${ctx.now}::text)),
-      effective_until=${ctx.now}::timestamptz, updated_at=${ctx.now}::timestamptz
-      WHERE source_id=${source} AND feature_id=${featureId} AND property=${property}
-      AND (expires_at IS NULL OR expires_at > ${ctx.now}::timestamptz)`;
-    ended.push({ featureId, property });
+    invalidated.push({ featureId, property });
+    const live = await tx<{ series_id: string; reading: Rec; record: Rec }[]>`
+      SELECT series_id::text AS series_id, reading,
+             conditions.observation_record(template, reading) AS record
+        FROM conditions.observation_latest
+       WHERE source_id=${source} AND feature_id=${featureId} AND property=${property}
+         AND (expires_at IS NULL OR expires_at > ${ctx.now}::timestamptz)
+       ORDER BY series_id FOR UPDATE`;
+    // Hash the complete record, but retain each row's compact or legacy layout.
+    await updateRows(
+      tx,
+      "observation_latest",
+      { name: "series_id", type: "bigint" },
+      [
+        { name: "reading", type: "jsonb" },
+        { name: "expires_at", type: "timestamptz" },
+        { name: "effective_until", type: "timestamptz" },
+        { name: "updated_at", type: "timestamptz" },
+      ],
+      live.map(({ series_id, reading, record }) => ({
+        series_id,
+        reading: {
+          ...reading,
+          freshness: { ...(reading["freshness"] as Rec), expiresAt: ctx.now },
+          validUntil: ctx.now,
+          contentHash: contentHash({ ...record, validUntil: ctx.now }),
+        },
+        expires_at: ctx.now,
+        effective_until: ctx.now,
+        updated_at: ctx.now,
+      })),
+    );
+    ended += live.length;
   }
 
   const revisions = ctx.observationRevisions ?? [];
@@ -160,6 +186,7 @@ export async function applyObservationRevisions(
     observations: observations.filter(
       (o) => !blocked.has(`${(o["subject"] as Rec)?.["featureId"]}/${o["property"]}`),
     ),
+    invalidated,
     ended,
   };
 }

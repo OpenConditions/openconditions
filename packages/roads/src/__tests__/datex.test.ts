@@ -864,17 +864,15 @@ describe("parseDatexSituations — Flanders DATEX II v3 (EPSG:31370 reprojection
       license: "CC-BY-4.0",
     });
     expect(events.length).toBeGreaterThan(0);
-    expect(events.every((ev) => ev.geometry != null)).toBe(true);
-    // Every coordinate lands in Belgium WGS84 (not raw Lambert metres).
-    for (const ev of events) {
-      const flat = JSON.stringify(ev.geometry!)
-        .match(/-?\d+\.\d+/g)!
-        .map(Number);
-      for (let i = 0; i + 1 < flat.length; i += 2) {
-        expect(flat[i]!).toBeGreaterThan(2);
-        expect(flat[i]!).toBeLessThan(7);
-        expect(flat[i + 1]!).toBeGreaterThan(49);
-        expect(flat[i + 1]!).toBeLessThan(52);
+    // Each record in this capture supplies a GML line in Lambert metres.
+    for (const { geometry } of events) {
+      if (geometry?.type !== "LineString") throw new Error("expected a reprojected LineString");
+      expect(geometry.coordinates.length).toBeGreaterThanOrEqual(2);
+      for (const [lon, lat] of geometry.coordinates) {
+        expect(lon).toBeGreaterThan(2);
+        expect(lon).toBeLessThan(7);
+        expect(lat).toBeGreaterThan(49);
+        expect(lat).toBeLessThan(52);
       }
     }
   });

@@ -90,11 +90,11 @@ async function insertReading(r: Reading): Promise<void> {
     INSERT INTO conditions.observation_latest
       (subject_key, property, source_id, subject_kind, feature_id, component_key, reading,
        template, template_hash, access_mode, result_type, effective_from, since_at, fused_sources,
-       fused_public, expires_at)
+       fused_public, fused_location_source, expires_at)
     VALUES (${subjectKey}, 'fuel.price', ${r.source}, 'feature', ${r.featureId},
             ${r.componentKey ?? null}, ${sql.json(reading)}, ${sql.json(template)}, ${r.id}, 'bulk',
             'money', '2026-09-22T11:00:00Z', '2026-09-22T11:00:00Z', ${r.fusedSources ?? null},
-            ${r.fusedPublic ?? null}, ${r.expiresAt ?? null})`;
+            ${r.fusedPublic ?? null}, ${r.fusedPublic ? PUBLIC : null}, ${r.expiresAt ?? null})`;
 }
 
 async function insertOffer(o: {
@@ -387,6 +387,27 @@ describe("latestOfFeatures", () => {
       RESTRICTED,
     );
   });
+
+  test.each([null, "unknown", RESTRICTED])(
+    "withholds a public fusion whose location source %s is missing or restricted",
+    async (source) => {
+      const setLocation = (id: string | null) => sql`UPDATE conditions.observation_latest
+        SET fused_location_source = ${id} WHERE source_id = ${FUSED_PUBLIC_SOURCE_ID} AND feature_id = ${CANONICAL}`;
+      await setLocation(source);
+      try {
+        const latest = await latestOfFeatures(runner, {
+          registry,
+          features: [{ id: CANONICAL, memberIds: [STATION] }],
+          canonical: true,
+          scope: "public",
+          at: AT,
+        });
+        expect(byKey(latest.get(CANONICAL))["e5"]).toMatchObject({ source: PUBLIC });
+      } finally {
+        await setLocation(PUBLIC);
+      }
+    },
+  );
 
   test("honours public scope: a withheld fused reading gives way to the public member's", async () => {
     const latest = await latestOfFeatures(runner, {

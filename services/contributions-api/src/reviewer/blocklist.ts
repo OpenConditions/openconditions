@@ -9,6 +9,7 @@
  * each instance owns its own; propagation, if ever, is a plan-2 concern.
  */
 import type postgres from "postgres";
+import { lockReporterKey } from "../attester/reporterLock.js";
 
 type Sql = postgres.Sql;
 
@@ -37,6 +38,7 @@ export async function blockKey(
   now: string,
 ): Promise<void> {
   await sql.begin(async (tx) => {
+    await lockReporterKey(tx, keyId);
     await tx`
       INSERT INTO conditions.block_list (key_id, reason, created_at, created_by)
       VALUES (${keyId}, ${reason}, ${now}, ${BLOCKED_BY})
@@ -51,6 +53,7 @@ export async function blockKey(
 /** Unblock a key: drop the block_list row and restore the reporter (if any) to active. */
 export async function unblockKey(sql: Sql, keyId: string): Promise<void> {
   await sql.begin(async (tx) => {
+    await lockReporterKey(tx, keyId);
     await tx`DELETE FROM conditions.block_list WHERE key_id = ${keyId}`;
     await tx`
       UPDATE conditions.reporter SET status = 'active' WHERE key_id = ${keyId}

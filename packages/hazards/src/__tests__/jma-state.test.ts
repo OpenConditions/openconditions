@@ -105,8 +105,10 @@ test.each([
         Buffer.from(newer.replace("<InfoType>訂正</InfoType>", "<InfoType>取消</InfoType>")),
         family,
       );
+      const before = structuredClone(state);
       expect(() => applyJmaAreaReports(state, [cancellation])).toThrow("cancellation");
-      expect(applyJmaAreaReports(state, [])).toEqual(state);
+      expect(state).toEqual(before);
+      expect(applyJmaAreaReports(state, [])).toEqual(before);
     }
   },
 );

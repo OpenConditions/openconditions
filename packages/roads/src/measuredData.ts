@@ -71,6 +71,7 @@ interface ValueState {
   flow?: number;
   flowError: boolean;
   occupancy?: number;
+  occupancyError: boolean;
   periodSec?: number;
   /** The streams the index carries, whether or not their value counts this interval. */
   streams: Set<string>;
@@ -183,7 +184,7 @@ export function createMeasuredDataParser(
   const valueFor = (currentSite: SiteState, key: string): ValueState => {
     let v = currentSite.values.get(key);
     if (v === undefined) {
-      v = { key, speedError: false, flowError: false, streams: new Set() };
+      v = { key, speedError: false, flowError: false, occupancyError: false, streams: new Set() };
       currentSite.values.set(key, v);
     }
     return v;
@@ -268,6 +269,12 @@ export function createMeasuredDataParser(
         break;
       case "vehicleFlowRate":
         capture("flowRate");
+        break;
+      case "occupancy":
+        if (current != null) {
+          current.occupancy = undefined;
+          current.occupancyError = false;
+        }
         break;
       case "percentage":
         if (stack[stack.length - 2] === "occupancy") {
@@ -366,10 +373,11 @@ export function createMeasuredDataParser(
           break;
         }
         case "dataError":
-          if (textBuffer.trim() === "true" && current != null) {
+          if (current != null && (textBuffer.trim() === "true" || textBuffer.trim() === "1")) {
             const parent = stack[stack.length - 2];
             if (parent === "vehicleFlow") current.flowError = true;
-            else current.speedError = true;
+            else if (parent === "occupancy") current.occupancyError = true;
+            else if (parent === "averageVehicleSpeed") current.speedError = true;
           }
           textTarget = null;
           break;
@@ -525,7 +533,7 @@ function siteReading(
       channels.push({ ...spec, value: v.flow, ...period });
       periods.add(periodSec);
     }
-    if (v.occupancy !== undefined) {
+    if (v.occupancy !== undefined && !v.occupancyError) {
       occupancies.push(v.occupancy);
       channels.push({ ...specOf(v.key, OCCUPANCY), value: v.occupancy, ...period });
       periods.add(periodSec);

@@ -21,6 +21,7 @@ import {
   keyPrefixesOf,
   type LatestReading,
   list,
+  moneyAmount,
   NO_SOURCES,
   newestReading,
   osmOpeningHoursOf,
@@ -180,8 +181,8 @@ function rateOf(offer: Rec): ParkingRate | undefined {
     for (const component of list(element["components"])) {
       const type = component["type"];
       const price = rec(component["price"]);
-      const amount = Number(price["amount"]);
-      if ((type !== "flat" && type !== "parking_time") || !Number.isFinite(amount) || amount < 0) {
+      const amount = moneyAmount(price);
+      if ((type !== "flat" && type !== "parking_time") || amount === undefined || amount < 0) {
         continue;
       }
       currency ??= str(price["currency"]);

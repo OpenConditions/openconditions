@@ -1243,7 +1243,7 @@
             "name": "subscriptionId",
             "in": "query",
             "required": true,
-            "description": "Id of an unexpired subscription owned by the authenticated peer.",
+            "description": "Id of an unexpired subscription owned by the authenticated peer with a bounded push filter.",
             "schema": {
               "type": "string",
               "minLength": 1
@@ -1306,6 +1306,12 @@
           },
           "404": {
             "description": "Subscription not found, lease expired, or federation disabled",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "422": {
+            "description": "The subscription filter is invalid or too broad for push",
             "content": {
               "application/json": {}
             }

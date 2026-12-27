@@ -79,9 +79,10 @@ export function readArchiveManifest(value: unknown): ArchiveManifest | null {
   if (files === null || typeof files !== "object") return null;
   const checked = {} as Record<RecordClass, ArchiveFile>;
   for (const cls of ARCHIVE_CLASSES) {
-    const file = (files as Record<string, unknown>)[cls] as Partial<ArchiveFile> | undefined;
+    const entry = (files as Record<string, unknown>)[cls];
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return null;
+    const file = entry as Partial<ArchiveFile>;
     if (
-      file === undefined ||
       !isHttpUrl(file.url) ||
       typeof file.sha256 !== "string" ||
       !/^[0-9a-f]{64}$/.test(file.sha256) ||

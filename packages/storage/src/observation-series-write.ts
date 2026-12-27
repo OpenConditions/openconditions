@@ -96,7 +96,14 @@ export async function writeSeries(
   for (const [, p] of looked) {
     const draft = p.drafts[0];
     if (draft === undefined) continue;
-    const hash = hashes.get(draft) ?? hashOf(draft);
+    let hash: string;
+    try {
+      hash = hashes.get(draft) ?? hashOf(draft);
+    } catch {
+      // The comparison reports the bad draft. Its siblings still need the held row.
+      lookups.push({ key: p.key });
+      continue;
+    }
     hashes.set(draft, hash);
     const sealed = seal(draft, hash);
     prepared.set(draft, sealed);
@@ -140,18 +147,31 @@ export async function writeSeries(
     let inEffectBaseline = renewed ? null : (held?.baseline ?? null);
     for (const draft of series) {
       if (++handled % RECORDS_PER_TURN === 0) await pause();
-      const hash = hashes.get(draft) ?? hashOf(draft);
+      let hash: string;
+      try {
+        hash = hashes.get(draft) ?? hashOf(draft);
+      } catch (error) {
+        rejected.push({
+          class: "observation",
+          id: typeof draft["id"] === "string" ? draft["id"] : undefined,
+          issues: [{ path: [], code: "custom", message: (error as Error).message }],
+        });
+        continue;
+      }
       // A peer's record that states a validity ends its series there: a change.
+      // Merged credit is outside the content hash, including on an equal-time correction.
+      const identical = inEffectHash === hash;
       const restated =
         polled &&
         inEffect !== undefined &&
-        draft["validUntil"] === undefined &&
-        sameResult(inEffect, draft["result"]) &&
-        sameResult(inEffectProvenance, creditProvenance(draft)) &&
-        sameResult(inEffectBaseline, draft["baseline"] ?? null);
+        (identical ||
+          (draft["validUntil"] === undefined &&
+            sameResult(inEffect, draft["result"]) &&
+            sameResult(inEffectBaseline, draft["baseline"] ?? null))) &&
+        sameResult(inEffectProvenance, creditProvenance(draft));
       const superseded =
         polled && held !== undefined && !renewed && startOf(draft) < held.effective_from.getTime();
-      if (inEffectHash === hash || restated || superseded) {
+      if ((!polled && identical) || restated || superseded) {
         counts.unchanged++;
         if (
           ctx.captureEvidence === "acquired" &&
@@ -167,6 +187,7 @@ export async function writeSeries(
         // A reading fetched again keeps its row; only the expiry its source now states moves.
         if (
           held !== undefined &&
+          !superseded &&
           (held.content_hash === hash || inEffect === held.result) &&
           expiryOf(draft) !== (held.expires_at?.getTime() ?? null)
         ) {
@@ -232,7 +253,7 @@ export async function writeSeries(
   const wholeRowOf = new Map<number, () => Rec>();
   const history: { key: string; row: Rec }[] = [];
   // The reading each series' latest row takes.
-  const newestOf = new Map<string, Rec>();
+  const newestOf = new Map<string, { record: Rec; templateHash: string }>();
   for (const [k, { records }] of bySeries) {
     records.sort((a, b) => startOf(a) - startOf(b));
     const firstRecord = records[0];
@@ -257,13 +278,19 @@ export async function writeSeries(
     const rollupPeriod = property.retention?.rollup?.period;
     const frontier = rollupPeriod === undefined ? undefined : frontiers.get(rollupPeriod);
     for (const record of records) {
+      const effective = effectiveFrom(record);
+      const current = prev === undefined || Date.parse(effective) >= prev.effective_from.getTime();
+      if (current && newest === undefined && prev !== undefined) {
+        // Historical inserts precede the held reading. Start the live run from that reading.
+        result = prev.result;
+        resultProvenance = prev.credit_provenance;
+      }
       const changed = result === undefined || !sameResult(result, record["result"]);
       const creditChanged = !sameResult(resultProvenance ?? null, creditProvenance(record));
-      const effective = effectiveFrom(record);
-      if (changed) since = effective;
       // A changed reading of the instant in effect is a correction of it (a
       // baseline applied later, a source revising its value): it replaces it.
-      if (prev === undefined || Date.parse(effective) >= prev.effective_from.getTime()) {
+      if (current) {
+        if (changed) since = effective;
         newest = { ...record, sinceAt: since };
       }
       if (
@@ -289,8 +316,8 @@ export async function writeSeries(
       resultProvenance = creditProvenance(record);
     }
     if (newest !== undefined) {
-      newestOf.set(k, newest);
       const row = seriesRowOf(newest, property, retentionDays, ctx.now, prev?.template_hash);
+      newestOf.set(k, { record: newest, templateHash: row["template_hash"] as string });
       acquisitions.push({ row, provenance: newest["provenance"] as Rec });
       if (row["template"] === null && prev !== undefined) {
         row["series_id"] = prev.series_id;
@@ -384,16 +411,18 @@ export async function writeSeries(
     const first = series[0];
     if (first === undefined) continue;
     const polled = validWhilePolled(ctx.registry, first);
-    const newest = newestOf.get(k);
+    const writtenRow = newestOf.get(k);
     const held = latest.get(k);
     const id = writtenIds.get(k);
-    if (newest !== undefined && id !== undefined) {
+    if (writtenRow !== undefined && id !== undefined) {
+      const newest = writtenRow.record;
       if (polled || cache.get(k) !== undefined) {
         cache.set(k, {
           seriesId: id,
           contentHash: newest["contentHash"] as string,
           ...(polled
             ? {
+                templateHash: writtenRow.templateHash,
                 restates: write.restates(
                   newest["result"],
                   creditProvenance(newest),
@@ -406,13 +435,16 @@ export async function writeSeries(
           ended: newest["validUntil"] !== undefined,
         });
       }
-    } else if (newest === undefined && held !== undefined) {
+    } else if (writtenRow === undefined && held !== undefined) {
       const movedTo = expiryMoved.get(held.series_id);
       cache.set(k, {
         seriesId: Number(held.series_id),
         contentHash: held.content_hash,
         ...(polled
-          ? { restates: write.restates(held.result, held.credit_provenance, held.baseline ?? null) }
+          ? {
+              templateHash: held.template_hash,
+              restates: write.restates(held.result, held.credit_provenance, held.baseline ?? null),
+            }
           : {}),
         effectiveFrom: held.effective_from.getTime(),
         expiresAt:

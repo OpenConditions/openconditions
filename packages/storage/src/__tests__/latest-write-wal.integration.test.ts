@@ -193,20 +193,24 @@ describe("latest reading write amplification", () => {
           // walking an ever-growing seed as a nested loop.
           const seed = drafts(rows, 0);
           for (let offset = 0; offset < seed.length; offset += 1_000) {
-            await sql.begin((tx) =>
+            const batch = seed.slice(offset, offset + 1_000);
+            const rejected: Rejection[] = [];
+            const counts = await sql.begin((tx) =>
               writeObservationsIn(
                 arm === "legacy" ? legacyWriter(tx) : tx,
                 source,
-                seed.slice(offset, offset + 1_000),
+                batch,
                 {
                   registry,
                   instanceId: "bench.local",
                   complete: false,
                   now: new Date(start).toISOString(),
                 },
-                [],
+                rejected,
               ),
             );
+            expect(rejected).toEqual([]);
+            expect(counts.latest).toBe(batch.length);
             await sql`ANALYZE conditions.observation_latest`;
           }
           await sql`CHECKPOINT`;

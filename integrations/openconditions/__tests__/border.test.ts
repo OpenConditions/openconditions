@@ -88,6 +88,41 @@ describe("border-crossings-openconditions", () => {
     ]);
   });
 
+  test("keeps the CBSA office id when a crossing loses another agency's member", async () => {
+    const answer = body();
+    const peace = named(answer, "Peace Bridge");
+    const old = String(peace.id);
+    const id = "oc:feature:ca-cbsa-waits:peace-bridge";
+    const { provider } = providerWith(answer);
+    const { crossings } = await provider.searchCrossings(BBOX);
+    expect(crossings.find((c) => c.name === "Peace Bridge")?.id).toBe(id);
+    expect(crossings.find((c) => c.name === "Emerson")?.id).toBe(
+      "oc:feature:ca-cbsa-waits:emerson",
+    );
+    expect(crossings.find((c) => c.name === "Thousand Islands Bridge")?.id).toBe(
+      "oc:feature:ca-cbsa-waits:thousand-islands-bridge",
+    );
+    await expect(provider.getCrossing(old)).resolves.toMatchObject({
+      id: old,
+      name: "Peace Bridge",
+    });
+
+    peace.id = "oc:feature:conditions.example:relinked";
+    answer.latest[String(peace.id)] = found(answer.latest[old]);
+    delete answer.latest[old];
+    const provenance = rec(peace.provenance);
+    provenance.derivedFrom = { records: [{ id }] };
+    provenance.mergedSources = [];
+    await expect(provider.getCrossing(id)).resolves.toMatchObject({
+      id,
+      name: "Peace Bridge",
+      sources: [CBSA],
+    });
+    expect(recordToBorderCrossing(peace, [])?.id).toBe(id);
+    provenance.recordId = "Different office";
+    expect(recordToBorderCrossing(peace, [])?.id).toBe(peace.id);
+  });
+
   test("one crossing both agencies publish carries both directions and both credits", () => {
     const peace = found(crossing("Peace Bridge"));
     expect(peace).toMatchObject({

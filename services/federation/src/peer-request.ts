@@ -17,6 +17,7 @@ import {
   isPeerBlocked,
   type MtlsContext,
   type NonceStore,
+  type PeerAuthResult,
 } from "@openconditions/federation";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type postgres from "postgres";
@@ -131,6 +132,16 @@ export async function requirePeer(
   reply: FastifyReply,
   body?: Uint8Array,
 ): Promise<string | null> {
+  return (await requirePeerIdentity(ctx, req, reply, body))?.peerId ?? null;
+}
+
+/** Keep the verified key id for long-lived requests that must recheck the pin. */
+export async function requirePeerIdentity(
+  ctx: PeerRequestContext,
+  req: FastifyRequest,
+  reply: FastifyReply,
+  body?: Uint8Array,
+): Promise<Extract<PeerAuthResult, { ok: true }> | null> {
   const auth = await authenticatePeerRequest(
     { peers: ctx.peers.all(), nonceStore: ctx.nonceStore },
     {
@@ -140,17 +151,20 @@ export async function requirePeer(
       ...(body !== undefined && body.byteLength > 0 ? { body } : {}),
     },
   );
-  if (!auth.ok) {
+  // The registry can expire while the signature is being verified.
+  const peer = auth.ok ? ctx.peers.find(auth.peerId) : undefined;
+  if (!auth.ok || !peer?.pinnedKeys.includes(auth.keyId)) {
+    const reason = auth.ok ? "unknown-key" : auth.reason;
     if (ctx.onAuthFailure !== undefined) {
       try {
-        await ctx.onAuthFailure(auth.reason, auth.peerId ?? null);
+        await ctx.onAuthFailure(reason, auth.ok ? null : (auth.peerId ?? null));
       } catch {
         // Health accounting is best-effort; never let it fail the request.
       }
     }
-    await reply.status(401).headers(federationFailureHeaders(auth.reason)).send({
+    await reply.status(401).headers(federationFailureHeaders(reason)).send({
       error: "federation request authentication failed",
-      reason: auth.reason,
+      reason,
     });
     return null;
   }
@@ -159,20 +173,16 @@ export async function requirePeer(
   // `mtlsRequired` peer must ALSO present a TLS-verified client cert. A
   // non-mTLS peer is unaffected. The gate runs only after the signature check
   // passes, so mTLS never substitutes for signing.
-  const peer = ctx.peers.find(auth.peerId);
-  if (peer !== undefined) {
-    const cert =
-      ctx.mtlsContextFor !== undefined ? ctx.mtlsContextFor(req) : socketMtlsContext(req);
-    const mtls = checkMtls(peer, cert);
-    if (!mtls.ok) {
-      await reply
-        .status(403)
-        .headers(mtls.reason !== undefined ? { [FEDERATION_REASON_HEADER]: mtls.reason } : {})
-        .send({ error: "mutual TLS required for this peer", reason: mtls.reason });
-      return null;
-    }
+  const cert = ctx.mtlsContextFor !== undefined ? ctx.mtlsContextFor(req) : socketMtlsContext(req);
+  const mtls = checkMtls(peer, cert);
+  if (!mtls.ok) {
+    await reply
+      .status(403)
+      .headers(mtls.reason !== undefined ? { [FEDERATION_REASON_HEADER]: mtls.reason } : {})
+      .send({ error: "mutual TLS required for this peer", reason: mtls.reason });
+    return null;
   }
-  return auth.peerId;
+  return auth;
 }
 
 /**

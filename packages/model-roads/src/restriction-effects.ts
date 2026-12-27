@@ -1,10 +1,11 @@
-import type {
-  DirectionRef,
-  Effect,
-  Issue,
-  Validity,
-  VehicleApplicability,
-  VehicleSelector,
+import {
+  type DirectionRef,
+  type Effect,
+  type Issue,
+  Schedule,
+  type Validity,
+  type VehicleApplicability,
+  type VehicleSelector,
 } from "@openconditions/model";
 import type {
   RestrictionIssue,
@@ -65,7 +66,9 @@ const VALIDITY_STATUS: Readonly<Record<string, Validity["status"]>> = {
   suspended: "suspended",
 };
 
-function validity(fact: RoadRestrictionFact): Validity {
+const periodsSchema = Schedule.array();
+
+function validity(fact: RoadRestrictionFact, periods: Validity["periods"]): Validity {
   const declared = fact.context.validityStatus;
   const status =
     declared !== null && Object.hasOwn(VALIDITY_STATUS, declared)
@@ -75,9 +78,7 @@ function validity(fact: RoadRestrictionFact): Validity {
     status: status ?? "unknown",
     ...(fact.validFrom !== null ? { start: fact.validFrom } : {}),
     ...(fact.validTo !== null ? { end: fact.validTo } : {}),
-    ...(fact.schedule !== undefined && fact.schedule.length > 0
-      ? { periods: fact.schedule as Validity["periods"] }
-      : {}),
+    ...(periods?.length ? { periods } : {}),
   };
 }
 
@@ -125,8 +126,8 @@ function selectorOf(facts: RoadRestrictionFact[]): VehicleSelector {
  * - An envelope with no usable fact (vehicleScope "unknown") becomes one
  *   `unsupported` effect carrying the issues — presence is evidence.
  *
- * Fact-level issues stay with the fact's effect; record-level issues
- * (`factId: null`) and `completeness: "partial"` make every effect `partial`.
+ * Issues stay with their fact's effect. A null id or a reference to a fact
+ * that failed normalization makes the issue evidence for the whole record.
  * Effect ids are `<recordId>/<kind>[:<n>]`, numbered per kind in
  * source order only when the record yields several of that kind.
  */
@@ -135,35 +136,78 @@ export function restrictionEffects(
   base: BaseEffect,
 ): PlacedEffect[] {
   const recordId = details.source.recordId;
-  const recordIssues = details.issues.filter((i) => i.factId === null).map(issueOf);
+  const issuesByFact = new Map<string, Issue[]>(details.facts.map(({ id }) => [id, []]));
+  const recordIssues: Issue[] = [];
+  for (const issue of details.issues) {
+    const matched = issue.factId === null ? undefined : issuesByFact.get(issue.factId);
+    (matched ?? recordIssues).push(issueOf(issue));
+  }
   const partial = details.completeness === "partial";
   const drafts: { phaseId: string | null; fields: Record<string, unknown>; kind: string }[] = [];
 
-  const common = (fact: RoadRestrictionFact, factIssues: Issue[]) => {
-    const issues = [...factIssues, ...recordIssues];
+  const place = (
+    group: RoadRestrictionFact[],
+    fields: { kind: Effect["kind"]; applicability: VehicleApplicability; [key: string]: unknown },
+    extraIssues: Issue[] = [],
+  ) => {
+    const fact = group[0];
+    if (fact === undefined) return;
+    const issues = [
+      ...extraIssues,
+      ...group.flatMap((f) => issuesByFact.get(f.id) ?? []),
+      ...recordIssues,
+    ];
+    // Persisted facts can predate validation against the kernel Schedule. A
+    // broken period in any part of an AND selector invalidates that selector.
+    let periods: Validity["periods"];
+    for (const member of group) {
+      if (member.schedule === undefined) continue;
+      const parsed = periodsSchema.safeParse(member.schedule);
+      if (!parsed.success) {
+        issues.push({
+          code: "unsupported_schedule",
+          sourcePath: `${String(member.sourceTokens["sourcePath"] ?? member.id)}.schedule`,
+        });
+        fields = { kind: "unsupported", applicability: { kind: "unknown" } };
+      } else if (member === fact) {
+        periods = parsed.data;
+      }
+    }
     const declared = fact.context.operatorActionStatus;
     const actionStatus =
       declared === null || !Object.hasOwn(ACTION_STATUS, declared)
         ? undefined
         : ACTION_STATUS[declared];
-    return {
-      direction: direction(fact),
-      validity: validity(fact),
-      compliance: fact.context.compliance,
-      normalization: partial || issues.length > 0 ? "partial" : "complete",
-      ...(actionStatus !== undefined ? { actionStatus } : {}),
-      ...(issues.length > 0 ? { issues } : {}),
-      ...(fact.scope.locationDescription !== null
-        ? { location: { areaDescription: [{ lang: "und", text: fact.scope.locationDescription }] } }
-        : {}),
-      source: {
-        path: String(fact.sourceTokens["sourcePath"] ?? fact.id),
-        tokens: { ...fact.sourceTokens, locationRefs: fact.scope.sourceLocationRefs },
+    drafts.push({
+      phaseId: fact.scope.phaseId,
+      kind: fields.kind,
+      fields: {
+        ...fields,
+        direction: direction(fact),
+        validity: validity(fact, periods),
+        compliance: fact.context.compliance,
+        normalization:
+          fields.kind === "unsupported"
+            ? "unsupported"
+            : partial || issues.length > 0
+              ? "partial"
+              : "complete",
+        ...(actionStatus !== undefined ? { actionStatus } : {}),
+        ...(issues.length > 0 ? { issues } : {}),
+        ...(fact.scope.locationDescription !== null
+          ? {
+              location: {
+                areaDescription: [{ lang: "und", text: fact.scope.locationDescription }],
+              },
+            }
+          : {}),
+        source: {
+          path: String(fact.sourceTokens["sourcePath"] ?? fact.id),
+          tokens: { ...fact.sourceTokens, locationRefs: fact.scope.sourceLocationRefs },
+        },
       },
-    };
+    });
   };
-  const issuesOfFact = (fact: RoadRestrictionFact) =>
-    details.issues.filter((i) => i.factId === fact.id).map(issueOf);
 
   const scopes = new Map<string, RoadRestrictionFact[]>();
   for (const fact of details.facts) {
@@ -172,42 +216,25 @@ export function restrictionEffects(
   }
 
   for (const facts of scopes.values()) {
-    const firstFact = facts[0];
-    if (firstFact === undefined) continue;
-    const phaseId = firstFact.scope.phaseId;
     const conditions = facts.filter((f) => f.meaning === "event_applies_when");
-    const firstCondition = conditions[0];
-    if (firstCondition !== undefined) {
+    if (conditions.length > 0) {
       const applicability: VehicleApplicability = {
         kind: "classes",
         include: [selectorOf(conditions)],
       };
-      drafts.push({
-        phaseId,
-        kind: base.kind,
-        fields: {
-          ...base,
-          applicability,
-          ...common(firstCondition, conditions.flatMap(issuesOfFact)),
-        },
-      });
+      place(conditions, { ...base, applicability });
     }
     for (const fact of facts) {
       if (fact.meaning !== "maximum_permitted" || fact.kind !== "dimension") continue;
       const all: VehicleApplicability = { kind: "all" };
       if (fact.operator === "lt" || fact.operator === "lte") {
-        drafts.push({
-          phaseId,
+        place([fact], {
           kind: "dimension_limit",
-          fields: {
-            kind: "dimension_limit",
-            dimension: fact.dimension,
-            value: { value: fact.value, unit: fact.unit },
-            operator: fact.operator,
-            meaning: "maximum_permitted",
-            applicability: all,
-            ...common(fact, issuesOfFact(fact)),
-          },
+          dimension: fact.dimension,
+          value: { value: fact.value, unit: fact.unit },
+          operator: fact.operator,
+          meaning: "maximum_permitted",
+          applicability: all,
         });
       } else {
         const issue: Issue = {
@@ -215,16 +242,7 @@ export function restrictionEffects(
           sourcePath: String(fact.sourceTokens["sourcePath"] ?? fact.id),
           sourceText: fact.operator,
         };
-        drafts.push({
-          phaseId,
-          kind: "unsupported",
-          fields: {
-            kind: "unsupported",
-            applicability: all,
-            ...common(fact, [issue, ...issuesOfFact(fact)]),
-            normalization: "unsupported",
-          },
-        });
+        place([fact], { kind: "unsupported", applicability: all }, [issue]);
       }
     }
   }

@@ -22,7 +22,8 @@ const url = z
   .url()
   .max(2_048)
   .refine((value) => {
-    const parsed = new URL(value);
+    const parsed = URL.parse(value);
+    if (parsed === null) return false;
     return (
       ["http:", "https:"].includes(parsed.protocol) &&
       !parsed.username &&

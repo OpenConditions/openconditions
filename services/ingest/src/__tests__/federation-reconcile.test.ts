@@ -111,18 +111,23 @@ describe("shutdown", () => {
       await job(signal);
       return counts();
     }, log);
+    const finished: string[] = [];
+    void fusedRefresh.done.then(() => finished.push("refresh"));
+    void reconcile.done.then(() => finished.push("reconcile"));
+    const end = vi.fn(async () => {
+      ended = true;
+      return [...finished];
+    });
     await shutdown({
       stop: [],
       background: [fusedRefresh, reconcile],
       app: { close: async () => undefined },
-      databases: [
-        {
-          end: async () => {
-            ended = true;
-          },
-        },
-      ],
+      databases: [{ end }],
     });
+    expect(end).toHaveBeenCalledOnce();
+    await expect(end.mock.results[0]!.value).resolves.toEqual(
+      expect.arrayContaining(["refresh", "reconcile"]),
+    );
     expect(log.error).not.toHaveBeenCalled();
   });
 

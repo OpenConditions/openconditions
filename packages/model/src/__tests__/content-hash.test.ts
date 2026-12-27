@@ -74,6 +74,7 @@ describe("sealRecord", () => {
       provenance: { instanceId: "maps.example.org" },
     });
     expect(sealed.value["contentHash"]).toMatch(/^[0-9a-f]{64}$/);
+    expect(registry.validate(sealed.value)).toEqual({ ok: true, value: sealed.value });
   });
 
   it("takes the content hash a writer already computed for the draft", () => {

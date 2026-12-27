@@ -217,13 +217,16 @@ describe("pruneOutbox — the composite-cursor serve path is unaffected", () => 
     const base = { txid: "0", seq: 0 };
     await writeSituation("fwd-a");
     await writeSituation("fwd-b");
+    await sql`
+      UPDATE conditions.federation_outbox
+         SET created_at = CASE WHEN record_id = ${situationId("fwd-a")}
+           THEN ${daysAgo(40)}::timestamptz ELSE ${daysAgo(1)}::timestamptz END`;
 
     const first = await readOutbox(sql, { after: base, limit: 1 });
     expect(recordIds(first)).toEqual([situationId("fwd-a")]);
 
-    // Prune old history (nothing here is old, but the prune must not disturb the
-    // reader's advanced cursor); then continue from the advanced high-water mark.
-    await pruneOutbox(sql, { now: NOW });
+    expect((await pruneOutbox(sql, { now: NOW })).deleted).toBe(1);
+    expect(await survivingRecordIds()).toEqual([situationId("fwd-b")]);
     const second = await readOutbox(sql, { after: first.highWaterMark, limit: 500 });
     expect(recordIds(second)).toEqual([situationId("fwd-b")]);
   }, 30_000);
@@ -233,10 +236,18 @@ describe("pruneOutbox — the composite-cursor serve path is unaffected", () => 
     for (let i = 0; i < 7; i++) await seedEntry(`old-${i}`, daysAgo(40 + i));
     await seedEntry("recent", daysAgo(10));
 
-    // batchSize 2 forces at least four delete round-trips (2+2+2+1); every
-    // prunable row must still be removed and the recent one kept.
-    const result = await pruneOutbox(sql, { now: NOW, batchSize: 2 });
+    // Observe PostgreSQL's affected-row count for each actual DELETE.
+    const batches: number[] = [];
+    const observed = new Proxy(sql, {
+      async apply(target, _receiver, [query, ...values]) {
+        const result = await target(query as TemplateStringsArray, ...values);
+        if (result.command === "DELETE") batches.push(result.count);
+        return result;
+      },
+    });
+    const result = await pruneOutbox(observed, { now: NOW, batchSize: 2 });
 
+    expect(batches).toEqual([2, 2, 2, 1]);
     expect(result.deleted).toBe(7);
     expect(await survivingRecordIds()).toEqual(["recent"]);
     // Idempotent under batching: a second pass finds nothing to chunk.

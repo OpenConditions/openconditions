@@ -12,9 +12,8 @@ import type { SpineSubgraph } from "../types.js";
  * (see the companion manifest) and is separate from the CC BY 4.0 Fintraffic
  * source fixture it is exercised with.
  *
- * The point of these cases is what binding does NOT establish: matching the
- * parent event to segments says nothing about where a phase or detour
- * restriction actually applies.
+ * The parsers supply restriction facts. Only the parent event enters the
+ * binder. Ingest integration tests check the scope after binding.
  */
 
 const spine = JSON.parse(
@@ -64,10 +63,10 @@ describe("restriction event binding on a frozen spine", () => {
     }
   });
 
-  it("never promotes the event binding to a restriction extent", () => {
+  it("parses the Road 40 restriction without a segment extent", () => {
     const event = eventById("fi-digitraffic-events:GUID50470575");
-    const result = bindEvent(toBindInput(event), spine);
-    expect(result.segments.length).toBeGreaterThan(0);
+    expect(toBindInput(event)).not.toHaveProperty("restrictionDetails");
+    expect(event.restrictionDetails?.facts).toHaveLength(1);
     for (const fact of event.restrictionDetails!.facts) {
       expect(fact.scope.restrictionBinding).toBe("not_established");
       expect(fact.scope).not.toHaveProperty("segments");
@@ -88,12 +87,13 @@ describe("restriction event binding on a frozen spine", () => {
     });
   });
 
-  it("reports no coverage rather than binding to a nearby higher-class road", () => {
+  it("finds no candidates for Road 7840 outside the Road 40 extract", () => {
     // Road 7840 is far outside this spine's extract, and its own class is not
     // among the default imported ones.
     const result = bindEvent(toBindInput(eventById("fi-digitraffic-events:GUID50468844")), spine);
     expect(result.segments).toEqual([]);
-    expect(["unresolved", "no_coverage"]).toContain(result.status);
+    expect(result.status).toBe("unresolved");
+    expect(result.reason).toBe("no_candidates");
   });
 });
 
@@ -227,6 +227,7 @@ describe("ndw restriction event binding on the frozen A76 spine", () => {
   it("reports the endpoint geometry as ambiguous rather than inventing a path", () => {
     const result = bindEvent(toBindInput(ndwEventById(heightId)), a76);
     expect(result.status).toBe("ambiguous");
+    expect(result.segments.length).toBeGreaterThan(0);
     const known = new Set(a76.segments.map((segment) => segment.segmentId));
     for (const span of result.segments) {
       expect(known.has(span.segmentId), span.segmentId).toBe(true);
@@ -241,9 +242,10 @@ describe("ndw restriction event binding on the frozen A76 spine", () => {
     expect(second.segments.map((s) => s.segmentId)).toEqual(first.segments.map((s) => s.segmentId));
   });
 
-  it("establishes no restriction extent even where the parent event matched", () => {
+  it("parses the A76 height restriction without a segment extent", () => {
     const event = ndwEventById(heightId);
-    bindEvent(toBindInput(event), a76);
+    expect(toBindInput(event)).not.toHaveProperty("restrictionDetails");
+    expect(event.restrictionDetails?.facts).toHaveLength(1);
     for (const fact of event.restrictionDetails!.facts) {
       expect(fact.scope.restrictionBinding).toBe("not_established");
       expect(fact.scope).not.toHaveProperty("segments");
@@ -259,10 +261,11 @@ describe("ndw restriction event binding on the frozen A76 spine", () => {
     });
   });
 
-  it("reports no coverage for a record outside this extract", () => {
+  it("finds no candidates for a record outside this extract", () => {
     // The lorry closures are near Gorinchem, far outside the A76 bbox.
     const result = bindEvent(toBindInput(ndwEventById("nl-ndw-events:NLRWS_0005382945_1")), a76);
     expect(result.segments).toEqual([]);
-    expect(["unresolved", "no_coverage"]).toContain(result.status);
+    expect(result.status).toBe("unresolved");
+    expect(result.reason).toBe("no_candidates");
   });
 });

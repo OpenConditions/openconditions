@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { contentHash, contentHasher } from "../content-hash.js";
-import type { ValidationResult } from "../registry/build.js";
 import { observationSealer, sealRecord } from "../registry/seal.js";
 import { draftBase, registry, withObservationId } from "./fixtures.js";
 
@@ -182,34 +181,55 @@ function cases(): [string, unknown][] {
   ];
 }
 
-/** What validating or sealing gives, or what it throws (a malformed instant throws). */
-function outcome(run: () => ValidationResult): ValidationResult | { threw: string } {
-  try {
-    return run();
-  } catch (err) {
-    return { threw: String(err) };
+it("reports malformed identity timestamps instead of converting them to ISO", () => {
+  for (const validate of [registry.validateDraft, registry.observationDraftValidator()]) {
+    const invalid = {
+      ...speed("S-46"),
+      temporality: "forecast",
+      forecast: { issuedAt: "yesterday", leadTime: { value: 1, unit: "h" } },
+    };
+    const result = validate(invalid);
+    expect(result.ok ? [] : result.issues.map((i) => i.path)).toContainEqual([
+      "forecast",
+      "issuedAt",
+    ]);
   }
-}
+});
+
+it.each(["url", "licenseUrl"])(
+  "reports a malformed attribution %s at the field in both validators",
+  (field) => {
+    const draft = speed("S-1", {}, { attribution: { ...attribution(), [field]: "not a URL" } });
+    for (const validate of [registry.validateDraft, registry.observationDraftValidator()]) {
+      const checked = validate(draft);
+      expect(checked.ok ? [] : checked.issues.map((i) => i.path)).toContainEqual([
+        "provenance",
+        "attribution",
+        field,
+      ]);
+    }
+  },
+);
 
 describe("observation drafts validated once per shared part", () => {
   it("accepts and rejects every draft as the draft validator does, with the same value or issues", () => {
     const validate = registry.observationDraftValidator();
-    const outcomes = new Set<string>();
+    const outcomes = new Set<boolean>();
     for (const [what, draft] of cases()) {
-      const expected = outcome(() => registry.validateDraft(draft));
-      const actual = outcome(() => validate(draft));
-      outcomes.add("threw" in expected ? "threw" : String(expected.ok));
+      const expected = registry.validateDraft(draft);
+      const actual = validate(draft);
+      outcomes.add(expected.ok);
       expect(actual, what).toEqual(expected);
       expect(JSON.stringify(actual), what).toBe(JSON.stringify(expected));
     }
-    expect(outcomes).toEqual(new Set(["true", "false", "threw"]));
+    expect(outcomes).toEqual(new Set([true, false]));
   });
 
   it("decides each draft alone, whichever drafts sharing its parts came before it", () => {
     const validate = registry.observationDraftValidator();
     for (const [what, draft] of cases().reverse()) {
-      expect(JSON.stringify(outcome(() => validate(draft))), what).toBe(
-        JSON.stringify(outcome(() => registry.validateDraft(draft))),
+      expect(JSON.stringify(validate(draft)), what).toBe(
+        JSON.stringify(registry.validateDraft(draft)),
       );
     }
   });
@@ -244,8 +264,8 @@ describe("observation drafts validated once per shared part", () => {
     let hashed = 0;
     for (const [what, draft] of [...cases(), ...odd]) {
       const records = [draft];
-      const sealed = outcome(() => sealRecord(registry, draft, opts));
-      if ("ok" in sealed && sealed.ok) records.push(sealed.value);
+      const sealed = sealRecord(registry, draft, opts);
+      if (sealed.ok) records.push(sealed.value);
       for (const record of records) {
         const run = (fn: (r: Record<string, unknown>) => string) => {
           try {
@@ -267,9 +287,9 @@ describe("observation drafts validated once per shared part", () => {
     const seal = observationSealer(registry, opts);
     let sealed = 0;
     for (const [what, draft] of cases()) {
-      const expected = outcome(() => sealRecord(registry, draft, opts));
-      expect(JSON.stringify(outcome(() => seal(draft))), what).toBe(JSON.stringify(expected));
-      if ("ok" in expected && expected.ok) {
+      const expected = sealRecord(registry, draft, opts);
+      expect(JSON.stringify(seal(draft)), what).toBe(JSON.stringify(expected));
+      if (expected.ok) {
         sealed++;
         const hash = expected.value["contentHash"] as string;
         expect(JSON.stringify(seal(draft, hash)), what).toBe(JSON.stringify(expected));

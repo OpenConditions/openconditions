@@ -598,6 +598,7 @@
       "class": "situation",
       "kind": "congestion",
       "type": "congestion",
+      "subtype": "stationary",
       "planned": false,
       "certainty": "unknown",
       "severity": {
@@ -612,7 +613,7 @@
       "details": {
         "kind": "congestion",
         "v": 1,
-        "los": "unknown",
+        "los": "stationary",
         "derivedFrom": {
           "class": "feature",
           "id": "oc:feature:fr-dir-flow:NL-MS-003"
@@ -623,7 +624,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "cbdb059b4b7a4def2799f1851fac7ac62a68aba5fad78f9451cbbbf6584ced19"
+      "contentHash": "f7f52944162d1b115526b4147e34d67dab2cffbbfbf44e85ee29bd12d2e4cf8a"
     }
   ]
 }

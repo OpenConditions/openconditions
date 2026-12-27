@@ -14,18 +14,6 @@ import { parseTankerkoenig } from "./formats/tankerkoenig.js";
 /** What a fuel feed publishes: filling stations with their products, prices and stock. */
 export const FUEL_PRODUCTS = ["fuel"] as const;
 
-/** The records every fuel format emits, which on-demand routing reads. */
-const PRODUCES = {
-  kinds: ["fuel_station"],
-  properties: ["fuel.price", "fuel.product_available"],
-} as const;
-
-/** What a format that also states whether each station is open emits. */
-const PRODUCES_OPEN_STATUS = {
-  kinds: PRODUCES.kinds,
-  properties: [...PRODUCES.properties, "facility.open_status"],
-} as const;
-
 /**
  * A format of stations: a bulk poll's complete set, or an on-demand answer
  * for one cell.
@@ -33,24 +21,28 @@ const PRODUCES_OPEN_STATUS = {
 function stations(
   id: string,
   parse: FeedFormat["parse"],
-  produces: FeedFormat["produces"] = PRODUCES,
+  properties: readonly string[],
 ): FeedFormat {
   return {
     id,
     kind: "features",
     products: FUEL_PRODUCTS,
-    produces,
+    produces: { kinds: ["fuel_station"], properties },
     endpoints: { main: { required: true } },
     parse,
   };
 }
 
 const FORMATS: FeedFormat[] = [
-  stations("minetur", parseMinetur),
-  stations("prix-carburants", parsePrixCarburants),
-  stations("tankerkoenig", parseTankerkoenig, PRODUCES_OPEN_STATUS),
-  stations("econtrol", parseEcontrol, PRODUCES_OPEN_STATUS),
-  stations("overpass", parseOverpassFuel),
+  stations("minetur", parseMinetur, ["fuel.price"]),
+  stations("prix-carburants", parsePrixCarburants, ["fuel.price", "fuel.product_available"]),
+  stations("tankerkoenig", parseTankerkoenig, [
+    "fuel.price",
+    "fuel.product_available",
+    "facility.open_status",
+  ]),
+  stations("econtrol", parseEcontrol, ["fuel.price", "facility.open_status"]),
+  stations("overpass", parseOverpassFuel, ["fuel.product_available"]),
 ];
 
 /**

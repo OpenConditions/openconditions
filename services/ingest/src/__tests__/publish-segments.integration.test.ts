@@ -317,8 +317,8 @@ describe("GET /segments/profiles.json", () => {
       VALUES ('960:f', 960, 'f', ST_SetSRID(ST_GeomFromText('LINESTRING(5.3 52.3, 5.31 52.3)'), 4326),
         'primary', 1000, 5, 100, ${NOW})`;
     await sql`
-      INSERT INTO conditions.segment_profile (segment_id, dow, tod_hour, speed_kph, sample_count, computed_at, contributing)
-      VALUES ('960:f', 1, 8, 25, 30, ${NOW}, '{}')`;
+      INSERT INTO conditions.segment_profile (segment_id, dow, tod_hour, speed_kph, sample_count, computed_at, contributing, permission_licenses, contributor_receipt_ids, lineage_complete)
+      VALUES ('960:f', 1, 8, 25, 30, ${NOW}, ARRAY['test-source'], ARRAY['CC0-1.0'], ARRAY['test-profile-acquisition'], true)`;
     const app = Fastify();
     registerScope(app, TOKEN);
     registerPublishRoutes(app, sql, new FeedStatusStore(), REPO_CATALOG);
@@ -330,6 +330,10 @@ describe("GET /segments/profiles.json", () => {
             way_id: number | string;
           }[]
         ).map((s) => String(s.way_id));
+      expect(await wayIds({})).toContain("960");
+      expect(await wayIds({ authorization: `Bearer ${TOKEN}` })).toContain("960");
+      await sql`UPDATE conditions.segment_profile SET contributing = '{}'
+        WHERE segment_id = '960:f' AND tod_hour = 8`;
       expect(await wayIds({})).not.toContain("960");
       expect(await wayIds({ authorization: `Bearer ${TOKEN}` })).toContain("960");
     } finally {
@@ -345,9 +349,9 @@ describe("GET /segments/profiles.json", () => {
         'primary', 1000, 5, 100, ${NOW})`;
     await sql`
       INSERT INTO conditions.segment_profile
-        (segment_id, dow, tod_hour, speed_kph, sample_count, computed_at, contributing)
-      VALUES ('950:f', 1, 8, 25, 30, ${NOW}, ARRAY['test-source', ${RESTRICTED_FLOW}]),
-             ('950:f', 1, 9, 35, 30, ${NOW}, ARRAY['test-source'])`;
+        (segment_id, dow, tod_hour, speed_kph, sample_count, computed_at, contributing, permission_licenses, contributor_receipt_ids, lineage_complete)
+      VALUES ('950:f', 1, 8, 25, 30, ${NOW}, ARRAY['test-source'], ARRAY['CC0-1.0'], ARRAY['test-profile-acquisition'], true),
+             ('950:f', 1, 9, 35, 30, ${NOW}, ARRAY['test-source'], ARRAY['CC0-1.0'], ARRAY['test-profile-acquisition'], true)`;
     const app = Fastify();
     registerScope(app, TOKEN);
     registerPublishRoutes(app, sql, new FeedStatusStore(), REPO_CATALOG);
@@ -359,6 +363,10 @@ describe("GET /segments/profiles.json", () => {
             way_id: number | string;
           }[]
         ).map((s) => String(s.way_id));
+      expect(await wayIds({})).toContain("950");
+      expect(await wayIds({ authorization: `Bearer ${TOKEN}` })).toContain("950");
+      await sql`UPDATE conditions.segment_profile SET contributing = ARRAY['test-source', ${RESTRICTED_FLOW}]
+        WHERE segment_id = '950:f' AND tod_hour = 8`;
       const anonymous = await wayIds({});
       expect(anonymous).toContain("600");
       expect(anonymous).not.toContain("950");

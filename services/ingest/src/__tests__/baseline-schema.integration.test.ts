@@ -177,6 +177,7 @@ const COLUMN_ORDER: Record<string, string[]> = {
     "reading",
     "template",
     "los_confirmed_at",
+    "fused_location_source",
   ],
 };
 

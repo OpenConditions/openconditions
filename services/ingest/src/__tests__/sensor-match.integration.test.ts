@@ -98,11 +98,14 @@ describe("matchSensors", () => {
     const second = await matchSensors(sql, () => NOW);
     expect(second.matched).toBe(3);
 
-    const lineRows = await sql<{ subject_key: string; segment_id: string; offset_m: number }[]>`
-      SELECT subject_key, segment_id, offset_m FROM conditions.sensor_segment
+    const lineRows = await sql<
+      { subject_key: string; segment_id: string; fraction: number; offset_m: number }[]
+    >`
+      SELECT subject_key, segment_id, fraction, offset_m FROM conditions.sensor_segment
        WHERE subject_key IN (${siteKey(SRC, "line")}, ${siteKey(SRC, "multi")})
        ORDER BY subject_key`;
     expect(lineRows.map((r) => r.segment_id)).toEqual(["111:f", "111:f"]);
+    for (const row of lineRows) expect(Number(row.fraction), row.subject_key).toBeCloseTo(0.5, 5);
     expect(lineRows.every((r) => Number(r.offset_m) < 35)).toBe(true);
   }, 30_000);
 

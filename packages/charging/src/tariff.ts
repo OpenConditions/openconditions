@@ -247,6 +247,8 @@ export function tariffDraft(
     utcInstantOf(value === undefined ? Number.NaN : Date.parse(value));
   const start = instant(tariff.start_date_time);
   const end = instant(tariff.end_date_time);
+  if (start !== undefined && end !== undefined && Date.parse(start) > Date.parse(end))
+    return undefined;
   const energyMix = energyMixDraft(ocpiEnergyMix(tariff.energy_mix, () => {}));
   const preauthorize = tariff.preauthorize_amount;
   return {

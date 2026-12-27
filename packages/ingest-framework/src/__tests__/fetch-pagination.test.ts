@@ -207,6 +207,19 @@ describe("fetchEndpoint link pagination (OCPI)", () => {
     expect(res.status === "fetched" && recordsIn(res.buffers)).toHaveLength(250);
   });
 
+  it("rejects a shortfall reported only by the last linked page", async () => {
+    const { fn } = ocpiServer(250, 100, { totalCount: (offset) => (offset < 200 ? 250 : 251) });
+    await expect(
+      fetchEndpoint(linkFeed(), "main", fn, { state: createFetchState() }),
+    ).rejects.toThrow(/received 250 of the 251 records reported/);
+  });
+
+  it("accepts a complete final page after an earlier higher total", async () => {
+    const { fn } = ocpiServer(250, 100, { totalCount: (offset) => (offset < 200 ? 251 : 250) });
+    const res = await fetchEndpoint(linkFeed(), "main", fn, { state: createFetchState() });
+    expect(res.status === "fetched" && recordsIn(res.buffers)).toHaveLength(250);
+  });
+
   it("publishes without a check when the server reports no total", async () => {
     const { fn } = ocpiServer(250, 100, { totalCount: () => undefined });
     const res = await fetchEndpoint(linkFeed(), "main", fn, { state: createFetchState() });
@@ -313,25 +326,32 @@ it.each([true, false])(
 );
 
 it.each([
-  '{"features":[]}',
-  '{"error":{"code":500},"features":[]}',
-  '{"error":{"code":500}}',
-  '{"type":"FeatureCollection","features":[',
-])("rejects error and truncated GeoJSON pages before publishing %s", async (payload) => {
-  const endpoint = catalogFeed({
-    endpoints: {
-      main: {
-        url: "https://example.test/query",
-        cadenceSec: 300,
-        pagination: { skipParam: "resultOffset", pageSize: 2000, recordsPath: "features" },
+  ['{"features":[]}', /expected a GeoJSON FeatureCollection/],
+  ['{"error":{"code":500},"features":[]}', /provider returned an error page/],
+  [
+    '{"type":"FeatureCollection","error":{"code":500},"features":[]}',
+    /provider returned an error page/,
+  ],
+  ['{"error":{"code":500}}', /expected array at features/],
+  ['{"type":"FeatureCollection","features":[', /page body is not valid JSON/],
+] as const)(
+  "rejects error and truncated GeoJSON pages before publishing %s",
+  async (payload, diagnostic) => {
+    const endpoint = catalogFeed({
+      endpoints: {
+        main: {
+          url: "https://example.test/query",
+          cadenceSec: 300,
+          pagination: { skipParam: "resultOffset", pageSize: 2000, recordsPath: "features" },
+        },
       },
-    },
-  });
-  const fn = (async () => new Response(payload)) as typeof fetch;
-  await expect(
-    fetchEndpoint(endpoint, "main", fn, { state: createFetchState() }),
-  ).rejects.toThrow();
-});
+    });
+    const fn = (async () => new Response(payload)) as typeof fetch;
+    await expect(
+      fetchEndpoint(endpoint, "main", fn, { state: createFetchState() }),
+    ).rejects.toThrow(diagnostic);
+  },
+);
 
 it("continues a full transfer-limited page and accepts a genuine empty terminal page", async () => {
   const endpoint = catalogFeed({

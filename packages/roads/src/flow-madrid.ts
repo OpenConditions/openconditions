@@ -1,11 +1,5 @@
 import { coreLog } from "@openconditions/core";
-import {
-  getXmlChild,
-  getXmlChildren,
-  isXmlObject,
-  parseXmlDocument,
-  xmlText,
-} from "@openconditions/datex2";
+import { getXmlChildren, isXmlObject, parseXmlDocument, xmlText } from "@openconditions/datex2";
 import { recordSkipped, reprojectorFor } from "@openconditions/ingest-framework";
 import type { Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
@@ -63,7 +57,9 @@ export function parseMadridFlow(
     return { readings: [], failed: true };
   }
 
-  const root = isXmlObject(doc) ? (getXmlChild(doc, "pms") ?? doc) : null;
+  const wrapped = doc["pms"];
+  if (wrapped === "") return { readings: [] };
+  const root = isXmlObject(wrapped) ? wrapped : Object.hasOwn(doc, "pm") ? doc : undefined;
   if (!root) return { readings: [], failed: true };
 
   const toWgs = reprojectorFor("EPSG:25830");

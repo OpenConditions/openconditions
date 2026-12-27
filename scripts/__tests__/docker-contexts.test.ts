@@ -1,4 +1,12 @@
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -109,9 +117,15 @@ fs.writeFileSync(process.argv[process.argv.indexOf('--metadata-file')+1],JSON.st
   it("rejects export-ignore archives that omit committed input", () => {
     const { repo, a } = setup();
     put(repo, ".gitattributes", "package.json export-ignore\n");
-    const r = check(repo, a, commit(repo));
+    const started = join(repo, ".git/docker-started");
+    const env = fakeDocker(
+      `require('node:fs').writeFileSync(${JSON.stringify(started)}, 'started'); process.exit(1);`,
+    );
+    const r = check(repo, a, commit(repo), env);
     expect(r.status).toBe(1);
     expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/ENOENT.*[/\\]b[/\\]package\.json/);
+    expect(existsSync(started)).toBe(false);
   });
   it("rejects tracked symlinks before archive extraction", () => {
     const { repo, a } = setup();

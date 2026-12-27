@@ -270,6 +270,62 @@ describe("hdb skips", () => {
     carpark_info: lotTypes.map((lot_type) => ({ total_lots: "10", lot_type, lots_available: "4" })),
   });
 
+  test.each([
+    ["2026-05-23T09:59:30", "2026-05-23T09:59:50", "2026-05-23T01:59:30Z"],
+    [undefined, "2026-05-23T09:59:50", "2026-05-23T01:59:50Z"],
+    [undefined, undefined, FETCHED],
+  ])(
+    "both car counts use the car entry time %s or its own snapshot %s",
+    (update_datetime, timestamp, expected) => {
+      const motorcycle = availability("ACB", ["Y"], "2026-05-23T09:59:01");
+      const car = { ...availability("ACB", ["C"]), update_datetime };
+      const out = parse(
+        [fixture("singapore-static.json")],
+        [live([motorcycle]), json({ items: [{ timestamp, carpark_data: [car] }] })],
+      );
+      expect(out.observations).toMatchObject([
+        { phenomenonTime: { instant: expected } },
+        {
+          subject: { componentKey: "motorcycle:any" },
+          phenomenonTime: { instant: "2026-05-23T01:59:01Z" },
+        },
+        { subject: { componentKey: "car:any" }, phenomenonTime: { instant: expected } },
+      ]);
+      expect(out.observations[0]?.["subject"]).not.toHaveProperty("componentKey");
+    },
+  );
+
+  test("a nonfinite projection is malformed and leaves valid neighbours intact", () => {
+    const out = parse(
+      [table([carPark("A", "1e308", "37976.93"), carPark("B", "16207.8147", "37976.93")])],
+      [],
+    );
+    expect(out.features).toHaveLength(1);
+    expect(site(out, "B")).toBeDefined();
+    expect(drainSkipped(hdbFeed().id)).toEqual({ malformed: 1 });
+  });
+
+  test("short-term clocks require hours from 1 to 12 and minutes below 60", () => {
+    const hours = ["13AM-10PM", "7AM-10.99PM", "0AM-1PM", "12AM-12:59PM"];
+    const out = parse(
+      [
+        table(
+          hours.map((short_term_parking, i) => ({
+            ...carPark(String(i), "16207.8147", "37976.93"),
+            short_term_parking,
+          })),
+        ),
+      ],
+      [],
+    );
+    expect(out.features).toHaveLength(4);
+    for (const id of ["0", "1", "2"]) expect(site(out, id)).not.toHaveProperty("components");
+    expect(site(out, "3")).toMatchObject({
+      components: [{ key: "car:short_term", details: { hours: { osm: "00:00-12:59" } } }],
+    });
+    expect(drainSkipped(hdbFeed().id)).toEqual({ unknown_value: 3 });
+  });
+
   test("HDB: a car park without a point has no geometry; one outside Singapore or without a number is malformed", () => {
     const out = parse(
       [

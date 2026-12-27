@@ -197,10 +197,12 @@ describe("database client attribution", () => {
       const clients: ReturnType<typeof actual.default>[] = [];
       try {
         await import("../db.js");
+        const { federationPoolOptions, federationLockPoolOptions } = await federationPools();
         const options = [
           ...postgres.mock.calls.map((call) => call[1]),
           ...mainOptions("contributions-api"),
-          (await federationPools()).federationPoolOptions({}),
+          federationPoolOptions({}),
+          federationLockPoolOptions(),
         ];
         const observed: string[] = [];
         for (const option of options) {
@@ -225,6 +227,7 @@ describe("database client attribution", () => {
             "openconditions-ingest-claims",
             "openconditions-contributions-api",
             "openconditions-federation-api",
+            "openconditions-federation-lock",
           ].sort(),
         );
         const [version] =

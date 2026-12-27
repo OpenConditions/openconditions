@@ -31,6 +31,7 @@ import {
   refreshFused,
 } from "./fused-rows.js";
 import { deleteSeriesHistory } from "./observation-partitions.js";
+import { keyString } from "./observation-rows.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
 import { seriesRowOf } from "./write-observations.js";
 
@@ -432,31 +433,38 @@ export async function rekeyCrowdSeries(
   // against the former cluster before this relink lands before the move
   // reads the rows, and one resolved after it sees the new clusters.
   await tx`SELECT pg_advisory_xact_lock(hashtext('crowd'))`;
+  const holding = new Map<string, CanonicalRow>();
+  for (const c of current) for (const m of c.memberIds) holding.set(m, c);
+  const old = new Map(former.map((v) => [v.canonicalFeatureId, v]));
+  // Include stationary occupants of every possible destination.
+  const affected = new Set(old.keys());
+  for (const c of former)
+    for (const m of c.memberIds) {
+      const target = holding.get(m);
+      if (target !== undefined) affected.add(target.canonicalFeatureId);
+    }
   const series = await tx<
     {
       series_id: string;
       feature_id: string;
       component_key: string | null;
       since_at: Date;
+      effective: string;
       record: Rec;
       retention_days: number | null;
     }[]
   >`
-    SELECT series_id::text AS series_id, feature_id, component_key, since_at,
+    SELECT series_id::text AS series_id, feature_id, component_key, since_at, effective_from::text AS effective,
            conditions.observation_record(template, reading) AS record, retention_days
       FROM conditions.observation_latest
      WHERE source_id = 'crowd'
-       AND feature_id = ANY(${former.map((v) => v.canonicalFeatureId)}::text[])
-     ORDER BY effective_from DESC`;
+       AND feature_id = ANY(${[...affected]}::text[])
+     ORDER BY effective_from DESC, series_id`;
   if (series.length === 0) return out;
-  const holding = new Map<string, CanonicalRow>();
-  for (const c of current) for (const m of c.memberIds) holding.set(m, c);
-  const old = new Map(former.map((v) => [v.canonicalFeatureId, v]));
-
-  const drop: string[] = [];
-  for (const s of series) {
+  type Series = (typeof series)[number];
+  const destination = (s: Series) => {
     const was = old.get(s.feature_id);
-    if (was === undefined) continue;
+    if (was === undefined) return { featureId: s.feature_id, componentKey: s.component_key };
     const rank = (featureId: string) => (featureId === was.survivorId ? 0 : 1);
     let target: CanonicalRow | undefined;
     let componentKey: string | undefined;
@@ -479,54 +487,41 @@ export async function rekeyCrowdSeries(
         }
       }
     }
+    if (target !== undefined)
+      return { featureId: target.canonicalFeatureId, componentKey: componentKey ?? null };
+    return undefined;
+  };
+
+  const drop: string[] = [];
+  const winners = new Map<string, { series: Series; move?: Rec }>();
+  for (const s of series) {
+    const target = destination(s);
     if (target === undefined) {
       drop.push(s.series_id);
       continue;
     }
-    if (target.canonicalFeatureId === s.feature_id && (componentKey ?? null) === s.component_key) {
-      continue;
-    }
-    const oldId = s.record["id"] as string;
-    const subject = {
-      kind: "feature",
-      featureId: target.canonicalFeatureId,
-      ...(componentKey === undefined ? {} : { componentKey }),
-    };
-    const record = reseal(registry, { ...s.record, subject }, ctx.instanceId);
-    const key = seriesKeyOf(record);
-    const [clash] = await tx<{ series_id: string; effective_from: Date }[]>`
-      SELECT series_id::text AS series_id, effective_from FROM conditions.observation_latest
-       WHERE subject_key = ${key.subjectKey} AND property = ${key.property}
-         AND qualifier_key = ${key.qualifierKey} AND source_id = 'crowd'`;
-    if (clash !== undefined) {
-      // Rows are visited newest first, so the one already there is the later reading.
-      drop.push(s.series_id);
-      continue;
-    }
-    const property = registry.property(key.property);
-    if (property === undefined) continue;
-    const row = seriesRowOf(
-      { ...record, sinceAt: s.since_at.toISOString() },
-      property,
-      s.retention_days ?? undefined,
-      ctx.now,
+    const { featureId, componentKey } = target;
+    const move =
+      featureId === s.feature_id && componentKey === s.component_key
+        ? undefined
+        : {
+            kind: "feature",
+            featureId,
+            ...(componentKey === null ? {} : { componentKey }),
+          };
+    const key = keyString(
+      seriesKeyOf(move === undefined ? s.record : { ...s.record, subject: move }),
     );
-    await tx`
-      UPDATE conditions.observation_latest
-         SET subject_key = ${row["subject_key"] as string}, feature_id = ${target.canonicalFeatureId},
-             component_key = ${componentKey ?? null}, reading = ${tx.json(row["reading"] as never)},
-             template = ${tx.json(row["template"] as never)},
-             template_hash = ${row["template_hash"] as string},
-             crowd_record_id = ${row["crowd_record_id"] as string}, updated_at = ${ctx.now}
-       WHERE series_id = ${s.series_id}::bigint`;
-    const newId = record["id"] as string;
-    await tx`
-      UPDATE conditions.report_evidence SET record_id = ${newId}
-       WHERE record_class = 'observation' AND record_id = ${oldId}`;
-    await tx`
-      UPDATE conditions.sub_claim SET subject_id = ${newId}
-       WHERE subject_class = 'observation' AND subject_id = ${oldId}`;
-    out.moved++;
+    const held = winners.get(key);
+    if (held !== undefined) {
+      // Newest first. On an exact tie leave a stationary reading in place.
+      if (move !== undefined || held.series.effective !== s.effective) {
+        drop.push(s.series_id);
+        continue;
+      }
+      drop.push(held.series.series_id);
+    }
+    winners.set(key, { series: s, move });
   }
   if (drop.length > 0) {
     const records = await tx<{ id: string }[]>`
@@ -543,7 +538,55 @@ export async function rekeyCrowdSeries(
        WHERE subject_class = 'observation' AND subject_id = ANY(${ids}::text[])`;
     out.dropped += drop.length;
   }
+
+  const moves = [...winners.values()].flatMap(({ series: s, move }) => {
+    if (move === undefined) return [];
+    const record = reseal(registry, { ...s.record, subject: move }, ctx.instanceId);
+    const property = registry.property(record["property"] as string);
+    if (property === undefined) throw new TypeError("a sealed crowd reading lacks its property");
+    const row = seriesRowOf(
+      { ...record, sinceAt: s.since_at.toISOString() },
+      property,
+      s.retention_days ?? undefined,
+      ctx.now,
+    );
+    return [{ seriesId: s.series_id, oldId: s.record["id"] as string, row }];
+  });
+  // Two winning components may swap keys. Free the keys and record ids
+  // inside the transaction before assigning any of their destinations.
+  if (moves.length > 1) {
+    await tx`
+      UPDATE conditions.observation_latest SET subject_key = 'rekey:' || series_id
+       WHERE series_id = ANY(${moves.map((m) => m.seriesId)}::bigint[])`;
+    for (const m of moves) {
+      const temporary = `rekey:${m.seriesId}`;
+      await moveEvidence(tx, m.oldId, temporary);
+      m.oldId = temporary;
+    }
+  }
+  for (const { seriesId, oldId, row } of moves) {
+    const newId = row["crowd_record_id"] as string;
+    await tx`
+      UPDATE conditions.observation_latest
+         SET subject_key = ${row["subject_key"] as string}, feature_id = ${row["feature_id"] as string},
+             component_key = ${row["component_key"] as string | null}, reading = ${tx.json(row["reading"] as never)},
+             template = ${tx.json(row["template"] as never)},
+             template_hash = ${row["template_hash"] as string},
+             crowd_record_id = ${newId}, updated_at = ${ctx.now}
+       WHERE series_id = ${seriesId}::bigint`;
+    await moveEvidence(tx, oldId, newId);
+    out.moved++;
+  }
   return out;
+}
+
+async function moveEvidence(tx: Sql, oldId: string, newId: string) {
+  await tx`
+    UPDATE conditions.report_evidence SET record_id = ${newId}
+     WHERE record_class = 'observation' AND record_id = ${oldId}`;
+  await tx`
+    UPDATE conditions.sub_claim SET subject_id = ${newId}
+     WHERE subject_class = 'observation' AND subject_id = ${oldId}`;
 }
 
 /**

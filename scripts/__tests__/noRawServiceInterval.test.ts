@@ -57,7 +57,8 @@ describe("noRawServiceInterval.grit", () => {
         "import { createManagedScheduler } from '@openconditions/core/server';",
         "const scheduler = createManagedScheduler();",
         "scheduler.every('poll', 1000, () => {});",
-        "export { scheduler };",
+        "const once = setTimeout(() => {}, 1000);",
+        "export { scheduler, once };",
       ].join("\n"),
     );
     expect(clean.ok).toBe(true);

@@ -16,7 +16,7 @@ import {
   type ViewInput,
 } from "../camera.js";
 import type { CamerasCatalogFeed } from "../feed-schema.js";
-import { clean, lonLat, numberOf, positionSkip } from "../records.js";
+import { clean, lonLat, numberOf, positionSkip, streamUrlOf, urlOf } from "../records.js";
 
 const LANG = "en";
 
@@ -105,7 +105,7 @@ function devicesOf(feed: CamerasCatalogFeed, body: Buffer): Device[] {
       const stills = xmlNodeToArray(
         isXmlObject(item["still-images"]) ? item["still-images"]["still-image"] : undefined,
       ).flatMap((still) => {
-        const url = isXmlObject(still) ? clean(xmlText(still["url"])) : undefined;
+        const url = isXmlObject(still) ? urlOf(xmlText(still["url"])) : undefined;
         if (!isXmlObject(still) || url === undefined) return [];
         const name = clean(xmlText(still["name"]));
         return [{ url, ...(name === undefined ? {} : { name }) }];
@@ -116,7 +116,7 @@ function devicesOf(feed: CamerasCatalogFeed, body: Buffer): Device[] {
       const fields = {
         name: clean(xmlText(item["device-name"])),
         owner,
-        videoUrl: clean(xmlText(item["video-url"])),
+        videoUrl: streamUrlOf(xmlText(item["video-url"])),
         route: clean(xmlText(location["route-designator"])),
         linearReference: numberOf(xmlText(location["linear-reference"])),
         linkDirection: clean(xmlText(location["link-direction"])),

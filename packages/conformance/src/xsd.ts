@@ -178,10 +178,9 @@ export function xsdComplexTypes(schemas: readonly SchemaFile[]): Map<string, Xsd
     for (const type of list(root.schema["complexType"])) {
       const name = attr(type, "name");
       if (!name) continue;
-      const derivation = [
-        ...descendants(type, "extension"),
-        ...descendants(type, "restriction"),
-      ].find((d) => attr(d, "base"));
+      const content = list(type["complexContent"])[0] ?? list(type["simpleContent"])[0];
+      const derivation =
+        content && (list(content["extension"])[0] ?? list(content["restriction"])[0]);
       const baseAttr = derivation ? attr(derivation, "base") : undefined;
       out.set(clark(root.namespace, name), {
         file: root.file,

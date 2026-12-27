@@ -60,8 +60,8 @@ function archiveBuiltAt(builtAt: string): ArchiveManifest {
 async function frontier(): Promise<OutboxCursor> {
   const [row] = await sql<{ txid: string; seq: string }[]>`
     SELECT txid::text AS txid, seq::text AS seq
-    FROM conditions.federation_outbox
-    ORDER BY txid DESC, seq DESC
+    FROM conditions.federation_outbox AS o
+    ORDER BY o.txid DESC, o.seq DESC
     LIMIT 1`;
   return row ? { txid: row.txid, seq: Number(row.seq) } : { txid: "0", seq: 0 };
 }
@@ -98,6 +98,8 @@ beforeAll(async () => {
   await ensurePostgis(url);
   await runMigrations(url);
   await subscribeAll(sql, "sub-backfill");
+  // Reserve sequence numbers 9 and 10 for the digit-boundary case regardless of test order.
+  await sql`ALTER TABLE conditions.federation_outbox ALTER COLUMN seq RESTART WITH 11`;
 }, 120_000);
 
 afterAll(async () => {
@@ -226,6 +228,31 @@ describe("readBackfill — the tier-bounded time floor", () => {
       limit: 500,
     });
     expect(advanced.beyondWindow).toBeUndefined();
+  }, 30_000);
+
+  it("advances past settled sequences 9 and 10 in one transaction without a second redirect", async () => {
+    const after = await frontier();
+    const [row] = await sql<{ txid: string }[]>`
+      INSERT INTO conditions.federation_outbox
+        (seq, operation, record_class, record_id, kind, domain, tombstone_reason, created_at)
+      SELECT n, 'delete', 'situation', 'oc:situation:nl-ndw-events:bf-digit-' || n,
+             'incident', 'roads', 'withdrawn', ${NOW}::timestamptz - interval '40 days'
+        FROM generate_series(9, 10) AS n
+      RETURNING txid::text`;
+    const expected = `${row!.txid}.10`;
+    const page = await readBackfill(sql, { after, tier: 1, now: NOW, archive: ARCHIVE });
+    expect(page.beyondWindow).toBe(true);
+    expect(page.orderedItems).toEqual([]);
+    expect(page.highWaterMark).toBe(expected);
+    expect(await frontier()).toEqual({ txid: row!.txid, seq: 10 });
+    const next = await readBackfill(sql, {
+      after: page.highWaterMark,
+      tier: 1,
+      now: NOW,
+      archive: ARCHIVE,
+    });
+    expect(next.beyondWindow).toBeUndefined();
+    expect(next.highWaterMark).toBe(expected);
   }, 30_000);
 
   it("moves a cursor followed only by entries older than the window past them, once", async () => {

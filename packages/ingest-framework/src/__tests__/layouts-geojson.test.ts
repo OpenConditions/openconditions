@@ -78,7 +78,12 @@ describe("decodeLayout geojson", () => {
   test("lon and lat property paths override the geometry", () => {
     const rows = decodeLayout(
       "geojson",
-      fc([{ geometry: null, properties: { pos: { x: "7,5", y: 46 } } }]),
+      fc([
+        {
+          geometry: { type: "Point", coordinates: [9, 43] },
+          properties: { pos: { x: "7,5", y: 46 } },
+        },
+      ]),
       { lon: "pos.x", lat: "pos.y", decimalComma: true },
     );
     expect(rows[0]!.point).toEqual([7.5, 46]);
@@ -94,6 +99,21 @@ describe("decodeLayout geojson", () => {
       {},
     );
     expect(rows.map((r) => r.unplaced)).toEqual(["no_geometry", "malformed"]);
+  });
+
+  test("malformed collection members do not discard other features", () => {
+    const rows = decodeLayout(
+      "geojson",
+      fc([
+        { geometry: { type: "GeometryCollection", geometries: null } },
+        { geometry: { type: "GeometryCollection", geometries: [null] } },
+        { geometry: { type: "MultiPoint", coordinates: null } },
+        { geometry: { type: "Point", coordinates: [8, 47] } },
+      ]),
+      {},
+    );
+    expect(rows.map((r) => r.unplaced)).toEqual(["malformed", "malformed", "malformed", undefined]);
+    expect(rows[3]?.point).toEqual([8, 47]);
   });
 
   test("a body that is not JSON yields no rows", () => {

@@ -114,6 +114,8 @@ beforeAll(async () => {
   await ensurePostgis(url);
   await runMigrations(url);
   await subscribeAll(sql, "sub-outbox-route");
+  await seed("route-a");
+  await seed("route-b");
 }, 120_000);
 
 afterAll(async () => {
@@ -133,8 +135,6 @@ describe("GET /peer/outbox", () => {
   }, 30_000);
 
   it("serves a signed OrderedCollectionPage of record entries with a strong ETag", async () => {
-    await seed("route-a");
-    await seed("route-b");
     const app = await build({ sql, env: ENABLED_ENV, logger: false, now: () => NOW });
     try {
       const res = await app.inject({ method: "GET", url: "/peer/outbox" });
@@ -338,6 +338,52 @@ describe("GET /peer/outbox", () => {
       });
       expect(changed.statusCode).toBe(200);
       expect(changed.headers["etag"]).not.toBe(etag);
+    } finally {
+      await app.close();
+    }
+  }, 30_000);
+
+  it("changes the signed page and ETag when maxAgeSec expires a record at the same cursor", async () => {
+    let now = NOW;
+    const fetchedAt = new Date(Date.parse(NOW) - 59_000).toISOString();
+    await seed("route-age", { fetchedAt, recordedAt: fetchedAt });
+    const app = await build({ sql, env: ENABLED_ENV, logger: false, now: () => now });
+    try {
+      const path = "/peer/outbox?maxAgeSec=60";
+      const [key] = await loadActiveKeys(sql, SecretsKey.parse(TEST_SECRETS_KEY), NOW);
+      async function read(status: 200 | 304, ifNoneMatch?: string) {
+        const headers: Record<string, string> = {};
+        if (ifNoneMatch !== undefined) headers["if-none-match"] = ifNoneMatch;
+        const res = await app.inject({ method: "GET", url: path, headers });
+        expect(res.statusCode).toBe(status);
+        const request = { ...anonymousGet(path), headers };
+        const verified = await verifyMessage({
+          ...request,
+          status,
+          isResponse: true,
+          request,
+          headers: headerStrings(res.headers),
+          ...(status === 200 ? { body: res.rawPayload } : {}),
+          resolvePublicKey: async (keyId) => (keyId === key!.keyId ? key!.publicKey : null),
+          nonceStore: new InMemoryNonceStore(),
+        });
+        expect(verified).toEqual({ ok: true, keyId: key!.keyId });
+        expect(res.headers["etag"]).toBeTypeOf("string");
+        return res;
+      }
+
+      const fresh = await read(200);
+      const page = fresh.json() as OutboxPage;
+      expect(ids(page)).toEqual([situationId("route-age")]);
+      expect(page.highWaterMark).toBe(cursorOf(page.orderedItems[0]!));
+
+      now = new Date(Date.parse(NOW) + 2_000).toISOString();
+      const expired = await read(200, fresh.headers["etag"] as string);
+      expect(expired.headers["etag"]).not.toBe(fresh.headers["etag"]);
+      expect(expired.json()).toMatchObject({ highWaterMark: page.highWaterMark, orderedItems: [] });
+      const unchanged = await read(304, expired.headers["etag"] as string);
+      expect(unchanged.headers["etag"]).toBe(expired.headers["etag"]);
+      expect(unchanged.body).toBe("");
     } finally {
       await app.close();
     }

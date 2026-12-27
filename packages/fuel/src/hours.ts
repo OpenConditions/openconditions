@@ -31,7 +31,8 @@ export function interval(opens: string, closes: string): Interval | undefined {
   const from = clockTime(opens);
   const to = clockTime(closes);
   if (from === undefined || to === undefined || from === to) return undefined;
-  return { opens: from, closes: to === "00:00" ? "24:00" : to };
+  const end = to === "00:00" ? "24:00" : to;
+  return from === end ? undefined : { opens: from, closes: end };
 }
 
 const spell = (intervals: readonly Interval[]): string =>

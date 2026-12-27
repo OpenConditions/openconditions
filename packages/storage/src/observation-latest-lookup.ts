@@ -102,7 +102,7 @@ export interface CacheLookupContext {
  * in effect or an older state, with no expiry to move. An entry is only what
  * this process last saw of a row, so each is checked against its row, in
  * one query: it stands while the row still holds the reading it describes
- * (its content hash covers the result, credit, baseline, times and validity
+ * (its template and content hashes cover the result, credit, baseline, times and validity
  * the comparison reads, and every writer of a row's reading writes its hash
  * anew), its expiry, and for a freshly acquired poll a receipt. A row any
  * other writer changed since (a complete poll ending its series, an expiry
@@ -135,9 +135,8 @@ export async function cachedUnchanged(
           continue;
         }
         const holds =
-          hash === entry.contentHash ||
           startOf(draft) < entry.effectiveFrom ||
-          (draft["validUntil"] === undefined &&
+          ((hash === entry.contentHash || draft["validUntil"] === undefined) &&
             restates(draft["result"], creditProvenance(draft), draft["baseline"] ?? null) ===
               entry.restates);
         if (!holds) continue;
@@ -153,10 +152,11 @@ export async function cachedUnchanged(
   const stale = await tx.unsafe<{ i: number }[]>(
     `SELECT c.i
        FROM jsonb_to_recordset($1::text::jsonb)
-         AS c(i int, series_id bigint, content_hash text, expires_at bigint)
+         AS c(i int, series_id bigint, content_hash text, template_hash text, expires_at bigint)
        LEFT JOIN conditions.observation_latest l ON l.series_id = c.series_id
       WHERE l.series_id IS NULL
          OR l.reading->>'contentHash' IS DISTINCT FROM c.content_hash
+         OR (c.template_hash IS NOT NULL AND l.template_hash IS DISTINCT FROM c.template_hash)
          OR floor(extract(epoch FROM l.expires_at) * 1000)::bigint IS DISTINCT FROM c.expires_at
          OR ($2::boolean AND l.contributor_receipt_id IS NULL)`,
     [
@@ -165,6 +165,7 @@ export async function cachedUnchanged(
           i,
           series_id: entry.seriesId,
           content_hash: entry.contentHash,
+          template_hash: entry.templateHash,
           expires_at: entry.expiresAt,
         })),
       ),

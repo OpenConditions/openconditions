@@ -20,11 +20,9 @@ import {
 
 const NONCE_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
 
-// ISO-8601 instant WITH a zone designator (Z or ±hh[:]mm); seconds and a
-// fractional part are optional. Zone-less local times are rejected outright —
-// a portable, federatable claim must pin its instant.
+// Model Iso8601 requires seconds and a zone (Z or ±hh:mm).
 const ISO_ZONED_INSTANT =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})$/;
+  /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 
 const BCP47 = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$/;
 
@@ -37,15 +35,8 @@ const FUZZINESS_VALUES = new Set([
   "extent_unknown",
 ]);
 
-const GEOMETRY_TYPES = new Set([
-  "Point",
-  "MultiPoint",
-  "LineString",
-  "MultiLineString",
-  "Polygon",
-  "MultiPolygon",
-  "GeometryCollection",
-]);
+const COORDINATE_KEYS = new Set(["type", "coordinates"]);
+const COLLECTION_KEYS = new Set(["type", "geometries"]);
 
 const SITUATION_KEYS = new Set([
   "v",
@@ -194,7 +185,8 @@ function assertReportedAt(reportedAt: unknown, path: string): void {
   const year = Number(reportedAt.slice(0, 4));
   const month = Number(reportedAt.slice(5, 7));
   const day = Number(reportedAt.slice(8, 10));
-  const roundTrip = new Date(Date.UTC(year, month - 1, day));
+  const roundTrip = new Date(0);
+  roundTrip.setUTCFullYear(year, month - 1, day);
   if (
     roundTrip.getUTCFullYear() !== year ||
     roundTrip.getUTCMonth() !== month - 1 ||
@@ -204,29 +196,86 @@ function assertReportedAt(reportedAt: unknown, path: string): void {
   }
 }
 
-function assertGeometry(geometry: unknown, path: string): void {
-  if (
-    geometry === null ||
-    typeof geometry !== "object" ||
-    Array.isArray(geometry) ||
-    !GEOMETRY_TYPES.has((geometry as GeoJsonGeometry).type)
-  ) {
-    throw new TypeError(`${path}: geometry must be a GeoJSON geometry object`);
+function isPosition(value: unknown): value is number[] {
+  return (
+    Array.isArray(value) &&
+    (value.length === 2 || value.length === 3) &&
+    value.every(Number.isFinite) &&
+    Math.abs(value[0]) <= 180 &&
+    Math.abs(value[1]) <= 90
+  );
+}
+
+function isLine(value: unknown): boolean {
+  return Array.isArray(value) && value.length >= 2 && value.every(isPosition);
+}
+
+function isRing(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length < 4 || !value.every(isPosition)) return false;
+  const first = value[0];
+  const last = value.at(-1);
+  return (
+    first !== undefined &&
+    last !== undefined &&
+    first.length === last.length &&
+    first.every((coordinate, i) => coordinate === last[i])
+  );
+}
+
+function isPolygon(value: unknown): boolean {
+  return Array.isArray(value) && value.length >= 1 && value.every(isRing);
+}
+
+function validCoordinates(type: GeoJsonGeometry["type"], coordinates: unknown): boolean {
+  if (!Array.isArray(coordinates) || coordinates.length === 0) return false;
+  switch (type) {
+    case "Point":
+      return isPosition(coordinates);
+    case "MultiPoint":
+      return coordinates.every(isPosition);
+    case "LineString":
+      return isLine(coordinates);
+    case "MultiLineString":
+      return coordinates.every(isLine);
+    case "Polygon":
+      return isPolygon(coordinates);
+    case "MultiPolygon":
+      return coordinates.every(isPolygon);
+    default:
+      return false;
   }
+}
+
+function assertGeometry(geometry: unknown, path: string, allowCollection = true): void {
+  if (geometry !== null && typeof geometry === "object" && !Array.isArray(geometry)) {
+    const { type, coordinates, geometries } = geometry as GeoJsonGeometry;
+    if (
+      type === "GeometryCollection" &&
+      allowCollection &&
+      Array.isArray(geometries) &&
+      geometries.length > 0
+    ) {
+      assertOnlyKeys(geometry, COLLECTION_KEYS, `${path}.geometry`);
+      for (const [i, g] of geometries.entries()) {
+        assertGeometry(g, `${path}.geometry.geometries[${i}]`, false);
+      }
+      return;
+    }
+    if (validCoordinates(type, coordinates)) {
+      assertOnlyKeys(geometry, COORDINATE_KEYS, `${path}.geometry`);
+      return;
+    }
+  }
+  throw new TypeError(`${path}: geometry must be a GeoJSON geometry object`);
 }
 
 function assertPoint(geometry: unknown, path: string): void {
   assertPlainObject(geometry, `${path}.geometry`);
   const { type, coordinates } = geometry as { type?: unknown; coordinates?: unknown };
-  if (
-    type !== "Point" ||
-    !Array.isArray(coordinates) ||
-    (coordinates.length !== 2 && coordinates.length !== 3) ||
-    !coordinates.every((value) => typeof value === "number")
-  ) {
+  if (type !== "Point" || !isPosition(coordinates)) {
     throw new TypeError(`${path}: geometry must be a GeoJSON Point`);
   }
-  assertOnlyKeys(geometry as object, new Set(["type", "coordinates"]), `${path}.geometry`);
+  assertOnlyKeys(geometry as object, COORDINATE_KEYS, `${path}.geometry`);
 }
 
 function assertPlainObject(value: unknown, path: string): void {
@@ -243,9 +292,18 @@ function assertOnlyKeys(value: object, allowed: ReadonlySet<string>, path: strin
   }
 }
 
-function assertNonEmptyString(value: unknown, path: string): void {
+function assertNonEmptyString(value: unknown, path: string): asserts value is string {
   if (typeof value !== "string" || value.length === 0) {
     throw new TypeError(`${path} must be a non-empty string`);
+  }
+}
+
+const RECORD_ID_MAX_BYTES = 512;
+
+function assertRevisionedId(id: unknown, path: string): void {
+  assertNonEmptyString(id, path);
+  if (new TextEncoder().encode(id).byteLength > RECORD_ID_MAX_BYTES) {
+    throw new TypeError(`${path}: record id exceeds ${RECORD_ID_MAX_BYTES} UTF-8 bytes`);
   }
 }
 
@@ -340,7 +398,7 @@ function validateObservationClaim(claim: ObservationClaim): void {
   assertPlainObject(claim.subject, "claim.subject");
   if ("featureId" in claim.subject) {
     assertOnlyKeys(claim.subject, new Set(["featureId", "componentKey"]), "claim.subject");
-    assertNonEmptyString(claim.subject.featureId, "claim.subject.featureId");
+    assertRevisionedId(claim.subject.featureId, "claim.subject.featureId");
     if (claim.subject.componentKey !== undefined) {
       assertNonEmptyString(claim.subject.componentKey, "claim.subject.componentKey");
     }
@@ -403,7 +461,11 @@ export function validateSubClaimBody(body: SubClaimBody): void {
       `subClaim.subject.class must be one of "feature" | "situation" | "observation" | "offer"`,
     );
   }
-  assertNonEmptyString(body.subject.id, "subClaim.subject.id");
+  if (body.subject.class === "observation") {
+    assertNonEmptyString(body.subject.id, "subClaim.subject.id");
+  } else {
+    assertRevisionedId(body.subject.id, "subClaim.subject.id");
+  }
   if (body.subject.componentKey !== undefined) {
     assertNonEmptyString(body.subject.componentKey, "subClaim.subject.componentKey");
     if (body.subject.class !== "feature") {

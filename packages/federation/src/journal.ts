@@ -219,7 +219,21 @@ async function epochTransaction(
     CREATE TEMP TABLE federation_journal_carried ON COMMIT DROP AS
     SELECT * FROM conditions.federation_outbox WHERE operation = 'delete'`;
   await tx`TRUNCATE conditions.federation_outbox`;
-  await tx`UPDATE federation_journal_carried SET txid = pg_current_xact_id()`;
+  // With a single new txid, seq alone must express the old composite order.
+  // Reuse the occupied sequence numbers in ascending order so the identity
+  // sequence remains ahead of every carried row, even across gaps.
+  await tx`
+    WITH entries AS (
+      SELECT seq, row_number() OVER (ORDER BY txid, seq) AS ordinal
+        FROM federation_journal_carried
+    ), slots AS (
+      SELECT seq, row_number() OVER (ORDER BY seq) AS ordinal
+        FROM federation_journal_carried
+    )
+    UPDATE federation_journal_carried AS carried
+       SET txid = pg_current_xact_id(), seq = slots.seq
+      FROM entries JOIN slots USING (ordinal)
+     WHERE carried.seq = entries.seq`;
   await tx`INSERT INTO conditions.federation_outbox SELECT * FROM federation_journal_carried`;
   await tx`
     UPDATE conditions.federation_subscription

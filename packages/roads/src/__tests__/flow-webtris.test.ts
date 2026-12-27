@@ -62,10 +62,13 @@ describe("WebTRIS daily report", () => {
     expect(out.situations).toEqual([]);
   });
 
-  it("drafts nothing for sites absent from the registry, malformed input or no rows", () => {
+  it("drafts nothing for sites absent from the registry", () => {
     expect(flows(feed, report, new Map())).toEqual(empty);
-    expect(flows(feed, "x", sites)).toEqual(empty);
-    expect(flows(feed, JSON.stringify({ Header: [] }), sites)).toEqual(empty);
+  });
+
+  it("refuses unreadable JSON or a report without Rows", () => {
+    expect(() => flows(feed, "x", sites)).toThrow("hard parse failure");
+    expect(() => flows(feed, JSON.stringify({ Header: [] }), sites)).toThrow("hard parse failure");
   });
 
   it("skips rows with neither a speed nor a volume", () => {

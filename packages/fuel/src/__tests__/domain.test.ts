@@ -8,28 +8,20 @@ test("fuelDomain registers every format with produces", () => {
   expect(FUEL_PRODUCTS).toEqual(["fuel"]);
   expect(fuelDomain.feedShape).toBe(feedBaseShape);
   expect(fuelDomain.resolvers).toEqual([]);
-  expect(Object.keys(fuelDomain.formats).sort()).toEqual([
-    "econtrol",
-    "minetur",
-    "overpass",
-    "prix-carburants",
-    "tankerkoenig",
-  ]);
+  const properties: Record<string, string[]> = {
+    econtrol: ["fuel.price", "facility.open_status"],
+    minetur: ["fuel.price"],
+    overpass: ["fuel.product_available"],
+    "prix-carburants": ["fuel.price", "fuel.product_available"],
+    tankerkoenig: ["fuel.price", "fuel.product_available", "facility.open_status"],
+  };
+  expect(Object.keys(fuelDomain.formats).sort()).toEqual(Object.keys(properties).sort());
   for (const [code, format] of Object.entries(fuelDomain.formats)) {
     expect(format.id).toBe(code);
     expect(format.kind).toBe("features");
     expect(format.products).toEqual(["fuel"]);
     expect(format.endpoints).toEqual({ main: { required: true } });
-    // Tankerkönig and E-Control also say whether each station is open now.
-    const openStatus = code === "tankerkoenig" || code === "econtrol";
-    expect(format.produces).toEqual({
-      kinds: ["fuel_station"],
-      properties: [
-        "fuel.price",
-        "fuel.product_available",
-        ...(openStatus ? ["facility.open_status"] : []),
-      ],
-    });
+    expect(format.produces).toEqual({ kinds: ["fuel_station"], properties: properties[code] });
   }
 });
 

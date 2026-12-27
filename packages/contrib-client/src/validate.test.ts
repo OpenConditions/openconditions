@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ReportClaim, SituationClaim, SubClaimBody } from "./types.js";
+import { generateDeviceKey } from "./device.js";
+import { signReport, signSubClaim } from "./sign.js";
+import type { ObservationClaim, ReportClaim, SituationClaim, SubClaimBody } from "./types.js";
 import { validateReportClaim, validateSubClaimBody } from "./validate.js";
 
 const SITUATION: SituationClaim = {
@@ -37,6 +39,70 @@ const VOTE: SubClaimBody = {
 const claim = (patch: Record<string, unknown>) => ({ ...SITUATION, ...patch }) as ReportClaim;
 const vote = (patch: Record<string, unknown>) => ({ ...VOTE, ...patch }) as SubClaimBody;
 
+const OBSERVATION: ObservationClaim = {
+  v: 1,
+  claimClass: "observation",
+  subject: { featureId: "osm:way/1", componentKey: "lane:1" },
+  property: "surface",
+  result: { value: "gravel" },
+  geometry: { type: "Point", coordinates: [7.1, 50.7] },
+  reportedAt: "2026-07-11T12:34:56Z",
+  nonce: "validate-nonce-000002",
+};
+
+describe("wire constraints at signing", () => {
+  it.each([
+    "2026-07-11T12:00Z",
+    "2026-07-11T12:00:00+0200",
+    "2026-07-11T24:00:00Z",
+    "2026-02-29T12:00:00Z",
+  ])("rejects %s on both paths", async (reportedAt) => {
+    const key = await generateDeviceKey();
+    await expect(signReport(claim({ reportedAt }), key)).rejects.toThrow(/reportedAt/);
+    await expect(signSubClaim(vote({ reportedAt }), key)).rejects.toThrow(/reportedAt/);
+  });
+
+  it("accepts fractional seconds, a colon offset and leap day", () => {
+    const reportedAt = "2028-02-29T12:00:00.123+02:00";
+    validateReportClaim(claim({ reportedAt }));
+    validateSubClaimBody(vote({ reportedAt }));
+  });
+
+  it.each([
+    [181, 0],
+    [-181, 0],
+    [0, 91],
+    [0, -91],
+  ])("rejects a reporter outside WGS84 at [%i, %i]", (lng, lat) => {
+    const geometry = { type: "Point" as const, coordinates: [lng, lat] as [number, number] };
+    expect(() => validateReportClaim({ ...OBSERVATION, geometry })).toThrow(/Point/);
+    expect(() => validateSubClaimBody(vote({ geometry }))).toThrow(/Point/);
+  });
+
+  it("allows altitude and inclusive bounds before landing checks", () => {
+    const geometry = {
+      type: "Point" as const,
+      coordinates: [180, -90, 300] as [number, number, number],
+    };
+    validateReportClaim({ ...OBSERVATION, geometry });
+    validateSubClaimBody(vote({ geometry }));
+  });
+
+  it("counts revisioned IDs in UTF-8 bytes and exempts observation references", () => {
+    const limit = "é".repeat(256);
+    const id = `${limit}a`;
+    validateReportClaim({ ...OBSERVATION, subject: { featureId: limit } });
+    expect(() => validateReportClaim({ ...OBSERVATION, subject: { featureId: id } })).toThrow(
+      /512/,
+    );
+    for (const kind of ["feature", "situation", "offer"]) {
+      validateSubClaimBody(vote({ subject: { class: kind, id: limit } }));
+      expect(() => validateSubClaimBody(vote({ subject: { class: kind, id } }))).toThrow(/512/);
+    }
+    validateSubClaimBody(vote({ subject: { class: "observation", id } }));
+  });
+});
+
 describe("validateReportClaim", () => {
   it("accepts a situation claim with effects, details and text", () => {
     expect(() =>
@@ -50,18 +116,85 @@ describe("validateReportClaim", () => {
   });
 
   it("accepts an observation claim about a feature", () => {
-    expect(() =>
-      validateReportClaim({
-        v: 1,
-        claimClass: "observation",
-        subject: { featureId: "osm:way/1", componentKey: "lane:1" },
-        property: "surface",
-        result: { value: "gravel" },
-        geometry: { type: "Point", coordinates: [7.1, 50.7] },
-        reportedAt: "2026-07-11T12:34:56Z",
-        nonce: "validate-nonce-000002",
+    expect(() => validateReportClaim(OBSERVATION)).not.toThrow();
+  });
+
+  it.each([
+    { type: "Point", coordinates: [181, 50] },
+    { type: "Point", coordinates: [1, 2], extra: 1 },
+    { type: "MultiPoint", coordinates: [] },
+    { type: "LineString", coordinates: [[1, 2]] },
+    {
+      type: "MultiLineString",
+      coordinates: [
+        [
+          [1, 2],
+          [1, -91],
+        ],
+      ],
+    },
+    {
+      type: "Polygon",
+      coordinates: [
+        [
+          [0, 0],
+          [1, 1],
+          [0, 0],
+        ],
+      ],
+    },
+    {
+      type: "MultiPolygon",
+      coordinates: [
+        [
+          [
+            [0, 0],
+            [1, 1],
+            [1, 0],
+            [2, 2],
+          ],
+        ],
+      ],
+    },
+    {
+      type: "Polygon",
+      coordinates: [
+        [
+          [0, 0],
+          [1, 1],
+          [1, 0],
+          [0, 0, 100],
+        ],
+      ],
+    },
+    { type: "GeometryCollection", geometries: [] },
+    { type: "GeometryCollection", geometries: [{ type: "Point" }] },
+    { type: "GeometryCollection", geometries: [{ type: "GeometryCollection", geometries: [] }] },
+  ])("rejects malformed situation geometry $type", (geometry) => {
+    expect(() => validateReportClaim(claim({ geometry }))).toThrow(/geometry/);
+  });
+
+  it("accepts simple geometries in a collection, including closed rings", () => {
+    const line = [
+      [-180, 90],
+      [1, 1],
+    ];
+    const polygon = [[...line, [2, 1], [-180, 90]]];
+    validateReportClaim(
+      claim({
+        geometry: {
+          type: "GeometryCollection",
+          geometries: [
+            { type: "Point", coordinates: [7, 51, 100] },
+            { type: "MultiPoint", coordinates: line },
+            { type: "LineString", coordinates: line },
+            { type: "MultiLineString", coordinates: [line] },
+            { type: "Polygon", coordinates: polygon },
+            { type: "MultiPolygon", coordinates: [polygon] },
+          ],
+        },
       }),
-    ).not.toThrow();
+    );
   });
 
   it("requires the signed claim protocol version 1", () => {

@@ -278,6 +278,7 @@ async function finishEventPoll(
           }
         : {}),
       rejected,
+      ...skipsOf(skipped),
       poll: poll.identity,
       durationMs: Date.now() - poll.start,
       now: deps.now(),
@@ -360,13 +361,19 @@ async function finishFlowPoll(
     await poll.recordStatus({
       freshnessWindowSec: src.freshnessWindowSec,
       outcome: "complete_empty",
+      ...skipsOf(skipped),
       attemptAt: poll.identity.at,
       networkValidated: true,
       durationMs: Date.now() - poll.start,
       ...(poll.warning ? { error: poll.warning } : {}),
     });
     poll.acceptFetch?.();
-    return { count: 0, durationMs: Date.now() - poll.start, outcome: "complete_empty" };
+    return {
+      count: 0,
+      durationMs: Date.now() - poll.start,
+      outcome: "complete_empty",
+      ...skipsOf(skipped),
+    };
   }
   // A sensor network never legitimately vanishes to zero — this also covers a
   // 200-with-garbage body (parses to nothing) and any parse path that yields an
@@ -392,6 +399,7 @@ async function finishFlowPoll(
       restatesTransient: format.restatesTransient === true && poll.statesComplete,
       atomic: format.atomicMeasurements === true,
       rejected: skippedRecords(skipped),
+      ...skipsOf(skipped),
       poll: poll.identity,
       durationMs: Date.now() - poll.start,
       now: deps.now(),
@@ -499,6 +507,7 @@ async function finishFeaturePoll(
       output,
       ...(dwdStationPayloads ? { dwdStationPayloads } : {}),
       rejected: (parse.rejected ?? 0) + skippedRecords(skipped),
+      ...skipsOf(skipped),
       poll: poll.identity,
       durationMs: Date.now() - poll.start,
       now: deps.now(),
@@ -566,6 +575,7 @@ export async function finishStatusPoll(
       observationRevisions: output.observationRevisions,
       atomicCoherence: src.format === "smhi-metobs",
       rejected: output.rejected + skippedRecords(skipped),
+      ...skipsOf(skipped),
       poll: poll.identity,
       durationMs: Date.now() - poll.start,
       now: deps.now(),

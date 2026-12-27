@@ -870,7 +870,7 @@
             "properties": {
               "cellDeg": {
                 "type": "number",
-                "exclusiveMinimum": 0,
+                "minimum": 1e-9,
                 "maximum": 1
               },
               "ttlSec": {

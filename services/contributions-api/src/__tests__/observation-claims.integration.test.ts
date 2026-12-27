@@ -695,6 +695,7 @@ describe("a charge point the operator reports out of order", () => {
   }, 60_000);
 
   it("does not resolve a driver who says it works", async () => {
+    clock.now = "2026-09-22T12:31:00.000Z";
     const { key, grant } = await reporter();
     const res = await post(
       await signReport(
@@ -739,11 +740,13 @@ describe("a charge point the operator reports out of order", () => {
   }, 60_000);
 
   it("does not resolve a driver against a feed that stopped polling hours ago", async () => {
-    const [status] = await sql<{ last_success_at: Date }[]>`
+    const [status] = await sql<{ last_success_at: Date | null }[]>`
       SELECT last_success_at FROM conditions.source_status
        WHERE source = 'de-bw-mobidata-charging'`;
-    await sql`UPDATE conditions.source_status SET last_success_at = '2026-09-22T10:00:00Z'
-      WHERE source = 'de-bw-mobidata-charging'`;
+    await sql`
+      INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
+      VALUES ('de-bw-mobidata-charging', '2026-09-22T10:00:00Z', 900)
+      ON CONFLICT (source) DO UPDATE SET last_success_at = EXCLUDED.last_success_at`;
     try {
       clock.now = "2026-09-22T12:51:00.000Z";
       const { key, grant } = await reporter();
@@ -760,8 +763,12 @@ describe("a charge point the operator reports out of order", () => {
       // The feed's out-of-order state held until half an hour after its last poll.
       expect((await crowdRow(id))!.evidence_state).toBe("self_reported");
     } finally {
-      await sql`UPDATE conditions.source_status SET last_success_at = ${status!.last_success_at}
-        WHERE source = 'de-bw-mobidata-charging'`;
+      if (status === undefined) {
+        await sql`DELETE FROM conditions.source_status WHERE source = 'de-bw-mobidata-charging'`;
+      } else {
+        await sql`UPDATE conditions.source_status SET last_success_at = ${status.last_success_at}
+          WHERE source = 'de-bw-mobidata-charging'`;
+      }
     }
   }, 60_000);
 });
@@ -1184,12 +1191,55 @@ describe("a crowd reading never takes a restricted source's location", () => {
 });
 
 describe("crowd readings and the federation", () => {
-  it("never journals a crowd reading", async () => {
-    const [countRow] = await sql<{ n: number }[]>`
-      SELECT count(*)::int AS n FROM conditions.federation_outbox
-       WHERE record_class = 'observation' AND snapshot #>> '{provenance,sourceId}' = 'crowd'`;
-    expect(countRow?.n).toBe(0);
-  });
+  it("journals a changed feed reading but never a crowd reading of the same property", async () => {
+    clock.now = "2026-10-02T08:30:00.000Z";
+    await sql`
+      INSERT INTO conditions.federation_subscription (id, peer_id, delivery_mode, filter, created_at, updated_at)
+      VALUES ('sub-status', 'peer-status', 'pull',
+        ${sql.json({ classes: ["observation"], properties: ["charging.evse_status"] })}, now(), now())`;
+    try {
+      const { id: _old, ...status } = live.statuses[0]! as Rec;
+      const result = status["result"] as Rec;
+      const draft = {
+        ...status,
+        result: { ...result, value: result["value"] === "occupied" ? "available" : "occupied" },
+        phenomenonTime: { instant: clock.now },
+        freshness: { fetchedAt: clock.now },
+      };
+      const feedId = observationId("de-bw-mobidata-charging", draft as never);
+      const written = await writeSnapshot(
+        sql,
+        "de-bw-mobidata-charging",
+        { observations: [{ ...draft, id: feedId }] },
+        { registry, instanceId: INSTANCE, now: clock.now, complete: false },
+      );
+      expect(written.rejected).toEqual([]);
+      const journal = () => sql`
+        SELECT record_id, snapshot #>> '{provenance,sourceId}' AS source
+          FROM conditions.federation_outbox
+         WHERE record_class = 'observation' AND property = 'charging.evse_status'`;
+      const expected = [{ record_id: feedId, source: "de-bw-mobidata-charging" }];
+      expect(await journal()).toEqual(expected);
+
+      const { key, grant } = await reporter();
+      const { featureId, componentKey } = status["subject"] as Rec;
+      const report = await signReport(
+        registry,
+        claimOf({ subject: { featureId, componentKey } }),
+        key,
+      );
+      const res = await post(report, grant);
+      expect(res.statusCode, res.body).toBe(200);
+      const id = res.json().record.id as string;
+      expect((await crowdRow(id))?.record).toMatchObject({
+        property: "charging.evse_status",
+        provenance: { sourceId: "crowd", reporter: { keyId: key.keyId } },
+      });
+      expect(await journal()).toEqual(expected);
+    } finally {
+      await sql`DELETE FROM conditions.federation_subscription WHERE id = 'sub-status'`;
+    }
+  }, 60_000);
 });
 
 describe("a deleted reporter's key", () => {

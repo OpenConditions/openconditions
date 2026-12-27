@@ -7,7 +7,7 @@ import type {
   RoadConditionsQuery,
 } from "@openmapx/integration-sdk/road";
 import type { OpenConditionsClient } from "../client.js";
-import { operationalEvidenceOf, type RawOperationalStatus } from "../evidence/read.js";
+import { operationalEvidenceOf, statusOf } from "../evidence/read.js";
 import type { LiveSources } from "../sources.js";
 import { featureCollectionToRoadFlowSegments } from "./flow.js";
 import { situationToRoadConditionEvent } from "./situation.js";
@@ -287,7 +287,7 @@ export function createRoadConditionsProvider(
     },
     /** The road feeds' polls and publications, judged with the segment graph they bind to. */
     async getOperationalEvidence() {
-      const raw = await client.get<RawOperationalStatus>("/feeds/status");
+      const raw = statusOf(await client.get<unknown>("/feeds/status"));
       return operationalEvidenceOf(raw, "roads", { graphBound: true });
     },
   };

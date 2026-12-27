@@ -225,6 +225,8 @@ describe("migration files", () => {
       "0005_live_federation_leases",
       "0006_reporter_public_keys",
       "0007_situation_review_queue",
+      "0008_outbox_and_poll_metadata",
+      "0009_feature_keys_and_fusion_refresh",
     ]);
   });
 

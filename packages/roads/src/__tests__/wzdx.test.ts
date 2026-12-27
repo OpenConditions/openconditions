@@ -675,7 +675,7 @@ describe("parseWzdx — deeper field extraction", () => {
             worker_presence: { are_workers_present: true },
             work_zone_type: "moving",
             event_status: "completed",
-            start_date: "2026-01-01T00:00:00Z",
+            start_date: "2026-01-02T00:00:00Z",
             lanes: [
               {
                 order: 1,
@@ -1072,10 +1072,11 @@ describe("parseWzdx — values of the wrong shape", () => {
   const core = (feed: { features: Rec[] }) => feed.features[0]!["properties"]["core_details"];
   const draftsOf = (feed: object) =>
     situationDrafts(parseWzdx(feed, WZDX_SOURCE), { source: WZDX_SOURCE });
-  const invalid = (feed: object) =>
-    draftsOf(feed)
-      .filter((d) => !registry.validateDraft(d).ok)
-      .map((d) => d["id"]);
+  const invalid = (feed: object, count: number) => {
+    const drafts = draftsOf(feed);
+    expect(drafts).toHaveLength(count);
+    return drafts.filter((d) => !registry.validateDraft(d).ok).map((d) => d["id"]);
+  };
 
   it("counts a road event whose geometry is no valid GeoJSON as having none", () => {
     __resetSkips();
@@ -1090,7 +1091,7 @@ describe("parseWzdx — values of the wrong shape", () => {
     };
     expect(parseWzdx(feed, WZDX_SOURCE)).toHaveLength(1);
     expect(drainSkipped(WZDX_SOURCE.id)).toMatchObject({ no_geometry: 2 });
-    expect(invalid(feed)).toEqual([]);
+    expect(invalid(feed, 1)).toEqual([]);
   });
 
   it("reads past a road name, direction or id that is no text", () => {
@@ -1102,7 +1103,7 @@ describe("parseWzdx — values of the wrong shape", () => {
     const [first] = parseWzdx(feed, WZDX_SOURCE);
     expect(first!.roads?.map((r) => r.name)).toEqual(["I-80"]);
     expect(first!.id).toMatch(/^test-dot:wzdx-\d+$/);
-    expect(invalid(feed)).toEqual([]);
+    expect(invalid(feed, 3)).toEqual([]);
   });
 
   it("does not trip over a 3.1 lane status that is no text", () => {
@@ -1111,7 +1112,7 @@ describe("parseWzdx — values of the wrong shape", () => {
     ) as { features: Rec[] };
     feed.features[0]!["properties"]["lanes"][0]["status"] = ["closed"];
     expect(() => parseWzdx(feed, WZDX_SOURCE)).not.toThrow();
-    expect(invalid(feed)).toEqual([]);
+    expect(invalid(feed, 2)).toEqual([]);
   });
 
   it("leaves out a blank restriction type or unit, and a lane order no lane could have", () => {
@@ -1129,6 +1130,6 @@ describe("parseWzdx — values of the wrong shape", () => {
     expect(first!.restrictions).toEqual([{ type: "no-trucks" }]);
     expect(first!.lanesAffected?.lanes?.map((l) => l.index)).toEqual([1, 2]);
     expect(drainSkipped(WZDX_SOURCE.id)).toMatchObject({ unknown_value: 2 });
-    expect(invalid(feed)).toEqual([]);
+    expect(invalid(feed, 3)).toEqual([]);
   });
 });

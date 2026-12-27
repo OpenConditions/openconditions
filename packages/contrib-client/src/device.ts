@@ -36,6 +36,8 @@ export interface StoredDeviceKey {
 export interface DeviceKeyStore {
   get(): Promise<unknown> | unknown;
   set(value: StoredDeviceKey): Promise<void> | void;
+  /** Atomically replace only the observed record, or return false to reload the winner. */
+  replaceIfCurrent?(expectedKeyId: string | undefined, value: StoredDeviceKey): Promise<boolean>;
 }
 
 const ALGO: EcKeyGenParams = { name: "ECDSA", namedCurve: "P-256" };
@@ -100,15 +102,21 @@ function storedKeyPair(value: unknown): { keyId: string; keyPair: CryptoKeyPair 
  * stored `keyId` is not the thumbprint of its public key, is replaced.
  */
 export async function loadOrCreateDeviceKey(store: DeviceKeyStore): Promise<DeviceKey> {
-  const stored = storedKeyPair(await store.get());
-  if (stored) {
-    const key = await deviceKeyFromPair(stored.keyPair);
-    if (key.keyId === stored.keyId) return key;
+  for (;;) {
+    const stored = storedKeyPair(await store.get());
+    if (stored) {
+      const key = await deviceKeyFromPair(stored.keyPair);
+      if (key.keyId === stored.keyId) return key;
+    }
+    const keyPair = await generateKeyPair();
+    const key = await deviceKeyFromPair(keyPair);
+    const record = { version: DEVICE_KEY_RECORD_VERSION, keyId: key.keyId, keyPair };
+    if (!store.replaceIfCurrent) {
+      await store.set(record);
+      return key;
+    }
+    if (await store.replaceIfCurrent(stored?.keyId, record)) return key;
   }
-  const keyPair = await generateKeyPair();
-  const key = await deviceKeyFromPair(keyPair);
-  await store.set({ version: DEVICE_KEY_RECORD_VERSION, keyId: key.keyId, keyPair });
-  return key;
 }
 
 export interface IndexedDbDeviceKeyStoreOptions {
@@ -189,6 +197,22 @@ export function indexedDbDeviceKeyStore({
     get: () => run("readonly", (store) => store.get(recordKey)),
     set: async (value) => {
       await run("readwrite", (store) => store.put(value, recordKey));
+    },
+    replaceIfCurrent: async (expectedKeyId, value) => {
+      // WebCrypto runs outside the transaction. Recheck under the write lock so
+      // concurrent first loads (including recovery) cannot overwrite a winner.
+      let replaced = false;
+      await run("readwrite", (store) => {
+        const read = store.get(recordKey);
+        read.onsuccess = () => {
+          if (storedKeyPair(read.result)?.keyId === expectedKeyId) {
+            store.put(value, recordKey);
+            replaced = true;
+          }
+        };
+        return read;
+      });
+      return replaced;
     },
   };
 }

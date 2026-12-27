@@ -15,7 +15,7 @@ const encoder = new TextEncoder();
  * the pinned `canonicalize` package (the JCS reference implementation);
  * nothing here is hand-rolled.
  *
- * @throws TypeError when the value contains a non-finite number, is nested
+ * @throws TypeError when the value contains a non-finite number or lone surrogate, is nested
  *   too deeply to canonicalize, or is not JSON-serializable at all
  *   (undefined, function, symbol); Error on a circular reference
  *   (propagated from `canonicalize`).
@@ -35,6 +35,9 @@ export function canonicalClaimBytes(claim: unknown): Uint8Array<ArrayBuffer> {
     // wording so callers see one stable message whichever layer fires first.
     if (err instanceof Error && /NaN|Infinity/.test(err.message)) {
       throw new TypeError("canonicalClaimBytes: non-finite number in value");
+    }
+    if (err instanceof Error && err.message === "Lone surrogate is not allowed") {
+      throw new TypeError(err.message);
     }
     throw err;
   }

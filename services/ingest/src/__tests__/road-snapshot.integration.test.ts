@@ -117,6 +117,17 @@ async function queued(): Promise<Array<{ record_id: string; record_revision: num
     WHERE record_class = 'situation' ORDER BY record_id`;
 }
 
+async function expectFreshness(source: string, checked: string, deadline: string) {
+  const [status] = await sql`
+    SELECT last_success_at, last_network_success_at, freshness_deadline
+    FROM conditions.source_status WHERE source = ${source}`;
+  expect(status).toEqual({
+    last_success_at: new Date(checked),
+    last_network_success_at: new Date(checked),
+    freshness_deadline: new Date(deadline),
+  });
+}
+
 async function seed(now: string): Promise<void> {
   const result = await runSource(feed, {
     sql,
@@ -371,9 +382,7 @@ describe("complete road snapshot acceptance", () => {
     expect(again.count).toBe(0);
     expect(await idsAndHashes()).toEqual(before);
     expect(await queued()).toEqual(beforeQueue);
-    const status = await sql<Array<{ last_success_at: Date | null }>>`
-      SELECT last_success_at FROM conditions.source_status WHERE source = 'fi-digitraffic-events'`;
-    expect(status[0]!.last_success_at).not.toBeNull();
+    await expectFreshness(feed.id, "2026-09-12T07:20:00.000Z", "2026-09-12T07:30:00.000Z");
   }, 120_000);
 
   it("changes the content hash and re-queues binding when a restriction changes", async () => {
@@ -642,6 +651,8 @@ describe("complete road snapshot acceptance — NDW", () => {
       now: () => "2026-09-12T07:16:00.000Z",
     });
     expect(unchanged.error).toBeUndefined();
+    expect(unchanged.outcome).toBe("validated_unchanged");
+    await expectFreshness(NDW, "2026-09-12T07:16:00.000Z", "2026-09-12T07:21:00.000Z");
     expect(await ndwRows()).toEqual(before);
   }, 120_000);
 

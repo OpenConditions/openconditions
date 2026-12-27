@@ -13,8 +13,8 @@
 #
 # Runtime is a single esbuild bundle: tsup inlines @openconditions/* + drizzle-orm
 # (see services/contributions-api/tsup.config.ts) and copies the migrations to
-# dist/drizzle, so only fastify, postgres and @cloudflare/privacypass-ts remain
-# as external runtime dependencies.
+# dist/drizzle. Fastify, its rate limiter, postgres and @cloudflare/privacypass-ts
+# remain external runtime dependencies.
 
 FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS base
 # Read the pnpm version from the repo root package.json so lockfile resolution
@@ -27,8 +27,7 @@ RUN npm install --global corepack@0.37.0 \
     && pnpm --version
 ENV HUSKY=0
 
-# Production runtime dependencies only (fastify, postgres, @cloudflare/privacypass-ts
-# — everything else is bundled into dist).
+# Production runtime dependencies only.
 FROM base AS prod-deps
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./

@@ -29,6 +29,19 @@ export function utcInstantOf(ms: number): string | undefined {
     : undefined;
 }
 
+/** Reserve an unused component key without displacing any original key. */
+export function reserveKey(reserved: Set<string>, preferred: string): string {
+  let key = preferred;
+  for (let suffix = 2; reserved.has(key); suffix++) key = `${preferred}:${suffix}`;
+  reserved.add(key);
+  return key;
+}
+
+// Reuse the collator across the register. Leading zeroes can make distinct ids tie.
+export const naturalOrder = new Intl.Collator("en", { numeric: true }).compare;
+export const compareIds = (a: string, b: string) =>
+  naturalOrder(a, b) || (a < b ? -1 : a > b ? 1 : 0);
+
 /** The id of a site's feature. */
 export function siteId(feed: Pick<ChargingFeed, "id">, stationId: string): string {
   return sourceRecordId("feature", feed.id, stationId);

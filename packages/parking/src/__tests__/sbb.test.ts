@@ -253,13 +253,17 @@ describe("sbb skips", () => {
             parkingFacilityCategory: "CAR",
             displayName: "I",
             capacities: [null, { categoryType: "STANDARD", total: 10 }],
-            pricingModel: { priceSegments: [null] },
+            pricingModel: {
+              viableIncrement: 30,
+              priceSegments: [null, { startingFrom: 0, price: 125 }],
+            },
           },
         },
       ]),
     );
     expect(out.features.map((f) => String(f["id"]).split(":").pop())).toEqual(["I"]);
     expect(areas(out, "I")).toEqual([["car:any", 10]]);
+    expect(rows(out, "I")).toEqual([["parking_time", "2.50", 1800, "0 min", undefined, undefined]]);
     expect(drainSkipped(sbbFeed().id)).toEqual({ malformed: 1 });
   });
 

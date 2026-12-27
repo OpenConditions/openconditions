@@ -80,9 +80,11 @@ test("validity uses Copenhagen dates including DST and inclusive end day", () =>
   );
 });
 
-test.each([0, -1, 1, 7])("unresolved count %s never multiplies points", (count) =>
-  expect(parse([row({ antal_ladepunkter: count })]).features[0]?.["components"] ?? []).toEqual([]),
-);
+test.each([0, -1, 1, 7])("unresolved count %s never multiplies points", (count) => {
+  const { features } = parse([row({ antal_ladepunkter: count })]);
+  expect(features).toMatchObject([{ id: "oc:feature:dk-geofa-charging:a" }]);
+  expect(features[0]!["components"] ?? []).toEqual([]);
+});
 test.each([1, 2, 3, null])("explicit plan status %s overrides default", (plan) =>
   expect(parse([row({ planstatus_kode: plan })]).features[0]?.["lifecycle"]).toBe(
     plan === 1 ? "operational" : plan === 2 ? "planned" : "unknown",
@@ -335,7 +337,8 @@ test("equivalent spellings within one facility remain unresolved", () => {
   const out = parsePartial([
     row({ internationalt_id: "DK*SPA*E1", internationalt_id1: "dkspae1" }),
   ]);
-  expect(out.features[0]?.["components"] ?? []).toEqual([]);
+  expect(out.features).toMatchObject([{ id: "oc:feature:dk-geofa-charging:a" }]);
+  expect(out.features[0]!["components"] ?? []).toEqual([]);
 });
 
 test("all five captured duplicate facilities preserve agreeing payloads and both revisions", () => {

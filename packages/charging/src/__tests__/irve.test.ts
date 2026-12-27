@@ -86,6 +86,9 @@ describe("irve", () => {
     const second = lines[2]!
       .replace(",FRBFCPVDIUF,", ",FRBFCPVDIUG,")
       .replace('"[4.335454, 47.490227]"', '"[4.335507, 47.490227]"');
+    expect(second).toContain(",FRBFCPVDIUG,");
+    expect(second).toContain('"[4.335507, 47.490227]"');
+    expect(second).toContain(",FRBFCEVDIUF2,");
     const out = parse({
       main: [Buffer.from([lines[0], lines[1], second, ...lines.slice(3)].join("\n"))],
       status: [fixture("irve-dynamic.csv")],
@@ -156,7 +159,6 @@ describe("irve", () => {
   test("IRVE: a repeated PDC row is no rejection and a repeated status is one reading of the newest", () => {
     const lines = fixture("irve-static.csv").toString("utf8").split("\n");
     const doubled = Buffer.from([...lines, lines[1]].join("\n"));
-    const base = parse({ main: [fixture("irve-static.csv")] });
     const out = parse({
       main: [doubled],
       status: [
@@ -170,10 +172,23 @@ describe("irve", () => {
         ),
       ],
     });
-    expect(out.rejected).toBe(base.rejected);
+    expect(drainSkipped(FEED_ID)).toEqual({});
+    expect(evsesOf(site(out, "FRBFCPVDIUF")).map((e) => e.key)).toEqual([
+      "FRBFCEVDIUF1",
+      "FRBFCEVDIUF2",
+    ]);
     expect(readings(out)).toEqual([
       { key: "FRBFCEVDIUF1", value: "occupied", at: "2026-10-05T12:00:00Z" },
     ]);
+  });
+
+  test("IRVE: another station claiming the same PDC is counted as a conflict", () => {
+    const [header, first] = fixture("irve-static.csv").toString("utf8").split("\n");
+    const conflict = first!.replace(",FRBFCPVDIUF,", ",FRBFCPVDIUG,");
+    const out = parse({ main: [Buffer.from([header, first, conflict].join("\n"))] });
+    expect(drainSkipped(FEED_ID)).toEqual({ malformed: 1 });
+    expect(evsesOf(site(out, "FRBFCPVDIUF")).map((e) => e.key)).toEqual(["FRBFCEVDIUF1"]);
+    expect(site(out, "FRBFCPVDIUG")).toBeUndefined();
   });
 
   test("IRVE: a status the source last changed over thirty days ago is no live reading", () => {
@@ -210,6 +225,9 @@ describe("irve", () => {
     const second = lines[2]!
       .replace(",FRBFCPVDIUF,", ",FRBFCPVDIUG,")
       .replace('"[4.335454, 47.490227]"', '"[4.335507, 47.490227]"');
+    expect(second).toContain(",FRBFCPVDIUG,");
+    expect(second).toContain('"[4.335507, 47.490227]"');
+    expect(second).toContain(",FRBFCEVDIUF2,");
     const main = Buffer.from([lines[0], lines[1], second, ...lines.slice(3)].join("\n"));
     const rows = [
       "id_pdc_itinerance,etat_pdc,occupation_pdc,horodatage",

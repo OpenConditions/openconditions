@@ -2,6 +2,7 @@ import type { RevisionedClass } from "@openconditions/core/server";
 import type postgres from "postgres";
 import type { Sql } from "./bulk.js";
 import { isLockTimeout } from "./db-timeouts.js";
+import { maintenanceBatchSize } from "./maintenance-batch.js";
 
 export interface FederationReconcileOptions {
   /** Records (or series) scanned per transaction; default 500. */
@@ -160,6 +161,7 @@ export async function reconcileFederation(
   sql: postgres.Sql,
   opts: FederationReconcileOptions = {},
 ): Promise<FederationReconcileCounts> {
+  const size = maintenanceBatchSize(opts.batchSize);
   const counts: FederationReconcileCounts = { sources: [], journalled: 0, settled: [] };
   const flips = await sql<
     { id: string; restricted: boolean; basis: boolean | null; pending: boolean }[]
@@ -196,7 +198,6 @@ export async function reconcileFederation(
   if (stopped()) return done();
   const unjournalled = (f: (typeof flips)[number]) => f.basis === null && !f.pending;
   await sql.begin((tx) => settle(tx, flips.filter(unjournalled)));
-  const size = opts.batchSize ?? 500;
   for (const flip of flips.filter((f) => !unjournalled(f))) {
     const units = flip.restricted ? RECORD_CLASSES : [...RECORD_CLASSES, "observation" as const];
     let first = true;
@@ -270,6 +271,7 @@ export async function seedFederation(
   sql: postgres.Sql,
   opts: FederationSeedOptions = {},
 ): Promise<{ journalled: number; busy: string[] }> {
+  const size = maintenanceBatchSize(opts.batchSize);
   const sources = await sql<{ source_id: string }[]>`
     SELECT source_id FROM conditions.situation
     UNION SELECT source_id FROM conditions.feature
@@ -277,11 +279,12 @@ export async function seedFederation(
     UNION SELECT source_id FROM conditions.observation_latest
      WHERE source_id NOT IN ('@fused', '@fused-public', 'crowd')
     ORDER BY source_id`;
-  const size = opts.batchSize ?? 500;
   const result = { journalled: 0, busy: [] as string[] };
   for (const { source_id: source } of sources) {
     try {
-      result.journalled += await seedSource(sql, source, size, opts.signal);
+      await seedSource(sql, source, size, opts.signal, (added) => {
+        result.journalled += added;
+      });
     } catch (err) {
       if (!isLockTimeout(err)) throw err;
       result.busy.push(source);
@@ -297,12 +300,12 @@ async function seedSource(
   source: string,
   size: number,
   signal: AbortSignal | undefined,
-): Promise<number> {
-  let journalled = 0;
+  committed: (added: number) => void,
+): Promise<void> {
   for (const unit of [...RECORD_CLASSES, "observation" as const]) {
     let after: string | number | undefined;
     for (;;) {
-      if (signal?.aborted === true) return journalled;
+      if (signal?.aborted === true) return;
       const page = (await sql.begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(hashtext(${source}))`;
         if (unit === "observation") {
@@ -322,10 +325,9 @@ async function seedSource(
         const ids = records.map((r) => r.id);
         return { ids, journalled: await publish(tx, unit, ids) };
       })) as { ids: (string | number)[]; journalled: number };
-      journalled += page.journalled;
+      committed(page.journalled);
       if (page.ids.length < size) break;
       after = page.ids.at(-1);
     }
   }
-  return journalled;
 }

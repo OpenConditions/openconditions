@@ -271,10 +271,13 @@ const due = async () =>
   )[0];
 
 /** Makes a comparison due, as an operator can. */
-const makeDue = () => sqlD`
-  UPDATE conditions.federation_peer_cursor
-     SET reconcile_due_since = now(), reconcile_class = NULL, reconcile_after = NULL
-   WHERE peer_instance_id = ${A}`;
+async function makeDue() {
+  const updated = await sqlD`
+    UPDATE conditions.federation_peer_cursor
+       SET reconcile_due_since = now(), reconcile_class = NULL, reconcile_after = NULL
+     WHERE peer_instance_id = ${A} AND journal_epoch IS NOT NULL`;
+  expect(updated.count).toBe(1);
+}
 
 /** A fetch that records what it is asked and lets `before` act first. */
 function watching(before?: (url: URL, init?: RequestInit) => Promise<Response | undefined>) {
@@ -368,6 +371,10 @@ beforeAll(async () => {
   const [negotiated] = await sqlD<{ protocol_version: string }[]>`
     SELECT protocol_version FROM conditions.federation_peer_capabilities`;
   expect(negotiated?.protocol_version).toBe("0.3");
+  // Even an empty first page establishes the cursor and journal epoch for makeDue.
+  const initial = await pull();
+  expect(initial.error).toBeUndefined();
+  expect(initial).toMatchObject({ pages: 1, cursor: "0.0" });
 }, 180_000);
 
 afterAll(async () => {

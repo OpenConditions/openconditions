@@ -131,7 +131,11 @@ export function displayDenied(source: OcSource): boolean {
  */
 function commercialUseOf(source: OcSource): Permission {
   const commercial = permissionOf(source, "commercial", source.rights.commercialUse);
-  const display = permissionOf(source, "display", source.rights.display ?? true);
+  const display = permissionOf(
+    source,
+    "display",
+    source.rights.display === undefined ? true : source.rights.display,
+  );
   return commercial === "yes" && display === "unknown" ? "unknown" : commercial;
 }
 
@@ -213,6 +217,8 @@ interface ReadList {
   unmapped: string[];
   /** Ids of the restricted sources left out in the public scope. */
   withheld: string[];
+  /** Ids denied display in every scope. */
+  denied: string[];
   /** The sources listed, as OpenConditions describes them. */
   described: OcSource[];
   /** The crowd's credit, when the answer states a valid one. */
@@ -280,6 +286,7 @@ function dataSourcesOf(answer: unknown, publicOnly = false): ReadList {
     invalid: [],
     unmapped: [],
     withheld: [],
+    denied: [],
     described: [],
     ...(crowd ? { crowd } : {}),
     crowdInvalid: isRecord(answer) && answer.crowd !== undefined && crowd === undefined,
@@ -296,7 +303,11 @@ function dataSourcesOf(answer: unknown, publicOnly = false): ReadList {
       continue;
     }
     // Display denied: nothing of the source may be shown, in any scope.
-    if ((source.restricted && !operator) || displayDenied(source as unknown as OcSource)) {
+    if (displayDenied(source as unknown as OcSource)) {
+      out.denied.push(id);
+      continue;
+    }
+    if (source.restricted && !operator) {
       out.withheld.push(id);
       continue;
     }
@@ -585,10 +596,8 @@ export function startSourceSync(
         timeoutMs: SOURCE_READ_TIMEOUT_MS,
       });
       if (stopped) return true;
-      const { list, invalid, unmapped, withheld, described, crowd, crowdInvalid } = dataSourcesOf(
-        answer,
-        opts.publicOnly,
-      );
+      const { list, invalid, unmapped, withheld, denied, described, crowd, crowdInvalid } =
+        dataSourcesOf(answer, opts.publicOnly);
       if (invalid.length > 0) {
         ctx.log.warn(`OpenConditions /sources: skipped malformed entries ${invalid.join(", ")}`);
       }
@@ -598,6 +607,11 @@ export function startSourceSync(
       if (unmapped.length > 0) {
         ctx.log.debug(
           `OpenConditions /sources: no OpenMapX domain for ${unmapped.join(", ")}; not credited`,
+        );
+      }
+      if (denied.length > 0) {
+        ctx.log.debug(
+          `OpenConditions /sources: ${denied.join(", ")} withheld because display is denied`,
         );
       }
       if (withheld.length > 0) {

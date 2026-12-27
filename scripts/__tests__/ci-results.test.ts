@@ -75,16 +75,25 @@ describe("required CI command", () => {
       if: "github.event_name != 'schedule'",
       "timeout-minutes": 30,
     });
-    const runs = archives.steps.map((s: { run?: string }) => s.run).filter(Boolean);
-    for (const command of [
-      "node scripts/acquire-product-tools.mjs",
+    const steps: { run?: string; if?: string }[] = archives.steps;
+    const runs = steps.map((step) => step.run);
+    const acquire = runs.indexOf(
+      'node scripts/acquire-product-tools.mjs "$RUNNER_TEMP/openmapx-tools"',
+    );
+    const verify = runs.indexOf(
       'node scripts/acquire-product-tools.mjs --verify "$RUNNER_TEMP/openmapx-tools"',
-      "pnpm integrations:install",
+    );
+    expect(acquire).toBeGreaterThanOrEqual(0);
+    expect(steps[acquire]?.if).toBe("steps.openmapx-tools.outputs.cache-hit != 'true'");
+    expect(verify).toBeGreaterThan(acquire);
+    expect(steps[verify]?.if).toBeUndefined();
+    expect(runs.indexOf("pnpm integrations:install")).toBeGreaterThan(verify);
+    for (const command of [
       "pnpm integrations:check",
       "pnpm integrations:build",
       "node scripts/write-archive-index.mjs integrations/dist",
     ])
-      expect(runs.some((r: string) => r.startsWith(command))).toBe(true);
+      expect(runs.some((r) => r?.startsWith(command))).toBe(true);
     const upload = archives.steps.find(
       (s: { name?: string }) => s.name === "Retain integration archives",
     );

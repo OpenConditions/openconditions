@@ -88,10 +88,26 @@ it("distinguishes zero, fractional duration, gray/empty cells and suspension", (
   });
 });
 
+it("rejects a missing crossing even when every remaining header is unique", () => {
+  const missing = html().replace('<td align="center"><strong>&nbsp;Medyka&nbsp;</strong></td>', "");
+  expect(() => read(missing)).toThrow(/missing or ambiguous unit reference/);
+});
+
+it.each(["2026-11-080", "2026-11-08foo"])("rejects a malformed publication date %s", (date) => {
+  expect(() => read(html().replace("2026-11-8", date))).toThrow(/missing\/ambiguous date/);
+});
+
+it("accepts a freight suspension only in a commercial cell", () => {
+  const suspension = ">7,5T DMC ruch zawieszony";
+  const car = html().replace('class="dane1" >2:00&nbsp;', `class="dane1" >${suspension}`);
+  expect(() => read(car)).toThrow(/freight class/);
+  const truck = html().replace(">7,5T DMC&nbsp;<br/>16:00&nbsp;", suspension);
+  expect(read(truck).observations[1]).toMatchObject({ result: { value: { status: "closed" } } });
+});
+
 it.each([
   ["unknown crossing", (s: string) => s.replace("&nbsp;Zosin&nbsp;", "&nbsp;Unknown&nbsp;")],
   ["duplicate crossing", (s: string) => s.replace("&nbsp;Korczowa&nbsp;", "&nbsp;Medyka&nbsp;")],
-  ["missing crossing", (s: string) => s.replace("&nbsp;Medyka&nbsp;", "&nbsp;Malhowice&nbsp;")],
   ["unsupported freight", (s: string) => s.replaceAll(">7,5T DMC", "≤7,5T DMC")],
   ["unsupported class", (s: string) => s.replace("obrazek  samochody OSOBOWE", "obrazek  VANS")],
   ["missing row", (s: string) => s.replace("Godzina aktualizacji:", "Update:")],

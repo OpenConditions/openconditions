@@ -47,7 +47,12 @@ describe("tokenSimilarity", () => {
 
   it("ignores the words every feature of the kind carries", () => {
     const stopwords = new Set(["parkhaus"]);
-    expect(tokenSimilarity("Parkhaus Nord", "Parkhaus Süd", stopwords)).toBe(0);
+    expect(tokenSimilarity("Parkhaus Markt", "Parkhaus Bahnhof")).toBe(0.5);
+    expect(tokenSimilarity("Parkhaus Markt", "Parkhaus Bahnhof", stopwords)).toBe(0);
+  });
+
+  it("keeps opposing directions distinct even with a shared name", () => {
+    expect(tokenSimilarity("Parkhaus Nord", "Parkhaus Süd")).toBe(0);
   });
 
   it("treats an absent name as no evidence, not as agreement", () => {
@@ -72,6 +77,19 @@ describe("representativePoint", () => {
         ],
       }),
     ).toEqual([1, 1]);
+  });
+
+  it("counts a closed ring's repeated first vertex in the mean", () => {
+    const square = [
+      [0, 0],
+      [0, 2],
+      [2, 2],
+      [2, 0],
+    ];
+    const mean = (ring: number[][]) =>
+      representativePoint({ type: "Polygon", coordinates: [ring] });
+    expect(mean([...square, [0, 0]])).toEqual([0.8, 0.8]);
+    expect(mean([...square.slice(1), [0, 0], [0, 2]])).toEqual([0.8, 1.2]);
   });
 
   it("has no point for a geometry that is not one", () => {
@@ -606,6 +624,24 @@ describe("matchOsm", () => {
     expect(
       matchOsm(site("oc:feature:a:1", 8.4, 49), [osm("2", 8.4, 49, { amenity: "parking" })], RULES),
     ).toBeUndefined();
+  });
+
+  it("uses attribute-specific distances for name and operator evidence", () => {
+    const feature = site("oc:feature:a:1", 8.4, 49, {
+      operator: { name: name("Stadtwerke") },
+      name: name("Rathausgarage"),
+    });
+    const far = osm("1", 8.4, 49.0009, { amenity: "charging_station", operator: "Stadtwerke" });
+    const named = { ...far, tags: { ...far.tags, name: "Rathausgarage" } };
+    const rules = { ...RULES, attributeWithinMetres: { operator: 50 } };
+    expect(matchOsm(feature, [far], rules)).toBeUndefined();
+    expect(matchOsm(feature, [named], rules)?.confidence).toBe(0.65);
+    expect(
+      matchOsm(feature, [named], { ...RULES, attributeWithinMetres: { operator: 50, name: 80 } }),
+    ).toBeUndefined();
+    expect(
+      matchOsm(feature, [{ ...far, geometry: at(8.4, 49.0003).geometry }], rules)?.confidence,
+    ).toBe(0.65);
   });
 
   it("needs a name or operator further out", () => {

@@ -4,7 +4,7 @@ import { zonedWallClockToInstant } from "@openconditions/model";
  * A date, with a time of day or without, written without an offset: `-` or
  * `/` between its parts, `T` or a space before the time.
  */
-const WALL_CLOCK = /^(\d{4})([-/])(\d{2})\2(\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?)(\.\d+)?)?$/;
+const WALL_CLOCK = /^(\d{4})([-/])(\d{2})\2(\d{2})(?:[Tt ](\d{2}:\d{2}(?::\d{2})?)(\.\d+)?)?$/;
 
 /**
  * A date written day first with dots, as German publishers write it
@@ -71,12 +71,28 @@ export function toIsoTimestamp(value: unknown, timeZone?: string): string | unde
       return undefined;
     }
     if (date === null && !isEnglishDate(s)) return undefined;
-    const ms = Date.parse(s);
-    return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
+    // Date.parse treats a trailing parenthesis as a comment, which can
+    // hide the explicit UTC suffix below if the comment is unfinished.
+    const text = s.replace(/\([^()]*\)$/, "").trimEnd();
+    if (text.includes("(")) return undefined;
+    if (EXPLICIT_ZONE.test(text)) {
+      const ms = Date.parse(text);
+      return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
+    }
+    // Never let Date.parse choose the host's zone. For English dates use
+    // UTC just to recover the wall-clock fields, then apply the publisher's zone.
+    if (date !== null) return undefined;
+    const wallMs = Date.parse(`${text} UTC`);
+    if (Number.isNaN(wallMs)) return undefined;
+    return toIsoTimestamp(new Date(wallMs).toISOString().slice(0, -1), timeZone);
   }
 
   return undefined;
 }
+
+// A numeric offset follows a time or zone, so 29-Oct-2026 has no offset.
+const EXPLICIT_ZONE =
+  /(?:z|\b(?:gmt|utc?|[ecmp][sd]t)|(?:\d:\d\d(?:\.\d+)?|am|pm|\b(?:gmt|utc?))\s*[+-]\d{2}:?\d{2})$/i;
 
 /** A word an English date may contain: a month, a weekday, AM/PM or a zone. */
 const DATE_WORD =
@@ -196,8 +212,8 @@ export function calendarDayOf(value: unknown, times: SourceTimes = {}): string |
 
 /** The day after a `YYYY-MM-DD` day; undefined for no day, or past 9999. */
 export function nextDay(day: string): string | undefined {
+  if (calendarDayOf(day) !== day) return undefined;
   const at = new Date(`${day}T00:00:00Z`);
-  if (Number.isNaN(at.getTime())) return undefined;
   at.setUTCDate(at.getUTCDate() + 1);
   return at.getUTCFullYear() > 9999 ? undefined : at.toISOString().slice(0, 10);
 }

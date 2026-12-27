@@ -1,11 +1,11 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type FeedDefinition, toCatalogFeed } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
 import { loadIngestCatalog } from "../../services/ingest/src/domains.js";
 import { applyOrCheck, nextEnvExample } from "../gen-credentials.js";
 import { type CredentialCatalog, configSchemaPropertiesFor } from "../lib/gen-credentials-lib.js";
+import { testDirectory } from "./test-directory.js";
 
 const keyed: FeedDefinition = {
   operator: "keyed",
@@ -37,7 +37,7 @@ const catalog: CredentialCatalog = {
 const loadedRepoCatalog = await loadIngestCatalog({});
 
 function paths() {
-  const d = mkdtempSync(join(tmpdir(), "gencred-"));
+  const d = testDirectory("gencred-");
   const service = join(d, "service.json");
   writeFileSync(
     service,

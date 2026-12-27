@@ -21,7 +21,7 @@ import {
   siteDraft,
   statusIsLive,
 } from "../site.js";
-import { indexStatus, type StatusIndexDraft, statusReader } from "../status.js";
+import { type StatusIndexDraft, statusReader } from "../status.js";
 import { isRecord, placeFromText, type Raw, text, unplacedReason } from "./raw.js";
 
 const ZONE = "Asia/Seoul";
@@ -239,7 +239,9 @@ export function parseKeco(
       recordSkipped(feed.id, "malformed");
       continue;
     }
-    stations.set(statId, [...(stations.get(statId) ?? []), item]);
+    const group = stations.get(statId);
+    if (group === undefined) stations.set(statId, [item]);
+    else group.push(item);
   }
   const index: StatusIndexDraft = new Map();
   for (const [statId, chargers] of stations) {
@@ -257,23 +259,32 @@ export function parseKeco(
         recordSkipped(feed.id, "malformed");
         continue;
       }
-      const floor = floorOf(charger);
-      const location = text(charger["location"]);
-      evses.push({
-        key: chgerId,
-        ...(floor === undefined ? {} : { floorLevel: floor }),
-        ...(location === undefined ? {} : { directions: [{ lang: "ko", text: location }] }),
-        connectors: connectorsOf(feed.id, charger),
-      });
+      const key = chargerKey(statId, chgerId);
+      const held = index.get(key)?.[0];
+      // The first row supplies the equipment. As with deltas, the newest
+      // snapshot supplies the state, with the last row winning a tie.
+      if (held === undefined) {
+        const floor = floorOf(charger);
+        const location = text(charger["location"]);
+        evses.push({
+          key: chgerId,
+          ...(floor === undefined ? {} : { floorLevel: floor }),
+          ...(location === undefined ? {} : { directions: [{ lang: "ko", text: location }] }),
+          connectors: connectorsOf(feed.id, charger),
+        });
+      }
       const stat = text(charger["stat"]);
       const changed = seoulInstant(charger["statUpdDt"]);
-      indexStatus(index, chargerKey(statId, chgerId), {
-        stationId: statId,
-        evseKey: chgerId,
-        point,
-        ...(stat === undefined ? {} : { snapshotStatus: stat }),
-        ...(changed === undefined ? {} : { snapshotAt: changed }),
-      });
+      if (held !== undefined && msOf(changed) < msOf(held.snapshotAt)) continue;
+      index.set(key, [
+        {
+          stationId: statId,
+          evseKey: chgerId,
+          point,
+          ...(stat === undefined ? {} : { snapshotStatus: stat }),
+          ...(changed === undefined ? {} : { snapshotAt: changed }),
+        },
+      ]);
     }
     // A station's attributes are repeated on each charger; the first that gives one counts.
     const field = (name: string) => firstOf(chargers, name);

@@ -491,7 +491,9 @@ const recordsOf = (make: (typeof CASES)[number][1]): Draft[] => {
 
 describe("facilities fit", () => {
   it.each(CASES)("maps %s onto records that seal", (_name, make) => {
-    expect(sealAll(recordsOf(make))).toEqual([]);
+    const records = recordsOf(make);
+    expect(records.length).toBeGreaterThan(0);
+    expect(sealAll(records)).toEqual([]);
   });
 
   it("seals an OCPI tariff as an offer on its site", () => {
@@ -590,12 +592,16 @@ describe("facilities fit", () => {
   });
 
   it("makes an on-demand answer say when it expires", () => {
-    const records = recordsOf(econtrolStations);
-    expect(
-      records.every((r) => (r["freshness"] as { expiresAt?: string }).expiresAt !== undefined),
-    ).toBe(true);
-    const noExpiry = records.map((r) => ({ ...r, freshness: { fetchedAt: FETCHED } }));
-    expect(sealAll(noExpiry).length).toBe(records.length);
+    const { features, observations } = econtrolStations();
+    expect(features).toHaveLength(2);
+    expect(observations).toHaveLength(4);
+    for (const record of [...features, ...observations]) {
+      expect(record["freshness"]).toMatchObject({ expiresAt: "2026-09-22T11:25:00Z" });
+      const noExpiry = { ...record, freshness: { fetchedAt: FETCHED } };
+      expect(sealAll([noExpiry])).toMatchObject([
+        { id: record["id"], issues: [{ code: "custom", path: ["freshness", "expiresAt"] }] },
+      ]);
+    }
   });
 
   it("seals records the stored schema takes as they are", () => {
@@ -606,7 +612,11 @@ describe("facilities fit", () => {
         revision: 1,
         recordedAt: FETCHED,
       });
-      if (!sealed.ok) continue;
+      expect(
+        sealed.ok,
+        sealed.ok ? undefined : JSON.stringify({ id: draft["id"], issues: sealed.issues }),
+      ).toBe(true);
+      if (!sealed.ok) return;
       const validated = registry.validate(sealed.value);
       expect(validated.ok, String(draft["id"])).toBe(true);
       if (validated.ok) expect(validated.value).toEqual(sealed.value);

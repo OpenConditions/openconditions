@@ -33,6 +33,15 @@ describe("scalars", () => {
     expect(ok(Geometry, nested)).toBe(false);
   });
 
+  it("requires both ends of a closed ring to have the same number of ordinates", () => {
+    const ring = (first: number[], last: number[]) =>
+      ok(Geometry, { type: "Polygon", coordinates: [[first, [1, 1], [1, 0], last]] });
+    expect(ring([0, 0], [0, 0, 9])).toBe(false);
+    expect(ring([0, 0, 9], [0, 0])).toBe(false);
+    expect(ring([0, 0], [0, 0])).toBe(true);
+    expect(ring([0, 0, 9], [0, 0, 9])).toBe(true);
+  });
+
   it("rejects an empty polygon ring instead of throwing", () => {
     expect(ok(Geometry, { type: "Polygon", coordinates: [[]] })).toBe(false);
     expect(ok(Geometry, { type: "MultiPolygon", coordinates: [[[]]] })).toBe(false);

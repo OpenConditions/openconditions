@@ -8,7 +8,7 @@ import {
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import { own } from "../records.js";
 import { type EvseInput, type Lifecycle, parsePowerKw, siteDraft } from "../site.js";
-import { isRecord, placeAt, positiveInteger, type Raw, text, unplacedReason } from "./raw.js";
+import { isRecord, placeFromText, positiveInteger, type Raw, text, unplacedReason } from "./raw.js";
 
 interface Plug {
   standard: string;
@@ -177,7 +177,7 @@ export function parseEvroam(
       const props: Raw = isRecord(feature["properties"]) ? feature["properties"] : {};
       const geometry = isRecord(feature["geometry"]) ? feature["geometry"] : {};
       const [lon, lat] = Array.isArray(geometry["coordinates"]) ? geometry["coordinates"] : [];
-      const point = placeAt(Number(lat ?? Number.NaN), Number(lon ?? Number.NaN));
+      const point = placeFromText(lat, lon);
       const name = text(props["name"]);
       const slug = name === undefined ? "" : normalised(name);
       if (slug === "") {

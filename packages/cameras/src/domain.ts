@@ -140,10 +140,11 @@ const EVERY_FORMAT_READS: ReadonlySet<string> = new Set(["imageRedistribution"])
  */
 function lintFeed(feed: FeedDefinition): string[] {
   const own = feed as FeedDefinition & CamerasFeedExtension;
+  const issues: string[] = [];
   if (feed.format === "quebec-cameras") {
     const endpoint = own.endpoints["main"];
     const url = endpoint?.url === undefined ? undefined : new URL(endpoint.url);
-    return [
+    issues.push(
       ...(own.cameras?.imageHosts === undefined && own.cameras?.imageRedistribution === "unknown"
         ? []
         : [
@@ -160,7 +161,7 @@ function lintFeed(feed: FeedDefinition): string[] {
       ...(endpoint?.cadenceSec !== undefined && endpoint.cadenceSec >= 86400
         ? []
         : ["Québec inventory polls at most daily"]),
-    ];
+    );
   }
   if (!LAYOUTS.has(feed.format)) {
     const mappingFields = CAMERAS_MAPPING_FIELDS.filter(
@@ -170,13 +171,14 @@ function lintFeed(feed: FeedDefinition): string[] {
         Object.hasOwn(own.cameras, key),
     );
     return [
+      ...issues,
       ...(own.layout === undefined ? [] : [`format ${feed.format} reads no layout block`]),
       ...(mappingFields.length === 0
         ? []
         : [`format ${feed.format} reads no cameras mapping: ${mappingFields.join(", ")}`]),
     ];
   }
-  const issues = own.layout === undefined ? [`format ${feed.format} needs a layout block`] : [];
+  if (own.layout === undefined) issues.push(`format ${feed.format} needs a layout block`);
   if (own.cameras === undefined)
     return [...issues, `format ${feed.format} needs a cameras mapping`];
   return [...issues, ...readMapping(own.cameras).issues];

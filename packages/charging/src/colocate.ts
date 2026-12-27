@@ -1,6 +1,6 @@
 import type { ParseOutput, RecordDraft } from "@openconditions/ingest-framework";
 import { haversineMetres, houseNumbersDiffer, observationId } from "@openconditions/model";
-import { detached } from "./records.js";
+import { compareIds, detached, reserveKey } from "./records.js";
 import { connectorKey, evseKey } from "./site.js";
 
 /** Locations of one operator this close are one site. */
@@ -55,11 +55,7 @@ function memberOf(draft: RecordDraft): Member | undefined {
   };
 }
 
-// One collator for every comparison: `localeCompare` with options sets one up
-// per call, which made sorting a national register's sites take seconds.
-const STATION_ORDER = new Intl.Collator("en", { numeric: true });
-
-const byId = (a: Member, b: Member) => STATION_ORDER.compare(a.stationId, b.stationId);
+const byId = (a: Member, b: Member) => compareIds(a.stationId, b.stationId);
 
 /** Whether two locations may be one site: close enough, and not two house numbers. */
 const together = (a: Member, b: Member) =>
@@ -79,15 +75,18 @@ function groupsOf(members: Member[]): Member[][] {
   const groups: Member[][] = [];
   const cells = new Map<string, Member[][]>();
   const CELL_DEG = SAME_SITE_METRES * LAT_PER_METRE;
+  // Equal-width columns wrap at ±180°, with no short last column to skip.
+  const columns = Math.floor(360 / CELL_DEG);
   for (const member of members) {
     const [lon, lat] = member.point;
-    const x = Math.floor(lon / CELL_DEG);
+    const x = Math.floor(((lon + 180) / 360) * columns) % columns;
     const y = Math.floor(lat / CELL_DEG);
     const span = Math.ceil(1 / Math.max(0.01, Math.cos(((Math.abs(lat) + 0.01) * Math.PI) / 180)));
     const near = new Set<Member[]>();
     for (let dx = -span; dx <= span; dx++) {
+      const column = (x + dx + columns) % columns;
       for (let dy = -1; dy <= 1; dy++) {
-        for (const group of cells.get(`${x + dx},${y + dy}`) ?? []) near.add(group);
+        for (const group of cells.get(`${column},${y + dy}`) ?? []) near.add(group);
       }
     }
     // Groups open in id order, so the earliest is the one of the lowest id.
@@ -170,6 +169,13 @@ const emi3Of = (c: Component) => c.externalIds?.find((e) => e.scheme === "emi3:e
  */
 function mergeComponents(group: readonly Member[], lifecycles: (string | undefined)[]) {
   const out: Component[] = [];
+  // Only top-level keys need reserving: each connector inherits its parent's unique prefix.
+  const reserved = new Set<string>();
+  for (const member of group) {
+    for (const c of (member.draft["components"] ?? []) as Component[]) {
+      if (c.parentKey === undefined) reserved.add(c.key);
+    }
+  }
   const taken = new Map<string, Component>();
   const renamed = new Map<string, Map<string, string>>();
   const mixed = lifecycles.some((l) => l !== lifecycles[0]);
@@ -182,7 +188,7 @@ function mergeComponents(group: readonly Member[], lifecycles: (string | undefin
       if (held === undefined) continue;
       const emi3 = emi3Of(c);
       if (emi3 !== undefined && emi3 === emi3Of(held)) dropped.add(c.key);
-      else keys.set(c.key, prefixed(member.stationId, c.key));
+      else keys.set(c.key, reserveKey(reserved, prefixed(member.stationId, c.key)));
     }
     const keyOf = (key: string) => {
       const [parent = "", ...rest] = key.split("/");

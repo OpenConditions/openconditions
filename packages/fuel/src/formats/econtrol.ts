@@ -145,7 +145,7 @@ export function parseEcontrol(
         isObject(station) && (typeof station.id === "number" || typeof station.id === "string")
           ? String(station.id)
           : undefined;
-      if (id === undefined) {
+      if (!id?.trim()) {
         recordSkipped(feed.id, "malformed");
         continue;
       }

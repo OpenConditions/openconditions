@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -78,6 +78,7 @@ describe("published model artifacts", () => {
     expect(readFileSync(join(root, changed), "utf8")).toBe(`${schema}\n`);
     expect(readFileSync(join(root, DOC), "utf8")).toBe(doc);
     expect(readFileSync(join(root, obsolete), "utf8")).toBe("{}\n");
+    expect(existsSync(join(root, missing))).toBe(false);
     for (const [path, content] of files) writeFileSync(join(root, path), content);
     rmSync(join(root, obsolete));
     const restored = verify(root);

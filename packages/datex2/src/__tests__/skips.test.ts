@@ -1,5 +1,6 @@
+import * as ingest from "@openconditions/ingest-framework";
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import {
   parseDatexCameraDevices,
   parseDatexEnergyStatus,
@@ -72,6 +73,65 @@ describe("what the decoders cannot read is counted under the feed", () => {
     // The lower-case code is read as the code it is.
     expect(point?.rates.map((r) => r.currency)).toEqual(["EUR"]);
     expect(drainSkipped(FEED)).toEqual({ malformed: 1 });
+  });
+
+  function electricPoint(body: string) {
+    const [site] = parseDatexEnergyTable(
+      payload(
+        "EnergyInfrastructureTablePublication",
+        `<energyInfrastructureTable id="t"><energyInfrastructureSite id="s"><energyInfrastructureStation id="st">
+        <refillPoint xsi:type="ElectricChargingPoint" id="p">${body}</refillPoint>
+      </energyInfrastructureStation></energyInfrastructureSite></energyInfrastructureTable>`,
+      ),
+      options,
+    );
+    return site!.stations[0]!.points[0]!;
+  }
+
+  test.each([
+    ["time", "fromMinute", "bad"],
+    ["time", "toMinute", ""],
+    ["energy", "fromKWh", "-1"],
+    ["energy", "toKWh", "0.5"],
+    ["time", "fromMinute", "1e2"],
+    ["energy", "fromKWh", "  "],
+  ])("rejects the entire AFIR rate for invalid %s bound %s=%j", (kind, name, value) => {
+    const price = (bounds: string) =>
+      `<energyPrice><priceType>pricePerKWh</priceType><value>0.5</value>${bounds}</energyPrice>`;
+    const rate = (lines: string) =>
+      `<energyRate><ratePolicy>adHoc</ratePolicy><applicableCurrency>EUR</applicableCurrency>${lines}</energyRate>`;
+    const invalid = price(
+      `<${kind}BasedApplicability><${name}>${value}</${name}></${kind}BasedApplicability>`,
+    );
+    const open = price(
+      "<timeBasedApplicability><fromMinute>0</fromMinute></timeBasedApplicability><energyBasedApplicability><toKWh>+12</toKWh></energyBasedApplicability>",
+    );
+    const point = electricPoint(
+      `<energyProduct>${rate(price("") + invalid)}${rate(open)}</energyProduct>`,
+    );
+    expect(point.rates.map((r) => r.lines)).toStrictEqual([
+      [{ type: "pricePerKWh", value: 0.5, fromMinute: 0, toKWh: 12 }],
+    ]);
+    expect(drainSkipped(FEED)).toEqual({ malformed: 1 });
+  });
+
+  test.each([
+    ["1", true],
+    ["0", false],
+    ["unknown", undefined],
+  ] as const)("interprets numeric energy flags and relativeTimes=%s", (raw, flag) => {
+    const point =
+      electricPoint(`<rates xsi:type="RateTable"><applicableCurrency>EUR</applicableCurrency>
+        <rateLineCollection><relativeTimes>${raw}</relativeTimes><rateLine><rateLineType>flatRate</rateLineType>
+          <value>2</value><durationStart>01:30:00</durationStart></rateLine></rateLineCollection></rates>
+        <energyProduct><isGreenEnergy>${raw}</isGreenEnergy><energyRate><applicableCurrency>EUR</applicableCurrency>
+          <energyPrice><priceType>pricePerKWh</priceType><value>0.5</value><taxIncluded>${raw}</taxIncluded></energyPrice>
+        </energyRate></energyProduct>`);
+    expect(point.rates[0]!.lines).toStrictEqual([
+      { type: "flatRate", value: 2, ...(flag ? { fromSecond: 5400 } : { fromTime: "01:30" }) },
+    ]);
+    expect(point.rates[1]!.lines[0]!.taxIncluded).toBe(flag);
+    expect(point.energyMix?.isGreen).toBe(flag);
   });
 
   test("energy status: a status naming no refill point or no status", () => {
@@ -152,9 +212,19 @@ describe("what the decoders cannot read is counted under the feed", () => {
   });
 
   test("without a feed nothing is counted", () => {
-    parseDatexCameraDevices(
-      payload("DevicePublication", "<device><typeOfDevice>camera</typeOfDevice></device>"),
+    const doc = payload(
+      "DevicePublication",
+      "<device><typeOfDevice>camera</typeOfDevice></device>",
     );
-    expect(drainSkipped(FEED)).toEqual({});
+    const spy = vi.spyOn(ingest, "recordSkipped");
+    try {
+      parseDatexCameraDevices(doc);
+      expect(spy).not.toHaveBeenCalled();
+      parseDatexCameraDevices(doc, options);
+      expect(spy).toHaveBeenCalledExactlyOnceWith(FEED, "malformed", 1);
+      expect(drainSkipped(FEED)).toEqual({ malformed: 1 });
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

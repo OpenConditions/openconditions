@@ -678,8 +678,8 @@ describe("ingest and federation database connection budgets", () => {
   // (services/postgis/scripts/extension-roles.sh in OpenMapX).
   const OPENMAPX_ROLE_CONNECTION_LIMIT = 20;
 
-  function postgresCallFiles(roots: readonly string[]): string[] {
-    const files: string[] = [];
+  function postgresCallCounts(roots: readonly string[]): Record<string, number> {
+    const counts: Record<string, number> = {};
     for (const root of roots) {
       const src = new URL(`${root}/src/`, repo);
       const entries = readdirSync(src, { recursive: true, encoding: "utf8" }).filter(
@@ -691,12 +691,11 @@ describe("ingest and federation database connection budgets", () => {
       );
       for (const file of entries) {
         const text = readFileSync(new URL(file, src), "utf8");
-        if (/\bpostgres\s*\(/.test(text)) {
-          files.push(`${root}/src/${file.replaceAll("\\", "/")}`);
-        }
+        const calls = text.match(/\bpostgres\s*\(/g);
+        if (calls) counts[`${root}/src/${file.replaceAll("\\", "/")}`] = calls.length;
       }
     }
-    return files.sort();
+    return counts;
   }
 
   test("ingest and federation each stay within OpenMapX's 20-connection role limit", () => {
@@ -733,7 +732,6 @@ describe("ingest and federation database connection budgets", () => {
     }
     const ingestDb = readFileSync(new URL("services/ingest/src/db.ts", repo), "utf8");
     expect([...ingestDb.matchAll(/\bpostgres\(DATABASE_URL, poolOptions\.\w+\)/g)]).toHaveLength(4);
-    expect([...ingestDb.matchAll(/\bpostgres\(/g)]).toHaveLength(4);
     const opsCliFiles = [
       "services/federation/src/ops/admin.ts",
       "services/ingest/src/ops/feed-auth.ts",
@@ -746,15 +744,15 @@ describe("ingest and federation database connection budgets", () => {
     }
     const oneOpsCliMax = 1;
 
-    expect(postgresCallFiles(["services/ingest", "services/federation"])).toEqual([
-      "services/federation/src/main.ts",
-      "services/federation/src/ops/admin.ts",
-      "services/federation/src/process-lock.ts",
-      "services/ingest/src/db.ts",
-      "services/ingest/src/ops/feed-auth.ts",
-      "services/ingest/src/ops/raw.ts",
-      "services/ingest/src/ops/road-conditions-readiness.ts",
-    ]);
+    expect(postgresCallCounts(["services/ingest", "services/federation"])).toEqual({
+      "services/federation/src/main.ts": 1,
+      "services/federation/src/ops/admin.ts": 1,
+      "services/federation/src/process-lock.ts": 1,
+      "services/ingest/src/db.ts": 4,
+      "services/ingest/src/ops/feed-auth.ts": 1,
+      "services/ingest/src/ops/raw.ts": 1,
+      "services/ingest/src/ops/road-conditions-readiness.ts": 1,
+    });
 
     const total = primaryMax + heavyMax + migrationMax + oneOpsCliMax;
     expect(primaryMax).toBe(10);

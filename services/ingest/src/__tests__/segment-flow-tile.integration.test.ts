@@ -3,6 +3,8 @@ import { createTestDatabase, type TestDatabase } from "@openconditions/test-data
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { mvtProperties } from "./helpers/mvt-properties.js";
+
 let db: TestDatabase;
 let sql: postgres.Sql;
 
@@ -57,9 +59,12 @@ afterAll(async () => {
 
 describe("conditions.segment_flow", () => {
   it("renders a non-empty MVT for a tile covering a segment with a fused speed row, joining segment_speed attributes in", async () => {
-    const rows = await sql<{ len: number }[]>`
-      SELECT length(conditions.segment_flow(${COVERING_Z}, ${COVERING_X}, ${COVERING_Y}, '{}'::json)) AS len`;
-    expect(rows[0]!.len).toBeGreaterThan(0);
+    const [row] = await sql<{ mvt: Buffer }[]>`
+      SELECT conditions.segment_flow(${COVERING_Z}, ${COVERING_X}, ${COVERING_Y}, '{}'::json) AS mvt`;
+    expect(row!.mvt.length).toBeGreaterThan(0);
+    expect(mvtProperties(row!.mvt)).toContainEqual(
+      expect.objectContaining({ segment_id: SEGMENT_ID, current_kph: 50 }),
+    );
   }, 30_000);
 
   it("renders an empty MVT for a tile far from any segment", async () => {

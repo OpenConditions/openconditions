@@ -109,13 +109,8 @@ describe("what drivers report", () => {
     compliance: "mandatory",
     normalization: "complete",
   });
-  /**
-   * The categories of the OpenMapX report dialog, as claims of the model.
-   * Transit disruptions wait for the transit domain; micromobility and
-   * accessibility reports have no road classification and stay `other`, as
-   * they do today.
-   */
-  const CATEGORIES: Record<string, Record<string, unknown>> = {
+  // These labels identify model examples, including reports outside the dialog's taxonomy.
+  const examples: Record<string, Record<string, unknown>> = {
     road_closure: { kind: "closure", type: "closure", subtype: "full", effects: [closure("road")] },
     lane_closure: {
       kind: "closure",
@@ -151,8 +146,8 @@ describe("what drivers report", () => {
     other: { kind: "other", type: "other" },
   };
 
-  it("lands every road category of the report dialog and seals it", () => {
-    for (const [category, classification] of Object.entries(CATEGORIES)) {
+  it("lands and seals the example situation claims", () => {
+    for (const [category, classification] of Object.entries(examples)) {
       const landed = landClaim(
         registry,
         {
@@ -319,7 +314,9 @@ describe("a closure the motorway operator publishes", () => {
       },
       ctx("2026-09-19T05:00:00Z"),
     );
-    expect(early.ok && situationsAgree(registry, early.draft as never, ramp as never)).toBe(false);
+    expect(early.ok).toBe(true);
+    if (!early.ok) return;
+    expect(situationsAgree(registry, early.draft as never, ramp as never)).toBe(false);
   });
 });
 
@@ -408,9 +405,15 @@ describe("a charge point two sources describe", () => {
     expect(evses).toHaveLength(20);
     expect(evses.every((c) => c.members.length === 1)).toBe(true);
     expect(evses.filter((c) => c.key.startsWith("de-bw-mobidata-charging/"))).toHaveLength(10);
-    expect(
-      components.filter((c) => c.kind === "connector").every((c) => c.parentKey !== undefined),
-    ).toBe(true);
+    const connectors = components.filter((c) => c.kind === "connector");
+    expect(connectors).toHaveLength(20);
+    for (const { feature } of [live, register]) {
+      expect(
+        connectors.filter((c) => c.members.some((m) => m.featureId === feature["id"])),
+      ).toHaveLength(10);
+    }
+    // Each captured EVSE has exactly one connector.
+    expect(connectors.map((c) => c.parentKey).sort()).toEqual(evses.map((e) => e.key).sort());
   });
 
   const charging = "262397002";
@@ -486,7 +489,10 @@ describe("a charge point two sources describe", () => {
       },
       ctx("2026-10-01T07:00:00Z", resolveFeature),
     );
-    expect(landed.ok).toBe(false);
+    expect(landed).toMatchObject({
+      ok: false,
+      issues: [{ code: "unknown_subject", path: ["subject"] }],
+    });
   });
 
   const feedStatus = live.statuses.find(
@@ -598,9 +604,9 @@ describe("a charge point the operator reports out of order", () => {
     expect(
       agreeing.ok && observationConfirms(registry, agreeing.draft as never, status as never),
     ).toBe(true);
-    expect(
-      disagreeing.ok && observationConfirms(registry, disagreeing.draft as never, status as never),
-    ).toBe(false);
+    expect(disagreeing.ok).toBe(true);
+    if (!disagreeing.ok) return;
+    expect(observationConfirms(registry, disagreeing.draft as never, status as never)).toBe(false);
   });
 });
 

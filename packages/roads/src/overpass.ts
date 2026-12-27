@@ -35,7 +35,7 @@ interface OverpassElement {
 }
 
 interface OverpassResponse {
-  elements?: OverpassElement[];
+  elements?: (OverpassElement | null)[];
 }
 
 /**
@@ -47,19 +47,19 @@ interface OverpassResponse {
  * than crashing the parse.
  */
 export function parseOverpassWays(input: string | Buffer): OsmWay[] {
-  let parsed: OverpassResponse;
+  let parsed: OverpassResponse | null;
   try {
-    parsed = JSON.parse(input.toString()) as OverpassResponse;
+    parsed = JSON.parse(input.toString());
   } catch {
     return [];
   }
 
-  const elements = parsed.elements;
+  const elements = parsed?.elements;
   if (!Array.isArray(elements)) return [];
 
   const ways: OsmWay[] = [];
   for (const el of elements) {
-    if (el.type !== "way") continue;
+    if (el?.type !== "way") continue;
     const geometry = el.geometry;
     if (!Array.isArray(geometry)) continue;
     if (typeof el.id !== "number") continue;
@@ -76,7 +76,7 @@ export function parseOverpassWays(input: string | Buffer): OsmWay[] {
 
     const tags = el.tags ?? {};
     const onewayTag = tags.oneway;
-    const maxspeedKph = tags.maxspeed ? parseMaxspeedKph(tags.maxspeed) : null;
+    const maxspeedKph = typeof tags.maxspeed === "string" ? parseMaxspeedKph(tags.maxspeed) : null;
 
     const way: OsmWay = {
       wayId: el.id,

@@ -64,20 +64,20 @@ describe("an Alert-C direction left empty", () => {
 });
 
 describe("ndw applicability extraction from the real capture", () => {
+  const expectedIds = [
+    HEIGHT_ID,
+    EMERGENCY_ID,
+    DISPLACEMENT_ID,
+    OBSTRUCTION_ID,
+    LORRY_POSITIVE_ID,
+    LORRY_NEGATIVE_ID,
+  ].sort();
+
   it("keeps every distinct source id, including the collocated records", () => {
     const parsed = snapshot();
     expect(parsed.uniqueCount).toBe(6);
     const ids = parsed.observations.map((e) => e.id).sort();
-    expect(ids).toEqual(
-      [
-        HEIGHT_ID,
-        EMERGENCY_ID,
-        DISPLACEMENT_ID,
-        OBSTRUCTION_ID,
-        LORRY_POSITIVE_ID,
-        LORRY_NEGATIVE_ID,
-      ].sort(),
-    );
+    expect(ids).toEqual(expectedIds);
   });
 
   it("accounts for every input record exactly once", () => {
@@ -89,7 +89,7 @@ describe("ndw applicability extraction from the real capture", () => {
       ...parsed.unlocatableIds,
     ].sort();
     expect(report.inputCount).toBe(6);
-    expect(new Set(accounted).size).toBe(6);
+    expect(accounted).toEqual(expectedIds);
   });
 
   it("normalizes the live height condition as event applicability above 4.5 m", () => {

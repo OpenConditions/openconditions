@@ -127,6 +127,20 @@ describe("golden records through the tables", () => {
   });
 
   it("hold in their promoted columns exactly what each record says", async () => {
+    expect(
+      await sql`SELECT kind, country, subdivision, lifecycle, source_id, source_record_id, instance_id
+      FROM conditions.feature WHERE id = 'oc:feature:de-bw-mobidata-charging:72555'`,
+    ).toEqual([
+      {
+        kind: "charging_site",
+        country: "DE",
+        subdivision: null,
+        lifecycle: "operational",
+        source_id: "de-bw-mobidata-charging",
+        source_record_id: "72555",
+        instance_id: "test.local",
+      },
+    ]);
     for (const cls of ["situation", "feature", "offer"] as const) {
       const rows = await sql.unsafe(`SELECT * FROM conditions.${cls}`);
       expect(rows.length).toBe(records.filter((r) => r["class"] === cls).length);

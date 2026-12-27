@@ -29,6 +29,8 @@ describe("catalogue schema", () => {
     const parse = (over: object) => base.safeParse({ ...feed, onDemand: { ...onDemand, ...over } });
     expect(parse({}).success).toBe(true);
     expect(parse({ cellDeg: 1 }).success).toBe(true);
+    expect(parse({ cellDeg: 1e-9 }).success).toBe(true);
+    expect(parse({ cellDeg: 1e-16 }).success).toBe(false);
     expect(parse({ cellDeg: 0 }).success).toBe(false);
     expect(parse({ cellDeg: 1.5 }).success).toBe(false);
     expect(parse({ ttlSec: 0 }).success).toBe(false);
@@ -115,6 +117,8 @@ describe("catalogue schema", () => {
       endpointSchema.safeParse({ url: "https://a/x.zip", cadenceSec: 60, ...over }).success;
     expect(parse({ unzip: {} })).toBe(true);
     expect(parse({ unzip: { entries: "\\.xml$", maxEntries: 500 } })).toBe(true);
+    expect(parse({ unzip: { entries: "\\" } })).toBe(false);
+    expect(parse({ unzip: { entries: "\\\\" } })).toBe(true);
     expect(parse({ unzip: { entries: "(" } })).toBe(false);
     expect(parse({ unzip: { maxEntries: 0 } })).toBe(false);
     expect(parse({ unzip: { other: 1 } })).toBe(false);

@@ -3,6 +3,7 @@ import {
   effectStateAt,
   effectValidity,
   isRestrictionEvidence,
+  isVehicleSpecific,
   lifecycleInForce,
   routingBlockers,
 } from "../kernel/effect-state.js";
@@ -88,6 +89,13 @@ describe("effectStateAt", () => {
 });
 
 describe("routingBlockers", () => {
+  it("treats a vehicle exception as vehicle-specific even on an all-vehicles rule", () => {
+    expect(isVehicleSpecific(effect())).toBe(false);
+    expect(
+      isVehicleSpecific(effect({ applicability: { kind: "all", except: [{ class: "bus" }] } })),
+    ).toBe(true);
+  });
+
   it("lets a complete all-vehicle effect route", () => {
     expect(routingBlockers(effect())).toEqual([]);
     expect(isRestrictionEvidence(effect())).toBe(false);

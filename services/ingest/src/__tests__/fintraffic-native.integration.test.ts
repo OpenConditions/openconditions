@@ -53,7 +53,7 @@ afterAll(async () => {
 }, 30_000);
 
 describe("updateFintrafficNativeBaselines", () => {
-  it("upserts native overall baselines from VVAPAAS constants, keyed to the flow parser's per-direction site", async () => {
+  it("upserts a native VVAPAAS baseline by direction and updates it in place on re-run", async () => {
     const { updated } = await updateFintrafficNativeBaselines(sql, feed, {
       fetch: fetchFn,
       now: () => new Date("2026-07-15T00:00:00Z"),
@@ -71,9 +71,7 @@ describe("updateFintrafficNativeBaselines", () => {
     expect(rows[0]!.dow_bucket).toBe(-1);
     expect(rows[0]!.tod_bucket).toBe(-1);
     expect(rows[0]!.free_flow_kph).toBe(118);
-  }, 60_000);
 
-  it("upserts on re-run (ON CONFLICT DO UPDATE) rather than duplicating rows", async () => {
     const updatedConstants = JSON.stringify({
       id: 23001,
       sensorConstantValues: [
@@ -91,12 +89,11 @@ describe("updateFintrafficNativeBaselines", () => {
       batchCap: 50,
     });
 
-    const rows = await sql<{ free_flow_kph: number }[]>`
+    const rerun = await sql<{ free_flow_kph: number }[]>`
       SELECT free_flow_kph FROM conditions.sensor_baseline
       WHERE subject_key = 'feature:oc:feature:fi-fintraffic-flow:23001-1'`;
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.free_flow_kph).toBe(130);
-  }, 30_000);
+    expect(rerun).toEqual([{ free_flow_kph: 130 }]);
+  }, 60_000);
 
   it("is tolerant of a per-station constants fetch failure and does not throw", async () => {
     const stationsWithTwo = JSON.stringify({
@@ -213,12 +210,14 @@ describe("updateFintrafficNativeBaselines", () => {
 
   it("returns 0 and does nothing when the feed declares no station registry", async () => {
     const noRegistry = testFeed({ id: "fi-fintraffic-flow" });
+    const transport = vi.fn(fetchFn);
     const { updated } = await updateFintrafficNativeBaselines(sql, noRegistry, {
-      fetch: fetchFn,
+      fetch: transport,
       now: () => new Date(),
       batchCap: 50,
     });
     expect(updated).toBe(0);
+    expect(transport).not.toHaveBeenCalled();
   }, 30_000);
 
   it("respects batchCap, never requesting more stations than the cap", async () => {

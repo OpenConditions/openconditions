@@ -42,10 +42,10 @@ function remapCoords(geometry: Geometry, fn: (p: [number, number]) => [number, n
 export function hasShape(value: unknown): value is Geometry {
   if (!value || typeof value !== "object") return false;
   const g = value as { type?: unknown; coordinates?: unknown; geometries?: unknown };
-  return (
-    typeof g.type === "string" &&
-    (g.coordinates !== undefined || (g.type === "GeometryCollection" && g.geometries !== undefined))
-  );
+  if (g.type === "GeometryCollection") {
+    return Array.isArray(g.geometries) && g.geometries.every(hasShape);
+  }
+  return typeof g.type === "string" && Array.isArray(g.coordinates);
 }
 
 /**
@@ -149,7 +149,7 @@ export function decodeGeoJson(text: string, block: LayoutBlock): LayoutRow[] {
       pointDerived = pointIsComputed(f.geometry);
     }
     rows.push(
-      layoutRow(fields, point, namesPosition(fields, block) || hasShape(f.geometry), pointDerived),
+      layoutRow(fields, point, namesPosition(fields, block) || f.geometry != null, pointDerived),
     );
   }
   return rows;

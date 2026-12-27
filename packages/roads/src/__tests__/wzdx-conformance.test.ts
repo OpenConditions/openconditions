@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   assertCovered,
@@ -21,7 +21,7 @@ import {
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { buildRegistry, kernelModule } from "@openconditions/model";
 import { roadsModule } from "@openconditions/model-roads";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, type TestContext } from "vitest";
 import type { RoadEvent } from "../model.js";
 import { type SituationDraft, situationDrafts } from "../situation/assemble.js";
 import { parseWzdx } from "../wzdx.js";
@@ -41,8 +41,8 @@ const SETS = { "3.1": WZDX_V31, "4.0": WZDX_V40, "4.1": WZDX_V41, "4.2": WZDX_V4
 
 type Json = Record<string, unknown>;
 
-let unavailable: string | undefined;
-const schemas = {} as Record<Version, SchemaFile[]>;
+const missing = new Map<string, string>();
+const enumValues = {} as Record<Version, Map<string, string[]>>;
 const feedValidators = {} as Record<Version, JsonValidator>;
 let restrictionFeedValidator: JsonValidator;
 const examples = {} as Record<string, SchemaFile[]>;
@@ -56,25 +56,34 @@ function validatorOf(files: readonly SchemaFile[], root: string): JsonValidator 
   });
 }
 
+function requirePins(skip: TestContext["skip"], ...sets: { id: string }[]) {
+  for (const set of sets) {
+    const reason = missing.get(set.id);
+    if (reason) skip(reason);
+  }
+}
+
 beforeAll(async () => {
-  for (const version of VERSIONS) {
-    const pinned = await pinnedOrUnavailable(SETS[version]);
-    if ("unavailable" in pinned) {
-      unavailable = pinned.unavailable;
-      return;
-    }
-    schemas[version] = pinned.files;
-    feedValidators[version] = validatorOf(pinned.files, WZDX_FEED_SCHEMA[version]!);
-  }
-  restrictionFeedValidator = validatorOf(schemas["4.0"], WZDX_ROAD_RESTRICTION_FEED_SCHEMA);
-  for (const [version, set] of Object.entries(WZDX_EXAMPLES)) {
-    const pinned = await pinnedOrUnavailable(set);
-    if ("unavailable" in pinned) {
-      unavailable = pinned.unavailable;
-      return;
-    }
-    examples[version] = pinned.files;
-  }
+  await Promise.all([
+    ...VERSIONS.map(async (version) => {
+      const set = SETS[version];
+      const pinned = await pinnedOrUnavailable(set);
+      if ("unavailable" in pinned) {
+        missing.set(set.id, pinned.unavailable);
+        return;
+      }
+      enumValues[version] = enumerations(pinned.files);
+      feedValidators[version] = validatorOf(pinned.files, WZDX_FEED_SCHEMA[version]!);
+      if (version === "4.0") {
+        restrictionFeedValidator = validatorOf(pinned.files, WZDX_ROAD_RESTRICTION_FEED_SCHEMA);
+      }
+    }),
+    ...Object.entries(WZDX_EXAMPLES).map(async ([version, set]) => {
+      const pinned = await pinnedOrUnavailable(set);
+      if ("unavailable" in pinned) missing.set(set.id, pinned.unavailable);
+      else examples[version] = pinned.files;
+    }),
+  ]);
 }, 120_000);
 
 beforeEach(() => __resetSkips());
@@ -125,25 +134,21 @@ describe("WZDx fixtures against the schema of the version they declare", () => {
   };
 
   it("lists every fixture that declares a version", () => {
-    const declared = ["feed.json", "modot-v41.json", "quebec-v31.json", "cwz-pbs.json"].map(
-      (name) => {
-        const feed = JSON.parse(readFileSync(join(FIXTURES, name), "utf8")) as Json;
-        const info = (feed["feed_info"] ?? feed["road_event_feed_info"]) as Json;
-        return [name, info["version"]];
-      },
+    const names = readdirSync(FIXTURES).filter(
+      (name) => name.endsWith(".json") && name !== "registry.json",
     );
-    expect(Object.fromEntries(declared)).toEqual({
-      "feed.json": "4.2",
-      "modot-v41.json": "4.1",
-      "quebec-v31.json": "3.1",
-      "cwz-pbs.json": "1.0",
-    });
+    expect(names.sort()).toEqual(Object.keys(FIXTURE_VERSIONS).sort());
+    for (const name of names) {
+      const feed = JSON.parse(readFileSync(join(FIXTURES, name), "utf8")) as Json;
+      const info = (feed["feed_info"] ?? feed["road_event_feed_info"]) as Json;
+      expect(info["version"], name).toBe(name === "cwz-pbs.json" ? "1.0" : FIXTURE_VERSIONS[name]);
+    }
   });
 
   it.for(Object.entries(FIXTURE_VERSIONS))(
     "%s is valid against WZDx %s, or deviates exactly as recorded",
     ([name, version], { skip }) => {
-      if (unavailable) skip(unavailable);
+      requirePins(skip, SETS[version!]);
       const feed = JSON.parse(readFileSync(join(FIXTURES, name!), "utf8"));
       expect(feedValidators[version!](feed).map(brief)).toEqual(DEVIATIONS[name!]?.errors ?? []);
     },
@@ -180,7 +185,9 @@ describe("WZDx official example feeds", () => {
   const featuresOf = (file: SchemaFile) =>
     (JSON.parse(file.contents) as Json)["features"] as Json[];
   const sealed = (events: readonly RoadEvent[]) => {
-    for (const draft of draftsOf(events)) {
+    const drafts = draftsOf(events);
+    if (events.length > 0) expect(drafts.length).toBeGreaterThan(0);
+    for (const draft of drafts) {
       const checked = registry.validateDraft(draft);
       expect(checked.ok ? [] : checked.issues).toEqual([]);
     }
@@ -189,7 +196,7 @@ describe("WZDx official example feeds", () => {
   it.for(["4.0", "4.2"] as const)(
     "every %s example is valid, parses with nothing skipped and assembles valid situations",
     (version, { skip }) => {
-      if (unavailable) skip(unavailable);
+      requirePins(skip, SETS[version], WZDX_EXAMPLES[version]!);
       expect(examples[version]!.length).toBeGreaterThan(0);
       for (const file of examples[version]!) {
         const validate = file.fileName.includes("/RoadRestrictionFeed/")
@@ -212,7 +219,7 @@ describe("WZDx official example feeds", () => {
   it("every 4.1 example deviates only by its string position-verification flags, and parses", ({
     skip,
   }) => {
-    if (unavailable) skip(unavailable);
+    requirePins(skip, SETS["4.1"], WZDX_EXAMPLES["4.1"]!);
     expect(examples["4.1"]!.length).toBeGreaterThan(0);
     for (const file of examples["4.1"]!) {
       const errors = feedValidators["4.1"](JSON.parse(file.contents)).map(brief);
@@ -242,7 +249,7 @@ describe("WZDx official example feeds", () => {
   // Neither example gives the unit of its reduced_speed_limit, which the
   // catalogue states per feed, so each feature's limit is counted unread.
   it("reads the 3.0 examples at tag v3.1 as the 3.1 lift reads 3.1", ({ skip }) => {
-    if (unavailable) skip(unavailable);
+    requirePins(skip, WZDX_EXAMPLES["3.0"]!);
     expect(examples["3.0"]!.length).toBe(2);
     for (const file of examples["3.0"]!) {
       const feed = JSON.parse(file.contents) as Json;
@@ -1017,18 +1024,38 @@ const COVERAGE: Record<string, Coverage> = {
     },
   }),
 
-  FeedLicense: (_version, values) => ({
-    "": {
-      handled: [],
-      unsupported: Object.fromEntries(
-        values.map((v) => [
-          v,
-          "a feed's licence is reviewed per source and taken from its source descriptor, not " +
-            "from the feed",
-        ]),
-      ),
-    },
-  }),
+  FeedLicense: (version, values) => {
+    const source = {
+      ...SRC,
+      license: "CC-BY-4.0",
+      licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
+    };
+    for (const license of values) {
+      const feed = feedOf(version, "work-zone");
+      const info = (feed["feed_info"] ?? feed["road_event_feed_info"]) as Json;
+      info["license"] = license;
+      expect(feedValidators[version](feed)).toEqual([]);
+      const events = parseWzdx(feed, source);
+      const attribution = { provider: source.attribution, license: source.license };
+      expect(events).toMatchObject([
+        { origin: { attribution: { ...attribution, url: source.licenseUrl } } },
+      ]);
+      expect(situationDrafts(events, { source })).toMatchObject([
+        { provenance: { attribution: { ...attribution, licenseUrl: source.licenseUrl } } },
+      ]);
+    }
+    return {
+      "": {
+        handled: [],
+        unsupported: Object.fromEntries(
+          values.map((value) => [
+            value,
+            "The source descriptor supplies the reviewed licence for this feed.",
+          ]),
+        ),
+      },
+    };
+  },
 };
 
 /** Enumerations that fix the document's GeoJSON shape rather than say anything to map. */
@@ -1064,9 +1091,9 @@ function enumerationOf(file: string, pointer: string): string {
 }
 
 /** Every enumeration of a version's schemas, its values merged across the pointers holding it. */
-function enumerations(version: Version): Map<string, string[]> {
+function enumerations(files: readonly SchemaFile[]): Map<string, string[]> {
   const out = new Map<string, Set<string>>();
-  for (const file of schemas[version]) {
+  for (const file of files) {
     if (file.fileName.startsWith("geojson/")) continue;
     for (const [pointer, values] of jsonSchemaEnums(JSON.parse(file.contents))) {
       const name = enumerationOf(file.fileName, pointer);
@@ -1079,24 +1106,54 @@ function enumerations(version: Version): Map<string, string[]> {
 }
 
 describe("WZDx enumerations read through parseWzdx", () => {
+  // Names after the 3.1 aliases above. A lost pointer must fail coverage too.
+  const expectedNames = (version: Version) => [
+    "GeoJsonType",
+    "FeedLicense",
+    "LocationMethod",
+    "EventType",
+    "Direction",
+    "SpatialVerification",
+    "TimeVerification",
+    "EventStatus",
+    "VehicleImpact",
+    "RestrictionType",
+    "WorkTypeName",
+    "LaneStatus",
+    "LaneType",
+    "UnitOfMeasurement",
+    ...(version === "3.1"
+      ? []
+      : ["WorkerPresenceMethod", "WorkerPresenceDefinition", "WorkerPresenceConfidence"]),
+    ...(version === "4.1" || version === "4.2" ? ["RelatedRoadEventType"] : []),
+    ...(version === "4.2" ? ["WorkZoneType"] : []),
+  ];
+
   it.for(VERSIONS)(
     "%s: every enumeration the schemas define is covered here",
     (version, { skip }) => {
-      if (unavailable) skip(unavailable);
-      const names = [...enumerations(version).keys()];
+      requirePins(skip, SETS[version]);
+      const names = [...enumValues[version].keys()];
+      expect(names.sort()).toEqual(expectedNames(version).sort());
       expect(names.filter((n) => !(n in COVERAGE) && !(n in STRUCTURAL))).toEqual([]);
     },
   );
 
-  it.for(VERSIONS)(
-    "%s: every value is read as the standard means it, or listed as unsupported",
-    (version, { skip }) => {
-      if (unavailable) skip(unavailable);
-      for (const [name, values] of enumerations(version)) {
-        if (name in STRUCTURAL) continue;
-        for (const [label, spec] of Object.entries(COVERAGE[name]!(version, values))) {
-          assertCovered(`WZDx ${version} ${name}${label}`, values, spec);
-        }
+  it.for(
+    VERSIONS.flatMap((version) =>
+      expectedNames(version)
+        .filter((name) => !(name in STRUCTURAL))
+        .map((name) => ({ version, name })),
+    ),
+  )(
+    "$version $name: every value is read as the standard means it, or listed as unsupported",
+    ({ version, name }, { skip }) => {
+      requirePins(skip, SETS[version]);
+      const values = enumValues[version].get(name)!;
+      // Only 4.0 publishes a schema for the restriction event type.
+      if (name === "EventType" && values.includes("restriction")) requirePins(skip, WZDX_V40);
+      for (const [label, spec] of Object.entries(COVERAGE[name]!(version, values))) {
+        assertCovered(`WZDx ${version} ${name}${label}`, values, spec);
       }
     },
   );
@@ -1239,7 +1296,7 @@ describe("parseWzdx — values read as the standard defines them", () => {
   it("lifts 3.1's restriction flags, lane restrictions, workers_present and road_name", ({
     skip,
   }) => {
-    if (unavailable) skip(unavailable);
+    requirePins(skip, SETS["3.1"]);
     const feed = feedOf("3.1", "work-zone", {
       core: { road_names: undefined, road_name: "Main St" },
       props: {
@@ -1277,7 +1334,8 @@ describe("parseWzdx — values read as the standard defines them", () => {
     expect(drainSkipped(SRC.id)).toEqual({});
   });
 
-  it("holds a lane's restriction to that lane, beside the road's own", () => {
+  it("holds a lane's restriction to that lane, beside the road's own", ({ skip }) => {
+    requirePins(skip, SETS["4.2"]);
     const read_ = readWorkZone("4.2", {
       props: {
         restrictions: [{ type: "no-trucks" }],
@@ -1307,7 +1365,10 @@ describe("parseWzdx — values read as the standard defines them", () => {
     });
   });
 
-  it("reads a work zone's worker presence, types of work and position and date verification", () => {
+  it("reads a work zone's worker presence, types of work and position and date verification", ({
+    skip,
+  }) => {
+    requirePins(skip, SETS["4.2"]);
     const read_ = readWorkZone("4.2", {
       props: {
         is_start_date_verified: true,

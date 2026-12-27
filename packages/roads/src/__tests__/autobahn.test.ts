@@ -595,7 +595,7 @@ describe("parseAutobahn — structured validity (Europe/Berlin)", () => {
           title: "A4 | Köln - Aachen",
           coordinate: { lat: 50.8, long: 6.5 },
           startTimestamp: "2026-07-10T22:00:00+02:00",
-          description: ["Beginn: 10.07.26 um 22:00 Uhr"],
+          description: ["Beginn: 10.07.26 um 18:00 Uhr"],
         },
         {
           identifier: "start-prose-only",

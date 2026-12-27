@@ -28,6 +28,8 @@ export const DEFAULT_ISSUER_NAME = "contributions.openconditions.org";
 
 /** Issuer key validity window written at generation time. */
 const ISSUER_KEY_VALIDITY_DAYS = 90;
+/** Publish a successor during the final day so clients can switch before expiry. */
+const RENEW_BEFORE_MS = 24 * 60 * 60 * 1000;
 
 const privateKeyPlace = (keyId: string): SecretPlace => ({
   table: ISSUER_KEY_SECRETS.table,
@@ -145,6 +147,16 @@ export async function generateIssuerKey(
   nowIso: string,
   options: GenerateIssuerKeyOptions = {},
 ): Promise<{ keyId: string }> {
+  return generateKey(sql, secrets, nowIso, options);
+}
+
+async function generateKey(
+  sql: postgres.Sql,
+  secrets: SecretsKey,
+  nowIso: string,
+  options: GenerateIssuerKeyOptions,
+  renewThrough?: Date,
+): Promise<{ keyId: string }> {
   const notBefore = new Date(options.notBefore ?? nowIso);
   const notAfter =
     options.notAfter !== undefined
@@ -160,6 +172,15 @@ export async function generateIssuerKey(
   // set and persist overlapping-window keys sharing a truncated token key id.
   return sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(${ISSUER_KEY_GEN_ADVISORY_LOCK})`;
+
+    if (renewThrough !== undefined) {
+      // Another instance may have renewed while we waited for the lock.
+      const [current] = await tx<{ key_id: string }[]>`
+        SELECT key_id FROM conditions.issuer_key
+        WHERE not_before <= ${notBefore} AND not_after > ${renewThrough}
+        LIMIT 1`;
+      if (current !== undefined) return { keyId: current.key_id };
+    }
 
     const reserved = await overlappingTruncatedKeyIds(tx, notBefore, notAfter);
 
@@ -298,18 +319,37 @@ export function assertIssuerKeysOpen(sql: postgres.Sql, secrets: SecretsKey): Pr
   return assertStoredSecretsOpen(sql, secrets, ISSUER_KEY_SECRETS);
 }
 
-/**
- * First-boot bootstrap: loads the currently valid keys and generates one when
- * none exists yet.
- */
-export async function ensureIssuerKeys(
+/** Check on boot and discovery so even a quiet instance can renew after a gap. */
+async function ensureCoverage<T extends IssuerPublicKey>(
+  sql: postgres.Sql,
+  secrets: SecretsKey,
+  nowIso: string,
+  load: () => Promise<T[]>,
+): Promise<T[]> {
+  const keys = await load();
+  const through = new Date(Date.parse(nowIso) + RENEW_BEFORE_MS);
+  if (keys.some((key) => key.notAfter > through)) return keys;
+  await generateKey(sql, secrets, nowIso, {}, through);
+  return load();
+}
+
+/** Discovery never needs to open a private key, including during renewal. */
+export function publishedIssuerKeys(
+  sql: postgres.Sql,
+  secrets: SecretsKey,
+  nowIso: string,
+): Promise<IssuerPublicKey[]> {
+  return ensureCoverage(sql, secrets, nowIso, () => loadIssuerPublicKeys(sql, nowIso));
+}
+
+/** Bootstrap and renew keys for signing. */
+export function ensureIssuerKeys(
   sql: postgres.Sql,
   secrets: SecretsKey,
   nowIso: string,
   issuerName: string,
 ): Promise<ActiveIssuerKey[]> {
-  const existing = await loadActiveIssuerKeys(sql, secrets, nowIso, issuerName);
-  if (existing.length > 0) return existing;
-  await generateIssuerKey(sql, secrets, nowIso);
-  return loadActiveIssuerKeys(sql, secrets, nowIso, issuerName);
+  return ensureCoverage(sql, secrets, nowIso, () =>
+    loadActiveIssuerKeys(sql, secrets, nowIso, issuerName),
+  );
 }

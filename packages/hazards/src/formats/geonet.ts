@@ -71,7 +71,7 @@ function normalizeXml(v: unknown, inherited: Record<string, string> = {}): unkno
   const ns = { ...inherited };
   for (const [k, value] of Object.entries(v)) {
     if (k === "@_xmlns") ns[""] = String(value);
-    else if (k.startsWith("@_xmlns:")) ns[k.slice(9)] = String(value);
+    else if (k.startsWith("@_xmlns:")) ns[k.slice("@_xmlns:".length)] = String(value);
   }
   const out: Rec = {};
   for (const [k, value] of Object.entries(v)) {
@@ -89,16 +89,18 @@ function normalizeXml(v: unknown, inherited: Record<string, string> = {}): unkno
         ? "http://quakeml.org/xmlns/quakeml/1.2"
         : "http://quakeml.org/xmlns/bed/1.2";
     // Prefix declarations can be scoped to the element itself.
-    const own = obj(Array.isArray(value) ? value[0] : value);
-    const actual = own[prefix ? `@_xmlns:${prefix}` : "@_xmlns"] ?? uri;
-    if (
-      actual !== expected &&
-      !(
-        ["modificationTime", "passedQC"].includes(local) &&
-        actual === "http://geofon.gfz-potsdam.de/ns/seiscomp3-schema/0.13"
+    const declaration = prefix ? `@_xmlns:${prefix}` : "@_xmlns";
+    for (const element of list(value)) {
+      const actual = obj(element)[declaration] ?? uri;
+      if (
+        actual !== expected &&
+        !(
+          ["modificationTime", "passedQC"].includes(local) &&
+          actual === "http://geofon.gfz-potsdam.de/ns/seiscomp3-schema/0.13"
+        )
       )
-    )
-      throw new Error(`Invalid GeoNet XML namespace: ${k} ${actual}`);
+        throw new Error(`Invalid GeoNet XML namespace: ${k} ${actual}`);
+    }
     if (Object.hasOwn(out, local)) throw new Error("Ambiguous GeoNet XML element");
     const normalized = normalizeXml(value, ns);
     out[local] =
@@ -143,18 +145,20 @@ export function geonetSolutions(body: Buffer): GeonetSolution[] {
     const origins = list(e["origin"])
       .map(obj)
       .filter((o) => o["@_publicID"] === e["preferredOriginID"]);
-    const magnitudes = list(e["magnitude"])
-      .map(obj)
-      .filter((m) => m["@_publicID"] === e["preferredMagnitudeID"]);
+    const preferredMagnitude = e["preferredMagnitudeID"];
+    const magnitudes =
+      preferredMagnitude === undefined
+        ? []
+        : list(e["magnitude"])
+            .map(obj)
+            .filter((m) => m["@_publicID"] === preferredMagnitude);
     const [o] = origins;
     if (
       !id ||
       !str(e["preferredOriginID"]) ||
-      (e["preferredMagnitudeID"] !== undefined && !str(e["preferredMagnitudeID"])) ||
+      (preferredMagnitude !== undefined && (!str(preferredMagnitude) || magnitudes.length !== 1)) ||
       origins.length !== 1 ||
-      o === undefined ||
-      magnitudes.length > 1 ||
-      (e["preferredMagnitudeID"] !== undefined && magnitudes.length !== 1)
+      o === undefined
     )
       throw new Error("Ambiguous GeoNet preferred solution");
     const time = geonetInstant(obj(o["time"])["value"]);
@@ -246,7 +250,7 @@ export function geonetSolutions(body: Buffer): GeonetSolution[] {
     return {
       id,
       preferredOrigin: String(e["preferredOriginID"]),
-      preferredMagnitude: str(e["preferredMagnitudeID"]),
+      preferredMagnitude: str(preferredMagnitude),
       clocks: {
         event: creation(e["creationInfo"]),
         origin: creation(o["creationInfo"]),
@@ -302,6 +306,8 @@ const featureKey = (f: Rec): string => {
     ),
   ]);
 };
+const millisecondBucket = (t: string) => /\.\d{3}Z$/.test(t);
+
 /** Undated current detail must match the newest history solution before inheriting its clock. */
 export function geonetRevision(detail: Rec, history: readonly Rec[], fetchedAt: string): Rec {
   for (const f of [detail, ...history]) {
@@ -314,12 +320,14 @@ export function geonetRevision(detail: Rec, history: readonly Rec[], fetchedAt: 
   const dated = [detail, ...applicable].filter(
     (f) => obj(f["properties"])["modificationTime"] !== undefined,
   );
-  dated.sort((a, b) =>
-    ticks(String(obj(a["properties"])["modificationTime"])) <
-    ticks(String(obj(b["properties"])["modificationTime"]))
-      ? 1
-      : -1,
-  );
+  dated.sort((a, b) => {
+    const x = String(obj(a["properties"])["modificationTime"]);
+    const y = String(obj(b["properties"])["modificationTime"]);
+    const delta = ticks(y) - ticks(x);
+    if (delta !== 0n) return delta > 0n ? 1 : -1;
+    // Exact evidence outranks a truncated millisecond, then keep the finest spelling.
+    return Number(millisecondBucket(x)) - Number(millisecondBucket(y)) || y.length - x.length;
+  });
   const newest = dated[0];
   if (!newest) {
     if (applicable.some((f) => featureKey(f) !== featureKey(detail)))
@@ -422,7 +430,7 @@ const solutionUpdate = (s: GeonetSolution): string | undefined =>
     .reduce<string | undefined>((a, b) => (!a || ticks(b) > ticks(a) ? b : a), undefined);
 const apiClockMatches = (api: string, xml: string): boolean =>
   ticks(api) === ticks(xml) ||
-  (/\.\d{3}Z$/.test(api) && ticks(api) / 1_000_000n === ticks(xml) / 1_000_000n);
+  (millisecondBucket(api) && ticks(api) / 1_000_000n === ticks(xml) / 1_000_000n);
 
 export function geonetAddSolution(
   candidates: Map<string, GeonetSolution[]>,
