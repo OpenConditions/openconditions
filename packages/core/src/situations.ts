@@ -1,7 +1,7 @@
 import { type SEVERITY_LABELS, UpstreamSource } from "@openconditions/model";
 import { EVIDENCE, withEvidence } from "./db/records.js";
 import type { QueryRunner } from "./query-runner.js";
-import { binder, inBox, type Scope, scopeClauses } from "./record-filters.js";
+import { binder, hasOnlySourceFilter, inBox, type Scope, scopeClauses } from "./record-filters.js";
 import { situationCompatibilityKey } from "./situation-compatibility.js";
 import { type Shape, sameMeasureAcrossSources, shapeOf } from "./situation-overlap.js";
 import { haversineMeters } from "./spatial.js";
@@ -115,11 +115,22 @@ export async function listSituations(db: QueryRunner, q: SituationQuery): Promis
       : `CASE WHEN s.geom IS NULL THEN s.record ELSE jsonb_set(s.record, '{location,geometry}',
            ST_AsGeoJSON(ST_SimplifyPreserveTopology(s.geom, ${p(q.simplify)}::float8), 6)::jsonb)
          END AS record`;
+  const order =
+    hasOnlySourceFilter(q) &&
+    !q.excludeKinds?.length &&
+    !q.subtypes?.length &&
+    q.minSeverity === undefined &&
+    q.horizonDays === undefined &&
+    q.from === undefined &&
+    q.to === undefined &&
+    q.simplify === undefined
+      ? "s.source_id, s.id"
+      : "s.id";
   const rows = await db.execute<Rec[]>(
     `SELECT s.id, ${record}${EVIDENCE.situation}
        FROM conditions.situation s
       WHERE ${clauses.join(" AND ")}
-      ORDER BY s.id
+      ORDER BY ${order}
       LIMIT ${p(q.limit + 1)}`,
     params,
   );
