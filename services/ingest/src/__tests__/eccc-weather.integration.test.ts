@@ -24,7 +24,7 @@ import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
-import { startOutboxDatabase } from "./helpers/outbox-database.js";
+import { startOutboxDatabase } from "./helpers/outbox-database.integration.js";
 
 const root = join(import.meta.dirname, "../../../..");
 const file = readCatalogDir(join(root, "feeds"), [weatherDomain], {

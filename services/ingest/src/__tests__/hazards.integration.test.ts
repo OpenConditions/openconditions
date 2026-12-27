@@ -31,7 +31,7 @@ import { createRoleState, type RunResult, runSource } from "../pipeline/run.js";
 import { createRawArchive, type RawArchive } from "../raw/archive.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { malformedInfo, revisionCycle } from "./helpers/nsw-rfs.js";
-import { startOutboxDatabase } from "./helpers/outbox-database.js";
+import { startOutboxDatabase } from "./helpers/outbox-database.integration.js";
 import { registry } from "./helpers/situations.js";
 
 /**
