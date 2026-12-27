@@ -1,7 +1,13 @@
 import type { BBox } from "@openmapx/integration-sdk/geo";
 import type { BorderCrossing, BorderCrossingProvider } from "@openmapx/integration-sdk/road";
 import type { OpenConditionsClient } from "../client.js";
-import { boxAround, createFeatureReader, type Excluded, excludedBy } from "../features/read.js";
+import {
+  boxAround,
+  createCursorGuard,
+  createFeatureReader,
+  type Excluded,
+  excludedBy,
+} from "../features/read.js";
 import { memberIdsOf, rec, str } from "../features/record.js";
 import type { LiveSources } from "../sources.js";
 import { recordToBorderCrossing } from "./map.js";
@@ -96,6 +102,7 @@ export function createBorderCrossingProvider(
   /** The opening hours the per-source features of `bbox` state, by feature id. */
   async function memberHours(bbox: BBox): Promise<Map<string, MemberHours>> {
     const out = new Map<string, MemberHours>();
+    const repeated = createCursorGuard();
     let cursor: string | null = null;
     let read = 0;
     do {
@@ -111,6 +118,8 @@ export function createBorderCrossingProvider(
         { maxResponseBytes: PAGE_MAX_BYTES },
       );
       if (!Array.isArray(page.records) || page.records.length === 0) break;
+      cursor = typeof page.next === "string" ? page.next : null;
+      if (cursor !== null && repeated(cursor, page.records.length)) break;
       read += page.records.length;
       for (const entry of page.records) {
         const record = rec(entry);
@@ -119,7 +128,6 @@ export function createBorderCrossingProvider(
         const hours = str(rec(record.openingHours).osm);
         if (id && source && hours) out.set(id, { source, hours });
       }
-      cursor = typeof page.next === "string" ? page.next : null;
     } while (cursor !== null && read < MAX_MEMBERS);
     return out;
   }

@@ -1,7 +1,13 @@
 import type { BBox } from "@openmapx/integration-sdk/geo";
 import type { ServiceVehicle, ServiceVehicleProvider } from "@openmapx/integration-sdk/road";
 import type { OpenConditionsClient } from "../client.js";
-import { boxAround, type Excluded, excludedBy, partialCoverage } from "../features/read.js";
+import {
+  boxAround,
+  createCursorGuard,
+  type Excluded,
+  excludedBy,
+  partialCoverage,
+} from "../features/read.js";
 import { type Rec, rec, str } from "../features/record.js";
 import type { LiveSources } from "../sources.js";
 import { readingToServiceVehicle } from "./map.js";
@@ -93,6 +99,7 @@ export function createServiceVehicleProvider(
     excluded: Excluded,
   ): Promise<{ vehicles: ServiceVehicle[]; partArea: boolean }> {
     const vehicles: ServiceVehicle[] = [];
+    const repeated = createCursorGuard();
     let partArea = false;
     let read = 0;
     let cursor: string | null = null;
@@ -113,6 +120,7 @@ export function createServiceVehicleProvider(
       }
       partArea ||= partialCoverage(page.coverage);
       cursor = (page.next as string | null | undefined) ?? null;
+      if (cursor !== null && repeated(cursor, page.records.length)) break;
       read += page.records.length;
       // An empty page that points to another would be followed forever.
       progressed = page.records.length > 0;
