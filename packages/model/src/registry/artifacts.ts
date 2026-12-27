@@ -60,57 +60,82 @@ export interface SchemaIndexEntry extends SchemaEntry {
  * `registry_schema` (class, kind|property, version).
  */
 export function jsonSchemaArtifacts(registry: Registry): Map<string, unknown> {
+  const files = new Map<string, unknown>();
+  forEachJsonSchema(registry, (path, render) => files.set(path, render()));
+  return files;
+}
+
+/**
+ * Render each published path on first use. The resolver belongs to one registry
+ * and returns the same object on subsequent reads. Unknown paths return undefined.
+ */
+export function createJsonSchemaResolver(registry: Registry): (path: string) => unknown {
+  const files = new Map<string, () => unknown>();
+  forEachJsonSchema(registry, (path, render) => {
+    let cached: unknown;
+    files.set(path, () => (cached ??= render()));
+  });
+  return (path) => files.get(path)?.();
+}
+
+function forEachJsonSchema(
+  registry: Registry,
+  publish: (path: string, render: () => unknown) => void,
+): void {
   const ids = z.registry<{ id?: string }>();
   const defs = kernelDefs(registry);
   for (const [id, schema] of Object.entries(defs)) ids.add(schema as z.ZodType, { id });
-  const files = new Map<string, unknown>();
   const fileOf = (cls: string, code: string, version: SchemaVersion) =>
     cls === "kernel"
       ? `kernel@${majorOf(version)}.json`
       : `${cls}/${code}@${majorOf(version)}.json`;
-  const emit = (cls: string, code: string, version: SchemaVersion, schema: z.ZodType) => {
-    files.set(fileOf(cls, code, version), toJson(schema, ids));
+  const emit = (
+    cls: string,
+    code: string,
+    version: SchemaVersion,
+    schemaOf: () => z.ZodType | undefined,
+  ) => {
+    publish(fileOf(cls, code, version), () => {
+      const schema = schemaOf();
+      if (schema === undefined) throw new Error(`missing schema for ${cls}:${code}`);
+      return toJson(schema, ids);
+    });
   };
 
   const kernelMajor = majorOf(registry.kernelVersion as SchemaVersion);
-  const all = toJson(z.strictObject(defs), ids);
-  files.set(`kernel@${kernelMajor}.json`, {
-    $schema: all["$schema"],
-    title: `OpenConditions kernel ${registry.kernelVersion}`,
-    $defs: all["$defs"],
+  publish(`kernel@${kernelMajor}.json`, () => {
+    const all = toJson(z.strictObject(defs), ids);
+    return {
+      $schema: all["$schema"],
+      title: `OpenConditions kernel ${registry.kernelVersion}`,
+      $defs: all["$defs"],
+    };
   });
 
-  for (const kind of registry.kinds()) {
-    if (kind.class === "component") continue;
-    const schema = registry.recordSchema(kind.class, kind.code, "stored");
-    if (schema === undefined) throw new Error(`missing schema for ${kind.class}:${kind.code}`);
-    emit(kind.class, kind.code, kind.version, schema);
+  for (const { class: cls, code, version } of registry.kinds()) {
+    if (cls === "component") continue;
+    emit(cls, code, version, () => registry.recordSchema(cls, code, "stored"));
   }
   for (const p of registry.properties()) {
-    const schema = registry.recordSchema("observation", p.code, "stored");
-    if (schema === undefined) throw new Error(`missing schema for observation:${p.code}`);
-    emit("observation", p.code, p.version, schema);
+    emit("observation", p.code, p.version, () =>
+      registry.recordSchema("observation", p.code, "stored"),
+    );
   }
   for (const e of registry.effects()) {
-    const schema = registry.effectSchema(e.code);
-    if (schema === undefined) throw new Error(`missing schema for effect:${e.code}`);
-    emit("effect", e.code, e.version, schema);
+    emit("effect", e.code, e.version, () => registry.effectSchema(e.code));
   }
   for (const s of registry.selectors())
-    emit("selector", s.code, s.version, s.schema(registry.kernel));
+    emit("selector", s.code, s.version, () => s.schema(registry.kernel));
   for (const r of registry.resultSchemas()) {
-    emit(
-      "result",
-      r.code,
-      r.version,
+    emit("result", r.code, r.version, () =>
       z.strictObject({ v: z.literal(majorOf(r.version)), ...r.shape(registry.kernel) }),
     );
   }
-  const index: SchemaIndexEntry[] = schemaEntries(registry)
-    .map((e) => ({ ...e, file: fileOf(e.class, e.code, e.version) }))
-    .sort((a, b) => a.file.localeCompare(b.file));
-  files.set("index.json", index);
-  return files;
+  publish("index.json", (): SchemaIndexEntry[] =>
+    schemaEntries(registry)
+      .map((e) => ({ ...e, file: fileOf(e.class, e.code, e.version) }))
+      .sort((a, b) => a.file.localeCompare(b.file)),
+  );
 }
 
 function subjectText(s: SubjectSpec): string {
