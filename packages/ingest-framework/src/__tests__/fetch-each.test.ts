@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { endpointSchema } from "../catalog/schema.js";
 import type { CatalogFeed } from "../catalog/types.js";
+import { guardedFetch } from "../egress.js";
 import { createFetchState, fetchEndpoint, type KeptItems } from "../fetch.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
 
@@ -129,6 +131,80 @@ describe("fetchEndpoint each", () => {
   });
 
   describe("failures", () => {
+    function guardedItems(send: typeof fetch) {
+      return guardedFetch(
+        send,
+        { maxBytes: 1024, timeoutMs: 5000, maxRedirects: 0 },
+        {},
+        async () => [{ address: "93.184.216.34", family: 4 }],
+      );
+    }
+
+    it("handles the transport rejection when a shared budget aborts during dispatch", async () => {
+      const caller = new AbortController();
+      const exhausted = new Error("acquisition request budget exceeded");
+      let attempts = 0;
+      const guarded = guardedItems(async () => {
+        attempts++;
+        caller.abort(exhausted);
+        throw exhausted;
+      });
+      await expect(
+        fetchEndpoint(feedWith(), "details", guarded, {
+          state: createFetchState(),
+          eachSource: [SITES],
+          signal: caller.signal,
+        }),
+      ).rejects.toBe(exhausted);
+      // Give an unobserved rejection a turn to surface in the test runner.
+      await setImmediate();
+      expect(attempts).toBe(1);
+    });
+
+    it("cancels a stalled sibling body and preserves the error from a dropped connection", async () => {
+      const dropped = new Error("connection dropped");
+      const body = new TransformStream<Uint8Array>();
+      const writer = body.writable.getWriter();
+      const cancel = vi.fn();
+      const guarded = guardedItems(
+        async (url) =>
+          new Response(
+            String(url).endsWith("/C1") ? body.readable : new ReadableStream({ cancel }),
+          ),
+      );
+      const caller = new AbortController();
+      const pending = fetchEndpoint(feedWith(), "details", guarded, {
+        state: createFetchState(),
+        eachSource: [SITES],
+        signal: caller.signal,
+      });
+      await writer.write(Buffer.from("partial"));
+      await setImmediate();
+      const failed = expect(pending).rejects.toBe(dropped);
+      await writer.abort(dropped);
+      await failed;
+      expect(cancel).toHaveBeenCalledExactlyOnceWith(dropped);
+      expect(caller.signal.aborted).toBe(false);
+    });
+
+    it("honors caller cancellation before and during an unpaced item fetch", async () => {
+      const caller = new AbortController();
+      const opts = { state: createFetchState(), eachSource: [SITES], signal: caller.signal };
+      const stop = new Error("poll cancelled");
+      const signals: RequestInit["signal"][] = [];
+      const send: typeof fetch = async (_, init) => {
+        signals.push(init?.signal);
+        await setImmediate();
+        return new Response("late");
+      };
+      const pending = fetchEndpoint(feedWith(), "details", send, opts);
+      caller.abort(stop);
+      await expect(pending).rejects.toBe(stop);
+      await expect(fetchEndpoint(feedWith(), "details", send, opts)).rejects.toBe(stop);
+      await setImmediate();
+      expect(signals.map((signal) => signal?.reason)).toEqual([stop, stop]);
+    });
+
     it("a failing item fails the role", async () => {
       const up = upstream(["https://api.test/stations/C1"]);
       await expect(
@@ -199,6 +275,24 @@ describe("fetchEndpoint each", () => {
     });
     afterEach(() => {
       vi.useRealTimers();
+    });
+
+    it("drops queued siblings but keeps the failed start charged to the shared quota", async () => {
+      const up = upstream(["https://api.test/stations/C1"]);
+      const feed = feedWith({ requestLimits: { perMinute: 1 } });
+      const state = createFetchState();
+      const failed = fetchEndpoint(feed, "details", up.fn, { state, eachSource: [SITES] });
+      const independent = fetchEndpoint(feed, "sites", up.fn, { state });
+      await expect(failed).rejects.toThrow(/HTTP 500 fetching .*\/C1/);
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(up.calls).toHaveLength(1);
+      await vi.runAllTimersAsync();
+      expect((await independent).status).toBe("fetched");
+      expect(up.calls.map((call) => call.url)).toEqual([
+        "https://api.test/stations/C1",
+        "https://api.test/sites",
+      ]);
+      expect(up.calls[1]!.at - up.calls[0]!.at).toBe(60_000);
     });
 
     it("paces item requests with the feed's perMinute, shared with its other roles", async () => {
