@@ -27,9 +27,16 @@ export function wallClock(at: Date, zone: string): { date: string; time: string 
   const get = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((p) => p.type === type)?.value ?? "";
   return {
-    date: `${get("year")}-${get("month")}-${get("day")}`,
+    date: `${get("year").padStart(4, "0")}-${get("month")}-${get("day")}`,
     time: `${get("hour")}:${get("minute")}:${get("second")}`,
   };
+}
+
+/** Reject calendar rollover and invalid clock fields before any zone conversion. */
+export function validWallClock(date: string, time: string): boolean {
+  const local = `${date}T${time.length === 5 ? `${time}:00` : time}`;
+  const at = Date.parse(`${local}Z`);
+  return Number.isFinite(at) && new Date(at).toISOString().slice(0, 19) === local;
 }
 
 /** How far `zone` is ahead of UTC at `at`, in milliseconds. */
@@ -55,7 +62,8 @@ export function dayBefore(date: string): string {
 }
 
 /** `h`, `mm` and `am`/`pm` as a 24-hour `HH:MM`. */
-export function clock(hour: number, minute: number, half: "am" | "pm"): string {
+export function clock(hour: number, minute: number, half: "am" | "pm"): string | undefined {
+  if (hour < 1 || hour > 12 || minute < 0 || minute > 59) return undefined;
   const h = (hour % 12) + (half === "pm" ? 12 : 0);
   return `${String(h).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }

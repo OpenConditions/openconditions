@@ -636,16 +636,18 @@ describe("CAP values outside the schema", () => {
     expect(capOf(s!)["certainty"]).toBe("likely");
   });
 
-  test.for(FORMATS)(
-    "$name: the minimal messages the coverage runs on are valid CAP",
-    async (format, { skip }) => {
-      if (unavailable) skip(unavailable);
-      expect(
-        await valid(capJsonAsXml(schema(), capJson({ id: "m", responseType: ["Prepare"] }))),
-      ).toEqual([]);
-      expect(single(format, { id: "m" })).toBeDefined();
-    },
-  );
+  const minimal = { id: "m" };
+  test("the common minimal message is valid CAP without responseType", async ({ skip }) => {
+    if (unavailable) skip(unavailable);
+    expect(await valid(capJsonAsXml(schema(), capJson(minimal)))).toEqual([]);
+  });
+
+  test.for(FORMATS)("$name parses the minimal message cleanly", (format, { skip }) => {
+    if (unavailable) skip(unavailable);
+    const situation = single(format, minimal);
+    expect(situation).toBeDefined();
+    expect(capOf(situation)).not.toHaveProperty("responseType");
+  });
 });
 
 /** One message carrying every element CAP 1.2 declares, each with a value the checks below can find. */
@@ -845,47 +847,68 @@ describe("the CAP gdacs areas follow CAP's status, scope and message type", () =
   const NOT_READ =
     "GDACS derives the CAP token from its RSS, which the gdacs format reads: the alert level and score, whether the event is current, and its type";
 
-  const areasWith = (element: string, from: string, to: string) => {
-    const doc = text("gdacs-cap.xml");
-    const at = doc.indexOf(`<cap:${element}>${from}</cap:${element}>`);
-    expect(doc.slice(0, at)).toContain("GDACS_TC_1001334_9");
-    return Buffer.from(
-      `${doc.slice(0, at)}<cap:${element}>${to}</cap:${element}>${doc.slice(at + `<cap:${element}>${from}</cap:${element}>`.length)}`,
-    );
+  const doc = text("gdacs-cap.xml");
+  const episode = (doc.match(/<cap:alert>[\s\S]*?<\/cap:alert>/g) ?? []).find((xml) =>
+    xml.includes("<cap:identifier>GDACS_TC_1001334_9</cap:identifier>"),
+  )!;
+  const areasWith = (element: string, value: string) => {
+    const tag = `<cap:${element}>${value}</cap:${element}>`;
+    const changed =
+      element === "responseType"
+        ? episode.replace("<cap:urgency>", `${tag}<cap:urgency>`)
+        : episode.replace(new RegExp(`<cap:${element}>[^<]*</cap:${element}>`), tag);
+    expect(changed).toContain(tag);
+    return Buffer.from(doc.replace(episode, changed));
   };
-  const shapeOf = (areas: Buffer) => {
+  const cyclone = (areas: Buffer) => {
     const feed = gdacsFeed();
     const out = hazardsDomain.formats["gdacs"]!.parse(
       feed,
       { events: [fixture("gdacs-rss.xml")], areas: [areas] },
       parseContext("2026-10-09T01:15:00Z", 600),
     );
-    const s = out.situations.find((r) => r["id"] === `oc:situation:${feed.id}:TC1001334`)!;
-    return (s["location"] as { geometry: { type: string } }).geometry.type;
+    return out.situations.find((r) => r["id"] === `oc:situation:${feed.id}:TC1001334`)!;
   };
 
   test.for([
-    ["status", "Actual", { Actual: "MultiPolygon" }],
-    ["scope", "Public", { Public: "MultiPolygon" }],
-    ["msgType", "Alert", { Alert: "MultiPolygon", Update: "MultiPolygon" }],
-  ] as const)("%s", ([element, from, areaFrom], { skip }) => {
+    ["status", { Actual: "MultiPolygon" }],
+    ["scope", { Public: "MultiPolygon" }],
+    ["msgType", { Alert: "MultiPolygon", Update: "MultiPolygon" }],
+  ] as const)("%s", ([element, areaFrom], { skip }) => {
     if (unavailable) skip(unavailable);
     assertCovered(element, capValues(schema(), element), {
-      handled: (v) =>
-        shapeOf(areasWith(element, from, v)) ===
-        ((areaFrom as Record<string, string>)[v] ?? "Point"),
+      handled: (v) => {
+        const s = cyclone(areasWith(element, v));
+        const shape = (s["location"] as { geometry: { type: string } }).geometry.type;
+        return shape === ((areaFrom as Record<string, string>)[v] ?? "Point");
+      },
     });
   });
 
   test.for(["category", "responseType", "urgency", "severity", "certainty"])(
-    "%s is not read",
-    (element, { skip }) => {
+    "%s leaves the RSS cyclone and its attached episode unchanged",
+    async (element, { skip }) => {
       if (unavailable) skip(unavailable);
       const values = capValues(schema(), element);
-      assertCovered(element, values, {
-        handled: [],
-        unsupported: Object.fromEntries(values.map((v) => [v, NOT_READ])),
+      expect(values.length).toBeGreaterThan(0);
+      const original = cyclone(Buffer.from(doc));
+      expect(original).toMatchObject({
+        type: "tropical_cyclone",
+        certainty: "observed",
+        severity: { label: "minor", level: 1 },
+        validity: { status: "active" },
+        location: { geometry: { type: "MultiPolygon" } },
       });
+      for (const value of values) {
+        const areas = areasWith(element, value);
+        if (element === "responseType") {
+          const alert = embeddedCapAlerts(areas.toString()).find((xml) =>
+            xml.includes("GDACS_TC_1001334_9"),
+          )!;
+          expect(await valid(alert)).toEqual([]);
+        }
+        expect(cyclone(areas), `${element}=${value}: ${NOT_READ}`).toEqual(original);
+      }
     },
   );
 });

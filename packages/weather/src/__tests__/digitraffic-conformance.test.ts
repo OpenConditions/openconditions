@@ -87,7 +87,17 @@ describe("digitraffic-weather against Digitraffic's OpenAPI", () => {
         handled: (collectionStatus) => {
           const { out, unread } = withStation({ collectionStatus });
           const nupuri = out.features.find((f) => f["id"] === NUPURI);
-          return !unread && (nupuri === undefined || nupuri["lifecycle"] !== "unknown");
+          if (unread) return false;
+          switch (collectionStatus) {
+            case "GATHERING":
+              return nupuri?.["lifecycle"] === "operational";
+            case "REMOVED_TEMPORARILY":
+              return nupuri?.["lifecycle"] === "temporarily_closed";
+            case "REMOVED_PERMANENTLY":
+              return nupuri === undefined;
+            default:
+              return false;
+          }
         },
       },
     );
@@ -124,7 +134,7 @@ describe("digitraffic-weather against Digitraffic's OpenAPI", () => {
           index,
         );
         const counted = (drainSkipped(feed().id).unknown_value ?? 0) > 0;
-        return !counted && (out.observations.length === 1) !== (reliability === "FAULTY");
+        return !counted && out.observations.length === (reliability === "FAULTY" ? 0 : 1);
       },
     });
   });

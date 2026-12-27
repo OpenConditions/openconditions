@@ -272,6 +272,42 @@ describe("parseCbp", () => {
     );
   });
 
+  it.each([{ time: "25:00:00" }, { date: "10/13/2026", time: "24:00:00" }, { date: "2/30/2026" }])(
+    "ignores an impossible page clock %j and dates valid queues in the port's zone",
+    (fields) => {
+      const out = parse(
+        JSON.stringify([
+          port(fields, {
+            "passenger.standard_lanes": {
+              operational_status: "no delay",
+              update_time: "At 4:00 pm EDT",
+            },
+          }),
+        ]),
+      );
+      const waits = readings(out.observations, "070801");
+      expect(waits["open"]?.at).toBe(FETCHED);
+      expect(waits["passenger/standard"]?.at).toBe("2026-10-14T20:00:00Z");
+    },
+  );
+
+  it("dates a queue with impossible minutes by the valid page clock", () => {
+    const out = parse(
+      JSON.stringify([
+        port(
+          {},
+          {
+            "passenger.standard_lanes": {
+              operational_status: "no delay",
+              update_time: "At 4:99 pm EDT",
+            },
+          },
+        ),
+      ]),
+    );
+    expect(readings(out.observations, "070801")["passenger/standard"]?.at).toBe(PAGE);
+  });
+
   it("reads a time just past the fetch as the fetch, and midnight as the day's start", () => {
     const out = parse(
       JSON.stringify([
@@ -418,6 +454,9 @@ describe("cbpOpeningHours", () => {
       timezone: zone,
     });
     expect(cbpOpeningHours("24 Hrs/Día", zone)).toMatchObject({ osm: "24/7" });
+    expect(cbpOpeningHours("12 am-12 pm", zone)).toMatchObject({ osm: "00:00-12:00" });
+    for (const hours of ["0 am-10 pm", "99 am-Midnight", "6 am-17 pm", "6 am-0 pm"])
+      expect(cbpOpeningHours(hours, zone), hours).toBeUndefined();
     expect(cbpOpeningHours("Seasonal", zone)).toBeUndefined();
     expect(cbpOpeningHours(undefined, zone)).toBeUndefined();
   });

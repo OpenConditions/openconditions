@@ -226,6 +226,32 @@ describe("the eonet format over altered events", () => {
     expect(drainSkipped(feed.id)).toEqual({ unknown_value: 1 });
   });
 
+  test("impossible dates cannot select a geometry or end the event", () => {
+    const volcano = events("eonet-open.json").events.find((e) => e.id === "EONET_20710")!;
+    const invalid = { ...volcano.geometry[0]!, date: "2026-02-30T12:00:00Z", coordinates: [0, 0] };
+    const valid = { ...volcano.geometry[0]!, date: "2026-02-28T12:00:00.123456Z" };
+    const out = parse(
+      {
+        open: [
+          buffer({
+            events: [
+              { ...volcano, geometry: [valid, invalid], closed: invalid.date },
+              { ...volcano, id: "EONET_X", geometry: [invalid] },
+            ],
+          }),
+        ],
+      },
+      "2026-03-01T12:00:00Z",
+    );
+    expect(out.situations).toMatchObject([
+      {
+        validity: { status: "active", start: "2026-02-28T12:00:00.123Z" },
+        location: { geometry: { coordinates: valid.coordinates } },
+      },
+    ]);
+    expect(drainSkipped(feed.id)).toEqual({ malformed: 1 });
+  });
+
   test("an event with no geometry, no dated geometry or no id is skipped", () => {
     const volcano = events("eonet-open.json").events.find((e) => e.id === "EONET_20710")!;
     const out = parse({

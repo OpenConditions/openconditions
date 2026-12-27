@@ -21,7 +21,7 @@ import {
 import hrCountySnapshot from "../formats/snapshots/hr-counties.json" with { type: "json" };
 import aliasSnapshot from "../formats/snapshots/meteoalarm-aliases.json" with { type: "json" };
 import { pointInRing } from "../geometry.js";
-import { fixture, meteoalarmFeed, parseContext } from "./helpers/hazards-feed.js";
+import { catalogFeed, fixture, meteoalarmFeed, parseContext } from "./helpers/hazards-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
 beforeEach(() => __resetSkips());
@@ -65,6 +65,37 @@ const json = (name: string) =>
 const buffer = (value: unknown) => Buffer.from(JSON.stringify(value));
 
 describe("the meteoalarm format over the captured feeds", () => {
+  test("a scalar profile code cannot abort another country's warning or claim a CAP-CP profile", () => {
+    const [first, second] = readMeteoAlarm(fixture("meteoalarm-austria.json"));
+    const warnings = [
+      { alert: { ...first, code: ["profile:CAP-CP:1.0"] } },
+      { alert: { ...second, identifier: "x", code: "profile:CAP-CP:1.0" } },
+      { alert: { ...second, identifier: "y", code: ["profile:CAP-CP:1.0"] } },
+    ];
+    const out = parse({ alerts: [buffer({ warnings })] }, AUSTRIA_AT);
+    expect(out.situations.map((s) => locationOf(s).admin?.country)).toEqual([
+      "AT",
+      undefined,
+      "CA",
+    ]);
+    expect(out.records).toMatchObject({ inputCount: 3, accepted: 3 });
+    expect(drainSkipped(feed.id)).toEqual({ unknown_value: 1 });
+  });
+
+  test("untrusted JSON zones cannot add NWS references or abort sibling warnings", () => {
+    const alerts = readMeteoAlarm(fixture("meteoalarm-austria.json"));
+    const area = alerts[1]!.info![0]!.area![0]!;
+    Object.assign(area, { zones: [42, "fire/FLZ019"] });
+    const out = parse(
+      { alerts: [buffer({ warnings: alerts.map((alert) => ({ alert })) })] },
+      AUSTRIA_AT,
+    );
+    expect(out.records).toMatchObject({ inputCount: 2, accepted: 2 });
+    expect(out.situations[1]).not.toHaveProperty("location.external");
+    expect(drainSkipped(feed.id)).toEqual({ unknown_value: 1 });
+    expect(sealFailures(out.situations)).toEqual([]);
+  });
+
   test("Austria: an EMMA region takes the geocode file's shape, derived; the update names its warning", () => {
     const out = parse(
       { alerts: [fixture("meteoalarm-austria.json")], geocodes: geocodes() },
@@ -389,9 +420,10 @@ describe("the meteoalarm format: countries", () => {
     );
   });
 
-  test("the numeric code is the ISO 3166 one, with the eight no-warning feeds covered", () => {
-    expect(COUNTRIES).toHaveLength(38);
-    expect(new Set(COUNTRIES.map(([n]) => n)).size).toBe(38);
+  test("the numeric mappings cover the full catalog, including countries with no warnings", () => {
+    const countries = catalogFeed("eu-meteoalarm-alerts").coverage.countries!;
+    expect(COUNTRIES.map(([, iso]) => iso).sort()).toEqual([...countries].sort());
+    expect(new Set(COUNTRIES.map(([n]) => n)).size).toBe(countries.length);
   });
 });
 

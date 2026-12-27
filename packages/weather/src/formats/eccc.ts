@@ -115,8 +115,17 @@ export function parseEcccStatus(
 ): StatusOutput {
   const candidates = new Map<
     string,
-    { rank: string; signature: string; props: Record<string, unknown>; filename: string }
+    {
+      stationId: string;
+      measuredAt: string;
+      measuredMs: number;
+      rank: string;
+      signature: string;
+      props: Record<string, unknown>;
+      filename: string;
+    }
   >();
+  const seenRanks = new Set<string>();
   let rejected = 0;
   for (const f of collection(payloads["status"])) {
     const p = f["properties"] as Record<string, unknown>;
@@ -125,7 +134,8 @@ export function parseEcccStatus(
     const observed = instantOf(text(p["obs_date_tm"]));
     const processed = instantOf(text(p["processed_date_tm"]));
     const filename = text(p["id"]);
-    const age = measured === undefined ? NaN : Date.parse(ctx.fetchedAt) - Date.parse(measured);
+    const measuredMs = measured === undefined ? NaN : Date.parse(measured);
+    const age = Date.parse(ctx.fetchedAt) - measuredMs;
     if (
       p["dataset"] !== DATASET ||
       p["data_pvdr-value"] !== "MSC" ||
@@ -153,23 +163,36 @@ export function parseEcccStatus(
       throw new Error("SWOB invalid correction level");
     const level = typeof cor === "string" && cor !== "orig" ? cor.charCodeAt(2) - 64 : 0;
     const rank = `${String(level).padStart(2, "0")}/${new Date(processed).toISOString()}`;
-    const signature = JSON.stringify(Object.entries(p).sort(([a], [b]) => a.localeCompare(b)));
+    // Every accepted record has a unique filename in its signature. Even a
+    // superseded rank is ambiguous if another file claims it.
+    const rankKey = `${key}/${rank}`;
+    if (seenRanks.has(rankKey)) throw new Error("SWOB ambiguous equal-time correction");
+    seenRanks.add(rankKey);
     const prior = candidates.get(key);
-    if (prior?.rank === rank && prior.signature !== signature)
-      throw new Error("SWOB ambiguous equal-time correction");
-    if (prior === undefined || rank > prior.rank)
-      candidates.set(key, { rank, signature, props: p, filename });
+    if (prior === undefined || rank > prior.rank) {
+      const signature = JSON.stringify(Object.entries(p).sort(([a], [b]) => a.localeCompare(b)));
+      candidates.set(key, {
+        stationId: id,
+        measuredAt: measured,
+        measuredMs,
+        rank,
+        signature,
+        props: p,
+        filename,
+      });
+    }
   }
   const latest = new Map<string, Record<string, unknown>>();
   const revisions = new Map<string, ObservationRevision>();
-  // Stable order also makes equal-time results independent of HTTP response order.
-  for (const [key, candidate] of [...candidates].sort(([a], [b]) => a.localeCompare(b))) {
-    const p = candidate.props;
-    const stationId = identity(p["msc_id-value"]);
-    const subject = stationId === undefined ? undefined : index.get(stationId)?.[0];
-    if (stationId === undefined || subject?.point === undefined) continue;
-    const measuredAt = instantOf(text(p["date_tm-value"]));
-    if (measuredAt === undefined) continue;
+  // Whole seconds omit the fractional suffix. Compare instants numerically
+  // so a later correction or suppression always has the last word.
+  const ordered = [...candidates].sort(
+    ([, a], [, b]) => a.stationId.localeCompare(b.stationId) || a.measuredMs - b.measuredMs,
+  );
+  for (const [key, candidate] of ordered) {
+    const { props: p, stationId, measuredAt } = candidate;
+    const subject = index.get(stationId)?.[0];
+    if (subject?.point === undefined) continue;
     for (const spec of ECCC_MEASUREMENTS) {
       const value = p[spec.field];
       if (!Object.hasOwn(p, spec.field) && !Object.hasOwn(p, `${spec.field}-qa`)) continue;
@@ -227,7 +250,7 @@ export function parseEcccStatus(
       const uri = text(p["url"]);
       if (uri?.startsWith("https://dd.weather.gc.ca/")) provenance["sourceUri"] = uri;
       const notice = notices(p);
-      if (notice)
+      if (notice && notice !== feed.attribution)
         (provenance["attribution"] as Record<string, unknown>)["provider"] =
           `${feed.attribution}; ${notice}`;
       latest.set(`${stationId}/${spec.property}`, draft);

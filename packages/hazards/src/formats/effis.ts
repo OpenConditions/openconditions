@@ -47,8 +47,9 @@ const TIME = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d+)?$/;
 function utcTime(value: unknown): string | undefined {
   const match = TIME.exec(given(value) ?? "");
   if (match === null) return undefined;
-  const at = new Date(`${match[1]}T${match[2]}Z`);
-  return Number.isNaN(at.getTime()) ? undefined : utcInstant(at);
+  const instant = `${match[1]}T${match[2]}Z`;
+  const at = new Date(instant);
+  return Number.isFinite(at.getTime()) && utcInstant(at) === instant ? instant : undefined;
 }
 
 /** The features of a WFS GeoJSON answer; an OGC ExceptionReport, which a server may send at HTTP 200, fails the parse. */

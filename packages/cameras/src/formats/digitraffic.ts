@@ -21,6 +21,7 @@ import {
 } from "../camera.js";
 import type { CamerasCatalogFeed } from "../feed-schema.js";
 import {
+  cameraFeatureId,
   entryOf,
   instantOf,
   isRecord,
@@ -429,7 +430,16 @@ export function parseDigitraffic(
   const dc: DraftContext = { fetchedAt: ctx.fetchedAt, out };
   const details = detailsOf(feed, payloads["details"] ?? []);
   const index = new Map<string, PresetSubject[]>();
+  const owners = new Map<string, string>();
   for (const station of sites.flatMap((body) => stationsOf(feed, body))) {
+    // Resolve ownership before indexing presets. Status-only polls reuse this index.
+    const featureId = cameraFeatureId(feed, station.id);
+    const owner = owners.get(featureId);
+    if (owner !== undefined && owner !== station.id) {
+      recordSkipped(feed.id, "malformed");
+      continue;
+    }
+    owners.set(featureId, station.id);
     const detail = details.get(station.id);
     if (
       station.collectionStatus !== undefined &&

@@ -268,10 +268,13 @@ function trailOf(
 ): Record<string, unknown> | undefined {
   const parts: [number, number][][] = [];
   const seen = new Set<string>();
+  let latestEnd = at;
   for (let id: string | undefined = trackingId; id !== undefined && !seen.has(id); ) {
     seen.add(id);
     const route = routes.get(id);
-    if (route === undefined || at - route.endAt > TRAIL_SEC * 1000) break;
+    if (route === undefined || route.endAt > latestEnd || at - route.endAt > TRAIL_SEC * 1000)
+      break;
+    latestEnd = route.endAt;
     parts.unshift(route.positions);
     id = route.previousId;
   }

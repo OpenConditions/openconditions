@@ -18,7 +18,7 @@ import {
   type WaitValue,
   waitDraft,
 } from "../records.js";
-import { clock, dayBefore, HOUR_MS, wallClock, zonedInstant } from "../time.js";
+import { clock, dayBefore, HOUR_MS, validWallClock, wallClock, zonedInstant } from "../time.js";
 
 /** CBP's queue groups: the lanes of one mode. */
 const MODES: readonly (readonly [string, BorderMode])[] = [
@@ -94,10 +94,8 @@ function pageClock(port: CbpPort): { date: string; time: string } | undefined {
   if (date === null || time === null) return undefined;
   const [, month, day, year] = date;
   if (month === undefined || day === undefined || year === undefined) return undefined;
-  return {
-    date: `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`,
-    time: time[0],
-  };
+  const dayOfPage = `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+  return validWallClock(dayOfPage, time[0]) ? { date: dayOfPage, time: time[0] } : undefined;
 }
 
 /** A queue's `update_time` (`At 4:00 pm EDT`, `At Midnight EDT`, `En 4:00 pm EDT`) as `HH:MM`; the zone label is not read. */
@@ -110,7 +108,7 @@ function updateClock(value: unknown): string | undefined {
   if (m[4] !== undefined) return /^(midnight|medianoche)$/i.test(m[4]) ? "00:00" : "12:00";
   const hour = Number(m[1]);
   const half = m[3]?.toLowerCase();
-  if (hour < 1 || hour > 12 || (half !== "am" && half !== "pm")) return undefined;
+  if (half !== "am" && half !== "pm") return undefined;
   return clock(hour, Number(m[2]), half);
 }
 
@@ -131,7 +129,7 @@ export function cbpOpeningHours(
   const openHalf = m[2]?.toLowerCase();
   if (openHalf !== "am" && openHalf !== "pm") return undefined;
   const open = clock(Number(m[1]), 0, openHalf);
-  let close: string;
+  let close: string | undefined;
   if (m[5] !== undefined) {
     close = "24:00";
   } else {
@@ -139,6 +137,7 @@ export function cbpOpeningHours(
     if (closeHalf !== "am" && closeHalf !== "pm") return undefined;
     close = clock(Number(m[3]), 0, closeHalf);
   }
+  if (open === undefined || close === undefined) return undefined;
   return { osm: `${open}-${close}`, timezone: zone };
 }
 

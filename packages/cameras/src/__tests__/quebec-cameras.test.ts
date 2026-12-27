@@ -82,10 +82,27 @@ describe("Québec metadata inventory", () => {
 test("catalogue policy enforces metadata-only, daily and explicit count/CRS acquisition", () => {
   const valid = feed();
   expect(camerasDomain.lintFeed?.(valid)).toEqual([]);
-  for (const change of [
-    { cameras: { imageRedistribution: "allowed" as const, imageHosts: ["example.com"] } },
-    { snapshot: { completeness: "complete" as const, recordsPath: "features" } },
-    { endpoints: { main: { url: "https://example.com/cameras", cadenceSec: 300 } } },
-  ])
-    expect(camerasDomain.lintFeed?.({ ...valid, ...change })).not.toEqual([]);
+  const main = valid.endpoints["main"]!;
+  const metadataOnly =
+    "Québec inventory must remain metadata-only with unknown image rights and no imageHosts";
+  const lint = (change: Partial<typeof valid>) => camerasDomain.lintFeed?.({ ...valid, ...change });
+  expect(lint({ cameras: { ...valid.cameras, imageRedistribution: "allowed" } })).toEqual([
+    metadataOnly,
+  ]);
+  expect(lint({ cameras: { ...valid.cameras, imageHosts: ["example.com"] } })).toEqual([
+    metadataOnly,
+  ]);
+  expect(lint({ snapshot: { completeness: "complete", recordsPath: "features" } })).toEqual([
+    "Québec inventory requires whole-collection count agreement",
+  ]);
+  expect(lint({ endpoints: { main: { ...main, cadenceSec: 300 } } })).toEqual([
+    "Québec inventory polls at most daily",
+  ]);
+  expect(lint({ endpoints: { main: { ...main, url: "https://example.com/cameras" } } })).toEqual([
+    "Québec inventory requires explicit EPSG:4326 acquisition",
+  ]);
+  expect(lint({ layout: {} })).toEqual(["format quebec-cameras reads no layout block"]);
+  expect(lint({ cameras: { ...valid.cameras, id: "IDEcamera" } })).toEqual([
+    "format quebec-cameras reads no cameras mapping: id",
+  ]);
 });

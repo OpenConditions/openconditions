@@ -20,6 +20,11 @@ import {
 const AGENCY = "Iowa Department of Transportation - Office of Maintenance";
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
+const isWgs84 = (sr: unknown): boolean =>
+  isRecord(sr) &&
+  sr["wkid"] === 4326 &&
+  (sr["latestWkid"] === undefined || sr["latestWkid"] === 4326);
+
 /** Selected moving trucks, not a fleet snapshot. Only the UTC ping dates a position. */
 export function parseIowaAvl(
   feed: VehiclesCatalogFeed,
@@ -36,12 +41,7 @@ export function parseIowaAvl(
       throw new Error("Iowa AVL: invalid feature set");
     const sr = doc["spatialReference"];
     if (doc["features"].length === 0 && sr === undefined) continue;
-    if (
-      !isRecord(sr) ||
-      sr["wkid"] !== 4326 ||
-      (sr["latestWkid"] !== undefined && sr["latestWkid"] !== 4326)
-    )
-      throw new Error("Iowa AVL: expected WGS84");
+    if (!isWgs84(sr)) throw new Error("Iowa AVL: expected WGS84");
     for (const feature of doc["features"]) {
       if (!isRecord(feature) || !isRecord(feature["attributes"]) || !isRecord(feature["geometry"]))
         throw new Error("Iowa AVL: malformed row");
@@ -63,10 +63,7 @@ export function parseIowaAvl(
       const point = lonLat([g["x"], g["y"]]);
       if (!point || point[0] < -96.7 || point[0] > -90 || point[1] < 40.3 || point[1] > 43.6)
         throw new Error("Iowa AVL: position outside Iowa/WGS84");
-      if (
-        g["spatialReference"] !== undefined &&
-        (!isRecord(g["spatialReference"]) || g["spatialReference"]["wkid"] !== 4326)
-      )
+      if (g["spatialReference"] !== undefined && !isWgs84(g["spatialReference"]))
         throw new Error("Iowa AVL: projected geometry");
       const ping = a["MODIFIEDDT"];
       // Never let the canonical helper's future-clock clamp turn a bad ping into a fresh one.

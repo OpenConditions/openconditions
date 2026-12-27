@@ -182,13 +182,14 @@ export function parseOverpassCameras(
       const operator = tag(tags, "operator");
       const cameraId = `${element.type}/${element.id}`;
       const point = [element.lon, element.lat] as const;
+      const geometryOrigin = element.centre ? "derived" : "source";
       out.features.push(
         cameraDraft(feed, dc, {
           cameraId,
           providerId: false,
           externalIds: [{ scheme: `osm:${element.type}`, id: String(element.id) }],
           point,
-          ...(element.centre ? { geometryOrigin: "derived" as const } : {}),
+          geometryOrigin,
           names,
           ...(named && describes
             ? { description: [{ lang: UNDETERMINED, text: description }] }
@@ -213,6 +214,7 @@ export function parseOverpassCameras(
           viewKey: "0",
           status: "unknown",
           point,
+          geometryOrigin,
           ...(isImage ? { imageUrl: url } : {}),
         }),
       );

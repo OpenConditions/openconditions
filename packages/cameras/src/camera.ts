@@ -18,6 +18,7 @@ import {
   freshness,
   pointLocation,
   provenance,
+  streamUrlOf,
   UNLOCATED,
   urlOf,
   utcInstant,
@@ -372,12 +373,10 @@ export interface ImageReadingInput {
   imageAt?: string;
   /** The camera's `[lon, lat]`; unlocated without it. */
   point?: readonly [number, number];
+  geometryOrigin?: "source" | "derived";
   /** The publisher the feed took the camera from, credited with the reading. */
   upstream?: string;
 }
-
-/** Protocols a stream may load over; the browser plays it, nothing proxies it. */
-const STREAM_PROTOCOLS = ["http:", "https:", "rtsp:", "rtsps:"];
 
 /**
  * A `camera.image` reading of one view, as of the publisher's image time
@@ -407,7 +406,7 @@ export function imageReading(
   };
   const imageUrl = still(input.imageUrl);
   const thumbnailUrl = still(input.thumbnailUrl);
-  const streamUrl = urlOf(input.streamUrl, STREAM_PROTOCOLS);
+  const streamUrl = streamUrlOf(input.streamUrl);
   const fetched = Date.parse(ctx.fetchedAt);
   const stated = input.imageAt === undefined ? Number.NaN : Date.parse(input.imageAt);
   // An image cannot be newer than the fetch that read of it: a later time is the fetch's.
@@ -419,7 +418,10 @@ export function imageReading(
     kind: "observation",
     property: "camera.image",
     temporality: "live",
-    location: input.point === undefined ? { ...UNLOCATED } : pointLocation(input.point),
+    location:
+      input.point === undefined
+        ? { ...UNLOCATED }
+        : pointLocation(input.point, input.geometryOrigin),
     provenance: {
       ...provenance(feed, input.cameraId, clean(input.upstream)),
       attribution: {

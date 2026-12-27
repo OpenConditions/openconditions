@@ -29,6 +29,8 @@ describe("the gdacs format over the live captures", () => {
     areas: [fixture("gdacs-cap.xml")],
   });
 
+  const captureSkips = drainSkipped(feed.id);
+
   test("cyclones, floods, the volcano and droughts seal; earthquakes and wildfires are terminal", () => {
     expect(out.situations.map((s) => (s["provenance"] as { recordId: string }).recordId)).toEqual([
       "TC1001334",
@@ -61,7 +63,7 @@ describe("the gdacs format over the live captures", () => {
     for (const id of ["FL1104203", "FL1104213", "DR1018332"]) {
       expect(details(id)).not.toHaveProperty("populationAffected");
     }
-    expect(drainSkipped(feed.id)).toEqual({});
+    expect(captureSkips).toEqual({});
   });
 
   test("the hurricane has its wind and the wind-buffer MultiPolygon of its current episode", () => {
@@ -291,6 +293,38 @@ describe("the gdacs format without areas and over altered documents", () => {
       duplicates: 1,
       accepted: 1,
     });
+  });
+
+  test("empty and scalar RSS items count as malformed events, never as a quiet channel", () => {
+    const leaves = Buffer.from("<rss><channel><item/><item>unreadable</item></channel></rss>");
+    const out = parse({ events: [leaves], areas: [leaves] });
+    expect(out.records).toMatchObject({ inputCount: 2, uniqueCount: 2, accepted: 0 });
+    expect(drainSkipped(feed.id)).toEqual({ malformed: 2 });
+  });
+
+  const flood = (start: string) =>
+    Buffer.from(
+      "<rss><channel><item><eventtype>FL</eventtype><eventid>1</eventid><point>1 2</point><fromdate>" +
+        start +
+        "</fromdate></item></channel></rss>",
+    );
+
+  test.each([
+    "2026-02-30T12:00:00Z",
+    "2026-02-30T23:30:00-03:00",
+    "30 Feb 2026 12:00:00 GMT",
+    "2026-02-29T12:00",
+  ])("rejects an impossible source calendar date %s", (date) => {
+    expect(parse({ events: [flood(date)] }).situations).toEqual([]);
+    expect(drainSkipped(feed.id)).toEqual({ malformed: 1 });
+  });
+
+  test.each([
+    ["2024-02-29T23:30:00-03:00", "2024-03-01T02:30:00Z"],
+    ["2026-03-01T00:30:00+0200", "2026-02-28T22:30:00Z"],
+    ["2024-02-29T12:00", "2024-02-29T12:00:00Z"],
+  ])("interprets %s in its supplied zone", (date, start) => {
+    expect(parse({ events: [flood(date)] }).situations[0]).toMatchObject({ validity: { start } });
   });
 
   test("a feed with no items is an accounted zero", () => {

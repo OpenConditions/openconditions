@@ -12,7 +12,16 @@ import {
 import type { LIFECYCLES, LocalizedText } from "@openconditions/model";
 import { WEATHER_PROPERTIES } from "@openconditions/model-weather";
 import type { WeatherCatalogFeed } from "../feed-schema.js";
-import { instantOf, isRecord, jsonOf, listOf, lonLat, numberOf, textOf } from "../records.js";
+import {
+  instantOf,
+  isRecord,
+  jsonOf,
+  listOf,
+  lonLat,
+  numberOf,
+  stationFeatureId,
+  textOf,
+} from "../records.js";
 import { type ChannelInput, reading, stationDraft } from "../station.js";
 import {
   DIGITRAFFIC_SENSOR_BY_ID,
@@ -399,16 +408,42 @@ function withoutEmptySlots(values: readonly Sample[]): Sample[] {
 const isFault = (sensor: DigitrafficSensor, value: number): boolean =>
   sensor.codes !== undefined && Object.hasOwn(sensor.codes, value) && sensor.codes[value] === null;
 
-/** The surface sensors of a station's values that measure no water film, so carry no solution. */
-function drySensors(values: readonly Sample[]): Set<string> {
-  return new Set(
-    values.flatMap((s) => {
-      const sensor = sensorOf(s);
-      return sensor?.property === "road.water_film" && sensor.channel !== undefined && s.value === 0
-        ? [sensor.channel.sensor]
-        : [];
-    }),
-  );
+/** Shared by the dry-surface check and the reading itself. Only the latter counts skips. */
+function sampleIssue(
+  sensor: DigitrafficSensor,
+  sample: Sample,
+  subject: StationSubject,
+  fetchedAt: string,
+): "faulty" | "unit" | "stale" | "channel" | undefined {
+  if (sample.reliability === "FAULTY") return "faulty";
+  if (sample.unit !== undefined && sample.unit !== sensor.unit) return "unit";
+  const maxAgeSec = MAX_AGE_SEC.get(sensor.property);
+  const ageSec = (Date.parse(fetchedAt) - Date.parse(sample.measuredAt)) / 1000;
+  if (maxAgeSec !== undefined && ageSec > maxAgeSec) return "stale";
+  if (sensor.channel !== undefined && !subject.channels.includes(String(sensor.id)))
+    return "channel";
+  return undefined;
+}
+
+/** Only an eligible zero water-film reading rules out a solution on its surface. */
+function drySensors(
+  values: readonly Sample[],
+  subject: StationSubject,
+  fetchedAt: string,
+): Set<string> {
+  const dry = new Set<string>();
+  for (const sample of values) {
+    if (sample.value !== 0) continue;
+    const sensor = sensorOf(sample);
+    if (
+      sensor?.property === "road.water_film" &&
+      sensor.channel !== undefined &&
+      sampleIssue(sensor, sample, subject, fetchedAt) === undefined
+    ) {
+      dry.add(sensor.channel.sensor);
+    }
+  }
+  return dry;
 }
 
 /** The sensor a value is of, when it is one read here and carries the sensor's own name. */
@@ -459,19 +494,15 @@ function readingOf(
     recordSkipped(feed.id, "unknown_value");
     return undefined;
   }
-  if (sample.reliability === "FAULTY") return undefined;
   if (sensor.ofSolution && sensor.channel !== undefined && dry.has(sensor.channel.sensor)) {
     return undefined;
   }
-  if (sample.unit !== undefined && sample.unit !== sensor.unit) {
-    recordSkipped(feed.id, "unknown_value");
+  const issue = sampleIssue(sensor, sample, subject, fetchedAt);
+  if (issue !== undefined) {
+    if (issue === "unit") recordSkipped(feed.id, "unknown_value");
     return undefined;
   }
-  const maxAgeSec = MAX_AGE_SEC.get(sensor.property);
-  const ageSec = (Date.parse(fetchedAt) - Date.parse(sample.measuredAt)) / 1000;
-  if (maxAgeSec !== undefined && ageSec > maxAgeSec) return undefined;
   const componentKey = sensor.channel === undefined ? undefined : String(sensor.id);
-  if (componentKey !== undefined && !subject.channels.includes(componentKey)) return undefined;
   // A reliability the API does not define is kept as the value's quality code, and counted.
   if (sample.reliability !== undefined && !RELIABILITIES.has(sample.reliability)) {
     recordSkipped(feed.id, "unknown_value");
@@ -515,7 +546,7 @@ function readingsOf(
       unplaced.push(stationId);
       continue;
     }
-    const dry = drySensors(values);
+    const dry = drySensors(values, subject, fetchedAt);
     for (const sample of values) {
       const draft = readingOf(feed, fetchedAt, subject, sample, dry);
       if (draft !== undefined) readings.push(draft);
@@ -571,6 +602,7 @@ export function parseDigitrafficWeather(
   const samples = samplesOf(feed, payloads["status"] ?? [], true);
   const index = new Map<string, StationSubject[]>();
   const listed = new Set<string>();
+  const featureIds = new Set<string>();
   for (const station of sites.flatMap((body) => stationsOf(feed, body, listed))) {
     if (station.collectionStatus === RETIRED || index.has(station.id)) continue;
     const unread =
@@ -587,6 +619,11 @@ export function parseDigitrafficWeather(
       out.rejected = (out.rejected ?? 0) + 1;
       continue;
     }
+    // Exact repeats were handled by the station index. Different native IDs
+    // can still map to the same feature after encoding.
+    const featureId = stationFeatureId(feed, station.id);
+    if (featureIds.has(featureId)) throw new Error("Digitraffic weather conflicting station IDs");
+    featureIds.add(featureId);
     const channels: ChannelInput[] = sensors.flatMap((sensor) =>
       sensor.channel === undefined
         ? []

@@ -13,7 +13,7 @@ export function utcInstant(at: Date): string {
 }
 
 /** An RFC 3339 date, with a time of day or without, and an offset or none. */
-const RFC3339 = /^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(Z|[+-]\d\d:?\d\d)?)?$/i;
+const RFC3339 = /^\d{4}-\d\d-\d\d(?:(T)\d\d:\d\d(?::\d\d(?:\.\d+)?)?(Z|[+-]\d\d:?\d\d)?)?$/i;
 
 /**
  * Whether a time's `YYYY-MM-DD` names a day of the calendar: Date.parse rolls
@@ -37,7 +37,7 @@ export function instantOf(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
   const match = RFC3339.exec(value);
   if (match === null || !isCalendarDate(value)) return undefined;
-  const offsetless = value.includes("T") && match[1] === undefined;
+  const offsetless = match[1] !== undefined && match[2] === undefined;
   const at = new Date(Date.parse(offsetless ? `${value}Z` : value));
   const year = at.getUTCFullYear();
   return Number.isFinite(at.getTime()) && year >= 0 && year <= 9999 ? utcInstant(at) : undefined;

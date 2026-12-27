@@ -48,7 +48,7 @@ interface JsonCase {
   fetchedAt: string;
   /** The payload files by role; the first role's records are mutated. */
   payloads: Record<string, string[]>;
-  records: JsonPath;
+  records: "features" | "events" | "warnings";
   accounting?: "cap";
 }
 
@@ -59,7 +59,7 @@ const JSON_CASES: JsonCase[] = [
     feed: feeds.usgsFeed,
     fetchedAt: "2026-10-09T01:15:00Z",
     payloads: { recent: ["usgs-all-day.geojson"], window: ["usgs-all-month.geojson"] },
-    records: ["features"],
+    records: "features",
   },
   {
     name: "EONET",
@@ -70,7 +70,7 @@ const JSON_CASES: JsonCase[] = [
       open: ["eonet-open.json"],
       closed: ["eonet-closed.json", "eonet-closed-volcano.json"],
     },
-    records: ["events"],
+    records: "events",
   },
   {
     name: "WFIGS",
@@ -78,7 +78,7 @@ const JSON_CASES: JsonCase[] = [
     feed: feeds.wfigsFeed,
     fetchedAt: "2026-10-09T01:15:00Z",
     payloads: { perimeters: ["nifc-perimeters.geojson"], incidents: ["nifc-incidents.geojson"] },
-    records: ["features"],
+    records: "features",
   },
   {
     name: "EFFIS",
@@ -86,7 +86,7 @@ const JSON_CASES: JsonCase[] = [
     feed: feeds.effisFeed,
     fetchedAt: "2026-10-09T01:15:00Z",
     payloads: { main: ["effis-burnt-areas.geojson"] },
-    records: ["features"],
+    records: "features",
   },
   {
     name: "HMS",
@@ -94,7 +94,7 @@ const JSON_CASES: JsonCase[] = [
     feed: feeds.hmsFeed,
     fetchedAt: "2026-09-30T12:00:00Z",
     payloads: { main: ["hms-smoke.geojson"] },
-    records: ["features"],
+    records: "features",
   },
   {
     name: "NWS",
@@ -105,7 +105,7 @@ const JSON_CASES: JsonCase[] = [
       alerts: ["nws-alerts-active.json"],
       zones: ["nws-zone-county-FLC079.json", "nws-zone-forecast-FLZ019.json"],
     },
-    records: ["features"],
+    records: "features",
     accounting: "cap",
   },
   {
@@ -117,7 +117,7 @@ const JSON_CASES: JsonCase[] = [
       alerts: ["meteoalarm-austria.json", "meteoalarm-france.json"],
       geocodes: ["meteoalarm-geocodes.json"],
     },
-    records: ["warnings"],
+    records: "warnings",
     accounting: "cap",
   },
 ];
@@ -141,6 +141,36 @@ beforeAll(async () => {
   capValues = [...capSchema(cap.files).enumerations.values()].map((values) => [...values]);
 }, 120_000);
 
+describe("hazards accounting checks", () => {
+  it("detects missing counters on a nonempty malformed batch", () => {
+    const run = runFormat(
+      "gdacs",
+      feeds.gdacsFeed(),
+      {
+        events: [Buffer.from("<rss><channel><item>bad</item></channel></rss>")],
+      },
+      "2026-10-09T01:15:00Z",
+    );
+    expect(runProblems(run, { inputCount: 1 })).toEqual([]);
+    const out = run.out!;
+    delete out.records;
+    expect(runProblems(run, { inputCount: 1 })).toContain("no record accounting");
+  });
+
+  it("detects a balanced zero count when a source record disappeared", () => {
+    const run = runFormat(
+      "gdacs",
+      feeds.gdacsFeed(),
+      {
+        events: [Buffer.from("<rss><channel><title>GDACS</title></channel></rss>")],
+      },
+      "2026-10-09T01:15:00Z",
+    );
+    expect(runProblems(run, { inputCount: 0 })).toEqual([]);
+    expect(runProblems(run, { inputCount: 1 })).toContain("source contained 1 records, read 0");
+  });
+});
+
 describe("hazards formats over mutated captures", () => {
   it.for(JSON_CASES)(
     "$name: never fails, seals every draft and accounts for every record",
@@ -151,10 +181,21 @@ describe("hazards formats over mutated captures", () => {
         Object.entries(payloads).map(([role, files]) => [role, files.map(json)]),
       );
       const role = Object.keys(payloads)[0]!;
+      // Mutations stay below each record. Count both data layers/windows,
+      // including duplicates, and leave the lookup payloads out.
+      let inputCount = 0;
+      for (const [key, documents] of Object.entries(docs)) {
+        if (key === "zones" || key === "geocodes") continue;
+        for (const doc of documents) {
+          const rows = (doc as Record<string, unknown>)[records];
+          if (!Array.isArray(rows)) throw new Error(`missing ${key}.${records} source records`);
+          inputCount += rows.length;
+        }
+      }
       await fc.assert(
         fc.property(fc.nat(), mutations({ max: 5 }), (pick, list: Mutation[]) => {
           const which = pick % docs[role]!.length;
-          const mutated = mutateJson(docs[role]![which], list, { within: below(records), enums });
+          const mutated = mutateJson(docs[role]![which], list, { within: below([records]), enums });
           const bodies = Object.fromEntries(
             Object.entries(docs).map(([key, list]) => [
               key,
@@ -164,10 +205,9 @@ describe("hazards formats over mutated captures", () => {
             ]),
           );
           const run = runFormat(format, feed(), bodies, fetchedAt);
-          expect(
-            runProblems(run, accounting ? { accounting } : {}),
-            mutated.applied.join("; "),
-          ).toEqual([]);
+          expect(runProblems(run, { accounting, inputCount }), mutated.applied.join("; ")).toEqual(
+            [],
+          );
         }),
         fuzzParameters(150),
       );
@@ -203,7 +243,10 @@ describe("hazards formats over mutated captures", () => {
           const { xml, applied } = mutateXml(texts[which]!, list, { enumerations: capValues });
           const alerts = texts.map((t, i) => Buffer.from(i === which ? xml : t));
           const run = runFormat("cap", feed(), { alerts, areas: shapes }, fetchedAt);
-          expect(runProblems(run, { accounting: "cap" }), applied.join("; ")).toEqual([]);
+          expect(
+            runProblems(run, { accounting: "cap", inputCount: alerts.length }),
+            applied.join("; "),
+          ).toEqual([]);
         }),
         fuzzParameters(150),
       );
@@ -221,13 +264,16 @@ describe("hazards formats over mutated captures", () => {
           // Below the channel, so the payload stays one.
           within: (path) => path.split("/").length >= 3,
         });
+        // The channel's item elements can themselves be deleted or duplicated.
+        const events = inRss ? xml : rss;
+        const inputCount = events.match(/<item(?=[\s/>])/g)?.length ?? 0;
         const run = runFormat(
           "gdacs",
           feeds.gdacsFeed(),
-          { events: [Buffer.from(inRss ? xml : rss)], areas: [Buffer.from(inRss ? cap : xml)] },
+          { events: [Buffer.from(events)], areas: [Buffer.from(inRss ? cap : xml)] },
           "2026-10-09T01:15:00Z",
         );
-        expect(runProblems(run), applied.join("; ")).toEqual([]);
+        expect(runProblems(run, { inputCount }), applied.join("; ")).toEqual([]);
       }),
       fuzzParameters(100),
     );

@@ -129,6 +129,12 @@ describe("overpass", () => {
 
     // A way sits at its centre; an image file name in the query is no image path.
     const tower = camera(out, "way_117881300");
+    expect(reading(out, "way_117881300")).toMatchObject({
+      location: { geometryOrigin: "derived", geometry: { coordinates: [11.6640858, 48.2613098] } },
+    });
+    expect(reading(out, "node_8729244903")).toMatchObject({
+      location: { geometryOrigin: "source" },
+    });
     expect(tower).toMatchObject({
       type: "landscape",
       externalIds: [{ scheme: "osm:way", id: "117881300" }],

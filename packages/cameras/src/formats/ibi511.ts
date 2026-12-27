@@ -13,6 +13,7 @@ import {
   imageReading,
   imageRedistributionOf,
   type ViewInput,
+  viewKey,
 } from "../camera.js";
 import type { CamerasCatalogFeed } from "../feed-schema.js";
 import { entryOf, isRecord, jsonOf, lonLat, numberOf, positionSkip, textOf } from "../records.js";
@@ -91,7 +92,7 @@ function viewsOf(feed: CamerasCatalogFeed, value: unknown): View[] {
     }
     return [
       {
-        key,
+        key: viewKey(key),
         ...(sortId === undefined ? {} : { sortId }),
         ...(url === undefined ? {} : { url }),
         ...(videoUrl === undefined ? {} : { videoUrl }),
@@ -100,6 +101,7 @@ function viewsOf(feed: CamerasCatalogFeed, value: unknown): View[] {
       },
     ];
   });
+  const seen = new Set<string>();
   return views
     .map((view, order) => ({ view, order }))
     .sort(
@@ -107,7 +109,12 @@ function viewsOf(feed: CamerasCatalogFeed, value: unknown): View[] {
         (a.view.sortId ?? Number.POSITIVE_INFINITY) - (b.view.sortId ?? Number.POSITIVE_INFINITY) ||
         a.order - b.order,
     )
-    .map(({ view }) => view);
+    .map(({ view }) => view)
+    .filter(({ key }) => {
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 }
 
 /**
@@ -183,10 +190,7 @@ export function parseIbi511(
           views: viewInputs,
         }),
       );
-      const seen = new Set<string>();
       for (const view of views.length === 0 ? [{ key: "0", status: "unknown" as const }] : views) {
-        if (seen.has(view.key)) continue;
-        seen.add(view.key);
         out.observations.push(
           imageReading(feed, dc, {
             cameraId,

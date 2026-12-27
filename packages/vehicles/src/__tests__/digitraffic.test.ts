@@ -5,7 +5,7 @@ import {
   type ParseOutput,
   type RecordDraft,
 } from "@openconditions/ingest-framework";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { vehiclesDomain } from "../domain.js";
 import { sealFailures } from "./helpers/seal.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/vehicles-feed.js";
@@ -273,6 +273,28 @@ describe("the digitraffic format's trails over a paired capture", () => {
     });
   });
 
+  test("drops a route newer than the latest position but keeps that position", () => {
+    const doc = routesDoc();
+    doc.features.find((f) => f.properties["id"] === 202663819)!.properties["endTime"] =
+      "2026-10-15T07:02:00Z";
+    const out = parsePaired([JSON.stringify(doc)]);
+    expect(tracking(out, "202663819")).toEqual(tracking(parsePaired([]), "202663819"));
+    expect(trail(out, "202663611")).toHaveLength(6);
+  });
+
+  test("stops at a predecessor newer than its successor even before the latest position", () => {
+    const doc = routesDoc();
+    doc.features.find((f) => f.properties["id"] === 202663117)!.properties["endTime"] =
+      "2026-10-15T06:56:00Z";
+    // 202662627 ended at 06:56:57, after 202663117 and before the 06:59:57 point.
+    expect(trail(parsePaired([JSON.stringify(doc)]), "202663611")).toEqual([
+      [26.800866, 61.385386],
+      [26.799587, 61.384773],
+      [26.79815, 61.38408],
+      [26.797545, 61.383693],
+    ]);
+  });
+
   test("a trail reaches back ten minutes from the position and no further", () => {
     const doc = routesDoc();
     // The vehicle's first tracking ended 10 minutes and a second before its position.
@@ -367,8 +389,20 @@ describe("the digitraffic format's edges", () => {
     expect(r!["freshness"]).toEqual({ fetchedAt: FETCHED, expiresAt: "2026-10-14T23:34:56Z" });
   });
 
-  test("a time without an offset is UTC, whatever the host's zone; an impossible one is malformed", () => {
-    const times = ["2026-10-14T23:21:54", "2026-10-14T25:00:00Z", "2026-09-31T23:00:00Z"];
+  test("a time without an offset is UTC, whatever the host's zone; an impossible one is malformed", ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv("TZ", "Europe/Vienna");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const times = [
+      "2026-10-14T23:21:54",
+      "2026-10-14t23:21:55",
+      "2026-10-15t01:21:56+02:00",
+      "2026-10-14T25:00:00Z",
+      "2026-09-31T23:00:00Z",
+    ];
     const bodies = times.map((time, id) =>
       JSON.stringify({
         type: "FeatureCollection",
@@ -385,6 +419,8 @@ describe("the digitraffic format's edges", () => {
     const out = parse(bodies);
     expect(out.observations.map((o) => o["phenomenonTime"])).toEqual([
       { instant: "2026-10-14T23:21:54Z" },
+      { instant: "2026-10-14T23:21:55Z" },
+      { instant: "2026-10-14T23:21:56Z" },
     ]);
     expect(drainSkipped(feed.id)).toEqual({ malformed: 2 });
   });

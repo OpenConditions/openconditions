@@ -153,6 +153,65 @@ describe("the cap format", () => {
     expect(drainSkipped(feed.id)).toEqual({ malformed: 1 });
   });
 
+  test("distinct identifiers must not overwrite one another through local key encoding", () => {
+    const feed = dwdFeed();
+    const slash = variant("x/y"),
+      underscore = variant("x_y");
+    const run = (...alerts: Buffer[]) => parse("cap", feed, { alerts }, AT);
+    expect(run(slash, slash).records).toMatchObject({ accepted: 1, duplicates: 1 });
+    for (const alert of [slash, underscore]) {
+      const out = run(alert);
+      expect(out.situations[0]?.["id"]).toBe("oc:situation:de-dwd-alerts:x_y");
+      expect(sealFailures(out.situations)).toEqual([]);
+    }
+    expect(() => run(slash, underscore)).toThrow("CAP: conflicting situation id");
+    expect(() => run(underscore, slash)).toThrow("CAP: conflicting situation id");
+  });
+
+  test("a split hazard cannot take the key of a separate CAP message", () => {
+    const split = variant("x")
+      .toString()
+      .replace(
+        /<info>[\s\S]*?<\/info>/,
+        (info) => info + info.replace("<severity>Moderate", "<severity>Severe"),
+      );
+    const feed = dwdFeed();
+    const run = (...alerts: Buffer[]) => parse("cap", feed, { alerts }, AT);
+    expect(run(Buffer.from(split)).situations.map((s) => s["id"])).toEqual([
+      "oc:situation:de-dwd-alerts:x",
+      "oc:situation:de-dwd-alerts:x#2",
+    ]);
+    expect(() => run(Buffer.from(split), variant("x#2"))).toThrow("CAP: conflicting situation id");
+  });
+
+  test("an update cannot refer to a different identifier encoded as its own key", () => {
+    const update = variant(
+      "x_y",
+      ["<msgType>Alert", "<msgType>Update"],
+      ["<info>", "<references>opendata@dwd.de,x/y,2026-09-29T06:00:00+02:00</references><info>"],
+    );
+    expect(() => parse("cap", dwdFeed(), { alerts: [update] }, AT)).toThrow(
+      "CAP: conflicting situation id",
+    );
+  });
+
+  test.each([
+    ["<language>und</language>", "und"],
+    ["", "en-US"],
+  ])("CAP language %s is usable without a skip", (language, expected) => {
+    const feed = dwdFeed();
+    const out = parse(
+      "cap",
+      feed,
+      {
+        alerts: [variant("m", ["<language>de-DE</language>", language])],
+      },
+      AT,
+    );
+    expect(out.situations[0]).toHaveProperty("headline.0.lang", expected);
+    expect(drainSkipped(feed.id)).toEqual({});
+  });
+
   test("a parse that skips nothing records nothing", () => {
     const feed = dwdFeed();
     parse("cap", feed, { alerts: [variant("kept")] }, AT);

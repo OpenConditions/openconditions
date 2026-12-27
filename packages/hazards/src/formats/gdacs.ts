@@ -56,8 +56,8 @@ function channelOf(body: Buffer, role: string): Record<string, unknown> {
   return channel;
 }
 
-const itemsOf = (channel: Record<string, unknown>): Record<string, unknown>[] =>
-  Array.isArray(channel["item"]) ? channel["item"].filter(isRecord) : [];
+const itemsOf = (channel: Record<string, unknown>): unknown[] =>
+  Array.isArray(channel["item"]) ? channel["item"] : [];
 
 /** The text of an element, whether it carries attributes or not. */
 function str(value: unknown): string | undefined {
@@ -78,7 +78,15 @@ const NAIVE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/;
 function gdacsTime(value: unknown): string | undefined {
   const s = str(value);
   if (s === undefined) return undefined;
-  const at = new Date(ZONED.test(s) ? s : NAIVE.test(s) ? `${s}Z` : Number.NaN);
+  const zoned = NAIVE.test(s) ? `${s}Z` : s;
+  if (!ZONED.test(zoned)) return undefined;
+  // Date rolls February 30 into March. Check the source day before applying any offset.
+  const day =
+    /^\d{4}-\d{2}-(\d{2})/.exec(s)?.[1] ??
+    /^(?:[a-z]{3},?\s+)?(\d{1,2})\s+[a-z]{3}\s+/i.exec(s)?.[1];
+  const local = new Date(zoned.replace(ZONED, "Z"));
+  if (local.getUTCDate() !== Number(day)) return undefined;
+  const at = new Date(zoned);
   return Number.isNaN(at.getTime()) ? undefined : utcInstant(at);
 }
 
@@ -130,6 +138,7 @@ function areasOf(payloads: readonly Buffer[]): Map<string, [number, number][][][
   const areas = new Map<string, [number, number][][][]>();
   for (const body of payloads) {
     for (const item of itemsOf(channelOf(body, "areas"))) {
+      if (!isRecord(item)) continue;
       const alert = item["alert"];
       const identifier = isRecord(alert) ? str(alert["identifier"]) : undefined;
       if (!isRecord(alert) || identifier === undefined || !currentArea(alert)) continue;
@@ -366,6 +375,10 @@ export function parseGdacs(
   for (const body of payloads["events"] ?? []) {
     for (const item of itemsOf(channelOf(body, "events"))) {
       inputCount++;
+      if (!isRecord(item)) {
+        skip("malformed");
+        continue;
+      }
       const eventType = str(item["eventtype"]);
       const eventId = str(item["eventid"]);
       if (eventType === undefined || eventId === undefined || !/^\d+$/.test(eventId)) {

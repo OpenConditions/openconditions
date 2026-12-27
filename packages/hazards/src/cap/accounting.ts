@@ -7,8 +7,8 @@ import {
   type SkipCounts,
   type SkipReason,
 } from "@openconditions/ingest-framework";
-import { CAP_1_2 } from "@openconditions/model-hazards";
-import { type HazardsFeed, isRecord } from "../records.js";
+import { CAP_1_2, capReferences } from "@openconditions/model-hazards";
+import { type HazardsFeed, isRecord, situationId } from "../records.js";
 import { capToken, currentMessages } from "./messages.js";
 import { type CapSituationOptions, capDrafts, capEnd, capInstant } from "./situations.js";
 import type { CapAlert } from "./types.js";
@@ -122,6 +122,20 @@ export function capOutput(
   }
   const actual = [...unique.values()].filter((a) => capToken(a.status) === "Actual");
   terminal += unique.size - actual.length;
+  // Keep the published key encoding, including split suffixes. Distinct CAP
+  // identities must never alias a draft or one of its reference targets.
+  const owners = new Map<string, string>();
+  const claim = (identifier: string, id = situationId(feed, identifier)) => {
+    const owner = owners.get(id);
+    if (owner !== undefined && owner !== identifier)
+      throw new Error("CAP: conflicting situation id");
+    owners.set(id, identifier);
+  };
+  for (const alert of actual) {
+    claim(alert.identifier);
+    if (typeof alert.references === "string")
+      for (const ref of capReferences(alert.references)) claim(ref.identifier);
+  }
   // An update or cancel supersedes what it references whoever it is for.
   const { current, superseded, groupOf } = currentMessages(actual);
   terminal += superseded;
@@ -142,7 +156,10 @@ export function capOutput(
     }
     const groupId = groupOf(alert.identifier);
     const drafts = capDrafts(alert, feed, { ...situationOpts, groupId });
-    out.situations.push(...drafts.drafts);
+    for (const draft of drafts.drafts) {
+      claim(alert.identifier, String(draft["id"]));
+      out.situations.push(draft);
+    }
     skipped = addSkips(skipped, drafts.skipped);
   }
   if (rejectMalformed && (skipped.malformed ?? 0) > 0)

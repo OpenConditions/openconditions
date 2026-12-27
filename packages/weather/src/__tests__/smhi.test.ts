@@ -47,7 +47,7 @@ function change(
       measuringStations: string;
       latitude: number;
       longitude: number;
-      value: { date: unknown; value: unknown; quality: unknown }[];
+      value: { date: unknown; value: unknown; quality: unknown; metadata?: unknown }[];
     }[];
     parameter: { unit: string; key: string };
     period: { key: string };
@@ -242,6 +242,20 @@ describe("synthetic edge mutations of captured envelopes", () => {
       expect(() => parseSmhi(feed(), p, ctx)).toThrow();
     },
   );
+  test("duplicate object order is immaterial, including nested fields", () => {
+    const p = synthetic();
+    change(p, "status", (d) => {
+      const values = d.station[0]!.value;
+      const { date, quality, value } = values[0]!;
+      values[0]!.metadata = { a: 1, b: 2 };
+      values.push({ quality, value, date, metadata: { b: 2, a: 1 } });
+    });
+    expect(parseSmhi(feed(), p, ctx).observations).toHaveLength(8);
+    change(p, "status", (d) => {
+      d.station[0]!.value[1]!.metadata = { b: 3, a: 1 };
+    });
+    expect(() => parseSmhi(feed(), p, ctx)).toThrow(/conflicting same-clock duplicates/);
+  });
   test("duplicate values coalesce; conflicting duplicates fail", () => {
     const p = synthetic();
     change(p, "status", (d) => {

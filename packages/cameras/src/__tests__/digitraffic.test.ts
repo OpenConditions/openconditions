@@ -5,7 +5,7 @@ import {
   type ParseOutput,
   type RecordDraft,
 } from "@openconditions/ingest-framework";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { camerasDomain } from "../domain.js";
 import { cameraFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
 import { sealFailures } from "./helpers/seal.js";
@@ -211,6 +211,31 @@ describe("digitraffic", () => {
     }
   });
 
+  test("the first station owns its normalized ID for both full and status-only parsing", () => {
+    const feed = digitrafficFeed();
+    const sites = JSON.parse(fixture("fi-digitraffic-stations.json").toString("utf8"));
+    sites.features[0].properties.id = "A B";
+    sites.features[1].properties.id = "A/B";
+    const full = parse({ ...payloads(), sites: [Buffer.from(JSON.stringify(sites))] });
+    expect(full.features).toHaveLength(2);
+    expect(camera(full, "A_B")).toMatchObject({
+      provenance: { recordId: "A B" },
+      components: [{ key: "C0150301" }, { key: "C0150302" }, { key: "C0150309" }],
+    });
+    expect(drainSkipped(feed.id)).toEqual({ malformed: 1 });
+    const status = format.parseStatus!(
+      feed,
+      { status: [fixture("fi-digitraffic-data.json")] },
+      parseContext(FETCHED),
+      full.statusIndex!,
+    );
+    expect(status.observations).toEqual(full.observations);
+    expect(full.observations).toHaveLength(6);
+    expect(reading(full, "C0153900")).toBeUndefined();
+    expect(status.rejected).toBe(1);
+    expect(full.rejected).toBe(1);
+  });
+
   test("the status-only parse gives the full parse's readings; an unknown preset is rejected", () => {
     const feed = digitrafficFeed();
     const ctx = parseContext(FETCHED, 600);
@@ -347,16 +372,23 @@ describe("digitraffic", () => {
     expect(drainSkipped(feed.id)).toEqual({ malformed: 1 });
   });
 
-  test("an image time without an offset is UTC, whatever the host's zone", () => {
-    const feed = digitrafficFeed();
-    const data = JSON.parse(fixture("fi-digitraffic-data.json").toString("utf8"));
-    data.stations[0].presets[0].measuredTime = "2026-10-08T07:13:44";
-    const out = format.parse(
-      feed,
-      { ...payloads(), status: [Buffer.from(JSON.stringify(data))] },
-      parseContext(FETCHED, 600),
-    );
-    const preset = data.stations[0].presets[0].id as string;
-    expect(value(reading(out, preset))).toMatchObject({ imageAt: "2026-10-08T07:13:44Z" });
-  });
+  test.each(["2026-10-08T07:13:44", "2026-10-08t07:13:44", "2026-10-08t09:13:44+02:00"])(
+    "reads image time %s as the same UTC instant in a non-UTC zone",
+    (time) => {
+      vi.stubEnv("TZ", "Europe/Vienna");
+      onTestFinished(() => {
+        vi.unstubAllEnvs();
+      });
+      const feed = digitrafficFeed();
+      const data = JSON.parse(fixture("fi-digitraffic-data.json").toString("utf8"));
+      data.stations[0].presets[0].measuredTime = time;
+      const out = format.parse(
+        feed,
+        { ...payloads(), status: [Buffer.from(JSON.stringify(data))] },
+        parseContext(FETCHED, 600),
+      );
+      const preset = data.stations[0].presets[0].id as string;
+      expect(value(reading(out, preset))).toMatchObject({ imageAt: "2026-10-08T07:13:44Z" });
+    },
+  );
 });

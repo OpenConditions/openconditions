@@ -137,7 +137,10 @@ describe("ibi511", () => {
           Longitude: -84.4,
           Location: "I-75 at Exit 1",
           Views: [
+            { Id: 54 },
             { Id: 52, Url: "https://511ga.org/map/Cctv/52", Status: "Enabled", SortId: 2 },
+            { Id: 53 },
+            { Id: 50, SortId: 2 },
             { Id: 51, Url: "https://511ga.org/map/Cctv/51", Status: "Enabled", SortId: 1 },
           ],
         },
@@ -149,13 +152,13 @@ describe("ibi511", () => {
       parseContext(FETCHED),
     );
     const components = out.features[0]?.["components"] as { key: string; details: object }[];
-    expect(components.map((c) => c.key)).toEqual(["51", "52"]);
-    // Two views: which of them faces north is not said, so the direction is the camera's.
+    expect(components.map((c) => c.key)).toEqual(["51", "52", "50", "54", "53"]);
+    // Several views: which of them faces north is not said, so the direction is the camera's.
     for (const c of components) expect(c.details).not.toHaveProperty("direction");
     expect(out.features[0]?.["location"]).toMatchObject({
       direction: { value: "unknown", basis: "compass", compass: "N" },
     });
-    expect(out.observations.map(componentKey)).toEqual(["51", "52"]);
+    expect(out.observations.map(componentKey)).toEqual(["51", "52", "50", "54", "53"]);
 
     const georgia = parse(georgiaFeed(), "us-ga-511-cameras.json");
     const sr154 = camera(georgia, "us-ga-511-cameras", "186");
@@ -175,6 +178,32 @@ describe("ibi511", () => {
     });
     // A lone view holds the direction; the camera does not repeat it.
     expect(sr154?.["location"]).not.toHaveProperty("direction");
+  });
+
+  test("a normalized key has one winner in SortId order for both the component and the image", () => {
+    const body = Buffer.from(
+      JSON.stringify([
+        {
+          Id: 5,
+          Latitude: 33.7,
+          Longitude: -84.4,
+          Views: [
+            { Id: "a_1", Description: "Second", Status: "Enabled", SortId: 2 },
+            { Id: "a#1", Description: "First", Status: "Disabled", SortId: 1 },
+          ],
+        },
+      ]),
+    );
+    const out = camerasDomain.formats["ibi511"]!.parse(
+      georgiaFeed(),
+      { main: [body] },
+      parseContext(FETCHED),
+    );
+    expect(out.features[0]?.["components"]).toMatchObject([
+      { key: "a_1", name: [{ text: "First" }] },
+    ]);
+    expect(out.observations.map(componentKey)).toEqual(["a_1"]);
+    expect(value(out.observations[0])).toMatchObject({ status: "offline" });
   });
 
   test("Idaho's disabled view reads offline while its camera stays", () => {

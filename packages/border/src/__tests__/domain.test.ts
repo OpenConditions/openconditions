@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { BORDER_PRODUCTS, borderDomain } from "../domain.js";
 import { borderCatalogue } from "./helpers/border-feed.js";
 
-test("borderDomain registers both formats with what they produce", () => {
+test("borderDomain registers the formats with what they produce", () => {
   expect(borderDomain.id).toBe("border");
   expect(BORDER_PRODUCTS).toEqual(["waits"]);
   expect(borderDomain.feedShape).toEqual(feedBaseShape);
@@ -16,8 +16,7 @@ test("borderDomain registers both formats with what they produce", () => {
     expect(format.endpoints).toEqual({ main: { required: true } });
     expect(format.produces).toEqual({
       kinds: ["border_crossing", "lane_group"],
-      properties:
-        code === "granica-html" ? ["border.wait"] : ["border.wait", "facility.open_status"],
+      properties: code === "cbp-bwt" ? ["border.wait", "facility.open_status"] : ["border.wait"],
     });
   }
 });

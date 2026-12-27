@@ -11,37 +11,26 @@ import { parseGranica } from "./formats/granica.js";
 /** What a border feed publishes: crossings and how long their queues are. */
 export const BORDER_PRODUCTS = ["waits"] as const;
 
-/**
- * The records every border format emits, which on-demand routing reads: the
- * crossings, their queues, the waits in them and whether the crossing is open.
- */
-const PRODUCES = {
-  kinds: ["border_crossing", "lane_group"],
-  properties: ["border.wait", "facility.open_status"],
-} as const;
-
 /** A format of one agency's wait times, read from one `main` payload. */
 function waits(
   id: string,
   parse: FeedFormat<BorderCatalogFeed>["parse"],
+  properties: readonly string[] = ["border.wait"],
 ): FeedFormat<BorderCatalogFeed> {
   return {
     id,
     kind: "features",
     products: BORDER_PRODUCTS,
-    produces: PRODUCES,
+    produces: { kinds: ["border_crossing", "lane_group"], properties },
     endpoints: { main: { required: true } },
     parse,
   };
 }
 
 const FORMATS: FeedFormat<BorderCatalogFeed>[] = [
-  waits("cbp-bwt", parseCbp),
+  waits("cbp-bwt", parseCbp, ["border.wait", "facility.open_status"]),
   waits("cbsa-bwt", parseCbsa),
-  {
-    ...waits("granica-html", parseGranica),
-    produces: { kinds: ["border_crossing", "lane_group"], properties: ["border.wait"] },
-  },
+  waits("granica-html", parseGranica),
 ];
 
 /**

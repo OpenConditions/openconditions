@@ -6,7 +6,12 @@ import {
   pinnedOrUnavailable,
 } from "@openconditions/conformance";
 import { DIGITRAFFIC_ROAD } from "@openconditions/conformance/standards/digitraffic-road";
-import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/ingest-framework";
+import {
+  __resetSkips,
+  drainSkipped,
+  type ParseOutput,
+  type SkipCounts,
+} from "@openconditions/ingest-framework";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { camerasDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
@@ -21,7 +26,7 @@ const FETCHED = "2026-10-08T07:16:00Z";
  */
 function parse(
   edit: (station: Record<string, unknown>, details: Record<string, unknown>) => void,
-): { out: ParseOutput; unknown: number } {
+): { out: ParseOutput; skips: SkipCounts } {
   const sites = JSON.parse(fixture("fi-digitraffic-stations.json").toString("utf8"));
   const details = JSON.parse(fixture("fi-digitraffic-station-C01503.json").toString("utf8"));
   sites.features = sites.features.slice(0, 1);
@@ -36,7 +41,7 @@ function parse(
     parseContext(FETCHED, 600),
   );
   expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
-  return { out, unknown: drainSkipped(FEED)["unknown_value"] ?? 0 };
+  return { out, skips: drainSkipped(FEED) };
 }
 
 const statusOf = (out: ParseOutput, preset: string) =>
@@ -82,14 +87,20 @@ describe("Digitraffic weather cameras against the road OpenAPI", () => {
       definitionEnum(api, "WeathercamPresetDirectionV1"),
       {
         handled: (v) => {
-          const { out, unknown } = parse((_, details) => {
+          const { out, skips } = parse((_, details) => {
             (details["presets"] as Record<string, unknown>[])[0]!["direction"] = v;
           });
           const view = (
-            out.features[0]?.["components"] as { details: Record<string, unknown> }[] | undefined
-          )?.[0];
+            out.features[0]?.["components"] as
+              | { key: string; details: Record<string, unknown> }[]
+              | undefined
+          )?.find((component) => component.key === "C0150301");
           const along = v === "INCREASING_DIRECTION" || v === "DECREASING_DIRECTION";
-          return unknown === 0 && (view?.details["direction"] !== undefined) === along;
+          return (
+            (skips.unknown_value ?? 0) === 0 &&
+            view !== undefined &&
+            (view.details["direction"] !== undefined) === along
+          );
         },
       },
     );
@@ -110,10 +121,13 @@ describe("Digitraffic weather cameras against the road OpenAPI", () => {
     ]) {
       assertCovered(`${schema}.state`, propertyEnum(schema, "state"), {
         handled: (v) => {
-          const { out, unknown } = parse((station) => {
+          const { out, skips } = parse((station) => {
             station["state"] = v;
           });
-          return unknown === 0 && (statusOf(out, "C0150301") === "offline") === offline.has(v);
+          const status = statusOf(out, "C0150301");
+          return (
+            (skips.unknown_value ?? 0) === 0 && status === (offline.has(v) ? "offline" : "online")
+          );
         },
       });
     }
@@ -127,11 +141,11 @@ describe("Digitraffic weather cameras against the road OpenAPI", () => {
     ]) {
       assertCovered(`${schema}.collectionStatus`, propertyEnum(schema, "collectionStatus"), {
         handled: (v) => {
-          const { out, unknown } = parse((station) => {
+          const { out, skips } = parse((station) => {
             station["collectionStatus"] = v;
           });
           const expected = v === "GATHERING" ? "online" : "offline";
-          return unknown === 0 && statusOf(out, "C0150301") === expected;
+          return (skips.unknown_value ?? 0) === 0 && statusOf(out, "C0150301") === expected;
         },
       });
     }
@@ -140,14 +154,19 @@ describe("Digitraffic weather cameras against the road OpenAPI", () => {
   test("camera makes are not read", ({ skip }) => {
     if (unavailable) skip(unavailable);
     const makes = propertyEnum("WeathercamStationPropertiesDetailedV1", "cameraType");
-    assertCovered("WeathercamStationPropertiesDetailedV1.cameraType", makes, {
-      handled: [],
-      unsupported: Object.fromEntries(
-        makes.map((v) => [
-          v,
-          "the camera's make or protocol; the camera model has no field for it",
-        ]),
-      ),
+    expect(makes.length).toBeGreaterThan(0);
+    // The camera's make or protocol has no field in the camera model.
+    const control = parse((_, details) => {
+      delete details["cameraType"];
     });
+    expect(control.out.features).toHaveLength(1);
+    expect(control.out.observations).toHaveLength(3);
+    expect(control.skips).toEqual({});
+    for (const make of makes) {
+      const actual = parse((_, details) => {
+        details["cameraType"] = make;
+      });
+      expect(actual, make).toEqual(control);
+    }
   });
 });

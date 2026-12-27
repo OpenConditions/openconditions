@@ -421,6 +421,79 @@ describe("layout", () => {
     ]);
   });
 
+  test("breaks numeric view-key ties by exact key regardless of row order", () => {
+    const rows = ["1", "01", "10", "2"].map((key, i) => ({
+      Maelist_nr: 1,
+      Breidd: 64,
+      Lengd: 11 + i,
+      Myndavel: key,
+      Slod: `https://www.vegagerdin.is/${key}.jpg`,
+    }));
+    const forward = parse(icelandFeed(), Buffer.from(JSON.stringify(rows)));
+    expect(views(forward.features[0]).map((v) => v.key)).toEqual(["01", "1", "2", "10"]);
+    expect(forward.features[0]).toMatchObject({
+      location: { geometry: { coordinates: [12, 64] } },
+      name: [{ text: "01" }],
+    });
+    expect(parse(icelandFeed(), Buffer.from(JSON.stringify(rows.reverse())))).toEqual(forward);
+  });
+
+  const point = { type: "Point", coordinates: [5, 60] };
+  const line = {
+    type: "LineString",
+    coordinates: [
+      [4, 60],
+      [6, 60],
+    ],
+  };
+  const fromViews = (geometry: typeof point | typeof line, key = "1", reorder = false) => {
+    const feed = npraFeed();
+    feed.cameras = { ...feed.cameras, rejectConflictingViews: true };
+    const cameraId = `3000063_${key}`;
+    const properties = reorder
+      ? { description: "Test", cameraId }
+      : { cameraId, description: "Test" };
+    const features = [
+      { type: "Feature", geometry, properties },
+      {
+        type: "Feature",
+        geometry: line,
+        properties: { cameraId: "3000063_1", description: "Test" },
+      },
+    ];
+    return parse(feed, Buffer.from(JSON.stringify({ type: "FeatureCollection", features })));
+  };
+
+  test("counts identical views with reordered properties as one malformed repeat", () => {
+    const out = fromViews(line, "1", true);
+    expect(out.features).toHaveLength(1);
+    expect(out.observations).toHaveLength(1);
+    expect(drainSkipped(npraFeed().id)).toEqual({ malformed: 1 });
+  });
+
+  test("compares the decoded point and its origin when rejecting conflicting views", () => {
+    expect(() =>
+      fromViews({
+        ...line,
+        coordinates: [
+          [5, 60],
+          [6, 60],
+        ],
+      }),
+    ).toThrow(/conflicting duplicate camera view/);
+    expect(() => fromViews(point)).toThrow(/conflicting duplicate camera view/);
+  });
+
+  test("all readings inherit the first sorted view's derived point and origin", () => {
+    const out = fromViews({ ...point, coordinates: [7, 60] }, "2");
+    expect(out.observations).toHaveLength(2);
+    for (const draft of [...out.features, ...out.observations]) {
+      expect(draft).toMatchObject({
+        location: { geometryOrigin: "derived", geometry: { coordinates: [5, 60] } },
+      });
+    }
+  });
+
   test("an image time is read as ISO with its offset or as epoch seconds or milliseconds", () => {
     const feed = (imageAt: Record<string, unknown>) =>
       cameraFeed("is", {
@@ -453,6 +526,14 @@ describe("layout", () => {
       "2026-10-08T06:46:02Z",
       { instant: "2026-10-08T06:46:02Z" },
     ]);
+    for (const [format, taken] of [
+      ["epoch-ms", 8640000000000001],
+      ["epoch-s", -8640000000001],
+      ["iso", "2026-02-30T12:00:00Z"],
+      ["iso", "2026-02-29T23:15:00-03:00"],
+    ] as const) {
+      expect(at(format, taken), String(taken)).toEqual([undefined, { instant: FETCHED }]);
+    }
     // A time without its zone names no instant.
     expect(at("iso", "2026-10-08T08:46:02")).toEqual([undefined, { instant: FETCHED }]);
   });

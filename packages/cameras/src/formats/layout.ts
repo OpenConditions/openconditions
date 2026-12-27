@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   decodeLayout,
   emptyParseOutput,
@@ -21,6 +22,7 @@ import {
   viewKey,
 } from "../camera.js";
 import { type CamerasCatalogFeed, type CamerasMapping, readMapping } from "../feed-schema.js";
+import { instantOf } from "../records.js";
 
 /** The generic layouts a camera feed may be written in. */
 export const CAMERAS_LAYOUT_FORMATS = ["geojson", "json", "csv"] as const;
@@ -83,13 +85,14 @@ function imageAtOf(fields: Record<string, unknown>, mapping: CamerasMapping) {
   if (rule.format === "iso") {
     const t = text(fields, rule.field);
     if (t === undefined || !ZONED.test(t)) return undefined;
-    const ms = Date.parse(t.replace(/([+-]\d{2})(\d{2})$/, "$1:$2"));
-    return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+    return instantOf(t);
   }
   const n = numberOf(fields, rule.field);
   if (n === undefined) return undefined;
   const ms = rule.format === "epoch-s" ? n * 1000 : n;
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+  const at = new Date(ms);
+  const year = at.getUTCFullYear();
+  return year >= 0 && year <= 9999 ? at.toISOString() : undefined;
 }
 
 const textOf = (value: string | undefined, lang: string) =>
@@ -167,7 +170,8 @@ interface ViewRecord {
 }
 
 /** View keys in a fixed order, numbers by value (`x_2` before `x_10`), whatever the locale. */
-const byKey = new Intl.Collator("en", { numeric: true }).compare;
+const numericOrder = new Intl.Collator("en", { numeric: true }).compare;
+const byKey = (a: string, b: string) => numericOrder(a, b) || (a < b ? -1 : a > b ? 1 : 0);
 
 /**
  * A feed in a generic layout (`geojson`, `json`, `csv`): its `layout` block
@@ -220,20 +224,14 @@ export function parseLayout(
       const key = viewKey(text(fields, mapping.viewKey) ?? "0");
       const views = cameras.get(cameraId) ?? new Map<string, ViewRecord>();
       cameras.set(cameraId, views);
-      if (views.has(key)) {
-        if (
-          mapping.rejectConflictingViews === true &&
-          JSON.stringify(views.get(key)?.fields) !== JSON.stringify(fields)
-        ) {
+      const view: ViewRecord = { point: row.point, pointDerived: row.pointDerived, fields };
+      const previous = views.get(key);
+      if (previous !== undefined) {
+        if (mapping.rejectConflictingViews && !isDeepStrictEqual(previous, view)) {
           throw new Error(`conflicting duplicate camera view ${cameraId}/${key}`);
         }
         skip("malformed");
-      } else
-        views.set(key, {
-          point: row.point,
-          ...(row.pointDerived ? { pointDerived: true as const } : {}),
-          fields,
-        });
+      } else views.set(key, view);
     }
   }
   const dc: DraftContext = { fetchedAt: ctx.fetchedAt, out };
@@ -242,6 +240,7 @@ export function parseLayout(
     const [firstView] = views;
     if (firstView === undefined) continue;
     const { point, pointDerived, fields: first } = firstView[1];
+    const geometryOrigin = pointDerived ? "derived" : "source";
     const roadRef = text(first, mapping.road);
     const milepost = numberOf(first, mapping.milepost);
     const road = {
@@ -256,7 +255,7 @@ export function parseLayout(
       cameraDraft(feed, dc, {
         cameraId,
         point,
-        ...(pointDerived ? { geometryOrigin: "derived" as const } : {}),
+        geometryOrigin,
         names: textOf(text(first, mapping.name), mapping.lang) ?? [],
         type: typeOf(first, mapping, unknown),
         ...(description === undefined ? {} : { description }),
@@ -277,6 +276,7 @@ export function parseLayout(
           viewKey: key,
           status,
           point,
+          geometryOrigin,
           ...optionalText("detailUrl", text(fields, mapping.detailUrl)),
           ...optionalText("credit", creditOf(text(fields, mapping.credit))),
           ...optionalText("imageUrl", text(fields, mapping.imageUrl)),

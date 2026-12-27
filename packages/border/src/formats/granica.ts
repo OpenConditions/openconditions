@@ -53,6 +53,7 @@ export function granicaInstant(date: string, minute: string, fetchedAt: string):
 }
 
 function readWait(cell: Element, commercial: boolean): WaitValue | undefined {
+  if (!commercial && /^>7,5T DMC\s/i.test(text(cell))) return fail("unexpected freight class");
   if (/^(?:>7,5T DMC\s+)?(?:ruch zawieszony|zawieszony)$/i.test(text(cell)))
     return { status: "closed" };
   if (attr(cell, "bgcolor")?.toLowerCase() === "#cccccc" || text(cell) === "" || text(cell) === "-")
@@ -88,7 +89,7 @@ export function parseGranica(
   if (!table.sourceCodeLocation?.endTag) return fail("truncated table");
   if (!text(table).includes("WYJAZD Z RP") || !text(table).includes("Ukraina"))
     return fail("wrong country/direction");
-  const dates = [...text(table).matchAll(/Stan na:\s*(\d{4})-(\d{1,2})-(\d{1,2})/g)];
+  const dates = [...text(table).matchAll(/Stan na:\s*(\d{4})-(\d{1,2})-(\d{1,2})(?=\s|$)/g)];
   const [d] = dates;
   if (dates.length !== 1 || d === undefined) return fail("missing/ambiguous date");
   const [, year, month, day] = d;

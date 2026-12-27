@@ -7,7 +7,7 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { sealRecord } from "@openconditions/model";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { weatherDomain } from "../domain.js";
 import {
   DIGITRAFFIC_SENSOR_BY_ID,
@@ -348,6 +348,27 @@ describe("digitraffic-weather", () => {
     expect(sealFailures(out.features)).toEqual([]);
   });
 
+  test("distinct station IDs that encode to one feature ID fail the generation", () => {
+    const input = (...ids: string[]) => ({
+      sites: [
+        Buffer.from(
+          JSON.stringify({
+            features: ids.map((id) => ({
+              properties: { id },
+              geometry: { coordinates: [24, 60] },
+            })),
+          }),
+        ),
+      ],
+      details: ids.map((id) => Buffer.from(JSON.stringify({ properties: { id, sensors: [1] } }))),
+    });
+    expect(parse(input("A/B", "A/B")).features.map((f) => f["id"])).toEqual([
+      "oc:feature:fi-digitraffic-weather:A_B",
+    ]);
+    expect(() => parse(input("A/B", "A_B"))).toThrow(/conflicting station IDs/);
+    expect(() => parse(input("A_B", "A/B"))).toThrow(/conflicting station IDs/);
+  });
+
   test("a station name with an unpaired surrogate is written with U+FFFD in its place", () => {
     const details = JSON.parse(
       fixture("fi-digitraffic-weather-station-1001.json").toString("utf8"),
@@ -528,9 +549,18 @@ describe("digitraffic-weather", () => {
       expect(out.observations[1]).toMatchObject({ phenomenonTime: { instant: FETCHED } });
     });
 
-    test("a time without an offset is UTC, and a value with an unreadable time is counted", () => {
+    test.each([
+      "2026-10-14T23:19:55",
+      "2026-10-14t23:19:55",
+      "2026-10-15t01:19:55+02:00",
+      "2026-10-14t23:19:55z",
+    ])("reads %s in UTC and counts unreadable times", (measuredTime) => {
+      vi.stubEnv("TZ", "Europe/Vienna");
+      onTestFinished(() => {
+        vi.unstubAllEnvs();
+      });
       const out = read([
-        value(1, 9.9, { measuredTime: "2026-10-14T23:19:55" }),
+        value(1, 9.9, { measuredTime }),
         value(3, 4.1, { measuredTime: "2026-10-14T25:00:00Z" }),
         value(5, 4.2, { measuredTime: "2026-09-31T23:00:00Z" }),
       ]);
@@ -585,6 +615,29 @@ describe("digitraffic-weather", () => {
         ["road.water_film", "50"],
         ["road.salt_concentration", "55"],
       ]);
+    });
+
+    test.each([
+      { change: { reliability: "FAULTY" }, skipped: {} },
+      { change: { unit: "m" }, skipped: { unknown_value: 1 } },
+      { change: { measuredTime: "2026-10-13T23:19:55Z" }, skipped: {} },
+    ])(
+      "a rejected zero film reading cannot suppress solution values ($change)",
+      ({ change, skipped }) => {
+        const out = read([value(54, 30.5), value(50, 0, change), value(10, -1.9)]);
+        expect(out.observations.map((o) => subjectOf(o).componentKey)).toEqual(["54", "10"]);
+        expect(drainSkipped(feed().id)).toEqual(skipped);
+      },
+    );
+
+    test("zero film on a channel absent from the feature cannot suppress solution values", () => {
+      const status = dataOf([value(50, 0), value(54, 30.5), value(10, -1.9)]);
+      const partial = new Map([
+        ["1001", [{ stationId: "1001", point: [24, 60] as const, channels: ["54", "10"] }]],
+      ]);
+      const out = format.parseStatus!(feed(), { status: [status] }, parseContext(FETCHED), partial);
+      expect(out.observations.map((o) => subjectOf(o).componentKey)).toEqual(["54", "10"]);
+      expect(drainSkipped(feed().id)).toEqual({});
     });
 
     test("a channel the station's feature lacks is not read", () => {

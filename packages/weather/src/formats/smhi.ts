@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   emptyParseOutput,
   type FeedPayloads,
@@ -184,7 +185,7 @@ function readings(
           continue;
         }
         const previous = usable.get(v["date"]);
-        if (previous && JSON.stringify(previous) !== JSON.stringify(v))
+        if (previous && !isDeepStrictEqual(previous, v))
           throw new Error("SMHI conflicting same-clock duplicates");
         usable.set(v["date"], v);
       }
