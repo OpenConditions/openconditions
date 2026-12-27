@@ -21,6 +21,7 @@ import {
 } from "./policy.js";
 import { lockReporterKey } from "./reporterLock.js";
 import {
+  type AttestationClaim,
   type AttestationVerifier,
   type OsmAuthVerifier,
   UNVERIFIED_ATTESTATION,
@@ -102,36 +103,32 @@ export async function enrollReporter(
 
   // Verification is advisory. On failure log only the sanitized error and
   // withhold the corresponding trust bump.
-  async function verifySignal(
-    verify: () => Promise<{ verified: boolean }>,
-    secret: string,
+  async function verifySignal<T extends AttestationClaim | string>(
+    signal: T | undefined,
+    verifier: { verify(value: T, ctx: { keyId: string }): Promise<{ verified: boolean }> },
     warning: string,
   ): Promise<boolean> {
+    if (signal === undefined) return false;
+    const secret = typeof signal === "string" ? signal : signal.blob;
     try {
-      return (await verify()).verified;
+      const result = await verifier.verify(signal, { keyId: thumbprint });
+      return result.verified === true;
     } catch (err) {
       deps.log.warn({ err: redactSecretFromError(err, secret), keyId: thumbprint }, warning);
       return false;
     }
   }
 
-  const { attestation, osmAuth } = proof;
-  const verifier = deps.attestationVerifier ?? UNVERIFIED_ATTESTATION;
-  const attestationVerified =
-    attestation !== undefined &&
-    (await verifySignal(
-      () => verifier.verify(attestation, { keyId: thumbprint }),
-      attestation.blob,
-      "attestation verifier threw; treating as unverified",
-    ));
-  const osmAuthVerifier = deps.osmAuthVerifier ?? UNVERIFIED_OSM_AUTH;
-  const osmAuthVerified =
-    osmAuth !== undefined &&
-    (await verifySignal(
-      () => osmAuthVerifier.verify(osmAuth, { keyId: thumbprint }),
-      osmAuth,
-      "osm auth verifier threw; treating as unverified",
-    ));
+  const attestationVerified = await verifySignal(
+    proof.attestation,
+    deps.attestationVerifier ?? UNVERIFIED_ATTESTATION,
+    "attestation verifier threw; treating as unverified",
+  );
+  const osmAuthVerified = await verifySignal(
+    proof.osmAuth,
+    deps.osmAuthVerifier ?? UNVERIFIED_OSM_AUTH,
+    "osm auth verifier threw; treating as unverified",
+  );
 
   // The advisory verifiers can take arbitrarily long. Only take the lock
   // once they finish, then read both sources of block status and issue the

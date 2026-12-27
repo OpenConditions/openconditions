@@ -122,6 +122,16 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+function assertEnvelopeHeader(envelope: SignedReport | SignedSubClaim, label: string): void {
+  if (envelope === null || typeof envelope !== "object") {
+    throw new TypeError(`${label} must be an object`);
+  }
+  const { alg } = envelope;
+  if (alg !== "ES256") {
+    throw new TypeError(`alg must be exactly "ES256", got "${String(alg)}"`);
+  }
+}
+
 /** Check the envelope, then validate the exact body bytes before decoding the signature. */
 export async function verifyEnvelope(
   envelope: SignedReport | SignedSubClaim,
@@ -130,12 +140,7 @@ export async function verifyEnvelope(
   bodyBytes: () => Uint8Array<ArrayBuffer>,
 ): Promise<VerifyResult> {
   try {
-    if (envelope === null || typeof envelope !== "object") {
-      return { ok: false, error: `${label} must be an object` };
-    }
-    if (envelope.alg !== "ES256") {
-      return { ok: false, error: `alg must be exactly "ES256", got "${String(envelope.alg)}"` };
-    }
+    assertEnvelopeHeader(envelope, label);
     const keyId = envelope.keyId;
     const resolved = await resolveVerificationJwk(keyId, envelope.pubJwk, knownJwk);
     if ("error" in resolved) {
