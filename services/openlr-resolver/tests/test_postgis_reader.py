@@ -205,7 +205,7 @@ def test_postgis_reader_rejects_far_reference(pg_reader) -> None:
         match(reference, pg_reader, config=Config(search_radius=100))
 
 
-def test_proximity_uses_geography_indexes_without_changing_results(pg_reader) -> None:
+def test_proximity_uses_geography_indexes_without_changing_results(pg_reader, monkeypatch) -> None:
     # A nontrivial graph lets the planner choose the access path naturally.
     # Roll back the synthetic rows so the shared known-road fixture stays intact.
     with pg_reader._pool.connection() as conn:
@@ -223,25 +223,44 @@ def test_proximity_uses_geography_indexes_without_changing_results(pg_reader) ->
                     ST_MakeLine(geom,ST_Translate(geom,0.0005,0))
                 FROM openlr.osm_nodes WHERE node_id > 100000
             """)
-            for table, ident in [("osm_nodes", "node_id"), ("osm_lines", "line_id")]:
+
+            # Use this transaction so the real reader queries see the synthetic graph.
+            statements = []
+
+            def query_in_transaction(sql, params=()):
+                statements.append((sql, params))
+                return conn.execute(sql, params).fetchall()
+
+            monkeypatch.setattr(pg_reader, "query", query_in_transaction)
+            for table, ident, find in [
+                ("osm_nodes", "node_id", pg_reader.find_nodes_close_to),
+                ("osm_lines", "line_id", pg_reader.find_lines_close_to),
+            ]:
                 conn.execute(f"ANALYZE openlr.{table}")
                 query = (
                     f"SELECT {ident} FROM openlr.{table} WHERE "
                     "ST_DWithin(geom::geography, "
                     "ST_SetSRID(ST_MakePoint(8.1,50.05),4326)::geography,100)"
                 )
-                plan = conn.execute("EXPLAIN (FORMAT JSON) " + query).fetchone()[0][0]
+                statements.clear()
+                found = {(getattr(item, ident),) for item in find(Coordinates(8.1, 50.05), 100)}
+                [(sql, params)] = statements
+                assert params == (8.1, 50.05, 100)
 
                 def indexes(node):
                     yield node.get("Index Name")
                     for child in node.get("Plans", []):
                         yield from indexes(child)
 
-                assert f"{table}_geography_idx" in set(indexes(plan["Plan"]))
-                indexed = set(conn.execute(query).fetchall())
-                assert indexed
+                for statement, bindings in [(query, ()), (sql, params)]:
+                    plan = conn.execute("EXPLAIN (FORMAT JSON) " + statement, bindings).fetchone()[0][0]
+                    assert f"{table}_geography_idx" in set(indexes(plan["Plan"]))
+                # Keep the independent literal query as an oracle for bindings and results.
+                assert found
+                assert found == set(conn.execute(query).fetchall())
                 conn.execute("SET LOCAL enable_indexscan = off")
                 conn.execute("SET LOCAL enable_bitmapscan = off")
-                assert set(conn.execute(query).fetchall()) == indexed
+                assert set(conn.execute(query).fetchall()) == found
+                assert set(conn.execute(sql, params).fetchall()) == found
                 conn.execute("SET LOCAL enable_indexscan = on")
                 conn.execute("SET LOCAL enable_bitmapscan = on")

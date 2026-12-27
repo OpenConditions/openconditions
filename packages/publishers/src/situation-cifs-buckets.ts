@@ -1,6 +1,7 @@
 import type { DirectionRef, Effect, Validity } from "@openconditions/model";
 import type { ProjectionDiagnostics } from "./export-diagnostics.js";
 import { omittedPath, type ProjectionEffect, projectionStateAt } from "./export-validity.js";
+import { ROAD_CLOSURE_SCOPES } from "./road-management.js";
 import { effectiveWindowsOverlap } from "./situation-cifs-schedule.js";
 import {
   type CifsIncident,
@@ -14,9 +15,6 @@ import {
   hasOwnPlace,
   validityKey,
 } from "./situation-cifs-types.js";
-
-/** Closure scopes representing motor-vehicle road closures representable as CIFS ROAD_CLOSED. */
-const ROAD_CLOSURE_SCOPES = new Set(["road", "carriageway", "ramp", "bridge", "tunnel"]);
 
 /** Action statuses that are not confirmed and must never be exported even when scheduled. */
 const UNCONFIRMED_SCHEDULED_ACTIONS = new Set(["rejected", "requested"]);
@@ -249,7 +247,8 @@ export function findConflictingLaneBuckets(laneClaims: readonly LaneWindowClaim[
     if (a === undefined) continue;
     for (let j = i + 1; j < laneClaims.length; j++) {
       const b = laneClaims[j];
-      if (b === undefined || a.signature === b.signature) continue;
+      if (b === undefined || a.bucketIndex === b.bucketIndex || a.signature === b.signature)
+        continue;
       if (
         a.polyline === b.polyline &&
         a.direction === b.direction &&

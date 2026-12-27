@@ -45,7 +45,7 @@ export function parseWebtrisFlow(
   _ctx: FlowContext,
 ): FlowParse {
   const payload = parseJson(input) as { Rows?: unknown } | undefined;
-  if (!Array.isArray(payload?.Rows)) return { readings: [] };
+  if (!Array.isArray(payload?.Rows)) return { readings: [], failed: true };
 
   const latest = new Map<
     string,

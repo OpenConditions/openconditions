@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Hashable, Iterable
+from threading import Lock
 
 from openlr import FOW as OpenlrFOW
 from openlr import FRC as OpenlrFRC
@@ -217,16 +218,18 @@ class PostgisMapReader(MapReader):
 
 
 _pool: ConnectionPool | None = None
+_pool_lock = Lock()
 
 
 def _get_pool() -> ConnectionPool:
     global _pool
-    if _pool is None:
-        url = os.environ.get("DATABASE_URL")
-        if not url:
-            raise RuntimeError("DATABASE_URL environment variable is required")
-        _pool = ConnectionPool(url, min_size=1, max_size=5, open=True)
-    return _pool
+    with _pool_lock:
+        if _pool is None:
+            url = os.environ.get("DATABASE_URL")
+            if not url:
+                raise RuntimeError("DATABASE_URL environment variable is required")
+            _pool = ConnectionPool(url, min_size=1, max_size=5, open=True)
+        return _pool
 
 
 def close_pool() -> None:
@@ -236,9 +239,10 @@ def close_pool() -> None:
     released cleanly when the process exits.
     """
     global _pool
-    if _pool is not None:
-        _pool.close()
-        _pool = None
+    with _pool_lock:
+        if _pool is not None:
+            _pool.close()
+            _pool = None
 
 
 def get_reader() -> PostgisMapReader:

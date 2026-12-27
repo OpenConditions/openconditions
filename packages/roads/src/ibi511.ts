@@ -70,7 +70,9 @@ function decodePolyline(encoded: string): [number, number][] {
     let shift = 0;
     let b: number;
     do {
+      if (index >= encoded.length || shift >= 30) return [];
       b = encoded.charCodeAt(index++) - 63;
+      if (b < 0 || b > 63) return [];
       result |= (b & 0x1f) << shift;
       shift += 5;
     } while (b >= 0x20);
@@ -78,11 +80,14 @@ function decodePolyline(encoded: string): [number, number][] {
     result = 0;
     shift = 0;
     do {
+      if (index >= encoded.length || shift >= 30) return [];
       b = encoded.charCodeAt(index++) - 63;
+      if (b < 0 || b > 63) return [];
       result |= (b & 0x1f) << shift;
       shift += 5;
     } while (b >= 0x20);
     lng += result & 1 ? ~(result >> 1) : result >> 1;
+    if (Math.abs(lat) > 90e5 || Math.abs(lng) > 180e5) return [];
     coords.push([lng / 1e5, lat / 1e5]);
   }
   return coords;

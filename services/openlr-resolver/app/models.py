@@ -11,20 +11,20 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, FiniteFloat
 
 
 class LrpPoint(BaseModel):
     """A single Location Reference Point from a decoded OpenLR line location."""
 
     sequenceNumber: int
-    longitude: float
-    latitude: float
+    longitude: FiniteFloat
+    latitude: FiniteFloat
     frc: int = Field(ge=0, le=7)
     fow: int = Field(ge=0, le=7)
     lfrcnp: int | None = Field(default=None, ge=0, le=7)
-    bearing: float
-    distanceToNext: float
+    bearing: FiniteFloat
+    distanceToNext: FiniteFloat
     isLast: bool
 
 
@@ -33,8 +33,8 @@ class OpenLrLocation(BaseModel):
 
     type: Literal["line"] = "line"
     points: list[LrpPoint] = Field(min_length=2)
-    positiveOffset: float = 0.0
-    negativeOffset: float = 0.0
+    positiveOffset: FiniteFloat = 0.0
+    negativeOffset: FiniteFloat = 0.0
 
 
 class ResolveRequest(BaseModel):

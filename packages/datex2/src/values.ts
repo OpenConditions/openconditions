@@ -8,6 +8,7 @@ import {
   xmlNodeToArray,
   xmlText,
 } from "./xml.js";
+import { localKey } from "./xml-leaves.js";
 
 /**
  * Value decoders shared by every DATEX II publication.
@@ -17,16 +18,6 @@ import {
  * `local*` readers match an element or attribute by its local name, trying the
  * exact name first, so they read either form.
  */
-
-function localKey(node: XmlObject, name: string, prefix = ""): string | undefined {
-  if (`${prefix}${name}` in node) return `${prefix}${name}`;
-  for (const key of Object.keys(node)) {
-    if (!key.startsWith(prefix)) continue;
-    if (prefix === "" && key.startsWith("@_")) continue;
-    if (stripXmlNamespace(key.slice(prefix.length)) === name) return key;
-  }
-  return undefined;
-}
 
 /** The single child element with this local name, when it is an element. */
 export function localChild(node: unknown, name: string): XmlObject | undefined {
@@ -130,7 +121,9 @@ export function multilingual(node: unknown): { lang: string; value: string }[] {
   const out: { lang: string; value: string }[] = [];
   const values = localChild(node, "values");
   if (values) {
-    for (const v of localChildren(values, "value")) {
+    const key = localKey(values, "value");
+    if (key === undefined) return out;
+    for (const v of xmlNodeToArray(values[key])) {
       const value = xmlText(v)?.trim();
       if (!value) continue;
       const lang = localAttribute(v, "lang")?.trim();
@@ -246,8 +239,8 @@ export function displayCoordinates(
     }
     if (!isXmlObject(n)) return;
 
-    const lat = Number(getXmlChildText(n, "latitude"));
-    const lon = Number(getXmlChildText(n, "longitude"));
+    const lat = Number(getXmlChildText(n, "latitude")?.trim() || undefined);
+    const lon = Number(getXmlChildText(n, "longitude")?.trim() || undefined);
     if (Number.isFinite(lat) && Number.isFinite(lon)) {
       const p = reproject ? reproject([lon, lat]) : ([lon, lat] as [number, number]);
       const key = `${p[0]},${p[1]}`;

@@ -370,7 +370,7 @@ export function digitrafficRestrictionDetails(
         if (hasQuantity) recordSkipped(src.id, "unknown_value");
         issues.push({
           code: hasQuantity ? "unsupported_unit" : "invalid_value",
-          factId,
+          factId: null,
           sourcePath,
           sourceTokens: {
             type: rawType,

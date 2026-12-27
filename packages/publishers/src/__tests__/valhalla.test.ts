@@ -51,6 +51,42 @@ describe("segmentConditionsToExclusions", () => {
     ).toBeGreaterThan(0);
   });
 
+  it("requires both full directions on the same way, even with both labels in the evidence", () => {
+    const other = fullWay.map((s) => ({ ...s, wayId: 11, segmentId: `11:${s.dir}` }));
+    const mixed = segmentRow({ segments: [fullWay[0]!, other[1]!] });
+    const { conditions } = segmentConditionsToJson([mixed], at, { resolverVersion: "2.0.0" });
+    expect(conditions[0]).toMatchObject({
+      routing_evidence: { direction_mode: "both" },
+      binding: { direction_mode: "single" },
+    });
+    expect(exclusions([mixed])).toEqual({
+      exclude_locations: [],
+      exclude_polygons: [],
+      speed_caps: [],
+    });
+    expect(
+      exclusions([segmentRow({ segments: [...fullWay, ...other] })]).exclude_locations.length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("rejects invalid spacing before sampling", () => {
+    for (const maxSpacingMeters of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
+      expect(() => segmentConditionsToExclusions([], { maxSpacingMeters })).toThrow(RangeError);
+  });
+
+  it("bounds tiny spacing before allocating even with a small output cap", () => {
+    const { conditions } = segmentConditionsToJson([segmentRow({ segments: fullWay })], at, {
+      resolverVersion: "2.0.0",
+    });
+    expect(() =>
+      segmentConditionsToExclusions(conditions, {
+        activeAt: at,
+        maxSpacingMeters: Number.MIN_VALUE,
+        maxPointsPerClosure: 2,
+      }),
+    ).toThrow(RangeError);
+  });
+
   it("bounds caller-supplied malformed evidence in the built Valhalla adapter", () => {
     const projected = segmentConditionsToJson([segmentRow({ segments: fullWay })], at, {
       resolverVersion: "2.0.0",

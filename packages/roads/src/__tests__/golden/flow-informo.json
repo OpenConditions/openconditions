@@ -385,6 +385,7 @@
       "class": "situation",
       "kind": "congestion",
       "type": "congestion",
+      "subtype": "stationary",
       "planned": false,
       "certainty": "unknown",
       "severity": {
@@ -399,7 +400,7 @@
       "details": {
         "kind": "congestion",
         "v": 1,
-        "los": "unknown",
+        "los": "stationary",
         "derivedFrom": {
           "class": "feature",
           "id": "oc:feature:es-madrid-flow:9841"
@@ -409,7 +410,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "57a534b14fd6bb336970c106ad30b0bbdf9980d6eee5868ef4da548b75b9ee30"
+      "contentHash": "753472bf0b53df9abace0cdecf88c6f7348b797dc452c0285b1faee6895f7b2f"
     }
   ]
 }

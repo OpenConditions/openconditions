@@ -94,7 +94,7 @@ function kernelPeriod(
   s: LocalSchedule,
   timeZone: string,
   overall: { start?: number; end?: number },
-): { schedule?: Schedule; exact: boolean } {
+): { schedule?: Schedule; exact: boolean; subsecondBound?: true } {
   const start = instantOf(s.startDate, timeZone);
   const end = instantOf(s.endDate, timeZone);
   if (start === null || end === null) return { exact: false };
@@ -103,6 +103,9 @@ function kernelPeriod(
     const from = start ?? overall.start;
     const to = end ?? overall.end;
     if (from === undefined || (to !== undefined && to <= from)) return { exact: false };
+    // No positive whole-second duration fits a shorter interval. Rounding
+    // down would emit a bare P and rounding up would extend the closure.
+    if (to !== undefined && to - from < 1000) return { exact: false, subsecondBound: true };
     const day = localDateInZone(new Date(from), timeZone);
     const time = localTimeInZone(new Date(from), timeZone);
     return to === undefined
@@ -158,7 +161,7 @@ export function zonedPeriods(
   schedules: LocalSchedule[] | undefined,
   timeZone: string | null,
   overall: { start?: string | undefined; end?: string | undefined },
-): { schedules?: Schedule[]; inexact: boolean } {
+): { schedules?: Schedule[]; inexact: boolean; subsecondBound?: boolean } {
   if (!schedules || schedules.length === 0 || !timeZone) return { inexact: false };
   const bounds = {
     start: instantOf(overall.start, timeZone) ?? undefined,
@@ -169,5 +172,6 @@ export function zonedPeriods(
   return {
     ...(out.length > 0 ? { schedules: out } : {}),
     inexact: read.some((r) => !r.exact),
+    subsecondBound: read.some((r) => r.subsecondBound),
   };
 }

@@ -85,7 +85,7 @@ export function situationParserOf(format: string): SituationParser {
  */
 const SNAPSHOT_REPORTERS: Record<
   string,
-  (input: Buffer, src: SourceDescriptor) => RoadSnapshotReport
+  (input: Buffer, src: SourceDescriptor, opts: { fetchedAt?: string }) => RoadSnapshotReport
 > = {
   digitraffic: parseDigitrafficSnapshot,
   datex2: parseDatexSnapshot,
@@ -139,7 +139,7 @@ export function parseEvents(
     out.situations = situationDrafts(events, { source, ...at });
     return out;
   }
-  const reports = buffers.map((b) => reporter(b, source));
+  const reports = buffers.map((b) => reporter(b, source, at));
   const reconciled = reconcileRoadSnapshots(reports);
   // Reconciliation orders by id; the assembler reads document order (a
   // group's first record leads it), so the selected events go back to it.

@@ -1,7 +1,9 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROADS_SITUATION_KINDS } from "@openconditions/model-roads";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as binder from "../bind-event.js";
 import { type CorpusMetrics, evaluateCorpus, loadCorpus } from "./corpus-runner.js";
 
 const DIR = join(import.meta.dirname, "corpus");
@@ -13,6 +15,38 @@ const { metrics, perCase } = evaluateCorpus(cases);
 const knownResolverBug = new Map(cases.map((c) => [c.id, c.expected.knownResolverBug]));
 
 describe("binding corpus", () => {
+  it("ignores unrelated directories but fails if a case loses its expectation", () => {
+    const root = mkdtempSync(join(tmpdir(), "roads-corpus-"));
+    try {
+      const dir = join(root, "incomplete");
+      mkdirSync(dir);
+      expect(loadCorpus(root)).toEqual([]);
+      writeFileSync(join(dir, "event.json"), "{}");
+      writeFileSync(join(dir, "spine.json"), "{}");
+      expect(() => loadCorpus(root)).toThrow(/incomplete.*expected\.json/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects non-finite and missing fractions on segments with expected bounds", () => {
+    const sample = cases.find((c) => c.id === "b14-backnang-short")!;
+    const result = binder.bindEvent(sample.input, sample.spine);
+    const segment = result.segments.find((s) => s.segmentId === "221258507:f")!;
+    segment.startFraction = Number.NaN;
+    Reflect.deleteProperty(segment, "endFraction");
+    const bind = vi.spyOn(binder, "bindEvent").mockReturnValueOnce(result);
+    try {
+      const [evaluated] = evaluateCorpus([sample]).perCase;
+      expect(evaluated!.problems).toEqual([
+        expect.stringContaining("221258507:f start"),
+        expect.stringContaining("221258507:f end"),
+      ]);
+    } finally {
+      bind.mockRestore();
+    }
+  });
+
   it("has the minimum number of cases", () => {
     expect(cases.length).toBeGreaterThanOrEqual(25);
   });

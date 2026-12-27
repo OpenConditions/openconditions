@@ -69,6 +69,17 @@ function crosses(a: Position, b: Position): boolean {
   return Math.abs(coord(b, 0) - coord(a, 0)) > 180 && !(onAntimeridian(a) && onAntimeridian(b));
 }
 
+/** Preserve the usual interpolation unless opposite finite heights overflow the difference. */
+function cutPosition(a: Position, b: Position, edge: number, t: number): Position {
+  const at = (i: number) => {
+    const start = coord(a, i);
+    const end = coord(b, i);
+    const delta = end - start;
+    return Number.isFinite(delta) ? start + t * delta : (1 - t) * start + t * end;
+  };
+  return a.length > 2 && b.length > 2 ? [edge, at(1), at(2)] : [edge, at(1)];
+}
+
 /**
  * Where the edge from `a` to `b`, which crosses the antimeridian, meets it:
  * the point at longitude `edge` (180 or -180, on `a`'s side), interpolated
@@ -79,8 +90,7 @@ function crossing(a: Position, b: Position, edge: number): Position {
   const ax = coord(a, 0);
   const bx = coord(b, 0) + (edge > 0 ? 360 : -360);
   const t = (edge - ax) / (bx - ax);
-  const at = (i: number) => coord(a, i) + t * (coord(b, i) - coord(a, i));
-  return a.length > 2 && b.length > 2 ? [edge, at(1), at(2)] : [edge, at(1)];
+  return cutPosition(a, b, edge, t);
 }
 
 /** A line cut at each antimeridian crossing; the line itself when it crosses none. */
@@ -177,8 +187,7 @@ function clip(ring: readonly Vertex[], west: boolean): Vertex[] {
   const inside = (v: Vertex) => (west ? v.x <= 180 : v.x >= 180);
   const cut = (a: Vertex, b: Vertex): Vertex => {
     const t = (180 - a.x) / (b.x - a.x);
-    const at = (i: number) => coord(a.p, i) + t * (coord(b.p, i) - coord(a.p, i));
-    const p = a.p.length > 2 && b.p.length > 2 ? [180, at(1), at(2)] : [180, at(1)];
+    const p = cutPosition(a.p, b.p, 180, t);
     return { x: 180, k: 0, p };
   };
   const out: Vertex[] = [];

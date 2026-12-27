@@ -206,54 +206,34 @@ function relatedSituationsOf(sit: XmlObject): string[] {
   });
 }
 
-export function listSituationRecords(doc: XmlObject): SituationRecord[] {
+/** An empty publication returns an empty list. No recognizable publication returns undefined. */
+export function listSituationRecords(doc: XmlObject): SituationRecord[] | undefined {
+  const publications = datexPublications(doc).filter(({ type, body }) => {
+    // National Highways uses a D2Payload root with feedType instead of xsi:type.
+    const declared =
+      type && type !== "payloadPublication" ? type : getXmlChildText(body, "feedType");
+    return declared
+      ? declared === "SituationPublication" || declared === "situationPublication"
+      : Object.hasOwn(body, "situation");
+  });
+  if (publications.length > 0) {
+    return publications.flatMap(({ body, publicationTime }) => recordsOf(body, publicationTime));
+  }
+  // An empty, class-named XML element parses as the empty string.
   const root = datexRoot(doc);
-  let publication: XmlObject | undefined = datexPublications(doc)[0]?.body;
+  if (root["situationPublication"] === "" || root["SituationPublication"] === "") return [];
+  return undefined;
+}
 
-  if (!publication) {
-    for (const [key, value] of Object.entries(root)) {
-      if (key.startsWith("@_")) continue;
-      const stripped = stripXmlNamespace(key);
-      if (
-        stripped.endsWith("Publication") ||
-        stripped === "payload" ||
-        stripped === "payloadPublication"
-      ) {
-        const candidate = xmlNodeToArray(value).find(isXmlObject);
-        if (candidate && ("situation" in candidate || "publicationTime" in candidate)) {
-          publication = candidate;
-          break;
-        }
-      }
-    }
-  }
-
-  // National Highways (England) and similar emit the publication AS the document
-  // root (e.g. <D2Payload> carrying <feedType>SituationPublication</feedType>)
-  // with <situation> children directly inside it — no nested payload /
-  // ...Publication wrapper for the loops above to match. As a last resort, accept
-  // any root child object that directly holds situations.
-  if (!publication) {
-    for (const [key, value] of Object.entries(root)) {
-      if (key.startsWith("@_")) continue;
-      const candidate = xmlNodeToArray(value).find(isXmlObject);
-      if (candidate && "situation" in candidate) {
-        publication = candidate;
-        break;
-      }
-    }
-  }
-
-  if (!publication) return [];
-
-  const publicationTime = getXmlChildText(publication, "publicationTime");
+function recordsOf(publication: XmlObject, publicationTime?: string): SituationRecord[] {
   const situations = getXmlChildren(publication, "situation");
   return situations.flatMap((sit) => {
     const sitSeverity = text(sit["overallSeverity"]) ?? "";
     const situationId = situationIdOf(sit);
     const relatedSituations = relatedSituationsOf(sit);
-    return getXmlChildren(sit, "situationRecord").map((rec) => ({
-      rec,
+    // An empty record is still an input. Let the identity check report it.
+    return xmlNodeToArray(sit["situationRecord"]).map((rec) => ({
+      rec: isXmlObject(rec) ? rec : {},
       situationSeverity: sitSeverity,
       publicationTime,
       ...(situationId ? { situationId } : {}),

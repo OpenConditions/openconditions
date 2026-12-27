@@ -77,7 +77,12 @@ describe("decodeOpenLrBinary", () => {
     expect(loc.negativeOffset).toBe(101);
   });
 
-  it("throws on invalid base64 input", () => {
-    expect(() => decodeOpenLrBinary("not-valid-openlr")).toThrow();
+  it("rejects malformed OpenLR bytes even with a valid base64 encoding", () => {
+    expect(() => decodeOpenLrBinary("not+valid+openlr")).toThrow(/Const value mismatch/);
+  });
+
+  it("keeps the permissive base64 alphabet handling for otherwise valid bytes", () => {
+    const decorated = AMSTERDAM_LINE.replace("CwNh", "CwNh!");
+    expect(decodeOpenLrBinary(decorated)).toEqual(decodeOpenLrBinary(AMSTERDAM_LINE));
   });
 });

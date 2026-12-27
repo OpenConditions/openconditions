@@ -33,6 +33,21 @@ describe("parseDatexParkingTable", () => {
     },
   );
 
+  test.each([
+    ["1", true],
+    ["0", false],
+    ["maybe", undefined],
+  ] as const)("reads freeOfCharge=%s and an unknown opening schedule", (raw, expected) => {
+    const doc = parseXmlDocument(`<d2LogicalModel><payloadPublication><parkingTable>
+      <parkingRecord id="P"><tariffsAndPayment><freeOfCharge>${raw}</freeOfCharge></tariffsAndPayment>
+      <openingTimes><openingTimesUnknown>1</openingTimesUnknown>
+        <validity><validityTimeSpecification><overallStartTime>2026-10-01T10:00:00Z</overallStartTime></validityTimeSpecification></validity>
+      </openingTimes></parkingRecord></parkingTable></payloadPublication></d2LogicalModel>`);
+    const [record] = parseDatexParkingTable(doc);
+    expect(record!.freeOfCharge).toBe(expected);
+    expect(record!.openingTimes).toBeUndefined();
+  });
+
   test("a v2 parking table yields records with groups, facilities and tariffs", () => {
     const records = parseDatexParkingTable(parseXmlDocument(fixture("ndw-truck-table.xml")));
     expect(records.map((r) => r.id)).toEqual(["NL-12_421", "NL-12_8"]);
@@ -299,11 +314,23 @@ describe("parseDatexParkingStatus", () => {
           <prk:operatingPatternStatus><prk:operationStatus>inOperation</prk:operationStatus></prk:operatingPatternStatus>
           <prk:status>spacesAvailable</prk:status>
         </prk:parkingStatusInformation>
+        <prk:parkingStatusInformation xsi:type="prk:PlaceStatus">
+          <fac:reference id="S1"/>
+          <fac:lastUpdated>2026-10-01T09:00:00Z</fac:lastUpdated>
+          <fac:openingStatus>open</fac:openingStatus>
+          <prk:occupancy>
+            <prk:numberOfSpacesOverride>100</prk:numberOfSpacesOverride>
+            <prk:numberOfVacantSpaces>0</prk:numberOfVacantSpaces>
+            <prk:occupancyTrend>decreasing</prk:occupancyTrend>
+          </prk:occupancy>
+          <prk:status>full</prk:status>
+        </prk:parkingStatusInformation>
       </d2:payload>`;
     expect(parseDatexParkingStatus(parseXmlDocument(xml))).toEqual([
       {
         recordId: "S1",
         at: "2026-10-01T08:00:00Z",
+        capacity: 100,
         vacant: 40,
         occupied: 60,
         occupancyPct: 60,
@@ -311,6 +338,7 @@ describe("parseDatexParkingStatus", () => {
           "openingStatus:open",
           "operationStatus:inOperation",
           "placeStatus:spacesAvailable",
+          "placeStatus:full",
         ],
         trendCode: "parkingOccupancyTrend:increasing",
         groups: [],

@@ -317,6 +317,7 @@
       "class": "situation",
       "kind": "congestion",
       "type": "congestion",
+      "subtype": "queuing",
       "planned": false,
       "certainty": "unknown",
       "severity": {
@@ -331,7 +332,7 @@
       "details": {
         "kind": "congestion",
         "v": 1,
-        "los": "unknown",
+        "los": "queuing",
         "derivedFrom": {
           "class": "feature",
           "id": "oc:feature:us-oh-ohgo-flow:d1"
@@ -342,7 +343,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "86cc8328de158e67897a3c9d6fef933a1cac136f207b314402c5046cc2817b1a"
+      "contentHash": "1fc19ed7767211c4861c439ae1146af808f1900df8cf7b5fc953beee5709e203"
     }
   ]
 }

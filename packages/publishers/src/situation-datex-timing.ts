@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { scheduleTimezoneForGeometry } from "@openconditions/core";
 import {
   isoDurationToMs,
@@ -48,7 +49,7 @@ const MONTH_NAMES = [
 
 /** A local `HH:MM[:SS]` as an `xs:time`, else undefined. */
 function timeOfDay(value: string | undefined): string | undefined {
-  const m = value === undefined ? null : /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value);
+  const m = value === undefined ? null : /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(value);
   return m ? `${m[1]}:${m[2]}:${m[3] ?? "00"}` : undefined;
 }
 
@@ -59,6 +60,16 @@ function dayPeriodLength(start: string, end: string): string {
   if (length <= 0) length += 24 * 60;
   const [h, m] = [Math.floor(length / 60), length % 60];
   return `PT${h ? `${h}H` : ""}${m ? `${m}M` : ""}`;
+}
+
+/** Date.parse rolls some impossible dates into the next month. */
+function isCalendarDate(value: string): boolean {
+  const ms = Date.parse(`${value}T00:00:00Z`);
+  return (
+    Number.isFinite(ms) &&
+    !value.startsWith("0000-") &&
+    new Date(ms).toISOString().slice(0, 10) === value
+  );
 }
 
 /** The local date after `date`. */
@@ -76,13 +87,18 @@ const nextDay = (date: string) =>
 function periodOf(s: Schedule, zone: string | null, openEnded: boolean): DatexRec | undefined {
   if (
     s.scheduleTimezone !== zone ||
+    (s.startDate !== undefined && !isCalendarDate(s.startDate)) ||
+    (s.endDate !== undefined && !isCalendarDate(s.endDate)) ||
     s.repeatCount !== undefined ||
     s.byMonthDay !== undefined ||
     s.exceptDate !== undefined
   )
     return undefined;
-  const at = (date: string, time: string) =>
-    zonedWallClockToInstant(s.scheduleTimezone, `${date}T${time}`);
+  const at = (date: string, time: string) => {
+    const instant = zonedWallClockToInstant(s.scheduleTimezone, `${date}T${time}`);
+    if (!instant || instant.getUTCFullYear() < 1 || instant.getUTCFullYear() > 9999) return null;
+    return instant;
+  };
   const start = timeOfDay(s.startTime);
   if (s.repeatFrequency === undefined) {
     const length = isoDurationToMs(s.duration);
@@ -96,9 +112,11 @@ function periodOf(s: Schedule, zone: string | null, openEnded: boolean): DatexRe
       s.byMonth !== undefined
     )
       return undefined;
+    const until = new Date(from.getTime() + length);
+    if (!Number.isFinite(until.getTime()) || until.getUTCFullYear() > 9999) return undefined;
     return {
       "com:startOfPeriod": from.toISOString(),
-      "com:endOfPeriod": new Date(from.getTime() + length).toISOString(),
+      "com:endOfPeriod": until.toISOString(),
     };
   }
   // Days overlapping from a start, which the reader makes of a period that
@@ -165,6 +183,30 @@ function periodOf(s: Schedule, zone: string | null, openEnded: boolean): DatexRe
         }
       : {}),
   };
+}
+
+/** Compare a delay's timing with its record, including exceptions.
+ * A DATEX start-only period already covered by the overall start adds no
+ * restriction. The reader represents that period as overlapping 25-hour days. */
+export function sameDatexSchedule(a: Validity, b: Validity): boolean {
+  const periods = (v: Validity) => {
+    const list = v.periods ?? [];
+    const only = list[0];
+    if (v.start && !v.end && list.length === 1 && only?.duration === "PT25H") {
+      const period = periodOf(only, only.scheduleTimezone, true);
+      if (
+        period &&
+        Object.keys(period).length === 1 &&
+        Date.parse(String(period["com:startOfPeriod"])) <= Date.parse(v.start)
+      )
+        return [];
+    }
+    return list;
+  };
+  return (
+    isDeepStrictEqual(a.exceptions ?? [], b.exceptions ?? []) &&
+    (a.periods === b.periods || isDeepStrictEqual(periods(a), periods(b)))
+  );
 }
 
 /**

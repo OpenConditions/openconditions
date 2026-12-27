@@ -202,10 +202,8 @@ export function createSiteTableParser(): SiteTableParser {
     throw new Error("XML DOCTYPE/entity declarations are not allowed");
   });
 
-  parser.on("error", () => {
-    // Tolerate malformed input: keep what resolved so far, stop accumulating.
-    failed = true;
-  });
+  // Leave SAX errors unhandled so they abort the current write immediately.
+  // The write and close guards retain the sites completed before the error.
 
   const flushText = (): void => {
     if (textTarget == null || record == null) {

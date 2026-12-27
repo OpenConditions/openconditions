@@ -1,4 +1,5 @@
 import { productionRegistry } from "@openconditions/model-registry";
+import { XMLParser } from "fast-xml-parser";
 import { describe, expect, it } from "vitest";
 import type { ExportDiagnostic } from "../export-diagnostics.js";
 import { datexRecordsOf } from "../situation-datex.js";
@@ -224,11 +225,13 @@ it("keeps direction paths anchored to inherited canonical fields", () => {
     expect.objectContaining({ scope: "message", path: "/location/direction" }),
     expect.objectContaining({ scope: "message", path: "/location/direction", effectId: "closure" }),
   ]);
-  expect(
-    project(s, "datex")
-      .diagnostics.filter((d) => d.code === "direction_not_exported")
-      .every((d) => d.path === "/location/direction"),
-  ).toBe(true);
+  const directions = project(s, "datex").diagnostics.filter(
+    (d) => d.code === "direction_not_exported",
+  );
+  expect(directions.map(({ path, scope, effectId }) => [path, scope, effectId])).toEqual([
+    ["/location/direction", "field", "closure"],
+    ["/location/direction", "field", undefined],
+  ]);
 });
 it("distinguishes a withheld parent message from a surviving own-place effect", () => {
   const s = situation({
@@ -317,6 +320,32 @@ it.each(["traff", "datex"] as const)(
       }),
       format,
     );
+    const start = "2026-09-07T10:00:00Z";
+    if (typeof scheduled.output === "string") {
+      const parser = new XMLParser({
+        ignoreAttributes: false,
+        isArray: (name) => name === "message",
+      });
+      expect(parser.parse(scheduled.output).feed.message).toMatchObject([
+        { "@_id": "example" },
+        {
+          "@_id": "example#closure",
+          "@_start_time": start,
+          events: { event: { "@_type": "RESTRICTION_CLOSED" } },
+        },
+      ]);
+    } else {
+      expect(scheduled.output).toMatchObject([
+        { "@_id": "example" },
+        {
+          "@_id": "example#closure",
+          "sit:validity": {
+            "com:validityStatus": "planned",
+            "com:validityTimeSpecification": { "com:overallStartTime": start },
+          },
+        },
+      ]);
+    }
     expect(
       scheduled.diagnostics.some(
         (d) => d.code === "effect_ended" || d.code === "effect_time_unknown",

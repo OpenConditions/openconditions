@@ -39,28 +39,64 @@ beforeAll(async () => {
   for (const name of ["feed.json", "modot-v41.json", "quebec-v31.json", "cwz-pbs.json"]) {
     documents.push({ name, doc: JSON.parse(readFileSync(join(FIXTURES, name), "utf8")) });
   }
-  const all = new Map<string, string[]>();
-  for (const set of [WZDX_V31, WZDX_V40, WZDX_V41, WZDX_V42, ...Object.values(WZDX_EXAMPLES)]) {
+  const schemas: unknown[] = [];
+  for (const set of [WZDX_V31, WZDX_V40, WZDX_V41, WZDX_V42]) {
+    const pinned = await pinnedOrUnavailable(set);
+    if ("unavailable" in pinned) {
+      unavailable = pinned.unavailable;
+      return;
+    }
+    // WZDx points directly to enums in local definitions and in separate
+    // schemas (e.g. Direction.json). Resolve them within this version first.
+    const targets = new Map<string, string[]>();
+    const files = pinned.files.map(({ contents }) => {
+      const schema = JSON.parse(contents) as { $id: string };
+      for (const [pointer, values] of jsonSchemaEnums(schema)) {
+        targets.set(pointer === "#" ? schema.$id : schema.$id + pointer, values);
+      }
+      return { id: schema.$id, contents };
+    });
+    for (const { id, contents } of files) {
+      schemas.push(
+        JSON.parse(contents, (_key, value: unknown) => {
+          if (
+            value &&
+            typeof value === "object" &&
+            "$ref" in value &&
+            typeof value.$ref === "string"
+          ) {
+            const values = targets.get(new URL(value.$ref, id).href);
+            if (values) return { enum: values };
+          }
+          return value;
+        }),
+      );
+    }
+  }
+  // Each schema gets its own array index, so matching filenames and
+  // property paths in different versions cannot overwrite each other.
+  enums = enumsByProperty(jsonSchemaEnums(schemas));
+  for (const set of Object.values(WZDX_EXAMPLES)) {
     const pinned = await pinnedOrUnavailable(set);
     if ("unavailable" in pinned) {
       unavailable = pinned.unavailable;
       return;
     }
     for (const file of pinned.files) {
-      const json = JSON.parse(file.contents) as Record<string, unknown>;
-      if (Array.isArray(json["features"])) {
-        documents.push({ name: file.fileName, doc: json as { features: unknown[] } });
-      } else {
-        for (const [pointer, values] of jsonSchemaEnums(json)) {
-          all.set(`${file.fileName}${pointer}`, values);
-        }
-      }
+      documents.push({ name: file.fileName, doc: JSON.parse(file.contents) });
     }
   }
-  enums = enumsByProperty(all);
 }, 120_000);
 
 describe("WZDx parser over random feeds", () => {
+  it("offers inline, referenced and version-specific values for mutation", ({ skip }) => {
+    if (unavailable) skip(unavailable);
+    expect(enums.get("event_type")).toEqual(expect.arrayContaining(["work-zone", "restriction"]));
+    expect(enums.get("direction")).toContain("inner-loop");
+    expect(enums.get("vehicle_impact")).toContain("flagging");
+    expect(enums.get("type")).toEqual(expect.arrayContaining(["left-lane", "general"]));
+    expect(enums.get("definition")).toContain("humans-behind-barrier");
+  });
   it(
     "reads or counts every road event, and every draft seals",
     async ({ skip }) => {

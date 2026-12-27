@@ -292,8 +292,8 @@ describe("parseGeoJson — MTQ Québec fixture (EPSG:3857 reprojection)", () => 
     expect(ev).toBeDefined();
     // MTQ publishes zone-less local times, read here in the server's zone, so
     // assert the calendar day rather than an exact instant.
-    expect(ev!.validFrom).toMatch(/^2026-02-09T/);
-    expect(ev!.validTo).toMatch(/^2026-09-18T/);
+    expect(ev!.validFrom).toBe("2026-02-09T11:30:00.000Z");
+    expect(ev!.validTo).toBe("2026-09-18T21:30:00.000Z");
   });
 });
 

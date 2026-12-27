@@ -311,6 +311,7 @@
       "class": "situation",
       "kind": "congestion",
       "type": "congestion",
+      "subtype": "stationary",
       "planned": false,
       "certainty": "unknown",
       "severity": {
@@ -325,7 +326,7 @@
       "details": {
         "kind": "congestion",
         "v": 1,
-        "los": "unknown",
+        "los": "stationary",
         "derivedFrom": {
           "class": "feature",
           "id": "oc:feature:es-bcn-ajuntament-flow:2"
@@ -335,7 +336,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "09e27aeb5ca037e02f0fc0df92caf6be1f38f3e9f4b1984c5496acf15bc7602c"
+      "contentHash": "566aeadf05c3f13fba70e178dc3ed96046a6258276ea83326ea2dbe9c1c75fdc"
     }
   ]
 }

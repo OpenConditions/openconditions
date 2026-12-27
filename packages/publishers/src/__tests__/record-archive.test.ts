@@ -104,7 +104,7 @@ describe("the archive of model records", () => {
     expect(JSON.stringify(kept)).not.toContain(SECRET_KEY);
   });
 
-  it("withholds a source's extras unless the source federates them", () => {
+  it("withholds a source's extras unless the source federates them", async () => {
     const tokens = record({ extras: { situationRecordExtension: "x" } });
     const [plain] = publishedRecords("situation", [tokens], NOW);
     expect(plain).not.toHaveProperty("extras");
@@ -114,6 +114,18 @@ describe("the archive of model records", () => {
     expect(shared!["extras"]).toEqual({ situationRecordExtension: "x" });
     const buffer = recordArchiveBuffer("situation", [tokens], NOW);
     expect(new TextDecoder().decode(buffer)).not.toContain("situationRecordExtension");
+    const decoded = async (bytes: Uint8Array) => {
+      const rows = await parquetReadObjects({ file: new Uint8Array(bytes).buffer, utf8: true });
+      expect(rows).toHaveLength(1);
+      const stored = JSON.parse(rows[0]!["record"] as string);
+      expect(stored.id).toBe(tokens.id);
+      return stored;
+    };
+    expect(await decoded(buffer)).not.toHaveProperty("extras");
+    const federated = recordArchiveBuffer("situation", [tokens], NOW, {
+      federateExtras: (sourceId) => sourceId === "nl-ndw-events",
+    });
+    expect((await decoded(federated)).extras).toEqual({ situationRecordExtension: "x" });
   });
 
   it("writes one GeoParquet file per class, with its promoted columns and the record", async () => {

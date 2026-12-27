@@ -47,7 +47,10 @@ describe("parseDatexSiteTable", () => {
 
   it("shares one channel object per lane/class/period combination", () => {
     const a = parseDatexSiteTable(fixture(TABLE)).get("PZH01_MST_0065_00")!.channels!;
+    expect(a.get("7")?.lane).toBe(1);
+    expect(a.get("8")?.lane).toBe(2);
     expect(a.get("7")).toBe(a.get("9"));
+    expect(a.get("7")).not.toBe(a.get("8"));
   });
 });
 

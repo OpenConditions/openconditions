@@ -80,7 +80,12 @@ describe("dedupeRoadEvents", () => {
   it("still merges genuine duplicates with near-identical headlines", () => {
     const headline = "Daily construction on HWY 17 eastbound between Terrace and Schreiber";
     const a = makeRoadEvent({ lng: 4.9, lat: 52.3, type: "roadworks", headline });
-    const b = makeRoadEvent({ lng: 4.9, lat: 52.3, type: "roadworks", headline });
+    const b = makeRoadEvent({
+      lng: 4.9,
+      lat: 52.3,
+      type: "roadworks",
+      headline: "Daily construction work on HWY 17 eastbound between Terrace and Schreiber",
+    });
 
     const result = dedupeRoadEvents([a, b]);
     expect(result).toHaveLength(1);

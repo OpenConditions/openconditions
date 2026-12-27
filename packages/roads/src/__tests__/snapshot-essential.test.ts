@@ -92,11 +92,14 @@ describe("complete snapshot essential fields (synthetic mutations of reviewed ca
       .replace('version="133"', 'version="134"')
       .replace(/<sit:locationReference\b[\s\S]*?<\/sit:locationReference>/g, "");
     const xml = ndw.replace(record, record + newer);
-    expect(
-      parseDatexSituations(xml, source).some((event) =>
-        event.id.endsWith("RWS01_M1080891_NARROW_LANES_D2_WWA"),
-      ),
-    ).toBe(false);
+    const ids = parseDatexSituations(xml, source).map((event) => event.id);
+    expect(ids.sort()).toEqual([
+      "nl-ndw-events:NDW08_2e188db4-9bff-492d-bf28-90e17bffac8c",
+      "nl-ndw-events:NLRWS_0005382945_1",
+      "nl-ndw-events:NLRWS_0005406494_1",
+      "nl-ndw-events:RWS01_M1080891_DISPLACEMENT_D2_WWA",
+      "nl-ndw-events:RWS01_M1080891_EMERGENCY_SERVICES_D2_WWA",
+    ]);
   });
 
   it.each(["versionTime", "dataUpdatedTime", "releaseTime"])(

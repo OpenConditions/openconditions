@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DirectionRef, Effect, Validity } from "@openconditions/model";
 import type { CifsType, CifsXsdSubtype } from "@openconditions/model-roads";
-import { xmlChars } from "./xml.js";
+import { xmlChars, xmlIdPart } from "./xml.js";
 
 export type CifsRec = Record<string, unknown>;
 
@@ -100,13 +100,7 @@ export function cleanText(value: unknown): string | undefined {
  * normalization (`\t`, `\n`, `\r` → space) cannot collapse distinct IDs.
  */
 export function encodeIdPart(value: string): string {
-  return xmlChars(value)
-    .trim()
-    .replace(/%/g, "%25")
-    .replace(/#/g, "%23")
-    .replace(/\t/g, "%09")
-    .replace(/\n/g, "%0A")
-    .replace(/\r/g, "%0D");
+  return xmlIdPart(xmlChars(value).trim());
 }
 
 export const firstText = (value: unknown): string | undefined =>

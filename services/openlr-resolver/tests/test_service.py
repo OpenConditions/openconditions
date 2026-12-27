@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, BrokenBarrierError
 
 import pytest
 from fastapi.testclient import TestClient
@@ -19,6 +21,7 @@ from openlr import Coordinates
 from openlr_dereferencer.maps.wgs84 import bearing as wgs_bearing
 from openlr_dereferencer.maps.wgs84 import distance
 
+from app.maps import postgis
 from app.service import app
 from tests.conftest import NODE_A, NODE_B, NODE_C
 
@@ -116,7 +119,8 @@ def test_resolve_requires_location_or_openlr(client: TestClient) -> None:
     assert res.status_code == 400
 
 
-def test_invalid_body_is_400_even_without_a_reader() -> None:
+@pytest.mark.parametrize("body", [{}, {"location": _ab_c_location(), "openlr": "invalid"}])
+def test_invalid_body_is_400_even_without_a_reader(body) -> None:
     # The reader provider raises (as it would with no DATABASE_URL); a malformed
     # body must still be rejected with 400 before the reader is consulted.
     def boom():
@@ -125,11 +129,72 @@ def test_invalid_body_is_400_even_without_a_reader() -> None:
     original = app.state.reader_provider
     app.state.reader_provider = boom
     try:
-        res = TestClient(app).post("/resolve", json={})
+        res = TestClient(app).post("/resolve", json=body)
     finally:
         app.state.reader_provider = original
 
     assert res.status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("distanceToNext", "NaN"),
+        ("distanceToNext", "Infinity"),
+        ("longitude", "NaN"),
+        ("latitude", "-Infinity"),
+        ("bearing", "Infinity"),
+        ("positiveOffset", "NaN"),
+        ("negativeOffset", "-Infinity"),
+    ],
+)
+def test_nonfinite_numbers_are_rejected_before_matching(client, field, value):
+    location = _ab_c_location()
+    target = location if field.endswith("Offset") else location["points"][0]
+    target[field] = value
+    res = client.post("/resolve", json={"location": location})
+    assert res.status_code == 422
+    assert res.json()["detail"][0]["loc"][-1] == field
+
+
+def test_concurrent_first_reads_share_one_pool_until_shutdown(monkeypatch):
+    opened = []
+    closed = []
+    start = Barrier(2)
+    constructing = Barrier(2)
+
+    class Pool:
+        def __init__(self, *args, **kwargs):
+            opened.append(self)
+            # If construction is serialized, the second worker cannot enter here.
+            try:
+                constructing.wait(timeout=0.25)
+            except BrokenBarrierError:
+                pass
+
+        def close(self):
+            closed.append(self)
+
+    def first_read():
+        start.wait(timeout=5)
+        return postgis.get_reader()
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
+    monkeypatch.setattr(postgis, "_pool", None)
+    monkeypatch.setattr(postgis, "ConnectionPool", Pool)
+    with TestClient(app) as service:
+        assert service.get("/health").status_code == 200
+        assert opened == []
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            futures = [workers.submit(first_read) for _ in range(2)]
+            first, second = (future.result(timeout=5) for future in futures)
+        assert first is not second
+        assert first._pool is second._pool
+        assert opened == [first._pool]
+        assert closed == []
+    assert closed == opened
+    postgis.close_pool()
+    assert closed == opened
 
 
 def _encode_ab_c_binary() -> str:

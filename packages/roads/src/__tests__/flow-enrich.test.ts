@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FlowBaseline, FlowOutput } from "../flow-output.js";
 import { enrichReadings } from "../parse.js";
-import { fixture, flowFeed, flows, readings } from "./flow-fixtures.js";
+import { fixture, flowFeed, flows, readings, value } from "./flow-fixtures.js";
 
 /**
  * Enrichment applies a stored free-flow baseline to the site speeds a feed
@@ -70,6 +70,7 @@ describe("enrichReadings", () => {
   it("leaves a reading whose level the source states untouched", () => {
     const bonn = flowFeed("de-nw-bonn-flow");
     const out = flows(bonn, fixture("flow/bonn.json"));
+    const before = structuredClone(out);
     const enriched = enrichReadings(
       bonn,
       out,
@@ -77,24 +78,26 @@ describe("enrichReadings", () => {
         ["feature:oc:feature:de-nw-bonn-flow:143", { freeFlowKph: 200, method: "derived" }],
       ]),
     );
-    expect(enriched).toEqual(out);
+    expect(enriched).toEqual(before);
   });
 
   it("leaves a reading that carries the feed's own free-flow speed untouched", () => {
     const ohgo = flowFeed("us-oh-ohgo-flow");
     const out = flows(ohgo, fixture("flow/ohgo.json"));
+    const before = structuredClone(out);
     const enriched = enrichReadings(
       ohgo,
       out,
       new Map([["feature:oc:feature:us-oh-ohgo-flow:d2", { freeFlowKph: 500, method: "derived" }]]),
     );
-    expect(enriched).toEqual(out);
+    expect(enriched).toEqual(before);
   });
 
   it("leaves the output untouched without a baseline or with a non-positive one", () => {
     const out = poll(30);
-    expect(enrich(out)).toEqual(out);
-    expect(enrich(out, { freeFlowKph: 0, method: "derived" })).toEqual(out);
+    const before = structuredClone(out);
+    expect(enrich(out)).toEqual(before);
+    expect(enrich(out, { freeFlowKph: 0, method: "derived" })).toEqual(before);
   });
 
   it("does not touch channel readings", () => {
@@ -112,6 +115,8 @@ describe("enrichReadings", () => {
         ],
       ]),
     );
+    expect(value(out, "nl-ndw-flow", "PZH01_MST_0065_00", "traffic.speed", "8")).toBe(64);
+    const before = structuredClone(out);
     const enriched = enrichReadings(
       ndw,
       out,
@@ -122,6 +127,6 @@ describe("enrichReadings", () => {
         ],
       ]),
     );
-    expect(enriched).toEqual(out);
+    expect(enriched).toEqual(before);
   });
 });

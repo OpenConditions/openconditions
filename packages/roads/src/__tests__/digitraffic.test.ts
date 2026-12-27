@@ -686,6 +686,36 @@ describe("parseDigitraffic — phase-less feature fallback", () => {
     expect(ev!.restrictions).toContainEqual({ type: "weight", value: 44, unit: "t" });
   });
 
+  it("ignores quantified speed and width features even when a phase gives neither limit", () => {
+    const fc = {
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [24, 60] },
+          properties: {
+            situationId: "phase-without-limits",
+            situationType: "TRAFFIC_ANNOUNCEMENT",
+            trafficAnnouncementType: "GENERAL",
+            announcements: [
+              {
+                title: "TA",
+                features: [
+                  { name: "Nopeusrajoitus", quantity: 40, unit: "km/h" },
+                  { name: "Ajoneuvon suurin sallittu leveys", quantity: 3.5, unit: "m" },
+                ],
+                roadWorkPhases: [{ workTypes: [{ type: "MAINTENANCE" }] }],
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const [ev] = parseDigitraffic(JSON.stringify(fc), DIGITRAFFIC_SOURCE);
+    expect(ev!.speedLimitKph).toBeUndefined();
+    expect(ev!.restrictions).toBeUndefined();
+  });
+
   it("does not derive feature-based restrictions when roadWorkPhases are present", () => {
     const events = parseDigitraffic(readFileSync(FIXTURE_PATH, "utf8"), DIGITRAFFIC_SOURCE);
     const rw = events.find((e) => e.id.includes("GUID50466272"));

@@ -221,12 +221,13 @@ describe("SEVAS canonical restriction semantics", () => {
     const registry = buildRegistry([kernelModule, roadsModule]);
     expect(out.records?.inputCount).toBe(14);
     expect(out.situationsComplete).toBe(true);
+    expect(out.situations).toHaveLength(13);
     for (const draft of out.situations) {
       expect(draft["freshness"]).toMatchObject({
         fetchedAt: "2026-11-27T00:00:00.000Z",
         expiresAt: "2026-11-29T00:00:00.000Z",
       });
-      expect(draft["sourceUpdatedAt"]).toBeUndefined();
+      expect(draft["provenance"]).not.toHaveProperty("sourceUpdatedAt");
       const sealed = sealRecord(registry, draft, {
         instanceId: "test.local",
         revision: 1,

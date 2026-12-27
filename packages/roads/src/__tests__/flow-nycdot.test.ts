@@ -37,9 +37,9 @@ describe("NYC DOT traffic speeds", () => {
     expect(out.situations).toEqual([]);
   });
 
-  it("drafts nothing for malformed input or a payload that is not an array", () => {
-    expect(flows(feed, "x")).toEqual(empty);
-    expect(flows(feed, JSON.stringify({ foo: "bar" }))).toEqual(empty);
+  it("refuses unreadable JSON or a payload that is not an array", () => {
+    expect(() => flows(feed, "x")).toThrow("hard parse failure");
+    expect(() => flows(feed, JSON.stringify({ foo: "bar" }))).toThrow("hard parse failure");
   });
 
   it("skips records with empty or missing speed", () => {

@@ -21,6 +21,7 @@ import {
   type RoadEventType,
 } from "./model.js";
 import { type CoarseType, coarseOf, coarseType } from "./situation/classes.js";
+import { entryOf } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
 
 /**
@@ -95,6 +96,12 @@ function passesFilter(props: Record<string, unknown>, mapping: GeoJsonMapping): 
   });
 }
 
+/** Only numeric fields and nonblank numeric strings can supply coordinates. */
+function coordinate(value: unknown): number {
+  if (typeof value === "number") return value;
+  return typeof value === "string" && value.trim() !== "" ? Number(value) : Number.NaN;
+}
+
 /**
  * A LineString from four WGS84 lon/lat properties, for feeds that publish a
  * segment's endpoints as columns rather than as geometry (Iceland's line layer
@@ -109,11 +116,23 @@ function synthesizeLine(
   const { startLonField, startLatField, endLonField, endLatField } = mapping;
   if (!startLonField || !startLatField || !endLonField || !endLatField) return undefined;
   const coords = [
-    [Number(get(props, startLonField)), Number(get(props, startLatField))],
-    [Number(get(props, endLonField)), Number(get(props, endLatField))],
+    [coordinate(get(props, startLonField)), coordinate(get(props, startLatField))],
+    [coordinate(get(props, endLonField)), coordinate(get(props, endLatField))],
   ];
   if (coords.some(([lon, lat]) => !Number.isFinite(lon) || !Number.isFinite(lat))) return undefined;
   return { type: "LineString", coordinates: coords };
+}
+
+type MappedType = NonNullable<GeoJsonMapping["typeMap"]>[string];
+
+/** When spellings collide, prefer the existing lowercase key, then the first listed. */
+function foldedTypes(mapping: GeoJsonMapping): Map<string, MappedType> {
+  const folded = new Map<string, MappedType>();
+  for (const [key, value] of Object.entries(mapping.typeMap ?? {})) {
+    const lower = key.toLowerCase();
+    if (key === lower || !folded.has(lower)) folded.set(lower, value);
+  }
+  return folded;
 }
 
 /**
@@ -125,10 +144,12 @@ function synthesizeLine(
 function resolveType(
   rawType: string | undefined,
   mapping: GeoJsonMapping,
+  folded: ReadonlyMap<string, MappedType>,
 ): CoarseType & { classification?: RoadClassification; unmapped?: true } {
-  const mapped = rawType
-    ? (mapping.typeMap?.[rawType] ?? mapping.typeMap?.[rawType.toLowerCase()])
-    : undefined;
+  const mapped =
+    rawType && mapping.typeMap
+      ? (entryOf(mapping.typeMap, rawType) ?? folded.get(rawType.toLowerCase()))
+      : undefined;
   if (mapped !== undefined && isRoadEventType(mapped)) return coarseType(mapped);
   const classification = mapped !== undefined ? registeredClassification(mapped) : undefined;
   if (classification !== undefined) return { ...coarseOf(classification), classification };
@@ -296,6 +317,7 @@ export function featuresToRoadEvents(
   format: "geojson" | "flatjson",
 ): RoadEvent[] {
   const mapping = src.geojson ?? {};
+  const folded = foldedTypes(mapping);
   const out: RoadEvent[] = [];
   const followUps = new Set<RoadEvent>();
   let skippedNoGeometry = 0;
@@ -322,8 +344,8 @@ export function featuresToRoadEvents(
     // whose `geometry` is in a national grid we can't reproject in closed form).
     let geometry: Geometry | undefined;
     if (mapping.lonField && mapping.latField) {
-      const lon = Number(get(props, mapping.lonField));
-      const lat = Number(get(props, mapping.latField));
+      const lon = coordinate(get(props, mapping.lonField));
+      const lat = coordinate(get(props, mapping.latField));
       if (Number.isFinite(lon) && Number.isFinite(lat)) {
         geometry = { type: "Point", coordinates: [lon, lat] };
       }
@@ -352,7 +374,11 @@ export function featuresToRoadEvents(
     }
 
     const rawType = str(get(props, mapping.typeField));
-    const { type, category, isPlanned, classification, unmapped } = resolveType(rawType, mapping);
+    const { type, category, isPlanned, classification, unmapped } = resolveType(
+      rawType,
+      mapping,
+      folded,
+    );
     const ownId = mapping.featureId ? str(feature.id) : undefined;
     const localId =
       ownId ??

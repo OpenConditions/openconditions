@@ -655,6 +655,30 @@ describe("DATEX II round-trip through the ingest parser", () => {
     parseEvents(via, [Buffer.from(situationsToDatex(situations, AT))]).situations;
   const ID = "oc:situation:de-autobahn-events:a46";
 
+  it.each([false, true])(
+    "reserves DATEX source IDs before assigning fallbacks, reversed=%s",
+    (reverse) => {
+      const sourceRecordRef = `${ID}#b/1`;
+      const effects = [
+        effect("a", "speed_limit", { sourceRecordRef, limit: { value: 60, unit: "km/h" } }),
+        effect("b", "contraflow"),
+        effect("b~1", "closure", { scope: "carriageway" }),
+        effect("d", "delay", { sourceRecordRef, delay: { value: 300, unit: "s" } }),
+      ];
+      const s = situation({ effects: reverse ? effects.reverse() : effects });
+      const records = datexRecordsOf(s, AT);
+      expect(new Set(records.map((r) => r["@_id"])).size).toBe(4);
+      expect(records.find((r) => r["@_id"] === `${ID}#b`)).toMatchObject({
+        "sit:temporarySpeedLimit": 60,
+        "sit:impact": { "sit:delays": { "sit:delayTimeValue": 300 } },
+      });
+      expect(
+        records.find((r) => r["sit:roadOrCarriagewayOrLaneManagementType"] === "contraflow"),
+      ).toMatchObject({ "@_id": `${ID}#b~2` });
+      expect(reread([s], snapshot)).toHaveLength(1);
+    },
+  );
+
   it("keeps a source record's id without its version, and gives a second effect of it its own", () => {
     const shared = situation({
       effects: [

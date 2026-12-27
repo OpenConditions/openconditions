@@ -35,7 +35,13 @@ export interface CorpusCase {
 
 export function loadCorpus(dir: string): CorpusCase[] {
   return readdirSync(dir, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && existsSync(join(dir, d.name, "expected.json")))
+    .filter(
+      (d) =>
+        d.isDirectory() &&
+        ["event.json", "spine.json", "expected.json"].some((file) =>
+          existsSync(join(dir, d.name, file)),
+        ),
+    )
     .map((d) => ({
       id: d.name,
       input: JSON.parse(readFileSync(join(dir, d.name, "event.json"), "utf8")) as BindInput,
@@ -85,10 +91,17 @@ export function evaluateCorpus(cases: CorpusCase[]): {
           continue;
         }
         tp++;
-        if (w.startFraction != null && Math.abs(w.startFraction - g.startFraction) > TOL)
-          problems.push(`${id} start ${g.startFraction.toFixed(2)} != ${w.startFraction}`);
-        if (w.endFraction != null && Math.abs(w.endFraction - g.endFraction) > TOL)
-          problems.push(`${id} end ${g.endFraction.toFixed(2)} != ${w.endFraction}`);
+        for (const bound of ["start", "end"] as const) {
+          const key = `${bound}Fraction` as const;
+          const expected = w[key];
+          if (expected == null) continue;
+          const actual = g[key];
+          if (!Number.isFinite(actual)) {
+            problems.push(`${id} ${bound} ${actual} != ${expected}`);
+          } else if (Math.abs(expected - actual) > TOL) {
+            problems.push(`${id} ${bound} ${actual.toFixed(2)} != ${expected}`);
+          }
+        }
       }
       for (const id of got.keys())
         if (!want.has(id)) {

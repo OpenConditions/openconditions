@@ -40,12 +40,12 @@ export function parseTrafikverketFlow(
 ): FlowParse {
   const payload = parseJson(input) as { RESPONSE?: { RESULT?: unknown } } | undefined;
   const results = payload?.RESPONSE?.RESULT;
-  if (!Array.isArray(results)) return { readings: [] };
+  if (!Array.isArray(results)) return { readings: [], failed: true };
 
   const readings: FlowReading[] = [];
   for (const result of results as { TrafficFlow?: unknown }[]) {
-    const items = Array.isArray(result?.TrafficFlow) ? (result.TrafficFlow as Flow[]) : [];
-    for (const item of items) {
+    if (!Array.isArray(result?.TrafficFlow)) return { readings: [], failed: true };
+    for (const item of result.TrafficFlow as Flow[]) {
       const siteId = item?.SiteId != null ? String(item.SiteId) : null;
       if (!siteId) {
         recordSkipped(src.id, "malformed");

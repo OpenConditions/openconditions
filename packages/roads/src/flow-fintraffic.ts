@@ -49,10 +49,10 @@ export function parseFintrafficFlow(
 ): FlowParse {
   const payload = parseJson(input) as { stations?: unknown } | undefined;
   if (payload === undefined || payload === null || typeof payload !== "object") {
-    return { readings: [] };
+    return { readings: [], failed: true };
   }
   const stations = payload.stations;
-  if (!Array.isArray(stations)) return { readings: [] };
+  if (!Array.isArray(stations)) return { readings: [], failed: true };
 
   const readings: FlowReading[] = [];
   for (const raw of stations as Station[]) {

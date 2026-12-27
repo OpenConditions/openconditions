@@ -441,6 +441,7 @@
       "class": "situation",
       "kind": "congestion",
       "type": "congestion",
+      "subtype": "queuing",
       "planned": false,
       "certainty": "unknown",
       "severity": {
@@ -455,7 +456,7 @@
       "details": {
         "kind": "congestion",
         "v": 1,
-        "los": "unknown",
+        "los": "queuing",
         "derivedFrom": {
           "class": "feature",
           "id": "oc:feature:de-nw-bonn-flow:144"
@@ -465,7 +466,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "c25cdc20f694c1b3613add05184dfc2075fdd0735f973ed0d5192475cd549d82"
+      "contentHash": "cad1d160c69bfcb189f956d865e938f9ffefe93602b3b4869b5f19bbaf6fd81c"
     }
   ]
 }

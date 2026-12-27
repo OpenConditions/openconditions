@@ -22,7 +22,11 @@ export function isoDayToICal(day: number): string | undefined {
 function parseHhMm(s: string | undefined): number | null {
   if (!s) return null;
   const m = s.match(/^(\d{1,2}):(\d{2})/);
-  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  if (!m) return null;
+  const hours = Number(m[1]);
+  const minutes = Number(m[2]);
+  if (hours > 24 || minutes > 59 || (hours === 24 && minutes !== 0)) return null;
+  return hours * 60 + minutes;
 }
 
 /**
@@ -34,7 +38,7 @@ export function durationBetween(startTime?: string, endTime?: string): string | 
   const s = parseHhMm(startTime);
   const e = parseHhMm(endTime);
   if (s == null || e == null) return undefined;
-  let mins = e - s;
+  let mins = e - (s % (24 * 60));
   if (mins <= 0) mins += 24 * 60;
   const h = Math.floor(mins / 60);
   const m = mins % 60;

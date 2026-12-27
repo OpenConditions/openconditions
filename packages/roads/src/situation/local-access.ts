@@ -13,8 +13,8 @@ export interface LocalAccessException {
 
 /** "kein Anliegerverkehr möglich" denies the exception it names. */
 const NOT_DENIED = "(?<!(?:kein|keine|keinen|keinerlei|nicht)\\s+)";
-const LOCAL = `${NOT_DENIED}(?<!\\p{L})anlieger(?:verkehr)?`;
-const RESIDENTS = `${NOT_DENIED}(?<!\\p{L})anwohner(?:innen|verkehr)?`;
+const LOCAL = `${NOT_DENIED}(?<!\\p{L})anlieger(?:verkehr)?(?!\\p{L})`;
+const RESIDENTS = `${NOT_DENIED}(?<!\\p{L})anwohner(?:innen|verkehr)?(?!\\p{L})`;
 
 const group = (who: string) => [
   `${who}\\s+(?:ist\\s+|sind\\s+)?(?:weiterhin\\s+)?(?:frei|möglich|gestattet|zugelassen|ausgenommen)`,

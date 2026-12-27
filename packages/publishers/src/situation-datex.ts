@@ -42,7 +42,7 @@ import {
   type RecordHeader,
   record,
 } from "./situation-datex-record.js";
-import { datexStatesTiming } from "./situation-datex-timing.js";
+import { datexStatesTiming, sameDatexSchedule } from "./situation-datex-timing.js";
 import {
   type DatexRec,
   type DatexText,
@@ -104,7 +104,9 @@ export function datexRecordsOf(
         effect === undefined
           ? [
               root,
-              ...situationEffects(situation).flatMap((e) => (e.validity ? [] : [placeOf(e)])),
+              ...effects.flatMap(({ effect, validityPath }) =>
+                validityPath === "/validity" ? [placeOf(effect)] : [],
+              ),
             ].every((place) => datexStatesTiming(validity, place["geometry"]))
           : datexStatesTiming(validity, placeOf(effect)["geometry"]),
       place: datexStatesTablePlace,
@@ -152,14 +154,33 @@ export function datexRecordsOf(
     ...(causeType ? { cause: causeType } : {}),
     ...publicCommentsOf(situation, diagnostics),
   };
+  const sourceIdOf = (effect: Effect) => effect.sourceRecordRef?.replace(/\/\d+$/, "");
+  const fallbackOf = (effect: Effect) => `${id}#${effect.id}`;
+  // Reserve source IDs up front so neither a fallback nor its suffix can
+  // steal a later record's identity and its delay supplements.
+  const sourceIds = new Set(effects.map(({ effect }) => sourceIdOf(effect)));
+  const fallbacks = new Set(effects.map(({ effect }) => fallbackOf(effect)));
   const usedIds = new Set([id]);
   const recordIdOf = (effect: Effect) => {
     // The assembler writes a grouped record's reference as `<record id>/<version>`
     // with an integer version; the record keeps the id, and the version is the
     // situation's revision. A second effect of one source record cannot share
     // its id, so it is named after the effect.
-    const own = effect.sourceRecordRef?.replace(/\/\d+$/, "");
-    const recordId = own !== undefined && !usedIds.has(own) ? own : `${id}#${effect.id}`;
+    const own = sourceIdOf(effect);
+    if (own !== undefined && !usedIds.has(own)) {
+      usedIds.add(own);
+      return own;
+    }
+    const fallback = fallbackOf(effect);
+    let recordId = fallback;
+    let suffix = 0;
+    while (
+      usedIds.has(recordId) ||
+      sourceIds.has(recordId) ||
+      (suffix > 0 && fallbacks.has(recordId))
+    ) {
+      recordId = `${fallback}~${++suffix}`;
+    }
     usedIds.add(recordId);
     return recordId;
   };
@@ -336,7 +357,7 @@ export function datexRecordsOf(
     const projected = projectionStateAt(context, at, true);
     const { state } = projected;
     const path = diagnostics.effectPath(effect);
-    const sourceRecord = effect.sourceRecordRef?.replace(/\/\d+$/, "");
+    const sourceRecord = sourceIdOf(effect);
     const target = bodies.find((b) => b.header.id === sourceRecord) ?? leading;
     if (state === "ended" || state === "unknown") {
       diagnostics.emit(
@@ -355,6 +376,7 @@ export function datexRecordsOf(
       ) ||
       !sameInterval(delayWindow, target.body.validity) ||
       delayWindow.status !== target.body.validity.status ||
+      !sameDatexSchedule(delayWindow, target.body.validity) ||
       vehicleCharacteristicsOf(effect) === null ||
       !sameJson(vehicleCharacteristicsOf(effect), target.body.vehicles)
     ) {

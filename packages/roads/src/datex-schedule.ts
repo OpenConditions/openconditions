@@ -203,10 +203,12 @@ export function resolveDatexSchedules(
     periods.inexact || exceptions.inexact
       ? [
           {
-            // A bound inside an occurrence cuts it short; no local date says so.
             code: "unsupported_schedule",
             sourcePath: "situationRecord.validity.validityTimeSpecification",
-            sourceTokens: { boundWithinOccurrence: true },
+            sourceTokens:
+              periods.subsecondBound || exceptions.subsecondBound
+                ? { subsecondBound: true }
+                : { boundWithinOccurrence: true },
           },
         ]
       : calendar.unsupported.length > 0

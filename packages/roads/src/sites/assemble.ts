@@ -181,7 +181,13 @@ export function congestionDrafts(
             : "medium",
       severitySource: "derived",
       headline: `Traffic congestion (${local})`,
-      situation: { headlineFromSource: false, derivedFromSite: b.site },
+      situation: {
+        headlineFromSource: false,
+        derivedFromSite: b.site,
+        ...(b.los === "stationary" || b.los === "queuing"
+          ? { classification: { kind: "congestion", type: "congestion", subtype: b.los } }
+          : {}),
+      },
       status: "active",
       geometry: b.geometry,
       roads: [],

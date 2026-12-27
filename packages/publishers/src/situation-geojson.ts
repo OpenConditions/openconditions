@@ -1,10 +1,6 @@
-import {
-  type EffectState,
-  effectStateAt,
-  situationEffects,
-  type Validity,
-} from "@openconditions/model";
+import { type EffectState, effectStateAt } from "@openconditions/model";
 import type { Feature, FeatureCollection, Geometry } from "geojson";
+import { projectionEffects } from "./export-validity.js";
 import { geoJsonLdContext, recordIri } from "./geojson-ld.js";
 import { rfc7946Geometry } from "./rfc7946.js";
 import type { FeedInfo } from "./types.js";
@@ -19,18 +15,24 @@ export interface EffectStateAt {
 
 /** Every effect of a situation with its state at `at`, by effect id. */
 export function effectStatesAt(situation: Rec, at: Date): Record<string, EffectStateAt> {
-  const validity = situation["validity"] as Validity;
   return Object.fromEntries(
-    situationEffects(situation).map((e) => [e.id, effectStateAt(e, validity, at)]),
+    projectionEffects(situation).map(({ effect, validity }) => [
+      effect.id,
+      effectStateAt(effect, validity, at),
+    ]),
   );
 }
 
 /** The earliest instant after `at` at which any effect of `situations` changes state. */
 export function nextEffectTransition(situations: readonly Rec[], at: Date): string | null {
   let best: string | null = null;
+  let earliest = Infinity;
   for (const situation of situations) {
     for (const { nextTransitionAt } of Object.values(effectStatesAt(situation, at))) {
-      if (nextTransitionAt !== null && (best === null || nextTransitionAt < best)) {
+      if (nextTransitionAt === null) continue;
+      const instant = Date.parse(nextTransitionAt);
+      if (instant < earliest) {
+        earliest = instant;
         best = nextTransitionAt;
       }
     }

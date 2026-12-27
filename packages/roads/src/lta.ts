@@ -3,6 +3,7 @@ import { recordSkipped } from "@openconditions/ingest-framework";
 import { LTA_SITUATIONS, ltaClassification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
+import { entryOf } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
 
 /**
@@ -97,7 +98,7 @@ export function parseLtaIncidents(
     }
     const rawType = (typeof ev.Type === "string" ? ev.Type : "").trim();
     if (rawType !== "" && !Object.hasOwn(LTA_SITUATIONS, rawType.toLowerCase())) unknownTypes++;
-    const type = TYPE_MAP[rawType.toLowerCase()] ?? "other";
+    const type = entryOf(TYPE_MAP, rawType.toLowerCase()) ?? "other";
     const classification = ltaClassification(rawType);
 
     out.push({

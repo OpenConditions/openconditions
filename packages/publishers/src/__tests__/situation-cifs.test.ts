@@ -445,6 +445,29 @@ describe("CIFS outbound emitter", () => {
     expect(cifsIncidentsOf(advisory, AT)).toEqual([]);
   });
 
+  it.each([1, 2])(
+    "withholds a later layout matching claim %i of an internally conflicted window",
+    (closed) => {
+      const lanes = (id: string, index: number, start: string) =>
+        effect(id, "lane_restriction", {
+          vehicleImpact: "some_lanes_closed",
+          lanes: [1, 2].map((i) => ({ index: i, status: i === index ? "closed" : "open" })),
+          validity: { status: "active", start, end: "2026-09-10T00:00:00Z" },
+        });
+      const a = lanes("a", 1, "2026-09-01T00:00:00Z");
+      const b = lanes("b", 2, "2026-09-01T00:00:00Z");
+      const c = lanes("c", closed, "2026-09-03T00:00:00Z");
+      const project = (effects: Rec[]) =>
+        cifsIncidentsOf(
+          situation("conflict", { kind: "closure", type: "closure", subtype: "lane", effects }),
+          AT,
+        );
+      expect(project([c])).toMatchObject([{ id: "oc:situation:test:conflict#c" }]);
+      expect(project([a, b])).toEqual([]);
+      expect(project([a, b, c])).toEqual([]);
+    },
+  );
+
   it("reconciles outbound lane counts, checks all_lanes_open conflicts, and allows non-overlapping day schedules", () => {
     // Partial lane list (2 items) on an effect declaring 4 lanesTotal / 2 lanesClosed omits <lanes>
     const partialLanesDiags: ExportDiagnostic[] = [];
@@ -462,9 +485,21 @@ describe("CIFS outbound emitter", () => {
       ],
     });
     const [partialInc] = cifsIncidentsOf(partialLanes, AT, (d) => partialLanesDiags.push(d));
-    expect(partialInc?.lanes).toBeUndefined();
+    expect(partialInc).toMatchObject({
+      id: "oc:situation:test:partial-lanes",
+      type: "HAZARD",
+      subtype: "HAZARD_ON_ROAD_CONSTRUCTION",
+    });
+    expect(partialInc!.lanes).toBeUndefined();
     expect(partialLanesDiags).toContainEqual(
-      expect.objectContaining({ code: "field_not_exported" }),
+      expect.objectContaining({
+        code: "field_not_exported",
+        scope: "field",
+        disposition: "omitted",
+        path: "/effects/0",
+        effectId: "l1",
+        message: expect.stringContaining("<lanes>"),
+      }),
     );
 
     // Overlapping all_lanes_open conflicts with closed-lane bucket at same place & direction

@@ -10,7 +10,8 @@ import {
   multilingual,
   pointOf,
 } from "./values.js";
-import type { XmlObject } from "./xml.js";
+import { isXmlObject, type XmlObject, xmlText } from "./xml.js";
+import { localKey, xmlBoolean } from "./xml-leaves.js";
 
 /**
  * DATEX II v3 energy infrastructure table and status publications, decoded to
@@ -351,7 +352,7 @@ function ratesOf(point: XmlObject, options: DatexDecodeOptions): DatexEnergyRate
     const lines: DatexEnergyRateLine[] = [];
     let unreadable = currency === undefined;
     for (const collection of collections) {
-      const relative = localChildText(collection, "relativeTimes") === "true";
+      const relative = xmlBoolean(localChildText(collection, "relativeTimes")) === true;
       for (const line of localChildren(collection, "rateLine")) {
         const type = localChildText(line, "rateLineType");
         const value = amount(localChildText(line, "value"));
@@ -450,6 +451,31 @@ function amount(raw: string | undefined): number | undefined {
   return Number.isFinite(value) ? value : undefined;
 }
 
+/** A missing endpoint is open. An unreadable restriction invalidates the entire rate. */
+function applicabilityBounds(price: XmlObject): Partial<DatexEnergyRateLine> | undefined {
+  const bounds: Partial<DatexEnergyRateLine> = {};
+  for (const [name, fields] of [
+    ["timeBasedApplicability", ["fromMinute", "toMinute"]],
+    ["energyBasedApplicability", ["fromKWh", "toKWh"]],
+  ] as const) {
+    const key = localKey(price, name);
+    if (key === undefined) continue;
+    const block = price[key];
+    if (block === "") continue;
+    if (!isXmlObject(block)) return undefined;
+    for (const field of fields) {
+      const bound = localKey(block, field);
+      if (bound === undefined) continue;
+      const raw = xmlText(block[bound])?.trim();
+      if (!raw || !/^[+-]?\d+$/.test(raw)) return undefined;
+      const value = Number(raw);
+      if (!Number.isSafeInteger(value) || value < 0) return undefined;
+      bounds[field] = value;
+    }
+  }
+  return bounds;
+}
+
 /**
  * An AFIR energy rate, a line per energy price. Undefined when it names no
  * currency or a price lacks its type or value.
@@ -462,23 +488,16 @@ function energyRateOf(rate: XmlObject): DatexEnergyRate | undefined {
     const type = localChildText(price, "priceType");
     const value = amount(localChildText(price, "value"));
     if (type === undefined || value === undefined) return undefined;
-    const time = localChild(price, "timeBasedApplicability");
-    const energy = localChild(price, "energyBasedApplicability");
-    const fromMinute = amount(localChildText(time, "fromMinute"));
-    const toMinute = amount(localChildText(time, "toMinute"));
-    const fromKWh = amount(localChildText(energy, "fromKWh"));
-    const toKWh = amount(localChildText(energy, "toKWh"));
-    const tax = localChildText(price, "taxIncluded");
+    const bounds = applicabilityBounds(price);
+    if (!bounds) return undefined;
+    const tax = xmlBoolean(localChildText(price, "taxIncluded"));
     const description = firstText(localChild(price, "additionalInformation"));
     lines.push({
       type,
       value,
       ...(description === undefined ? {} : { description }),
-      ...(fromMinute === undefined ? {} : { fromMinute }),
-      ...(toMinute === undefined ? {} : { toMinute }),
-      ...(fromKWh === undefined ? {} : { fromKWh }),
-      ...(toKWh === undefined ? {} : { toKWh }),
-      ...(tax === "true" || tax === "false" ? { taxIncluded: tax === "true" } : {}),
+      ...bounds,
+      ...(tax === undefined ? {} : { taxIncluded: tax }),
       ...(localChildren(price, "overallPeriod").length > 0 ? { periodic: true } : {}),
     });
   }
@@ -538,7 +557,7 @@ function energyMixOf(point: XmlObject): { energyMix?: DatexEnergyMix } {
     localChildren(point, "electricEnergyMix")[0] ?? localChildren(point, "energyProduct")[0];
   if (node === undefined) return {};
   const productName = firstText(localChild(node, "energyProductName"));
-  const green = localChildText(node, "isGreenEnergy");
+  const green = xmlBoolean(localChildText(node, "isGreenEnergy"));
   const carbonDioxide = amount(localChildText(node, "carbonDioxideImpact"));
   const nuclearWaste = amount(localChildText(node, "nuclearWasteImpact"));
   const sources = localChildren(node, "electricEnergySourceRatio").flatMap((ratio) => {
@@ -548,7 +567,7 @@ function energyMixOf(point: XmlObject): { energyMix?: DatexEnergyMix } {
   });
   const mix: DatexEnergyMix = {
     ...(productName === undefined ? {} : { productName }),
-    ...(green === "true" || green === "false" ? { isGreen: green === "true" } : {}),
+    ...(green === undefined ? {} : { isGreen: green }),
     ...(carbonDioxide === undefined ? {} : { carbonDioxide }),
     ...(nuclearWaste === undefined ? {} : { nuclearWaste }),
     sources,

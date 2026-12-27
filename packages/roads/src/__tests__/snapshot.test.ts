@@ -105,11 +105,11 @@ describe("reconcileRoadSnapshots", () => {
     expect(forward.duplicates).toBe(1);
   });
 
-  it("breaks an equal or absent numeric version by a later valid version timestamp", () => {
+  it.each([null, 31])("uses the later timestamp when both versions are %s", (version) => {
     const base = restrictionEvent();
     const first: RoadSnapshotRecord = {
       id: base.id,
-      version: null,
+      version,
       versionTime: "2026-09-11T10:00:00Z",
       fingerprint: "a",
       disposition: "accepted",
@@ -376,5 +376,12 @@ describe("parseDatexSnapshot", () => {
     const report = parseDatexSnapshot("<not-datex/>", datexSrc);
     expect(report.records).toEqual([]);
     expect(report.inputCount).toBe(0);
+    expect(report.errors.map((error) => error.code)).toEqual(["invalid_envelope"]);
+  });
+
+  it("accepts an empty SituationPublication", () => {
+    const xml =
+      '<d2LogicalModel xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><payloadPublication xsi:type="SituationPublication"><publicationTime>2026-01-01T00:00:00Z</publicationTime></payloadPublication></d2LogicalModel>';
+    expect(parseDatexSnapshot(xml, datexSrc)).toEqual({ inputCount: 0, records: [], errors: [] });
   });
 });

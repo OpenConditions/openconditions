@@ -33,9 +33,8 @@ describe("isRoadEventType", () => {
 
   it("narrows the value to RoadEventType when it returns true", () => {
     const value: unknown = "accident";
-    if (isRoadEventType(value)) {
-      const narrowed: RoadEventType = value;
-      expect(narrowed).toBe("accident");
-    }
+    if (!isRoadEventType(value)) throw new Error("accident must be a RoadEventType");
+    const narrowed: RoadEventType = value;
+    expect(narrowed).toBe("accident");
   });
 });

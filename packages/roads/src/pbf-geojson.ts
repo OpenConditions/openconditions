@@ -27,17 +27,17 @@ export function parseOsmiumGeojsonSeq(input: string | Buffer): OsmWay[] {
     const line = rawLine.replace(/^\x1e/, "").trim();
     if (line === "") continue;
 
-    let feat: GeojsonFeature;
+    let feat: GeojsonFeature | null;
     try {
-      feat = JSON.parse(line) as GeojsonFeature;
+      feat = JSON.parse(line);
     } catch {
       continue;
     }
-    if (feat.type !== "Feature") continue;
+    if (feat?.type !== "Feature") continue;
 
     // osmium type_id: "w<id>" for ways; skip nodes/relations.
     const id = feat.id;
-    if (typeof id !== "string" || id[0] !== "w") continue;
+    if (typeof id !== "string" || !/^w-?\d+$/.test(id)) continue;
     const wayId = Number(id.slice(1));
     if (!Number.isInteger(wayId)) continue;
 

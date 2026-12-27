@@ -75,6 +75,7 @@ describe("parseEvents", () => {
   it("drafts a poll as of the instant it was fetched, so a replay reads it as the poll did", () => {
     const at = "2020-01-01T00:00:00.000Z";
     const out = parseEvents(ndwFeed, [Buffer.from(ndw)], { fetchedAt: at });
+    expect(out.situations.length).toBeGreaterThan(0);
     expect(out.situations.map((s) => (s["freshness"] as { fetchedAt: string }).fetchedAt)).toEqual(
       out.situations.map(() => at),
     );
