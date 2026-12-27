@@ -17,7 +17,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { createReadStream, createWriteStream, mkdtempSync, writeFileSync } from "node:fs";
+import { createReadStream, createWriteStream, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -138,11 +138,10 @@ async function readCounties(gml: string): Promise<{ counties: HrCounty[]; timeSt
 async function main() {
   const fromIndex = process.argv.indexOf("--from");
   const fromArg = fromIndex !== -1 ? process.argv[fromIndex + 1] : undefined;
-  let gml: string;
-  if (fromArg) {
-    gml = path.resolve(fromArg);
-  } else {
-    const work = mkdtempSync(path.join(tmpdir(), "hr-au-"));
+  if (fromArg) return writeSnapshot(path.resolve(fromArg));
+
+  const work = mkdtempSync(path.join(tmpdir(), "hr-au-"));
+  try {
     const zip = path.join(work, "au.zip");
     console.log(`downloading ${SOURCE}`);
     const res = await fetch(SOURCE, { headers: { "User-Agent": "OpenConditions" } });
@@ -152,9 +151,13 @@ async function main() {
       createWriteStream(zip),
     );
     execFileSync("unzip", ["-q", "-o", zip, "-d", work]);
-    gml = path.join(work, "AdministrativeUnit.gml");
+    await writeSnapshot(path.join(work, "AdministrativeUnit.gml"));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
+}
 
+async function writeSnapshot(gml: string) {
   const { counties, timeStamp } = await readCounties(gml);
   const missing = Object.keys(HR_NUTS3).filter((code) => !counties.some((c) => c.nuts3 === code));
   if (missing.length > 0 || counties.length !== Object.keys(HR_NUTS3).length) {

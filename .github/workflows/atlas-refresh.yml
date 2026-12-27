@@ -68,8 +68,8 @@ jobs:
           fail=0
           if [ "$NEW_WZDX" -lt 10 ]; then echo "::error::WZDx feeds ${NEW_WZDX} below floor 10"; fail=1; fi
           if [ "$NEW_AUTOBAHN" -lt 100 ]; then echo "::error::Autobahn feeds ${NEW_AUTOBAHN} below floor 100"; fail=1; fi
-          if [ "${OLD_WZDX:-0}" -gt 0 ] && [ "$NEW_WZDX" -lt $((OLD_WZDX * 70 / 100)) ]; then echo "::error::WZDx dropped >30% (${OLD_WZDX} -> ${NEW_WZDX})"; fail=1; fi
-          if [ "${OLD_AUTOBAHN:-0}" -gt 0 ] && [ "$NEW_AUTOBAHN" -lt $((OLD_AUTOBAHN * 70 / 100)) ]; then echo "::error::Autobahn dropped >30% (${OLD_AUTOBAHN} -> ${NEW_AUTOBAHN})"; fail=1; fi
+          if [ "${OLD_WZDX:-0}" -gt 0 ] && [ $((NEW_WZDX * 100)) -lt $((OLD_WZDX * 70)) ]; then echo "::error::WZDx dropped >30% (${OLD_WZDX} -> ${NEW_WZDX})"; fail=1; fi
+          if [ "${OLD_AUTOBAHN:-0}" -gt 0 ] && [ $((NEW_AUTOBAHN * 100)) -lt $((OLD_AUTOBAHN * 70)) ]; then echo "::error::Autobahn dropped >30% (${OLD_AUTOBAHN} -> ${NEW_AUTOBAHN})"; fail=1; fi
           if [ "$fail" -ne 0 ]; then
             echo "Abnormal feed drop — refusing to open a refresh PR. Check the resolvers / upstream registries."
             exit 1

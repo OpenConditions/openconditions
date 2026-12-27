@@ -70,16 +70,18 @@ function manifest(dir: string, edit: (m: Record<string, unknown>) => void) {
 
 describe("public package boundary", () => {
   test("only OCPI is an explicitly qualified public candidate", () => {
-    const packages = readdirSync(join(root, "packages")).flatMap((dir) => {
+    const packages = readdirSync(join(root, "packages"), { withFileTypes: true }).flatMap((dir) => {
+      if (!dir.isDirectory()) return [];
       try {
         return [
-          JSON.parse(readFileSync(join(root, "packages", dir, "package.json"), "utf8")) as {
+          JSON.parse(readFileSync(join(root, "packages", dir.name, "package.json"), "utf8")) as {
             name: string;
             private?: boolean;
           },
         ];
-      } catch {
-        return [];
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
       }
     });
     expect(packages.filter((p) => p.private !== true).map((p) => p.name)).toEqual([

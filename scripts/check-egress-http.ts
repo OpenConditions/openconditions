@@ -125,6 +125,7 @@ type BindingKind =
   | "global-object"
   | "global-fetch"
   | "http-module"
+  | "http-specifier"
   | "module-namespace"
   | "create-require-fn"
   | "require-fn";
@@ -259,19 +260,21 @@ function isRequireFnExpr(expr: ts.Expression, scope: ScopeMap): boolean {
   return false;
 }
 
+function isHttpSpecifier(expr: ts.Expression | undefined, scope: ScopeMap): boolean {
+  if (!expr) return false;
+  const inner = unwrapExpression(expr);
+  return ts.isStringLiteralLike(inner)
+    ? HTTP_MODULES.has(inner.text)
+    : ts.isIdentifier(inner) && scope.get(inner.text) === "http-specifier";
+}
+
 function isHttpModuleLoadCall(expr: ts.Expression, scope: ScopeMap): boolean {
   const inner = unwrapExpression(expr);
   if (ts.isAwaitExpression(inner)) return isHttpModuleLoadCall(inner.expression, scope);
   if (!ts.isCallExpression(inner)) return false;
   const isDynamic = inner.expression.kind === ts.SyntaxKind.ImportKeyword;
   const isRequire = isRequireFnExpr(inner.expression, scope);
-  const arg = inner.arguments[0];
-  return (
-    (isDynamic || isRequire) &&
-    arg !== undefined &&
-    ts.isStringLiteralLike(arg) &&
-    HTTP_MODULES.has(arg.text)
-  );
+  return (isDynamic || isRequire) && isHttpSpecifier(inner.arguments[0], scope);
 }
 
 function isGlobalObjectExpr(expr: ts.Expression, scope: ScopeMap): boolean {
@@ -381,6 +384,14 @@ function recordVariableDeclaration(
 ): void {
   const init = decl.initializer;
   if (ts.isIdentifier(decl.name)) {
+    if (
+      ts.isVariableDeclarationList(decl.parent) &&
+      (decl.parent.flags & ts.NodeFlags.Const) !== 0 &&
+      isHttpSpecifier(init, scope)
+    ) {
+      scope.set(decl.name.text, "http-specifier");
+      return;
+    }
     scope.set(decl.name.text, init !== undefined ? classifyInitializer(init, scope) : "shadowed");
     return;
   }
@@ -605,13 +616,7 @@ function importsHttpModule(node: ts.Node, scope: ScopeMap): boolean {
   if (ts.isCallExpression(node)) {
     const isDynamic = node.expression.kind === ts.SyntaxKind.ImportKeyword;
     const isRequire = isRequireFnExpr(node.expression, scope);
-    const arg = node.arguments[0];
-    return (
-      (isDynamic || isRequire) &&
-      arg !== undefined &&
-      ts.isStringLiteralLike(arg) &&
-      HTTP_MODULES.has(arg.text)
-    );
+    return (isDynamic || isRequire) && isHttpSpecifier(node.arguments[0], scope);
   }
   return false;
 }

@@ -11,36 +11,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { run } from "./docker-context-fixtures.js";
-import { setupRelease } from "./product-release-fixtures.js";
 
 const { cachedToolsMismatch, ledgerPackages, pinMismatch, tarballVersion, writeRejectedArchives } =
   await import(new URL("../acquire-product-tools.mjs", import.meta.url).href);
-
-it("accepts metadata-only preparation with all four actual BuildKit exports and preserves Git/index/source", () => {
-  const f = setupRelease(true),
-    source = readFileSync(join(f.repo, "package.json"));
-  const r = f.check(true);
-  expect(r.status, r.stderr).toBe(0);
-  const d = JSON.parse(r.stdout);
-  expect(d.contexts.equal).toBe(true);
-  expect(d.contexts.images).toHaveLength(4);
-  for (const image of d.contexts.images) {
-    expect(image.a.inventorySha256).toBe(image.b.inventorySha256);
-    expect(image.a.inventory.length).toBeGreaterThan(5);
-    expect(
-      image.a.inventory.some(
-        (x: { path: string }) =>
-          x.path === "extension.json" || /^services\/[^/]+\/service.json$/.test(x.path),
-      ),
-    ).toBe(false);
-  }
-  expect(readFileSync(join(f.repo, "package.json"))).toEqual(source);
-  // check() commits the owned preparation; comparison itself leaves a clean index/worktree.
-  expect(run(f.repo, "git", ["status", "--porcelain"])).toBe("");
-  expect(r.indexAfter).toEqual(r.indexBefore);
-}, 180000);
 
 describe("OpenMapX public packages", () => {
   const cli = "@openmapx/extension-cli";
@@ -235,7 +210,7 @@ describe("OpenMapX public packages", () => {
     owned.push(dir);
     mkdirSync(join(dir, "sdk"));
     writeFileSync(join(dir, "portable.tgz"), "not the pinned CLI");
-    const script = new URL("../acquire-product-tools.mjs", import.meta.url).pathname;
+    const script = fileURLToPath(new URL("../acquire-product-tools.mjs", import.meta.url));
     const r = spawnSync(process.execPath, [script, "--verify", dir], { encoding: "utf8" });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("Restored OpenMapX tools differ from reviewed pins");

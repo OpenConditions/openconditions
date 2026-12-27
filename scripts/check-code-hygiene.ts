@@ -51,14 +51,6 @@ function isInScope(file: string): boolean {
   return true;
 }
 
-function buildLineStarts(source: string): number[] {
-  const starts = [0];
-  for (let index = 0; index < source.length; index++) {
-    if (source.charCodeAt(index) === 10) starts.push(index + 1);
-  }
-  return starts;
-}
-
 function lineForOffset(lineStarts: readonly number[], offset: number): number {
   let low = 0;
   let high = lineStarts.length - 1;
@@ -143,7 +135,7 @@ export function findCodeHygieneFindings(file: string, source: string): CodeHygie
   visit(sourceFile);
 
   const findings: CodeHygieneFinding[] = [];
-  const lineStarts = buildLineStarts(source);
+  const lineStarts = sourceFile.getLineStarts();
   const sortedRanges = [...commentsByPos.values()].sort((a, b) => a.pos - b.pos);
 
   for (const range of sortedRanges) {

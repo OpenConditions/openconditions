@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { main, parseArgs } from "../feeds-discover.js";
+import { parseArgs } from "../feeds-discover.js";
 import { discoverFeeds } from "../lib/feed-discovery/discover.js";
 import { baseDistribution } from "../lib/feed-discovery/normalize.js";
 import { buildReport } from "../lib/feed-discovery/rank.js";
@@ -117,6 +117,16 @@ describe("discovery command and report", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
-  it("returns usage failure without metadata or filesystem error echoes", async () =>
-    expect(await main(["--format", "<secret>"])).toBe(1));
+  it("returns usage failure without metadata or filesystem error echoes", () => {
+    const result = spawnSync(
+      process.execPath,
+      ["scripts/feeds-discover.ts", "--format", "<secret>"],
+      {
+        encoding: "utf8",
+      },
+    );
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toBe("feeds:discover: usage (run with --help)\n");
+  });
 });

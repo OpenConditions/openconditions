@@ -15,7 +15,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildTmcTable, toSnapshot } from "../packages/roads/src/tmc/lcl.js";
@@ -52,21 +52,23 @@ function read(dir: string, name: string): string {
 async function main() {
   const fromIndex = process.argv.indexOf("--from");
   const fromArg = fromIndex !== -1 ? process.argv[fromIndex + 1] : undefined;
-  let datDir: string;
+  if (fromArg) return writeSnapshot(findDatDir(path.resolve(fromArg)));
 
-  if (fromArg) {
-    datDir = findDatDir(path.resolve(fromArg));
-  } else {
-    const work = mkdtempSync(path.join(tmpdir(), "lcl-"));
+  const work = mkdtempSync(path.join(tmpdir(), "lcl-"));
+  try {
     console.log(`downloading ${SOURCE.url}`);
     const res = await fetch(SOURCE.url);
     if (!res.ok) throw new Error(`download failed: HTTP ${res.status}`);
     const zip = path.join(work, "lcl.zip");
     writeFileSync(zip, Buffer.from(await res.arrayBuffer()));
     execFileSync("unzip", ["-q", "-o", zip, "-d", work]);
-    datDir = findDatDir(work);
+    writeSnapshot(findDatDir(work));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
+}
 
+function writeSnapshot(datDir: string) {
   console.log(`reading exchange files from ${datDir}`);
   const table = buildTmcTable(
     {

@@ -186,7 +186,7 @@ describe("feeds:check", () => {
         planned: 1,
         completed: 1,
         checked: 1,
-        skipped: { keyed: 0, disabled: 0, configuration: 0 },
+        skipped: { keyed: 0, disabled: 0, unprobed: 0, configuration: 0 },
       },
     });
     expect(readFileSync(report, "utf8")).toContain("No automatic issue state change");
@@ -509,8 +509,10 @@ describe("feeds:check", () => {
 
     const results = await checkFeeds({ feedsDir: dir, files: [file], fetch: cams, env: {} });
     expect(results.map((r) => [r.feedId, r.level])).toEqual([["fi-digitraffic-cameras", "ok"]]);
-    expect(asked.indexOf("/stations")).toBeLessThan(asked.indexOf("/stations/C1"));
-    expect(asked).toEqual(expect.arrayContaining(["/stations/C1", "/stations/C2", "/data"]));
+    expect([...asked].sort()).toEqual(["/data", "/stations", "/stations/C1", "/stations/C2"]);
+    for (const detail of ["/stations/C1", "/stations/C2"]) {
+      expect(asked.indexOf(detail)).toBeGreaterThan(asked.indexOf("/stations"));
+    }
   });
 
   it("walks a directory listing from where it was listed, and reports what the parse kept and left", async () => {

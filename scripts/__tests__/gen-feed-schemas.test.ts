@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -26,6 +26,9 @@ describe("gen-feed-schemas", () => {
     const dir = tempDir();
     const { drift } = applyOrCheckFeedSchemas(dir, INGEST_DOMAINS, true);
     expect(drift).toEqual([]);
+    expect(readdirSync(dir).sort()).toEqual(
+      [...INGEST_DOMAINS.map(({ id }) => `${id}.schema.json`), "credentials.schema.json"].sort(),
+    );
     const roads = JSON.parse(readFileSync(join(dir, "roads.schema.json"), "utf8"));
     expect(roads.properties.feeds.items.properties).toHaveProperty("geojson");
     expect(roads.allowTrailingCommas).toBe(true);

@@ -50,7 +50,9 @@ def without_refs(manifest):
 class Guards(unittest.TestCase):
     def test_actual_cli_rejects_fork_and_implicit_publication(self):
         env = {
-            k: v for k, v in os.environ.items() if k not in ["GH_TOKEN", "GITHUB_TOKEN"]
+            k: v
+            for k, v in os.environ.items()
+            if k not in {"GH_TOKEN", "GITHUB_TOKEN", "GITHUB_STEP_SUMMARY", "RELEASE_OPERATION"}
         }
         env.update(T.F.ENV)
         env.update(
@@ -606,7 +608,7 @@ class Publication(T.ProductTests):
         fences = []
 
         def fence():
-            fences.append(1)
+            fences.append(len(state["writes"]))
 
         try:
             for role in M.Q.IMAGES:
@@ -626,6 +628,7 @@ class Publication(T.ProductTests):
                 )
                 self.assertNotIn("Location", headers)
             # Valid control reaches actual OCI blob uploads/Git tag/draft/asset writes.
+            start = len(state["writes"])
             result = M.publish(
                 api, registry, files, images, fence, clock=lambda: T.F.NOW
             )
@@ -634,6 +637,10 @@ class Publication(T.ProductTests):
             )
             self.assertEqual(result, "v" + self.version)
             self.assertEqual(state["assets"], files)
+            # Recheck before staging, publishing the draft and moving preview.
+            published = state["writes"].index(["PATCH", f"{M.N.PREFIX}/releases/7"])
+            self.assertEqual(fences, [start, published, published + 1])
+            self.assertTrue(state["writes"][published + 1][1].endswith("/manifests/preview"))
             for role in M.Q.IMAGES:
                 self.assertEqual(
                     registry.manifest(role, "preview"),

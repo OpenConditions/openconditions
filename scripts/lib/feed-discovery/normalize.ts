@@ -126,7 +126,9 @@ export function licenseOf(licenses: Distribution["licenses"]): Candidate["licens
     ),
   ];
   if (!declared.length) return { state: "absent", public: false };
-  const ids = declared.map((v) => ALIASES[v] ?? (licenseInfo(v) ? v : undefined));
+  const ids = declared.map((v) =>
+    Object.hasOwn(ALIASES, v) ? ALIASES[v] : licenseInfo(v) ? v : undefined,
+  );
   if (new Set(ids.map((id, i) => id ?? declared[i])).size > 1)
     return { state: "conflicting", public: false };
   const id = ids[0];

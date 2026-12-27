@@ -130,7 +130,8 @@ describe("check-declared-imports", () => {
         'import type { Point } from "geojson";',
         'import { readFileSync } from "node:fs";',
         'import { phantom } from "phantom-pkg";',
-        "export { z, readFileSync, phantom };",
+        'import { local } from "@openconditions/demo/local";',
+        "export { z, readFileSync, phantom, local };",
         "export type { Point };",
       ].join("\n"),
     );

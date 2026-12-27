@@ -441,11 +441,17 @@ class Registry:
         )
 
     def preview(self, role, version, expected):
-        N.require(
-            "sha256:" + Q.sha(self.manifest(role, version) or b"") == expected,
-            "version changed before preview",
-        )
-        if self.manifest(role, "preview") == self.manifest(role, version):
+        def verify_version():
+            manifest = self.manifest(role, version)
+            N.require(
+                manifest is not None and "sha256:" + Q.sha(manifest) == expected,
+                "version changed before preview",
+            )
+
+        verify_version()
+        preview = self.manifest(role, "preview")
+        verify_version()
+        if preview is not None and "sha256:" + Q.sha(preview) == expected:
             return
         tool(
             [
@@ -457,8 +463,9 @@ class Registry:
                 self.reference(role, "preview"),
             ]
         )
+        preview = self.manifest(role, "preview")
         N.require(
-            "sha256:" + Q.sha(self.manifest(role, "preview") or b"") == expected,
+            preview is not None and "sha256:" + Q.sha(preview) == expected,
             "preview update not confirmed",
         )
 

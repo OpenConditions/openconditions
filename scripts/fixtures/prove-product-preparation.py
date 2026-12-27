@@ -27,7 +27,20 @@ M = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(M)
 
 
+def default_federation(original: bytes) -> bytes:
+    extension = json.loads(original)
+    federation = next(
+        s for s in extension["services"] if s["service"] == "openconditions-federation"
+    )
+    optional = federation.pop("optional")
+    if optional is not True:
+        raise ValueError("fixture requires optional federation")
+    return json.dumps(extension).encode()
+
+
 def main():
+    if not __debug__:
+        raise SystemExit("offline contract proof requires Python assertions")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tools", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
@@ -171,12 +184,8 @@ def main():
         # Making optional federation a default service stays portable-valid.
         extension = output / "extension.json"
         ext_original = extension.read_bytes()
-        d = json.loads(ext_original)
-        federation = next(
-            s for s in d["services"] if s["service"] == "openconditions-federation"
-        )
-        assert federation.pop("optional") is True
-        extension.write_text(json.dumps(d))
+        default_membership = default_federation(ext_original)
+        extension.write_bytes(default_membership)
         q = subprocess.run(
             [
                 "node",
@@ -200,21 +209,26 @@ def main():
         # input bindings; this does not create commits in the caller repository.
         refusals = {
             "substituted-digest": "service version/tag/digest/repository mismatch",
-            "optional-membership": "extension version/ref/membership mismatch",
+            "optional-membership": "frozen extension field changed",
+            "duplicate-service": "extension version/ref/membership mismatch",
         }
         for name, refusal in refusals.items():
             data = copy.deepcopy(base)
-            d = json.loads(ext_original)
+            manifest = ext_original
             if name == "substituted-digest":
                 data["container"]["digest"] = "sha256:" + "f" * 64
+            elif name == "optional-membership":
+                manifest = default_membership
             else:
+                d = json.loads(ext_original)
                 d["services"].append(d["services"][0])
+                manifest = json.dumps(d).encode()
             for path in paths:
                 contents = (output / path).read_bytes()
                 if path == "services/ingest/service.json":
                     contents = json.dumps(data).encode()
                 if path == "extension.json":
-                    contents = json.dumps(d).encode()
+                    contents = manifest
                 case.put(path, contents)
             b = case.commit()
             inputs = case.root / "binding.json"

@@ -412,6 +412,7 @@ function extendSpecifierScope(node: ts.Node, parent: SpecifierScope): SpecifierS
     ts.isDefaultClause(node) ||
     ts.isModuleBlock(node)
   ) {
+    // Runtime ESM imports are available before any initializer, even if written later.
     for (const stmt of node.statements) {
       if (ts.isImportDeclaration(stmt) && stmt.importClause && !stmt.importClause.isTypeOnly) {
         const isModule =
@@ -436,7 +437,10 @@ function extendSpecifierScope(node: ts.Node, parent: SpecifierScope): SpecifierS
             constStrings.delete(spec.name.text);
           }
         }
-      } else if (ts.isImportEqualsDeclaration(stmt) && !stmt.isTypeOnly) {
+      }
+    }
+    for (const stmt of node.statements) {
+      if (ts.isImportEqualsDeclaration(stmt) && !stmt.isTypeOnly) {
         const isModule =
           ts.isExternalModuleReference(stmt.moduleReference) &&
           ts.isStringLiteralLike(stmt.moduleReference.expression) &&
