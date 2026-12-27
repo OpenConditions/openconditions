@@ -10,6 +10,7 @@ import {
   WZDX_WORKER_PRESENCE_METHODS,
   wzdxClassification,
 } from "@openconditions/model-roads";
+import { feedOrigin } from "./feed-origin.js";
 import {
   LANE_STATUSES,
   type LaneStatus,
@@ -345,7 +346,6 @@ function parseRoads(coreDetails: WzdxCoreDetails, props: WzdxProperties): RoadRe
   const names = Array.isArray(coreDetails.road_names)
     ? coreDetails.road_names.filter((name): name is string => typeof name === "string")
     : [];
-  if (names.length === 0) return [];
 
   return names.map((name) => {
     const ref: RoadRef = { name };
@@ -1040,18 +1040,8 @@ export function parseWzdx(geojson: string | Buffer | object, src: SourceDescript
         validFrom:
           typeof props.start_date === "string" && props.start_date ? props.start_date : null,
         validTo: typeof props.end_date === "string" && props.end_date ? props.end_date : null,
-        origin: {
-          kind: "feed",
-          attribution: {
-            provider: src.attribution,
-            license: src.license,
-            url: src.licenseUrl,
-          },
-        },
-        dataUpdatedAt:
-          (typeof coreDetails.update_date === "string" && coreDetails.update_date) ||
-          (typeof coreDetails.creation_date === "string" && coreDetails.creation_date) ||
-          new Date().toISOString(),
+        origin: feedOrigin(src),
+        dataUpdatedAt: recordTime ?? new Date().toISOString(),
         fetchedAt: new Date().toISOString(),
         isStale: false,
       });

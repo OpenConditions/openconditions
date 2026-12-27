@@ -1,4 +1,4 @@
-import type { Schedule } from "@openconditions/model";
+import { parseHhMm, type Schedule } from "@openconditions/model";
 
 /**
  * A schema.org-shaped `Schedule` minus its zone — the local-only shape a parser
@@ -17,16 +17,6 @@ export function jsDayToICal(day: number): string | undefined {
 /** ISO-8601 weekday (1=Mon..7=Sun) → iCal two-letter code. */
 export function isoDayToICal(day: number): string | undefined {
   return jsDayToICal(day % 7); // ISO 7 (Sun) → JS 0; 1..6 unchanged
-}
-
-function parseHhMm(s: string | undefined): number | null {
-  if (!s) return null;
-  const m = s.match(/^(\d{1,2}):(\d{2})/);
-  if (!m) return null;
-  const hours = Number(m[1]);
-  const minutes = Number(m[2]);
-  if (hours > 24 || minutes > 59 || (hours === 24 && minutes !== 0)) return null;
-  return hours * 60 + minutes;
 }
 
 /**

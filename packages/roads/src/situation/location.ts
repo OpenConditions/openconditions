@@ -1,3 +1,4 @@
+import { entryOf } from "@openconditions/ingest-framework";
 import { type DirectionRef, Geometry, type Text } from "@openconditions/model";
 import type { RoadEvent, RoadRef } from "../model.js";
 import type { SnapshotEvent } from "../snapshot.js";
@@ -33,17 +34,6 @@ export function usableGeometry(value: unknown): Geometry | undefined {
       : { type: g["type"], coordinates: g["coordinates"] };
   const parsed = Geometry.safeParse(shape);
   return parsed.success ? parsed.data : undefined;
-}
-
-/**
- * A table's own entry for a source token. Source text is not trusted to name
- * an entry: an inherited key such as `constructor` or `toString` is none.
- */
-export function entryOf<T>(
-  table: Readonly<Record<string, T>>,
-  key: string | null | undefined,
-): T | undefined {
-  return key != null && Object.hasOwn(table, key) ? table[key] : undefined;
 }
 
 export function text(value: string | undefined): Text | undefined {
@@ -243,3 +233,5 @@ export function locationOf(
     ...(event.locationTable ? { locationTable: event.locationTable } : {}),
   };
 }
+
+export { entryOf } from "@openconditions/ingest-framework";

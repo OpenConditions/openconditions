@@ -35,12 +35,12 @@ import {
   type FlowParse,
   type FlowReading,
   laneIndex,
-  mapDatexTrafficStatus,
   measuredReading,
   plausibleSpeed,
   SPEED,
   siteSpeed,
   siteVolume,
+  unreadStatus,
   VOLUME,
 } from "./flow-reading.js";
 import type { SourceDescriptor } from "./types.js";
@@ -205,26 +205,24 @@ export function parseElaboratedFlow(
         getXmlChildText(item, "measurementOrCalculationTime");
       if (measuredAt) cur.measuredAt ??= measuredAt;
 
-      if (type === "TrafficSpeed" || getXmlChild(basic, "averageVehicleSpeed")) {
-        const sp = getXmlChild(basic, "averageVehicleSpeed");
-        if (sp) {
-          stream(SPEED);
-          const speed = num(sp["speed"]);
-          // An absent count is "not published"; a count stated as <= 0 means
-          // no vehicles this interval, and its speed is no reading.
-          const inputRaw = sp["@_numberOfInputValuesUsed"];
-          const count = inputRaw != null ? Number(xmlText(inputRaw) ?? inputRaw) : undefined;
-          if (
-            xmlText(sp["dataError"]) !== "true" &&
-            plausibleSpeed(speed) &&
-            (count === undefined || !Number.isFinite(count) || count > 0)
-          ) {
-            cur.speeds.push({
-              speed,
-              ...(count !== undefined && Number.isFinite(count) ? { count } : {}),
-              ...classed,
-            });
-          }
+      const sp = getXmlChild(basic, "averageVehicleSpeed");
+      if (sp) {
+        stream(SPEED);
+        const speed = num(sp["speed"]);
+        // An absent count is "not published"; a count stated as <= 0 means
+        // no vehicles this interval, and its speed is no reading.
+        const inputRaw = sp["@_numberOfInputValuesUsed"];
+        const count = inputRaw != null ? Number(xmlText(inputRaw) ?? inputRaw) : undefined;
+        if (
+          xmlText(sp["dataError"]) !== "true" &&
+          plausibleSpeed(speed) &&
+          (count === undefined || !Number.isFinite(count) || count > 0)
+        ) {
+          cur.speeds.push({
+            speed,
+            ...(count !== undefined && Number.isFinite(count) ? { count } : {}),
+            ...classed,
+          });
         }
       }
       if (type === "TrafficFlow" || getXmlChild(basic, "vehicleFlow")) {
@@ -281,12 +279,7 @@ export function parseElaboratedFlow(
     }
     const speed = siteSpeed(site.speeds);
     const volume = siteVolume(site.flows);
-    // A status the parser cannot read; "unknown" is DATEX's own word for none.
-    const unreadStatus =
-      site.trafficStatus !== undefined &&
-      site.trafficStatus.trim() !== "" &&
-      site.trafficStatus.trim().toLowerCase() !== "unknown" &&
-      mapDatexTrafficStatus(site.trafficStatus) === "unknown";
+    const statusUnread = unreadStatus(site.trafficStatus);
     const reading = measuredReading({
       site: site.siteId,
       geometry,
@@ -301,9 +294,9 @@ export function parseElaboratedFlow(
       ...(meta?.nameLang !== undefined ? { nameLang: meta.nameLang } : {}),
     });
     if (reading) {
-      if (unreadStatus) recordSkipped(src.id, "unknown_value");
+      if (statusUnread) recordSkipped(src.id, "unknown_value");
       readings.push(reading);
-    } else if (unreadStatus) {
+    } else if (statusUnread) {
       recordSkipped(src.id, "malformed");
     }
   }

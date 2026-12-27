@@ -1,10 +1,17 @@
-import { readFileSync } from "node:fs";
 import { type Effect, effectStateAt, type Validity } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
-import { parseDatexSituations, parseDatexSnapshot } from "../datex.js";
+import { parseDatexSituations } from "../datex.js";
 import { situationDrafts } from "../situation/assemble.js";
-import { reconcileRoadSnapshots } from "../snapshot.js";
-import type { SourceDescriptor } from "../types.js";
+import type { SnapshotEvent } from "../snapshot.js";
+import {
+  eventOf,
+  HEIGHT_ID,
+  LORRY_NEGATIVE_ID,
+  LORRY_POSITIVE_ID,
+  ndwSnapshot,
+  ndwSource,
+  xml,
+} from "./helpers/ndw-restrictions.js";
 
 /**
  * Source fixture: the reviewed 2026-09-12 NDW capture reduced to six real
@@ -12,46 +19,15 @@ import type { SourceDescriptor } from "../types.js";
  * applied to the source XML and reparsed, so the assertions exercise the real
  * extraction path rather than hand-built expectations.
  */
-const xml = readFileSync(new URL("./fixtures/ndw/restrictions-v3.xml", import.meta.url), "utf8");
-
-const ndwSource: SourceDescriptor = {
-  id: "nl-ndw-events",
-  attribution: "NDW / Rijkswaterstaat",
-  country: "NL",
-  license: "CC0-1.0",
-  licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
-};
-
-const HEIGHT_SUFFIX = ":RWS01_M1080891_NARROW_LANES_D2_WWA";
-const LORRY_POSITIVE_ID = "nl-ndw-events:NLRWS_0005382945_1";
-const LORRY_NEGATIVE_ID = "nl-ndw-events:NLRWS_0005406494_1";
-
 const HEIGHT_VALIDITY =
   "<sit:validity><com:validityStatus>definedByValidityTimeSpec</com:validityStatus><com:validityTimeSpecification><com:overallStartTime>2025-09-05T22:59:03Z</com:overallStartTime><com:overallEndTime>2027-03-30T21:59:00Z</com:overallEndTime></com:validityTimeSpecification></sit:validity>";
 
-// biome-ignore lint/suspicious/noExplicitAny: observations are a union of resolved and unresolved events.
-function eventOf(id: string, source = xml): any {
-  const found = reconcileRoadSnapshots([parseDatexSnapshot(source, ndwSource)]).observations.find(
-    (e) => e.id === id,
-  );
-  if (!found) throw new Error(`no observation ${id}`);
-  return found;
-}
-
-// biome-ignore lint/suspicious/noExplicitAny: the same union as above.
-function heightOf(source = xml): any {
-  const found = reconcileRoadSnapshots([parseDatexSnapshot(source, ndwSource)]).observations.find(
-    (e) => e.id.endsWith(HEIGHT_SUFFIX),
-  );
-  if (!found) throw new Error("no height observation");
-  return found;
-}
+const heightOf = (source = xml) => eventOf(HEIGHT_ID, source);
 
 const AT = new Date("2026-09-12T07:14:00Z");
 
 /** The state at `at` of the vehicle-conditioned effect an event's situation carries. */
-// biome-ignore lint/suspicious/noExplicitAny: the same union as above.
-function heightLimitState(event: any, at = AT) {
+function heightLimitState(event: SnapshotEvent, at = AT) {
   const [draft] = situationDrafts([event], { source: ndwSource });
   const limit = (draft!["effects"] as Effect[]).find((e) => e.applicability.kind !== "all");
   if (!limit) throw new Error("no vehicle-conditioned effect");
@@ -61,8 +37,8 @@ function heightLimitState(event: any, at = AT) {
 /** The height record's limit state at a fixed instant, with the source facts behind it. */
 function heightView(source = xml, at = AT) {
   const event = heightOf(source);
-  const details = event.restrictionDetails;
-  return { state: heightLimitState(event, at), issues: details.issues, fact: details.facts[0] };
+  const details = event.restrictionDetails!;
+  return { state: heightLimitState(event, at), issues: details.issues, fact: details.facts[0]! };
 }
 
 /** Replace only the height record's validity block with a synthetic variant. */
@@ -74,7 +50,7 @@ function withHeightValidity(replacement: string): string {
 
 describe("ndw source direction and location references", () => {
   it("keeps the height record's nested Alert-C direction and identifiers apart", () => {
-    const fact = heightOf().restrictionDetails.facts[0];
+    const fact = heightOf().restrictionDetails!.facts[0]!;
     expect(fact.direction).toEqual({
       basis: "alert_c",
       value: "positive",
@@ -103,20 +79,16 @@ describe("ndw source direction and location references", () => {
   });
 
   it("retains both lorry records with their opposite source directions", () => {
-    const positive = eventOf(LORRY_POSITIVE_ID).restrictionDetails.facts[0];
-    const negative = eventOf(LORRY_NEGATIVE_ID).restrictionDetails.facts[0];
+    const positive = eventOf(LORRY_POSITIVE_ID).restrictionDetails!.facts[0]!;
+    const negative = eventOf(LORRY_NEGATIVE_ID).restrictionDetails!.facts[0]!;
+    // A source-scheme direction is never mapped onto an OSM f/b orientation.
     expect(positive.direction.value).toBe("positive");
     expect(negative.direction.value).toBe("negative");
-    // A source-scheme direction is never mapped onto an OSM f/b orientation.
-    for (const fact of [positive, negative]) {
-      expect(["f", "b"]).not.toContain(fact.direction.value);
-      expect(fact.validTo).toBeNull();
-    }
   });
 
   it("records the source version time as the update instant, not the fetch time", () => {
-    expect(heightOf().restrictionDetails.source.sourceUpdatedAt).toBe("2026-09-09T15:00:38.000Z");
-    expect(eventOf(LORRY_POSITIVE_ID).restrictionDetails.source.sourceUpdatedAt).toBe(
+    expect(heightOf().restrictionDetails!.source.sourceUpdatedAt).toBe("2026-09-09T15:00:38.000Z");
+    expect(eventOf(LORRY_POSITIVE_ID).restrictionDetails!.source.sourceUpdatedAt).toBe(
       "2026-09-12T04:35:25.588Z",
     );
   });
@@ -133,8 +105,8 @@ describe("ndw source direction and location references", () => {
       "</loc:locationContainedInItinerary></sit:locationReference><sit:operatorActionStatus>implemented</sit:operatorActionStatus><sit:complianceOption>mandatory</sit:complianceOption><sit:forVehiclesWithCharacteristicsOf><com:heightCharacteristic>",
       `</loc:locationContainedInItinerary>${extra}</sit:locationReference><sit:operatorActionStatus>implemented</sit:operatorActionStatus><sit:complianceOption>mandatory</sit:complianceOption><sit:forVehiclesWithCharacteristicsOf><com:heightCharacteristic>`,
     );
-    const details = heightOf(conflicted).restrictionDetails;
-    expect(details.facts[0].direction.value).toBe("unknown");
+    const details = heightOf(conflicted).restrictionDetails!;
+    expect(details.facts[0]!.direction.value).toBe("unknown");
     expect(details.issues).toContainEqual(
       expect.objectContaining({ code: "conflicting_direction" }),
     );
@@ -195,7 +167,7 @@ describe("ndw conservative restriction validity", () => {
 
   it("keeps the open-ended lorry conditions present with no invented end", () => {
     for (const id of [LORRY_POSITIVE_ID, LORRY_NEGATIVE_ID]) {
-      const fact = eventOf(id).restrictionDetails.facts[0];
+      const fact = eventOf(id).restrictionDetails!.facts[0]!;
       expect(fact.validTo).toBeNull();
       expect(fact.validFrom).not.toBeNull();
     }
@@ -244,7 +216,7 @@ describe("ndw conservative restriction validity", () => {
       withHeightValidity(
         "<sit:validity><com:validityStatus>definedByValidityTimeSpec</com:validityStatus><com:validityTimeSpecification><com:overallStartTime>2025-09-05T22:59:03Z</com:overallStartTime><com:validPeriod><com:startOfPeriod>2026-09-01T00:00:00Z</com:startOfPeriod><com:recurringTimePeriodOfDay><com:startTimeOfPeriod>21:00:00</com:startTimeOfPeriod><com:endTimeOfPeriod>05:00:00</com:endTimeOfPeriod></com:recurringTimePeriodOfDay></com:validPeriod></com:validityTimeSpecification></sit:validity>",
       ),
-    ).restrictionDetails;
+    ).restrictionDetails!;
     expect(details.issues).toContainEqual(
       expect.objectContaining({ code: "unsupported_schedule" }),
     );
@@ -257,11 +229,11 @@ describe("ndw conservative restriction validity", () => {
       withHeightValidity(
         "<sit:validity><com:validityStatus>definedByValidityTimeSpec</com:validityStatus><com:validityTimeSpecification><com:overallStartTime>2025-09-05T22:59:03Z</com:overallStartTime><com:overallEndTime>2027-03-30T21:59:00Z</com:overallEndTime><com:validPeriod><com:startOfPeriod>2026-09-01T10:00:00Z</com:startOfPeriod><com:endOfPeriod>2026-10-01T10:00:00Z</com:endOfPeriod><com:recurringTimePeriodOfDay><com:startTimeOfPeriod>21:00:00</com:startTimeOfPeriod><com:endTimeOfPeriod>05:00:00</com:endTimeOfPeriod></com:recurringTimePeriodOfDay></com:validPeriod></com:validityTimeSpecification></sit:validity>",
       ),
-    ).restrictionDetails;
+    ).restrictionDetails!;
     expect(details.issues).not.toContainEqual(
       expect.objectContaining({ code: "unsupported_schedule" }),
     );
-    expect(details.facts[0].schedule).toEqual([
+    expect(details.facts[0]!.schedule).toEqual([
       expect.objectContaining({
         startDate: "2026-09-01",
         endDate: "2026-09-30",
@@ -279,11 +251,11 @@ describe("ndw conservative restriction validity", () => {
       const source = withHeightValidity(
         `<sit:validity><com:validityStatus>${status}</com:validityStatus><com:validityTimeSpecification><com:overallStartTime>2025-09-05T22:59:03Z</com:overallStartTime></com:validityTimeSpecification></sit:validity>`,
       );
-      const snapshot = reconcileRoadSnapshots([parseDatexSnapshot(source, ndwSource)]);
-      expect(snapshot.terminalIds).toContain(`nl-ndw-events${HEIGHT_SUFFIX}`);
-      expect(snapshot.observations.some((event) => event.id.endsWith(HEIGHT_SUFFIX))).toBe(false);
-      const event = parseDatexSituations(source, ndwSource).find((event) =>
-        event.id.endsWith(HEIGHT_SUFFIX),
+      const snapshot = ndwSnapshot(source);
+      expect(snapshot.terminalIds).toContain(HEIGHT_ID);
+      expect(snapshot.observations.some((event) => event.id === HEIGHT_ID)).toBe(false);
+      const event = parseDatexSituations(source, ndwSource).find(
+        (event) => event.id === HEIGHT_ID,
       )!;
       expect(event.status).toBe(status === "suspended" ? "inactive" : status);
       expect(event.restrictionDetails!.facts).toHaveLength(1);
@@ -300,7 +272,7 @@ describe("ndw conservative restriction validity", () => {
       '<sit:situationRecord xsi:type="sit:RoadOrCarriagewayOrLaneManagement" id="RWS01_M1080891_NARROW_LANES_D2_WWA" version="133">',
       '<sit:situationRecord xsi:type="sit:RoadOrCarriagewayOrLaneManagement" id="RWS01_M1080891_NARROW_LANES_D2_WWA" version="134">',
     );
-    expect(heightOf().restrictionDetails.source.recordVersion).toBe("133");
-    expect(heightOf(bumped).restrictionDetails.source.recordVersion).toBe("134");
+    expect(heightOf().restrictionDetails!.source.recordVersion).toBe("133");
+    expect(heightOf(bumped).restrictionDetails!.source.recordVersion).toBe("134");
   });
 });

@@ -2,7 +2,8 @@ import type { Geometry } from "geojson";
 import { describe, expect, it } from "vitest";
 import { bindEvent, toBindInput } from "../bind-event.js";
 import { type TravelDirection, travelDirectionOf } from "../direction.js";
-import type { SpineSegment, SpineSubgraph } from "../types.js";
+import type { SpineSubgraph } from "../types.js";
+import { b9Pair } from "./segments.js";
 
 describe("travelDirectionOf", () => {
   const alertC = (value: string) => ({ value, basis: "alert_c" });
@@ -96,40 +97,7 @@ describe("travelDirectionOf", () => {
   });
 });
 
-function seg(id: string, coords: [number, number][], ref: string): SpineSegment {
-  const [wayId, dir] = id.split(":");
-  return {
-    segmentId: id,
-    wayId: Number(wayId),
-    dir: dir as "f" | "b",
-    highway: "primary",
-    ref,
-    coords,
-    lengthM: 2100,
-  };
-}
-
-// A bidirectional road running east (f) and west (b) along lat 51.197.
-const twoWay: SpineSubgraph = {
-  segments: [
-    seg(
-      "30:f",
-      [
-        [6.8, 51.197],
-        [6.83, 51.197],
-      ],
-      "B 9",
-    ),
-    seg(
-      "30:b",
-      [
-        [6.83, 51.197],
-        [6.8, 51.197],
-      ],
-      "B 9",
-    ),
-  ],
-};
+const twoWay: SpineSubgraph = { segments: b9Pair() };
 
 const bind = (geometry: Geometry, travel?: TravelDirection) =>
   bindEvent(

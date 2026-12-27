@@ -1,17 +1,16 @@
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { pinnedOrUnavailable, type SchemaFile, xsdErrors } from "@openconditions/conformance";
 import {
   DATEX2_V3,
   MESSAGE_CONTAINER_SCHEMA,
 } from "@openconditions/conformance/standards/datex2-v3";
-import { readCatalogDir, toCatalogFeed } from "@openconditions/ingest-framework";
 import { buildRegistry, kernelModule, sealRecord } from "@openconditions/model";
 import { roadsModule } from "@openconditions/model-roads";
-import { parseEvents, type RoadFeed, roadsDomain } from "@openconditions/roads";
+import { parseEvents } from "@openconditions/roads";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { ExportDiagnostic } from "../export-diagnostics.js";
 import { datexRecordsOf, situationsToDatex } from "../situation-datex.js";
+import { completeRoadFeed } from "./complete-road-feed.js";
 
 type Rec = Record<string, unknown>;
 
@@ -27,27 +26,6 @@ type Rec = Record<string, unknown>;
  */
 const registry = buildRegistry([kernelModule, roadsModule]);
 const FIXTURES = "../../../roads/src/__tests__/fixtures/";
-const REPO_FEEDS = fileURLToPath(new URL("../../../../feeds", import.meta.url));
-
-/** A road feed of the catalogue, read as a complete snapshot (the path that carries versions). */
-function feed(id: string): RoadFeed {
-  const { files } = readCatalogDir(REPO_FEEDS, [roadsDomain], { otherDomains: "ignore" });
-  const found = files
-    .flatMap((file) =>
-      file.feeds.map((def) =>
-        toCatalogFeed(def, {
-          domain: file.domain,
-          region: file.region,
-          file: file.path,
-          maintainers: file.maintainers,
-        }),
-      ),
-    )
-    .find((f) => f.id === id);
-  if (!found) throw new Error(`no feed ${id}`);
-  return { ...found, snapshot: { completeness: "complete" } } as RoadFeed;
-}
-
 /** Every DATEX situation fixture (v2, v3, the DGT profile) with the feed that reads it. */
 const CASES: [name: string, feed: string, fixture: string][] = [
   ["dgt", "es-dgt-events", "dgt-es/situations.xml"],
@@ -327,7 +305,7 @@ describe("DATEX II round trip of the real situation fixtures", () => {
       timeout: 120_000,
     },
     async (name, feedId, fixture) => {
-      const source = feed(feedId);
+      const source = completeRoadFeed(feedId);
       const input = readFileSync(new URL(`${FIXTURES}${fixture}`, import.meta.url));
       const published = /publicationTime>([^<]+)</.exec(input.toString())?.[1];
       const at = new Date(published!);

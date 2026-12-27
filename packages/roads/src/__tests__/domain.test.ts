@@ -29,8 +29,7 @@ test("every roads format serves roads products only", () => {
   }
 });
 
-test("no format code means two parsers", () => {
-  expect(Object.keys(roadsDomain.formats)).toEqual([...new Set(Object.keys(roadsDomain.formats))]);
+test("registers DATEX situations separately from streaming measurements", () => {
   expect(roadsDomain.formats["datex2"]!.kind).toBe("situations");
   expect(roadsDomain.formats["datex2-measured"]!.kind).toBe("measurements");
   expect(roadsDomain.formats["datex2-measured"]!.stream).toBeDefined();

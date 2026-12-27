@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { localAccessExceptionOf } from "../situation/local-access.js";
+import { expectBoundedDecode } from "./helpers/bounded-node.js";
 
 describe("localAccessExceptionOf", () => {
   it.each([
@@ -67,13 +67,8 @@ describe("localAccessExceptionOf", () => {
   });
 
   it("bounds access-exception suffix work through public effects", () => {
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--max-old-space-size=96",
-        "--input-type=module",
-        "-e",
-        `
+    expectBoundedDecode(
+      `
       import assert from "node:assert/strict";
       const { effectsOf } = await import(process.argv[1]);
       const { event, ctx } = JSON.parse(process.argv[2]);
@@ -83,17 +78,10 @@ describe("localAccessExceptionOf", () => {
       assert.deepEqual(read("Anlieger frei" + " ".repeat(100_000) + "!").except, [{ usage: "local_access" }]);
       console.log("decoded");
     `,
-        new URL("../../dist/index.js", import.meta.url).href,
-        JSON.stringify({
-          event: { id: "bounded", roadState: "closed" },
-          ctx: { recordId: "bounded", closureNature: false, laneClosureNature: false },
-        }),
-      ],
-      { encoding: "utf8", timeout: 2000, maxBuffer: 4096 },
+      {
+        event: { id: "bounded", roadState: "closed" },
+        ctx: { recordId: "bounded", closureNature: false, laneClosureNature: false },
+      },
     );
-    expect(result.stdout).toContain("control passed");
-    expect(result.error).toBeUndefined();
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout.trim()).toBe("control passed\ndecoded");
   });
 });

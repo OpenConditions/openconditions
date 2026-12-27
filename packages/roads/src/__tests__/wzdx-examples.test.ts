@@ -173,27 +173,29 @@ function read(name: string): {
 
 const WORKERS_ON_SITE = ["workers_working", "workers_not_working", "mobile_equipment_moving"];
 
+const I235 = {
+  type: "roadworks",
+  nature: "roadworks.works.resurfacing",
+  direction: "westbound",
+  roads: ["I-235"],
+  valid: ["2010-01-01T14:00:00Z", "2010-01-05T23:00:00Z"] as [string, string],
+  status: "active",
+};
+
+const CHECKED_IN = {
+  workers: true,
+  workerPresence: {
+    method: "check_in_app",
+    definition: ["humans_in_right_of_way"],
+    confirmedAt: "2010-01-04T15:00:00.000Z",
+    confidence: "high",
+  },
+};
+
 /** The road events of `scenario1_simple_*` at 4.1 and 4.2, which differ only in geometry. */
 function scenario1(version: "4.1" | "4.2"): Summary[] {
-  const i235 = {
-    type: "roadworks",
-    nature: "roadworks.works.resurfacing",
-    direction: "westbound",
-    roads: ["I-235"],
-    valid: ["2010-01-01T14:00:00Z", "2010-01-05T23:00:00Z"] as [string, string],
-    status: "active",
-  };
   // Tag v4.1's examples give the position flags as strings, which are not read.
   const position: Partial<Summary> = version === "4.2" ? { position: [false, false] } : {};
-  const checkedIn = {
-    workers: true,
-    workerPresence: {
-      method: "check_in_app",
-      definition: ["humans_in_right_of_way"],
-      confirmedAt: "2010-01-04T15:00:00.000Z",
-      confidence: "high",
-    },
-  };
   return [
     {
       id: "1:af2e3f51-611f-4ce0-9282-2f28ca68e62f",
@@ -224,7 +226,7 @@ function scenario1(version: "4.1" | "4.2"): Summary[] {
     },
     {
       id: "2:6f57aded-7291-462e-9892-607b2b7d116c",
-      ...i235,
+      ...I235,
       ...position,
       workers: false,
       ...(version === "4.1" ? { workerPresence: { definition: ["humans_in_right_of_way"] } } : {}),
@@ -235,9 +237,9 @@ function scenario1(version: "4.1" | "4.2"): Summary[] {
     },
     {
       id: "2:8bfb0ce0-98cd-4e92-924d-f0a9d3a4ba8f",
-      ...i235,
+      ...I235,
       ...position,
-      ...checkedIn,
+      ...CHECKED_IN,
       lanes:
         "1/4 closed: 1 shoulder closed, 2 general closed, 3 general open, 4 general open, 5 exit-lane open, 6 shoulder open",
       effects: ["lane_restriction some_lanes_closed 1/4 closed", "speed_limit 88.514 km/h"],
@@ -248,9 +250,9 @@ function scenario1(version: "4.1" | "4.2"): Summary[] {
     },
     {
       id: "2:e6c2abad-04e2-41fd-bd66-4cc41e4bb6e7",
-      ...i235,
+      ...I235,
       ...position,
-      ...checkedIn,
+      ...CHECKED_IN,
       lanes:
         "1/3 closed: 1 shoulder closed, 2 general closed, 3 general open, 4 general open, 5 shoulder open",
       effects: ["lane_restriction some_lanes_closed 1/3 closed", "speed_limit 88.514 km/h"],
@@ -259,10 +261,10 @@ function scenario1(version: "4.1" | "4.2"): Summary[] {
   ];
 }
 
-function scenario2(version: "4.1" | "4.2"): Summary[] {
+function scenario2(version: "4.0" | "4.1" | "4.2"): Summary[] {
   return [
     {
-      id: "1:85912735-7a36-45f5-b644-41b0203ae400",
+      id: version === "4.0" ? "1:7733" : "1:85912735-7a36-45f5-b644-41b0203ae400",
       type: "roadworks",
       nature: "roadworks.works.resurfacing",
       direction: "westbound",
@@ -270,7 +272,7 @@ function scenario2(version: "4.1" | "4.2"): Summary[] {
       valid: ["2010-01-01T05:57:36Z", "2010-01-05T23:00:00Z"],
       status: "active",
       certainty: "observed",
-      ...(version === "4.2" ? { position: [true, true] as [boolean, boolean] } : {}),
+      ...(version === "4.1" ? {} : { position: [true, true] as [boolean, boolean] }),
       workers: true,
       workerPresence: { method: "wearables_present", definition: WORKERS_ON_SITE },
       // Shifted lanes stay open; the closed shoulders are no travel lanes,
@@ -289,14 +291,15 @@ const DETOURS_67890 = [
   "1:9436226a-01b0-47ff-8a13-670e87549458",
 ];
 
+const DETOUR = {
+  type: "detour",
+  valid: ["2010-01-01T01:03:01Z", "2010-06-30T01:00:00Z"] as [string, string],
+  status: "active",
+  certainty: "observed",
+  effects: ["detour"],
+};
+
 function scenario4(version: "4.1" | "4.2"): Summary[] {
-  const detour = {
-    type: "detour",
-    valid: ["2010-01-01T01:03:01Z", "2010-06-30T01:00:00Z"] as [string, string],
-    status: "active",
-    certainty: "observed",
-    effects: ["detour"],
-  };
   return [
     {
       id: WZ_67890,
@@ -320,14 +323,14 @@ function scenario4(version: "4.1" | "4.2"): Summary[] {
     },
     {
       id: DETOURS_67890[0]!,
-      ...detour,
+      ...DETOUR,
       direction: "westbound",
       roads: ["F22"],
       related: [`related-work-zone ${WZ_67890}`, `next-in-sequence ${DETOURS_67890[1]}`],
     },
     {
       id: DETOURS_67890[1]!,
-      ...detour,
+      ...DETOUR,
       direction: "northbound",
       roads: ["US 69"],
       related: [
@@ -338,7 +341,7 @@ function scenario4(version: "4.1" | "4.2"): Summary[] {
     },
     {
       id: DETOURS_67890[2]!,
-      ...detour,
+      ...DETOUR,
       direction: "eastbound",
       roads: ["IA 210"],
       related: [`related-work-zone ${WZ_67890}`, `first-in-sequence ${DETOURS_67890[0]}`],
@@ -389,26 +392,27 @@ function scenario5(version: "4.1" | "4.2"): Summary[] {
   ];
 }
 
+const BEAVER = {
+  type: "roadworks",
+  nature: "roadworks.works",
+  roads: ["Beaver Avenue"],
+  valid: ["2010-01-01T01:03:01Z", "2010-01-01T17:00:00Z"] as [string, string],
+  status: "active",
+};
+
 /** `local_access_only_bidirectional` at 4.1, `scenario8_local_access_only_bidirectional` at 4.2. */
 function localAccess(version: "4.1" | "4.2"): Summary[] {
-  const beaver = {
-    type: "roadworks",
-    nature: "roadworks.works",
-    roads: ["Beaver Avenue"],
-    valid: ["2010-01-01T01:03:01Z", "2010-01-01T17:00:00Z"] as [string, string],
-    status: "active",
-  };
   return [
     {
       id: "1:de3de57b-33fb-40e5-a6f2-a17828f82fb9",
-      ...beaver,
+      ...BEAVER,
       direction: "northbound",
       ...(version === "4.2" ? { position: [false, false] as [boolean, boolean] } : {}),
       effects: ["lane_restriction all_lanes_open", "access local_access_only"],
     },
     {
       id: "1:defbbd71-3f7e-4ddb-99de-86a48532ae57",
-      ...beaver,
+      ...BEAVER,
       direction: "southbound",
       certainty: "observed",
       ...(version === "4.2" ? { position: [true, false] as [boolean, boolean] } : {}),
@@ -613,24 +617,9 @@ const V41: Record<string, Case> = {
 
 /** 4.0's road events before 4.1 renamed their ids, and its `relationship` before `related_road_events`. */
 const I235_40 = {
-  type: "roadworks",
-  nature: "roadworks.works.resurfacing",
-  direction: "westbound",
-  roads: ["I-235"],
-  valid: ["2010-01-01T14:00:00Z", "2010-01-05T23:00:00Z"] as [string, string],
-  status: "active",
+  ...I235,
   certainty: "likely",
   position: [false, false] as [boolean, boolean],
-};
-
-const CHECKED_IN_40 = {
-  workers: true,
-  workerPresence: {
-    method: "check_in_app",
-    definition: ["humans_in_right_of_way"],
-    confirmedAt: "2010-01-04T15:00:00.000Z",
-    confidence: "high",
-  },
 };
 
 /**
@@ -680,7 +669,7 @@ const SCENARIO1_40: Summary[] = [
   {
     id: "2:65773-2",
     ...I235_40,
-    ...CHECKED_IN_40,
+    ...CHECKED_IN,
     lanes:
       "1/4 closed: 1 shoulder closed, 2 general closed, 3 general open, 4 general open, 5 exit-lane open, 6 shoulder open",
     effects: ["lane_restriction some_lanes_closed 1/4 closed", "speed_limit 88.514 km/h"],
@@ -689,7 +678,7 @@ const SCENARIO1_40: Summary[] = [
   {
     id: "2:65773-3",
     ...I235_40,
-    ...CHECKED_IN_40,
+    ...CHECKED_IN,
     lanes:
       "1/3 closed: 1 shoulder closed, 2 general closed, 3 general open, 4 general open, 5 shoulder open",
     effects: ["lane_restriction some_lanes_closed 1/3 closed", "speed_limit 88.514 km/h"],
@@ -705,13 +694,6 @@ const SCENARIO1_40: Summary[] = [
  * only the first detour; the work zone's `children` still name it.
  */
 function detour40(speed: number): Case {
-  const detour = {
-    type: "detour",
-    valid: ["2010-01-01T01:03:01Z", "2010-06-30T01:00:00Z"] as [string, string],
-    status: "active",
-    certainty: "observed",
-    effects: ["detour"],
-  };
   return {
     events: [
       {
@@ -744,14 +726,14 @@ function detour40(speed: number): Case {
       },
       {
         id: "1:67890-detour1",
-        ...detour,
+        ...DETOUR,
         direction: "westbound",
         roads: ["F22"],
         related: ["next-in-sequence 1:67890-detour2", "related-work-zone 1:67890"],
       },
       {
         id: "1:67890-detour2",
-        ...detour,
+        ...DETOUR,
         direction: "northbound",
         roads: ["US 69"],
         related: [
@@ -762,7 +744,7 @@ function detour40(speed: number): Case {
       },
       {
         id: "1:67890-detour3",
-        ...detour,
+        ...DETOUR,
         direction: "eastbound",
         roads: ["IA 210"],
         related: ["first-in-sequence 1:67890-detour1"],
@@ -773,14 +755,6 @@ function detour40(speed: number): Case {
     },
   };
 }
-
-const BEAVER_40 = {
-  type: "roadworks",
-  nature: "roadworks.works",
-  roads: ["Beaver Avenue"],
-  valid: ["2010-01-01T01:03:01Z", "2010-01-01T17:00:00Z"] as [string, string],
-  status: "active",
-};
 
 const V40: Record<string, Case> = {
   "bridge_height_restriction_linestring_example.geojson": {
@@ -830,7 +804,7 @@ const V40: Record<string, Case> = {
     events: [
       {
         id: "1:WZ389-NB",
-        ...BEAVER_40,
+        ...BEAVER,
         direction: "northbound",
         certainty: "likely",
         position: [false, false],
@@ -838,7 +812,7 @@ const V40: Record<string, Case> = {
       },
       {
         id: "1:WZ389-SB",
-        ...BEAVER_40,
+        ...BEAVER,
         direction: "southbound",
         certainty: "observed",
         position: [true, false],
@@ -855,29 +829,7 @@ const V40: Record<string, Case> = {
   },
   "scenario1_simple_linestring_example.geojson": { events: SCENARIO1_40 },
   "scenario1_simple_multipoint_example.geojson": { events: SCENARIO1_40 },
-  "scenario2_laneshift_linestring_example.geojson": {
-    events: [
-      {
-        id: "1:7733",
-        type: "roadworks",
-        nature: "roadworks.works.resurfacing",
-        direction: "westbound",
-        roads: ["I-80", "I-35"],
-        valid: ["2010-01-01T05:57:36Z", "2010-01-05T23:00:00Z"],
-        status: "active",
-        certainty: "observed",
-        position: [true, true],
-        workers: true,
-        workerPresence: { method: "wearables_present", definition: WORKERS_ON_SITE },
-        lanes:
-          "0/3 closed: 1 shoulder closed, 2 general shift_right, 3 general shift_right, 4 general shift_right, 5 shoulder closed",
-        effects: [
-          "lane_restriction all_lanes_open_shift_right 0/3 closed",
-          "speed_limit 88.5 km/h",
-        ],
-      },
-    ],
-  },
+  "scenario2_laneshift_linestring_example.geojson": { events: scenario2("4.0") },
   // The eastbound road event closes its first general lane while stating
   // `all-lanes-open` (4.2's example corrects the lanes); both are read as
   // the example gives them. Their `parents` name the project `121388`, no

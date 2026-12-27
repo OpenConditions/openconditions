@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseGddkia } from "../gddkia.js";
+import { locationOf } from "../situation/location.js";
 import type { SourceDescriptor } from "../types.js";
 
 const SRC: SourceDescriptor = {
@@ -66,8 +67,7 @@ describe("GDDKiA native kilometre references", () => {
   const sample = (km: string, dl: string, road = "S7x") =>
     `<utrudnienia><utr><nr_drogi>${road}</nr_drogi><km>${km}</km><dl>${dl}</dl><geo_lat>52.2</geo_lat><geo_long>21</geo_long></utr></utrudnienia>`;
 
-  it("preserves suffix sections, zero chainage and reported length without guessing an endpoint", async () => {
-    const { locationOf } = await import("../situation/location.js");
+  it("preserves suffix sections, zero chainage and reported length without guessing an endpoint", () => {
     const event = parseGddkia(sample("0", "2,750"), SRC)[0]!;
     const location = locationOf(event, SRC);
     expect(location["linear"]).toEqual({
@@ -84,14 +84,12 @@ describe("GDDKiA native kilometre references", () => {
 
   it.each(["", "-1", "NaN", "Infinity", "1.2junk"])(
     "does not invent a starting kilometre from %j",
-    async (km) => {
-      const { locationOf } = await import("../situation/location.js");
+    (km) => {
       expect(locationOf(parseGddkia(sample(km, "2"), SRC)[0]!, SRC)["linear"]).toBeUndefined();
     },
   );
 
-  it("keeps a valid start when length is absent or invalid, including explicit zero length", async () => {
-    const { locationOf } = await import("../situation/location.js");
+  it("keeps a valid start when length is absent or invalid, including explicit zero length", () => {
     for (const dl of ["", "-1", "1km"]) {
       expect(locationOf(parseGddkia(sample("123.5", dl), SRC)[0]!, SRC)["linear"]).toEqual({
         system: "kilometre_post",

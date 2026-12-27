@@ -1,6 +1,7 @@
 import { recordSkipped } from "@openconditions/ingest-framework";
 import type { FlowContext, FlowSites } from "./flow-output.js";
-import { type FlowParse, type FlowReading, measuredReading, parseJson } from "./flow-reading.js";
+import { type FlowParse, type FlowReading, measuredReading } from "./flow-reading.js";
+import { parseJson } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 const MPH_TO_KPH = 1.609344;

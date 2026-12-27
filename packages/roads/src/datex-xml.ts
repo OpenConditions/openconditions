@@ -9,9 +9,9 @@ import {
   getXmlChildText,
   isXmlObject,
   stripXmlNamespace,
+  xmlText as text,
   type XmlObject,
   xmlNodeToArray,
-  xmlText,
 } from "@openconditions/datex2";
 import type { Text } from "@openconditions/model";
 
@@ -50,9 +50,7 @@ export function xsBoolean(raw: string | undefined): boolean | undefined {
   }
 }
 
-export function text(node: unknown): string | undefined {
-  return xmlText(node);
-}
+export { text };
 
 export function multilingual(node: unknown, lang: string): string | undefined {
   if (!isXmlObject(node)) return undefined;
@@ -135,7 +133,7 @@ export function collectLeaf(node: unknown, localName: string, out: string[] = []
   for (const [key, value] of Object.entries(node)) {
     if (key.startsWith("@_")) continue;
     if (stripXmlNamespace(key) === localName) {
-      const t = xmlText(value);
+      const t = text(value);
       if (t) out.push(t);
     }
     collectLeaf(value, localName, out);

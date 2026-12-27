@@ -55,35 +55,26 @@ function isDevicePublication(p: DatexPublication): boolean {
   return p.type === "DevicePublication" || p.type === "";
 }
 
-/** The first descendant element with this local name, depth first. */
-function descendant(node: unknown, name: string): XmlObject | undefined {
+/** Read a direct child first, then search descendants in document order. */
+function descendant<T>(
+  node: unknown,
+  name: string,
+  read: (node: unknown, name: string) => T | undefined,
+): T | undefined {
   if (!isXmlObject(node)) return undefined;
-  const direct = localChild(node, name);
-  if (direct) return direct;
+  const direct = read(node, name);
+  if (direct !== undefined) return direct;
   for (const [key, value] of Object.entries(node)) {
     if (key.startsWith("@_")) continue;
     for (const item of Array.isArray(value) ? value : [value]) {
-      const found = descendant(item, name);
-      if (found) return found;
-    }
-  }
-  return undefined;
-}
-
-/** Text of the first descendant with this local name; leaf elements are not objects, so look one level up. */
-function descendantText(node: unknown, name: string): string | undefined {
-  if (!isXmlObject(node)) return undefined;
-  const own = localChildText(node, name);
-  if (own !== undefined) return own;
-  for (const [key, value] of Object.entries(node)) {
-    if (key.startsWith("@_")) continue;
-    for (const item of Array.isArray(value) ? value : [value]) {
-      const found = descendantText(item, name);
+      const found = descendant(item, name, read);
       if (found !== undefined) return found;
     }
   }
   return undefined;
 }
+
+const descendantText = (node: unknown, name: string) => descendant(node, name, localChildText);
 
 function device(
   node: XmlObject,
@@ -109,11 +100,9 @@ function device(
   if (direction !== undefined && directionRoad === undefined) skipped(options, "unknown_value");
   const version = localAttribute(node, "version");
   const updatedAt = localChildText(node, "lastUpdateOfDeviceInformation");
-  const roadName = descendantText(descendant(location, "roadInformation"), "roadName");
-  const roadDestination = descendantText(
-    descendant(location, "roadInformation"),
-    "roadDestination",
-  );
+  const road = descendant(location, "roadInformation", localChild);
+  const roadName = descendantText(road, "roadName");
+  const roadDestination = descendantText(road, "roadDestination");
   const autonomousCommunity = descendantText(location, "autonomousCommunity");
   const province = descendantText(location, "province");
   const municipality = descendantText(location, "municipality");

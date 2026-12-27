@@ -1,10 +1,10 @@
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { feedToSourceDescriptor } from "../feeds.js";
 import { parseTrafikverket } from "../trafikverket.js";
 import type { SourceDescriptor } from "../types.js";
+import { expectBoundedDecode } from "./helpers/bounded-node.js";
 import { testFeed } from "./helpers/test-feeds.js";
 
 const SRC: SourceDescriptor = {
@@ -350,13 +350,8 @@ describe("WKT dimension whitespace", () => {
   });
 
   it("bounds malformed WKT whitespace before valid geometry fallback", () => {
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--max-old-space-size=96",
-        "--input-type=module",
-        "-e",
-        `
+    expectBoundedDecode(
+      `
       import assert from "node:assert/strict";
       const { parseTrafikverket } = await import(process.argv[1]);
       const src = JSON.parse(process.argv[2]);
@@ -368,14 +363,7 @@ describe("WKT dimension whitespace", () => {
       assert.deepEqual(out[0].geometry, { type: "Point", coordinates: [17, 58] });
       console.log("decoded");
     `,
-        new URL("../../dist/index.js", import.meta.url).href,
-        JSON.stringify(SRC),
-      ],
-      { encoding: "utf8", timeout: 2000, maxBuffer: 4096 },
+      SRC,
     );
-    expect(result.stdout).toContain("control passed");
-    expect(result.error).toBeUndefined();
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout.trim()).toBe("control passed\ndecoded");
   });
 });

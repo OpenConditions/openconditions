@@ -1,8 +1,10 @@
-import { coreLog, toIsoTimestamp, validityBound } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { toIsoTimestamp, validityBound } from "@openconditions/core";
 import { IBI511, ibi511Classification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
+import { recordEventSkips } from "./event-skips.js";
+import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
+import { jsonValue } from "./reader-fields.js";
 import type { CoarseType } from "./situation/classes.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -63,30 +65,25 @@ const SEVERITY_MAP: Record<string, RoadEvent["severity"]> = {
 function decodePolyline(encoded: string): [number, number][] {
   const coords: [number, number][] = [];
   let index = 0;
+  // At precision five even a 360° delta fits in six five-bit groups.
+  function delta(): number | undefined {
+    let result = 0;
+    for (let shift = 0; shift < 30 && index < encoded.length; shift += 5) {
+      const b = encoded.charCodeAt(index++) - 63;
+      if (b < 0 || b > 63) return undefined;
+      result |= (b & 0x1f) << shift;
+      if (b < 0x20) return result & 1 ? ~(result >> 1) : result >> 1;
+    }
+    return undefined;
+  }
   let lat = 0;
   let lng = 0;
   while (index < encoded.length) {
-    let result = 0;
-    let shift = 0;
-    let b: number;
-    do {
-      if (index >= encoded.length || shift >= 30) return [];
-      b = encoded.charCodeAt(index++) - 63;
-      if (b < 0 || b > 63) return [];
-      result |= (b & 0x1f) << shift;
-      shift += 5;
-    } while (b >= 0x20);
-    lat += result & 1 ? ~(result >> 1) : result >> 1;
-    result = 0;
-    shift = 0;
-    do {
-      if (index >= encoded.length || shift >= 30) return [];
-      b = encoded.charCodeAt(index++) - 63;
-      if (b < 0 || b > 63) return [];
-      result |= (b & 0x1f) << shift;
-      shift += 5;
-    } while (b >= 0x20);
-    lng += result & 1 ? ~(result >> 1) : result >> 1;
+    const dLat = delta();
+    const dLng = delta();
+    if (dLat === undefined || dLng === undefined) return [];
+    lat += dLat;
+    lng += dLng;
     if (Math.abs(lat) > 90e5 || Math.abs(lng) > 180e5) return [];
     coords.push([lng / 1e5, lat / 1e5]);
   }
@@ -144,14 +141,7 @@ function typeOf(ev: IbiEvent): CoarseType {
 }
 
 export function parseIbi511(input: string | Buffer | unknown, src: SourceDescriptor): RoadEvent[] {
-  let data: unknown = input;
-  if (typeof input === "string" || Buffer.isBuffer(input)) {
-    try {
-      data = JSON.parse(input.toString("utf8"));
-    } catch {
-      return [];
-    }
-  }
+  const data = jsonValue(input);
   const events = Array.isArray(data) ? (data as unknown[]) : [];
   const out: RoadEvent[] = [];
   let skippedNoGeometry = 0;
@@ -220,24 +210,14 @@ export function parseIbi511(input: string | Buffer | unknown, src: SourceDescrip
       validFrom: validityBound(ev.StartDate, "start", { timeZone: src.timeZone }) ?? null,
       validTo: validityBound(ev.PlannedEndDate, "end", { timeZone: src.timeZone }) ?? null,
       sourceRaw: ev as Record<string, unknown>,
-      origin: {
-        kind: "feed",
-        attribution: { provider: src.attribution, license: src.license, url: src.licenseUrl },
-      },
+      origin: feedOrigin(src),
       dataUpdatedAt: toIsoTimestamp(ev.LastUpdated, src.timeZone) ?? new Date().toISOString(),
       fetchedAt: new Date().toISOString(),
       isStale: false,
     });
   });
 
-  if (skippedNoGeometry > 0) {
-    coreLog.debug(
-      `[ibi511] ${src.id}: skipped ${skippedNoGeometry} record(s) with no usable geometry`,
-    );
-    recordSkipped(src.id, "no_geometry", skippedNoGeometry);
-  }
-  recordSkipped(src.id, "malformed", malformed);
-  recordSkipped(src.id, "unknown_value", unknownValues);
+  recordEventSkips("ibi511", src.id, skippedNoGeometry, malformed, unknownValues);
 
   return dedupeRoadEvents(out);
 }
@@ -337,14 +317,7 @@ export function parseIbi511Conditions(
   input: string | Buffer | unknown,
   src: SourceDescriptor,
 ): RoadEvent[] {
-  let data: unknown = input;
-  if (typeof input === "string" || Buffer.isBuffer(input)) {
-    try {
-      data = JSON.parse(input.toString("utf8"));
-    } catch {
-      return [];
-    }
-  }
+  const data = jsonValue(input);
   const records = Array.isArray(data) ? (data as unknown[]) : [];
   const now = new Date().toISOString();
   const out: RoadEvent[] = [];
@@ -401,23 +374,14 @@ export function parseIbi511Conditions(
       validFrom: null,
       validTo: null,
       sourceRaw: rec as Record<string, unknown>,
-      origin: {
-        kind: "feed",
-        attribution: { provider: src.attribution, license: src.license, url: src.licenseUrl },
-      },
+      origin: feedOrigin(src),
       dataUpdatedAt: toIsoTimestamp(rec.LastUpdated, src.timeZone) ?? now,
       fetchedAt: now,
       isStale: false,
     });
   });
 
-  if (skippedNoGeometry > 0) {
-    coreLog.debug(
-      `[ibi511] ${src.id}: skipped ${skippedNoGeometry} record(s) with no usable geometry`,
-    );
-    recordSkipped(src.id, "no_geometry", skippedNoGeometry);
-  }
-  recordSkipped(src.id, "malformed", malformed);
+  recordEventSkips("ibi511", src.id, skippedNoGeometry, malformed);
 
   return dedupeRoadEvents(out);
 }

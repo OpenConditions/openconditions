@@ -17,11 +17,7 @@ import {
   datexDiscriminator,
   type RoadRestrictionDetailsV1,
 } from "@openconditions/model-roads";
-import {
-  type DatexRestrictionContext,
-  datexApplicabilityVehicles,
-  datexRestrictionDetails,
-} from "./datex-restrictions.js";
+import { type DatexRestrictionContext, datexRestrictionDetails } from "./datex-restrictions.js";
 import {
   collectLeaf,
   leafNumber,
@@ -435,16 +431,6 @@ export function confidenceOf(rec: XmlObject): Confidence | undefined {
     default:
       return undefined;
   }
-}
-
-/**
- * Vehicles a measure applies to. Only the record's own applicability role
- * counts: vehicles obstructing the road or involved in an accident are
- * participants, and publishing them here would state that a closure applies to
- * the breakdown truck that caused it.
- */
-export function vehiclesAffectedOf(rec: XmlObject): string[] | undefined {
-  return datexApplicabilityVehicles(rec);
 }
 
 /**

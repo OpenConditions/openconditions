@@ -15,6 +15,20 @@ const DRIVEBC_SOURCE = {
   licenseUrl: "https://www2.gov.bc.ca/gov/content/data/open-data/open-government-licence-bc",
 } as const;
 
+const parseDriveBC = () => parseOpen511(readFileSync(FIXTURE_PATH, "utf8"), DRIVEBC_SOURCE);
+
+const incident = (fields: Record<string, unknown>) =>
+  JSON.stringify({
+    events: [
+      {
+        id: "e1",
+        event_type: "INCIDENT",
+        geography: { type: "Point", coordinates: [-123, 49] },
+        ...fields,
+      },
+    ],
+  });
+
 describe("parseOpen511 — values of the wrong shape", () => {
   const events = () =>
     JSON.parse(readFileSync(FIXTURE_PATH, "utf8")) as { events: Record<string, unknown>[] };
@@ -37,8 +51,7 @@ describe("parseOpen511 — values of the wrong shape", () => {
 
 describe("parseOpen511 — DriveBC fixture", () => {
   it("parses at least one RoadEvent with a GeoJSON geometry", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseOpen511(json, DRIVEBC_SOURCE);
+    const events = parseDriveBC();
 
     expect(events.length).toBeGreaterThan(0);
     expect(events[0]!.geometry).toBeDefined();
@@ -48,16 +61,14 @@ describe("parseOpen511 — DriveBC fixture", () => {
   });
 
   it("emits sourceFormat:'open511' and domain:'roads' on every event", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseOpen511(json, DRIVEBC_SOURCE);
+    const events = parseDriveBC();
 
     expect(events.every((ev) => ev.sourceFormat === "open511")).toBe(true);
     expect(events.every((ev) => ev.domain === "roads")).toBe(true);
   });
 
   it("maps every event to a valid RoadEventType", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseOpen511(json, DRIVEBC_SOURCE);
+    const events = parseDriveBC();
 
     for (const ev of events) {
       expect(isRoadEventType(ev.type), ev.id).toBe(true);
@@ -65,15 +76,13 @@ describe("parseOpen511 — DriveBC fixture", () => {
   });
 
   it("sets severitySource:'declared' on every event", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseOpen511(json, DRIVEBC_SOURCE);
+    const events = parseDriveBC();
 
     expect(events.every((ev) => ev.severitySource === "declared")).toBe(true);
   });
 
   it("maps a CONSTRUCTION event to roadworks type with isPlanned:true", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseOpen511(json, DRIVEBC_SOURCE);
+    const events = parseDriveBC();
 
     const construction = events.find((ev) => ev.type === "roadworks");
     expect(construction).toBeDefined();
@@ -81,8 +90,7 @@ describe("parseOpen511 — DriveBC fixture", () => {
   });
 
   it("maps an INCIDENT event to a non-planned type", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseOpen511(json, DRIVEBC_SOURCE);
+    const events = parseDriveBC();
 
     const incident = events.find((ev) => {
       const raw = (ev.sourceRaw as { event_type?: string } | undefined)?.event_type;
@@ -92,15 +100,13 @@ describe("parseOpen511 — DriveBC fixture", () => {
   });
 
   it("prefixes event id with source id", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseOpen511(json, DRIVEBC_SOURCE);
+    const events = parseDriveBC();
 
     expect(events.every((ev) => ev.id.startsWith("ca-bc-drivebc-events:"))).toBe(true);
   });
 
   it("carries LicenseRef-OGL-BC license from the source descriptor via origin", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseOpen511(json, DRIVEBC_SOURCE);
+    const events = parseDriveBC();
 
     for (const ev of events) {
       expect(ev.origin.kind).toBe("feed");
@@ -111,16 +117,14 @@ describe("parseOpen511 — DriveBC fixture", () => {
   });
 
   it("sets kind:'event' and isStale:false on every event", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseOpen511(json, DRIVEBC_SOURCE);
+    const events = parseDriveBC();
 
     expect(events.every((ev) => ev.kind === "event")).toBe(true);
     expect(events.every((ev) => ev.isStale === false)).toBe(true);
   });
 
   it("extracts schedule interval as validFrom/validTo", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseOpen511(json, DRIVEBC_SOURCE);
+    const events = parseDriveBC();
 
     expect(events.find((ev) => ev.id === "ca-bc-drivebc-events:DBC-90617")).toMatchObject({
       validFrom: "2026-04-29T18:34",
@@ -129,8 +133,7 @@ describe("parseOpen511 — DriveBC fixture", () => {
   });
 
   it("parses roads[] into RoadRef array", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseOpen511(json, DRIVEBC_SOURCE);
+    const events = parseDriveBC();
 
     const withRoads = events.find((ev) => ev.roads.length > 0);
     expect(withRoads).toBeDefined();
@@ -138,8 +141,7 @@ describe("parseOpen511 — DriveBC fixture", () => {
   });
 
   it("collects +-prefixed extension fields into externalRefs", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseOpen511(json, DRIVEBC_SOURCE);
+    const events = parseDriveBC();
 
     const withRefs = events.find((ev) => ev.externalRefs != null);
     expect(withRefs).toBeDefined();
@@ -188,7 +190,6 @@ describe("parseOpen511 — DriveBC fixture", () => {
   });
 
   it("never throws on empty events array", () => {
-    expect(() => parseOpen511({ events: [] }, DRIVEBC_SOURCE)).not.toThrow();
     expect(parseOpen511({ events: [] }, DRIVEBC_SOURCE)).toEqual([]);
   });
 
@@ -237,15 +238,8 @@ describe("parseOpen511 — coarse type from the classification", () => {
 
 describe("parseOpen511 — road state", () => {
   const event = (state: string) =>
-    JSON.stringify({
-      events: [
-        {
-          id: "e1",
-          event_type: "INCIDENT",
-          geography: { type: "Point", coordinates: [-123, 49] },
-          roads: [{ name: "Hwy 1", state }],
-        },
-      ],
+    incident({
+      roads: [{ name: "Hwy 1", state }],
     });
 
   it("maps Open511 roads[].state to roadState", () => {
@@ -294,22 +288,15 @@ describe("parseOpen511 — extended fields", () => {
 
 describe("parseOpen511 — deeper field extraction", () => {
   it("maps recurring date range and regions from the DriveBC fixture", () => {
-    const events = parseOpen511(readFileSync(FIXTURE_PATH, "utf8"), DRIVEBC_SOURCE);
+    const events = parseDriveBC();
     expect(events.some((e) => e.schedule?.some((w) => w.startDate != null))).toBe(true);
     expect(events.some((e) => (e.regions?.length ?? 0) > 0)).toBe(true);
   });
 
   it("maps lanes_open/closed→lanesAffected, direction, grouped_events→relatedIds (synthetic)", () => {
-    const json = JSON.stringify({
-      events: [
-        {
-          id: "e1",
-          event_type: "INCIDENT",
-          geography: { type: "Point", coordinates: [-123, 49] },
-          roads: [{ name: "Hwy 1", direction: "N", lanes_open: 1, lanes_closed: 2 }],
-          grouped_events: ["https://x/events/9"],
-        },
-      ],
+    const json = incident({
+      roads: [{ name: "Hwy 1", direction: "N", lanes_open: 1, lanes_closed: 2 }],
+      grouped_events: ["https://x/events/9"],
     });
     const [ev] = parseOpen511(json, DRIVEBC_SOURCE);
     expect(ev!.lanesAffected).toEqual({ closed: 2, total: 3 });
@@ -320,30 +307,16 @@ describe("parseOpen511 — deeper field extraction", () => {
 
 describe("parseOpen511 — GeoNames external reference", () => {
   it("extracts externalRefs.external from a geonames.org area url (synthetic)", () => {
-    const json = JSON.stringify({
-      events: [
-        {
-          id: "e1",
-          event_type: "INCIDENT",
-          geography: { type: "Point", coordinates: [-123, 49] },
-          areas: [{ url: "https://geonames.org/8630138", name: "Okanagan" }],
-        },
-      ],
+    const json = incident({
+      areas: [{ url: "https://geonames.org/8630138", name: "Okanagan" }],
     });
     const [ev] = parseOpen511(json, DRIVEBC_SOURCE);
     expect(ev!.externalRefs?.external).toEqual({ system: "geonames", code: "8630138" });
   });
 
   it("handles www.geonames.org urls and keeps regions from area names (synthetic)", () => {
-    const json = JSON.stringify({
-      events: [
-        {
-          id: "e1",
-          event_type: "INCIDENT",
-          geography: { type: "Point", coordinates: [-123, 49] },
-          areas: [{ url: "http://www.geonames.org/8630136", name: "Lower Mainland District" }],
-        },
-      ],
+    const json = incident({
+      areas: [{ url: "http://www.geonames.org/8630136", name: "Lower Mainland District" }],
     });
     const [ev] = parseOpen511(json, DRIVEBC_SOURCE);
     expect(ev!.externalRefs?.external).toEqual({ system: "geonames", code: "8630136" });
@@ -351,19 +324,12 @@ describe("parseOpen511 — GeoNames external reference", () => {
   });
 
   it("uses the first geonames area url when several areas are present (synthetic)", () => {
-    const json = JSON.stringify({
-      events: [
-        {
-          id: "e1",
-          event_type: "INCIDENT",
-          geography: { type: "Point", coordinates: [-123, 49] },
-          areas: [
-            { name: "No url here" },
-            { url: "https://example.com/not-geonames", name: "Other" },
-            { url: "https://www.geonames.org/12345", name: "First geonames" },
-            { url: "https://geonames.org/67890", name: "Second geonames" },
-          ],
-        },
+    const json = incident({
+      areas: [
+        { name: "No url here" },
+        { url: "https://example.com/not-geonames", name: "Other" },
+        { url: "https://www.geonames.org/12345", name: "First geonames" },
+        { url: "https://geonames.org/67890", name: "Second geonames" },
       ],
     });
     const [ev] = parseOpen511(json, DRIVEBC_SOURCE);
@@ -371,31 +337,17 @@ describe("parseOpen511 — GeoNames external reference", () => {
   });
 
   it("leaves externalRefs.external unset when no geonames area url is present (synthetic)", () => {
-    const json = JSON.stringify({
-      events: [
-        {
-          id: "e1",
-          event_type: "INCIDENT",
-          geography: { type: "Point", coordinates: [-123, 49] },
-          areas: [{ url: "https://example.com/region/1", name: "Somewhere" }],
-        },
-      ],
+    const json = incident({
+      areas: [{ url: "https://example.com/region/1", name: "Somewhere" }],
     });
     const [ev] = parseOpen511(json, DRIVEBC_SOURCE);
     expect(ev!.externalRefs?.external).toBeUndefined();
   });
 
   it("merges external with linear extension fields without clobbering (synthetic)", () => {
-    const json = JSON.stringify({
-      events: [
-        {
-          id: "e1",
-          event_type: "INCIDENT",
-          geography: { type: "Point", coordinates: [-123, 49] },
-          areas: [{ url: "https://geonames.org/8630138", name: "Okanagan" }],
-          "+ivr_message": "hello",
-        },
-      ],
+    const json = incident({
+      areas: [{ url: "https://geonames.org/8630138", name: "Okanagan" }],
+      "+ivr_message": "hello",
     });
     const [ev] = parseOpen511(json, DRIVEBC_SOURCE);
     expect(ev!.externalRefs?.external).toEqual({ system: "geonames", code: "8630138" });
@@ -404,7 +356,7 @@ describe("parseOpen511 — GeoNames external reference", () => {
   });
 
   it("extracts geonames external refs from the DriveBC fixture", () => {
-    const events = parseOpen511(readFileSync(FIXTURE_PATH, "utf8"), DRIVEBC_SOURCE);
+    const events = parseDriveBC();
     const withExternal = events.filter((e) => e.externalRefs?.external != null);
     expect(withExternal.length).toBeGreaterThan(0);
     for (const ev of withExternal) {
@@ -416,16 +368,9 @@ describe("parseOpen511 — GeoNames external reference", () => {
 
 describe("parseOpen511 — milepost from linear reference", () => {
   const eventWithLinearKm = (linearKm: unknown) =>
-    JSON.stringify({
-      events: [
-        {
-          id: "e1",
-          event_type: "INCIDENT",
-          geography: { type: "Point", coordinates: [-123, 49] },
-          roads: [{ name: "Hwy 1" }],
-          "+linear_reference_km": linearKm,
-        },
-      ],
+    incident({
+      roads: [{ name: "Hwy 1" }],
+      "+linear_reference_km": linearKm,
     });
 
   it("sets roads[0].milepostFrom from +linear_reference_km (synthetic)", () => {
@@ -451,33 +396,18 @@ describe("parseOpen511 — milepost from linear reference", () => {
   });
 
   it("does not throw when +linear_reference_km is set but there is no road (synthetic)", () => {
-    const json = JSON.stringify({
-      events: [
-        {
-          id: "e1",
-          event_type: "INCIDENT",
-          geography: { type: "Point", coordinates: [-123, 49] },
-          roads: [],
-          "+linear_reference_km": 12.5,
-        },
-      ],
+    const json = incident({
+      roads: [],
+      "+linear_reference_km": 12.5,
     });
-    expect(() => parseOpen511(json, DRIVEBC_SOURCE)).not.toThrow();
     const [ev] = parseOpen511(json, DRIVEBC_SOURCE);
     expect(ev!.roads).toEqual([]);
   });
 
   it("sets milepostFrom only on the first road when several are present (synthetic)", () => {
-    const json = JSON.stringify({
-      events: [
-        {
-          id: "e1",
-          event_type: "INCIDENT",
-          geography: { type: "Point", coordinates: [-123, 49] },
-          roads: [{ name: "Hwy 1" }, { name: "Hwy 5" }],
-          "+linear_reference_km": 33.3,
-        },
-      ],
+    const json = incident({
+      roads: [{ name: "Hwy 1" }, { name: "Hwy 5" }],
+      "+linear_reference_km": 33.3,
     });
     const [ev] = parseOpen511(json, DRIVEBC_SOURCE);
     expect(ev!.roads[0]!.milepostFrom).toBe(33.3);
@@ -485,7 +415,7 @@ describe("parseOpen511 — milepost from linear reference", () => {
   });
 
   it("extracts milepostFrom from the DriveBC fixture events that carry a real reference", () => {
-    const events = parseOpen511(readFileSync(FIXTURE_PATH, "utf8"), DRIVEBC_SOURCE);
+    const events = parseDriveBC();
     const withMilepost = events.filter((e) => e.roads[0]?.milepostFrom != null);
     expect(withMilepost.length).toBeGreaterThan(0);
     for (const ev of withMilepost) {

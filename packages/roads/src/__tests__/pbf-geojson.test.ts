@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest";
 import { parseOsmiumGeojsonSeq } from "../pbf-geojson.js";
 
 const RS = "\x1e";
+const LINE = {
+  type: "LineString",
+  coordinates: [
+    [0, 0],
+    [1, 1],
+  ],
+};
 const feat = (obj: unknown) => RS + JSON.stringify(obj);
 
 describe("parseOsmiumGeojsonSeq", () => {
@@ -39,25 +46,13 @@ describe("parseOsmiumGeojsonSeq", () => {
       feat({
         type: "Feature",
         id: "w1",
-        geometry: {
-          type: "LineString",
-          coordinates: [
-            [0, 0],
-            [1, 1],
-          ],
-        },
+        geometry: LINE,
         properties: { highway: "trunk", oneway: "-1" },
       }),
       feat({
         type: "Feature",
         id: "w2",
-        geometry: {
-          type: "LineString",
-          coordinates: [
-            [0, 0],
-            [1, 1],
-          ],
-        },
+        geometry: LINE,
         properties: { highway: "primary", oneway: "yes" },
       }),
     ].join("\n");
@@ -76,13 +71,7 @@ describe("parseOsmiumGeojsonSeq", () => {
       feat({
         type: "Feature",
         id: "w9",
-        geometry: {
-          type: "LineString",
-          coordinates: [
-            [0, 0],
-            [1, 1],
-          ],
-        },
+        geometry: LINE,
         properties: { highway: "primary" },
       }),
     ].join("\n");
@@ -131,13 +120,7 @@ describe("parseOsmiumGeojsonSeq", () => {
     const body = JSON.stringify({
       type: "Feature",
       id: "w7",
-      geometry: {
-        type: "LineString",
-        coordinates: [
-          [0, 0],
-          [1, 1],
-        ],
-      },
+      geometry: LINE,
       properties: { highway: "trunk" },
     });
     expect(parseOsmiumGeojsonSeq(body)).toEqual([

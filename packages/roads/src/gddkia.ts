@@ -1,14 +1,16 @@
-import { coreLog, toIsoTimestamp } from "@openconditions/core";
+import { toIsoTimestamp } from "@openconditions/core";
 import {
   getXmlChild,
   getXmlChildren,
   getXmlChildText,
   parseXmlDocument,
 } from "@openconditions/datex2";
-import { recordSkipped } from "@openconditions/ingest-framework";
 import { gddkiaClassification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
-import type { RoadEvent, RoadEventType } from "./model.js";
+import { recordEventSkips } from "./event-skips.js";
+import { feedOrigin } from "./feed-origin.js";
+import type { RoadEvent } from "./model.js";
+import { type CoarseType, coarseType } from "./situation/classes.js";
 import type { SourceDescriptor } from "./types.js";
 
 /**
@@ -28,16 +30,12 @@ function bool(v: string | undefined): boolean {
   return v === "true" || v === "1" || v === "T";
 }
 
-function typeOf(it: { typ?: string; closed: boolean; bridge: boolean }): {
-  type: RoadEventType;
-  category: RoadEvent["category"];
-  isPlanned: boolean;
-} {
-  if (it.closed) return { type: "road_closure", category: "incident", isPlanned: false };
-  if (it.bridge) return { type: "hazard", category: "conditions", isPlanned: false };
-  if (it.typ === "W") return { type: "accident", category: "incident", isPlanned: false };
-  if (it.typ === "U") return { type: "roadworks", category: "planned", isPlanned: true };
-  return { type: "other", category: "conditions", isPlanned: false };
+function typeOf(it: { typ?: string; closed: boolean; bridge: boolean }): CoarseType {
+  if (it.closed) return coarseType("road_closure");
+  if (it.bridge) return coarseType("hazard");
+  if (it.typ === "W") return coarseType("accident");
+  if (it.typ === "U") return coarseType("roadworks");
+  return coarseType("other");
 }
 
 function hash(s: string): string {
@@ -143,24 +141,14 @@ export function parseGddkia(input: string | Buffer, src: SourceDescriptor): Road
       validFrom: getXmlChildText(it, "data_powstania") ?? null,
       validTo: getXmlChildText(it, "data_likwidacji") ?? null,
       sourceRaw: it as Record<string, unknown>,
-      origin: {
-        kind: "feed",
-        attribution: { provider: src.attribution, license: src.license, url: src.licenseUrl },
-      },
+      origin: feedOrigin(src),
       dataUpdatedAt: getXmlChildText(it, "data_powstania") ?? new Date().toISOString(),
       fetchedAt: new Date().toISOString(),
       isStale: false,
     });
   }
 
-  if (skippedNoGeometry > 0) {
-    coreLog.debug(
-      `[gddkia] ${src.id}: skipped ${skippedNoGeometry} record(s) with no usable geometry`,
-    );
-    recordSkipped(src.id, "no_geometry", skippedNoGeometry);
-  }
-  recordSkipped(src.id, "malformed", malformed);
-  recordSkipped(src.id, "unknown_value", unknownTypes);
+  recordEventSkips("gddkia", src.id, skippedNoGeometry, malformed, unknownTypes);
 
   return dedupeRoadEvents(out);
 }

@@ -19,10 +19,11 @@ const WZDX_SOURCE = {
   licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
 } as const;
 
+const parseV42 = () => parseWzdx(readFileSync(FIXTURE_PATH, "utf8"), WZDX_SOURCE);
+
 describe("parseWzdx — WZDx v4.2 fixture", () => {
   it("parses at least one RoadEvent with a GeoJSON geometry", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseWzdx(json, WZDX_SOURCE);
+    const events = parseV42();
 
     expect(events.length).toBeGreaterThan(0);
     expect(events[0]!.geometry).toBeDefined();
@@ -32,8 +33,7 @@ describe("parseWzdx — WZDx v4.2 fixture", () => {
   });
 
   it("emits sourceFormat:'wzdx' and domain:'roads' on every event", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseWzdx(json, WZDX_SOURCE);
+    const events = parseV42();
 
     expect(events.every((ev) => ev.sourceFormat === "wzdx")).toBe(true);
     expect(events.every((ev) => ev.domain === "roads")).toBe(true);
@@ -51,8 +51,7 @@ describe("parseWzdx — WZDx v4.2 fixture", () => {
   });
 
   it("maps work-zone features to type:'roadworks' with isPlanned:true", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseWzdx(json, WZDX_SOURCE);
+    const events = parseV42();
 
     const workzone = events.find((ev) => ev.subtype === "work-zone");
     expect(workzone).toBeDefined();
@@ -61,8 +60,7 @@ describe("parseWzdx — WZDx v4.2 fixture", () => {
   });
 
   it("maps detour features to type:'detour' with isPlanned:false", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseWzdx(json, WZDX_SOURCE);
+    const events = parseV42();
 
     const detour = events.find((ev) => ev.subtype === "detour");
     expect(detour).toBeDefined();
@@ -71,66 +69,48 @@ describe("parseWzdx — WZDx v4.2 fixture", () => {
   });
 
   it("sets severitySource:'derived' on every event", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseWzdx(json, WZDX_SOURCE);
+    const events = parseV42();
 
     expect(events.every((ev) => ev.severitySource === "derived")).toBe(true);
   });
 
-  it("derives higher severity for all-lanes-closed vs all-lanes-open", () => {
-    const severityRank = (s: string) => {
-      switch (s) {
-        case "critical":
-          return 4;
-        case "high":
-          return 3;
-        case "medium":
-          return 2;
-        case "low":
-          return 1;
-        default:
-          return 0;
-      }
-    };
-
-    const makeFeed = (id: string, vehicleImpact: string, lng: number) => ({
-      type: "FeatureCollection",
-      features: [
-        {
-          id,
-          type: "Feature",
-          properties: {
-            core_details: { event_type: "work-zone", road_names: ["I-80"] },
-            vehicle_impact: vehicleImpact,
+  it("reads exact severities for closed and open LineStrings", () => {
+    const makeFeed = (id: string, vehicleImpact: string, lng: number) =>
+      JSON.stringify({
+        type: "FeatureCollection",
+        features: [
+          {
+            id,
+            type: "Feature",
+            properties: {
+              core_details: { event_type: "work-zone", road_names: ["I-80"] },
+              vehicle_impact: vehicleImpact,
+            },
+            geometry: {
+              type: "LineString",
+              coordinates: [
+                [lng, 41.0],
+                [lng + 0.01, 41.01],
+              ],
+            },
           },
-          geometry: {
-            type: "LineString",
-            coordinates: [
-              [lng, 41.0],
-              [lng + 0.01, 41.01],
-            ],
-          },
-        },
-      ],
-    });
+        ],
+      });
 
     const [closedEv] = parseWzdx(makeFeed("closed", "all-lanes-closed", -93.0), WZDX_SOURCE);
     const [openEv] = parseWzdx(makeFeed("open", "all-lanes-open", -94.0), WZDX_SOURCE);
 
-    expect(closedEv).toBeDefined();
-    expect(openEv).toBeDefined();
-    expect(severityRank(closedEv!.severity)).toBeGreaterThan(severityRank(openEv!.severity));
+    expect(closedEv?.severity).toBe("high");
+    expect(openEv?.severity).toBe("unknown");
   });
 
   it("populates lanesAffected from lanes[] array", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseWzdx(json, WZDX_SOURCE);
+    const events = parseV42();
 
     const withLanes = events.find(
       (ev) => ev.lanesAffected?.lanes && ev.lanesAffected.lanes.length > 0,
     );
     expect(withLanes).toBeDefined();
-    expect(withLanes!.lanesAffected!.lanes!.length).toBeGreaterThan(0);
     expect(withLanes!.lanesAffected!.lanes![0]).toMatchObject({
       index: expect.any(Number),
       status: expect.stringMatching(/^(open|closed|alternating)$/),
@@ -138,8 +118,7 @@ describe("parseWzdx — WZDx v4.2 fixture", () => {
   });
 
   it("counts closed and total lanes from lanes[] data", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseWzdx(json, WZDX_SOURCE);
+    const events = parseV42();
 
     const withLanes = events.find(
       (ev) => ev.lanesAffected?.lanes && ev.lanesAffected.lanes.length > 0,
@@ -150,8 +129,7 @@ describe("parseWzdx — WZDx v4.2 fixture", () => {
   });
 
   it("maps road_names and direction into roads[] RoadRef array", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseWzdx(json, WZDX_SOURCE);
+    const events = parseV42();
 
     const withRoads = events.find((ev) => ev.roads.length > 0);
     expect(withRoads).toBeDefined();
@@ -160,8 +138,7 @@ describe("parseWzdx — WZDx v4.2 fixture", () => {
   });
 
   it("extracts validFrom and validTo from start_date / end_date", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseWzdx(json, WZDX_SOURCE);
+    const events = parseV42();
 
     const withDates = events.find((ev) => ev.validFrom != null && ev.validTo != null);
     expect(withDates).toBeDefined();
@@ -170,23 +147,20 @@ describe("parseWzdx — WZDx v4.2 fixture", () => {
   });
 
   it("prefixes event id with source id", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseWzdx(json, WZDX_SOURCE);
+    const events = parseV42();
 
     expect(events.every((ev) => ev.id.startsWith("test-dot:"))).toBe(true);
   });
 
   it("sets kind:'event' and isStale:false on every event", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseWzdx(json, WZDX_SOURCE);
+    const events = parseV42();
 
     expect(events.every((ev) => ev.kind === "event")).toBe(true);
     expect(events.every((ev) => ev.isStale === false)).toBe(true);
   });
 
   it("carries license from the source descriptor via origin", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseWzdx(json, WZDX_SOURCE);
+    const events = parseV42();
 
     for (const ev of events) {
       expect(ev.origin.kind).toBe("feed");
@@ -249,51 +223,32 @@ describe("parseWzdx — WZDx v4.2 fixture", () => {
   });
 
   it("never throws on empty features array", () => {
-    expect(() => parseWzdx({ type: "FeatureCollection", features: [] }, WZDX_SOURCE)).not.toThrow();
     expect(parseWzdx({ type: "FeatureCollection", features: [] }, WZDX_SOURCE)).toEqual([]);
   });
 
   it("never throws on invalid JSON string", () => {
-    expect(() => parseWzdx("not-valid-json", WZDX_SOURCE)).not.toThrow();
     expect(parseWzdx("not-valid-json", WZDX_SOURCE)).toEqual([]);
   });
 
-  it("derives 'high' severity for all-lanes-closed vehicle impact", () => {
+  it.each([
+    ["closed-test", "all-lanes-closed", "high"],
+    ["open-test", "all-lanes-open", "unknown"],
+  ])("derives severity for Point %s with %s impact", (id, vehicle_impact, severity) => {
     const feed = {
       type: "FeatureCollection",
       features: [
         {
-          id: "closed-test",
+          id,
           type: "Feature",
           properties: {
             core_details: { event_type: "work-zone", road_names: ["US-1"] },
-            vehicle_impact: "all-lanes-closed",
+            vehicle_impact,
           },
           geometry: { type: "Point", coordinates: [-80.0, 25.0] },
         },
       ],
     };
-    const events = parseWzdx(feed, WZDX_SOURCE);
-    expect(events[0]!.severity).toBe("high");
-  });
-
-  it("derives 'unknown' severity for all-lanes-open vehicle impact", () => {
-    const feed = {
-      type: "FeatureCollection",
-      features: [
-        {
-          id: "open-test",
-          type: "Feature",
-          properties: {
-            core_details: { event_type: "work-zone", road_names: ["US-1"] },
-            vehicle_impact: "all-lanes-open",
-          },
-          geometry: { type: "Point", coordinates: [-80.0, 25.0] },
-        },
-      ],
-    };
-    const events = parseWzdx(feed, WZDX_SOURCE);
-    expect(events[0]!.severity).toBe("unknown");
+    expect(parseWzdx(feed, WZDX_SOURCE)[0]?.severity).toBe(severity);
   });
 });
 
@@ -337,40 +292,59 @@ describe("parseWzdx — coarse type", () => {
   });
 });
 
+function parseWorkZone({
+  geometry = "Point",
+  core = {},
+  properties = {},
+}: {
+  geometry?: "Point" | "LineString";
+  core?: Record<string, unknown>;
+  properties?: Record<string, unknown>;
+} = {}) {
+  const feed = {
+    type: "FeatureCollection",
+    features: [
+      {
+        id: "f1",
+        type: "Feature",
+        geometry: {
+          type: geometry,
+          coordinates:
+            geometry === "Point"
+              ? [-100, 40]
+              : [
+                  [-100, 40],
+                  [-100.1, 40.1],
+                ],
+        },
+        properties: {
+          core_details: { event_type: "work-zone", road_names: ["I-5"], ...core },
+          ...properties,
+        },
+      },
+    ],
+  };
+  return parseWzdx(JSON.stringify(feed), WZDX_SOURCE);
+}
+
 describe("parseWzdx — extended fields", () => {
   it("maps speed limit, restrictions, milepost/cross-street, related events, and raw", () => {
-    const feed = {
-      type: "FeatureCollection",
-      features: [
-        {
-          id: "f1",
-          type: "Feature",
-          geometry: {
-            type: "LineString",
-            coordinates: [
-              [-100, 40],
-              [-100.1, 40.1],
-            ],
-          },
-          properties: {
-            core_details: {
-              event_type: "work-zone",
-              road_names: ["I-5"],
-              direction: "northbound",
-              related_road_events: [{ id: "evt-2", type: "work-zone" }],
-            },
-            reduced_speed_limit_kph: 50,
-            restrictions: [{ type: "reduced-width", value: 3, unit: "meters" }],
-            beginning_milepost: 10,
-            ending_milepost: 12,
-            beginning_cross_street: "Main St",
-            ending_cross_street: "Oak Ave",
-            start_date: "2026-01-01T00:00:00Z",
-          },
-        },
-      ],
-    };
-    const [ev] = parseWzdx(JSON.stringify(feed), WZDX_SOURCE);
+    const [ev] = parseWorkZone({
+      geometry: "LineString",
+      core: {
+        direction: "northbound",
+        related_road_events: [{ id: "evt-2", type: "work-zone" }],
+      },
+      properties: {
+        reduced_speed_limit_kph: 50,
+        restrictions: [{ type: "reduced-width", value: 3, unit: "meters" }],
+        beginning_milepost: 10,
+        ending_milepost: 12,
+        beginning_cross_street: "Main St",
+        ending_cross_street: "Oak Ave",
+        start_date: "2026-01-01T00:00:00Z",
+      },
+    });
     expect(ev!.speedLimitKph).toBe(50);
     expect(ev!.restrictions).toEqual([{ type: "reduced-width", value: 3, unit: "meters" }]);
     expect(ev!.roads[0]!.milepostFrom).toBe(10);
@@ -384,8 +358,7 @@ describe("parseWzdx — extended fields", () => {
 
 describe("parseWzdx — relatedEvents (relationship type)", () => {
   it("maps related_road_events[] into relatedEvents with type, named as the parser names events", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseWzdx(json, WZDX_SOURCE);
+    const events = parseV42();
 
     const detour = events.find((ev) => ev.subtype === "detour");
     expect(detour).toBeDefined();
@@ -397,8 +370,7 @@ describe("parseWzdx — relatedEvents (relationship type)", () => {
   });
 
   it("keeps the bare relatedIds alongside relatedEvents", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseWzdx(json, WZDX_SOURCE);
+    const events = parseV42();
 
     const detour = events.find((ev) => ev.subtype === "detour");
     expect(detour).toBeDefined();
@@ -439,24 +411,11 @@ describe("parseWzdx — relatedEvents (relationship type)", () => {
   });
 
   it("includes entries with an id but no relationship type", () => {
-    const feed = {
-      type: "FeatureCollection",
-      features: [
-        {
-          id: "f1",
-          type: "Feature",
-          geometry: { type: "Point", coordinates: [-100, 40] },
-          properties: {
-            core_details: {
-              event_type: "work-zone",
-              road_names: ["I-5"],
-              related_road_events: [{ id: "evt-2" }, { id: "evt-3", type: "first-occurrence" }],
-            },
-          },
-        },
-      ],
-    };
-    const [ev] = parseWzdx(JSON.stringify(feed), WZDX_SOURCE);
+    const [ev] = parseWorkZone({
+      core: {
+        related_road_events: [{ id: "evt-2" }, { id: "evt-3", type: "first-occurrence" }],
+      },
+    });
     expect(ev!.relatedEvents).toEqual([{ id: "evt-2" }, { id: "evt-3", type: "first-occurrence" }]);
   });
 
@@ -521,28 +480,14 @@ describe("parseWzdx — relatedEvents (relationship type)", () => {
   });
 
   it("leaves relatedEvents unset when there are no related_road_events", () => {
-    const feed = {
-      type: "FeatureCollection",
-      features: [
-        {
-          id: "f1",
-          type: "Feature",
-          geometry: { type: "Point", coordinates: [-100, 40] },
-          properties: {
-            core_details: { event_type: "work-zone", road_names: ["I-5"] },
-          },
-        },
-      ],
-    };
-    const [ev] = parseWzdx(JSON.stringify(feed), WZDX_SOURCE);
+    const [ev] = parseWorkZone();
     expect(ev!.relatedEvents).toBeUndefined();
   });
 });
 
 describe("parseWzdx — confidence from date verification", () => {
   it("sets confidence:'observed' when is_start_date_verified is true", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseWzdx(json, WZDX_SOURCE);
+    const events = parseV42();
 
     const detour = events.find((ev) => ev.subtype === "detour");
     expect(detour).toBeDefined();
@@ -550,145 +495,62 @@ describe("parseWzdx — confidence from date verification", () => {
   });
 
   it("sets confidence:'observed' when start_date_accuracy is 'verified'", () => {
-    const feed = {
-      type: "FeatureCollection",
-      features: [
-        {
-          id: "f1",
-          type: "Feature",
-          geometry: { type: "Point", coordinates: [-100, 40] },
-          properties: {
-            core_details: { event_type: "work-zone", road_names: ["I-5"] },
-            start_date_accuracy: "verified",
-          },
-        },
-      ],
-    };
-    const [ev] = parseWzdx(JSON.stringify(feed), WZDX_SOURCE);
+    const [ev] = parseWorkZone({ properties: { start_date_accuracy: "verified" } });
     expect(ev!.confidence).toBe("observed");
   });
 
   it("sets confidence:'likely' when start_date_accuracy is 'estimated'", () => {
-    const feed = {
-      type: "FeatureCollection",
-      features: [
-        {
-          id: "f1",
-          type: "Feature",
-          geometry: { type: "Point", coordinates: [-100, 40] },
-          properties: {
-            core_details: { event_type: "work-zone", road_names: ["I-5"] },
-            start_date_accuracy: "estimated",
-          },
-        },
-      ],
-    };
-    const [ev] = parseWzdx(JSON.stringify(feed), WZDX_SOURCE);
+    const [ev] = parseWorkZone({ properties: { start_date_accuracy: "estimated" } });
     expect(ev!.confidence).toBe("likely");
   });
 
   // The worker presence confidence is the publisher's confidence in
   // are_workers_present, not in the work zone.
   it("does not read worker_presence.confidence as the event's certainty", () => {
-    const feed = {
-      type: "FeatureCollection",
-      features: [
-        {
-          id: "f1",
-          type: "Feature",
-          geometry: { type: "Point", coordinates: [-100, 40] },
-          properties: {
-            core_details: { event_type: "work-zone", road_names: ["I-5"] },
-            worker_presence: { are_workers_present: true, confidence: "low" },
-          },
-        },
-      ],
-    };
-    const [ev] = parseWzdx(JSON.stringify(feed), WZDX_SOURCE);
+    const [ev] = parseWorkZone({
+      properties: { worker_presence: { are_workers_present: true, confidence: "low" } },
+    });
     expect(ev!.confidence).toBeUndefined();
     expect(ev!.workersPresent).toBe(true);
   });
 
   it("prefers the date-accuracy signal over worker_presence confidence", () => {
-    const feed = {
-      type: "FeatureCollection",
-      features: [
-        {
-          id: "f1",
-          type: "Feature",
-          geometry: { type: "Point", coordinates: [-100, 40] },
-          properties: {
-            core_details: { event_type: "work-zone", road_names: ["I-5"] },
-            start_date_accuracy: "estimated",
-            worker_presence: { are_workers_present: true, confidence: "low" },
-          },
-        },
-      ],
-    };
-    const [ev] = parseWzdx(JSON.stringify(feed), WZDX_SOURCE);
+    const [ev] = parseWorkZone({
+      properties: {
+        start_date_accuracy: "estimated",
+        worker_presence: { are_workers_present: true, confidence: "low" },
+      },
+    });
     expect(ev!.confidence).toBe("likely");
   });
 
   it("leaves confidence unset when no verification signal is present", () => {
-    const feed = {
-      type: "FeatureCollection",
-      features: [
-        {
-          id: "f1",
-          type: "Feature",
-          geometry: { type: "Point", coordinates: [-100, 40] },
-          properties: {
-            core_details: { event_type: "work-zone", road_names: ["I-5"] },
-            is_start_date_verified: false,
-          },
-        },
-      ],
-    };
-    const [ev] = parseWzdx(JSON.stringify(feed), WZDX_SOURCE);
+    const [ev] = parseWorkZone({ properties: { is_start_date_verified: false } });
     expect(ev!.confidence).toBeUndefined();
   });
 });
 
 describe("parseWzdx — deeper field extraction", () => {
   it("maps types_of_work→subtype, worker_presence, work_zone_type, event_status→status, name→label, per-lane restrictions, creation_date", () => {
-    const feed = {
-      type: "FeatureCollection",
-      features: [
-        {
-          id: "f1",
-          type: "Feature",
-          geometry: {
-            type: "LineString",
-            coordinates: [
-              [-100, 40],
-              [-100.1, 40.1],
-            ],
+    const [ev] = parseWorkZone({
+      geometry: "LineString",
+      core: { road_names: ["I-10"], name: "Big Dig", creation_date: "2026-01-01T00:00:00Z" },
+      properties: {
+        types_of_work: [{ type_name: "surface-work" }],
+        worker_presence: { are_workers_present: true },
+        work_zone_type: "moving",
+        event_status: "completed",
+        start_date: "2026-01-02T00:00:00Z",
+        lanes: [
+          {
+            order: 1,
+            status: "closed",
+            type: "general",
+            restrictions: [{ type: "reduced-width", value: 3, unit: "meters" }],
           },
-          properties: {
-            core_details: {
-              event_type: "work-zone",
-              road_names: ["I-10"],
-              name: "Big Dig",
-              creation_date: "2026-01-01T00:00:00Z",
-            },
-            types_of_work: [{ type_name: "surface-work" }],
-            worker_presence: { are_workers_present: true },
-            work_zone_type: "moving",
-            event_status: "completed",
-            start_date: "2026-01-02T00:00:00Z",
-            lanes: [
-              {
-                order: 1,
-                status: "closed",
-                type: "general",
-                restrictions: [{ type: "reduced-width", value: 3, unit: "meters" }],
-              },
-            ],
-          },
-        },
-      ],
-    };
-    const [ev] = parseWzdx(JSON.stringify(feed), WZDX_SOURCE);
+        ],
+      },
+    });
     expect(ev!.subtype).toBe("surface-work");
     expect(ev!.workersPresent).toBe(true);
     expect(ev!.workZoneType).toBe("moving");
@@ -799,13 +661,6 @@ describe("parseWzdx — Québec City v3.1 feed (core fields on properties)", () 
     const unstated = parseWzdx(body(30), QC_SOURCE)[0]!;
     expect(unstated.speedLimitKph).toBeUndefined();
     expect(drainSkipped(QC_SOURCE.id)).toEqual({ unknown_value: 1 });
-  });
-
-  it("leaves an already-v4 body untouched", () => {
-    // The v4 fixture must classify identically after the lift is in place.
-    const events = parseWzdx(readFileSync(FIXTURE_PATH, "utf8"), WZDX_SOURCE);
-    expect(events.length).toBeGreaterThan(0);
-    expect(events.some((e) => e.type === "roadworks")).toBe(true);
   });
 });
 
@@ -1111,7 +966,6 @@ describe("parseWzdx — values of the wrong shape", () => {
       readFileSync(join(import.meta.dirname, "fixtures/wzdx/quebec-v31.json"), "utf8"),
     ) as { features: Rec[] };
     feed.features[0]!["properties"]["lanes"][0]["status"] = ["closed"];
-    expect(() => parseWzdx(feed, WZDX_SOURCE)).not.toThrow();
     expect(invalid(feed, 2)).toEqual([]);
   });
 

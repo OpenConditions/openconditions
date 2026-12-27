@@ -272,47 +272,27 @@ export function datexRestrictionDetails(
     });
   }
 
-  /** Groups needing AND/OR/exception semantics this release does not establish. */
-  if (declaredGroups > 1) {
-    issues.push({
-      code: "compound_condition",
-      factId: null,
-      sourcePath: "situationRecord.forVehiclesWithCharacteristicsOf",
-      sourceTokens: { groupCount: declaredGroups },
-    });
-  }
-
-  /** A declared group that carried no readable characteristic at all. */
+  const groupRoot = "situationRecord.forVehiclesWithCharacteristicsOf";
+  const compound = (sourcePath: string, sourceTokens: RestrictionTokens) => {
+    issues.push({ code: "compound_condition", factId: null, sourcePath, sourceTokens });
+  };
+  // Multiple groups need AND/OR/exception semantics this release does not establish.
+  if (declaredGroups > 1) compound(groupRoot, { groupCount: declaredGroups });
   if (declaredGroups > groups.length) {
-    issues.push({
-      code: "compound_condition",
-      factId: null,
-      sourcePath: "situationRecord.forVehiclesWithCharacteristicsOf",
-      sourceTokens: { declaredGroups, readableGroups: groups.length },
-    });
+    compound(groupRoot, { declaredGroups, readableGroups: groups.length });
   }
 
   groups.forEach((group, groupIndex) => {
-    const groupPath = `situationRecord.forVehiclesWithCharacteristicsOf[${groupIndex}]`;
+    const groupPath = `${groupRoot}[${groupIndex}]`;
     const characteristics = characteristicsOf(group);
     if (characteristics.length === 0) {
-      issues.push({
-        code: "compound_condition",
-        factId: null,
-        sourcePath: groupPath,
-        sourceTokens: { characteristicCount: 0 },
-      });
+      compound(groupPath, { characteristicCount: 0 });
       return;
     }
     if (characteristics.length > 1) {
-      issues.push({
-        code: "compound_condition",
-        factId: null,
-        sourcePath: groupPath,
-        sourceTokens: {
-          characteristicCount: characteristics.length,
-          characteristics: characteristics.map((c) => c.name),
-        },
+      compound(groupPath, {
+        characteristicCount: characteristics.length,
+        characteristics: characteristics.map((c) => c.name),
       });
     }
 
@@ -394,13 +374,7 @@ export function datexRestrictionDetails(
       if (characteristic.name === "vehicleType" || characteristic.name === "vehicleUsage") {
         const raw = text(characteristic.node);
         const isType = characteristic.name === "vehicleType";
-        const mapped =
-          raw === null || !Object.hasOwn(isType ? TYPE_MAP : USAGE_MAP, raw)
-            ? undefined
-            : isType
-              ? TYPE_MAP[raw as "lorry"]
-              : USAGE_MAP[raw as "emergencyServices"];
-        if (raw === null || mapped === undefined) {
+        if (raw === null || !Object.hasOwn(isType ? TYPE_MAP : USAGE_MAP, raw)) {
           issues.push({
             code: "unknown_vehicle",
             factId: null,

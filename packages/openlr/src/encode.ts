@@ -1,3 +1,4 @@
+import { haversineMeters } from "@openconditions/core";
 import {
   BinaryEncoder,
   LocationReferencePoint,
@@ -20,7 +21,6 @@ const MAX_DNP_METERS = 15_000;
 /** Bearing is derived from the geometry roughly this far past (or before, for
  * the last LRP) each location reference point. */
 const BEARING_SAMPLE_METERS = 20;
-const EARTH_RADIUS_METERS = 6_371_000;
 
 type LonLat = [number, number];
 
@@ -30,19 +30,6 @@ function toRadians(deg: number): number {
 
 function toDegrees(rad: number): number {
   return (rad * 180) / Math.PI;
-}
-
-/** Great-circle distance between two [lon, lat] points, in metres. */
-function geodesicDistance(a: LonLat, b: LonLat): number {
-  const [lon1, lat1] = a;
-  const [lon2, lat2] = b;
-  const dLat = toRadians(lat2 - lat1);
-  const dLon = toRadians(lon2 - lon1);
-  const sinDLat = Math.sin(dLat / 2);
-  const sinDLon = Math.sin(dLon / 2);
-  const h =
-    sinDLat * sinDLat + Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) * sinDLon * sinDLon;
-  return 2 * EARTH_RADIUS_METERS * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
 /** Initial bearing (forward azimuth) from `a` to `b`, in degrees, 0-360 clockwise from north. */
@@ -89,7 +76,7 @@ function buildDensePolyline(coords: LonLat[]): { dense: DensePoint[]; lrpIndices
     const edgeStart = coords[i - 1];
     const edgeEnd = coords[i];
     if (edgeStart === undefined || edgeEnd === undefined) continue;
-    const edgeLen = geodesicDistance(edgeStart, edgeEnd);
+    const edgeLen = haversineMeters(edgeStart, edgeEnd);
     let consumed = 0;
 
     while (edgeLen - consumed > 0 && distSinceLastLrp + (edgeLen - consumed) > MAX_DNP_METERS) {
@@ -142,7 +129,7 @@ function pointAtCumDistance(dense: DensePoint[], targetDistance: number): LonLat
 }
 
 /**
- * Bearing for the LRP at `lrpIndices[i]`: from the LRP to the point ~20 m
+ * Bearing from the current LRP to the point ~20 m
  * (BEARDIST) along the line its attributes describe (whitepaper v1.5 rev 2,
  * 5.2.4). Every LRP but the last describes the line leaving it, so its
  * bearing is the direction of travel. The last describes the line arriving
@@ -152,38 +139,16 @@ function pointAtCumDistance(dense: DensePoint[], targetDistance: number): LonLat
  * (`openlr-dereferencer`, which the resolver runs) compare it with the
  * reversed incoming line.
  */
-function bearingAtLrp(dense: DensePoint[], lrpIndices: number[], i: number): number {
-  const idx = lrpIndices[i];
-  const lrp = idx === undefined ? undefined : dense[idx];
-  if (lrp === undefined) {
-    throw new Error(`OpenLR LRP index ${i} out of bounds`);
-  }
-  const cum = lrp.cumDistance;
-  const isLast = i === lrpIndices.length - 1;
-
-  if (!isLast) {
-    const nextIdx = lrpIndices[i + 1];
-    const nextLrp = nextIdx === undefined ? undefined : dense[nextIdx];
-    if (nextLrp === undefined) {
-      throw new Error(`OpenLR next LRP index ${i + 1} out of bounds`);
-    }
-    const sample = pointAtCumDistance(
-      dense,
-      Math.min(cum + BEARING_SAMPLE_METERS, nextLrp.cumDistance),
-    );
-    return initialBearing(lrp.point, sample);
-  }
-
-  const prevIdx = lrpIndices[i - 1];
-  const prevLrp = prevIdx === undefined ? undefined : dense[prevIdx];
-  if (prevLrp === undefined) {
-    throw new Error(`OpenLR previous LRP index ${i - 1} out of bounds`);
-  }
-  const sample = pointAtCumDistance(
-    dense,
-    Math.max(cum - BEARING_SAMPLE_METERS, prevLrp.cumDistance),
-  );
-  return initialBearing(lrp.point, sample);
+function bearingAtLrp(
+  dense: DensePoint[],
+  lrp: DensePoint,
+  adjacent: DensePoint,
+  isLast: boolean,
+): number {
+  const target = isLast
+    ? Math.max(lrp.cumDistance - BEARING_SAMPLE_METERS, adjacent.cumDistance)
+    : Math.min(lrp.cumDistance + BEARING_SAMPLE_METERS, adjacent.cumDistance);
+  return initialBearing(lrp.point, pointAtCumDistance(dense, target));
 }
 
 /** One location reference point to encode: the decoder's {@link LrpPoint} without what its position implies. */
@@ -312,22 +277,20 @@ export function encodeOpenlrLine(input: EncodeOpenlrLineInput): string {
     }
     const isLast = i === lrpIndices.length - 1;
     const [longitude, latitude] = lrp.point;
-    let distanceToNext = 0;
-    if (!isLast) {
-      const nextIdx = lrpIndices[i + 1];
-      const nextLrp = nextIdx === undefined ? undefined : dense[nextIdx];
-      if (nextLrp === undefined) {
-        throw new Error(`OpenLR next LRP index ${i + 1} out of bounds`);
-      }
-      distanceToNext = nextLrp.cumDistance - lrp.cumDistance;
+    const adjacentLrpIndex = isLast ? i - 1 : i + 1;
+    const adjacentDenseIndex = lrpIndices[adjacentLrpIndex];
+    const adjacent = adjacentDenseIndex === undefined ? undefined : dense[adjacentDenseIndex];
+    if (adjacent === undefined) {
+      const direction = isLast ? "previous" : "next";
+      throw new Error(`OpenLR ${direction} LRP index ${adjacentLrpIndex} out of bounds`);
     }
     return {
       longitude,
       latitude,
       frc,
       fow,
-      bearing: bearingAtLrp(dense, lrpIndices, i),
-      distanceToNext,
+      bearing: bearingAtLrp(dense, lrp, adjacent, isLast),
+      distanceToNext: isLast ? 0 : adjacent.cumDistance - lrp.cumDistance,
       lfrcnp: isLast ? null : frc,
     };
   });

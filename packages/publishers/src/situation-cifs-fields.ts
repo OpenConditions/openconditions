@@ -1,12 +1,12 @@
-import { type Effect, effectValidity, type Validity } from "@openconditions/model";
+import type { Effect } from "@openconditions/model";
 import type { CifsIncidentCode, CifsXsdSubtype } from "@openconditions/model-roads";
+import { canonicalJson } from "./effect-semantics.js";
 import { isPartialClosureVehicleImpact } from "./road-management.js";
 import {
   type CifsLane,
   type CifsParentEvent,
   type CifsRec,
   type CifsSource,
-  canonicalJson,
   cleanText,
   codePointLength,
   firstText,
@@ -89,11 +89,6 @@ export function extractCompleteLanes(
     return undefined;
   }
   return out;
-}
-
-export function effectSemantics(effect: Effect, validity: Validity): string {
-  const { id: _id, sourceRecordRef: _ref, source: _source, ...fields } = effect;
-  return canonicalJson({ ...fields, validity: effectValidity(effect, validity) });
 }
 
 export function laneStatementSignature(

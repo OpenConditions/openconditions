@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { autobahnIndexResolver } from "../autobahn.js";
 import { roadChildren } from "../child-schema.js";
 import vendored from "../snapshots/autobahn-index.json" with { type: "json" };
+import { jsonResponder } from "./json-responder.js";
 
 const INDEX = path.resolve(
   import.meta.dirname,
@@ -14,13 +15,6 @@ const INDEX = path.resolve(
 const PARENT = {
   endpoints: { main: { url: "https://verkehr.autobahn.de/o/autobahn/", cadenceSec: 300 } },
 };
-
-function jsonResponder(payload: unknown, status = 200): typeof fetch {
-  return (async () =>
-    new Response(typeof payload === "string" ? payload : JSON.stringify(payload), {
-      status,
-    })) as unknown as typeof fetch;
-}
 
 describe("autobahnIndexResolver", () => {
   const index = JSON.parse(readFileSync(INDEX, "utf8"));

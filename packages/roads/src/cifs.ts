@@ -18,6 +18,7 @@ import {
 import { closureLineIssue, parsePolyline } from "./cifs-geometry.js";
 import { parseLanesField } from "./cifs-lanes.js";
 import { parseSchedule } from "./cifs-schedule.js";
+import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent } from "./model.js";
 import { coarseOf } from "./situation/classes.js";
 import { text } from "./situation/location.js";
@@ -28,7 +29,7 @@ import {
 } from "./snapshot.js";
 import type { SourceDescriptor } from "./types.js";
 
-export { scheduleWindowCrossesDst } from "./cifs-schedule.js";
+export { fmtHhMm, scheduleWindowCrossesDst } from "./cifs-schedule.js";
 
 /**
  * Parser for Waze / Google CIFS (Closure and Incident Feed Specification v2)
@@ -41,12 +42,6 @@ export { scheduleWindowCrossesDst } from "./cifs-schedule.js";
  * so a partial or corrupted poll can never be mistaken for an empty feed.
  * `CHIT_CHAT` records are non-road-condition chatter and are accounted as
  * `terminal`.
- */
-
-/**
- * Pure CIFS v2 snapshot reader supporting both XML and JSON encodings.
- * Accounts for every input incident so callers can reconcile across partitions
- * and reject partial or contradictory snapshots.
  */
 export function parseCifsSnapshot(
   input: string | Buffer,
@@ -127,17 +122,12 @@ export function parseCifsSnapshot(
       report.errors.push({ code: "unknown_type", id, sourcePath: `${sourcePath}.type` });
       continue;
     }
-    if (subtypeField.state === "malformed") {
-      report.errors.push({
-        code: "invalid_subtype_pair",
-        id,
-        sourcePath: `${sourcePath}.subtype`,
-      });
-      continue;
-    }
     const rawType = typeField.value;
     const rawSubtype = subtypeField.state === "ok" ? subtypeField.value : undefined;
-    if (rawSubtype !== undefined && !isValidCifsPair(rawType, rawSubtype)) {
+    if (
+      subtypeField.state === "malformed" ||
+      (rawSubtype !== undefined && !isValidCifsPair(rawType, rawSubtype))
+    ) {
       report.errors.push({
         code: "invalid_subtype_pair",
         id,
@@ -435,10 +425,7 @@ export function parseCifsSnapshot(
         ...(effectIssues.length > 0 ? { effectIssues } : {}),
       },
       sourceRaw: node,
-      origin: {
-        kind: "feed",
-        attribution: { provider: src.attribution, license: src.license, url: src.licenseUrl },
-      },
+      origin: feedOrigin(src),
       dataUpdatedAt: sourceUpdatedAt ?? now,
       fetchedAt: now,
       isStale: false,

@@ -3,27 +3,12 @@ import { describe, expect, it } from "vitest";
 import { parseDatexSituations, parseDatexSnapshot } from "../datex.js";
 import { parseDigitrafficSnapshot } from "../digitraffic.js";
 import { reconcileRoadSnapshots } from "../snapshot.js";
-import type { SourceDescriptor } from "../types.js";
+import { finlandSource, shortNdwSource as source } from "./fixtures/restriction-sources.js";
 
 const ndw = readFileSync(new URL("./fixtures/ndw/restrictions-v3.xml", import.meta.url), "utf8");
 const finland = JSON.parse(
   readFileSync(new URL("./fixtures/digitraffic/v2-restrictions.json", import.meta.url), "utf8"),
 );
-const source: SourceDescriptor = {
-  id: "nl-ndw-events",
-  country: "NL",
-  attribution: "NDW",
-  license: "CC0-1.0",
-  licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
-};
-
-const finlandSource: SourceDescriptor = {
-  id: "fi-digitraffic-events",
-  country: "FI",
-  attribution: "Fintraffic / Digitraffic",
-  license: "CC-BY-4.0",
-  licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
-};
 
 describe("complete snapshot essential fields (synthetic mutations of reviewed captures)", () => {
   it("rejects reversed essential parent windows in both formats", () => {

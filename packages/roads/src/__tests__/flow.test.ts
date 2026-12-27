@@ -1,8 +1,4 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseDatexSituations } from "../datex.js";
-import { parseDigitraffic } from "../digitraffic.js";
 import type { FlowSites } from "../flow-output.js";
 import { measuredDataReader } from "../parse.js";
 import { parseDatexSiteTable } from "../siteTable.js";
@@ -336,34 +332,5 @@ describe("DATEX measured data", () => {
       type: "Point",
       coordinates: [8.468946, 60.472024],
     });
-  });
-});
-
-describe("regression — existing event parsers untouched", () => {
-  const DT_SOURCE = {
-    id: "fi-digitraffic-events",
-    attribution: "Fintraffic / digitraffic.fi",
-    country: "FI",
-    license: "CC-BY-4.0",
-  } as const;
-
-  it("parseDigitraffic still produces RoadEvents from the events fixture", () => {
-    const json = readFileSync(
-      join(import.meta.dirname, "fixtures/digitraffic/messages.json"),
-      "utf8",
-    );
-    const events = parseDigitraffic(json, DT_SOURCE);
-    expect(events.length).toBeGreaterThan(0);
-    expect(events.every((e) => e.kind === "event")).toBe(true);
-  });
-
-  it("parseDatexSituations still produces RoadEvents from the NDW fixture", () => {
-    const events = parseDatexSituations(fixture("ndw/actueel_beeld.xml"), {
-      ...DT_SOURCE,
-      id: "nl-ndw-events",
-      country: "NL",
-    });
-    expect(events.length).toBeGreaterThan(0);
-    expect(events.every((e) => e.kind === "event")).toBe(true);
   });
 });

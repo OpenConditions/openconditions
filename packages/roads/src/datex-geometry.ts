@@ -109,6 +109,15 @@ function resolveGeometryFrom(
     const inLinearPath =
       !inLinearByCoordinates && (linearPathContext || isLinearPathType(nodeType));
     if (inLinearPath) hasLinearPath = true;
+    const collectPoint = (point: [number, number], endpointOrder?: number) => {
+      points.push(point);
+      if (inLinearByCoordinates) {
+        addLinearByCoordinatesPoint(point, linearByCoordinatesOrder ?? endpointOrder);
+      }
+      if (inLinearPath) linearPathPoints.push(point);
+      if (itineraryIndex !== undefined)
+        indexedItineraryPoints.push({ index: itineraryIndex, point });
+    };
     for (const [key, value] of Object.entries(node)) {
       if (key.startsWith("@_")) continue;
       const childName = stripXmlNamespace(key);
@@ -135,39 +144,11 @@ function resolveGeometryFrom(
       }
       switch (childName) {
         case "posList":
-          for (const node of xmlNodeToArray(value)) {
-            const coords = parseLatLonList(xmlText(node), reproject, lonFirst);
-            if (coords.length >= 2) {
-              lines.push(coords);
-            } else {
-              const first = coords[0];
-              if (coords.length === 1 && first !== undefined) {
-                points.push(first);
-                if (inLinearByCoordinates) {
-                  addLinearByCoordinatesPoint(first, linearByCoordinatesOrder);
-                }
-                if (inLinearPath) linearPathPoints.push(first);
-                if (itineraryIndex !== undefined) {
-                  indexedItineraryPoints.push({ index: itineraryIndex, point: first });
-                }
-              }
-            }
-          }
-          break;
         case "pos":
           for (const node of xmlNodeToArray(value)) {
             const coords = parseLatLonList(xmlText(node), reproject, lonFirst);
-            const first = coords[0];
-            if (first !== undefined) {
-              points.push(first);
-              if (inLinearByCoordinates) {
-                addLinearByCoordinatesPoint(first, linearByCoordinatesOrder);
-              }
-              if (inLinearPath) linearPathPoints.push(first);
-              if (itineraryIndex !== undefined) {
-                indexedItineraryPoints.push({ index: itineraryIndex, point: first });
-              }
-            }
+            if (childName === "posList" && coords.length >= 2) lines.push(coords);
+            else if (coords[0]) collectPoint(coords[0]);
           }
           break;
         // `pointCoordinates` (DATEX v2/v3) and `coordinatesForDisplay`
@@ -182,14 +163,7 @@ function resolveGeometryFrom(
             // Projected feeds (e.g. Flanders) carry grid easting/northing in the
             // longitude/latitude fields; reproject. WGS84 feeds pass through.
             const point = reproject ? reproject([lon, lat]) : ([lon, lat] as [number, number]);
-            points.push(point);
-            if (inLinearByCoordinates) {
-              addLinearByCoordinatesPoint(point, linearByCoordinatesOrder);
-            }
-            if (inLinearPath) linearPathPoints.push(point);
-            if (itineraryIndex !== undefined) {
-              indexedItineraryPoints.push({ index: itineraryIndex, point });
-            }
+            collectPoint(point);
           }
           break;
         case "intermediate":
@@ -223,14 +197,7 @@ function resolveGeometryFrom(
             const lon = Number(getXmlChildText(node, "longitude"));
             if (Number.isFinite(lat) && Number.isFinite(lon)) {
               const point = reproject ? reproject([lon, lat]) : ([lon, lat] as [number, number]);
-              points.push(point);
-              if (inLinearByCoordinates) {
-                addLinearByCoordinatesPoint(point, linearByCoordinatesOrder ?? endpointOrder);
-              }
-              if (inLinearPath) linearPathPoints.push(point);
-              if (itineraryIndex !== undefined) {
-                indexedItineraryPoints.push({ index: itineraryIndex, point });
-              }
+              collectPoint(point, endpointOrder);
             } else {
               // `start`/`end` also name non-coordinate things in DATEX; anything
               // that is not a coordinate pair keeps being walked as before.

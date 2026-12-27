@@ -1,4 +1,5 @@
 import type { DirectionRef, Effect, Validity } from "@openconditions/model";
+import { canonicalJson, hasOwnPlace } from "./effect-semantics.js";
 import type { ProjectionDiagnostics } from "./export-diagnostics.js";
 import { omittedPath, type ProjectionEffect, projectionStateAt } from "./export-validity.js";
 import { ROAD_CLOSURE_SCOPES } from "./road-management.js";
@@ -7,12 +8,10 @@ import {
   type CifsIncident,
   type CifsRec,
   type CifsSchedule,
-  canonicalJson,
   directionKey,
   effectiveDirectionOf,
   effectiveLocationOf,
   encodeIdPart,
-  hasOwnPlace,
   validityKey,
 } from "./situation-cifs-types.js";
 

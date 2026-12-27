@@ -60,7 +60,7 @@ function overrunEndOf(
  * kept without it, the group would apply on fewer days than the source
  * says, or on every day.
  */
-function periodSchedules(period: XmlObject, unsupported: Set<string>): LocalSchedule[] {
+function periodSchedules(period: XmlObject, unsupported: Set<string>) {
   const times = getXmlChildren(period, "recurringTimePeriodOfDay").map((tod) => ({
     startTime: getXmlChildText(tod, "startTimeOfPeriod"),
     endTime: getXmlChildText(tod, "endTimeOfPeriod"),
@@ -92,7 +92,7 @@ function periodSchedules(period: XmlObject, unsupported: Set<string>): LocalSche
       }
     }
   }
-  return out;
+  return { schedules: out, recurring: times.length > 0 || calendars.length > 0 };
 }
 
 /** The time specification's members the schedule reading consumes. */
@@ -123,56 +123,35 @@ function timeSpecOf(timeSpec: XmlObject | undefined): {
   periods?: LocalSchedule[];
   exceptions?: LocalSchedule[];
   unsupported: string[];
+  recurring: boolean;
+  hasExceptions: boolean;
 } {
-  if (!timeSpec) return { unsupported: [] };
+  if (!timeSpec) return { unsupported: [], recurring: false, hasExceptions: false };
   const unsupported = new Set<string>();
   for (const key of Object.keys(timeSpec)) {
     if (key.startsWith("@_")) continue;
     const name = stripXmlNamespace(key);
     if (!SUPPORTED_TIME_SPEC_CHILDREN.has(name)) unsupported.add(name);
   }
-  const read = (name: string) =>
-    getXmlChildren(timeSpec, name).flatMap((period) => {
-      for (const key of Object.keys(period)) {
-        if (key.startsWith("@_")) continue;
-        const member = stripXmlNamespace(key);
-        if (!SUPPORTED_PERIOD_CHILDREN.has(member)) unsupported.add(member);
-      }
-      return periodSchedules(period, unsupported);
-    });
-  const periods = read("validPeriod");
-  const exceptions = read("exceptionPeriod");
+  const read = (period: XmlObject) => {
+    for (const key of Object.keys(period)) {
+      if (key.startsWith("@_")) continue;
+      const member = stripXmlNamespace(key);
+      if (!SUPPORTED_PERIOD_CHILDREN.has(member)) unsupported.add(member);
+    }
+    return periodSchedules(period, unsupported);
+  };
+  const valid = getXmlChildren(timeSpec, "validPeriod").map(read);
+  const periods = valid.flatMap((p) => p.schedules);
+  const exceptionPeriods = getXmlChildren(timeSpec, "exceptionPeriod");
+  const exceptions = exceptionPeriods.flatMap((p) => read(p).schedules);
   return {
     ...(periods.length > 0 ? { periods } : {}),
     ...(exceptions.length > 0 ? { exceptions } : {}),
     unsupported: [...unsupported],
+    recurring: valid.some((p) => p.recurring),
+    hasExceptions: exceptionPeriods.length > 0,
   };
-}
-
-/**
- * The restriction contract's recurrences: `validPeriod`s that genuinely
- * repeat, by a time of day or a calendar, as opposed to one that merely
- * restates the overall window, which the overall start and end already say.
- * The contract has no place for exception periods, so they stay unsupported.
- */
-function restrictionScheduleOf(
-  timeSpec: XmlObject | undefined,
-  geometry: Geometry | null,
-): { schedule?: Schedule[]; inexact: boolean } {
-  if (!timeSpec) return { inexact: false };
-  const recurring = getXmlChildren(timeSpec, "validPeriod").some(
-    (period) =>
-      getXmlChildren(period, "recurringTimePeriodOfDay").length > 0 ||
-      getXmlChildren(period, "recurringDayWeekMonthPeriod").length > 0,
-  );
-  if (!recurring || !geometry) return { inexact: false };
-  const timezone = scheduleTimezoneForGeometry(geometry);
-  if (!timezone) return { inexact: false };
-  const { schedules, inexact } = zonedPeriods(timeSpecOf(timeSpec).periods, timezone, {
-    start: text(timeSpec["overallStartTime"]),
-    end: text(timeSpec["overallEndTime"]),
-  });
-  return { ...(schedules ? { schedule: schedules } : {}), inexact };
 }
 
 export interface DatexResolvedSchedules {
@@ -230,20 +209,23 @@ export function resolveDatexSchedules(
               },
             ]
           : [];
-  // The restriction contract has no place for exception periods.
+  // Only recurring valid periods have a restriction schedule. One-off
+  // windows keep the overall bounds and exception periods stay unsupported.
   const droppedScheduleFields = [
     ...calendar.unsupported,
-    ...(getXmlChildren(timeSpec, "exceptionPeriod").length > 0 ? ["exceptionPeriod"] : []),
+    ...(calendar.hasExceptions ? ["exceptionPeriod"] : []),
   ];
-  const restriction = restrictionScheduleOf(timeSpec, geometry);
-  if (restriction.inexact) droppedScheduleFields.push("validPeriod");
+  const recurring = calendar.recurring && !!timeZone;
+  if (recurring && periods.inexact) droppedScheduleFields.push("validPeriod");
   const overrunEnd = overrunEndOf(validity, rawEnd, asOf);
   return {
     ...(periods.schedules !== undefined ? { periods: periods.schedules } : {}),
     ...(exceptions.schedules !== undefined ? { exceptions: exceptions.schedules } : {}),
     scheduleIssues,
     droppedScheduleFields,
-    ...(restriction.schedule !== undefined ? { restrictionSchedule: restriction.schedule } : {}),
+    ...(recurring && periods.schedules
+      ? { restrictionSchedule: structuredClone(periods.schedules) }
+      : {}),
     ...(rawStart !== undefined ? { rawStart } : {}),
     ...(rawEnd !== undefined ? { rawEnd } : {}),
     ...(overrunEnd !== undefined ? { overrunEnd } : {}),

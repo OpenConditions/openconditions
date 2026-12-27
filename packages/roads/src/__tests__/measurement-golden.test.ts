@@ -1,7 +1,4 @@
 import { join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
-import { buildRegistry, kernelModule, sealRecord } from "@openconditions/model";
-import { roadsModule } from "@openconditions/model-roads";
 import { describe, expect, it } from "vitest";
 import type { FlowOutput, FlowSites } from "../flow-output.js";
 import { parseHkDetectors } from "../hk.js";
@@ -13,6 +10,7 @@ import { parseBcnTramsStations } from "../stations-bcn.js";
 import { parseFintrafficStations } from "../stations-fintraffic.js";
 import { parseWebtrisSites } from "../stations-webtris.js";
 import { CTX, fixture, flowFeed, flows, NOW, text } from "./flow-fixtures.js";
+import { json, sealGolden } from "./helpers/golden.js";
 
 /**
  * Golden fixtures for every flow format: the source fixture goes through
@@ -22,8 +20,6 @@ import { CTX, fixture, flowFeed, flows, NOW, text } from "./flow-fixtures.js";
  * compared with the committed golden file. `vitest -u` rewrites the files
  * after review.
  */
-const registry = buildRegistry([kernelModule, roadsModule]);
-
 type Case = [
   name: string,
   feed: string,
@@ -129,27 +125,11 @@ const CASES: Case[] = [
 ];
 
 const golden = (name: string) => join(import.meta.dirname, "golden", `flow-${name}.json`);
-const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
-
-function seal(drafts: readonly Record<string, unknown>[]) {
-  const sealed = drafts.map((d) =>
-    sealRecord(registry, d, { instanceId: "golden.test", revision: 1, recordedAt: NOW }),
-  );
-  const failures = sealed.flatMap((s, i) => {
-    if (!s.ok) return [{ id: drafts[i]!["id"], issues: s.issues.slice(0, 5) }];
-    // A sealed record is a stored record as it is: validating it changes nothing.
-    const stored = registry.validate(s.value);
-    return stored.ok && isDeepStrictEqual(stored.value, s.value)
-      ? []
-      : [{ id: drafts[i]!["id"], issues: stored.ok ? ["changed by validation"] : stored.issues }];
-  });
-  return { values: sealed.flatMap((s) => (s.ok ? [s.value] : [])), failures };
-}
 
 function sealAll(out: FlowOutput) {
-  const sites = seal(out.features);
-  const readings = seal(out.observations);
-  const situations = seal(out.situations);
+  const sites = sealGolden(out.features, NOW);
+  const readings = sealGolden(out.observations, NOW);
+  const situations = sealGolden(out.situations, NOW);
   return {
     failures: [...sites.failures, ...readings.failures, ...situations.failures],
     sealed: {

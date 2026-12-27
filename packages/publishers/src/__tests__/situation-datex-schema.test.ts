@@ -7,21 +7,12 @@ import { DATEX2_RECORDS } from "@openconditions/model-roads";
 import { XMLParser } from "fast-xml-parser";
 import { beforeAll, describe, expect, it } from "vitest";
 import { datexRecordsOf, situationsToDatex } from "../situation-datex.js";
+import { effect } from "./publisher-fixtures.js";
 
 type Rec = Record<string, unknown>;
 
 const AT = new Date("2026-09-06T10:00:00Z");
 const INFO = { timestamp: "2026-09-06T10:00:00Z", attribution: "OpenConditions" };
-
-const effect = (id: string, kind: string, fields: Rec = {}): Rec => ({
-  id,
-  kind,
-  v: 1,
-  applicability: { kind: "all" },
-  compliance: "mandatory",
-  normalization: "complete",
-  ...fields,
-});
 
 const ROAD = { ref: "A46", name: [{ lang: "de", text: "Autobahn 46" }] };
 

@@ -11,16 +11,15 @@ end, not just the in-memory one. Docker is optional locally and required in CI.
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 import pytest
-from openlr import FOW, FRC, Coordinates, LineLocationReference, LocationReferencePoint
+from openlr import Coordinates
 from openlr_dereferencer import Config
-from openlr_dereferencer.maps.wgs84 import bearing as wgs_bearing
-from openlr_dereferencer.maps.wgs84 import distance
 
 from app.matcher import NoMatchError, match
+from tests.conftest import NODE_A, NODE_C
+from tests.road_reference import ab_to_c_reference, far_reference
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tiny_roads.osm"
 
@@ -29,15 +28,6 @@ POSTGIS_IMAGE = (
     "ghcr.io/baosystems/postgis:19-3.7@sha256:"
     "3b2dd2f3245f62658591f8e8ca18fc39c3c4d0421d2b48cdcb3dc545a284e731"
 )
-
-# Matches the secondary road A-B-C in tiny_roads.osm.
-NODE_A = (8.0000, 50.0000)
-NODE_B = (8.0027, 50.0000)
-NODE_C = (8.0054, 50.0000)
-
-
-def _bearing_deg(a, b) -> float:
-    return math.degrees(wgs_bearing(Coordinates(*a), Coordinates(*b))) % 360
 
 
 @pytest.fixture(scope="module")
@@ -168,19 +158,7 @@ def test_postgis_reader_loads_graph(pg_reader) -> None:
 
 
 def test_postgis_reader_matches_known_road(pg_reader) -> None:
-    dnp = distance(Coordinates(*NODE_A), Coordinates(*NODE_B)) + distance(
-        Coordinates(*NODE_B), Coordinates(*NODE_C)
-    )
-    first = LocationReferencePoint(
-        *NODE_A, FRC.FRC3, FOW.SINGLE_CARRIAGEWAY, _bearing_deg(NODE_A, NODE_B),
-        FRC.FRC3, round(dnp),
-    )
-    last = LocationReferencePoint(
-        *NODE_C, FRC.FRC3, FOW.SINGLE_CARRIAGEWAY, _bearing_deg(NODE_C, NODE_B),
-        FRC.FRC7, 0,
-    )
-    reference = LineLocationReference([first, last], 0.0, 0.0)
-
+    reference = ab_to_c_reference()
     result = match(reference, pg_reader, config=Config(search_radius=100))
 
     coords = result.geometry["coordinates"]
@@ -190,17 +168,7 @@ def test_postgis_reader_matches_known_road(pg_reader) -> None:
 
 
 def test_postgis_reader_rejects_far_reference(pg_reader) -> None:
-    a = (0.0, 0.0)
-    b = (0.01, 0.0)
-    dnp = distance(Coordinates(*a), Coordinates(*b))
-    first = LocationReferencePoint(
-        *a, FRC.FRC3, FOW.SINGLE_CARRIAGEWAY, _bearing_deg(a, b), FRC.FRC3, round(dnp)
-    )
-    last = LocationReferencePoint(
-        *b, FRC.FRC3, FOW.SINGLE_CARRIAGEWAY, _bearing_deg(b, a), FRC.FRC7, 0
-    )
-    reference = LineLocationReference([first, last], 0.0, 0.0)
-
+    reference = far_reference()
     with pytest.raises(NoMatchError):
         match(reference, pg_reader, config=Config(search_radius=100))
 

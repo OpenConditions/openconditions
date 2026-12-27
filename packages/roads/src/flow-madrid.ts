@@ -1,9 +1,10 @@
 import { coreLog } from "@openconditions/core";
-import { getXmlChildren, isXmlObject, parseXmlDocument, xmlText } from "@openconditions/datex2";
+import { getXmlChildren, xmlText } from "@openconditions/datex2";
 import { recordSkipped, reprojectorFor } from "@openconditions/ingest-framework";
 import type { Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import type { FlowParse, FlowReading, Los } from "./flow-reading.js";
+import { readFlowXml } from "./flow-xml.js";
 import type { SourceDescriptor } from "./types.js";
 
 // INFORMO's nivelServicio: 0 fluido, 1 lento, 2 retenido, 3 congestionado.
@@ -46,20 +47,7 @@ export function parseMadridFlow(
   _sites: FlowSites | undefined,
   _ctx: FlowContext,
 ): FlowParse {
-  let doc: ReturnType<typeof parseXmlDocument>;
-  try {
-    doc = parseXmlDocument(input, {
-      removeNSPrefix: true,
-      ignoreAttributes: true,
-      isArray: (n) => n === "pm",
-    });
-  } catch {
-    return { readings: [], failed: true };
-  }
-
-  const wrapped = doc["pms"];
-  if (wrapped === "") return { readings: [] };
-  const root = isXmlObject(wrapped) ? wrapped : Object.hasOwn(doc, "pm") ? doc : undefined;
+  const root = readFlowXml(input, { wrapper: "pms", record: "pm", ignoreAttributes: true });
   if (!root) return { readings: [], failed: true };
 
   const toWgs = reprojectorFor("EPSG:25830");

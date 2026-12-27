@@ -1,5 +1,5 @@
-import { haversineMeters } from "@openconditions/core";
 import type { Issue } from "@openconditions/model";
+import { polylineLengthM } from "./bind/geo.js";
 import { parseStrictNumber } from "./cifs-fields.js";
 import { usableGeometry } from "./situation/location.js";
 
@@ -65,14 +65,7 @@ export function closureLineIssue(coords: readonly [number, number][]): Issue | u
       sourceText: "circular closure polyline",
     };
   }
-  let lengthMeters = 0;
-  for (let i = 1; i < coords.length; i++) {
-    const prev = coords[i - 1];
-    const curr = coords[i];
-    if (prev !== undefined && curr !== undefined) {
-      lengthMeters += haversineMeters(prev, curr);
-    }
-  }
+  const lengthMeters = polylineLengthM(coords);
   if (!(lengthMeters > 0) || lengthMeters > MAX_CLOSURE_METERS) {
     return {
       code: "invalid_value",

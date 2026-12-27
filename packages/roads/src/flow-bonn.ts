@@ -3,6 +3,7 @@ import { recordSkipped } from "@openconditions/ingest-framework";
 import type { LineString } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import type { FlowParse, FlowReading, Los } from "./flow-reading.js";
+import { parseJson } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 /**
@@ -59,12 +60,7 @@ export function parseBonnFlow(
   _sites: FlowSites | undefined,
   _ctx: FlowContext,
 ): FlowParse {
-  let doc: unknown;
-  try {
-    doc = JSON.parse(Buffer.isBuffer(input) ? input.toString("utf8") : input);
-  } catch {
-    return { readings: [], failed: true };
-  }
+  const doc = parseJson(input);
   const features = (doc as { features?: unknown })?.features;
   if (!Array.isArray(features)) return { readings: [], failed: true };
 

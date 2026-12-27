@@ -1,7 +1,6 @@
 import { routingEvidenceReasons } from "@openconditions/core";
 import { isInEffectAt } from "@openconditions/model";
-import { polylineLengthM } from "@openconditions/roads";
-import type { Geometry } from "geojson";
+import { densify, polylineLengthM } from "@openconditions/roads";
 import type { SegmentConditionJson } from "./segment-conditions.js";
 
 /**
@@ -9,11 +8,8 @@ import type { SegmentConditionJson } from "./segment-conditions.js";
  * turn-by-turn `/route` request body. Per the Valhalla API:
  *  - `exclude_locations` — a top-level array of `{lat, lon}` points; each is
  *    mapped to the nearest road, which is then excluded from path finding.
- *  - `exclude_polygons` — a top-level array of exterior rings, each a list of
- *    `[lon, lat]` pairs (GeoJSON order); roads intersecting a ring are avoided.
- *    Valhalla closes open rings itself, so we do not duplicate the first vertex.
- * (The Valhalla docs note `exclude_locations` is much more efficient than a
- * polygon for a handful of roads — hence linear closures become sampled points.)
+ *  - `exclude_polygons` — retained as an empty array. Directed spans
+ *    provide line geometry only.
  */
 export interface ValhallaExclusions {
   exclude_locations: Array<{ lon: number; lat: number }>;
@@ -52,20 +48,13 @@ const DEFAULT_MAX_SPACING_M = 45;
 const DEFAULT_MAX_POINTS = 200;
 const DEFAULT_MAX_TOTAL_POINTS = 45;
 
-function haversineMeters(a: [number, number], b: [number, number]): number {
-  const R = 6_371_000;
-  const toRad = (d: number) => (d * Math.PI) / 180;
-  const dLat = toRad(b[1] - a[1]);
-  const dLon = toRad(b[0] - a[0]);
-  const lat1 = toRad(a[1]);
-  const lat2 = toRad(b[1]);
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(h));
-}
-
 /** Points along a polyline at <= `maxSpacing` metres apart, endpoints kept,
  * evenly downsampled to `cap` if that yields too many. */
-function densify(coords: [number, number][], maxSpacing: number, cap: number): [number, number][] {
+function sampleLine(
+  coords: [number, number][],
+  maxSpacing: number,
+  cap: number,
+): [number, number][] {
   const first = coords[0];
   if (coords.length <= 1 || first === undefined) return coords.slice();
   // Each edge adds at most its length / spacing plus one (rounded up).
@@ -73,26 +62,9 @@ function densify(coords: [number, number][], maxSpacing: number, cap: number): [
   const estimated = coords.length + polylineLengthM(coords) / maxSpacing;
   if (!Number.isFinite(estimated) || estimated > 1_000_000)
     throw new RangeError("Closure sampling exceeds the intermediate point limit");
-  const out: [number, number][] = [first];
-  for (let i = 1; i < coords.length; i++) {
-    const a = coords[i - 1];
-    const b = coords[i];
-    if (a === undefined || b === undefined) continue;
-    const steps = Math.max(1, Math.ceil(haversineMeters(a, b) / maxSpacing));
-    for (let s = 1; s <= steps; s++) {
-      const t = s / steps;
-      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-    }
-  }
-  if (out.length <= cap) return out;
-  const stride = out.length / cap;
-  const sampled: [number, number][] = [];
-  for (let i = 0; i < cap; i++) {
-    const point = out[Math.floor(i * stride)];
-    if (point !== undefined) sampled.push(point);
-  }
-  // The strided loop never lands on the final index, so force the terminal
-  // endpoint into the last slot — a closure's far end must stay excluded.
+  const out = densify(coords, maxSpacing);
+  const sampled = subsampleEvenly(out, cap);
+  // Preserve the far endpoint even if striding would skip it.
   const last = out[out.length - 1];
   if (sampled.length > 0 && last !== undefined) {
     sampled[sampled.length - 1] = last;
@@ -106,17 +78,8 @@ function pushLine(
   maxSpacing: number,
   cap: number,
 ): void {
-  for (const [lon, lat] of densify(coords, maxSpacing, cap))
+  for (const [lon, lat] of sampleLine(coords, maxSpacing, cap))
     ex.exclude_locations.push({ lon, lat });
-}
-
-function pushRing(ring: number[][] | undefined, ex: ValhallaExclusions): void {
-  if (!ring || ring.length < 3) return;
-  const pairs: [number, number][] = [];
-  for (const [lon, lat] of ring) {
-    if (lon !== undefined && lat !== undefined) pairs.push([lon, lat]);
-  }
-  ex.exclude_polygons.push(pairs);
 }
 
 /** Evenly subsample `points` down to at most `max`, preserving geographic
@@ -128,47 +91,6 @@ function subsampleEvenly<T>(points: T[], max: number): T[] {
   const out: T[] = [];
   for (let i = 0; i < max; i++) out.push(points[Math.floor(i * stride)] as T);
   return out;
-}
-
-/** Add one geometry's avoidance footprint: points → locations, lines → sampled
- * locations, polygons → exterior rings (only for a closure, so a non-closure
- * area never becomes a region-sized routing exclusion). Unknown types are
- * skipped. */
-function addGeometry(
-  geometry: Geometry,
-  ex: ValhallaExclusions,
-  maxSpacing: number,
-  cap: number,
-  isClosure: boolean,
-): void {
-  switch (geometry.type) {
-    case "Point": {
-      const [lon, lat] = geometry.coordinates;
-      if (lon !== undefined && lat !== undefined) ex.exclude_locations.push({ lon, lat });
-      break;
-    }
-    case "MultiPoint":
-      for (const [lon, lat] of geometry.coordinates) {
-        if (lon !== undefined && lat !== undefined) ex.exclude_locations.push({ lon, lat });
-      }
-      break;
-    case "LineString":
-      pushLine(geometry.coordinates as [number, number][], ex, maxSpacing, cap);
-      break;
-    case "MultiLineString":
-      for (const line of geometry.coordinates)
-        pushLine(line as [number, number][], ex, maxSpacing, cap);
-      break;
-    case "Polygon":
-      if (isClosure) pushRing(geometry.coordinates[0], ex);
-      break;
-    case "MultiPolygon":
-      if (isClosure) for (const poly of geometry.coordinates) pushRing(poly[0], ex);
-      break;
-    case "GeometryCollection":
-      for (const g of geometry.geometries) addGeometry(g, ex, maxSpacing, cap, isClosure);
-      break;
-  }
 }
 
 const CAR_CLASSES: ReadonlySet<string> = new Set(["car", "motor_vehicle"]);
@@ -274,8 +196,13 @@ export function segmentConditionsToExclusions(
     }
     for (const span of condition.segments) {
       if (!forward.has(span.way_id) || !reverse.has(span.way_id)) continue;
-      if (!span.geometry || span.start_fraction !== 0 || span.end_fraction !== 1) continue;
-      addGeometry(span.geometry, ex, maxSpacing, cap, true);
+      if (
+        span.geometry?.type !== "LineString" ||
+        span.start_fraction !== 0 ||
+        span.end_fraction !== 1
+      )
+        continue;
+      pushLine(span.geometry.coordinates as [number, number][], ex, maxSpacing, cap);
     }
   }
   if (ex.exclude_locations.length > maxTotal) {

@@ -46,14 +46,7 @@ describe("segmentsToGeoJSON", () => {
       },
     ]);
     const f = fc.features[0] as { properties: Record<string, unknown> };
-    expect(f.properties).toEqual({ segment_id: "2:b", dir: "b", highway: "primary" });
-    expect("ref" in f.properties).toBe(false);
-    expect("speed_ratio" in f.properties).toBe(false);
-    expect("los" in f.properties).toBe(false);
-    expect("confidence" in f.properties).toBe(false);
-    expect("current_kph" in f.properties).toBe(false);
-    expect("free_flow_kph" in f.properties).toBe(false);
-    expect("observed_at" in f.properties).toBe(false);
+    expect(f.properties).toStrictEqual({ segment_id: "2:b", dir: "b", highway: "primary" });
   });
 
   it("omits explicit-null speed props (a real LEFT-JOIN miss from the driver, not undefined)", () => {
@@ -75,18 +68,7 @@ describe("segmentsToGeoJSON", () => {
     const f = fc.features[0] as { properties: Record<string, unknown> };
     // A `!== undefined` guard would let these through as `null`; they must be
     // absent keys, not present-as-null.
-    expect(f.properties).toEqual({ segment_id: "4:f", dir: "f", highway: "secondary" });
-    for (const k of [
-      "ref",
-      "speed_ratio",
-      "los",
-      "confidence",
-      "current_kph",
-      "free_flow_kph",
-      "observed_at",
-    ]) {
-      expect(k in f.properties).toBe(false);
-    }
+    expect(f.properties).toStrictEqual({ segment_id: "4:f", dir: "f", highway: "secondary" });
   });
 
   it("includes ref and current/free-flow kph when present", () => {

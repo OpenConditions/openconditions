@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { parseDatexSituations, parseDatexSnapshot } from "../datex.js";
 import { parseEvents } from "../parse.js";
 import { reconcileRoadSnapshots } from "../snapshot.js";
+import { type DatexVersion, datexDocument } from "./helpers/datex-records.js";
 import { roadFeed } from "./helpers/road-feed.js";
 
 /**
@@ -19,64 +20,19 @@ const SOURCE = {
   licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
 } as const;
 
-function v3(validityStatus: string): string {
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<d2:payload xmlns:d2="http://datex2.eu/schema/3/d2Payload" xmlns:sit="http://datex2.eu/schema/3/situation" xmlns:loc="http://datex2.eu/schema/3/locationReferencing" xmlns:com="http://datex2.eu/schema/3/common" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="sit:SituationPublication" lang="en" modelBaseVersion="3">
-  <com:publicationTime>2026-09-18T09:00:00Z</com:publicationTime>
-  <com:publicationCreator><com:country>nl</com:country><com:nationalIdentifier>TEST</com:nationalIdentifier></com:publicationCreator>
-  <sit:situation id="S1">
-    <sit:headerInformation><com:informationStatus>real</com:informationStatus></sit:headerInformation>
-    <sit:situationRecord xsi:type="sit:RoadOrCarriagewayOrLaneManagement" id="R1" version="1">
-      <sit:situationRecordCreationTime>2026-09-18T08:00:00Z</sit:situationRecordCreationTime>
-      <sit:situationRecordVersionTime>2026-09-18T08:00:00Z</sit:situationRecordVersionTime>
-      <sit:probabilityOfOccurrence>certain</sit:probabilityOfOccurrence>
-      <sit:validity>
-        ${validityStatus}
-        <com:validityTimeSpecification><com:overallStartTime>2026-09-18T08:00:00Z</com:overallStartTime></com:validityTimeSpecification>
-      </sit:validity>
-      <sit:locationReference xsi:type="loc:PointLocation">
-        <loc:pointByCoordinates><loc:pointCoordinates><loc:latitude>52.37</loc:latitude><loc:longitude>4.89</loc:longitude></loc:pointCoordinates></loc:pointByCoordinates>
-      </sit:locationReference>
-      <sit:operatorActionStatus>implemented</sit:operatorActionStatus>
-      <sit:complianceOption>mandatory</sit:complianceOption>
-      <sit:roadOrCarriagewayOrLaneManagementType>roadClosed</sit:roadOrCarriagewayOrLaneManagementType>
-    </sit:situationRecord>
-  </sit:situation>
-</d2:payload>`;
-}
-
-function v2(validityStatus: string): string {
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<d2LogicalModel xmlns="http://datex2.eu/schema/2/2_0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" modelBaseVersion="2">
-  <exchange><supplierIdentification><country>nl</country><nationalIdentifier>TEST</nationalIdentifier></supplierIdentification></exchange>
-  <payloadPublication xsi:type="SituationPublication" lang="en">
-    <publicationTime>2026-09-18T09:00:00Z</publicationTime>
-    <publicationCreator><country>nl</country><nationalIdentifier>TEST</nationalIdentifier></publicationCreator>
-    <situation id="S1" version="1">
-      <headerInformation><confidentiality>noRestriction</confidentiality><informationStatus>real</informationStatus></headerInformation>
-      <situationRecord xsi:type="RoadOrCarriagewayOrLaneManagement" id="R1" version="1">
-        <situationRecordCreationTime>2026-09-18T08:00:00Z</situationRecordCreationTime>
-        <situationRecordVersionTime>2026-09-18T08:00:00Z</situationRecordVersionTime>
-        <probabilityOfOccurrence>certain</probabilityOfOccurrence>
-        <validity>
-          ${validityStatus}
-          <validityTimeSpecification><overallStartTime>2026-09-18T08:00:00Z</overallStartTime></validityTimeSpecification>
-        </validity>
-        <groupOfLocations xsi:type="Point">
-          <pointByCoordinates><pointCoordinates><latitude>52.37</latitude><longitude>4.89</longitude></pointCoordinates></pointByCoordinates>
-        </groupOfLocations>
-        <operatorActionStatus>implemented</operatorActionStatus>
-        <complianceOption>mandatory</complianceOption>
-        <roadOrCarriagewayOrLaneManagementType>roadClosed</roadOrCarriagewayOrLaneManagementType>
-      </situationRecord>
-    </situation>
-  </payloadPublication>
-</d2LogicalModel>`;
+function closure(version: DatexVersion, validityStatusXml: string) {
+  return datexDocument(version, {
+    recordClass: "RoadOrCarriagewayOrLaneManagement",
+    validityStatusXml,
+    body: `<:operatorActionStatus>implemented</:operatorActionStatus>
+      <:complianceOption>mandatory</:complianceOption>
+      <:roadOrCarriagewayOrLaneManagementType>roadClosed</:roadOrCarriagewayOrLaneManagementType>`,
+  });
 }
 
 const v3Status = (value: string, attrs = "") =>
-  v3(`<com:validityStatus${attrs}>${value}</com:validityStatus>`);
-const v2Status = (value: string) => v2(`<validityStatus>${value}</validityStatus>`);
+  closure("v3", `<com:validityStatus${attrs}>${value}</com:validityStatus>`);
+const v2Status = (value: string) => closure("v2", `<validityStatus>${value}</validityStatus>`);
 
 function draftOf(xml: string, complete = false) {
   const feed = roadFeed({
@@ -174,7 +130,7 @@ describe("DATEX validityStatus", () => {
   // Not schema-valid: an unrecognised literal and a missing mandatory status.
   it.each([
     ["an unrecognised", v3Status("somethingNew"), { validityStatus: "somethingNew" }],
-    ["a missing", v3(""), { validityStatus: null }],
+    ["a missing", closure("v3", ""), { validityStatus: null }],
   ])("does not read %s status as active", (_label, xml, sourceTokens) => {
     const draft = draftOf(xml);
     expect(draft.validity.status).toBe("unknown");

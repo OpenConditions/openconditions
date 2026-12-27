@@ -8,6 +8,10 @@ import {
   snapshotFingerprint,
 } from "../snapshot.js";
 import { restrictionEvent } from "./fixtures/restriction-event.js";
+import {
+  shortNdwSource as datexSrc,
+  finlandSource as src,
+} from "./fixtures/restriction-sources.js";
 
 describe("canonicalSnapshotValue", () => {
   it("is key-order independent and array-order sensitive", () => {
@@ -37,16 +41,18 @@ describe("canonicalSnapshotValue", () => {
 });
 
 describe("reconcileRoadSnapshots", () => {
+  function acceptedRecord(
+    event: ReturnType<typeof restrictionEvent>,
+    version: number | null,
+    versionTime: string | null,
+    fingerprint: string,
+  ): RoadSnapshotRecord {
+    return { id: event.id, version, versionTime, fingerprint, disposition: "accepted", event };
+  }
+
   it("preserves two distinct IDs and chooses the newest version independent of order", () => {
     const base = restrictionEvent();
-    const a: RoadSnapshotRecord = {
-      id: base.id,
-      version: 1,
-      versionTime: null,
-      fingerprint: "old",
-      disposition: "accepted",
-      event: base,
-    };
+    const a = acceptedRecord(base, 1, null, "old");
     const b = {
       ...a,
       version: 2,
@@ -75,14 +81,7 @@ describe("reconcileRoadSnapshots", () => {
 
   it("reconciles across partitions independent of partition order", () => {
     const base = restrictionEvent();
-    const older: RoadSnapshotRecord = {
-      id: base.id,
-      version: 3,
-      versionTime: "2026-09-11T10:00:00Z",
-      fingerprint: "v3",
-      disposition: "accepted",
-      event: base,
-    };
+    const older = acceptedRecord(base, 3, "2026-09-11T10:00:00Z", "v3");
     const newer: RoadSnapshotRecord = {
       ...older,
       version: 4,
@@ -107,14 +106,7 @@ describe("reconcileRoadSnapshots", () => {
 
   it.each([null, 31])("uses the later timestamp when both versions are %s", (version) => {
     const base = restrictionEvent();
-    const first: RoadSnapshotRecord = {
-      id: base.id,
-      version,
-      versionTime: "2026-09-11T10:00:00Z",
-      fingerprint: "a",
-      disposition: "accepted",
-      event: base,
-    };
+    const first = acceptedRecord(base, version, "2026-09-11T10:00:00Z", "a");
     const second: RoadSnapshotRecord = {
       ...first,
       versionTime: "2026-09-12T10:00:00Z",
@@ -127,14 +119,7 @@ describe("reconcileRoadSnapshots", () => {
 
   it("collapses an identical duplicate served by two partitions", () => {
     const base = restrictionEvent();
-    const record: RoadSnapshotRecord = {
-      id: base.id,
-      version: 31,
-      versionTime: "2026-09-12T07:00:00Z",
-      fingerprint: snapshotFingerprint(base),
-      disposition: "accepted",
-      event: base,
-    };
+    const record = acceptedRecord(base, 31, "2026-09-12T07:00:00Z", snapshotFingerprint(base));
     const out = reconcileRoadSnapshots([
       { inputCount: 1, records: [record], errors: [] },
       { inputCount: 1, records: [{ ...record }], errors: [] },
@@ -146,14 +131,7 @@ describe("reconcileRoadSnapshots", () => {
 
   it("prefers a terminal disposition over an identical accepted duplicate", () => {
     const base = restrictionEvent();
-    const accepted: RoadSnapshotRecord = {
-      id: base.id,
-      version: 5,
-      versionTime: null,
-      fingerprint: "same",
-      disposition: "accepted",
-      event: base,
-    };
+    const accepted = acceptedRecord(base, 5, null, "same");
     const out = reconcileRoadSnapshots([
       { inputCount: 2, records: [accepted, { ...accepted, disposition: "terminal" }], errors: [] },
     ]);
@@ -168,14 +146,7 @@ describe("reconcileRoadSnapshots", () => {
       {
         inputCount: 3,
         records: [
-          {
-            id: "s:a",
-            version: 1,
-            versionTime: null,
-            fingerprint: "a",
-            disposition: "accepted",
-            event: { ...base, id: "s:a" },
-          },
+          acceptedRecord({ ...base, id: "s:a" }, 1, null, "a"),
           { id: "s:b", version: 1, versionTime: null, fingerprint: "b", disposition: "terminal" },
           {
             id: "s:c",
@@ -198,14 +169,7 @@ describe("reconcileRoadSnapshots", () => {
 
   it("rejects an unaccounted record, a report error and a missing identity", () => {
     const base = restrictionEvent();
-    const record: RoadSnapshotRecord = {
-      id: base.id,
-      version: 1,
-      versionTime: null,
-      fingerprint: "a",
-      disposition: "accepted",
-      event: base,
-    };
+    const record = acceptedRecord(base, 1, null, "a");
     expect(() =>
       reconcileRoadSnapshots([{ inputCount: 2, records: [record], errors: [] }]),
     ).toThrow(/accounting mismatch/);
@@ -246,14 +210,6 @@ describe("reconcileRoadSnapshots", () => {
     });
   });
 });
-
-const src = {
-  id: "fi-digitraffic-events",
-  attribution: "Fintraffic / Digitraffic",
-  country: "FI",
-  license: "CC-BY-4.0",
-  licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
-} as unknown as Parameters<typeof parseDigitrafficSnapshot>[1];
 
 function feature(
   props: Record<string, unknown>,
@@ -364,14 +320,6 @@ describe("parseDigitrafficSnapshot", () => {
 });
 
 describe("parseDatexSnapshot", () => {
-  const datexSrc = {
-    id: "nl-ndw-events",
-    attribution: "NDW",
-    country: "NL",
-    license: "CC0-1.0",
-    licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
-  } as unknown as Parameters<typeof parseDatexSnapshot>[1];
-
   it("reports an unreadable envelope rather than a successful empty parse", () => {
     const report = parseDatexSnapshot("<not-datex/>", datexSrc);
     expect(report.records).toEqual([]);

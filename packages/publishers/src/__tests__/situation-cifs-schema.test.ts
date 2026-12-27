@@ -4,54 +4,14 @@ import { CIFS_INCIDENTS } from "@openconditions/model-roads";
 import { XMLParser } from "fast-xml-parser";
 import { beforeAll, describe, expect, it } from "vitest";
 import { situationsToCifsXml } from "../situation-cifs.js";
+import { cifsFixtures, effect } from "./publisher-fixtures.js";
 
 type Rec = Record<string, unknown>;
 
 const AT = new Date("2026-09-06T10:00:00Z");
 const INFO = { timestamp: "2026-09-06T10:00:00Z" };
 
-const LINE = {
-  type: "LineString",
-  coordinates: [
-    [9.18, 48.78],
-    [9.19, 48.79],
-  ],
-};
-
-const ROAD = { name: [{ lang: "de", text: "B10 Stuttgart" }] };
-
-const effect = (id: string, kind: string, fields: Rec = {}): Rec => ({
-  id,
-  kind,
-  v: 1,
-  applicability: { kind: "all" },
-  compliance: "mandatory",
-  normalization: "complete",
-  ...fields,
-});
-
-function situation(id: string, over: Rec = {}): Rec {
-  return {
-    id: `oc:situation:test:${id}`,
-    class: "situation",
-    kind: "roadworks",
-    type: "works",
-    temporality: "live",
-    certainty: "observed",
-    severity: { label: "moderate", source: "derived" },
-    description: [{ lang: "en", text: "Disruption on B10" }],
-    validity: { status: "active", start: "2026-09-06T08:00:00Z", end: "2026-09-07T08:00:00Z" },
-    effects: [],
-    location: {
-      geometry: LINE,
-      roads: [ROAD],
-      direction: { value: "positive", basis: "geometry" },
-    },
-    provenance: { sourceUpdatedAt: "2026-09-06T09:00:00Z" },
-    freshness: { fetchedAt: "2026-09-06T09:30:00Z" },
-    ...over,
-  };
-}
+const { situation, line, road } = cifsFixtures("B10 Stuttgart", "Disruption on B10");
 
 const everyMappedNature = Object.entries(CIFS_INCIDENTS)
   .filter(([, code]) => code !== null)
@@ -143,14 +103,14 @@ const variants: Rec[] = [
     severity: { label: "critical", source: "derived" },
     location: {
       geometry: { type: "Point", coordinates: [9.18, 48.78] },
-      roads: [ROAD],
+      roads: [road()],
       direction: { value: "both", basis: "text", text: "BOTH_DIRECTIONS" },
     },
   }),
   situation("control-chars-and-clamped-times", {
     description: [{ lang: "en", text: "Bad\u0000control\u0007chars" }],
     location: {
-      geometry: LINE,
+      geometry: line(),
       roads: [{ name: [{ lang: "en", text: "A\u000010" }] }],
     },
     validity: {

@@ -5,6 +5,7 @@ import { parseDigitraffic, parseDigitrafficSnapshot } from "../digitraffic.js";
 import { digitrafficRestrictionDetails } from "../digitraffic-restrictions.js";
 import { reconcileRoadSnapshots } from "../snapshot.js";
 import type { SourceDescriptor } from "../types.js";
+import { finlandSource as src } from "./fixtures/restriction-sources.js";
 
 /**
  * Source fixture: five real reduced roadworks records from the reviewed
@@ -15,14 +16,6 @@ import type { SourceDescriptor } from "../types.js";
 const raw = JSON.parse(
   readFileSync(new URL("./fixtures/digitraffic/v2-restrictions.json", import.meta.url), "utf8"),
 ) as { features: Array<{ properties: Record<string, unknown> }> };
-
-const src: SourceDescriptor = {
-  id: "fi-digitraffic-events",
-  attribution: "Fintraffic / Digitraffic",
-  country: "FI",
-  license: "CC-BY-4.0",
-  licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
-};
 
 const FETCHED_AT = "2026-09-12T07:14:00.000Z";
 
@@ -426,40 +419,30 @@ describe("digitraffic v2 event fields", () => {
     const props = propsOf("GUID50465935");
     delete props["versionTime"];
     props["dataUpdatedTime"] = "2026-09-01T00:00:00.000Z";
-    const withData = parseDigitrafficSnapshot(
-      {
-        type: "FeatureCollection",
-        features: [
-          {
-            type: "Feature",
-            geometry: { type: "Point", coordinates: [23.5, 60.1] },
-            properties: props,
-          },
-        ],
-      },
-      src,
-      { fetchedAt: FETCHED_AT },
-    );
+    const parseCurrent = () =>
+      parseDigitrafficSnapshot(
+        {
+          type: "FeatureCollection",
+          features: [
+            {
+              type: "Feature",
+              geometry: { type: "Point", coordinates: [23.5, 60.1] },
+              properties: props,
+            },
+          ],
+        },
+        src,
+        { fetchedAt: FETCHED_AT },
+      );
+    const withData = parseCurrent();
     expect(withData.records[0]!.event!.dataUpdatedAt).toBe("2026-09-01T00:00:00.000Z");
 
     delete props["dataUpdatedTime"];
-    const releaseInput = {
-      type: "FeatureCollection",
-      features: [
-        {
-          type: "Feature",
-          geometry: { type: "Point", coordinates: [23.5, 60.1] },
-          properties: props,
-        },
-      ],
-    };
-    const withRelease = parseDigitrafficSnapshot(releaseInput, src, { fetchedAt: FETCHED_AT });
+    const withRelease = parseCurrent();
     expect(withRelease.records[0]!.event!.dataUpdatedAt).toBe("2026-06-15T10:48:25.057Z");
 
     delete props["releaseTime"];
-    const withoutSourceTime = parseDigitrafficSnapshot(releaseInput, src, {
-      fetchedAt: FETCHED_AT,
-    });
+    const withoutSourceTime = parseCurrent();
     expect(withoutSourceTime.records).toEqual([]);
     expect(withoutSourceTime.errors).toEqual([
       {

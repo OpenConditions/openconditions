@@ -153,8 +153,6 @@ export const compareSnapshotRank = (a: RoadSnapshotRecord, b: RoadSnapshotRecord
   return av === bv ? (at === bt ? 0 : at > bt ? 1 : -1) : av > bv ? 1 : -1;
 };
 
-const compare = compareSnapshotRank;
-
 function validateRecord(record: RoadSnapshotRecord): void {
   if (typeof record.id !== "string" || record.id.trim() === "") {
     throw new Error("snapshot record has no stable source identity");
@@ -206,7 +204,7 @@ export function reconcileRoadSnapshots(reports: RoadSnapshotReport[]): Reconcile
         continue;
       }
       duplicates++;
-      const order = compare(record, existing);
+      const order = compareSnapshotRank(record, existing);
       if (order > 0) {
         byId.set(record.id, record);
         continue;

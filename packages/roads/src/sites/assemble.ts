@@ -1,5 +1,6 @@
 import { type DirectionRef, observationId, sourceRecordId } from "@openconditions/model";
 import type { LineString, MultiLineString, Point } from "geojson";
+import { feedOrigin } from "../feed-origin.js";
 import type { FlowContext, FlowOutput } from "../flow-output.js";
 import {
   type ChannelSpec,
@@ -191,14 +192,7 @@ export function congestionDrafts(
       status: "active",
       geometry: b.geometry,
       roads: [],
-      origin: {
-        kind: "feed",
-        attribution: {
-          provider: source.attribution,
-          license: source.license,
-          url: source.licenseUrl,
-        },
-      },
+      origin: feedOrigin(source),
       dataUpdatedAt: b.at,
       fetchedAt: b.fetchedAt,
       isStale: false,

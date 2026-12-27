@@ -23,6 +23,8 @@ export interface RecordSpec {
   /** Elements of the record's own class, written in the situation namespace. */
   body?: string;
   validityStatus?: string;
+  /** A complete status element, including any attributes, or "" to omit it. */
+  validityStatusXml?: string;
   probability?: string;
   severity?: string;
   causeType?: string;
@@ -56,6 +58,13 @@ export function datexDocument(version: DatexVersion, spec: RecordSpec): string {
       ? ""
       : ` xsi:type="${version === "v3" ? "sit:" : ""}${spec.recordClass}"`;
   const id = spec.noId ? "" : ` id="R1"`;
+  const status =
+    spec.validityStatusXml ??
+    leaf(
+      version === "v3" ? "com:" : "",
+      "validityStatus",
+      spec.validityStatus ?? "definedByValidityTimeSpec",
+    );
   if (version === "v3") {
     const body = (spec.body ?? "").replaceAll("<:", "<sit:").replaceAll("</:", "</sit:");
     const location = spec.noGeometry
@@ -74,7 +83,7 @@ export function datexDocument(version: DatexVersion, spec: RecordSpec): string {
       <sit:probabilityOfOccurrence>${spec.probability ?? "certain"}</sit:probabilityOfOccurrence>
       ${spec.source === undefined ? "" : `<sit:source>${fill("com:", spec.source)}</sit:source>`}
       <sit:validity>
-        <com:validityStatus>${spec.validityStatus ?? "definedByValidityTimeSpec"}</com:validityStatus>
+        ${status}
         ${fill("com:", spec.overrunning ?? "")}
         <com:validityTimeSpecification><com:overallStartTime>2026-09-18T08:00:00Z</com:overallStartTime>${fill("com:", spec.timeSpec ?? "")}</com:validityTimeSpecification>
       </sit:validity>
@@ -105,7 +114,7 @@ export function datexDocument(version: DatexVersion, spec: RecordSpec): string {
         <probabilityOfOccurrence>${spec.probability ?? "certain"}</probabilityOfOccurrence>
         ${spec.source === undefined ? "" : `<source>${fill("", spec.source)}</source>`}
         <validity>
-          <validityStatus>${spec.validityStatus ?? "definedByValidityTimeSpec"}</validityStatus>
+          ${status}
           ${fill("", spec.overrunning ?? "")}
           <validityTimeSpecification><overallStartTime>2026-09-18T08:00:00Z</overallStartTime>${fill("", spec.timeSpec ?? "")}</validityTimeSpecification>
         </validity>

@@ -24,6 +24,17 @@ const SRC: SourceDescriptor = {
   },
 };
 
+function parseFixture(id: string, path: string) {
+  const input = readFileSync(join(import.meta.dirname, "fixtures", path));
+  return parseGeoJson(input, feedToSourceDescriptor(testFeed(id)));
+}
+
+const point = (props: Record<string, unknown>) => ({
+  type: "Feature",
+  geometry: { type: "Point", coordinates: [1, 2] },
+  properties: props,
+});
+
 function fc(features: unknown[]): string {
   return JSON.stringify({ type: "FeatureCollection", features });
 }
@@ -235,9 +246,7 @@ describe("parseGeoJson", () => {
 
 describe("parseGeoJson — NZTA Road Events fixture (real wired mapping)", () => {
   it("parses the live ArcGIS GeoJSON via the registered nzta-nz mapping", () => {
-    const feed = testFeed("nz-nzta-events");
-    const xml = readFileSync(join(import.meta.dirname, "fixtures/nzta-nz/road-events.geojson"));
-    const events = parseGeoJson(xml, feedToSourceDescriptor(feed));
+    const events = parseFixture("nz-nzta-events", "nzta-nz/road-events.geojson");
     expect(events.length).toBeGreaterThan(0);
     expect(events.every((e) => e.geometry != null)).toBe(true);
     // WGS84 NZ coordinates (lon ~166..179, lat ~ -47..-34).
@@ -254,9 +263,7 @@ describe("parseGeoJson — NZTA Road Events fixture (real wired mapping)", () =>
 
 describe("parseGeoJson — Berlin VIZ fixture (GeometryCollection + German vocab)", () => {
   it("parses mixed GeometryCollection/Point features via the registered berlin-de mapping", () => {
-    const feed = testFeed("de-be-berlin-events");
-    const xml = readFileSync(join(import.meta.dirname, "fixtures/berlin-de/baustellen.geojson"));
-    const events = parseGeoJson(xml, feedToSourceDescriptor(feed));
+    const events = parseFixture("de-be-berlin-events", "berlin-de/baustellen.geojson");
     expect(events.length).toBeGreaterThan(0);
     expect(events.every((e) => e.geometry != null)).toBe(true);
     // German subtype vocab maps via the per-feed typeMap (not all "other").
@@ -268,9 +275,7 @@ describe("parseGeoJson — Berlin VIZ fixture (GeometryCollection + German vocab
 
 describe("parseGeoJson — MTQ Québec fixture (EPSG:3857 reprojection)", () => {
   it("reprojects the WFS Web-Mercator output to WGS84 via the registered mtq-qc mapping", () => {
-    const feed = testFeed("ca-qc-mtq-events");
-    const xml = readFileSync(join(import.meta.dirname, "fixtures/mtq-qc/chantiers.geojson"));
-    const events = parseGeoJson(xml, feedToSourceDescriptor(feed));
+    const events = parseFixture("ca-qc-mtq-events", "mtq-qc/chantiers.geojson");
     expect(events.length).toBeGreaterThan(0);
     expect(events.every((e) => e.type === "roadworks")).toBe(true);
     // Coordinates land in Québec lon/lat, not raw 3857 metres.
@@ -285,13 +290,9 @@ describe("parseGeoJson — MTQ Québec fixture (EPSG:3857 reprojection)", () => 
   });
 
   it("carries the chantier's debut/fin into the validity window", () => {
-    const feed = testFeed("ca-qc-mtq-events");
-    const xml = readFileSync(join(import.meta.dirname, "fixtures/mtq-qc/chantiers.geojson"));
-    const events = parseGeoJson(xml, feedToSourceDescriptor(feed));
+    const events = parseFixture("ca-qc-mtq-events", "mtq-qc/chantiers.geojson");
     const ev = events.find((e) => e.id === "ca-qc-mtq-events:164507");
     expect(ev).toBeDefined();
-    // MTQ publishes zone-less local times, read here in the server's zone, so
-    // assert the calendar day rather than an exact instant.
     expect(ev!.validFrom).toBe("2026-02-09T11:30:00.000Z");
     expect(ev!.validTo).toBe("2026-09-18T21:30:00.000Z");
   });
@@ -299,11 +300,7 @@ describe("parseGeoJson — MTQ Québec fixture (EPSG:3857 reprojection)", () => 
 
 describe("parseGeoJson — Brussels fixture (per-geometry EPSG:3812 reprojection)", () => {
   it("reprojects Lambert-2008 per-geometry coords to WGS84 via the registered mapping", () => {
-    const feed = testFeed("be-brussels-events");
-    const xml = readFileSync(
-      join(import.meta.dirname, "fixtures/brussels-be/traffic_events.geojson"),
-    );
-    const events = parseGeoJson(xml, feedToSourceDescriptor(feed));
+    const events = parseFixture("be-brussels-events", "brussels-be/traffic_events.geojson");
     expect(events.length).toBeGreaterThan(0);
     const g = events[0]!.geometry;
     if (g?.type !== "Point") throw new Error("expected Point");
@@ -318,11 +315,7 @@ describe("parseGeoJson — Brussels fixture (per-geometry EPSG:3812 reprojection
 
 describe("parseGeoJson — Vegagerðin Iceland fixture (lon/lat from properties)", () => {
   it("uses the WGS84 X/Y fields, not the EPSG:3057 geometry, via the registered mapping", () => {
-    const feed = testFeed("is-vegagerdin-conditions");
-    const xml = readFileSync(
-      join(import.meta.dirname, "fixtures/vegagerdin-is/pointincident.geojson"),
-    );
-    const events = parseGeoJson(xml, feedToSourceDescriptor(feed));
+    const events = parseFixture("is-vegagerdin-conditions", "vegagerdin-is/pointincident.geojson");
     expect(events.length).toBeGreaterThan(0);
     const g = events[0]!.geometry;
     if (g?.type !== "Point") throw new Error("expected Point");
@@ -336,9 +329,7 @@ describe("parseGeoJson — Vegagerðin Iceland fixture (lon/lat from properties)
 
 describe("parseGeoJson — Traffic SA fixture (ArcGIS f=geojson, real mapping)", () => {
   it("parses South Australia incidents/roadworks via the registered trafficsa-au mapping", () => {
-    const feed = testFeed("au-sa-trafficsa-events");
-    const xml = readFileSync(join(import.meta.dirname, "fixtures/trafficsa-au/events.geojson"));
-    const events = parseGeoJson(xml, feedToSourceDescriptor(feed));
+    const events = parseFixture("au-sa-trafficsa-events", "trafficsa-au/events.geojson");
     expect(events.length).toBeGreaterThan(0);
     const g = events[0]!.geometry;
     if (g?.type !== "Point") throw new Error("expected Point");
@@ -352,11 +343,10 @@ describe("parseGeoJson — Traffic SA fixture (ArcGIS f=geojson, real mapping)",
 
 describe("parseGeoJson — Polizei Hamburg fixture (api.hamburg.de OGC API, real mapping)", () => {
   it("maps the `art` DATEX classes through the registered de-hh-polizei-events typeMap", () => {
-    const feed = testFeed("de-hh-polizei-events");
-    const json = readFileSync(
-      join(import.meta.dirname, "fixtures/polizei-hamburg-de/hauptmeldungen.geojson"),
+    const events = parseFixture(
+      "de-hh-polizei-events",
+      "polizei-hamburg-de/hauptmeldungen.geojson",
     );
-    const events = parseGeoJson(json, feedToSourceDescriptor(feed));
     expect(events).toHaveLength(5);
 
     const byType = (t: string) => events.filter((e) => e.type === t);
@@ -392,11 +382,6 @@ describe("parseGeoJson — validity dates", () => {
     ...SRC,
     geojson: { idField: "id", validFromField: "debut", validToField: "fin" },
   };
-  const point = (props: Record<string, unknown>) => ({
-    type: "Feature",
-    geometry: { type: "Point", coordinates: [1, 2] },
-    properties: props,
-  });
 
   it("reads epoch-seconds validity into validFrom/validTo", () => {
     const [ev] = parseGeoJson(fc([point({ id: "a", debut: 1680840000, fin: 1782792000 })]), DATED);
@@ -734,11 +719,6 @@ describe("parseGeoJson — direction and lanes", () => {
 });
 
 describe("parseGeoJson — record filter", () => {
-  const point = (props: Record<string, unknown>) => ({
-    type: "Feature",
-    geometry: { type: "Point", coordinates: [1, 2] },
-    properties: props,
-  });
   const withFilter = (filter: unknown): SourceDescriptor => ({
     ...SRC,
     geojson: { idField: "id", filter } as never,
@@ -855,11 +835,7 @@ describe("parseGeoJson — start/end coordinate LineString synthesis", () => {
 });
 
 describe("parseGeoJson — MTQ Québec warnings fixture", () => {
-  const events = () => {
-    const feed = testFeed("ca-qc-mtq-warnings-events");
-    const gj = readFileSync(join(import.meta.dirname, "fixtures/mtq-qc/evenements.geojson"));
-    return parseGeoJson(gj, feedToSourceDescriptor(feed));
-  };
+  const events = () => parseFixture("ca-qc-mtq-warnings-events", "mtq-qc/evenements.geojson");
 
   it("maps each French obstruction phrase to its canonical type", () => {
     const byId = new Map(events().map((e) => [e.id, e.type]));
@@ -891,13 +867,8 @@ describe("parseGeoJson — MTQ Québec warnings fixture", () => {
 });
 
 describe("parseGeoJson — Vegagerðin Iceland line-incident fixture", () => {
-  const events = () => {
-    const feed = testFeed("is-vegagerdin-lines-conditions");
-    const gj = readFileSync(
-      join(import.meta.dirname, "fixtures/vegagerdin-is/line-incidents.json"),
-    );
-    return parseGeoJson(gj, feedToSourceDescriptor(feed));
-  };
+  const events = () =>
+    parseFixture("is-vegagerdin-lines-conditions", "vegagerdin-is/line-incidents.json");
 
   it("synthesises a WGS84 LineString from the START/END columns", () => {
     const closed = events().find((e) => e.id === "is-vegagerdin-lines-conditions:913080036")!;

@@ -3,6 +3,7 @@ import { coreLog, normaliseSeverity, scheduleTimezoneForGeometry } from "@openco
 import { recordSkipped } from "@openconditions/ingest-framework";
 import { OPEN511, open511Classification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
+import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadRef } from "./model.js";
 import { buildLocalSchedule, isoDayToICal, type LocalSchedule, withTimezone } from "./schedule.js";
 import { coarseOf } from "./situation/classes.js";
@@ -59,7 +60,7 @@ interface Open511Event {
 function parseRecurring(schedule: Open511Schedule | undefined): LocalSchedule[] | undefined {
   const rs = schedule?.recurring_schedules;
   if (!Array.isArray(rs) || rs.length === 0) return undefined;
-  const out = rs.map((r) => {
+  return rs.map((r) => {
     const byDay = Array.isArray(r.days)
       ? r.days
           .filter((d): d is number => typeof d === "number")
@@ -74,7 +75,6 @@ function parseRecurring(schedule: Open511Schedule | undefined): LocalSchedule[] 
       byDay: byDay && byDay.length > 0 ? byDay : undefined,
     });
   });
-  return out.length > 0 ? out : undefined;
 }
 
 function firstSubtype(event_subtypes: unknown): string | undefined {
@@ -388,14 +388,7 @@ export function parseOpen511(json: string | Buffer | object, src: SourceDescript
         validTo,
         externalRefs,
         sourceRaw: ev as Record<string, unknown>,
-        origin: {
-          kind: "feed",
-          attribution: {
-            provider: src.attribution,
-            license: src.license,
-            url: src.licenseUrl,
-          },
-        },
+        origin: feedOrigin(src),
         dataUpdatedAt: typeof ev.updated === "string" ? ev.updated : new Date().toISOString(),
         fetchedAt: new Date().toISOString(),
         isStale: false,

@@ -27,8 +27,8 @@ describe("parseDatFile", () => {
   });
 });
 
-describe("buildTmcTable", () => {
-  const table = buildTmcTable(
+const freshTable = () =>
+  buildTmcTable(
     {
       points: POINTS,
       poffsets: POFFSETS,
@@ -37,6 +37,9 @@ describe("buildTmcTable", () => {
     },
     META,
   );
+
+describe("buildTmcTable", () => {
+  const table = freshTable();
 
   it("takes the table's identity and version from LOCATIONDATASETS", () => {
     expect(table).toMatchObject({ cid: 58, tabcd: 1, version: "22.0", ccd: "D", ecc: "E0" });
@@ -66,15 +69,7 @@ describe("buildTmcTable", () => {
 
 describe("snapshot round-trip", () => {
   it("preserves every point and its links", () => {
-    const table = buildTmcTable(
-      {
-        points: POINTS,
-        poffsets: POFFSETS,
-        locationDatasets: LOCATION_DATASETS,
-        countries: COUNTRIES,
-      },
-      META,
-    );
+    const table = freshTable();
     const restored = fromSnapshot(toSnapshot(table));
     expect(restored.points).toEqual(table.points);
     expect(restored).toMatchObject({ cid: 58, tabcd: 1, version: "22.0", license: "CC-BY-4.0" });

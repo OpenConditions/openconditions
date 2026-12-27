@@ -37,6 +37,7 @@ const payload = JSON.stringify({
 describe("Fintraffic TMS flow", () => {
   it("drafts a site per station direction with its five-minute average speed", () => {
     const out = flows(feed, payload, sites);
+    // Station 999999 has no geometry in the registry.
     expect(siteIds(out, FEED)).toEqual(["23001-1", "23001-2"]);
     expect(value(out, FEED, "23001-1", "traffic.speed")).toBe(95);
     expect(value(out, FEED, "23001-2", "traffic.speed")).toBe(42);
@@ -51,12 +52,6 @@ describe("Fintraffic TMS flow", () => {
 
   it("ignores the fixed sixty-minute passings: a different period from the speed", () => {
     expect(readings(flows(feed, payload, sites), FEED, "23001-1", "traffic.volume")).toEqual([]);
-  });
-
-  it("skips stations with no geometry in the registry", () => {
-    expect(siteIds(flows(feed, payload, sites), FEED).some((id) => id.startsWith("999999"))).toBe(
-      false,
-    );
   });
 
   it("drafts nothing for stations without sensor values", () => {

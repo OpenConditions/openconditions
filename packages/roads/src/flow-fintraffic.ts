@@ -1,7 +1,8 @@
 import { recordSkipped } from "@openconditions/ingest-framework";
 import type { DirectionRef } from "@openconditions/model";
 import type { FlowContext, FlowSites } from "./flow-output.js";
-import { type FlowParse, type FlowReading, parseJson, plausibleSpeed } from "./flow-reading.js";
+import { type FlowParse, type FlowReading, plausibleSpeed } from "./flow-reading.js";
+import { parseJson } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 /** The sliding five-minute sensors, by direction; their value is already an hourly rate for volumes. */

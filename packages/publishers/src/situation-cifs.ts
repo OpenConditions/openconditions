@@ -1,6 +1,7 @@
 import { scheduleTimezoneForGeometry } from "@openconditions/core";
 import type { Effect, Geometry } from "@openconditions/model";
 import { type CifsIncidentCode, cifsIncidentCodeOf } from "@openconditions/model-roads";
+import { effectSemantics } from "./effect-semantics.js";
 import { type ExportDiagnosticSink, ProjectionDiagnostics } from "./export-diagnostics.js";
 import {
   definesManagementNature,
@@ -19,7 +20,6 @@ import {
 import {
   closureSubtypeOf,
   descriptionOf,
-  effectSemantics,
   extractCompleteLanes,
   laneStatementSignature,
   parentEventOf,

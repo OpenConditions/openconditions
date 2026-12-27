@@ -1,4 +1,5 @@
 import type { Effect, VehicleSelector } from "@openconditions/model";
+import { ownEntry as own } from "./situation-datex-xml.js";
 
 type Rec = Record<string, unknown>;
 
@@ -66,9 +67,6 @@ const OPERATORS: Readonly<Record<string, string>> = {
   gte: "greaterThanOrEqualTo",
   gt: "greaterThan",
 };
-
-const own = <T>(table: Readonly<Record<string, T>>, key: string | undefined): T | undefined =>
-  key !== undefined && Object.hasOwn(table, key) ? table[key] : undefined;
 
 /** One dimension condition as its characteristic: element name and content, or null. */
 function characteristicOf(

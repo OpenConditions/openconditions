@@ -407,10 +407,7 @@ describe("stream and archive emitters over random situations", () => {
         fc.property(batch, async (situations) => {
           const records = situations as unknown as ArchivableRecord[];
           const buffer = recordArchiveBuffer("situation", records, NOW);
-          const file = buffer.buffer.slice(
-            buffer.byteOffset,
-            buffer.byteOffset + buffer.byteLength,
-          ) as ArrayBuffer;
+          const file = new Uint8Array(buffer).buffer;
           const rows = await parquetReadObjects({ file, utf8: true });
           expect(rows.map((row) => row["id"])).toEqual(
             publishedRecords("situation", records, NOW).map((r) => r.id),

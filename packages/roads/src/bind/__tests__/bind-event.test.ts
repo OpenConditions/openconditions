@@ -3,27 +3,10 @@ import { bindEvent, toBindInput } from "../bind-event.js";
 import * as geo from "../geo.js";
 import { polylineLengthM, projectOntoPolyline } from "../geo.js";
 import type { SpineSegment, SpineSubgraph } from "../types.js";
+import { b9Pair, seg } from "./segments.js";
 
 const offsetTo = (s: SpineSegment, p: [number, number]): number =>
   projectOntoPolyline(p, s.coords).offsetM;
-
-function seg(
-  id: string,
-  coords: [number, number][],
-  opts: Partial<SpineSegment> = {},
-): SpineSegment {
-  const [wayId, dir] = id.split(":");
-  return {
-    segmentId: id,
-    wayId: Number(wayId),
-    dir: dir as "f" | "b",
-    highway: "motorway",
-    ref: "A 46",
-    coords,
-    lengthM: 0,
-    ...opts,
-  };
-}
 
 // A dual carriageway: eastbound ways 10,11,12 (oneway, f only) at lat 51.2000,
 // westbound ways 20,21,22 at lat 51.2003 (~33 m north), digitised west-bound.
@@ -56,24 +39,7 @@ const W = [
   ]),
 ];
 // A parallel bidirectional Bundesstraße 300 m south, both directions.
-const B = [
-  seg(
-    "30:f",
-    [
-      [6.8, 51.197],
-      [6.83, 51.197],
-    ],
-    { highway: "primary", ref: "B 9" },
-  ),
-  seg(
-    "30:b",
-    [
-      [6.83, 51.197],
-      [6.8, 51.197],
-    ],
-    { highway: "primary", ref: "B 9" },
-  ),
-];
+const B = b9Pair();
 // A different road 22 m north of the Bundesstraße: same class, same heading,
 // so only the stated ref tells the two apart.
 const L = [
@@ -104,69 +70,34 @@ const chain: SpineSubgraph = {
   ],
 };
 /** Two parallel same-heading roads 30 m apart: the bearing cannot separate them. */
-const parallel: SpineSubgraph = {
-  segments: [
-    seg("60:f", [
-      [7.0, 51.0],
-      [7.02, 51.0],
-    ]),
-    seg("61:f", [
-      [7.0, 51.00027],
-      [7.02, 51.00027],
-    ]),
-  ],
-};
-/** The `parallel` fixture again, but the neighbouring road carries another ref. */
-const parallelOtherRef: SpineSubgraph = {
-  segments: [
-    seg("80:f", [
-      [7.0, 51.0],
-      [7.02, 51.0],
-    ]),
-    seg(
-      "81:f",
-      [
-        [7.0, 51.00027],
-        [7.02, 51.00027],
-      ],
-      { ref: "L 5" },
-    ),
-  ],
-};
-/** Two roads 30 m apart carrying different refs, for events sampled midway. */
-const midway: SpineSubgraph = {
-  segments: [
-    seg("90:f", [
-      [7.0, 51.0],
-      [7.02, 51.0],
-    ]),
-    seg(
-      "91:f",
-      [
-        [7.0, 51.00027],
-        [7.02, 51.00027],
-      ],
-      { ref: "L 5" },
-    ),
-  ],
-};
-/** The same pair, with the neighbouring road carrying no ref at all. */
-const midwayRefless: SpineSubgraph = {
-  segments: [
-    seg("90:f", [
-      [7.0, 51.0],
-      [7.02, 51.0],
-    ]),
-    seg(
-      "91:f",
-      [
-        [7.0, 51.00027],
-        [7.02, 51.00027],
-      ],
-      { ref: null },
-    ),
-  ],
-};
+function parallelRoads(
+  id: string,
+  neighbourId: string,
+  neighbourRef: string | null = "A 46",
+): SpineSubgraph {
+  return {
+    segments: [
+      seg(id, [
+        [7.0, 51.0],
+        [7.02, 51.0],
+      ]),
+      seg(
+        neighbourId,
+        [
+          [7.0, 51.00027],
+          [7.02, 51.00027],
+        ],
+        { ref: neighbourRef },
+      ),
+    ],
+  };
+}
+
+const parallel = parallelRoads("60:f", "61:f");
+const parallelOtherRef = parallelRoads("80:f", "81:f", "L 5");
+// The two variants for events sampled midway differ only in the neighbour's ref.
+const midway = parallelRoads("90:f", "91:f", "L 5");
+const midwayRefless = parallelRoads("90:f", "91:f", null);
 /**
  * A strong rival heading 44° away, plus a short parallel stub that is weaker
  * everywhere and only in reach of samples the angled rival also covers.
@@ -415,38 +346,37 @@ describe("bindEvent", () => {
     expect(["exact", "likely"]).toContain(r.status);
   });
 
+  function bindSameWay(from: number, to: number, mode: "one-way" | "twins") {
+    const coords: geo.LngLat[] = [
+      [0, 0],
+      [0.01, 0],
+    ];
+    const segments = [seg("10:f", coords, { lengthM: 1112 })];
+    if (mode === "twins") segments.push(seg("10:b", coords.toReversed(), { lengthM: 1112 }));
+    return bindEvent(
+      toBindInput({
+        id: mode === "twins" ? "same-way-twins" : "same-way",
+        type: "road_closure",
+        roads: [{ ref: "A46" }],
+        geometry: {
+          type: "MultiPoint",
+          coordinates: [
+            [from, 0],
+            [to, 0],
+          ],
+        },
+      }),
+      { segments },
+    );
+  }
+
   it.each([
     { from: 0.002, to: 0.008, status: "exact", direction: "f" },
     { from: 0.008, to: 0.002, status: "unresolved", direction: undefined },
   ])(
     "respects same-segment one-way endpoint order: $from → $to",
     ({ from, to, status, direction }) => {
-      const r = bindEvent(
-        toBindInput({
-          id: "same-way",
-          type: "road_closure",
-          roads: [{ ref: "A46" }],
-          geometry: {
-            type: "MultiPoint",
-            coordinates: [
-              [from, 0],
-              [to, 0],
-            ],
-          },
-        }),
-        {
-          segments: [
-            seg(
-              "10:f",
-              [
-                [0, 0],
-                [0.01, 0],
-              ],
-              { lengthM: 1112 },
-            ),
-          ],
-        },
-      );
+      const r = bindSameWay(from, to, "one-way");
       expect(r.status).toBe(status);
       expect(r.segments.map((s) => s.dir)).toEqual(direction ? [direction] : []);
       if (direction) {
@@ -464,40 +394,7 @@ describe("bindEvent", () => {
   ])(
     "chooses the correct directed twin for same-way endpoints: $from → $to",
     ({ from, to, direction }) => {
-      const r = bindEvent(
-        toBindInput({
-          id: "same-way-twins",
-          type: "road_closure",
-          roads: [{ ref: "A46" }],
-          geometry: {
-            type: "MultiPoint",
-            coordinates: [
-              [from, 0],
-              [to, 0],
-            ],
-          },
-        }),
-        {
-          segments: [
-            seg(
-              "10:f",
-              [
-                [0, 0],
-                [0.01, 0],
-              ],
-              { lengthM: 1112 },
-            ),
-            seg(
-              "10:b",
-              [
-                [0.01, 0],
-                [0, 0],
-              ],
-              { lengthM: 1112 },
-            ),
-          ],
-        },
-      );
+      const r = bindSameWay(from, to, "twins");
       expect(r.status).toBe("exact");
       expect(r.directionMode).toBe("single");
       expect(r.segments.map((s) => s.dir)).toEqual([direction]);
@@ -749,12 +646,12 @@ describe("bindEvent", () => {
     }
   });
 
-  it("leaves the direction unknown when the bearing cannot separate two parallel roads", () => {
-    const r = bindEvent(
+  function bindParallelLine(id: string, graph: SpineSubgraph, ref?: string) {
+    return bindEvent(
       toBindInput({
-        id: "par",
+        id,
         type: "roadworks",
-        roads: [{ ref: "A 46" }],
+        ...(ref === undefined ? {} : { roads: [{ ref }] }),
         geometry: {
           type: "LineString",
           coordinates: [
@@ -763,51 +660,22 @@ describe("bindEvent", () => {
           ],
         },
       }),
-      parallel,
+      graph,
     );
+  }
+
+  it("counts a parallel carriageway with the same ref as a rival and leaves direction unknown", () => {
+    const r = bindParallelLine("par", parallel, "A 46");
+    const mid: [number, number] = [7.01, 51.00001];
+    expect(offsetTo(parallel.segments[1]!, mid)).toBeLessThan(40);
     expect(r.segments.map((s) => s.segmentId)).toEqual(["60:f"]);
+    expect(r.debug.ambiguity).toBeGreaterThan(0);
     expect(r.directionMode).toBe("unknown");
     expect(r.confidence).toBeLessThanOrEqual(0.69);
   });
 
-  it("counts a second carriageway of the same road as a rival", () => {
-    const r = bindEvent(
-      toBindInput({
-        id: "same-ref",
-        type: "roadworks",
-        roads: [{ ref: "A 46" }],
-        geometry: {
-          type: "LineString",
-          coordinates: [
-            [7.005, 51.00001],
-            [7.015, 51.00001],
-          ],
-        },
-      }),
-      parallel,
-    );
-    const mid: [number, number] = [7.01, 51.00001];
-    expect(offsetTo(parallel.segments[1]!, mid)).toBeLessThan(40);
-    expect(r.debug.ambiguity).toBeGreaterThan(0);
-    expect(r.directionMode).toBe("unknown");
-  });
-
   it("does not count a parallel road with another ref as a rival", () => {
-    const r = bindEvent(
-      toBindInput({
-        id: "other-ref",
-        type: "roadworks",
-        roads: [{ ref: "A 46" }],
-        geometry: {
-          type: "LineString",
-          coordinates: [
-            [7.005, 51.00001],
-            [7.015, 51.00001],
-          ],
-        },
-      }),
-      parallelOtherRef,
-    );
+    const r = bindParallelLine("other-ref", parallelOtherRef, "A 46");
     // Same geometry as the fixture above; only the neighbour's ref differs.
     const mid: [number, number] = [7.01, 51.00001];
     expect(offsetTo(parallelOtherRef.segments[1]!, mid)).toBeLessThan(40);
@@ -818,35 +686,21 @@ describe("bindEvent", () => {
 
     // It is the event's own ref that settles this, not the two roads being
     // named differently: drop the ref and the neighbour is a rival again.
-    const refless = bindEvent(
-      toBindInput({
-        id: "other-ref-refless",
-        type: "roadworks",
-        geometry: {
-          type: "LineString",
-          coordinates: [
-            [7.005, 51.00001],
-            [7.015, 51.00001],
-          ],
-        },
-      }),
-      parallelOtherRef,
-    );
+    const refless = bindParallelLine("other-ref-refless", parallelOtherRef);
     expect(refless.directionMode).toBe("unknown");
     expect(refless.debug.ambiguity).toBeGreaterThan(0);
   });
 
   it("leaves the carriageway unknown when the event's ref cannot pick a road", () => {
     const cases = [
-      { id: "no-ref", spine: midway, roads: undefined },
-      { id: "refless-neighbour", spine: midwayRefless, roads: undefined },
+      { id: "no-ref", spine: midway },
+      { id: "refless-neighbour", spine: midwayRefless },
     ];
     for (const c of cases) {
       const r = bindEvent(
         toBindInput({
           id: c.id,
           type: "accident",
-          ...(c.roads ? { roads: c.roads } : {}),
           geometry: { type: "Point", coordinates: [7.01, 51.000135] },
         }),
         c.spine,
@@ -974,21 +828,7 @@ describe("bindEvent", () => {
   });
 
   it("does not let a well-angled rival hide a parallel one", () => {
-    const r = bindEvent(
-      toBindInput({
-        id: "masked",
-        type: "roadworks",
-        roads: [{ ref: "A 46" }],
-        geometry: {
-          type: "LineString",
-          coordinates: [
-            [7.005, 51.00001],
-            [7.015, 51.00001],
-          ],
-        },
-      }),
-      masked,
-    );
+    const r = bindParallelLine("masked", masked, "A 46");
     // The 44°-off rival outscores the parallel one, so the strongest rival
     // alone would say the heading decides; the parallel rival says otherwise.
     expect(r.segments.map((s) => s.segmentId)).toEqual(["72:f"]);
@@ -997,21 +837,7 @@ describe("bindEvent", () => {
   });
 
   it("does not let the loudest rival at one sample settle the heading for all", () => {
-    const r = bindEvent(
-      toBindInput({
-        id: "masked-across",
-        type: "roadworks",
-        roads: [{ ref: "A 46" }],
-        geometry: {
-          type: "LineString",
-          coordinates: [
-            [7.005, 51.00001],
-            [7.015, 51.00001],
-          ],
-        },
-      }),
-      maskedAcross,
-    );
+    const r = bindParallelLine("masked-across", maskedAcross, "A 46");
     // The angled rival wins the ambiguity contest at its own sample; the
     // parallel stub, several samples away, is what actually decides direction.
     expect(r.segments.map((s) => s.segmentId)).toEqual(["82:f"]);
@@ -1020,21 +846,7 @@ describe("bindEvent", () => {
   });
 
   it("keeps the direction when the chosen road fits the heading 30° better", () => {
-    const r = bindEvent(
-      toBindInput({
-        id: "ang",
-        type: "roadworks",
-        roads: [{ ref: "A 46" }],
-        geometry: {
-          type: "LineString",
-          coordinates: [
-            [7.005, 51.00001],
-            [7.015, 51.00001],
-          ],
-        },
-      }),
-      angled,
-    );
+    const r = bindParallelLine("ang", angled, "A 46");
     expect(r.segments.map((s) => s.segmentId)).toEqual(["70:f"]);
     expect(r.debug.ambiguity).toBeGreaterThan(0);
     expect(r.directionMode).toBe("single");
@@ -1218,13 +1030,19 @@ const junction: SpineSubgraph = {
 };
 
 describe("bindEvent — a location standing for a slip road", () => {
-  const line = (id: string, coordinates: [number, number][], slipRoadOnly?: boolean) =>
+  const line = (
+    id: string,
+    coordinates: [number, number][],
+    slipRoadOnly?: boolean,
+    slipRoad?: "exit" | "entry",
+  ) =>
     toBindInput({
       id,
       type: "closure",
       roads: [{ ref: "A46" }],
       geometry: { type: "LineString", coordinates },
-      ...(slipRoadOnly ? { slipRoadOnly } : {}),
+      slipRoadOnly,
+      slipRoad,
     });
   // The on-ramp, drawn on past the merge for 200 m of the acceleration lane.
   const onRamp: [number, number][] = [
@@ -1328,14 +1146,7 @@ describe("bindEvent — a location standing for a slip road", () => {
   });
 
   const stated = (id: string, coordinates: [number, number][], slipRoad?: "exit" | "entry") =>
-    toBindInput({
-      id,
-      type: "closure",
-      roads: [{ ref: "A46" }],
-      geometry: { type: "LineString", coordinates },
-      slipRoadOnly: true,
-      ...(slipRoad ? { slipRoad } : {}),
-    });
+    line(id, coordinates, true, slipRoad);
   // On way 101, ending 70 m before the off-ramp 120 leaves (and 210 m after 110 merges).
   const beforeExit: [number, number][] = [
     [6.913, 51.3],

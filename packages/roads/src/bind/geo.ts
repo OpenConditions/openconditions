@@ -37,7 +37,7 @@ export function bearingDelta(a: number, b: number): number {
 }
 
 /** Great-circle length of the polyline, in metres. */
-export function polylineLengthM(coords: LngLat[]): number {
+export function polylineLengthM(coords: readonly LngLat[]): number {
   let m = 0;
   for (let i = 1; i < coords.length; i++) {
     const a = coords[i - 1];

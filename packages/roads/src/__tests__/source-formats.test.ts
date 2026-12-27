@@ -34,10 +34,8 @@ describe("road source formats", () => {
   });
 
   it("resolves parsers by format and rejects unknown and inherited names", () => {
-    expect(typeof situationParserOf("datex2")).toBe("function");
     expect(typeof flowParserOf("datex2-measured")).toBe("function");
     expect(() => flowParserOf("datex2")).toThrow(/No flow parser registered/);
-    expect(() => situationParserOf("traff")).toThrow(/No situation parser registered/);
     expect(() => situationParserOf("constructor")).toThrow(/No situation parser registered/);
     expect(() => flowParserOf("open511")).toThrow(/No flow parser registered/);
   });

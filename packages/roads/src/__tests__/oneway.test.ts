@@ -52,6 +52,7 @@ describe.each(parsers)("$name explicit one-way direction", ({ parse }) => {
   ] as const)("preserves source node order and handles oneway=%s", (tag, directions) => {
     const [way] = parse(tag as string | undefined);
     expect(way).toBeDefined();
+    expect(way!.wayId).toBe(9);
     expect(way!.coords).toEqual(coords);
     expect(segmentsForWay(way!)).toEqual(directions);
     expect(way!.oneway).toBe(directions.length === 1);

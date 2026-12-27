@@ -53,34 +53,25 @@ describe("createResolverClient", () => {
     vi.unstubAllGlobals();
   });
 
-  it("POSTs to <baseUrl>/resolve with the location body and returns geometry on 200", async () => {
-    fetchMock.mockResolvedValue(
-      Response.json({ geometry: DUMMY_GEOMETRY, confidence: 0.95 }, { status: 200 }),
-    );
+  it.each(["https://resolver.example.com", "https://resolver.example.com/"])(
+    "POSTs the location to the normalized resolve URL for %s and returns the geometry",
+    async (baseUrl) => {
+      fetchMock.mockResolvedValue(
+        Response.json({ geometry: DUMMY_GEOMETRY, confidence: 0.95 }, { status: 200 }),
+      );
 
-    const client = createResolverClient("https://resolver.example.com");
-    const result = await client.resolve(DUMMY_LOCATION);
+      const client = createResolverClient(baseUrl);
+      const result = await client.resolve(DUMMY_LOCATION);
 
-    expect(fetchMock).toHaveBeenCalledOnce();
-    const [url, init] = fetchMock.mock.calls[0] ?? [];
-    expect(url).toBe("https://resolver.example.com/resolve");
-    expect(init.method).toBe("POST");
-    expect(JSON.parse(init.body as string)).toEqual({ location: DUMMY_LOCATION });
+      expect(fetchMock).toHaveBeenCalledOnce();
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(url).toBe("https://resolver.example.com/resolve");
+      expect(init.method).toBe("POST");
+      expect(JSON.parse(init.body as string)).toEqual({ location: DUMMY_LOCATION });
 
-    expect(result).toEqual(DUMMY_GEOMETRY);
-  });
-
-  it("strips a trailing slash from baseUrl before appending /resolve", async () => {
-    fetchMock.mockResolvedValue(
-      Response.json({ geometry: DUMMY_GEOMETRY, confidence: 0.8 }, { status: 200 }),
-    );
-
-    const client = createResolverClient("https://resolver.example.com/");
-    await client.resolve(DUMMY_LOCATION);
-
-    const [url] = fetchMock.mock.calls[0] ?? [];
-    expect(url).toBe("https://resolver.example.com/resolve");
-  });
+      expect(result).toEqual(DUMMY_GEOMETRY);
+    },
+  );
 
   it("returns null on 404", async () => {
     fetchMock.mockResolvedValue(Response.json({}, { status: 404 }));

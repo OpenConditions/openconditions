@@ -18,7 +18,6 @@ describe("parseOverpassWays", () => {
     });
     const [w] = parseOverpassWays(body);
     expect(w).toBeDefined();
-    if (w === undefined) return;
     expect(w).toMatchObject({
       wayId: 5,
       highway: "motorway",
@@ -26,7 +25,7 @@ describe("parseOverpassWays", () => {
       ref: "A12",
       maxspeedKph: 100,
     });
-    expect(w.coords).toEqual([
+    expect(w!.coords).toEqual([
       [5.0, 52.0],
       [5.1, 52.1],
     ]);
@@ -81,25 +80,5 @@ describe("parseOverpassWays", () => {
         oneway: false,
       },
     ]);
-  });
-
-  it("marks oneway=-1 as reversed", () => {
-    const body = JSON.stringify({
-      elements: [
-        {
-          type: "way",
-          id: 9,
-          tags: { highway: "primary", oneway: "-1" },
-          geometry: [
-            { lat: 1, lon: 1 },
-            { lat: 2, lon: 2 },
-          ],
-        },
-      ],
-    });
-    const [w] = parseOverpassWays(body);
-    expect(w).toBeDefined();
-    if (w === undefined) return;
-    expect(w).toMatchObject({ wayId: 9, oneway: true, onewayReversed: true });
   });
 });

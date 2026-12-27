@@ -5,10 +5,11 @@ import type { FlowContext, FlowSites } from "./flow-output.js";
 import {
   type FlowParse,
   type FlowReading,
-  mapDatexTrafficStatus,
   measuredReading,
   plausibleSpeed,
+  unreadStatus,
 } from "./flow-reading.js";
+import { jsonValue, num } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 type FlowGeometry = Point | LineString;
@@ -20,12 +21,6 @@ const READ_GEOMETRY_TYPES = new Set([
   "MultiLineString",
   "GeometryCollection",
 ]);
-
-function num(raw: unknown): number | undefined {
-  if (raw == null || raw === "") return undefined;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : undefined;
-}
 
 /** First usable [lon,lat] LineString or Point from a GeoJSON geometry, else null. */
 function toFlowGeometry(geom: unknown): FlowGeometry | null {
@@ -86,14 +81,7 @@ export function parseGeojsonFlow(
   const mapping = src.flowMap;
   if (!mapping) return { readings: [], failed: true };
 
-  let payload: unknown;
-  try {
-    const str = Buffer.isBuffer(input) ? input.toString("utf8") : input;
-    payload = typeof str === "string" ? JSON.parse(str) : str;
-  } catch {
-    return { readings: [], failed: true };
-  }
-
+  const payload = jsonValue(input);
   const features = (payload as { features?: unknown })?.features;
   // A hard failure (error page, wrong shape) has no features array at all; a
   // well-formed FeatureCollection with zero features is a legitimate empty cycle.
@@ -148,17 +136,11 @@ export function parseGeojsonFlow(
         ...(trafficStatus != null ? { trafficStatus } : {}),
         ...(freeFlowKph != null ? { freeFlowKph } : {}),
       });
-      // A status the feed states and the parser cannot read; "unknown" is the
-      // feeds' own word for no status this cycle.
-      const unreadStatus =
-        trafficStatus !== undefined &&
-        trafficStatus.trim() !== "" &&
-        trafficStatus.trim().toLowerCase() !== "unknown" &&
-        mapDatexTrafficStatus(trafficStatus) === "unknown";
+      const statusUnread = unreadStatus(trafficStatus);
       if (reading) {
-        if (unreadStatus) recordSkipped(src.id, "unknown_value");
+        if (statusUnread) recordSkipped(src.id, "unknown_value");
         readings.push(reading);
-      } else if (unreadStatus) {
+      } else if (statusUnread) {
         recordSkipped(src.id, "malformed");
       }
     } catch (err) {

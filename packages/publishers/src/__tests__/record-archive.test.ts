@@ -130,10 +130,7 @@ describe("the archive of model records", () => {
 
   it("writes one GeoParquet file per class, with its promoted columns and the record", async () => {
     const buffer = recordArchiveBuffer("situation", [record(), crowd("corroborated")], NOW);
-    const file = buffer.buffer.slice(
-      buffer.byteOffset,
-      buffer.byteOffset + buffer.byteLength,
-    ) as ArrayBuffer;
+    const file = new Uint8Array(buffer).buffer;
     const metadata = parquetMetadata(file);
     expect(metadata.key_value_metadata?.find((kv) => kv.key === "geo")).toBeDefined();
     const rows = await parquetReadObjects({ file, utf8: true });
@@ -194,10 +191,7 @@ describe("the archive of model records", () => {
       location: { geometry: null },
     });
     const buffer = recordArchiveBuffer("feature", [plough], NOW);
-    const file = buffer.buffer.slice(
-      buffer.byteOffset,
-      buffer.byteOffset + buffer.byteLength,
-    ) as ArrayBuffer;
+    const file = new Uint8Array(buffer).buffer;
     const [row] = await parquetReadObjects({ file, utf8: true });
     expect(row).toMatchObject({ id: "oc:feature:us-ia-dot:plow-1", lifecycle: "operational" });
     expect(row!["geometry"]).toBeNull();
@@ -232,10 +226,7 @@ describe("the archive of model records", () => {
       phenomenonTime: { instant: "2026-10-01T11:00:00Z" },
     });
     const buffer = recordArchiveBuffer("observation", [price], NOW);
-    const file = buffer.buffer.slice(
-      buffer.byteOffset,
-      buffer.byteOffset + buffer.byteLength,
-    ) as ArrayBuffer;
+    const file = new Uint8Array(buffer).buffer;
     const [row] = await parquetReadObjects({ file, utf8: true });
     expect(row).toMatchObject({
       property: "fuel.price",

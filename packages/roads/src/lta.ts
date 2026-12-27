@@ -1,8 +1,10 @@
-import { coreLog } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework";
 import { LTA_SITUATIONS, ltaClassification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
+import { recordEventSkips } from "./event-skips.js";
+import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
+import { jsonValue } from "./reader-fields.js";
+import { coarseType } from "./situation/classes.js";
 import { entryOf } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -39,20 +41,6 @@ const TYPE_MAP: Record<string, RoadEventType> = {
   miscellaneous: "other",
 };
 
-const PLANNED = new Set<RoadEventType>(["roadworks"]);
-const INCIDENT = new Set<RoadEventType>([
-  "accident",
-  "road_closure",
-  "broken_down_vehicle",
-  "obstruction",
-]);
-
-function categoryOf(type: RoadEventType): RoadEvent["category"] {
-  if (PLANNED.has(type)) return "planned";
-  if (INCIDENT.has(type)) return "incident";
-  return "conditions";
-}
-
 /** Deterministic short id from the incident content (LTA gives no id). */
 function deriveId(ev: LtaIncident): string {
   const basis = `${ev.Type ?? ""}|${ev.Latitude ?? ""}|${ev.Longitude ?? ""}|${ev.Message ?? ""}`;
@@ -65,14 +53,7 @@ export function parseLtaIncidents(
   input: string | Buffer | unknown,
   src: SourceDescriptor,
 ): RoadEvent[] {
-  let data: unknown = input;
-  if (typeof input === "string" || Buffer.isBuffer(input)) {
-    try {
-      data = JSON.parse(input.toString("utf8"));
-    } catch {
-      return [];
-    }
-  }
+  const data = jsonValue(input);
   const value = (data as { value?: unknown })?.value;
   const incidents = Array.isArray(value) ? (value as unknown[]) : [];
   const out: RoadEvent[] = [];
@@ -113,10 +94,8 @@ export function parseLtaIncidents(
           ? {}
           : { headlineFromSource: false as const }),
       },
-      type,
+      ...coarseType(type),
       subtype: rawType || undefined,
-      category: categoryOf(type),
-      isPlanned: PLANNED.has(type),
       severity: "unknown",
       severitySource: "derived",
       status: "active",
@@ -126,24 +105,14 @@ export function parseLtaIncidents(
         typeof ev.Message === "string" && ev.Message ? ev.Message : rawType || "Traffic incident",
       description: typeof ev.Message === "string" ? ev.Message : undefined,
       sourceRaw: ev as Record<string, unknown>,
-      origin: {
-        kind: "feed",
-        attribution: { provider: src.attribution, license: src.license, url: src.licenseUrl },
-      },
+      origin: feedOrigin(src),
       dataUpdatedAt: new Date().toISOString(),
       fetchedAt: new Date().toISOString(),
       isStale: false,
     });
   }
 
-  if (skippedNoGeometry > 0) {
-    coreLog.debug(
-      `[lta] ${src.id}: skipped ${skippedNoGeometry} record(s) with no usable geometry`,
-    );
-    recordSkipped(src.id, "no_geometry", skippedNoGeometry);
-  }
-  recordSkipped(src.id, "malformed", malformed);
-  recordSkipped(src.id, "unknown_value", unknownTypes);
+  recordEventSkips("lta", src.id, skippedNoGeometry, malformed, unknownTypes);
 
   return dedupeRoadEvents(out);
 }

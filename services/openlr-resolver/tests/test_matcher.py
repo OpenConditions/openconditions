@@ -12,52 +12,18 @@ of a three-LRP reference must trim against the first and last LRP-to-LRP paths
 
 from __future__ import annotations
 
-import math
-
 import pytest
-from openlr import FOW, FRC, Coordinates, LineLocationReference, LocationReferencePoint
+from openlr import FRC, Coordinates, LineLocationReference
 from openlr_dereferencer import Config, decode
-from openlr_dereferencer.maps.wgs84 import bearing as wgs_bearing
 from openlr_dereferencer.maps.wgs84 import distance
 
 from app.matcher import NoMatchError, match
 from tests.conftest import NODE_A, NODE_B, NODE_C
-
-
-def _bearing_deg(a: tuple[float, float], b: tuple[float, float]) -> float:
-    from openlr import Coordinates
-
-    return math.degrees(wgs_bearing(Coordinates(*a), Coordinates(*b))) % 360
-
-
-def _lrp(lon: float, lat: float, bear: float, lfrcnp: FRC, dnp: float) -> LocationReferencePoint:
-    return LocationReferencePoint(
-        lon=lon,
-        lat=lat,
-        frc=FRC.FRC3,
-        fow=FOW.SINGLE_CARRIAGEWAY,
-        bear=bear,
-        lfrcnp=lfrcnp,
-        dnp=round(dnp),
-    )
-
-
-def _ab_to_c_reference() -> LineLocationReference:
-    """A two-LRP reference describing the road from A to C through B."""
-
-    from openlr import Coordinates
-
-    dnp_total = distance(Coordinates(*NODE_A), Coordinates(*NODE_B)) + distance(
-        Coordinates(*NODE_B), Coordinates(*NODE_C)
-    )
-    first = _lrp(*NODE_A, _bearing_deg(NODE_A, NODE_B), FRC.FRC3, dnp_total)
-    # The last LRP's bearing points back along the line, per the OpenLR spec.
-    last = _lrp(*NODE_C, _bearing_deg(NODE_C, NODE_B), FRC.FRC7, 0)
-    return LineLocationReference(points=[first, last], poffs=0.0, noffs=0.0)
+from tests.road_reference import ab_to_c_reference, bearing_deg, far_reference, lrp
 
 
 def test_matches_known_road(sample_graph) -> None:
-    reference = _ab_to_c_reference()
+    reference = ab_to_c_reference()
 
     result = match(reference, sample_graph, config=Config(search_radius=100))
 
@@ -70,13 +36,7 @@ def test_matches_known_road(sample_graph) -> None:
 
 
 def test_unresolvable_reference_raises(sample_graph) -> None:
-    # An LRP pair in open water far from every road in the graph.
-    a = (0.0, 0.0)
-    b = (0.01, 0.0)
-    dnp = distance(Coordinates(*a), Coordinates(*b))
-    first = _lrp(*a, _bearing_deg(a, b), FRC.FRC3, dnp)
-    last = _lrp(*b, _bearing_deg(b, a), FRC.FRC7, 0)
-    reference = LineLocationReference(points=[first, last], poffs=0.0, noffs=0.0)
+    reference = far_reference()
 
     with pytest.raises(NoMatchError):
         match(reference, sample_graph, config=Config(search_radius=100))
@@ -87,9 +47,9 @@ def _abc_three_lrp_reference(poffs: float, noffs: float) -> LineLocationReferenc
 
     dnp_ab = distance(Coordinates(*NODE_A), Coordinates(*NODE_B))
     dnp_bc = distance(Coordinates(*NODE_B), Coordinates(*NODE_C))
-    lrp_a = _lrp(*NODE_A, round(_bearing_deg(NODE_A, NODE_B)), FRC.FRC3, dnp_ab)
-    lrp_b = _lrp(*NODE_B, round(_bearing_deg(NODE_B, NODE_C)), FRC.FRC3, dnp_bc)
-    lrp_c = _lrp(*NODE_C, round(_bearing_deg(NODE_C, NODE_B)), FRC.FRC7, 0)
+    lrp_a = lrp(*NODE_A, round(bearing_deg(NODE_A, NODE_B)), FRC.FRC3, dnp_ab)
+    lrp_b = lrp(*NODE_B, round(bearing_deg(NODE_B, NODE_C)), FRC.FRC3, dnp_bc)
+    lrp_c = lrp(*NODE_C, round(bearing_deg(NODE_C, NODE_B)), FRC.FRC7, 0)
     return LineLocationReference(points=[lrp_a, lrp_b, lrp_c], poffs=poffs, noffs=noffs)
 
 

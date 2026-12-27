@@ -10,6 +10,7 @@ import {
 type Rec = Record<string, unknown>;
 export interface ProjectionEffect {
   effect: Effect;
+  effectPath: string;
   validity: Validity;
   validityPath: string;
 }
@@ -20,6 +21,7 @@ export function projectionEffects(situation: Rec): ProjectionEffect[] {
   const contexts = (effects: Effect[], parent: Validity, path: string, parentPath: string) =>
     effects.map((effect, i) => ({
       effect,
+      effectPath: `${path}/${i}`,
       validity: effectValidity(effect, parent),
       validityPath: effect.validity ? `${path}/${i}/validity` : parentPath,
     }));

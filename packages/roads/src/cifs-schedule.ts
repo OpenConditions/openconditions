@@ -28,7 +28,7 @@ function addLocalDays(date: string, delta: number): string {
   return new Date(Date.parse(`${date}T00:00:00Z`) + delta * DAY_MS).toISOString().slice(0, 10);
 }
 
-function fmtHhMm(totalMinutes: number): string {
+export function fmtHhMm(totalMinutes: number): string {
   const h = Math.floor(totalMinutes / 60);
   const m = totalMinutes % 60;
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
@@ -246,154 +246,61 @@ export function parseSchedule(
   validTo?: string,
 ): { present: false } | { present: true; schedules?: Schedule[]; issue?: Issue } {
   if (!Object.hasOwn(node, "schedule") || node["schedule"] === undefined) return { present: false };
+  const unsupported = (sourceText: string, sourcePath = "schedule") => ({
+    present: true as const,
+    issue: { code: "unsupported_schedule" as const, sourcePath, sourceText },
+  });
   const rawSchedule = node["schedule"];
-  if (rawSchedule === null) {
-    return {
-      present: true,
-      issue: {
-        code: "unsupported_schedule",
-        sourcePath: "schedule",
-        sourceText: "null schedule",
-      },
-    };
-  }
-  if (rawSchedule === "") {
-    return {
-      present: true,
-      issue: {
-        code: "unsupported_schedule",
-        sourcePath: "schedule",
-        sourceText: "empty schedule element",
-      },
-    };
-  }
-  if (!isPlainObject(rawSchedule)) {
-    return {
-      present: true,
-      issue: {
-        code: "unsupported_schedule",
-        sourcePath: "schedule",
-        sourceText: "malformed schedule",
-      },
-    };
-  }
+  if (rawSchedule === null) return unsupported("null schedule");
+  if (rawSchedule === "") return unsupported("empty schedule element");
+  if (!isPlainObject(rawSchedule)) return unsupported("malformed schedule");
 
   const keys = Object.keys(rawSchedule).filter((k) => !k.startsWith("@_"));
-  if (keys.length === 0) {
-    return {
-      present: true,
-      issue: {
-        code: "unsupported_schedule",
-        sourcePath: "schedule",
-        sourceText: "empty schedule",
-      },
-    };
-  }
+  if (keys.length === 0) return unsupported("empty schedule");
   for (const key of keys) {
-    if (!KNOWN_SCHEDULE_KEYS.has(key)) {
-      return {
-        present: true,
-        issue: {
-          code: "unsupported_schedule",
-          sourcePath: `schedule.${key}`,
-          sourceText: key,
-        },
-      };
-    }
+    if (!KNOWN_SCHEDULE_KEYS.has(key)) return unsupported(key, `schedule.${key}`);
   }
 
-  const windowsByKey = new Map<string, ParsedWindow>();
-  const daysByWindow = new Map<string, Set<string>>();
-
-  const addForDays = (
-    rawValue: unknown,
-    days: readonly string[],
-    sourceKey: string,
-  ): Issue | undefined => {
-    const strings = extractScheduleStrings(rawValue);
-    if (!strings || strings.length === 0) {
-      return {
-        code: "unsupported_schedule",
-        sourcePath: `schedule.${sourceKey}`,
-        sourceText: "malformed schedule entry",
-      };
-    }
+  const windowsByKey = new Map<string, { win: ParsedWindow; daySet: Set<string> }>();
+  const addForDays = (sourceKey: string, days: readonly string[]) => {
+    const sourcePath = `schedule.${sourceKey}`;
+    const strings = extractScheduleStrings(rawSchedule[sourceKey]);
+    if (!strings || strings.length === 0)
+      return unsupported("malformed schedule entry", sourcePath);
     for (const s of strings) {
       const trimmed = s.trim();
-      if (!trimmed) {
-        return {
-          code: "unsupported_schedule",
-          sourcePath: `schedule.${sourceKey}`,
-          sourceText: "empty schedule window",
-        };
-      }
-      // cifsv2.xsd pattern allows an optional trailing comma after a valid window.
+      if (!trimmed) return unsupported("empty schedule window", sourcePath);
+      // cifsv2.xsd allows an optional trailing comma after a valid window.
       const normalized = trimmed.endsWith(",") ? trimmed.slice(0, -1) : trimmed;
-      const parts = normalized.split(",");
-      if (parts.length === 0) {
-        return {
-          code: "unsupported_schedule",
-          sourcePath: `schedule.${sourceKey}`,
-          sourceText: trimmed,
-        };
-      }
-      for (const part of parts) {
-        const parsed = parseScheduleWindow(part);
-        if (!parsed) {
-          return {
-            code: "unsupported_schedule",
-            sourcePath: `schedule.${sourceKey}`,
-            sourceText: trimmed,
-          };
+      for (const part of normalized.split(",")) {
+        const win = parseScheduleWindow(part);
+        if (!win) return unsupported(trimmed, sourcePath);
+        let entry = windowsByKey.get(win.key);
+        if (!entry) {
+          entry = { win, daySet: new Set<string>() };
+          windowsByKey.set(win.key, entry);
         }
-        windowsByKey.set(parsed.key, parsed);
-        let set = daysByWindow.get(parsed.key);
-        if (!set) {
-          set = new Set<string>();
-          daysByWindow.set(parsed.key, set);
-        }
-        for (const day of days) set.add(day);
+        for (const day of days) entry.daySet.add(day);
       }
     }
     return undefined;
   };
 
   if (Object.hasOwn(rawSchedule, "everyday")) {
-    const issue = addForDays(rawSchedule["everyday"], ALL_ICAL_DAYS, "everyday");
-    if (issue) return { present: true, issue };
+    const error = addForDays("everyday", ALL_ICAL_DAYS);
+    if (error) return error;
   }
   for (const [dayName, icalDay] of SCHEDULE_DAYS) {
     if (Object.hasOwn(rawSchedule, dayName)) {
-      const issue = addForDays(rawSchedule[dayName], [icalDay], dayName);
-      if (issue) return { present: true, issue };
+      const error = addForDays(dayName, [icalDay]);
+      if (error) return error;
     }
   }
 
-  if (windowsByKey.size === 0) {
-    return {
-      present: true,
-      issue: {
-        code: "unsupported_schedule",
-        sourcePath: "schedule",
-        sourceText: "empty schedule",
-      },
-    };
-  }
-  if (!timeZone) {
-    return {
-      present: true,
-      issue: {
-        code: "unsupported_schedule",
-        sourcePath: "schedule",
-        sourceText: "unable to resolve schedule timezone",
-      },
-    };
-  }
+  if (!timeZone) return unsupported("unable to resolve schedule timezone");
 
   const localSchedules: LocalSchedule[] = [];
-  for (const [key, win] of windowsByKey) {
-    const daySet = daysByWindow.get(key);
-    if (!daySet) continue;
+  for (const { win, daySet } of windowsByKey.values()) {
     const orderedDays = ALL_ICAL_DAYS.filter((d) => daySet.has(d));
     // A wall-clock schedule crossing a DST transition cannot be faithfully
     // evaluated via fixed elapsed duration without drifting by an hour.
@@ -407,14 +314,9 @@ export function parseSchedule(
         validTo,
       )
     ) {
-      return {
-        present: true,
-        issue: {
-          code: "unsupported_schedule",
-          sourcePath: "schedule",
-          sourceText: `${win.startTime}-${win.endTime ?? "24:00"} crosses DST transition in ${timeZone}`,
-        },
-      };
+      return unsupported(
+        `${win.startTime}-${win.endTime ?? "24:00"} crosses DST transition in ${timeZone}`,
+      );
     }
     const allDays = orderedDays.length === ALL_ICAL_DAYS.length;
     const built = buildLocalSchedule({
@@ -426,16 +328,5 @@ export function parseSchedule(
     built.duration = win.duration;
     localSchedules.push(built);
   }
-  const stamped = withTimezone(localSchedules, timeZone);
-  if (!stamped) {
-    return {
-      present: true,
-      issue: {
-        code: "unsupported_schedule",
-        sourcePath: "schedule",
-        sourceText: "unable to stamp schedule timezone",
-      },
-    };
-  }
-  return { present: true, schedules: stamped };
+  return { present: true, schedules: withTimezone(localSchedules, timeZone) };
 }

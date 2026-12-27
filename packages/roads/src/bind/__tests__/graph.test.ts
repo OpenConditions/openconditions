@@ -1,18 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { nodeKey, SegmentGraph } from "../graph.js";
 import type { SpineSegment } from "../types.js";
+import { seg as segment } from "./segments.js";
 
-function seg(id: string, coords: [number, number][], ref = "A1"): SpineSegment {
-  const [wayId, dir] = id.split(":");
-  return {
-    segmentId: id,
-    wayId: Number(wayId),
-    dir: dir as "f" | "b",
-    highway: "motorway",
-    ref,
-    coords,
-    lengthM: coords.length * 100,
-  };
+function seg(id: string, coords: [number, number][]): SpineSegment {
+  return segment(id, coords, { ref: "A1", lengthM: coords.length * 100 });
 }
 
 describe("SegmentGraph", () => {

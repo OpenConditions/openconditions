@@ -1,18 +1,13 @@
-import type { Feature, FeatureCollection, Geometry } from "geojson";
+import {
+  type RecordCollection as FeatureRecordCollection,
+  recordCollection,
+} from "./geojson-collection.js";
 import { geoJsonLdContext, recordIri } from "./geojson-ld.js";
-import { rfc7946Geometry } from "./rfc7946.js";
 import type { FeedInfo } from "./types.js";
 
 type Rec = Record<string, unknown>;
 
-export type FeatureRecordCollection = FeatureCollection<Geometry | null, Rec> & {
-  attribution?: string;
-  license?: string;
-  url?: string;
-  timestamp?: string;
-  /** The cursor of the next page; null when this page is the last. */
-  next?: string | null;
-};
+export type { FeatureRecordCollection };
 
 /**
  * Feature records as a GeoJSON FeatureCollection: each record as a GeoJSON
@@ -27,23 +22,7 @@ export function featuresToGeoJSON(
   info: FeedInfo = {},
   opts: { next?: string | null } = {},
 ): FeatureRecordCollection {
-  return {
-    type: "FeatureCollection",
-    ...(info.attribution ? { attribution: info.attribution } : {}),
-    ...(info.license ? { license: info.license } : {}),
-    ...(info.url ? { url: info.url } : {}),
-    ...(info.timestamp ? { timestamp: info.timestamp } : {}),
-    ...(opts.next !== undefined ? { next: opts.next } : {}),
-    features: features.map((record): Feature<Geometry | null, Rec> => {
-      const { geometry, ...location } = (record["location"] as Rec | undefined) ?? {};
-      return {
-        type: "Feature",
-        id: String(record["id"]),
-        geometry: rfc7946Geometry((geometry as Geometry | null | undefined) ?? null),
-        properties: { ...record, location },
-      };
-    }),
-  };
+  return recordCollection(features, info, opts.next);
 }
 
 /** The schema.org and SOSA terms a feature's fields map to. */

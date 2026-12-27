@@ -10,7 +10,6 @@ import {
 import type { LaneStatus, RoadEvent } from "./model.js";
 
 const OPEN_LANE_STATUSES = new Set<string>(["OPEN_LANE", "OPEN", "OPENED"]);
-const CLOSED_LANE_STATUSES = new Set<string>(["CLOSED_LANE", "CLOSE", "CLOSED"]);
 const KNOWN_LANE_STATUSES = new Set<string>(CIFS_LANE_STATUSES);
 const KNOWN_ROADSIDES = new Set<string>(CIFS_ROADSIDES);
 
@@ -47,6 +46,16 @@ function roadsideMatchesLanes(roadside: string, trafficLanes: readonly Normalize
     );
   }
   return false;
+}
+
+function laneInteger(
+  node: PlainObject,
+  field: "order" | "total_closed_lanes",
+  format: "xml" | "json",
+): number | undefined {
+  if (format === "json") return parseIntInRange(node[field], 0, 99);
+  const scalar = readScalarField(node, field, format);
+  return scalar.state === "ok" ? parseIntInRange(scalar.value, 0, 99) : undefined;
 }
 
 export function parseLanesField(
@@ -108,19 +117,10 @@ export function parseLanesField(
       if (!isPlainObject(entry)) {
         return issueOf(`lanes[${i}]`, "malformed lane entry");
       }
-      const orderField =
-        format === "xml"
-          ? readScalarField(entry, "order", format)
-          : entry["order"] === undefined || entry["order"] === null
-            ? { state: "absent" as const }
-            : typeof entry["order"] === "number" || typeof entry["order"] === "string"
-              ? { state: "ok" as const, value: entry["order"] }
-              : { state: "malformed" as const, raw: entry["order"] };
+      const order = laneInteger(entry, "order", format);
       const typeField = readScalarField(entry, "type", format);
       const statusField = readScalarField(entry, "status", format);
 
-      const order =
-        orderField.state === "ok" ? parseIntInRange(orderField.value, 0, 99) : undefined;
       if (order === undefined) return issueOf(`lanes[${i}].order`, String(entry["order"] ?? ""));
       if (seenOrders.has(order)) {
         return issueOf(`lanes[${i}].order`, `duplicate lane order ${order}`);
@@ -134,11 +134,7 @@ export function parseLanesField(
           statusField.state === "ok" ? statusField.value : "invalid or missing lane status",
         );
       }
-      const status: "open" | "closed" = CLOSED_LANE_STATUSES.has(statusField.value)
-        ? "closed"
-        : OPEN_LANE_STATUSES.has(statusField.value)
-          ? "open"
-          : "closed";
+      const status = OPEN_LANE_STATUSES.has(statusField.value) ? "open" : "closed";
       items.push({ order, type: typeField.value, status });
     }
     items.sort((a, b) => a.order - b.order);
@@ -150,19 +146,8 @@ export function parseLanesField(
     if (!isPlainObject(rawLaneImpact)) {
       return issueOf("lane_impact", "malformed lane_impact");
     }
-    const closedField =
-      format === "xml"
-        ? readScalarField(rawLaneImpact, "total_closed_lanes", format)
-        : rawLaneImpact["total_closed_lanes"] === undefined ||
-            rawLaneImpact["total_closed_lanes"] === null
-          ? { state: "absent" as const }
-          : typeof rawLaneImpact["total_closed_lanes"] === "number" ||
-              typeof rawLaneImpact["total_closed_lanes"] === "string"
-            ? { state: "ok" as const, value: rawLaneImpact["total_closed_lanes"] }
-            : { state: "malformed" as const, raw: rawLaneImpact["total_closed_lanes"] };
+    const totalClosedLanes = laneInteger(rawLaneImpact, "total_closed_lanes", format);
     const roadsideField = readScalarField(rawLaneImpact, "roadside", format);
-    const totalClosedLanes =
-      closedField.state === "ok" ? parseIntInRange(closedField.value, 0, 99) : undefined;
     if (totalClosedLanes === undefined) {
       return issueOf(
         "lane_impact.total_closed_lanes",
