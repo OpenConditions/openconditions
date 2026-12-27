@@ -1,13 +1,15 @@
+import { createHash } from "node:crypto";
 import { makeAuthorizedFetch } from "./auth.js";
 import { type ChildFeed, catalogResolverFor, resolveWithSnapshot } from "./catalog/resolvers.js";
 import { feedEndpoint, resolveEndpointUrls } from "./catalog/templates.js";
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
-import { budgetFetch } from "./endpoint-budget.js";
+import { endpointFetch } from "./endpoint-budget.js";
 import { fetchEndpointEach, walkedRole } from "./fetch-each.js";
 import { fetchEndpointFollow } from "./fetch-follow.js";
 import { fetchEndpointPagination } from "./fetch-pagination.js";
 import { createCaltransCmsTracker, fetchEndpointGeofa, fetchSmnRss } from "./fetch-special.js";
 import {
+  abortable,
   fetchAllBounded,
   fetchFanout,
   fetchOverpass,
@@ -118,6 +120,7 @@ export async function fetchEndpoint(
   baseFetch: FetchFn,
   opts: FetchOptions = {},
 ): Promise<FetchResult> {
+  opts.signal?.throwIfAborted();
   if (
     feed.format !== "pun" &&
     Object.values(feed.endpoints).some((endpoint) =>
@@ -127,28 +130,31 @@ export async function fetchEndpoint(
     )
   )
     baseFetch = punHostFetch(baseFetch);
+  const none = feed.rawRetention === "none";
+  const state = opts.state ?? sharedFetchState;
   if (feed.format === "pun") {
     if (role !== "main" || feedEndpoint(feed, role).url !== `${PUN_ROOT}manifest.json`)
       throw new Error("PUN requires the public mirror manifest");
-    return acquirePun(baseFetch, opts.state ?? sharedFetchState, opts.signal);
+    return acquirePun(baseFetch, none ? undefined : state, opts.signal);
   }
   const unzip = feedEndpoint(feed, role).unzip;
   const cms =
     feed.format === "caltrans-cms"
       ? createCaltransCmsTracker(feed, baseFetch, opts.at ?? Date.now())
       : undefined;
-  const none = feed.rawRetention === "none";
-  const state = opts.state ?? sharedFetchState;
   if (none) {
     for (const key of state.conditional.keys()) {
       if (key.startsWith(`${feed.id}#`)) state.conditional.delete(key);
     }
   }
-  const result = await fetchRole(
-    feed,
-    role,
-    cms ? cms.fetchFn : baseFetch,
-    none ? { ...opts, kept: undefined } : opts,
+  const result = await abortable(
+    fetchRole(
+      feed,
+      role,
+      cms ? cms.fetchFn : baseFetch,
+      none ? { ...opts, kept: undefined } : opts,
+    ),
+    opts.signal,
   );
   if (none && (result.status === "fetched" || result.status === "partial")) delete result.kept;
   cms?.stampExpiry(result);
@@ -166,6 +172,10 @@ async function fetchRole(
   const cell = opts.cell;
   const at = opts.at ?? Date.now();
   const endpoint = feedEndpoint(feed, role);
+  const buildInit = (): RequestInit => ({
+    ...requestInit(feed, role, env, cell, at),
+    signal: opts.signal,
+  });
   const endpointUrls = () =>
     withChangesSince(resolveEndpointUrls(feed, role, env, cell, at), endpoint, opts.since);
 
@@ -184,20 +194,8 @@ async function fetchRole(
   const transport = endpoint.impersonate
     ? guardedImpersonatingFetch(opts.impersonation)
     : baseFetch;
-  const bounded = endpoint.budget ? budgetFetch(transport, endpoint.budget) : transport;
-  const base: FetchFn =
-    feed.rawRetention === "none"
-      ? async (url, init) => {
-          const headers = new Headers(init?.headers);
-          headers.delete("if-none-match");
-          headers.delete("if-modified-since");
-          const response = await bounded(url, { ...init, headers });
-          // No prior body exists to reconstruct a complete snapshot. Retry once;
-          // a repeated 304 remains a failure and cannot authorize replacement.
-          return response.status === 304 ? bounded(url, { ...init, headers }) : response;
-        }
-      : bounded;
-  const authorized = makeAuthorizedFetch(feed, base, env, Date.now, opts.grants);
+  const base = endpointFetch(transport, endpoint, feed.rawRetention);
+  const authorized = makeAuthorizedFetch(feed, base, env, Date.now, opts.grants, endpoint);
   // A bulk fetch keeps to the feed's stated rate here; a cell read is paced
   // by the on-demand request budget instead. A followed URL is not the
   // publisher's API and goes unpaced.
@@ -213,25 +211,30 @@ async function fetchRole(
   }
 
   if (endpoint.smnRss) {
-    return fetchSmnRss(feed, role, endpoint.smnRss, state, at, fetchFn, redact);
+    return fetchSmnRss(feed, role, endpoint.smnRss, state, at, fetchFn, redact, opts.signal);
   }
 
+  // Resolvers and GeoFA build their own request options, including local deadlines.
+  const caller = opts.signal;
+  const providerFetch: FetchFn = caller
+    ? async (input, init) => {
+        const local = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        const signal = local ? AbortSignal.any([caller, local]) : caller;
+        signal.throwIfAborted();
+        return fetchFn(input, { ...init, signal });
+      }
+    : fetchFn;
   if (feed.format === "geofa") {
-    return fetchEndpointGeofa(feed, endpoint, endpointUrls(), state, at, fetchFn);
+    return fetchEndpointGeofa(feed, endpoint, endpointUrls(), state, at, providerFetch, caller);
   }
 
   if (feed.catalog) {
     const resolver = catalogResolverFor(feed, opts.resolvers ?? []);
-    const children = (await resolveWithSnapshot(resolver, feed, fetchFn)).filter((child) =>
+    const children = (await resolveWithSnapshot(resolver, feed, providerFetch)).filter((child) =>
       matchesFilter(child, feed.catalog?.filter),
     );
     const urls = children.flatMap((child) => childUrls(child, role));
-    const fanout = await fetchFanout(
-      urls,
-      fetchFn,
-      redact,
-      requestInit(feed, role, env, undefined, at),
-    );
+    const fanout = await fetchFanout(urls, fetchFn, redact, buildInit());
     if (fanout.total === 0) {
       return { status: "no-endpoint", reason: "missing-configuration", validatedAtNetwork: false };
     }
@@ -261,6 +264,7 @@ async function fetchRole(
       cell,
       at,
       redact,
+      opts.signal,
     );
   }
 
@@ -275,7 +279,7 @@ async function fetchRole(
       endpoint,
       endpoint.pagination,
       endpointUrls(),
-      () => requestInit(feed, role, env, cell, at),
+      buildInit,
       state,
       at,
       fetchFn,
@@ -287,12 +291,7 @@ async function fetchRole(
 
   // The expanded Overpass URLs are alternatives, never independent partitions.
   if (endpoint.expand === "@overpass.urls") {
-    const { url, buffer, payload } = await fetchOverpass(
-      urls,
-      fetchFn,
-      requestInit(feed, role, env, cell, at) ?? {},
-      redact,
-    );
+    const { url, buffer, payload } = await fetchOverpass(urls, fetchFn, buildInit(), redact);
     return {
       status: "fetched",
       accept: () => {},
@@ -314,13 +313,7 @@ async function fetchRole(
   // single URL) fall through to the static path.
   if (endpoint.fanout === "tolerant" && urls.length > 1) {
     return fanoutResult(
-      await fetchFanout(
-        urls,
-        fetchFn,
-        redact,
-        requestInit(feed, role, env, cell, at),
-        walkedRole(feed, role),
-      ),
+      await fetchFanout(urls, fetchFn, redact, buildInit(), walkedRole(feed, role)),
     );
   }
 
@@ -333,7 +326,7 @@ async function fetchRole(
     const results = await fetchAllBounded(
       urls,
       fetchFn,
-      requestInit(feed, role, env, cell, at),
+      buildInit(),
       undefined,
       false,
       redact,
@@ -351,16 +344,15 @@ async function fetchRole(
     };
   }
 
-  // A changed parser or grant must be applied even when upstream content is unchanged.
-  // Invalidate the old conditional state so the next publication restamps provenance.
+  // The subscription file can change without a feed edit. Bind validators to
+  // the complete ordered expansion, without retaining its secrets in sourceConfig.
   const stateKey = `${feed.id}#${role}`;
-  const config = JSON.stringify(feed);
-  if (state.sourceConfig.get(stateKey) !== config) {
-    for (const key of state.conditional.keys()) {
-      if (key.startsWith(`${stateKey}\0`)) state.conditional.delete(key);
-    }
-    state.sourceConfig.set(stateKey, config);
-  }
+  const config = endpoint.expand
+    ? createHash("sha256")
+        .update(JSON.stringify([feed, urls]))
+        .digest("hex")
+    : JSON.stringify(feed);
+  const reuse = feed.rawRetention !== "none" && state.sourceConfig.get(stateKey) === config;
 
   // An `expand` credential with no items yet — a dormant, uncredentialed feed.
   if (urls.length === 0) {
@@ -368,7 +360,7 @@ async function fetchRole(
   }
 
   const cacheKey = (url: string) => `${stateKey}\0${url}`;
-  const init = requestInit(feed, role, env, undefined, at);
+  const init = buildInit();
   // Retain last bodies only for multi-URL feeds — a single-URL feed skips whole
   // on 304 (below) and never re-reads its cached body, so caching it just holds
   // tens of MB of off-heap Buffer per feed for nothing.
@@ -377,8 +369,7 @@ async function fetchRole(
   const provisional: FetchState = {
     conditional: new Map(
       urls.flatMap((url) => {
-        const prior =
-          feed.rawRetention === "none" ? undefined : state.conditional.get(cacheKey(url));
+        const prior = reuse ? state.conditional.get(cacheKey(url)) : undefined;
         return prior ? [[url, prior] as const] : [];
       }),
     ),
@@ -402,6 +393,7 @@ async function fetchRole(
     status: "fetched",
     accept: () => {
       if (feed.rawRetention === "none") return;
+      state.sourceConfig.set(stateKey, config);
       // A URL the endpoint no longer names (yesterday's dated URL, a dropped
       // expand item) is never asked again: its validators go.
       for (const key of state.conditional.keys()) {

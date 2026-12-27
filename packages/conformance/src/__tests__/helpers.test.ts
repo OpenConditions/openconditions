@@ -57,6 +57,31 @@ describe("XSD helpers", () => {
     expect(types.get("{urn:t}AnimalPresence")?.elements).toEqual(["alive"]);
   });
 
+  it("keeps an anonymous child's base off its enclosing type", () => {
+    const contents = XSD.replace(
+      "</xs:schema>",
+      `
+      <xs:complexType name="Wrapper"><xs:sequence>
+        <xs:element name="child"><xs:complexType>
+          <xs:complexContent><xs:extension base="t:Record"/></xs:complexContent>
+        </xs:complexType></xs:element>
+      </xs:sequence></xs:complexType>
+      <xs:complexType name="Label"><xs:simpleContent>
+        <xs:extension base="xs:string"/>
+      </xs:simpleContent></xs:complexType>
+      <xs:complexType name="ShortLabel"><xs:simpleContent>
+        <xs:restriction base="t:Label"><xs:maxLength value="8"/></xs:restriction>
+      </xs:simpleContent></xs:complexType>
+    </xs:schema>`,
+    );
+    const types = xsdComplexTypes([{ fileName: "nested.xsd", contents }]);
+    expect(xsdSubtypes(types, "Record")).toEqual(["Accident", "AnimalPresence"]);
+    expect(xsdSubtypes(types, "{http://www.w3.org/2001/XMLSchema}string")).toEqual([
+      "Label",
+      "ShortLabel",
+    ]);
+  });
+
   it("validates a document", async () => {
     const ok = `<record xmlns="urn:t" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="Accident"><status>active</status></record>`;
     expect(await xsdErrors(ok, SCHEMAS, "t.xsd")).toEqual([]);
@@ -174,6 +199,15 @@ describe("coverage", () => {
         unsupported: { c: "not modelled" },
       }),
     ).not.toThrow();
+  });
+
+  it("counts only explicit exclusions, including keys shared with Object.prototype", () => {
+    expect(
+      coverageGaps(["constructor", "toString", "valueOf"], {
+        handled: ["toString"],
+        unsupported: { valueOf: "not supported" },
+      }),
+    ).toEqual({ unhandled: ["constructor"], stale: [], contradictory: [] });
   });
 
   it("names unhandled, stale and contradictory values", () => {

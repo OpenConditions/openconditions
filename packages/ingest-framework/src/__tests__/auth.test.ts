@@ -1,9 +1,10 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { hasCredentials, makeAuthorizedFetch, missingCredentials, normalizePem } from "../auth.js";
 import type { CatalogFeed } from "../catalog/types.js";
+import { createFetchState, fetchEndpoint } from "../fetch.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
 
 // mTLS must route through undici's OWN fetch (version-matched to its Agent), not
@@ -268,6 +269,64 @@ describe("makeAuthorizedFetch", () => {
     expect(fn).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [{ maxResponseBytes: 4 }, /exceeded 4 bytes/],
+    [{ budget: { maxBytes: 4, deadlineSec: 1 } }, /endpoint byte budget/],
+    [{ budget: { maxBytes: 100, deadlineSec: 0.02 } }, /endpoint budget deadline/],
+  ] as const)("enforces %j on the pinned mTLS transport", async (limits, error) => {
+    const body =
+      "budget" in limits && limits.budget.deadlineSec < 1 ? new ReadableStream() : "oversized";
+    undiciFetchMock.mockReset().mockResolvedValue(new Response(body));
+    const feed = authFeed(
+      { kind: "mtls", cert: "cert", key: "key" },
+      {},
+      {
+        endpoints: { main: { url: "https://93.184.216.34/data", cadenceSec: 300, ...limits } },
+      },
+    );
+    const base = recorder().fn;
+    await expect(
+      fetchEndpoint(feed, "main", base, { env: pemEnv, state: createFetchState() }),
+    ).rejects.toThrow(error);
+    expect(undiciFetchMock.mock.calls[0]?.[1].dispatcher).toBeDefined();
+    expect(base).not.toHaveBeenCalled();
+  });
+
+  it("retries unsolicited 304 on mTLS without sending validators or the certificate to the follow target", async () => {
+    undiciFetchMock
+      .mockReset()
+      .mockResolvedValueOnce(new Response(null, { status: 304 }))
+      .mockResolvedValueOnce(Response.json({ target: "https://cdn.test/data" }));
+    const feed = authFeed(
+      { kind: "mtls", cert: "cert", key: "key" },
+      {},
+      {
+        rawRetention: "none",
+        endpoints: {
+          main: {
+            url: "https://93.184.216.34/data",
+            cadenceSec: 300,
+            follow: { path: "target" },
+            headers: { "If-None-Match": "old" },
+          },
+        },
+      },
+    );
+    const base = recorder("fresh");
+    const result = await fetchEndpoint(feed, "main", base.fn, {
+      env: pemEnv,
+      state: createFetchState(),
+    });
+    expect(result.status === "fetched" && result.buffers.map(String)).toEqual(["fresh"]);
+    expect(undiciFetchMock).toHaveBeenCalledTimes(2);
+    for (const [, init] of undiciFetchMock.mock.calls) {
+      expect(init.dispatcher).toBeDefined();
+      expect(header(init, "If-None-Match")).toBeNull();
+    }
+    expect(base.calls.map((c) => c.url)).toEqual(["https://cdn.test/data"]);
+    expect(base.calls[0]?.init).not.toHaveProperty("dispatcher");
+  });
+
   it("mtls routes through the egress guard, rejecting a redirect to the metadata IP", async () => {
     undiciFetchMock.mockReset();
     undiciFetchMock.mockResolvedValue(
@@ -332,6 +391,7 @@ describe("makeAuthorizedFetch", () => {
 describe("*_FILE convention (file-based secret delivery)", () => {
   function secretFile(contents: string): string {
     const dir = mkdtempSync(join(tmpdir(), "oc-auth-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
     const path = join(dir, "secret");
     writeFileSync(path, contents);
     return path;

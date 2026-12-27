@@ -1,7 +1,7 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, onTestFinished, test } from "vitest";
 import { sharedCredentialValue } from "../catalog/credentials.js";
 import { toCatalogFeed } from "../catalog/resolve.js";
 import {
@@ -126,6 +126,7 @@ describe("resolveEndpointUrls", () => {
     ]);
 
     const dir = mkdtempSync(join(tmpdir(), "oc-templates-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
     const file = join(dir, "key");
     writeFileSync(file, "from-file\n");
     expect(

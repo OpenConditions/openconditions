@@ -20,6 +20,9 @@ test("GeoFA content identity ignores page and object-key order but includes vers
   const a = { properties: { objekt_id: "a", versions_id: "v1" }, geometry: null };
   const b = { geometry: null, properties: { versions_id: "v2", objekt_id: "b" } };
   expect(geofaDigest([a, b])).toBe(geofaDigest([b, a]));
+  expect(geofaDigest([a])).toBe(
+    geofaDigest([{ geometry: null, properties: { versions_id: "v1", objekt_id: "a" } }]),
+  );
   expect(geofaDigest([a])).not.toBe(
     geofaDigest([{ ...a, properties: { ...a.properties, versions_id: "v2" } }]),
   );
@@ -45,6 +48,25 @@ const qualified = (data: unknown[] = rows) =>
   });
 const response = (features: unknown[]) =>
   new Response(JSON.stringify({ type: "FeatureCollection", features }));
+test("GeoFA combines the caller cancellation with its own deadline", async () => {
+  const controller = new AbortController();
+  const reason = new Error("cancel GeoFA");
+  let signal: AbortSignal | undefined;
+  const poll = fetchEndpoint(
+    qualified([]),
+    "main",
+    async (_, init) => {
+      signal = init?.signal ?? undefined;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      return response([]);
+    },
+    { signal: controller.signal, state: createFetchState() },
+  );
+  controller.abort(reason);
+  await expect(poll).rejects.toBe(reason);
+  expect(signal?.reason).toBe(reason);
+});
+
 test("GeoFA assembles a qualified publication through sorted bounded offsets", async () => {
   const asked: string[] = [];
   const f = (async (input: RequestInfo | URL) => {

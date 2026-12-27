@@ -37,7 +37,7 @@ export function decodeJson(
       pointDerived = pointIsComputed(geometry);
     }
     rows.push(
-      layoutRow(fields, point, namesPosition(fields, block) || hasShape(geometry), pointDerived),
+      layoutRow(fields, point, namesPosition(fields, block) || geometry != null, pointDerived),
     );
   }
   return rows;

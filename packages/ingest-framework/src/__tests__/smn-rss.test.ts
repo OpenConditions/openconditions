@@ -76,6 +76,21 @@ it("revalidates unversioned children even on index 304 and stages validators unt
   await expect(
     fetchEndpoint(feed, "alerts", fetch, { state, at: at + 3 * 86400000 }),
   ).rejects.toThrow("stale");
+
+  unchanged = false;
+  fail = false;
+  const fresh = await fetchEndpoint({ ...feed, rawRetention: "none" }, "alerts", fetch, {
+    state,
+    at,
+  });
+  if (fresh.status !== "fetched") throw Error(fresh.status);
+  expect(fresh.buffers.map(String)).toEqual(["CAP bytes"]);
+  expect(calls.slice(-2)).toEqual([
+    { url: indexUrl, conditional: null },
+    { url: childUrl, conditional: null },
+  ]);
+  fresh.accept();
+  expect(state.conditional.size).toBe(0);
 });
 
 it("returns an accounted ACP zero without requesting the sentinel HTML target", async () => {

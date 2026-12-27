@@ -45,9 +45,15 @@ describe("downloadLargeArtifact", () => {
       "http://x/a.pbf": { body: "DATA" },
       "http://x/a.pbf.md5": { body: `${md5("OTHER")}  a.pbf` },
     });
-    await expect(downloadLargeArtifact("http://x/a.pbf", { fetchImpl: f })).rejects.toThrow(
-      /md5 mismatch/,
-    );
+    const tmpDir = await mkdtemp(join(tmpdir(), "oc-md5-test-"));
+    try {
+      await expect(
+        downloadLargeArtifact("http://x/a.pbf", { fetchImpl: f, tmpDir }),
+      ).rejects.toThrow(/md5 mismatch/);
+      expect(await readdir(tmpDir)).toEqual([]);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
   });
 
   it("skips verification when the sidecar is absent (404)", async () => {

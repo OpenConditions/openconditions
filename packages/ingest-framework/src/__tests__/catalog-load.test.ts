@@ -615,6 +615,69 @@ describe("loadCatalog", () => {
     expect(cat.sources.map((f) => f.id)).toEqual(["us-reg-events"]);
   });
 
+  test("remote layers cannot duplicate an approved child's scheduled id", async () => {
+    const domain = testDomainWith([
+      {
+        id: "registry",
+        snapshotPath: "/unused",
+        resolve: async () => [],
+        snapshot: [
+          {
+            qualifier: "a",
+            name: "approved",
+            selectionState: "approved",
+            endpoints: feed("a").endpoints,
+            terms: { note: "reviewed", reviewedAt: "2026-09-11" },
+          },
+        ],
+      },
+    ]);
+    const baked = path.join(dir, "baked");
+    await mkdir(path.join(baked, "roads"), { recursive: true });
+    const parent = {
+      ...feed("reg"),
+      catalog: { resolver: "registry", approvedChildren: ["de-reg-a-events"] },
+    };
+    const collision = { ...feed("reg", "ordinary"), qualifier: "a" };
+    const local = (feeds: object[]) =>
+      writeFile(
+        path.join(baked, "roads", "de.jsonc"),
+        JSON.stringify({ $schema: "../schema/roads.schema.json", feeds }),
+      );
+    await local([parent]);
+    const snapshotPath = path.join(dir, "snapshot.json");
+    const layers = { baked, remote: { url: "https://atlas.example.test/b.json", snapshotPath } };
+    const good = bundle([feed("snap")]);
+    const bad = bundle([collision]);
+    await writeFile(snapshotPath, good);
+    const cat = await loadCatalog([domain], layers, { remoteFetch: async () => new Response(bad) });
+    expect(cat.feeds.map((f) => f.name).sort()).toEqual(["approved", "snap"]);
+    expect(await readFile(snapshotPath, "utf8")).toBe(good);
+
+    await writeFile(snapshotPath, bad);
+    const offline = await loadCatalog([domain], layers, {
+      remoteFetch: async () => new Response(null, { status: 503 }),
+    });
+    expect(offline.feeds.map((f) => f.name)).toEqual(["approved"]);
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/snapshot unusable.*de-reg-a-events/s),
+    );
+
+    const disabled = bundle([
+      { ...collision, disabled: { reason: "retired", since: "2020-01-01" } },
+    ]);
+    const allowed = await loadCatalog([domain], layers, {
+      remoteFetch: async () => new Response(disabled),
+    });
+    expect(allowed.disabled.map((f) => f.name)).toEqual(["ordinary"]);
+    expect(allowed.feeds.map((f) => f.name)).toEqual(["approved"]);
+
+    await local([collision, parent]);
+    await expect(loadCatalog([domain], { baked })).rejects.toThrow(
+      /duplicate ids: de-reg-a-events/,
+    );
+  });
+
   test("sources are the enabled feeds as written", async () => {
     const cat = await loadCatalog([testDomain], { baked: fixture("baked") });
     expect(cat.sources.map((f) => f.id).sort()).toEqual(["de-hh-autobahn-flow", "de-ndw-events"]);

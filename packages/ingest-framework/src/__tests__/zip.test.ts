@@ -24,7 +24,7 @@ describe("unzipEntries", () => {
       { name: "alerts/", data: "", method: 0 },
       { name: "alerts/x.xml", data: "<x/>" },
     ]);
-    const entries = unzipEntries(zip, { ...LIMITS, entries: /\.xml$/ });
+    const entries = unzipEntries(zip, { ...LIMITS, entries: /^alerts\// });
     expect(entries.map((e) => e.name)).toEqual(["alerts/x.xml"]);
   });
 

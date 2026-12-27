@@ -32,9 +32,9 @@ export function coverageGaps(values: readonly string[], spec: CoverageSpec): Cov
   const standard = new Set(values);
   const handledValues = values.filter((v) => handles(v));
   return {
-    unhandled: values.filter((v) => !handledValues.includes(v) && !(v in unsupported)),
+    unhandled: values.filter((v) => !handledValues.includes(v) && !Object.hasOwn(unsupported, v)),
     stale: Object.keys(unsupported).filter((v) => !standard.has(v)),
-    contradictory: handledValues.filter((v) => v in unsupported),
+    contradictory: handledValues.filter((v) => Object.hasOwn(unsupported, v)),
   };
 }
 

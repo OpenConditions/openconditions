@@ -69,39 +69,37 @@ export async function fetchSmnRss(
   at: number,
   fetchFn: FetchFn,
   redact: (s: string) => string,
+  caller?: AbortSignal,
 ): Promise<FetchResult> {
   if (feed.domain !== "hazards" || feed.format !== "cap" || role !== "alerts" || feed.snapshot)
     throw new Error("SMN: requires rolling hazards CAP alerts without snapshot authority");
   // Stage validators: a failed child or refused publication must not advance them.
   const prefix = `${feed.id}#${role}\0`;
-  const staged: FetchState = {
-    ...state,
-    conditional: new Map(
-      [...state.conditional]
-        .filter(([key]) => key.startsWith(prefix))
-        .map(([key, value]) => [key.slice(prefix.length), value]),
-    ),
-  };
+  const staged: FetchState | undefined =
+    feed.rawRetention === "none"
+      ? undefined
+      : {
+          ...state,
+          conditional: new Map(
+            [...state.conditional]
+              .filter(([key]) => key.startsWith(prefix))
+              .map(([key, value]) => [key.slice(prefix.length), value]),
+          ),
+        };
   const deadline = Date.now() + 120000;
   const controller = new AbortController();
+  const signal = caller ? AbortSignal.any([controller.signal, caller]) : controller.signal;
   const timeoutError = new Error("SMN: acquisition time budget exceeded");
   const timer = setTimeout(() => controller.abort(timeoutError), 120000).unref();
   const checkDeadline = () => {
     if (Date.now() >= deadline) controller.abort(timeoutError);
-    controller.signal.throwIfAborted();
+    signal.throwIfAborted();
   };
   const acquire = async (url: string) => {
     checkDeadline();
     const result = await abortable(
-      fetchOne(
-        url,
-        fetchFn,
-        { redirect: "error", signal: controller.signal },
-        staged,
-        true,
-        redact,
-      ),
-      controller.signal,
+      fetchOne(url, fetchFn, { redirect: "error", signal }, staged, true, redact),
+      signal,
     );
     checkDeadline();
     return result;
@@ -137,6 +135,7 @@ export async function fetchSmnRss(
       responses: [index.buffer, ...children.map((c) => c.buffer)],
       partitions: { succeeded: links.length + 1, failed: 0, total: links.length + 1 },
       accept: () => {
+        if (!staged) return;
         for (const key of state.conditional.keys())
           if (key.startsWith(prefix)) state.conditional.delete(key);
         for (const url of [SMN_INDEX[kind], ...links]) {
@@ -162,6 +161,7 @@ export async function fetchEndpointGeofa(
   state: FetchState,
   at: number,
   fetchFn: FetchFn,
+  caller?: AbortSignal,
 ): Promise<FetchResult> {
   if (!endpoint.geofa) throw new Error("GeoFA: acquisition qualification policy required");
   const [url] = urls;
@@ -175,7 +175,9 @@ export async function fetchEndpointGeofa(
   let pages: Awaited<ReturnType<typeof fetchGeofa>>;
   try {
     pages = await fetchGeofa(url, endpoint.geofa, fetchFn);
+    caller?.throwIfAborted();
   } catch (error) {
+    caller?.throwIfAborted();
     if (sha256) {
       state.geofaRetry ??= new Map();
       state.geofaRetry.set(feed.id, { sha256, at: at + 86400000 });

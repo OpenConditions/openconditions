@@ -203,7 +203,7 @@ export function punHostFetch(base: FetchFn, deadline = Date.now() + PUN_BUDGET.e
 /** An atomic acquisition: no validators or body cache are committed before publication. */
 export async function acquirePun(
   base: FetchFn,
-  state: FetchState,
+  state: FetchState | undefined,
   signal?: AbortSignal,
 ): Promise<FetchResult> {
   const controller = new AbortController();
@@ -223,16 +223,18 @@ export async function acquirePun(
 
 async function acquirePunGeneration(
   base: FetchFn,
-  state: FetchState,
+  state: FetchState | undefined,
   signal: AbortSignal,
 ): Promise<FetchResult> {
   const staged = new Map<
     string,
     FetchState["conditional"] extends Map<string, infer V> ? V : never
   >();
+  const responses: Buffer[] = [];
+  const payloads: ReturnType<typeof digestPayload>[] = [];
   const get = async (url: string, conditional: boolean) => {
     const key = `pun\0${url}`;
-    const cached = state.conditional.get(key);
+    const cached = state?.conditional.get(key);
     const headers = new Headers();
     if (conditional && cached?.etag) headers.set("If-None-Match", cached.etag);
     if (conditional && cached?.lastModified) headers.set("If-Modified-Since", cached.lastModified);
@@ -243,7 +245,9 @@ async function acquirePunGeneration(
     }
     if (!response.ok) throw Error(`PUN HTTP ${response.status}: ${url}`);
     const body = Buffer.from(await response.arrayBuffer());
-    if (conditional)
+    responses.push(body);
+    payloads.push(digestPayload(url, body));
+    if (conditional && state)
       staged.set(key, {
         body: await holdPayload(body),
         etag: response.headers.get("etag") ?? undefined,
@@ -257,7 +261,7 @@ async function acquirePunGeneration(
   const urls = [`${PUN_ROOT}manifest.json`];
   for (const file of manifest.files) {
     const url = PUN_ROOT + file.key;
-    const cached = state.conditional.get(`pun\0${url}`)?.body;
+    const cached = state?.conditional.get(`pun\0${url}`)?.body;
     let body: Buffer | undefined;
     if (cached) {
       const candidate = await heldBuffer(cached);
@@ -279,17 +283,15 @@ async function acquirePunGeneration(
   urls.push(`${PUN_ROOT}manifest.json`);
   return {
     status: "fetched",
-    bodyFreshness: "acquired",
+    bodyFreshness: responses.length === buffers.length ? "acquired" : "held",
     validatedAtNetwork: true,
     partitions: { succeeded: manifest.files.length, failed: 0, total: manifest.files.length },
     buffers,
     urls,
-    payloads: buffers.map((b, i) => {
-      const url = urls[i];
-      if (url === undefined) throw new Error("missing PUN shard url");
-      return digestPayload(url, b);
-    }),
+    payloads,
+    responses,
     accept: () => {
+      if (!state) return;
       const retainedUrls = new Set(urls);
       for (const key of state.conditional.keys())
         if (key.startsWith("pun\0") && !staged.has(key) && !retainedUrls.has(key.slice(4)))

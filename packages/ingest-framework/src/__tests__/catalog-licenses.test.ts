@@ -6,10 +6,12 @@ describe("licence registry", () => {
     expect(LICENSES).toHaveLength(40);
   });
 
-  it("every licence id is an SPDX id, LicenseRef- or NOASSERTION", () => {
-    for (const l of LICENSES) {
-      expect(l.id).toMatch(/^(LicenseRef-[A-Za-z0-9.-]+|NOASSERTION|[A-Za-z0-9.+-]+)$/);
-    }
+  it("uses a single identifier for each licence, excluding composite expressions", () => {
+    // Licensing validates SPDX terms and custom IDs separately. A registry key is one token.
+    const identifier = /^[A-Za-z0-9.+-]+$/;
+    for (const { id } of LICENSES) expect(id).toMatch(identifier);
+    expect("MIT OR CC0-1.0").not.toMatch(identifier);
+    expect(licenseInfo("MIT OR CC0-1.0")).toBeUndefined();
   });
 
   it("ids are unique and every licence records a url", () => {

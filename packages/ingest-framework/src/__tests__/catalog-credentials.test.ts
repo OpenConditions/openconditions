@@ -1,7 +1,7 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, onTestFinished, test } from "vitest";
 import {
   credentialEnvName,
   feedCredentialNames,
@@ -63,6 +63,7 @@ describe("credentials", () => {
 
   test("mTLS CA honours the _FILE variant", () => {
     const dir = mkdtempSync(join(tmpdir(), "oc-cred-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
     const file = join(dir, "ca.pem");
     writeFileSync(file, "  -----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----\n\n");
     const env = { MOBILITHEK_CA_FILE: file };
@@ -77,6 +78,7 @@ describe("credentials", () => {
 
   test("a required service secret is read from its _FILE variant and named when missing", () => {
     const dir = mkdtempSync(join(tmpdir(), "oc-cred-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
     const file = join(dir, "DATABASE_URL");
     writeFileSync(file, "postgresql://postgres:pw@postgis:5432/openmapx\n");
     expect(requireCredential({ DATABASE_URL_FILE: file }, "DATABASE_URL")).toBe(
@@ -89,6 +91,7 @@ describe("credentials", () => {
 
   test("a service secret whose _FILE is set but unreadable or empty names the file and why", () => {
     const dir = mkdtempSync(join(tmpdir(), "oc-cred-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
     const missing = join(dir, "absent");
     expect(() => requireCredential({ DATABASE_URL_FILE: missing }, "DATABASE_URL")).toThrow(
       new RegExp(`DATABASE_URL_FILE .*${missing}.*ENOENT`),

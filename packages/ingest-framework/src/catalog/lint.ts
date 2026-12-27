@@ -412,6 +412,7 @@ export function lintCatalog(
   // Pending ids no enabled feed accounts for: a removed or renamed feed.
   const unreviewedLeft = new Set(pendingReview ?? []);
   const groupUsers = new Map<string, number>();
+  const scheduledBy = new Map<string, { id: string; file: string }>();
   const resolverParents = new Map<CatalogResolver, { id: string; file: string }>();
   // One login serves every feed of a grant, so they must ask for it alike.
   const grants = new Map<string, { id: string; auth: string }>();
@@ -503,10 +504,24 @@ export function lintCatalog(
             );
           } else resolverParents.set(resolver, { id, file: file.path });
           registryUrl(resolved, resolver.id);
-          issues.push(...materializeCatalogChildren([resolved], [domain]).issues);
           // A child's own fields are read under its parent's names.
           for (const child of resolver.snapshot) {
             declarations.push(...feedDeclarations(id, child, file.path, id));
+          }
+        }
+        // Check the schedule across all layers before admitting a remote snapshot.
+        // Disabled parents still need their own approvals checked.
+        const result = materializeCatalogChildren([resolved], [domain]);
+        issues.push(...result.issues);
+        if (!resolved.disabled) {
+          for (const scheduled of result.scheduled) {
+            const previous = scheduledBy.get(scheduled.id);
+            if (previous && previous.id !== id) {
+              error(
+                `materialized catalogue produced duplicate ids: ${scheduled.id} also scheduled by ${previous.id} (${previous.file})`,
+                id,
+              );
+            } else scheduledBy.set(scheduled.id, { id, file: file.path });
           }
         }
       } catch (err) {

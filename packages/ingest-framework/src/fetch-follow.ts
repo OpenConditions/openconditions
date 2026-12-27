@@ -84,6 +84,7 @@ export async function fetchEndpointFollow(
   cell: Cell | undefined,
   at: number,
   redact: (s: string) => string,
+  signal?: AbortSignal,
 ): Promise<FetchResult> {
   if (pageUrls.length === 0) {
     return { status: "no-endpoint", reason: "missing-configuration", validatedAtNetwork: false };
@@ -93,8 +94,8 @@ export async function fetchEndpointFollow(
     follow,
     authorizedFetch,
     baseFetch,
-    requestInit(feed, role, env, cell, at),
-    followedInit(feed, role, env, cell, at),
+    { ...requestInit(feed, role, env, cell, at), signal },
+    { ...followedInit(feed, role, env, cell, at), signal },
     redact,
   );
   return {

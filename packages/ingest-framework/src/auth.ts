@@ -7,8 +7,9 @@ import {
   oauthGrantKey,
   resolveCredential,
 } from "./catalog/credentials.js";
-import type { CatalogFeed } from "./catalog/types.js";
+import type { CatalogFeed, FeedEndpoint } from "./catalog/types.js";
 import { guardedFetch, guardOptionsFromEnv } from "./egress.js";
+import { endpointFetch } from "./endpoint-budget.js";
 import { abortable } from "./fetch-transport.js";
 import type { AuthorizationCodeAuth, GrantRequest, OAuthGrants } from "./oauth-grant.js";
 
@@ -111,6 +112,7 @@ function oauthClientCredentialsFetch(
   baseFetch: typeof fetch,
   credentials: CredentialReader,
   now: () => number,
+  tolerant: boolean,
 ): typeof fetch {
   let cache: { token: string; expiresAt: number } | null = null;
   const pending = new WeakMap<AbortSignal, Promise<string>>();
@@ -148,8 +150,10 @@ function oauthClientCredentialsFetch(
     // 30 s skew so a token never expires mid-request.
     if (cache && cache.expiresAt > t + 30_000) return Promise.resolve(cache.token);
     // Strict siblings share one cancellation signal. Independent deadlines
-    // and unsignalled tolerant requests must not share a token failure.
+    // and tolerant requests must not share a token failure, even when
+    // they share the cancellation signal for the whole poll.
     if (!signal) return acquire(t);
+    if (tolerant) return abortable(acquire(t, signal), signal);
     const current = pending.get(signal);
     if (current) return current;
     const request = abortable(acquire(t, signal), signal).finally(() => pending.delete(signal));
@@ -232,7 +236,9 @@ function oauthGrantFetch(
  * derived env var (or `_FILE` variant), else its field's `default` (e.g. a
  * public key); throws if a required static secret is missing (the scheduler
  * gates on {@link hasCredentials} first, so this only fires on misconfiguration).
- * A feed reading an OAuth2 grant takes its tokens from `grants`.
+ * A feed reading an OAuth2 grant takes its tokens from `grants`. Pass the
+ * role's endpoint so the pinned mTLS transport applies its limits and
+ * tolerant requests can acquire OAuth client tokens independently.
  */
 export function makeAuthorizedFetch(
   feed: CatalogFeed,
@@ -240,6 +246,7 @@ export function makeAuthorizedFetch(
   env: Env = process.env,
   now: () => number = Date.now,
   grants?: OAuthGrants,
+  endpoint?: FeedEndpoint,
 ): typeof fetch {
   const auth = feed.auth;
   if (!auth || auth.kind === "none") return baseFetch;
@@ -265,7 +272,13 @@ export function makeAuthorizedFetch(
       return withHeader(baseFetch, "Authorization", `Basic ${creds}`);
     }
     case "oauth2-client-credentials":
-      return oauthClientCredentialsFetch(auth, baseFetch, credentials, now);
+      return oauthClientCredentialsFetch(
+        auth,
+        baseFetch,
+        credentials,
+        now,
+        !!feed.catalog || endpoint?.fanout === "tolerant",
+      );
     case "oauth2-authorization-code":
       return oauthGrantFetch(feed, auth, baseFetch, credentials, grants);
     case "mtls": {
@@ -277,11 +290,17 @@ export function makeAuthorizedFetch(
       // second unchecked DNS resolution. `dispatcher` is honored by undici's
       // fetch (the guard's default base), version-matched to its Agent.
       const ca = auth.ca ? credentials.optional(auth.ca) : undefined;
-      return guardedFetch(undiciFetch as unknown as typeof fetch, guardOptionsFromEnv(), {
+      const guard = guardOptionsFromEnv();
+      if (endpoint?.maxResponseBytes !== undefined)
+        guard.maxBytes = Math.min(guard.maxBytes, endpoint.maxResponseBytes);
+      if (endpoint?.timeoutSec !== undefined)
+        guard.timeoutMs = Math.max(guard.timeoutMs, endpoint.timeoutSec * 1000);
+      const pinned = guardedFetch(undiciFetch as unknown as typeof fetch, guard, {
         cert: normalizePem(credentials.need(auth.cert)),
         key: normalizePem(credentials.need(auth.key)),
         ...(ca ? { ca: normalizePem(ca) } : {}),
       });
+      return endpoint ? endpointFetch(pinned, endpoint, feed.rawRetention) : pinned;
     }
   }
 }

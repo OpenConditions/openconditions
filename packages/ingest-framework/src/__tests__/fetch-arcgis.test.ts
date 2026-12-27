@@ -48,6 +48,12 @@ test.each([
   await expect(run(pages).result).rejects.toThrow();
 });
 
+test("rejects an otherwise terminal ArcGIS page carrying an error", async () => {
+  await expect(run([{ ...page([], false), error: { code: 400 } }]).result).rejects.toThrow(
+    "pagination: invalid ArcGIS response",
+  );
+});
+
 test("shares a 120 second cooldown and honors Retry-After without retrying inside a cycle", async () => {
   const state = createFetchState();
   let calls = 0;

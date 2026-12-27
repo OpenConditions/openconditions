@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DigestTee, digestPayload, fsRawPayloadSink, readRawPayload } from "../payload.js";
 
 const BODY = Buffer.from("<d2LogicalModel>".repeat(1000));
-const SHA = digestPayload("https://x", BODY).sha256;
+const SHA = "599fef382eb33850d220f9c4a55762fab897d3eb2cc6020b01ebdd97f57b37e7";
 
 describe("digestPayload", () => {
   it("hashes the decoded body", () => {

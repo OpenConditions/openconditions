@@ -58,6 +58,27 @@ describe("decodeLayout json", () => {
     expect(rows[0]!.point).toEqual([1, 2]);
   });
 
+  test("invalid geometry paths are malformed without losing field points or unpositioned rows", () => {
+    const g = { type: "MultiPoint", coordinates: null };
+    const rows = decodeLayout(
+      "json",
+      body([
+        { g },
+        { g: { type: "GeometryCollection", geometries: [null] } },
+        { g, x: 8, y: 47 },
+        {},
+      ]),
+      { geometryPath: "g", crs: "EPSG:3857", lon: "x", lat: "y" },
+    );
+    expect(rows.map((r) => r.unplaced)).toEqual([
+      "malformed",
+      "malformed",
+      undefined,
+      "no_geometry",
+    ]);
+    expect(rows[2]?.point).toEqual([8, 47]);
+  });
+
   test("an out-of-range point is not placeable", () => {
     const rows = decodeLayout("json", body([{ x: 500, y: 47 }]), { lon: "x", lat: "y" });
     expect(rows[0]!.point).toBeUndefined();

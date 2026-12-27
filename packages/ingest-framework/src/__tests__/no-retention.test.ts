@@ -13,16 +13,38 @@ for (const none of [false, true]) {
       },
     });
     const state = createFetchState();
-    const upstream = async () => new Response("excluded assessment", { headers: { etag: "v1" } });
-    const first = await fetchEndpoint(feed, "main", upstream, { state });
-    if (first.status === "fetched") first.accept();
-    expect([...state.conditional.values()].every((v) => v.body !== undefined)).toBe(true);
+    const validators: (string | null)[][] = [];
+    const upstream: typeof fetch = async (input, init) => {
+      const headers = new Headers(init?.headers);
+      validators.push([headers.get("If-None-Match"), headers.get("If-Modified-Since")]);
+      return new Response(String(input), {
+        headers: { etag: "v1", "Last-Modified": "Wed, 01 Jan 2025 00:00:00 GMT" },
+      });
+    };
+    const poll = async () => {
+      const result = await fetchEndpoint(feed, "main", upstream, { state });
+      if (result.status !== "fetched") throw Error(result.status);
+      expect(result.buffers.map(String)).toEqual([
+        "https://example.test/a",
+        "https://example.test/b",
+      ]);
+      result.accept();
+    };
+    await poll();
+    expect(state.conditional.size).toBe(2);
+    for (const entry of state.conditional.values()) {
+      expect(entry.body).toBeDefined();
+      expect(entry.payload).toBeDefined();
+    }
     if (none) feed.rawRetention = "none";
-    const second = await fetchEndpoint(feed, "main", upstream, { state });
-    if (second.status === "fetched") second.accept();
-    expect([...state.conditional.values()].filter((v) => v.body || v.payload)).toHaveLength(
-      none ? 0 : 2,
-    );
+    await poll();
+    const expected = none ? [null, null] : ["v1", "Wed, 01 Jan 2025 00:00:00 GMT"];
+    expect(validators).toEqual([[null, null], [null, null], expected, expected]);
+    expect(state.conditional.size).toBe(none ? 0 : 2);
+    for (const entry of state.conditional.values()) {
+      expect(entry.body).toBeDefined();
+      expect(entry.payload).toBeDefined();
+    }
   });
 }
 
