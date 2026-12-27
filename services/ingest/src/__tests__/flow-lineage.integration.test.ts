@@ -3,8 +3,12 @@ import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
-import { fuseSegmentSpeed, propagateSegmentSpeed } from "../pipeline/segment-speed.js";
-import { captureFlowAttribution } from "./helpers/flow-series.js";
+import {
+  fuseSegmentSpeed,
+  propagateSegmentSpeed,
+  writeSensorObservations,
+} from "../pipeline/segment-speed.js";
+import { captureFlowAttribution, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -139,8 +143,6 @@ it("fallback LOS follows the speed snapshot and an unknown crowd source keeps it
 });
 
 async function seedDenominators() {
-  const { siteKey, writeSiteReadings } = await import("./helpers/flow-series.js");
-  const { writeSensorObservations } = await import("../pipeline/segment-speed.js");
   for (const [id, baseline] of [
     [3, "native"],
     [4, "osm_maxspeed"],
@@ -233,7 +235,6 @@ it("GeoJSON and decoded MVT expose matching receipts and withhold restricted leg
 
 it("keeps sensor receipts immutable while the selected measurement is unchanged", async () => {
   await seedDenominators();
-  const { writeSensorObservations } = await import("../pipeline/segment-speed.js");
   const [original] =
     await sql`SELECT field_contributors FROM conditions.segment_observation WHERE segment_id='3:f'`;
   await sql`UPDATE conditions.source SET attribution='Updated metadata' WHERE id='sensor-3'`;
@@ -245,7 +246,6 @@ it("keeps sensor receipts immutable while the selected measurement is unchanged"
 
 it("preserves legacy speed values while omitting unproven propagated ratio and LOS receipts", async () => {
   await seedDenominators();
-  const { writeSensorObservations } = await import("../pipeline/segment-speed.js");
   await sql`UPDATE conditions.segment_speed SET field_sources=NULL,field_contributors=NULL,native_field_sources=NULL WHERE segment_id='1:f'`;
   await sql`INSERT INTO conditions.road_segment
     (segment_id,way_id,dir,geom,highway,ref,length_m,min_zoom,free_flow_kph,computed_at)
@@ -273,8 +273,6 @@ it("preserves legacy speed values while omitting unproven propagated ratio and L
 
 it("refreshes captured rights when the actual selected input provenance changes at the same measured value", async () => {
   await seedDenominators();
-  const { writeSensorObservations } = await import("../pipeline/segment-speed.js");
-  const { writeSiteReadings } = await import("./helpers/flow-series.js");
   await writeSiteReadings(
     sql,
     "sensor-3",
@@ -311,8 +309,6 @@ it("refreshes captured rights when the actual selected input provenance changes 
 });
 
 async function seedChildSensor() {
-  const { siteKey, writeSiteReadings } = await import("./helpers/flow-series.js");
-  const { writeSensorObservations } = await import("../pipeline/segment-speed.js");
   await sql`INSERT INTO conditions.road_segment
     (segment_id,way_id,dir,geom,highway,length_m,min_zoom,free_flow_kph,computed_at)
     VALUES ('7:f',7,'f',ST_GeomFromText('LINESTRING(5.1 52.1,5.11 52.1)',4326),'motorway',1000,5,100,${NOW})`;
@@ -418,8 +414,6 @@ it("does not invent precise lineage for a legacy raw non-sensor observation duri
 
 it("keeps an unchanged speed receipt when a LOS heartbeat or independent LOS value changes", async () => {
   await seedChildSensor();
-  const { writeSensorObservations } = await import("../pipeline/segment-speed.js");
-  const { writeSiteReadings } = await import("./helpers/flow-series.js");
   await writeSiteReadings(
     sql,
     "child-a",
@@ -468,8 +462,6 @@ it("keeps an unchanged speed receipt when a LOS heartbeat or independent LOS val
 
 it("composes a changed ratio from the preserved numerator receipt and the new denominator receipt", async () => {
   await seedChildSensor();
-  const { siteKey, writeSiteReadings } = await import("./helpers/flow-series.js");
-  const { writeSensorObservations } = await import("../pipeline/segment-speed.js");
   const [before] =
     await sql`SELECT field_contributors FROM conditions.segment_observation WHERE segment_id='7:f'`;
   await writeSiteReadings(

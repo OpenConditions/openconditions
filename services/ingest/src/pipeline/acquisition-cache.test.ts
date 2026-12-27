@@ -1,4 +1,4 @@
-import { appendFile, mkdtemp, open, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFetchState } from "@openconditions/ingest-framework";
@@ -34,13 +34,6 @@ test("refuses a cache that grows after its size check", async () => {
   const path = join(dir, "cache");
   try {
     await saveAcquisitionCache(path, "config", createRoleState(), createFetchState());
-    const file = await open(path, "r");
-    try {
-      expect(typeof (await file.stat({ bigint: true })).size).toBe("bigint");
-      expect(typeof (await file.stat()).size).toBe("number");
-    } finally {
-      await file.close();
-    }
     race.afterStat = () => appendFile(path, Buffer.from([0]));
     expect(await loadAcquisitionCache(path, "config")).toBeUndefined();
   } finally {

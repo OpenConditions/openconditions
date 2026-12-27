@@ -18,8 +18,7 @@ export interface BuildSegmentsResult {
  * directed INSERT, wrapped in one transaction so a region is never left
  * half-rebuilt. `ON CONFLICT (segment_id) DO UPDATE` keeps `segment_id`
  * stable across rebuilds — required for a border way that gets rebuilt from
- * an overlapping region, and so a downstream OpenLR encoder can re-encode
- * only the rows whose geometry actually changed.
+ * an overlapping region.
  */
 async function buildRegion(sql: Sql, region: string, now: () => string): Promise<number> {
   return sql.begin(async (tx) => {

@@ -42,7 +42,6 @@ afterAll(async () => {
 
 afterEach(async () => {
   await sql`DELETE FROM conditions.osm_road`;
-  delete process.env["SEGMENT_REGIONS"];
 });
 
 describe("importOsmRoads", () => {
@@ -135,9 +134,10 @@ describe("importOsmRoads", () => {
     oneway: false,
   });
   const staticSource = (ways: ReturnType<typeof way>[]) => ({ fetchRegion: async () => ways });
-  const seedNl = (ids: number[]) =>
+  const seedNl = (ids: number[], force = false) =>
     importOsmRoads(sql, {
       source: staticSource(ids.map(way)),
+      force,
       now: () => new Date().toISOString(),
       regions: [nlRegion],
     });
@@ -146,11 +146,7 @@ describe("importOsmRoads", () => {
     await seedNl([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 
     // 4 new ways < 0.9 × 10 → undercoverage guard trips; region "fails", spine kept.
-    const { imported } = await importOsmRoads(sql, {
-      source: staticSource([101, 102, 103, 104].map(way)),
-      now: () => new Date().toISOString(),
-      regions: [nlRegion],
-    });
+    const { imported } = await seedNl([101, 102, 103, 104]);
     expect(imported).toBe(0);
     const rows = await sql<
       { way_id: string }[]
@@ -161,12 +157,7 @@ describe("importOsmRoads", () => {
 
   it("swaps below the threshold when force is set", async () => {
     await seedNl([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    const { imported } = await importOsmRoads(sql, {
-      source: staticSource([101, 102, 103, 104].map(way)),
-      now: () => new Date().toISOString(),
-      regions: [nlRegion],
-      force: true,
-    });
+    const { imported } = await seedNl([101, 102, 103, 104], true);
     expect(imported).toBe(4);
     const rows = await sql<
       { way_id: string }[]
@@ -175,11 +166,7 @@ describe("importOsmRoads", () => {
   }, 30_000);
 
   it("imports normally on first load (no previous spine to guard)", async () => {
-    const { imported } = await importOsmRoads(sql, {
-      source: staticSource([1, 2, 3].map(way)),
-      now: () => new Date().toISOString(),
-      regions: [nlRegion],
-    });
+    const { imported } = await seedNl([1, 2, 3]);
     expect(imported).toBe(3);
     const [countRow] = await sql<
       { count: string }[]

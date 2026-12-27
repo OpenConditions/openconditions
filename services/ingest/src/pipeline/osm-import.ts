@@ -10,6 +10,7 @@ import {
 } from "@openconditions/ingest-framework";
 import { type OsmWay, parseOverpassWays } from "@openconditions/roads";
 import type postgres from "postgres";
+import { chunk } from "./chunk.js";
 import { loadHighwayClasses, overpassHighwayRegex } from "./highway-classes.js";
 import { pbfToWays } from "./osmium.js";
 
@@ -220,13 +221,8 @@ export interface PbfExtractSourceDeps {
  * guard is the backstop. Each URL's temp dir is removed in a `finally`.
  */
 export function pbfExtractSource(deps: PbfExtractSourceDeps = {}): OsmWaySource {
-  const download =
-    deps.download ??
-    (async (url: string) => {
-      const dl = await downloadLargeArtifact(url);
-      return { path: dl.path, dir: dl.dir };
-    });
-  const extract = deps.extract ?? ((path, bbox, workDir) => pbfToWays(path, bbox, workDir));
+  const download = deps.download ?? downloadLargeArtifact;
+  const extract = deps.extract;
 
   return {
     async fetchRegion(region: OsmRegion): Promise<OsmWay[]> {
@@ -239,7 +235,7 @@ export function pbfExtractSource(deps: PbfExtractSourceDeps = {}): OsmWaySource 
         const dl = await download(url);
         try {
           const extracted =
-            deps.extract != null
+            extract !== undefined
               ? await extract(dl.path, region.bbox, dl.dir)
               : await pbfToWays(dl.path, region.bbox, dl.dir, {
                   highwayClasses: region.highwayClasses,
@@ -289,12 +285,6 @@ const CHUNK_SIZE = 1000;
 
 // biome-ignore lint/suspicious/noExplicitAny: the driver's JSONB parameter type is intentionally open
 type AnyJson = any;
-
-function chunk<T>(arr: T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
-  return out;
-}
 
 interface OsmRoadRow {
   way_id: number;

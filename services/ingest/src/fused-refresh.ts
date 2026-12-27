@@ -1,15 +1,11 @@
 import type { OutdatedRefreshCounts, OutdatedRefreshOptions } from "@openconditions/storage";
+import { listedSources, startBootJob } from "./boot-job.js";
 import type { BackgroundJob } from "./shutdown.js";
 
 /** The refresh the boot runs, given its stop signal and progress callbacks. */
 export type OutdatedRefresh = (
   opts: Pick<OutdatedRefreshOptions, "signal" | "onStart" | "onBatch">,
 ) => Promise<OutdatedRefreshCounts>;
-
-/** How often, at most, progress is logged. */
-const PROGRESS_EVERY_MS = 30_000;
-/** How many outdated source ids the start line names before counting the rest. */
-const LISTED_SOURCES = 10;
 
 /**
  * Runs the boot's refresh of outdated fusions (`refreshOutdatedFusions`) in
@@ -25,48 +21,28 @@ export function startFusedRefresh(
   refresh: OutdatedRefresh,
   log: Pick<Console, "info" | "error"> = console,
 ): BackgroundJob {
-  const stop = new AbortController();
-  const started = Date.now();
-  let logged = 0;
-  const done = refresh({
-    signal: stop.signal,
-    onStart: ({ sources, total }) => {
-      if (total === 0) return;
-      const listed = sources.slice(0, LISTED_SOURCES);
-      const more = sources.length - listed.length;
-      log.info(
-        `[ingest] fusions outdated for ${sources.length} source(s) ` +
-          `(${[...listed, ...(more > 0 ? [`+${more} more`] : [])].join(", ")}): ` +
-          `refreshing ${total} canonical feature(s)`,
-      );
-    },
-    onBatch: ({ done, total }) => {
-      if (Date.now() - logged < PROGRESS_EVERY_MS) return;
-      logged = Date.now();
-      log.info(`[ingest] fusion refresh: ${done}/${total} canonical features`);
-    },
-  }).then(
-    (c) => {
-      if (c.total === 0) return;
-      const outcome = c.settled.length < c.sources.length ? "stopped" : "done";
-      log.info(
-        `[ingest] fusion refresh ${outcome} in ${Math.round((Date.now() - started) / 1000)}s: ` +
-          `${c.features}/${c.total} canonical features, ${c.written} written, ` +
-          `${c.unchanged} unchanged, ${c.deleted} deleted; ` +
-          `${c.settled.length}/${c.sources.length} source(s) settled`,
-      );
-    },
-    (err: unknown) => {
-      // Once stopped, a batch fails only because shutdown closed the database under it.
-      if (stop.signal.aborted) {
+  return startBootJob("fusion refresh", log, async ({ signal, progress, elapsed }) => {
+    const c = await refresh({
+      signal,
+      onStart: ({ sources, total }) => {
+        if (total === 0) return;
         log.info(
-          "[ingest] fusion refresh stopped at shutdown; the next boot resumes it:",
-          (err as Error)?.message ?? err,
+          `[ingest] fusions outdated for ${sources.length} source(s) ` +
+            `(${listedSources(sources)}): ` +
+            `refreshing ${total} canonical feature(s)`,
         );
-        return;
-      }
-      log.error("[ingest] fusion refresh failed; the next boot resumes it:", err);
-    },
-  );
-  return { stop: () => stop.abort(), done };
+      },
+      onBatch: ({ done, total }) => {
+        progress(`${done}/${total} canonical features`);
+      },
+    });
+    if (c.total === 0) return;
+    const outcome = c.settled.length < c.sources.length ? "stopped" : "done";
+    log.info(
+      `[ingest] fusion refresh ${outcome} in ${elapsed()}s: ` +
+        `${c.features}/${c.total} canonical features, ${c.written} written, ` +
+        `${c.unchanged} unchanged, ${c.deleted} deleted; ` +
+        `${c.settled.length}/${c.sources.length} source(s) settled`,
+    );
+  });
 }

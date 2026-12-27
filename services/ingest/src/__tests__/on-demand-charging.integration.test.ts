@@ -3,20 +3,15 @@ import { join } from "node:path";
 import { type ChargingCatalogFeed, chargingDomain } from "@openconditions/charging";
 import type { ImpersonationClient } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
-import {
-  ensureObservationPartitions,
-  retentionClasses,
-  syncSources,
-  writeSnapshot,
-} from "@openconditions/storage";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
-import Fastify, { type FastifyInstance } from "fastify";
-import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { writeSnapshot } from "@openconditions/storage";
+import Fastify from "fastify";
+import { describe, expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
+import { canonicalOf, north } from "./helpers/canonical.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { fakeLookup } from "./helpers/on-demand.js";
+import { getFeatures, useOnDemandApi } from "./helpers/on-demand-api.js";
 
 /**
  * OpenStreetMap's and Open Charge Map's charging stations read through on
@@ -50,9 +45,6 @@ const ocpdb = repoFeed("de-bw-mobidata-charging");
 /** NDW's OCPI locations. */
 const ndw = repoFeed("nl-ndw-charging");
 
-let db: TestDatabase;
-let sql: postgres.Sql;
-let app: FastifyInstance;
 const asked: { url: string; method: string; body: string }[] = [];
 
 /** Overpass, answering every cell from the fixture. */
@@ -67,45 +59,15 @@ const upstream = (async (input: string | URL | Request, init?: RequestInit) => {
   });
 }) as typeof fetch;
 
-beforeAll(async () => {
-  db = await createTestDatabase();
-  sql = db.sql;
-  await ensureObservationPartitions(sql, {
-    classes: retentionClasses(productionRegistry()),
-    now: NOW,
-  });
-  await syncSources(sql, [{ ...osmCharging }, { ...ocmCharging }, { ...ocpdb }, { ...ndw }]);
-  app = Fastify();
-  registerScope(app, TOKEN);
-  registerApiRoutes(app, sql, {
-    registry: productionRegistry(),
-    now: () => NOW,
-    onDemand: {
-      catalog: { feeds: [osmCharging] },
-      fetch: upstream,
-      lookup: fakeLookup,
-      deadlineMs: 10_000,
-      instanceId: "test.local",
-      env: {},
-    },
-  });
-  await app.ready();
-}, 120_000);
-
-afterAll(async () => {
-  await app?.close();
-  await db?.close();
-}, 30_000);
-
-const read = async (operator: boolean) => {
-  const res = await app.inject({
-    method: "GET",
-    url: READ,
-    ...(operator ? { headers: { authorization: `Bearer ${TOKEN}` } } : {}),
-  });
-  expect(res.statusCode, res.body).toBe(200);
-  return res.json() as Rec & { records: Rec[]; coverage?: Rec };
-};
+const api = useOnDemandApi({
+  now: NOW,
+  token: TOKEN,
+  fetch: upstream,
+  feeds: [osmCharging],
+  stored: [ocmCharging, ocpdb, ndw],
+  env: {},
+});
+const read = (operator: boolean) => api.get(READ, operator);
 
 const wctx = {
   registry: productionRegistry(),
@@ -114,19 +76,6 @@ const wctx = {
   complete: true,
 };
 const ctx = { fetchedAt: NOW.toISOString(), cadenceSec: 300, reference: {} };
-
-const canonicalOf = async (featureId: string) => {
-  const [row] = await sql<{ canonical_feature_id: string; member_ids: string[] }[]>`
-    SELECT canonical_feature_id, member_ids
-      FROM conditions.feature_canonical WHERE ${featureId} = ANY(member_ids)`;
-  return row!;
-};
-
-/** `[lon, lat]` moved north by `metres`. */
-const north = ([lon, lat]: number[], metres: number): [number, number] => [
-  lon!,
-  lat! + metres / 111_320,
-];
 
 const pointOf = (feature: Rec) =>
   (feature["location"] as { geometry: { coordinates: number[] } }).geometry.coordinates;
@@ -168,7 +117,7 @@ describe("on-demand charging", () => {
       (f) => f["id"] === "oc:feature:de-bw-mobidata-charging:308744",
     )!;
     const written = await writeSnapshot(
-      sql,
+      api.sql,
       "de-bw-mobidata-charging",
       { features: parsed.features, observations: parsed.observations },
       wctx,
@@ -194,13 +143,13 @@ describe("on-demand charging", () => {
       ctx,
     );
     const osmWritten = await writeSnapshot(
-      sql,
+      api.sql,
       "osm-charging",
       { features: osm.features },
       { ...wctx, complete: false },
     );
     expect(osmWritten.rejected).toEqual([]);
-    expect((await canonicalOf(wangen["id"] as string)).member_ids.sort()).toEqual([
+    expect((await canonicalOf(api.sql, wangen["id"] as string)).member_ids.sort()).toEqual([
       "oc:feature:de-bw-mobidata-charging:308744",
       "oc:feature:osm-charging:node/99",
     ]);
@@ -226,14 +175,14 @@ describe("on-demand charging", () => {
     );
     expect(ndwParsed.features).toHaveLength(2);
     const ndwWritten = await writeSnapshot(
-      sql,
+      api.sql,
       "nl-ndw-charging",
       { features: ndwParsed.features, observations: ndwParsed.observations },
       wctx,
     );
     expect(ndwWritten.rejected).toEqual([]);
-    const first = await canonicalOf(`oc:feature:nl-ndw-charging:NL*QWC*${qwc["id"]}`);
-    const second = await canonicalOf("oc:feature:nl-ndw-charging:NL*QWC*qwc-neighbour");
+    const first = await canonicalOf(api.sql, `oc:feature:nl-ndw-charging:NL*QWC*${qwc["id"]}`);
+    const second = await canonicalOf(api.sql, "oc:feature:nl-ndw-charging:NL*QWC*qwc-neighbour");
     expect(first.member_ids).toHaveLength(1);
     expect(second.canonical_feature_id).not.toBe(first.canonical_feature_id);
   });
@@ -254,7 +203,7 @@ describe("on-demand charging", () => {
     const plain: string[] = [];
     const ocmApp = Fastify();
     registerScope(ocmApp, TOKEN);
-    registerApiRoutes(ocmApp, sql, {
+    registerApiRoutes(ocmApp, api.sql, {
       registry: productionRegistry(),
       now: () => NOW,
       onDemand: {
@@ -273,16 +222,13 @@ describe("on-demand charging", () => {
     await ocmApp.ready();
     try {
       // Around Rue de Neudorf, Scheidhof: the 0.25° cell 6.0–6.25 E, 49.5–49.75 N.
-      const readLuxembourg = async (operator: boolean) => {
-        const res = await ocmApp.inject({
-          method: "GET",
-          url: "/features?bbox=6.18,49.61,6.20,49.63&kind=charging_site&canonical=1",
-          ...(operator ? { headers: { authorization: `Bearer ${TOKEN}` } } : {}),
-        });
-        expect(res.statusCode, res.body).toBe(200);
-        return res.json() as Rec & { records: Rec[]; coverage?: Rec };
-      };
-
+      const readLuxembourg = (operator: boolean) =>
+        getFeatures(
+          ocmApp,
+          TOKEN,
+          "/features?bbox=6.18,49.61,6.20,49.63&kind=charging_site&canonical=1",
+          operator,
+        );
       const body = await readLuxembourg(true);
       expect(body.coverage).toEqual({
         partial: false,

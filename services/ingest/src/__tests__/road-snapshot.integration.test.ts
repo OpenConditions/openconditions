@@ -1,11 +1,18 @@
-import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import type { LookupFn } from "@openconditions/ingest-framework";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { runSource } from "../pipeline/run.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
+import { useTestSql } from "./helpers/integration-sql.js";
+import {
+  EMPTY,
+  ndwRestrictionsXml,
+  ROADWORKS,
+  roadworks,
+  serve,
+  V2,
+} from "./helpers/road-restriction-fixtures.js";
 
 /**
  * Complete-snapshot acceptance against a real disposable PostGIS. The point of
@@ -14,16 +21,9 @@ import { repoFeed, testFeed } from "./helpers/catalog.js";
  * situation.
  */
 
-const FIXTURE_URL = new URL(
-  "../../../../packages/roads/src/__tests__/fixtures/digitraffic/v2-restrictions.json",
-  import.meta.url,
-);
-
-const V2_BASE = "https://tie.digitraffic.fi/api/traffic-message/v2";
-const ROADWORKS = `${V2_BASE}/roadworks`;
-const ANNOUNCEMENTS = `${V2_BASE}/traffic-announcements`;
-const WEIGHTS = `${V2_BASE}/weight-restrictions`;
-const EXEMPTED = `${V2_BASE}/exempted-transports`;
+const ANNOUNCEMENTS = `${V2}/traffic-announcements`;
+const WEIGHTS = `${V2}/weight-restrictions`;
+const EXEMPTED = `${V2}/exempted-transports`;
 
 /**
  * A local Finland descriptor, so this suite proves the acceptance behaviour
@@ -51,38 +51,11 @@ const feed = testFeed({
 
 const fakeLookup: LookupFn = async () => [{ address: "93.184.216.34", family: 4 }];
 
-const EMPTY = { type: "FeatureCollection", features: [] };
-
-function roadworks(): { type: string; features: Array<Record<string, unknown>> } {
-  return JSON.parse(readFileSync(FIXTURE_URL, "utf8")) as {
-    type: string;
-    features: Array<Record<string, unknown>>;
-  };
-}
-
-/** Serve each configured partition by URL; only roadworks carries records. */
-function serve(payloadForRoadworks: unknown): typeof fetch {
-  return (async (input: string | URL | Request) => {
-    const url = String(typeof input === "object" && "url" in input ? input.url : input);
-    const body = url.startsWith(ROADWORKS) ? payloadForRoadworks : EMPTY;
-    return new Response(JSON.stringify(body), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
-  }) as unknown as typeof fetch;
-}
-
-let db: TestDatabase;
 let sql: postgres.Sql;
 
-beforeAll(async () => {
-  db = await createTestDatabase();
-  sql = db.sql;
-}, 120_000);
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+useTestSql((client) => {
+  sql = client;
+});
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.record_binding, conditions.record_segment,
@@ -128,7 +101,7 @@ async function expectFreshness(source: string, checked: string, deadline: string
   });
 }
 
-async function seed(now: string): Promise<void> {
+async function seed(now: string) {
   const result = await runSource(feed, {
     sql,
     fetch: serve(roadworks()),
@@ -136,17 +109,12 @@ async function seed(now: string): Promise<void> {
     now: () => now,
   });
   expect(result.error).toBeUndefined();
+  return result;
 }
 
 describe("complete road snapshot acceptance", () => {
   it("publishes every accepted record with its restriction facts", async () => {
-    const result = await runSource(feed, {
-      sql,
-      fetch: serve(roadworks()),
-      lookup: fakeLookup,
-      now: () => "2026-09-12T07:14:00.000Z",
-    });
-    expect(result.error).toBeUndefined();
+    const result = await seed("2026-09-12T07:14:00.000Z");
     expect(result.snapshot).toMatchObject({
       inputCount: 5,
       uniqueCount: 5,
@@ -436,13 +404,7 @@ describe("complete road snapshot acceptance", () => {
  */
 describe("complete road snapshot acceptance — NDW", () => {
   const NDW = "nl-ndw-events";
-  const ndwXml = readFileSync(
-    new URL(
-      "../../../../packages/roads/src/__tests__/fixtures/ndw/restrictions-v3.xml",
-      import.meta.url,
-    ),
-    "utf8",
-  );
+  const ndwXml = ndwRestrictionsXml();
   // The catalogue's NDW descriptor: its id is what the DATEX restriction
   // contract is verified for.
   const ndwFeed = repoFeed(NDW);
@@ -462,7 +424,7 @@ describe("complete road snapshot acceptance — NDW", () => {
 
   const ndwId = (local: string) => `oc:situation:${NDW}:${local}`;
 
-  async function seedNdw(now: string): Promise<void> {
+  async function seedNdw(now: string) {
     const result = await runSource(ndwFeed, {
       sql,
       fetch: serveXml(ndwXml),
@@ -470,6 +432,7 @@ describe("complete road snapshot acceptance — NDW", () => {
       now: () => now,
     });
     expect(result.error).toBeUndefined();
+    return result;
   }
 
   beforeEach(async () => {
@@ -477,13 +440,7 @@ describe("complete road snapshot acceptance — NDW", () => {
   });
 
   it("accepts every record of the reviewed capture and keeps the height condition", async () => {
-    const result = await runSource(ndwFeed, {
-      sql,
-      fetch: serveXml(ndwXml),
-      lookup: fakeLookup,
-      now: () => "2026-09-12T07:14:00.000Z",
-    });
-    expect(result.error).toBeUndefined();
+    const result = await seedNdw("2026-09-12T07:14:00.000Z");
     expect(result.snapshot).toMatchObject({
       inputCount: 6,
       uniqueCount: 6,
@@ -657,19 +614,13 @@ describe("complete road snapshot acceptance — NDW", () => {
   }, 120_000);
 
   it("lets a healthy source publish while NDW fails", async () => {
-    const healthy = await runSource(feed, {
-      sql,
-      fetch: serve(roadworks()),
-      lookup: fakeLookup,
-      now: () => "2026-09-12T07:14:00.000Z",
-    });
+    await seed("2026-09-12T07:14:00.000Z");
     const broken = await runSource(ndwFeed, {
       sql,
       fetch: serveXml("<mc:messageContainer>"),
       lookup: fakeLookup,
       now: () => "2026-09-12T07:14:00.000Z",
     });
-    expect(healthy.error).toBeUndefined();
     expect(broken.error).toBeDefined();
     expect(await idsAndHashes()).toHaveLength(5);
     expect(await ndwRows()).toHaveLength(0);

@@ -1,6 +1,5 @@
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   closeAbandonedPollAttempts,
   openPollAttempt,
@@ -8,18 +7,16 @@ import {
   readSourceOperationalStatus,
   upsertSourceStatus,
 } from "../pipeline/source-status.js";
+import { useTestSql } from "./helpers/integration-sql.js";
 
-let db: TestDatabase;
 let sql: postgres.Sql;
 
-beforeAll(async () => {
-  db = await createTestDatabase({ pool: { max: 3 } });
-  sql = db.sql;
-});
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+useTestSql(
+  (client) => {
+    sql = client;
+  },
+  { max: 3 },
+);
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.source_poll_attempt, conditions.source_status`;

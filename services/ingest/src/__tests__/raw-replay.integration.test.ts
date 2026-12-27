@@ -2,14 +2,14 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { LookupFn } from "@openconditions/ingest-framework";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { runRawCommand } from "../ops/raw.js";
 import { replayRaw } from "../ops/raw-replay.js";
 import { runSource } from "../pipeline/run.js";
 import { createRawArchive } from "../raw/archive.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { useTestSql } from "./helpers/integration-sql.js";
 
 const NDW = readFileSync(
   path.resolve(
@@ -28,18 +28,12 @@ async function live(): Promise<number> {
   return row?.n ?? 0;
 }
 
-let db: TestDatabase;
 let sql: postgres.Sql;
 let dir: string;
 
-beforeAll(async () => {
-  db = await createTestDatabase();
-  sql = db.sql;
-}, 120_000);
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+useTestSql((client) => {
+  sql = client;
+});
 
 beforeEach(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "oc-replay-"));

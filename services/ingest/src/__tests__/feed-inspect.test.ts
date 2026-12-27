@@ -60,7 +60,7 @@ describe("offline feed inspection", () => {
     expect(report.exports.geojson.features).toHaveLength(2);
   });
 
-  it("shows vehicle restriction evidence that XML publishers refuse without losing the canonical location", () => {
+  it("reports Finnish weight restriction diagnostics for each withholding publisher and retains the canonical location", () => {
     const bytes = readFileSync(
       new URL(
         "../../../../packages/roads/src/__tests__/fixtures/digitraffic/weight-restriction.json",
@@ -76,6 +76,19 @@ describe("offline feed inspection", () => {
     });
     expect(report.exports.geojson.features[0]!.geometry).not.toBeNull();
     expect(report.records[0]!.effectStates).not.toBeNull();
+    for (const format of ["traff", "cifs", "datex"] as const) {
+      expect(report.records[0]!.projection[format].diagnostics).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: "vehicle_specific_effect",
+            scope: "situation",
+            disposition: "withheld",
+            path: expect.stringMatching(/^\/effects\/\d+\//),
+            effectId: expect.any(String),
+          }),
+        ]),
+      );
+    }
   });
 
   it("keeps DATEX snapshot accounting and the source record identity alongside exports", () => {
@@ -147,31 +160,6 @@ it("exposes publisher loss paths alongside actual outputs, including successful 
       }),
     ]),
   );
-  const weights = inspectFeed(
-    repoFeed("fi-digitraffic-events"),
-    [
-      readFileSync(
-        new URL(
-          "../../../../packages/roads/src/__tests__/fixtures/digitraffic/weight-restriction.json",
-          import.meta.url,
-        ),
-      ),
-    ],
-    at,
-  );
-  for (const format of ["traff", "cifs", "datex"] as const) {
-    expect(weights.records[0]!.projection[format].diagnostics).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          code: "vehicle_specific_effect",
-          scope: "situation",
-          disposition: "withheld",
-          path: expect.stringMatching(/^\/effects\/\d+\//),
-          effectId: expect.any(String),
-        }),
-      ]),
-    );
-  }
 });
 
 it("does not run XML diagnostics on records blocked before projection", () => {

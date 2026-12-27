@@ -4,19 +4,11 @@ import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { takeCellTokens } from "../on-demand/limits.js";
 import { readThrough } from "../on-demand/read-through.js";
-import { fakeLookup, onDemandFeed, registry, START, upstream } from "./helpers/on-demand.js";
+import { onDemandFeed, readThroughDeps, registry, START, upstream } from "./helpers/on-demand.js";
 
 vi.mock("../domains.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../domains.js")>();
-  const { testDomain: domain } = await import("./helpers/on-demand.js");
-  const isTest = (feed: { domain: string }) => feed.domain === "fuel";
-  return {
-    ...original,
-    domainOf: (feed: Parameters<typeof original.domainOf>[0]) =>
-      isTest(feed) ? domain : original.domainOf(feed),
-    formatOf: (feed: Parameters<typeof original.formatOf>[0]) =>
-      isTest(feed) ? domain.formats[feed.format]! : original.formatOf(feed),
-  };
+  const { mockOnDemandDomain } = await import("./helpers/on-demand.js");
+  return mockOnDemandDomain(importOriginal);
 });
 
 let db: TestDatabase;
@@ -47,14 +39,7 @@ describe("on-demand request limits", () => {
         sql,
         { feeds: [feed] },
         { bbox: THREE_CELLS, class: "feature", kinds: ["fuel_station"], scope: "public" },
-        {
-          fetch: up.fetch,
-          now: () => clock.now,
-          deadlineMs: 5000,
-          registry,
-          instanceId: "test.local",
-          lookup: fakeLookup,
-        },
+        readThroughDeps(up.fetch, 5000, { now: () => clock.now }),
       );
     const fetchedCells = async () =>
       (
@@ -114,14 +99,7 @@ describe("on-demand request limits", () => {
       sql,
       { feeds: [feed] },
       { bbox: THREE_CELLS, class: "feature", kinds: ["fuel_station"], scope: "public" },
-      {
-        fetch: up.fetch,
-        now: () => START,
-        deadlineMs: 5000,
-        registry,
-        instanceId: "test.local",
-        lookup: fakeLookup,
-      },
+      readThroughDeps(up.fetch, 5000),
     );
     // Three requests a minute: the first cell's two, and none left for a second cell.
     expect(coverage).toEqual({
@@ -170,15 +148,7 @@ describe("on-demand request limits", () => {
         sql,
         { feeds: [feed] },
         { bbox: [8, 49, 8.1, 49.1], class: "feature", domain: "fuel", scope: "public" },
-        {
-          fetch: up.fetch,
-          now: () => START,
-          deadlineMs: 5000,
-          registry,
-          instanceId: "test.local",
-          lookup: fakeLookup,
-          env,
-        },
+        readThroughDeps(up.fetch, 5000, { env }),
       );
     // Listed with its reason, yet no gap: waiting or zooming in never helps it.
     expect(await read({})).toEqual({
@@ -195,15 +165,7 @@ describe("on-demand request limits", () => {
         sql,
         { feeds: [feed, limitedFeed] },
         { bbox: THREE_CELLS, class: "feature", domain: "fuel", scope: "public" },
-        {
-          fetch: limitedUp.fetch,
-          now: () => START,
-          deadlineMs: 5000,
-          registry,
-          instanceId: "test.local",
-          lookup: fakeLookup,
-          env: {},
-        },
+        readThroughDeps(limitedUp.fetch, 5000, { env: {} }),
       ),
     ).toEqual({
       partial: true,

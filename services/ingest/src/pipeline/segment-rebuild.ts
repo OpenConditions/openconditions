@@ -57,11 +57,10 @@ export interface RunSegmentRebuildResult {
  * each stage depends on the previous one's output (segments need fresh
  * `osm_road`, OpenLR needs fresh segments, sensor matching needs both segments
  * and their geometry, and the rebind needs the finished spine because segment
- * ids move when the underlying ways change). Every stage runs in its own
- * try/catch so one stage's failure
- * (Overpass down, an encode/match query error) never blocks the later stages
- * from running against whatever data already exists — it just contributes 0
- * to that stage's count instead of aborting the whole rebuild.
+ * ids move when the underlying ways change). A complete import gates the
+ * build. Encoding and matching can still run independently on retained data.
+ * Activation requires a completed build and successful matching. Only an
+ * active graph can be rebound.
  */
 export async function runSegmentRebuild(
   sql: Sql,

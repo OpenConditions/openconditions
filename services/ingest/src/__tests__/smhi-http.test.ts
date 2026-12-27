@@ -26,7 +26,6 @@ test("receipt-time cache deadlines account for Date, Age, response delay and 304
   now += 498000;
   await request("https://example.com/data");
   expect(calls).toBe(2);
-  // Date is now older than max-age; a 304 cannot reset the source clock or create a new 600s lease.
   expect(policy.ready(["https://example.com/data"], now + 100000)).toBe(true);
 });
 

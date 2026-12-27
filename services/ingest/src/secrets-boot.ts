@@ -1,6 +1,5 @@
 import {
   assertStoredSecretsOpen,
-  type CredentialEnv,
   INSTANCE_KEY_SECRETS,
   ISSUER_KEY_SECRETS,
   type SecretsKey,
@@ -10,13 +9,8 @@ import {
 import type postgres from "postgres";
 import { assertGrantsOpen } from "./oauth-grants.js";
 
-/**
- * The secrets key, read before the migrations so a missing or malformed key
- * stops the start before anything touches the database.
- */
-export function readIngestSecretsKey(env: CredentialEnv): SecretsKey {
-  return secretsKeyFromEnv(env);
-}
+// Read and validate the key before migrations touch the database.
+export { secretsKeyFromEnv as readIngestSecretsKey };
 
 /**
  * After the migrations: opens every stored OAuth2 grant, issuer key and

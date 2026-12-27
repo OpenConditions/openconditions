@@ -13,7 +13,7 @@ import {
 } from "../pipeline/segment-speed.js";
 import { registerPublishRoutes } from "../publish-routes.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
-import { siteKey, writeSiteReadings } from "./helpers/flow-series.js";
+import { type SiteReading, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
 import { mvtProperties } from "./helpers/mvt-properties.js";
 
 let db: TestDatabase;
@@ -49,6 +49,24 @@ afterAll(async () => {
   await db?.close();
 });
 
+async function seedSpeed(site: string, upstream: SiteReading["upstream"]) {
+  await writeSiteReadings(
+    sql,
+    "native",
+    [
+      {
+        site,
+        speed: 40,
+        at: NOW,
+        geometry: { type: "Point", coordinates: [5.1, 52.1] },
+        upstream,
+      },
+    ],
+    NOW,
+  );
+  await sql`INSERT INTO conditions.sensor_segment(subject_key,segment_id,fraction,offset_m,matched_at) VALUES (${siteKey("native", site)},'1:f',0.5,0,${NOW})`;
+}
+
 async function expectPublicSpeedWithheld(app: ReturnType<typeof Fastify>) {
   const geo = await app.inject("/segments.geojson?bbox=5,52,5.2,52.2");
   expect(geo.statusCode).toBe(200);
@@ -64,21 +82,7 @@ async function expectPublicSpeedWithheld(app: ReturnType<typeof Fastify>) {
 }
 
 it("withholds captured restricted upstream speed and its propagated estimate from every public flow surface", async () => {
-  await writeSiteReadings(
-    sql,
-    "native",
-    [
-      {
-        site: "a",
-        speed: 40,
-        at: NOW,
-        geometry: { type: "Point", coordinates: [5.1, 52.1] },
-        upstream: [{ publisher: "Restricted authority", license: "ODbL-1.0" }],
-      },
-    ],
-    NOW,
-  );
-  await sql`INSERT INTO conditions.sensor_segment(subject_key,segment_id,fraction,offset_m,matched_at) VALUES (${siteKey("native", "a")},'1:f',0.5,0,${NOW})`;
+  await seedSpeed("a", [{ publisher: "Restricted authority", license: "ODbL-1.0" }]);
   await writeSensorObservations(sql, () => NOW);
   await fuseSegmentSpeed(sql, () => NOW);
   await propagateSegmentSpeed(sql, () => NOW);
@@ -104,24 +108,10 @@ it("withholds captured restricted upstream speed and its propagated estimate fro
 });
 
 it("uses exact acquired permission IDs and reevaluates the current classifier without catalogue credit inference", async () => {
-  await writeSiteReadings(
-    sql,
-    "native",
-    [
-      {
-        site: "a",
-        speed: 40,
-        at: NOW,
-        geometry: { type: "Point", coordinates: [5.1, 52.1] },
-        upstream: [
-          { publisher: "Authority", license: "CC-BY-4.0" },
-          { publisher: "Relay without independent terms" },
-        ],
-      },
-    ],
-    NOW,
-  );
-  await sql`INSERT INTO conditions.sensor_segment(subject_key,segment_id,fraction,offset_m,matched_at) VALUES (${siteKey("native", "a")},'1:f',0.5,0,${NOW})`;
+  await seedSpeed("a", [
+    { publisher: "Authority", license: "CC-BY-4.0" },
+    { publisher: "Relay without independent terms" },
+  ]);
   // Later template metadata is not evidence for the acquired measurement.
   await sql`UPDATE conditions.observation_latest SET template=jsonb_set(template,'{provenance,upstream}','[{"publisher":"Later metadata","license":"ODbL-1.0"}]'::jsonb)`;
   await writeSensorObservations(sql, () => NOW);
@@ -159,22 +149,8 @@ it("fails closed for missing receipts and unknown captured upstream licences", a
   for (const [site, license] of [
     ["a", "LicenseRef-Unknown-Upstream"],
     ["b", "CC0-1.0"],
-  ]) {
-    await writeSiteReadings(
-      sql,
-      "native",
-      [
-        {
-          site: site!,
-          speed: 40,
-          at: NOW,
-          geometry: { type: "Point", coordinates: [5.1, 52.1] },
-          upstream: [{ publisher: "Authority", license: license! }],
-        },
-      ],
-      NOW,
-    );
-    await sql`INSERT INTO conditions.sensor_segment(subject_key,segment_id,fraction,offset_m,matched_at) VALUES (${siteKey("native", site!)},'1:f',0.5,0,${NOW})`;
+  ] as const) {
+    await seedSpeed(site, [{ publisher: "Authority", license }]);
   }
   await sql`UPDATE conditions.observation_latest SET contributor_receipt_id=NULL WHERE subject_key=${siteKey("native", "b")}`;
   await writeSensorObservations(sql, () => NOW);

@@ -1,16 +1,14 @@
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { matchSensors } from "../pipeline/sensor-match.js";
 import {
   type SiteReading,
-  seedFlowSource,
   siteKey,
   writeSiteFeature,
   writeSiteReadings,
 } from "./helpers/flow-series.js";
+import { useTestSql } from "./helpers/integration-sql.js";
 
-let db: TestDatabase;
 let sql: postgres.Sql;
 
 const NOW = "2026-01-01T00:00:00.000Z";
@@ -31,20 +29,17 @@ const at = NOW;
 
 /** A site's speed reading at `geometry`, as a flow poll writes it. */
 async function seedSite(site: string, geometry: SiteReading["geometry"], source = SRC) {
-  await seedFlowSource(sql, source);
   await writeSiteReadings(sql, source, [{ site, geometry, at, speed: 80 }], NOW);
 }
 
 const point = (lon: number, lat: number) => ({ type: "Point" as const, coordinates: [lon, lat] });
 
-beforeAll(async () => {
-  db = await createTestDatabase({ pool: { max: 3 } });
-  sql = db.sql;
-});
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+useTestSql(
+  (client) => {
+    sql = client;
+  },
+  { max: 3 },
+);
 
 describe("matchSensors", () => {
   it("snaps a nearby site to its segment, rejects a far one, and matches line sites via the first line's midpoint", async () => {
@@ -140,7 +135,6 @@ describe("matchSensors", () => {
 
   it("snaps a site that states only a level of service", async () => {
     await seedSegment("333:f", 333, "LINESTRING(7.0 52.0, 7.1 52.0)");
-    await seedFlowSource(sql, SRC);
     await writeSiteReadings(
       sql,
       SRC,
@@ -156,7 +150,6 @@ describe("matchSensors", () => {
   it("snaps only the site-level speed series of flow sources", async () => {
     await seedSegment("222:f", 222, "LINESTRING(6.0 52.0, 6.1 52.0)");
     // A lane channel of a site, beside the site's own series.
-    await seedFlowSource(sql, SRC);
     await writeSiteReadings(
       sql,
       SRC,

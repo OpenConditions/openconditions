@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { type FederationReconcile, startFederationReconcile } from "../federation-reconcile.js";
 import { startFusedRefresh } from "../fused-refresh.js";
 import { shutdown } from "../shutdown.js";
+import { interruptBatch } from "./helpers/shutdown-budget.js";
 
 const counts = (over: Partial<FederationReconcileCounts> = {}): FederationReconcileCounts => ({
   sources: [],
@@ -133,33 +134,13 @@ describe("shutdown", () => {
 
   it("logs a batch the budget cut short as stopped at shutdown, not as a failure", async () => {
     const log = logger();
-    let ended = false;
-    let batchStarted!: () => void;
-    const inBatch = new Promise<void>((resolve) => {
-      batchStarted = resolve;
-    });
-    const reconcile = startFederationReconcile(async ({ onStart }) => {
-      onStart?.({ sources: ["a"] });
-      batchStarted();
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      if (ended) throw new Error("write CONNECTION_ENDED");
-      return counts({ sources: ["a"], settled: ["a"] });
-    }, log);
-    await inBatch;
-    await shutdown({
-      stop: [],
-      background: [reconcile],
-      app: { close: async () => undefined },
-      databases: [
-        {
-          end: async () => {
-            ended = true;
-          },
-        },
-      ],
-      budgetMs: 10,
-    });
-    await reconcile.done;
+    await interruptBatch((batch) =>
+      startFederationReconcile(async ({ onStart }) => {
+        onStart?.({ sources: ["a"] });
+        await batch();
+        return counts({ sources: ["a"], settled: ["a"] });
+      }, log),
+    );
     expect(log.error).not.toHaveBeenCalled();
     expect(log.info.mock.calls.at(-1)).toEqual([
       "[ingest] federation reconcile stopped at shutdown; the next boot resumes it:",

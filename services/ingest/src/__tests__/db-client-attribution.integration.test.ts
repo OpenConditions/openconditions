@@ -70,22 +70,41 @@ const serviceTimeouts = {
   lock_timeout: 10_000,
   idle_in_transaction_session_timeout: 60_000,
 };
+const writer = (max: number) => ({
+  ...pool,
+  max,
+  connection: {
+    application_name: "openconditions-ingest-writer",
+    statement_timeout: 300_000,
+    lock_timeout: 60_000,
+    idle_in_transaction_session_timeout: 600_000,
+  },
+});
+const maintenance = (max: number) => ({
+  ...pool,
+  max,
+  connection: {
+    application_name: "openconditions-ingest-maintenance",
+    statement_timeout: 3_600_000,
+    lock_timeout: 5_000,
+    idle_in_transaction_session_timeout: 900_000,
+  },
+});
+const claims = {
+  max: 1,
+  idle_timeout: 0,
+  max_lifetime: 0,
+  connect_timeout: 10,
+  connection: { application_name: "openconditions-ingest-claims" },
+};
+
 describe("database client attribution", () => {
   it("keeps separate writer, HTTP, maintenance and claims pools with bounded static startup names on primary", async () => {
     const { sql, apiSql, maintenanceSql, claimsSql } = await import("../db.js");
     expect(new Set([sql, apiSql, maintenanceSql, claimsSql]).size).toBe(4);
     expect(postgres).toHaveBeenCalledTimes(4);
     expect(postgres.mock.calls.map((call) => call[1])).toEqual([
-      {
-        ...pool,
-        max: 4,
-        connection: {
-          application_name: "openconditions-ingest-writer",
-          statement_timeout: 300_000,
-          lock_timeout: 60_000,
-          idle_in_transaction_session_timeout: 600_000,
-        },
-      },
+      writer(4),
       {
         ...pool,
         max: 3,
@@ -96,23 +115,8 @@ describe("database client attribution", () => {
           idle_in_transaction_session_timeout: 60_000,
         },
       },
-      {
-        ...pool,
-        max: 2,
-        connection: {
-          application_name: "openconditions-ingest-maintenance",
-          statement_timeout: 3_600_000,
-          lock_timeout: 5_000,
-          idle_in_transaction_session_timeout: 900_000,
-        },
-      },
-      {
-        max: 1,
-        idle_timeout: 0,
-        max_lifetime: 0,
-        connect_timeout: 10,
-        connection: { application_name: "openconditions-ingest-claims" },
-      },
+      maintenance(2),
+      claims,
     ]);
   });
 
@@ -122,35 +126,7 @@ describe("database client attribution", () => {
     expect(apiSql).toBeUndefined();
     expect(new Set([sql, maintenanceSql, claimsSql]).size).toBe(3);
     expect(postgres).toHaveBeenCalledTimes(3);
-    expect(postgres.mock.calls.map((call) => call[1])).toEqual([
-      {
-        ...pool,
-        max: 3,
-        connection: {
-          application_name: "openconditions-ingest-writer",
-          statement_timeout: 300_000,
-          lock_timeout: 60_000,
-          idle_in_transaction_session_timeout: 600_000,
-        },
-      },
-      {
-        ...pool,
-        max: 1,
-        connection: {
-          application_name: "openconditions-ingest-maintenance",
-          statement_timeout: 3_600_000,
-          lock_timeout: 5_000,
-          idle_in_transaction_session_timeout: 900_000,
-        },
-      },
-      {
-        max: 1,
-        idle_timeout: 0,
-        max_lifetime: 0,
-        connect_timeout: 10,
-        connection: { application_name: "openconditions-ingest-claims" },
-      },
-    ]);
+    expect(postgres.mock.calls.map((call) => call[1])).toEqual([writer(3), maintenance(1), claims]);
   });
 
   it("keeps contributions-api startup options static without booting the service", () => {

@@ -1,24 +1,21 @@
 import { decodeOpenLrBinary } from "@openconditions/openlr";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { encodeSegmentOpenlr } from "../pipeline/segment-openlr.js";
+import { useTestSql } from "./helpers/integration-sql.js";
 
-let db: TestDatabase;
 let sql: postgres.Sql;
 
 const NOW = "2026-01-01T00:00:00.000Z";
 const MOTORWAY_WKT = "LINESTRING(4.895 52.37, 4.9 52.371, 4.905 52.372)";
 const PRIMARY_WKT = "LINESTRING(5.0 52.0, 5.02 52.02, 5.04 52.04)";
 
-beforeAll(async () => {
-  db = await createTestDatabase({ pool: { max: 3 } });
-  sql = db.sql;
-});
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+useTestSql(
+  (client) => {
+    sql = client;
+  },
+  { max: 3 },
+);
 
 async function seed(): Promise<void> {
   await sql`
@@ -37,7 +34,7 @@ async function seed(): Promise<void> {
 }
 
 describe("encodeSegmentOpenlr", () => {
-  it("encodes every segment missing an openlr descriptor, resolvable near its geometry", async () => {
+  it("encodes missing OpenLR descriptors near their segments and is idempotent on rerun", async () => {
     await seed();
 
     const result = await encodeSegmentOpenlr(sql);
@@ -64,11 +61,8 @@ describe("encodeSegmentOpenlr", () => {
     expect(decodedForward.points[0]!.longitude).toBeCloseTo(5.0, 3);
     expect(decodedBackward.points[0]!.longitude).toBeCloseTo(5.04, 3);
     expect(decodedForward.points[0]!.fow).toBe(3);
-  });
 
-  it("is a no-op re-run once every segment already has an openlr descriptor", async () => {
-    const result = await encodeSegmentOpenlr(sql);
-    expect(result.encoded).toBe(0);
+    expect((await encodeSegmentOpenlr(sql)).encoded).toBe(0);
   });
 
   it("skips a degenerate-geometry segment without aborting the batch", async () => {

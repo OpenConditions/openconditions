@@ -21,16 +21,8 @@ import {
 } from "./helpers/on-demand.js";
 
 vi.mock("../domains.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../domains.js")>();
-  const { testDomain: domain } = await import("./helpers/on-demand.js");
-  const isTest = (feed: { domain: string }) => feed.domain === "fuel";
-  return {
-    ...original,
-    domainOf: (feed: Parameters<typeof original.domainOf>[0]) =>
-      isTest(feed) ? domain : original.domainOf(feed),
-    formatOf: (feed: Parameters<typeof original.formatOf>[0]) =>
-      isTest(feed) ? domain.formats[feed.format]! : original.formatOf(feed),
-  };
+  const { mockOnDemandDomain } = await import("./helpers/on-demand.js");
+  return mockOnDemandDomain(importOriginal);
 });
 
 type Rec = Record<string, unknown>;

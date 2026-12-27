@@ -19,6 +19,20 @@ let db: TestDatabase;
 let sql: postgres.Sql;
 const NOW = "2026-01-01T00:00:00Z";
 const LATER = "2026-01-01T00:01:00Z";
+function publicSpeedGrid(bbox: [number, number, number, number] = [5, 52, 5.2, 52.2]) {
+  return readGrid(
+    { execute: (q, p) => sql.unsafe(q, p as never) as never },
+    {
+      scope: "public",
+      property: "traffic.speed",
+      bbox,
+      cellDeg: 1,
+      since: new Date(NOW),
+      at: new Date(LATER),
+    },
+  );
+}
+
 const source = (
   id: string,
   name: string,
@@ -93,17 +107,7 @@ it("treats prior lossy dictionary receipts as unknown without rewriting captured
   await acquire([{ site: "a", speed: 40, at: NOW }]);
   await sql`INSERT INTO conditions.contributor_receipt(id,version,contributors) SELECT 'legacy-lossy-v1',1,contributors FROM conditions.contributor_receipt WHERE id=(SELECT contributor_receipt_id FROM conditions.observation_latest LIMIT 1)`;
   await sql`UPDATE conditions.observation_latest SET contributor_receipt_id='legacy-lossy-v1'`;
-  const grid = await readGrid(
-    { execute: (q, p) => sql.unsafe(q, p as never) as never },
-    {
-      scope: "public",
-      property: "traffic.speed",
-      bbox: [5, 52, 5.2, 52.2],
-      cellDeg: 1,
-      since: new Date(NOW),
-      at: new Date(LATER),
-    },
-  );
+  const grid = await publicSpeedGrid();
   expect(grid.cells).toEqual([[5.5, 52.5, 1, 40, 40]]);
   expect(grid.cell_contributors).toEqual([
     { longitude: 5.5, latitude: 52.5, native_sources: ["child-a"], lineage_complete: false },
@@ -274,9 +278,7 @@ it("does not invent a receipt for an unchanged legacy input when a neighbor chan
     { site: "a", speed: 40, at: NOW },
     { site: "b", speed: 60, at: NOW },
   ]);
-  // Null the new optional acquisition column only if present: this represents an upgraded historical raw row.
-  await sql`DO $$ BEGIN IF EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='conditions' AND table_name='observation_latest' AND column_name='contributor_receipt_id') THEN
-    EXECUTE 'UPDATE conditions.observation_latest SET contributor_receipt_id=NULL WHERE subject_key=''feature:oc:feature:child-a:a'''; END IF; END $$`;
+  await sql`UPDATE conditions.observation_latest SET contributor_receipt_id=NULL WHERE subject_key=${siteKey("child-a", "a")}`;
   await changedCatalogue();
   await acquire([{ site: "b", speed: 80, at: LATER }]);
   await writeSensorObservations(sql, () => LATER);
@@ -297,17 +299,7 @@ it("does not invent a receipt for an unchanged legacy input when a neighbor chan
 it("grid reads preserve acquired old credits after catalogue reparenting", async () => {
   await acquire([{ site: "a", speed: 40, at: NOW }]);
   await sql`UPDATE conditions.source SET parent_source_id='parent-b',credit_notice='Other child notice' WHERE id='child-a'`;
-  const grid = await readGrid(
-    { execute: (q, p) => sql.unsafe(q, p as never) as never },
-    {
-      scope: "public",
-      property: "traffic.speed",
-      bbox: [5, 52, 5.2, 52.2],
-      cellDeg: 1,
-      since: new Date(NOW),
-      at: new Date(LATER),
-    },
-  );
+  const grid = await publicSpeedGrid();
   expect(grid.cells).toEqual([[5.5, 52.5, 1, 40, 40]]);
   expect(grid.cell_contributors[0]!.contributors).toContainEqual(
     expect.objectContaining({ sourceId: "parent-a", name: "Old publisher" }),
@@ -333,17 +325,7 @@ it("keeps acquired pointers and legacy nulls stable through identical polls and 
     await sql`SELECT subject_key,contributor_receipt_id FROM conditions.observation_latest ORDER BY subject_key`;
   expect(rows[0]!.contributor_receipt_id).toBeNull();
   expect(rows[1]!.contributor_receipt_id).toBe(known!.contributor_receipt_id);
-  const grid = await readGrid(
-    { execute: (q, p) => sql.unsafe(q, p as never) as never },
-    {
-      scope: "public",
-      property: "traffic.speed",
-      bbox: [5, 52, 5.2, 52.2],
-      cellDeg: 1,
-      since: new Date(NOW),
-      at: new Date(LATER),
-    },
-  );
+  const grid = await publicSpeedGrid();
   expect(grid.cells).toEqual([[5.5, 52.5, 2, 100, 60]]);
   expect(grid.cell_contributors[0]).toMatchObject({
     native_sources: ["child-a"],
@@ -354,17 +336,7 @@ it("keeps acquired pointers and legacy nulls stable through identical polls and 
     expect.objectContaining({ name: "Old publisher" }),
   );
   await sql`UPDATE conditions.observation_latest SET contributor_receipt_id=NULL`;
-  const unknown = await readGrid(
-    { execute: (q, p) => sql.unsafe(q, p as never) as never },
-    {
-      scope: "public",
-      property: "traffic.speed",
-      bbox: [5, 52, 5.2, 52.2],
-      cellDeg: 1,
-      since: new Date(NOW),
-      at: new Date(LATER),
-    },
-  );
+  const unknown = await publicSpeedGrid();
   expect(unknown.cell_contributors).toEqual([
     { longitude: 5.5, latitude: 52.5, native_sources: ["child-a"], lineage_complete: false },
   ]);
@@ -390,17 +362,7 @@ it("keeps exact native children separate even when their canonical parent is the
     ],
     NOW,
   );
-  const grid = await readGrid(
-    { execute: (q, p) => sql.unsafe(q, p as never) as never },
-    {
-      scope: "public",
-      property: "traffic.speed",
-      bbox: [5, 52, 7, 53],
-      cellDeg: 1,
-      since: new Date(NOW),
-      at: new Date(LATER),
-    },
-  );
+  const grid = await publicSpeedGrid([5, 52, 7, 53]);
   expect(
     grid.cell_contributors.map((c) => ({ native_sources: c.native_sources, sources: c.sources })),
   ).toEqual([

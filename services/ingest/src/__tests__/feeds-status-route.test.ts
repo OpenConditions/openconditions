@@ -1,5 +1,5 @@
 import Fastify from "fastify";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { FeedStatusStore } from "../feed-status.js";
 import type { BindingMetricsReader } from "../pipeline/binding-metrics.js";
 import type { SourceStatusReader } from "../pipeline/source-status.js";
@@ -51,6 +51,10 @@ beforeAll(async () => {
 afterAll(() => app.close());
 
 describe("GET /feeds/status", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("lists registered feeds with credential flags and run status", async () => {
     const res = await app.inject({ method: "GET", url: "/feeds/status" });
     expect(res.statusCode).toBe(200);
@@ -79,40 +83,26 @@ describe("GET /feeds/status", () => {
       lastSuccessAt: "2026-09-11T09:59:00.000Z",
     });
     // a keyed feed with no creds set is listed but flagged, naming the env var
-    const prev = process.env["US_OH_OHGO_API_KEY"];
-    delete process.env["US_OH_OHGO_API_KEY"];
-    try {
-      const again = (await app.inject({ method: "GET", url: "/feeds/status" })).json() as {
-        feeds: { id: string; hasCredentials: boolean; missingEnv: string[] }[];
-      };
-      expect(again.feeds.find((f) => f.id === "us-oh-ohgo-flow")).toMatchObject({
-        hasCredentials: false,
-        missingEnv: ["US_OH_OHGO_API_KEY"],
-      });
-    } finally {
-      if (prev !== undefined) process.env["US_OH_OHGO_API_KEY"] = prev;
-    }
+    vi.stubEnv("US_OH_OHGO_API_KEY", undefined);
+    const again = (await app.inject({ method: "GET", url: "/feeds/status" })).json() as {
+      feeds: { id: string; hasCredentials: boolean; missingEnv: string[] }[];
+    };
+    expect(again.feeds.find((f) => f.id === "us-oh-ohgo-flow")).toMatchObject({
+      hasCredentials: false,
+      missingEnv: ["US_OH_OHGO_API_KEY"],
+    });
   });
 
   it("reports missingEnv per-key for a multi-var auth feed with only one var set", async () => {
     // hr-hc-events uses basic auth (HR_HC_USER + HR_HC_PASSWORD, a shared
     // group). With only the user set, missingEnv must list only the password.
-    const prevUser = process.env["HR_HC_USER"];
-    const prevPass = process.env["HR_HC_PASSWORD"];
-    delete process.env["HR_HC_PASSWORD"];
-    process.env["HR_HC_USER"] = "some-user";
-    try {
-      const res = await app.inject({ method: "GET", url: "/feeds/status" });
-      const body = res.json() as { feeds: { id: string; missingEnv: string[] }[] };
-      const hcHr = body.feeds.find((f) => f.id === "hr-hc-events");
-      expect(hcHr).toBeTruthy();
-      expect(hcHr?.missingEnv).toEqual(["HR_HC_PASSWORD"]);
-    } finally {
-      if (prevUser === undefined) delete process.env["HR_HC_USER"];
-      else process.env["HR_HC_USER"] = prevUser;
-      if (prevPass === undefined) delete process.env["HR_HC_PASSWORD"];
-      else process.env["HR_HC_PASSWORD"] = prevPass;
-    }
+    vi.stubEnv("HR_HC_PASSWORD", undefined);
+    vi.stubEnv("HR_HC_USER", "some-user");
+    const res = await app.inject({ method: "GET", url: "/feeds/status" });
+    const body = res.json() as { feeds: { id: string; missingEnv: string[] }[] };
+    const hcHr = body.feeds.find((f) => f.id === "hr-hc-events");
+    expect(hcHr).toBeTruthy();
+    expect(hcHr?.missingEnv).toEqual(["HR_HC_PASSWORD"]);
   });
 
   it("names the instance it serves", async () => {
@@ -123,7 +113,6 @@ describe("GET /feeds/status", () => {
       const res = await named.inject({ method: "GET", url: "/feeds/status" });
       expect(res.json()).toMatchObject({ instanceId: "conditions.example.org" });
     } finally {
-      vi.unstubAllEnvs();
       await named.close();
     }
   });

@@ -1,7 +1,6 @@
 import {
   type CatalogFeed,
   defineIngestDomain,
-  emptyParseOutput,
   type FeedDefinition,
   type FeedEndpoint,
   type HeldPayload,
@@ -14,12 +13,7 @@ import {
   type StatusSubject,
   toCatalogFeed,
 } from "@openconditions/ingest-framework";
-import {
-  buildRegistry,
-  extendVocabulary,
-  observationId,
-  type Registry,
-} from "@openconditions/model";
+import { buildRegistry, extendVocabulary, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import {
   ensureObservationPartitions,
@@ -31,6 +25,8 @@ import type postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { ORPHAN_MAX_AGE_SEC, orphanMaxAges } from "../record-jobs.js";
+import { lastAttempt, tickFor } from "./helpers/fuel-poll.js";
+import { fuelStations } from "./helpers/fuel-stations.js";
 import { clearPriceReceipts } from "./helpers/price-receipts.js";
 
 type Rec = Record<string, unknown>;
@@ -48,91 +44,7 @@ function stationsAt(
   payloads: Readonly<Record<string, readonly Buffer[]>>,
   fetchedAt: string,
 ) {
-  const out = emptyParseOutput();
-  for (const buffer of payloads["main"] ?? []) {
-    const stations = JSON.parse(buffer.toString("utf8")) as {
-      id: string;
-      lon: number;
-      lat: number;
-      e5: string;
-    }[];
-    for (const s of stations) {
-      const featureId = `oc:feature:${feed.id}:${s.id}`;
-      const provenance = {
-        origin: "feed",
-        sourceId: feed.id,
-        sourceFormat: FORMAT,
-        accessMode: "bulk",
-        recordId: s.id,
-        attribution: { provider: "payload claim", license: "payload claim" },
-        privacy: { class: "authoritative" },
-      };
-      const location = {
-        geometry: { type: "Point", coordinates: [s.lon, s.lat] },
-        extent: "point",
-        geometryOrigin: "source",
-        fuzziness: "exact",
-      };
-      out.features.push({
-        id: featureId,
-        class: "feature",
-        kind: "fuel_station",
-        temporality: "static",
-        lifecycle: "operational",
-        name: [{ lang: "de", text: `Station ${s.id}` }],
-        location,
-        provenance,
-        freshness: { fetchedAt },
-        access: { audience: "public" },
-        components: [
-          {
-            key: "e5",
-            kind: "fuel_product",
-            details: {
-              kind: "fuel_product",
-              v: 1,
-              grade: "e5",
-              per: "L",
-              priceBasis: "gross",
-              priceLevel: "standard",
-              vehicleScope: "any",
-            },
-          },
-        ],
-        details: { kind: "fuel_station", v: 1, productsComplete: true },
-      });
-      const price: Rec = {
-        class: "observation",
-        kind: "observation",
-        temporality: "live",
-        location,
-        provenance,
-        freshness: { fetchedAt },
-        property: "fuel.price",
-        subject: { kind: "feature", featureId, componentKey: "e5" },
-        result: { type: "money", amount: s.e5, currency: "EUR", per: "L" },
-        phenomenonTime: { instant: fetchedAt },
-        aggregation: "instantaneous",
-      };
-      price["id"] = observationId(feed.id, price as never);
-      out.observations.push(price);
-      out.offers.push({
-        id: `oc:offer:${feed.id}:${s.id}`,
-        class: "offer",
-        kind: "energy_tariff",
-        temporality: "static",
-        location,
-        provenance,
-        freshness: { fetchedAt },
-        subject: { class: "feature", id: featureId },
-        currency: "EUR",
-        elements: [{ components: [{ type: "energy", price: { amount: s.e5, currency: "EUR" } }] }],
-        priceIncludesVat: true,
-        validity: { status: "active" },
-      });
-    }
-  }
-  return out;
+  return fuelStations(feed, payloads, { format: FORMAT, fetchedAt, productsComplete: true });
 }
 
 const TWO_ROLE_FORMAT = "station-sites-status";
@@ -279,15 +191,8 @@ const testDomain: IngestDomain = defineIngestDomain({
 });
 
 vi.mock("../domains.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../domains.js")>();
-  const isTest = (feed: { domain: string }) => feed.domain === "fuel";
-  return {
-    ...original,
-    domainOf: (feed: Parameters<typeof original.domainOf>[0]) =>
-      isTest(feed) ? testDomain : original.domainOf(feed),
-    formatOf: (feed: Parameters<typeof original.formatOf>[0]) =>
-      isTest(feed) ? testDomain.formats[feed.format]! : original.formatOf(feed),
-  };
+  const { withFuelDomain } = await import("./helpers/fuel-domain.js");
+  return withFuelDomain(await importOriginal<typeof import("../domains.js")>(), () => testDomain);
 });
 
 const registry: Registry = buildRegistry([
@@ -311,14 +216,20 @@ const registry: Registry = buildRegistry([
 ]);
 
 /** A feed of its own (id, source rows and URL), so no test depends on another's state. */
-function feedNamed(operator: string): CatalogFeed {
+function feedNamed(
+  operator: string,
+  format = FORMAT,
+  endpoints: FeedDefinition["endpoints"] = {
+    main: { url: `https://example.test/${operator}.json`, cadenceSec: 300 },
+  },
+): CatalogFeed {
   const definition: FeedDefinition = {
     operator,
     product: "fuel",
     name: "Test stations",
-    format: FORMAT,
+    format,
     tier: "authoritative",
-    endpoints: { main: { url: `https://example.test/${operator}.json`, cadenceSec: 300 } },
+    endpoints,
     freshnessWindowSec: 900,
     license: "CC0-1.0",
     attribution: "Test stations",
@@ -338,26 +249,9 @@ function sitesAndStatusFeed(
   format = TWO_ROLE_FORMAT,
   status: Partial<FeedEndpoint> = {},
 ): CatalogFeed {
-  const definition: FeedDefinition = {
-    operator,
-    product: "fuel",
-    name: "Test stations",
-    format,
-    tier: "authoritative",
-    endpoints: {
-      sites: { url: `https://example.test/${operator}/sites.json`, cadenceSec: 86_400 },
-      status: { url: `https://example.test/${operator}/status.json`, cadenceSec: 300, ...status },
-    },
-    freshnessWindowSec: 900,
-    license: "CC0-1.0",
-    attribution: "Test stations",
-    privacyUrl: "https://example.test/privacy",
-  };
-  return toCatalogFeed(definition, {
-    domain: "fuel",
-    region: "de",
-    file: "feeds/fuel/de.jsonc",
-    maintainers: [],
+  return feedNamed(operator, format, {
+    sites: { url: `https://example.test/${operator}/sites.json`, cadenceSec: 86_400 },
+    status: { url: `https://example.test/${operator}/status.json`, cadenceSec: 300, ...status },
   });
 }
 
@@ -426,13 +320,15 @@ function harness(name: string) {
        WHERE source = ${feed.id}`;
     return row!;
   };
-  const lastAttempt = async () => {
-    const [row] = await sql<{ outcome: string; error: string | null }[]>`
-      SELECT outcome, error FROM conditions.source_poll_attempt
-       WHERE source = ${feed.id} ORDER BY id DESC LIMIT 1`;
-    return row!;
+  return {
+    feed,
+    requests,
+    poll,
+    live,
+    readings,
+    status,
+    lastAttempt: () => lastAttempt(sql, feed.id),
   };
-  return { feed, requests, poll, live, readings, status, lastAttempt };
 }
 
 describe("features poll", () => {
@@ -521,7 +417,22 @@ describe("features poll", () => {
   }, 60_000);
 });
 
+/** Each station's price, by station id. */
+const latestPrices = async (source: string) =>
+  Object.fromEntries(
+    (
+      await sql<{ station: string; price: string }[]>`
+            SELECT split_part(feature_id, ':', 4) AS station,
+                   reading->'result'->>'amount' AS price
+              FROM conditions.observation_latest WHERE source_id = ${source}`
+    ).map((r) => [r.station, r.price]),
+  );
+
 describe("features poll with a slow endpoint", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   const T0 = Date.parse("2026-10-03T10:00:00.000Z");
   const DAY = 86_400_000;
   const at = (offsetMs: number) => new Date(T0 + offsetMs).toISOString();
@@ -571,15 +482,7 @@ describe("features poll with a slow endpoint", () => {
         ),
       );
     }) as typeof globalThis.fetch;
-    const tick = (offsetMs: number) =>
-      runSource(feed, {
-        sql,
-        fetch,
-        now: () => at(offsetMs),
-        lookup: fakeLookup,
-        model: { registry, instanceId: "test.local" },
-        roles,
-      });
+    const tick = tickFor(feed, { sql, fetch, roles, registry, at });
     const liveFeatures = async () =>
       (
         await sql<{ id: string }[]>`
@@ -592,22 +495,6 @@ describe("features poll with a slow endpoint", () => {
           SELECT DISTINCT reading->'result'->>'amount' AS price
             FROM conditions.observation_latest WHERE source_id = ${feed.id}`
       ).map((r) => r.price);
-    const lastAttempt = async () => {
-      const [row] = await sql<{ outcome: string; error: string | null }[]>`
-        SELECT outcome, error FROM conditions.source_poll_attempt
-         WHERE source = ${feed.id} ORDER BY id DESC LIMIT 1`;
-      return row!;
-    };
-    /** Each station's price, by station id. */
-    const priceOf = async () =>
-      Object.fromEntries(
-        (
-          await sql<{ station: string; price: string }[]>`
-            SELECT split_part(feature_id, ':', 4) AS station,
-                   reading->'result'->>'amount' AS price
-              FROM conditions.observation_latest WHERE source_id = ${feed.id}`
-        ).map((r) => [r.station, r.price]),
-      );
     return {
       feed,
       roles,
@@ -617,8 +504,8 @@ describe("features poll with a slow endpoint", () => {
       tick,
       liveFeatures,
       prices,
-      priceOf,
-      lastAttempt,
+      priceOf: () => latestPrices(feed.id),
+      lastAttempt: () => lastAttempt(sql, feed.id),
     };
   }
 
@@ -643,30 +530,26 @@ describe("features poll with a slow endpoint", () => {
 
   it("an optional role that fails with nothing held leaves the poll to publish without it", async () => {
     const h = sitesHarness("optional-status", CHANGES_FORMAT);
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      h.answer.statusFails = true;
-      const result = await h.tick(0);
-      expect(result.error).toBeUndefined();
-      expect(result.outcome).toBe("changed");
-      expect(await h.liveFeatures()).toHaveLength(2);
-      expect(await h.prices()).toEqual(["1.999"]);
-      expect((await h.lastAttempt()).error).toMatch(/^status: .*ETIMEDOUT.* \(left out\)$/);
-      // The role stays due: the next tick asks for it again.
-      h.answer.statusFails = false;
-      h.requested.length = 0;
-      await h.tick(300_000);
-      expect(h.requested).toEqual(["status"]);
-      expect(await h.prices()).toEqual(["1.700"]);
-    } finally {
-      warn.mockRestore();
-    }
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    h.answer.statusFails = true;
+    const result = await h.tick(0);
+    expect(result.error).toBeUndefined();
+    expect(result.outcome).toBe("changed");
+    expect(await h.liveFeatures()).toHaveLength(2);
+    expect(await h.prices()).toEqual(["1.999"]);
+    expect((await h.lastAttempt()).error).toMatch(/^status: .*ETIMEDOUT.* \(left out\)$/);
+    // The role stays due: the next tick asks for it again.
+    h.answer.statusFails = false;
+    h.requested.length = 0;
+    await h.tick(300_000);
+    expect(h.requested).toEqual(["status"]);
+    expect(await h.prices()).toEqual(["1.700"]);
   }, 60_000);
 
   it("a daily snapshot's sites outlive an hour of failing status polls, not an overdue snapshot", async () => {
     const h = sitesHarness("snapshot-age", OPTIONAL_STATUS_FORMAT);
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
     const sweep = (offsetMs: number) =>
       sweepRecords(sql, {
         registry,
@@ -676,186 +559,163 @@ describe("features poll with a slow endpoint", () => {
         sourceMaxAgeSec: orphanMaxAges([h.feed]),
         historyDays: 90,
       });
-    try {
-      // Twice the daily snapshot's cadence; a feed polled every five minutes keeps the hour.
-      expect(orphanMaxAges([h.feed])).toEqual({ [h.feed.id]: 2 * 86_400 });
-      await h.tick(0);
-      // The status endpoint fails for two hours: no poll succeeds.
-      h.answer.statusFails = true;
-      for (let t = 300_000; t <= 7_200_000; t += 300_000) await h.tick(t);
-      await sweep(7_200_000);
-      expect(await h.liveFeatures()).toHaveLength(2);
-      // Two days without a success: the snapshot is overdue and its sites go.
-      await sweep(2 * DAY + 600_000);
-      expect(await h.liveFeatures()).toEqual([]);
-    } finally {
-      warn.mockRestore();
-      error.mockRestore();
-    }
+    // Twice the daily snapshot's cadence; a feed polled every five minutes keeps the hour.
+    expect(orphanMaxAges([h.feed])).toEqual({ [h.feed.id]: 2 * 86_400 });
+    await h.tick(0);
+    // The status endpoint fails for two hours: no poll succeeds.
+    h.answer.statusFails = true;
+    for (let t = 300_000; t <= 7_200_000; t += 300_000) await h.tick(t);
+    await sweep(7_200_000);
+    expect(await h.liveFeatures()).toHaveLength(2);
+    // Two days without a success: the snapshot is overdue and its sites go.
+    await sweep(2 * DAY + 600_000);
+    expect(await h.liveFeatures()).toEqual([]);
   }, 120_000);
 
   it("a status outage of several windows refetches the snapshot once per window; a 304 snapshot still starts anew", async () => {
     const h = sitesHarness("changes-outage", CHANGES_FORMAT);
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      h.answer.status = { a: "1.800" };
-      await h.tick(0);
-      // An hour of failing status answers, a tick every five minutes.
-      h.answer.statusFails = true;
-      const refetched: number[] = [];
-      for (let t = 300_000; t <= 3_600_000; t += 300_000) {
-        h.requested.length = 0;
-        await h.tick(t);
-        if (h.requested.includes("sites")) refetched.push(t / 60_000);
-      }
-      // The ten-minute window passes, the snapshot is due on the next tick,
-      // and the window counts again from that refetch.
-      expect(refetched).toEqual([20, 40, 60]);
-
-      // One answer comes, then the status fails again until the snapshot is
-      // due. It answers 304: the held sites stay, and the change held from
-      // before it is dropped all the same.
-      h.answer.statusFails = false;
-      h.answer.status = { a: "1.880" };
-      await h.tick(3_900_000);
-      h.answer.statusFails = true;
-      h.answer.sitesUnchanged = true;
-      for (const t of [4_200_000, 4_500_000, 4_800_000, 5_100_000]) await h.tick(t);
-      expect(h.answer.notModified).toBe(1);
-      h.answer.statusFails = false;
-      h.answer.status = { b: "1.950" };
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    h.answer.status = { a: "1.800" };
+    await h.tick(0);
+    // An hour of failing status answers, a tick every five minutes.
+    h.answer.statusFails = true;
+    const refetched: number[] = [];
+    for (let t = 300_000; t <= 3_600_000; t += 300_000) {
       h.requested.length = 0;
-      await h.tick(5_400_000);
-      expect(h.requested).toEqual(["status"]);
-      expect(await h.liveFeatures()).toHaveLength(2);
-      expect(await h.priceOf()).toEqual({ a: "1.999", b: "1.950" });
-    } finally {
-      warn.mockRestore();
+      await h.tick(t);
+      if (h.requested.includes("sites")) refetched.push(t / 60_000);
     }
+    // The ten-minute window passes, the snapshot is due on the next tick,
+    // and the window counts again from that refetch.
+    expect(refetched).toEqual([20, 40, 60]);
+
+    // One answer comes, then the status fails again until the snapshot is
+    // due. It answers 304: the held sites stay, and the change held from
+    // before it is dropped all the same.
+    h.answer.statusFails = false;
+    h.answer.status = { a: "1.880" };
+    await h.tick(3_900_000);
+    h.answer.statusFails = true;
+    h.answer.sitesUnchanged = true;
+    for (const t of [4_200_000, 4_500_000, 4_800_000, 5_100_000]) await h.tick(t);
+    expect(h.answer.notModified).toBe(1);
+    h.answer.statusFails = false;
+    h.answer.status = { b: "1.950" };
+    h.requested.length = 0;
+    await h.tick(5_400_000);
+    expect(h.requested).toEqual(["status"]);
+    expect(await h.liveFeatures()).toHaveLength(2);
+    expect(await h.priceOf()).toEqual({ a: "1.999", b: "1.950" });
   }, 120_000);
 
   it("a role of changes is read with every answer since its snapshot; a gap refetches the snapshot", async () => {
     const h = sitesHarness("changes", CHANGES_FORMAT);
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      h.answer.status = { a: "1.800" };
-      await h.tick(0);
-      expect(await h.priceOf()).toEqual({ a: "1.800", b: "1.999" });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    h.answer.status = { a: "1.800" };
+    await h.tick(0);
+    expect(await h.priceOf()).toEqual({ a: "1.800", b: "1.999" });
 
-      // Only b changed since: a keeps the change the first answer held.
-      h.answer.status = { b: "1.900" };
-      await h.tick(300_000);
-      expect(await h.priceOf()).toEqual({ a: "1.800", b: "1.900" });
+    // Only b changed since: a keeps the change the first answer held.
+    h.answer.status = { b: "1.900" };
+    await h.tick(300_000);
+    expect(await h.priceOf()).toEqual({ a: "1.800", b: "1.900" });
 
-      // A new snapshot starts the changes afresh.
-      h.answer.status = {};
-      h.requested.length = 0;
-      await h.tick(DAY);
-      expect(h.requested).toEqual(["sites", "status"]);
-      expect(await h.priceOf()).toEqual({ a: "1.999", b: "1.999" });
+    // A new snapshot starts the changes afresh.
+    h.answer.status = {};
+    h.requested.length = 0;
+    await h.tick(DAY);
+    expect(h.requested).toEqual(["sites", "status"]);
+    expect(await h.priceOf()).toEqual({ a: "1.999", b: "1.999" });
 
-      // One failed answer within the publisher's ten-minute window loses
-      // nothing: the next answer still holds those changes.
-      h.answer.status = { a: "1.850" };
-      await h.tick(DAY + 300_000);
-      h.answer.statusFails = true;
-      await h.tick(DAY + 600_000);
-      h.answer.statusFails = false;
-      h.answer.status = { b: "1.950" };
-      h.requested.length = 0;
-      await h.tick(DAY + 900_000);
-      expect(h.requested).toEqual(["status"]);
-      expect(await h.priceOf()).toEqual({ a: "1.850", b: "1.950" });
+    // One failed answer within the publisher's ten-minute window loses
+    // nothing: the next answer still holds those changes.
+    h.answer.status = { a: "1.850" };
+    await h.tick(DAY + 300_000);
+    h.answer.statusFails = true;
+    await h.tick(DAY + 600_000);
+    h.answer.statusFails = false;
+    h.answer.status = { b: "1.950" };
+    h.requested.length = 0;
+    await h.tick(DAY + 900_000);
+    expect(h.requested).toEqual(["status"]);
+    expect(await h.priceOf()).toEqual({ a: "1.850", b: "1.950" });
 
-      // Failing past the window is a gap: the snapshot is fetched again, and
-      // the changes held from before it are dropped even while status fails.
-      h.answer.statusFails = true;
-      for (const t of [1_200_000, 1_500_000, 1_800_000]) await h.tick(DAY + t);
-      h.requested.length = 0;
-      await h.tick(DAY + 2_100_000);
-      expect(h.requested).toEqual(["sites", "status"]);
-      expect(await h.priceOf()).toEqual({ a: "1.999", b: "1.999" });
-    } finally {
-      warn.mockRestore();
-    }
+    // Failing past the window is a gap: the snapshot is fetched again, and
+    // the changes held from before it are dropped even while status fails.
+    h.answer.statusFails = true;
+    for (const t of [1_200_000, 1_500_000, 1_800_000]) await h.tick(DAY + t);
+    h.requested.length = 0;
+    await h.tick(DAY + 2_100_000);
+    expect(h.requested).toEqual(["sites", "status"]);
+    expect(await h.priceOf()).toEqual({ a: "1.999", b: "1.999" });
   }, 60_000);
 
   it("a role of changes that asks since its last answer misses none however long it fails", async () => {
     const h = sitesHarness("changes-since", CHANGES_FORMAT, {
       changesSince: { param: "since" },
     });
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     const asked = () => new URL(h.statusUrls.at(-1)!).searchParams.get("since");
-    try {
-      // The first poll fetches the snapshot too: its changes are asked from
-      // this poll, less a minute.
-      h.answer.status = { a: "1.800" };
-      await h.tick(0);
-      expect(asked()).toBe("2026-10-03T09:59:00Z");
-      await h.tick(300_000);
-      expect(asked()).toBe("2026-10-03T09:59:00Z");
-      h.answer.status = { b: "1.900" };
-      await h.tick(600_000);
-      expect(asked()).toBe("2026-10-03T10:04:00Z");
-      expect(await h.priceOf()).toEqual({ a: "1.800", b: "1.900" });
+    // The first poll fetches the snapshot too: its changes are asked from
+    // this poll, less a minute.
+    h.answer.status = { a: "1.800" };
+    await h.tick(0);
+    expect(asked()).toBe("2026-10-03T09:59:00Z");
+    await h.tick(300_000);
+    expect(asked()).toBe("2026-10-03T09:59:00Z");
+    h.answer.status = { b: "1.900" };
+    await h.tick(600_000);
+    expect(asked()).toBe("2026-10-03T10:04:00Z");
+    expect(await h.priceOf()).toEqual({ a: "1.800", b: "1.900" });
 
-      // Failing for an hour, past the role's ten-minute window: no snapshot
-      // is fetched again, and the next answer is asked from the last one.
-      h.answer.statusFails = true;
-      h.requested.length = 0;
-      for (let t = 900_000; t <= 4_500_000; t += 300_000) await h.tick(t);
-      expect(h.requested.length).toBeGreaterThan(0);
-      expect(h.requested.every((role) => role === "status")).toBe(true);
-      h.answer.statusFails = false;
-      h.answer.status = { a: "1.850" };
-      await h.tick(4_800_000);
-      expect(asked()).toBe("2026-10-03T10:09:00Z");
-      expect(await h.priceOf()).toEqual({ a: "1.850", b: "1.900" });
-    } finally {
-      warn.mockRestore();
-    }
+    // Failing for an hour, past the role's ten-minute window: no snapshot
+    // is fetched again, and the next answer is asked from the last one.
+    h.answer.statusFails = true;
+    h.requested.length = 0;
+    for (let t = 900_000; t <= 4_500_000; t += 300_000) await h.tick(t);
+    expect(h.requested.length).toBeGreaterThan(0);
+    expect(h.requested.every((role) => role === "status")).toBe(true);
+    h.answer.statusFails = false;
+    h.answer.status = { a: "1.850" };
+    await h.tick(4_800_000);
+    expect(asked()).toBe("2026-10-03T10:09:00Z");
+    expect(await h.priceOf()).toEqual({ a: "1.850", b: "1.900" });
   }, 120_000);
 
   it("a failing sites endpoint with a held payload still publishes fresh status readings", async () => {
     const h = sitesHarness("held-sites");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      expect((await h.tick(0)).error).toBeUndefined();
-      expect(await h.prices()).toEqual(["1.700"]);
+    expect((await h.tick(0)).error).toBeUndefined();
+    expect(await h.prices()).toEqual(["1.700"]);
 
-      h.answer.sitesFails = true;
-      h.answer.price = "1.800";
-      h.requested.length = 0;
-      const result = await h.tick(DAY);
+    h.answer.sitesFails = true;
+    h.answer.price = "1.800";
+    h.requested.length = 0;
+    const result = await h.tick(DAY);
 
-      expect(result.error).toBeUndefined();
-      expect(result.outcome).toBe("changed");
-      expect(h.requested).toEqual(["sites", "status"]);
-      expect(await h.liveFeatures()).toEqual([
-        `oc:feature:${h.feed.id}:a`,
-        `oc:feature:${h.feed.id}:b`,
-      ]);
-      expect(await h.prices()).toEqual(["1.800"]);
-      expect(h.roles.lastFetchedAt).toEqual({ sites: T0, status: T0 + DAY });
-      expect((await h.lastAttempt()).error).toMatch(
-        /^sites: .*ECONNRESET.* \(held payload used\)$/,
-      );
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn.mock.calls[0]).toContainEqual({ feed: h.feed.id, role: "sites" });
+    expect(result.error).toBeUndefined();
+    expect(result.outcome).toBe("changed");
+    expect(h.requested).toEqual(["sites", "status"]);
+    expect(await h.liveFeatures()).toEqual([
+      `oc:feature:${h.feed.id}:a`,
+      `oc:feature:${h.feed.id}:b`,
+    ]);
+    expect(await h.prices()).toEqual(["1.800"]);
+    expect(h.roles.lastFetchedAt).toEqual({ sites: T0, status: T0 + DAY });
+    expect((await h.lastAttempt()).error).toMatch(/^sites: .*ECONNRESET.* \(held payload used\)$/);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]).toContainEqual({ feed: h.feed.id, role: "sites" });
 
-      // Still failing on the next tick: it publishes again, and does not warn again.
-      h.answer.price = "1.900";
-      expect((await h.tick(DAY + 300_000)).error).toBeUndefined();
-      expect(await h.prices()).toEqual(["1.900"]);
-      expect(warn).toHaveBeenCalledTimes(1);
-    } finally {
-      warn.mockRestore();
-    }
+    // Still failing on the next tick: it publishes again, and does not warn again.
+    h.answer.price = "1.900";
+    expect((await h.tick(DAY + 300_000)).error).toBeUndefined();
+    expect(await h.prices()).toEqual(["1.900"]);
+    expect(warn).toHaveBeenCalledTimes(1);
   }, 60_000);
 
   it("a poll whose every fetched role fell back to its held payload is no network success", async () => {
     const h = sitesHarness("all-held");
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     const freshness = async () => {
       const [row] = await sql<
         { freshness_deadline: Date; last_network_success_at: Date; last_outcome: string }[]
@@ -864,93 +724,77 @@ describe("features poll with a slow endpoint", () => {
           FROM conditions.source_status WHERE source = ${h.feed.id}`;
       return row!;
     };
-    try {
-      await h.tick(0);
-      const before = await freshness();
+    await h.tick(0);
+    const before = await freshness();
 
-      h.answer.sitesFails = true;
-      h.answer.statusFails = true;
-      const result = await h.tick(DAY);
+    h.answer.sitesFails = true;
+    h.answer.statusFails = true;
+    const result = await h.tick(DAY);
 
-      expect(result.outcome).not.toBe("validated_unchanged");
-      const after = await freshness();
-      expect(after.freshness_deadline).toEqual(before.freshness_deadline);
-      expect(after.last_network_success_at).toEqual(before.last_network_success_at);
-      expect(after.last_outcome).toBe("failed");
-      expect((await h.lastAttempt()).error).toMatch(/sites: .*ECONNRESET.*status: .*ETIMEDOUT/);
-      // The features stay as published.
-      expect(await h.liveFeatures()).toHaveLength(2);
-    } finally {
-      warn.mockRestore();
-    }
+    expect(result.outcome).not.toBe("validated_unchanged");
+    const after = await freshness();
+    expect(after.freshness_deadline).toEqual(before.freshness_deadline);
+    expect(after.last_network_success_at).toEqual(before.last_network_success_at);
+    expect(after.last_outcome).toBe("failed");
+    expect((await h.lastAttempt()).error).toMatch(/sites: .*ECONNRESET.*status: .*ETIMEDOUT/);
+    // The features stay as published.
+    expect(await h.liveFeatures()).toHaveLength(2);
   }, 60_000);
 
   it("a failing sites endpoint with nothing held fails the poll", async () => {
     const h = sitesHarness("nothing-held");
     h.answer.sitesFails = true;
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const result = await h.tick(0);
-      expect(result.error).toMatch(/ECONNRESET/);
-      expect(result.count).toBe(0);
-      expect(await h.liveFeatures()).toEqual([]);
-      expect((await h.lastAttempt()).outcome).toBe("failed");
-      expect(h.roles.lastFetchedAt).toEqual({});
-    } finally {
-      error.mockRestore();
-    }
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const result = await h.tick(0);
+    expect(result.error).toMatch(/ECONNRESET/);
+    expect(result.count).toBe(0);
+    expect(await h.liveFeatures()).toEqual([]);
+    expect((await h.lastAttempt()).outcome).toBe("failed");
+    expect(h.roles.lastFetchedAt).toEqual({});
   }, 60_000);
 
   it("a poll that fails after fetching a role leaves that role due, its answer not kept", async () => {
     const h = sitesHarness("aborted");
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      // The sites answer, then the status fails with nothing held: the poll
-      // fails, and the sites' answer goes with it.
-      h.answer.statusFails = true;
-      expect((await h.tick(0)).error).toMatch(/ETIMEDOUT/);
-      expect(h.roles.lastFetchedAt).toEqual({});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    // The sites answer, then the status fails with nothing held: the poll
+    // fails, and the sites' answer goes with it.
+    h.answer.statusFails = true;
+    expect((await h.tick(0)).error).toMatch(/ETIMEDOUT/);
+    expect(h.roles.lastFetchedAt).toEqual({});
 
-      h.answer.statusFails = false;
-      h.requested.length = 0;
-      expect((await h.tick(300_000)).error).toBeUndefined();
-      expect(h.requested).toEqual(["sites", "status"]);
-      expect(await h.liveFeatures()).toHaveLength(2);
-      expect(await h.prices()).toEqual(["1.700"]);
-    } finally {
-      error.mockRestore();
-    }
+    h.answer.statusFails = false;
+    h.requested.length = 0;
+    expect((await h.tick(300_000)).error).toBeUndefined();
+    expect(h.requested).toEqual(["sites", "status"]);
+    expect(await h.liveFeatures()).toHaveLength(2);
+    expect(await h.prices()).toEqual(["1.700"]);
   }, 60_000);
 
   it("the failed role is retried on the next tick", async () => {
     const h = sitesHarness("retried");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      await h.tick(0);
-      h.answer.sitesFails = true;
-      await h.tick(DAY);
+    await h.tick(0);
+    h.answer.sitesFails = true;
+    await h.tick(DAY);
 
-      h.answer.sitesFails = false;
-      h.answer.ids = ["a", "b", "c"];
-      h.requested.length = 0;
-      const result = await h.tick(DAY + 300_000);
+    h.answer.sitesFails = false;
+    h.answer.ids = ["a", "b", "c"];
+    h.requested.length = 0;
+    const result = await h.tick(DAY + 300_000);
 
-      expect(result.error).toBeUndefined();
-      expect(h.requested).toEqual(["sites", "status"]);
-      expect(await h.liveFeatures()).toHaveLength(3);
-      expect(h.roles.lastFetchedAt).toEqual({
-        sites: T0 + DAY + 300_000,
-        status: T0 + DAY + 300_000,
-      });
-      expect((await h.lastAttempt()).error).toBeNull();
+    expect(result.error).toBeUndefined();
+    expect(h.requested).toEqual(["sites", "status"]);
+    expect(await h.liveFeatures()).toHaveLength(3);
+    expect(h.roles.lastFetchedAt).toEqual({
+      sites: T0 + DAY + 300_000,
+      status: T0 + DAY + 300_000,
+    });
+    expect((await h.lastAttempt()).error).toBeNull();
 
-      // A later outage warns afresh.
-      h.answer.sitesFails = true;
-      await h.tick(2 * DAY + 600_000);
-      expect(warn).toHaveBeenCalledTimes(2);
-    } finally {
-      warn.mockRestore();
-    }
+    // A later outage warns afresh.
+    h.answer.sitesFails = true;
+    await h.tick(2 * DAY + 600_000);
+    expect(warn).toHaveBeenCalledTimes(2);
   }, 60_000);
 });
 
@@ -1016,15 +860,6 @@ describe("status-only polls", () => {
           SELECT id, revision FROM ${sql(`conditions.${table}`)}
            WHERE source_id = ${feed.id} AND tombstoned_at IS NULL ORDER BY id`
       ).map((r) => `${r.id}@${r.revision}`);
-    const priceOf = async () =>
-      Object.fromEntries(
-        (
-          await sql<{ station: string; price: string }[]>`
-            SELECT split_part(feature_id, ':', 4) AS station,
-                   reading->'result'->>'amount' AS price
-              FROM conditions.observation_latest WHERE source_id = ${feed.id}`
-        ).map((r) => [r.station, r.price]),
-      );
     const status = async () => {
       const [row] = await sql<
         { last_outcome: string; last_success_at: Date; last_row_count: number }[]
@@ -1041,7 +876,7 @@ describe("status-only polls", () => {
       tick,
       restart,
       records,
-      priceOf,
+      priceOf: () => latestPrices(feed.id),
       status,
     };
   }
@@ -1166,9 +1001,8 @@ describe("status-only polls", () => {
     const inputs = parseLive.mock.calls[1]![1];
     expect(inputs["sites"]).toHaveLength(1);
     expect(inputs["status"]).toEqual([]);
-    const [attempt] = await sql`SELECT error FROM conditions.source_poll_attempt
-      WHERE source = ${h.feed.id} ORDER BY id DESC LIMIT 1`;
-    expect(attempt?.error).toMatch(/^status: .*fetch failed.* \(left out\)$/);
+    const attempt = await lastAttempt(sql, h.feed.id);
+    expect(attempt.error).toMatch(/^status: .*fetch failed.* \(left out\)$/);
     expect(parseLiveStatus).not.toHaveBeenCalled();
     expect(await validity(h.feed.id)).toEqual({ a: null, b: null });
   }, 60_000);

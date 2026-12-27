@@ -13,7 +13,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
-import { registry, situationDraft, writeSituations } from "./helpers/situations.js";
+import {
+  registry,
+  seedBulkSituations,
+  situationDraft,
+  writeSituations,
+} from "./helpers/situations.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -52,24 +57,7 @@ beforeEach(async () => {
   await sql`TRUNCATE conditions.situation CASCADE`;
 });
 
-async function seed(count: number) {
-  await writeSituations(sql, "de-autobahn-events", [
-    situationDraft("seed", { location: LINE_LOCATION }),
-  ]);
-  await sql`
-    WITH copies AS MATERIALIZED (
-    SELECT jsonb_populate_record(NULL::conditions.situation, to_jsonb(s) ||
-      jsonb_build_object('id', n.id, 'canonical_id', n.id, 'source_record_id', n.local,
-        'record', jsonb_set(jsonb_set(s.record, '{id}', to_jsonb(n.id)),
-          '{provenance,recordId}', to_jsonb(n.local)))) AS row
-    FROM conditions.situation s
-    CROSS JOIN (SELECT 'item-' || lpad(i::text, 5, '0') AS local,
-      'oc:situation:de-autobahn-events:item-' || lpad(i::text, 5, '0') AS id
-      FROM generate_series(1, ${count}) i) n
-    WHERE s.id = 'oc:situation:de-autobahn-events:seed')
-    INSERT INTO conditions.situation SELECT (row).* FROM copies`;
-  await sql`DELETE FROM conditions.situation WHERE source_record_id = 'seed'`;
-}
+const seed = (count: number) => seedBulkSituations(sql, count, { location: LINE_LOCATION });
 
 const xmlIncidentIds = (body: string) =>
   [...body.matchAll(/<incident id="([^"]+)"/g)].map((m) => m[1]);
@@ -223,8 +211,6 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
 
   it("renews retrieval TTL across HTTP 304s, fails closed on errors/malformed polls, and enforces withdrawal authority", async () => {
     const feed = cifsFeed("de-test-cifs-partial");
-    const roles = createRoleState();
-    const fetchState = createFetchState();
     let mode: "ok" | "not_modified" | "server_error" | "malformed" | "string_status_503" | "empty" =
       "ok";
     let lastIfNoneMatch: string | null = null;
@@ -266,33 +252,41 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
       return new Response(JSON.stringify({ incidents: [] }), { status: 200 });
     };
 
-    const pollAt = async (iso: string) =>
-      runSource(feed, {
-        sql,
-        fetch: fakeFetch as typeof fetch,
-        fetchState,
-        lookup: fakeLookup,
-        roles,
-        now: () => iso,
-      });
+    function poller(source: CatalogFeed) {
+      const roles = createRoleState();
+      const fetchState = createFetchState();
+      return (iso: string) =>
+        runSource(source, {
+          sql,
+          fetch: fakeFetch,
+          fetchState,
+          lookup: fakeLookup,
+          roles,
+          now: () => iso,
+        });
+    }
+    const pollAt = poller(feed);
+    async function expectLive(source: CatalogFeed, expiry?: string) {
+      const rows = await sql<{ id: string; expires_at: Date; tombstoned_at: Date | null }[]>`
+        SELECT id, expires_at, tombstoned_at FROM conditions.situation WHERE source_id=${source.id}`;
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.tombstoned_at).toBeNull();
+      if (expiry) expect(rows[0]!.expires_at.toISOString()).toBe(expiry);
+      return rows[0]!.id;
+    }
 
     // 1. Initial 200 lands closure with expiresAt = T0 + 300s (10:05:00Z)
     const r1 = await pollAt("2026-09-06T10:00:00Z");
     expect(r1.error).toBeUndefined();
     expect(r1.count).toBe(1);
-    const [row1] = await sql<{ expires_at: Date; tombstoned_at: Date | null }[]>`
-      SELECT expires_at, tombstoned_at FROM conditions.situation WHERE source_id = ${feed.id}`;
-    expect(row1?.expires_at.toISOString()).toBe("2026-09-06T10:05:00.000Z");
+    await expectLive(feed, "2026-09-06T10:05:00.000Z");
 
     // 2. Repeated 304s crossing the original TTL (10:03 then 10:06) advance expiresAt so the closure stays visible
     mode = "not_modified";
     await pollAt("2026-09-06T10:03:00Z");
     expect(lastIfNoneMatch).toBe('"v1"');
     await pollAt("2026-09-06T10:06:00Z");
-    const [row2] = await sql<{ expires_at: Date; tombstoned_at: Date | null }[]>`
-      SELECT expires_at, tombstoned_at FROM conditions.situation WHERE source_id = ${feed.id}`;
-    expect(row2?.expires_at.toISOString()).toBe("2026-09-06T10:11:00.000Z");
-    expect(row2?.tombstoned_at).toBeNull();
+    await expectLive(feed, "2026-09-06T10:11:00.000Z");
 
     const servedAfter304 = await app.inject(
       "/cifs.json?at=2026-09-06T10:06:00Z&source=de-test-cifs-partial",
@@ -304,87 +298,52 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
     mode = "server_error";
     const rFail = await pollAt("2026-09-06T10:08:00Z");
     expect(rFail.outcome).toBe("failed");
-    const [rowAfterFail] = await sql<{ expires_at: Date; tombstoned_at: Date | null }[]>`
-      SELECT expires_at, tombstoned_at FROM conditions.situation WHERE source_id = ${feed.id}`;
-    expect(rowAfterFail?.expires_at.toISOString()).toBe("2026-09-06T10:11:00.000Z");
-    expect(rowAfterFail?.tombstoned_at).toBeNull();
+    await expectLive(feed, "2026-09-06T10:11:00.000Z");
 
     // 4. Malformed mixed poll fails closed and must NOT poison the held payload for later 304s
     mode = "malformed";
     const rBad = await pollAt("2026-09-06T10:09:00Z");
     expect(rBad.error).toBeDefined();
-    const [rowAfterBad] = await sql<{ expires_at: Date; tombstoned_at: Date | null }[]>`
-      SELECT expires_at, tombstoned_at FROM conditions.situation WHERE source_id = ${feed.id}`;
-    expect(rowAfterBad?.expires_at.toISOString()).toBe("2026-09-06T10:11:00.000Z");
-    expect(rowAfterBad?.tombstoned_at).toBeNull();
+    await expectLive(feed, "2026-09-06T10:11:00.000Z");
 
     // 4b. Subsequent 304 for If-None-Match: "v1" replays the last accepted "v1" body and renews TTL
     mode = "not_modified";
     const rRecover = await pollAt("2026-09-06T10:09:30Z");
     expect(lastIfNoneMatch).toBe('"v1"');
     expect(rRecover.error).toBeUndefined();
-    const [rowAfterRecover] = await sql<{ expires_at: Date; tombstoned_at: Date | null }[]>`
-      SELECT expires_at, tombstoned_at FROM conditions.situation WHERE source_id = ${feed.id}`;
-    expect(rowAfterRecover?.expires_at.toISOString()).toBe("2026-09-06T10:14:30.000Z");
-    expect(rowAfterRecover?.tombstoned_at).toBeNull();
+    await expectLive(feed, "2026-09-06T10:14:30.000Z");
 
     // 5. Empty 200 poll on default partial CIFS does NOT withdraw existing closure
     mode = "empty";
     const partialEmpty = await pollAt("2026-09-06T10:10:30Z");
     expect(partialEmpty.error).toBeUndefined();
     expect(partialEmpty).toMatchObject({ outcome: "complete_empty", deleted: 0 });
-    const [rowAfterPartialEmpty] = await sql<{ tombstoned_at: Date | null }[]>`
-      SELECT tombstoned_at FROM conditions.situation WHERE source_id = ${feed.id}`;
-    expect(rowAfterPartialEmpty?.tombstoned_at).toBeNull();
+    await expectLive(feed);
 
     // 6. Qualified complete CIFS feed refuses HTTP 200 failure envelopes (including string "503")
     //    and only withdraws on a recognized empty 200 snapshot
     const completeFeed = cifsFeed("de-test-cifs-complete", {
       snapshot: { completeness: "complete" },
     });
-    const completeRoles = createRoleState();
-    const completeFetchState = createFetchState();
+    const pollComplete = poller(completeFeed);
     mode = "ok";
-    const seeded = await runSource(completeFeed, {
-      sql,
-      fetch: fakeFetch as typeof fetch,
-      fetchState: completeFetchState,
-      lookup: fakeLookup,
-      roles: completeRoles,
-      now: () => "2026-09-06T10:00:00Z",
-    });
+    const seeded = await pollComplete("2026-09-06T10:00:00Z");
     expect(seeded.error).toBeUndefined();
     expect(seeded).toMatchObject({ outcome: "changed", count: 1 });
     mode = "string_status_503";
-    const rStatus503 = await runSource(completeFeed, {
-      sql,
-      fetch: fakeFetch as typeof fetch,
-      fetchState: completeFetchState,
-      lookup: fakeLookup,
-      roles: completeRoles,
-      now: () => "2026-09-06T10:01:00Z",
-    });
+    const rStatus503 = await pollComplete("2026-09-06T10:01:00Z");
     expect(rStatus503.error).toBeDefined();
-    const [rowAfter503Envelope] = await sql<{ id: string; tombstoned_at: Date | null }[]>`
-      SELECT id,tombstoned_at FROM conditions.situation WHERE source_id = ${completeFeed.id}`;
-    expect(rowAfter503Envelope?.tombstoned_at).toBeNull();
+    const heldId = await expectLive(completeFeed);
 
     mode = "empty";
-    const completeEmpty = await runSource(completeFeed, {
-      sql,
-      fetch: fakeFetch as typeof fetch,
-      fetchState: completeFetchState,
-      lookup: fakeLookup,
-      roles: completeRoles,
-      now: () => "2026-09-06T10:02:00Z",
-    });
+    const completeEmpty = await pollComplete("2026-09-06T10:02:00Z");
     expect(completeEmpty.error).toBeUndefined();
     expect(completeEmpty).toMatchObject({ outcome: "complete_empty", deleted: 1 });
     const rows =
       await sql`SELECT id, tombstoned_at, tombstone_reason FROM conditions.situation WHERE source_id = ${completeFeed.id}`;
     expect(rows).toEqual([
       {
-        id: rowAfter503Envelope!.id,
+        id: heldId,
         tombstoned_at: new Date("2026-09-06T10:02:00Z"),
         tombstone_reason: "withdrawn",
       },

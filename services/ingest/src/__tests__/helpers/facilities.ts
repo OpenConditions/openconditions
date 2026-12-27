@@ -7,8 +7,10 @@
  * The registry registers the formats among them OpenConditions does not
  * parse. Test-only: no runtime module imports this file.
  */
-import { readFileSync } from "node:fs";
-import path from "node:path";
+import { goldenFacilities } from "@openconditions/storage/test/facilities";
+
+export { goldenFacilities };
+
 import {
   buildRegistry,
   extendVocabulary,
@@ -28,11 +30,6 @@ import { historyModules } from "@openconditions/test-database/registry";
 import type postgres from "postgres";
 
 type Rec = Record<string, unknown>;
-
-const GOLDEN = path.resolve(
-  import.meta.dirname,
-  "../../../../../packages/model-registry/src/__tests__/golden/facilities.json",
-);
 
 export const INSTANCE = "test.local";
 export const NOW = "2026-09-22T12:00:00.000Z";
@@ -62,42 +59,10 @@ const TIERS: Record<string, string> = {
   "es-fuel-test": "authoritative",
 };
 
-/** The draft a sealed record was made from: sealing adds only these fields. */
-function draftOf(sealed: Rec): Rec {
-  const {
-    canonicalId: _canonical,
-    domain: _domain,
-    revision: _revision,
-    recordedAt: _recorded,
-    contentHash: _hash,
-    ...draft
-  } = sealed;
-  const { instanceId: _instance, ...provenance } = draft["provenance"] as Rec;
-  return { ...draft, provenance };
-}
-
 export interface SourceDrafts {
   features: Rec[];
   observations: Rec[];
   offers: Rec[];
-}
-
-/** The facilities golden records as drafts, grouped by source. */
-export function goldenFacilities(): Map<string, SourceDrafts> {
-  const out = new Map<string, SourceDrafts>();
-  for (const record of JSON.parse(readFileSync(GOLDEN, "utf8")) as Rec[]) {
-    const sourceId = (record["provenance"] as Rec)["sourceId"] as string;
-    const drafts = out.get(sourceId) ?? { features: [], observations: [], offers: [] };
-    const cls = record["class"] as string;
-    (cls === "feature"
-      ? drafts.features
-      : cls === "offer"
-        ? drafts.offers
-        : drafts.observations
-    ).push(draftOf(record));
-    out.set(sourceId, drafts);
-  }
-  return out;
 }
 
 /** The fuel station both the ministry and a second (share-alike-free) mirror publish. */

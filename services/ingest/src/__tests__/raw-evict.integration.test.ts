@@ -2,27 +2,21 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { digestPayload } from "@openconditions/ingest-framework";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { createRawArchive } from "../raw/archive.js";
 import { evictRawPayloads } from "../raw/evict.js";
+import { useTestSql } from "./helpers/integration-sql.js";
 
 const HOUR = 3_600_000;
 const NOW = Date.parse("2026-10-20T12:00:00Z");
 
-let db: TestDatabase;
 let sql: postgres.Sql;
 let dir: string;
 
-beforeAll(async () => {
-  db = await createTestDatabase();
-  sql = db.sql;
-}, 120_000);
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+useTestSql((client) => {
+  sql = client;
+});
 
 beforeEach(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "oc-raw-"));

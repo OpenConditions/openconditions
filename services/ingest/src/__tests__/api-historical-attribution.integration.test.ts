@@ -5,7 +5,7 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { siteKey, writeSiteReadings } from "./helpers/flow-series.js";
+import { draft as flowDraft, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
 import { historyRegistry } from "./helpers/history-registry.js";
 
 type HistoricalReading = {
@@ -227,44 +227,28 @@ it("reports only the licences in the served historical page", async () => {
   expect(second.json().next).toBeNull();
 });
 
-it("applies the raw-record public merged-source projection to historical rollup provenance", async () => {
-  const { observationId } = await import("@openconditions/model");
-  const { writeSnapshot } = await import("@openconditions/storage");
-  // Prepare the real source and history partitions through the shared acquisition fixture.
-  await write("2026-10-01T08:00:00Z", "own", "CC0-1.0", 40);
-  const publicMember = {
-    source: "public-member",
-    recordId: "public-record",
-    attribution: { provider: "Public member", license: "CC-BY-4.0" },
-  };
-  const restrictedMember = {
-    source: "restricted-member",
-    recordId: "restricted-record-trace",
-    attribution: { provider: "Restricted member trace", license: "ODbL-1.0" },
-  };
-  const draft: Record<string, unknown> = {
-    class: "observation",
-    kind: "observation",
-    temporality: "live",
-    property: "traffic.speed",
-    subject: { kind: "feature", featureId: `oc:feature:${source}:history` },
-    result: { type: "quantity", value: 60, unit: "km/h" },
-    phenomenonTime: { instant: "2026-10-01T08:30:00Z" },
-    aggregation: "mean",
-    location: { geometry, extent: "point", geometryOrigin: "site_table", fuzziness: "exact" },
-    provenance: {
-      origin: "feed",
-      sourceId: source,
-      sourceFormat: "datex2",
-      accessMode: "bulk",
-      recordId: "history",
+async function writeMerged(
+  at: string,
+  property: "traffic.speed" | "traffic.los",
+  result: Record<string, unknown>,
+  mergedSources: {
+    source: string;
+    recordId: string;
+    attribution: { provider: string; license: string };
+  }[],
+) {
+  const draft = flowDraft(
+    source,
+    {
+      site: "history",
+      geometry,
+      at,
       attribution: { provider: "own", license: "CC0-1.0" },
-      privacy: { class: "authoritative" },
-      mergedSources: [publicMember, restrictedMember],
     },
-    freshness: { fetchedAt: "2026-10-01T08:30:00Z" },
-  };
-  draft.id = observationId(source, draft as Parameters<typeof observationId>[1]);
+    property,
+    result,
+  );
+  draft.provenance = { ...(draft.provenance as Record<string, unknown>), mergedSources };
   const written = await writeSnapshot(
     db.sql,
     source,
@@ -277,6 +261,27 @@ it("applies the raw-record public merged-source projection to historical rollup 
     },
   );
   expect(written.rejected).toEqual([]);
+}
+
+it("applies the raw-record public merged-source projection to historical rollup provenance", async () => {
+  // Prepare the real source and history partitions through the shared acquisition fixture.
+  await write("2026-10-01T08:00:00Z", "own", "CC0-1.0", 40);
+  const publicMember = {
+    source: "public-member",
+    recordId: "public-record",
+    attribution: { provider: "Public member", license: "CC-BY-4.0" },
+  };
+  const restrictedMember = {
+    source: "restricted-member",
+    recordId: "restricted-record-trace",
+    attribution: { provider: "Restricted member trace", license: "ODbL-1.0" },
+  };
+  await writeMerged(
+    "2026-10-01T08:30:00Z",
+    "traffic.speed",
+    { type: "quantity", value: 60, unit: "km/h" },
+    [publicMember, restrictedMember],
+  );
   const raw = bodyOf(await get()).records;
   expect(raw[1]?.provenance.mergedSources).toEqual([publicMember]);
   await rollupObservations(db.sql, { registry, period: "hourly", now });
@@ -295,8 +300,6 @@ it("applies the raw-record public merged-source projection to historical rollup 
 });
 
 it("captures a change-only same-value transition when only merged-source provenance changes", async () => {
-  const { observationId } = await import("@openconditions/model");
-  const { writeSnapshot } = await import("@openconditions/storage");
   await write("2026-10-01T07:00:00Z", "own", "CC0-1.0", 40);
   const merged = (member: string) => [
     {
@@ -309,41 +312,12 @@ it("captures a change-only same-value transition when only merged-source provena
     ["2026-10-01T08:00:00Z", "earlier-member"],
     ["2026-10-01T08:30:00Z", "later-member"],
   ] as const) {
-    const draft: Record<string, unknown> = {
-      class: "observation",
-      kind: "observation",
-      temporality: "live",
-      property: "traffic.los",
-      subject: { kind: "feature", featureId: `oc:feature:${source}:history` },
-      result: { type: "category", value: "free_flow", vocabulary: "los" },
-      phenomenonTime: { instant: at },
-      aggregation: "instantaneous",
-      location: { geometry, extent: "point", geometryOrigin: "site_table", fuzziness: "exact" },
-      provenance: {
-        origin: "feed",
-        sourceId: source,
-        sourceFormat: "datex2",
-        accessMode: "bulk",
-        recordId: "history",
-        attribution: { provider: "own", license: "CC0-1.0" },
-        privacy: { class: "authoritative" },
-        mergedSources: merged(member),
-      },
-      freshness: { fetchedAt: at },
-    };
-    draft.id = observationId(source, draft as Parameters<typeof observationId>[1]);
-    const written = await writeSnapshot(
-      db.sql,
-      source,
-      { observations: [draft] },
-      {
-        registry,
-        instanceId: "test.local",
-        now: now.toISOString(),
-        complete: false,
-      },
+    await writeMerged(
+      at,
+      "traffic.los",
+      { type: "category", value: "free_flow", vocabulary: "los" },
+      merged(member),
     );
-    expect(written.rejected).toEqual([]);
   }
   const response = await app.inject({
     url: url().replace("property=traffic.speed", "property=traffic.los"),

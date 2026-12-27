@@ -2,7 +2,7 @@ import { cellsCovering } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { describe, expect, test, vi } from "vitest";
 import { readThrough } from "../on-demand/read-through.js";
-import { fakeLookup, onDemandFeed, registry, START, upstream } from "./helpers/on-demand.js";
+import { onDemandFeed, readThroughDeps, upstream } from "./helpers/on-demand.js";
 
 vi.mock("@openconditions/ingest-framework", async (importOriginal) => {
   const original = await importOriginal<typeof import("@openconditions/ingest-framework")>();
@@ -10,16 +10,8 @@ vi.mock("@openconditions/ingest-framework", async (importOriginal) => {
 });
 
 vi.mock("../domains.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../domains.js")>();
-  const { testDomain: domain } = await import("./helpers/on-demand.js");
-  const isTest = (feed: { domain: string }) => feed.domain === "fuel";
-  return {
-    ...original,
-    domainOf: (feed: Parameters<typeof original.domainOf>[0]) =>
-      isTest(feed) ? domain : original.domainOf(feed),
-    formatOf: (feed: Parameters<typeof original.formatOf>[0]) =>
-      isTest(feed) ? domain.formats[feed.format]! : original.formatOf(feed),
-  };
+  const { mockOnDemandDomain } = await import("./helpers/on-demand.js");
+  return mockOnDemandDomain(importOriginal);
 });
 
 const WORLD: [number, number, number, number] = [-180, -90, 180, 90];
@@ -49,14 +41,7 @@ describe("on-demand read-through limits", () => {
       sql,
       { feeds: [feed] },
       { bbox: WORLD, class: "feature", kinds: ["fuel_station"], scope: "operator" },
-      {
-        fetch: up.fetch,
-        now: () => START,
-        deadlineMs: 3000,
-        registry,
-        instanceId: "test.local",
-        lookup: fakeLookup,
-      },
+      readThroughDeps(up.fetch, 3000),
     );
     expect(performance.now() - started).toBeLessThan(500);
     expect(coverage).toEqual({
@@ -82,14 +67,7 @@ describe("on-demand read-through limits", () => {
         sources: [feed.id],
         scope: "public",
       },
-      {
-        fetch: up.fetch,
-        now: () => START,
-        deadlineMs: 3000,
-        registry,
-        instanceId: "test.local",
-        lookup: fakeLookup,
-      },
+      readThroughDeps(up.fetch, 3000),
     );
     expect(coverage).toBeUndefined();
     expect(queries).toEqual([]);
@@ -117,15 +95,7 @@ describe("on-demand read-through limits", () => {
         sql,
         { feeds },
         { bbox: [8, 49, 8.3, 49.1], class: "feature", kinds: ["fuel_station"], scope: "operator" },
-        {
-          fetch: up.fetch,
-          now: () => START,
-          deadlineMs: 3000,
-          registry,
-          instanceId: "test.local",
-          lookup: fakeLookup,
-          env: {},
-        },
+        readThroughDeps(up.fetch, 3000, { env: {} }),
       );
       return { coverage, queries, up };
     };
@@ -158,14 +128,7 @@ describe("on-demand read-through limits", () => {
         sql,
         { feeds: [feed] },
         { bbox: [8, 49, 8.1, 49.1], class: "offer", scope: "public", ...q },
-        {
-          fetch: up.fetch,
-          now: () => START,
-          deadlineMs: 3000,
-          registry,
-          instanceId: "test.local",
-          lookup: fakeLookup,
-        },
+        readThroughDeps(up.fetch, 3000),
       );
       return { coverage, queries, up };
     };

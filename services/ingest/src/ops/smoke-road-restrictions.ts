@@ -15,10 +15,11 @@ import {
   resolveAttribution,
 } from "@openconditions/ingest-framework";
 import { isVehicleSpecific, situationEffects } from "@openconditions/model";
+import { productionRegistry } from "@openconditions/model-registry";
 import { fetch as undiciFetch } from "undici";
 import { domainOf, loadIngestCatalog } from "../domains.js";
 import { parseMainPayloads } from "../pipeline/parse.js";
-import { defaultWriteRegistry, stampAttribution } from "../pipeline/publish.js";
+import { stampAttribution } from "../pipeline/publish.js";
 import { resolveOpenLr } from "../pipeline/resolve.js";
 import { type RestrictionTally, tallyRestrictions } from "../pipeline/restriction-tally.js";
 import { inspectSnapshotCompleteness } from "../pipeline/snapshot-inspection.js";
@@ -224,11 +225,10 @@ export async function runRestrictionSmoke(
   // No OpenLR client in smoke mode: unresolved references are reported as
   // unlocatable, never as successfully placed.
   const located = await resolveOpenLr(parsed.situations, null);
-  if (located.failed > 0) throw new Error("smoke location resolution failed");
   const situations = located.resolved.map((draft) => stampAttribution(draft, feed));
 
   // Validation only: the smoke writes nothing, so it needs no instance id.
-  const registry = defaultWriteRegistry();
+  const registry = productionRegistry();
   for (const situation of situations) {
     const checked = registry.validateDraft(situation);
     if (!checked.ok) {

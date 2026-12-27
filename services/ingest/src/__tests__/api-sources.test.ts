@@ -164,18 +164,6 @@ describe("GET /sources", () => {
     expect(restricted[active.id]).toBe(false);
   });
 
-  it("is the same list for the operator", async () => {
-    const anonymous = (await app.inject({ method: "GET", url: "/sources" })).json() as Body;
-    const operator = (
-      await app.inject({
-        method: "GET",
-        url: "/sources",
-        headers: { authorization: `Bearer ${TOKEN}` },
-      })
-    ).json() as Body;
-    expect(operator.sources).toEqual(anonymous.sources);
-  });
-
   it("credits the crowd beside the feeds, with its licence, link and rights", async () => {
     const body = (await app.inject({ method: "GET", url: "/sources" })).json() as Body;
     expect(body.sources.map((s) => s["id"])).not.toContain("crowd");
@@ -205,7 +193,7 @@ describe("GET /sources", () => {
     });
   });
 
-  it("names the scope it was served in, and varies on the bearer", async () => {
+  it("serves the same source list in both scopes and varies caching on the bearer", async () => {
     const anonymous = await app.inject({ method: "GET", url: "/sources" });
     expect((anonymous.json() as Body).scope).toBe("public");
     expect(anonymous.headers["vary"]).toContain("Authorization");
@@ -216,6 +204,7 @@ describe("GET /sources", () => {
       headers: { authorization: `Bearer ${TOKEN}` },
     });
     expect((operator.json() as Body).scope).toBe("operator");
+    expect((operator.json() as Body).sources).toEqual((anonymous.json() as Body).sources);
     expect(operator.headers["vary"]).toContain("Authorization");
     expect(operator.headers["cache-control"]).toBe("private, no-store");
   });

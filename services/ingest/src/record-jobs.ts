@@ -16,6 +16,7 @@ import { Cron } from "croner";
 import type postgres from "postgres";
 import { rawArchiveOptionsFromEnv } from "./raw/archive.js";
 import { evictionPolicyFromEnv, evictRawPayloads } from "./raw/evict.js";
+import { singleFlight } from "./single-flight.js";
 
 /** How often expired and orphaned records are tombstoned, old tombstones purged and old revisions pruned. */
 const RECORD_SWEEP_CRON = "*/5 * * * *";
@@ -78,39 +79,8 @@ export function historyDaysFromEnv(env: NodeJS.ProcessEnv = process.env): number
   return Number.isInteger(days) && days > 0 ? days : 7;
 }
 
-/**
- * A job that never overlaps itself: a run still going when the next is due
- * is skipped, and a failure is logged, never thrown into the scheduler.
- */
-function singleFlight(name: string, run: () => Promise<void>): () => Promise<void> {
-  let running = false;
-  return async () => {
-    if (running) return;
-    running = true;
-    try {
-      await run();
-    } catch (err) {
-      coreLog.error(`[records] ${name} failed`, err);
-    } finally {
-      running = false;
-    }
-  };
-}
-
-/**
- * Creates the observation history partitions the registry's retention
- * classes need around `now`, and drops those past retention, under the lock
- * a federation service keeping them too also takes
- * ({@link maintainObservationPartitions}). Boot awaits it, so no write meets
- * a missing partition.
- */
-export async function maintainPartitions(
-  sql: postgres.Sql,
-  registry: Registry,
-  now: Date,
-): Promise<{ created: string[]; dropped: string[] }> {
-  return maintainObservationPartitions(sql, registry, now);
-}
+/** Shares the federation partition lock. Boot waits for partitions before writes start. */
+export const maintainPartitions = maintainObservationPartitions;
 
 /** How often boot tries the partitions while a lock they need is held. */
 const BOOT_PARTITION_ATTEMPTS = 5;
@@ -201,7 +171,7 @@ export function startRecordJobs(
   const jobs: Cron[] = [];
 
   const { dir } = rawArchiveOptionsFromEnv(env);
-  const evict = singleFlight("raw eviction", async () => {
+  const evict = singleFlight("[records] raw eviction", async () => {
     const result = await evictRawPayloads(maintenanceSql, {
       dir,
       policy: evictionPolicyFromEnv(now(), env),
@@ -220,7 +190,7 @@ export function startRecordJobs(
   if (opts.primary === false) return stop;
 
   const rollupDays = rollupRetentionDaysFromEnv(env);
-  const partitions = singleFlight("partitions", () =>
+  const partitions = singleFlight("[records] partitions", () =>
     maintainPartitionsHourly(maintenanceSql, opts.registry, now()),
   );
   jobs.push(new Cron(PARTITION_CRON, { catch: true }, partitions));
@@ -229,7 +199,7 @@ export function startRecordJobs(
     ["hourly", HOURLY_ROLLUP_CRON],
     ["daily", DAILY_ROLLUP_CRON],
   ] as const) {
-    const rollup = singleFlight(`${period} rollup`, async () => {
+    const rollup = singleFlight(`[records] ${period} rollup`, async () => {
       const at = now();
       const { rows } = await rollupObservations(maintenanceSql, {
         registry: opts.registry,
@@ -255,7 +225,7 @@ export function startRecordJobs(
   }
 
   const orphanAges = orphanMaxAges(opts.feeds ?? []);
-  const sweep = singleFlight("sweep", async () => {
+  const sweep = singleFlight("[records] sweep", async () => {
     const counts = await sweepRecords(maintenanceSql, {
       registry: opts.registry,
       instanceId: opts.instanceId,
@@ -280,7 +250,7 @@ export function startRecordJobs(
       refreshFlippedFusions(sql, opts.registry, { ...window, instanceId: opts.instanceId }),
     now,
   );
-  const fusionFlips = singleFlight("fusion freshness", async () => {
+  const fusionFlips = singleFlight("[records] fusion freshness", async () => {
     const flipped = await flips();
     if (flipped > 0) coreLog.info(`[records] refreshed the fusions of ${flipped} source(s)`);
   });

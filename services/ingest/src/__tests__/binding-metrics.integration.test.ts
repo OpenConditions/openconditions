@@ -48,7 +48,6 @@ beforeEach(async () => {
   await insertBinding("de-autobahn-events", "1", "exact");
   await insertSituation("2", "de-autobahn-events");
   await insertBinding("de-autobahn-events", "2", "unresolved");
-  // An unbound situation of another feed: it must not create a `binding` key.
   await insertSituation("1", "nl-ndw-events");
 });
 
@@ -84,26 +83,28 @@ async function feedsStatus(app: ReturnType<typeof Fastify>): Promise<StatusBody>
   return res.json() as StatusBody;
 }
 
+const baseline = {
+  activeEvents: 2,
+  attempted: 2,
+  attemptedCurrent: 2,
+  unattempted: 0,
+  obsolete: 0,
+  unattemptedOrObsolete: 0,
+  exact: 1,
+  likely: 0,
+  ambiguous: 0,
+  unresolved: 1,
+  noCoverage: 0,
+  notApplicable: 0,
+  reasons: [],
+};
+
 describe("binding metrics on GET /feeds/status", () => {
   it("reports attempted and unattempted situations over the same live cohort", async () => {
     await withApp(async (app) => {
       const body = await feedsStatus(app);
       const autobahn = body.feeds.find((f) => f.id === "de-autobahn-events");
-      expect(autobahn?.binding).toEqual({
-        activeEvents: 2,
-        attempted: 2,
-        attemptedCurrent: 2,
-        unattempted: 0,
-        obsolete: 0,
-        unattemptedOrObsolete: 0,
-        exact: 1,
-        likely: 0,
-        ambiguous: 0,
-        unresolved: 1,
-        noCoverage: 0,
-        notApplicable: 0,
-        reasons: [],
-      });
+      expect(autobahn?.binding).toEqual(baseline);
       const ndw = body.feeds.find((f) => f.id === "nl-ndw-events");
       expect(ndw).toBeTruthy();
       expect(ndw?.binding).toMatchObject({
@@ -126,37 +127,15 @@ describe("binding metrics on GET /feeds/status", () => {
         await insertBinding("de-autobahn-events", "3", "likely");
 
         const second = await feedsStatus(app);
-        expect(second.feeds.find((f) => f.id === "de-autobahn-events")?.binding).toEqual({
-          activeEvents: 2,
-          attempted: 2,
-          attemptedCurrent: 2,
-          unattempted: 0,
-          obsolete: 0,
-          unattemptedOrObsolete: 0,
-          exact: 1,
-          likely: 0,
-          ambiguous: 0,
-          unresolved: 1,
-          noCoverage: 0,
-          notApplicable: 0,
-          reasons: [],
-        });
+        expect(second.feeds.find((f) => f.id === "de-autobahn-events")?.binding).toEqual(baseline);
         clock.mockReturnValue(start + 60_001);
         const refreshed = await feedsStatus(app);
         expect(refreshed.feeds.find((f) => f.id === "de-autobahn-events")?.binding).toEqual({
+          ...baseline,
           activeEvents: 3,
           attempted: 3,
           attemptedCurrent: 3,
-          unattempted: 0,
-          obsolete: 0,
-          unattemptedOrObsolete: 0,
-          exact: 1,
           likely: 1,
-          ambiguous: 0,
-          unresolved: 1,
-          noCoverage: 0,
-          notApplicable: 0,
-          reasons: [],
         });
       } finally {
         clock.mockRestore();

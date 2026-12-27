@@ -1,13 +1,8 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { geonetDraft, hazardsDomain } from "@openconditions/hazards";
-import {
-  type CatalogFeed,
-  type LookupFn,
-  readCatalogDir,
-  toCatalogFeed,
-} from "@openconditions/ingest-framework";
+import { geonetDraft } from "@openconditions/hazards";
+import type { LookupFn } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { syncSources, writeSnapshot } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
@@ -20,17 +15,10 @@ import { acquireGeonet } from "../pipeline/geonet.js";
 import { createParseProcess } from "../pipeline/parse-process.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { createRawArchive } from "../raw/archive.js";
+import { repoFeed } from "./helpers/catalog.js";
 
 const root = new URL("../../../../", import.meta.url).pathname;
-const file = readCatalogDir(`${root}feeds`, [hazardsDomain], { otherDomains: "ignore" }).files.find(
-  (f) => f.path.endsWith("/hazards/nz.jsonc"),
-)!;
-const feed = toCatalogFeed(file.feeds[0]!, {
-  domain: file.domain,
-  region: file.region,
-  file: file.path,
-  maintainers: file.maintainers,
-}) as CatalogFeed;
+const feed = repoFeed("nz-geonet-quakes");
 const registry = productionRegistry();
 let rawDir: string;
 const EVENT = "2026p837394";
@@ -195,7 +183,7 @@ describe("GeoNet bounded worker and durable publication lifecycle", () => {
     registerApiRoutes(app, db.sql, {
       registry,
       now: () => new Date(now),
-      catalog: { sources: [{ ...feed, disabled: undefined }] },
+      catalog: { sources: [feed] },
     });
     await app.ready();
     try {
@@ -221,9 +209,8 @@ describe("GeoNet bounded worker and durable publication lifecycle", () => {
       const sourceResponse = await app.inject("/sources");
       expect(sourceResponse.statusCode).toBe(200);
       expect(JSON.stringify(sourceResponse.json())).toContain("nz-geonet-quakes");
-      const qualified = { ...feed };
-      delete qualified.disabled;
-      const source = sourcesOf({ sources: [qualified] })[0]!;
+      expect(feed.disabled).toBeUndefined();
+      const source = sourcesOf({ sources: [feed] })[0]!;
       expect(source).toMatchObject({ id: "nz-geonet-quakes", license: "LicenseRef-CC-BY-3.0-NZ" });
       expect(source.attribution).toContain("NHC");
       expect(source.attribution).toContain("NEMA");
@@ -422,7 +409,6 @@ describe("GeoNet conflicting and malformed revisions retain publication atomical
     outage = false;
     split = false;
     failSplit = false;
-    now = new Date(Date.parse(now) + 60_000).toISOString();
     // The preceding expiry test used Nov 10; use an independent source publication baseline.
     await db.sql`DELETE FROM conditions.geonet_coverage WHERE source_id = ${feed.id}`;
     now = "2026-11-08T12:00:00Z";

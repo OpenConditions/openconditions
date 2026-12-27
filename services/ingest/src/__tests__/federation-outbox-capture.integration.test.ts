@@ -1,4 +1,3 @@
-import { observationId } from "@openconditions/model";
 import {
   ensureObservationPartitions,
   retentionClasses,
@@ -10,6 +9,7 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { publishSituations, writeModel } from "../pipeline/publish.js";
 import { openPollAttempt, upsertSourceStatus } from "../pipeline/source-status.js";
+import { draft } from "./helpers/flow-series.js";
 import { registry, situationDraft } from "./helpers/situations.js";
 
 type Rec = Record<string, unknown>;
@@ -59,34 +59,17 @@ async function poll(situations: Rec[], now: string): Promise<void> {
 
 /** One flow reading of a measurement site of `source`. */
 function flowReadingDraft(source: string, speed: number, at: string): Rec {
-  const draft: Rec = {
-    class: "observation",
-    kind: "observation",
-    property: "traffic.speed",
-    subject: { kind: "feature", featureId: `oc:feature:${source}:s1` },
-    result: { type: "quantity", value: speed, unit: "km/h" },
-    phenomenonTime: { instant: at },
-    aggregation: "mean",
-    temporality: "live",
-    location: {
+  return draft(
+    source,
+    {
+      site: "s1",
+      at,
       geometry: { type: "Point", coordinates: [4.9, 52.4] },
-      extent: "point",
-      geometryOrigin: "site_table",
-      fuzziness: "exact",
-    },
-    provenance: {
-      origin: "feed",
-      sourceId: source,
-      sourceFormat: "datex2",
-      accessMode: "bulk",
-      recordId: "s1",
       attribution: { provider: "NDW", license: "CC0-1.0" },
-      privacy: { class: "authoritative" },
     },
-    freshness: { fetchedAt: at },
-  };
-  draft["id"] = observationId(source, draft as Parameters<typeof observationId>[1]);
-  return draft;
+    "traffic.speed",
+    { type: "quantity", value: speed, unit: "km/h" },
+  );
 }
 
 const feedProvenance = (source: string, recordId: string) => ({

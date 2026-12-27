@@ -1,16 +1,22 @@
-import { readFileSync } from "node:fs";
 import { readSegmentConditionRows } from "@openconditions/core";
 import { captureLicensing, type LookupFn } from "@openconditions/ingest-framework";
 import { segmentConditionsToJson } from "@openconditions/publishers";
 import { RESOLVER_VERSION } from "@openconditions/roads";
-import { sweepRecords } from "@openconditions/storage";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { createBindingMetricsReader } from "../pipeline/binding-metrics.js";
 import { runSource } from "../pipeline/run.js";
 import { testFeed } from "./helpers/catalog.js";
-import { bindSituation, registry } from "./helpers/situations.js";
+import { useTestSql } from "./helpers/integration-sql.js";
+import { liveSituationIds, storedSituation } from "./helpers/restrictions.js";
+import {
+  type Collection,
+  ROADWORKS,
+  roadworks,
+  serve,
+  V2,
+} from "./helpers/road-restriction-fixtures.js";
+import { bindSituation, registry, sweepSituations } from "./helpers/situations.js";
 
 /**
  * The full record lifecycle against a real disposable PostGIS: update,
@@ -22,13 +28,6 @@ import { bindSituation, registry } from "./helpers/situations.js";
  * September 2026 still falling inside the fixture's event window.
  */
 
-const FIXTURE_URL = new URL(
-  "../../../../packages/roads/src/__tests__/fixtures/digitraffic/v2-restrictions.json",
-  import.meta.url,
-);
-
-const V2 = "https://tie.digitraffic.fi/api/traffic-message/v2";
-const ROADWORKS = `${V2}/roadworks`;
 const SOURCE = "fi-digitraffic-events";
 const WEIGHT_ID = `oc:situation:${SOURCE}:GUID50465935`;
 const LANES = `${WEIGHT_ID}#GUID50465935/lane_restriction`;
@@ -62,13 +61,6 @@ const MODEL = { registry, instanceId: "test.local" };
 const GENERATION = "graph-lifecycle";
 
 const fakeLookup: LookupFn = async () => [{ address: "93.184.216.34", family: 4 }];
-const EMPTY = { type: "FeatureCollection", features: [] };
-
-type Collection = { type: string; features: Array<Record<string, unknown>> };
-
-function roadworks(): Collection {
-  return JSON.parse(readFileSync(FIXTURE_URL, "utf8")) as Collection;
-}
 
 /**
  * Keep only the weight record, and open-end its window so the case exercises
@@ -95,29 +87,11 @@ function weightOnly(mutate?: (props: Record<string, unknown>) => void): Collecti
   return { type: "FeatureCollection", features: [clone] };
 }
 
-/** Serve every configured partition; only the roadworks URL carries records. */
-function serve(payload: unknown, opts: { etag?: string } = {}): typeof fetch {
-  return (async (input: string | URL | Request) => {
-    const url = String(typeof input === "object" && "url" in input ? input.url : input);
-    const body = url.startsWith(ROADWORKS) ? payload : EMPTY;
-    return new Response(JSON.stringify(body), {
-      status: 200,
-      headers: { "content-type": "application/json", ...(opts.etag ? { etag: opts.etag } : {}) },
-    });
-  }) as unknown as typeof fetch;
-}
-
-let db: TestDatabase;
 let sql: postgres.Sql;
 
-beforeAll(async () => {
-  db = await createTestDatabase();
-  sql = db.sql;
-}, 120_000);
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+useTestSql((client) => {
+  sql = client;
+});
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.record_binding, conditions.record_segment,
@@ -131,26 +105,8 @@ const runner = {
   },
 };
 
-/** Live situations of the feed: a withdrawn or expired one is tombstoned, not deleted. */
-async function ids(): Promise<string[]> {
-  const rows = await sql<{ id: string }[]>`
-    SELECT id FROM conditions.situation
-     WHERE source_id = ${SOURCE} AND tombstoned_at IS NULL ORDER BY id`;
-  return rows.map((r) => r.id);
-}
-
-async function stored(id: string) {
-  const [row] = await sql<
-    {
-      content_hash: string;
-      revision: number;
-      tombstone_reason: string | null;
-      record: Record<string, unknown>;
-    }[]
-  >`SELECT content_hash, revision, tombstone_reason, record FROM conditions.situation
-     WHERE id = ${id}`;
-  return row;
-}
+const ids = () => liveSituationIds(sql, SOURCE);
+const stored = (id: string) => storedSituation(sql, id);
 
 async function queued(id: string): Promise<number[]> {
   const rows = await sql<{ record_revision: number }[]>`
@@ -183,15 +139,6 @@ async function placeOnGraph(): Promise<void> {
     revision: row!.revision,
     generation: GENERATION,
     resolverVersion: RESOLVER_VERSION,
-  });
-}
-
-function sweep() {
-  return sweepRecords(sql, {
-    ...MODEL,
-    now: new Date().toISOString(),
-    maxAgeSec: 3600,
-    historyDays: 7,
   });
 }
 
@@ -236,23 +183,21 @@ describe("restriction record lifecycle", () => {
       obsolete: 0,
     });
 
+    const v32 = weightOnly((props) => {
+      const announcement = (props["announcements"] as Array<Record<string, unknown>>)[0]!;
+      const phases = announcement["roadWorkPhases"] as Array<Record<string, unknown>>;
+      for (const restriction of phases[1]!["restrictions"] as Array<Record<string, unknown>>) {
+        // Synthetic: the publisher raises the weight limit to 30 t.
+        if (restriction["type"] === "vehicle gross weight limit") {
+          (restriction["restriction"] as Record<string, unknown>)["quantity"] = 30;
+        }
+      }
+      props["version"] = 32;
+      props["versionTime"] = "2026-09-12T07:00:00.000Z";
+    });
     const updated = await runSource(feed, {
       sql,
-      fetch: serve(
-        weightOnly((props) => {
-          const announcement = (props["announcements"] as Array<Record<string, unknown>>)[0]!;
-          const phases = announcement["roadWorkPhases"] as Array<Record<string, unknown>>;
-          for (const restriction of phases[1]!["restrictions"] as Array<Record<string, unknown>>) {
-            // Synthetic: the publisher raises the weight limit to 30 t.
-            if (restriction["type"] === "vehicle gross weight limit") {
-              (restriction["restriction"] as Record<string, unknown>)["quantity"] = 30;
-            }
-          }
-          props["version"] = 32;
-          props["versionTime"] = "2026-09-12T07:00:00.000Z";
-        }),
-        { etag: 'W/"v32"' },
-      ),
+      fetch: serve(v32, { etag: 'W/"v32"' }),
       lookup: fakeLookup,
       now: () => "2026-09-12T07:16:00.000Z",
       model: MODEL,
@@ -271,19 +216,7 @@ describe("restriction record lifecycle", () => {
     await sql`DELETE FROM conditions.binding_queue`;
     const unchanged = await runSource(feed, {
       sql,
-      fetch: serve(
-        weightOnly((props) => {
-          const announcement = (props["announcements"] as Array<Record<string, unknown>>)[0]!;
-          const phases = announcement["roadWorkPhases"] as Array<Record<string, unknown>>;
-          for (const restriction of phases[1]!["restrictions"] as Array<Record<string, unknown>>) {
-            if (restriction["type"] === "vehicle gross weight limit") {
-              (restriction["restriction"] as Record<string, unknown>)["quantity"] = 30;
-            }
-          }
-          props["version"] = 32;
-          props["versionTime"] = "2026-09-12T07:00:00.000Z";
-        }),
-      ),
+      fetch: serve(v32),
       lookup: fakeLookup,
       now: () => "2026-09-12T07:18:00.000Z",
       model: MODEL,
@@ -338,12 +271,12 @@ describe("restriction record lifecycle", () => {
 
     await sql`UPDATE conditions.source_status
       SET last_success_at = now() - interval '601 seconds' WHERE source = ${SOURCE}`;
-    await sweep();
+    await sweepSituations(sql);
     expect(await ids()).toEqual([WEIGHT_ID]);
 
     await sql`UPDATE conditions.source_status
       SET last_success_at = now() - interval '3601 seconds' WHERE source = ${SOURCE}`;
-    await sweep();
+    await sweepSituations(sql);
     expect(await ids()).toEqual([]);
     expect((await stored(WEIGHT_ID))?.tombstone_reason).toBe("expired");
   }, 180_000);
@@ -364,7 +297,7 @@ describe("restriction record lifecycle", () => {
     });
     expect(seeded.error).toBeUndefined();
     await sql`UPDATE conditions.source_status SET last_success_at = now() WHERE source = ${SOURCE}`;
-    await sweep();
+    await sweepSituations(sql);
     expect(await ids()).toEqual([WEIGHT_ID]);
   }, 120_000);
 
@@ -431,12 +364,7 @@ describe("restriction record lifecycle", () => {
   it("stamps the trusted feed rights onto the stored restriction envelope", async () => {
     await runSource(feed, {
       sql,
-      fetch: serve(
-        weightOnly((props) => {
-          const announcement = (props["announcements"] as Array<Record<string, unknown>>)[0]!;
-          void announcement;
-        }),
-      ),
+      fetch: serve(weightOnly()),
       lookup: fakeLookup,
       now: () => "2026-09-12T07:14:00.000Z",
       model: MODEL,

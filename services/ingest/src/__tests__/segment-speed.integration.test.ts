@@ -1,6 +1,5 @@
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { publishFlows, writeModel } from "../pipeline/publish.js";
 import {
   fuseSegmentSpeed,
@@ -9,9 +8,11 @@ import {
 } from "../pipeline/segment-speed.js";
 import { openPollAttempt, upsertSourceStatus } from "../pipeline/source-status.js";
 import { draft, seedFlowSource, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
+import { useTestSql } from "./helpers/integration-sql.js";
+import { referenceSegmentSeeder } from "./helpers/reference-segment.js";
 
-let db: TestDatabase;
 let sql: postgres.Sql;
+let seedRefSegment: ReturnType<typeof referenceSegmentSeeder>;
 
 const NOW = "2026-01-01T00:00:00.000Z";
 
@@ -60,28 +61,10 @@ async function seedSensorSegment(site: string, segmentId: string): Promise<void>
     VALUES (${siteKey(sourceOf.get(site)!, site)}, ${segmentId}, 0.5, 5.0, ${NOW})`;
 }
 
-async function seedRefSegment(
-  segmentId: string,
-  wayId: number,
-  dir: string,
-  wkt: string,
-  ref: string,
-  freeFlowKph: number | null,
-  lengthM = 1000,
-): Promise<void> {
-  await sql`
-    INSERT INTO conditions.road_segment
-      (segment_id, way_id, dir, geom, highway, ref, length_m, min_zoom, free_flow_kph, computed_at)
-    VALUES (${segmentId}, ${wayId}, ${dir},
-      ST_SetSRID(ST_GeomFromText(${wkt}), 4326),
-      'motorway', ${ref}, ${lengthM}, 5, ${freeFlowKph}, ${NOW})`;
-}
-
-async function seedSpeed(
+async function seedMeasuredSpeed(
   segmentId: string,
   currentKph: number,
   freeFlowKph: number,
-  isEstimated: boolean,
 ): Promise<void> {
   const ratio = currentKph / freeFlowKph;
   const los =
@@ -90,7 +73,7 @@ async function seedSpeed(
     INSERT INTO conditions.segment_speed
       (segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
     VALUES (${segmentId}, ${currentKph}, ${freeFlowKph}, ${ratio}, ${los},
-      ${isEstimated ? "estimated" : "measured"}, 'sensor', ARRAY['test-source'], ${isEstimated}, ${NOW}, ${NOW})`;
+      'measured', 'sensor', ARRAY['test-source'], false, ${NOW}, ${NOW})`;
 }
 
 async function seedObservation(
@@ -108,14 +91,13 @@ async function seedObservation(
       ${observedAt}, ${expiresAt})`;
 }
 
-beforeAll(async () => {
-  db = await createTestDatabase({ pool: { max: 3 } });
-  sql = db.sql;
-});
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+useTestSql(
+  (client) => {
+    sql = client;
+    seedRefSegment = referenceSegmentSeeder(client, NOW);
+  },
+  { max: 3 },
+);
 
 describe("writeSensorObservations", () => {
   it("upserts one segment_observation row per (segment, source), averaging across every " +
@@ -206,13 +188,7 @@ describe("writeSensorObservations", () => {
 describe("writeSensorObservations — sources", () => {
   it("reads only the flow feeds of the roads domain", async () => {
     await seedSegment("206:f", 206, 100);
-    sourceOf.set("road-1", "nl-road-flow");
-    await writeSiteReadings(
-      sql,
-      "nl-road-flow",
-      [{ site: "road-1", geometry: SITE, at: NOW, speed: 80, freeFlowKph: 100 }],
-      NOW,
-    );
+    await seedFlow("road-1", "nl-road-flow", 80, 100);
     await seedSensorSegment("road-1", "206:f");
     sourceOf.set("water-1", "nl-water-flow");
     await writeSiteReadings(
@@ -356,21 +332,21 @@ describe("propagateSegmentSpeed", () => {
     "already has its own speed row, rejects an endpoint-adjacent but antiparallel (reversed-twin) " +
     "neighbor, and clears the estimate once its source measurement is gone", async () => {
     // A: measured, current_kph=40, heading east.
-    await seedRefSegment("900:f", 900, "f", "LINESTRING(5.0 52.0, 5.1 52.0)", "prop-a1", 100);
-    await seedSpeed("900:f", 40, 100, false);
+    await seedRefSegment("900:f", 900, "f", "prop-a1", "LINESTRING(5.0 52.0, 5.1 52.0)", 100);
+    await seedMeasuredSpeed("900:f", 40, 100);
 
     // B: continuation of A (B's start = A's end), no speed of its own yet,
     // own free_flow_kph=120 -- the row propagateSegmentSpeed should fill.
-    await seedRefSegment("901:f", 901, "f", "LINESTRING(5.1 52.0, 5.2 52.0)", "prop-a1", 120);
+    await seedRefSegment("901:f", 901, "f", "prop-a1", "LINESTRING(5.1 52.0, 5.2 52.0)", 120);
 
     // D: also a valid continuation of A geometrically, but already carries
     // its own measured row -- must survive untouched.
-    await seedRefSegment("902:f", 902, "f", "LINESTRING(5.1 52.0, 5.15 52.0)", "prop-a1", 100);
-    await seedSpeed("902:f", 99, 100, false);
+    await seedRefSegment("902:f", 902, "f", "prop-a1", "LINESTRING(5.1 52.0, 5.15 52.0)", 100);
+    await seedMeasuredSpeed("902:f", 99, 100);
 
     // C: the reversed twin of A itself (same endpoints, opposite direction)
     // -- endpoint-adjacent to A but ~180 degrees off bearing, must be rejected.
-    await seedRefSegment("903:f", 903, "b", "LINESTRING(5.1 52.0, 5.0 52.0)", "prop-a1", 100);
+    await seedRefSegment("903:f", 903, "b", "prop-a1", "LINESTRING(5.1 52.0, 5.0 52.0)", 100);
 
     await propagateSegmentSpeed(sql, () => NOW);
 
@@ -419,8 +395,8 @@ describe("propagateSegmentSpeed", () => {
   it("does not lend a reading onto a neighbor longer than the length cap even when it is an " +
     "endpoint-adjacent, bearing-aligned continuation", async () => {
     // A: measured, heading east.
-    await seedRefSegment("910:f", 910, "f", "LINESTRING(6.0 53.0, 6.1 53.0)", "prop-len", 100);
-    await seedSpeed("910:f", 40, 100, false);
+    await seedRefSegment("910:f", 910, "f", "prop-len", "LINESTRING(6.0 53.0, 6.1 53.0)", 100);
+    await seedMeasuredSpeed("910:f", 40, 100);
 
     // B: a perfect continuation of A (start = A's end, same eastward bearing)
     // whose stored length exceeds the 3 km cap -- one sensor must not paint it.
@@ -428,8 +404,8 @@ describe("propagateSegmentSpeed", () => {
       "911:f",
       911,
       "f",
-      "LINESTRING(6.1 53.0, 6.2 53.0)",
       "prop-len",
+      "LINESTRING(6.1 53.0, 6.2 53.0)",
       120,
       4000,
     );
@@ -443,8 +419,8 @@ describe("propagateSegmentSpeed", () => {
   it("does not lend a reading onto a parallel, bearing-aligned opposite-carriageway neighbor whose " +
     "whole geometry is within tolerance but whose endpoints do not touch the measured segment's endpoints", async () => {
     // A: measured, heading east along lat 53.0.
-    await seedRefSegment("920:f", 920, "f", "LINESTRING(7.0 53.0, 7.1 53.0)", "prop-par", 100);
-    await seedSpeed("920:f", 40, 100, false);
+    await seedRefSegment("920:f", 920, "f", "prop-par", "LINESTRING(7.0 53.0, 7.1 53.0)", 100);
+    await seedMeasuredSpeed("920:f", 40, 100);
 
     // P: same ref/highway, runs parallel ~20 m north and the SAME eastward
     // direction (so the bearing gate does not exclude it). Its whole geometry
@@ -455,8 +431,8 @@ describe("propagateSegmentSpeed", () => {
       "921:f",
       921,
       "f",
-      "LINESTRING(7.0 53.00018, 7.1 53.00018)",
       "prop-par",
+      "LINESTRING(7.0 53.00018, 7.1 53.00018)",
       120,
     );
 

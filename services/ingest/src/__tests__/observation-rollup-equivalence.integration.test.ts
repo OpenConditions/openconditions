@@ -53,16 +53,11 @@ const SAMPLES: [string, number][] = [
   ["08:10:00", 250.4],
 ];
 
-/**
- * The retired rollup's hour of these samples: 0 km/h, 250.4 km/h and the
- * second reading of 08:05 dropped, `LEAST(127, GREATEST(0, floor(v / 2)))`.
- */
-const LEGACY = { sample_count: 8, bins: [0, 1, 23, 24, 40, 49, 65], counts: [1, 1, 1, 1, 2, 1, 1] };
-
-/** The same hour now: the standstill in bin 0, both readings of 08:05 kept. */
+// The retired rollup used LEAST(127, GREATEST(0, floor(v / 2))) and dropped
+// the standstill and second 08:05 reading. Both are now kept. 250.4 stays out.
 const EXPECTED = {
-  sample_count: LEGACY.sample_count + 2,
-  bins: LEGACY.bins,
+  sample_count: 10,
+  bins: [0, 1, 23, 24, 40, 49, 65],
   counts: [2, 1, 1, 1, 3, 1, 1],
 };
 

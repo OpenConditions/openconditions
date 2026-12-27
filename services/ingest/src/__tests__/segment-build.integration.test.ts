@@ -1,9 +1,8 @@
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { buildSegments } from "../pipeline/segment-build.js";
+import { useTestSql } from "./helpers/integration-sql.js";
 
-let db: TestDatabase;
 let sql: postgres.Sql;
 
 const NOW = "2026-01-01T00:00:00.000Z";
@@ -20,14 +19,12 @@ async function coordsOf(segmentId: string): Promise<number[][]> {
   return rows[0]!.coords as unknown as number[][];
 }
 
-beforeAll(async () => {
-  db = await createTestDatabase({ pool: { max: 3 } });
-  sql = db.sql;
-});
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+useTestSql(
+  (client) => {
+    sql = client;
+  },
+  { max: 3 },
+);
 
 async function seed(): Promise<void> {
   await sql`

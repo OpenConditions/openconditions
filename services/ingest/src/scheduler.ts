@@ -46,6 +46,7 @@ import {
 } from "./pipeline/source-status.js";
 import { createRawArchive, rawArchiveOptionsFromEnv } from "./raw/archive.js";
 import type { InFlight } from "./shutdown.js";
+import { singleFlight } from "./single-flight.js";
 
 type Sql = postgres.Sql;
 
@@ -276,11 +277,10 @@ export function planCatchUps<T extends Pick<CatalogFeed, "id" | "cadenceSec" | "
 
   const delays = new Map<string, number>();
   for (const { ratePerSec, due } of groups.values()) {
+    due.sort((a, b) => feedOffsetSec(a.id) - feedOffsetSec(b.id) || a.id.localeCompare(b.id));
     const first = due[0];
     if (!first) continue;
-    due.sort((a, b) => feedOffsetSec(a.id) - feedOffsetSec(b.id) || a.id.localeCompare(b.id));
-    const orderedFirst = due[0] ?? first;
-    const firstDelayMs = feedOffsetSec(orderedFirst.id) * 1000;
+    const firstDelayMs = feedOffsetSec(first.id) * 1000;
     const spacingMs = 1000 / ratePerSec;
     for (const [i, feed] of due.entries()) {
       const delayMs = Math.round(firstDelayMs + i * spacingMs);
@@ -291,31 +291,13 @@ export function planCatchUps<T extends Pick<CatalogFeed, "id" | "cadenceSec" | "
   return delays;
 }
 
-export interface CatchUpOptions {
-  /** Persisted operational status for this feed, or undefined when never attempted. */
-  status?: CatchUpStatus;
-  /** Delay before triggering the catch-up poll; defaults to the feed's offset seconds. */
-  delayMs?: number;
-  /** Current wall-clock time in epoch milliseconds; defaults to `Date.now`. */
-  now?: () => number;
-}
-
-/**
- * Schedules one startup catch-up for a feed when neither its last durable
- * network success nor its last recorded attempt is younger than its cadence.
- * Fires after a delay of the feed's per-feed offset seconds (0-59 s) plus any
- * per-host spacing passed via `delayMs`, unless that delay reaches the feed's
- * cadence or the regular cron already runs at or before that instant.
- */
+/** Arm a planned catch-up unless the regular cron runs at or before it. */
 export function scheduleCatchUp(
-  feed: Pick<CatalogFeed, "id" | "cadenceSec">,
+  feed: Pick<CatalogFeed, "id">,
   job: Pick<Cron, "nextRun" | "trigger" | "isStopped">,
-  options: CatchUpOptions = {},
+  delayMs: number,
+  nowMs: number,
 ): (() => void) | undefined {
-  const nowMs = (options.now ?? Date.now)();
-  if (!needsCatchUp(feed.cadenceSec, options.status, nowMs)) return undefined;
-  const delayMs = options.delayMs ?? feedOffsetSec(feed.id) * 1000;
-  if (delayMs >= feed.cadenceSec * 1000) return undefined;
   const next = job.nextRun(new Date(nowMs));
   if (next !== null && next.getTime() <= nowMs + delayMs) return undefined;
   coreLog.info(
@@ -349,6 +331,10 @@ function pickCronExpression(env: NodeJS.ProcessEnv, key: string, fallback: strin
   if (raw == null || raw === "") return fallback;
   if (raw.trim().toLowerCase() === "off") return null;
   return raw;
+}
+
+function schedulerJob(expression: string, name: string, run: () => Promise<void>): Cron {
+  return new Cron(expression, { catch: true }, singleFlight(`[scheduler] ${name}`, run));
 }
 
 /** What every feed job shares. */
@@ -568,11 +554,7 @@ export function startScheduler(
         for (const { feed, job } of scheduled) {
           const delayMs = planned.get(feed.id);
           if (delayMs === undefined) continue;
-          const cancel = scheduleCatchUp(feed, job, {
-            status: statuses.get(feed.id),
-            delayMs,
-            now: () => nowMs,
-          });
+          const cancel = scheduleCatchUp(feed, job, delayMs, nowMs);
           if (cancel) cancelCatchUps.push(cancel);
         }
       })
@@ -589,88 +571,52 @@ export function startScheduler(
 
   // Fuses the latest site readings onto the segment spine. Expired and
   // orphaned records are swept by the record jobs.
-  let refreshingSegments = false;
-  const segmentSpeedJob = new Cron(SEGMENT_SPEED_CRON, { catch: true }, async () => {
-    if (refreshingSegments) return;
-    refreshingSegments = true;
-    try {
-      await refreshSegmentSpeed(sql, () => new Date().toISOString());
-    } catch (err) {
-      coreLog.error("[scheduler] segment-speed refresh failed", err);
-    } finally {
-      refreshingSegments = false;
-    }
+  const segmentSpeedJob = schedulerJob(SEGMENT_SPEED_CRON, "segment-speed refresh", async () => {
+    await refreshSegmentSpeed(sql, () => new Date().toISOString());
   });
   coreLog.info(`[scheduler] registered segment-speed refresh (${SEGMENT_SPEED_CRON})`);
   jobs.push(segmentSpeedJob);
 
   // Poll history is independent of publishing a source's records. Keep each
   // cleanup bounded and single-flight, including during a catch-up backlog.
-  let pruningPollHistory = false;
-  const pollHistoryJob = new Cron(POLL_HISTORY_CRON, { catch: true }, async () => {
-    if (pruningPollHistory) return;
-    pruningPollHistory = true;
-    try {
-      const { deleted } = await pruneSourcePollAttempts(maintenanceSql);
-      if (deleted > 0) coreLog.info(`[scheduler] pruned ${deleted} old source-poll attempt(s)`);
-    } catch (err) {
-      coreLog.error("[scheduler] source-poll retention failed", err);
-    } finally {
-      pruningPollHistory = false;
-    }
+  const pollHistoryJob = schedulerJob(POLL_HISTORY_CRON, "source-poll retention", async () => {
+    const { deleted } = await pruneSourcePollAttempts(maintenanceSql);
+    if (deleted > 0) coreLog.info(`[scheduler] pruned ${deleted} old source-poll attempt(s)`);
   });
   jobs.push(pollHistoryJob);
 
-  let derivingBaselines = false;
-  const baselineJob = new Cron(BASELINE_CRON, { catch: true }, async () => {
-    if (derivingBaselines) return;
-    derivingBaselines = true;
-    try {
-      for (const feed of catalog.feeds) {
-        if (feed.format !== "fintraffic-tms" || !hasCredentials(feed)) continue;
-        const { updated } = await updateFintrafficNativeBaselines(maintenanceSql, feed, {
-          fetch: guarded,
-          now: () => new Date(),
-          batchCap: 200,
-        });
-        coreLog.info(`[scheduler] fintraffic native baselines: ${updated} updated`);
-      }
-      const { upserted } = await deriveBaselines(maintenanceSql);
-      coreLog.info(`[scheduler] baselines: upserted ${upserted}`);
-
-      // Fills sensors that still lack any baseline (native/derived always win —
-      // this only runs after both, so it never clobbers a better method).
-      const osm = await resolveOsmMaxspeed(maintenanceSql, {
+  const baselineJob = schedulerJob(BASELINE_CRON, "baseline derivation", async () => {
+    for (const feed of catalog.feeds) {
+      if (feed.format !== "fintraffic-tms" || !hasCredentials(feed)) continue;
+      const { updated } = await updateFintrafficNativeBaselines(maintenanceSql, feed, {
         fetch: guarded,
-        now: () => new Date().toISOString(),
+        now: () => new Date(),
         batchCap: 200,
-        overpassUrl,
       });
-      coreLog.info(`[scheduler] osm-maxspeed fallback: ${osm.updated} baseline(s)`);
-    } catch (err) {
-      coreLog.error("[scheduler] baseline derivation failed", err);
-    } finally {
-      derivingBaselines = false;
+      coreLog.info(`[scheduler] fintraffic native baselines: ${updated} updated`);
     }
+    const { upserted } = await deriveBaselines(maintenanceSql);
+    coreLog.info(`[scheduler] baselines: upserted ${upserted}`);
+
+    // Fills sensors that still lack any baseline (native/derived always win —
+    // this only runs after both, so it never clobbers a better method).
+    const osm = await resolveOsmMaxspeed(maintenanceSql, {
+      fetch: guarded,
+      now: () => new Date().toISOString(),
+      batchCap: 200,
+      overpassUrl,
+    });
+    coreLog.info(`[scheduler] osm-maxspeed fallback: ${osm.updated} baseline(s)`);
   });
   coreLog.info(`[scheduler] registered nightly baseline derivation (${BASELINE_CRON})`);
   jobs.push(baselineJob);
 
   const archiveCron = pickCronExpression(process.env, "ARCHIVE_CRON", ARCHIVE_CRON);
   if (archiveCron) {
-    let buildingArchive = false;
-    const archiveJob = new Cron(archiveCron, { catch: true }, async () => {
-      if (buildingArchive) return;
-      buildingArchive = true;
-      try {
-        // buildDailyArchive is itself best-effort (swallows an unwritable dir);
-        // this guard covers a read/serialize failure so it never crashes cron.
-        await buildDailyArchive(maintenanceSql);
-      } catch (err) {
-        coreLog.error("[scheduler] archive build failed", err);
-      } finally {
-        buildingArchive = false;
-      }
+    const archiveJob = schedulerJob(archiveCron, "archive build", async () => {
+      // buildDailyArchive is itself best-effort (swallows an unwritable dir);
+      // this guard covers a read/serialize failure so it never crashes cron.
+      await buildDailyArchive(maintenanceSql);
     });
     coreLog.info(`[scheduler] registered nightly static-archive build (${archiveCron})`);
     jobs.push(archiveJob);
@@ -684,21 +630,16 @@ export function startScheduler(
     SEGMENT_PROFILE_CRON,
   );
   if (segmentProfileCron) {
-    let derivingProfiles = false;
-    const segmentProfileJob = new Cron(segmentProfileCron, { catch: true }, async () => {
-      if (derivingProfiles) return;
-      derivingProfiles = true;
-      try {
+    const segmentProfileJob = schedulerJob(
+      segmentProfileCron,
+      "segment profile derivation",
+      async () => {
         const { upserted } = await deriveSegmentProfiles(maintenanceSql, () =>
           new Date().toISOString(),
         );
         coreLog.info(`[scheduler] segment profiles: upserted ${upserted}`);
-      } catch (err) {
-        coreLog.error("[scheduler] segment profile derivation failed", err);
-      } finally {
-        derivingProfiles = false;
-      }
-    });
+      },
+    );
     coreLog.info(
       `[scheduler] registered weekly segment profile derivation (${segmentProfileCron})`,
     );
@@ -711,25 +652,16 @@ export function startScheduler(
 
   const segmentCron = pickCronExpression(process.env, "SEGMENT_REBUILD_CRON", SEGMENT_CRON);
   if (segmentCron) {
-    let rebuildingSegments = false;
-    const segmentJob = new Cron(segmentCron, { catch: true }, async () => {
-      if (rebuildingSegments) return;
-      rebuildingSegments = true;
-      try {
-        const counts = await runSegmentRebuild(maintenanceSql, {
-          fetch: guarded,
-          now: () => new Date().toISOString(),
-          overpassUrl,
-        });
-        coreLog.info(
-          `[scheduler] segment rebuild: imported ${counts.imported}, built ${counts.built}, ` +
-            `encoded ${counts.encoded}, matched ${counts.matched}, rebound ${counts.rebound}`,
-        );
-      } catch (err) {
-        coreLog.error("[scheduler] segment rebuild failed", err);
-      } finally {
-        rebuildingSegments = false;
-      }
+    const segmentJob = schedulerJob(segmentCron, "segment rebuild", async () => {
+      const counts = await runSegmentRebuild(maintenanceSql, {
+        fetch: guarded,
+        now: () => new Date().toISOString(),
+        overpassUrl,
+      });
+      coreLog.info(
+        `[scheduler] segment rebuild: imported ${counts.imported}, built ${counts.built}, ` +
+          `encoded ${counts.encoded}, matched ${counts.matched}, rebound ${counts.rebound}`,
+      );
     });
     coreLog.info(`[scheduler] registered weekly segment rebuild (${segmentCron})`);
     jobs.push(segmentJob);

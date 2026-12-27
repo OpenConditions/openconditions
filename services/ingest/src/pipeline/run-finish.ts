@@ -158,6 +158,26 @@ async function bindChanged(poll: PollContext, summary: WriteSummary): Promise<vo
   }
 }
 
+function publicationInput(poll: PollContext, skipped: SkipCounts) {
+  return {
+    ...skipsOf(skipped),
+    poll: poll.identity,
+    durationMs: Date.now() - poll.start,
+    now: poll.deps.now(),
+    model: writeModel(poll.deps.model),
+  };
+}
+
+/** The event or flow publication has committed and closed its attempt. */
+async function finishBoundPublication(poll: PollContext, summary: WriteSummary): Promise<void> {
+  poll.steps.lap("write");
+  poll.steps.writeMs = summary.stepsMs;
+  logRejections(poll.src.id, summary);
+  poll.acceptFetch?.();
+  await bindChanged(poll, summary);
+  poll.steps.lap("bind");
+}
+
 /** Dispatches a parsed poll to the finisher matching its format kind. */
 export function finishPoll(
   poll: PollContext,
@@ -278,23 +298,14 @@ async function finishEventPoll(
           }
         : {}),
       rejected,
-      ...skipsOf(skipped),
-      poll: poll.identity,
-      durationMs: Date.now() - poll.start,
-      now: deps.now(),
-      model: writeModel(deps.model),
+      ...publicationInput(poll, skipped),
     });
     // The publication's transaction closed the attempt with the poll's success.
     poll.attempt.closed = true;
   } catch (err) {
     return failPublish(poll, err);
   }
-  poll.steps.lap("write");
-  poll.steps.writeMs = summary.stepsMs;
-  logRejections(src.id, summary);
-  poll.acceptFetch?.();
-  await bindChanged(poll, summary);
-  poll.steps.lap("bind");
+  await finishBoundPublication(poll, summary);
 
   const c = summary.counts.situation;
   const durationMs = Date.now() - poll.start;
@@ -399,23 +410,14 @@ async function finishFlowPoll(
       restatesTransient: format.restatesTransient === true && poll.statesComplete,
       atomic: format.atomicMeasurements === true,
       rejected: skippedRecords(skipped),
-      ...skipsOf(skipped),
-      poll: poll.identity,
-      durationMs: Date.now() - poll.start,
-      now: deps.now(),
-      model: writeModel(deps.model),
+      ...publicationInput(poll, skipped),
     });
     poll.attempt.closed = true;
   } catch (err) {
     return failPublish(poll, err);
   }
   const { summary, counts } = published;
-  poll.steps.lap("write");
-  poll.steps.writeMs = summary.stepsMs;
-  logRejections(src.id, summary);
-  poll.acceptFetch?.();
-  await bindChanged(poll, summary);
-  poll.steps.lap("bind");
+  await finishBoundPublication(poll, summary);
 
   const { pastRollup } = summary.observations;
   if (pastRollup > 0) {
@@ -507,11 +509,7 @@ async function finishFeaturePoll(
       output,
       ...(dwdStationPayloads ? { dwdStationPayloads } : {}),
       rejected: (parse.rejected ?? 0) + skippedRecords(skipped),
-      ...skipsOf(skipped),
-      poll: poll.identity,
-      durationMs: Date.now() - poll.start,
-      now: deps.now(),
-      model: writeModel(deps.model),
+      ...publicationInput(poll, skipped),
       statesComplete: poll.statesComplete && parse.featuresComplete !== false,
       featuresComplete: nonWithdrawing ? false : parse.featuresComplete,
       atomicCoherence: src.format === "smhi-metobs",
@@ -575,11 +573,7 @@ export async function finishStatusPoll(
       observationRevisions: output.observationRevisions,
       atomicCoherence: src.format === "smhi-metobs",
       rejected: output.rejected + skippedRecords(skipped),
-      ...skipsOf(skipped),
-      poll: poll.identity,
-      durationMs: Date.now() - poll.start,
-      now: deps.now(),
-      model: writeModel(deps.model),
+      ...publicationInput(poll, skipped),
       ...(poll.warning ? { warning: poll.warning } : {}),
     });
     poll.attempt.closed = true;

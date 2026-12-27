@@ -7,7 +7,7 @@ import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { parquetMetadata, parquetReadObjects } from "hyparquet";
 import type postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   archiveKeepNights,
   buildDailyArchive,
@@ -15,6 +15,12 @@ import {
 } from "../pipeline/archive-build.js";
 import { writeSiteReadings } from "./helpers/flow-series.js";
 import { situationDraft, writeSituations } from "./helpers/situations.js";
+
+async function archiveDirectory() {
+  const dir = await mkdtemp(path.join(tmpdir(), "oc-archive-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -76,38 +82,32 @@ describe("nightly static archive", () => {
     await writeSituations(sql, "de-gone", [situationDraft("gone", {}, "de-gone")]);
     await writeSituations(sql, "de-gone", [], "2026-09-06T11:00:00.000Z");
 
-    const dir = await mkdtemp(path.join(tmpdir(), "oc-archive-"));
-    try {
-      const result = await buildDailyArchive(sql, {
-        now: () => new Date("2026-09-07T03:30:00Z"),
-        outputDir: dir,
-      });
-      expect(result).not.toBeNull();
-      for (const cls of ["situation", "feature", "offer", "observation"] as const) {
-        expect(result![cls].path).toBe(path.join(dir, `archive-${cls}-2026-09-07.parquet`));
-        const latest = path.join(dir, `archive-${cls}.parquet`);
-        expect((await stat(latest)).ino).toBe((await stat(result![cls].path)).ino);
-      }
-      // Share-alike and withdrawn records stay out of a public mirror.
-      expect(await readIds(result!.situation.path)).toEqual([
-        "oc:situation:de-autobahn-events:open",
-      ]);
-      expect(await readIds(result!.feature.path)).toEqual([]);
-      // The files a peer fetches, as the signed page will state them.
-      expect(await notedFiles()).toEqual(
-        await Promise.all(
-          (["feature", "observation", "offer", "situation"] as const).map(async (cls) => ({
-            record_class: cls,
-            file_name: `archive-${cls}-2026-09-07.parquet`,
-            sha256: await sha256Of(result![cls].path),
-            bytes: result![cls].bytes,
-            built_at: new Date("2026-09-07T03:30:00Z"),
-          })),
-        ),
-      );
-    } finally {
-      await rm(dir, { recursive: true, force: true });
+    const dir = await archiveDirectory();
+    const result = await buildDailyArchive(sql, {
+      now: () => new Date("2026-09-07T03:30:00Z"),
+      outputDir: dir,
+    });
+    expect(result).not.toBeNull();
+    for (const cls of ["situation", "feature", "offer", "observation"] as const) {
+      expect(result![cls].path).toBe(path.join(dir, `archive-${cls}-2026-09-07.parquet`));
+      const latest = path.join(dir, `archive-${cls}.parquet`);
+      expect((await stat(latest)).ino).toBe((await stat(result![cls].path)).ino);
     }
+    // Share-alike and withdrawn records stay out of a public mirror.
+    expect(await readIds(result!.situation.path)).toEqual(["oc:situation:de-autobahn-events:open"]);
+    expect(await readIds(result!.feature.path)).toEqual([]);
+    // The files a peer fetches, as the signed page will state them.
+    expect(await notedFiles()).toEqual(
+      await Promise.all(
+        (["feature", "observation", "offer", "situation"] as const).map(async (cls) => ({
+          record_class: cls,
+          file_name: `archive-${cls}-2026-09-07.parquet`,
+          sha256: await sha256Of(result![cls].path),
+          bytes: result![cls].bytes,
+          built_at: new Date("2026-09-07T03:30:00Z"),
+        })),
+      ),
+    );
   }, 60_000);
 
   it("the daily archive leaves restricted sources out", async () => {
@@ -133,18 +133,12 @@ describe("nightly static archive", () => {
     await writeSituations(sql, "de-restricted-events", [
       situationDraft("kept-home", {}, "de-restricted-events"),
     ]);
-    const dir = await mkdtemp(path.join(tmpdir(), "oc-archive-"));
-    try {
-      const result = await buildDailyArchive(sql, {
-        now: () => new Date("2026-09-07T03:30:00Z"),
-        outputDir: dir,
-      });
-      expect(await readIds(result!.situation.path)).toEqual([
-        "oc:situation:de-autobahn-events:open",
-      ]);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+    const dir = await archiveDirectory();
+    const result = await buildDailyArchive(sql, {
+      now: () => new Date("2026-09-07T03:30:00Z"),
+      outputDir: dir,
+    });
+    expect(await readIds(result!.situation.path)).toEqual(["oc:situation:de-autobahn-events:open"]);
   }, 60_000);
 
   it("archives a change-only reading only while its source still polls", async () => {
@@ -172,42 +166,34 @@ describe("nightly static archive", () => {
       await sql`INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
         VALUES (${source}, ${lastSuccess}, 300)`;
     }
-    const dir = await mkdtemp(path.join(tmpdir(), "oc-archive-"));
-    try {
-      const result = await buildDailyArchive(sql, {
-        now: () => new Date("2026-09-07T03:30:00Z"),
-        outputDir: dir,
-      });
-      const rows = (await parquetReadObjects({
-        file: await bufferOf(result!.observation.path),
-      })) as { id: string; validUntil?: string }[];
-      expect(rows.map((r) => r.id)).toEqual([expect.stringContaining("oc:observation:nl-polled:")]);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+    const dir = await archiveDirectory();
+    const result = await buildDailyArchive(sql, {
+      now: () => new Date("2026-09-07T03:30:00Z"),
+      outputDir: dir,
+    });
+    const rows = (await parquetReadObjects({
+      file: await bufferOf(result!.observation.path),
+    })) as { id: string; validUntil?: string }[];
+    expect(rows.map((r) => r.id)).toEqual([expect.stringContaining("oc:observation:nl-polled:")]);
   }, 60_000);
 
   it("moves each latest name to the newest build", async () => {
     await writeSituations(sql, "de-autobahn-events", [situationDraft("first")]);
-    const dir = await mkdtemp(path.join(tmpdir(), "oc-archive-"));
-    try {
-      await buildDailyArchive(sql, { now: () => new Date("2026-09-07T03:30:00Z"), outputDir: dir });
-      await writeSituations(
-        sql,
-        "de-autobahn-events",
-        [situationDraft("second")],
-        "2026-09-07T10:00:00Z",
-      );
-      await buildDailyArchive(sql, { now: () => new Date("2026-09-08T03:30:00Z"), outputDir: dir });
-      expect(await readIds(path.join(dir, "archive-situation.parquet"))).toEqual([
-        "oc:situation:de-autobahn-events:second",
-      ]);
-      expect(await readIds(path.join(dir, "archive-situation-2026-09-07.parquet"))).toEqual([
-        "oc:situation:de-autobahn-events:first",
-      ]);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+    const dir = await archiveDirectory();
+    await buildDailyArchive(sql, { now: () => new Date("2026-09-07T03:30:00Z"), outputDir: dir });
+    await writeSituations(
+      sql,
+      "de-autobahn-events",
+      [situationDraft("second")],
+      "2026-09-07T10:00:00Z",
+    );
+    await buildDailyArchive(sql, { now: () => new Date("2026-09-08T03:30:00Z"), outputDir: dir });
+    expect(await readIds(path.join(dir, "archive-situation.parquet"))).toEqual([
+      "oc:situation:de-autobahn-events:second",
+    ]);
+    expect(await readIds(path.join(dir, "archive-situation-2026-09-07.parquet"))).toEqual([
+      "oc:situation:de-autobahn-events:first",
+    ]);
   }, 60_000);
 
   it("removes an erased record from every earlier night's file", async () => {
@@ -215,37 +201,33 @@ describe("nightly static archive", () => {
       situationDraft("kept"),
       situationDraft("erased"),
     ]);
-    const dir = await mkdtemp(path.join(tmpdir(), "oc-archive-"));
+    const dir = await archiveDirectory();
     const erased = "oc:situation:de-autobahn-events:erased";
-    try {
-      await buildDailyArchive(sql, { now: () => new Date("2026-09-07T03:30:00Z"), outputDir: dir });
-      const firstNight = path.join(dir, "archive-situation-2026-09-07.parquet");
-      expect(await readIds(firstNight)).toEqual([
-        "oc:situation:de-autobahn-events:erased",
-        "oc:situation:de-autobahn-events:kept",
-      ]);
-      const before = (await parquetReadObjects({ file: await bufferOf(firstNight) })) as Rec[];
+    await buildDailyArchive(sql, { now: () => new Date("2026-09-07T03:30:00Z"), outputDir: dir });
+    const firstNight = path.join(dir, "archive-situation-2026-09-07.parquet");
+    expect(await readIds(firstNight)).toEqual([
+      "oc:situation:de-autobahn-events:erased",
+      "oc:situation:de-autobahn-events:kept",
+    ]);
+    const before = (await parquetReadObjects({ file: await bufferOf(firstNight) })) as Rec[];
 
-      await sql`
+    await sql`
         UPDATE conditions.situation
            SET tombstone_reason = 'rights_revoked', tombstoned_at = '2026-09-07T09:00:00Z',
                record = record || jsonb_build_object('tombstone',
                  jsonb_build_object('reason', 'rights_revoked', 'at', '2026-09-07T09:00:00Z'))
          WHERE id = ${erased}`;
-      await buildDailyArchive(sql, { now: () => new Date("2026-09-08T03:30:00Z"), outputDir: dir });
+    await buildDailyArchive(sql, { now: () => new Date("2026-09-08T03:30:00Z"), outputDir: dir });
 
-      expect(await readIds(firstNight)).toEqual(["oc:situation:de-autobahn-events:kept"]);
-      expect(await readIds(path.join(dir, "archive-situation-2026-09-08.parquet"))).toEqual([
-        "oc:situation:de-autobahn-events:kept",
-      ]);
-      // The rows that stay are as they were, geometry and metadata included.
-      const after = (await parquetReadObjects({ file: await bufferOf(firstNight) })) as Rec[];
-      expect(after).toEqual(before.filter((r) => r["id"] !== erased));
-      const meta = parquetMetadata(await bufferOf(firstNight));
-      expect(meta.key_value_metadata?.some((kv) => kv.key === "geo")).toBe(true);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+    expect(await readIds(firstNight)).toEqual(["oc:situation:de-autobahn-events:kept"]);
+    expect(await readIds(path.join(dir, "archive-situation-2026-09-08.parquet"))).toEqual([
+      "oc:situation:de-autobahn-events:kept",
+    ]);
+    // The rows that stay are as they were, geometry and metadata included.
+    const after = (await parquetReadObjects({ file: await bufferOf(firstNight) })) as Rec[];
+    expect(after).toEqual(before.filter((r) => r["id"] !== erased));
+    const meta = parquetMetadata(await bufferOf(firstNight));
+    expect(meta.key_value_metadata?.some((kv) => kv.key === "geo")).toBe(true);
   }, 60_000);
 
   it("moves the latest name along with the rewritten file it points at", async () => {
@@ -253,7 +235,7 @@ describe("nightly static archive", () => {
       situationDraft("kept"),
       situationDraft("erased"),
     ]);
-    const dir = await mkdtemp(path.join(tmpdir(), "oc-archive-"));
+    const dir = await archiveDirectory();
     try {
       await buildDailyArchive(sql, { now: () => new Date("2026-09-07T03:30:00Z"), outputDir: dir });
       await sql`
@@ -284,7 +266,6 @@ describe("nightly static archive", () => {
       expect(await pruneErasedArchives(sql, dir, "2026-09-07T10:00:00Z")).toBe(0);
     } finally {
       await sql`TRUNCATE conditions.federation_tombstone`;
-      await rm(dir, { recursive: true, force: true });
     }
   }, 60_000);
 
@@ -294,7 +275,7 @@ describe("nightly static archive", () => {
       situationDraft("erased"),
       situationDraft("later"),
     ]);
-    const dir = await mkdtemp(path.join(tmpdir(), "oc-archive-"));
+    const dir = await archiveDirectory();
     const erase = (local: string, at: string) => sql`
       INSERT INTO conditions.federation_tombstone
         (record_id_hash, peer_instance_id, reason, tombstoned_at, expires_at)
@@ -326,7 +307,6 @@ describe("nightly static archive", () => {
       expect(await readIds(dated)).toEqual(["oc:situation:de-autobahn-events:kept"]);
     } finally {
       await sql`TRUNCATE conditions.federation_tombstone`;
-      await rm(dir, { recursive: true, force: true });
     }
   }, 60_000);
 
@@ -335,7 +315,7 @@ describe("nightly static archive", () => {
       situationDraft("kept"),
       situationDraft("erased"),
     ]);
-    const dir = await mkdtemp(path.join(tmpdir(), "oc-archive-"));
+    const dir = await archiveDirectory();
     try {
       await buildDailyArchive(sql, { now: () => new Date("2026-09-07T03:30:00Z"), outputDir: dir });
       await sql`
@@ -357,40 +337,33 @@ describe("nightly static archive", () => {
       ]);
     } finally {
       await sql`TRUNCATE conditions.federation_tombstone`;
-      await rm(dir, { recursive: true, force: true });
     }
   }, 60_000);
 
   it("keeps the newest nights only, and the latest names", async () => {
     await writeSituations(sql, "de-autobahn-events", [situationDraft("kept")]);
-    const dir = await mkdtemp(path.join(tmpdir(), "oc-archive-"));
-    try {
-      for (const day of ["2026-09-06", "2026-09-07", "2026-09-08"]) {
-        await buildDailyArchive(sql, {
-          now: () => new Date(`${day}T03:30:00Z`),
-          outputDir: dir,
-          keepNights: 2,
-        });
-      }
-      const names = (await readdir(dir)).sort();
-      expect(names.filter((n) => n.startsWith("archive-situation"))).toEqual([
-        "archive-situation-2026-09-07.parquet",
-        "archive-situation-2026-09-08.parquet",
-        "archive-situation.parquet",
-      ]);
-      expect(names.filter((n) => n.includes("2026-09-06"))).toEqual([]);
-
+    const dir = await archiveDirectory();
+    for (const day of ["2026-09-06", "2026-09-07", "2026-09-08"]) {
       await buildDailyArchive(sql, {
-        now: () => new Date("2026-09-09T03:30:00Z"),
+        now: () => new Date(`${day}T03:30:00Z`),
         outputDir: dir,
-        keepNights: 0,
+        keepNights: 2,
       });
-      expect((await readdir(dir)).filter((n) => n.startsWith("archive-situation-"))).toHaveLength(
-        3,
-      );
-    } finally {
-      await rm(dir, { recursive: true, force: true });
     }
+    const names = (await readdir(dir)).sort();
+    expect(names.filter((n) => n.startsWith("archive-situation"))).toEqual([
+      "archive-situation-2026-09-07.parquet",
+      "archive-situation-2026-09-08.parquet",
+      "archive-situation.parquet",
+    ]);
+    expect(names.filter((n) => n.includes("2026-09-06"))).toEqual([]);
+
+    await buildDailyArchive(sql, {
+      now: () => new Date("2026-09-09T03:30:00Z"),
+      outputDir: dir,
+      keepNights: 0,
+    });
+    expect((await readdir(dir)).filter((n) => n.startsWith("archive-situation-"))).toHaveLength(3);
   }, 60_000);
 
   it("keeps 30 nights unless told otherwise", () => {
@@ -403,23 +376,19 @@ describe("nightly static archive", () => {
   it("warns and does not throw when the output dir is unwritable", async () => {
     // Point the output dir at a path *under a regular file* so mkdir fails with
     // ENOTDIR — the job must log and return null, never throw.
-    const dir = await mkdtemp(path.join(tmpdir(), "oc-archive-"));
+    const dir = await archiveDirectory();
+    const filePath = path.join(dir, "not-a-dir");
+    await writeFile(filePath, "x");
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
-      const filePath = path.join(dir, "not-a-dir");
-      await writeFile(filePath, "x");
-      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-      try {
-        const result = await buildDailyArchive(sql, {
-          now: () => new Date("2026-09-07T03:30:00Z"),
-          outputDir: path.join(filePath, "sub"),
-        });
-        expect(result).toBeNull();
-        expect(errorSpy).toHaveBeenCalled();
-      } finally {
-        errorSpy.mockRestore();
-      }
+      const result = await buildDailyArchive(sql, {
+        now: () => new Date("2026-09-07T03:30:00Z"),
+        outputDir: path.join(filePath, "sub"),
+      });
+      expect(result).toBeNull();
+      expect(errorSpy).toHaveBeenCalled();
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      errorSpy.mockRestore();
     }
   }, 30_000);
 

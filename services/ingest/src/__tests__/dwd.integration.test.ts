@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { readCatalogDir, toCatalogFeed, unzipEntries } from "@openconditions/ingest-framework";
+import { buildZip } from "@openconditions/ingest-framework/test/zip";
 import { buildRegistry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import {
@@ -14,7 +15,6 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
-import { buildZip } from "./helpers/zip.js";
 
 const registry = buildRegistry(productionModules);
 const root = new URL("../../../../packages/weather/src/__tests__/fixtures/dwd/", import.meta.url);
@@ -96,40 +96,22 @@ const fetch = (async (input: unknown, init?: RequestInit) => {
     );
   }
   let body: Buffer = fixture(`${role}.zip`);
-  if (correction && role === "tu") {
+  if (badZip && role === "tu") return new Response("bad ZIP");
+  if (role === "tu" && (overflow || correction)) {
     const e = unzipEntries(body, { maxEntries: 8, maxBytes: 2_000_000 })[0]!;
     const rows = e.data.toString("latin1").trim().split(/\r?\n/);
     const header = rows[0]!.split(";").map((s) => s.trim());
     const last = rows[rows.length - 1]!.split(";");
-    last[header.indexOf("TT_10")] = "7.7";
+    last[header.indexOf("TT_10")] = overflow ? "9".repeat(400) : "7.7";
     rows[rows.length - 1] = last.join(";");
     body = buildZip([{ name: e.name, data: rows.join("\n") }]);
   }
-  if (badZip && role === "tu") return new Response("bad ZIP");
-  if (overflow && role === "tu") {
-    const e = unzipEntries(body, { maxEntries: 8, maxBytes: 2_000_000 })[0]!;
-    const rows = e.data.toString("latin1").trim().split(/\r?\n/);
-    const header = rows[0]!.split(";").map((s) => s.trim());
-    const cells = rows[rows.length - 1]!.split(";");
-    cells[header.indexOf("TT_10")] = "9".repeat(400);
-    rows[rows.length - 1] = cells.join(";");
-    body = buildZip([{ name: e.name, data: rows.join("\n") }]);
-  }
-  if (missingTu && role === "tu") {
+  if ((missingTu && role === "tu") || (missingWind && (role === "ff" || role === "fx"))) {
     const e = unzipEntries(body, { maxEntries: 8, maxBytes: 2_000_000 })[0]!;
     body = buildZip([
       {
-        name: e.name.replace("00044", "99999"),
-        data: e.data.toString("latin1").replace(/\b44;/g, "99999;"),
-      },
-    ]);
-  }
-  if (missingWind && (role === "ff" || role === "fx")) {
-    const e = unzipEntries(body, { maxEntries: 8, maxBytes: 2_000_000 })[0]!;
-    body = buildZip([
-      {
-        name: e.name.replace("00011", "99999"),
-        data: e.data.toString("latin1").replace(/\b11;/g, "99999;"),
+        name: e.name.replace(role === "tu" ? "00044" : "00011", "99999"),
+        data: e.data.toString("latin1").replace(role === "tu" ? /\b44;/g : /\b11;/g, "99999;"),
       },
     ]);
   }
@@ -242,6 +224,14 @@ const publicAir = async () =>
     .records;
 const publicStations = async () =>
   (await app.inject({ url: "/features?kind=weather_station&expand=components" })).json().records;
+async function publicationSnapshot() {
+  const rows =
+    await db.sql`SELECT * FROM conditions.observation_latest WHERE source_id=${feed.id} ORDER BY series_id`;
+  const state =
+    await db.sql`SELECT publication_revision,last_network_success_at FROM conditions.source_status WHERE source=${feed.id}`;
+  return { rows, state };
+}
+
 async function resetPublication() {
   metadataMode = "normal";
   correction = failing = missingWind = restricted = missingTu = badZip = overflow = false;
@@ -347,22 +337,14 @@ test.each(["no poll", "failed poll", "failed ZIP", "role restart"])(
 
 test("overflow rejects the whole generation before publication or provisional validator/state acceptance", async () => {
   await resetPublication();
-  const before =
-    await db.sql`SELECT * FROM conditions.observation_latest WHERE source_id=${feed.id} ORDER BY series_id`;
+  const before = await publicationSnapshot();
   const stations = await publicStations();
-  const state =
-    await db.sql`SELECT publication_revision,last_network_success_at FROM conditions.source_status WHERE source=${feed.id}`;
   overflow = true;
   now = "2026-11-07T23:06:00Z";
   const result = await tick();
   expect(result.error).toMatch(/non-finite/);
-  expect(
-    await db.sql`SELECT * FROM conditions.observation_latest WHERE source_id=${feed.id} ORDER BY series_id`,
-  ).toEqual(before);
+  expect(await publicationSnapshot()).toEqual(before);
   expect(await publicStations()).toEqual(stations);
-  expect(
-    await db.sql`SELECT publication_revision,last_network_success_at FROM conditions.source_status WHERE source=${feed.id}`,
-  ).toEqual(state);
   overflow = false;
   now = "2026-11-07T23:07:00Z";
   expect((await tick()).error).toBeUndefined();
@@ -376,10 +358,7 @@ test.each(["absent", "ended", "restricted"])(
     await resetPublication();
     const air = await publicAir();
     const stations = await publicStations();
-    const rows =
-      await db.sql`SELECT * FROM conditions.observation_latest WHERE source_id=${feed.id} ORDER BY series_id`;
-    const state =
-      await db.sql`SELECT publication_revision,last_network_success_at FROM conditions.source_status WHERE source=${feed.id}`;
+    const before = await publicationSnapshot();
     const individualUrl = `/features/${encodeURIComponent(air[0].subject.featureId)}?expand=components,latest`;
     const individual = await app.inject({ url: individualUrl });
     expect(individual.statusCode).toBe(200);
@@ -394,12 +373,7 @@ test.each(["absent", "ended", "restricted"])(
     expect(await publicAir()).toEqual(air);
     expect(await publicStations()).toEqual(stations);
     expect((await app.inject({ url: individualUrl })).json()).toEqual(individual.json());
-    expect(
-      await db.sql`SELECT * FROM conditions.observation_latest WHERE source_id=${feed.id} ORDER BY series_id`,
-    ).toEqual(rows);
-    expect(
-      await db.sql`SELECT publication_revision,last_network_success_at FROM conditions.source_status WHERE source=${feed.id}`,
-    ).toEqual(state);
+    expect(await publicationSnapshot()).toEqual(before);
     const station = stations.find((s: { id: string }) => s.id === air[0].subject.featureId);
     expect(station.components.map((c: { key: string }) => c.key)).toContain(
       air[0].subject.componentKey,
@@ -444,29 +418,15 @@ test.each(["absent", "ended", "restricted"])(
 test.each(["requests", "bytes"] as const)(
   "a cumulative %s failure preserves last-good publication",
   async (kind) => {
-    metadataMode = "normal";
-    missingTu = false;
-    restricted = false;
-    failing = false;
-    roles = createRoleState();
-    now = "2026-11-07T23:05:00Z";
-    expect((await tick()).error).toBeUndefined();
-    const rows =
-      await db.sql`SELECT * FROM conditions.observation_latest WHERE source_id=${feed.id} ORDER BY series_id`;
-    const status =
-      await db.sql`SELECT publication_revision,last_network_success_at FROM conditions.source_status WHERE source=${feed.id}`;
+    await resetPublication();
+    const before = await publicationSnapshot();
     const limits = feed.acquisitionLimits!;
     feed.acquisitionLimits = { ...limits, [kind]: 1 };
     roles = createRoleState();
     now = "2026-11-07T23:06:00Z";
     try {
       expect((await tick()).error).toMatch(/acquisition .* budget/);
-      expect(
-        await db.sql`SELECT * FROM conditions.observation_latest WHERE source_id=${feed.id} ORDER BY series_id`,
-      ).toEqual(rows);
-      expect(
-        await db.sql`SELECT publication_revision,last_network_success_at FROM conditions.source_status WHERE source=${feed.id}`,
-      ).toEqual(status);
+      expect(await publicationSnapshot()).toEqual(before);
     } finally {
       feed.acquisitionLimits = limits;
     }
@@ -474,11 +434,7 @@ test.each(["requests", "bytes"] as const)(
 );
 
 test("daily metadata lag preserves a retained live TU reading when its archive is absent", async () => {
-  metadataMode = "normal";
-  missingTu = false;
-  roles = createRoleState();
-  now = "2026-11-07T23:05:00Z";
-  expect((await tick()).error).toBeUndefined();
+  await resetPublication();
   const before =
     await db.sql`SELECT * FROM conditions.observation_latest WHERE source_id=${feed.id} AND property='weather.air_temperature'`;
   metadataMode = "lagging";

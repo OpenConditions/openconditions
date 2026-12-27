@@ -1,3 +1,4 @@
+import { parsePoolMax } from "@openconditions/core/server";
 import type postgres from "postgres";
 import { type IngestRole, ingestRoleFromEnv } from "./ingest-role.js";
 
@@ -28,15 +29,6 @@ export interface IngestPoolOptions {
   api: postgres.Options<Record<string, postgres.PostgresType>> | undefined;
   maintenance: postgres.Options<Record<string, postgres.PostgresType>>;
   claims: postgres.Options<Record<string, postgres.PostgresType>>;
-}
-
-function parsePoolMax(env: NodeJS.ProcessEnv, key: string, fallback: number): number {
-  const raw = env[key]?.trim();
-  if (!raw) return fallback;
-  if (!/^[1-9]\d*$/.test(raw) || Number(raw) >= 2 ** 32) {
-    throw new Error(`${key}: "${env[key]}" must be a positive integer`);
-  }
-  return Number(raw);
 }
 
 /** Resolves each ingest pool's maximum size for the process role and optional env overrides. */

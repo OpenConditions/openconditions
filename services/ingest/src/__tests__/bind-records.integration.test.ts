@@ -175,7 +175,7 @@ describe("bindRecords", () => {
     });
 
     const EAST = { value: "unknown", basis: "compass", compass: "E", text: "eastbound" };
-    const onTwoWay = (local: string, geometry: Record<string, unknown>, over: Rec = {}) => {
+    const onTwoWay = (local: string, geometry: Record<string, unknown>) => {
       const draft = situationDraft(local);
       const closure = (draft["effects"] as Rec[])[0]!;
       return {
@@ -190,7 +190,6 @@ describe("bindRecords", () => {
           extent: geometry["type"] === "Point" ? "point" : "linear",
           roads: [{ ref: "B 9" }],
         },
-        ...over,
       };
     };
     const binding = async (recordId: string, effectId = "") => {

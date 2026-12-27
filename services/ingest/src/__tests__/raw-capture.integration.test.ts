@@ -3,13 +3,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync, zstdDecompressSync } from "node:zlib";
 import type { CatalogFeed, LookupFn } from "@openconditions/ingest-framework";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { clearReferenceCaches } from "../pipeline/reference.js";
 import { runSource } from "../pipeline/run.js";
 import { createRawArchive, type RawArchive } from "../raw/archive.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { useTestSql } from "./helpers/integration-sql.js";
 
 const FIXTURES = path.resolve(
   import.meta.dirname,
@@ -36,19 +36,13 @@ const affirmed = {
   shareAlike: false,
 };
 
-let db: TestDatabase;
 let sql: postgres.Sql;
 let dir: string;
 let raw: RawArchive;
 
-beforeAll(async () => {
-  db = await createTestDatabase();
-  sql = db.sql;
-}, 120_000);
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+useTestSql((client) => {
+  sql = client;
+});
 
 beforeEach(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "oc-raw-"));

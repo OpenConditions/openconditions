@@ -82,23 +82,19 @@ async function liveSituations(source: string): Promise<number> {
   return row!.n;
 }
 
+function pollFixture(feed: CatalogFeed, body: BodyInit) {
+  return runSource(feed, {
+    sql,
+    fetch: async () => new Response(body),
+    now: () => new Date().toISOString(),
+    lookup: fakeLookup,
+  });
+}
+
 describe("pipeline — happy path", () => {
   it("publishes situations from the NDW fixture into conditions.situation", async () => {
-    const xmlPayload = readFileSync(NDW_FIXTURE_PATH);
-
-    const fakeFetch = async (_url: string | URL | Request): Promise<Response> => {
-      return new Response(xmlPayload, { status: 200 });
-    };
-
-    const result = await runSource(ndwFeed, {
-      sql,
-      fetch: fakeFetch as typeof fetch,
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
-
+    const result = await pollFixture(ndwFeed, readFileSync(NDW_FIXTURE_PATH));
     expect(result.count).toBeGreaterThan(0);
-    console.info(`[test] inserted ${result.count} rows`);
 
     expect(await liveSituations("nl-ndw-events")).toBe(result.count);
     const wrongRows = await sql<{ count: string }[]>`
@@ -110,12 +106,7 @@ describe("pipeline — happy path", () => {
   }, 60_000);
 
   it("all inserted geometries are valid PostGIS geometries", async () => {
-    const seeded = await runSource(ndwFeed, {
-      sql,
-      fetch: async () => new Response(readFileSync(NDW_FIXTURE_PATH)),
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
+    const seeded = await pollFixture(ndwFeed, readFileSync(NDW_FIXTURE_PATH));
     expect(seeded.error).toBeUndefined();
     expect(await liveSituations(ndwFeed.id)).toBeGreaterThan(0);
     const invalid = await sql<{ count: string }[]>`
@@ -182,12 +173,7 @@ describe("pipeline — parse gate", () => {
 
 describe("pipeline — feed downtime", () => {
   it("leaves existing rows intact when fetch throws", async () => {
-    const seeded = await runSource(ndwFeed, {
-      sql,
-      fetch: async () => new Response(readFileSync(NDW_FIXTURE_PATH)),
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
+    const seeded = await pollFixture(ndwFeed, readFileSync(NDW_FIXTURE_PATH));
     expect(seeded.error).toBeUndefined();
     const countBefore = await liveSituations("nl-ndw-events");
     expect(countBefore).toBeGreaterThan(0);
@@ -210,21 +196,8 @@ describe("pipeline — feed downtime", () => {
 
 describe("pipeline — open511 (DriveBC)", () => {
   it("inserts rows from the DriveBC fixture with source='ca-bc-drivebc-events' and domain='roads'", async () => {
-    const jsonPayload = readFileSync(DRIVEBC_FIXTURE_PATH);
-
-    const fakeFetch = async (_url: string | URL | Request): Promise<Response> => {
-      return new Response(jsonPayload, { status: 200 });
-    };
-
-    const result = await runSource(drivebcFeed, {
-      sql,
-      fetch: fakeFetch as typeof fetch,
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
-
+    const result = await pollFixture(drivebcFeed, readFileSync(DRIVEBC_FIXTURE_PATH));
     expect(result.count).toBeGreaterThan(0);
-    console.info(`[test] drivebc: inserted ${result.count} rows`);
 
     expect(await liveSituations("ca-bc-drivebc-events")).toBe(result.count);
     const wrongRows = await sql<{ count: string }[]>`
@@ -242,26 +215,14 @@ describe("pipeline — open511 (DriveBC)", () => {
     // next healthy cycle reports a loss that already happened.
     recordSkipped("ca-bc-drivebc-events", "no_geometry", 999);
 
-    const jsonPayload = readFileSync(DRIVEBC_FIXTURE_PATH);
-    const result = await runSource(drivebcFeed, {
-      sql,
-      fetch: (async () => new Response(jsonPayload, { status: 200 })) as unknown as typeof fetch,
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
-
+    const result = await pollFixture(drivebcFeed, readFileSync(DRIVEBC_FIXTURE_PATH));
     expect(result.error).toBeUndefined();
     // The fixture drops nothing, so this cycle's honest answer is "no loss".
     expect(result.skipped).toBeUndefined();
   }, 60_000);
 
   it("all DriveBC geometries are valid PostGIS geometries", async () => {
-    const seeded = await runSource(drivebcFeed, {
-      sql,
-      fetch: async () => new Response(readFileSync(DRIVEBC_FIXTURE_PATH)),
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
+    const seeded = await pollFixture(drivebcFeed, readFileSync(DRIVEBC_FIXTURE_PATH));
     expect(seeded.error).toBeUndefined();
     expect(await liveSituations("ca-bc-drivebc-events")).toBeGreaterThan(0);
     const invalid = await sql<{ count: string }[]>`
@@ -340,33 +301,33 @@ async function seriesOf(source: string): Promise<string[]> {
   return rows.map((r) => r.s);
 }
 
+// A fetch stub that serves the trafficspeed measurements for the data URL and
+// the site table for the companion site-table URL, gzipping both since the
+// feed declares gzip. The site-table cache is cleared first so the stub is hit.
+const speedPayload = readFileSync(NDW_FLOW_SPEED_FIXTURE_PATH);
+const sitePayload = readFileSync(NDW_FLOW_SITE_TABLE_FIXTURE_PATH);
+const fetchServing =
+  (speed: Buffer) =>
+  async (url: string | URL | Request): Promise<Response> => {
+    const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+    const body =
+      href === ndwFlowFeed.endpoints["sites"]?.url ? gzipSync(sitePayload) : gzipSync(speed);
+    return new Response(body, { status: 200 });
+  };
+const fakeFetch = fetchServing(speedPayload);
+const poll = (fetchFn: typeof fakeFetch, now = () => new Date().toISOString()) =>
+  runSource(ndwFlowFeed, { sql, fetch: fetchFn as typeof fetch, now, lookup: fakeLookup });
+
+async function seedFlow() {
+  clearReferenceCaches();
+  const seeded = await poll(fakeFetch);
+  expect(seeded.error).toBeUndefined();
+  const series = await seriesOf(ndwFlowFeed.id);
+  expect(series.length).toBeGreaterThan(0);
+  return series;
+}
+
 describe("flow feed — e2e pipeline (NDW site-table join)", () => {
-  // A fetch stub that serves the trafficspeed measurements for the data URL and
-  // the site table for the companion site-table URL, gzipping both since the
-  // feed declares gzip. The site-table cache is cleared first so the stub is hit.
-  const speedPayload = readFileSync(NDW_FLOW_SPEED_FIXTURE_PATH);
-  const sitePayload = readFileSync(NDW_FLOW_SITE_TABLE_FIXTURE_PATH);
-  const fetchServing =
-    (speed: Buffer) =>
-    async (url: string | URL | Request): Promise<Response> => {
-      const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-      const body =
-        href === ndwFlowFeed.endpoints["sites"]?.url ? gzipSync(sitePayload) : gzipSync(speed);
-      return new Response(body, { status: 200 });
-    };
-  const fakeFetch = fetchServing(speedPayload);
-  const poll = (fetchFn: typeof fakeFetch, now = () => new Date().toISOString()) =>
-    runSource(ndwFlowFeed, { sql, fetch: fetchFn as typeof fetch, now, lookup: fakeLookup });
-
-  async function seedFlow() {
-    clearReferenceCaches();
-    const seeded = await poll(fakeFetch);
-    expect(seeded.error).toBeUndefined();
-    const series = await seriesOf(ndwFlowFeed.id);
-    expect(series.length).toBeGreaterThan(0);
-    return series;
-  }
-
   /** Synthetic historical samples explicitly use an actual sealed test acquisition's terms. */
   async function seedDerivedBaseline(): Promise<void> {
     const subjectKey = "feature:oc:feature:nl-ndw-flow:PZH01_MST_STANDSTILL_00";
@@ -694,31 +655,8 @@ describe("pipeline — parse failure", () => {
 });
 
 describe("pipeline — streaming SAX parse failure preserves last-good rows", () => {
-  const sitePayload = readFileSync(NDW_FLOW_SITE_TABLE_FIXTURE_PATH);
-  const speedPayload = readFileSync(NDW_FLOW_SPEED_FIXTURE_PATH);
-
   it("parse-failure-preserves-last-good: a truncated document sets failed:true, skips the write, and does not advance last_success_at", async () => {
-    // Establish a known-good baseline for this source first, independent of
-    // whatever earlier describe blocks in this file left behind.
-    clearReferenceCaches();
-    const goodFetch = async (url: string | URL | Request): Promise<Response> => {
-      const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-      const body = href === ndwFlowFeed.endpoints["sites"]?.url ? sitePayload : speedPayload;
-      return new Response(gzipSync(body), { status: 200 });
-    };
-    const goodResult = await runSource(ndwFlowFeed, {
-      sql,
-      fetch: goodFetch as typeof fetch,
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
-    // `count` reflects records this poll actually wrote, which can
-    // legitimately be 0 if content is identical to an earlier run in this
-    // file — the real assertion is "no failure" plus the series check below.
-    expect(goodResult.error).toBeUndefined();
-
-    const seriesBefore = await seriesOf("nl-ndw-flow");
-    expect(seriesBefore.length).toBeGreaterThan(0);
+    const seriesBefore = await seedFlow();
 
     const statusBefore = await sql<{ last_success_at: Date | null }[]>`
       SELECT last_success_at FROM conditions.source_status WHERE source = 'nl-ndw-flow'
@@ -733,21 +671,7 @@ describe("pipeline — streaming SAX parse failure preserves last-good rows", ()
     const truncatedSpeedXml = speedPayload
       .toString("utf8")
       .slice(0, Math.floor(speedPayload.length * 0.6));
-    const brokenFetch = async (url: string | URL | Request): Promise<Response> => {
-      const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-      const body =
-        href === ndwFlowFeed.endpoints["sites"]?.url
-          ? gzipSync(sitePayload)
-          : gzipSync(Buffer.from(truncatedSpeedXml, "utf8"));
-      return new Response(body, { status: 200 });
-    };
-
-    const result = await runSource(ndwFlowFeed, {
-      sql,
-      fetch: brokenFetch as typeof fetch,
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
+    const result = await poll(fetchServing(Buffer.from(truncatedSpeedXml)));
 
     expect(result.count).toBe(0);
     expect(result.error).toBeDefined();
@@ -802,29 +726,8 @@ describe("pipeline — streamed fetch errors are redacted", () => {
 });
 
 describe("pipeline — flow feed 200-with-garbage (well-formed empty publication)", () => {
-  const sitePayload = readFileSync(NDW_FLOW_SITE_TABLE_FIXTURE_PATH);
-  const speedPayload = readFileSync(NDW_FLOW_SPEED_FIXTURE_PATH);
-
   it("200-with-garbage (flow): a body that parses to zero measurements skips the write; records survive", async () => {
-    // Establish a known-good baseline for this source first, independent of
-    // whatever earlier describe blocks in this file left behind (mirrors the
-    // SAX-failure test above).
-    clearReferenceCaches();
-    const goodFetch = async (url: string | URL | Request): Promise<Response> => {
-      const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-      const body = href === ndwFlowFeed.endpoints["sites"]?.url ? sitePayload : speedPayload;
-      return new Response(gzipSync(body), { status: 200 });
-    };
-    const goodResult = await runSource(ndwFlowFeed, {
-      sql,
-      fetch: goodFetch as typeof fetch,
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
-    expect(goodResult.error).toBeUndefined();
-
-    const seriesBefore = await seriesOf("nl-ndw-flow");
-    expect(seriesBefore.length).toBeGreaterThan(0);
+    const seriesBefore = await seedFlow();
 
     clearReferenceCaches();
     // A 200 response whose body is well-formed XML and DOES contain a
@@ -836,21 +739,9 @@ describe("pipeline — flow feed 200-with-garbage (well-formed empty publication
     // independent of the `failed` flag (that flag's own hard-failure case —
     // no publication found at all — is covered by the SAX-failure describe
     // block above).
-    const garbageFetch = async (url: string | URL | Request): Promise<Response> => {
-      const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-      const body =
-        href === ndwFlowFeed.endpoints["sites"]?.url
-          ? gzipSync(sitePayload)
-          : gzipSync(Buffer.from("<D2LogicalModel><siteMeasurements/></D2LogicalModel>"));
-      return new Response(body, { status: 200 });
-    };
-
-    const result = await runSource(ndwFlowFeed, {
-      sql,
-      fetch: garbageFetch as typeof fetch,
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
+    const result = await poll(
+      fetchServing(Buffer.from("<D2LogicalModel><siteMeasurements/></D2LogicalModel>")),
+    );
 
     expect(result.count).toBe(0);
     expect(result.error).toBeDefined();
@@ -868,22 +759,11 @@ describe("pipeline — shrink tripwire (event feed)", () => {
     { ...drivebcFeed, id: "shrink-test-src", snapshot: undefined },
     { url: "https://shrink-test.test/events", cadenceSec: 120 },
   );
-  const emptyEventsFetch = async (_url: string | URL | Request): Promise<Response> => {
-    return new Response(JSON.stringify({ events: [] }), { status: 200 });
-  };
+  const emptyEvents = JSON.stringify({ events: [] });
 
   it("clears the last event only after the declared complete snapshot validates empty", async () => {
     // Seed N rows for this source from the real DriveBC fixture.
-    const jsonPayload = readFileSync(DRIVEBC_FIXTURE_PATH);
-    const seedFetch = async (_url: string | URL | Request): Promise<Response> => {
-      return new Response(jsonPayload, { status: 200 });
-    };
-    const seedResult = await runSource(shrinkFeed, {
-      sql,
-      fetch: seedFetch as typeof fetch,
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
+    const seedResult = await pollFixture(shrinkFeed, readFileSync(DRIVEBC_FIXTURE_PATH));
     expect(seedResult.count).toBeGreaterThan(0);
     const seededCount = seedResult.count;
 
@@ -892,14 +772,8 @@ describe("pipeline — shrink tripwire (event feed)", () => {
     `;
     expect(status[0]!.last_row_count).toBe(seededCount);
 
-    // allowMassClear defaults to false: a fresh count of 0 against a nonzero
-    // previous count must skip the swap and preserve the seeded rows.
-    const guarded = await runSource(shrinkFeed, {
-      sql,
-      fetch: emptyEventsFetch as typeof fetch,
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
+    // With no complete-snapshot contract, a sudden empty response must retain the rows.
+    const guarded = await pollFixture(shrinkFeed, emptyEvents);
     expect(guarded.count).toBe(0);
     expect(guarded.error).toBeDefined();
     expect(guarded.error).toMatch(/shrank/i);
@@ -918,12 +792,7 @@ describe("pipeline — shrink tripwire (event feed)", () => {
       ...shrinkFeed,
       snapshot: { completeness: "complete", recordsPath: "events" },
     };
-    const cleared = await runSource(massClearFeed, {
-      sql,
-      fetch: emptyEventsFetch as typeof fetch,
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
+    const cleared = await pollFixture(massClearFeed, emptyEvents);
     expect(cleared.error).toBeUndefined();
     expect(cleared.deleted).toBe(seededCount);
     expect(await liveSituations("shrink-test-src")).toBe(0);
@@ -941,6 +810,7 @@ describe("pipeline — shrink tripwire (event feed)", () => {
     const at = (minutes: number) => () => new Date(start + minutes * 60_000).toISOString();
     const jsonPayload = readFileSync(DRIVEBC_FIXTURE_PATH);
     const fullFetch = (async () => new Response(jsonPayload, { status: 200 })) as typeof fetch;
+    const emptyEventsFetch = (async () => new Response(emptyEvents)) as typeof fetch;
     const run = (fetchImpl: typeof fetch, minutes: number) =>
       runSource(feed, { sql, fetch: fetchImpl, now: at(minutes), lookup: fakeLookup });
     const pending = async () =>
@@ -950,7 +820,7 @@ describe("pipeline — shrink tripwire (event feed)", () => {
     const seeded = await run(fullFetch, 0);
     expect(seeded.count).toBeGreaterThan(0);
     for (const minutes of [2, 4, 6]) {
-      const guarded = await run(emptyEventsFetch as typeof fetch, minutes);
+      const guarded = await run(emptyEventsFetch, minutes);
       expect(guarded.error).toMatch(/shrank/i);
     }
     expect(await liveSituations(feed.id)).toBe(seeded.count);
@@ -960,9 +830,9 @@ describe("pipeline — shrink tripwire (event feed)", () => {
     expect((await run(fullFetch, 8)).error).toBeUndefined();
     expect(await pending()).toEqual([]);
     for (const minutes of [10, 14]) {
-      expect((await run(emptyEventsFetch as typeof fetch, minutes)).error).toMatch(/shrank/i);
+      expect((await run(emptyEventsFetch, minutes)).error).toMatch(/shrank/i);
     }
-    const confirmed = await run(emptyEventsFetch as typeof fetch, 20);
+    const confirmed = await run(emptyEventsFetch, 20);
     expect(confirmed.error).toBeUndefined();
     expect(confirmed.deleted).toBe(seeded.count);
     expect(await liveSituations(feed.id)).toBe(0);
@@ -1001,110 +871,57 @@ describe("pipeline — partition-complete fan-out reconciliation", () => {
     }) as unknown as typeof fetch;
   }
 
-  it("skips the swap when the fan-out failure ratio is at/above the default threshold (0.5), preserving last-good rows", async () => {
-    const urls = Array.from({ length: 4 }, (_, i) => `https://fanout-skip.test/${i}`);
-    const feed = fanoutFeed("fanout-skip-test-src", urls);
+  it.each([
+    { name: "proceed", failed: [0] },
+    { name: "boundary", failed: [0, 1] },
+    { name: "skip", failed: [1, 2, 3] },
+  ])(
+    "preserves all four rows when fan-out partitions $failed fail",
+    async ({ name, failed }) => {
+      const urls = Array.from({ length: 4 }, (_, i) => `https://fanout-${name}.test/${i}`);
+      const feed = fanoutFeed(`fanout-${name}-test-src`, urls);
+      const poll = (failures: string[]) =>
+        runSource(feed, {
+          sql,
+          fetch: fanoutFetchFor(new Set(failures)),
+          now: () => new Date().toISOString(),
+          lookup: fakeLookup,
+        });
+      const seeded = await poll([]);
+      expect(seeded.error).toBeUndefined();
+      expect(seeded.count).toBe(4);
 
-    const seeded = await runSource(feed, {
-      sql,
-      fetch: fanoutFetchFor(new Set()),
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
-    expect(seeded.error).toBeUndefined();
-    expect(seeded.count).toBe(4);
-
-    // 3 of 4 sub-feeds fail this cycle (ratio 0.75 >= the 0.5 default) — the
-    // swap must be skipped entirely rather than reconciling against the
-    // surviving 1-of-4 fragment, which would otherwise delete the 3 rows
-    // belonging to the failed sub-feeds as "missing".
-    const guarded = await runSource(feed, {
-      sql,
-      fetch: fanoutFetchFor(new Set(urls.slice(1))),
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
-    expect(guarded.count).toBe(0);
-    expect(guarded.error).toBeDefined();
-    expect(guarded.outcome).toBe("partial");
-
-    expect(await liveSituations("fanout-skip-test-src")).toBe(4);
-  }, 30_000);
-
-  it("skips the swap at the EXACT threshold boundary (2 of 4 fail = ratio 0.5, >= semantics)", async () => {
-    const urls = Array.from({ length: 4 }, (_, i) => `https://fanout-boundary.test/${i}`);
-    const feed = fanoutFeed("fanout-boundary-test-src", urls);
-
-    const seeded = await runSource(feed, {
-      sql,
-      fetch: fanoutFetchFor(new Set()),
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
-    expect(seeded.error).toBeUndefined();
-    expect(seeded.count).toBe(4);
-
-    // Exactly half the sub-feeds fail (ratio 0.5 === the 0.5 default): the
-    // guard's `>=` must treat the boundary as skip, not proceed.
-    const guarded = await runSource(feed, {
-      sql,
-      fetch: fanoutFetchFor(new Set(urls.slice(0, 2))),
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
-    expect(guarded.count).toBe(0);
-    expect(guarded.error).toBeDefined();
-    expect(guarded.outcome).toBe("partial");
-
-    expect(await liveSituations("fanout-boundary-test-src")).toBe(4);
-  }, 30_000);
-
-  it("preserves every partition when even one fan-out partition fails", async () => {
-    const urls = Array.from({ length: 4 }, (_, i) => `https://fanout-proceed.test/${i}`);
-    const feed = fanoutFeed("fanout-proceed-test-src", urls);
-
-    const seeded = await runSource(feed, {
-      sql,
-      fetch: fanoutFetchFor(new Set()),
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
-    expect(seeded.error).toBeUndefined();
-    expect(seeded.count).toBe(4);
-
-    // Even a minority failure is incomplete. No successful partition may make
-    // delete-missing prune rows owned by the failed partition.
-    const proceeded = await runSource(feed, {
-      sql,
-      fetch: fanoutFetchFor(new Set([urls[0]!])),
-      now: () => new Date().toISOString(),
-      lookup: fakeLookup,
-    });
-    expect(proceeded.outcome).toBe("partial");
-    expect(proceeded.count).toBe(0);
-
-    expect(await liveSituations("fanout-proceed-test-src")).toBe(4);
-  }, 30_000);
+      const guarded = await poll(failed.map((index) => urls[index]!));
+      expect(guarded.count).toBe(0);
+      expect(guarded.outcome).toBe("partial");
+      expect(guarded.error).toBe(
+        `partial snapshot: ${failed.length}/4 partitions failed — preserving last-good publication`,
+      );
+      expect(await liveSituations(feed.id)).toBe(4);
+    },
+    30_000,
+  );
 });
 
+function eventsFeed(id: string, cadenceSec = 120): CatalogFeed {
+  return withMain(
+    { ...drivebcFeed, id, snapshot: { completeness: "complete", recordsPath: "events" } },
+    { url: `https://${id}.test/events`, cadenceSec },
+  );
+}
+const eventsBody = (description: string) =>
+  JSON.stringify({
+    events: [
+      {
+        id: "event",
+        event_type: "CONSTRUCTION",
+        description,
+        geography: { type: "Point", coordinates: [0, 0] },
+      },
+    ],
+  });
+
 describe("pipeline publication acceptance", () => {
-  function source(id: string): CatalogFeed {
-    return withMain(
-      { ...drivebcFeed, id, snapshot: { completeness: "complete", recordsPath: "events" } },
-      { url: `https://${id}.test/events`, cadenceSec: 120 },
-    );
-  }
-  const body = (description: string) =>
-    JSON.stringify({
-      events: [
-        {
-          id: "event",
-          event_type: "CONSTRUCTION",
-          description,
-          geography: { type: "Point", coordinates: [0, 0] },
-        },
-      ],
-    });
   const facts = async (id: string) =>
     (
       await sql`SELECT publication_revision, last_network_success_at FROM conditions.source_status WHERE source=${id}`
@@ -1114,7 +931,7 @@ describe("pipeline publication acceptance", () => {
         WHERE source_id = ${id} AND tombstoned_at IS NULL`;
 
   it("retries a downloaded revision after the publication transaction fails", async () => {
-    const feed = source("accept-db-failure");
+    const feed = eventsFeed("accept-db-failure");
     let revision = "v1";
     const validators: (string | null)[] = [];
     const fetch = (async (_url, init) => {
@@ -1122,7 +939,7 @@ describe("pipeline publication acceptance", () => {
       validators.push(prior);
       return prior === revision
         ? new Response(null, { status: 304 })
-        : new Response(body(revision), { headers: { etag: revision } });
+        : new Response(eventsBody(revision), { headers: { etag: revision } });
     }) as typeof globalThis.fetch;
     const run = () =>
       runSource(feed, { sql, fetch, now: () => new Date().toISOString(), lookup: fakeLookup });
@@ -1149,17 +966,17 @@ describe("pipeline publication acceptance", () => {
   it.each(["malformed", "ceiling"])(
     "preserves publication and freshness on %s pagination",
     async (failure) => {
-      const feed = source(`accept-pages-${failure}`);
+      const feed = eventsFeed(`accept-pages-${failure}`);
       const run = (fetch: typeof globalThis.fetch, src = feed) =>
         runSource(src, { sql, fetch, now: () => new Date().toISOString(), lookup: fakeLookup });
-      expect((await run(async () => new Response(body("last good")))).count).toBe(1);
+      expect((await run(async () => new Response(eventsBody("last good")))).count).toBe(1);
       const before = await facts(feed.id);
       let page = 0;
       const result = await run(
         async () =>
           new Response(
             ++page === 1 || failure === "ceiling"
-              ? body("partial new")
+              ? eventsBody("partial new")
               : JSON.stringify({ error: "not available" }),
           ),
         withMain(feed, {
@@ -1344,17 +1161,6 @@ describe("OpenLR publication failure", () => {
 describe("scheduled polls — due endpoints and their latest payloads", () => {
   const T0 = Date.parse("2026-10-03T08:00:00.000Z");
   const at = (offsetMs: number) => new Date(T0 + offsetMs).toISOString();
-  const eventsBody = (description: string) =>
-    JSON.stringify({
-      events: [
-        {
-          id: "event",
-          event_type: "CONSTRUCTION",
-          description,
-          geography: { type: "Point", coordinates: [0, 0] },
-        },
-      ],
-    });
   /** The poll attempts a source has opened. */
   const attempts = async (id: string) =>
     (
@@ -1362,16 +1168,8 @@ describe("scheduled polls — due endpoints and their latest payloads", () => {
         SELECT count(*)::int AS n FROM conditions.source_poll_attempt WHERE source = ${id}`
     )[0]!.n;
 
-  /** A DriveBC-shaped feed polled every minute from one URL. */
-  function minuteFeed(id: string): CatalogFeed {
-    return withMain(
-      { ...drivebcFeed, id, snapshot: { completeness: "complete", recordsPath: "events" } },
-      { url: `https://${id}.test/events`, cadenceSec: 60 },
-    );
-  }
-
   it("fetches the feed's own endpoint on every tick of its cadence, even a late one", async () => {
-    const feed = minuteFeed("roles-every-tick");
+    const feed = eventsFeed("roles-every-tick", 60);
     const roles = createRoleState();
     const fetched: string[] = [];
     let revision = 0;
@@ -1392,7 +1190,7 @@ describe("scheduled polls — due endpoints and their latest payloads", () => {
   }, 30_000);
 
   it("does nothing, and opens no poll attempt, on a tick before the endpoint is due", async () => {
-    const feed = minuteFeed("roles-not-due");
+    const feed = eventsFeed("roles-not-due", 60);
     const roles = createRoleState();
     const fetch = vi.fn(async () => new Response(eventsBody("only")));
     const tick = (offsetMs: number) =>
@@ -1418,7 +1216,7 @@ describe("scheduled polls — due endpoints and their latest payloads", () => {
     const MAIN = `https://${id}.test/events`;
     const SLOW = `https://${id}.test/closures`;
     const feed: CatalogFeed = {
-      ...minuteFeed(id),
+      ...eventsFeed(id, 60),
       endpoints: {
         main: { url: MAIN, cadenceSec: 60 },
         closures: { url: SLOW, cadenceSec: 300 },

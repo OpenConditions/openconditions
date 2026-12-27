@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { buildZip } from "../helpers/zip.js";
+import { buildZip } from "@openconditions/ingest-framework/test/zip";
 import type { SkipExemptions, SkipSamples } from "./sample.js";
 
 const station =

@@ -78,11 +78,8 @@ export {
  * The same last-good guarantee also covers a parse that "succeeds" but yields
  * an empty or suspiciously-shrunk fresh set (a hard parse failure, a
  * 200-with-garbage body, a dormant feed resolving zero URLs, an event feed's
- * count collapsing relative to its last successful cycle, or a tolerant
- * fan-out whose failure ratio is at/above `OPENCONDITIONS_FANOUT_FAIL_SKIP_RATIO`)
- * — every one of these skips the write instead of handing a complete snapshot
- * an empty/shrunk/unreliable set, which would withdraw every record missing
- * from it.
+ * count collapsing relative to its last successful cycle). Publishing such
+ * a set as a complete snapshot would withdraw every missing record.
  *
  * The poll's attempt row is opened before anything is fetched (its id is the
  * fetch id the poll's raw payloads are filed under). A poll that throws
@@ -352,14 +349,7 @@ async function runAttempt(
       parsed = streamed.output;
       steps.lap("stream");
     } catch (err) {
-      const error = feedErrorMessage(src, err, env);
-      coreLog.error(`[ingest] stream failed for source ${src.id}:`, error);
-      await recordStatus({
-        freshnessWindowSec: src.freshnessWindowSec,
-        outcome: "error",
-        error,
-      });
-      return { count: 0, durationMs: Date.now() - start, error };
+      return failAttemptStage("stream", src, env, start, recordStatus, err);
     }
     return finishPoll(
       buildPollContext({ captureEvidence: true, statesComplete: true }),

@@ -2,20 +2,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type CamerasCatalogFeed, camerasDomain } from "@openconditions/cameras";
 import { productionRegistry } from "@openconditions/model-registry";
-import {
-  ensureObservationPartitions,
-  retentionClasses,
-  syncSources,
-  writeSnapshot,
-} from "@openconditions/storage";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
-import Fastify, { type FastifyInstance } from "fastify";
-import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { registerApiRoutes } from "../api/routes.js";
-import { registerScope } from "../api/scope.js";
+import { writeSnapshot } from "@openconditions/storage";
+import { describe, expect, test } from "vitest";
+import { cameraContext } from "./helpers/canonical.js";
 import { repoFeed } from "./helpers/catalog.js";
-import { fakeLookup } from "./helpers/on-demand.js";
+import { useOnDemandApi } from "./helpers/on-demand-api.js";
 
 /**
  * OpenStreetMap's and Windy's webcams read through on demand, and the
@@ -40,9 +31,6 @@ const windyCameras = repoFeed("windy-cameras");
 const georgia = repoFeed("us-ga-511-cameras");
 const tfl = repoFeed("gb-eng-tfl-cameras");
 
-let db: TestDatabase;
-let sql: postgres.Sql;
-let app: FastifyInstance;
 const asked: { url: string; method: string; body: string; headers: Headers }[] = [];
 
 /** Overpass and Windy, answering every cell from their fixtures. */
@@ -65,58 +53,19 @@ const upstream = (async (input: string | URL | Request, init?: RequestInit) => {
   return new Response(body, { headers: { "content-type": "application/json" } });
 }) as typeof fetch;
 
-beforeAll(async () => {
-  db = await createTestDatabase();
-  sql = db.sql;
-  await ensureObservationPartitions(sql, {
-    classes: retentionClasses(productionRegistry()),
-    now: NOW,
-  });
-  await syncSources(sql, [{ ...osmCameras }, { ...windyCameras }, { ...georgia }, { ...tfl }]);
-  app = Fastify();
-  registerScope(app, TOKEN);
-  registerApiRoutes(app, sql, {
-    registry: productionRegistry(),
-    now: () => NOW,
-    onDemand: {
-      catalog: { feeds: [osmCameras, windyCameras] },
-      fetch: upstream,
-      lookup: fakeLookup,
-      deadlineMs: 10_000,
-      instanceId: "test.local",
-      env: { WINDY_CAMERAS_API_KEY: WINDY_KEY },
-    },
-  });
-  await app.ready();
-}, 120_000);
-
-afterAll(async () => {
-  await app?.close();
-  await db?.close();
-}, 30_000);
-
-const read = async (path: string, operator: boolean) => {
-  const res = await app.inject({
-    method: "GET",
-    url: path,
-    ...(operator ? { headers: { authorization: `Bearer ${TOKEN}` } } : {}),
-  });
-  expect(res.statusCode, res.body).toBe(200);
-  return res.json() as Rec & {
-    records: Rec[];
-    latest?: Record<string, Rec[]>;
-    coverage?: Rec;
-  };
-};
+const api = useOnDemandApi({
+  now: NOW,
+  token: TOKEN,
+  fetch: upstream,
+  feeds: [osmCameras, windyCameras],
+  stored: [georgia, tfl],
+  env: { WINDY_CAMERAS_API_KEY: WINDY_KEY },
+});
+const read = api.get;
 
 const sourceOf = (record: Rec) => (record["provenance"] as Rec)["sourceId"];
 const expiresOf = (record: Rec) => (record["freshness"] as Rec)["expiresAt"];
 
-const ctx = (cadenceSec: number) => ({
-  fetchedAt: NOW.toISOString(),
-  cadenceSec,
-  reference: {},
-});
 const wctx = {
   registry: productionRegistry(),
   instanceId: "test.local",
@@ -159,7 +108,7 @@ describe("on-demand cameras", () => {
       });
       expect(expiresOf(record)).toBe(expiresAt);
     }
-    const ledger = await sql<{ cell: string; status: string; expires_at: Date }[]>`
+    const ledger = await api.sql<{ cell: string; status: string; expires_at: Date }[]>`
       SELECT cell, status, expires_at FROM conditions.on_demand_fetch
        WHERE source_id = 'osm-cameras'`;
     expect(ledger.map((r) => [r.cell, r.status, r.expires_at.toISOString()])).toEqual([
@@ -177,7 +126,7 @@ describe("on-demand cameras", () => {
       },
       source: "osm-cameras",
     });
-    const [stored] = await sql<{ expires_at: Date }[]>`
+    const [stored] = await api.sql<{ expires_at: Date }[]>`
       SELECT expires_at FROM conditions.observation_latest
        WHERE feature_id = 'oc:feature:osm-cameras:node_9569407667' AND property = 'camera.image'`;
     expect(stored?.expires_at.toISOString()).toBe(expiresAt);
@@ -217,7 +166,7 @@ describe("on-demand cameras", () => {
       camerasDomain.formats[feed.format]!.parse(
         feed as CamerasCatalogFeed,
         { main: [fixture(name)] },
-        ctx(cadenceSec),
+        cameraContext(NOW, cadenceSec),
       );
     for (const [feed, name, cadenceSec] of [
       [georgia, "us-ga-511-cameras.json", 900],
@@ -226,7 +175,7 @@ describe("on-demand cameras", () => {
       const parsed = parse(feed, name, cadenceSec);
       expect(parsed.features.length).toBeGreaterThan(0);
       const written = await writeSnapshot(
-        sql,
+        api.sql,
         feed.id,
         { features: parsed.features, observations: parsed.observations },
         wctx,

@@ -2,15 +2,16 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { crc32 } from "node:zlib";
 import { SecretsKey } from "@openconditions/core/server";
 import { readOutbox } from "@openconditions/federation";
+import { malformedInfo, revisionCycle } from "@openconditions/hazards/test/nsw-rfs";
 import {
   type CatalogFeed,
   type LookupFn,
   type OAuthGrants,
   unzipEntries,
 } from "@openconditions/ingest-framework";
+import { buildZip } from "@openconditions/ingest-framework/test/zip";
 import {
   ensureObservationPartitions,
   retentionClasses,
@@ -30,7 +31,6 @@ import { publishSituations, stampAttribution } from "../pipeline/publish.js";
 import { createRoleState, type RunResult, runSource } from "../pipeline/run.js";
 import { createRawArchive, type RawArchive } from "../raw/archive.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
-import { malformedInfo, revisionCycle } from "./helpers/nsw-rfs.js";
 import { startOutboxDatabase } from "./helpers/outbox-database.integration.js";
 import { registry } from "./helpers/situations.js";
 
@@ -161,40 +161,7 @@ const ids = (body: Rec) => (body["records"] as Rec[]).map((r) => String(r["id"])
 
 /** A zip of stored entries, as DWD's status zip holds its CAP files. */
 function storedZip(entries: readonly { name: string; data: Buffer }[]): Buffer {
-  const locals: Buffer[] = [];
-  const centrals: Buffer[] = [];
-  let offset = 0;
-  for (const entry of entries) {
-    const name = Buffer.from(entry.name);
-    const crc = crc32(entry.data);
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(entry.data.length, 18);
-    local.writeUInt32LE(entry.data.length, 22);
-    local.writeUInt16LE(name.length, 26);
-    locals.push(local, name, entry.data);
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE(20, 4);
-    central.writeUInt16LE(20, 6);
-    central.writeUInt32LE(crc, 16);
-    central.writeUInt32LE(entry.data.length, 20);
-    central.writeUInt32LE(entry.data.length, 24);
-    central.writeUInt16LE(name.length, 28);
-    central.writeUInt32LE(offset, 42);
-    centrals.push(central, name);
-    offset += local.length + name.length + entry.data.length;
-  }
-  const directory = Buffer.concat(centrals);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(entries.length, 8);
-  end.writeUInt16LE(entries.length, 10);
-  end.writeUInt32LE(directory.length, 12);
-  end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, directory, end]);
+  return buildZip(entries.map((entry) => ({ ...entry, method: 0 })));
 }
 
 /** Every entry of the outbox: a page ends early for its size, so one page is not all of it. */
@@ -430,15 +397,28 @@ describe("hazards alerts through the pipeline", () => {
     expect(await eccc.live()).toEqual(ECCC_CHAIN);
   }, 60_000);
 
-  it("eu-meteoalarm-alerts: served in the public scope, a NUTS3 area drawn through the aliases, its notice listed", async () => {
-    const meteoalarm = harness("eu-meteoalarm-alerts", (url) => {
-      if (url.endsWith("/feeds-switzerland")) {
-        return new Response(fixture("meteoalarm-switzerland.json"));
+  const country = (id: string) => (id.includes(".0.FR.") ? "FR" : id.includes(".CH.") ? "CH" : "?");
+
+  function meteoAlarmHarness() {
+    const outage = { france: false, all: false };
+    const source = harness("eu-meteoalarm-alerts", (url) => {
+      if (
+        (outage.all && url.includes("/api/v1/warnings/")) ||
+        (outage.france && url.endsWith("/feeds-france"))
+      ) {
+        return new Response("upstream error", { status: 503 });
       }
+      if (url.endsWith("/feeds-switzerland"))
+        return new Response(fixture("meteoalarm-switzerland.json"));
       if (url.endsWith("/feeds-france")) return new Response(fixture("meteoalarm-france.json"));
       if (url.includes("/api/v1/warnings/")) return new Response('{"warnings":[]}');
       return new Response(fixture("meteoalarm-geocodes.json"));
     });
+    return { ...source, outage };
+  }
+
+  it("eu-meteoalarm-alerts: served in the public scope, a NUTS3 area drawn through the aliases, its notice listed", async () => {
+    const meteoalarm = meteoAlarmHarness();
     const T = "2026-10-08T15:00:00.000Z";
     expect((await meteoalarm.poll(T)).error).toBeUndefined();
     const stored = await meteoalarm.live();
@@ -463,21 +443,7 @@ describe("hazards alerts through the pipeline", () => {
   }, 60_000);
 
   it("eu-meteoalarm-alerts: one country down costs that country only, once its held answer outlives two minutes", async () => {
-    let franceDown = false;
-    const meteoalarm = harness("eu-meteoalarm-alerts", (url) => {
-      if (url.endsWith("/feeds-switzerland")) {
-        return new Response(fixture("meteoalarm-switzerland.json"));
-      }
-      if (url.endsWith("/feeds-france")) {
-        return franceDown
-          ? new Response("upstream error", { status: 503 })
-          : new Response(fixture("meteoalarm-france.json"));
-      }
-      if (url.includes("/api/v1/warnings/")) return new Response('{"warnings":[]}');
-      return new Response(fixture("meteoalarm-geocodes.json"));
-    });
-    const country = (id: string) =>
-      id.includes(".0.FR.") ? "FR" : id.includes(".CH.") ? "CH" : "?";
+    const meteoalarm = meteoAlarmHarness();
     /** The countries the operator reads at the clock. */
     const served = async () =>
       [
@@ -491,7 +457,7 @@ describe("hazards alerts through the pipeline", () => {
     expect((await meteoalarm.poll(T)).error).toBeUndefined();
     expect(await served()).toEqual(["CH", "FR"]);
 
-    franceDown = true;
+    meteoalarm.outage.france = true;
     // France's answer of T stands in while it is no older than 120 s.
     const held = await meteoalarm.poll(later(T, 120));
     expect(held.error).toBeUndefined();
@@ -509,44 +475,21 @@ describe("hazards alerts through the pipeline", () => {
   }, 60_000);
 
   it("eu-meteoalarm-alerts: every country down stands in per country, never with an older country's answer", async () => {
-    let franceDown = false;
-    let allDown = false;
-    const meteoalarm = harness("eu-meteoalarm-alerts", (url) => {
-      if (url.includes("/api/v1/warnings/") && allDown) {
-        return new Response("upstream error", { status: 503 });
-      }
-      if (url.endsWith("/feeds-switzerland")) {
-        return new Response(fixture("meteoalarm-switzerland.json"));
-      }
-      if (url.endsWith("/feeds-france")) {
-        return franceDown
-          ? new Response("upstream error", { status: 503 })
-          : new Response(fixture("meteoalarm-france.json"));
-      }
-      if (url.includes("/api/v1/warnings/")) return new Response('{"warnings":[]}');
-      return new Response(fixture("meteoalarm-geocodes.json"));
-    });
-    const countries = async () =>
-      [
-        ...new Set(
-          (await meteoalarm.live()).map((id) =>
-            id.includes(".0.FR.") ? "FR" : id.includes(".CH.") ? "CH" : "?",
-          ),
-        ),
-      ].sort();
+    const meteoalarm = meteoAlarmHarness();
+    const countries = async () => [...new Set((await meteoalarm.live()).map(country))].sort();
     const T = "2026-10-08T15:00:00.000Z";
     expect((await meteoalarm.poll(T)).error).toBeUndefined();
     expect(await countries()).toEqual(["CH", "FR"]);
 
     // France's answer of T stands in at T + 120 s.
-    franceDown = true;
+    meteoalarm.outage.france = true;
     expect((await meteoalarm.poll(later(T, 120))).error).toBeUndefined();
     expect(await countries()).toEqual(["CH", "FR"]);
 
     // Every country fails while the geocode file falls due, so the poll still
     // publishes: Switzerland's answer of T + 120 s stands in, France's of T is
     // too old to.
-    allDown = true;
+    meteoalarm.outage.all = true;
     delete meteoalarm.roles.lastFetchedAt["geocodes"];
     const outage = await meteoalarm.poll(later(T, 240));
     expect(outage.error).toBeUndefined();
@@ -788,24 +731,7 @@ describe("hazards feeds in the catalogue", () => {
 
 describe("JMA durable worker publication", () => {
   it("dispatches native reports, commits status and serves public API projections without CAP", async () => {
-    const feed = { ...repoFeed("jp-jma-quakes"), disabled: undefined };
-    await syncSources(sql, [feed]);
-    const jmaApp = Fastify();
-    registerScope(jmaApp, TOKEN);
-    registerApiRoutes(jmaApp, sql, {
-      registry,
-      now: () => new Date(clock),
-      catalog: {
-        ...REPO_CATALOG,
-        sources: [...REPO_CATALOG.sources, feed],
-      },
-    });
-    await jmaApp.ready();
-    const getJma = async (url: string) => {
-      const response = await jmaApp.inject({ url });
-      expect(response.statusCode).toBe(200);
-      return response.json() as Rec;
-    };
+    const feed = repoFeed("jp-jma-quakes");
     clock = "2012-02-14T12:43:00Z";
     const message =
       "https://www.data.jma.go.jp/developer/xml/data/20120214124253_0_VXSE52_010000.xml";
@@ -825,9 +751,7 @@ describe("JMA durable worker publication", () => {
       }) as typeof fetch,
     };
     expect((await runSource(feed, deps)).count).toBe(1);
-    const records = (await getJma("/situations?domain=hazards&type=earthquake"))[
-      "records"
-    ] as Rec[];
+    const records = (await get("/situations?domain=hazards&type=earthquake"))["records"] as Rec[];
     const record = records.find((r) => (r["provenance"] as Rec)["sourceId"] === feed.id)!;
     expect(record).toBeDefined();
     expect(record["details"]).toMatchObject({
@@ -836,14 +760,13 @@ describe("JMA durable worker publication", () => {
     expect(record["details"]).not.toHaveProperty("cap");
     expect(record["details"]).not.toHaveProperty("magnitude");
     expect(
-      (await jmaApp.inject({ url: `/situations/${encodeURIComponent(String(record["id"]))}` }))
+      (await app.inject({ url: `/situations/${encodeURIComponent(String(record["id"]))}` }))
         .statusCode,
     ).toBe(200);
-    const geo = await getJma("/situations.geojson?domain=hazards&type=earthquake");
+    const geo = await get("/situations.geojson?domain=hazards&type=earthquake");
     expect((geo["features"] as Rec[]).length).toBeGreaterThan(0);
-    expect((await getJma("/sources"))["sources"]).toEqual(
-      expect.arrayContaining([expect.objectContaining({ id: feed.id })]),
-    );
+    const sources = (await get("/sources"))["sources"] as Rec[];
+    expect(sources.filter((s) => s["id"] === feed.id)).toHaveLength(1);
     const [status] =
       await sql`SELECT last_outcome, active_event_count FROM conditions.source_status WHERE source=${feed.id}`;
     expect(status).toMatchObject({ last_outcome: "partial", active_event_count: 1 });
@@ -875,22 +798,11 @@ describe("JMA durable worker publication", () => {
     await expect(runSource(feed, deps)).rejects.toThrow("office");
     const [after] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
     expect(after!.value).toEqual(before!.value);
-    expect((await getJma("/situations?domain=hazards&type=earthquake"))["records"]).toHaveLength(1);
-    await expect(
-      runSource({ ...repoFeed("jp-jma-alerts"), disabled: undefined }, deps),
-    ).rejects.toThrow("bootstrap");
-    await jmaApp.close();
+    expect((await get("/situations?domain=hazards&type=earthquake"))["records"]).toHaveLength(1);
+    await expect(runSource(repoFeed("jp-jma-alerts"), deps)).rejects.toThrow("bootstrap");
   });
   it("serves complementary earthquake families and independent cancellations through the portable API", async () => {
-    const feed = { ...repoFeed("jp-jma-quakes"), disabled: undefined };
-    const quakeApp = Fastify();
-    registerScope(quakeApp, TOKEN);
-    registerApiRoutes(quakeApp, sql, {
-      registry,
-      now: () => new Date(clock),
-      catalog: { ...REPO_CATALOG, sources: [...REPO_CATALOG.sources, feed] },
-    });
-    await quakeApp.ready();
+    const feed = repoFeed("jp-jma-quakes");
     const event = "20091001134500";
     let payload = Buffer.alloc(0);
     let message = "";
@@ -923,9 +835,8 @@ describe("JMA durable worker publication", () => {
           .replace("<Status>訓練</Status>", "<Status>通常</Status>"),
       );
       await runSource(feed, deps);
-      const r = await quakeApp.inject({ url: "/situations?domain=hazards&type=earthquake" });
-      expect(r.statusCode).toBe(200);
-      return (r.json()["records"] as Rec[]).find(
+      const listing = await get("/situations?domain=hazards&type=earthquake");
+      return (listing["records"] as Rec[]).find(
         (r) => ((r["details"] as Rec)["jma"] as Rec)["eventId"] === event,
       );
     };
@@ -980,19 +891,9 @@ describe("JMA durable worker publication", () => {
       xml.replace(/<OriginTime>[^<]+<\/OriginTime>/, ""),
     );
     expect(omitted?.["validity"]).not.toHaveProperty("start");
-    await quakeApp.close();
   });
   it("publishes each warning family under an explicit incomplete contract and retains empty-index state", async () => {
-    const feed = { ...repoFeed("jp-jma-alerts"), disabled: undefined };
-    await syncSources(sql, [feed]);
-    const jmaApp = Fastify();
-    registerScope(jmaApp, TOKEN);
-    registerApiRoutes(jmaApp, sql, {
-      registry,
-      now: () => new Date(clock),
-      catalog: { ...REPO_CATALOG, sources: [...REPO_CATALOG.sources, feed] },
-    });
-    await jmaApp.ready();
+    const feed = repoFeed("jp-jma-alerts");
     const cases = [
       ["VPWW55", "VPWW55_JPTF_170922.xml"],
       ["VPWW56", "synthetic-jma-only-VPWW56.xml"],
@@ -1039,9 +940,7 @@ describe("JMA durable worker publication", () => {
       }) as typeof fetch,
     };
     await runSource(feed, deps);
-    const response = await jmaApp.inject({ url: "/situations?domain=hazards" });
-    expect(response.statusCode).toBe(200);
-    const records = (response.json() as Rec)["records"] as Rec[];
+    const records = (await get("/situations?domain=hazards"))["records"] as Rec[];
     const warnings = records.filter((r) => (r["provenance"] as Rec)["sourceId"] === feed.id);
     expect(new Set(warnings.map((r) => ((r["details"] as Rec)["jma"] as Rec)["family"]))).toEqual(
       new Set(cases.map((c) => c[0])),
@@ -1050,7 +949,7 @@ describe("JMA durable worker publication", () => {
       expect((r["location"] as Rec)["geometry"]).toBeNull();
       expect(r["details"]).not.toHaveProperty("cap");
       expect(
-        (await jmaApp.inject({ url: `/situations/${encodeURIComponent(String(r["id"]))}` }))
+        (await app.inject({ url: `/situations/${encodeURIComponent(String(r["id"]))}` }))
           .statusCode,
       ).toBe(200);
     }
@@ -1067,7 +966,7 @@ describe("JMA durable worker publication", () => {
     empty = true;
     clock = "2026-11-07T01:03:00Z";
     await runSource(feed, deps);
-    const retained = (await jmaApp.inject({ url: "/situations?domain=hazards" })).json() as Rec;
+    const retained = await get("/situations?domain=hazards");
     expect(
       (retained["records"] as Rec[]).filter(
         (r) => (r["provenance"] as Rec)["sourceId"] === feed.id,
@@ -1135,9 +1034,7 @@ describe("JMA durable worker publication", () => {
         continue;
       }
       await runSource(feed, deps);
-      const result = (
-        await jmaApp.inject({ url: "/situations?domain=hazards&limit=1000" })
-      ).json() as Rec;
+      const result = await get("/situations?domain=hazards&limit=1000");
       const current = (result["records"] as Rec[]).filter(
         (r) => ((r["details"] as Rec)["jma"] as Rec | undefined)?.["family"] === family,
       );
@@ -1159,9 +1056,7 @@ describe("JMA durable worker publication", () => {
       ),
     );
     await runSource(feed, deps);
-    const released = (
-      await jmaApp.inject({ url: "/situations?domain=hazards&limit=1000" })
-    ).json() as Rec;
+    const released = await get("/situations?domain=hazards&limit=1000");
     const volcanoes = (released["records"] as Rec[]).filter(
       (r) => ((r["details"] as Rec)["jma"] as Rec | undefined)?.["family"] === "VFVO50",
     );
@@ -1178,7 +1073,6 @@ describe("JMA durable worker publication", () => {
     ).filter((a) => a.warning.area === "105");
     expect(volcanoTombstones.length).toBeGreaterThan(0);
     expect(volcanoTombstones.every((a) => a.ended)).toBe(true);
-    await jmaApp.close();
   });
   it.each([false, true])(
     "retains last-good warnings through mixed rights recovery and hidden terminals (reverse=%s)",
@@ -1587,54 +1481,44 @@ describe("JMA retained operational byte qualification", () => {
         );
       }) as typeof fetch,
     };
-    const app = Fastify();
-    registerScope(app, TOKEN);
-    registerApiRoutes(app, sql, { registry, now: () => new Date(clock), catalog: REPO_CATALOG });
-    await app.ready();
-    try {
-      await runSource(quakes, deps);
-      await runSource(alerts, deps);
-      const response = await app.inject({ url: "/situations?domain=hazards&limit=1000" });
-      expect(response.statusCode).toBe(200);
-      const records = (response.json() as Rec)["records"] as Rec[];
-      const native = records.filter((r) =>
-        [quakes.id, alerts.id].includes((r["provenance"] as Rec)["sourceId"] as string),
-      );
-      const quake = native.find((r) => JSON.stringify(r).includes("20261109045644_0_VXSE52"));
-      expect(quake?.["details"]).toMatchObject({
-        magnitude: { value: 5.9, scale: "Mj" },
-        depth: { value: 10000, unit: "m" },
-      });
-      expect((quake?.["location"] as Rec)?.["geometry"]).toMatchObject({
-        type: "Point",
-        coordinates: [142.2, 36.2],
-      });
-      const rain = native.filter(
-        (r) => ((r["details"] as Rec)["jma"] as Rec)?.["family"] === "VPWW55",
-      );
-      expect(rain.length).toBeGreaterThan(0);
-      for (const record of rain) {
-        expect((record["location"] as Rec)["geometry"]).toBeNull();
-        expect(record["details"]).not.toHaveProperty("cap");
-        expect(JSON.stringify(record)).toContain("Japan Meteorological Agency");
-        expect(
-          (await app.inject({ url: `/situations/${encodeURIComponent(String(record["id"]))}` }))
-            .statusCode,
-        ).toBe(200);
-      }
-      const [state] = await sql`SELECT value FROM conditions.jma_state WHERE source=${alerts.id}`;
-      expect(state!.value.initialization.coverage).toBe("incomplete");
-      // Fresh invocation reuses persisted payloads and retains the original fetch clock.
-      clock = "2026-11-09T11:20:01Z";
-      await runSource(alerts, { ...deps });
-      for (const u of payloads.keys()) expect(calls.filter((c) => c === u)).toHaveLength(1);
-      expect((await app.inject({ url: "/sources" })).statusCode).toBe(200);
-      expect((await app.inject({ url: "/situations.geojson?domain=hazards" })).statusCode).toBe(
-        200,
-      );
-    } finally {
-      await app.close();
+    await runSource(quakes, deps);
+    await runSource(alerts, deps);
+    const records = (await get("/situations?domain=hazards&limit=1000"))["records"] as Rec[];
+    const native = records.filter((r) =>
+      [quakes.id, alerts.id].includes((r["provenance"] as Rec)["sourceId"] as string),
+    );
+    const quake = native.find((r) => JSON.stringify(r).includes("20261109045644_0_VXSE52"));
+    expect(quake?.["details"]).toMatchObject({
+      magnitude: { value: 5.9, scale: "Mj" },
+      depth: { value: 10000, unit: "m" },
+    });
+    expect((quake?.["location"] as Rec)?.["geometry"]).toMatchObject({
+      type: "Point",
+      coordinates: [142.2, 36.2],
+    });
+    const rain = native.filter(
+      (r) => ((r["details"] as Rec)["jma"] as Rec)?.["family"] === "VPWW55",
+    );
+    expect(rain.length).toBeGreaterThan(0);
+    for (const record of rain) {
+      expect((record["location"] as Rec)["geometry"]).toBeNull();
+      expect(record["details"]).not.toHaveProperty("cap");
+      expect(JSON.stringify(record)).toContain("Japan Meteorological Agency");
+      expect(
+        (await app.inject({ url: `/situations/${encodeURIComponent(String(record["id"]))}` }))
+          .statusCode,
+      ).toBe(200);
     }
+    const [state] = await sql`SELECT value FROM conditions.jma_state WHERE source=${alerts.id}`;
+    expect(state!.value.initialization.coverage).toBe("incomplete");
+    // Fresh invocation reuses persisted payloads and retains the original fetch clock.
+    clock = "2026-11-09T11:20:01Z";
+    await runSource(alerts, { ...deps });
+    for (const u of payloads.keys()) expect(calls.filter((c) => c === u)).toHaveLength(1);
+    const sources = (await get("/sources"))["sources"] as Rec[];
+    for (const feed of [quakes, alerts])
+      expect(sources.filter((source) => source["id"] === feed.id)).toHaveLength(1);
+    await get("/situations.geojson?domain=hazards");
   });
 });
 

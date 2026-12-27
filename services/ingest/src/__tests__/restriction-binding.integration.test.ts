@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { LookupFn } from "@openconditions/ingest-framework";
-import type { OsmWay, SpineSubgraph } from "@openconditions/roads";
+import type { SpineSubgraph } from "@openconditions/roads";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
@@ -14,6 +14,7 @@ import { runSource } from "../pipeline/run.js";
 import { buildSegments } from "../pipeline/segment-build.js";
 import { registerPublishRoutes } from "../publish-routes.js";
 import { REPO_CATALOG, testFeed } from "./helpers/catalog.js";
+import { spineToWays } from "./helpers/restrictions.js";
 import { registry as model, situationDraft, writeSituations } from "./helpers/situations.js";
 
 /**
@@ -60,30 +61,6 @@ function sourceFeatures(): Feature[] {
       ),
     ) as { features: Feature[] }
   ).features;
-}
-
-/**
- * Convert the frozen directed spine back into the `OsmWay` rows the importer
- * consumes: one forward segment per way. `oneway` is inferred as false only
- * when the frozen graph also holds the paired backward segment, so the test
- * never invents a bidirectional road the capture did not contain.
- */
-function spineToWays(subgraph: SpineSubgraph): OsmWay[] {
-  const backward = new Set(
-    subgraph.segments.filter((s) => s.dir === "b").map((s) => String(s.wayId)),
-  );
-  const ways: OsmWay[] = [];
-  for (const segment of subgraph.segments) {
-    if (segment.dir !== "f") continue;
-    ways.push({
-      wayId: segment.wayId,
-      coords: segment.coords as [number, number][],
-      highway: segment.highway,
-      oneway: !backward.has(String(segment.wayId)),
-      ...(segment.ref ? { ref: segment.ref } : {}),
-    });
-  }
-  return ways;
 }
 
 const ways = spineToWays(spine);

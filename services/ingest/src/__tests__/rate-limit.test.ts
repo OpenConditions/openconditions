@@ -26,7 +26,6 @@ describe("RateLimiter.consume", () => {
     const rl = new RateLimiter({ max: 1, windowMs: 1000, now: c.now });
     expect(rl.consume("a").allowed).toBe(true);
     expect(rl.consume("a").allowed).toBe(false);
-    // A different key is unaffected.
     expect(rl.consume("b").allowed).toBe(true);
   });
 
@@ -64,7 +63,6 @@ describe("RateLimiter.consume", () => {
 describe("registerRateLimit", () => {
   const TOKEN = "operator-token-of-the-limiter-suite-0123456789";
 
-  /** A server with the scope hook, a limiter of one request per minute, and one route. */
   async function server() {
     const app = Fastify();
     registerScope(app, TOKEN);

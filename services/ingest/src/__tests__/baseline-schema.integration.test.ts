@@ -1,18 +1,14 @@
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { useTestSql } from "./helpers/integration-sql.js";
 
-let db: TestDatabase;
 let sql: postgres.Sql;
-
-beforeAll(async () => {
-  db = await createTestDatabase({ pool: { max: 3 } });
-  sql = db.sql;
-});
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+useTestSql(
+  (client) => {
+    sql = client;
+  },
+  { max: 3 },
+);
 
 describe("baseline schema", () => {
   it("holds no legacy observation or speed-sample tables", async () => {

@@ -55,6 +55,21 @@ function expectSafe(value: unknown, marker = "upstream failed") {
   expect(text).not.toContain("private stack");
 }
 
+function runEscapedPoll(store: FeedStatusStore) {
+  return runFeedOnce(
+    feed,
+    deps({
+      fetch: async () => new Response("<payload/>"),
+      parseGate: {
+        run: async () => {
+          throw failure();
+        },
+      },
+    }),
+    store,
+  );
+}
+
 describe("feed error disclosure boundaries", () => {
   it.each(["buffered", "streamed", "parse"])(
     "scrubs %s poll failures before logs, results and durable status",
@@ -91,18 +106,7 @@ describe("feed error disclosure boundaries", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.mocked(upsertSourceStatus).mockClear();
     const store = new FeedStatusStore();
-    await runFeedOnce(
-      feed,
-      deps({
-        fetch: async () => new Response("<payload/>"),
-        parseGate: {
-          run: async () => {
-            throw failure();
-          },
-        },
-      }),
-      store,
-    );
+    await runEscapedPoll(store);
     expectSafe(vi.mocked(upsertSourceStatus).mock.calls.at(-1)?.[2].error);
     expectSafe(log.mock.calls);
     expectSafe(store.get(feed.id)?.lastError);
@@ -112,18 +116,7 @@ describe("feed error disclosure boundaries", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.mocked(upsertSourceStatus).mockClear().mockRejectedValueOnce(failure("close failed"));
     const store = new FeedStatusStore();
-    await runFeedOnce(
-      feed,
-      deps({
-        fetch: async () => new Response("<payload/>"),
-        parseGate: {
-          run: async () => {
-            throw failure();
-          },
-        },
-      }),
-      store,
-    );
+    await runEscapedPoll(store);
     const diagnostic = log.mock.calls.find(([line]) =>
       String(line).includes("could not close poll attempt"),
     );

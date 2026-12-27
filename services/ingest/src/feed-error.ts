@@ -13,7 +13,12 @@ export function feedErrorMessage(
   env: Env = process.env,
 ): string {
   const message = error instanceof Error ? error.message : String(error);
-  const secrets = feedSecretValues(feed, env);
+  return scrubFeedMessage(message, feedSecretValues(feed, env));
+}
+
+/** Redact query values everywhere, together with any known feed credentials. */
+export function scrubFeedMessage(message: string, credentials: readonly string[] = []): string {
+  const secrets = [...credentials];
   // Keep query values before blanking the URL, so repeated copies are scrubbed too.
   for (const match of message.matchAll(/https?:\/\/\S+/g)) {
     try {

@@ -62,6 +62,21 @@ async function run(src: CatalogFeed, rows: unknown[], status = 200) {
       })) as typeof fetch,
   });
 }
+function runNonWithdrawing(src: CatalogFeed, data: unknown[]) {
+  return runSource(src, {
+    sql: db.sql,
+    parseProcess: child,
+    now,
+    lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+    fetch: (async (input: RequestInfo | URL) =>
+      new URL(String(input)).searchParams.get("resultType") === "hits"
+        ? new Response(`<wfs:FeatureCollection numberMatched="${data.length}"/>`)
+        : new Response(
+            JSON.stringify({ type: "FeatureCollection", features: data }),
+          )) as typeof fetch,
+  });
+}
+
 async function active() {
   const [r] =
     await db.sql`select count(*)::int as n from conditions.feature where source_id=${base.id} and tombstoned_at is null`;
@@ -137,19 +152,7 @@ test("GeoFA non-withdrawing inventory refresh preserves absent facilities and bo
     endpoints: { main: { ...base.endpoints["main"]!, geofa: { nonWithdrawing: true } } },
   };
   await syncSources(db.sql, [src]);
-  const runPartial = (data: unknown[]) =>
-    runSource(src, {
-      sql: db.sql,
-      parseProcess: child,
-      now,
-      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
-      fetch: (async (input: RequestInfo | URL) =>
-        new URL(String(input)).searchParams.get("resultType") === "hits"
-          ? new Response(`<wfs:FeatureCollection numberMatched="${data.length}"/>`)
-          : new Response(
-              JSON.stringify({ type: "FeatureCollection", features: data }),
-            )) as typeof fetch,
-    });
+  const runPartial = (rows: unknown[]) => runNonWithdrawing(src, rows);
   expect((await runPartial(rows)).outcome).toBe("changed");
   expect(await active()).toBe(2);
   const initialExpiry = new Date(Date.parse(now()) + 172800000).toISOString();
@@ -192,19 +195,7 @@ test("partial EVSE ownership reconciles retained raw claims atomically until exp
     b = row("b");
   b.properties.internationalt_id = "dkspaea";
   let data = [a];
-  const go = (snapshot = data) =>
-    runSource(src, {
-      sql: db.sql,
-      parseProcess: child,
-      now,
-      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
-      fetch: (async (input: RequestInfo | URL) =>
-        new URL(String(input)).searchParams.has("resultType")
-          ? new Response(`<wfs:FeatureCollection numberMatched="${snapshot.length}"/>`)
-          : new Response(
-              JSON.stringify({ type: "FeatureCollection", features: snapshot }),
-            )) as typeof fetch,
-    });
+  const go = (snapshot = data) => runNonWithdrawing(src, snapshot);
   const app = Fastify();
   registerScope(app, undefined);
   registerApiRoutes(app, db.sql, { registry: productionRegistry(), now: () => new Date(now()) });

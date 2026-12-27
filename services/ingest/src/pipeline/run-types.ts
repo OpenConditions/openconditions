@@ -346,9 +346,9 @@ export function createOpenlrClient(): MapMatchClient | null {
 export const holdAll = (buffers: readonly Buffer[]): Promise<HeldPayload[]> =>
   Promise.all(buffers.map(holdPayload));
 
-/** Logs and records a fetch or parse stage failure, preserving last-good publication. */
+/** Logs and records a fetch, stream or parse stage failure, preserving last-good publication. */
 export async function failAttemptStage(
-  stage: "fetch" | "parse",
+  stage: "fetch" | "stream" | "parse",
   src: CatalogFeed,
   env: Env,
   start: number,

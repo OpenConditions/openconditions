@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { type LookupFn, readCatalogDir, toCatalogFeed } from "@openconditions/ingest-framework";
+import {
+  type CatalogFeed,
+  type LookupFn,
+  readCatalogDir,
+  toCatalogFeed,
+} from "@openconditions/ingest-framework";
 import { buildRegistry, contentHash } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import { roadsDomain } from "@openconditions/roads";
@@ -10,7 +15,7 @@ import {
   syncSources,
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
@@ -27,7 +32,7 @@ const captured = JSON.parse(
   ),
 ).data;
 let db: TestDatabase;
-let app: ReturnType<typeof Fastify>;
+let app: FastifyInstance;
 let now = "2026-11-07T08:00:00Z";
 const feed = (d: number, qualified = false) => ({
   ...toCatalogFeed(
@@ -75,6 +80,20 @@ const live = async (d: number) => {
     await db.sql`SELECT id FROM conditions.feature WHERE source_id=${feed(d).id} AND tombstoned_at IS NULL`;
   return r.length;
 };
+async function server(sources: CatalogFeed[]) {
+  const api = Fastify();
+  registerScope(api, undefined);
+  registerApiRoutes(api, db.sql, { registry, catalog: { sources }, now: () => new Date(now) });
+  await api.ready();
+  return api;
+}
+
+const latestFor = (api: FastifyInstance, id: string) => async () => {
+  const response = await api.inject({ method: "GET", url: `/features?source=${id}&expand=latest` });
+  expect(response.statusCode, id).toBe(200);
+  return response.json();
+};
+
 beforeAll(async () => {
   db = await createTestDatabase();
   await syncSources(db.sql, [feed(11), feed(12)]);
@@ -82,14 +101,7 @@ beforeAll(async () => {
     classes: retentionClasses(registry),
     now: new Date(now),
   });
-  app = Fastify();
-  registerScope(app, undefined);
-  registerApiRoutes(app, db.sql, {
-    registry,
-    catalog: { sources: [feed(11), feed(12)] },
-    now: () => new Date(now),
-  });
-  await app.ready();
+  app = await server([feed(11), feed(12)]);
 }, 120000);
 afterAll(async () => {
   await app?.close();
@@ -199,33 +211,17 @@ it("publishes every actual district generation through the catalogue, registry a
   );
   expect(feeds).toHaveLength(12);
   await syncSources(db.sql, feeds);
-  const api = Fastify();
-  registerScope(api, undefined);
-  registerApiRoutes(api, db.sql, {
-    registry,
-    catalog: { sources: feeds },
-    now: () => new Date(now),
-  });
-  await api.ready();
+  const api = await server(feeds);
   try {
     for (const generation of [1, 2]) {
+      const directory = new URL(
+        `../../../../packages/roads/src/__tests__/fixtures/caltrans-cms/activation/generation${generation}/`,
+        import.meta.url,
+      );
+      const captures = JSON.parse(readFileSync(new URL("capture.json", directory), "utf8"));
       for (const source of feeds) {
         const d = source.id.match(/-d(\d{2})-/)![1]!;
-        const body = readFileSync(
-          new URL(
-            `../../../../packages/roads/src/__tests__/fixtures/caltrans-cms/activation/generation${generation}/d${d}.raw`,
-            import.meta.url,
-          ),
-        );
-        const captures = JSON.parse(
-          readFileSync(
-            new URL(
-              `../../../../packages/roads/src/__tests__/fixtures/caltrans-cms/activation/generation${generation}/capture.json`,
-              import.meta.url,
-            ),
-            "utf8",
-          ),
-        );
+        const body = readFileSync(new URL(`d${d}.raw`, directory));
         const capture = captures[Number(d) - 1];
         now = new Date(capture.end).toISOString();
         const result = await runSource(source, {
@@ -251,20 +247,15 @@ it("publishes every actual district generation through the catalogue, registry a
               r.provenance.attribution.provider === "Caltrans",
           ),
         ).toBe(true);
-        console.log(
-          "Caltrans actual capture",
-          generation,
-          source.id,
+        expect(Object.keys(data.latest), `generation ${generation} ${source.id}`).toHaveLength(
           data.records.length,
-          Object.keys(data.latest).length,
         );
       }
       now = new Date(Date.parse(now) + 300000).toISOString();
     }
     const source = feeds.find((s) => s.id === "us-ca-caltrans-d01-signs")!;
-    const before = (
-      await api.inject({ method: "GET", url: `/features?source=${source.id}&expand=latest` })
-    ).json();
+    const read = latestFor(api, source.id);
+    const before = await read();
     const result = await runSource(source, {
       sql: db.sql,
       fetch: (async () => new Response("<html>unavailable</html>")) as typeof fetch,
@@ -273,9 +264,7 @@ it("publishes every actual district generation through the catalogue, registry a
       model: { registry, instanceId: "test.local" },
     });
     expect(result.error).toBeDefined();
-    const held = (
-      await api.inject({ method: "GET", url: `/features?source=${source.id}&expand=latest` })
-    ).json();
+    const held = await read();
     expect(held.records.length).toBe(before.records.length);
     const body = JSON.parse(
       readFileSync(
@@ -296,9 +285,7 @@ it("publishes every actual district generation through the catalogue, registry a
       model: { registry, instanceId: "test.local" },
     });
     expect(subset.error).toBeUndefined();
-    const expired = (
-      await api.inject({ method: "GET", url: `/features?source=${source.id}&expand=latest` })
-    ).json();
+    const expired = await read();
     expect(expired.records).toHaveLength(27);
     expect(Object.keys(expired.latest)).toHaveLength(27);
     const canonical = (
@@ -310,9 +297,7 @@ it("publishes every actual district generation through the catalogue, registry a
     expect(canonical.records).toHaveLength(27);
     for (const record of canonical.records) expect(record.contentHash).toBe(contentHash(record));
     now = new Date(Date.parse(now) + 901000).toISOString();
-    const allExpired = (
-      await api.inject({ method: "GET", url: `/features?source=${source.id}&expand=latest` })
-    ).json();
+    const allExpired = await read();
     expect(allExpired.records).toHaveLength(0);
     expect(Object.keys(allExpired.latest)).toHaveLength(0);
     const sourceReadings = (
@@ -341,18 +326,8 @@ it("adverse cached-byte probes: no success, conditional validation, failed poll 
       now: () => now,
       model: { registry, instanceId: "test.local" },
     });
-  const api = Fastify();
-  registerScope(api, undefined);
-  registerApiRoutes(api, db.sql, {
-    registry,
-    catalog: { sources: [source] },
-    now: () => new Date(now),
-  });
-  await api.ready();
-  const read = async () =>
-    (
-      await api.inject({ method: "GET", url: `/features?source=${source.id}&expand=latest` })
-    ).json();
+  const api = await server([source]);
+  const read = latestFor(api, source.id);
   try {
     let thrown = 0;
     const failed = await run((async () => {

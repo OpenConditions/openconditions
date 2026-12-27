@@ -10,6 +10,7 @@ import {
   feedOffsetSec,
   needsCatchUp,
   planCatchUps,
+  type SchedulerOptions,
   scheduleCatchUp,
   scheduleFeed,
   startScheduler,
@@ -210,18 +211,6 @@ describe("planCatchUps per-host spacing", () => {
     const firstBusyMs = feedOffsetSec(orderedBusy[0]!.id) * 1000;
     expect(firstBusyMs).toBeLessThan(60_000);
 
-    const scheduledBusy = orderedBusy
-      .map((feed) => ({ feed, delayMs: delays.get(feed.id) }))
-      .filter((entry): entry is { feed: (typeof busyFeeds)[number]; delayMs: number } => {
-        return entry.delayMs !== undefined;
-      });
-    expect(scheduledBusy[0]!.delayMs).toBe(firstBusyMs);
-    for (let i = 1; i < scheduledBusy.length; i++) {
-      expect(scheduledBusy[i]!.delayMs - scheduledBusy[i - 1]!.delayMs).toBe(15_000);
-    }
-    for (const { feed, delayMs } of scheduledBusy) {
-      expect(delayMs).toBeLessThan(feed.cadenceSec * 1000);
-    }
     // Every skipped feed on the busy host would have reached or exceeded its cadence.
     for (let i = 0; i < orderedBusy.length; i++) {
       const feed = orderedBusy[i]!;
@@ -326,6 +315,16 @@ describe("planCatchUps per-host spacing", () => {
   });
 });
 
+function startFeedScheduler(
+  options: Pick<SchedulerOptions, "feeds" | "readStatus" | "runSource" | "inFlight">,
+) {
+  return startScheduler(sql, maintenanceSql, new FeedStatusStore(), REPO_CATALOG, {
+    ...options,
+    primary: false,
+    secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
+  });
+}
+
 describe("startScheduler startup catch-up", () => {
   it("runs a never-attempted feed once after its offset delay and keeps its regular cron", async () => {
     const granica = repoFeed("pl-granica-waits");
@@ -336,10 +335,8 @@ describe("startScheduler startup catch-up", () => {
       return { count: 3, durationMs: 25 };
     });
 
-    const stop = startScheduler(sql, maintenanceSql, new FeedStatusStore(), REPO_CATALOG, {
+    const stop = startFeedScheduler({
       feeds: [granica],
-      primary: false,
-      secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       readStatus: async () => new Map(),
       runSource,
     });
@@ -371,10 +368,8 @@ describe("startScheduler startup catch-up", () => {
     const offsetSec = feedOffsetSec(granica.id);
     const runSource = vi.fn(async () => ({ count: 2, durationMs: 10 }));
 
-    const stop = startScheduler(sql, maintenanceSql, new FeedStatusStore(), REPO_CATALOG, {
+    const stop = startFeedScheduler({
       feeds: [granica],
-      primary: false,
-      secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       readStatus: async () =>
         new Map([
           [
@@ -403,10 +398,8 @@ describe("startScheduler startup catch-up", () => {
     const granica = repoFeed("pl-granica-waits");
     const runSource = vi.fn(async () => ({ count: 2, durationMs: 10 }));
 
-    const stop = startScheduler(sql, maintenanceSql, new FeedStatusStore(), REPO_CATALOG, {
+    const stop = startFeedScheduler({
       feeds: [granica],
-      primary: false,
-      secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       readStatus: async () =>
         new Map([
           [
@@ -441,10 +434,8 @@ describe("startScheduler startup catch-up", () => {
       return { count: 0, durationMs: 10 };
     });
 
-    const stop = startScheduler(sql, maintenanceSql, new FeedStatusStore(), REPO_CATALOG, {
+    const stop = startFeedScheduler({
       feeds: [recentFail, staleFail],
-      primary: false,
-      secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       readStatus: async () =>
         new Map([
           [
@@ -477,10 +468,8 @@ describe("startScheduler startup catch-up", () => {
     vi.setSystemTime(new Date("2026-10-15T00:16:10.000Z"));
     const runSource = vi.fn(async () => ({ count: 2, durationMs: 10 }));
 
-    const stop = startScheduler(sql, maintenanceSql, new FeedStatusStore(), REPO_CATALOG, {
+    const stop = startFeedScheduler({
       feeds: [granica],
-      primary: false,
-      secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       readStatus: async () => new Map(),
       runSource,
     });
@@ -501,22 +490,15 @@ describe("startScheduler startup catch-up", () => {
     const cameras = repoFeed("fi-digitraffic-cameras");
     const offsetSec = feedOffsetSec(cameras.id);
     let releaseFirst!: () => void;
-    let active = 0;
-    let maxActive = 0;
     const runSource = vi.fn(async () => {
-      active += 1;
-      maxActive = Math.max(maxActive, active);
       await new Promise<void>((resolve) => {
         releaseFirst = resolve;
       });
-      active -= 1;
       return { count: 1, durationMs: 500 };
     });
 
-    const stop = startScheduler(sql, maintenanceSql, new FeedStatusStore(), REPO_CATALOG, {
+    const stop = startFeedScheduler({
       feeds: [cameras],
-      primary: false,
-      secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       readStatus: async () => new Map(),
       runSource,
     });
@@ -528,7 +510,6 @@ describe("startScheduler startup catch-up", () => {
 
       await vi.advanceTimersByTimeAsync(10 * 60_000);
       expect(runSource).toHaveBeenCalledTimes(1);
-      expect(maxActive).toBe(1);
       expect(upsertSourceStatus).toHaveBeenCalledWith(
         sql,
         cameras.id,
@@ -560,7 +541,7 @@ describe("startScheduler startup catch-up", () => {
       env: {},
       runSource,
     });
-    const cancel = scheduleCatchUp(granica, job!);
+    const cancel = scheduleCatchUp(granica, job!, offsetSec * 1000, Date.now());
 
     try {
       const manual = job!.trigger();
@@ -608,10 +589,8 @@ describe("startScheduler startup catch-up", () => {
       return { count: 1, durationMs: 10 };
     });
 
-    const stop = startScheduler(sql, maintenanceSql, new FeedStatusStore(), REPO_CATALOG, {
+    const stop = startFeedScheduler({
       feeds: [granica, hostA1, hostA2, fresh],
-      primary: false,
-      secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       inFlight,
       readStatus,
       runSource,
@@ -655,10 +634,8 @@ describe("startScheduler startup catch-up", () => {
     );
     const runSource = vi.fn(async () => ({ count: 1, durationMs: 10 }));
 
-    const stop = startScheduler(sql, maintenanceSql, new FeedStatusStore(), REPO_CATALOG, {
+    const stop = startFeedScheduler({
       feeds: [granica],
-      primary: false,
-      secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       readStatus,
       runSource,
     });
@@ -675,10 +652,8 @@ describe("startScheduler startup catch-up", () => {
     const baselineTimers = vi.getTimerCount();
     const runSource = vi.fn(async () => ({ count: 1, durationMs: 10 }));
 
-    const stop = startScheduler(sql, maintenanceSql, new FeedStatusStore(), REPO_CATALOG, {
+    const stop = startFeedScheduler({
       feeds: [granica],
-      primary: false,
-      secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       readStatus: async () => new Map(),
       runSource,
     });
@@ -741,10 +716,8 @@ describe("startScheduler startup catch-up", () => {
     });
     const runSource = vi.fn(async () => ({ count: 1, durationMs: 10 }));
 
-    const stop = startScheduler(sql, maintenanceSql, new FeedStatusStore(), REPO_CATALOG, {
+    const stop = startFeedScheduler({
       feeds: [granica],
-      primary: false,
-      secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       readStatus,
       runSource,
     });

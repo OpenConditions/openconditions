@@ -71,11 +71,7 @@ function packJmaState(state: JmaPersistentState): PackedState {
       Object.entries(state.native.areas).map(([k, a]) => [k, { ...a, report: ref(a.report) }]),
     ),
   };
-  if (
-    Object.keys(packed.areas).length > 20000 ||
-    Object.keys(packed.products).length > 4096 ||
-    Buffer.byteLength(JSON.stringify(packed)) > 32_000_000
-  )
+  if (Buffer.byteLength(JSON.stringify(packed)) > 32_000_000)
     throw new Error("JMA: lifecycle state bound exceeded; retaining last good publication");
   return packed;
 }

@@ -132,7 +132,6 @@ export async function jmaNative<T extends JmaNativeTask>(
       const onExit = (code: number | null, why: NodeJS.Signals | null) => {
         cleanup();
         if (session) session.child = undefined;
-        signal.removeEventListener("abort", abort);
         if (signal.aborted) error = signal.reason;
         if (error) reject(error);
         else if (!received || output === undefined)

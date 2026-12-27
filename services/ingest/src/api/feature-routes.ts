@@ -221,27 +221,21 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
     });
   });
 
-  app.get("/features.geojson", async (req, reply) => {
-    const q = parse(FeatureListQuery, req.query, reply);
-    if (!q) return reply;
-    const { records, next } = await featurePage(q, "public", q.at ? new Date(q.at) : now());
-    cacheRecords(reply);
-    reply.header("Content-Type", "application/geo+json");
-    reply.header("X-Data-License", licensesOf(records));
-    const info = { ...FEED_INFO, timestamp: now().toISOString() };
-    return reply.send(featuresToGeoJSON(records, info, { next }));
-  });
-
-  app.get("/features.jsonld", async (req, reply) => {
-    const q = parse(FeatureListQuery, req.query, reply);
-    if (!q) return reply;
-    const { records, next } = await featurePage(q, "public", q.at ? new Date(q.at) : now());
-    cacheRecords(reply);
-    reply.header("Content-Type", "application/ld+json");
-    reply.header("X-Data-License", licensesOf(records));
-    const info = { ...FEED_INFO, timestamp: now().toISOString() };
-    return reply.send(featuresToJsonLd(records, info, { next }));
-  });
+  for (const [path, mediaType, serialize] of [
+    ["/features.geojson", "application/geo+json", featuresToGeoJSON],
+    ["/features.jsonld", "application/ld+json", featuresToJsonLd],
+  ] as const) {
+    app.get(path, async (req, reply) => {
+      const q = parse(FeatureListQuery, req.query, reply);
+      if (!q) return reply;
+      const { records, next } = await featurePage(q, "public", q.at ? new Date(q.at) : now());
+      cacheRecords(reply);
+      reply.header("Content-Type", mediaType);
+      reply.header("X-Data-License", licensesOf(records));
+      const info = { ...FEED_INFO, timestamp: now().toISOString() };
+      return reply.send(serialize(records, info, { next }));
+    });
+  }
 
   app.get("/features/:id", async (req, reply) => {
     const q = parse(FeatureQuery, req.query, reply);

@@ -9,6 +9,17 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 
+async function inspect(args: string[]) {
+  const out: string[] = [];
+  const errors: string[] = [];
+  const result = await runFeedInspectCommand(
+    args,
+    (s) => out.push(s),
+    (s) => errors.push(s),
+  );
+  return { result, out, errors };
+}
+
 describe("feed inspection command", () => {
   it("runs without credentials, a database or network, and emits only JSON on stdout", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oc-inspect-"));
@@ -18,13 +29,13 @@ describe("feed inspection command", () => {
       file,
       '{"value":[{"Type":"Roadwork","Latitude":1.35,"Longitude":103.9,"Message":"Example"}]}',
     );
-    const out: string[] = [];
-    const errors: string[] = [];
-    const result = await runFeedInspectCommand(
-      ["sg-lta-events", "--at", "2026-06-28T10:00:00Z", "--payload", file],
-      (s) => out.push(s),
-      (s) => errors.push(s),
-    );
+    const { out, errors, result } = await inspect([
+      "sg-lta-events",
+      "--at",
+      "2026-06-28T10:00:00Z",
+      "--payload",
+      file,
+    ]);
     expect(result).toBe(0);
     expect(errors).toEqual([]);
     const report = JSON.parse(out.join(""));
@@ -40,15 +51,8 @@ describe("feed inspection command", () => {
       ["unknown", "--at", "2026-06-28T10:00:00Z", "--payload", "/not/a/file"],
     ].map((args) => [args]),
   )("refuses invalid arguments without emitting a partial JSON report: %j", async (args) => {
-    const out: string[] = [];
-    const errors: string[] = [];
-    expect(
-      await runFeedInspectCommand(
-        args,
-        (s) => out.push(s),
-        (s) => errors.push(s),
-      ),
-    ).not.toBe(0);
+    const { out, errors, result } = await inspect(args);
+    expect(result).not.toBe(0);
     expect(out).toEqual([]);
     expect(errors.length).toBeGreaterThan(0);
   });
@@ -93,23 +97,16 @@ describe("CLI process boundaries", () => {
     const file = join(dir, "sample.json");
     await writeFile(file, '{"value":[]}');
     for (const mount of [join(dir, "missing"), file]) {
-      const out: string[] = [];
-      const errors: string[] = [];
-      expect(
-        await runFeedInspectCommand(
-          [
-            "sg-lta-events",
-            "--at",
-            "2026-06-28T10:00:00Z",
-            "--payload",
-            file,
-            "--feeds-dir",
-            mount,
-          ],
-          (s) => out.push(s),
-          (s) => errors.push(s),
-        ),
-      ).toBe(1);
+      const { out, errors, result } = await inspect([
+        "sg-lta-events",
+        "--at",
+        "2026-06-28T10:00:00Z",
+        "--payload",
+        file,
+        "--feeds-dir",
+        mount,
+      ]);
+      expect(result).toBe(1);
       expect(out).toEqual([]);
       expect(errors.length).toBeGreaterThan(0);
     }
@@ -131,25 +128,13 @@ describe("CLI process boundaries", () => {
       }),
     );
     const args = ["sg-lta-events", "--at", "2026-06-28T10:00:00Z", "--payload", file, "--list"];
-    const out: string[] = [];
-    expect(
-      await runFeedInspectCommand(
-        args,
-        (s) => out.push(s),
-        () => {},
-      ),
-    ).toBe(0);
+    const { out, result } = await inspect(args);
+    expect(result).toBe(0);
     const index = JSON.parse(out.join(""));
     expect(index.mode).toBe("index");
     expect(index.records).toHaveLength(101);
     expect(index.records[0].id).toMatch(/^oc:situation:sg-lta-events:/);
     expect(index.exports).toBeUndefined();
-    expect(
-      await runFeedInspectCommand(
-        [...args, "--id", "x"],
-        () => {},
-        () => {},
-      ),
-    ).toBe(2);
+    expect((await inspect([...args, "--id", "x"])).result).toBe(2);
   });
 });

@@ -1,7 +1,7 @@
 import { CONTRIBUTOR_RECEIPT_VERSION } from "@openconditions/core";
 import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { registerScope } from "../api/scope.js";
@@ -53,7 +53,22 @@ beforeAll(async () => {
       (segment_id, way_id, dir, geom, highway, ref, length_m, min_zoom, free_flow_kph, computed_at)
     VALUES (${SEGMENT_ID}, 500, 'f',
       ST_SetSRID(ST_GeomFromText(${SEGMENT_WKT}), 4326),
-      'motorway', 'A2', 1000, 5, 100, ${NOW})`;
+      'motorway', 'A2', 1000, 5, 100, ${NOW}),
+      (${RESTRICTED_SEGMENT_ID}, 550, 'f',
+      ST_SetSRID(ST_GeomFromText(${RESTRICTED_WKT}), 4326),
+      'motorway', 'A2', 1000, 5, 100, ${NOW}),
+      (${FAR_SEGMENT_ID}, 900, 'f',
+      ST_SetSRID(ST_GeomFromText(${FAR_WKT}), 4326),
+      'motorway', NULL, 1000, 5, 100, ${NOW}),
+      (${BASE_SEGMENT_ID}, 700, 'f',
+      ST_SetSRID(ST_GeomFromText(${BASE_WKT}), 4326),
+      'primary', NULL, 1000, 5, 100, ${NOW}),
+      (${PROFILE_SEGMENT_ID}, 600, 'f',
+      ST_SetSRID(ST_GeomFromText(${PROFILE_WKT}), 4326),
+      'primary', NULL, 1000, 5, 100, ${NOW}),
+      (${NIGHT_ONLY_SEGMENT_ID}, 800, 'f',
+      ST_SetSRID(ST_GeomFromText(${NIGHT_ONLY_WKT}), 4326),
+      'primary', NULL, 1000, 5, 110, ${NOW})`;
   await sql`
     INSERT INTO conditions.segment_speed
       (segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
@@ -75,40 +90,14 @@ beforeAll(async () => {
     },
   ]);
   await sql`
-    INSERT INTO conditions.road_segment
-      (segment_id, way_id, dir, geom, highway, ref, length_m, min_zoom, free_flow_kph, computed_at)
-    VALUES (${RESTRICTED_SEGMENT_ID}, 550, 'f',
-      ST_SetSRID(ST_GeomFromText(${RESTRICTED_WKT}), 4326),
-      'motorway', 'A2', 1000, 5, 100, ${NOW})`;
-  await sql`
     INSERT INTO conditions.segment_speed
       (segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
     VALUES (${RESTRICTED_SEGMENT_ID}, 30, 100, 0.3, 'queuing', 'measured', 'sensor',
       ARRAY['test-source', ${RESTRICTED_FLOW}], false, ${NOW}, ${NOW})`;
 
-  await sql`
-    INSERT INTO conditions.road_segment
-      (segment_id, way_id, dir, geom, highway, length_m, min_zoom, free_flow_kph, computed_at)
-    VALUES (${FAR_SEGMENT_ID}, 900, 'f',
-      ST_SetSRID(ST_GeomFromText(${FAR_WKT}), 4326),
-      'motorway', 1000, 5, 100, ${NOW})`;
-
-  await sql`
-    INSERT INTO conditions.road_segment
-      (segment_id, way_id, dir, geom, highway, length_m, min_zoom, free_flow_kph, computed_at)
-    VALUES (${BASE_SEGMENT_ID}, 700, 'f',
-      ST_SetSRID(ST_GeomFromText(${BASE_WKT}), 4326),
-      'primary', 1000, 5, 100, ${NOW})`;
-
   // A profiled segment with both daytime (07-19) and nighttime buckets --
   // proves `hourly` is assembled at the right dow*24+tod_hour indices and
   // `constrained_kph` is the median of the daytime buckets only.
-  await sql`
-    INSERT INTO conditions.road_segment
-      (segment_id, way_id, dir, geom, highway, length_m, min_zoom, free_flow_kph, computed_at)
-    VALUES (${PROFILE_SEGMENT_ID}, 600, 'f',
-      ST_SetSRID(ST_GeomFromText(${PROFILE_WKT}), 4326),
-      'primary', 1000, 5, 100, ${NOW})`;
   await sql`
     INSERT INTO conditions.segment_profile (segment_id, dow, tod_hour, speed_kph, sample_count, computed_at, contributing)
     VALUES
@@ -120,12 +109,6 @@ beforeAll(async () => {
   // A profiled segment with NO daytime buckets -- proves constrained_kph
   // falls back to free_flow_kph rather than being computed from nighttime
   // buckets or omitted.
-  await sql`
-    INSERT INTO conditions.road_segment
-      (segment_id, way_id, dir, geom, highway, length_m, min_zoom, free_flow_kph, computed_at)
-    VALUES (${NIGHT_ONLY_SEGMENT_ID}, 800, 'f',
-      ST_SetSRID(ST_GeomFromText(${NIGHT_ONLY_WKT}), 4326),
-      'primary', 1000, 5, 110, ${NOW})`;
   await sql`
     INSERT INTO conditions.segment_profile (segment_id, dow, tod_hour, speed_kph, sample_count, computed_at, contributing)
     VALUES (${NIGHT_ONLY_SEGMENT_ID}, 0, 2, 60, 30, ${NOW}, ARRAY['test-source'])`;
@@ -141,12 +124,21 @@ afterAll(async () => {
   await db?.close();
 }, 30_000);
 
-describe("GET /segments.geojson", () => {
-  it("returns a FeatureCollection with the bbox segment's speed properties, excluding the far segment", async () => {
-    const app = Fastify();
+async function withApp(token: string | undefined, fn: (app: FastifyInstance) => Promise<void>) {
+  const app = Fastify();
+  try {
+    if (token) registerScope(app, token);
     registerPublishRoutes(app, sql, new FeedStatusStore(), REPO_CATALOG);
     await app.ready();
-    try {
+    await fn(app);
+  } finally {
+    await app.close();
+  }
+}
+
+describe("GET /segments.geojson", () => {
+  it("returns a FeatureCollection with the bbox segment's speed properties, excluding the far segment", async () => {
+    await withApp(undefined, async (app) => {
       const res = await app.inject({ method: "GET", url: `/segments.geojson?bbox=${BBOX}` });
       expect(res.statusCode).toBe(200);
       expect(res.headers["content-type"]).toBe("application/geo+json; charset=utf-8");
@@ -181,16 +173,11 @@ describe("GET /segments.geojson", () => {
           [5.11, 52.1],
         ],
       });
-    } finally {
-      await app.close();
-    }
+    });
   }, 30_000);
 
   it("emits a base segment with no segment_speed row (LEFT JOIN) without leaking driver nulls as JSON null props", async () => {
-    const app = Fastify();
-    registerPublishRoutes(app, sql, new FeedStatusStore(), REPO_CATALOG);
-    await app.ready();
-    try {
+    await withApp(undefined, async (app) => {
       const res = await app.inject({ method: "GET", url: `/segments.geojson?bbox=${BBOX}` });
       expect(res.statusCode).toBe(200);
       const body = res.json() as {
@@ -213,30 +200,20 @@ describe("GET /segments.geojson", () => {
       ]) {
         expect(k in base!.properties).toBe(false);
       }
-    } finally {
-      await app.close();
-    }
+    });
   }, 30_000);
 
   it("rejects a request with no bbox", async () => {
-    const app = Fastify();
-    registerPublishRoutes(app, sql, new FeedStatusStore(), REPO_CATALOG);
-    await app.ready();
-    try {
+    await withApp(undefined, async (app) => {
       const res = await app.inject({ method: "GET", url: "/segments.geojson" });
       expect(res.statusCode).toBe(400);
-    } finally {
-      await app.close();
-    }
+    });
   }, 30_000);
 });
 
 describe("GET /segments/speed.csv", () => {
   it("returns the header and a row for the measured segment, omitting speed-less segments", async () => {
-    const app = Fastify();
-    registerPublishRoutes(app, sql, new FeedStatusStore(), REPO_CATALOG);
-    await app.ready();
-    try {
+    await withApp(undefined, async (app) => {
       const res = await app.inject({ method: "GET", url: "/segments/speed.csv" });
       expect(res.statusCode).toBe(200);
       expect(res.headers["content-type"]).toBe("text/csv");
@@ -247,28 +224,15 @@ describe("GET /segments/speed.csv", () => {
       expect(lines).toContain("500,f,50,100,heavy");
       // BASE_SEGMENT_ID (700) has no segment_speed row -- must not appear.
       expect(res.body).not.toContain("700,");
-    } finally {
-      await app.close();
-    }
+    });
   }, 30_000);
 });
 
 describe("the speed surface's scope", () => {
-  async function withApp(fn: (app: ReturnType<typeof Fastify>) => Promise<void>) {
-    const app = Fastify();
-    registerScope(app, TOKEN);
-    registerPublishRoutes(app, sql, new FeedStatusStore(), REPO_CATALOG);
-    await app.ready();
-    try {
-      await fn(app);
-    } finally {
-      await app.close();
-    }
-  }
   const operator = { authorization: `Bearer ${TOKEN}` };
 
   it("keeps a restricted contributor's segment in /segments.geojson without its speed, except for the operator", async () => {
-    await withApp(async (app) => {
+    await withApp(TOKEN, async (app) => {
       const props = async (headers: Record<string, string>) => {
         const res = await app.inject({
           method: "GET",
@@ -298,7 +262,7 @@ describe("the speed surface's scope", () => {
   }, 30_000);
 
   it("omits a restricted contributor's row from /segments/speed.csv, except for the operator", async () => {
-    await withApp(async (app) => {
+    await withApp(TOKEN, async (app) => {
       const csv = async (headers: Record<string, string>) =>
         (await app.inject({ method: "GET", url: "/segments/speed.csv", headers })).body;
       const anonymous = await csv({});
@@ -310,6 +274,12 @@ describe("the speed surface's scope", () => {
 });
 
 describe("GET /segments/profiles.json", () => {
+  async function wayIds(app: FastifyInstance, headers: Record<string, string>) {
+    const response = await app.inject({ method: "GET", url: "/segments/profiles.json", headers });
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json<{ way_id: number | string }[]>().map((s) => String(s.way_id));
+  }
+
   it("withholds a legacy profile with no recorded sources from the public scope; operator keeps it", async () => {
     await sql`
       INSERT INTO conditions.road_segment
@@ -319,26 +289,14 @@ describe("GET /segments/profiles.json", () => {
     await sql`
       INSERT INTO conditions.segment_profile (segment_id, dow, tod_hour, speed_kph, sample_count, computed_at, contributing, permission_licenses, contributor_receipt_ids, lineage_complete)
       VALUES ('960:f', 1, 8, 25, 30, ${NOW}, ARRAY['test-source'], ARRAY['CC0-1.0'], ARRAY['test-profile-acquisition'], true)`;
-    const app = Fastify();
-    registerScope(app, TOKEN);
-    registerPublishRoutes(app, sql, new FeedStatusStore(), REPO_CATALOG);
-    await app.ready();
-    try {
-      const wayIds = async (headers: Record<string, string>) =>
-        (
-          (await app.inject({ method: "GET", url: "/segments/profiles.json", headers })).json() as {
-            way_id: number | string;
-          }[]
-        ).map((s) => String(s.way_id));
-      expect(await wayIds({})).toContain("960");
-      expect(await wayIds({ authorization: `Bearer ${TOKEN}` })).toContain("960");
+    await withApp(TOKEN, async (app) => {
+      expect(await wayIds(app, {})).toContain("960");
+      expect(await wayIds(app, { authorization: `Bearer ${TOKEN}` })).toContain("960");
       await sql`UPDATE conditions.segment_profile SET contributing = '{}'
         WHERE segment_id = '960:f' AND tod_hour = 8`;
-      expect(await wayIds({})).not.toContain("960");
-      expect(await wayIds({ authorization: `Bearer ${TOKEN}` })).toContain("960");
-    } finally {
-      await app.close();
-    }
+      expect(await wayIds(app, {})).not.toContain("960");
+      expect(await wayIds(app, { authorization: `Bearer ${TOKEN}` })).toContain("960");
+    });
   }, 30_000);
 
   it("public /segments/profiles.json drops a profile with a restricted contributor; operator keeps it", async () => {
@@ -352,35 +310,20 @@ describe("GET /segments/profiles.json", () => {
         (segment_id, dow, tod_hour, speed_kph, sample_count, computed_at, contributing, permission_licenses, contributor_receipt_ids, lineage_complete)
       VALUES ('950:f', 1, 8, 25, 30, ${NOW}, ARRAY['test-source'], ARRAY['CC0-1.0'], ARRAY['test-profile-acquisition'], true),
              ('950:f', 1, 9, 35, 30, ${NOW}, ARRAY['test-source'], ARRAY['CC0-1.0'], ARRAY['test-profile-acquisition'], true)`;
-    const app = Fastify();
-    registerScope(app, TOKEN);
-    registerPublishRoutes(app, sql, new FeedStatusStore(), REPO_CATALOG);
-    await app.ready();
-    try {
-      const wayIds = async (headers: Record<string, string>) =>
-        (
-          (await app.inject({ method: "GET", url: "/segments/profiles.json", headers })).json() as {
-            way_id: number | string;
-          }[]
-        ).map((s) => String(s.way_id));
-      expect(await wayIds({})).toContain("950");
-      expect(await wayIds({ authorization: `Bearer ${TOKEN}` })).toContain("950");
+    await withApp(TOKEN, async (app) => {
+      expect(await wayIds(app, {})).toContain("950");
+      expect(await wayIds(app, { authorization: `Bearer ${TOKEN}` })).toContain("950");
       await sql`UPDATE conditions.segment_profile SET contributing = ARRAY['test-source', ${RESTRICTED_FLOW}]
         WHERE segment_id = '950:f' AND tod_hour = 8`;
-      const anonymous = await wayIds({});
+      const anonymous = await wayIds(app, {});
       expect(anonymous).toContain("600");
       expect(anonymous).not.toContain("950");
-      expect(await wayIds({ authorization: `Bearer ${TOKEN}` })).toContain("950");
-    } finally {
-      await app.close();
-    }
+      expect(await wayIds(app, { authorization: `Bearer ${TOKEN}` })).toContain("950");
+    });
   }, 30_000);
 
   it("assembles a 168-length hourly array and a daytime-median constrained_kph", async () => {
-    const app = Fastify();
-    registerPublishRoutes(app, sql, new FeedStatusStore(), REPO_CATALOG);
-    await app.ready();
-    try {
+    await withApp(undefined, async (app) => {
       const res = await app.inject({ method: "GET", url: "/segments/profiles.json" });
       expect(res.statusCode).toBe(200);
       expect(res.headers["content-type"]).toBe("application/json; charset=utf-8");
@@ -425,8 +368,6 @@ describe("GET /segments/profiles.json", () => {
       // No daytime buckets -> falls back to free_flow_kph.
       expect(nightOnly!.constrained_kph).toBe(110);
       expect(nightOnly!.hourly[0 * 24 + 2]).toBe(60);
-    } finally {
-      await app.close();
-    }
+    });
   }, 30_000);
 });

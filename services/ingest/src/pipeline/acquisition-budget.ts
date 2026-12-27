@@ -7,20 +7,18 @@ export function acquisitionBudget(
   const controller = new AbortController();
   let requests = 0;
   let bytes = 0;
-  const stop = (reason: unknown) => controller.abort(reason);
-  const cancel = () => stop(parent?.reason);
+  const cancel = () => controller.abort(parent?.reason);
   parent?.addEventListener("abort", cancel, { once: true });
   if (parent?.aborted) cancel();
   const timer = setTimeout(
-    () => stop(new Error("acquisition deadline exceeded")),
+    () => controller.abort(new Error("acquisition deadline exceeded")),
     limits.deadlineSec * 1000,
   );
   timer.unref();
   const check = () => controller.signal.throwIfAborted();
   const fail = (message: string): never => {
-    stop(new Error(message));
-    check();
-    throw new Error(message);
+    controller.abort(new Error(message));
+    throw controller.signal.reason;
   };
   const bounded: typeof globalThis.fetch = async (input, init) => {
     check();
