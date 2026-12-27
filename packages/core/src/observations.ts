@@ -10,7 +10,7 @@ import { withEvidence } from "./db/records.js";
 import { CROWD_SOURCE_ID, currentReadingClauses, readingColumns } from "./live-rows.js";
 import { recordFromHistory } from "./observation-codec.js";
 import type { QueryRunner } from "./query-runner.js";
-import { inBox, type Scope, scopeClauses } from "./record-filters.js";
+import { binder, inBox, type Scope, scopeClauses } from "./record-filters.js";
 import { validWhilePolled, withPolledValidity } from "./validity.js";
 
 type Rec = Record<string, unknown>;
@@ -159,10 +159,7 @@ export async function listLatestObservations(
 ): Promise<LatestObservationPage> {
   const at = (q.at ?? new Date()).toISOString();
   const params: unknown[] = [at];
-  const p = (value: unknown) => {
-    params.push(value);
-    return `$${params.length}`;
-  };
+  const p = binder(params);
   const clauses = currentReadingClauses("l", "$1", q.scope);
   if (q.canonical) {
     // Fusion covers features only: a place's readings, crowd ones among
@@ -292,10 +289,7 @@ const round6 = (x: number) => Math.round(x * 1e6) / 1e6;
  */
 export async function readGrid(db: QueryRunner, q: GridQuery): Promise<Grid> {
   const params: unknown[] = [(q.at ?? new Date()).toISOString()];
-  const p = (value: unknown) => {
-    params.push(value);
-    return `$${params.length}`;
-  };
+  const p = binder(params);
   const cell = `${p(q.cellDeg)}::float8`;
   const clauses = [
     ...currentReadingClauses("l", "$1", q.scope),

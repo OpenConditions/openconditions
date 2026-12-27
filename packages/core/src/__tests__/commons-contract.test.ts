@@ -13,17 +13,7 @@ import {
   updateReliability,
 } from "../index.js";
 
-/**
- * Pins the commons substrate's PUBLIC contract: every export a downstream
- * consumer (crowd reporting, federation, publishing emitters, probe
- * aggregation) will import from "@openconditions/core" is exercised here via
- * the package's barrel entry point ("../index.js"), not a relative module
- * path. Every other test in this directory imports straight from the source
- * module and exercises full behaviour; this file only pins that the barrel
- * still re-exports each name with a working one-line smoke call, so an
- * accidental drop from `src/index.ts` or a signature change breaks here
- * first, not in a downstream package.
- */
+// Import through the package barrel so these calls catch missing exports and signature changes.
 
 const GRID_CELL_FORMAT = /^-?\d+:-?\d+$/;
 

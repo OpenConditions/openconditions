@@ -1,4 +1,5 @@
 import { type SeriesKey, validWhilePolled } from "@openconditions/core";
+import type postgres from "postgres";
 import type { Sql } from "./bulk.js";
 import type { LatestCacheWrite, LatestEntry } from "./latest-cache.js";
 import {
@@ -9,13 +10,14 @@ import {
   type PendingSeries,
   type Rec,
   type RestatesDigest,
+  seriesRowKey,
   startOf,
 } from "./observation-rows.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
 import { expiryOf } from "./record-rows.js";
 
 /** How far each rollup period has finalized, in ms since the epoch. */
-export async function rollupFrontiers(tx: Sql): Promise<Map<string, number>> {
+export async function rollupFrontiers(tx: postgres.ISql): Promise<Map<string, number>> {
   const rows = await tx<{ period: string; finalized_before: Date }[]>`
     SELECT period, finalized_before FROM conditions.observation_rollup_progress`;
   return new Map(rows.map((r) => [r.period, r.finalized_before.getTime()]));
@@ -69,12 +71,7 @@ export async function loadLatest(
   const incoming = new Map(keys.map((lookup) => [keyString(lookup.key), lookup]));
   const latest = new Map<string, Latest>();
   for (const row of rows) {
-    const key = keyString({
-      subjectKey: row.subject_key,
-      property: row.property,
-      qualifierKey: row.qualifier_key,
-      sourceId: row.source_id,
-    });
+    const key = seriesRowKey(row, row.source_id);
     // SQL NULL is only the hash-match arm; the fallback always returns a
     // JSON object. Keep shared credit off the wire in both directions.
     if (row.credit_provenance === null) {

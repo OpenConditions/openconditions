@@ -18,6 +18,7 @@ import {
   SERIES_COLUMNS,
   SERIES_KEY,
   type Seal,
+  seriesRowKey,
   seriesRowOf,
   startOf,
   type Transient,
@@ -126,14 +127,7 @@ export async function writeTransient(
   // Only a reading that wrote its series is new: one its series already
   // held has its history row.
   const rows = written.flatMap((w) => {
-    const row = history.get(
-      keyString({
-        subjectKey: w.subject_key,
-        property: w.property,
-        qualifierKey: w.qualifier_key,
-        sourceId: w.source_id,
-      }),
-    );
+    const row = history.get(seriesRowKey(w, w.source_id));
     return row === undefined ? [] : [{ ...row, series_id: Number(w.series_id) }];
   });
   const stored = await insertRows(

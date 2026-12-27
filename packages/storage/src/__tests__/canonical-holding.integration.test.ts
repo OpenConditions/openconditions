@@ -2,6 +2,7 @@ import { createTestDatabase } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { loadCanonical } from "../fused-rows.js";
+import { nodesOf, type PlanNode } from "./explain-plan.js";
 
 /**
  * A feed's worth of single-member clusters, and a poll naming ten thousand
@@ -39,14 +40,6 @@ afterAll(async () => {
   await traced?.end();
   await db?.close();
 });
-
-interface PlanNode extends Record<string, unknown> {
-  Plans?: PlanNode[];
-}
-
-function nodesOf(plan: PlanNode): PlanNode[] {
-  return [plan, ...(plan.Plans ?? []).flatMap(nodesOf)];
-}
 
 /**
  * Every node of the statement's plan, as Postgres plans it for these

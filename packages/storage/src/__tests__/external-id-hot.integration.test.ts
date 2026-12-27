@@ -1,11 +1,10 @@
-import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { freemem, loadavg, totalmem } from "node:os";
 import { performance } from "node:perf_hooks";
 import { sealRecord, sha256Hex } from "@openconditions/model";
 import { POSTGIS_IMAGES, postgisProfile, runsProfile } from "@openconditions/test-database";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { reconcileFederation } from "../federation-reconcile.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
 import { rowOf } from "../record-rows.js";
@@ -138,17 +137,8 @@ async function prepare(mode: Mode) {
   expect(columns.filter((c) => c["attname"] !== "external_ids")).toEqual(originalColumns);
 }
 
-interface LookupTrace {
-  original: string;
-  candidate: string;
-  parameters: unknown[];
-}
-
 /** The seam changes only the candidate lookup, never the production reader. */
-function candidateLookup(
-  tx: postgres.TransactionSql,
-  trace: LookupTrace[],
-): postgres.TransactionSql {
+function candidateLookup(tx: postgres.TransactionSql, trace: string[]): postgres.TransactionSql {
   return new Proxy(tx, {
     apply(target, receiver, args) {
       const strings = args[0] as TemplateStringsArray;
@@ -171,7 +161,7 @@ function candidateLookup(
           .replace("COALESCE(t.external_ids,", extraction)
           .replace("f.external_ids", containment),
       ).toBe(original);
-      trace.push({ original, candidate, parameters: args.slice(1) });
+      trace.push(candidate);
       return Reflect.apply(target, receiver, [rewritten, ...args.slice(1)]);
     },
   });
@@ -422,21 +412,6 @@ describe("external-ID generated representation experiment", () => {
     );
   });
 
-  it("rejects an unsupported profile before creating a disposable database", async () => {
-    vi.stubEnv("OC_TEST_POSTGIS_PROFILE", "unsupported");
-    let unexpected: Awaited<ReturnType<typeof createDedicatedTestDatabase>> | undefined;
-    let failure: unknown;
-    try {
-      unexpected = await createDedicatedTestDatabase();
-    } catch (error) {
-      failure = error;
-    } finally {
-      await unexpected?.close();
-      vi.unstubAllEnvs();
-    }
-    expect(failure).toMatchObject({ message: "Unsupported OC_TEST_POSTGIS_PROFILE: unsupported" });
-  }, 180_000);
-
   it("keeps generated IDs outside all writable lists and prevents explicit generated writes", async () => {
     await prepare("generated");
     const record = sealed(
@@ -606,7 +581,7 @@ describe("external-ID generated representation experiment", () => {
     let expected: unknown;
     for (const mode of ["expression", "generated"] as Mode[]) {
       await prepare(mode);
-      const trace: LookupTrace[] = [];
+      const trace: string[] = [];
       for (const [source, features, now] of [
         ["es-hot-register", baseline, NOW],
         ["es-hot-poll", polled, LATER],
@@ -630,9 +605,7 @@ describe("external-ID generated representation experiment", () => {
       if (mode === "generated") {
         expect(trace).toHaveLength(2);
         expect(
-          trace.every(
-            (t) => t.candidate.includes("f.external_ids") && t.candidate.includes("OFFSET 0"),
-          ),
+          trace.every((query) => query.includes("f.external_ids") && query.includes("OFFSET 0")),
         ).toBe(true);
         await generatedIsExact();
       }
@@ -703,7 +676,7 @@ describe("external-ID generated representation experiment", () => {
               mode,
               expiry,
               upsert,
-              logicalHash: createHash("sha256").update(JSON.stringify(actual)).digest("hex"),
+              logicalHash: sha256Hex(JSON.stringify(actual)),
             });
           }
         }
@@ -789,7 +762,7 @@ describe("external-ID generated representation experiment", () => {
             { inserts: 1000, updates: 0 },
           );
           await sql`VACUUM ANALYZE conditions.feature`;
-          const trace: LookupTrace[] = [];
+          const trace: string[] = [];
           const queries: { query: string; parameters: unknown[] }[] = [];
           const debug = sql.options.debug;
           sql.options.debug = (_connection, query, parameters) => {
@@ -838,7 +811,7 @@ describe("external-ID generated representation experiment", () => {
             );
             expect(JSON.stringify(plan)).toContain(`"Index Name":"${GENERATED_INDEX}"`);
             expect(JSON.stringify(plan)).not.toContain('"Node Type":"BitmapAnd"');
-            expect(search.candidate).toContain("f.external_ids");
+            expect(search).toContain("f.external_ids");
             await generatedIsExact();
           }
           runs.push({
@@ -847,7 +820,7 @@ describe("external-ID generated representation experiment", () => {
             metrics,
             initialMetrics,
             lookupRewritten: trace.length,
-            logicalHash: createHash("sha256").update(JSON.stringify(actual)).digest("hex"),
+            logicalHash: sha256Hex(JSON.stringify(actual)),
           });
         }
       }

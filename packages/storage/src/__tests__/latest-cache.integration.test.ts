@@ -1,35 +1,24 @@
 import { contentHash } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
-import { createTestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { Sql } from "../bulk.js";
 import { LatestCache } from "../latest-cache.js";
-import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
 import { type WriteContext, writeSnapshotIn } from "../write-records.js";
 import { FETCHED_AT, featureDraft, observationDraft } from "./drafts.js";
+import { useStorageDatabase } from "./storage-database.integration.js";
 
 type Rec = Record<string, unknown>;
 
-let db: Awaited<ReturnType<typeof createTestDatabase>>;
 let sql: postgres.Sql;
 const registry = productionRegistry();
 const NOW = "2026-10-01T10:00:05.000Z";
 const SOURCE = "nl-ndw-flow";
 const ctx: WriteContext = { registry, instanceId: "test.local", now: NOW, complete: false };
 
-beforeAll(async () => {
-  db = await createTestDatabase();
+useStorageDatabase(registry, NOW, (db) => {
   sql = db.sql;
-  await ensureObservationPartitions(sql, {
-    classes: retentionClasses(registry),
-    now: new Date(NOW),
-  });
-}, 120_000);
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+});
 
 const clear = async () => {
   await sql`TRUNCATE conditions.observation_latest CASCADE`;
@@ -377,11 +366,7 @@ describe("a latest cache in front of the readings write", () => {
 });
 
 it("preserves a legacy reading's complete record when its series ends after upgrade", async () => {
-  const observations = [
-    los("s1", "queuing", T0),
-    los("s2", "free_flow", T0),
-    los("s3", "free_flow", T0),
-  ];
+  const observations = statuses(T0);
   await sql.begin((tx) => writeSnapshotIn(tx, SOURCE, { observations }, ctx));
   await sql`
     WITH original AS (

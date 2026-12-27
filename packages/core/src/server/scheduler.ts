@@ -11,21 +11,19 @@ import { coreLog } from "../diagnostics/coreLog.js";
  *   refusing any new schedules once closed.
  */
 
-export interface PeriodicTaskOptions {
-  /** Skip a tick if the previous execution is still running. Defaults to `true`. */
-  singleFlight?: boolean;
+interface TaskOptions {
   /** Call `.unref()` on the underlying timer so it does not keep Node alive. */
   unref?: boolean;
   /** Called if the task throws or rejects. Defaults to logging via `coreLog.error`. */
   onError?: (error: unknown) => void;
 }
 
-export interface DelayedTaskOptions {
-  /** Call `.unref()` on the underlying timer so it does not keep Node alive. */
-  unref?: boolean;
-  /** Called if the task throws or rejects. Defaults to logging via `coreLog.error`. */
-  onError?: (error: unknown) => void;
+export interface PeriodicTaskOptions extends TaskOptions {
+  /** Skip a tick if the previous execution is still running. Defaults to `true`. */
+  singleFlight?: boolean;
 }
+
+export interface DelayedTaskOptions extends TaskOptions {}
 
 export interface ScheduledTaskHandle {
   cancel(): void;

@@ -1,10 +1,4 @@
-import {
-  historyRowOf,
-  type SeriesKey,
-  templateHash,
-  templateOf,
-  validWhilePolled,
-} from "@openconditions/core";
+import { historyRowOf, templateHash, templateOf, validWhilePolled } from "@openconditions/core";
 import { historyEligible, jcs, type ValidationResult } from "@openconditions/model";
 import { insertRows, type Sql, updateRows, upsertClause } from "./bulk.js";
 import type { LatestCacheWrite } from "./latest-cache.js";
@@ -22,7 +16,6 @@ import {
   HISTORY_COLUMNS,
   HISTORY_KEY,
   instantKey,
-  keyString,
   type ObservationCounts,
   type ObservationWriteContext,
   type PendingSeries,
@@ -33,6 +26,7 @@ import {
   SERIES_KEY,
   type Seal,
   sameResult,
+  seriesRowKey,
   seriesRowOf,
   startOf,
 } from "./observation-rows.js";
@@ -119,11 +113,11 @@ export async function writeSeries(
   }
   const latest = await loadLatest(tx, lookups);
   lap("readings/lookup");
-  const bySeries = new Map<string, { key: SeriesKey; records: Rec[] }>();
+  const bySeries = new Map<string, Rec[]>();
   const legacyAcquisitions: ReceiptAcquisition[] = [];
   const expiryMoved = new Map<number, unknown>();
   let handled = 0;
-  for (const [k, { key, drafts: series }] of looked) {
+  for (const [k, { drafts: series }] of looked) {
     const held = latest.get(k);
     // A polled feed's change-only series takes a reading only where its
     // result changes: one restating the result in effect before it, or one
@@ -212,9 +206,9 @@ export async function writeSeries(
         inEffectProvenance = creditProvenance(sealed.value);
         inEffectBaseline = sealed.value["baseline"] ?? null;
       }
-      const entry = bySeries.get(k) ?? { key, records: [] };
-      entry.records.push(sealed.value);
-      bySeries.set(k, entry);
+      const records = bySeries.get(k) ?? [];
+      records.push(sealed.value);
+      bySeries.set(k, records);
     }
   }
   lap("readings/compare");
@@ -254,7 +248,7 @@ export async function writeSeries(
   const history: { key: string; row: Rec }[] = [];
   // The reading each series' latest row takes.
   const newestOf = new Map<string, { record: Rec; templateHash: string }>();
-  for (const [k, { records }] of bySeries) {
+  for (const [k, records] of bySeries) {
     records.sort((a, b) => startOf(a) - startOf(b));
     const firstRecord = records[0];
     if (firstRecord === undefined) continue;
@@ -376,12 +370,7 @@ export async function writeSeries(
   const ids = new Map([...latest].map(([k, l]) => [k, l.series_id]));
   const writtenIds = new Map<string, number>();
   for (const w of written) {
-    const k = keyString({
-      subjectKey: w.subject_key,
-      property: w.property,
-      qualifierKey: w.qualifier_key,
-      sourceId: w.source_id,
-    });
+    const k = seriesRowKey(w, w.source_id);
     ids.set(k, Number(w.series_id));
     writtenIds.set(k, Number(w.series_id));
   }

@@ -21,21 +21,16 @@ export type Severity = "none" | "low" | "medium" | "high" | "critical" | "unknow
 
 export type Confidence = "observed" | "likely" | "possible" | "unknown";
 
-/**
- * How precisely a parsed record's geometry/extent is known. `exact` is the
- * default; the `*_res` values mark deliberately coarsened geometry and the
- * `*_unknown` values mark an open-ended or missing extent boundary.
- */
-export type Fuzziness =
-  "exact" | "low_res" | "medium_res" | "end_unknown" | "start_unknown" | "extent_unknown";
-
-/**
- * The privacy tier a record was produced under. Governs how it may be
- * exposed/aggregated. (The DB carries an extra `unknown` legacy default that is
- * intentionally NOT part of this enum — a defaulting seam assigns a real class.)
- */
-export type PrivacyClass =
-  "authoritative" | "aggregate" | "k_anon" | "dp_noised" | "crowd_pseudonym";
+export type {
+  /**
+   * How precisely a parsed record's geometry or extent is known. Parsers default
+   * to `exact`. The `*_res` values mark deliberately coarsened geometry and the
+   * `*_unknown` values mark an open-ended or missing extent boundary.
+   */
+  Fuzziness,
+  /** A record's privacy tier governs how it may be exposed or aggregated. */
+  PrivacyClass,
+} from "@openconditions/model";
 
 /** Outcome of binding an event to the directed segment spine (derived, never parser-supplied). */
 export const BINDING_STATUSES = [

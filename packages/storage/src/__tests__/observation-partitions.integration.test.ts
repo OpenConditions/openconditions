@@ -76,19 +76,18 @@ async function insertReading(retentionDays: number, start: string) {
 
 describe("partitionCovers", () => {
   const now = NOW.getTime();
-  const at = (iso: string) => Date.parse(iso);
 
   it("matches the days a finite class keeps and the look-ahead", () => {
-    expect(partitionCovers(2, at("2026-09-29T00:00:00Z"), now, 1)).toBe(true);
-    expect(partitionCovers(2, at("2026-09-28T23:59:59Z"), now, 1)).toBe(false);
-    expect(partitionCovers(2, at("2026-10-02T23:59:59Z"), now, 1)).toBe(true);
-    expect(partitionCovers(2, at("2026-10-03T00:00:00Z"), now, 1)).toBe(false);
+    expect(partitionCovers(2, Date.parse("2026-09-29T00:00:00Z"), now, 1)).toBe(true);
+    expect(partitionCovers(2, Date.parse("2026-09-28T23:59:59Z"), now, 1)).toBe(false);
+    expect(partitionCovers(2, Date.parse("2026-10-02T23:59:59Z"), now, 1)).toBe(true);
+    expect(partitionCovers(2, Date.parse("2026-10-03T00:00:00Z"), now, 1)).toBe(false);
   });
 
   it("matches the months the keep-everything class keeps", () => {
-    expect(partitionCovers(0, at("2026-09-01T00:00:00Z"), now, 1)).toBe(true);
-    expect(partitionCovers(0, at("2026-08-31T23:59:59Z"), now, 1)).toBe(false);
-    expect(partitionCovers(0, at("2026-10-31T23:59:59Z"), now, 1)).toBe(true);
+    expect(partitionCovers(0, Date.parse("2026-09-01T00:00:00Z"), now, 1)).toBe(true);
+    expect(partitionCovers(0, Date.parse("2026-08-31T23:59:59Z"), now, 1)).toBe(false);
+    expect(partitionCovers(0, Date.parse("2026-10-31T23:59:59Z"), now, 1)).toBe(true);
   });
 
   it("answers as partitionCovers with each class's window worked out once", () => {
@@ -102,7 +101,7 @@ describe("partitionCovers", () => {
       "2026-10-18T00:00:00Z",
       "2026-11-30T23:59:59Z",
       "2026-12-01T00:00:00Z",
-    ].map(at);
+    ].map(Date.parse);
     for (const days of [0, 2, 30, 0, 2])
       for (const start of edges) {
         expect(covers(days, start)).toBe(partitionCovers(days, start, now));

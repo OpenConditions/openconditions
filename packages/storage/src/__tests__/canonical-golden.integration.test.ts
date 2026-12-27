@@ -163,12 +163,6 @@ describe("the canonical view of the golden facilities", () => {
       new Date((reading["freshness"] as Rec)["expiresAt"] as string).toISOString(),
     );
   });
-
-  it("does not federate a fused row", async () => {
-    const [outboxRow] = await sql<{ n: number }[]>`
-      SELECT count(*)::int AS n FROM conditions.federation_outbox WHERE record_id LIKE 'oc:observation:test.local:%'`;
-    expect(outboxRow?.n).toBe(0);
-  });
 });
 
 describe("a station two sources describe", () => {

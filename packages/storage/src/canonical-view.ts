@@ -217,17 +217,9 @@ export async function relinkFeatures(
   }
 
   // Clusters: everything connected to a touched feature now, or clustered with one before.
-  const before = await tx<
-    {
-      canonical_feature_id: string;
-      survivor_id: string;
-      member_ids: string[];
-      components: CanonicalComponent[];
-    }[]
-  >`
+  const before = await tx<{ member_ids: string[] }[]>`
     WITH held AS MATERIALIZED (${clustersHolding(tx, named)})
-    SELECT c.canonical_feature_id, c.survivor_id, c.member_ids, c.components
-      FROM conditions.feature_canonical c WHERE ${inHeld(tx)}`;
+    SELECT c.member_ids FROM conditions.feature_canonical c WHERE ${inHeld(tx)}`;
   const seeds = new Set([...named, ...before.flatMap((r) => r.member_ids)]);
   const { members, links } = await connected(tx, [...seeds]);
   const live = members.filter((m) => !m.tombstoned);

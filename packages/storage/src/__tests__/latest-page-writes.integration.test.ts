@@ -10,18 +10,19 @@ import {
   postgisProfile,
 } from "@openconditions/test-database";
 import postgres from "postgres";
-import { GenericContainer, type StartedTestContainer, Wait } from "testcontainers";
+import type { StartedTestContainer } from "testcontainers";
 import { afterAll, expect, it } from "vitest";
 import type { Sql } from "../bulk.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
 import { writeObservationsIn } from "../write-observations.js";
 import type { Rejection } from "../write-records.js";
+import { startBenchmarkPostgis } from "./benchmark-postgis.integration.js";
 import { lookupDrafts } from "./latest-lookup-fixture.js";
+import { cycleTime, indices, start } from "./ndw-benchmark.js";
 
 type Rec = Record<string, unknown>;
 const registry = productionRegistry();
-const start = Date.parse("2026-11-04T00:00:00.000Z");
-const indices = [0, 1, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3];
+
 let owned: StartedTestContainer | undefined;
 let client: postgres.Sql | undefined;
 afterAll(async () => {
@@ -89,25 +90,11 @@ it.runIf(process.env["OC_RUN_PAGE_WRITE_BENCHMARK"] === "1")(
     const vacuumNaptime = Number(process.env["OC_PAGE_WRITE_AUTOVACUUM_NAPTIME_SEC"] ?? 60);
     if (![rows, cycles, buffers, vacuumNaptime].every((n) => Number.isSafeInteger(n) && n > 0))
       throw new Error("Invalid benchmark dimensions");
-    const container = await new GenericContainer(POSTGIS_IMAGES[profile])
-      .withEnvironment({ POSTGRES_DB: "bench", POSTGRES_USER: "bench", POSTGRES_PASSWORD: "bench" })
-      .withCommand([
-        "postgres",
-        "-c",
-        `shared_buffers=${buffers}MB`,
-        "-c",
-        "wal_compression=zstd",
-        "-c",
-        "checkpoint_timeout=1h",
-        "-c",
-        "max_wal_size=4GB",
-        "-c",
-        `autovacuum_naptime=${vacuumNaptime}s`,
-      ])
-      .withExposedPorts(5432)
-      .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
-      .withStartupTimeout(120_000)
-      .start();
+    const container = await startBenchmarkPostgis(
+      profile,
+      buffers,
+      `autovacuum_naptime=${vacuumNaptime}s`,
+    );
     owned = container;
     const url = `postgres://bench:bench@${container.getHost()}:${container.getMappedPort(5432)}/bench`;
     const sql = postgres(url, { max: 1, onnotice: () => {} });
@@ -141,7 +128,7 @@ it.runIf(process.env["OC_RUN_PAGE_WRITE_BENCHMARK"] === "1")(
               registry,
               instanceId: "benchmark.local",
               complete: false,
-              now: new Date(start + cycle * 300_000).toISOString(),
+              now: new Date(cycleTime(cycle)).toISOString(),
             },
             rejected,
           ),

@@ -470,10 +470,7 @@ export const blockList = conditionsSchema.table("block_list", {
  * `observation`, the source's id as `record_id`, `{ sourceId, polledAt }` as
  * snapshot), at most one per source per ten minutes and only while a
  * subscription asks for them, so a peer keeps the source's unchanged readings
- * current (`journalSourceLiveness`). `seq`
- * (an identity column) is the strictly monotonic peer cursor; entries are never
- * updated by the application, except that an erasure scrubs the earlier
- * snapshots of the erased record.
+ * current (`journalSourceLiveness`). Erasure scrubs the earlier snapshots of the erased record.
  *
  * `txid` (the row's creating transaction id, `pg_current_xact_id()` captured
  * by the column DEFAULT) is the HIGH-ORDER half of the gap-free peer cursor.

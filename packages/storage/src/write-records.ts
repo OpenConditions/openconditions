@@ -576,13 +576,7 @@ export async function storeRecords(
     upsertClause(["id"], columns),
   );
   const ids = records.map((r) => r["id"] as string);
-  if (cls === "feature") {
-    await tx`
-      DELETE FROM conditions.record_relation
-       WHERE from_class = ${cls} AND from_id = ANY(${ids}::text[])`;
-  } else {
-    await deleteChildren(tx, cls, ids);
-  }
+  await clearRelationsAndEffects(tx, cls, ids);
   const live = records.filter((r) => r["tombstone"] === undefined);
   if (cls === "situation") {
     await insertRows(
@@ -665,17 +659,13 @@ async function enqueueBindings(tx: Sql, refs: readonly { id: string; revision: n
       last_error = NULL, updated_at = now()`;
 }
 
-async function deleteChildren(tx: Sql, cls: RevisionedClass, ids: readonly string[]) {
-  if (ids.length === 0) return;
+async function clearRelationsAndEffects(tx: Sql, cls: RevisionedClass, ids: string[]) {
   if (cls === "situation") {
-    await tx`DELETE FROM conditions.situation_effect WHERE situation_id = ANY(${ids as string[]})`;
-  }
-  if (cls === "feature") {
-    await tx`DELETE FROM conditions.feature_component WHERE feature_id = ANY(${ids as string[]})`;
+    await tx`DELETE FROM conditions.situation_effect WHERE situation_id = ANY(${ids}::text[])`;
   }
   await tx`
     DELETE FROM conditions.record_relation
-    WHERE from_class = ${cls} AND from_id = ANY(${ids as string[]})`;
+    WHERE from_class = ${cls} AND from_id = ANY(${ids}::text[])`;
 }
 
 /**

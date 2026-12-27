@@ -1,16 +1,15 @@
 import { sealRecord } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
-import { createTestDatabase } from "@openconditions/test-database";
 import postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { beforeEach, describe, expect, it } from "vitest";
 import { REPORTER_RETENTION_MONTHS, type SweepOptions, sweepRecords } from "../sweep.js";
 import { writeRecord } from "../write-record.js";
 import { writeSnapshot } from "../write-records.js";
 import { expectAdvisoryWait } from "./advisory-wait.integration.js";
 import { FETCHED_AT, firePixel, observationDraft, situationDraft } from "./drafts.js";
+import { useStorageDatabase } from "./storage-database.integration.js";
 
-let db: Awaited<ReturnType<typeof createTestDatabase>>;
+let dbUrl: string;
 let sql: postgres.Sql;
 const registry = productionRegistry();
 const T0 = "2026-10-01T10:00:05.000Z";
@@ -19,18 +18,10 @@ const write = { registry, instanceId: "test.local", now: T0 };
 const sweep = (now: string, over: Partial<SweepOptions> = {}) =>
   sweepRecords(sql, { ...write, now, maxAgeSec: 3600, historyDays: 90, ...over });
 
-beforeAll(async () => {
-  db = await createTestDatabase();
+useStorageDatabase(registry, T0, (db) => {
   sql = db.sql;
-  await ensureObservationPartitions(sql, {
-    classes: retentionClasses(registry),
-    now: new Date(T0),
-  });
-}, 120_000);
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+  dbUrl = db.url;
+});
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.observation_latest,
@@ -396,7 +387,7 @@ describe("sweepRecords", () => {
       },
       { ...write, complete: true },
     );
-    const maintenance = postgres(db.url, {
+    const maintenance = postgres(dbUrl, {
       max: 1,
       onnotice: () => {},
       connection: { lock_timeout: 200 },
@@ -549,7 +540,7 @@ describe("sweepRecords retention", () => {
   it("takes the crowd lock before the reporter row lock and deletes in the same transaction", async () => {
     await reporterActive("stale", "2025-09-01T00:00:00Z");
     const statements: string[] = [];
-    const maintenance = postgres(db.url, {
+    const maintenance = postgres(dbUrl, {
       max: 1,
       onnotice: () => {},
       debug: (_, query) => statements.push(query.trim().replace(/\s+/g, " ")),
@@ -603,7 +594,7 @@ describe("sweepRecords retention", () => {
 
   it("leaves the reporters to the next sweep while a landing holds the crowd's lock past lock_timeout", async () => {
     await reporterActive("stale", "2025-09-01T00:00:00Z");
-    const maintenance = postgres(db.url, {
+    const maintenance = postgres(dbUrl, {
       max: 1,
       onnotice: () => {},
       connection: { lock_timeout: 200 },

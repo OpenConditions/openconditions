@@ -11,7 +11,7 @@ import {
   postgisProfile,
 } from "@openconditions/test-database";
 import postgres from "postgres";
-import { GenericContainer, type StartedTestContainer, Wait } from "testcontainers";
+import type { StartedTestContainer } from "testcontainers";
 import { afterAll, expect, it } from "vitest";
 import type { Sql } from "../bulk.js";
 import { refreshFused } from "../fused-rows.js";
@@ -19,14 +19,15 @@ import { ensureObservationPartitions, retentionClasses } from "../observation-pa
 import { syncSources } from "../sources.js";
 import { writeObservationsIn } from "../write-observations.js";
 import { type Rejection, writeSnapshotIn } from "../write-records.js";
+import { startBenchmarkPostgis } from "./benchmark-postgis.integration.js";
 import { goldenFacilities, polled, registry } from "./facility-fixtures.js";
 import { lookupDrafts } from "./latest-lookup-fixture.js";
+import { cycleTime, indices, start } from "./ndw-benchmark.js";
 
 type Rec = Record<string, unknown>;
-const start = Date.parse("2026-11-04T00:00:00.000Z");
+
 const fuel = "es-minetur-fuel",
   restricted = "es-fuel-test";
-const indices = [0, 1, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3];
 const fence =
   "template = CASE WHEN observation_latest.template_hash = excluded.template_hash THEN observation_latest.template ELSE excluded.template END";
 let owned: StartedTestContainer | undefined;
@@ -124,23 +125,7 @@ it.runIf(process.env["OC_RUN_FUSED_WRITE_BENCHMARK"] === "1")(
       sites % 2 !== 0
     )
       throw new Error("Invalid benchmark dimensions");
-    const container = await new GenericContainer(POSTGIS_IMAGES[profile])
-      .withEnvironment({ POSTGRES_DB: "bench", POSTGRES_USER: "bench", POSTGRES_PASSWORD: "bench" })
-      .withCommand([
-        "postgres",
-        "-c",
-        `shared_buffers=${buffers}MB`,
-        "-c",
-        "wal_compression=zstd",
-        "-c",
-        "checkpoint_timeout=1h",
-        "-c",
-        "max_wal_size=4GB",
-      ])
-      .withExposedPorts(5432)
-      .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
-      .withStartupTimeout(120_000)
-      .start();
+    const container = await startBenchmarkPostgis(profile, buffers);
     owned = container;
     const prefix = `postgres://bench:bench@${container.getHost()}:${container.getMappedPort(5432)}/`;
     const maintenance = postgres(prefix + "bench", { max: 1, onnotice: () => {} });
@@ -167,9 +152,7 @@ it.runIf(process.env["OC_RUN_FUSED_WRITE_BENCHMARK"] === "1")(
     const states = (source: string, cycle: number) =>
       features.flatMap((feature, i) => {
         if (source === restricted && i % 2 === 0) return [];
-        const time = new Date(
-          start + cycle * 300_000 - (source === fuel ? 60_000 : 0),
-        ).toISOString();
+        const time = new Date(cycleTime(cycle) - (source === fuel ? 60_000 : 0)).toISOString();
         const provider =
           cycle >= Math.ceil(cycles / 2) && i % 10 === 0 ? "Revised publisher" : undefined;
         const record: Rec = {
@@ -249,7 +232,7 @@ it.runIf(process.env["OC_RUN_FUSED_WRITE_BENCHMARK"] === "1")(
       const scopes = canonical.map((featureId) => ({ featureId }));
       const fuelPoll = async (cycle: number) => {
         const rejected: Rejection[] = [],
-          now = new Date(start + cycle * 300_000).toISOString();
+          now = new Date(cycleTime(cycle)).toISOString();
         return sql.begin(async (raw) => {
           const tx = measured(raw);
           await writeObservationsIn(tx, fuel, states(fuel, cycle), { ...ctx, now }, rejected);
@@ -278,7 +261,7 @@ it.runIf(process.env["OC_RUN_FUSED_WRITE_BENCHMARK"] === "1")(
             measured(tx),
             "nl-ndw-flow",
             drafts,
-            { ...ctx, now: new Date(start + cycle * 300_000).toISOString() },
+            { ...ctx, now: new Date(cycleTime(cycle)).toISOString() },
             rejected,
           ),
         );

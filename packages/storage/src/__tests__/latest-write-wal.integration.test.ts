@@ -1,9 +1,8 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { performance } from "node:perf_hooks";
 import { recordOf } from "@openconditions/core";
 import { runMigrations } from "@openconditions/core/server";
-import { observationId } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
   assertPostgisProfile,
@@ -13,26 +12,16 @@ import {
 } from "@openconditions/test-database";
 import postgres from "postgres";
 import type { StartedTestContainer } from "testcontainers";
-import { GenericContainer, Wait } from "testcontainers";
 import { afterAll, describe, expect, it } from "vitest";
 import type { Sql } from "../bulk.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
 import { writeObservationsIn } from "../write-observations.js";
 import type { Rejection } from "../write-records.js";
+import { startBenchmarkPostgis } from "./benchmark-postgis.integration.js";
+import { cycleTime, groupedDrafts, source, start } from "./ndw-benchmark.js";
 
 type Rec = Record<string, unknown>;
-const source = "nl-ndw-flow";
 const registry = productionRegistry();
-const start = Date.parse("2026-11-04T00:00:00.000Z");
-const fixtures = JSON.parse(
-  readFileSync(
-    new URL("../../../../scripts/fixtures/ndw-latest-readings.json", import.meta.url),
-    "utf8",
-  ),
-) as { template: Rec; reading: Rec }[];
-const samples = fixtures.map((f) => recordOf(f.template, f.reading));
-// Approximately one site speed and one site volume per ten channel readings.
-const sampleIndices = [0, 1, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3];
 let ownedContainer: StartedTestContainer | undefined;
 let ownedSql: postgres.Sql | undefined;
 afterAll(async () => {
@@ -43,43 +32,6 @@ afterAll(async () => {
   }
 }, 30_000);
 const expanded = process.env["OC_RUN_LATEST_WRITE_BENCHMARK"] === "1";
-
-function drafts(rows: number, cycle: number): Rec[] {
-  return Array.from({ length: rows }, (_, i) => {
-    const original = samples[sampleIndices[i % sampleIndices.length]!]!;
-    const {
-      canonicalId: _c,
-      domain: _d,
-      contentHash: _h,
-      revision: _r,
-      recordedAt: _at,
-      sinceAt: _since,
-      evidence: _e,
-      ...draft
-    } = original;
-    const subject = draft["subject"] as Rec;
-    const nextSubject = {
-      ...subject,
-      featureId: `${subject["featureId"]}-bench-${Math.floor(i / sampleIndices.length)}`,
-      ...(subject["componentKey"] === undefined
-        ? {}
-        : {
-            componentKey: `${subject["componentKey"]}-${Math.floor((i % sampleIndices.length) / 2)}`,
-          }),
-    };
-    const end = new Date(start + cycle * 300_000).toISOString();
-    const next: Rec = {
-      ...draft,
-      subject: nextSubject,
-      phenomenonTime: { start: new Date(start + cycle * 300_000 - 60_000).toISOString(), end },
-      freshness: { fetchedAt: end },
-    };
-    return {
-      ...next,
-      id: observationId(source, next as unknown as Parameters<typeof observationId>[1]),
-    };
-  });
-}
 
 /**
  * Restore the previous on-disk representation at the SQL boundary. Both
@@ -127,25 +79,7 @@ function legacyWriter(tx: postgres.TransactionSql): Sql {
 describe("latest reading write amplification", () => {
   it("preserves every record and sample with less WAL on an isolated server", async () => {
     const profile = postgisProfile();
-    const container = await new GenericContainer(POSTGIS_IMAGES[profile])
-      .withEnvironment({ POSTGRES_DB: "bench", POSTGRES_USER: "bench", POSTGRES_PASSWORD: "bench" })
-      .withCommand([
-        "postgres",
-        "-c",
-        "shared_buffers=256MB",
-        "-c",
-        "wal_compression=zstd",
-        "-c",
-        "checkpoint_timeout=1h",
-        "-c",
-        "max_wal_size=4GB",
-        "-c",
-        "autovacuum=off",
-      ])
-      .withExposedPorts(5432)
-      .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
-      .withStartupTimeout(120_000)
-      .start();
+    const container = await startBenchmarkPostgis(profile, 256, "autovacuum=off");
     ownedContainer = container;
     const url = `postgres://bench:bench@${container.getHost()}:${container.getMappedPort(5432)}/bench`;
     const sql = postgres(url, { max: 1, onnotice: () => {} });
@@ -168,49 +102,32 @@ describe("latest reading write amplification", () => {
         for (const arm of ["legacy", "compact"] as const) {
           await sql`TRUNCATE conditions.observation_latest RESTART IDENTITY CASCADE`;
           await sql`TRUNCATE conditions.observation`;
-          const write = async (cycle: number) => {
+          const write = async (cycle: number, batch?: Rec[]) => {
             const rejected: Rejection[] = [];
             const counts = await sql.begin((tx) =>
               writeObservationsIn(
                 arm === "legacy" ? legacyWriter(tx) : tx,
                 source,
-                drafts(rows, cycle),
+                batch ?? groupedDrafts(rows, cycle),
                 {
                   registry,
                   instanceId: "bench.local",
                   complete: false,
-                  now: new Date(start + cycle * 300_000).toISOString(),
+                  now: new Date(cycleTime(cycle)).toISOString(),
                 },
                 rejected,
               ),
             );
             expect(rejected).toEqual([]);
-            expect(counts.latest).toBe(rows);
+            expect(counts.latest).toBe(batch?.length ?? rows);
             return counts;
           };
           // Establish representative planner statistics before the timed
           // phase; disabling autovacuum must not leave an empty-table plan
           // walking an ever-growing seed as a nested loop.
-          const seed = drafts(rows, 0);
+          const seed = groupedDrafts(rows, 0);
           for (let offset = 0; offset < seed.length; offset += 1_000) {
-            const batch = seed.slice(offset, offset + 1_000);
-            const rejected: Rejection[] = [];
-            const counts = await sql.begin((tx) =>
-              writeObservationsIn(
-                arm === "legacy" ? legacyWriter(tx) : tx,
-                source,
-                batch,
-                {
-                  registry,
-                  instanceId: "bench.local",
-                  complete: false,
-                  now: new Date(start).toISOString(),
-                },
-                rejected,
-              ),
-            );
-            expect(rejected).toEqual([]);
-            expect(counts.latest).toBe(batch.length);
+            await write(0, seed.slice(offset, offset + 1_000));
             await sql`ANALYZE conditions.observation_latest`;
           }
           await sql`CHECKPOINT`;

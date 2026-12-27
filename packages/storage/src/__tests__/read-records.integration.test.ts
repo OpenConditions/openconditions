@@ -6,32 +6,21 @@ import {
   readRevisions,
 } from "@openconditions/core/server";
 import { productionRegistry } from "@openconditions/model-registry";
-import { createTestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { describe, expect, it } from "vitest";
 import { writeSnapshot } from "../write-records.js";
 import { observationDraft, situationDraft } from "./drafts.js";
+import { useStorageDatabase } from "./storage-database.integration.js";
 
-let db: Awaited<ReturnType<typeof createTestDatabase>>;
 let sql: postgres.Sql;
 const registry = productionRegistry();
 const T1 = "2026-10-01T10:00:05.000Z";
 const T2 = "2026-10-01T10:05:05.000Z";
 const PAYLOAD = "d".repeat(64);
 
-beforeAll(async () => {
-  db = await createTestDatabase();
+useStorageDatabase(registry, T1, (db) => {
   sql = db.sql;
-  await ensureObservationPartitions(sql, {
-    classes: retentionClasses(registry),
-    now: new Date(T1),
-  });
-}, 120_000);
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+});
 
 const ctx = (now: string) => ({ registry, instanceId: "test.local", now, complete: true });
 

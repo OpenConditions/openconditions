@@ -207,6 +207,19 @@ export const HISTORY_CHANGED = `${reading("observation")} IS DISTINCT FROM ${rea
 export const keyString = (k: SeriesKey) =>
   `${k.subjectKey}\u0000${k.property}\u0000${k.qualifierKey}\u0000${k.sourceId}`;
 
+/** The same key for SQL results, including queries scoped to a known source. */
+export function seriesRowKey(
+  row: Record<"subject_key" | "property" | "qualifier_key", string>,
+  sourceId: string,
+): string {
+  return keyString({
+    subjectKey: row.subject_key,
+    property: row.property,
+    qualifierKey: row.qualifier_key,
+    sourceId,
+  });
+}
+
 const phenomenonStart = (o: Rec): string => {
   const t = o["phenomenonTime"] as { instant?: string; start?: string };
   return t.instant ?? t.start ?? "";

@@ -1,7 +1,7 @@
 import { coreLog, seriesKeyOf } from "@openconditions/core";
 import { contentHash } from "@openconditions/model";
 import { type Sql, updateRows } from "./bulk.js";
-import { type EndedSeries, keyString, type Rec } from "./observation-rows.js";
+import { type EndedSeries, keyString, type Rec, seriesRowKey } from "./observation-rows.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
 import { clearShrink, noteShrink } from "./shrink.js";
 import type { WriteContext } from "./write-records.js";
@@ -39,19 +39,7 @@ export async function endUnstatedSeries(
         AND jsonb_array_length(COALESCE(l.template #> '{provenance,originChain}', '[]'::jsonb)) = 0`,
     [sourceId, changeOnly],
   );
-  const ending = held
-    .filter(
-      (r) =>
-        !stated.has(
-          keyString({
-            subjectKey: r.subject_key,
-            property: r.property,
-            qualifierKey: r.qualifier_key,
-            sourceId,
-          }),
-        ),
-    )
-    .map((r) => r.series_id);
+  const ending = held.filter((r) => !stated.has(seriesRowKey(r, sourceId))).map((r) => r.series_id);
   // A poll stating fewer than half of the series it held is more likely an
   // empty or cut-off answer than half its points gone: it ends none of them
   // until consecutive complete polls have kept stating the smaller set.
@@ -152,17 +140,7 @@ export async function endUnrestatedTransient(
         AND jsonb_array_length(COALESCE(l.template #> '{provenance,originChain}', '[]'::jsonb)) = 0`,
     [sourceId, transient, ctx.now],
   );
-  const ending = held.filter(
-    (r) =>
-      !stated.has(
-        keyString({
-          subjectKey: r.subject_key,
-          property: r.property,
-          qualifierKey: r.qualifier_key,
-          sourceId,
-        }),
-      ),
-  );
+  const ending = held.filter((r) => !stated.has(seriesRowKey(r, sourceId)));
   if (ending.length === 0) return [];
   await updateRows(
     tx,

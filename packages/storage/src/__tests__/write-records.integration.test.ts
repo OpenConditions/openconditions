@@ -3,7 +3,7 @@ import { createTestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
-import { componentRows, rowOf } from "../record-rows.js";
+import { componentRows } from "../record-rows.js";
 import { tombstoneRecords, type WriteContext, writeSnapshot } from "../write-records.js";
 import {
   featureDraft,
@@ -13,6 +13,7 @@ import {
   situationDraft,
 } from "./drafts.js";
 import { historyRegistry } from "./history-registry.js";
+import { expectPromotedColumns } from "./promoted-columns.js";
 
 let db: Awaited<ReturnType<typeof createTestDatabase>>;
 let sql: postgres.Sql;
@@ -1119,23 +1120,7 @@ describe("promoted columns", () => {
       );
       expect(rows.length).toBeGreaterThan(0);
       for (const row of rows) {
-        const expected = rowOf(cls, row["record"] as Record<string, unknown>);
-        for (const [column, value] of Object.entries(expected)) {
-          const stored = row[column];
-          const actual =
-            stored instanceof Date
-              ? stored.toISOString()
-              : column.endsWith("_price") && stored !== null
-                ? String(Number(stored))
-                : stored;
-          const want =
-            typeof value === "string" && /^\d{4}-\d\d-\d\dT/.test(value)
-              ? new Date(value).toISOString()
-              : column.endsWith("_price") && value !== null
-                ? String(Number(value))
-                : value;
-          expect(actual, `${cls}.${column}`).toEqual(want);
-        }
+        expectPromotedColumns(cls, row, { geometry: "geojson", price: "string" });
       }
     }
   });

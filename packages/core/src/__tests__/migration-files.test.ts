@@ -58,33 +58,20 @@ function scan(sql: string, keepStrings = false): Scanned {
       if (depth > 0) return fail("unterminated block comment");
       i = j;
       shape += " ";
-    } else if (c === "'") {
+    } else if (c === "'" || c === '"') {
       let j = i + 1;
       for (;;) {
-        const end = sql.indexOf("'", j);
-        if (end === -1) return fail("unterminated string");
-        if (sql.charAt(end + 1) === "'") {
+        const end = sql.indexOf(c, j);
+        if (end === -1)
+          return fail(c === "'" ? "unterminated string" : "unterminated quoted identifier");
+        if (sql.charAt(end + 1) === c) {
           j = end + 2;
           continue;
         }
         j = end + 1;
         break;
       }
-      shape += keepStrings ? sql.slice(i, j) : "'…'";
-      i = j;
-    } else if (c === '"') {
-      let j = i + 1;
-      for (;;) {
-        const end = sql.indexOf('"', j);
-        if (end === -1) return fail("unterminated quoted identifier");
-        if (sql.charAt(end + 1) === '"') {
-          j = end + 2;
-          continue;
-        }
-        j = end + 1;
-        break;
-      }
-      shape += sql.slice(i, j);
+      shape += c === "'" && !keepStrings ? "'…'" : sql.slice(i, j);
       i = j;
     } else if (c === "$") {
       const tag = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i))?.[0];
@@ -136,38 +123,20 @@ function isRoleGuardedGrant(body: string): boolean {
     .every((s) => /^(GRANT|REVOKE|ALTER DEFAULT PRIVILEGES) [^']*$/i.test(s));
 }
 
-const allowed: { kind: string; pattern: RegExp }[] = [
-  { kind: "grant", pattern: /^(GRANT|REVOKE) [^;]*;?$/ },
-  { kind: "default privileges", pattern: /^ALTER DEFAULT PRIVILEGES [^;]*;?$/ },
-  { kind: "function body check", pattern: /^SET LOCAL check_function_bodies = (on|off);?$/ },
-  {
-    kind: "function",
-    pattern: /^CREATE (OR REPLACE )?FUNCTION "?conditions"?\.[^;]*<body>[^;]*;?$/,
-  },
-  {
-    kind: "trigger",
-    pattern:
-      /^CREATE TRIGGER \w+ (BEFORE|AFTER) [A-Z ]+ ON "conditions"\."\w+" FOR EACH ROW EXECUTE FUNCTION "conditions"\.\w+\(\);?$/,
-  },
-  {
-    kind: "partitioned observation table",
-    pattern:
-      /^CREATE TABLE "conditions"\."observation" \([^;]*\) PARTITION BY LIST \("retention_days"\);?$/,
-  },
-  {
-    kind: "observation partition index",
-    pattern: /^CREATE INDEX "\w+" ON "conditions"\."observation" USING \w+ \("\w+"\);?$/,
-  },
-  {
-    kind: "observation_latest storage parameters",
-    pattern:
-      /^ALTER TABLE "conditions"\."observation_latest" SET \([a-z_]+ = [0-9.]+(, [a-z_]+ = [0-9.]+)*\);?$/,
-  },
-  {
-    kind: "observation_latest column storage",
-    pattern:
-      /^ALTER TABLE "conditions"\."observation_latest" ALTER COLUMN "\w+" SET STORAGE (EXTERNAL|MAIN);?$/,
-  },
+const allowed = [
+  // Privileges
+  /^(GRANT|REVOKE) [^;]*;?$/,
+  /^ALTER DEFAULT PRIVILEGES [^;]*;?$/,
+  // Functions and triggers
+  /^SET LOCAL check_function_bodies = (on|off);?$/,
+  /^CREATE (OR REPLACE )?FUNCTION "?conditions"?\.[^;]*<body>[^;]*;?$/,
+  /^CREATE TRIGGER \w+ (BEFORE|AFTER) [A-Z ]+ ON "conditions"\."\w+" FOR EACH ROW EXECUTE FUNCTION "conditions"\.\w+\(\);?$/,
+  // Partitioned observations and their indexes
+  /^CREATE TABLE "conditions"\."observation" \([^;]*\) PARTITION BY LIST \("retention_days"\);?$/,
+  /^CREATE INDEX "\w+" ON "conditions"\."observation" USING \w+ \("\w+"\);?$/,
+  // Latest observation storage
+  /^ALTER TABLE "conditions"\."observation_latest" SET \([a-z_]+ = [0-9.]+(, [a-z_]+ = [0-9.]+)*\);?$/,
+  /^ALTER TABLE "conditions"\."observation_latest" ALTER COLUMN "\w+" SET STORAGE (EXTERNAL|MAIN);?$/,
 ];
 
 // The federation journal's first epoch, the one seed row.
@@ -203,11 +172,26 @@ function refusals(sql: string): string[] {
     }
     const ok = roleGuard.test(s)
       ? scanned.bodies.length === 1 && isRoleGuardedGrant(scanned.bodies[0] ?? "")
-      : allowed.some((a) => a.pattern.test(s));
+      : allowed.some((pattern) => pattern.test(s));
     if (!ok) refused.push(s);
   }
   return refused;
 }
+
+describe("migration quote scanner", () => {
+  it("preserves doubled identifier quotes and masks only strings unless asked to retain them", () => {
+    const sql = `SELECT "a"";b", 'c'';d';`;
+    expect(scan(sql)).toMatchObject({ shape: `SELECT "a"";b", '…';`, semicolons: 1 });
+    expect(scan(sql, true)).toMatchObject({ shape: sql, semicolons: 1 });
+  });
+
+  it.each([
+    ["'open''", "unterminated string"],
+    ['"open""', "unterminated quoted identifier"],
+  ])("diagnoses %s", (sql, error) => {
+    expect(scan(sql).error).toBe(error);
+  });
+});
 
 describe("migration files", () => {
   const migrations = readMigrationFiles({ migrationsFolder: fileURLToPath(folder) });

@@ -1,22 +1,20 @@
 import { productionRegistry } from "@openconditions/model-registry";
-import { createTestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import { journalSourceLiveness } from "../federation-liveness.js";
 import {
   type FederationReconcileOptions,
   reconcileFederation,
   seedFederation,
 } from "../federation-reconcile.js";
-import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
 import { type SourceEntry, syncSources } from "../sources.js";
 import { writeRecord } from "../write-record.js";
 import { tombstoneRecords } from "../write-records.js";
 import { featureDraft, observationDraft, offerDraft, situationDraft } from "./drafts.js";
+import { useStorageDatabase } from "./storage-database.integration.js";
 
 type Rec = Record<string, unknown>;
 
-let db: Awaited<ReturnType<typeof createTestDatabase>>;
 let sql: postgres.Sql;
 const registry = productionRegistry();
 const T1 = "2026-10-01T10:00:05.000Z";
@@ -122,18 +120,9 @@ const onDemand = (draft: Rec): Rec => ({
   freshness: { fetchedAt: T1, expiresAt: "2026-10-01T10:15:00.000Z" },
 });
 
-beforeAll(async () => {
-  db = await createTestDatabase();
+useStorageDatabase(registry, T1, (db) => {
   sql = db.sql;
-  await ensureObservationPartitions(sql, {
-    classes: retentionClasses(registry),
-    now: new Date(T1),
-  });
-}, 120_000);
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+});
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.feature, conditions.offer,

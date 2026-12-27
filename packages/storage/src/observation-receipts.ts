@@ -114,7 +114,6 @@ export async function captureContributorReceipts(
     ],
     [...new Map(receipts.map((r) => [r.id, r])).values()],
     "ON CONFLICT (id) DO NOTHING",
-    "id",
   );
   assign();
 }

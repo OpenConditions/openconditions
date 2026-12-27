@@ -8,8 +8,8 @@ import { createTestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
-import { rowOf } from "../record-rows.js";
 import { type SnapshotDrafts, type WriteContext, writeSnapshot } from "../write-records.js";
+import { expectPromotedColumns } from "./promoted-columns.js";
 
 type Rec = Record<string, unknown>;
 
@@ -145,24 +145,7 @@ describe("golden records through the tables", () => {
       const rows = await sql.unsafe(`SELECT * FROM conditions.${cls}`);
       expect(rows.length).toBe(records.filter((r) => r["class"] === cls).length);
       for (const row of rows) {
-        const expected = rowOf(cls, row["record"] as Rec);
-        for (const [column, value] of Object.entries(expected)) {
-          if (column === "geom") continue;
-          const stored = row[column];
-          const actual =
-            stored instanceof Date
-              ? stored.toISOString()
-              : column.endsWith("_price") && stored !== null
-                ? Number(stored)
-                : stored;
-          const want =
-            typeof value === "string" && /^\d{4}-\d\d-\d\dT/.test(value)
-              ? new Date(value).toISOString()
-              : column.endsWith("_price") && value !== null
-                ? Number(value)
-                : value;
-          expect(actual, `${cls} ${row["id"]} ${column}`).toEqual(want);
-        }
+        expectPromotedColumns(cls, row, { geometry: "skip", price: "number" });
       }
     }
   });

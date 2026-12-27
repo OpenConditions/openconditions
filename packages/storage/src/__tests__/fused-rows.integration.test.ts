@@ -188,34 +188,36 @@ const fusedOf = async (grade: string) =>
 
 const amountOf = (row: FusedDbRow) => (row.record["result"] as Rec)["amount"];
 
+const fullE5 = async () => (await fusedOf("e5")).find((r) => r.source_id === FUSED_SOURCE_ID)!;
+const flips = (from: string, to: string) =>
+  refreshFlippedFusions(sql, registry, { from, to, instanceId: INSTANCE });
+
+const refreshOutdated = (opts: Partial<OutdatedRefreshOptions> = {}) =>
+  refreshOutdatedFusions(sql, { registry, instanceId: INSTANCE, now: () => LATER, ...opts });
+
 /** Refreshes every fused row of the station's canonical feature. */
-const refresh = async () => {
+const refresh = async (now = LATER) => {
   const canonical = await canonicalId();
   return sql.begin((tx) =>
-    refreshFused(tx, registry, [{ featureId: canonical }], { instanceId: INSTANCE, now: LATER }),
+    refreshFused(tx, registry, [{ featureId: canonical }], { instanceId: INSTANCE, now }),
   );
 };
 
 describe("a refresh that finds nothing new", () => {
   test("writes no fused row again, however much later it runs", async () => {
     const canonical = await canonicalId();
-    const before = await sql<{ series_id: string; updated_at: Date }[]>`
+    const timestamps = () => sql<{ series_id: string; updated_at: Date }[]>`
       SELECT series_id::text AS series_id, updated_at FROM conditions.observation_latest
        WHERE source_id IN (${FUSED_SOURCE_ID}, ${FUSED_PUBLIC_SOURCE_ID})
          AND feature_id = ${canonical}
        ORDER BY series_id`;
+    const before = await timestamps();
     expect(before.length).toBeGreaterThan(0);
     for (const now of [LATER, "2026-09-22T12:10:00.000Z"]) {
-      const counts = await sql.begin((tx) =>
-        refreshFused(tx, registry, [{ featureId: canonical }], { instanceId: INSTANCE, now }),
-      );
+      const counts = await refresh(now);
       expect(counts, now).toEqual({ written: 0, unchanged: before.length, deleted: 0 });
     }
-    const after = await sql<{ series_id: string; updated_at: Date }[]>`
-      SELECT series_id::text AS series_id, updated_at FROM conditions.observation_latest
-       WHERE source_id IN (${FUSED_SOURCE_ID}, ${FUSED_PUBLIC_SOURCE_ID})
-         AND feature_id = ${canonical}
-       ORDER BY series_id`;
+    const after = await timestamps();
     expect(after).toEqual(before);
   });
 
@@ -240,10 +242,6 @@ describe("a refresh that finds nothing new", () => {
 });
 
 describe("a contributor's source going stale, or fresh again", () => {
-  const full = async () => (await fusedOf("e5")).find((r) => r.source_id === FUSED_SOURCE_ID)!;
-  const flips = (from: string, to: string) =>
-    refreshFlippedFusions(sql, registry, { from, to, instanceId: INSTANCE });
-
   test("checks continuously fresh sources without reading a day of earlier polls", async () => {
     const reader = postgres(db.url, { max: 1 });
     try {
@@ -303,14 +301,14 @@ describe("a contributor's source going stale, or fresh again", () => {
 
   test("refuses the fusion its stale winner held, and gives it back when it polls again", async () => {
     // The mirror's newer price wins while every source is fresh.
-    expect(amountOf(await full())).toBe("1.999");
+    expect(amountOf(await fullE5())).toBe("1.999");
     // The mirror's last success, at 11:40, goes stale at 11:55: nothing it
     // writes says so, yet the register's fresh price takes over.
     await sql`UPDATE conditions.source_status SET last_success_at = '2026-09-22T11:40:00Z'
       WHERE source = ${RESTRICTED}`;
     try {
       expect(await flips("2026-09-22T11:50:00Z", "2026-09-22T12:00:00Z")).toBe(1);
-      expect(amountOf(await full())).toBe((priceOf("e5")["result"] as Rec)["amount"]);
+      expect(amountOf(await fullE5())).toBe((priceOf("e5")["result"] as Rec)["amount"]);
       // Polled again at 12:20 after its 11:40 success: fresh again, it wins again.
       await sql`
         INSERT INTO conditions.source_poll_attempt
@@ -321,7 +319,7 @@ describe("a contributor's source going stale, or fresh again", () => {
         WHERE source = ${RESTRICTED}`;
       // The register and the relay, last polled at 12:05, go stale at 12:20 too.
       expect(await flips("2026-09-22T12:15:00Z", "2026-09-22T12:25:00Z")).toBe(3);
-      expect(amountOf(await full())).toBe("1.999");
+      expect(amountOf(await fullE5())).toBe("1.999");
       // Nothing flipped since: nothing is refreshed.
       expect(await flips("2026-09-22T12:25:00Z", "2026-09-22T12:30:00Z")).toBe(0);
     } finally {
@@ -334,7 +332,6 @@ describe("a contributor's source going stale, or fresh again", () => {
 
 describe("a contributor's poll that ran long", () => {
   test("counts as fresh from when it finished, for fusion and for its flips", async () => {
-    const full = async () => (await fusedOf("e5")).find((r) => r.source_id === FUSED_SOURCE_ID)!;
     // The mirror's success began at 11:30 (stale by 12:05 if dated so) and finished at 12:03.
     await sql`
       INSERT INTO conditions.source_poll_attempt
@@ -345,9 +342,7 @@ describe("a contributor's poll that ran long", () => {
       WHERE source = ${RESTRICTED}`;
     try {
       await refresh();
-      expect(amountOf(await full())).toBe("1.999");
-      const flips = (from: string, to: string) =>
-        refreshFlippedFusions(sql, registry, { from, to, instanceId: INSTANCE });
+      expect(amountOf(await fullE5())).toBe("1.999");
       // Back fresh when the 12:03 finish landed, after the 11:01 one lapsed.
       expect(await flips("2026-09-22T12:00:00Z", "2026-09-22T12:05:00Z")).toBe(1);
       // Stale fifteen minutes after that finish, not after the start.
@@ -362,8 +357,7 @@ describe("a contributor's poll that ran long", () => {
 
 describe("a series a complete poll ends", () => {
   test("leaves the fusion it won to the next contributor, and wins it back when stated again", async () => {
-    const full = async () => (await fusedOf("e5")).find((r) => r.source_id === FUSED_SOURCE_ID)!;
-    expect(amountOf(await full())).toBe("1.999");
+    expect(amountOf(await fullE5())).toBe("1.999");
     const poll = (observations: Rec[]) =>
       writeSnapshot(
         sql,
@@ -373,9 +367,9 @@ describe("a series a complete poll ends", () => {
       );
     // The mirror stops stating its E5 price.
     expect((await poll([twinE10])).observations.ended).toBe(1);
-    expect(amountOf(await full())).toBe((priceOf("e5")["result"] as Rec)["amount"]);
+    expect(amountOf(await fullE5())).toBe((priceOf("e5")["result"] as Rec)["amount"]);
     await poll([twinE5, twinE10]);
-    expect(amountOf(await full())).toBe("1.999");
+    expect(amountOf(await fullE5())).toBe("1.999");
   });
 
   test("locks the links before the fused rows, and the fused rows at once, like every write", async () => {
@@ -462,10 +456,7 @@ describe("the public fusion beside the full one", () => {
       source(RESTRICTED, false),
       source(RELAY, false),
     ]);
-    const canonical = await canonicalId();
-    const counts = await sql.begin((tx) =>
-      refreshFused(tx, registry, [{ featureId: canonical }], { instanceId: INSTANCE, now: LATER }),
-    );
+    const counts = await refresh();
     expect(counts.deleted).toBe(1);
     const e5 = await fusedOf("e5");
     expect(e5.map((r) => [r.source_id, r.fused_public])).toEqual([[FUSED_SOURCE_ID, true]]);
@@ -560,8 +551,6 @@ describe("the public fusion beside the full one", () => {
 });
 
 describe("a restricted flip at boot", () => {
-  const refreshOutdated = (opts: Partial<OutdatedRefreshOptions> = {}) =>
-    refreshOutdatedFusions(sql, { registry, instanceId: INSTANCE, now: () => LATER, ...opts });
   /** What boot does: sync the catalogue, then refresh the fusions it outdated. */
   const boot = async (sources: SourceEntry[], opts: Partial<OutdatedRefreshOptions> = {}) => {
     await syncSources(sql, sources);
@@ -757,6 +746,52 @@ describe("a restricted flip at boot", () => {
   });
 });
 
+async function writeE10Claim(canonical: string, nonce: string) {
+  const [row] = await sql<{ survivor_id: string; components: Rec[] }[]>`
+    SELECT survivor_id, components FROM conditions.feature_canonical
+     WHERE canonical_feature_id = ${canonical}`;
+  const e10Key = row!.components.find((c) =>
+    (c["members"] as Rec[]).some((m) => m["featureId"] === twin["id"] && m["key"] === "e10"),
+  )!["key"] as string;
+  const landed = landClaim(
+    registry,
+    {
+      claim: {
+        v: 1,
+        claimClass: "observation",
+        subject: { featureId: canonical, componentKey: e10Key },
+        property: "fuel.price",
+        result: { type: "money", amount: "1.879", currency: "EUR", per: "L" },
+        geometry: stationGeometry,
+        reportedAt: NOW,
+        nonce,
+      },
+      keyId: "GlQczzclqGJy6D0X9dNq8pSYKRfkCqszpEp5g3ZGlwY",
+    },
+    {
+      instanceId: INSTANCE,
+      now: LATER,
+      attribution: { provider: `OpenConditions contributors at ${INSTANCE}`, license: "CC0-1.0" },
+      resolveFeature: (featureId, componentKey) => ({
+        featureId,
+        ...(componentKey === undefined ? {} : { componentKey }),
+        location: station["location"] as never,
+      }),
+    },
+  );
+  if (!landed.ok) throw new Error(JSON.stringify(landed.issues));
+  const written = await writeRecord(
+    sql,
+    { draft: landed.draft },
+    { registry, instanceId: INSTANCE, now: LATER },
+  );
+  expect(written.status).not.toBe("rejected");
+  await sql`
+    UPDATE conditions.observation_latest SET evidence_state = 'self_reported', confidence_score = 0.5
+     WHERE crowd_record_id = ${landed.draft["id"] as string}`;
+  return row!.survivor_id;
+}
+
 /**
  * A crowd price on the grade only the mirror sells. The relay, whose
  * upstream licence is not public, survives the cluster (smallest id), so a
@@ -785,49 +820,8 @@ describe("where a crowd-won public fusion sits", () => {
 
   beforeAll(async () => {
     const canonical = await canonicalId();
-    const [row] = await sql<{ survivor_id: string; components: Rec[] }[]>`
-      SELECT survivor_id, components FROM conditions.feature_canonical
-       WHERE canonical_feature_id = ${canonical}`;
-    expect(row!.survivor_id).toBe(relay["id"]);
-    const e10Key = row!.components.find((c) =>
-      (c["members"] as Rec[]).some((m) => m["featureId"] === twin["id"] && m["key"] === "e10"),
-    )!["key"] as string;
-    const landed = landClaim(
-      registry,
-      {
-        claim: {
-          v: 1,
-          claimClass: "observation",
-          subject: { featureId: canonical, componentKey: e10Key },
-          property: "fuel.price",
-          result: { type: "money", amount: "1.879", currency: "EUR", per: "L" },
-          geometry: stationGeometry,
-          reportedAt: "2026-09-22T12:00:00.000Z",
-          nonce: "nonce-e10-price-0001",
-        },
-        keyId: "GlQczzclqGJy6D0X9dNq8pSYKRfkCqszpEp5g3ZGlwY",
-      },
-      {
-        instanceId: INSTANCE,
-        now: LATER,
-        attribution: { provider: `OpenConditions contributors at ${INSTANCE}`, license: "CC0-1.0" },
-        resolveFeature: (featureId, componentKey) => ({
-          featureId,
-          ...(componentKey === undefined ? {} : { componentKey }),
-          location: station["location"] as never,
-        }),
-      },
-    );
-    if (!landed.ok) throw new Error(JSON.stringify(landed.issues));
-    const written = await writeRecord(
-      sql,
-      { draft: landed.draft },
-      { registry, instanceId: INSTANCE, now: LATER },
-    );
-    expect(written.status).not.toBe("rejected");
-    await sql`
-      UPDATE conditions.observation_latest SET evidence_state = 'self_reported', confidence_score = 0.5
-       WHERE crowd_record_id = ${landed.draft["id"] as string}`;
+    const survivor = await writeE10Claim(canonical, "nonce-e10-price-0001");
+    expect(survivor).toBe(relay["id"]);
   }, 60_000);
 
   test("an all-public crowd fusion sits at a public member, not at the survivor", async () => {
@@ -886,8 +880,6 @@ describe("where a crowd-won public fusion sits", () => {
   });
 
   test("a member source without readings there turning restricted moves the public fusion off its geometry", async () => {
-    const refreshOutdated = () =>
-      refreshOutdatedFusions(sql, { registry, instanceId: INSTANCE, now: () => LATER });
     // The register keeps the station but prices nothing there any more.
     await sql`
       DELETE FROM conditions.observation_latest
@@ -943,6 +935,20 @@ function countFusionRows(tx: Sql) {
   });
   return { measured, fetched };
 }
+
+const measuredRefresh = async (scopes: FusedScope[], now = LATER, freshSources: string[] = []) => {
+  let fetched!: ReturnType<typeof countFusionRows>["fetched"];
+  const counts = await sql.begin(async (tx) => {
+    const observer = countFusionRows(tx);
+    fetched = observer.fetched;
+    return refreshFused(observer.measured, registry, scopes, {
+      instanceId: INSTANCE,
+      now,
+      freshSources,
+    });
+  });
+  return { counts, fetched };
+};
 
 describe("property scopes in fusion reads", () => {
   const stock = (sourceId: string, feature: Rec, componentKey = "e5") =>
@@ -1008,51 +1014,7 @@ describe("property scopes in fusion reads", () => {
     }
     const canonical = await canonicalId();
     await sql`DELETE FROM conditions.observation_latest WHERE source_id = 'crowd' AND feature_id = ${canonical}`;
-    const [held] = await sql<{ components: Rec[] }[]>`
-      SELECT components FROM conditions.feature_canonical WHERE canonical_feature_id = ${canonical}`;
-    const componentKey = held!.components.find((component) =>
-      (component["members"] as Rec[]).some(
-        (member) => member["featureId"] === twin["id"] && member["key"] === "e10",
-      ),
-    )!["key"] as string;
-    const claim = landClaim(
-      registry,
-      {
-        claim: {
-          v: 1,
-          claimClass: "observation",
-          subject: { featureId: canonical, componentKey },
-          property: "fuel.price",
-          result: { type: "money", amount: "1.879", currency: "EUR", per: "L" },
-          geometry: stationGeometry,
-          reportedAt: NOW,
-          nonce: `nonce-scope-price-${String(++crowdNonce).padStart(4, "0")}`,
-        },
-        keyId: "GlQczzclqGJy6D0X9dNq8pSYKRfkCqszpEp5g3ZGlwY",
-      },
-      {
-        instanceId: INSTANCE,
-        now: LATER,
-        attribution: { provider: `OpenConditions contributors at ${INSTANCE}`, license: "CC0-1.0" },
-        resolveFeature: (featureId, key) => ({
-          featureId,
-          componentKey: key,
-          location: station["location"] as never,
-        }),
-      },
-    );
-    if (!claim.ok) throw new Error(JSON.stringify(claim.issues));
-    expect(
-      (
-        await writeRecord(
-          sql,
-          { draft: claim.draft },
-          { registry, instanceId: INSTANCE, now: LATER },
-        )
-      ).status,
-    ).not.toBe("rejected");
-    await sql`UPDATE conditions.observation_latest SET evidence_state = 'self_reported', confidence_score = 0.5
-      WHERE crowd_record_id = ${claim.draft["id"] as string}`;
+    await writeE10Claim(canonical, `nonce-scope-price-${String(++crowdNonce).padStart(4, "0")}`);
     await refresh();
   }, 60_000);
 
@@ -1067,23 +1029,6 @@ describe("property scopes in fusion reads", () => {
       FROM conditions.observation_latest
      WHERE source_id IN (${FUSED_SOURCE_ID}, ${FUSED_PUBLIC_SOURCE_ID}) AND feature_id = ANY(${ids}::text[])
      ORDER BY feature_id, source_id, subject_key, property, qualifier_key`;
-  const measuredRefresh = async (
-    scopes: FusedScope[],
-    now = LATER,
-    freshSources: string[] = [],
-  ) => {
-    let fetched!: ReturnType<typeof countFusionRows>["fetched"];
-    const counts = await sql.begin(async (tx) => {
-      const observer = countFusionRows(tx);
-      fetched = observer.fetched;
-      return refreshFused(observer.measured, registry, scopes, {
-        instanceId: INSTANCE,
-        now,
-        freshSources,
-      });
-    });
-    return { counts, fetched };
-  };
   const expectedRows = async (canonical: string, property: string) => {
     const [row] = await sql<{ candidates: number; existing: number }[]>`
       SELECT
@@ -1302,25 +1247,12 @@ describe("a refresh of a whole register", () => {
        WHERE source_id IN (${FUSED_SOURCE_ID}, ${FUSED_PUBLIC_SOURCE_ID})
          AND feature_id = ANY(${canonical}::text[])
        ORDER BY feature_id, source_id`;
-    const refreshAll = () => {
-      let fetched!: ReturnType<typeof countFusionRows>["fetched"];
-      return sql
-        .begin(async (tx) => {
-          const observer = countFusionRows(tx);
-          fetched = observer.fetched;
-          return refreshFused(
-            observer.measured,
-            registry,
-            canonical.map((featureId) => ({ featureId })),
-            { instanceId: INSTANCE, now: LATER },
-          );
-        })
-        .then((counts) => ({ counts, fetched }));
-    };
     const before = await fused();
     expect(before).toHaveLength(stations.length);
 
-    const { counts, fetched } = await refreshAll();
+    const { counts, fetched } = await measuredRefresh(
+      canonical.map((featureId) => ({ featureId })),
+    );
     expect(counts.written + counts.unchanged).toBe(stations.length);
     expect(counts.deleted).toBe(0);
     expect(fetched).toEqual({

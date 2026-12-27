@@ -1,8 +1,6 @@
-import { setTimeout as sleep } from "node:timers/promises";
 import type postgres from "postgres";
 import { INSTANCE_ID_VARIABLE } from "./instance.js";
-
-const DEFAULT_POLL_MS = 2_000;
+import { type WaitForSealOptions, waitForSeal } from "./wait-for-seal.js";
 
 /** This service's instance id is not the one the ingest service sealed. */
 export class InstanceIdMismatchError extends Error {
@@ -45,13 +43,7 @@ export async function sealInstanceId(sql: postgres.Sql, instanceId: string): Pro
   }
 }
 
-export interface WaitForInstanceIdOptions {
-  /** How long to wait for the ingest service to write the row. */
-  timeoutMs: number;
-  pollMs?: number;
-  /** Called once when the row is not there yet. */
-  onWait?: () => void;
-}
+export interface WaitForInstanceIdOptions extends WaitForSealOptions {}
 
 /**
  * The start of a service that does not migrate, after
@@ -65,22 +57,10 @@ export async function waitForInstanceId(
   instanceId: string,
   options: WaitForInstanceIdOptions,
 ): Promise<void> {
-  const pollMs = options.pollMs ?? DEFAULT_POLL_MS;
-  const deadline = Date.now() + options.timeoutMs;
-  let told = false;
-  for (;;) {
-    if ((await verifyInstanceId(sql, instanceId)) === "match") return;
-    const left = deadline - Date.now();
-    if (left <= 0) {
-      throw new Error(
-        `the ingest service did not seal conditions.instance_identity within ${options.timeoutMs} ms: ` +
-          `start the ingest service with ${INSTANCE_ID_VARIABLE} first`,
-      );
-    }
-    if (!told) {
-      options.onWait?.();
-      told = true;
-    }
-    await sleep(Math.min(pollMs, left));
-  }
+  return waitForSeal(
+    () => verifyInstanceId(sql, instanceId),
+    "instance_identity",
+    INSTANCE_ID_VARIABLE,
+    options,
+  );
 }

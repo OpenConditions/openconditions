@@ -38,7 +38,6 @@ export async function journalSourceLiveness(tx: Sql, sourceId: string): Promise<
          SELECT 1 FROM conditions.federation_outbox o
           WHERE o.record_class = 'observation' AND o.record_id = s.id
             AND o.operation = 'liveness'
-            AND o.created_at > now() - make_interval(secs => ${SOURCE_LIVENESS_INTERVAL_SEC}))
-    RETURNING seq`;
-  return rows.length > 0;
+            AND o.created_at > now() - make_interval(secs => ${SOURCE_LIVENESS_INTERVAL_SEC}))`;
+  return rows.count > 0;
 }

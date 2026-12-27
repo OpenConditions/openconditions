@@ -271,8 +271,7 @@ export function encodeResult(result: Rec, spec: PropertyEntry["result"]): Result
     out.value_json = result;
     return out;
   }
-  const { type: _type, ...rest } = result;
-  const residue: Rec = { ...rest };
+  const { type: _type, ...residue } = result;
   switch (type) {
     case "quantity":
       out.value_num = result["value"] as number;

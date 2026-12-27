@@ -1,32 +1,21 @@
 import { sealRecord } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
-import { createTestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { beforeEach, describe, expect, it } from "vitest";
 import { writeRecord } from "../write-record.js";
 import { writeSnapshot } from "../write-records.js";
 import { FETCHED_AT, observationDraft, situationDraft } from "./drafts.js";
+import { useStorageDatabase } from "./storage-database.integration.js";
 
-let db: Awaited<ReturnType<typeof createTestDatabase>>;
 let sql: postgres.Sql;
 const registry = productionRegistry();
 const T1 = "2026-10-01T10:00:05.000Z";
 const T2 = "2026-10-01T10:05:05.000Z";
 const ctx = (now: string) => ({ registry, instanceId: "test.local", now });
 
-beforeAll(async () => {
-  db = await createTestDatabase();
+useStorageDatabase(registry, T1, (db) => {
   sql = db.sql;
-  await ensureObservationPartitions(sql, {
-    classes: retentionClasses(registry),
-    now: new Date(T1),
-  });
-}, 120_000);
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+});
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.observation_latest CASCADE`;
@@ -100,16 +89,18 @@ describe("writeRecord with a draft", () => {
 });
 
 describe("writeRecord with a stored record", () => {
+  function belgianDraft() {
+    const draft = situationDraft("p1");
+    return {
+      ...draft,
+      id: "oc:situation:be-flanders-events:p1",
+      provenance: { ...(draft["provenance"] as object), sourceId: "be-flanders-events" },
+    };
+  }
+
   /** A peer's record, sealed by that peer at the given revision. */
   function peerRecord(revision: number, over: Record<string, unknown> = {}) {
-    const draft = situationDraft("p1", {
-      id: "oc:situation:be-flanders-events:p1",
-      provenance: {
-        ...(situationDraft("p1")["provenance"] as object),
-        sourceId: "be-flanders-events",
-        recordId: "p1",
-      },
-    });
+    const draft = belgianDraft();
     const sealed = sealRecord(registry, draft, {
       instanceId: "peer.example",
       revision,
@@ -173,14 +164,7 @@ describe("writeRecord with a stored record", () => {
   });
 
   it("never lets a peer's record replace one another instance wrote under the same id", async () => {
-    const own = situationDraft("p1", {
-      id: "oc:situation:be-flanders-events:p1",
-      provenance: {
-        ...(situationDraft("p1")["provenance"] as object),
-        sourceId: "be-flanders-events",
-        recordId: "p1",
-      },
-    });
+    const own = belgianDraft();
     await writeRecord(sql, { draft: own }, ctx(T1));
     expect(await writeRecord(sql, { stored: peerRecord(5) }, ctx(T2))).toEqual({
       status: "foreign",
@@ -193,14 +177,7 @@ describe("writeRecord with a stored record", () => {
   });
 
   it("lets this instance's own poll take over a peer's copy of the same content", async () => {
-    const own = situationDraft("p1", {
-      id: "oc:situation:be-flanders-events:p1",
-      provenance: {
-        ...(situationDraft("p1")["provenance"] as object),
-        sourceId: "be-flanders-events",
-        recordId: "p1",
-      },
-    });
+    const own = belgianDraft();
     await writeRecord(sql, { stored: peerRecord(3) }, ctx(T1));
     const summary = await writeSnapshot(
       sql,
@@ -271,14 +248,7 @@ describe("writeRecord with a stored record", () => {
   });
 
   it("still never writes as stated over another instance's record or a decided tombstone", async () => {
-    const own = situationDraft("p1", {
-      id: "oc:situation:be-flanders-events:p1",
-      provenance: {
-        ...(situationDraft("p1")["provenance"] as object),
-        sourceId: "be-flanders-events",
-        recordId: "p1",
-      },
-    });
+    const own = belgianDraft();
     await writeRecord(sql, { draft: own }, ctx(T1));
     expect(
       await writeRecord(sql, { stored: peerRecord(1), asStated: true }, ctx(T2)),
@@ -294,14 +264,7 @@ describe("writeRecord with a stored record", () => {
   });
 
   it("lets a draft written here take over a peer's copy of the same content", async () => {
-    const own = situationDraft("p1", {
-      id: "oc:situation:be-flanders-events:p1",
-      provenance: {
-        ...(situationDraft("p1")["provenance"] as object),
-        sourceId: "be-flanders-events",
-        recordId: "p1",
-      },
-    });
+    const own = belgianDraft();
     await writeRecord(sql, { stored: peerRecord(3) }, ctx(T1));
     expect(await writeRecord(sql, { draft: own }, ctx(T2))).toMatchObject({
       status: "updated",
