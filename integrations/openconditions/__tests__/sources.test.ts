@@ -429,6 +429,14 @@ describe("toDataSource", () => {
     });
   });
 
+  test("only defaults display to permitted when a legacy source omits the field", () => {
+    const rights = { ...ocSource().rights, commercialUse: true };
+    expect(dataSource(ocSource({ rights })).commercialUse).toBe("yes");
+    expect(dataSource(ocSource({ rights: { ...rights, display: null } })).commercialUse).toBe(
+      "unknown",
+    );
+  });
+
   test("an unclear display makes an otherwise commercial source grey area", () => {
     const source = ocSource({
       permissions: {
@@ -442,25 +450,40 @@ describe("toDataSource", () => {
     expect(toDataSource(source)?.commercialUse).toBe("unknown");
   });
 
-  test("lists no source whose display OpenConditions denies, in either scope", async () => {
-    const hidden = ocSource({
-      id: "de-hidden-fuel",
-      restricted: false,
-      permissions: {
-        display: "no",
-        redistribute: "no",
-        derive: "no",
-        retain: "no",
-        commercial: "no",
-      },
-    });
-    const http = fakeHttpClient(() => listOf(NDW, hidden));
-    const ctx = createMockIntegrationContext({ id: "openconditions", http });
-    const sync = startSourceSync(ctx, connectedClient(SERVICE, OPERATOR_TOKEN, http));
-    await sync.first;
-    sync.stop();
-    expect(ctx.registered.dataSourceLists[0]?.map((d) => d.sourceId)).toEqual(["nl-ndw-events"]);
-  });
+  test.each([
+    { scope: "operator", list: listOf, token: OPERATOR_TOKEN },
+    { scope: "public", list: publicListOf, token: null },
+  ])(
+    "excludes unrestricted sources denied display in $scope scope and logs the reason",
+    async ({ list, token }) => {
+      const hidden = ocSource({
+        id: "de-hidden-fuel",
+        restricted: false,
+        permissions: {
+          display: "no",
+          redistribute: "no",
+          derive: "no",
+          retain: "no",
+          commercial: "no",
+        },
+      });
+      const http = fakeHttpClient(() => list(NDW, hidden));
+      const debug = vi.fn();
+      const ctx = createMockIntegrationContext({
+        id: "openconditions",
+        http,
+        log: { debug, info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      });
+      const sync = startSourceSync(ctx, connectedClient(SERVICE, token, http));
+      await sync.first;
+      sync.stop();
+      expect(ctx.registered.dataSourceLists[0]?.map((d) => d.sourceId)).toEqual(["nl-ndw-events"]);
+      expect(debug).toHaveBeenCalledWith(expect.stringMatching(/de-hidden-fuel.*display/i));
+      expect(debug).not.toHaveBeenCalledWith(
+        expect.stringMatching(/de-hidden-fuel.*(restricted|token)/i),
+      );
+    },
+  );
 });
 
 describe("startSourceSync", () => {

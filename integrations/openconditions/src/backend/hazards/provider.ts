@@ -6,7 +6,7 @@ import type {
   HazardsProvider,
 } from "@openmapx/integration-sdk/hazards";
 import type { OpenConditionsClient, OpenConditionsParams } from "../client.js";
-import { createCursorGuard } from "../features/read.js";
+import { createCursorGuard, MAX_AREA_PAGES } from "../features/read.js";
 import { type Rec, rec, str } from "../features/record.js";
 import type { LiveSources } from "../sources.js";
 import {
@@ -91,6 +91,7 @@ export function createHazardsProvider(
     const records: Rec[] = [];
     const repeated = createCursorGuard();
     let cursor: string | null = null;
+    let pages = 0;
     do {
       const page: Page = await client.get<Page>(
         path,
@@ -108,8 +109,14 @@ export function createHazardsProvider(
       if (cursor !== null && repeated(cursor, page.records.length)) {
         throw new Error(`Malformed ${path} page: repeated cursor`);
       }
-      records.push(...page.records.map(rec));
-    } while (cursor !== null && records.length < max);
+      const remaining = max - records.length;
+      for (const record of page.records) {
+        if (records.length >= max) break;
+        records.push(rec(record));
+      }
+      if (page.records.length > remaining) return { records, partArea: true };
+      pages++;
+    } while (cursor !== null && records.length < max && pages < MAX_AREA_PAGES);
     return { records, partArea: cursor !== null };
   }
 

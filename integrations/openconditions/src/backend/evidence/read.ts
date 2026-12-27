@@ -44,7 +44,7 @@ export type RawOperationalStatus = {
   collectedAt?: unknown;
   instanceId?: unknown;
   graph?: RawGraphStatus;
-  feeds?: RawFeedStatus[];
+  feeds: RawFeedStatus[];
 };
 
 /** One `GET /coverage` row, as far as the place evidence reads it. */
@@ -164,9 +164,7 @@ export function operationalEvidenceOf(
 ): OperationalEvidence {
   const collectedAt = stringOrNull(raw.collectedAt) ?? new Date().toISOString();
   const graph = graphOf(raw.graph);
-  const ofDomain = (Array.isArray(raw.feeds) ? raw.feeds : []).filter(
-    (feed) => feed.domain === domain && feed.state !== "disabled",
-  );
+  const ofDomain = raw.feeds.filter((feed) => feed.domain === domain && feed.state !== "disabled");
   const feeds = ofDomain.slice(0, MAX_OPERATIONAL_FEEDS).flatMap((feed) => {
     const sourceId = stringOrNull(feed.id);
     if (!sourceId) return [];
@@ -242,7 +240,7 @@ function coverageRowsOf(answer: unknown): CoverageRow[] {
 }
 
 /** A `/feeds/status` answer with its feed list; throws on one without. */
-function statusOf(answer: unknown): RawOperationalStatus {
+export function statusOf(answer: unknown): RawOperationalStatus {
   if (!isRecord(answer) || !Array.isArray(answer.feeds)) {
     throw new Error("Malformed /feeds/status answer");
   }

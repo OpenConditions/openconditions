@@ -386,6 +386,19 @@ describe("charging-sites-openconditions", () => {
     expect(mapped(closed)).toMatchObject({ closed: false, planned: true });
   });
 
+  test("drops malformed and negative prices but preserves explicit zero prices", () => {
+    const answer = body();
+    const offer = nth(offersOf(answer, SITE_ID), 0);
+    const amounts = [null, false, "", " ", [], "0x1", "1e2", "-1", 0, "0.00", 1.25];
+    offer.elements = [
+      {
+        components: amounts.map((amount) => ({ type: "flat", price: { amount, currency: "EUR" } })),
+      },
+    ];
+    const mappedTariff = mappedSite(answer).tariffs.find((t) => t.id === TARIFF);
+    expect(mappedTariff?.elements[0]?.components.map((c) => c.price)).toEqual([0, 0, 1.25]);
+  });
+
   test("crowd reports retain the expanded observation capture", () => {
     const answer = body();
     nth(latestOf(answer, SITE_ID), 0).contributors = [MOBIDATA, "crowd"];
@@ -405,7 +418,14 @@ describe("charging-sites-openconditions", () => {
   test("a crowd reading is left out while /sources states no crowd credit", () => {
     const answer = body();
     nth(latestOf(answer, SITE_ID), 0).contributors = [MOBIDATA, "crowd"];
+    nth(latestOf(answer, SITE_ID), 0).provenance = CROWD_PROVENANCE;
+    const allowed = mappedSite(answer);
+    expect(allowed.attributions).toContainEqual(CROWD_READING_CREDIT);
     const site = mappedSite(answer, (sourceId) => sourceId === "crowd");
+    expect(allowed.evses.find((e) => e.key === "EVSE-1")?.status).toBe("available");
+    const evse = site.evses.find((e) => e.key === "EVSE-1");
+    assert.isDefined(evse);
+    expect(evse.status).toBeUndefined();
     expect(site.attributions.map((a) => a.sourceId)).not.toContain("crowd");
   });
 

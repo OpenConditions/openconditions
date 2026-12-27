@@ -385,7 +385,7 @@ describe("site coverage evidence from OpenConditions", () => {
         },
         // Another domain's readings under a property of the same stem count for none.
         {
-          country: "FI",
+          country: "SE",
           subdivision: null,
           class: "observation",
           kind: "observation",

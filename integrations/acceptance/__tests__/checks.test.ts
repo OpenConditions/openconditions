@@ -336,6 +336,26 @@ describe("runChecks", () => {
     expect(instance.posted).toHaveLength(2);
   });
 
+  it.each(["lost reply", "relay error"])(
+    "does not resend an accepted report after a %s",
+    async (failure) => {
+      const instance = fakeInstance();
+      const post = instance.post;
+      instance.post = async (path, body) => {
+        const result = await post(path, body);
+        if (!path.endsWith("/reports")) return result;
+        if (failure === "lost reply") throw new Error("reply lost");
+        return { status: 502, body: {} };
+      };
+      expect((await runChecks(instance, "install")).find((r) => r.id === 6)).toMatchObject({
+        ok: false,
+        detail: failure === "lost reply" ? "reply lost" : "report answered 502",
+      });
+      expect(instance.posted).toHaveLength(2);
+      expect(instance.sleeps).toBe(0);
+    },
+  );
+
   it("rejects a retained crowd feature and a matching feed id on reinstall", async () => {
     expect((await resultOf(6, { staleCrowdReads: Infinity }, "reinstall"))?.ok).toBe(false);
   });
@@ -368,10 +388,106 @@ describe("runChecks", () => {
   });
 
   it("expects the integrations and the tile to be gone after removal", async () => {
-    expect((await runChecks(fakeInstance({ removed: true }), "removed")).every((r) => r.ok)).toBe(
-      true,
-    );
-    expect((await runChecks(fakeInstance(), "removed")).some((r) => !r.ok)).toBe(true);
+    expect(await runChecks(fakeInstance({ removed: true }), "removed")).toMatchObject([
+      { id: 1, ok: true },
+      { id: 7, ok: true },
+    ]);
+    expect(await runChecks(fakeInstance({ tileStatus: 502 }), "removed")).toMatchObject([
+      { id: 1, ok: false, detail: expect.stringContaining("still listed") },
+      { id: 7, ok: true },
+    ]);
+  });
+
+  it.each([
+    "broken JSON",
+    {},
+    { integrations: {} },
+    { integrations: [{ id: "other" }, null] },
+    { integrations: [{ id: " " }] },
+    { integrations: [{ id: "bad id" }] },
+    { integrations: [{ id: "a".repeat(49) }] },
+    { integrations: [{ id: 7 }] },
+  ])("requires a readable list to prove removal (%j)", async (body) => {
+    const instance = fakeInstance({ removed: true });
+    instance.get = async () => ({ status: 200, body });
+    expect(await runChecks(instance, "removed")).toMatchObject([
+      { id: 1, ok: false },
+      { id: 7, ok: true },
+    ]);
+  });
+
+  it("accepts an explicitly empty list after removal", async () => {
+    const instance = fakeInstance({ removed: true });
+    instance.get = async () => ({ status: 200, body: { integrations: [] } });
+    expect(await runChecks(instance, "removed")).toMatchObject([
+      { id: 1, ok: true },
+      { id: 7, ok: true },
+    ]);
+  });
+
+  it.each([
+    "broken JSON",
+    {},
+    { jobs: {} },
+    { jobs: [null] },
+    { jobs: [{}] },
+    ...[{ id: " " }, { createdAt: "invalid" }, { status: null }].map((invalid) => ({
+      jobs: [
+        {
+          source: "data-manager",
+          type: "traffic-live",
+          id: "job-0",
+          createdAt: new Date(START).toISOString(),
+          status: "succeeded",
+          ...invalid,
+        },
+      ],
+    })),
+  ])("rejects an unreadable baseline even if an old success appears later (%j)", async (body) => {
+    const instance = fakeInstance({ trafficJobs: [{ fromRead: 1 }] });
+    const read = instance.adminGet;
+    let reads = 0;
+    instance.adminGet = async (path) =>
+      path.startsWith("/api/admin/jobs") && ++reads === 1 ? { status: 200, body } : read(path);
+    expect((await runChecks(instance, "install")).find((r) => r.id === 8)).toMatchObject({
+      ok: false,
+    });
+    expect(reads).toBe(1);
+    expect(instance.sleeps).toBe(0);
+  });
+
+  it("does not wait on a failed jobs baseline", async () => {
+    const instance = fakeInstance();
+    const read = instance.adminGet;
+    instance.adminGet = async (path) => {
+      if (path.startsWith("/api/admin/jobs")) throw new Error("offline");
+      return read(path);
+    };
+    expect((await runChecks(instance, "install")).find((r) => r.id === 8)).toMatchObject({
+      ok: false,
+      detail: expect.stringContaining("offline"),
+    });
+    expect(instance.sleeps).toBe(0);
+  });
+
+  it("retries a transient jobs failure after the baseline", async () => {
+    const instance = fakeInstance();
+    const read = instance.adminGet;
+    let reads = 0;
+    instance.adminGet = async (path) =>
+      path.startsWith("/api/admin/jobs") && ++reads === 2 ? { status: 503, body: {} } : read(path);
+    expect((await runChecks(instance, "install")).find((r) => r.id === 8)).toMatchObject({
+      ok: true,
+    });
+    expect(reads).toBe(3);
+  });
+
+  it("excludes every baseline job tied at the newest time but accepts a new id at that time", async () => {
+    const trafficJobs = [{ fromRead: 1, status: "failed" }, { fromRead: 1 }];
+    expect(await resultOf(8, { trafficJobs }, "reinstall")).toMatchObject({ ok: false });
+    expect(await resultOf(8, { trafficJobs: [...trafficJobs, {}] }, "reinstall")).toMatchObject({
+      ok: true,
+    });
   });
 
   it("fails when data-manager never ran live traffic", async () => {

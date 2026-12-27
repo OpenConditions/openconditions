@@ -42,6 +42,9 @@ export interface FeaturePageQuery {
  */
 const RECORDS_PER_ITEM = 4;
 
+/** Filtered pages may advance without records. Bound requests even then, allowing long gaps. */
+export const MAX_AREA_PAGES = 256;
+
 interface WirePage {
   records?: unknown;
   latest?: Record<string, LatestReading[]>;
@@ -127,6 +130,7 @@ export async function* readFeaturePages(
 ): AsyncIterable<FeaturePage> {
   const repeated = createCursorGuard();
   let read = 0;
+  let pages = 0;
   let cursor: string | null = null;
   do {
     let page: WirePage;
@@ -160,15 +164,19 @@ export async function* readFeaturePages(
     const records = all.slice(0, q.max - read);
     read += records.length;
     // Stopping at the cap with more to read leaves part of the area out, as incomplete coverage does.
-    const stopped = records.length < all.length || (read >= q.max && cursor !== null);
+    pages++;
+    const stopped =
+      records.length < all.length ||
+      (cursor !== null && (read >= q.max || pages >= MAX_AREA_PAGES));
     yield {
       records,
       latest: byId(page.latest),
       offers: byId(page.offers),
       partial: partialCoverage(page.coverage) || stopped,
-      more: cursor !== null && read < q.max,
+      more: cursor !== null && !stopped,
     };
-  } while (cursor !== null && read < q.max);
+    if (stopped) return;
+  } while (cursor !== null);
 }
 
 /**

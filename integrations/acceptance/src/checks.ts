@@ -92,8 +92,8 @@ type Outcome = { ok: true; detail?: string } | { ok: false; detail: string };
 interface Check {
   id: number;
   name: string;
-  /** False when another attempt would read the same input, so waiting cannot help. */
-  retry?: false;
+  /** False when retrying cannot help or risks repeating a write. */
+  retry?: boolean;
   run(): Promise<Outcome>;
 }
 
@@ -137,10 +137,22 @@ const boxQuery = (box: Box) =>
   `west=${box.west}&south=${box.south}&east=${box.east}&north=${box.north}`;
 const eventsPath = (box: Box) => `/api/integrations/road-conditions/events?bbox=${bboxParam(box)}`;
 
+function identifier(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.trim() === value;
+}
+
 async function listedIntegrations(instance: Instance): Promise<Record<string, unknown>[] | string> {
   const res = await instance.get("/api/integrations");
   if (res.status !== 200) return `/api/integrations answered ${res.status}`;
-  return records(record(res.body)?.integrations);
+  const entries = record(res.body)?.integrations;
+  if (!Array.isArray(entries)) return "/api/integrations returned an invalid integration list";
+  for (const entry of entries) {
+    // Match OpenMapX component ids without bundling the SDK into this standalone check.
+    const id = record(entry)?.id;
+    if (typeof id !== "string" || id.length > 48 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id))
+      return "/api/integrations returned an invalid integration id";
+  }
+  return entries;
 }
 
 function integrationsInstalled(instance: Instance): Check {
@@ -303,6 +315,9 @@ function crowdReportServed(instance: Instance, phase: "install" | "reinstall"): 
   return {
     id: 6,
     name: "crowd report served",
+    get retry() {
+      return reportId !== null;
+    },
     async run() {
       const keys = await instance.get("/api/integrations/crowd-reports/issuer-keys");
       if (keys.status !== 200) return fail(`issuer keys answered ${keys.status}`);
@@ -316,6 +331,9 @@ function crowdReportServed(instance: Instance, phase: "install" | "reinstall"): 
         const reportingGrant = record(enrolment.body)?.reportingGrant;
         if (reportingGrant == null) return fail("enrolment returned no reporting grant");
         const report = await signReport(crowdClaim(point), key);
+        // Once dispatched the report may have landed, even if the relay failed
+        // or we lost the reply. Only a known id permits further polling.
+        reportId = null;
         const sent = await instance.post("/api/integrations/crowd-reports/reports", {
           report,
           reportingGrant,
@@ -353,7 +371,7 @@ const JOBS_PATH = "/api/admin/jobs?limit=200";
 
 interface TrafficJob {
   id: string;
-  status: unknown;
+  status: string;
   /** The server's timestamp, in milliseconds. */
   createdAt: number;
 }
@@ -362,16 +380,18 @@ interface TrafficJob {
 async function trafficLiveJobs(instance: Instance): Promise<TrafficJob[] | string> {
   const res = await instance.adminGet(JOBS_PATH);
   if (res.status !== 200) return `/api/admin/jobs answered ${res.status}`;
+  const entries = record(res.body)?.jobs;
+  if (!Array.isArray(entries)) return "/api/admin/jobs returned an invalid jobs list";
   const jobs: TrafficJob[] = [];
-  for (const job of records(record(res.body)?.jobs)) {
+  for (const entry of entries) {
+    const job = record(entry);
+    if (!job || !identifier(job.source) || !identifier(job.type))
+      return "/api/admin/jobs returned an invalid job";
+    if (job.source !== "data-manager" || job.type !== "traffic-live") continue;
     const createdAt = typeof job.createdAt === "string" ? Date.parse(job.createdAt) : Number.NaN;
-    if (
-      job.source === "data-manager" &&
-      job.type === "traffic-live" &&
-      typeof job.id === "string" &&
-      Number.isFinite(createdAt)
-    )
-      jobs.push({ id: job.id, status: job.status, createdAt });
+    if (!identifier(job.id) || !identifier(job.status) || !Number.isFinite(createdAt))
+      return "/api/admin/jobs returned an invalid traffic-live job";
+    jobs.push({ id: job.id, status: job.status, createdAt });
   }
   return jobs.sort((a, b) => b.createdAt - a.createdAt);
 }
@@ -383,18 +403,20 @@ async function trafficLiveJobs(instance: Instance): Promise<TrafficJob[] | strin
  * wired now, not before a reinstall. Jobs are compared with each other by the
  * server's own timestamps, never with the runner's clock.
  */
-function liveTrafficRan(instance: Instance, baseline: TrafficJob | null | string): Check {
+function liveTrafficRan(instance: Instance, baseline: TrafficJob[] | string): Check {
+  const prior = typeof baseline === "string" ? [] : baseline;
+  const seen = new Set(prior.map((job) => job.id));
+  const newest = prior[0]?.createdAt ?? Number.NEGATIVE_INFINITY;
   return {
     id: 8,
     name: "live traffic ran",
+    retry: typeof baseline !== "string",
     async run() {
       if (typeof baseline === "string") return fail(`at the start of the run, ${baseline}`);
       const jobs = await trafficLiveJobs(instance);
       if (typeof jobs === "string") return fail(jobs);
       const ran = jobs.some(
-        (job) =>
-          job.status === "succeeded" &&
-          (baseline === null || (job.id !== baseline.id && job.createdAt >= baseline.createdAt)),
+        (job) => job.status === "succeeded" && !seen.has(job.id) && job.createdAt >= newest,
       );
       return ran
         ? pass
@@ -608,10 +630,9 @@ export async function runChecks(instance: Instance, phase: Phase): Promise<Check
   // A sign can expire while checks 1–3 retry. Start observing sites immediately.
   const sites = run(siteDomainsServed(instance));
   // Read before any check waits, so every later traffic-live cycle counts.
-  let baseline: TrafficJob | null | string;
+  let baseline: TrafficJob[] | string;
   try {
-    const jobs = await trafficLiveJobs(instance);
-    baseline = typeof jobs === "string" ? jobs : (jobs[0] ?? null);
+    baseline = await trafficLiveJobs(instance);
   } catch (error) {
     baseline = `the jobs could not be read: ${error instanceof Error ? error.message : String(error)}`;
   }

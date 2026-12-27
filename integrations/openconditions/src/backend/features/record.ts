@@ -46,6 +46,8 @@ export interface LatestReading {
 }
 
 const FUSED = new Set(["@fused", "@fused-public"]);
+// The model's source identity admits feed and instance namespaces, never nested fusions.
+const CONTRIBUTOR_ID = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
 
 /**
  * The contributor id OpenConditions gives its own crowd reports. They are no
@@ -60,6 +62,15 @@ export function rec(value: unknown): Rec {
 
 export function str(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+/** DecimalString on the wire, also accepting finite numeric amounts for compatibility. */
+export function moneyAmount(value: unknown): number | undefined {
+  const amount = rec(value).amount;
+  if (typeof amount === "number") return Number.isFinite(amount) ? amount : undefined;
+  if (typeof amount !== "string" || !/^-?\d+(?:\.\d+)?$/.test(amount)) return undefined;
+  const parsed = Number(amount);
+  return Number.isFinite(parsed) ? parsed : undefined;
 }
 
 export function list(value: unknown): Rec[] {
@@ -131,7 +142,7 @@ export function memberIdsOf(record: Rec): string[] {
  * Some feeds build the feature id from the record id with every character
  * outside `[A-Za-z0-9._:-]` replaced by `_` (an OSM camera's `node/701` is
  * `node_701`), others keep it as is. The survivor's id is whichever of the
- * two forms is actually a member, the record id as is first.
+ * forms is actually a member, the record id as is first. CBSA uses an office slug.
  */
 export function itemIdOf(record: Rec): string | undefined {
   const provenance = rec(record.provenance);
@@ -140,6 +151,17 @@ export function itemIdOf(record: Rec): string | undefined {
   if (sourceId && recordId) {
     const members = memberIdsOf(record);
     const forms = [recordId, recordId.replace(/[^A-Za-z0-9._:-]/g, "_")];
+    if (provenance.sourceFormat === "cbsa-bwt") {
+      // Match packages/border's CBSA local id, but only when the exact member exists.
+      forms.push(
+        recordId
+          .normalize("NFKD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, ""),
+      );
+    }
     const survivor = forms
       .map((form) => `oc:feature:${sourceId}:${form}`)
       .find((id) => members.includes(id));
@@ -150,7 +172,12 @@ export function itemIdOf(record: Rec): string | undefined {
 
 /** The sources behind a reading: its own, or every contributor of a fused one. */
 export function readingSources(reading: LatestReading): string[] {
-  return FUSED.has(reading.source) ? (reading.contributors ?? []) : [reading.source];
+  if (!FUSED.has(reading.source)) return [reading.source];
+  const ids = reading.contributors;
+  return Array.isArray(ids) &&
+    ids.every((id) => typeof id === "string" && id.length <= 1000 && CONTRIBUTOR_ID.test(id))
+    ? ids
+    : [];
 }
 
 /** The feeds behind a reading, which must be listed and not excluded; crowd reports are none. */
@@ -231,7 +258,10 @@ export function allowedReadings(
   latest: readonly LatestReading[],
   excluded: (sourceId: string) => boolean,
 ): LatestReading[] {
-  return latest.filter((r) => !readingSources(r).some(excluded));
+  return latest.filter((reading) => {
+    const ids = readingSources(reading);
+    return ids.length > 0 && !ids.some(excluded);
+  });
 }
 
 /** What a credit reads from the live data sources. */

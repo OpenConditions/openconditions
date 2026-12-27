@@ -1,4 +1,4 @@
-import type { IncidentAlert } from "@openmapx/web-sdk";
+import type { IncidentAlert, WebSdk } from "@openmapx/web-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CrowdApproachPrompt } from "../src/web/CrowdApproachPrompt.js";
 import { cleanup, createQueryWrapper, render, screen, userEvent } from "./support/render.js";
@@ -29,8 +29,10 @@ function crowdIncident(id: string, alongMeters: number): IncidentAlert {
 function renderPrompt(
   incidents: IncidentAlert[],
   { navigating = true, alongMeters = 0, speedMps = 0 } = {},
+  selectActiveAlert?: WebSdk["selectActiveAlert"],
 ) {
   installWebSdkHost({
+    ...(selectActiveAlert ? { selectActiveAlert } : {}),
     useNavigationActive: () => navigating,
     useNavigationProgress: () => (navigating ? { alongMeters, speedMps } : null),
     useNavIncidents: () => ({ incidents }),
@@ -67,7 +69,15 @@ describe("CrowdApproachPrompt", () => {
     expect(container).not.toBeEmptyDOMElement();
   });
 
-  it("renders nothing when no crowd-sourced report is within range", () => {
+  it("passes progress and speed to the SDK and respects its out-of-range decision", () => {
+    const far = crowdIncident("far", 4000);
+    const select = vi.fn(() => null);
+    const { container } = renderPrompt([far], { alongMeters: 1200, speedMps: 23 }, select);
+    expect(select).toHaveBeenCalledWith([far], 1200, 23, []);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("renders nothing without incidents", () => {
     const { container } = renderPrompt([]);
     expect(container).toBeEmptyDOMElement();
   });

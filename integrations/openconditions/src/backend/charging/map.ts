@@ -19,6 +19,7 @@ import {
   keyPrefixesOf,
   type LatestReading,
   list,
+  moneyAmount,
   NO_SOURCES,
   newestReading,
   osmOpeningHoursOf,
@@ -79,8 +80,8 @@ function number(value: unknown): number | undefined {
 
 /** A money amount, which OpenConditions writes as a decimal string. */
 function amountOf(money: unknown): number | undefined {
-  const amount = Number(rec(money)["amount"]);
-  return Number.isFinite(amount) && amount >= 0 ? amount : undefined;
+  const amount = moneyAmount(money);
+  return amount !== undefined && amount >= 0 ? amount : undefined;
 }
 
 function secondsOf(quantity: unknown): number | undefined {

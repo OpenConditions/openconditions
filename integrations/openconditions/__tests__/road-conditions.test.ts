@@ -203,7 +203,7 @@ describe("road-conditions provider and the live source list", () => {
     expect(JSON.stringify(event.contributors)).not.toContain("Required publisher notice");
   });
 
-  it("credits a listed feed's LicenseRef- licence by the name the list gives it", async () => {
+  it("credits a listed feed's LicenseRef- licence by its captured name", async () => {
     const LICENSE = "LicenseRef-NDW-Terms";
     const named = situation("n", {
       provenance: {
@@ -571,6 +571,17 @@ describe("road-conditions provider", () => {
       { excludedSourceIds: ["nl-parent"] },
     );
     expect(events.map((e) => e.id)).toEqual(["oc:situation:nl-ndw-events:a"]);
+  });
+
+  it("requires a feeds list for road evidence but accepts an empty list without metadata", async () => {
+    for (const status of [{}, { feeds: {} }, { feeds: null }]) {
+      await expect(provider({ serve: () => status }).getOperationalEvidence()).rejects.toThrow(
+        "Malformed /feeds/status answer",
+      );
+    }
+    await expect(
+      provider({ serve: () => ({ feeds: [] }) }).getOperationalEvidence(),
+    ).resolves.toMatchObject({ feeds: [], truncated: false });
   });
 
   it("maps bounded operational status and graph evidence", async () => {

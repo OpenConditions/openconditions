@@ -72,9 +72,20 @@ describe("expanded reading receipts", () => {
           },
           upstream: [{ publisher: "Original upstream", attribution: "Original upstream notice" }],
         };
+      // An older observation for the same property and component loses to the selected one.
+      readings.push({
+        ...readings[0],
+        phenomenonTime: { instant: "2000-01-01T00:00:00Z" },
+        provenance: {
+          sourceId: "discarded-reading",
+          attribution: { name: "Superseded measurement" },
+          upstream: [{ publisher: "Superseded upstream", attribution: "Discarded notice" }],
+        },
+      });
       const result = map(record, readings as unknown as LatestReading[]);
       assert.exists(result);
       const receipts = result.attributions;
+      expect(receipts.map((credit) => credit.sourceId)).not.toContain("discarded-reading");
       expect(receipts).toEqual(
         expect.arrayContaining([
           expect.objectContaining({

@@ -297,6 +297,18 @@ describe("alerts", () => {
     },
   );
 
+  test("bounds advancing empty pages and marks the area incomplete", async () => {
+    let calls = 0;
+    const { provider } = providerWith(() => ({
+      ...(calls === 0 ? alertsAnswer : { records: [] }),
+      next: ++calls < 300 ? String(calls) : null,
+    }));
+    const result = await provider.getAlerts(BBOX);
+    expect(result.alerts.length).toBeGreaterThan(0);
+    expect(result.partial).toBe("area");
+    expect(calls).toBe(256);
+  });
+
   test("follows advancing cursors through empty pages to alerts", async () => {
     const { provider, calls } = providerWith((_, params) => {
       const cursor = Number(params.cursor ?? 0);
@@ -374,9 +386,17 @@ describe("alerts", () => {
 });
 
 describe("natural hazards", () => {
-  const serve: Responder = (path) => (path === "/situations" ? clone(naturalAnswer) : undefined);
+  const types = ["earthquake", "wildfire", "smoke", "volcano", "sea_ice"] as const;
+  const serve: Responder = (path, params) => {
+    if (path !== "/situations") return undefined;
+    const wanted = String(params.type).split(",");
+    return paged(
+      naturalAnswer.records.filter((row) => wanted.includes(row.type)),
+      params,
+    );
+  };
   const hazards = async () =>
-    (await providerWith(serve).provider.getNaturalHazards(BBOX, { types: ["earthquake"] })).hazards;
+    (await providerWith(serve).provider.getNaturalHazards(BBOX, { types })).hazards;
   const byId = (list: Awaited<ReturnType<typeof hazards>>, id: string) =>
     found(
       list.find((h) => h.id === `oc:situation:${id}`),
@@ -417,7 +437,7 @@ describe("natural hazards", () => {
     const other = found(records.find((r) => String(r.id).endsWith("us6000ty43")));
     other.severity = { label: "none", declaredRaw: "green" };
     const { provider } = providerWith((path) => (path === "/situations" ? answer : undefined));
-    const list = (await provider.getNaturalHazards(BBOX, { types: ["earthquake"] })).hazards;
+    const list = (await provider.getNaturalHazards(BBOX, { types })).hazards;
     expect(byId(list, "usgs-quakes:us6000u0xi").severity).toEqual({ label: "none" });
     expect(byId(list, "usgs-quakes:us6000ty43").severity).toEqual({
       label: "none",
@@ -606,7 +626,7 @@ describe("natural hazards", () => {
     const answer = clone(naturalAnswer) as unknown as { records: Rec[] };
     answer.records[0] = { ...found(answer.records[0]), type: "meteor" };
     const { provider } = providerWith(() => answer);
-    const result = await provider.getNaturalHazards(BBOX, { types: ["earthquake"] });
+    const result = await provider.getNaturalHazards(BBOX, { types });
     expect(result.hazards).toHaveLength(naturalAnswer.records.length - 1);
   });
 
@@ -619,9 +639,9 @@ describe("natural hazards", () => {
     ];
     const { provider } = providerWith(() => answer);
     const named = async (lang?: string) =>
-      (
-        await provider.getNaturalHazards(BBOX, { types: ["earthquake"], ...(lang ? { lang } : {}) })
-      ).hazards.find((h) => h.id.endsWith("us6000u0xi"))?.name;
+      (await provider.getNaturalHazards(BBOX, { types, ...(lang ? { lang } : {}) })).hazards.find(
+        (h) => h.id.endsWith("us6000u0xi"),
+      )?.name;
     expect(await named("fr-CA")).toBe("Norsup (fr)");
     expect(await named("de")).toBe("Norsup");
     expect(await named()).toBe("Norsup");
@@ -644,6 +664,8 @@ describe("fire detections", () => {
     );
     return paged(records, params);
   };
+  // Only these four one-degree cells contain the seven VIIRS detections.
+  const viirsGrid = { cells: grid.cells.slice(1, 5), sources: [VIIRS] };
   const since = "2026-10-06T02:00:00.000Z";
 
   test("a VIIRS read keeps only the VIIRS feeds; confidence is a word and the pass a day or night", async () => {
@@ -735,6 +757,17 @@ describe("fire detections", () => {
     expect(calls).toHaveLength(2);
   });
 
+  test("clamps an oversized final page even when the server reports no next cursor", async () => {
+    const { provider, calls } = providerWith(() => ({
+      records: fire.records.slice(0, 2),
+      next: null,
+    }));
+    const result = await provider.getFirePixels(BBOX, { since, instrument: "viirs", limit: 1 });
+    expect(callParams(calls)).toMatchObject({ limit: 1 });
+    expect(result.pixels).toMatchObject([{ point: [12.35023, -0.64101] }]);
+    expect(result.partial).toBe("area");
+  });
+
   test("a read stops at the limit and says the area is partly covered", async () => {
     const { provider, calls } = providerWith(serve);
     const result = await provider.getFirePixels(BBOX, { since, instrument: "viirs", limit: 3 });
@@ -756,16 +789,19 @@ describe("fire detections", () => {
   });
 
   test("a reading without a radiated power is left out", async () => {
-    const answer = clone(fire) as unknown as { records: Rec[]; next: null };
-    answer.records[0] = { ...found(answer.records[0]), result: { type: "text", value: "n/a" } };
-    const { provider } = providerWith(() => answer);
+    const { provider } = providerWith((path, params) => {
+      const answer = serve(path, params) as { records: Rec[] };
+      answer.records[0] = { ...found(answer.records[0]), result: { type: "text", value: "n/a" } };
+      return answer;
+    });
     const result = await provider.getFirePixels(BBOX, { since, instrument: "viirs", limit: 5000 });
-    expect(result.pixels).toHaveLength(9);
+    expect(result.pixels).toHaveLength(6);
+    expect(result.pixels.every((p) => p.instrument === "viirs")).toBe(true);
   });
 
   test("density cells carry their count, sum and maximum, and the sources the answer names", async () => {
     const { provider, calls } = providerWith((path) =>
-      path === "/observations/grid" ? clone(grid) : undefined,
+      path === "/observations/grid" ? clone(viirsGrid) : undefined,
     );
     const result = await provider.getFireDensity([-30, -60, 60, 70], {
       since,
@@ -781,8 +817,8 @@ describe("fire detections", () => {
       since,
       source: VIIRS,
     });
-    expect(result.cells).toHaveLength(7);
-    expect(result.cells[1]).toEqual({
+    expect(result.cells).toHaveLength(4);
+    expect(result.cells[0]).toEqual({
       point: [11.5, -0.5],
       count: 2,
       frpSumMW: 6.96,
@@ -790,13 +826,13 @@ describe("fire detections", () => {
       sources: [],
       contributors: [],
     });
-    expect(result.sources).toEqual([MODIS, VIIRS]);
+    expect(result.sources).toEqual([VIIRS]);
     expect(result.partial).toBeUndefined();
   });
 
   test("a box of more cells than one grid read takes is read in strips, each cell once", async () => {
     const { provider, calls } = providerWith((path) =>
-      path === "/observations/grid" ? clone(grid) : undefined,
+      path === "/observations/grid" ? clone(viirsGrid) : undefined,
     );
     const result = await provider.getFireDensity(BBOX, { since, instrument: "viirs", cellDeg: 1 });
 
@@ -821,8 +857,8 @@ describe("fire detections", () => {
       previousEast = east;
     }
     // Every strip answered the same cells: each is counted once.
-    expect(result.cells).toHaveLength(7);
-    expect(result.sources).toEqual([MODIS, VIIRS]);
+    expect(result.cells).toHaveLength(4);
+    expect(result.sources).toEqual([VIIRS]);
   });
 
   test.each([
@@ -831,7 +867,7 @@ describe("fire detections", () => {
     new DOMException("deadline exceeded", "TimeoutError"),
   ])("a strip's $name cancels only the other requests in that density read", async (error) => {
     const first = Promise.withResolvers<never>();
-    const slow = Promise.withResolvers<typeof grid>();
+    const slow = Promise.withResolvers<typeof viirsGrid>();
     let requests = 0;
     const { provider, calls } = providerWith(() =>
       requests++ === 0 ? first.promise : slow.promise,
@@ -846,17 +882,17 @@ describe("fire detections", () => {
     await expect(failed).rejects.toBe(error);
     for (const call of siblings) expect(call.options?.signal?.aborted).toBe(true);
 
-    slow.resolve(grid);
+    slow.resolve(viirsGrid);
     const result = await independent;
-    expect(result.cells).toHaveLength(7);
-    expect(result.sources).toEqual([MODIS, VIIRS]);
+    expect(result.cells).toHaveLength(4);
+    expect(result.sources).toEqual([VIIRS]);
     expect(result.partial).toBeUndefined();
     for (const call of calls.slice(22)) expect(call.options?.signal?.aborted).toBe(false);
   });
 
   test("a read that leaves out low-confidence detections asks for nominal confidence or more", async () => {
     const { provider, calls } = providerWith((path, params) =>
-      path === "/observations/grid" ? clone(grid) : serve(path, params),
+      path === "/observations/grid" ? clone(viirsGrid) : serve(path, params),
     );
     await provider.getFirePixels(BBOX, {
       since,
