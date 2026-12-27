@@ -27,6 +27,7 @@ import {
 import postgres from "postgres";
 import { GenericContainer, Wait } from "testcontainers";
 import { admitFederatedRecord } from "../admit.js";
+import type { OutboxCursor } from "../outbox.js";
 import type { RecordFilter } from "../record-filter.js";
 
 type Rec = Record<string, unknown>;
@@ -87,6 +88,23 @@ export async function startDatabase(): Promise<{
     }
     throw error;
   }
+}
+
+export async function journalSize(sql: postgres.Sql): Promise<number> {
+  const [row] = await sql<{ count: number }[]>`
+    SELECT count(*)::int AS count FROM conditions.federation_outbox`;
+  return row?.count ?? 0;
+}
+
+/** The current maximum committed composite `(txid, seq)` cursor: a baseline
+ *  any later (higher-txid) entry sorts strictly after. */
+export async function journalFrontier(sql: postgres.Sql): Promise<OutboxCursor> {
+  const [row] = await sql<{ txid: string; seq: string }[]>`
+    SELECT txid::text AS txid, seq::text AS seq
+    FROM conditions.federation_outbox o
+    ORDER BY o.txid DESC, o.seq DESC
+    LIMIT 1`;
+  return row ? { txid: row.txid, seq: Number(row.seq) } : { txid: "0", seq: 0 };
 }
 
 /** Adds a subscription with the given filter: what gates the capture. */

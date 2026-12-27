@@ -296,7 +296,7 @@ describe("verifyRegistryMetadata", () => {
     ).rejects.toThrow(/signed by 1\/2/);
   });
 
-  it("ACCEPTS a key rotation signed under both the old and new root thresholds", async () => {
+  async function trustedRegistry() {
     const registryDir = writeRegistryDir([sampleEntry("openmapx-de")]);
     const keys = await makeRepoKeys(3);
     const [a, b, c] = keys.root as [
@@ -310,6 +310,11 @@ describe("verifyRegistryMetadata", () => {
     const v1 = await buildRepo({ registryDir, keys, roles: rolesV1 });
     const cacheDir = tempDir("oc-tuf-cache-");
     await verifyRegistryMetadata(v1.repoDir, v1.rootBytes, { cacheDir });
+    return { registryDir, keys, b, c, v1, cacheDir };
+  }
+
+  it("ACCEPTS a key rotation signed under both the old and new root thresholds", async () => {
+    const { registryDir, keys, b, c, v1, cacheDir } = await trustedRegistry();
 
     const d = await generateTufSigner();
     const newTargets = await generateTufSigner();
@@ -335,19 +340,7 @@ describe("verifyRegistryMetadata", () => {
   });
 
   it("REJECTS a root rotation not signed under the old root threshold", async () => {
-    const registryDir = writeRegistryDir([sampleEntry("openmapx-de")]);
-    const keys = await makeRepoKeys(3);
-    const [a, b, c] = keys.root as [
-      (typeof keys.root)[0],
-      (typeof keys.root)[0],
-      (typeof keys.root)[0],
-    ];
-    const rolesV1 = rolesFrom(keys, {
-      root: { keys: [a.key, b.key, c.key], threshold: 2, signers: [a, b] },
-    });
-    const v1 = await buildRepo({ registryDir, keys, roles: rolesV1 });
-    const cacheDir = tempDir("oc-tuf-cache-");
-    await verifyRegistryMetadata(v1.repoDir, v1.rootBytes, { cacheDir });
+    const { registryDir, keys, c, v1, cacheDir } = await trustedRegistry();
 
     const d = await generateTufSigner();
     const e = await generateTufSigner();

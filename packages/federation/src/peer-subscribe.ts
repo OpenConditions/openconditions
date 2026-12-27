@@ -33,6 +33,7 @@ import type { InstanceKey } from "./keys.js";
 import { rawEd25519FromMultibase } from "./multibase.js";
 import type { PeerRecord } from "./peers.js";
 import type { RecordFilter } from "./record-filter.js";
+import { sortedKeys } from "./sorted-keys.js";
 import type { DeliveryMode, FederationSubscription } from "./subscriptions.js";
 
 /** What a peers record asks the peer to push. */
@@ -79,19 +80,6 @@ export function peerRouteUrl(peer: Pick<PeerRecord, "actorUrl">, path: string): 
     ? peer.actorUrl.slice(0, -ACTOR_WELL_KNOWN_PATH.length)
     : new URL(peer.actorUrl).origin;
   return `${base}${path}`;
-}
-
-/** A value with its object keys sorted, so two filters compare by content. */
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.keys(value as Record<string, unknown>)
-        .sort()
-        .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
-    );
-  }
-  return value;
 }
 
 /** A signed request sent to a peer: the peer's response and the request as it was sent. */
@@ -233,7 +221,7 @@ export async function ensurePeerSubscription(
     const same =
       held.status === "active" &&
       held.priorityOnly === want.priorityOnly &&
-      JSON.stringify(canonical(held.filter)) === JSON.stringify(canonical(want.filter));
+      JSON.stringify(sortedKeys(held.filter)) === JSON.stringify(sortedKeys(want.filter));
     if (same && leaseLasts(held, opts.now)) return { ok: true, status: "unchanged", id: held.id };
     const { response: patched } = await signedPeerRequest(
       opts.fetchImpl,

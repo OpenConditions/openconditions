@@ -4,12 +4,19 @@ import {
   FEDERATION_JSON,
   PEERS_WELL_KNOWN_PATH,
   RECORD_FILTER_KEYS,
+  type RecordFilter,
   SubscriptionValidationError,
   validateSubscriptionShape,
 } from "@openconditions/federation";
-import type { FastifyInstance, HTTPMethods } from "fastify";
+import {
+  fastifyUrl,
+  getOperation,
+  registeredRoutes,
+  stubSql,
+} from "@openconditions/test-database/openapi";
+import type { HTTPMethods } from "fastify";
 import type postgres from "postgres";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { API_VERSION, FEDERATION_ROUTES, openApiDocument } from "../openapi.js";
 import { build } from "../server.js";
 
@@ -34,68 +41,6 @@ const ENABLED_ENV: Record<string, string> = {
   OPENCONDITIONS_INSTANCE_ID: ACTOR_CONFIG.instanceId,
   OPENCONDITIONS_FEDERATION_ACTOR: JSON.stringify(ACTOR_CONFIG),
 };
-
-/** Minimal no-op SQL stub sufficient to boot `build()` and inspect registered routes. */
-function stubSql(): postgres.Sql {
-  const query = async () => [];
-  const fn = Object.assign(query, {
-    unsafe: async () => [],
-    begin: async <T>(cb: (tx: postgres.TransactionSql) => Promise<T>) =>
-      cb(fn as unknown as postgres.TransactionSql),
-  });
-  return fn as unknown as postgres.Sql;
-}
-
-/** Extracts every registered `METHOD /path` from Fastify's route tree (excluding auto `HEAD`). */
-function registeredRoutes(app: FastifyInstance): string[] {
-  const tree = app.printRoutes({ commonPrefix: false });
-  const stack: string[] = [];
-  const routes: string[] = [];
-  for (const line of tree.split("\n")) {
-    const match = /^((?:│ {3}| {4})*)(?:├── |└── )(\S+?)(?: \(([^)]+)\))?$/.exec(line);
-    if (match === null) continue;
-    const depth = (match[1]?.length ?? 0) / 4;
-    const segment = match[2] ?? "";
-    stack.length = depth;
-    stack[depth] = segment;
-    const methods = match[3];
-    if (methods === undefined) continue;
-    const fullPath = stack.join("");
-    for (const raw of methods.split(",")) {
-      const method = raw.trim();
-      if (method === "HEAD") continue;
-      routes.push(`${method} ${fullPath}`);
-    }
-  }
-  return routes;
-}
-
-function fastifyUrl(openApiPath: string): string {
-  return openApiPath.replace(/\{(\w+)\}/g, ":$1");
-}
-
-interface OperationDoc {
-  operationId: string;
-  summary: string;
-  parameters?: { name: string; in: string; required: boolean; schema: Record<string, unknown> }[];
-  requestBody?: {
-    required: boolean;
-    content: Record<string, { schema: Record<string, unknown> }>;
-  };
-  security: Record<string, string[]>[];
-  responses: Record<string, { description: string; content?: Record<string, unknown> }>;
-}
-
-function getOperation(
-  doc: ReturnType<typeof openApiDocument>,
-  method: string,
-  path: string,
-): OperationDoc {
-  const pathItem = doc.paths[path] as Record<string, OperationDoc> | undefined;
-  const op = pathItem?.[method.toLowerCase()];
-  if (op === undefined) throw new Error(`missing operation ${method} ${path}`);
-  return op;
-}
 
 describe("federation OpenAPI document", () => {
   it("matches the checked-in copy (UPDATE_OPENAPI=1 rewrites it, never under CI)", () => {
@@ -131,28 +76,6 @@ describe("federation OpenAPI document", () => {
       ].sort();
       expect(registered).toEqual(documented);
       expect(registered).toHaveLength(15);
-    } finally {
-      await app.close();
-    }
-  });
-
-  it("registers a strict subset of documented routes when federation is disabled", async () => {
-    const app = await build({
-      sql: stubSql(),
-      env: {},
-      logger: false,
-      now: () => "2026-01-01T00:00:00.000Z",
-    });
-    try {
-      await app.ready();
-      const disabled = [...new Set(registeredRoutes(app))];
-      const documented = new Set(FEDERATION_ROUTES.map((r) => `${r.method} ${fastifyUrl(r.path)}`));
-      expect(disabled.length).toBeGreaterThan(0);
-      expect(disabled.length).toBeLessThan(documented.size);
-      for (const route of disabled) {
-        expect(documented.has(route), `disabled route ${route} missing from OpenAPI`).toBe(true);
-      }
-      expect(disabled).toContain("GET /status");
     } finally {
       await app.close();
     }
@@ -284,6 +207,13 @@ describe("federation OpenAPI document", () => {
       };
     };
     const filterSchema = bodySchema.properties.filter;
+    const validatePull = (filter: RecordFilter) =>
+      validateSubscriptionShape({
+        filter,
+        deliveryMode: "pull",
+        inboxUrl: null,
+        priorityOnly: true,
+      });
 
     expect(filterSchema.additionalProperties).toBe(false);
 
@@ -294,22 +224,8 @@ describe("federation OpenAPI document", () => {
     });
     expect(filterSchema.properties["maxAgeSec"]?.["minimum"]).toBeUndefined();
 
-    expect(() =>
-      validateSubscriptionShape({
-        filter: { maxAgeSec: 0 },
-        deliveryMode: "pull",
-        inboxUrl: null,
-        priorityOnly: true,
-      }),
-    ).toThrow(SubscriptionValidationError);
-    expect(() =>
-      validateSubscriptionShape({
-        filter: { maxAgeSec: 0.5 },
-        deliveryMode: "pull",
-        inboxUrl: null,
-        priorityOnly: true,
-      }),
-    ).not.toThrow();
+    expect(() => validatePull({ maxAgeSec: 0 })).toThrow(SubscriptionValidationError);
+    expect(() => validatePull({ maxAgeSec: 0.5 })).not.toThrow();
 
     // All allow-list arrays require at least 1 item (and non-blank strings for open lists).
     for (const field of ["classes", "kinds", "domains", "properties", "privacyClasses"] as const) {
@@ -317,27 +233,13 @@ describe("federation OpenAPI document", () => {
         type: "array",
         minItems: 1,
       });
-      expect(
-        () =>
-          validateSubscriptionShape({
-            filter: { [field]: [] },
-            deliveryMode: "pull",
-            inboxUrl: null,
-            priorityOnly: true,
-          }),
-        `empty ${field} rejected at runtime`,
-      ).toThrow(SubscriptionValidationError);
+      expect(() => validatePull({ [field]: [] }), `empty ${field} rejected at runtime`).toThrow(
+        SubscriptionValidationError,
+      );
     }
 
     // Blank strings are rejected in open allow-lists.
-    expect(() =>
-      validateSubscriptionShape({
-        filter: { properties: ["   "] },
-        deliveryMode: "pull",
-        inboxUrl: null,
-        priorityOnly: true,
-      }),
-    ).toThrow(SubscriptionValidationError);
+    expect(() => validatePull({ properties: ["   "] })).toThrow(SubscriptionValidationError);
 
     // Observations require explicit `properties`.
     expect(filterSchema.allOf[0]).toEqual({
@@ -359,21 +261,9 @@ describe("federation OpenAPI document", () => {
         },
       ],
     });
+    expect(() => validatePull({ classes: ["observation"] })).toThrow(SubscriptionValidationError);
     expect(() =>
-      validateSubscriptionShape({
-        filter: { classes: ["observation"] },
-        deliveryMode: "pull",
-        inboxUrl: null,
-        priorityOnly: true,
-      }),
-    ).toThrow(SubscriptionValidationError);
-    expect(() =>
-      validateSubscriptionShape({
-        filter: { classes: ["observation"], properties: ["traffic.flow"] },
-        deliveryMode: "pull",
-        inboxUrl: null,
-        priorityOnly: true,
-      }),
+      validatePull({ classes: ["observation"], properties: ["traffic.flow"] }),
     ).not.toThrow();
 
     // bbox enforces WGS84 longitude [-180, 180] and latitude [-90, 90] bounds.
@@ -389,22 +279,8 @@ describe("federation OpenAPI document", () => {
       minItems: 4,
       maxItems: 4,
     });
-    expect(() =>
-      validateSubscriptionShape({
-        filter: { bbox: [-181, 0, 10, 10] },
-        deliveryMode: "pull",
-        inboxUrl: null,
-        priorityOnly: true,
-      }),
-    ).toThrow(SubscriptionValidationError);
-    expect(() =>
-      validateSubscriptionShape({
-        filter: { bbox: [4, 51, 6, 53] },
-        deliveryMode: "pull",
-        inboxUrl: null,
-        priorityOnly: true,
-      }),
-    ).not.toThrow();
+    expect(() => validatePull({ bbox: [-181, 0, 10, 10] })).toThrow(SubscriptionValidationError);
+    expect(() => validatePull({ bbox: [4, 51, 6, 53] })).not.toThrow();
 
     // PATCH subscription schema carries conditional constraints matching runtime when
     // deliveryMode is supplied alongside filter or inboxUrl.
@@ -432,19 +308,32 @@ describe("federation OpenAPI document", () => {
     ).toThrow(SubscriptionValidationError);
   });
 
-  it("returns 404 for every federation route when disabled and documents 404 on each", async () => {
+  it("registers a strict subset when disabled and serves the documented 404s without SQL", async () => {
     const doc = openApiDocument();
+    const rejectSql = vi.fn(() => {
+      throw new Error("disabled federation attempted database access");
+    });
+    const sql = Object.assign(rejectSql, { unsafe: rejectSql, begin: rejectSql });
     const app = await build({
-      sql: stubSql(),
+      sql: sql as unknown as postgres.Sql,
       env: {},
       logger: false,
       now: () => "2026-01-01T00:00:00.000Z",
     });
 
     try {
+      await app.ready();
+      const disabled = [...new Set(registeredRoutes(app))];
+      const documented = new Set(FEDERATION_ROUTES.map((r) => `${r.method} ${fastifyUrl(r.path)}`));
+      expect(disabled.length).toBeLessThan(documented.size);
+      for (const route of disabled) {
+        expect(documented.has(route), `disabled route ${route} missing from OpenAPI`).toBe(true);
+      }
+      expect(disabled).toContain("GET /status");
+
       const statusRes = await app.inject({ method: "GET", url: "/status" });
       expect(statusRes.statusCode).toBe(200);
-      expect(statusRes.json()).toMatchObject({ federation: false });
+      expect(statusRes.json()).toMatchObject({ status: "ok", federation: false });
 
       for (const route of FEDERATION_ROUTES) {
         if (route.path === "/status") continue;
@@ -461,6 +350,7 @@ describe("federation OpenAPI document", () => {
     } finally {
       await app.close();
     }
+    expect(rejectSql).not.toHaveBeenCalled();
   });
 
   it("describes beyondWindow and conditional archive inclusion accurately on outbox and backfill", () => {

@@ -4,32 +4,26 @@
  * POST /peer/records answers for named records with the entry the journal
  * would carry for each now. Both behind the gates of /peer/backfill.
  */
-import { runMigrations, SecretsKey } from "@openconditions/core/server";
+import { SecretsKey } from "@openconditions/core/server";
 import {
   createInMemoryRateLimiter,
   generateInstanceKey,
-  InMemoryNonceStore,
   type InstanceKey,
   loadActiveKeys,
   OUTBOX_PAGE_MAX_ENTRY_BYTES,
   readInboundEntry,
   recordStateStatement,
   signMessage,
-  verifyMessage,
 } from "@openconditions/federation";
-import { syncSources } from "@openconditions/storage";
-import { ensurePostgis, TEST_SECRETS_KEY } from "@openconditions/test-database";
-import {
-  assertPostgisProfile,
-  POSTGIS_IMAGES,
-  postgisProfile,
-} from "@openconditions/test-database/profile";
+import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import type { FastifyInstance } from "fastify";
-import postgres from "postgres";
-import { GenericContainer, Wait } from "testcontainers";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type postgres from "postgres";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { heldCopiesStatement } from "../reconcile.js";
 import { build } from "../server.js";
+import { BASE_URL, routeActor } from "./actor-fixtures.js";
+import { dedicatedDatabase, suiteResources } from "./dedicated-database.integration.js";
+import { SOURCE, syncNdwSource } from "./ndw-fixtures.js";
 import {
   ownSituation,
   peerSituation,
@@ -38,43 +32,22 @@ import {
   subscribeAll,
   tombstoneSituation,
 } from "./record-fixtures.js";
+import { responseVerifier, signedGet } from "./signed-requests.js";
 
 let sql: postgres.Sql;
-let containerStop: () => Promise<unknown>;
+const resources = suiteResources();
 let peerKey: InstanceKey;
 let app: FastifyInstance;
 
-const BASE_URL = "https://conditions.example.org";
 const NOW = "2026-07-13T12:00:00.000Z";
 const PEER = "peer-tier1";
-const SOURCE = "nl-ndw-events";
 
-const ACTOR_CONFIG = {
-  instanceId: "oc-test",
-  baseUrl: BASE_URL,
-  operator: "Test Operator",
-  jurisdiction: "NL",
-  coverage: { iso3166: ["NL"] },
-  license: "ODbL-1.0",
-  trustTier: 1,
-  capabilities: { protocolVersion: "0.3", convergenceBound: 300 },
-};
+const ACTOR_CONFIG = routeActor("0.3");
 
 let env: Record<string, string>;
 
-async function signedGet(path: string, base = BASE_URL): Promise<Record<string, string>> {
-  const s = await signMessage({
-    method: "GET",
-    url: `${base}${path}`,
-    headers: {},
-    keyId: peerKey.keyId,
-    privateKey: peerKey.privateKey,
-  });
-  return s.headers;
-}
-
 const get = async (path: string, target = app) =>
-  target.inject({ method: "GET", url: path, headers: await signedGet(path) });
+  target.inject({ method: "GET", url: path, headers: await signedGet(peerKey, path) });
 
 async function post(body: unknown, target = app) {
   const payload = Buffer.from(typeof body === "string" ? body : JSON.stringify(body));
@@ -87,15 +60,6 @@ async function post(body: unknown, target = app) {
     privateKey: peerKey.privateKey,
   });
   return target.inject({ method: "POST", url: "/peer/records", headers: s.headers, payload });
-}
-
-function headerStrings(headers: Record<string, unknown>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [name, value] of Object.entries(headers)) {
-    if (value === undefined) continue;
-    out[name] = Array.isArray(value) ? value.join(", ") : String(value);
-  }
-  return out;
 }
 
 /** A copy of another instance's situation, as the inbox stores one. */
@@ -114,42 +78,12 @@ function foreignCopy(local: string) {
 }
 
 beforeAll(async () => {
-  const profile = postgisProfile();
-  const container = await new GenericContainer(POSTGIS_IMAGES[profile])
-    .withEnvironment({
-      POSTGRES_DB: "conditions_test",
-      POSTGRES_USER: "oc",
-      POSTGRES_PASSWORD: "oc",
-    })
-    .withExposedPorts(5432)
-    .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
-    .start();
-  containerStop = () => container.stop();
-  const url = `postgres://oc:oc@${container.getHost()}:${container.getMappedPort(5432)}/conditions_test`;
-  sql = postgres(url, { max: 4, onnotice: () => {} });
-  await assertPostgisProfile(sql, profile, {
-    fixture: "state-route.integration.test",
-    containerId: container.getId(),
+  sql = await dedicatedDatabase(resources, "state-route.integration.test", {
+    max: 4,
+    onnotice: () => {},
   });
-  await ensurePostgis(url);
-  await runMigrations(url);
   await subscribeAll(sql, "sub-state-route");
-  await syncSources(sql, [
-    {
-      id: SOURCE,
-      domain: "roads",
-      format: "datex2",
-      product: "events",
-      tier: "authoritative",
-      country: "NL",
-      operator: "NDW",
-      license: "CC0-1.0",
-      attribution: "NDW",
-      restricted: false,
-      cadenceSec: 60,
-      freshnessWindowSec: 600,
-    },
-  ]);
+  await syncNdwSource(sql);
   peerKey = await generateInstanceKey(new Date().toISOString());
   env = {
     OPENCONDITIONS_FEDERATION_ENABLED: "true",
@@ -167,13 +101,8 @@ beforeAll(async () => {
     ]),
   };
   app = await build({ sql, env, logger: false, now: () => NOW });
+  resources.defer(() => app.close());
 }, 120_000);
-
-afterAll(async () => {
-  await app?.close();
-  await sql?.end();
-  await containerStop?.();
-}, 30_000);
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation CASCADE`;
@@ -256,22 +185,12 @@ describe("GET /peer/state", () => {
         // The answer is signed and bound to the request.
         const [key] = await loadActiveKeys(sql, SecretsKey.parse(TEST_SECRETS_KEY), NOW);
         const path = `/peer/state?class=situation&limit=3&classes=situation`;
-        const headers = await signedGet(path, base);
+        const headers = await signedGet(peerKey, path, base);
         const res = await target.inject({ method: "GET", url: path, headers });
         expect(res.statusCode).toBe(200);
         const request = { method: "GET", url: `${base}${path}`, headers };
-        expect(
-          await verifyMessage({
-            ...request,
-            status: 200,
-            isResponse: true,
-            request,
-            headers: headerStrings(res.headers as Record<string, unknown>),
-            body: res.rawPayload,
-            resolvePublicKey: async (keyId) => (keyId === key!.keyId ? key!.publicKey : null),
-            nonceStore: new InMemoryNonceStore(),
-          }),
-        ).toEqual({ ok: true, keyId: key!.keyId });
+        const verifyAs = responseVerifier(key!, res);
+        expect(await verifyAs(request)).toEqual({ ok: true, keyId: key!.keyId });
       } finally {
         await target.close();
       }
@@ -511,13 +430,11 @@ describe("reading records in byte order of their ids", () => {
         FROM conditions.situation s, generate_series(1, 20000) g
        WHERE s.id = ${situationId("plan-seed")}`;
     await sql`ANALYZE conditions.situation`;
-    const plans: string[] = [];
     const explain = async (statement: { text: string; params: unknown[] }) => {
       const plan = await sql.unsafe(
         `EXPLAIN (FORMAT JSON) ${statement.text}`,
         statement.params as never,
       );
-      plans.push(JSON.stringify(plan));
       return JSON.stringify(plan);
     };
     const after = situationId("plan-seed-10000");

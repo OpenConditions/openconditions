@@ -84,8 +84,6 @@ export class SseStreamPump {
    * (the drain listener owns resumption), while stopped, or while a prior tick is
    * still in flight (the interval and the drain catch-up both call this — without
    * the guard they could read the same cursor concurrently and double-deliver).
-   * The cursor advances only over entries actually written; a fully written tick
-   * advances to the scan frontier.
    */
   async tick(): Promise<void> {
     if (this.paused || this.inFlight || this.stopped) return;

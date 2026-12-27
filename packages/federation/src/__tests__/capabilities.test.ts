@@ -41,7 +41,7 @@ describe("negotiateCapabilities", () => {
         "situation/closure@1.0",
       ],
       wireFormats: ["application/json", "application/cbor"],
-      deliveryModes: ["pull", "webhook", "sse"],
+      deliveryModes: ["pull", "webhook", "sse", "pull"],
     });
     const peer = caps({
       schemaVersions: [
@@ -51,7 +51,7 @@ describe("negotiateCapabilities", () => {
         "situation/alert@1.0",
       ],
       wireFormats: ["application/cbor"],
-      deliveryModes: ["pull", "sse"],
+      deliveryModes: ["sse", "pull"],
     });
     const negotiated = negotiateCapabilities(local, peer);
     expect(negotiated.schemaVersions).toEqual(["kernel@1", "situation/incident@1"]);
@@ -70,7 +70,11 @@ describe("negotiateCapabilities", () => {
   it("throws when there is NO common protocol version (peers cannot federate)", () => {
     const local = caps({ protocolVersion: "1.0", protocolVersions: ["1.0"] });
     const peer = caps({ protocolVersion: "2.0", protocolVersions: ["2.0"] });
-    expect(() => negotiateCapabilities(local, peer)).toThrow(CapabilityNegotiationError);
+    expect(() => negotiateCapabilities(local, peer)).toThrow(
+      new CapabilityNegotiationError(
+        "no mutually-supported protocol version (local: 1.0; peer: 2.0)",
+      ),
+    );
   });
 
   it("throws when there is no common wire format: neither could read the other's documents", () => {

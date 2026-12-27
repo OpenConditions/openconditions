@@ -14,10 +14,6 @@
  * the stream starts at the subscription's stored cursor. The first event
  * states the journal's epoch and where the stream starts, so the client keeps
  * the epoch with the cursor as a pull subscriber does.
- *
- * The signed `@target-uri` is reconstructed from the instance's CONFIGURED
- * baseUrl (not the request Host), so a peer signs the logical actor URL and the
- * check is independent of proxies/loopback test sockets.
  */
 
 import { createManagedScheduler } from "@openconditions/core/server";
@@ -32,8 +28,6 @@ import {
   type InboxHosts,
   isPeerBlocked,
   listSubscriptions,
-  type MtlsContext,
-  type NonceStore,
   OUTBOX_CURSOR_START,
   readCursorStanding,
   readOutbox,
@@ -43,11 +37,14 @@ import {
   updateSubscription,
   validateSubscriptionShape,
 } from "@openconditions/federation";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type postgres from "postgres";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { backfillFloorIso } from "./backfill.js";
-import type { PeerBook } from "./peer-book.js";
-import { requirePeer, requirePeerIdentity, respondIfBlocked } from "./peer-request.js";
+import {
+  type PeerRouteContext,
+  requirePeer,
+  requirePeerIdentity,
+  respondIfBlocked,
+} from "./peer-request.js";
 import { SseStreamPump } from "./stream-pump.js";
 import { warnWithheld } from "./withheld.js";
 
@@ -67,18 +64,7 @@ const STREAM_POLL_MS = 3_000;
  *  poll build an unbounded page (capped at the outbox max page size). */
 const STREAM_TICK_LIMIT = 500;
 
-export interface SubscriptionRouteContext {
-  sql: postgres.Sql;
-  /** The pinned peers, as they are trusted now. */
-  peers: PeerBook;
-  /** The instance's configured base URL — the authority the signed target-uri uses. */
-  baseUrl: string;
-  /** Per-peer replay cache shared across the authenticated routes. */
-  nonceStore: NonceStore;
-  /** Resolves the request's TLS client-cert context for the optional mTLS gate. */
-  mtlsContextFor?: (req: FastifyRequest) => MtlsContext | undefined;
-  /** Injectable clock (ISO 8601). */
-  now: () => string;
+export interface SubscriptionRouteContext extends PeerRouteContext {
   /** Tier-2 window override in seconds (see backfillWindowForTier). */
   governanceWindowSec?: number;
   /** Called once a subscription was created or changed: what it wants may need journalling. */
@@ -307,10 +293,6 @@ export function registerSubscriptionRoutes(
     };
     reply.raw.write(`event: journal\ndata: ${JSON.stringify(journal)}\n\n`);
 
-    // The pump owns the cursor + backpressure state. It reads a limit-capped,
-    // filter/tier-scoped page each tick and advances the cursor ONLY over frames
-    // it actually wrote — a paused (buffer-full) tick re-reads its remainder next
-    // time, so no entry is skipped and the (txid,seq) semantics are unchanged.
     const activePump = new SseStreamPump(
       {
         readPage: async (after) => {

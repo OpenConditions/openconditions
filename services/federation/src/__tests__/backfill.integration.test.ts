@@ -1,4 +1,3 @@
-import { runMigrations } from "@openconditions/core/server";
 import {
   encodeOutboxCursor,
   type OutboxCursor,
@@ -6,15 +5,8 @@ import {
   pruneOutbox,
   readOutbox,
 } from "@openconditions/federation";
-import { ensurePostgis } from "@openconditions/test-database";
-import {
-  assertPostgisProfile,
-  POSTGIS_IMAGES,
-  postgisProfile,
-} from "@openconditions/test-database/profile";
-import postgres from "postgres";
-import { GenericContainer, Wait } from "testcontainers";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type postgres from "postgres";
+import { beforeAll, describe, expect, it } from "vitest";
 import type { ArchiveManifest } from "../archive.js";
 import {
   BACKFILL_WINDOW_TIER_0_SEC,
@@ -22,6 +14,7 @@ import {
   backfillWindowForTier,
   readBackfill,
 } from "../backfill.js";
+import { dedicatedDatabase, suiteResources } from "./dedicated-database.integration.js";
 import {
   ownSituation,
   setOutboxAge,
@@ -31,7 +24,7 @@ import {
 } from "./record-fixtures.js";
 
 let sql: postgres.Sql;
-let containerStop: () => Promise<unknown>;
+const resources = suiteResources();
 
 const NOW = "2026-07-13T12:00:00.000Z";
 const HOUR = 3_600_000;
@@ -76,36 +69,11 @@ const ids = (page: OutboxPage) =>
   page.orderedItems.map((e) => (e.operation === "liveness" ? e.sourceId : e.recordId));
 
 beforeAll(async () => {
-  // A server of its own: the backfill fence reads the server-wide xmin horizon,
-  // which another suite's open transaction on a shared server would hold back.
-  const profile = postgisProfile();
-  const container = await new GenericContainer(POSTGIS_IMAGES[profile])
-    .withEnvironment({
-      POSTGRES_DB: "conditions_test",
-      POSTGRES_USER: "oc",
-      POSTGRES_PASSWORD: "oc",
-    })
-    .withExposedPorts(5432)
-    .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
-    .start();
-  containerStop = () => container.stop();
-  const url = `postgres://oc:oc@${container.getHost()}:${container.getMappedPort(5432)}/conditions_test`;
-  sql = postgres(url, { max: 3 });
-  await assertPostgisProfile(sql, profile, {
-    fixture: "backfill.integration.test",
-    containerId: container.getId(),
-  });
-  await ensurePostgis(url);
-  await runMigrations(url);
+  sql = await dedicatedDatabase(resources, "backfill.integration.test", { max: 3 });
   await subscribeAll(sql, "sub-backfill");
   // Reserve sequence numbers 9 and 10 for the digit-boundary case regardless of test order.
   await sql`ALTER TABLE conditions.federation_outbox ALTER COLUMN seq RESTART WITH 11`;
 }, 120_000);
-
-afterAll(async () => {
-  await sql?.end();
-  await containerStop?.();
-}, 30_000);
 
 describe("backfillWindowForTier", () => {
   it("floors Tier 0 at 24 hours", () => {

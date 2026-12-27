@@ -382,7 +382,6 @@ async function boot() {
     const refreshAll = async () => {
       if (scheduler.isClosed || upkeepRunning) return;
       upkeepRunning = true;
-      // Whether every peer was verified and every subscription kept.
       let complete = false;
       try {
         const results = await refreshPeers(sql, settings, peers, {
@@ -606,22 +605,23 @@ async function boot() {
         if (scheduler.isClosed) return false;
         if (!hasPull(peer)) continue;
         if ((retryAt.get(peer.instanceId) ?? 0) > Date.now()) continue;
-        const result = await pullPeer(sql, peer, {
+        const exchange = {
           registry,
           localInstanceId,
           signingKey,
           fetchImpl: egress,
-          archiveFetch: archiveEgress,
           nonceStore,
           now: () => new Date().toISOString(),
+        };
+        const result = await pullPeer(sql, peer, {
+          ...exchange,
+          archiveFetch: archiveEgress,
         }).catch((err: unknown) => ({ error: String(err) }) as const);
         if ("retryAfterSec" in result && result.retryAfterSec !== undefined) {
           retryAt.set(peer.instanceId, Date.now() + result.retryAfterSec * 1000);
         } else {
           retryAt.delete(peer.instanceId);
         }
-        // Straight on only while the pull got somewhere: a round that moved
-        // nothing waits for the timer rather than spin.
         if ("more" in result && result.more && result.error === undefined && result.advanced) {
           again = true;
         }
@@ -650,14 +650,9 @@ async function boot() {
         }
         if (scheduler.isClosed) return false;
         if (!reconcileAfter(result)) continue;
-        const compared = await reconcilePeer(sql, peer, {
-          registry,
-          localInstanceId,
-          signingKey,
-          fetchImpl: egress,
-          nonceStore,
-          now: () => new Date().toISOString(),
-        }).catch((err: unknown) => ({ status: "failed", error: String(err) }) as const);
+        const compared = await reconcilePeer(sql, peer, exchange).catch(
+          (err: unknown) => ({ status: "failed", error: String(err) }) as const,
+        );
         if (compared.status === "unsupported") {
           if ((unsupportedSaidAt.get(peer.instanceId) ?? 0) <= Date.now() - 86_400_000) {
             unsupportedSaidAt.set(peer.instanceId, Date.now());

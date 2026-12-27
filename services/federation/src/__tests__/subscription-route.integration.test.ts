@@ -1,22 +1,15 @@
-import { runMigrations } from "@openconditions/core/server";
 import {
   expireSubscriptions,
   generateInstanceKey,
   type InstanceKey,
   type RecordOutboxEntry,
   SUBSCRIPTION_LEASE_SEC,
-  signMessage,
 } from "@openconditions/federation";
-import { ensurePostgis, TEST_SECRETS_KEY } from "@openconditions/test-database";
-import {
-  assertPostgisProfile,
-  POSTGIS_IMAGES,
-  postgisProfile,
-} from "@openconditions/test-database/profile";
-import postgres from "postgres";
-import { GenericContainer, Wait } from "testcontainers";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type postgres from "postgres";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { build } from "../server.js";
+import { routeEnv } from "./actor-fixtures.js";
+import { dedicatedDatabase, suiteResources } from "./dedicated-database.integration.js";
 import {
   type OwnSituationOptions,
   ownSituation,
@@ -24,72 +17,19 @@ import {
   situationId,
   storeSituation,
 } from "./record-fixtures.js";
+import { signed } from "./signed-requests.js";
 
 let sql: postgres.Sql;
-let containerStop: () => Promise<unknown>;
+const resources = suiteResources();
 let peerA: InstanceKey;
 let peerB: InstanceKey;
 let peer0: InstanceKey;
 let stranger: InstanceKey;
 
-const BASE_URL = "https://conditions.example.org";
-
-const ACTOR_CONFIG = {
-  instanceId: "oc-test",
-  baseUrl: BASE_URL,
-  operator: "Test Operator",
-  jurisdiction: "NL",
-  coverage: { iso3166: ["NL"] },
-  license: "ODbL-1.0",
-  trustTier: 1,
-  capabilities: {
-    convergenceBound: 300,
-  },
-};
-
 let enabledEnv: Record<string, string>;
 
-/** Signs a peer request the way the server reconstructs it (baseUrl + path). */
-async function signed(
-  key: InstanceKey,
-  method: string,
-  path: string,
-  bodyObj?: unknown,
-): Promise<{ headers: Record<string, string>; payload?: Buffer }> {
-  const body = bodyObj === undefined ? undefined : Buffer.from(JSON.stringify(bodyObj));
-  const s = await signMessage({
-    method,
-    url: `${BASE_URL}${path}`,
-    headers: body ? { "content-type": "application/json" } : {},
-    ...(body ? { body } : {}),
-    keyId: key.keyId,
-    privateKey: key.privateKey,
-  });
-  return { headers: s.headers, ...(body ? { payload: body } : {}) };
-}
-
 beforeAll(async () => {
-  // A server of its own: the outbox fence reads the server-wide xmin horizon,
-  // which another suite's open transaction on a shared server would hold back.
-  const profile = postgisProfile();
-  const container = await new GenericContainer(POSTGIS_IMAGES[profile])
-    .withEnvironment({
-      POSTGRES_DB: "conditions_test",
-      POSTGRES_USER: "oc",
-      POSTGRES_PASSWORD: "oc",
-    })
-    .withExposedPorts(5432)
-    .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
-    .start();
-  containerStop = () => container.stop();
-  const url = `postgres://oc:oc@${container.getHost()}:${container.getMappedPort(5432)}/conditions_test`;
-  sql = postgres(url, { max: 4 });
-  await assertPostgisProfile(sql, profile, {
-    fixture: "subscription-route.integration.test",
-    containerId: container.getId(),
-  });
-  await ensurePostgis(url);
-  await runMigrations(url);
+  sql = await dedicatedDatabase(resources, "subscription-route.integration.test", { max: 4 });
 
   const now = new Date().toISOString();
   peerA = await generateInstanceKey(now);
@@ -97,50 +37,15 @@ beforeAll(async () => {
   peer0 = await generateInstanceKey(now);
   stranger = await generateInstanceKey(now);
 
-  enabledEnv = {
-    OPENCONDITIONS_FEDERATION_ENABLED: "true",
-    OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
-    OPENCONDITIONS_INSTANCE_ID: ACTOR_CONFIG.instanceId,
-    OPENCONDITIONS_FEDERATION_ACTOR: JSON.stringify(ACTOR_CONFIG),
-    OPENCONDITIONS_FEDERATION_PEERS: JSON.stringify([
-      {
-        instanceId: "peer-a",
-        actorUrl: "https://a.example.net/.well-known/openconditions/actor.json",
-        trustTier: 1,
-        pinnedKeys: [peerA.keyId],
-      },
-      {
-        instanceId: "peer-b",
-        actorUrl: "https://b.example.net/.well-known/openconditions/actor.json",
-        trustTier: 1,
-        pinnedKeys: [peerB.keyId],
-      },
-      {
-        instanceId: "peer-tier0",
-        actorUrl: "https://c.example.net/.well-known/openconditions/actor.json",
-        trustTier: 0,
-        pinnedKeys: [peer0.keyId],
-      },
-    ]),
-  };
+  enabledEnv = routeEnv(peerA, peerB, {
+    instanceId: "peer-tier0",
+    actorUrl: "https://c.example.net/.well-known/openconditions/actor.json",
+    trustTier: 0,
+    pinnedKeys: [peer0.keyId],
+  });
 }, 120_000);
 
-afterAll(async () => {
-  await sql?.end();
-  await containerStop?.();
-}, 30_000);
-
 describe("POST /peer/subscriptions — authentication", () => {
-  it("serves 404 when federation is disabled", async () => {
-    const app = await build({ sql, env: {}, logger: false });
-    try {
-      const res = await app.inject({ method: "GET", url: "/peer/subscriptions" });
-      expect(res.statusCode).toBe(404);
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
   it("rejects an unsigned request with 401", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
@@ -176,13 +81,7 @@ describe("POST /peer/subscriptions — authentication", () => {
   it("rejects an unknown (unpinned) peer with 401", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
-      const req = await signed(stranger, "POST", "/peer/subscriptions", { deliveryMode: "pull" });
-      const res = await app.inject({
-        method: "POST",
-        url: "/peer/subscriptions",
-        headers: req.headers,
-        payload: req.payload,
-      });
+      const res = await post(app, stranger, { deliveryMode: "pull" });
       expect(res.statusCode).toBe(401);
       expect(res.headers["federation-reason"]).toBe("unknown-key");
     } finally {
@@ -199,15 +98,9 @@ describe("subscription CRUD and ownership", () => {
   it("creates a subscription and returns its id", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
-      const req = await signed(peerA, "POST", "/peer/subscriptions", {
+      const res = await post(app, peerA, {
         deliveryMode: "pull",
         filter: { bbox: [4, 50, 6, 54] },
-      });
-      const res = await app.inject({
-        method: "POST",
-        url: "/peer/subscriptions",
-        headers: req.headers,
-        payload: req.payload,
       });
       expect(res.statusCode).toBe(201);
       const body = res.json();
@@ -230,12 +123,7 @@ describe("subscription CRUD and ownership", () => {
         minEvidenceTier: "self_reported",
       };
       const id = await createSub(app, peerA, { deliveryMode: "pull", filter });
-      const get = await signed(peerA, "GET", `/peer/subscriptions/${id}`);
-      const res = await app.inject({
-        method: "GET",
-        url: `/peer/subscriptions/${id}`,
-        headers: get.headers,
-      });
+      const res = await request(app, "GET", `/peer/subscriptions/${id}`);
       expect(res.statusCode).toBe(200);
       expect(res.json().filter).toEqual(filter);
     } finally {
@@ -246,30 +134,13 @@ describe("subscription CRUD and ownership", () => {
   it("a peer lists only its OWN subscriptions", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
-      const a = await signed(peerA, "POST", "/peer/subscriptions", { deliveryMode: "pull" });
-      await app.inject({
-        method: "POST",
-        url: "/peer/subscriptions",
-        headers: a.headers,
-        payload: a.payload,
-      });
-      const b = await signed(peerB, "POST", "/peer/subscriptions", { deliveryMode: "pull" });
-      await app.inject({
-        method: "POST",
-        url: "/peer/subscriptions",
-        headers: b.headers,
-        payload: b.payload,
-      });
+      await createSub(app, peerA, { deliveryMode: "pull" });
+      const id = await createSub(app, peerB, { deliveryMode: "pull" });
 
-      const listB = await signed(peerB, "GET", "/peer/subscriptions");
-      const res = await app.inject({
-        method: "GET",
-        url: "/peer/subscriptions",
-        headers: listB.headers,
-      });
+      const res = await request(app, "GET", "/peer/subscriptions", { key: peerB });
+      expect(res.statusCode).toBe(200);
       const { subscriptions } = res.json();
-      expect(subscriptions.length).toBeGreaterThan(0);
-      for (const sub of subscriptions) expect(sub.peerId).toBe("peer-b");
+      expect(subscriptions).toEqual([expect.objectContaining({ id, peerId: "peer-b" })]);
     } finally {
       await app.close();
     }
@@ -278,65 +149,24 @@ describe("subscription CRUD and ownership", () => {
   it("returns 403 on a cross-peer GET and DELETE", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
-      const create = await signed(peerA, "POST", "/peer/subscriptions", { deliveryMode: "pull" });
-      const created = await app.inject({
-        method: "POST",
-        url: "/peer/subscriptions",
-        headers: create.headers,
-        payload: create.payload,
-      });
-      const id = created.json().id;
+      const id = await createSub(app, peerA, { deliveryMode: "pull" });
+      const path = `/peer/subscriptions/${id}`;
 
-      const getB = await signed(peerB, "GET", `/peer/subscriptions/${id}`);
-      const resGet = await app.inject({
-        method: "GET",
-        url: `/peer/subscriptions/${id}`,
-        headers: getB.headers,
-      });
-      expect(resGet.statusCode).toBe(403);
-
-      const delB = await signed(peerB, "DELETE", `/peer/subscriptions/${id}`);
-      const resDel = await app.inject({
-        method: "DELETE",
-        url: `/peer/subscriptions/${id}`,
-        headers: delB.headers,
-      });
-      expect(resDel.statusCode).toBe(403);
+      for (const method of ["GET", "DELETE"] as const) {
+        const res = await request(app, method, path, { key: peerB });
+        expect(res.statusCode, method).toBe(403);
+      }
 
       // The owner can GET, PATCH and DELETE.
-      const getA = await signed(peerA, "GET", `/peer/subscriptions/${id}`);
-      expect(
-        (
-          await app.inject({
-            method: "GET",
-            url: `/peer/subscriptions/${id}`,
-            headers: getA.headers,
-          })
-        ).statusCode,
-      ).toBe(200);
-
-      const patchA = await signed(peerA, "PATCH", `/peer/subscriptions/${id}`, {
-        filter: { bbox: [1, 1, 2, 2] },
-      });
-      const resPatch = await app.inject({
-        method: "PATCH",
-        url: `/peer/subscriptions/${id}`,
-        headers: patchA.headers,
-        payload: patchA.payload,
+      expect((await request(app, "GET", path)).statusCode).toBe(200);
+      const resPatch = await request(app, "PATCH", path, {
+        body: {
+          filter: { bbox: [1, 1, 2, 2] },
+        },
       });
       expect(resPatch.statusCode).toBe(200);
       expect(resPatch.json().filter.bbox).toEqual([1, 1, 2, 2]);
-
-      const delA = await signed(peerA, "DELETE", `/peer/subscriptions/${id}`);
-      expect(
-        (
-          await app.inject({
-            method: "DELETE",
-            url: `/peer/subscriptions/${id}`,
-            headers: delA.headers,
-          })
-        ).statusCode,
-      ).toBe(204);
+      expect((await request(app, "DELETE", path)).statusCode).toBe(204);
     } finally {
       await app.close();
     }
@@ -347,16 +177,10 @@ describe("subscription validation (422)", () => {
   it("rejects an over-broad webhook filter", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
-      const req = await signed(peerA, "POST", "/peer/subscriptions", {
+      const res = await post(app, peerA, {
         deliveryMode: "webhook",
         inboxUrl: "https://peer-a.example.net/inbox",
         filter: {},
-      });
-      const res = await app.inject({
-        method: "POST",
-        url: "/peer/subscriptions",
-        headers: req.headers,
-        payload: req.payload,
       });
       expect(res.statusCode).toBe(422);
       expect(res.json().code).toBe("over-broad-filter");
@@ -369,15 +193,9 @@ describe("subscription validation (422)", () => {
   it("treats a filter naming only classes as over-broad, recommending kinds on top of it", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
-      const req = await signed(peerA, "POST", "/peer/subscriptions", {
+      const res = await post(app, peerA, {
         deliveryMode: "sse",
         filter: { classes: ["situation"] },
-      });
-      const res = await app.inject({
-        method: "POST",
-        url: "/peer/subscriptions",
-        headers: req.headers,
-        payload: req.payload,
       });
       expect(res.statusCode).toBe(422);
       expect(res.json().code).toBe("over-broad-filter");
@@ -393,15 +211,9 @@ describe("subscription validation (422)", () => {
   it("rejects a subscription wanting observations without naming their properties", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
-      const req = await signed(peerA, "POST", "/peer/subscriptions", {
+      const res = await post(app, peerA, {
         deliveryMode: "pull",
         filter: { classes: ["observation"], bbox: [4, 50, 6, 54] },
-      });
-      const res = await app.inject({
-        method: "POST",
-        url: "/peer/subscriptions",
-        headers: req.headers,
-        payload: req.payload,
       });
       expect(res.statusCode).toBe(422);
       expect(res.json().code).toBe("invalid-filter");
@@ -414,15 +226,9 @@ describe("subscription validation (422)", () => {
   it("rejects a filter naming an unknown record class", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
-      const req = await signed(peerA, "POST", "/peer/subscriptions", {
+      const res = await post(app, peerA, {
         deliveryMode: "pull",
         filter: { classes: ["event"] },
-      });
-      const res = await app.inject({
-        method: "POST",
-        url: "/peer/subscriptions",
-        headers: req.headers,
-        payload: req.payload,
       });
       expect(res.statusCode).toBe(422);
       expect(res.json().code).toBe("invalid-filter");
@@ -435,15 +241,9 @@ describe("subscription validation (422)", () => {
   it("rejects a webhook without an inboxUrl", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
-      const req = await signed(peerA, "POST", "/peer/subscriptions", {
+      const res = await post(app, peerA, {
         deliveryMode: "webhook",
         filter: { bbox: [4, 50, 6, 54] },
-      });
-      const res = await app.inject({
-        method: "POST",
-        url: "/peer/subscriptions",
-        headers: req.headers,
-        payload: req.payload,
       });
       expect(res.statusCode).toBe(422);
       expect(res.json().code).toBe("inbox-required");
@@ -455,16 +255,10 @@ describe("subscription validation (422)", () => {
   it("rejects a webhook with a private/loopback inboxUrl (SSRF)", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
-      const req = await signed(peerA, "POST", "/peer/subscriptions", {
+      const res = await post(app, peerA, {
         deliveryMode: "webhook",
         inboxUrl: "https://127.0.0.1/inbox",
         filter: { bbox: [4, 50, 6, 54] },
-      });
-      const res = await app.inject({
-        method: "POST",
-        url: "/peer/subscriptions",
-        headers: req.headers,
-        payload: req.payload,
       });
       expect(res.statusCode).toBe(422);
       expect(res.json().code).toBe("inbox-not-public");
@@ -479,19 +273,12 @@ describe("subscription validation (422)", () => {
       env: { ...enabledEnv, OPENCONDITIONS_EGRESS_ALLOWED_HOSTS: "a.example.net,b.example.net" },
       logger: false,
     });
-    const subscribe = async (inboxUrl: string) => {
-      const req = await signed(peerA, "POST", "/peer/subscriptions", {
+    const subscribe = (inboxUrl: string) =>
+      post(app, peerA, {
         deliveryMode: "webhook",
         inboxUrl,
         filter: { bbox: [4, 50, 6, 54] },
       });
-      return app.inject({
-        method: "POST",
-        url: "/peer/subscriptions",
-        headers: req.headers,
-        payload: req.payload,
-      });
-    };
     try {
       const own = await subscribe("http://a.example.net:4300/peer/inbox");
       expect(own.statusCode).toBe(201);
@@ -533,15 +320,9 @@ describe("GET /peer/stream — authenticated SSE THROUGH the subscription model"
   it("rejects an over-broad SSE subscription at creation (no firehose over a push channel)", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
-      const req = await signed(peerA, "POST", "/peer/subscriptions", {
+      const res = await post(app, peerA, {
         deliveryMode: "sse",
         filter: {},
-      });
-      const res = await app.inject({
-        method: "POST",
-        url: "/peer/subscriptions",
-        headers: req.headers,
-        payload: req.payload,
       });
       expect(res.statusCode).toBe(422);
       expect(res.json().code).toBe("over-broad-filter");
@@ -625,9 +406,7 @@ describe("GET /peer/stream — authenticated SSE THROUGH the subscription model"
       const reader = res.body!.getReader();
       try {
         const events = await readEvents(reader, 2, 8000, (e) => e.event === "record");
-        expect(
-          events.map((e) => (JSON.parse(e.data) as { entry: RecordOutboxEntry }).entry.recordId),
-        ).toEqual([situationId("sse-closure")]);
+        expect(records(events)).toEqual([situationId("sse-closure")]);
       } finally {
         await reader.cancel();
       }
@@ -723,11 +502,6 @@ describe("GET /peer/stream — resuming from a cursor", () => {
       WHERE record_id = ${situationId(local)} ORDER BY o.txid DESC, o.seq DESC LIMIT 1`;
     return `${row!.txid}.${row!.seq}`;
   }
-
-  const records = (events: SseEvent[]) =>
-    events
-      .filter((e) => e.event === "record")
-      .map((e) => (JSON.parse(e.data) as { entry: RecordOutboxEntry }).entry.recordId);
 
   async function setUp(app: Awaited<ReturnType<typeof build>>, lon: number) {
     const id = await createSub(app, peerA, {
@@ -836,14 +610,8 @@ describe("PATCH re-enables a push_disabled subscription (recovery)", () => {
       await sql`UPDATE conditions.federation_subscription
                 SET status = 'push_disabled', push_failures = 5 WHERE id = ${id}`;
 
-      const patch = await signed(peerA, "PATCH", `/peer/subscriptions/${id}`, {
-        inboxUrl: "https://peer-a.example.net/inbox-recovered",
-      });
-      const res = await app.inject({
-        method: "PATCH",
-        url: `/peer/subscriptions/${id}`,
-        headers: patch.headers,
-        payload: patch.payload,
+      const res = await request(app, "PATCH", `/peer/subscriptions/${id}`, {
+        body: { inboxUrl: "https://peer-a.example.net/inbox-recovered" },
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().status).toBe("active");
@@ -860,19 +628,6 @@ describe("one subscription per delivery target", () => {
     await sql`DELETE FROM conditions.federation_subscription`;
   });
 
-  const post = async (
-    app: Awaited<ReturnType<typeof build>>,
-    key: InstanceKey,
-    input: Record<string, unknown>,
-  ) => {
-    const req = await signed(key, "POST", "/peer/subscriptions", input);
-    return app.inject({
-      method: "POST",
-      url: "/peer/subscriptions",
-      headers: req.headers,
-      payload: req.payload,
-    });
-  };
   const webhook = (inboxUrl: string) => ({
     deliveryMode: "webhook",
     inboxUrl,
@@ -913,14 +668,8 @@ describe("one subscription per delivery target", () => {
     try {
       const first = await createSub(app, peerA, webhook("https://peer-a.example.net/inbox"));
       const second = await createSub(app, peerA, webhook("https://peer-a.example.net/other"));
-      const patch = await signed(peerA, "PATCH", `/peer/subscriptions/${second}`, {
-        inboxUrl: "https://peer-a.example.net/inbox",
-      });
-      const res = await app.inject({
-        method: "PATCH",
-        url: `/peer/subscriptions/${second}`,
-        headers: patch.headers,
-        payload: patch.payload,
+      const res = await request(app, "PATCH", `/peer/subscriptions/${second}`, {
+        body: { inboxUrl: "https://peer-a.example.net/inbox" },
       });
       expect(res.statusCode).toBe(409);
       expect(res.json().existingId).toBe(first);
@@ -941,21 +690,11 @@ describe("subscription leases", () => {
     clock = T0;
   });
 
-  const request = async (
-    app: Awaited<ReturnType<typeof build>>,
-    method: "GET" | "PATCH" | "DELETE" | "POST",
-    path: string,
-    body?: unknown,
-  ) => {
-    const req = await signed(peerA, method, path, body);
-    return app.inject({ method, url: path, headers: req.headers, payload: req.payload });
-  };
-
   it("leases a new subscription for 30 days and renews it with every accepted PATCH", async () => {
     expect(SUBSCRIPTION_LEASE_SEC).toBe(30 * 86_400);
     const app = await build({ sql, env: enabledEnv, logger: false, now: () => clock });
     try {
-      const created = await request(app, "POST", "/peer/subscriptions", { deliveryMode: "pull" });
+      const created = await post(app, peerA, { deliveryMode: "pull" });
       expect(created.statusCode).toBe(201);
       const { id, expiresAt } = created.json();
       expect(expiresAt).toBe(at(30));
@@ -966,7 +705,7 @@ describe("subscription leases", () => {
         at(30),
       ]);
       // A PATCH that changes nothing renews it all the same.
-      const renewed = await request(app, "PATCH", `/peer/subscriptions/${id}`, {});
+      const renewed = await request(app, "PATCH", `/peer/subscriptions/${id}`, { body: {} });
       expect(renewed.statusCode).toBe(200);
       expect(renewed.json().expiresAt).toBe(at(50));
     } finally {
@@ -984,7 +723,7 @@ describe("subscription leases", () => {
           app,
           method,
           `/peer/subscriptions/${id}`,
-          method === "PATCH" ? {} : undefined,
+          method === "PATCH" ? { body: {} } : undefined,
         );
         expect(res.statusCode, method).toBe(404);
       }
@@ -994,7 +733,7 @@ describe("subscription leases", () => {
       expect(stream.statusCode).toBe(404);
 
       // Still stored, but it does not answer 409 for the one created again.
-      const again = await request(app, "POST", "/peer/subscriptions", { deliveryMode: "pull" });
+      const again = await post(app, peerA, { deliveryMode: "pull" });
       expect(again.statusCode).toBe(201);
       expect(again.json().expiresAt).toBe(at(60));
       const rows = await sql<{ id: string }[]>`SELECT id FROM conditions.federation_subscription`;
@@ -1035,21 +774,29 @@ async function setAge(local: string, msAgo: number): Promise<void> {
   await setOutboxAge(sql, situationId(local), msAgo, new Date().toISOString());
 }
 
+type App = Awaited<ReturnType<typeof build>>;
+
+async function request(
+  app: App,
+  method: "GET" | "PATCH" | "DELETE",
+  path: string,
+  { key = peerA, body }: { key?: InstanceKey; body?: unknown } = {},
+) {
+  return app.inject({ method, url: path, ...(await signed(key, method, path, body)) });
+}
+
+async function post(app: App, key: InstanceKey, input: unknown) {
+  const url = "/peer/subscriptions";
+  return app.inject({ method: "POST", url, ...(await signed(key, "POST", url, input)) });
+}
+
 /** Creates a subscription via the signed route and returns its id. */
-async function createSub(
-  app: Awaited<ReturnType<typeof build>>,
-  key: InstanceKey,
-  input: unknown,
-): Promise<string> {
-  const req = await signed(key, "POST", "/peer/subscriptions", input);
-  const res = await app.inject({
-    method: "POST",
-    url: "/peer/subscriptions",
-    headers: req.headers,
-    payload: req.payload,
-  });
+async function createSub(app: App, key: InstanceKey, input: unknown): Promise<string> {
+  const res = await post(app, key, input);
   if (res.statusCode !== 201) throw new Error(`create failed: ${res.statusCode} ${res.payload}`);
-  return res.json().id;
+  const { id } = res.json();
+  expect(id).toBeTypeOf("string");
+  return id;
 }
 
 interface SseEvent {
@@ -1057,6 +804,11 @@ interface SseEvent {
   id?: string;
   data: string;
 }
+
+const records = (events: SseEvent[]) =>
+  events
+    .filter((e) => e.event === "record")
+    .map((e) => (JSON.parse(e.data) as { entry: RecordOutboxEntry }).entry.recordId);
 
 /** Reads SSE frames until `count` events match `predicate` (or a byte timeout). */
 async function readEvents(

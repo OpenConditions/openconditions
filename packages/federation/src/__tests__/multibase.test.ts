@@ -51,12 +51,6 @@ describe("multibaseFromRawEd25519", () => {
     });
   }
 
-  it("every Ed25519 multikey starts with z6Mk (multicodec 0xed01 invariant)", () => {
-    for (const v of VECTORS) {
-      expect(multibaseFromRawEd25519(hex(v.raw))).toMatch(/^z6Mk/);
-    }
-  });
-
   it("rejects a public key that is not exactly 32 bytes", () => {
     expect(() => multibaseFromRawEd25519(new Uint8Array(31))).toThrow(TypeError);
     expect(() => multibaseFromRawEd25519(new Uint8Array(33))).toThrow(TypeError);

@@ -5,13 +5,13 @@ import {
   InMemoryNonceStore,
   isPeerBlocked,
   readOutbox,
-  signMessage,
 } from "@openconditions/federation";
 import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterEach, expect, it, vi } from "vitest";
 import { PeerBook } from "../peer-book.js";
 import { registerSubscriptionRoutes } from "../subscription-routes.js";
+import { signedGet } from "./signed-requests.js";
 
 vi.mock("@openconditions/federation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@openconditions/federation")>()),
@@ -138,14 +138,8 @@ async function stream(change: Change, resume: "poll" | "drain" = "poll") {
     now: () => now,
   });
   try {
-    const signed = await signMessage({
-      method: "GET",
-      url: baseUrl + path,
-      headers: {},
-      keyId: key.keyId,
-      privateKey: key.privateKey,
-    });
-    return await app.inject({ method: "GET", url: path, headers: signed.headers });
+    const headers = await signedGet(key, path, baseUrl);
+    return await app.inject({ method: "GET", url: path, headers });
   } finally {
     await app.close();
   }

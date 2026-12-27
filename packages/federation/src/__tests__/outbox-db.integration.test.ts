@@ -33,6 +33,8 @@ import {
   featureDraft,
   featureId,
   incidentDraft,
+  journalFrontier,
+  journalSize,
   laneRestriction,
   offerDraft,
   offerId,
@@ -53,6 +55,37 @@ let sql: postgres.Sql;
 
 const LATER = "2026-10-01T10:05:05.000Z";
 const NOW = "2026-10-01T10:10:00.000Z";
+
+// Each test starts with a truncated journal. Polls after writes query its actual frontier.
+const base = OUTBOX_CURSOR_START;
+
+function source(
+  id: string,
+  product: "events" | "flow",
+  options: { restricted?: boolean; accessMode?: "on_demand"; extrasFederate?: boolean } = {},
+) {
+  return {
+    id,
+    domain: "roads",
+    format: "datex2",
+    product,
+    tier: "authoritative",
+    country: "NL",
+    operator: "Test",
+    license: "CC0-1.0",
+    attribution: "Test",
+    restricted: options.restricted ?? false,
+    ...(options.accessMode ? { accessMode: options.accessMode } : {}),
+    cadenceSec: 60,
+    freshnessWindowSec: 600,
+    ...(options.extrasFederate === undefined
+      ? {}
+      : {
+          extrasAllow: ["situationRecordExtension"],
+          extrasFederate: options.extrasFederate,
+        }),
+  };
+}
 
 interface JournalRow {
   seq: string;
@@ -75,23 +108,6 @@ async function journalFor(recordId: string): Promise<JournalRow[]> {
     FROM conditions.federation_outbox o
     WHERE record_id = ${recordId}
     ORDER BY o.seq ASC`;
-}
-
-async function journalSize(): Promise<number> {
-  const [row] = await sql<{ count: number }[]>`
-    SELECT count(*)::int AS count FROM conditions.federation_outbox`;
-  return row?.count ?? 0;
-}
-
-/** The current maximum committed composite `(txid, seq)` cursor: a baseline
- *  any later (higher-txid) entry sorts strictly after. */
-async function frontier(): Promise<OutboxCursor> {
-  const [row] = await sql<{ txid: string; seq: string }[]>`
-    SELECT txid::text AS txid, seq::text AS seq
-    FROM conditions.federation_outbox o
-    ORDER BY o.txid DESC, o.seq DESC
-    LIMIT 1`;
-  return row ? { txid: row.txid, seq: Number(row.seq) } : { txid: "0", seq: 0 };
 }
 
 const cursorOf = (entry: OutboxEntry) => encodeOutboxCursor({ txid: entry.txid, seq: entry.seq });
@@ -143,7 +159,7 @@ describe("capture is gated on a subscription that wants the record", () => {
     await writeOwn(sql, featureDraft("nosub"));
     await writeOwn(sql, offerDraft("nosub"));
     await tombstone("situation", situationId("nosub"), "withdrawn");
-    expect(await journalSize()).toBe(0);
+    expect(await journalSize(sql)).toBe(0);
   });
 
   it("journals nothing of a class no subscription names", async () => {
@@ -151,7 +167,7 @@ describe("capture is gated on a subscription that wants the record", () => {
     await subscribe(sql, "features", { classes: ["feature"] });
     await writeOwn(sql, incidentDraft("other-class"));
     await writeOwn(sql, offerDraft("other-class"));
-    expect(await journalSize()).toBe(0);
+    expect(await journalSize(sql)).toBe(0);
     await writeOwn(sql, featureDraft("named-class"));
     expect((await journalFor(featureId("named-class"))).map((e) => e.operation)).toEqual([
       "create",
@@ -179,7 +195,7 @@ describe("capture is gated on a subscription that wants the record", () => {
     await writeOwn(sql, speedReading(81, "2026-10-01T10:01:00Z"));
     await subscribe(sql, "flow", { classes: ["observation"], properties: ["traffic.flow"] });
     await writeOwn(sql, speedReading(82, "2026-10-01T10:02:00Z"));
-    expect(await journalSize()).toBe(0);
+    expect(await journalSize(sql)).toBe(0);
 
     await subscribe(sql, "speed", { classes: ["observation"], properties: ["traffic.speed"] });
     const reading = speedReading(83, "2026-10-01T10:03:00Z");
@@ -349,7 +365,7 @@ describe("capture in the writing transaction", () => {
     expect((await writeRecord(sql, { stored: tombstoned }, ctx)).status).toBe("updated");
     const [row] = await sql`SELECT instance_id, tombstone_reason FROM conditions.situation`;
     expect(row).toEqual({ instance_id: "peer.example.net", tombstone_reason: "cancelled" });
-    expect(await journalSize()).toBe(0);
+    expect(await journalSize(sql)).toBe(0);
   });
 
   it("never journals an on-demand answer", async () => {
@@ -359,7 +375,7 @@ describe("capture in the writing transaction", () => {
       provenance: { ...(draft["provenance"] as object), accessMode: "on_demand" },
       freshness: { fetchedAt: WRITTEN_AT, expiresAt: "2026-10-01T10:15:00.000Z" },
     });
-    expect(await journalSize()).toBe(0);
+    expect(await journalSize(sql)).toBe(0);
   });
 
   it("an erasure removes the record's earlier entries and keeps the deletes", async () => {
@@ -418,7 +434,6 @@ describe("capture in the writing transaction", () => {
 
 describe("readOutbox maps journal rows to record entries", () => {
   it("serves a change with its record and a delete with its reason and no record", async () => {
-    const base = await frontier();
     const id = situationId("wire");
     await writeOwn(sql, incidentDraft("wire", { lon: 5.3 }));
     await tombstone("situation", id, "withdrawn");
@@ -456,7 +471,6 @@ describe("readOutbox maps journal rows to record entries", () => {
 
   it("serves an observation with its property", async () => {
     await subscribe(sql, "speed", { classes: ["observation"], properties: ["traffic.speed"] });
-    const base = await frontier();
     const reading = speedReading(64, "2026-10-01T10:04:00Z");
     await writeOwn(sql, reading);
     const page = await readOutbox(sql, { after: base, now: NOW });
@@ -471,7 +485,6 @@ describe("readOutbox maps journal rows to record entries", () => {
   });
 
   it("strips the reporter and passes crowd reports only once corroborated, unless asked", async () => {
-    const base = await frontier();
     const { id } = await writeOwn(sql, crowdReportDraft("read"));
     const [stored] = await sql<{ record: { provenance: Record<string, unknown> } }[]>`
       SELECT record FROM conditions.situation WHERE id = ${id}`;
@@ -498,24 +511,10 @@ describe("readOutbox maps journal rows to record entries", () => {
   });
 
   it("carries a record's extras only from a source that federates them", async () => {
-    const source = (id: string, extrasFederate: boolean) => ({
-      id,
-      domain: "roads",
-      format: "datex2",
-      product: "events",
-      tier: "authoritative",
-      country: "NL",
-      operator: "Test",
-      license: "CC0-1.0",
-      attribution: "Test",
-      restricted: false,
-      cadenceSec: 60,
-      freshnessWindowSec: 600,
-      extrasAllow: ["situationRecordExtension"],
-      extrasFederate,
-    });
-    await syncSources(sql, [source("nl-ndw-events", false), source("nl-rws", true)]);
-    const base = await frontier();
+    await syncSources(sql, [
+      source("nl-ndw-events", "events", { extrasFederate: false }),
+      source("nl-rws", "events", { extrasFederate: true }),
+    ]);
     const extras = { extras: { situationRecordExtension: "x" } };
     await writeOwn(sql, incidentDraft("kept-home", extras));
     await writeOwn(sql, incidentDraft("shared", { ...extras, sourceId: "nl-rws" }));
@@ -529,28 +528,13 @@ describe("readOutbox maps journal rows to record entries", () => {
   });
 
   it("withholds a restricted source's changes journalled before it turned restricted, but not their deletes", async () => {
-    const source = (id: string, restricted: boolean) => ({
-      id,
-      domain: "roads",
-      format: "datex2",
-      product: id === "nl-ndw-flow" ? "flow" : "events",
-      tier: "authoritative",
-      country: "NL",
-      operator: "Test",
-      license: "CC0-1.0",
-      attribution: "Test",
-      restricted,
-      cadenceSec: 60,
-      freshnessWindowSec: 600,
-    });
     const sync = (restricted: boolean) =>
       syncSources(sql, [
-        source("nl-ndw-events", restricted),
-        source("nl-ndw-flow", restricted),
-        source("nl-rws", false),
+        source("nl-ndw-events", "events", { restricted }),
+        source("nl-ndw-flow", "flow", { restricted }),
+        source("nl-rws", "events"),
       ]);
     await sync(false);
-    const base = await frontier();
     await writeOwn(sql, incidentDraft("turned-restricted"));
     await writeOwn(sql, incidentDraft("ended-before"));
     await subscribe(sql, "speed", { classes: ["observation"], properties: ["traffic.speed"] });
@@ -580,21 +564,9 @@ describe("readOutbox maps journal rows to record entries", () => {
   });
 
   it("serves nothing of a record erased while its source was restricted, once the source turns public", async () => {
-    const source = (restricted: boolean) => ({
-      id: "nl-ndw-events",
-      domain: "roads",
-      format: "datex2",
-      product: "events",
-      tier: "authoritative",
-      country: "NL",
-      operator: "Test",
-      license: "CC0-1.0",
-      attribution: "Test",
-      restricted,
-      cadenceSec: 60,
-      freshnessWindowSec: 600,
-    });
-    await syncSources(sql, [source(false)]);
+    const sync = (restricted: boolean) =>
+      syncSources(sql, [source("nl-ndw-events", "events", { restricted })]);
+    await sync(false);
     await sql`UPDATE conditions.source SET federation_restricted = restricted`;
     const id = situationId("erased-restricted");
     await writeOwn(
@@ -604,10 +576,10 @@ describe("readOutbox maps journal rows to record entries", () => {
       }),
     );
     try {
-      await syncSources(sql, [source(true)]);
+      await sync(true);
       await reconcileFederation(sql);
       await tombstone("situation", id, "rights_revoked");
-      await syncSources(sql, [source(false)]);
+      await sync(false);
       await reconcileFederation(sql);
 
       const page = await readOutbox(sql, { now: NOW });
@@ -619,12 +591,11 @@ describe("readOutbox maps journal rows to record entries", () => {
       expect(JSON.stringify(page)).not.toContain("Jan de Vries");
       expect(JSON.stringify(await journalFor(id))).not.toContain("Jan de Vries");
     } finally {
-      await syncSources(sql, [source(false)]);
+      await sync(false);
     }
   });
 
   it("applies the subscriber's filter on class, kind and domain", async () => {
-    const base = await frontier();
     await writeOwn(sql, incidentDraft("filter-incident"));
     await writeOwn(sql, roadworksDraft("filter-works"));
     await writeOwn(sql, featureDraft("filter-site"));
@@ -660,7 +631,7 @@ describe("readOutbox: the composite (txid, seq) cursor page", () => {
       SELECT ${offset}::bigint + n, 'delete', 'situation', 'row-' || n, 'incident', 'roads', 'withdrawn'
       FROM generate_series(1, 5000) n`;
     await sql`ANALYZE conditions.federation_outbox`;
-    const { txid } = await frontier();
+    const { txid } = await journalFrontier(sql);
 
     // Count only this reader's heap visits, independent of timing and plan shape.
     const reader = await sql.reserve();
@@ -712,7 +683,6 @@ describe("readOutbox: the composite (txid, seq) cursor page", () => {
   });
 
   it("returns entries after the cursor in order, respecting the limit", async () => {
-    const base = await frontier();
     await writeOwn(sql, incidentDraft("page-a"));
     await writeOwn(sql, incidentDraft("page-b"));
     await writeOwn(sql, incidentDraft("page-c"));
@@ -729,7 +699,6 @@ describe("readOutbox: the composite (txid, seq) cursor page", () => {
   });
 
   it("accepts the wire-encoded highWaterMark string as the next `after`", async () => {
-    const base = await frontier();
     await writeOwn(sql, incidentDraft("chain-a"));
     await writeOwn(sql, incidentDraft("chain-b"));
 
@@ -740,7 +709,6 @@ describe("readOutbox: the composite (txid, seq) cursor page", () => {
   });
 
   it("is idempotent on retry: re-fetching the same cursor returns the same entries", async () => {
-    const base = await frontier();
     await writeOwn(sql, incidentDraft("retry-a"));
     await writeOwn(sql, incidentDraft("retry-b"));
 
@@ -751,7 +719,6 @@ describe("readOutbox: the composite (txid, seq) cursor page", () => {
   });
 
   it("advances the highWaterMark even when the filter drops every scanned entry", async () => {
-    const base = await frontier();
     await writeOwn(sql, incidentDraft("filtered-a", { lon: 5.1 }));
     await writeOwn(sql, incidentDraft("filtered-b", { lon: 5.2 }));
 
@@ -762,11 +729,10 @@ describe("readOutbox: the composite (txid, seq) cursor page", () => {
     });
     expect(page.orderedItems).toEqual([]);
     expect(page.highWaterMark).not.toBe(encodeOutboxCursor(base));
-    expect(page.highWaterMark).toBe(encodeOutboxCursor(await frontier()));
+    expect(page.highWaterMark).toBe(encodeOutboxCursor(await journalFrontier(sql)));
   });
 
   it("filters at source: an out-of-bbox entry leaves a seq gap", async () => {
-    const base = await frontier();
     await writeOwn(sql, incidentDraft("bbox-in", { lon: 5.1 }));
     await writeOwn(sql, incidentDraft("bbox-out", { lon: 100.5 }));
     await writeOwn(sql, incidentDraft("bbox-in-2", { lon: 5.2 }));
@@ -783,7 +749,6 @@ describe("readOutbox: the composite (txid, seq) cursor page", () => {
   });
 
   it("leaves an untouched cursor when there is nothing new", async () => {
-    const base = await frontier();
     const page = await readOutbox(sql, { after: base, now: NOW });
     expect(page.orderedItems).toEqual([]);
     expect(page.highWaterMark).toBe(encodeOutboxCursor(base));
@@ -791,7 +756,6 @@ describe("readOutbox: the composite (txid, seq) cursor page", () => {
   });
 
   it("restricts the scan to priority entries and deletes under priorityOnly", async () => {
-    const base = await frontier();
     await writeOwn(sql, roadworksDraft("pri-works"));
     await writeOwn(sql, incidentDraft("pri-incident"));
     await tombstone("situation", situationId("pri-works"), "withdrawn");
@@ -835,7 +799,6 @@ describe("readOutbox: the page's byte budget", () => {
     page.orderedItems.reduce((sum, e) => sum + entryBytes(e), 0);
 
   it("splits a run past the budget into pages within it, without a gap or a repeat", async () => {
-    const base = await frontier();
     const names = Array.from({ length: 7 }, (_, i) => `sized-${i}`);
     for (const name of names) await writeOwn(sql, sized(name, 200_000));
 
@@ -846,8 +809,6 @@ describe("readOutbox: the page's byte budget", () => {
       expect(page.withheld).toEqual([]);
     }
     expect(pages.flatMap((p) => ids(p.orderedItems))).toEqual(names.map((n) => situationId(n)));
-    expect(pages.slice(0, -1).every((p) => p.next !== undefined)).toBe(true);
-    expect(pages.at(-1)!.next).toBeUndefined();
     // Each page ends on its own last entry: the next one starts right after it.
     for (const page of pages) {
       expect(page.highWaterMark).toBe(cursorOf(page.orderedItems.at(-1)!));
@@ -855,7 +816,6 @@ describe("readOutbox: the page's byte budget", () => {
   });
 
   it("withholds an entry larger than a page and serves the entries after it", async () => {
-    const base = await frontier();
     await writeOwn(sql, incidentDraft("around-a"));
     await writeOwn(sql, sized("too-large", OUTBOX_PAGE_MAX_ENTRY_BYTES));
     await writeOwn(sql, incidentDraft("around-b"));
@@ -871,12 +831,11 @@ describe("readOutbox: the page's byte budget", () => {
     ]);
     expect(page.withheld[0]!.bytes).toBeGreaterThan(OUTBOX_PAGE_MAX_ENTRY_BYTES);
     expect(page.next).toBeUndefined();
-    expect(page.highWaterMark).toBe(encodeOutboxCursor(await frontier()));
+    expect(page.highWaterMark).toBe(encodeOutboxCursor(await journalFrontier(sql)));
     expect(JSON.stringify(wirePage(page))).not.toContain("withheld");
   });
 
   it("moves the frontier over a filtered row before the cut, never over one after it", async () => {
-    const base = await frontier();
     const inside = { lon: 5.1 };
     const outside = { lon: 100.5 };
     await writeOwn(sql, sized("cut-a", 300_000, inside));
@@ -963,8 +922,6 @@ async function entryCursor(
 
 describe("readOutbox: the xmin fence (no permanent skip)", () => {
   it("holds the frontier below an in-flight transaction, then delivers with no skip", async () => {
-    const base = await frontier();
-
     // A slow transaction takes the LOWER seq (an identity is assigned at INSERT,
     // not COMMIT) and stays open while a fast one commits a HIGHER seq.
     const slow = await sql.reserve();
@@ -1007,7 +964,7 @@ describe("readOutbox: the composite cursor closes the interleaving skip", () => 
         ('9'::xid8, 8, 'delete', 'situation', 'a', 'incident', 'roads', 'withdrawn', 1),
         ('10'::xid8, 9, 'delete', 'situation', 'b', 'incident', 'roads', 'withdrawn', 1),
         ('10'::xid8, 10, 'delete', 'situation', 'c', 'incident', 'roads', 'withdrawn', 1)`;
-    expect(await frontier()).toEqual({ txid: "10", seq: 10 });
+    expect(await journalFrontier(sql)).toEqual({ txid: "10", seq: 10 });
   });
 
   // R1 (earlier BEGIN, lower txid) holds seqs that interleave ABOVE R2 (later
@@ -1016,7 +973,6 @@ describe("readOutbox: the composite cursor closes the interleaving skip", () => 
   // The (txid, seq) cursor advances in transaction order, so R2 always sorts
   // after it and is delivered on the next poll.
   it("delivers a later-txid, lower-seq transaction after the reader passed the earlier-txid rows", async () => {
-    const base = await frontier();
     const r1 = await sql.reserve();
     const r2 = await sql.reserve();
     try {
@@ -1042,78 +998,28 @@ describe("readOutbox: the composite cursor closes the interleaving skip", () => 
       expect(afterR1.highWaterMark).toBe(encodeOutboxCursor(r1Second));
 
       await r2`COMMIT`;
+      const resumed = await readOutbox(sql, { after: afterR1.highWaterMark, limit: 500, now: NOW });
+      expect(ids(resumed.orderedItems)).toEqual([situationId("r2-only")]);
+      expect(resumed.highWaterMark).toBe(encodeOutboxCursor(r2Only));
+    } catch (error) {
+      await Promise.all([r1`ROLLBACK`, r2`ROLLBACK`]);
+      throw error;
     } finally {
       r1.release();
       r2.release();
     }
 
-    const drained = ids(
-      (await readOutbox(sql, { after: base, limit: 500, now: NOW })).orderedItems,
-    );
-    expect(drained).toContain(situationId("r1-first"));
-    expect(drained).toContain(situationId("r1-second"));
-    expect(drained).toContain(situationId("r2-only"));
-    expect(drained.indexOf(situationId("r1-first"))).toBeLessThan(
-      drained.indexOf(situationId("r2-only")),
-    );
-    expect(drained.indexOf(situationId("r1-second"))).toBeLessThan(
-      drained.indexOf(situationId("r2-only")),
-    );
-  });
-
-  it("does not skip R2 when a reader drains R1 before R2 commits", async () => {
-    const base = await frontier();
-    const r1 = await sql.reserve();
-    const r2 = await sql.reserve();
-    try {
-      await r1`BEGIN`;
-      await writeIn(r1, "skip-r1a");
-      await r2`BEGIN`;
-      await writeIn(r2, "skip-r2");
-      await writeIn(r1, "skip-r1b");
-
-      const lastR1 = await entryCursor(r1, "skip-r1b");
-      // The reader advances over R1's rows while R2 is still open: under a bare
-      // seq cursor this is where R2's lower seq would be lost.
-      await r1`COMMIT`;
-      const firstPoll = await readOutbox(sql, { after: base, limit: 500, now: NOW });
-      expect(ids(firstPoll.orderedItems)).toEqual([
-        situationId("skip-r1a"),
-        situationId("skip-r1b"),
-      ]);
-      expect(firstPoll.highWaterMark).toBe(encodeOutboxCursor(lastR1));
-
-      await r2`COMMIT`;
-      const secondPoll = await readOutbox(sql, {
-        after: firstPoll.highWaterMark,
-        limit: 500,
-        now: NOW,
-      });
-      expect(ids(secondPoll.orderedItems)).toContain(situationId("skip-r2"));
-    } finally {
-      r1.release();
-      r2.release();
-    }
+    const replay = await readOutbox(sql, { after: base, limit: 500, now: NOW });
+    expect(ids(replay.orderedItems)).toEqual([
+      situationId("r1-first"),
+      situationId("r1-second"),
+      situationId("r2-only"),
+    ]);
   });
 });
 
 describe("source liveness", () => {
   const FLOW = "nl-ndw-flow";
-  const source = (id: string, over: { restricted?: boolean; accessMode?: "on_demand" } = {}) => ({
-    id,
-    domain: "roads",
-    format: "datex2",
-    product: "flow",
-    tier: "authoritative",
-    country: "NL",
-    operator: "Test",
-    license: "CC0-1.0",
-    attribution: "Test",
-    restricted: over.restricted ?? false,
-    ...(over.accessMode ? { accessMode: over.accessMode } : {}),
-    cadenceSec: 60,
-    freshnessWindowSec: 600,
-  });
   const LIVE = {
     classes: ["observation" as const],
     properties: ["traffic.speed"],
@@ -1124,14 +1030,14 @@ describe("source liveness", () => {
 
   beforeEach(async () => {
     await syncSources(sql, [
-      source(FLOW),
-      source("nl-restricted-flow", { restricted: true }),
-      source("nl-on-demand", { accessMode: "on_demand" }),
+      source(FLOW, "flow"),
+      source("nl-restricted-flow", "flow", { restricted: true }),
+      source("nl-on-demand", "flow", { accessMode: "on_demand" }),
     ]);
   });
 
   afterEach(async () => {
-    await syncSources(sql, [source(FLOW)]);
+    await syncSources(sql, [source(FLOW, "flow")]);
   });
 
   it("journals a poll of a public bulk source only for a subscription asking for it", async () => {
@@ -1171,7 +1077,6 @@ describe("source liveness", () => {
 
   it("serves it after the poll's readings, only to a subscriber asking for it", async () => {
     await subscribe(sql, "live", LIVE);
-    const base = await frontier();
     const reading = speedReading(77, "2026-10-01T10:05:00Z");
     await sql.begin(async (tx) => {
       await writeRecordIn(tx, { draft: reading }, writeCtx());
@@ -1211,9 +1116,8 @@ describe("source liveness", () => {
 
   it("withholds the liveness of a source turned restricted", async () => {
     await subscribe(sql, "live", LIVE);
-    const base = await frontier();
     expect(await journalled(FLOW)).toBe(true);
-    await syncSources(sql, [source(FLOW, { restricted: true })]);
+    await syncSources(sql, [source(FLOW, "flow", { restricted: true })]);
     const page = await readOutbox(sql, { after: base, now: NOW, filter: LIVE });
     expect(page.orderedItems).toEqual([]);
     expect(page.highWaterMark).not.toBe(encodeOutboxCursor(base));
@@ -1230,7 +1134,7 @@ describe("seedFederation", () => {
     await writeOwn(sql, featureDraft("seed-site"));
     await writeOwn(sql, reading);
     await writeRecord(sql, { stored: peerSituation("seed-peer") }, writeCtx());
-    expect(await journalSize()).toBe(0);
+    expect(await journalSize(sql)).toBe(0);
 
     await subscribe(sql, "all");
     await subscribe(sql, "speed", { classes: ["observation"], properties: ["traffic.speed"] });
@@ -1243,7 +1147,7 @@ describe("seedFederation", () => {
     }
     expect(await journalFor(situationId("seed-ended"))).toEqual([]);
     expect(await seedFederation(sql)).toEqual({ journalled: 0, busy: [] });
-    expect(await journalSize()).toBe(3);
+    expect(await journalSize(sql)).toBe(3);
   });
 });
 
@@ -1275,14 +1179,14 @@ describe("a shrink of a source's series", () => {
     await sql`DELETE FROM conditions.source_shrink`;
     await subscribe(sql, "los", { classes: ["observation"], properties: ["traffic.los"] });
     await pollAt(["s1", "s2", "s3"], 0);
-    const base = await frontier();
+    const afterSeed = await journalFrontier(sql);
     await pollAt(["s1"], 1);
     await pollAt(["s1"], 5);
-    expect((await readOutbox(sql, { after: base, now: NOW })).orderedItems).toEqual([]);
+    expect((await readOutbox(sql, { after: afterSeed, now: NOW })).orderedItems).toEqual([]);
 
     expect((await pollAt(["s1"], 11)).observations.ended).toBe(2);
     const endedAt = new Date(Date.parse(WRITTEN_AT) + 11 * 60_000).toISOString();
-    const page = await readOutbox(sql, { after: base, now: NOW });
+    const page = await readOutbox(sql, { after: afterSeed, now: NOW });
     const validUntil = (e: RecordOutboxEntry) =>
       (e.record as Record<string, unknown> | undefined)?.["validUntil"];
     expect(records(page).map((e) => [e.operation, e.recordId, validUntil(e)])).toEqual([

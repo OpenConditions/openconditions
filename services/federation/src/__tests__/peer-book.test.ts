@@ -1,8 +1,8 @@
 import { generateInstanceKey, type PeerRecord } from "@openconditions/federation";
-import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import { describe, expect, it } from "vitest";
 import { resolveFederationSettings } from "../config.js";
 import { PeerBook } from "../peer-book.js";
+import { peerSettingsEnv } from "./actor-fixtures.js";
 
 const NOW = "2026-10-22T12:00:00.000Z";
 
@@ -53,23 +53,7 @@ describe("the peers a registry sync found", () => {
 });
 
 describe("the registry settings", () => {
-  const enabled = {
-    OPENCONDITIONS_FEDERATION_ENABLED: "true",
-    OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
-    OPENCONDITIONS_INSTANCE_ID: "me.example.org",
-    OPENCONDITIONS_FEDERATION_ACTOR: JSON.stringify({
-      instanceId: "me.example.org",
-      baseUrl: "https://me.example.org",
-      operator: "Me",
-      jurisdiction: "NL",
-      coverage: {},
-      license: "ODbL-1.0",
-      trustTier: 1,
-      capabilities: {
-        convergenceBound: 300,
-      },
-    }),
-  };
+  const enabled = peerSettingsEnv();
 
   it("are absent without a registry, and complete with one", () => {
     expect(resolveFederationSettings(enabled).registry).toBeUndefined();

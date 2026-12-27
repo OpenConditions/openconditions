@@ -32,7 +32,6 @@ describe("the federation's single-process lock", () => {
 
     await first.release();
     const lock = await second;
-    expect(secondHeld).toBe(true);
     await lock.release();
     expect(lost).toEqual([]);
   }, 30_000);

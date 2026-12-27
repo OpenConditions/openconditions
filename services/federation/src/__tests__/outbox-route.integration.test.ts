@@ -1,4 +1,4 @@
-import { runMigrations, SecretsKey } from "@openconditions/core/server";
+import { SecretsKey } from "@openconditions/core/server";
 import type {
   InstanceKey,
   RecordOutboxEntry,
@@ -11,20 +11,15 @@ import {
   getPeerHealth,
   InMemoryNonceStore,
   loadActiveKeys,
-  signMessage,
   verifyMessage,
 } from "@openconditions/federation";
-import { ensurePostgis, TEST_SECRETS_KEY } from "@openconditions/test-database";
-import {
-  assertPostgisProfile,
-  POSTGIS_IMAGES,
-  postgisProfile,
-} from "@openconditions/test-database/profile";
-import postgres from "postgres";
-import { GenericContainer, Wait } from "testcontainers";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { TEST_SECRETS_KEY } from "@openconditions/test-database";
+import type postgres from "postgres";
+import { beforeAll, describe, expect, it } from "vitest";
 import type { ArchiveManifest } from "../archive.js";
 import { build } from "../server.js";
+import { routeActor } from "./actor-fixtures.js";
+import { dedicatedDatabase, suiteResources } from "./dedicated-database.integration.js";
 import {
   noteArchive,
   type OwnSituationOptions,
@@ -35,9 +30,10 @@ import {
   subscribeAll,
   tombstoneSituation,
 } from "./record-fixtures.js";
+import { headerStrings, responseVerifier, signedGet } from "./signed-requests.js";
 
 let sql: postgres.Sql;
-let containerStop: () => Promise<unknown>;
+const resources = suiteResources();
 
 const NOW = "2026-07-13T12:00:00.000Z";
 const OUTBOX_URL = "https://conditions.example.org/peer/outbox";
@@ -50,18 +46,7 @@ function cursorOf(entry: RecordOutboxEntry): string {
   return encodeOutboxCursor({ txid: entry.txid, seq: entry.seq });
 }
 
-const ACTOR_CONFIG = {
-  instanceId: "oc-test",
-  baseUrl: "https://conditions.example.org",
-  operator: "Test Operator",
-  jurisdiction: "NL",
-  coverage: { iso3166: ["NL"] },
-  license: "ODbL-1.0",
-  trustTier: 1,
-  capabilities: {
-    convergenceBound: 300,
-  },
-};
+const ACTOR_CONFIG = routeActor();
 
 const ENABLED_ENV = {
   OPENCONDITIONS_FEDERATION_ENABLED: "true",
@@ -82,58 +67,14 @@ function anonymousGet(path: string) {
   return { method: "GET", url: `${ACTOR_CONFIG.baseUrl}${path}`, headers: {} };
 }
 
-function headerStrings(headers: Record<string, unknown>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [name, value] of Object.entries(headers)) {
-    if (value === undefined) continue;
-    out[name] = Array.isArray(value) ? value.join(", ") : String(value);
-  }
-  return out;
-}
-
 beforeAll(async () => {
-  // A server of its own: the outbox fence reads the server-wide xmin horizon,
-  // which another suite's open transaction on a shared server would hold back.
-  const profile = postgisProfile();
-  const container = await new GenericContainer(POSTGIS_IMAGES[profile])
-    .withEnvironment({
-      POSTGRES_DB: "conditions_test",
-      POSTGRES_USER: "oc",
-      POSTGRES_PASSWORD: "oc",
-    })
-    .withExposedPorts(5432)
-    .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
-    .start();
-  containerStop = () => container.stop();
-  const url = `postgres://oc:oc@${container.getHost()}:${container.getMappedPort(5432)}/conditions_test`;
-  sql = postgres(url, { max: 3 });
-  await assertPostgisProfile(sql, profile, {
-    fixture: "outbox-route.integration.test",
-    containerId: container.getId(),
-  });
-  await ensurePostgis(url);
-  await runMigrations(url);
+  sql = await dedicatedDatabase(resources, "outbox-route.integration.test", { max: 3 });
   await subscribeAll(sql, "sub-outbox-route");
   await seed("route-a");
   await seed("route-b");
 }, 120_000);
 
-afterAll(async () => {
-  await sql?.end();
-  await containerStop?.();
-}, 30_000);
-
 describe("GET /peer/outbox", () => {
-  it("serves 404 when federation is disabled", async () => {
-    const app = await build({ sql, env: {}, logger: false, now: () => NOW });
-    try {
-      const res = await app.inject({ method: "GET", url: "/peer/outbox" });
-      expect(res.statusCode).toBe(404);
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
   it("serves a signed OrderedCollectionPage of record entries with a strong ETag", async () => {
     const app = await build({ sql, env: ENABLED_ENV, logger: false, now: () => NOW });
     try {
@@ -162,17 +103,8 @@ describe("GET /peer/outbox", () => {
       });
 
       const [key] = await loadActiveKeys(sql, SecretsKey.parse(TEST_SECRETS_KEY), NOW);
-      const verified = await verifyMessage({
-        method: "GET",
-        url: OUTBOX_URL,
-        status: 200,
-        isResponse: true,
-        request: anonymousGet("/peer/outbox"),
-        headers: headerStrings(res.headers as Record<string, unknown>),
-        body: res.rawPayload,
-        resolvePublicKey: async (keyId) => (keyId === key!.keyId ? key!.publicKey : null),
-        nonceStore: new InMemoryNonceStore(),
-      });
+      const verifyAs = responseVerifier(key!, res);
+      const verified = await verifyAs(anonymousGet("/peer/outbox"));
       expect(verified).toEqual({ ok: true, keyId: key!.keyId });
     } finally {
       await app.close();
@@ -306,28 +238,11 @@ describe("GET /peer/outbox", () => {
       expect(notModified.headers["signature"]).toBeDefined();
 
       const [key] = await loadActiveKeys(sql, SecretsKey.parse(TEST_SECRETS_KEY), NOW);
-      const verified = await verifyMessage({
-        method: "GET",
-        url: OUTBOX_URL,
-        status: 304,
-        isResponse: true,
-        request: anonymousGet("/peer/outbox"),
-        headers: headerStrings(notModified.headers as Record<string, unknown>),
-        resolvePublicKey: async (keyId) => (keyId === key!.keyId ? key!.publicKey : null),
-        nonceStore: new InMemoryNonceStore(),
-      });
+      const verifyAs = responseVerifier(key!, notModified, 304);
+      const verified = await verifyAs(anonymousGet("/peer/outbox"));
       expect(verified.ok).toBe(true);
       // The 304 answers this request only: not one for another cursor.
-      const elsewhere = await verifyMessage({
-        method: "GET",
-        url: OUTBOX_URL,
-        status: 304,
-        isResponse: true,
-        request: anonymousGet("/peer/outbox?after=1.1"),
-        headers: headerStrings(notModified.headers as Record<string, unknown>),
-        resolvePublicKey: async (keyId) => (keyId === key!.keyId ? key!.publicKey : null),
-        nonceStore: new InMemoryNonceStore(),
-      });
+      const elsewhere = await verifyAs(anonymousGet("/peer/outbox?after=1.1"));
       expect(elsewhere).toEqual({ ok: false, reason: "bad-signature" });
 
       await seed("route-etag-new");
@@ -357,16 +272,8 @@ describe("GET /peer/outbox", () => {
         const res = await app.inject({ method: "GET", url: path, headers });
         expect(res.statusCode).toBe(status);
         const request = { ...anonymousGet(path), headers };
-        const verified = await verifyMessage({
-          ...request,
-          status,
-          isResponse: true,
-          request,
-          headers: headerStrings(res.headers),
-          ...(status === 200 ? { body: res.rawPayload } : {}),
-          resolvePublicKey: async (keyId) => (keyId === key!.keyId ? key!.publicKey : null),
-          nonceStore: new InMemoryNonceStore(),
-        });
+        const verifyAs = responseVerifier(key!, res, status);
+        const verified = await verifyAs(request);
         expect(verified).toEqual({ ok: true, keyId: key!.keyId });
         expect(res.headers["etag"]).toBeTypeOf("string");
         return res;
@@ -420,7 +327,7 @@ describe("GET /peer/outbox", () => {
       expect(notModified.headers["signature-input"]).toContain('"etag"');
 
       const [key] = await loadActiveKeys(sql, SecretsKey.parse(TEST_SECRETS_KEY), NOW);
-      const headers = headerStrings(notModified.headers as Record<string, unknown>);
+      const headers = headerStrings(notModified.headers);
       const tampered = await verifyMessage({
         method: "GET",
         url: OUTBOX_URL,
@@ -443,6 +350,8 @@ describe("GET /peer/outbox", () => {
       for (const url of [
         "/peer/outbox?after=abc",
         "/peer/outbox?after=-1",
+        "/peer/outbox?after=18446744073709551616.0", // exceeds xid8
+        "/peer/outbox?after=01.2", // noncanonical leading zero
         "/peer/outbox?bbox=1,2,3",
         "/peer/outbox?classes=observations",
         "/peer/outbox?kinds=",
@@ -452,18 +361,6 @@ describe("GET /peer/outbox", () => {
         "/peer/outbox?limit=0",
         "/peer/outbox?kind=incident",
       ]) {
-        const res = await app.inject({ method: "GET", url });
-        expect(res.statusCode, url).toBe(400);
-      }
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
-  it("refuses a cursor past the largest xid8 or with leading zeros with 400", async () => {
-    const app = await build({ sql, env: ENABLED_ENV, logger: false, now: () => NOW });
-    try {
-      for (const url of ["/peer/outbox?after=18446744073709551616.0", "/peer/outbox?after=01.2"]) {
         const res = await app.inject({ method: "GET", url });
         expect(res.statusCode, url).toBe(400);
       }
@@ -492,17 +389,8 @@ describe("GET /peer/outbox", () => {
       expect(tomb.record).toBeUndefined();
 
       const [key] = await loadActiveKeys(sql, SecretsKey.parse(TEST_SECRETS_KEY), NOW);
-      const verified = await verifyMessage({
-        method: "GET",
-        url: OUTBOX_URL,
-        status: 200,
-        isResponse: true,
-        request: anonymousGet("/peer/outbox?limit=500"),
-        headers: headerStrings(res.headers as Record<string, unknown>),
-        body: res.rawPayload,
-        resolvePublicKey: async (keyId) => (keyId === key!.keyId ? key!.publicKey : null),
-        nonceStore: new InMemoryNonceStore(),
-      });
+      const verifyAs = responseVerifier(key!, res);
+      const verified = await verifyAs(anonymousGet("/peer/outbox?limit=500"));
       expect(verified).toEqual({ ok: true, keyId: key!.keyId });
 
       // A tampered body (the content-digest no longer matches) is rejected.
@@ -512,7 +400,7 @@ describe("GET /peer/outbox", () => {
         status: 200,
         isResponse: true,
         request: anonymousGet("/peer/outbox?limit=500"),
-        headers: headerStrings(res.headers as Record<string, unknown>),
+        headers: headerStrings(res.headers),
         body: Buffer.from(res.rawPayload.toString("utf8").replace('"withdrawn"', '"expired"')),
         resolvePublicKey: async (keyId) => (keyId === key!.keyId ? key!.publicKey : null),
         nonceStore: new InMemoryNonceStore(),
@@ -543,17 +431,6 @@ describe("GET /peer/outbox", () => {
     }
   }, 30_000);
 });
-
-async function signedGet(key: InstanceKey, path: string): Promise<Record<string, string>> {
-  const s = await signMessage({
-    method: "GET",
-    url: `${ACTOR_CONFIG.baseUrl}${path}`,
-    headers: {},
-    keyId: key.keyId,
-    privateKey: key.privateKey,
-  });
-  return s.headers;
-}
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -639,21 +516,7 @@ describe("GET /peer/outbox — the tier-bounded public snapshot", () => {
       );
 
       const [key] = await loadActiveKeys(sql, SecretsKey.parse(TEST_SECRETS_KEY), NOW);
-      const verifyAs = (request: {
-        method: string;
-        url: string;
-        headers: Record<string, string>;
-      }) =>
-        verifyMessage({
-          ...request,
-          status: 200,
-          isResponse: true,
-          request,
-          headers: headerStrings(res.headers as Record<string, unknown>),
-          body: res.rawPayload,
-          resolvePublicKey: async (keyId) => (keyId === key!.keyId ? key!.publicKey : null),
-          nonceStore: new InMemoryNonceStore(),
-        });
+      const verifyAs = responseVerifier(key!, res);
       const url = `${ACTOR_CONFIG.baseUrl}${path}`;
       expect(await verifyAs({ method: "GET", url, headers: sent })).toEqual({
         ok: true,

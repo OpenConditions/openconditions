@@ -12,6 +12,7 @@
 import { isInstanceId } from "@openconditions/model";
 import { parse } from "yaml";
 import type { ActorCoverage } from "./actor.js";
+import { isHttpUrl } from "./http-url.js";
 import { rawEd25519FromMultibase } from "./multibase.js";
 import type { PeerRecord } from "./peers.js";
 
@@ -35,16 +36,6 @@ export interface RegistryEntry {
 
 function fail(message: string): never {
   throw new TypeError(`invalid registry entry: ${message}`);
-}
-
-function isHttpUrl(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" || url.protocol === "http:";
-  } catch {
-    return false;
-  }
 }
 
 function parseOperator(value: unknown): RegistryOperator {

@@ -1,12 +1,18 @@
-import { ACTOR_WELL_KNOWN_PATH } from "@openconditions/federation";
-import { TEST_SECRETS_KEY } from "@openconditions/test-database";
-import type postgres from "postgres";
+import {
+  ACTOR_WELL_KNOWN_PATH,
+  createInMemoryRateLimiter,
+  generateInstanceKey,
+} from "@openconditions/federation";
+import { stubSql } from "@openconditions/test-database/openapi";
 import { describe, expect, it, vi } from "vitest";
 import { resolveFederationSettings } from "../config.js";
 import { federationPoolOptions } from "../db.js";
 import { OutboxQueryError, parseOutboxQuery, parseStateQuery } from "../outbox-query.js";
+import { PeerBook } from "../peer-book.js";
 import { isTrustedProxy } from "../peer-request.js";
 import { build } from "../server.js";
+import { peerSettingsEnv } from "./actor-fixtures.js";
+import { signed } from "./signed-requests.js";
 
 vi.mock("@openconditions/federation", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@openconditions/federation")>();
@@ -16,22 +22,7 @@ vi.mock("@openconditions/federation", async (importOriginal) => {
   };
 });
 
-const actor = {
-  instanceId: "me.example.org",
-  baseUrl: "https://me.example.org",
-  operator: "Me",
-  jurisdiction: "NL",
-  coverage: {},
-  license: "ODbL-1.0",
-  trustTier: 1,
-  capabilities: { convergenceBound: 300 },
-};
-const enabled = {
-  OPENCONDITIONS_FEDERATION_ENABLED: "true",
-  OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
-  OPENCONDITIONS_INSTANCE_ID: actor.instanceId,
-  OPENCONDITIONS_FEDERATION_ACTOR: JSON.stringify(actor),
-};
+const enabled = peerSettingsEnv();
 
 describe("federation startup", () => {
   const proxies = (value: string) =>
@@ -69,16 +60,12 @@ describe("federation startup", () => {
   });
 
   it("keeps HTTP on the actor snapshot taken before the boot wait", async () => {
-    const query = async () => [];
-    const sql = Object.assign(query, {
-      unsafe: query,
-      begin: async <T>(run: (tx: postgres.Sql) => Promise<T>) => run(sql),
-    }) as unknown as postgres.Sql;
+    const sql = stubSql();
     const settings = resolveFederationSettings(enabled);
     const env = {
       ...enabled,
       OPENCONDITIONS_FEDERATION_ACTOR: JSON.stringify({
-        ...actor,
+        ...settings.actor,
         baseUrl: "https://replacement.example.org",
       }),
     };
@@ -106,4 +93,57 @@ describe("journal and state bounding boxes", () => {
   it("accepts a literal zero", () => {
     expect(parseOutboxQuery({ bbox: "0,50,6,54" }).filter?.bbox).toEqual([0, 50, 6, 54]);
   });
+});
+
+it("debits one shared read per signed request and retains each route's 429 response", async () => {
+  const now = "2026-07-01T10:00:00Z";
+  const key = await generateInstanceKey(now);
+  const peers = new PeerBook([
+    {
+      instanceId: "peer.example.org",
+      actorUrl: "https://peer.example.org/actor",
+      pinnedKeys: [key.keyId],
+      trustTier: 1,
+    },
+  ]);
+  const app = await build({
+    sql: stubSql(),
+    peers,
+    env: enabled,
+    logger: false,
+    now: () => now,
+    rateLimiter: createInMemoryRateLimiter({
+      policyForTier: (tier) => ({ inboxPerMin: 100, backfillPerMin: tier === 1 ? 3 : 1 }),
+    }),
+  });
+  const requests = [
+    { method: "GET", url: "/peer/backfill?limit=0", error: "backfill rate limit exceeded" },
+    { method: "GET", url: "/peer/state", error: "journal read rate limit exceeded" },
+    { method: "POST", url: "/peer/records", error: "journal read rate limit exceeded" },
+  ] as const;
+  const read = async ({ method, url }: (typeof requests)[number]) =>
+    app.inject({
+      method,
+      url,
+      ...(await signed(
+        key,
+        method,
+        url,
+        method === "POST" ? {} : undefined,
+        "https://me.example.org",
+      )),
+    });
+  try {
+    // These signed malformed reads reach validation after one debit each.
+    for (const request of requests) expect((await read(request)).statusCode).toBe(400);
+    for (const request of requests) {
+      const response = await read(request);
+      expect(response.statusCode).toBe(429);
+      expect(response.headers["retry-after"]).toBe("60");
+      expect(response.headers["federation-reason"]).toBe("rate-limited");
+      expect(response.json()).toEqual({ error: request.error, retryAfterSec: 60 });
+    }
+  } finally {
+    await app.close();
+  }
 });

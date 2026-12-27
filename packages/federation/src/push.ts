@@ -36,8 +36,7 @@ import { signMessage } from "./http-signature.js";
 import type { InstanceKey } from "./keys.js";
 import { type OutboxPage, readOutbox, type WithheldEntry } from "./outbox.js";
 import { isPeerBlocked } from "./peer-blocklist.js";
-import type { RecordFilter } from "./record-filter.js";
-import type { FederationSubscription } from "./subscriptions.js";
+import { type FederationSubscription, getSubscription } from "./subscriptions.js";
 
 /** Consecutive push failures that flip a subscription to `push_disabled`. */
 export const PUSH_FAILURE_THRESHOLD = 5;
@@ -287,7 +286,8 @@ export async function runWebhookDeliveryCycle(
   opts: WebhookCycleOptions,
 ): Promise<WebhookCycleResult> {
   const { floorFor, backoff, ...deliver } = opts;
-  const nowMs = Date.parse(opts.now ?? new Date().toISOString());
+  const now = opts.now ?? new Date().toISOString();
+  const nowMs = Date.parse(now);
   const at = new Date(nowMs);
   const rows = await sql<{ id: string }[]>`
     SELECT id FROM conditions.federation_subscription
@@ -318,60 +318,29 @@ export async function runWebhookDeliveryCycle(
     withheld: [],
   };
   for (const { id } of rows) {
-    const [row] = await sql<
-      {
-        id: string;
-        peer_id: string;
-        filter: RecordFilter;
-        delivery_mode: FederationSubscription["deliveryMode"];
-        inbox_url: string | null;
-        cursor: string;
-        priority_only: boolean;
-        push_failures: number;
-        revision: number;
-        status: FederationSubscription["status"];
-        created_at: Date;
-        updated_at: Date;
-        expires_at: Date;
-      }[]
-    >`SELECT * FROM conditions.federation_subscription WHERE id = ${id} AND expires_at > ${at}`;
-    if (row?.delivery_mode !== "webhook" || row.status !== "active") continue;
+    const subscription = await getSubscription(sql, id, now);
+    if (subscription?.deliveryMode !== "webhook" || subscription.status !== "active") continue;
     if (backoff?.has(id)) {
       const target = inboxes?.get(id);
-      if (target === undefined || target === row.inbox_url) continue;
+      if (target === undefined || target === subscription.inboxUrl) continue;
       backoff.delete(id);
       inboxes?.delete(id);
     }
-    const floor = floorFor?.(row.peer_id);
-    if (floor === null || (await isPeerBlocked(sql, row.peer_id))) continue;
-    const subscription: FederationSubscription = {
-      id: row.id,
-      peerId: row.peer_id,
-      filter: row.filter,
-      deliveryMode: row.delivery_mode,
-      inboxUrl: row.inbox_url,
-      cursor: row.cursor,
-      priorityOnly: row.priority_only,
-      pushFailures: row.push_failures,
-      revision: row.revision,
-      status: row.status,
-      createdAt: row.created_at.toISOString(),
-      updatedAt: row.updated_at.toISOString(),
-      expiresAt: row.expires_at.toISOString(),
-    };
+    const floor = floorFor?.(subscription.peerId);
+    if (floor === null || (await isPeerBlocked(sql, subscription.peerId))) continue;
     result.attempted += 1;
     const outcome = await deliverWebhook(sql, subscription, {
       ...deliver,
       ...(floor === undefined ? {} : { minCreatedAt: floor }),
     });
     if (outcome.status === "deferred") {
-      backoff?.set(row.id, nowMs + outcome.retryAfterSec * 1000);
-      inboxes?.set(row.id, subscription.inboxUrl);
+      backoff?.set(id, nowMs + outcome.retryAfterSec * 1000);
+      inboxes?.set(id, subscription.inboxUrl);
       result.deferred += 1;
       continue;
     }
-    backoff?.delete(row.id);
-    inboxes?.delete(row.id);
+    backoff?.delete(id);
+    inboxes?.delete(id);
     if (outcome.status === "delivered" || outcome.status === "empty") {
       result.withheld.push(...outcome.withheld);
     }
@@ -379,8 +348,8 @@ export async function runWebhookDeliveryCycle(
     else if (outcome.status === "failed") result.failed += 1;
     else if (outcome.status === "disabled") {
       result.disabled.push({
-        subscriptionId: row.id,
-        peerId: row.peer_id,
+        subscriptionId: id,
+        peerId: subscription.peerId,
         ...(outcome.httpStatus !== undefined ? { httpStatus: outcome.httpStatus } : {}),
       });
     }

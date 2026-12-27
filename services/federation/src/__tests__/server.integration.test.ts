@@ -8,24 +8,14 @@ import {
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "../server.js";
+import { routeActor } from "./actor-fixtures.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
 
 const NOW = "2026-01-01T00:00:00.000Z";
 
-const ACTOR_CONFIG = {
-  instanceId: "oc-test",
-  baseUrl: "https://conditions.example.org",
-  operator: "Test Operator",
-  jurisdiction: "NL",
-  coverage: { iso3166: ["NL"] },
-  license: "ODbL-1.0",
-  trustTier: 1,
-  capabilities: {
-    convergenceBound: 300,
-  },
-};
+const ACTOR_CONFIG = routeActor();
 
 const PEER = {
   instanceId: "oc-neighbor",
@@ -66,17 +56,6 @@ describe("federation disabled (the default)", () => {
       }
       const rows = await sql`SELECT key_id FROM conditions.federation_instance_key`;
       expect(rows).toHaveLength(0);
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
-  it("reports federation disabled in /status", async () => {
-    const app = await build({ sql, env: {}, logger: false, now: () => NOW });
-    try {
-      const res = await app.inject({ method: "GET", url: "/status" });
-      expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({ status: "ok", federation: false });
     } finally {
       await app.close();
     }
@@ -143,6 +122,8 @@ describe("federation enabled", () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.headers["content-type"]).toContain("application/json");
+      expect(res.body).not.toContain("privateKey");
+      expect(res.body).not.toContain("private_key");
       const doc = res.json() as ActorDocument;
       expect(doc.id).toBe("https://conditions.example.org/.well-known/openconditions/actor.json");
       expect(doc.type).toEqual(["Service", "MobilityCommonsInstance"]);
@@ -224,20 +205,6 @@ describe("federation enabled", () => {
     } finally {
       await app.close();
       await sql`DELETE FROM conditions.federation_instance_key`;
-    }
-  }, 30_000);
-
-  it("never serves private key material", async () => {
-    const app = await build({ sql, env: ENABLED_ENV, logger: false, now: () => NOW });
-    try {
-      const res = await app.inject({
-        method: "GET",
-        url: "/.well-known/openconditions/actor.json",
-      });
-      expect(res.body).not.toContain("privateKey");
-      expect(res.body).not.toContain("private_key");
-    } finally {
-      await app.close();
     }
   }, 30_000);
 

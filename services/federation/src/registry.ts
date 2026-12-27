@@ -101,11 +101,6 @@ export class RegistryDiscovery {
     return join(this.#registry.cacheDir, VERIFIED_PEERS_FILE);
   }
 
-  /** Whether a sync succeeded in this process. */
-  get synced(): boolean {
-    return this.#synced;
-  }
-
   /**
    * Syncs the registry and has the peer book take what it lists, then stores
    * those peers for the next boot. Throws when the sync fails verification

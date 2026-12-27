@@ -18,25 +18,21 @@ import {
 import {
   journalSourceLiveness,
   seedFederation,
-  syncSources,
   tombstoneRecords,
   writeSnapshot,
 } from "@openconditions/storage";
 import { ensurePostgis, TEST_SECRETS_KEY } from "@openconditions/test-database";
-import {
-  assertPostgisProfile,
-  POSTGIS_IMAGES,
-  postgisProfile,
-} from "@openconditions/test-database/profile";
 import type { FastifyInstance } from "fastify";
 import postgres from "postgres";
-import { GenericContainer, Wait } from "testcontainers";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { type FederationSettings, resolveFederationSettings } from "../config.js";
 import { PeerBook } from "../peer-book.js";
 import { refreshPeers } from "../peering.js";
 import { pullPeer } from "../puller.js";
 import { build } from "../server.js";
+import { dedicatedServer, suiteResources } from "./dedicated-database.integration.js";
+import { SOURCE, situationDraft, syncNdwSource } from "./ndw-fixtures.js";
+import { actor, network, peer } from "./peering-fixtures.js";
 import { registry } from "./record-fixtures.js";
 
 const secrets = SecretsKey.parse(TEST_SECRETS_KEY);
@@ -44,9 +40,8 @@ const A = "a.example.org";
 const B = "b.example.org";
 /** Pushed only A's priority entries, and pulling A for the rest. */
 const C = "c.example.org";
-const SOURCE = "nl-ndw-events";
 
-let containerStop: () => Promise<unknown>;
+const resources = suiteResources();
 let sqlA: postgres.Sql;
 let sqlB: postgres.Sql;
 let sqlC: postgres.Sql;
@@ -62,27 +57,6 @@ let envC: Record<string, string>;
 let peersA: PeerBook;
 let peersB: PeerBook;
 let peersC: PeerBook;
-
-const actor = (instanceId: string) => ({
-  instanceId,
-  baseUrl: `https://${instanceId}`,
-  operator: `Operator of ${instanceId}`,
-  jurisdiction: "NL",
-  coverage: { iso3166: ["NL"] },
-  license: "ODbL-1.0",
-  trustTier: 1,
-  capabilities: {
-    convergenceBound: 300,
-  },
-});
-
-const peer = (instanceId: string, key: InstanceKey, over: Record<string, unknown> = {}) => ({
-  instanceId,
-  actorUrl: `https://${instanceId}/.well-known/openconditions/actor.json`,
-  trustTier: 1,
-  pinnedKeys: [key.keyId],
-  ...over,
-});
 
 const SUBSCRIBE = {
   filter: {
@@ -103,86 +77,16 @@ const PULL_FILTER: RecordFilter = {
   sourceLiveness: true,
 };
 
-/** Carries a request to the app serving its host, as the network would. */
-function network(apps: Record<string, () => FastifyInstance>): typeof fetch {
-  return (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(input instanceof Request ? input.url : String(input));
-    const app = apps[url.host];
-    if (app === undefined) throw new TypeError(`fetch failed: no route to ${url.host}`);
-    const res = await app().inject({
-      method: (init?.method ?? "GET") as "GET",
-      url: url.pathname + url.search,
-      headers: (init?.headers ?? {}) as Record<string, string>,
-      ...(init?.body !== undefined && init.body !== null ? { payload: init.body as Buffer } : {}),
-    });
-    const headers = new Headers();
-    for (const [name, value] of Object.entries(res.headers)) {
-      if (value !== undefined)
-        headers.set(name, Array.isArray(value) ? value.join(", ") : String(value));
-    }
-    const empty = res.statusCode === 204 || res.statusCode === 304;
-    return new Response(empty ? null : new Uint8Array(res.rawPayload), {
-      status: res.statusCode,
-      headers,
-    });
-  }) as typeof fetch;
-}
-
 /** C's app as its inbox answers a push, when a test gives it a limiter of its own. */
 let inboxC: FastifyInstance | undefined;
 
 const fetchImpl = network({ [A]: () => appA, [B]: () => appB, [C]: () => inboxC ?? appC });
 
-/** One of A's own feed situations, as its poll drafts it: an incident is a priority entry. */
-function situationDraft(local: string, kind: "incident" | "roadworks" = "incident") {
-  return {
-    id: `oc:situation:${SOURCE}:${local}`,
-    class: "situation",
-    kind,
-    type: kind === "incident" ? "obstruction" : "works",
-    temporality: "live",
-    planned: kind === "roadworks",
-    certainty: "observed",
-    severity: { label: "moderate", source: "derived" },
-    headline: [{ lang: "en", text: local }],
-    validity: { status: "active", start: "2026-07-13T09:00:00Z" },
-    effects: [],
-    details: { kind, v: 1 },
-    location: {
-      geometry: { type: "Point", coordinates: [5.1, 52.1] },
-      extent: "point",
-      geometryOrigin: "source",
-      fuzziness: "exact",
-    },
-    provenance: {
-      origin: "feed",
-      sourceId: SOURCE,
-      sourceFormat: "datex2",
-      accessMode: "bulk",
-      recordId: local,
-      attribution: { provider: "NDW", license: "CC0-1.0" },
-      privacy: { class: "authoritative" },
-    },
-    freshness: { fetchedAt: new Date().toISOString() },
-  };
-}
-
 beforeAll(async () => {
-  // A server of its own: the outbox fence reads the server-wide xmin horizon.
-  const profile = postgisProfile();
-  const container = await new GenericContainer(POSTGIS_IMAGES[profile])
-    .withEnvironment({ POSTGRES_DB: "a", POSTGRES_USER: "oc", POSTGRES_PASSWORD: "oc" })
-    .withExposedPorts(5432)
-    .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
-    .start();
-  containerStop = () => container.stop();
-  const server = `postgres://oc:oc@${container.getHost()}:${container.getMappedPort(5432)}`;
+  const { server, verify } = await dedicatedServer(resources, "a");
   const admin = postgres(`${server}/a`, { max: 1 });
   try {
-    await assertPostgisProfile(admin, profile, {
-      fixture: "peering.integration.test.ts",
-      containerId: container.getId(),
-    });
+    await verify(admin, "peering.integration.test.ts");
     await admin.unsafe("CREATE DATABASE b");
     await admin.unsafe("CREATE DATABASE c");
   } finally {
@@ -195,8 +99,11 @@ beforeAll(async () => {
   await runMigrations(`${server}/b`);
   await runMigrations(`${server}/c`);
   sqlA = postgres(`${server}/a`, { max: 4, onnotice: () => {} });
+  resources.defer(() => sqlA.end());
   sqlB = postgres(`${server}/b`, { max: 4, onnotice: () => {} });
+  resources.defer(() => sqlB.end());
   sqlC = postgres(`${server}/c`, { max: 4, onnotice: () => {} });
+  resources.defer(() => sqlC.end());
 
   const now = new Date().toISOString();
   await maintainInstanceKey(sqlA, secrets, now, A);
@@ -228,6 +135,7 @@ beforeAll(async () => {
   settingsC = resolveFederationSettings(envC);
   peersC = await PeerBook.load(sqlC, settingsC.peers);
   appC = await build({ sql: sqlC, env: envC, logger: false, peers: peersC });
+  resources.defer(() => appC.close());
   const envB = {
     OPENCONDITIONS_FEDERATION_ENABLED: "true",
     OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
@@ -240,24 +148,11 @@ beforeAll(async () => {
   peersA = await PeerBook.load(sqlA, settingsA.peers);
   peersB = await PeerBook.load(sqlB, settingsB.peers);
   appA = await build({ sql: sqlA, env: envA, logger: false, peers: peersA });
+  resources.defer(() => appA.close());
   appB = await build({ sql: sqlB, env: envB, logger: false, peers: peersB });
+  resources.defer(() => appB.close());
 
-  await syncSources(sqlA, [
-    {
-      id: SOURCE,
-      domain: "roads",
-      format: "datex2",
-      product: "events",
-      tier: "authoritative",
-      country: "NL",
-      operator: "NDW",
-      license: "CC0-1.0",
-      attribution: "NDW",
-      restricted: false,
-      cadenceSec: 60,
-      freshnessWindowSec: 600,
-    },
-  ]);
+  await syncNdwSource(sqlA);
   // Stored while nobody subscribed: nothing of it is journalled.
   await writeSnapshot(
     sqlA,
@@ -266,16 +161,6 @@ beforeAll(async () => {
     { registry, instanceId: A, now, complete: true },
   );
 }, 180_000);
-
-afterAll(async () => {
-  await appA?.close();
-  await appB?.close();
-  await appC?.close();
-  await sqlA?.end();
-  await sqlB?.end();
-  await sqlC?.end();
-  await containerStop?.();
-}, 30_000);
 
 const subscriptionsAtA = () =>
   sqlA<{ peer_id: string; inbox_url: string; status: string; priority_only: boolean }[]>`
@@ -368,17 +253,18 @@ describe("two peered instances", () => {
   });
 });
 
+const pullCtx = () => ({
+  registry,
+  localInstanceId: C,
+  signingKey: keyC,
+  fetchImpl,
+  nonceStore: new InMemoryNonceStore(),
+  now: () => new Date().toISOString(),
+});
+const pullA = () =>
+  pullPeer(sqlC, { ...settingsC.peers[0]!, pull: { filter: PULL_FILTER } }, pullCtx());
+
 describe("a peer that pulls", () => {
-  const pullCtx = () => ({
-    registry,
-    localInstanceId: C,
-    signingKey: keyC,
-    fetchImpl,
-    nonceStore: new InMemoryNonceStore(),
-    now: () => new Date().toISOString(),
-  });
-  const pullA = () =>
-    pullPeer(sqlC, { ...settingsC.peers[0]!, pull: { filter: PULL_FILTER } }, pullCtx());
   const situationsAtC = async () =>
     (
       await sqlC<{ id: string }[]>`
@@ -412,7 +298,7 @@ describe("a peer that pulls", () => {
           situationDraft("before-1"),
           situationDraft("e2e-1"),
           situationDraft("pull-incident"),
-          situationDraft("pull-works", "roadworks"),
+          situationDraft("pull-works", { kind: "roadworks" }),
         ],
       },
       { registry, instanceId: A, now: new Date().toISOString(), complete: true },
@@ -471,7 +357,7 @@ describe("a peer that pulls", () => {
     await writeSnapshot(
       sqlA,
       SOURCE,
-      { situations: [situationDraft("race-1", "roadworks")] },
+      { situations: [situationDraft("race-1", { kind: "roadworks" })] },
       { registry, instanceId: A, now: new Date().toISOString(), complete: false },
     );
     const ahead = "999999999999.1";
@@ -502,9 +388,7 @@ describe("a peer that pulls", () => {
         sqlA,
         SOURCE,
         {
-          situations: [
-            { ...situationDraft("flip"), headline: [{ lang: "en", text: `flip ${n}` }] },
-          ],
+          situations: [situationDraft("flip", { headline: `flip ${n}` })],
         },
         { registry, instanceId: A, now: new Date().toISOString(), complete: false },
       );
@@ -559,18 +443,7 @@ describe("a peer that pulls a backlog while it is pushed to", () => {
         },
         { registry, instanceId: A, now: new Date().toISOString(), complete: false },
       );
-      const pulled = await pullPeer(
-        sqlC,
-        { ...settingsC.peers[0]!, pull: { filter: PULL_FILTER } },
-        {
-          registry,
-          localInstanceId: C,
-          signingKey: keyC,
-          fetchImpl,
-          nonceStore: new InMemoryNonceStore(),
-          now: () => new Date().toISOString(),
-        },
-      );
+      const pulled = await pullA();
       expect(pulled.error).toBeUndefined();
       expect(pulled.accepted).toBe(6);
 

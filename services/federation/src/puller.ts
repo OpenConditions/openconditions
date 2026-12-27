@@ -84,19 +84,22 @@ const PULL_SLICE_MS = 20_000;
 /** How long a peer is left alone after it asked to retry later without saying how long. */
 const PULL_RETRY_AFTER_DEFAULT_SEC = 60;
 
-export interface PullContext {
+export interface PeerExchangeContext {
   registry: Registry;
   localInstanceId: string;
   signingKey: InstanceKey;
   fetchImpl: typeof fetch;
   /** Replay cache of the peers' response signatures. */
   nonceStore: NonceStore;
-  /** The clock (ISO 8601), which also measures the pull's time slice. */
+  /** The clock (ISO 8601), which also measures the time slice. */
   now: () => string;
+  /** How long an answer may take; default {@link PULL_PAGE_TIMEOUT_MS}. */
+  pageTimeoutMs?: number;
+}
+
+export interface PullContext extends PeerExchangeContext {
   /** How long the pull reads pages; default {@link PULL_SLICE_MS}. */
   sliceMs?: number;
-  /** How long a page may take; default {@link PULL_PAGE_TIMEOUT_MS}. */
-  pageTimeoutMs?: number;
   /** Fetches the peer's archive files; default `fetchImpl`. Its size cap must allow them. */
   archiveFetch?: typeof fetch;
 }

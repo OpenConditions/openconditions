@@ -49,6 +49,7 @@ import {
   type OutboxEntry,
   type RecordFilter,
 } from "./record-filter.js";
+import { sortedKeys } from "./sorted-keys.js";
 
 export type OutboxOperation = "create" | "update" | "delete";
 
@@ -421,18 +422,6 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
   return page;
 }
 
-function sortedCanonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortedCanonical);
-  if (value !== null && typeof value === "object") {
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      sorted[key] = sortedCanonical((value as Record<string, unknown>)[key]);
-    }
-    return sorted;
-  }
-  return value;
-}
-
 /**
  * The strong ETag for a page. Supply the serialized response body for
  * conditional requests: a record can age out of the filter without moving
@@ -462,7 +451,7 @@ export function outboxEtag(
   body?: Uint8Array,
 ): string {
   const canon = JSON.stringify(
-    sortedCanonical({
+    sortedKeys({
       epoch,
       after: encodeOutboxCursor(after),
       limit,

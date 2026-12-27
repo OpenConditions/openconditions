@@ -58,6 +58,38 @@ function verifyInput(key: InstanceKey, headers: Record<string, string>) {
   };
 }
 
+async function signedResponse(key: InstanceKey, request: AnsweredRequest) {
+  const { headers } = await signMessage({
+    ...request,
+    headers: { "Content-Type": "application/json" },
+    body: BODY,
+    keyId: key.keyId,
+    privateKey: key.privateKey,
+    isResponse: true,
+    status: 200,
+    request,
+  });
+  return headers;
+}
+
+function verifyResponse(
+  key: InstanceKey,
+  headers: Record<string, string>,
+  request = ANSWERED,
+  status = 200,
+) {
+  return verifyMessage({
+    ...request,
+    status,
+    headers,
+    body: BODY,
+    isResponse: true,
+    request,
+    resolvePublicKey: resolverFor(key),
+    nonceStore: new InMemoryNonceStore(),
+  });
+}
+
 describe("signMessage", () => {
   it("adds Content-Digest, Signature-Input, and Signature for a bodied request", async () => {
     const key = await makeKey();
@@ -181,29 +213,9 @@ describe("verifyMessage round-trip", () => {
 
   it("signs and verifies a response over @status and content-digest", async () => {
     const key = await makeKey();
-    const { headers } = await signMessage({
-      method: "POST",
-      url: URL_,
-      headers: { "Content-Type": "application/json" },
-      body: BODY,
-      keyId: key.keyId,
-      privateKey: key.privateKey,
-      isResponse: true,
-      request: ANSWERED,
-      status: 200,
-    });
+    const headers = await signedResponse(key, ANSWERED);
     expect(headers["Signature-Input"]).toContain('"@status"');
-    const result = await verifyMessage({
-      method: "POST",
-      url: URL_,
-      status: 200,
-      headers,
-      body: BODY,
-      isResponse: true,
-      request: ANSWERED,
-      resolvePublicKey: resolverFor(key),
-      nonceStore: new InMemoryNonceStore(),
-    });
+    const result = await verifyResponse(key, headers);
     expect(result).toEqual({ ok: true, keyId: key.keyId });
   });
 
@@ -266,28 +278,8 @@ describe("verifyMessage round-trip", () => {
 
   it("rejects a response whose status was tampered with", async () => {
     const key = await makeKey();
-    const { headers } = await signMessage({
-      method: "POST",
-      url: URL_,
-      headers: { "Content-Type": "application/json" },
-      body: BODY,
-      keyId: key.keyId,
-      privateKey: key.privateKey,
-      isResponse: true,
-      request: ANSWERED,
-      status: 200,
-    });
-    const result = await verifyMessage({
-      method: "POST",
-      url: URL_,
-      status: 403,
-      headers,
-      body: BODY,
-      isResponse: true,
-      request: ANSWERED,
-      resolvePublicKey: resolverFor(key),
-      nonceStore: new InMemoryNonceStore(),
-    });
+    const headers = await signedResponse(key, ANSWERED);
+    const result = await verifyResponse(key, headers, ANSWERED, 403);
     expect(result).toEqual({ ok: false, reason: "bad-signature" });
   });
 });
@@ -359,14 +351,7 @@ describe("verifyMessage replay and expiry policy", () => {
     const key = await makeKey();
     const signed = await httpbis.signMessage(
       {
-        key: {
-          id: key.keyId,
-          alg: "ed25519",
-          sign: async (data: Buffer) =>
-            Buffer.from(
-              await globalThis.crypto.subtle.sign(ED25519, key.privateKey, new Uint8Array(data)),
-            ),
-        },
+        key: { id: key.keyId, alg: "ed25519", sign: ed25519Signer(key.privateKey) },
         name: "oc",
         fields: ["@method", "@target-uri"],
         params: ["keyid", "nonce", "tag"],
@@ -389,14 +374,7 @@ describe("verifyMessage replay and expiry policy", () => {
     const now = Math.floor(Date.now() / 1000);
     const signed = await httpbis.signMessage(
       {
-        key: {
-          id: key.keyId,
-          alg: "ed25519",
-          sign: async (data: Buffer) =>
-            Buffer.from(
-              await globalThis.crypto.subtle.sign(ED25519, key.privateKey, new Uint8Array(data)),
-            ),
-        },
+        key: { id: key.keyId, alg: "ed25519", sign: ed25519Signer(key.privateKey) },
         name: "oc",
         fields: ["@method", "@target-uri"],
         params: ["created", "expires", "keyid", "tag"],
@@ -453,14 +431,7 @@ describe("verifyMessage digest, key, and tag policy", () => {
     const now = Math.floor(Date.now() / 1000);
     const signed = await httpbis.signMessage(
       {
-        key: {
-          id: key.keyId,
-          alg: "ed25519",
-          sign: async (data: Buffer) =>
-            Buffer.from(
-              await globalThis.crypto.subtle.sign(ED25519, key.privateKey, new Uint8Array(data)),
-            ),
-        },
+        key: { id: key.keyId, alg: "ed25519", sign: ed25519Signer(key.privateKey) },
         name: "oc",
         fields: ["@method", "@target-uri"],
         params: ["created", "expires", "keyid", "nonce", "tag"],
@@ -693,12 +664,6 @@ describe("verify bypass hardening — multi-signature and coverage", () => {
     expect(result).toEqual({ ok: false, reason: "ambiguous-signature" });
   });
 
-  it("CONTROL: the single-signature legitimate message still verifies", async () => {
-    const key = await makeKey();
-    const { headers } = await signedRequest(key);
-    expect(await verifyMessage(verifyInput(key, headers))).toEqual({ ok: true, keyId: key.keyId });
-  });
-
   it("a co-present valid signature under a different label and tag cannot rescue a federation-tagged decoy", async () => {
     const key = await makeKey();
     const now = Math.floor(Date.now() / 1000);
@@ -823,33 +788,6 @@ describe("response signatures bound to the request they answer", () => {
       privateKey: key.privateKey,
     });
     return { method: "GET", url, headers };
-  }
-
-  async function signedResponse(key: InstanceKey, request: AnsweredRequest) {
-    const { headers } = await signMessage({
-      ...request,
-      headers: { "Content-Type": "application/json" },
-      body: BODY,
-      keyId: key.keyId,
-      privateKey: key.privateKey,
-      isResponse: true,
-      status: 200,
-      request,
-    });
-    return headers;
-  }
-
-  function verifyResponse(key: InstanceKey, headers: Record<string, string>, request = ANSWERED) {
-    return verifyMessage({
-      ...request,
-      status: 200,
-      headers,
-      body: BODY,
-      isResponse: true,
-      request,
-      resolvePublicKey: resolverFor(key),
-      nonceStore: new InMemoryNonceStore(),
-    });
   }
 
   /** A response signature over exactly `fields`, bypassing signMessage's choice of components. */

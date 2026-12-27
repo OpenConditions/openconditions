@@ -26,7 +26,6 @@ import {
   type MtlsContext,
   maintainInstanceKey,
   OUTBOX_DEFAULT_LIMIT,
-  OUTBOX_MAX_LIMIT,
   outboxEtag,
   PEERS_WELL_KNOWN_PATH,
   type PublicInstanceKey,
@@ -231,7 +230,12 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
 
   // One NonceStore guards replay across every signed peer request (the
   // optionally-authenticated outbox, subscriptions, SSE stream, inbox, backfill).
-  const nonceStore = new InMemoryNonceStore();
+  const peerAuth = {
+    peers,
+    baseUrl: actorConfig.baseUrl,
+    nonceStore: new InMemoryNonceStore(),
+    ...(mtlsContextFor !== undefined ? { mtlsContextFor } : {}),
+  };
 
   // One rate limiter shared by inbox, backfill and outbox so a peer's
   // sustained-overrun tier downgrade is consistent across the transport
@@ -246,16 +250,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     // window. The tier is the PINNED record's, never a client field — an unsigned
     // caller cannot widen its window, so paging the outbox from 0.0 cannot
     // exfiltrate history past the floor (that is /peer/backfill + the archive).
-    const auth = await optionalPeer(
-      {
-        peers,
-        baseUrl: actorConfig.baseUrl,
-        nonceStore,
-        ...(mtlsContextFor !== undefined ? { mtlsContextFor } : {}),
-      },
-      req,
-      reply,
-    );
+    const auth = await optionalPeer(peerAuth, req, reply);
     if (auth.rejected) return reply;
     // A blocked authenticated peer is refused the outbox too (transport control).
     if (auth.peerId !== null && (await respondIfBlocked(sql, auth.peerId, reply))) {
@@ -318,7 +313,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       headers: headerStrings(req.headers),
     };
     const key = await signingKey();
-    const limit = Math.min(Math.max(parsed.limit ?? OUTBOX_DEFAULT_LIMIT, 1), OUTBOX_MAX_LIMIT);
+    const limit = parsed.limit ?? OUTBOX_DEFAULT_LIMIT;
 
     // Build the fenced page first, then derive the ETag from THIS page's own
     // frontier (highWaterMark) — one consistent snapshot, so the ETag height can
@@ -331,13 +326,11 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     // an after-cursor before the floor redirects to the static archive.
     const archive = await loadArchive(sql, archiveUrl);
     const read = await readBackfill(sql, {
-      after: parsed.after,
+      ...parsed,
       tier,
       limit,
-      ...(parsed.filter !== undefined ? { filter: parsed.filter } : {}),
-      ...(parsed.nextParams !== undefined ? { nextParams: parsed.nextParams } : {}),
       partOf,
-      ...(archive !== undefined ? { archive } : {}),
+      archive,
       now: now(),
     });
     warnWithheld(read.withheld);
@@ -393,51 +386,19 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   );
 
   const allowedHosts = parseAllowedHosts(env["OPENCONDITIONS_EGRESS_ALLOWED_HOSTS"]);
+  const route = { ...peerAuth, sql, now };
   registerSubscriptionRoutes(app, {
-    sql,
-    peers,
-    baseUrl: actorConfig.baseUrl,
-    nonceStore,
-    ...(mtlsContextFor !== undefined ? { mtlsContextFor } : {}),
+    ...route,
     ...(options.onSubscribed !== undefined ? { onSubscribed: options.onSubscribed } : {}),
     ...(allowedHosts !== undefined ? { allowedHosts } : {}),
-    now,
   });
 
-  registerInboxRoutes(app, {
-    sql,
-    registry,
-    peers,
-    baseUrl: actorConfig.baseUrl,
-    localInstanceId: actorConfig.instanceId,
-    nonceStore,
-    rateLimiter,
-    ...(mtlsContextFor !== undefined ? { mtlsContextFor } : {}),
-    now,
-  });
+  const metered = { ...route, rateLimiter };
+  registerInboxRoutes(app, { ...metered, registry, localInstanceId: actorConfig.instanceId });
 
-  registerBackfillRoutes(app, {
-    sql,
-    peers,
-    baseUrl: actorConfig.baseUrl,
-    nonceStore,
-    rateLimiter,
-    archiveUrl,
-    signingKey,
-    ...(mtlsContextFor !== undefined ? { mtlsContextFor } : {}),
-    now,
-  });
-
-  registerStateRoutes(app, {
-    sql,
-    peers,
-    baseUrl: actorConfig.baseUrl,
-    nonceStore,
-    rateLimiter,
-    signingKey,
-    ...(mtlsContextFor !== undefined ? { mtlsContextFor } : {}),
-    now,
-  });
+  const signedRead = { ...metered, signingKey };
+  registerBackfillRoutes(app, { ...signedRead, archiveUrl });
+  registerStateRoutes(app, signedRead);
 
   return app;
 }

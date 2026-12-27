@@ -85,21 +85,13 @@ export async function recordAvailability(
   ok: boolean,
   now: string,
 ): Promise<void> {
-  if (ok) {
-    await sql`
-      INSERT INTO conditions.federation_peer_health (peer_id, availability_ok, updated_at)
-      VALUES (${peerId}, 1, ${now})
-      ON CONFLICT (peer_id) DO UPDATE
-        SET availability_ok = conditions.federation_peer_health.availability_ok + 1,
-            updated_at = ${now}`;
-  } else {
-    await sql`
-      INSERT INTO conditions.federation_peer_health (peer_id, availability_fail, updated_at)
-      VALUES (${peerId}, 1, ${now})
-      ON CONFLICT (peer_id) DO UPDATE
-        SET availability_fail = conditions.federation_peer_health.availability_fail + 1,
-            updated_at = ${now}`;
-  }
+  const column = ok ? "availability_ok" : "availability_fail";
+  await sql`
+    INSERT INTO conditions.federation_peer_health (peer_id, ${sql(column)}, updated_at)
+    VALUES (${peerId}, 1, ${now})
+    ON CONFLICT (peer_id) DO UPDATE
+      SET ${sql(column)} = conditions.federation_peer_health.${sql(column)} + 1,
+          updated_at = ${now}`;
 }
 
 /**

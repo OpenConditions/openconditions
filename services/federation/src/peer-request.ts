@@ -18,6 +18,7 @@ import {
   type MtlsContext,
   type NonceStore,
   type PeerAuthResult,
+  type RateLimiter,
 } from "@openconditions/federation";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type postgres from "postgres";
@@ -45,6 +46,18 @@ export interface PeerRequestContext {
    * simulate a socket cert context under `app.inject`.
    */
   mtlsContextFor?: (req: FastifyRequest) => MtlsContext | undefined;
+}
+
+/** Common route inputs. The inbox alone adds a failure hook when verifying. */
+export interface PeerRouteContext
+  extends Pick<PeerRequestContext, "peers" | "baseUrl" | "nonceStore" | "mtlsContextFor"> {
+  sql: postgres.Sql;
+  /** Injectable clock (ISO 8601). */
+  now: () => string;
+}
+
+export interface MeteredPeerRouteContext extends PeerRouteContext {
+  rateLimiter: RateLimiter;
 }
 
 /**
