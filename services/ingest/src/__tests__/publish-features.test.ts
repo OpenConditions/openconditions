@@ -79,9 +79,14 @@ it.each([
   },
 );
 
-it.each([false, true])(
-  "GeoFA partial publication retains independent offer/state gates (%s)",
-  async (partial) => {
+it.each([
+  { partial: false, offersComplete: false, statesComplete: false, expected: [false, false] },
+  { partial: false, offersComplete: true, statesComplete: false, expected: [true, false] },
+  { partial: false, offersComplete: false, statesComplete: true, expected: [false, true] },
+  { partial: true, offersComplete: true, statesComplete: true, expected: [false, false] },
+])(
+  "GeoFA partial publication retains independent offer/state gates (%j)",
+  async ({ partial, offersComplete, statesComplete, expected }) => {
     const tx = vi.fn().mockResolvedValue([{ live: 0 }]);
     // The retained-owner query must return no prior facility claims.
     tx.mockImplementation(async (parts: TemplateStringsArray) =>
@@ -100,7 +105,7 @@ it.each([false, true])(
           features: [],
           observations: [],
           offers: [],
-          publication: { featuresComplete: true, offersComplete: false, statesComplete: false },
+          publication: { featuresComplete: true, offersComplete, statesComplete },
         },
         featuresComplete: false,
         statesComplete: true,
@@ -112,8 +117,8 @@ it.each([false, true])(
       },
     );
     const context = writeSnapshotIn.mock.calls[0]![3];
-    expect(context.complete).toEqual({ feature: false, offer: false });
-    expect(context.statesComplete).toBe(false);
+    expect(context.complete).toEqual({ feature: false, offer: expected[0] });
+    expect(context.statesComplete).toBe(expected[1]);
     expect(upsertSourceStatus).toHaveBeenCalledOnce();
   },
 );

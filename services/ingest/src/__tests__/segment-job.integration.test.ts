@@ -10,6 +10,7 @@ import { situationDraft, writeSituations } from "./helpers/situations.js";
 let db: TestDatabase;
 let sql: postgres.Sql;
 
+const GENERATION = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const NOW = "2026-01-01T00:00:00.000Z";
 /** Where the rebuild's Overpass answers; the stub fetch ignores it. */
 const OVERPASS = "https://overpass.test/api/interpreter";
@@ -96,6 +97,7 @@ afterEach(async () => {
     conditions.binding_queue CASCADE`;
   await sql`DELETE FROM conditions.road_segment`;
   await sql`DELETE FROM conditions.osm_road`;
+  await sql`DELETE FROM conditions.road_graph_state`;
 });
 
 describe("runSegmentRebuild", () => {
@@ -114,7 +116,7 @@ describe("runSegmentRebuild", () => {
     const [graph] = await sql<
       { generation: string; regions: Array<{ id: string }>; highway_classes: string[] }[]
     >`SELECT generation, regions, highway_classes FROM conditions.road_graph_state WHERE singleton`;
-    expect(graph?.generation).toMatch(/^[0-9a-f-]{36}$/);
+    expect(graph?.generation).toMatch(GENERATION);
     expect(graph?.regions).toEqual([
       { id: "nl", bbox: [4.8, 51.9, 5.2, 52.1], tz: "Europe/Amsterdam" },
     ]);
@@ -155,9 +157,10 @@ describe("runSegmentRebuild", () => {
     expect(second.built).toBe(1);
     expect(second.matched).toBe(1);
     expect(second.rebound).toBe(1);
-    const [nextGraph] = await sql<
-      { generation: string }[]
-    >`SELECT generation FROM conditions.road_graph_state WHERE singleton`;
+    const [nextGraph] = await sql<{ generation: string; status: string }[]>`
+      SELECT generation, status FROM conditions.road_graph_state WHERE singleton`;
+    expect(nextGraph?.status).toBe("ready");
+    expect(nextGraph?.generation).toMatch(GENERATION);
     expect(nextGraph?.generation).not.toBe(graph?.generation);
 
     const segRowsAgain = await sql<{ segment_id: string; openlr: string | null }[]>`
@@ -252,8 +255,11 @@ describe("runSegmentRebuild", () => {
 
   it("does not activate or rebind a graph built after a partial configured-region import", async () => {
     process.env["SEGMENT_REGIONS"] = ONE_REGION;
-    const [before] = await sql<{ generation: string }[]>`
-      SELECT generation FROM conditions.road_graph_state WHERE singleton`;
+    await runSegmentRebuild(sql, { fetch: fetchFn, now: () => NOW, overpassUrl: OVERPASS });
+    const [before] = await sql<{ generation: string; status: string }[]>`
+      SELECT generation, status FROM conditions.road_graph_state WHERE singleton`;
+    expect(before?.status).toBe("ready");
+    expect(before?.generation).toMatch(GENERATION);
     let rebindCalled = false;
     const result = await runSegmentRebuild(sql, {
       fetch: fetchFn,
@@ -306,18 +312,20 @@ describe("runSegmentRebuild", () => {
       "string",
     );
 
-    const changed: OsmRegion = {
-      ...original,
-      bbox: [6, 47.2, 15.1, 55.1],
-      pbfUrls: ["https://example.test/de-v2.osm.pbf"],
-      highwayClasses: ["motorway", "motorway_link"],
-    };
-    await expect(
-      activateRoadGraph(sql, {
-        now: () => NOW,
-        env: { SEGMENT_REGIONS: JSON.stringify([changed]) },
-      }),
-    ).rejects.toThrow(/missing current configured imports: de/);
+    const changes: Partial<OsmRegion>[] = [
+      { bbox: [6, 47.2, 15.1, 55.1] },
+      { pbfUrls: ["https://example.test/de-v2.osm.pbf"] },
+      { highwayClasses: ["motorway", "motorway_link"] },
+    ];
+    for (const change of changes) {
+      await expect(
+        activateRoadGraph(sql, {
+          now: () => NOW,
+          env: { SEGMENT_REGIONS: JSON.stringify([{ ...original, ...change }]) },
+        }),
+        JSON.stringify(change),
+      ).rejects.toThrow(/missing current configured imports: de/);
+    }
   }, 30_000);
 });
 

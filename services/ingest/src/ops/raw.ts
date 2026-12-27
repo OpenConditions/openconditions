@@ -15,10 +15,22 @@ const USAGE = `usage: raw pin <hash> [--fixture <name>] [--source <id>]
        raw forget-missing [<source>...] [--apply]
        raw replay <source> --from <time> [--to <time>]`;
 
-/** The value after `--flag` in `args`, if any. */
-function flag(args: readonly string[], name: string): string | undefined {
-  const i = args.indexOf(name);
-  return i >= 0 ? args[i + 1] : undefined;
+function options(args: readonly string[], allowed: readonly string[]) {
+  const values = new Map<string, string>();
+  for (let i = 2; i < args.length; i += 2) {
+    const name = args[i];
+    const value = args[i + 1];
+    if (
+      !name ||
+      !allowed.includes(name) ||
+      values.has(name) ||
+      !value?.trim() ||
+      value.startsWith("-")
+    )
+      return;
+    values.set(name, value);
+  }
+  return values;
 }
 
 /**
@@ -43,14 +55,20 @@ export async function runRawCommand(
   env: NodeJS.ProcessEnv = process.env,
   now: Date = new Date(),
 ): Promise<number> {
+  const usage = () => {
+    out(USAGE);
+    return 2;
+  };
   const [command, hash] = args;
   if (
     (command === "pin" || command === "unpin") &&
     hash !== undefined &&
     /^[0-9a-f]{64}$/.test(hash)
   ) {
-    const source = flag(args, "--source");
-    const fixture = flag(args, "--fixture");
+    const flags = options(args, command === "pin" ? ["--source", "--fixture"] : ["--source"]);
+    if (!flags) return usage();
+    const source = flags.get("--source");
+    const fixture = flags.get("--fixture");
     const reason =
       command === "pin" ? (fixture !== undefined ? `fixture:${fixture}` : "manual") : null;
     const rows = await sql`
@@ -69,7 +87,8 @@ export async function runRawCommand(
     return 0;
   }
   if (command === "gc") {
-    const dryRun = args.includes("--dry-run");
+    if (args.length > 2 || (args.length === 2 && args[1] !== "--dry-run")) return usage();
+    const dryRun = args[1] === "--dry-run";
     const result = await evictRawPayloads(sql, {
       dir: rawArchiveOptionsFromEnv(env).dir,
       policy: evictionPolicyFromEnv(now, env),
@@ -100,10 +119,16 @@ export async function runRawCommand(
       );
       return 2;
     }
+    const sources = args.slice(1).filter((arg) => arg !== "--apply");
+    if (
+      sources.some((id) => !id.trim() || id.startsWith("-")) ||
+      args.indexOf("--apply") !== args.lastIndexOf("--apply")
+    )
+      return usage();
     const apply = args.includes("--apply");
     const result = await forgetMissingPayloads(sql, {
       dir: rawArchiveOptionsFromEnv(env).dir,
-      sources: args.slice(1).filter((a) => !a.startsWith("--")),
+      sources,
       apply,
       now,
     });
@@ -123,15 +148,15 @@ export async function runRawCommand(
     return 0;
   }
   if (command === "replay" && hash !== undefined && !hash.startsWith("--")) {
-    const from = flag(args, "--from");
-    const to = flag(args, "--to");
+    const flags = options(args, ["--from", "--to"]);
+    const from = flags?.get("--from");
+    const to = flags?.get("--to");
     if (
       from === undefined ||
       Number.isNaN(Date.parse(from)) ||
       (to && Number.isNaN(Date.parse(to)))
     ) {
-      out(USAGE);
-      return 2;
+      return usage();
     }
     const feed = (await loadIngestCatalog(env)).feeds.find((f) => f.id === hash);
     if (feed === undefined) {
@@ -162,8 +187,7 @@ export async function runRawCommand(
     if (report.polls.length === 0) out(`no archived poll of ${hash} since ${from}`);
     return 0;
   }
-  out(USAGE);
-  return 2;
+  return usage();
 }
 
 async function main(): Promise<void> {

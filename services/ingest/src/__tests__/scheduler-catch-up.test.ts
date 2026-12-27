@@ -486,7 +486,11 @@ describe("startScheduler startup catch-up", () => {
     });
 
     try {
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(runSource).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(runSource).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(40_000);
       expect(runSource).toHaveBeenCalledTimes(1);
     } finally {
       stop();

@@ -20,8 +20,10 @@ describe("a feed slower than an hour", () => {
     });
     try {
       expect(job).toBeDefined();
-      const next = job?.nextRun()?.getTime() ?? Number.POSITIVE_INFINITY;
-      expect(next - Date.now()).toBeLessThanOrEqual(HOUR_MS);
+      const start = new Date("2026-10-05T00:00:00Z");
+      const [first, second] = job!.nextRuns(2, start);
+      expect(first!.getTime() - start.getTime()).toBeLessThanOrEqual(HOUR_MS);
+      expect(second!.getTime() - first!.getTime()).toBe(HOUR_MS);
     } finally {
       job?.stop();
     }
@@ -43,7 +45,7 @@ describe("a feed slower than an hour", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("is polled on the tick its cadence ends", () => {
+  it("is polled on the tick its cadence ends", async () => {
     const vienna = repoFeed("at-9-vienna-parking");
     const now = Date.parse("2026-10-05T12:00:00.000Z");
     const roles = createRoleState();
@@ -51,13 +53,14 @@ describe("a feed slower than an hour", () => {
     const sql = vi.fn(() => {
       throw new Error("polled");
     });
-    return expect(
+    await expect(
       runSource(vienna, {
         sql: sql as never,
         fetch: vi.fn(),
         now: () => new Date(now).toISOString(),
         roles,
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/^polled$/);
+    expect(sql).toHaveBeenCalledOnce();
   });
 });

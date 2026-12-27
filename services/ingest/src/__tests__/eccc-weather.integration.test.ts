@@ -139,10 +139,13 @@ test("actual acquisition, status joins, public API, expiry and atomic rollback",
     out.observations[0]!["result"] = { type: "quantity", value: 2, unit: "invalid" };
     return out;
   });
-  at = "2026-11-08T01:30:00Z";
-  expect((await poll()).error).toContain("atomic candidate rejected");
-  expect(requests.at(-1)!.validator).toBeNull();
-  spy.mockRestore();
+  try {
+    at = "2026-11-08T01:30:00Z";
+    expect((await poll()).error).toContain("atomic candidate rejected");
+    expect(requests.at(-1)!.validator).toBeNull();
+  } finally {
+    spy.mockRestore();
+  }
   const [journalAfter] = await db.sql`SELECT count(*)::int AS n FROM conditions.federation_outbox`;
   expect(journalAfter!.n).toBe(journalBefore!.n);
 
@@ -165,9 +168,12 @@ test("actual acquisition, status joins, public API, expiry and atomic rollback",
     out.features[0]!["kind"] = "invalid";
     return out;
   });
-  at = "2026-11-08T01:45:00Z";
-  expect((await poll()).error).toContain("atomic candidate rejected");
-  fullSpy.mockRestore();
+  try {
+    at = "2026-11-08T01:45:00Z";
+    expect((await poll()).error).toContain("atomic candidate rejected");
+  } finally {
+    fullSpy.mockRestore();
+  }
   expect(roles).toEqual(fullBefore);
   expect((await poll()).error).toBeUndefined();
   expect(requests.filter((r) => r.url.includes("swob-stations")).at(-1)!.validator).toContain(
@@ -338,8 +344,24 @@ test.each([false, true])(
     expect((await run()).error).toBeUndefined();
     expect(await temp()).toHaveLength(0);
     expect(await latest()).toHaveLength(4);
-    const page = await readOutbox(db.sql, { now: at, limit: 500 });
-    expect(page.orderedItems.every((e) => !JSON.stringify(e).includes("NOASSERTION"))).toBe(true);
+    // A prior live qualification can fill the first page with unrelated sources.
+    let page = await readOutbox(db.sql, { now: at, limit: 500 });
+    const entries = [...page.orderedItems];
+    while (page.next) {
+      const after = page.highWaterMark;
+      page = await readOutbox(db.sql, { now: at, limit: 500, after });
+      if (page.next) expect(page.highWaterMark).not.toBe(after);
+      entries.push(...page.orderedItems);
+    }
+    expect(
+      entries.some(
+        (e) =>
+          e.operation !== "liveness" &&
+          e.property === "weather.humidity" &&
+          e.record?.provenance.sourceId === isolated.id,
+      ),
+    ).toBe(true);
+    expect(entries.every((e) => !JSON.stringify(e).includes("NOASSERTION"))).toBe(true);
     // The correction journals expiry of the earlier public reading for peers.
     const journal = await db.sql`SELECT snapshot FROM conditions.federation_outbox
     WHERE snapshot #>> '{provenance,sourceId}'=${isolated.id} AND property='weather.air_temperature' ORDER BY seq DESC LIMIT 1`;

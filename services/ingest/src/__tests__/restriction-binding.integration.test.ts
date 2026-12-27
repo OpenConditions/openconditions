@@ -195,7 +195,7 @@ describe("restriction situation binding against the real graph", () => {
     }
   }, 60_000);
 
-  it("binds the width record to the same segments the pure matcher chose", async () => {
+  it("binds the width record to the pure matcher’s segments and never binds a restriction effect", async () => {
     await publish([feature(ROAD40)]);
     const result = await bind([situationId(ROAD40)]);
     expect(result.attempted).toBe(1);
@@ -209,17 +209,13 @@ describe("restriction situation binding against the real graph", () => {
       SELECT segment_id FROM conditions.road_segment`;
     const set = new Set(known.map((k) => k.segment_id));
     for (const span of bound) expect(set.has(span.segment_id), span.segment_id).toBe(true);
-  }, 60_000);
 
-  it("never binds a restriction effect, whatever the situation bound to", async () => {
     const effects = await sql<{ effect_id: string }[]>`
       SELECT effect_id FROM conditions.situation_effect WHERE situation_id = ${situationId(ROAD40)}`;
     expect(effects.length).toBeGreaterThan(0);
     // Only the situation's own location is placed: no effect of the record
     // names a location of its own, so none gets a binding or spans.
     expect((await binding(situationId(ROAD40))).map((b) => b.effect_id)).toEqual([""]);
-    const bound = await spans(situationId(ROAD40));
-    expect(bound.length).toBeGreaterThan(0);
     expect(new Set(bound.map((s) => s.effect_id))).toEqual(new Set([""]));
   }, 60_000);
 

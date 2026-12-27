@@ -240,6 +240,37 @@ describe("evictRawPayloads", () => {
     expect(status!["raw_hot_evicted_at"]).toEqual(new Date(NOW));
   });
 
+  it("keeps a concurrent pin and reports only applied hot-window losses", async () => {
+    const source = "nl-ndw-events";
+    await sql`INSERT INTO conditions.source_status (source, freshness_window_sec) VALUES (${source}, 900)`;
+    const hashes = await archive(source, "hot", 4);
+    const pinned = hashes[3]!;
+    const [cold] = await archive(source, "hot", 1, 60);
+    const racing = new Proxy(sql, {
+      get(target, key) {
+        if (key !== "begin") return Reflect.get(target, key);
+        return async (action: (tx: postgres.TransactionSql) => Promise<boolean>) => {
+          await sql`UPDATE conditions.raw_payload SET pinned_reason = 'manual'
+                     WHERE source_id = ${source} AND hash = ${pinned}`;
+          return sql.begin(action);
+        };
+      },
+    });
+    const result = await evictRawPayloads(racing, {
+      dir,
+      policy: policy({ maxBytes: 1 }),
+      historyDays: 90,
+    });
+    expect(result.evict.map((r) => r.hash)).toEqual([cold]);
+    expect(result.hotEvicted).toEqual([]);
+    const [status] =
+      await sql`SELECT raw_hot_evicted_at FROM conditions.source_status WHERE source = ${source}`;
+    expect(status!["raw_hot_evicted_at"]).toBeNull();
+    const row = (await held()).find((r) => r.hash === pinned)!;
+    expect(row.evicted).toBe(false);
+    expect(existsSync(path.join(dir, row.storage_key))).toBe(true);
+  });
+
   it("plans without touching anything on a dry run", async () => {
     await archive("ca-bc-drivebc-events", "hot", 60);
     const result = await evictRawPayloads(sql, {

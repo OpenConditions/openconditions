@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
@@ -31,6 +31,7 @@ import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { formatOf } from "../domains.js";
 import { createOAuthGrants, pgOAuthGrantStore } from "../oauth-grants.js";
+import { createParseProcess, type ParseProcess } from "../pipeline/parse-process.js";
 import { publishSituations, stampAttribution } from "../pipeline/publish.js";
 import { createRoleState, type RunResult, runSource } from "../pipeline/run.js";
 import { createRawArchive, type RawArchive } from "../raw/archive.js";
@@ -157,7 +158,7 @@ function harness(
   grants?: OAuthGrants,
   raw?: RawArchive,
 ) {
-  const feed = repoFeed(id) as CatalogFeed;
+  const feed: CatalogFeed = { ...repoFeed(id) };
   const roles = createRoleState();
   const requested: string[] = [];
   const fetch = (async (url: string | URL | Request, init?: RequestInit) => {
@@ -165,7 +166,7 @@ function harness(
     requested.push(href);
     return serve(href, init);
   }) as typeof globalThis.fetch;
-  const poll = (at: string): Promise<RunResult> => {
+  const poll = (at: string, parseProcess?: ParseProcess): Promise<RunResult> => {
     clock = at;
     return runSource(feed, {
       sql,
@@ -174,6 +175,7 @@ function harness(
       lookup: fakeLookup,
       model: { registry, instanceId: "test.local" },
       roles,
+      parseProcess,
       ...(raw ? { raw } : {}),
       ...(grants ? { grants } : {}),
     });
@@ -1117,6 +1119,14 @@ describe("JMA durable worker publication", () => {
     ).toHaveLength(warnings.length);
     // Preserve native warning content; shift only fixture Control clocks so each
     // official sequence can run through the same acquisition and restart path.
+    const publicLandslides = (rows: Rec[]) =>
+      rows.filter(
+        (r) =>
+          ((r["details"] as Rec)["jma"] as Rec | undefined)?.["family"] === "VPWW56" &&
+          (r["provenance"] as Rec)["sourceId"] === feed.id,
+      );
+    const landslides = publicLandslides(warnings);
+    expect(landslides.length).toBeGreaterThan(0);
     const timelines: [string, string, string[]][] = [
       ["VPWW55", "170922", ["10"]],
       ["VPWW55", "170925", ["03"]],
@@ -1160,7 +1170,10 @@ describe("JMA durable worker publication", () => {
         expect(Object.entries(after!.value.areas).filter(([k]) => k.includes("VPWW56"))).toEqual(
           Object.entries(before!.value.areas).filter(([k]) => k.includes("VPWW56")),
         );
-        expect(after!.value.withheld).toBeDefined();
+        const unit = JSON.stringify(["VPWW56", "", "横浜地方気象台"]);
+        expect(after!.value.withheld[unit].controlAt, suffix).toBe(clock);
+        const listing = await get("/situations?domain=hazards&limit=1000");
+        expect(publicLandslides(listing["records"] as Rec[])).toEqual(landslides);
         // Actual partner fixtures, including release, are withheld. The separate
         // synthetic JMA-only landslide remains the last-good public record.
         continue;
@@ -1444,58 +1457,97 @@ describe("JMA durable worker publication", () => {
     const [state] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
     const exported = await readWholeOutbox(sql, clock);
     expect(JSON.stringify(exported.orderedItems)).toContain(feed.id);
-    const mutations = [
-      clean.replace("<OriginTime>", '<OriginTime xmlnsghost:nil="true">'),
-      clean.replace('encoding="UTF-8"', 'encoding="UTF-8" credit="Copyright Partner"'),
-      ...[
-        "<Text>&#x8ee2;&#x8f09;&#x7981;&#x6b62;</Text>",
-        "<Text>&#169; Partner</Text>",
-        ...[0, 1, 11, 0xfffe, 0xffff].map((point) => `<Text>${String.fromCodePoint(point)}</Text>`),
-        '<Text description="&#67;opyright Partner">native</Text>',
-        "<!-- Copyright Partner; all rights reserved -->",
-        "<![CDATA[Copyright Partner]]>",
-        "<?credit Copyright Partner?>",
-      ].flatMap((extra) =>
-        ["発表", "取消"].map((kind) =>
-          clean
-            .replace("<InfoType>発表</InfoType>", "<InfoType>" + kind + "</InfoType>")
-            .replace("</Body>", extra + "</Body>"),
-        ),
-      ),
-      clean.replace(
-        'xmlns:jmx_eb="http://xml.kishou.go.jp/jmaxml1/elementBasis1/"',
-        'xmlns:jmx_eb="http://xml.kishou.go.jp/jmaxml1/body/meteorology1/"',
-      ),
-      clean.replace(
-        "<OriginTime>",
-        '<OriginTime xmlns:nilx="http://www.w3.org/2001/XMLSchema-instance" nilx:nil="true">',
-      ),
-
-      clean.replace(
-        "<PublishingOffice>気象庁</PublishingOffice>",
-        "<PublishingOffice>uncleared</PublishingOffice>",
-      ),
-      clean.replace(
-        "<EditorialOffice>気象庁本庁</EditorialOffice>",
-        "<EditorialOffice>uncleared</EditorialOffice>",
-      ),
-      clean.replace(
-        "</Body>",
-        '<OfficeInfo><Office type="補足情報担当"><Name>uncleared</Name></Office></OfficeInfo></Body>',
-      ),
-      clean.replace("</Body>", "<Credit>uncleared</Credit></Body>"),
-      clean.replace("</Body>", "<Text>転載禁止</Text></Body>"),
-      clean.replace("</Body>", '<Text rights="reserved">unchanged</Text></Body>'),
-      // Restricted cancellation must not erase a previously cleared event.
-      clean
-        .replace("<InfoType>発表</InfoType>", "<InfoType>取消</InfoType>")
-        .replace("</Body>", "<Text>再配布禁止</Text></Body>"),
+    const credit = "unreviewed embedded credit or restriction";
+    const xmlForm = "unsupported or invalid XML form";
+    const office = "unreviewed publishing/editorial/embedded office";
+    const prefix = "unsupported namespace prefix or binding";
+    const extras: [string, string][] = [
+      ["<Text>&#x8ee2;&#x8f09;&#x7981;&#x6b62;</Text>", credit],
+      ["<Text>&#169; Partner</Text>", credit],
+      ...[0, 1, 11, 0xfffe, 0xffff].map((point): [string, string] => [
+        `<Text>${String.fromCodePoint(point)}</Text>`,
+        "forbidden literal XML character",
+      ]),
+      ['<Text description="&#67;opyright Partner">native</Text>', credit],
+      ["<!-- Copyright Partner; all rights reserved -->", xmlForm],
+      ["<![CDATA[Copyright Partner]]>", xmlForm],
+      ["<?credit Copyright Partner?>", xmlForm],
     ];
-    for (const [i, native] of mutations.entries()) {
+    const mutations: [string, string][] = [
+      [
+        clean.replace("<OriginTime>", '<OriginTime xmlnsghost:nil="true">'),
+        "unsupported namespaced attribute",
+      ],
+      [clean.replace('encoding="UTF-8"', 'encoding="UTF-8" credit="Copyright Partner"'), xmlForm],
+      ...extras.flatMap(([extra, refusal]) =>
+        ["発表", "取消"].map((kind): [string, string] => [
+          clean
+            .replace("<InfoType>発表</InfoType>", `<InfoType>${kind}</InfoType>`)
+            .replace("</Body>", `${extra}</Body>`),
+          refusal,
+        ]),
+      ),
+      [
+        clean.replace(
+          'xmlns:jmx_eb="http://xml.kishou.go.jp/jmaxml1/elementBasis1/"',
+          'xmlns:jmx_eb="http://xml.kishou.go.jp/jmaxml1/body/meteorology1/"',
+        ),
+        prefix,
+      ],
+      [
+        clean.replace(
+          "<OriginTime>",
+          '<OriginTime xmlns:nilx="http://www.w3.org/2001/XMLSchema-instance" nilx:nil="true">',
+        ),
+        prefix,
+      ],
+      [
+        clean.replace(
+          "<PublishingOffice>気象庁</PublishingOffice>",
+          "<PublishingOffice>uncleared</PublishingOffice>",
+        ),
+        office,
+      ],
+      [
+        clean.replace(
+          "<EditorialOffice>気象庁本庁</EditorialOffice>",
+          "<EditorialOffice>uncleared</EditorialOffice>",
+        ),
+        office,
+      ],
+      [
+        clean.replace(
+          "</Body>",
+          '<OfficeInfo><Office type="補足情報担当"><Name>uncleared</Name></Office></OfficeInfo></Body>',
+        ),
+        office,
+      ],
+      [
+        clean.replace("</Body>", "<Credit>uncleared</Credit></Body>"),
+        "unreviewed native element/credit",
+      ],
+      [clean.replace("</Body>", "<Text>転載禁止</Text></Body>"), credit],
+      [
+        clean.replace("</Body>", '<Text rights="reserved">unchanged</Text></Body>'),
+        "unreviewed native rights attribute",
+      ],
+      // Restricted cancellation must not erase a previously cleared event.
+      [
+        clean
+          .replace("<InfoType>発表</InfoType>", "<InfoType>取消</InfoType>")
+          .replace("</Body>", "<Text>再配布禁止</Text></Body>"),
+        credit,
+      ],
+    ];
+    for (const [native, refusal] of mutations) {
+      expect(native).not.toBe(clean);
       clock = later(clock, 120);
-      message = `https://www.data.jma.go.jp/developer/xml/data/2026110703${String(2 + i * 2).padStart(2, "0")}00_0_VXSE52_010000.xml`;
+      const stamp = clock.replace(/[-:TZ.]/g, "").slice(0, 14);
+      message = `https://www.data.jma.go.jp/developer/xml/data/${stamp}_0_VXSE52_010000.xml`;
       payload = native.replace("2026-11-07T03:00:00Z", clock);
-      await expect(runSource(feed, deps)).rejects.toThrow("JMA:");
+      fetcher.mockClear();
+      await expect(runSource(feed, deps)).rejects.toThrow(`JMA: ${refusal}`);
+      expect(fetcher.mock.calls.map(([url]) => String(url))).toContain(message);
       const [after] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
       expect(after!.value).toEqual(state!.value);
       for (const [n, url] of urls.entries()) {
@@ -1628,6 +1680,16 @@ describe("JMA retained operational byte qualification", () => {
 });
 
 describe("NSW RFS current incidents qualification", () => {
+  // Both captures share the database's hash index until the suite finishes.
+  let rawDir: string;
+  beforeAll(() => {
+    rawDir = mkdtempSync(join(tmpdir(), "nsw-rfs-qualification-"));
+  });
+  afterAll(() => {
+    if (!rawDir) return;
+    if (process.env["KEEP_NSW_RFS_RAW_STAGE"] === "1") console.info("NSW_RFS_RAW_STAGE", rawDir);
+    else rmSync(rawDir, { recursive: true, force: true });
+  });
   it.each([
     ["nsw-rfs-current", "nsw-rfs-expected", "2026-11-07T17:13:00Z"],
     ["nsw-rfs-activation", "nsw-rfs-activation-expected", "2026-11-09T09:10:49Z"],
@@ -1654,8 +1716,6 @@ describe("NSW RFS current incidents qualification", () => {
       let body = fixtureText(`${capture}.xml`);
       let unchanged = false;
       const requests: RequestInit[] = [];
-      const rawDir = mkdtempSync(join(tmpdir(), "nsw-rfs-qualification-"));
-      console.info("NSW_RFS_RAW_STAGE", rawDir);
       const rfs = harness(
         "au-nsw-rfs-alerts",
         (_url, init) => {
@@ -1676,8 +1736,17 @@ describe("NSW RFS current incidents qualification", () => {
       Object.assign(rfs.feed, { rfsCurrentSnapshotQualified: true });
       // Replay captured provider bytes; this is local qualification, not new HTTP.
       delete rfs.roles.lastFetchedAt["alerts"];
-      const first = await rfs.poll(later(T, 1));
-      expect(first.error).toBeUndefined();
+      const child = createParseProcess({ minBytes: 0 });
+      const dispatched = vi.spyOn(child, "parse");
+      try {
+        const first = await rfs.poll(later(T, 1), child);
+        expect(first.error).toBeUndefined();
+        expect(dispatched).toHaveBeenCalledOnce();
+        expect(dispatched.mock.calls[0]![0].feed.id).toBe(rfs.feed.id);
+      } finally {
+        dispatched.mockRestore();
+        await child.close();
+      }
       const live = await rfs.live();
       const rawRows =
         await sql`SELECT hash, bytes_raw, storage_key FROM conditions.raw_payload WHERE source_id = 'au-nsw-rfs-alerts' AND hash = ${createHash("sha256").update(body).digest("hex")}`;
@@ -1918,7 +1987,12 @@ it("retains newer instructions against fresh-window source clock rollback throug
   expect(renewed.instruction).toEqual(before.instruction);
   expect(renewed.freshness.expiresAt).toBe("2026-11-09T10:10:30.000Z");
   // Repeated retained bytes cannot renew expiry; only a verified new envelope can.
-  expect((await restarted.poll(later(T, 64))).error).toBeUndefined();
+  delete restarted.roles.lastFetchedAt["alerts"];
+  const requestsBefore = restarted.requested.length;
+  const repeated = await restarted.poll(later(T, 64));
+  expect(repeated.notDue).toBeUndefined();
+  expect(repeated.error).toBeUndefined();
+  expect(restarted.requested).toHaveLength(requestsBefore + 1);
   expect((await read()).freshness).toEqual(renewed.freshness);
   const stable = await durable();
   body = body.replace(/<expires>[^<]+/, "<expires>2026-11-11T20:10:30+11:00");

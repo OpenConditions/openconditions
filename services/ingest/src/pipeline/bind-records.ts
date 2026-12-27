@@ -51,7 +51,7 @@ export function bindOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): {
   return {
     enabled,
     maxOffsetM: Number.isFinite(off) && off > 0 ? off : BIND_DEFAULTS.maxOffsetM,
-    concurrency: Number.isFinite(conc) && conc > 0 ? Math.floor(conc) : DEFAULT_CONCURRENCY,
+    concurrency: Number.isFinite(conc) && conc >= 1 ? Math.floor(conc) : DEFAULT_CONCURRENCY,
   };
 }
 
@@ -187,6 +187,7 @@ interface ExistingRow {
   geom_hash: string;
   resolver_version: string;
   status: string;
+  reason: string | null;
   record_revision: number;
   graph_generation: string | null;
 }
@@ -370,6 +371,16 @@ async function writeResult(
         resolver_version = excluded.resolver_version, geom_hash = excluded.geom_hash,
         record_revision = excluded.record_revision, graph_generation = excluded.graph_generation,
         bound_at = excluded.bound_at`;
+    if (r.reason === "resolver_error") {
+      // A resolver upgrade can revisit an already acknowledged record. Make
+      // its first retry durable with the failure, leaving any queued work
+      // (including a newer graph's) to its own fenced settlement.
+      await tx`
+        INSERT INTO conditions.binding_queue
+          (record_class, record_id, effect_id, record_revision, attempts, last_error, next_attempt_at)
+        VALUES ('situation', ${t.recordId}, '', ${t.revision}, 1, 'resolver_error', now() + interval '30 seconds')
+        ON CONFLICT (record_class, record_id, effect_id) DO NOTHING`;
+    }
     if (r.segments.length > 0) {
       const rows = r.segments.map((s, seq) => ({
         record_class: "situation",
@@ -386,6 +397,50 @@ async function writeResult(
     }
     return true;
   });
+}
+
+async function liveSituations(
+  sql: Sql | postgres.TransactionSql,
+  ids: readonly string[],
+): Promise<SituationRow[]> {
+  return sql<SituationRow[]>`
+    SELECT s.id, s.kind, s.revision, ST_AsGeoJSON(s.geom) AS geojson,
+           s.record -> 'location' AS location,
+           s.record -> 'headline' AS headline, s.record -> 'description' AS description,
+           COALESCE((SELECT jsonb_agg(e.kind) FROM conditions.situation_effect e
+                      WHERE e.situation_id = s.id), '[]'::jsonb) AS effect_kinds,
+           COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                              'effectId', e.effect_id, 'geojson', ST_AsGeoJSON(e.geom)::jsonb,
+                              'location', e.value -> 'location', 'direction', e.value -> 'direction',
+                              'ramp', COALESCE(e.kind = 'closure' AND e.value ->> 'scope' = 'ramp', false))
+                            ORDER BY e.effect_id)
+                       FROM conditions.situation_effect e
+                      WHERE e.situation_id = s.id AND e.geom IS NOT NULL
+                        AND (jsonb_typeof(e.value #> '{location,geometry}') = 'object'
+                          OR e.value -> 'location' ? 'fuzziness')),
+                    '[]'::jsonb) AS overrides,
+           -- The same effects readSegmentConditionRows reads an own binding
+           -- for although they name no location: a missing one fails closed.
+           COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                              'effectId', e.effect_id, 'direction', e.value -> 'direction',
+                              'ramp', COALESCE(e.kind = 'closure' AND e.value ->> 'scope' = 'ramp', false))
+                            ORDER BY e.effect_id)
+                       FROM conditions.situation_effect e
+                      WHERE e.situation_id = s.id AND e.value -> 'location' IS NULL
+                        AND e.value ? 'direction'
+                        AND e.value -> 'direction' IS DISTINCT FROM s.record #> '{location,direction}'),
+                    '[]'::jsonb) AS directed,
+           COALESCE((SELECT jsonb_agg(jsonb_build_object('effectId', e.effect_id)
+                            ORDER BY e.effect_id)
+                       FROM conditions.situation_effect e
+                      WHERE e.situation_id = s.id AND e.value -> 'location' IS NULL
+                        AND NOT (e.value ? 'direction'
+                          AND e.value -> 'direction' IS DISTINCT FROM s.record #> '{location,direction}')
+                        AND e.kind = 'closure' AND e.value ->> 'scope' = 'ramp'),
+                    '[]'::jsonb) AS ramps
+      FROM conditions.situation s
+     WHERE s.id = ANY(${ids as string[]}::text[]) AND s.tombstoned_at IS NULL
+       AND s.domain = 'roads'`;
 }
 
 /**
@@ -408,10 +463,16 @@ async function clearStale(
     await tx`
       SELECT pg_advisory_xact_lock(hashtext('record_binding'), hashtext(id))
         FROM unnest(${ids}::text[]) AS id ORDER BY id`;
+    // A restore or effect change may already have been bound and acknowledged
+    // while we waited. No replacement can pass its advisory lock during this check.
+    const current = new Set(
+      (await liveSituations(tx, ids)).flatMap(targetsOf).map((t) => key(t.recordId, t.effectId)),
+    );
+    const obsolete = stale.filter((e) => !current.has(key(e.record_id, e.effect_id)));
     const batchSize = 500;
     let removed = 0;
-    for (let i = 0; i < stale.length; i += batchSize) {
-      const batch = stale.slice(i, i + batchSize);
+    for (let i = 0; i < obsolete.length; i += batchSize) {
+      const batch = obsolete.slice(i, i + batchSize);
       // Avoid a join for one pair. Match larger batches by position because
       // an effect stale on one record may be live on another.
       const single = batch.length === 1 ? batch[0] : undefined;
@@ -454,51 +515,17 @@ export async function bindRecords(
   const opts = bindOptionsFromEnv(deps.env);
   if (!opts.enabled || ids.length === 0) return result;
   const regions = loadOsmRegions(deps.env ?? process.env);
+  // Capture before either the graph or the situations: every later requeue
+  // must survive this pass, even when it names the same situation revision.
+  const queued = await queuedWork(sql, ids);
   const [graph] = await sql<{ generation: string; status: string }[]>`
     SELECT generation, status FROM conditions.road_graph_state WHERE singleton`;
   if (graph?.status !== "ready") return result;
   const graphGeneration = graph.generation;
 
-  const rows = await sql<SituationRow[]>`
-    SELECT s.id, s.kind, s.revision, ST_AsGeoJSON(s.geom) AS geojson,
-           s.record -> 'location' AS location,
-           s.record -> 'headline' AS headline, s.record -> 'description' AS description,
-           COALESCE((SELECT jsonb_agg(e.kind) FROM conditions.situation_effect e
-                      WHERE e.situation_id = s.id), '[]'::jsonb) AS effect_kinds,
-           COALESCE((SELECT jsonb_agg(jsonb_build_object(
-                              'effectId', e.effect_id, 'geojson', ST_AsGeoJSON(e.geom)::jsonb,
-                              'location', e.value -> 'location', 'direction', e.value -> 'direction',
-                              'ramp', COALESCE(e.kind = 'closure' AND e.value ->> 'scope' = 'ramp', false))
-                            ORDER BY e.effect_id)
-                       FROM conditions.situation_effect e
-                      WHERE e.situation_id = s.id AND e.geom IS NOT NULL
-                        AND (jsonb_typeof(e.value #> '{location,geometry}') = 'object'
-                          OR e.value -> 'location' ? 'fuzziness')),
-                    '[]'::jsonb) AS overrides,
-           -- The same effects readSegmentConditionRows reads an own binding
-           -- for although they name no location: a missing one fails closed.
-           COALESCE((SELECT jsonb_agg(jsonb_build_object(
-                              'effectId', e.effect_id, 'direction', e.value -> 'direction',
-                              'ramp', COALESCE(e.kind = 'closure' AND e.value ->> 'scope' = 'ramp', false))
-                            ORDER BY e.effect_id)
-                       FROM conditions.situation_effect e
-                      WHERE e.situation_id = s.id AND e.value -> 'location' IS NULL
-                        AND e.value ? 'direction'
-                        AND e.value -> 'direction' IS DISTINCT FROM s.record #> '{location,direction}'),
-                    '[]'::jsonb) AS directed,
-           COALESCE((SELECT jsonb_agg(jsonb_build_object('effectId', e.effect_id)
-                            ORDER BY e.effect_id)
-                       FROM conditions.situation_effect e
-                      WHERE e.situation_id = s.id AND e.value -> 'location' IS NULL
-                        AND NOT (e.value ? 'direction'
-                          AND e.value -> 'direction' IS DISTINCT FROM s.record #> '{location,direction}')
-                        AND e.kind = 'closure' AND e.value ->> 'scope' = 'ramp'),
-                    '[]'::jsonb) AS ramps
-      FROM conditions.situation s
-     WHERE s.id = ANY(${ids as string[]}::text[]) AND s.tombstoned_at IS NULL
-       AND s.domain = 'roads'`;
+  const rows = await liveSituations(sql, ids);
   const existing = await sql<ExistingRow[]>`
-    SELECT record_id, effect_id, geom_hash, resolver_version, status, record_revision,
+    SELECT record_id, effect_id, geom_hash, resolver_version, status, reason, record_revision,
            graph_generation
       FROM conditions.record_binding
      WHERE record_class = 'situation' AND record_id = ANY(${ids as string[]}::text[])`;
@@ -535,6 +562,7 @@ export async function bindRecords(
         before?.geom_hash === t.hash &&
         before.resolver_version === RESOLVER_VERSION &&
         before.status !== "obsolete" &&
+        before.reason !== "resolver_error" &&
         before.record_revision === t.revision &&
         before.graph_generation === graphGeneration
       ) {
@@ -572,50 +600,63 @@ export async function bindRecords(
   await Promise.all(
     Array.from({ length: Math.min(opts.concurrency, targets.length) }, () => worker()),
   );
-  await settleQueue(sql, ids, retry, unfinished);
+  await settleQueue(sql, ids, retry, unfinished, queued);
   return result;
 }
 
-/**
- * Settles the queued work of a pass: a record with a resolver error stays
- * queued with backoff; every other record's work is acknowledged up to the
- * revision now stored, so work queued for a newer revision meanwhile stays.
- * A record whose write failed stays as it is, to be redone. The rows are
- * locked in key order, as every writer of the queue locks them: a pass and a
- * poll settling overlapping records never wait on each other in a cycle.
- */
+interface QueuedWork {
+  record_id: string;
+  effect_id: string;
+  record_revision: number;
+  version: string;
+}
+
+// xmin identifies the transaction that wrote this row version. It is compared
+// only across a single binding pass, never persisted or used as an ordered clock.
+function queuedWork(sql: Sql, ids: readonly string[]) {
+  return sql<QueuedWork[]>`
+    SELECT record_id, effect_id, record_revision, xmin::text AS version
+      FROM conditions.binding_queue
+     WHERE record_class = 'situation' AND record_id = ANY(${ids as string[]}::text[])`;
+}
+
+/** Settle only the work seen before binding. An immediate settlement can take
+ * its snapshot here. Lock in the same key order as the publication writer. */
 export async function settleQueue(
   sql: Sql,
   ids: readonly string[],
   retry: ReadonlySet<string>,
   unfinished: ReadonlySet<string>,
+  observed?: readonly QueuedWork[],
 ): Promise<void> {
-  const done = ids.filter((id) => !retry.has(id) && !unfinished.has(id));
+  const queued = observed ?? (await queuedWork(sql, ids));
+  const locked = (batch: QueuedWork[]) => sql`
+    SELECT k.record_class, k.record_id, k.effect_id
+      FROM conditions.binding_queue k
+      JOIN jsonb_to_recordset(${JSON.stringify(batch)}::text::jsonb)
+        AS seen(record_id text, effect_id text, record_revision int, version text)
+        ON (k.record_id, k.effect_id, k.record_revision, k.xmin::text)
+         = (seen.record_id, seen.effect_id, seen.record_revision, seen.version)
+     WHERE k.record_class = 'situation'
+     ORDER BY k.record_id, k.effect_id FOR UPDATE OF k`;
+  const done = queued.filter(
+    ({ record_id }) => !retry.has(record_id) && !unfinished.has(record_id),
+  );
   if (done.length > 0) {
     await sql`
       DELETE FROM conditions.binding_queue q
-       USING (SELECT k.record_class, k.record_id, k.effect_id
-                FROM conditions.binding_queue k
-               WHERE k.record_class = 'situation' AND k.record_id = ANY(${done as string[]}::text[])
-                 AND k.record_revision <= COALESCE(
-                   (SELECT s.revision FROM conditions.situation s WHERE s.id = k.record_id),
-                   k.record_revision)
-               ORDER BY k.record_id, k.effect_id
-                 FOR UPDATE) acknowledged
+       USING (${locked(done)}) acknowledged
        WHERE (q.record_class, q.record_id, q.effect_id)
            = (acknowledged.record_class, acknowledged.record_id, acknowledged.effect_id)`;
   }
-  if (retry.size > 0) {
+  const failed = queued.filter(({ record_id }) => retry.has(record_id));
+  if (failed.length > 0) {
     await sql`
       UPDATE conditions.binding_queue q
          SET attempts = q.attempts + 1, last_error = 'resolver_error', updated_at = now(),
              next_attempt_at = now() + make_interval(secs => LEAST(3600,
                30 * power(2, LEAST(q.attempts, 7))::int))
-        FROM (SELECT k.record_class, k.record_id, k.effect_id
-                FROM conditions.binding_queue k
-               WHERE k.record_class = 'situation' AND k.record_id = ANY(${[...retry]}::text[])
-               ORDER BY k.record_id, k.effect_id
-                 FOR UPDATE) failed
+        FROM (${locked(failed)}) failed
        WHERE (q.record_class, q.record_id, q.effect_id)
            = (failed.record_class, failed.record_id, failed.effect_id)`;
   }

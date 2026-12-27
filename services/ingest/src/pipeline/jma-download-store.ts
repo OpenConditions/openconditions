@@ -1,28 +1,56 @@
 import type postgres from "postgres";
 import { JMA_DAILY_BYTES, type JmaDownload, type JmaDownloadStore } from "./jma-acquisition.js";
 
+// Session locks serialize each URL across workers without keeping a transaction
+// open. The same reserved connection can commit a charge before any network I/O.
+async function withLock<T>(
+  session: postgres.ReservedSql,
+  key: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  await session`SELECT pg_advisory_lock(hashtextextended(${key}, 0))`;
+  try {
+    return await work();
+  } finally {
+    await session`SELECT pg_advisory_unlock(hashtextextended(${key}, 0))`;
+  }
+}
+
 /** One database and one egress key must cover every worker sharing the provider-visible IP. */
 export function jmaDownloadStore(sql: postgres.Sql): JmaDownloadStore {
   return {
+    ...charges(sql),
     async withUrl(url, action) {
-      return sql.begin(async (tx) => {
-        await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`jma-download:${url}`}, 0))`;
-        const [held] = await tx<
-          { value: JmaDownload }[]
-        >`SELECT value FROM conditions.jma_download WHERE url = ${url}`;
-        return action(held?.value, async (value) => {
-          await tx`SELECT pg_advisory_xact_lock(hashtextextended('jma-cache-capacity', 0))`;
-          const [countRow] = await tx<
-            { count: number }[]
-          >`SELECT count(*)::int AS count FROM conditions.jma_download`;
-          const count = countRow?.count ?? 0;
-          if (!held && count >= 25000)
-            throw new Error("JMA: download-cache entry ceiling; retaining last good state");
-          await tx`INSERT INTO conditions.jma_download (url, value) VALUES (${url}, ${tx.json(value as unknown as postgres.JSONValue)})
-            ON CONFLICT (url) DO UPDATE SET value = EXCLUDED.value`;
+      const session = await sql.reserve();
+      try {
+        return await withLock(session, `jma-download:${url}`, async () => {
+          const [held] = await session<
+            { value: JmaDownload }[]
+          >`SELECT value FROM conditions.jma_download WHERE url = ${url}`;
+          const save = (value: JmaDownload) =>
+            withLock(session, "jma-cache-capacity", async () => {
+              const [countRow] = await session<
+                { count: number }[]
+              >`SELECT count(*)::int AS count FROM conditions.jma_download WHERE url <> ${url}`;
+              // Retention may have removed the initially held row during reservation.
+              if ((countRow?.count ?? 0) >= 25000)
+                throw new Error("JMA: download-cache entry ceiling; retaining last good state");
+              await session`INSERT INTO conditions.jma_download (url, value) VALUES (${url}, ${session.json(value as unknown as postgres.JSONValue)})
+              ON CONFLICT (url) DO UPDATE SET value = EXCLUDED.value`;
+            });
+          return action(held?.value, save, charges(session));
         });
-      }) as ReturnType<typeof action>;
+      } finally {
+        session.release();
+      }
     },
+  };
+}
+
+function charges(
+  sql: postgres.Sql | postgres.ReservedSql,
+): Pick<JmaDownloadStore, "reserve" | "settle"> {
+  return {
     async reserve(egress, day, cap) {
       // Old uncertainty consumes its original UTC day only. Never refund it into
       // today's allowance. Retain eight daily receipts and 45 days of bodies.

@@ -31,7 +31,9 @@ describe("feedCron", () => {
   });
 
   it("gives a feed the same ticks on every start and spreads the feeds apart", () => {
-    expect(feedCron("lu-cita-events", 300)).toBe(feedCron("lu-cita-events", 300));
+    expect(ticks(feedCron("lu-cita-events", 300), FROM, 1)).toEqual([
+      Date.parse("2026-10-11T00:02:40Z"),
+    ]);
     const firsts = new Set(
       Array.from({ length: 40 }, (_, i) => ticks(feedCron(`xx-feed-${i}`, 300), FROM, 1)[0]),
     );

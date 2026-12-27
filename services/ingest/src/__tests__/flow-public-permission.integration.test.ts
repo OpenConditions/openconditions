@@ -49,6 +49,20 @@ afterAll(async () => {
   await db?.close();
 });
 
+async function expectPublicSpeedWithheld(app: ReturnType<typeof Fastify>) {
+  const geo = await app.inject("/segments.geojson?bbox=5,52,5.2,52.2");
+  expect(geo.statusCode).toBe(200);
+  const csv = await app.inject("/segments/speed.csv?bbox=5,52,5.2,52.2");
+  expect(csv.statusCode).toBe(200);
+  expect(csv.body).toBe("way_id,dir,current_kph,free_flow_kph,los");
+  const [tile] = await sql`SELECT conditions.segment_flow(8,131,84,'{}'::json) AS mvt`;
+  const { features } = geo.json() as { features: { properties: Record<string, unknown> }[] };
+  for (const properties of [features.map((f) => f.properties), mvtProperties(tile!.mvt)]) {
+    expect(properties.map((p) => p.segment_id).sort()).toEqual(["1:f", "2:f"]);
+    for (const feature of properties) expect(feature.current_kph).toBeUndefined();
+  }
+}
+
 it("withholds captured restricted upstream speed and its propagated estimate from every public flow surface", async () => {
   await writeSiteReadings(
     sql,
@@ -72,14 +86,7 @@ it("withholds captured restricted upstream speed and its propagated estimate fro
   registerScope(app, TOKEN);
   registerPublishRoutes(app, sql, new FeedStatusStore(), REPO_CATALOG);
   try {
-    const publicGeo = (await app.inject("/segments.geojson?bbox=5,52,5.2,52.2")).json();
-    expect(publicGeo.features).toHaveLength(2);
-    for (const feature of publicGeo.features)
-      expect(feature.properties.current_kph).toBeUndefined();
-    const csv = await app.inject("/segments/speed.csv?bbox=5,52,5.2,52.2");
-    expect(csv.body).not.toContain(",40");
-    const [tile] = await sql`SELECT conditions.segment_flow(8,131,84,'{}'::json) AS mvt`;
-    for (const feature of mvtProperties(tile!.mvt)) expect(feature.current_kph).toBeUndefined();
+    await expectPublicSpeedWithheld(app);
     const operatorGeo = (
       await app.inject({
         url: "/segments.geojson?bbox=5,52,5.2,52.2",
@@ -142,11 +149,7 @@ it("uses exact acquired permission IDs and reevaluates the current classifier wi
     const [visibleTile] = await sql`SELECT conditions.segment_flow(8,131,84,'{}'::json) AS mvt`;
     expect(mvtProperties(visibleTile!.mvt).map((feature) => feature.current_kph)).toEqual([40, 40]);
     await sql`DELETE FROM conditions.public_license_policy WHERE license='CC-BY-4.0'`;
-    const denied = await app.inject("/segments.geojson?bbox=5,52,5.2,52.2");
-    for (const feature of denied.json().features)
-      expect(feature.properties.current_kph).toBeUndefined();
-    const [tile] = await sql`SELECT conditions.segment_flow(8,131,84,'{}'::json) AS mvt`;
-    for (const feature of mvtProperties(tile!.mvt)) expect(feature.current_kph).toBeUndefined();
+    await expectPublicSpeedWithheld(app);
   } finally {
     await app.close();
   }

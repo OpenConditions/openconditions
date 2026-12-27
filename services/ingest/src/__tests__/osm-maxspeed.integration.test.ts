@@ -75,14 +75,16 @@ describe("resolveOsmMaxspeed", () => {
     expect(rows[0]!.free_flow_kph).toBe(100);
   }, 60_000);
 
-  it("skips sensors that already have a baseline and never throws on Overpass errors", async () => {
+  it("never requests Overpass for a sensor with a derived baseline", async () => {
     const key = await seedSample("1", "src");
     await sql`
       INSERT INTO conditions.sensor_baseline
         (subject_key, source, dow_bucket, tod_bucket, free_flow_kph, method, sample_count, computed_at)
       VALUES (${key}, 'src', -1, -1, 100, 'derived', 0, now())
       ON CONFLICT DO NOTHING`;
+    let calls = 0;
     const bad = (async () => {
+      calls++;
       throw new Error("overpass down");
     }) as unknown as typeof fetch;
     const { updated } = await resolveOsmMaxspeed(sql, {
@@ -91,6 +93,7 @@ describe("resolveOsmMaxspeed", () => {
       batchCap: 50,
       overpassUrl: OVERPASS,
     });
+    expect(calls).toBe(0);
     expect(updated).toBe(0);
     const rows = await sql<{ method: string }[]>`
       SELECT method FROM conditions.sensor_baseline WHERE subject_key = ${key}`;

@@ -116,19 +116,21 @@ describe("shutdown", () => {
     };
     const fusedRefresh = startFusedRefresh(refresh, log);
     await inBatch;
+    const finished: string[] = [];
+    void fusedRefresh.done.then(() => finished.push("refresh"));
+    const end = vi.fn(async () => {
+      ended = true;
+      return [...finished];
+    });
     await shutdown({
       stop: [],
       background: [fusedRefresh],
       app: { close: async () => undefined },
-      databases: [
-        {
-          end: async () => {
-            ended = true;
-          },
-        },
-      ],
+      databases: [{ end }],
     });
     await fusedRefresh.done;
+    expect(end).toHaveBeenCalledOnce();
+    await expect(end.mock.results[0]!.value).resolves.toEqual(["refresh"]);
     expect(log.error).not.toHaveBeenCalled();
     expect(log.info.mock.calls.at(-1)![0]).toMatch(/^\[ingest\] fusion refresh stopped in/);
   });

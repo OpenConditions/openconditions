@@ -2,6 +2,7 @@ import { createTestDatabase, type TestDatabase } from "@openconditions/test-data
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { settleQueue } from "../pipeline/bind-records.js";
+import { withHeldLock } from "./helpers/held-lock.js";
 
 /**
  * Settling the binding queue while another writer holds one of its rows. The
@@ -36,46 +37,45 @@ describe("settling the binding queue", () => {
       connection: { enable_indexscan: "off", enable_bitmapscan: "off" },
     });
     try {
-      let release!: () => void;
-      const released = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      let held!: () => void;
-      const holding = new Promise<void>((resolve) => {
-        held = resolve;
-      });
-      const hold = holder.begin(async (tx) => {
-        await tx`SELECT 1 FROM conditions.binding_queue
+      await withHeldLock(
+        (hold) =>
+          holder.begin(async (tx) => {
+            await tx`SELECT 1 FROM conditions.binding_queue
                   WHERE record_id = 'oc:situation:q:b' FOR UPDATE`;
-        held();
-        await released;
-      });
-      await holding;
-      const [pidRow] = await settler<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
-      if (!pidRow) throw new Error("expected backend pid row");
-      const { pid } = pidRow;
-      const settled = settleQueue(
-        settler,
-        ["oc:situation:q:c", "oc:situation:q:b", "oc:situation:q:a"],
-        new Set(),
-        new Set(),
-      );
-      // The settle waits on the held row, having locked what comes before it.
-      await vi.waitFor(
-        async () => {
-          const [waiting] = await db.sql`
-            SELECT 1 FROM pg_stat_activity WHERE pid = ${pid} AND wait_event_type = 'Lock'`;
-          expect(waiting).toBeDefined();
+            await hold();
+          }),
+        async (release) => {
+          const [pidRow] = await settler<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+          if (!pidRow) throw new Error("expected backend pid row");
+          const { pid } = pidRow;
+          const settled = settleQueue(
+            settler,
+            ["oc:situation:q:c", "oc:situation:q:b", "oc:situation:q:a"],
+            new Set(),
+            new Set(),
+          );
+          // Observe a failed settle immediately, even while waiting for the lock.
+          const pending = Promise.allSettled([settled]);
+          try {
+            // The settle waits on the held row, having locked what comes before it.
+            await vi.waitFor(
+              async () => {
+                const [waiting] = await db.sql`
+                  SELECT 1 FROM pg_stat_activity WHERE pid = ${pid} AND wait_event_type = 'Lock'`;
+                expect(waiting).toBeDefined();
+              },
+              { timeout: 10_000 },
+            );
+            const free = await db.sql<{ record_id: string }[]>`
+              SELECT record_id FROM conditions.binding_queue
+               WHERE record_id LIKE 'oc:situation:q:%' ORDER BY record_id FOR UPDATE SKIP LOCKED`;
+            expect(free.map((r) => r.record_id)).toEqual(["oc:situation:q:c"]);
+          } finally {
+            await Promise.all([release(), pending]);
+          }
+          await settled;
         },
-        { timeout: 10_000 },
       );
-      const free = await db.sql<{ record_id: string }[]>`
-        SELECT record_id FROM conditions.binding_queue
-         WHERE record_id LIKE 'oc:situation:q:%' ORDER BY record_id FOR UPDATE SKIP LOCKED`;
-      expect(free.map((r) => r.record_id)).toEqual(["oc:situation:q:c"]);
-      release();
-      await hold;
-      await settled;
       const left = await db.sql`
         SELECT record_id FROM conditions.binding_queue WHERE record_id LIKE 'oc:situation:q:%'`;
       expect(left).toEqual([]);

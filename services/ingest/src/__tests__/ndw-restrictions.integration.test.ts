@@ -440,13 +440,13 @@ describe("ndw record lifecycle against a real database", () => {
     expect((await stored(LORRY_NEGATIVE_ID))?.tombstone_reason).toBe("withdrawn");
   }, 180_000);
 
-  it("retires a record the publisher marks cancelled", async () => {
+  it("propagates a revision from 536 to 537 to the lorry record and effect", async () => {
     await seed();
-    const cancelled = xml.replace(
+    const revised = xml.replace(
       '<sit:situationRecord xsi:type="sit:RoadOrCarriagewayOrLaneManagement" id="NLRWS_0005382945_1" version="536"><sit:situationRecordCreationTime>2026-08-16T05:15:13.121025Z</sit:situationRecordCreationTime><sit:situationRecordVersionTime>2026-09-12T04:35:25.588336Z</sit:situationRecordVersionTime><sit:probabilityOfOccurrence>certain</sit:probabilityOfOccurrence>',
       '<sit:situationRecord xsi:type="sit:RoadOrCarriagewayOrLaneManagement" id="NLRWS_0005382945_1" version="537"><sit:situationRecordCreationTime>2026-08-16T05:15:13.121025Z</sit:situationRecordCreationTime><sit:situationRecordVersionTime>2026-09-12T05:35:25.588336Z</sit:situationRecordVersionTime><sit:probabilityOfOccurrence>certain</sit:probabilityOfOccurrence>',
     );
-    const result = await ingest(cancelled, { now: "2026-09-12T07:16:00.000Z" });
+    const result = await ingest(revised, { now: "2026-09-12T07:16:00.000Z" });
     expect(result.error).toBeUndefined();
     const lorry = await stored(LORRY_POSITIVE_ID);
     expect((lorry!.record["provenance"] as Record<string, unknown>)["recordVersion"]).toBe("537");
@@ -494,7 +494,11 @@ describe("ndw binding and publication through the real graph and routes", () => 
         FROM conditions.record_segment
        WHERE record_class = 'situation' AND record_id = ${ROADWORKS_ID}
        GROUP BY effect_id ORDER BY effect_id`;
-    for (const { spans: own } of spans) expect(own).toEqual(spans[0]!.spans);
+    expect(spans.map((row) => row.effect_id)).toEqual(
+      roadworksBindings(1).map((row) => row.effect_id),
+    );
+    expect(spans[0]!.spans.length).toBeGreaterThan(0);
+    for (const { spans: own } of spans.slice(1)) expect(own).toEqual(spans[0]!.spans);
     const [countRow] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM conditions.record_binding
        WHERE record_class = 'situation' AND effect_id <> ''

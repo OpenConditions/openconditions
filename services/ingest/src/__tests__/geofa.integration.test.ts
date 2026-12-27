@@ -208,16 +208,25 @@ test("partial EVSE ownership reconciles retained raw claims atomically until exp
   const app = Fastify();
   registerScope(app, undefined);
   registerApiRoutes(app, db.sql, { registry: productionRegistry(), now: () => new Date(now()) });
-  const read = async () =>
-    (
-      await app.inject({
-        method: "GET",
-        url: "/features?bbox=11,54,13,56&kind=charging_site&expand=components",
-      })
-    ).json().records;
+  const read = async () => {
+    const response = await app.inject({
+      method: "GET",
+      url: "/features?bbox=11,54,13,56&kind=charging_site&expand=components",
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json().records;
+  };
   try {
     expect((await go()).outcome).toBe("changed");
     const original = await read();
+    expect(original).toMatchObject([
+      {
+        id: "oc:feature:dk-geofa-charging:a",
+        components: expect.arrayContaining([
+          expect.objectContaining({ kind: "evse", key: "DK*SPA*Ea" }),
+        ]),
+      },
+    ]);
     data = [b];
     minute++;
     expect((await go()).error).toMatch(/retained EVSE/);
@@ -226,9 +235,12 @@ test("partial EVSE ownership reconciles retained raw claims atomically until exp
     data = [a, b];
     minute++;
     expect((await go()).outcome).toBe("changed");
-    expect((await read()).every((f: { components?: unknown[] }) => !f.components?.length)).toBe(
-      true,
-    );
+    const reconciled = await read();
+    expect(reconciled.map((f: { id: string }) => f.id).sort()).toEqual([
+      "oc:feature:dk-geofa-charging:a",
+      "oc:feature:dk-geofa-charging:b",
+    ]);
+    expect(reconciled.every((f: { components?: unknown[] }) => !f.components?.length)).toBe(true);
     // Even unresolved retained counts participate in ownership.
     await db.sql`truncate conditions.feature cascade`;
     a.properties.antal_ladepunkter = 8;

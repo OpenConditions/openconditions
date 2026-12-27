@@ -53,10 +53,11 @@ describe("RateLimiter.consume", () => {
     expect(rl.consume("a").allowed).toBe(true);
     const first = rl.consume("a");
     expect(first.allowed).toBe(false);
+    expect(first.retryAfterSec).toBe(2);
     c.advance(1000);
     const later = rl.consume("a");
     expect(later.allowed).toBe(false);
-    expect(later.retryAfterSec).toBeLessThanOrEqual(first.retryAfterSec);
+    expect(later.retryAfterSec).toBe(1);
   });
 });
 

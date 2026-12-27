@@ -3,7 +3,7 @@ import { PRIVACY_CLASSES, RegistryCoverageError } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 /**
  * The kernel-closed CHECKs follow the model constants, and the boot check
@@ -21,6 +21,11 @@ beforeAll(async () => {
 afterAll(async () => {
   await db?.close();
 }, 30_000);
+
+beforeEach(async () => {
+  await sql`TRUNCATE conditions.offer, conditions.situation, conditions.feature,
+    conditions.observation_latest, conditions.source CASCADE`;
+});
 
 async function insertSource(id: string, format: string) {
   await sql`
@@ -42,7 +47,6 @@ describe("kernel-closed CHECK constraints", () => {
         privacyClass: "bogus",
       }),
     ).rejects.toThrow(/feature_privacy_class_check/);
-    await sql`DELETE FROM conditions.feature`;
   }, 60_000);
 });
 
@@ -63,7 +67,6 @@ describe("boot coverage check", () => {
     const error = await assertStoredCodesRegistered(sql, productionRegistry()).catch((e) => e);
     expect(error).toBeInstanceOf(RegistryCoverageError);
     expect((error as RegistryCoverageError).gaps).toEqual(['source_format "retired-format"']);
-    await sql`DELETE FROM conditions.source`;
   }, 30_000);
 
   it("ignores the format of a source no longer loaded", async () => {
@@ -72,7 +75,6 @@ describe("boot coverage check", () => {
     await sql`UPDATE conditions.source SET active = false WHERE id = 'xx-retired'`;
     expect((await storedRegistryCodes(sql)).sourceFormats).toEqual(["datex2"]);
     await expect(assertStoredCodesRegistered(sql, productionRegistry())).resolves.toBeUndefined();
-    await sql`DELETE FROM conditions.source`;
   }, 30_000);
 
   it("lets a service that reads no feed boot before ingest has synced a retired format", async () => {
@@ -85,8 +87,6 @@ describe("boot coverage check", () => {
       sourceFormats: false,
     }).catch((e) => e);
     expect((error as RegistryCoverageError).gaps).toEqual(['situation kind "volcano"']);
-    await sql`DELETE FROM conditions.situation`;
-    await sql`DELETE FROM conditions.source`;
   }, 30_000);
 
   it("reads the kinds of the class tables and the formats of the loaded sources", async () => {
@@ -108,9 +108,6 @@ describe("boot coverage check", () => {
     await insertRecord("situation", "oc:situation:nl-ndw-events:s2", "volcano");
     const error = await assertStoredCodesRegistered(sql, productionRegistry()).catch((e) => e);
     expect((error as RegistryCoverageError).gaps).toEqual(['situation kind "volcano"']);
-    await sql`DELETE FROM conditions.situation`;
-    await sql`DELETE FROM conditions.feature`;
-    await sql`DELETE FROM conditions.source`;
   }, 30_000);
 
   it("fails when a series holds a property the registry does not register", async () => {
@@ -121,7 +118,6 @@ describe("boot coverage check", () => {
         'quantity', now(), now())`;
     const error = await assertStoredCodesRegistered(sql, productionRegistry()).catch((e) => e);
     expect((error as RegistryCoverageError).gaps).toEqual(['property "air.pm10"']);
-    await sql`DELETE FROM conditions.observation_latest`;
   }, 30_000);
 
   it("matches the ordered full scans while batching distinct codes and skipping duplicate runs", async () => {
@@ -210,11 +206,6 @@ describe("boot coverage check", () => {
     } finally {
       await connection.end();
     }
-    await sql`DELETE FROM conditions.offer`;
-    await sql`DELETE FROM conditions.situation`;
-    await sql`DELETE FROM conditions.feature`;
-    await sql`DELETE FROM conditions.observation_latest`;
-    await sql`DELETE FROM conditions.source`;
   });
 });
 

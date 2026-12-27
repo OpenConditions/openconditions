@@ -127,6 +127,7 @@ it("retains exact historical supplier terms in enriched observation and derived 
     },
     map,
   );
+  expect(enriched.observations).toHaveLength(1);
   expect(enriched.situations).toHaveLength(1);
   for (const draft of [...enriched.observations, ...enriched.situations]) {
     const stamped = stampAttribution(draft as never, feed as never);
@@ -211,6 +212,8 @@ it("preserves the full historical source snapshot and original source link throu
     },
     map,
   );
+  expect(enriched.observations).toHaveLength(1);
+  expect(enriched.situations).toHaveLength(1);
   for (const draft of [...enriched.observations, ...enriched.situations]) {
     const stamped = stampAttribution(draft as never, feed as never);
     const p = stamped["provenance"] as {

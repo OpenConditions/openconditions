@@ -330,7 +330,9 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
 
     // 5. Empty 200 poll on default partial CIFS does NOT withdraw existing closure
     mode = "empty";
-    await pollAt("2026-09-06T10:10:00Z");
+    const partialEmpty = await pollAt("2026-09-06T10:10:30Z");
+    expect(partialEmpty.error).toBeUndefined();
+    expect(partialEmpty).toMatchObject({ outcome: "complete_empty", deleted: 0 });
     const [rowAfterPartialEmpty] = await sql<{ tombstoned_at: Date | null }[]>`
       SELECT tombstoned_at FROM conditions.situation WHERE source_id = ${feed.id}`;
     expect(rowAfterPartialEmpty?.tombstoned_at).toBeNull();
@@ -343,7 +345,7 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
     const completeRoles = createRoleState();
     const completeFetchState = createFetchState();
     mode = "ok";
-    await runSource(completeFeed, {
+    const seeded = await runSource(completeFeed, {
       sql,
       fetch: fakeFetch as typeof fetch,
       fetchState: completeFetchState,
@@ -351,6 +353,8 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
       roles: completeRoles,
       now: () => "2026-09-06T10:00:00Z",
     });
+    expect(seeded.error).toBeUndefined();
+    expect(seeded).toMatchObject({ outcome: "changed", count: 1 });
     mode = "string_status_503";
     const rStatus503 = await runSource(completeFeed, {
       sql,
@@ -361,12 +365,12 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
       now: () => "2026-09-06T10:01:00Z",
     });
     expect(rStatus503.error).toBeDefined();
-    const [rowAfter503Envelope] = await sql<{ tombstoned_at: Date | null }[]>`
-      SELECT tombstoned_at FROM conditions.situation WHERE source_id = ${completeFeed.id}`;
+    const [rowAfter503Envelope] = await sql<{ id: string; tombstoned_at: Date | null }[]>`
+      SELECT id,tombstoned_at FROM conditions.situation WHERE source_id = ${completeFeed.id}`;
     expect(rowAfter503Envelope?.tombstoned_at).toBeNull();
 
     mode = "empty";
-    await runSource(completeFeed, {
+    const completeEmpty = await runSource(completeFeed, {
       sql,
       fetch: fakeFetch as typeof fetch,
       fetchState: completeFetchState,
@@ -374,8 +378,16 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
       roles: completeRoles,
       now: () => "2026-09-06T10:02:00Z",
     });
-    const [rowAfterCompleteEmpty] = await sql<{ tombstoned_at: Date | null }[]>`
-      SELECT tombstoned_at FROM conditions.situation WHERE source_id = ${completeFeed.id}`;
-    expect(rowAfterCompleteEmpty?.tombstoned_at).not.toBeNull();
+    expect(completeEmpty.error).toBeUndefined();
+    expect(completeEmpty).toMatchObject({ outcome: "complete_empty", deleted: 1 });
+    const rows =
+      await sql`SELECT id, tombstoned_at, tombstone_reason FROM conditions.situation WHERE source_id = ${completeFeed.id}`;
+    expect(rows).toEqual([
+      {
+        id: rowAfter503Envelope!.id,
+        tombstoned_at: new Date("2026-09-06T10:02:00Z"),
+        tombstone_reason: "withdrawn",
+      },
+    ]);
   });
 });

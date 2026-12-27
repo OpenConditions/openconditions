@@ -62,6 +62,7 @@ test("restart restores exact buffers, item clocks and validators, but not pacing
       ],
     ]);
     state.conditional.set("key", { etag: "v1" });
+    state.pacers.set("dwd", { starts: [10], turn: Promise.resolve() });
     await saveAcquisitionCache(path, "config", roles, state);
     const restored = await loadAcquisitionCache(path, "config");
     expect(restored?.roles).toEqual(roles);

@@ -53,7 +53,7 @@ it.skipIf(!directory)(
     const expectedIds = new Set<string>();
     for (const body of bodies.slice(1, -1))
       for (const row of JSON.parse(body.toString()).punti) expectedIds.add(row.id_evse);
-    const calls = manifest.files.length + 2;
+    let providerCalls = 0;
     sealed = {
       status: "fetched",
       bodyFreshness: "acquired",
@@ -75,12 +75,14 @@ it.skipIf(!directory)(
       const result = await runSource(feed, {
         sql: db.sql,
         fetch: async () => {
+          providerCalls++;
           throw Error("network forbidden in replay");
         },
         now: () => now,
         parseProcess: worker,
         model: { registry, instanceId: "pun-qualification.local" },
       });
+      expect(providerCalls).toBe(0);
       expect(result.error).toBeUndefined();
       expect(result.count).toBeGreaterThan(0);
       const counts =
@@ -163,9 +165,10 @@ it.skipIf(!directory)(
             publicSourceRecords: publicIds.size,
             publicPages,
             publicBytes,
-            acquisitionCalls: calls,
-            providerCalls: 0,
-            clock: "accelerated acquisition replay; real worker/database clock",
+            receiptVersion: 2,
+            expectedAcquisitionCalls: manifest.files.length + 2,
+            providerCalls,
+            clock: "sealed acquisition result; real worker/database clock",
           },
           null,
           2,

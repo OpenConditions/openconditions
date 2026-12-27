@@ -251,6 +251,7 @@ export function feedFetch(
     deps.env ?? process.env,
     Date.now,
     deps.grants,
+    role === undefined ? undefined : src.endpoints[role],
   );
 }
 

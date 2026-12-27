@@ -1,3 +1,6 @@
+import { mkdtemp, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { autoOsmSource, pbfExtractSource } from "../pipeline/osm-import.js";
 
@@ -19,10 +22,10 @@ const region = (pbfUrls?: string[]) => ({
 
 describe("pbfExtractSource", () => {
   it("downloads + extracts each UNIQUE url and concatenates the ways", async () => {
-    const download = vi.fn(async (url: string) => ({
-      path: `/tmp/oc-pbfsrc-test-${url}/artifact`,
-      dir: `/tmp/oc-pbfsrc-test-${url}`,
-    }));
+    const download = vi.fn(async (url: string) => {
+      const dir = await mkdtemp(join(tmpdir(), `oc-pbfsrc-test-${url}-`));
+      return { dir, path: join(dir, "artifact") };
+    });
     const extract = vi.fn(async (path: string) =>
       path.includes("test-A") ? [way(1), way(2)] : [way(3)],
     );
@@ -30,14 +33,17 @@ describe("pbfExtractSource", () => {
     const ways = await pbfExtractSource({ download, extract }).fetchRegion(region(["A", "B", "A"]));
 
     expect(download).toHaveBeenCalledTimes(2); // "A" deduped
+    for (const result of download.mock.results) {
+      await expect(stat((await result.value).dir)).rejects.toMatchObject({ code: "ENOENT" });
+    }
     expect(ways.map((w) => w.wayId).sort()).toEqual([1, 2, 3]);
   });
 
   it("collects the ways of a country extract, hundreds of thousands of them", async () => {
-    const download = vi.fn(async (url: string) => ({
-      path: `/tmp/oc-pbfsrc-test-${url}/artifact`,
-      dir: `/tmp/oc-pbfsrc-test-${url}`,
-    }));
+    const download = vi.fn(async (url: string) => {
+      const dir = await mkdtemp(join(tmpdir(), `oc-pbfsrc-test-${url}-`));
+      return { dir, path: join(dir, "artifact") };
+    });
     // Germany's motorway/trunk/primary network is some 430,000 ways.
     const extract = vi.fn(async () => Array.from({ length: 500_000 }, (_, i) => way(i)));
 
@@ -53,10 +59,10 @@ describe("pbfExtractSource", () => {
   });
 
   it("fails the whole region (throws) if any url's extract fails", async () => {
-    const download = vi.fn(async (url: string) => ({
-      path: `/tmp/oc-pbfsrc-test-${url}/artifact`,
-      dir: `/tmp/oc-pbfsrc-test-${url}`,
-    }));
+    const download = vi.fn(async (url: string) => {
+      const dir = await mkdtemp(join(tmpdir(), `oc-pbfsrc-test-${url}-`));
+      return { dir, path: join(dir, "artifact") };
+    });
     const extract = vi.fn(async (path: string) => {
       if (path.includes("test-B")) throw new Error("boom on B");
       return [way(1)];
@@ -65,6 +71,9 @@ describe("pbfExtractSource", () => {
     await expect(
       pbfExtractSource({ download, extract }).fetchRegion(region(["A", "B"])),
     ).rejects.toThrow(/boom on B/);
+    for (const result of download.mock.results) {
+      await expect(stat((await result.value).dir)).rejects.toMatchObject({ code: "ENOENT" });
+    }
   });
 });
 

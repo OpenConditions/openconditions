@@ -142,6 +142,7 @@ describe("GET /features", () => {
   it("walks every live feature once, page by page, without components unless asked", async () => {
     expect((await walk("/features", "", 4)).sort()).toEqual(publicFeatureIds());
     const { body } = await get(`/features?source=es-minetur-fuel`);
+    expect(ids(body)).toContain(STATION);
     expect((body["records"] as Rec[]).every((r) => r["components"] === undefined)).toBe(true);
     const expanded = await get(`/features?source=es-minetur-fuel&expand=components`);
     const station = (expanded.body["records"] as Rec[]).find((r) => r["id"] === STATION)!;
@@ -717,12 +718,14 @@ describe("GET /observations/latest", () => {
     const speeds = (await get("/observations/latest?property=traffic.speed")).body[
       "records"
     ] as Rec[];
+    expect(speeds.map((r) => (r["result"] as Rec)["value"]).sort()).toEqual([60, 80]);
     expect(speeds.every((r) => r["validUntil"] === undefined)).toBe(true);
     // Its source's last success two hours back: the price reads stale.
     await sql`UPDATE conditions.source_status SET last_success_at = ${"2026-09-22T09:20:00.000Z"}
       WHERE source = 'es-minetur-fuel'`;
     try {
       const stale = await prices();
+      expect(stale.map((r) => r["id"])).toEqual(polled.map((r) => r["id"]));
       expect(stale.every((r) => Date.parse(r["validUntil"] as string) < Date.parse(READ_AT))).toBe(
         true,
       );

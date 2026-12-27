@@ -1,12 +1,18 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { operatorTokenFromEnv } from "../api/scope.js";
+
+function secretPath(name: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "oc-secret-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  return join(dir, name);
+}
 
 /** A secret mounted the way OpenMapX mounts a vault secret: a file, named by `<KEY>_FILE`. */
 function secretFile(name: string, value: string): string {
-  const file = join(mkdtempSync(join(tmpdir(), "oc-secret-")), name);
+  const file = secretPath(name);
   writeFileSync(file, `${value}\n`);
   return file;
 }
@@ -36,7 +42,7 @@ describe("ingest service secrets", () => {
   });
 
   test("an unreadable operator token file fails boot instead of falling back to public scope", () => {
-    const missing = join(mkdtempSync(join(tmpdir(), "oc-secret-")), "absent");
+    const missing = secretPath("absent");
     expect(() => operatorTokenFromEnv({ OPENCONDITIONS_OPERATOR_TOKEN_FILE: missing })).toThrow(
       /OPENCONDITIONS_OPERATOR_TOKEN_FILE .*ENOENT/,
     );

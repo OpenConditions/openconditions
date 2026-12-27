@@ -18,6 +18,7 @@ export interface JmaDownloadStore {
     action: (
       held: JmaDownload | undefined,
       save: (value: JmaDownload) => Promise<void>,
+      charges?: Pick<JmaDownloadStore, "reserve" | "settle">,
     ) => Promise<T>,
   ): Promise<T>;
   reserve(egress: string, day: string, cap: number): Promise<void>;
@@ -125,7 +126,7 @@ export class JmaAcquisition {
     if (budget.used + MAX_BYTES > JMA_TRANSIENT_BYTES)
       throw new Error("JMA: aggregate transient input ceiling");
     if (!INDEXES.has(url)) jmaDataUrl(url);
-    return this.store.withUrl(url, async (held, save) => {
+    return this.store.withUrl(url, async (held, save, charges = this.store) => {
       signal.throwIfAborted();
       const index = INDEXES.has(url);
       const at = this.now();
@@ -165,7 +166,7 @@ export class JmaAcquisition {
       if (held?.modified) headers.set("If-Modified-Since", held.modified);
       const day = new Date(at).toISOString().slice(0, 10);
       // Reservations survive process death; they remain distinguishable from received bytes.
-      await this.store.reserve(this.egress, day, MAX_BYTES);
+      await charges.reserve(this.egress, day, MAX_BYTES);
       let received = 0;
       let complete = false;
       try {
@@ -278,7 +279,7 @@ export class JmaAcquisition {
       } finally {
         // A transport/guard failure can hide bytes it consumed internally. Keep that
         // reservation outstanding, rather than inventing a zero-byte successful refund.
-        if (complete) await this.store.settle(this.egress, day, MAX_BYTES, received);
+        if (complete) await charges.settle(this.egress, day, MAX_BYTES, received);
       }
     });
   }

@@ -26,8 +26,10 @@ const feed = testFeed({
 });
 const env = { CREDENTIAL_BOUNDARY_SUBSCRIPTION: secret };
 const message = `upstream failed https://example.test/${secret}/feed?token=${otherQueryValue}; credential ${secret}`;
-const failure = () => {
-  const error = new Error(message, { cause: new Error(`cause ${secret}`) });
+const failure = (marker = "upstream failed") => {
+  const error = new Error(message.replace("upstream failed", marker), {
+    cause: new Error(`cause ${secret}`),
+  });
   error.stack = `private stack ${secret}`;
   return error;
 };
@@ -44,9 +46,9 @@ const deps = (over: Partial<RunDeps> = {}): RunDeps => ({
 
 afterEach(() => vi.restoreAllMocks());
 
-function expectSafe(value: unknown) {
+function expectSafe(value: unknown, marker = "upstream failed") {
   const text = JSON.stringify(value);
-  expect(text).toContain("upstream failed");
+  expect(text).toContain(marker);
   expect(text).toContain("example.test/");
   expect(text).not.toContain(secret);
   expect(text).not.toContain(otherQueryValue);
@@ -108,7 +110,7 @@ describe("feed error disclosure boundaries", () => {
 
   it("scrubs a failed attempt-close diagnostic without replacing the original failure", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.mocked(upsertSourceStatus).mockRejectedValueOnce(failure());
+    vi.mocked(upsertSourceStatus).mockClear().mockRejectedValueOnce(failure("close failed"));
     const store = new FeedStatusStore();
     await runFeedOnce(
       feed,
@@ -122,11 +124,16 @@ describe("feed error disclosure boundaries", () => {
       }),
       store,
     );
-    expect(
-      log.mock.calls.some((call) => String(call[0]).includes("could not close poll attempt")),
-    ).toBe(true);
+    const diagnostic = log.mock.calls.find(([line]) =>
+      String(line).includes("could not close poll attempt"),
+    );
+    expectSafe(diagnostic, "close failed");
+    expect(JSON.stringify(diagnostic)).not.toContain("upstream failed");
     expectSafe(log.mock.calls);
-    expectSafe(store.get(feed.id)?.lastError);
+    const original = store.get(feed.id)?.lastError;
+    expectSafe(original);
+    expect(original).not.toContain("close failed");
+    expectSafe(vi.mocked(upsertSourceStatus).mock.calls.at(-1)?.[2].error);
   });
 
   it("retains query-token scrubbing when a transport repeats an undeclared token", async () => {

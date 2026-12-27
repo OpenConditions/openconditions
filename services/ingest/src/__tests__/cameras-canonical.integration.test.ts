@@ -249,6 +249,11 @@ describe("canonical cameras", () => {
     const views = new Map(
       (camera["components"] as Rec[]).map((c) => [c["key"] as string, c["details"] as Rec]),
     );
+    expect([...views.keys()].filter((key) => !key.startsWith("windy-cameras/")).sort()).toEqual([
+      "C0163201",
+      "C0163202",
+      "C0163209",
+    ]);
     expect(views.get("windy-cameras/0")).toEqual({
       kind: "camera_view",
       v: 1,

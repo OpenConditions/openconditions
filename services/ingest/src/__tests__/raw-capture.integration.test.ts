@@ -125,27 +125,44 @@ describe("raw payload capture", () => {
 
   it("keeps nothing of a stream that breaks off mid-download", async () => {
     const flow = feed("nl-ndw-flow", { rights: affirmed });
-    const half = gzipSync(FLOW).subarray(0, 200);
+    let written = 0;
+    let disconnect: () => void;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(gzipSync(FLOW).subarray(0, 200)));
+        // A non-transient error after the archive accepts decoded bytes, before EOF.
+        disconnect = () => controller.error(new Error("upstream reset the stream"));
+      },
+    });
     const result = await runSource(flow, {
       sql,
       fetch: (async (url: string | URL | Request) => {
         const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
         if (href === flow.endpoints["sites"]?.url)
           return new Response(new Uint8Array(gzipSync(SITES)));
-        // Not a socket error, so the stream is not retried: one broken download.
-        const body = new ReadableStream<Uint8Array>({
-          start(controller) {
-            controller.enqueue(new Uint8Array(half));
-            controller.error(new Error("upstream reset the stream"));
-          },
-        });
         return new Response(body);
       }) as typeof fetch,
       now: () => new Date().toISOString(),
       lookup: fakeLookup,
-      raw,
+      raw: {
+        ...raw,
+        async writer(meta) {
+          const writer = await raw.writer(meta);
+          if (!writer || meta.tier !== "observation") return writer;
+          return {
+            ...writer,
+            write(chunk) {
+              writer.write(chunk);
+              written += chunk.length;
+              disconnect();
+            },
+          };
+        },
+      },
     });
-    expect(result.error).toBeDefined();
+    expect(written).toBeGreaterThan(0);
+    expect(written).toBeLessThan(FLOW.length);
+    expect(result.error).toContain("upstream reset the stream");
     expect((await payloads()).map((p) => p.tier)).toEqual(["reference"]);
     const leftovers = readdirSync(path.join(dir, "nl-ndw-flow")).filter((f) =>
       f.startsWith(".tmp-"),

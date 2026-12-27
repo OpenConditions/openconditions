@@ -55,7 +55,9 @@ describe("loadReference — station registries", () => {
     expect(warm?.get("1")).toBeDefined();
     // Past the endpoint's cadence the registry is due again; that fetch fails.
     const later = () => Date.now() + 21_601_000;
-    const out = (await loadReference(feed(), "sites", badFetch, later)) as Sites;
+    const retry = vi.fn(badFetch);
+    const out = (await loadReference(feed(), "sites", retry, later)) as Sites;
+    expect(retry).toHaveBeenCalledTimes(1);
     expect(out?.get("1")?.geometry).toEqual({ type: "Point", coordinates: [24.9, 60.2] });
   });
 

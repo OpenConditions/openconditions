@@ -5,6 +5,7 @@ import type {
   FeedPayloads,
   ParseOutput,
   RecordDraft,
+  SkipCounts,
 } from "@openconditions/ingest-framework";
 import {
   captureLicensing,
@@ -272,6 +273,7 @@ export async function publishSituations(
     /** Local ids of the records behind `unlocatable`; a stored effect's id begins with its record's. */
     unlocatableRecords?: readonly string[];
     rejected: number;
+    skipped?: SkipCounts;
     poll: PollIdentity;
     durationMs: number;
     now: string;
@@ -349,6 +351,7 @@ export async function publishSituations(
       networkValidated: true,
       durationMs: input.durationMs,
       attemptId: input.poll.id,
+      ...(input.skipped ? { skipped: input.skipped } : {}),
       ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
       ...(input.smnDecision
         ? {
@@ -425,6 +428,7 @@ export async function publishFlows(
     /** The poll restates every transient reading in effect: one it does not restate has ended. */
     restatesTransient?: boolean;
     rejected: number;
+    skipped?: SkipCounts;
     poll: PollIdentity;
     durationMs: number;
     now: string;
@@ -508,6 +512,7 @@ export async function publishFlows(
       networkValidated: true,
       durationMs: input.durationMs,
       attemptId: input.poll.id,
+      ...(input.skipped ? { skipped: input.skipped } : {}),
       ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
       publication: counts,
     });
@@ -559,6 +564,7 @@ export async function publishFeatures(
     /** SMHI requires all stored records and retained reading rights to agree before commit. */
     atomicCoherence?: boolean;
     rejected: number;
+    skipped?: SkipCounts;
     poll: PollIdentity;
     durationMs: number;
     now: string;
@@ -690,6 +696,7 @@ export async function publishFeatures(
       networkValidated: true,
       durationMs: input.durationMs,
       attemptId: input.poll.id,
+      ...(input.skipped ? { skipped: input.skipped } : {}),
       ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
       ...(input.warning ? { error: input.warning } : {}),
       publication: counts,
@@ -721,6 +728,7 @@ export async function publishReadings(
     /** SMHI requires all stored records and retained reading rights to agree before commit. */
     atomicCoherence?: boolean;
     rejected: number;
+    skipped?: SkipCounts;
     poll: PollIdentity;
     durationMs: number;
     now: string;
@@ -772,6 +780,7 @@ export async function publishReadings(
       networkValidated: true,
       durationMs: input.durationMs,
       attemptId: input.poll.id,
+      ...(input.skipped ? { skipped: input.skipped } : {}),
       ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
       ...(input.warning ? { error: input.warning } : {}),
       publication: counts,

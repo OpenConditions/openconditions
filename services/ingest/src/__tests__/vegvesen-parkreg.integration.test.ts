@@ -185,18 +185,29 @@ test("qualified snapshot cannot withdraw through held-role fallback and no-reten
 }, 60000);
 
 test("worker rejects equal-ID organization subsets and preserves last-good", async () => {
+  records = structuredClone(captured);
+  map = structuredClone(captured);
   day++;
+  expect((await tick()).error).toBeUndefined();
   const original = await live();
-  const endpoints = structuredClone(feed.endpoints);
+  expect(original).toEqual([`oc:feature:${feed.id}:32771`, `oc:feature:${feed.id}:98316`]);
+  const endpoints = feed.endpoints;
   const receipt = feed.parkreg.acquisitionSha256;
-  for (const endpoint of Object.values(feed.endpoints)) endpoint.url += "&orgnr=998472156";
-  feed.parkreg.acquisitionSha256 = parkregAcquisitionHash(feed);
-  records = structuredClone(captured).slice(0, 1);
-  map = structuredClone(records);
-  expect((await tick()).error).toMatch(/national acquisition/);
-  expect(await live()).toEqual(original);
-  feed.endpoints = endpoints;
-  feed.parkreg.acquisitionSha256 = receipt;
+  try {
+    feed.endpoints = structuredClone(endpoints);
+    for (const endpoint of Object.values(feed.endpoints)) endpoint.url += "&orgnr=998472156";
+    feed.parkreg.acquisitionSha256 = parkregAcquisitionHash(feed);
+    records = structuredClone(captured).slice(0, 1);
+    map = structuredClone(records);
+    day++;
+    expect((await tick()).error).toMatch(/national acquisition/);
+    expect(await live()).toEqual(original);
+  } finally {
+    feed.endpoints = endpoints;
+    feed.parkreg.acquisitionSha256 = receipt;
+    records = structuredClone(captured);
+    map = structuredClone(captured);
+  }
 }, 60000);
 
 test("no-retention re-evaluates activation/end dates across mixed and all conditional polls", async () => {

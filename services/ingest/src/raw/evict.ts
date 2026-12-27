@@ -309,6 +309,7 @@ export async function evictRawPayloads(
       const [row] = await tx<{ storage_key: string }[]>`
         SELECT storage_key FROM conditions.raw_payload
          WHERE source_id = ${r.sourceId} AND hash = ${r.hash} AND evicted_at IS NULL
+           AND pinned_reason IS NULL
            AND date_trunc('milliseconds', last_seen_at) <= ${new Date(r.lastSeenAt)}
            FOR UPDATE`;
       // Archived afresh by another process since the listing, its blob is that one's.
@@ -321,18 +322,27 @@ export async function evictRawPayloads(
     });
     if (done) evicted.push(r);
   }
-  if (plan.hotEvicted.length > 0) {
-    coreLog.warn(
-      `[raw] over the cap: hot-window payloads evicted for ${plan.hotEvicted.join(", ")}`,
-    );
+  const hotEvicted = [
+    ...new Set(
+      evicted
+        .filter(
+          (r) =>
+            r.tier !== "reference" &&
+            opts.policy.now - r.lastSeenAt <= opts.policy.hotHours * HOUR_MS,
+        )
+        .map((r) => r.sourceId),
+    ),
+  ].sort();
+  if (hotEvicted.length > 0) {
+    coreLog.warn(`[raw] over the cap: hot-window payloads evicted for ${hotEvicted.join(", ")}`);
     await sql`
       UPDATE conditions.source_status SET raw_hot_evicted_at = ${at}
-       WHERE source = ANY(${plan.hotEvicted})`;
+       WHERE source = ANY(${hotEvicted})`;
   }
   const purged = await sql`
     DELETE FROM conditions.raw_payload
      WHERE evicted_at < ${new Date(opts.policy.now - opts.historyDays * DAY_MS)}`;
-  return { ...plan, evict: evicted, purged: purged.count };
+  return { ...plan, evict: evicted, hotEvicted, purged: purged.count };
 }
 
 export interface ForgetResult {

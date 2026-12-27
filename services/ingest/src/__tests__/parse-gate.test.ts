@@ -82,14 +82,17 @@ describe("createParseGate", () => {
     const gate = createParseGate();
     const log: string[] = [];
     const held = controlled("held", log);
+    const queued = controlled("queued", log);
     const below = controlled("below", log);
     const rh = gate.run(LARGE_PAYLOAD_BYTES, held.task);
+    const rq = gate.run(LARGE_PAYLOAD_BYTES, queued.task);
     const rb = gate.run(LARGE_PAYLOAD_BYTES - 1, below.task);
     await flush();
     expect([...log].sort()).toEqual(["below start", "held start"]);
     held.finish();
     below.finish();
-    await Promise.all([rh, rb]);
+    queued.finish();
+    await expect(Promise.all([rh, rq, rb])).resolves.toEqual(["held", "queued", "below"]);
   });
 });
 

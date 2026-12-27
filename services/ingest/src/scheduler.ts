@@ -510,6 +510,9 @@ export function startScheduler(
       )
     : undefined;
 
+  // Independent writers and retries need a drain even when the primary polls no feeds.
+  if (bindingDrain) jobs.push(new Cron("* * * * *", { catch: true }, bindingDrain.request));
+
   for (const feed of opts.feeds) {
     const job = scheduleFeed(feed, {
       sql,
@@ -521,7 +524,8 @@ export function startScheduler(
         fetch: undiciFetch as unknown as typeof fetch,
         now: () => new Date().toISOString(),
         openlrClient,
-        raw,
+        // Keep raw capture out of JMA's dedicated acquisition path.
+        ...(feed.format === "jma-xml" ? {} : { raw }),
         parseGate,
         parseProcess,
         grants,

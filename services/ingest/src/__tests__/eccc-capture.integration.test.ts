@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readCatalogDir, toCatalogFeed } from "@openconditions/ingest-framework";
+import { createFetchState, readCatalogDir, toCatalogFeed } from "@openconditions/ingest-framework";
 import { contentHash } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import { syncSources } from "@openconditions/storage";
@@ -59,13 +59,14 @@ test.runIf(Boolean(process.env["ECCC_CAPTURE_DIR"]))(
       catalog: { sources: [feed] },
     });
     let child = createParseProcess({ minBytes: 0 });
-    let calls = 0;
-    let conditional = false;
+    let fetchState = createFetchState();
+    const calls: { role: string; validator: string | null; status: number }[] = [];
     const upstream = (async (input: unknown, init?: RequestInit) => {
-      calls++;
       const role = String(input).includes("swob-stations") ? "sites" : "status";
-      if (conditional && new Headers(init?.headers).has("if-none-match"))
-        return new Response(null, { status: 304 });
+      const validator = new Headers(init?.headers).get("if-none-match");
+      const status = validator === `"capture-${role}"` ? 304 : 200;
+      calls.push({ role, validator, status });
+      if (status === 304) return new Response(null, { status });
       return new Response(readFileSync(join(dir, `${role}.body`)), {
         headers: { etag: `"capture-${role}"` },
       });
@@ -75,6 +76,7 @@ test.runIf(Boolean(process.env["ECCC_CAPTURE_DIR"]))(
       runSource(feed, {
         sql: db.sql,
         fetch: upstream,
+        fetchState,
         lookup: async () => [{ address: "93.184.216.34", family: 4 as const }],
         now: () => at,
         roles,
@@ -102,7 +104,11 @@ test.runIf(Boolean(process.env["ECCC_CAPTURE_DIR"]))(
         VALUES ('eccc-capture', 'test-peer', ${db.sql.json({ kinds: ["weather_station"], properties: ["weather.air_temperature", "weather.humidity", "weather.wind_speed", "weather.wind_direction", "weather.precipitation_amount"] })}, 'pull', now(), now())`;
       expect((await run()).error).toBeUndefined();
       expect(child.running).toBe(true);
-      expect(calls).toBe(2);
+      const initial = [
+        { role: "sites", validator: null, status: 200 },
+        { role: "status", validator: null, status: 200 },
+      ];
+      expect(calls).toEqual(initial);
       const features = await pages("/features");
       expect(features).toHaveLength(oracle.stations.length);
       expect(new Set(features.map((f) => (f["externalIds"] as { id: string }[])[0]!.id))).toEqual(
@@ -181,18 +187,24 @@ test.runIf(Boolean(process.env["ECCC_CAPTURE_DIR"]))(
       expect(journal.length).toBeGreaterThanOrEqual(features.length + readings.length);
       for (const row of journal) expect(row.snapshot.contentHash).toBe(contentHash(row.snapshot));
       // A forced due conditional cycle exercises held bytes, not a new source lease.
-      conditional = true;
+      const beforeConditional = calls.length;
       roles.lastFetchedAt["sites"] = 0;
       roles.lastFetchedAt["status"] = 0;
       expect((await run()).error).toBeUndefined();
       expect(await pages("/observations/latest")).toEqual(readings);
+      expect(calls.slice(beforeConditional)).toEqual([
+        { role: "sites", validator: '"capture-sites"', status: 304 },
+        { role: "status", validator: '"capture-status"', status: 304 },
+      ]);
       // Cold restart is explicitly bounded to two requests; persisted authority stays in PG.
       await child.close();
       child = createParseProcess({ minBytes: 0 });
-      conditional = false;
+      const beforeCold = calls.length;
+      fetchState = createFetchState();
       roles = createRoleState();
       expect((await run()).error).toBeUndefined();
       expect(child.running).toBe(true);
+      expect(calls.slice(beforeCold)).toEqual(initial);
       expect(await pages("/observations/latest")).toEqual(readings);
       at = new Date(Date.parse(oracle.at) + 3600000).toISOString();
       expect(await pages("/observations/latest")).toHaveLength(0);
@@ -204,7 +216,7 @@ test.runIf(Boolean(process.env["ECCC_CAPTURE_DIR"]))(
           features: features.length,
           readings: readings.length,
           journal: journal.length,
-          calls,
+          calls: calls.length,
         }),
       );
     } finally {

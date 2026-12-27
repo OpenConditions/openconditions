@@ -31,6 +31,7 @@ import type postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { ORPHAN_MAX_AGE_SEC, orphanMaxAges } from "../record-jobs.js";
+import { clearPriceReceipts } from "./helpers/price-receipts.js";
 
 type Rec = Record<string, unknown>;
 
@@ -624,17 +625,14 @@ describe("features poll with a slow endpoint", () => {
   it("upgrades legacy receipts only on a fully fresh acquisition, preserving unknown held-cache inputs", async () => {
     const h = sitesHarness("receipt-evidence");
     expect((await h.tick(0)).error).toBeUndefined();
-    await sql`UPDATE conditions.observation_latest SET contributor_receipt_id=NULL WHERE source_id=${h.feed.id}`;
+    const expectLegacy = await clearPriceReceipts(sql, h.feed.id);
     expect((await h.tick(300_000)).error).toBeUndefined();
-    const [held] =
-      await sql`SELECT count(*)::int AS known FROM conditions.observation_latest WHERE source_id=${h.feed.id} AND contributor_receipt_id IS NOT NULL`;
-    expect(held!.known).toBe(0);
+    await expectLegacy();
     // At the next full poll the snapshot answers 304, so it still cannot establish new receipt evidence.
     h.answer.sitesUnchanged = true;
     expect((await h.tick(DAY)).error).toBeUndefined();
-    const [validated] =
-      await sql`SELECT count(*)::int AS known FROM conditions.observation_latest WHERE source_id=${h.feed.id} AND contributor_receipt_id IS NOT NULL`;
-    expect(validated!.known).toBe(0);
+    expect(h.answer.notModified).toBe(1);
+    await expectLegacy();
     // A later full 200 acquisition admits the exact same values with current captured provenance.
     h.answer.sitesUnchanged = false;
     expect((await h.tick(2 * DAY)).error).toBeUndefined();
@@ -806,6 +804,7 @@ describe("features poll with a slow endpoint", () => {
       h.answer.statusFails = true;
       h.requested.length = 0;
       for (let t = 900_000; t <= 4_500_000; t += 300_000) await h.tick(t);
+      expect(h.requested.length).toBeGreaterThan(0);
       expect(h.requested.every((role) => role === "status")).toBe(true);
       h.answer.statusFails = false;
       h.answer.status = { a: "1.850" };
@@ -1126,40 +1125,52 @@ describe("status-only polls", () => {
     expect(await history()).toBe(kept);
   }, 60_000);
 
+  const validity = async (source: string) =>
+    Object.fromEntries(
+      (
+        await sql<{ station: string; valid_until: string | null }[]>`
+            SELECT split_part(feature_id, ':', 4) AS station,
+                   conditions.observation_record(template, reading) ->> 'validUntil' AS valid_until
+              FROM conditions.observation_latest WHERE source_id = ${source}`
+      ).map((r) => [r.station, r.valid_until]),
+    );
+
   it("a full poll ends the readings of a station it no longer holds; a status tick ends none", async () => {
     const h = liveHarness("live-ended");
     await h.tick(0);
-    const validity = async () =>
-      Object.fromEntries(
-        (
-          await sql<{ station: string; valid_until: string | null }[]>`
-            SELECT split_part(feature_id, ':', 4) AS station,
-                   conditions.observation_record(template, reading) ->> 'validUntil' AS valid_until
-              FROM conditions.observation_latest WHERE source_id = ${h.feed.id}`
-        ).map((r) => [r.station, r.valid_until]),
-      );
     // A status answer naming a alone ends nothing: status files are not the register.
     h.answer.status = { a: "1.700" };
     await h.tick(300_000);
-    expect(await validity()).toEqual({ a: null, b: null });
+    expect(await validity(h.feed.id)).toEqual({ a: null, b: null });
     // The day's full parse no longer holds b: its reading stops holding then.
     h.answer.ids = ["a"];
     await h.tick(DAY);
-    expect(await validity()).toEqual({ a: null, b: at(DAY) });
+    expect(await validity(h.feed.id)).toEqual({ a: null, b: at(DAY) });
   }, 60_000);
 
   it("a full poll whose status role was left out ends no reading", async () => {
     const h = liveHarness("live-left-out");
-    await h.tick(0);
-    // A restart holds nothing, and the status endpoint does not answer.
+    const initial = await h.tick(0);
+    expect(initial.error).toBeUndefined();
+    expect(initial.outcome).toBe("changed");
+    expect(await validity(h.feed.id)).toEqual({ a: null, b: null });
     h.restart();
+    h.requested.length = 0;
     h.answer.ids = ["a"];
     h.answer.statusFails = true;
-    await h.tick(300_000);
-    const ended = await sql<{ n: number }[]>`
-      SELECT count(*)::int AS n FROM conditions.observation_latest
-       WHERE source_id = ${h.feed.id} AND reading ? 'validUntil'`;
-    expect(ended[0]!.n).toBe(0);
+    const result = await h.tick(300_000);
+    expect(result.error).toBeUndefined();
+    expect(result.outcome).toBe("changed");
+    expect(h.requested).toEqual(["sites", "status"]);
+    expect(parseLive).toHaveBeenCalledTimes(2);
+    const inputs = parseLive.mock.calls[1]![1];
+    expect(inputs["sites"]).toHaveLength(1);
+    expect(inputs["status"]).toEqual([]);
+    const [attempt] = await sql`SELECT error FROM conditions.source_poll_attempt
+      WHERE source = ${h.feed.id} ORDER BY id DESC LIMIT 1`;
+    expect(attempt?.error).toMatch(/^status: .*fetch failed.* \(left out\)$/);
+    expect(parseLiveStatus).not.toHaveBeenCalled();
+    expect(await validity(h.feed.id)).toEqual({ a: null, b: null });
   }, 60_000);
 
   it("a tick the snapshot is due on parses in full and refreshes the index", async () => {

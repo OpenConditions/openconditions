@@ -110,7 +110,13 @@ describe("loadBaselineMap", () => {
     await sql`
       INSERT INTO conditions.sensor_baseline
         (subject_key, source, dow_bucket, tod_bucket, free_flow_kph, method, sample_count, computed_at)
-      VALUES ('feature:oc:feature:other-src:x', 'other-src', -1, -1, 99, 'derived', 50, now())`;
+      VALUES ('feature:oc:feature:other-src:x', 'other-src', -1, -1, 99, 'native', 50, now())`;
+    expect((await loadBaselineMap(sql, "other-src")).get("feature:oc:feature:other-src:x")).toEqual(
+      {
+        freeFlowKph: 99,
+        method: "native",
+      },
+    );
 
     const map = await loadBaselineMap(sql, "src");
     expect(map.has("feature:oc:feature:other-src:x")).toBe(false);
@@ -131,7 +137,7 @@ describe("loadBaselineMap", () => {
     const baseline = map.get(key("d"));
     expect(baseline).toEqual({ freeFlowKph: 100, method: "native" });
 
-    const enriched = enrichReadings(feed, speedOf("d", 20), map);
+    const enriched = enrichReadings(feed, speedOf("d", 40), map);
     expect(enriched.observations[0]!["baseline"]).toMatchObject({
       freeFlow: { value: 100, unit: "km/h" },
       source: "native",
