@@ -95,17 +95,21 @@ function safePath(path) {
     throw new Error("unsafe Git path");
   return path;
 }
-function inventory(root, prefix = "") {
+function inventory(
+  root,
+  prefix = "",
+  invalidEntry = "context export must contain only regular files/directories",
+) {
   const result = [];
   for (const entry of readdirSync(join(root, prefix), { withFileTypes: true }).sort((a, b) =>
     a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
   )) {
     const path = safePath(prefix ? `${prefix}/${entry.name}` : entry.name);
-    if (entry.isDirectory()) result.push(...inventory(root, path));
+    if (entry.isDirectory()) result.push(...inventory(root, path, invalidEntry));
     else if (entry.isFile()) {
       const f = regular(join(root, path));
       result.push({ path, mode: f.mode, sha256: sha256(f.bytes) });
-    } else throw new Error("context export must contain only regular files/directories");
+    } else throw new Error(invalidEntry);
   }
   return result.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
@@ -171,21 +175,7 @@ function regularDirInventory(root, dirPrefix, { allowMissing = false } = {}) {
     }
     if (!stat.isDirectory()) throw new Error(`expected regular directory: ${current}`);
   }
-  const walk = (prefix) => {
-    const result = [];
-    for (const entry of readdirSync(join(root, prefix), { withFileTypes: true }).sort((a, b) =>
-      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-    )) {
-      const path = safePath(`${prefix}/${entry.name}`);
-      if (entry.isDirectory()) result.push(...walk(path));
-      else if (entry.isFile()) {
-        const f = regular(join(root, path));
-        result.push({ path, mode: f.mode, sha256: sha256(f.bytes) });
-      } else throw new Error(`expected only regular files/directories under ${safePrefix}`);
-    }
-    return result;
-  };
-  return walk(safePrefix).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return inventory(root, safePrefix, `expected only regular files/directories under ${safePrefix}`);
 }
 export function producerManifestSha256(root) {
   const script = regular(join(root, PRODUCER_SCRIPT));

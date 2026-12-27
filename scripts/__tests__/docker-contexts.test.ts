@@ -17,17 +17,36 @@ const owned: string[] = [];
 afterEach(() => {
   for (const p of owned.splice(0)) rmSync(p, { recursive: true, force: true });
 });
-function setup() {
-  const f = fixture();
-  owned.push(f.repo);
-  return f;
-}
+const setup = () => fixture(owned);
 function fakeDocker(body: string) {
   const bin = mkdtempSync(join(tmpdir(), "oc-context-tool-"));
   owned.push(bin);
   put(bin, "docker", `#!${process.execPath}\n${body}\n`);
   chmodSync(join(bin, "docker"), 0o755);
   return { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+}
+
+function trapDocker(repo: string) {
+  const started = join(repo, ".git/docker-started");
+  const env = fakeDocker(
+    `require('node:fs').writeFileSync(${JSON.stringify(started)}, 'started'); process.exit(1);`,
+  );
+  return { env, started };
+}
+
+function expectProducerRejection(repo: string, a: string, path: string) {
+  const b = commit(repo);
+  const { env, started } = trapDocker(repo);
+  for (const left of [a, b]) {
+    const r = check(repo, left, b, env);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("unsupported CI producer context/recipe policy");
+  }
+  expect(existsSync(started)).toBe(false);
+  const clean = setup();
+  expect(() => producer(clean.repo)).not.toThrow();
+  expect(() => producer(repo)).toThrow(/unsupported CI producer context\/recipe policy/);
+  expect(() => controls(clean.repo, repo)).toThrow(`build control changed: ${path}`);
 }
 
 describe("Docker context command failure honesty", () => {
@@ -117,10 +136,7 @@ fs.writeFileSync(process.argv[process.argv.indexOf('--metadata-file')+1],JSON.st
   it("rejects export-ignore archives that omit committed input", () => {
     const { repo, a } = setup();
     put(repo, ".gitattributes", "package.json export-ignore\n");
-    const started = join(repo, ".git/docker-started");
-    const env = fakeDocker(
-      `require('node:fs').writeFileSync(${JSON.stringify(started)}, 'started'); process.exit(1);`,
-    );
+    const { env, started } = trapDocker(repo);
     const r = check(repo, a, commit(repo), env);
     expect(r.status).toBe(1);
     expect(r.stdout).toBe("");
@@ -167,57 +183,19 @@ fs.writeFileSync(process.argv[process.argv.indexOf('--metadata-file')+1],JSON.st
     const { repo, a } = setup();
     const helperPath = "scripts/lib/container_images/common.py";
     put(repo, helperPath, `${readFileSync(join(repo, helperPath), "utf8")}\n# helper drift\n`);
-    const b = commit(repo);
-    const noDocker = fakeDocker("throw new Error('should not start')");
-    // Present in one tree (a -> b)
-    const oneTree = check(repo, a, b, noDocker);
-    expect(oneTree.status).toBe(1);
-    expect(oneTree.stderr).toContain("unsupported CI producer context/recipe policy");
-    // Present in both trees (b -> b)
-    const bothTrees = check(repo, b, b, noDocker);
-    expect(bothTrees.status).toBe(1);
-    expect(bothTrees.stderr).toContain("unsupported CI producer context/recipe policy");
-    // Direct producer() and controls() assertions
-    const clean = setup();
-    expect(() => producer(clean.repo)).not.toThrow();
-    expect(() => producer(repo)).toThrow(/unsupported CI producer context\/recipe policy/);
-    expect(() => controls(clean.repo, repo)).toThrow(`build control changed: ${helperPath}`);
+    expectProducerRejection(repo, a, helperPath);
   });
   it("rejects adding a file under scripts/lib/container_images in producer() and controls()", () => {
     const { repo, a } = setup();
     const addedPath = "scripts/lib/container_images/extra.py";
     put(repo, addedPath, "EXTRA = True\n");
-    const b = commit(repo);
-    const noDocker = fakeDocker("throw new Error('should not start')");
-    for (const [left, right] of [
-      [a, b],
-      [b, b],
-    ] as const) {
-      const r = check(repo, left, right, noDocker);
-      expect(r.status).toBe(1);
-      expect(r.stderr).toContain("unsupported CI producer context/recipe policy");
-    }
-    const clean = setup();
-    expect(() => producer(repo)).toThrow(/unsupported CI producer context\/recipe policy/);
-    expect(() => controls(clean.repo, repo)).toThrow(`build control changed: ${addedPath}`);
+    expectProducerRejection(repo, a, addedPath);
   });
   it("rejects deleting a file under scripts/lib/container_images in producer() and controls()", () => {
     const { repo, a } = setup();
     const deletedPath = "scripts/lib/container_images/scanner.py";
     rmSync(join(repo, deletedPath));
-    const b = commit(repo);
-    const noDocker = fakeDocker("throw new Error('should not start')");
-    for (const [left, right] of [
-      [a, b],
-      [b, b],
-    ] as const) {
-      const r = check(repo, left, right, noDocker);
-      expect(r.status).toBe(1);
-      expect(r.stderr).toContain("unsupported CI producer context/recipe policy");
-    }
-    const clean = setup();
-    expect(() => producer(repo)).toThrow(/unsupported CI producer context\/recipe policy/);
-    expect(() => controls(clean.repo, repo)).toThrow(`build control changed: ${deletedPath}`);
+    expectProducerRejection(repo, a, deletedPath);
   });
   it("rejects mode changes and non-regular entries under scripts/lib/container_images", () => {
     const clean = setup();

@@ -17,6 +17,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import {
+  bindingElementPropertyKey,
+  isLexicalScopeNode,
+  unwrapExpression,
+} from "./lib/typescript-ast.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -133,23 +138,6 @@ type ScopeMap = ReadonlyMap<string, BindingKind>;
 
 const NUMERIC_CONVERTERS = new Set(["Number", "parseFloat", "parseInt"]);
 
-function unwrapExpression(expr: ts.Expression): ts.Expression {
-  let current = expr;
-  for (;;) {
-    if (
-      ts.isParenthesizedExpression(current) ||
-      ts.isAsExpression(current) ||
-      ts.isTypeAssertionExpression(current) ||
-      ts.isSatisfiesExpression(current) ||
-      ts.isNonNullExpression(current)
-    ) {
-      current = current.expression;
-      continue;
-    }
-    return current;
-  }
-}
-
 function isInTypeContext(node: ts.Node): boolean {
   let ancestor: ts.Node | undefined = node.parent;
   while (ancestor) {
@@ -157,21 +145,6 @@ function isInTypeContext(node: ts.Node): boolean {
     ancestor = ancestor.parent;
   }
   return false;
-}
-
-function isShadowingNode(node: ts.Node): boolean {
-  return (
-    ts.isBlock(node) ||
-    ts.isFunctionLike(node) ||
-    ts.isForStatement(node) ||
-    ts.isForInStatement(node) ||
-    ts.isForOfStatement(node) ||
-    ts.isCatchClause(node) ||
-    ts.isCaseClause(node) ||
-    ts.isDefaultClause(node) ||
-    ts.isModuleBlock(node) ||
-    ts.isSourceFile(node)
-  );
 }
 
 function bindPatternNames(
@@ -186,20 +159,6 @@ function bindPatternNames(
       if (ts.isBindingElement(el)) bindPatternNames(el.name, kind, scope);
     }
   }
-}
-
-function bindingElementPropertyKey(el: ts.BindingElement): string | undefined {
-  if (el.propertyName === undefined) {
-    return ts.isIdentifier(el.name) ? el.name.text : undefined;
-  }
-  if (ts.isIdentifier(el.propertyName) || ts.isStringLiteralLike(el.propertyName)) {
-    return el.propertyName.text;
-  }
-  if (ts.isComputedPropertyName(el.propertyName)) {
-    const inner = unwrapExpression(el.propertyName.expression);
-    if (ts.isStringLiteralLike(inner)) return inner.text;
-  }
-  return undefined;
 }
 
 function isModuleBuiltinLoadCall(expr: ts.Expression, scope: ScopeMap): boolean {
@@ -429,7 +388,7 @@ function recordVariableDeclaration(
 }
 
 function extendScope(node: ts.Node, parentScope: ScopeMap): ScopeMap {
-  if (!isShadowingNode(node)) return parentScope;
+  if (!isLexicalScopeNode(node)) return parentScope;
   const scope = new Map(parentScope);
 
   if (ts.isFunctionLike(node)) {
@@ -613,12 +572,7 @@ function importsHttpModule(node: ts.Node, scope: ScopeMap): boolean {
       HTTP_MODULES.has(node.moduleReference.expression.text)
     );
   }
-  if (ts.isCallExpression(node)) {
-    const isDynamic = node.expression.kind === ts.SyntaxKind.ImportKeyword;
-    const isRequire = isRequireFnExpr(node.expression, scope);
-    return (isDynamic || isRequire) && isHttpSpecifier(node.arguments[0], scope);
-  }
-  return false;
+  return ts.isCallExpression(node) && isHttpModuleLoadCall(node, scope);
 }
 
 function isZeroLiteral(expr: ts.Expression): boolean {
@@ -710,14 +664,15 @@ export function findEgressHttpFindings(source: string, filePath: string): Egress
     if (ts.isIdentifier(node) && isGlobalFetchIdentifierReference(node, nextScope)) {
       record("raw-fetch", node.parent);
     }
+    const httpImport = importsHttpModule(node, nextScope);
     if (
-      importsHttpModule(node, nextScope) ||
+      httpImport ||
       isGlobalFetchAccess(node, nextScope) ||
       isDestructuredGlobalFetch(node, nextScope)
     ) {
       record("raw-fetch", node);
     }
-    if (ts.isCallExpression(node) && !importsHttpModule(node, nextScope)) {
+    if (ts.isCallExpression(node) && !httpImport) {
       if (isHttpModuleExpr(node.expression, nextScope)) {
         record("raw-fetch", node);
       }

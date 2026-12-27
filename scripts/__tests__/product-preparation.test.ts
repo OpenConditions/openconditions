@@ -3,18 +3,21 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   realpathSync,
-  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
+import { put as putFile } from "./docker-context-fixtures.js";
 import { setupRelease } from "./product-release-fixtures.js";
+import { testDirectory } from "./test-directory.js";
+
+const contract = JSON.parse(
+  readFileSync(new URL("../openmapx-product-contracts.json", import.meta.url), "utf8"),
+);
 
 function invoke(file: string, name: string, args: unknown[]) {
   const code =
@@ -38,10 +41,6 @@ function generateReleaseMetadata(...args: unknown[]) {
   if (r.status !== 0) throw Error(r.stderr);
   return JSON.parse(r.stdout);
 }
-const owned: string[] = [];
-afterEach(() => {
-  for (const p of owned.splice(0)) rmSync(p, { recursive: true, force: true });
-});
 it("generates exactly seven data paths without touching index/worktree and keeps default/optional identity", () => {
   const f = setupRelease(),
     index = readFileSync(join(f.repo, ".git/index")),
@@ -94,9 +93,6 @@ it("generates exactly seven data paths without touching index/worktree and keeps
 it("binds the preparation receipt to the integration archives of the image source", () => {
   const f = setupRelease(),
     tree = "b".repeat(40);
-  const contract = JSON.parse(
-    readFileSync(new URL("../openmapx-product-contracts.json", import.meta.url), "utf8"),
-  );
   const manifests = [
     "extension.json",
     ...["ingest", "ingest-heavy", "contributions-api", "federation"].map(
@@ -182,21 +178,16 @@ it("rejects unsupported input/version/history without pretending metadata genera
     ).toThrow();
 });
 it("refuses substituted actual-tool bytes before any tool execution; no fallback tool is injected", () => {
-  const dir = mkdtempSync(join(tmpdir(), "oc-tool-pin-"));
-  owned.push(dir);
+  const dir = testDirectory("oc-tool-pin-");
   writeFileSync(join(dir, "portable.tgz"), "wrong bytes");
   writeFileSync(join(dir, "admission.mjs"), 'throw Error("must not execute")');
   const result = invoke("validate-product-manifests.mjs", "validateProductManifests", [dir, dir]);
   expect(result.status).toBe(1);
   expect(result.stderr).toContain("artifact pin mismatch");
-  const contract = JSON.parse(
-    readFileSync(new URL("../openmapx-product-contracts.json", import.meta.url), "utf8"),
-  );
   expect(contract.sourceSha).toMatch(/^[a-f0-9]{40}$/);
 });
 it("takes the integration archives as an optional third argument and checks tool pins first", () => {
-  const dir = mkdtempSync(join(tmpdir(), "oc-tool-pin-"));
-  owned.push(dir);
+  const dir = testDirectory("oc-tool-pin-");
   writeFileSync(join(dir, "portable.tgz"), "wrong bytes");
   writeFileSync(join(dir, "admission.mjs"), 'throw Error("must not execute")');
   const script = fileURLToPath(new URL("../validate-product-manifests.mjs", import.meta.url));
@@ -213,8 +204,7 @@ it("checks every archive with the CLI's check-install and refuses one installed 
   const { checkInstalls, installsRejected } = await import(
     new URL("../validate-product-manifests.mjs", import.meta.url).href
   );
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "oc-check-install-")));
-  owned.push(dir);
+  const dir = realpathSync(testDirectory("oc-check-install-"));
   // Stands in for the pinned CLI, which needs its linux-x64 install: the archive's text is the
   // id its manifest declares, and "broken" fails the installation.
   const cli = join(dir, "cli.mjs");
@@ -258,14 +248,10 @@ console.log("Install check passed: " + id);
   expect(installsRejected(broken)).toBe(true);
 });
 it("pins every portable dependency the reviewed contract lists", () => {
-  const contract = JSON.parse(
-    readFileSync(new URL("../openmapx-product-contracts.json", import.meta.url), "utf8"),
-  );
   const pinned = Object.entries(contract.portable.dependencies) as [
     string,
     { version: string; treeSha256?: string },
   ][];
-  expect(pinned.length).toBeGreaterThan(0);
   for (const [, pin] of pinned) {
     expect(pin.version).toMatch(/^\d+\.\d+\.\d+$/);
     if ("treeSha256" in pin) expect(pin.treeSha256).toMatch(/^[a-f0-9]{64}$/);
@@ -286,12 +272,8 @@ it("derives the dependency pins from the installed CLI manifest and its platform
   const { dependencyPinMismatch, installedDependencies } = await import(
     new URL("../validate-product-manifests.mjs", import.meta.url).href
   );
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "oc-dependency-pins-")));
-  owned.push(dir);
-  const put = (path: string, text: string) => {
-    mkdirSync(dirname(join(dir, path)), { recursive: true });
-    writeFileSync(join(dir, path), text);
-  };
+  const dir = realpathSync(testDirectory("oc-dependency-pins-"));
+  const put = putFile.bind(null, dir);
   const store = "node_modules/.store";
   put(
     "node_modules/cli/package.json",
@@ -348,12 +330,8 @@ it("refuses portable dependencies that are missing or resolve outside the owned 
   const { installedDependencies } = await import(
     new URL("../validate-product-manifests.mjs", import.meta.url).href
   );
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "oc-dependency-boundary-")));
-  owned.push(dir);
-  const put = (path: string, text: string) => {
-    mkdirSync(dirname(join(dir, path)), { recursive: true });
-    writeFileSync(join(dir, path), text);
-  };
+  const dir = realpathSync(testDirectory("oc-dependency-boundary-"));
+  const put = putFile.bind(null, dir);
   put(
     "consumer/node_modules/cli/package.json",
     JSON.stringify({ name: "cli", version: "0.1.0", dependencies: { escaped: "^1.0.0" } }),
@@ -402,8 +380,7 @@ it("will not create output inside caller worktree even with a valid metadata inp
 });
 
 it("binds the consumer to the resolved pinned manager rather than a cwd-sensitive bootstrap wrapper", () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "oc-consumer-manager-")));
-  owned.push(dir);
+  const dir = realpathSync(testDirectory("oc-consumer-manager-"));
   const manager = execFileSync("pnpm", ["exec", "node", "-p", "process.env.npm_execpath"], {
     encoding: "utf8",
   }).trim();

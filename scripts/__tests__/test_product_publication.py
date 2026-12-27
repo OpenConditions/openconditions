@@ -31,10 +31,6 @@ PORTABLE = {
         for i in ["openconditions", "crowd-reports"]
     ]
 }
-REHEARSAL = {
-    "execution": "passed (owned fixture only)",
-    "services": {k: {"outcome": "passed"} for k in ["ingest", "contributions-api"]},
-}
 RIGHTS = {"success": True, "numFailedTests": 0, "numPassedTests": 1}
 
 
@@ -138,13 +134,18 @@ else:
 
 
 class Publication(T.ProductTests):
-    def release_assets(self, q, portable=PORTABLE):
+    def release_assets(
+        self, q, portable=PORTABLE, *, execution="passed (owned fixture only)", rights=RIGHTS
+    ):
         rehearsal = {
-            **REHEARSAL,
+            "execution": execution,
             "imageSourceSha": self.a,
             "manifestSourceSha": self.b,
+            "services": {
+                k: {"outcome": "passed"} for k in ["ingest", "contributions-api"]
+            },
         }
-        return M.assets(self.repo, q, self.root, rehearsal, RIGHTS, portable)
+        return M.assets(self.repo, q, self.root, rehearsal, rights, portable)
 
     def test_publication_release_manifest_pins_every_service_to_the_tag_target(self):
         committed = M.P.git(self.repo, "show", f"{self.b}:extension.json")
@@ -222,22 +223,7 @@ class Publication(T.ProductTests):
         import zipfile
 
         q = self.qualify()
-        rehearsal = {
-            "execution": "passed (fixture)",
-            "imageSourceSha": self.a,
-            "manifestSourceSha": self.b,
-            "services": {
-                k: {"outcome": "passed"} for k in ["ingest", "contributions-api"]
-            },
-        }
-        files = M.assets(
-            self.repo,
-            q,
-            self.root,
-            rehearsal,
-            {"success": True, "numFailedTests": 0, "numPassedTests": 1},
-            PORTABLE,
-        )
+        files = self.release_assets(q, execution="passed (fixture)")
 
         def packed(values):
             data = io.BytesIO()
@@ -349,42 +335,19 @@ class Publication(T.ProductTests):
 
     def test_publication_http_git_registry(self):
         q = self.qualify()
-        rehearsal = {
-            "execution": "passed (owned fixture only)",
-            "imageSourceSha": self.a,
-            "manifestSourceSha": self.b,
-            "services": {
-                k: {"outcome": "passed"} for k in ["ingest", "contributions-api"]
-            },
-        }
-        rights = {"success": True, "numFailedTests": 0, "numPassedTests": 1}
-        files = M.assets(
-            self.repo,
-            q,
-            self.root,
-            rehearsal,
-            rights,
-            {**PORTABLE, "kind": "owned portable fixture only"},
-        )
-        for changed in [{}, {**rights, "success": False}]:
+        files = self.release_assets(q, {**PORTABLE, "kind": "owned portable fixture only"})
+        for changed in [{}, {**RIGHTS, "success": False}]:
             with self.assertRaises(ValueError):
-                M.assets(self.repo, q, self.root, rehearsal, changed, PORTABLE)
+                self.release_assets(q, rights=changed)
         with self.assertRaises(ValueError):
-            M.assets(
-                self.repo,
-                q,
-                self.root,
-                {**rehearsal, "execution": "failed"},
-                rights,
-                PORTABLE,
-            )
+            self.release_assets(q, execution="failed")
         for name in ["scan.json", "sbom.cdx.json", "qualified.json"]:
             path = self.root / "ingest" / name
             original = path.read_bytes()
             path.write_bytes(b"{}")
             try:
                 with self.assertRaisesRegex(ValueError, "report bytes changed"):
-                    M.assets(self.repo, q, self.root, rehearsal, rights, PORTABLE)
+                    self.release_assets(q)
             finally:
                 path.write_bytes(original)
         images = self.root
@@ -392,25 +355,15 @@ class Publication(T.ProductTests):
             "release": None,
             "assets": {},
             "manifests": {},
-            "blobs": {},
             "writes": [],
             "fail": None,
         }
         owner = self
 
-        upload_locations = {
-            "/v2/openconditions/ingest/blobs/uploads/": (
-                "/v2/openconditions/ingest/blobs/uploads/owned"
-            ),
-            "/v2/openconditions/contributions-api/blobs/uploads/": (
-                "/v2/openconditions/contributions-api/blobs/uploads/owned"
-            ),
-            "/v2/openconditions/federation/blobs/uploads/": (
-                "/v2/openconditions/federation/blobs/uploads/owned"
-            ),
-            "/v2/openconditions/openlr-resolver/blobs/uploads/": (
-                "/v2/openconditions/openlr-resolver/blobs/uploads/owned"
-            ),
+        manifest_paths = {
+            f"/v2/openconditions/{role}/manifests/{tag}"
+            for role in M.Q.IMAGES
+            for tag in [self.version, "preview"]
         }
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -433,7 +386,9 @@ class Publication(T.ProductTests):
                         self.end_headers()
                         return
                 if path.startswith("/v2/"):
-                    if "/manifests/" in path:
+                    if path not in manifest_paths or method not in {"GET", "HEAD", "PUT"}:
+                        status = 404
+                    else:
                         if method == "PUT":
                             state["manifests"][path] = body
                             status = 201
@@ -441,20 +396,6 @@ class Publication(T.ProductTests):
                         status = status if raw is not None else 404
                         if raw is not None:
                             headers["Docker-Content-Digest"] = "sha256:" + M.Q.sha(raw)
-                    elif path.endswith("/uploads/"):
-                        if method == "POST" and path in upload_locations:
-                            status = 202
-                            headers["Location"] = upload_locations[path]
-                        else:
-                            status = 404
-                    elif "/uploads/" in path and method == "PUT":
-                        digest = params["digest"][0]
-                        owner.assertEqual("sha256:" + M.Q.sha(body), digest)
-                        state["blobs"][digest] = body
-                        status = 201
-                    elif "/blobs/" in path:
-                        digest = path.split("/blobs/")[1]
-                        status = 200 if digest in state["blobs"] else 404
                 elif "/git/ref/tags/" in path:
                     try:
                         sha = subprocess.check_output(
@@ -521,7 +462,7 @@ class Publication(T.ProductTests):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
 
-        def request(method, url, data=None, headers=None):
+        def request(method, url, data=None):
             parsed = urllib.parse.urlsplit(url)
             req = urllib.request.Request(
                 f"http://127.0.0.1:{server.server_port}"
@@ -529,18 +470,17 @@ class Publication(T.ProductTests):
                 + ("?" + parsed.query if parsed.query else ""),
                 data=data,
                 method=method,
-                headers=headers or {},
             )
             try:
                 response = urllib.request.urlopen(req, timeout=10)
             except urllib.error.HTTPError as e:
                 response = e
             with response:
-                return response.status, dict(response.headers), response.read()
+                return response.status, response.read()
 
         class API:
             def optional(self, path):
-                code, _, body = request("GET", "http://owned" + path)
+                code, body = request("GET", "http://owned" + path)
                 if code == 404:
                     return None
                 owner.assertEqual(code, 200)
@@ -550,14 +490,14 @@ class Publication(T.ProductTests):
                 return self.optional(path)
 
             def write(self, method, path, body):
-                code, _, data = request(
+                code, data = request(
                     method, "http://owned" + path, M.N.canonical(body)
                 )
                 M.N.require(code in [200, 201], "unknown write outcome; STOP")
                 return json.loads(data)
 
             def upload(self, id, name, data):
-                code, _, _ = request(
+                code, _ = request(
                     "POST",
                     f"http://owned{M.N.PREFIX}/releases/{id}/assets?name="
                     + urllib.parse.quote(name),
@@ -572,7 +512,7 @@ class Publication(T.ProductTests):
                 return "/v2/openconditions/" + role + suffix
 
             def manifest(self, role, tag):
-                code, _, body = request(
+                code, body = request(
                     "GET", "http://owned" + self.path(role, "/manifests/" + tag)
                 )
                 M.N.require(code in [200, 404], "registry read failed")
@@ -587,7 +527,7 @@ class Publication(T.ProductTests):
                     member = tar.extractfile("blobs/sha256/" + expected[7:])
                     assert member is not None
                     body = member.read()
-                code, _, _ = request(
+                code, _ = request(
                     "PUT",
                     "http://owned" + self.path(role, "/manifests/" + version),
                     body,
@@ -598,7 +538,7 @@ class Publication(T.ProductTests):
                 body = self.manifest(role, version)
                 if self.manifest(role, "preview") == body:
                     return
-                code, _, _ = request(
+                code, _ = request(
                     "PUT", "http://owned" + self.path(role, "/manifests/preview"), body
                 )
                 M.N.require(code == 201, "registry write/read failed")
@@ -611,24 +551,7 @@ class Publication(T.ProductTests):
             fences.append(len(state["writes"]))
 
         try:
-            for role in M.Q.IMAGES:
-                route = f"/v2/openconditions/{role}/blobs/uploads/"
-                code, headers, _ = request("POST", "http://owned" + route, b"")
-                self.assertEqual(code, 202)
-                self.assertEqual(headers.get("Location"), route + "owned")
-            for route in [
-                "/v2/unowned/blobs/uploads/",
-                "/v2/openconditions/ingest/extra/blobs/uploads/",
-            ]:
-                code, headers, _ = request("POST", "http://owned" + route, b"")
-                self.assertEqual(
-                    code,
-                    404,
-                    "unknown upload route must not gain response-header authority",
-                )
-                self.assertNotIn("Location", headers)
-            # Valid control reaches actual OCI blob uploads/Git tag/draft/asset writes.
-            start = len(state["writes"])
+            # Publish OCI manifests from the owned tarballs, a Git tag, a draft and its assets.
             result = M.publish(
                 api, registry, files, images, fence, clock=lambda: T.F.NOW
             )
@@ -639,7 +562,7 @@ class Publication(T.ProductTests):
             self.assertEqual(state["assets"], files)
             # Recheck before staging, publishing the draft and moving preview.
             published = state["writes"].index(["PATCH", f"{M.N.PREFIX}/releases/7"])
-            self.assertEqual(fences, [start, published, published + 1])
+            self.assertEqual(fences, [0, published, published + 1])
             self.assertTrue(state["writes"][published + 1][1].endswith("/manifests/preview"))
             for role in M.Q.IMAGES:
                 self.assertEqual(
@@ -692,7 +615,7 @@ class Publication(T.ProductTests):
             state["assets"]["extension.json"] = b"conflict"
             state["release"].update(draft=True, immutable=False)
             version_path = registry.path("ingest", "/manifests/" + self.version)
-            image_before = state["manifests"].pop(version_path)
+            state["manifests"].pop(version_path)
             writes = len(state["writes"])
             with self.assertRaisesRegex(ValueError, "conflicting asset"):
                 M.publish(api, registry, files, images, fence, clock=lambda: T.F.NOW)
@@ -701,16 +624,12 @@ class Publication(T.ProductTests):
                 len(state["writes"]),
                 "known asset conflict must stop before replacing missing version tag",
             )
-            state["manifests"][version_path] = image_before
-            state["release"].update(draft=False, immutable=True)
-            state["assets"]["extension.json"] = files["extension.json"]
             # Fresh owned state; induce partial asset failure, verify preview never moves.
             owner.git("update-ref", "-d", "refs/tags/v" + self.version)
             state.update(
                 release=None,
                 assets={},
                 manifests={},
-                blobs={},
                 writes=[],
                 fail="/manifests/" + self.version,
             )
@@ -722,7 +641,6 @@ class Publication(T.ProductTests):
                 release=None,
                 assets={},
                 manifests={},
-                blobs={},
                 writes=[],
                 fail="/assets",
             )

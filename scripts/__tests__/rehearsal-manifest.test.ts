@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { rehearsalExtensionManifest, rehearsalServiceManifest } from "../rehearsal-manifest.mjs";
+import { testDirectory } from "./test-directory.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const read = (path: string) => JSON.parse(readFileSync(join(root, path), "utf8"));
@@ -16,11 +16,6 @@ const archives = {
   openconditions: { sha256: "c".repeat(64) },
   "crowd-reports": { sha256: "d".repeat(64) },
 };
-const temporary: string[] = [];
-
-afterEach(() => {
-  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
 
 test("points a service at the rehearsal image and changes nothing else", () => {
   const before = structuredClone(ingest);
@@ -54,18 +49,6 @@ test("pins every service to the rehearsal commit and every integration to its ar
     releaseBase: BASE,
     archives,
   });
-  expect(
-    out.services.every(
-      (s: { repo: string; ref: string }) => s.repo === REPO && s.ref === "b".repeat(40),
-    ),
-  ).toBe(true);
-  expect(
-    out.integrations.map((i: { artifact: string; sha256: string }) => [i.artifact, i.sha256]),
-  ).toEqual([
-    [`${BASE}/openconditions.integration.tar.gz`, archives.openconditions.sha256],
-    [`${BASE}/crowd-reports.integration.tar.gz`, archives["crowd-reports"].sha256],
-  ]);
-  expect(out.config).toEqual(extension.config);
   expect(out).toEqual({
     ...extension,
     services: extension.services.map((service: Record<string, unknown>) => ({
@@ -89,8 +72,7 @@ test("pins every service to the rehearsal commit and every integration to its ar
 });
 
 test("writes no service manifest when one image lacks a digest", () => {
-  const dir = mkdtempSync(join(tmpdir(), "rehearsal-services-"));
-  temporary.push(dir);
+  const dir = testDirectory("rehearsal-services-");
   mkdirSync(join(dir, "scripts"));
   for (const script of ["rehearsal-manifest.mjs", "write-archive-index.mjs"])
     copyFileSync(join(root, "scripts", script), join(dir, "scripts", script));
@@ -144,8 +126,7 @@ test("refuses an integration the archive index does not name", () => {
 });
 
 test("reads the archives of the integration archive index", () => {
-  const dir = mkdtempSync(join(tmpdir(), "rehearsal-manifest-"));
-  temporary.push(dir);
+  const dir = testDirectory("rehearsal-manifest-");
   const index = join(dir, "integration-archives.json");
   const out = join(dir, "extension.json");
   writeFileSync(

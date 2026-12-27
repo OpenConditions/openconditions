@@ -57,8 +57,9 @@ function copyTreeFromRoot(repo: string, dir: string) {
     else if (entry.isFile()) copyFromRoot(repo, rel);
   }
 }
-export function fixture() {
+export function fixture(owned: string[]) {
   const repo = mkdtempSync(join(tmpdir(), "oc-context-fixture-"));
+  owned.push(repo);
   run(repo, "git", ["init", "-q"]);
   put(repo, ".git/info/exclude", "untracked-secret.txt\nlocal-build-scratch/\n");
   for (const p of [

@@ -1,21 +1,10 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { INGEST_DOMAINS } from "../../services/ingest/src/domains.js";
 import { applyOrCheckFeedSchemas } from "../gen-feed-schemas.js";
 import { FEED_SCHEMA_DIR } from "../lib/catalog-paths.js";
-
-const dirs: string[] = [];
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
-function tempDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), "feed-schemas-"));
-  dirs.push(dir);
-  return dir;
-}
+import { testDirectory } from "./test-directory.js";
 
 describe("gen-feed-schemas", () => {
   it("generated schemas match the domains", () => {
@@ -23,7 +12,7 @@ describe("gen-feed-schemas", () => {
   });
 
   it("writes one schema per domain and the credentials schema, then reports no drift", () => {
-    const dir = tempDir();
+    const dir = testDirectory("feed-schemas-");
     const { drift } = applyOrCheckFeedSchemas(dir, INGEST_DOMAINS, true);
     expect(drift).toEqual([]);
     expect(readdirSync(dir).sort()).toEqual(
@@ -38,7 +27,7 @@ describe("gen-feed-schemas", () => {
   });
 
   it("reports a stale schema and one no domain generates", () => {
-    const dir = tempDir();
+    const dir = testDirectory("feed-schemas-");
     applyOrCheckFeedSchemas(dir, INGEST_DOMAINS, true);
     writeFileSync(join(dir, "roads.schema.json"), "{}\n");
     writeFileSync(join(dir, "transit.schema.json"), "{}\n");

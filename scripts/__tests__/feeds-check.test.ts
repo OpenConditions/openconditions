@@ -1,13 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkFeeds, runFeedsCheck } from "../feeds-check.js";
+import { testDirectory } from "./test-directory.js";
 
-const dirs: string[] = [];
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   vi.restoreAllMocks();
 });
 
@@ -34,8 +32,7 @@ function feed(
 
 /** A catalogue directory with `roads/lu.jsonc` holding the given feeds. */
 function catalogue(feeds: string[]): { dir: string; file: string } {
-  const dir = mkdtempSync(join(tmpdir(), "feeds-check-"));
-  dirs.push(dir);
+  const dir = testDirectory("feeds-check-");
   mkdirSync(join(dir, "roads"));
   const file = join(dir, "roads", "lu.jsonc");
   writeFileSync(
@@ -374,8 +371,7 @@ describe("feeds:check", () => {
 
   it("checks an on-demand feed by fetching the cell of its probe", async () => {
     quiet();
-    const dir = mkdtempSync(join(tmpdir(), "feeds-check-"));
-    dirs.push(dir);
+    const dir = testDirectory("feeds-check-");
     mkdirSync(join(dir, "fuel"));
     const file = join(dir, "fuel", "lu.jsonc");
     writeFileSync(
@@ -415,8 +411,7 @@ describe("feeds:check", () => {
 
   it("parses an on-demand answer for its cell, so what lies outside is not counted", async () => {
     quiet();
-    const dir = mkdtempSync(join(tmpdir(), "feeds-check-"));
-    dirs.push(dir);
+    const dir = testDirectory("feeds-check-");
     mkdirSync(join(dir, "charging"));
     const file = join(dir, "charging", "lu.jsonc");
     writeFileSync(
@@ -457,8 +452,7 @@ describe("feeds:check", () => {
 
   it("fetches a per-item endpoint once per id of its source role, after that role", async () => {
     quiet();
-    const dir = mkdtempSync(join(tmpdir(), "feeds-check-"));
-    dirs.push(dir);
+    const dir = testDirectory("feeds-check-");
     mkdirSync(join(dir, "cameras"));
     const file = join(dir, "cameras", "fi.jsonc");
     writeFileSync(
@@ -517,8 +511,7 @@ describe("feeds:check", () => {
 
   it("walks a directory listing from where it was listed, and reports what the parse kept and left", async () => {
     quiet();
-    const dir = mkdtempSync(join(tmpdir(), "feeds-check-"));
-    dirs.push(dir);
+    const dir = testDirectory("feeds-check-");
     mkdirSync(join(dir, "hazards"));
     const file = join(dir, "hazards", "ca.jsonc");
     writeFileSync(
@@ -727,8 +720,7 @@ it("loads the checker without a compiled storage package", () => {
 });
 
 it("checks the enabled qualified FMI acquisition through the ordinary checker", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "fmi-check-"));
-  dirs.push(dir);
+  const dir = testDirectory("fmi-check-");
   mkdirSync(join(dir, "weather"));
   const { readCatalogDir } = await import("@openconditions/ingest-framework");
   const { INGEST_DOMAINS } = await import("../../services/ingest/src/domains.js");

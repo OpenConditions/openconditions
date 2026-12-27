@@ -3,22 +3,17 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { testDirectory } from "./test-directory.js";
 
 const helper = resolve("scripts/check-changed-feeds.mjs");
-const roots: string[] = [];
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
 function git(root: string, args: string[]) {
   const result = spawnSync("git", args, { cwd: root, encoding: "utf8", timeout: 10_000 });
   if (result.status !== 0) throw new Error(result.stderr);
@@ -29,8 +24,7 @@ function put(root: string, name: string, body = "changed\n") {
   writeFileSync(join(root, name), body);
 }
 function fixture(change: (root: string) => void = (root) => put(root, "feeds/roads/nl.jsonc")) {
-  const root = mkdtempSync(join(tmpdir(), "oc-feed-selection-"));
-  roots.push(root);
+  const root = testDirectory("oc-feed-selection-");
   git(root, ["init", "-q", "--initial-branch=main"]);
   git(root, ["config", "user.name", "Fixture"]);
   git(root, ["config", "user.email", "fixture@example.invalid"]);

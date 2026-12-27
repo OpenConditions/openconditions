@@ -384,19 +384,7 @@ class ProductTests(F.CandidateTests):
     def test_product_policy_drift(self):
         self.put(".nvmrc", b"99.0.0\n")
         with self.assertRaisesRegex(ValueError, "trusted checkout changed"):
-            P.qualify(
-                self.api,
-                self.repo,
-                self.b,
-                self.a,
-                self.b,
-                123,
-                2,
-                456,
-                1,
-                self.version,
-                clock=lambda: F.NOW,
-            )
+            self.qualify()
 
     def test_product_expired(self):
         self.artifacts[0]["expired"] = True

@@ -54,6 +54,19 @@ def main():
             "Owned offline fixture notes, never a selected real release.\n"
         )
         output = case.root / "prepared"
+
+        def validate_with(tools):
+            return subprocess.run(
+                [
+                    "node",
+                    str(ROOT / "scripts/validate-product-manifests.mjs"),
+                    str(output),
+                    str(tools),
+                ],
+                capture_output=True,
+                text=True,
+            )
+
         before = (case.repo / ".git/index").read_bytes()
         receipt = M.prepare(
             case.api,
@@ -124,16 +137,7 @@ def main():
             if name == "substituted-digest":
                 data["container"]["digest"] = "sha256:" + "f" * 64
             target.write_text(json.dumps(data))
-            q = subprocess.run(
-                [
-                    "node",
-                    str(ROOT / "scripts/validate-product-manifests.mjs"),
-                    str(output),
-                    str(args.tools),
-                ],
-                capture_output=True,
-                text=True,
-            )
+            q = validate_with(args.tools)
             # A valid but wrong digest is not knowable by the portable/admission
             # schemas. Native-producer binding is separately tested below.
             if name == "substituted-digest":
@@ -161,16 +165,7 @@ def main():
         (bad_tools / "admission.mjs").write_bytes(
             (args.tools / "admission.mjs").read_bytes()
         )
-        q = subprocess.run(
-            [
-                "node",
-                str(ROOT / "scripts/validate-product-manifests.mjs"),
-                str(output),
-                str(bad_tools),
-            ],
-            capture_output=True,
-            text=True,
-        )
+        q = validate_with(bad_tools)
         assert q.returncode != 0 and "artifact pin mismatch" in q.stderr, q.stderr
         records.append(
             {
@@ -186,16 +181,7 @@ def main():
         ext_original = extension.read_bytes()
         default_membership = default_federation(ext_original)
         extension.write_bytes(default_membership)
-        q = subprocess.run(
-            [
-                "node",
-                str(ROOT / "scripts/validate-product-manifests.mjs"),
-                str(output),
-                str(args.tools),
-            ],
-            capture_output=True,
-            text=True,
-        )
+        q = validate_with(args.tools)
         assert q.returncode == 0, q.stderr
         records.append(
             {

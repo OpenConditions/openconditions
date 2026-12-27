@@ -9,8 +9,7 @@ afterEach(() => {
   for (const p of owned.splice(0)) rmSync(p, { recursive: true, force: true });
 });
 export function setupRelease(fullSource = false) {
-  const f = fixture();
-  owned.push(f.repo);
+  const f = fixture(owned);
   if (fullSource) {
     for (const name of readdirSync(f.repo))
       if (name !== ".git") rmSync(join(f.repo, name), { recursive: true, force: true });

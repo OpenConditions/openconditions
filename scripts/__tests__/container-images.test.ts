@@ -4,7 +4,6 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -12,13 +11,13 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { commit } from "./docker-context-fixtures.js";
+import { testDirectory } from "./test-directory.js";
 
 const script = fileURLToPath(new URL("../qualify-container-images.py", import.meta.url));
-const owned: string[] = [];
 const digest = (data: Buffer) => `sha256:${createHash("sha256").update(data).digest("hex")}`;
 function put(path: string, data: string | Buffer) {
   mkdirSync(dirname(path), { recursive: true });
@@ -28,8 +27,7 @@ function call(args: string[], env = process.env) {
   return spawnSync("python3", [script, ...args], { encoding: "utf8", env, timeout: 30_000 });
 }
 function fixture(platform = "amd64", change?: (root: string) => void, image = "ingest") {
-  const root = mkdtempSync(join(tmpdir(), "oc-image-artifact-"));
-  owned.push(root);
+  const root = testDirectory("oc-image-artifact-");
   const layout = join(root, "input");
   mkdirSync(layout);
   const blob = (obj: unknown) => {
@@ -83,9 +81,6 @@ function fixture(platform = "amd64", change?: (root: string) => void, image = "i
   expect(tar.status).toBe(0);
   return { root, layout, archive, config, manifest };
 }
-afterEach(() => {
-  for (const p of owned.splice(0)) rmSync(p, { recursive: true, force: true });
-});
 
 const workflowEnv = {
   ...process.env,
@@ -264,8 +259,7 @@ describe("image artifact identities through real OCI files/processes", () => {
     expect(r.stderr).toContain("links");
   });
   it("rejects an unknown image before building", () => {
-    const root = mkdtempSync(join(tmpdir(), "oc-image-tool-"));
-    owned.push(root);
+    const root = testDirectory("oc-image-tool-");
     const r = call([
       "qualify",
       "--image",
@@ -281,8 +275,7 @@ describe("image artifact identities through real OCI files/processes", () => {
   it.each(["failure", "cancelled", "skipped", "unknown", ""])(
     "blocks a %s matrix outcome before accepting artifacts",
     (state) => {
-      const root = mkdtempSync(join(tmpdir(), "oc-image-collect-"));
-      owned.push(root);
+      const root = testDirectory("oc-image-collect-");
       const r = call(["collect", "--directory", root, "--source", "a".repeat(40)], {
         ...process.env,
         IMAGE_BUILD_RESULT: state,
@@ -292,8 +285,7 @@ describe("image artifact identities through real OCI files/processes", () => {
     },
   );
   it("rejects missing matrix artifacts even after a successful matrix result", () => {
-    const root = mkdtempSync(join(tmpdir(), "oc-image-collect-"));
-    owned.push(root);
+    const root = testDirectory("oc-image-collect-");
     const r = call(["collect", "--directory", root, "--source", "a".repeat(40)], {
       ...process.env,
       IMAGE_BUILD_RESULT: "success",
@@ -369,8 +361,7 @@ describe("complete image matrix evidence", () => {
 
 describe("matrix artifact readback", () => {
   it("requires all four roles from the same exact source/run/attempt", () => {
-    const root = mkdtempSync(join(tmpdir(), "oc-images-matrix-"));
-    owned.push(root);
+    const root = testDirectory("oc-images-matrix-");
     for (const image of ["ingest", "contributions-api", "federation", "openlr-resolver"]) {
       const f = reports(image);
       const r = verify(f.root, image);
@@ -395,8 +386,7 @@ describe("matrix artifact readback", () => {
     expect(call(args, workflowEnv).status).toBe(1);
   });
   it("fails a real build subprocess and preserves source/index while leaving no green marker", () => {
-    const root = mkdtempSync(join(tmpdir(), "oc-images-build-failure-"));
-    owned.push(root);
+    const root = testDirectory("oc-images-build-failure-");
     const bin = join(root, "bin");
     const output = join(root, "output");
     mkdirSync(bin);
@@ -453,8 +443,7 @@ print(json.dumps(m.inspect_archive(Path(sys.argv[2]))))`;
     expect(digest(readFileSync(a.archive)).slice(7)).toBe(originalHash);
   });
   it("archives raw Git bytes/modes despite replacement objects without changing source or index", () => {
-    const root = mkdtempSync(join(tmpdir(), "oc-image-git-source-"));
-    owned.push(root);
+    const root = testDirectory("oc-image-git-source-");
     const repo = join(root, "repo");
     const work = join(root, "work");
     mkdirSync(repo);
@@ -468,26 +457,9 @@ print(json.dumps(m.inspect_archive(Path(sys.argv[2]))))`;
     const name = "- ü\nfixture";
     put(join(repo, name), "original\n");
     chmodSync(join(repo, name), 0o755);
-    const commit = () => {
-      git(["add", "."]);
-      git([
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=fixture@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "-c",
-        "core.hooksPath=/dev/null",
-        "commit",
-        "-qm",
-        "fixture",
-      ]);
-      return git(["rev-parse", "HEAD"]);
-    };
-    const a = commit();
+    const a = commit(repo);
     put(join(repo, name), "replacement\n");
-    const b = commit();
+    const b = commit(repo);
     git(["checkout", "-q", a]);
     git(["replace", a, b]);
     const index = readFileSync(join(repo, ".git/index"));

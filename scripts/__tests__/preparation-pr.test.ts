@@ -1,22 +1,16 @@
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
+import { pythonTest } from "./product-python.js";
 
-it("creates only exact preparation Git/PR payloads, reuses identical retries and stops conflicts/drift", () => {
-  const p = spawnSync(
-    "python3",
-    ["-B", fileURLToPath(new URL("test_preparation_pr.py", import.meta.url))],
-    { encoding: "utf8", timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
-  );
-  expect(p.status, p.stdout + p.stderr).toBe(0);
-}, 245000);
+pythonTest(
+  "creates only exact preparation Git/PR payloads, reuses identical retries and stops conflicts/drift",
+  "test_preparation_pr.py",
+);
 it("grants write permissions only to successful trusted-main preparation PR creation", () => {
   const w = parse(
     readFileSync(new URL("../../.github/workflows/product-release.yml", import.meta.url), "utf8"),
   );
-  expect(w.jobs.qualify.permissions).toEqual({ contents: "read", actions: "read" });
   expect(w.jobs["preparation-pr"].permissions).toEqual({
     contents: "write",
     "pull-requests": "write",

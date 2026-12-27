@@ -95,7 +95,6 @@ describe("discovery command and report", () => {
     );
     const text = markdown(report);
     expect(text).not.toContain("<img");
-    expect(text).not.toContain("custom=secret");
     expect(text).not.toContain("u:p");
     expect(text).toContain("needs_review");
     expect(text).not.toContain("custom=");

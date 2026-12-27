@@ -97,15 +97,10 @@ describe("gen-credentials-lib", () => {
   });
 
   it("lists a disabled feed's credential, so access can be obtained before the feed is enabled", () => {
-    const waiting = feed({
-      subdivision: "ny",
-      operator: "511",
-      name: "511NY (New York)",
-      license: "LicenseRef-511NY-DAA",
-      credentials: ny.credentials!,
-      auth: { kind: "query-key", param: "key", credential: "api_key" },
+    const waiting: CatalogFeed = {
+      ...ny,
       disabled: { reason: "access is granted on request", since: "2026-10-08" },
-    });
+    };
     const catalog: CredentialCatalog = { feeds: [], disabled: [waiting], credentials: shared };
     expect(configSchemaPropertiesFor(catalog)["US_NY_511_EVENTS_API_KEY"]).toMatchObject({
       "x-openmapx-setup": { url: "https://511ny.org/my511/register" },

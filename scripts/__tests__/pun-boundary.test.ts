@@ -32,10 +32,7 @@ it("normal checker excludes an enabled PUN entry with default runtime settings",
   const dir = mkdtempSync(path.join(tmpdir(), "pun-check-"));
   try {
     mkdirSync(path.join(dir, "charging"));
-    const source = readFileSync("feeds/charging/it.jsonc", "utf8").replace(
-      /"disabled": \{[^}]+\},/s,
-      "",
-    );
+    const source = readFileSync("feeds/charging/it.jsonc", "utf8");
     writeFileSync(path.join(dir, "charging/it.jsonc"), source);
     const fetch = vi.fn(async () => {
       throw Error("must not call provider");

@@ -1,25 +1,20 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   DOC,
   renderModelArtifacts,
   SCHEMA_DIR,
   staleModelArtifacts,
 } from "../gen-model-artifacts.ts";
+import { testDirectory } from "./test-directory.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const owned: string[] = [];
-afterEach(() => {
-  for (const root of owned.splice(0)) rmSync(root, { recursive: true, force: true });
-});
 
 async function snapshot() {
-  const root = mkdtempSync(join(tmpdir(), "model-artifacts-"));
-  owned.push(root);
+  const root = testDirectory("model-artifacts-");
   for (const path of [DOC, ".prettierrc.json"]) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), readFileSync(join(ROOT, path)));

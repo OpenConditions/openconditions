@@ -1,16 +1,16 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import {
   archiveIndex,
   builtArchive,
   integrationArtifactUrl,
   releaseDownloadBase,
 } from "../write-archive-index.mjs";
+import { testDirectory } from "./test-directory.js";
 
 const script = fileURLToPath(new URL("../write-archive-index.mjs", import.meta.url));
 const source = "a".repeat(40);
@@ -19,13 +19,8 @@ const files = {
   "crowd-reports.tar.gz": "crowd-reports archive bytes",
   "openmapx-acceptance.mjs": "// acceptance program",
 };
-const owned: string[] = [];
-afterEach(() => {
-  for (const p of owned.splice(0)) rmSync(p, { recursive: true, force: true });
-});
 function built() {
-  const dir = mkdtempSync(join(tmpdir(), "oc-archive-index-"));
-  owned.push(dir);
+  const dir = testDirectory("oc-archive-index-");
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
   return dir;
 }

@@ -116,21 +116,22 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
 
+def successful_runtime(role, identity, source, directory, **kwargs):
+    R.Q.write_json(
+        directory / "runtime.json",
+        {
+            "passed": True,
+            "checks": {"backupRestoreRecovery": {"outcome": "passed"}},
+        },
+    )
+
+
 class NativeTests(T.ProductTests):
     def test_rehearsal_native_fences(self):
         q = self.qualify()
         output = self.root / "rehearsal"
 
-        def runtime(role, identity, source, directory, **kwargs):
-            R.Q.write_json(
-                directory / "runtime.json",
-                {
-                    "passed": True,
-                    "checks": {"backupRestoreRecovery": {"outcome": "passed"}},
-                },
-            )
-
-        with patch.object(R.Q, "runtime_smoke", runtime):
+        with patch.object(R.Q, "runtime_smoke", successful_runtime):
             result = R.run(self.api, self.repo, q, output, clock=lambda: T.F.NOW)
         self.assertEqual(set(result["services"]), {"ingest", "contributions-api"})
         self.assertFalse(result["releaseAuthority"])
@@ -159,17 +160,8 @@ class NativeTests(T.ProductTests):
                 raise ValueError("source authority changed")
             return original(*args, **kwargs)
 
-        def runtime(role, identity, source, directory, **kwargs):
-            R.Q.write_json(
-                directory / "runtime.json",
-                {
-                    "passed": True,
-                    "checks": {"backupRestoreRecovery": {"outcome": "passed"}},
-                },
-            )
-
         with (
-            patch.object(R.Q, "runtime_smoke", runtime),
+            patch.object(R.Q, "runtime_smoke", successful_runtime),
             patch.object(R.P, "final_fences", fence),
             self.assertRaisesRegex(ValueError, "source authority changed"),
         ):

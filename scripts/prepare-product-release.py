@@ -168,9 +168,7 @@ def prepare(
 
 
 def main():
-    source = P.context(
-        os.environ
-    )  # Same trusted main/manual read-only context; no active prepare job yet.
+    source = P.context(os.environ)
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ["image-source", "version"]:
         parser.add_argument("--" + name, required=True)

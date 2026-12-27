@@ -679,7 +679,6 @@ class CandidateTests(unittest.TestCase):
     def test_unsafe_archive_and_forged_receipt(self):
         artifact = self.artifacts[0]
         role = next(iter(Q.IMAGES))
-        original = self.zips[artifact["id"]]
         for extra in [
             {"../escape": b"bad"},
             {"untrusted-script.py": b"bad"},
@@ -691,7 +690,6 @@ class CandidateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "artifact|receipt"):
                 self.assemble()
         self.assertFalse((self.root / "escape").exists())
-        self.zips[artifact["id"]] = original
 
     def test_expiry_during_download_cannot_renew_authority(self):
         moment = [NOW]

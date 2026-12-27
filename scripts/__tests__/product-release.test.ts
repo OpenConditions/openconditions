@@ -4,12 +4,6 @@ import { expect, it } from "vitest";
 import { put } from "./docker-context-fixtures.js";
 import { setupRelease } from "./product-release-fixtures.js";
 
-it("validates exact metadata while explicitly declining context/producer authority", () => {
-  const f = setupRelease(),
-    r = f.check();
-  expect(r.status, r.stderr).toBe(0);
-  expect(JSON.parse(r.stdout).contexts).toBe("NOT_CHECKED");
-});
 it.each([
   "container/environment",
   "configSchema",
@@ -118,11 +112,12 @@ function editCandidate(f: Release, edit: (c: Candidate) => void) {
   put(f.repo, `docs/release-notes/${f.version}.json`, JSON.stringify(c));
   put(f.repo, ".git/producer.json", JSON.stringify(c));
 }
-it("accepts a prepared extension whose integrations point at the archives commit A built", () => {
+it("matches prepared metadata to commit A's archives and leaves Docker contexts unchecked", () => {
   const f = setupRelease(),
     r = f.check();
   expect(r.status, r.stderr).toBe(0);
-  const { candidate } = JSON.parse(r.stdout);
+  const { candidate, contexts } = JSON.parse(r.stdout);
+  expect(contexts).toBe("NOT_CHECKED");
   expect(candidate.integrations).toEqual(f.candidate.integrations);
   expect(candidate.acceptance).toEqual(f.candidate.acceptance);
 });

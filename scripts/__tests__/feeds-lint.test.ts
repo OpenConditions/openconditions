@@ -1,14 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { lintFeeds } from "../feeds-lint.js";
 import { FEEDS_DIR } from "../lib/catalog-paths.js";
-
-const dirs: string[] = [];
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
+import { testDirectory } from "./test-directory.js";
 
 describe("feeds:lint", () => {
   it("finds no error in the repo catalogue", () => {
@@ -16,8 +11,7 @@ describe("feeds:lint", () => {
   });
 
   it("reports a syntax error and a lint error as errors", () => {
-    const dir = mkdtempSync(join(tmpdir(), "feeds-lint-"));
-    dirs.push(dir);
+    const dir = testDirectory("feeds-lint-");
     mkdirSync(join(dir, "roads"));
     writeFileSync(join(dir, "rights-pending-review.json"), '{ "feeds": [] }');
     writeFileSync(join(dir, "roads", "nl.jsonc"), '{ "feeds": [ }');
@@ -32,8 +26,7 @@ describe("feeds:lint", () => {
   it.each([{ feeds: ["b", "a"] }, { feeds: ["a", "a"] }])(
     "refuses unsorted or repeated pending-review ids in %j",
     (list) => {
-      const dir = mkdtempSync(join(tmpdir(), "feeds-lint-"));
-      dirs.push(dir);
+      const dir = testDirectory("feeds-lint-");
       writeFileSync(join(dir, "rights-pending-review.json"), JSON.stringify(list));
       expect(lintFeeds(dir).errors).toEqual([
         "feeds/rights-pending-review.json: feeds must be sorted and unique",

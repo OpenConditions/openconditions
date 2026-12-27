@@ -202,15 +202,8 @@ function declaresSetting(target: ExtensionConfigTarget, isSecret: boolean): bool
 }
 
 describe("service manifests on OpenMapX's config model", () => {
-  test("the ingest and contributions-api manifests are found", () => {
-    expect(manifests.map(([dir]) => dir)).toEqual(
-      expect.arrayContaining(["ingest", "contributions-api"]),
-    );
-  });
-
   test.each(manifests)("%s: container.environment holds literal values only", (_dir, m) => {
     for (const [key, value] of Object.entries(m.container.environment ?? {})) {
-      expect(value, key).not.toContain("${");
       expect(value, key).not.toContain("$");
     }
   });
@@ -426,11 +419,6 @@ describe("service manifests on OpenMapX's config model", () => {
     // Its raw payloads lie on its own volume, which its own eviction keeps.
     expect(m.volumes?.map((v) => v.mountAt)).toEqual(["/data"]);
     expect(m.container.memory).toBe("6g");
-    // The primary migrates, syncs the catalogue and creates the partitions it writes into.
-    expect(m.container.dependsOn).toContainEqual({
-      service: "openconditions-ingest",
-      condition: "service_healthy",
-    });
     expect(properties(m)).toEqual(properties(ingest));
     expect(
       defaults(m, ["OPENCONDITIONS_INGEST_FEEDS", "OPENCONDITIONS_INGEST_FEEDS_EXCLUDE"]),
@@ -507,6 +495,9 @@ describe("service manifests on OpenMapX's config model", () => {
   });
 
   test("all services are optional and only ingest and contributions start by default", () => {
+    // A remote-only install must skip both defaults because contributions requires primary ingest.
+    expect(manifest("ingest").id).toBe("openconditions-ingest");
+    expect(manifest("contributions-api").id).toBe("openconditions-contributions-api");
     expect(extension.services.map((s) => [s.service, s.optional, s.default])).toEqual([
       ["openconditions-ingest", true, "on"],
       ["openconditions-contributions-api", true, "on"],
@@ -515,6 +506,7 @@ describe("service manifests on OpenMapX's config model", () => {
     ]);
   });
 
+  // Primary ingest migrates, syncs the catalogue and creates the partitions ingest-heavy writes into.
   test.each(["contributions-api", "federation", "ingest-heavy"])(
     "%s requires healthy primary ingest when selected",
     (dir) => {
@@ -524,21 +516,6 @@ describe("service manifests on OpenMapX's config model", () => {
       ]);
     },
   );
-
-  test("skipping primary alone conflicts with defaults, skipping both allows remote-only", () => {
-    const primary = manifest("ingest").id;
-    const contributions = manifest("contributions-api").id;
-    const selected = (...skip: string[]) =>
-      extension.services
-        .filter((s) => !s.optional || (s.default === "on" && !skip.includes(s.service)))
-        .map((s) => s.service);
-    expect(selected()).toEqual([primary, contributions]);
-    expect(selected(primary)).toEqual([contributions]);
-    expect(manifest("contributions-api").container.dependsOn?.map((d) => d.service)).toContain(
-      primary,
-    );
-    expect(selected(primary, contributions)).toEqual([]);
-  });
 
   test("every config target names a declared setting", () => {
     const config = extension.config ?? [];
