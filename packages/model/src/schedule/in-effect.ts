@@ -4,10 +4,15 @@ import { localDateInZone, zonedWallClockToInstant } from "./wall-clock.js";
 
 const ICAL_DAY = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"] as const;
 
-function parseHhMm(s: string | undefined): number | null {
+/** Local HH:mm prefix in minutes. A published end may use 24:00 for midnight. */
+export function parseHhMm(s: string | undefined): number | null {
   if (!s) return null;
   const m = s.match(/^(\d{1,2}):(\d{2})/);
-  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  if (!m) return null;
+  const hour = Number(m[1]);
+  const minute = Number(m[2]);
+  if (hour > 24 || minute > 59 || (hour === 24 && minute !== 0)) return null;
+  return hour * 60 + minute;
 }
 
 const DAY_MS = 86_400_000;

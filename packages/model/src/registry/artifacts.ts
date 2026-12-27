@@ -338,53 +338,34 @@ export function registryMarkdown(registry: Registry): string {
   for (const c of registry.changeKinds()) {
     out.push(`| \`${c.code}\` | ${c.classes.join(", ")} | ${cell(c.description)} |`);
   }
-  const crosswalkRows: string[] = [];
-  for (const k of registry.kinds("situation")) {
-    const rows: [string, Mappings | undefined][] = [
-      [k.code, k.mappings],
-      ...Object.entries(k.typeMappings ?? {}).map(
-        ([key, m]) => [`${k.code}.${key}`, m] as [string, Mappings],
-      ),
-    ];
-    for (const [code, mappings] of rows) {
-      for (const [target, codes] of Object.entries(mappings ?? {})) {
-        crosswalkRows.push(`| \`${code}\` | ${target} | ${codes.map(cell).join(", ")} |`);
+  for (const [cls, title] of [
+    ["situation", "Situation"],
+    ["feature", "Feature"],
+  ] as const) {
+    const crosswalkRows: string[] = [];
+    for (const k of registry.kinds(cls)) {
+      const rows: [string, Mappings | undefined][] = [
+        [k.code, k.mappings],
+        ...Object.entries(k.typeMappings ?? {}).map(
+          ([key, m]) => [`${k.code}.${key}`, m] as [string, Mappings],
+        ),
+      ];
+      for (const [code, mappings] of rows) {
+        for (const [target, codes] of Object.entries(mappings ?? {})) {
+          crosswalkRows.push(`| \`${code}\` | ${target} | ${codes.map(cell).join(", ")} |`);
+        }
       }
     }
-  }
-  if (crosswalkRows.length > 0) {
-    out.push(
-      "",
-      "### Situation crosswalks",
-      "",
-      "| classification | target | codes |",
-      "|---|---|---|",
-      ...crosswalkRows,
-    );
-  }
-  const featureRows: string[] = [];
-  for (const k of registry.kinds("feature")) {
-    const rows: [string, Mappings | undefined][] = [
-      [k.code, k.mappings],
-      ...Object.entries(k.typeMappings ?? {}).map(
-        ([key, m]) => [`${k.code}.${key}`, m] as [string, Mappings],
-      ),
-    ];
-    for (const [code, mappings] of rows) {
-      for (const [target, codes] of Object.entries(mappings ?? {})) {
-        featureRows.push(`| \`${code}\` | ${target} | ${codes.map(cell).join(", ")} |`);
-      }
+    if (crosswalkRows.length > 0) {
+      out.push(
+        "",
+        `### ${title} crosswalks`,
+        "",
+        "| classification | target | codes |",
+        "|---|---|---|",
+        ...crosswalkRows,
+      );
     }
-  }
-  if (featureRows.length > 0) {
-    out.push(
-      "",
-      "### Feature crosswalks",
-      "",
-      "| classification | target | codes |",
-      "|---|---|---|",
-      ...featureRows,
-    );
   }
   const propertyRows: string[] = [];
   for (const p of registry.properties()) {

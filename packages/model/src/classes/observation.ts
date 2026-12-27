@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LOS } from "../kernel/effect.js";
 import type { Kernel } from "../kernel/effect-type.js";
 import { jcs, parseRecordId, sha256Hex } from "../kernel/identity.js";
 import { checkRecordBase, recordBaseShape, type Stage } from "../kernel/record-base.js";
@@ -200,9 +201,7 @@ export function observationSchema(
           freeFlow: Quantity.optional(),
           source: z.enum(BASELINE_SOURCES),
           ratio: z.number().nonnegative().optional(),
-          los: z
-            .enum(["free_flow", "slow", "heavy", "queuing", "stationary", "blocked", "unknown"])
-            .optional(),
+          los: z.enum(LOS).optional(),
         })
         .optional(),
       /** Derived on observation_latest: when a categorical result last changed. */

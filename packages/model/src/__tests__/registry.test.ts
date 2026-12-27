@@ -14,6 +14,8 @@ import {
   closure,
   draftBase,
   incidentDraft,
+  losDraft,
+  priceDraft,
   registry,
   stored,
   testModule,
@@ -26,6 +28,31 @@ const issuePaths = (r: { ok: boolean; issues?: { path: (string | number)[] }[] }
   r.ok ? [] : r.issues!.map((i) => i.path.join("."));
 
 describe("buildRegistry", () => {
+  const imageEntries = (retention: Retention) => [
+    defineDomain({ code: "roads", description: "x" }),
+    defineProperty({
+      code: "x.image",
+      domain: "roads",
+      version: "1.0",
+      description: "x",
+      result: { type: "text" },
+      subjects: [{ kind: "location" }],
+      retention,
+    }),
+  ];
+
+  const transientPower = (retention: Retention) =>
+    defineProperty({
+      code: "x.power",
+      domain: "hazards",
+      version: "1.0",
+      description: "x",
+      result: { type: "quantity", unit: "MW" },
+      subjects: [{ kind: "location" }],
+      transient: true,
+      retention,
+    });
+
   it("merges vocabulary extensions and records who contributed each value", () => {
     const formats = registry.vocabulary("source_format")!;
     expect(formats.values).toEqual([
@@ -202,34 +229,12 @@ describe("buildRegistry", () => {
     ],
     [
       "a latest-only property with history",
-      [
-        defineDomain({ code: "roads", description: "x" }),
-        defineProperty({
-          code: "x.image",
-          domain: "roads",
-          version: "1.0",
-          description: "x",
-          result: { type: "text" },
-          subjects: [{ kind: "location" }],
-          retention: { latestOnly: true, rawDays: 1 },
-        }),
-      ],
+      imageEntries({ latestOnly: true, rawDays: 1 }),
       /latest-only property keeps no history/,
     ],
     [
       "a component-history rule on a latest-only property",
-      [
-        defineDomain({ code: "roads", description: "x" }),
-        defineProperty({
-          code: "x.image",
-          domain: "roads",
-          version: "1.0",
-          description: "x",
-          result: { type: "text" },
-          subjects: [{ kind: "location" }],
-          retention: { latestOnly: true, componentHistory: false },
-        }),
-      ],
+      imageEntries({ latestOnly: true, componentHistory: false }),
       /latest-only property keeps no history/,
     ],
   ])("rejects %s", (_label, entries, message) => {
@@ -242,16 +247,7 @@ describe("buildRegistry", () => {
   ])("rejects a %s transient property", (_label, retention) => {
     const entries = [
       defineDomain({ code: "hazards", description: "x" }),
-      defineProperty({
-        code: "x.power",
-        domain: "hazards",
-        version: "1.0",
-        description: "x",
-        result: { type: "quantity", unit: "MW" },
-        subjects: [{ kind: "location" }],
-        transient: true,
-        retention,
-      }),
+      transientPower(retention),
     ];
     expect(() => buildRegistry([kernelModule, { name: "bad", entries }])).toThrow(
       /transient property/,
@@ -274,16 +270,7 @@ describe("buildRegistry", () => {
             subjects: [{ kind: "location" }],
             retention: { changeOnly: true, latestOnly: true },
           }),
-          defineProperty({
-            code: "x.power",
-            domain: "hazards",
-            version: "1.0",
-            description: "x",
-            result: { type: "quantity", unit: "MW" },
-            subjects: [{ kind: "location" }],
-            transient: true,
-            retention: { latestOnly: true },
-          }),
+          transientPower({ latestOnly: true }),
         ],
       },
     ]);
@@ -318,16 +305,7 @@ describe("buildRegistry", () => {
         name: "transient",
         entries: [
           defineDomain({ code: "hazards", description: "x" }),
-          defineProperty({
-            code: "x.power",
-            domain: "hazards",
-            version: "1.0",
-            description: "x",
-            result: { type: "quantity", unit: "MW" },
-            subjects: [{ kind: "location" }],
-            transient: true,
-            retention: { rawDays: 7 },
-          }),
+          transientPower({ rawDays: 7 }),
         ],
       },
     ]);
@@ -343,6 +321,35 @@ describe("buildRegistry", () => {
       "weather_sensing",
       "operated_site",
     ]);
+  });
+
+  it("builds each details shape once and checks identity fields before adding the envelope", () => {
+    let calls = 0;
+    const build = (field: string) =>
+      buildRegistry([
+        kernelModule,
+        {
+          name: "readers",
+          entries: [
+            defineKind({
+              class: "component",
+              code: "reader",
+              version: "1.0",
+              description: "reader",
+              details: () => {
+                calls++;
+                return { serial: z.string() };
+              },
+              identity: { fields: [field] },
+            }),
+          ],
+        },
+      ]);
+    expect(build("serial").detailsSchema("component", "reader")).toBeDefined();
+    expect(calls).toBe(1);
+    expect(() => build("kind")).toThrow(
+      'kind component:reader: identity field "kind" is not a detail',
+    );
   });
 
   it("rejects a duplicate module name", () => {
@@ -500,16 +507,7 @@ describe("validate", () => {
   });
 
   it("closes category results over the vocabulary and structured results over their schema", () => {
-    const los = withObservationId({
-      ...draftBase("observation", "S-1:los"),
-      class: "observation",
-      kind: "observation",
-      property: "traffic.los",
-      subject: { kind: "feature", featureId: "oc:feature:de-ndw:SITE-1" },
-      result: { type: "category", value: "queuing", vocabulary: "los" },
-      phenomenonTime: { instant: "2026-09-18T09:59:00Z" },
-      aggregation: "instantaneous",
-    });
+    const los = losDraft("queuing");
     expect(registry.validateDraft(los)).toMatchObject({ ok: true });
     expect(
       registry.validateDraft({ ...los, result: { ...los.result, value: "jammed" } }),
@@ -526,17 +524,7 @@ describe("validate", () => {
   });
 
   it("requires an identifiable location for location-subject observations", () => {
-    const price = withObservationId({
-      ...draftBase("observation", "PADD1:e5"),
-      class: "observation",
-      kind: "observation",
-      property: "fuel.price",
-      subject: { kind: "location" },
-      qualifiers: { product: "e5" },
-      result: { type: "money", amount: "1.799", currency: "EUR", per: "L" },
-      phenomenonTime: { instant: "2026-09-18T09:00:00Z" },
-      aggregation: "mean",
-    });
+    const price = priceDraft();
     expect(registry.validateDraft(price)).toMatchObject({ ok: true });
     const { qualifiers: _q, ...unqualified } = price;
     expect(issuePaths(registry.validateDraft(unqualified))).toContain("qualifiers");

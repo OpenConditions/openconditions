@@ -16,6 +16,7 @@ import {
   OCPI_DAYS,
   OCPI_EVSE_STATUSES,
   OCPI_FACILITIES,
+  OCPI_FACILITIES_OUT,
   OCPI_IMAGE_CATEGORIES,
   OCPI_PARKING_TYPES,
   OCPI_TARIFF_DIMENSIONS,
@@ -88,6 +89,19 @@ describe("charging crosswalk coverage", () => {
     expect(unmapped(values, table, prefix)).toEqual([]);
   });
 
+  it("round-trips every OCPI facility through one distinct amenity", () => {
+    const amenities = Object.values(OCPI_FACILITIES);
+    expect(new Set(amenities).size).toBe(OCPI_2_2_1.facilities.length);
+    expect(Object.keys(OCPI_FACILITIES_OUT)).toHaveLength(amenities.length);
+    for (const code of OCPI_2_2_1.facilities) {
+      const amenity = OCPI_FACILITIES[code];
+      expect(amenity, code).toBeTypeOf("string");
+      expect(OCPI_FACILITIES_OUT[amenity!], code).toBe(code);
+    }
+    expect(OCPI_FACILITIES_OUT.parking).toBe("PARKING_LOT");
+    expect(OCPI_FACILITIES_OUT.petrol_station).toBe("FUEL_STATION");
+  });
+
   it("carries every OCPI connector standard as itself", () => {
     expect(registry.crosswalk.value("connector_standard", "ocpi", "IEC_62196_T2")).toBe(
       "IEC_62196_T2",
@@ -158,11 +172,8 @@ describe("charging site linking", () => {
 });
 
 describe("charging details", () => {
-  const detailsOf = (cls: "component" | "feature", code: string) =>
-    registry.detailsSchema(cls, code)!;
-
   it("a connector needs only a standard; AC/DC alone is a current, not a power type", () => {
-    const schema = detailsOf("component", "connector");
+    const schema = registry.detailsSchema("component", "connector")!;
     expect(
       schema.safeParse({ kind: "connector", v: 1, standard: "UNKNOWN", current: "ac" }).success,
     ).toBe(true);
@@ -172,13 +183,13 @@ describe("charging details", () => {
   });
 
   it("an EVSE may stand for several identical charge points", () => {
-    const schema = detailsOf("component", "evse");
+    const schema = registry.detailsSchema("component", "evse")!;
     expect(schema.safeParse({ kind: "evse", v: 1, quantity: 4 }).success).toBe(true);
     expect(schema.safeParse({ kind: "evse", v: 1, quantity: 1 }).success).toBe(false);
   });
 
   it("a site takes a website, verbatim tariff and opening-hours text and a brand", () => {
-    const schema = detailsOf("feature", "charging_site");
+    const schema = registry.detailsSchema("feature", "charging_site")!;
     const good = {
       kind: "charging_site",
       v: 1,

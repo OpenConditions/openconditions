@@ -46,6 +46,13 @@ export type Landing =
   | { ok: true; draft: Record<string, unknown>; expiresAt: string }
   | { ok: false; issues: ValidationIssue[] };
 
+function reportedAtIssue(
+  code: "reported_in_future" | "reported_too_long_ago" | "expired_on_arrival",
+  message: string,
+): Landing {
+  return { ok: false, issues: [{ path: ["reportedAt"], code, message }] };
+}
+
 /** How far a reporter's clock may run ahead of the server's. */
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 /**
@@ -265,42 +272,20 @@ export function landClaim(
   const reportedMs = Date.parse(claim.reportedAt);
   const nowMs = Date.parse(ctx.now);
   if (reportedMs > nowMs + MAX_CLOCK_SKEW_MS) {
-    return {
-      ok: false,
-      issues: [
-        {
-          path: ["reportedAt"],
-          code: "reported_in_future",
-          message: "reported ahead of the server clock",
-        },
-      ],
-    };
+    return reportedAtIssue("reported_in_future", "reported ahead of the server clock");
   }
   if (nowMs - reportedMs > MAX_REPORT_AGE_MS) {
-    return {
-      ok: false,
-      issues: [
-        {
-          path: ["reportedAt"],
-          code: "reported_too_long_ago",
-          message:
-            "a report uploaded more than a day after it was made is no longer an observation",
-        },
-      ],
-    };
+    return reportedAtIssue(
+      "reported_too_long_ago",
+      "a report uploaded more than a day after it was made is no longer an observation",
+    );
   }
   const expiresAt = addSeconds(claim.reportedAt, rules.ttlSec);
   if (Date.parse(expiresAt) <= nowMs) {
-    return {
-      ok: false,
-      issues: [
-        {
-          path: ["reportedAt"],
-          code: "expired_on_arrival",
-          message: "the report's lifetime had ended before it arrived",
-        },
-      ],
-    };
+    return reportedAtIssue(
+      "expired_on_arrival",
+      "the report's lifetime had ended before it arrived",
+    );
   }
   let built: { draft: Record<string, unknown> } | { issue: ValidationIssue };
   if (claim.claimClass === "situation") {

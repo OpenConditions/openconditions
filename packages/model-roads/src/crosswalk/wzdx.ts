@@ -1,3 +1,5 @@
+import { WZDX } from "../vocabularies/wzdx.js";
+
 /**
  * WZDx 4.x road events → roads classification. Keys are `<event_type>`,
  * `work-zone:<WorkTypeName>` or `restriction:<RestrictionType>`. A `detour`
@@ -35,21 +37,12 @@ export const WZDX_SITUATIONS: Readonly<Record<string, string | null>> = {
   "restriction:no-passing": "restriction.access.no_overtaking",
 };
 
+function wzdxSpellings(values: readonly string[]): Readonly<Record<string, string>> {
+  return Object.fromEntries(values.map((value) => [value, value.replaceAll("-", "_")]));
+}
+
 /** WZDx `vehicle_impact` → the kernel `lane_restriction.vehicleImpact` (WZDx snake_cased). */
-export const WZDX_VEHICLE_IMPACTS: Readonly<Record<string, string>> = {
-  "all-lanes-closed": "all_lanes_closed",
-  "some-lanes-closed": "some_lanes_closed",
-  "all-lanes-open": "all_lanes_open",
-  "alternating-one-way": "alternating_one_way",
-  "some-lanes-closed-merge-left": "some_lanes_closed_merge_left",
-  "some-lanes-closed-merge-right": "some_lanes_closed_merge_right",
-  "all-lanes-open-shift-left": "all_lanes_open_shift_left",
-  "all-lanes-open-shift-right": "all_lanes_open_shift_right",
-  "some-lanes-closed-split": "some_lanes_closed_split",
-  flagging: "flagging",
-  "temporary-traffic-signal": "temporary_traffic_signal",
-  unknown: "unknown",
-};
+export const WZDX_VEHICLE_IMPACTS = wzdxSpellings(WZDX.vehicleImpact);
 
 /** WZDx lane `status` → the kernel lane status of a `lane_restriction` lane. */
 export const WZDX_LANE_STATUSES: Readonly<Record<string, string>> = {
@@ -135,17 +128,7 @@ export const WZDX_UNITS: Readonly<Record<string, readonly ["m" | "kg", number]>>
 };
 
 /** A WZDx `WorkerPresenceMethod` → the roadworks details' `workerPresenceMethod`. */
-export const WZDX_WORKER_PRESENCE_METHODS: Readonly<Record<string, string>> = {
-  "camera-monitoring": "camera_monitoring",
-  "arrow-board-present": "arrow_board_present",
-  "cones-present": "cones_present",
-  "maintenance-vehicle-present": "maintenance_vehicle_present",
-  "wearables-present": "wearables_present",
-  "mobile-device-present": "mobile_device_present",
-  "check-in-app": "check_in_app",
-  "check-in-verbal": "check_in_verbal",
-  scheduled: "scheduled",
-};
+export const WZDX_WORKER_PRESENCE_METHODS = wzdxSpellings(WZDX.workerPresenceMethod);
 
 /** A WZDx `WorkerPresenceDefinition` → the roadworks details' `workerPresenceDefinition`. */
 export const WZDX_WORKER_PRESENCE_DEFINITIONS: Readonly<Record<string, string>> = {

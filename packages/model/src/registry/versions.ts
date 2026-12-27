@@ -163,16 +163,15 @@ export function admitRecord(
     return { admitted: false, skipped: `the peer does not run ${key}@${mine.major}` };
   }
   const phased = cls === "situation" && registry.kind(cls, code)?.nestedEffects !== undefined;
+  let newer = false;
   for (const k of schemasOf(rec, key, phased)) {
     const [l, p] = [local.get(k), peer.get(k)];
-    if (l !== undefined && p !== undefined && p.major !== l.major) {
+    if (l === undefined || p === undefined) continue;
+    if (p.major !== l.major) {
       return { admitted: false, skipped: `the peer does not run ${k}@${l.major}` };
     }
+    if (p.minor > l.minor) newer = true;
   }
-  const newer = schemasOf(rec, key, phased).some((k) => {
-    const [l, p] = [local.get(k), peer.get(k)];
-    return l !== undefined && p !== undefined && p.major === l.major && p.minor > l.minor;
-  });
   const schema = registry.recordSchema(cls, code, "stored") as z.ZodType;
   let candidate: unknown = rec;
   const stripped: string[] = [];

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { contentHash, contentHasher } from "../content-hash.js";
 import { observationSealer, sealRecord } from "../registry/seal.js";
-import { draftBase, registry, withObservationId } from "./fixtures.js";
+import { draftBase, losDraft, priceDraft, registry, withObservationId } from "./fixtures.js";
 
 type Rec = Record<string, unknown>;
 
@@ -28,32 +28,6 @@ function speed(local: string, over: Rec = {}, provenance: Rec = {}): Rec {
     ...over,
   }) as Rec;
 }
-
-const los = (value: string) =>
-  withObservationId({
-    ...draftBase("observation", "S-1:los"),
-    class: "observation",
-    kind: "observation",
-    property: "traffic.los",
-    subject: { kind: "feature", featureId: "oc:feature:de-ndw:SITE-1" },
-    result: { type: "category", value, vocabulary: "los" },
-    phenomenonTime: { instant: "2026-09-18T09:59:00Z" },
-    aggregation: "instantaneous",
-  }) as Rec;
-
-const price = (over: Rec = {}) =>
-  withObservationId({
-    ...draftBase("observation", "PADD1:e5"),
-    class: "observation",
-    kind: "observation",
-    property: "fuel.price",
-    subject: { kind: "location" },
-    qualifiers: { product: "e5" },
-    result: { type: "money", amount: "1.799", currency: "EUR", per: "L" },
-    phenomenonTime: { instant: "2026-09-18T09:00:00Z" },
-    aggregation: "mean",
-    ...over,
-  }) as Rec;
 
 /**
  * Drafts of every outcome the draft validator has: valid ones, in parser key
@@ -101,8 +75,8 @@ function cases(): [string, unknown][] {
       "a speed with upstream publishers",
       speed("S-10", {}, { upstream: [{ publisher: "Upstream", recordId: "u1" }] }),
     ],
-    ["a level of service", los("queuing")],
-    ["a price about a location", price()],
+    ["a level of service", losDraft("queuing")],
+    ["a price about a location", priceDraft()],
     ["an unknown result", speed("S-11", { result: { type: "unknown" } })],
     ["not an object", null],
     ["an array", [speed("S-12")]],
@@ -155,7 +129,7 @@ function cases(): [string, unknown][] {
       "a result in another unit",
       speed("S-38", { result: { type: "quantity", value: 24, unit: "m/s" } }),
     ],
-    ["a category outside its vocabulary", los("jammed")],
+    ["a category outside its vocabulary", losDraft("jammed")],
     ["a subject the property does not take", speed("S-39", { subject: { kind: "location" } })],
     ["qualifiers the property does not declare", speed("S-40", { qualifiers: { lane: 1 } })],
     ["an id that does not name its point", { ...speed("S-41"), id: "oc:observation:de-ndw:other" }],
@@ -173,7 +147,7 @@ function cases(): [string, unknown][] {
     [
       "a location subject without a key",
       {
-        ...price(),
+        ...priceDraft(),
         location: { geometry: null, extent: "none", geometryOrigin: "none", fuzziness: "exact" },
       },
     ],

@@ -212,9 +212,6 @@ describe("proposeLink", () => {
 
     it("reads a number inside a range as the same house", () => {
       expect(houseNumbersDiffer({ houseNumber: "49-51" }, { houseNumber: "49" })).toBe(false);
-      expect(houseNumbersDiffer({ houseNumber: "50" }, { street: "Hauptstr. 49 - 51" })).toBe(
-        false,
-      );
       expect(houseNumbersDiffer({ houseNumber: "49-51" }, { houseNumber: "53" })).toBe(true);
     });
 

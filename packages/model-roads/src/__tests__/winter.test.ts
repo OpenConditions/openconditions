@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { feature, m, observation, ok, registry } from "./network-drafts.js";
+import { expectValid, feature, m, observation, registry } from "./network-drafts.js";
 
 describe("passes and chain controls", () => {
   const pass = feature("mountain_pass", "79210537", {
@@ -11,7 +11,7 @@ describe("passes and chain controls", () => {
   });
 
   it("keeps a pass's normal-year closures as seasonal windows", () => {
-    expect(ok(pass)).toBe(true);
+    expectValid(pass);
     const badDay = {
       ...pass,
       details: { ...pass.details, winterClosure: { from: "12-32", to: "05-01" } },
@@ -27,8 +27,8 @@ describe("passes and chain controls", () => {
         { type: "category", value: "open", vocabulary: "pass_status" },
         direction === undefined ? undefined : { direction },
       );
-    expect(ok(status("N"))).toBe(true);
-    expect(ok(status())).toBe(true);
+    expectValid(status("N"));
+    expectValid(status());
     expect(registry.validateDraft(status("Northbound")).ok).toBe(false);
   });
 
@@ -40,9 +40,9 @@ describe("passes and chain controls", () => {
         value: "R2",
         vocabulary: "chain_level",
       });
-    expect(ok(zone)).toBe(true);
-    expect(ok(level(zone))).toBe(true);
-    expect(ok(level(pass))).toBe(true);
+    expectValid(zone);
+    expectValid(level(zone));
+    expectValid(level(pass));
     expect(registry.property("winter.chain_level")?.routingRelevant).toBe(true);
   });
 });

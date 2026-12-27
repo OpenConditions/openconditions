@@ -1,17 +1,25 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type ChargingCatalogFeed, chargingDomain } from "@openconditions/charging";
+import { chargingDomain } from "@openconditions/charging";
 import { type FuelFeed, fuelDomain } from "@openconditions/fuel";
 import {
   buildRegistry,
   extendVocabulary,
-  observationId,
   type RegistryModule,
   sealRecord,
 } from "@openconditions/model";
 import { type ParkingFeed, parkingDomain } from "@openconditions/parking";
 import { describe, expect, it } from "vitest";
 import { productionModules } from "../index.js";
+import {
+  type Draft,
+  type Feature,
+  observationsAt,
+  ocpdbFeed,
+  point,
+  provenance,
+  sealAllAt,
+} from "./fit-records.js";
 
 /**
  * Facilities fit check: real published records of parking sites, charging
@@ -43,6 +51,8 @@ const fitFormats: RegistryModule = {
 };
 const registry = buildRegistry([...productionModules, fitFormats]);
 const FETCHED = "2026-09-22T11:10:00Z";
+const sealAll = sealAllAt(registry, FETCHED);
+const observation = observationsAt(FETCHED);
 
 const text = (name: string) =>
   readFileSync(new URL(`./fixtures/facilities/${name}`, import.meta.url), "utf8");
@@ -53,74 +63,7 @@ const csv = (name: string, separator: string) => {
   return rows.map((row) => Object.fromEntries(row.split(separator).map((v, i) => [keys[i]!, v])));
 };
 
-type Draft = Record<string, unknown>;
-
-function provenance(
-  sourceId: string,
-  sourceFormat: string,
-  recordId: string,
-  provider: string,
-  license: string,
-  accessMode: "bulk" | "on_demand" = "bulk",
-) {
-  return {
-    origin: "feed",
-    sourceId,
-    sourceFormat,
-    accessMode,
-    recordId,
-    attribution: { provider, license },
-    privacy: { class: "authoritative" },
-  };
-}
-
-const point = (lon: number, lat: number) => ({
-  geometry: { type: "Point", coordinates: [lon, lat] },
-  extent: "point",
-  geometryOrigin: "source",
-  fuzziness: "exact",
-});
-
 const de = (value: string) => [{ lang: "de", text: value }];
-
-interface Feature {
-  id: string;
-  location: unknown;
-  provenance: ReturnType<typeof provenance>;
-  freshness?: { fetchedAt: string; expiresAt?: string };
-}
-
-function observation(
-  feature: Feature,
-  o: {
-    property: string;
-    result: unknown;
-    at: { instant: string } | { start: string; end: string };
-    componentKey?: string;
-    qualifiers?: Record<string, unknown>;
-    aggregation?: string;
-  },
-): Draft {
-  const draft = {
-    class: "observation",
-    kind: "observation",
-    property: o.property,
-    temporality: "live",
-    location: feature.location,
-    provenance: feature.provenance,
-    freshness: feature.freshness ?? { fetchedAt: FETCHED },
-    subject: {
-      kind: "feature",
-      featureId: feature.id,
-      ...(o.componentKey === undefined ? {} : { componentKey: o.componentKey }),
-    },
-    ...(o.qualifiers === undefined ? {} : { qualifiers: o.qualifiers }),
-    result: o.result,
-    phenomenonTime: o.at,
-    aggregation: o.aggregation ?? "instantaneous",
-  };
-  return { id: observationId(feature.provenance.sourceId, draft as never), ...draft };
-}
 
 const money = (amount: string, currency: string, per?: string) => ({
   type: "money",
@@ -129,29 +72,7 @@ const money = (amount: string, currency: string, per?: string) => ({
   ...(per === undefined ? {} : { per }),
 });
 
-/** Seals every record; returns the validation issues of those that fail. */
-function sealAll(records: readonly Draft[]) {
-  return records.flatMap((r) => {
-    const sealed = sealRecord(registry, r, {
-      instanceId: "fit.example",
-      revision: 1,
-      recordedAt: FETCHED,
-    });
-    return sealed.ok ? [] : [{ id: r["id"], issues: sealed.issues }];
-  });
-}
-
 const ocpi = chargingDomain.formats["ocpi"]!;
-
-/** `de-bw-mobidata-charging`: the fields its records take from the feed. */
-const ocpdbFeed = {
-  id: "de-bw-mobidata-charging",
-  format: "ocpi",
-  region: "de",
-  license: "DL-DE-BY-2.0",
-  licenseUrl: "https://www.govdata.de/dl-de/by-2-0",
-  attribution: "MobiData BW (NVBW), Datenlizenz Deutschland – Namensnennung – Version 2.0",
-} as ChargingCatalogFeed;
 
 /**
  * Which tariff applies to which charge point is the database's tariff
@@ -188,9 +109,6 @@ function ocpiChargingSites() {
     { fetchedAt: FETCHED, cadenceSec: 300, reference: {} },
   );
 }
-
-/** An OCPI tariff is an offer on the site it belongs to. */
-const ocpiTariffs = (): Draft[] => ocpiChargingSites().offers;
 
 const parkapi = parkingDomain.formats["parkapi-v3"]!;
 
@@ -272,29 +190,20 @@ function autobahnLorryParking() {
     const value = line === undefined ? Number.NaN : Number(line.split(":")[1]?.trim());
     return Number.isFinite(value) ? value : undefined;
   };
+  const area = (key: string, vehicleType: string, count: number | undefined) =>
+    count === undefined
+      ? []
+      : [
+          {
+            key,
+            kind: "parking_area",
+            details: { kind: "parking_area", v: 1, vehicleType, capacity: count },
+          },
+        ];
   return (json("autobahn-parking-lorry.json").parking_lorry as AutobahnParking[]).map((site) => {
     const lorry = capacity(site.description, "LKW Stellplätze");
     const car = capacity(site.description, "PKW Stellplätze");
-    const areas = [
-      ...(lorry === undefined
-        ? []
-        : [
-            {
-              key: "lorry",
-              kind: "parking_area",
-              details: { kind: "parking_area", v: 1, vehicleType: "truck", capacity: lorry },
-            },
-          ]),
-      ...(car === undefined
-        ? []
-        : [
-            {
-              key: "car",
-              kind: "parking_area",
-              details: { kind: "parking_area", v: 1, vehicleType: "car", capacity: car },
-            },
-          ]),
-    ];
+    const areas = [...area("lorry", "truck", lorry), ...area("car", "car", car)];
     return {
       id: `oc:feature:de-autobahn-events:${site.identifier}`,
       class: "feature",
@@ -496,13 +405,12 @@ describe("facilities fit", () => {
     expect(sealAll(records)).toEqual([]);
   });
 
-  it("seals an OCPI tariff as an offer on its site", () => {
-    const offers = ocpiTariffs();
+  it("places each OCPI tariff offer on its site", () => {
+    const offers = ocpiChargingSites().offers;
     expect(offers.map((o) => (o["subject"] as { id: string }).id)).toEqual([
       "oc:feature:de-bw-mobidata-charging:72555",
       "oc:feature:de-bw-mobidata-charging:72555",
     ]);
-    expect(sealAll(offers)).toEqual([]);
   });
 
   it("carries the register a relayed charge point came from", () => {

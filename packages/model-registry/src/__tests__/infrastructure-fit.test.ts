@@ -1,16 +1,11 @@
 import { readFileSync } from "node:fs";
 import { type CamerasCatalogFeed, camerasDomain } from "@openconditions/cameras";
-import {
-  buildRegistry,
-  extendVocabulary,
-  observationId,
-  type RegistryModule,
-  sealRecord,
-} from "@openconditions/model";
+import { buildRegistry, extendVocabulary, type RegistryModule } from "@openconditions/model";
 import { type WeatherCatalogFeed, weatherDomain } from "@openconditions/weather";
 import { XMLParser } from "fast-xml-parser";
 import { describe, expect, it } from "vitest";
 import { productionModules } from "../index.js";
+import { type Draft, observationsAt, point, provenance, sealAllAt } from "./fit-records.js";
 
 /**
  * Road infrastructure fit check: real published records of every road
@@ -36,6 +31,8 @@ const fitFormats: RegistryModule = {
 };
 const registry = buildRegistry([...productionModules, fitFormats]);
 const FETCHED = "2026-09-19T16:05:00Z";
+const sealAll = sealAllAt(registry, FETCHED);
+const observation = observationsAt(FETCHED);
 
 const text = (name: string) =>
   readFileSync(new URL(`./fixtures/infrastructure/${name}`, import.meta.url), "utf8");
@@ -47,66 +44,6 @@ const xml = (name: string) =>
 const list = <T>(v: T | T[] | undefined): T[] =>
   v === undefined ? [] : Array.isArray(v) ? v : [v];
 
-type Draft = Record<string, unknown>;
-
-function provenance(
-  sourceId: string,
-  sourceFormat: string,
-  recordId: string,
-  provider: string,
-  license: string,
-) {
-  return {
-    origin: "feed",
-    sourceId,
-    sourceFormat,
-    accessMode: "bulk",
-    recordId,
-    attribution: { provider, license },
-    privacy: { class: "authoritative" },
-  };
-}
-
-const point = (lon: number, lat: number) => ({
-  geometry: { type: "Point", coordinates: [lon, lat] },
-  extent: "point",
-  geometryOrigin: "source",
-  fuzziness: "exact",
-});
-
-function observation(
-  feature: { id: string; location: unknown; provenance: ReturnType<typeof provenance> },
-  o: {
-    property: string;
-    result: unknown;
-    at: { instant: string } | { start: string; end: string };
-    componentKey?: string;
-    aggregation?: string;
-    baseline?: unknown;
-    location?: unknown;
-  },
-): Draft {
-  const draft = {
-    class: "observation",
-    kind: "observation",
-    property: o.property,
-    temporality: "live",
-    location: o.location ?? feature.location,
-    provenance: feature.provenance,
-    freshness: { fetchedAt: FETCHED },
-    subject: {
-      kind: "feature",
-      featureId: feature.id,
-      ...(o.componentKey === undefined ? {} : { componentKey: o.componentKey }),
-    },
-    result: o.result,
-    phenomenonTime: o.at,
-    aggregation: o.aggregation ?? "instantaneous",
-    ...(o.baseline === undefined ? {} : { baseline: o.baseline }),
-  };
-  return { id: observationId(feature.provenance.sourceId, draft as never), ...draft };
-}
-
 const quantity = (value: number, unit: string) => ({ type: "quantity", value, unit });
 const category = (value: string, vocabulary: string) => ({ type: "category", value, vocabulary });
 const structured = (schema: string, value: object) => ({
@@ -115,18 +52,6 @@ const structured = (schema: string, value: object) => ({
   v: 1,
   value: { v: 1, ...value },
 });
-
-/** Seals every record; returns the validation issues of those that fail. */
-function sealAll(records: readonly Draft[]) {
-  return records.flatMap((r) => {
-    const sealed = sealRecord(registry, r, {
-      instanceId: "fit.example",
-      revision: 1,
-      recordedAt: FETCHED,
-    });
-    return sealed.ok ? [] : [{ id: r["id"], issues: sealed.issues }];
-  });
-}
 
 /** `fi-digitraffic-weather` as `feeds/weather/fi.jsonc` writes it: the fields its records take from the feed. */
 const digitrafficWeatherFeed = {

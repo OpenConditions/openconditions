@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 import { crowdLocalId, type LandingContext, landClaim } from "../crowd/land.js";
 import type { LocationRef } from "../kernel/types.js";
 import { sealRecord } from "../registry/seal.js";
-import { accidentClaim, crowdAttribution, crowdRegistry, KEY, NOW } from "./crowd-fixtures.js";
+import {
+  accidentClaim,
+  crowdAttribution,
+  crowdRegistry,
+  KEY,
+  NOW,
+  priceClaim,
+} from "./crowd-fixtures.js";
 
 const station: LocationRef = {
   geometry: { type: "Point", coordinates: [-3.7038, 40.4168] },
@@ -20,19 +27,6 @@ const ctx: LandingContext = {
       ? { featureId: "oc:feature:oc.example.org:c1", componentKey: "e5", location: station }
       : undefined,
 };
-
-const priceClaim = (overrides: Record<string, unknown> = {}) => ({
-  v: 1,
-  claimClass: "observation",
-  subject: { featureId: "oc:feature:es-minetur:4375", componentKey: "e5" },
-  property: "fuel.price",
-  result: { type: "money", amount: "1.479", currency: "EUR", per: "L" },
-  // About 15 m from the station, at the pole.
-  geometry: { type: "Point", coordinates: [-3.7037, 40.4169] },
-  reportedAt: "2026-10-01T11:58:00Z",
-  nonce: "nonce-0000000000000002",
-  ...overrides,
-});
 
 describe("landing a claim", () => {
   it("lands a situation claim as a crowd situation that expires after its kind's lifetime", () => {
@@ -194,31 +188,35 @@ describe("landing a claim", () => {
     expect(landed).toMatchObject({ ok: false, issues: [{ code: "out_of_reach" }] });
   });
 
+  const coarse: LocationRef = {
+    geometry: { type: "Point", coordinates: [-3.7038, 40.4618] },
+    extent: "point",
+    geometryOrigin: "crowd_device",
+    fuzziness: "low_res",
+  };
+  const reportAtPrivateStation = (lon: number, lat: number) =>
+    landClaim(
+      crowdRegistry,
+      { claim: priceClaim({ geometry: { type: "Point", coordinates: [lon, lat] } }), keyId: KEY },
+      {
+        ...ctx,
+        resolveFeature: (featureId, componentKey) => ({
+          featureId,
+          ...(componentKey === undefined ? {} : { componentKey }),
+          location: coarse,
+          reachFrom: station,
+        }),
+      },
+    );
+
   it("measures a feature's reach from where it stands and stores the location it is given", () => {
-    const coarse: LocationRef = {
-      geometry: { type: "Point", coordinates: [-3.7038, 40.4618] },
-      extent: "point",
-      geometryOrigin: "crowd_device",
-      fuzziness: "low_res",
-    };
-    const at = (lon: number, lat: number) =>
-      landClaim(
-        crowdRegistry,
-        { claim: priceClaim({ geometry: { type: "Point", coordinates: [lon, lat] } }), keyId: KEY },
-        {
-          ...ctx,
-          resolveFeature: (featureId, componentKey) => ({
-            featureId,
-            ...(componentKey === undefined ? {} : { componentKey }),
-            location: coarse,
-            reachFrom: station,
-          }),
-        },
-      );
-    const near = at(-3.7037, 40.4169);
+    const near = reportAtPrivateStation(-3.7037, 40.4169);
     expect(near.ok && near.draft["location"]).toEqual(coarse);
     // At the stored location, but five kilometres from the station.
-    expect(at(-3.7038, 40.4618)).toMatchObject({ ok: false, issues: [{ code: "out_of_reach" }] });
+    expect(reportAtPrivateStation(-3.7038, 40.4618)).toMatchObject({
+      ok: false,
+      issues: [{ code: "out_of_reach" }],
+    });
   });
 
   it("measures a place's reach from the series it lands on, when given one", () => {
@@ -249,28 +247,7 @@ describe("landing a claim", () => {
   });
 
   it("never says how far a reporter stood from a location it does not store", () => {
-    const coarse: LocationRef = {
-      geometry: { type: "Point", coordinates: [-3.7038, 40.4618] },
-      extent: "point",
-      geometryOrigin: "crowd_device",
-      fuzziness: "low_res",
-    };
-    const landed = landClaim(
-      crowdRegistry,
-      {
-        claim: priceClaim({ geometry: { type: "Point", coordinates: [-3.7038, 40.4198] } }),
-        keyId: KEY,
-      },
-      {
-        ...ctx,
-        resolveFeature: (featureId, componentKey) => ({
-          featureId,
-          ...(componentKey === undefined ? {} : { componentKey }),
-          location: coarse,
-          reachFrom: station,
-        }),
-      },
-    );
+    const landed = reportAtPrivateStation(-3.7038, 40.4198);
     expect(landed).toEqual({
       ok: false,
       issues: [

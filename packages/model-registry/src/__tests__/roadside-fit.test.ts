@@ -3,13 +3,27 @@ import { parseCbp, parseCbsa } from "@openconditions/border";
 import {
   buildRegistry,
   extendVocabulary,
-  observationId,
   partOfTree,
   type RegistryModule,
-  sealRecord,
 } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { productionModules } from "../index.js";
+import {
+  type Draft,
+  type Feature,
+  featuresAt,
+  observationsAt,
+  provenance,
+  sealAllAt,
+} from "./fit-records.js";
+import {
+  COMPASS,
+  type NvdbObject,
+  nvdbLocation,
+  nvdbProvenance,
+  prop,
+  zoned,
+} from "./road-fixtures.js";
 
 /**
  * Roadside fit check: real published records of border crossings and their
@@ -40,30 +54,13 @@ const fitFormats: RegistryModule = {
 };
 const registry = buildRegistry([...productionModules, fitFormats]);
 const FETCHED = "2026-09-29T21:10:00Z";
+const sealAll = sealAllAt(registry, FETCHED);
+const feature = featuresAt(FETCHED);
+const observation = observationsAt(FETCHED);
 
 const utf8 = (name: string) =>
   readFileSync(new URL(`./fixtures/roadside/${name}`, import.meta.url), "utf8");
 const json = (name: string) => JSON.parse(utf8(name));
-
-type Draft = Record<string, unknown>;
-
-function provenance(
-  sourceId: string,
-  sourceFormat: string,
-  recordId: string,
-  provider: string,
-  license: string,
-) {
-  return {
-    origin: "feed",
-    sourceId,
-    sourceFormat,
-    accessMode: "bulk",
-    recordId,
-    attribution: { provider, license },
-    privacy: { class: "authoritative" },
-  };
-}
 
 const at = (geometry: object | null, extent = "point") => ({
   geometry,
@@ -74,98 +71,8 @@ const at = (geometry: object | null, extent = "point") => ({
 const en = (value: string) => [{ lang: "en", text: value }];
 const nb = (value: string) => [{ lang: "nb", text: value }];
 
-interface Feature {
-  id: string;
-  location: unknown;
-  provenance: ReturnType<typeof provenance>;
-}
-
-function feature(
-  prov: ReturnType<typeof provenance>,
-  kind: string,
-  location: unknown,
-  rest: Record<string, unknown>,
-  localId = prov.recordId,
-): Draft & Feature {
-  return {
-    id: `oc:feature:${prov.sourceId}:${localId}`,
-    class: "feature",
-    kind,
-    temporality: "static",
-    location,
-    provenance: prov,
-    freshness: { fetchedAt: FETCHED },
-    lifecycle: "operational",
-    ...rest,
-  } as Draft & Feature;
-}
-
-function observation(
-  subject: Feature,
-  o: {
-    property: string;
-    result: unknown;
-    at: string;
-    componentKey?: string;
-    qualifiers?: Record<string, unknown>;
-  },
-): Draft {
-  const draft = {
-    class: "observation",
-    kind: "observation",
-    property: o.property,
-    temporality: "live",
-    location: subject.location,
-    provenance: subject.provenance,
-    freshness: { fetchedAt: FETCHED },
-    subject: {
-      kind: "feature",
-      featureId: subject.id,
-      ...(o.componentKey === undefined ? {} : { componentKey: o.componentKey }),
-    },
-    ...(o.qualifiers === undefined ? {} : { qualifiers: o.qualifiers }),
-    result: o.result,
-    phenomenonTime: { instant: o.at },
-    aggregation: "instantaneous",
-  };
-  return { id: observationId(subject.provenance.sourceId, draft as never), ...draft };
-}
-
 const category = (value: string, vocabulary: string) => ({ type: "category", value, vocabulary });
 
-function sealAll(records: readonly Draft[]) {
-  return records.flatMap((r) => {
-    const sealed = sealRecord(registry, r, {
-      instanceId: "fit.example",
-      revision: 1,
-      recordedAt: FETCHED,
-    });
-    return sealed.ok ? [] : [{ id: r["id"], issues: sealed.issues }];
-  });
-}
-
-/** An instant for a local wall-clock time in an IANA zone, with its offset. */
-function zoned(date: string, time: string, zone: string): string {
-  const guess = Date.parse(`${date}T${time}Z`);
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: zone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).formatToParts(new Date(guess));
-  const get = (t: string) => parts.find((p) => p.type === t)!.value;
-  const shown = Date.parse(
-    `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}:${get("second")}Z`,
-  );
-  const offsetMin = (shown - guess) / 60000;
-  const abs = Math.abs(offsetMin);
-  const offset = `${offsetMin < 0 ? "-" : "+"}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
-  return `${date}T${time}${offset}`;
-}
 /** `h:mm am|pm` → `HH:MM:00`. */
 const clock = (h: string, mm: string, half: string) =>
   `${String((Number(h) % 12) + (half.toLowerCase() === "pm" ? 12 : 0)).padStart(2, "0")}:${mm}:00`;
@@ -206,46 +113,10 @@ const cbsaCrossings = () =>
     ...borderPoll("cbsa-bwt.csv"),
   );
 
-interface NvdbObject {
-  id: number;
-  metadata: { versjon: number };
-  egenskaper: { navn: string; verdi?: unknown }[];
-  geometri: { wkt: string };
+interface RoadsideObject extends NvdbObject {
   relasjoner?: { barn?: { type: { id: number } }[] };
-  lokasjon: { vegsystemreferanser?: { kortform: string }[] };
 }
-const nvdb = (name: string) => json(name).objekter as NvdbObject[];
-const prop = <T = string>(o: NvdbObject, name: string) =>
-  o.egenskaper.find((e) => e.navn === name)?.verdi as T | undefined;
-
-/** NVDB's WKT lists latitude first; corrected to RFC 7946 order. */
-function nvdbGeometry(wkt: string) {
-  const pairs = (s: string) =>
-    s.split(",").map((p) => {
-      const [lat, lon] = p.trim().split(/\s+/).map(Number);
-      return [lon!, lat!];
-    });
-  const body = wkt.slice(wkt.indexOf("(")).replace(/^\(+|\)+$/g, "");
-  if (wkt.startsWith("POINT")) return { type: "Point", coordinates: pairs(body)[0] };
-  if (wkt.startsWith("LINESTRING")) return { type: "LineString", coordinates: pairs(body) };
-  return { type: "Polygon", coordinates: [pairs(body)] };
-}
-const nvdbLocation = (o: NvdbObject) => {
-  const geometry = nvdbGeometry(o.geometri.wkt);
-  const ref = o.lokasjon.vegsystemreferanser?.[0]?.kortform;
-  return {
-    ...at(
-      geometry,
-      geometry.type === "Point" ? "point" : geometry.type === "LineString" ? "linear" : "area",
-    ),
-    admin: { country: "NO" },
-    ...(ref === undefined ? {} : { roads: [{ ref: ref.split(" ")[0] }] }),
-  };
-};
-const nvdbProvenance = (o: NvdbObject) => ({
-  ...provenance("no-nvdb", "nvdb", String(o.id), "Statens vegvesen", "NLOD-2.0"),
-  recordVersion: String(o.metadata.versjon),
-});
+const nvdb = (name: string) => json(name).objekter as RoadsideObject[];
 
 /** NVDB child objects of a rest area that are amenities; buildings and green areas are not. */
 const NVDB_REST_AREA_CHILDREN: Record<number, string> = {
@@ -320,18 +191,14 @@ function nvdbRestAreas() {
           details: {
             kind: "parking_site",
             v: 1,
-            usage: components.some((c) => c.key.startsWith("truck")) ? ["truck"] : undefined,
+            ...(components.some((c) => c.key.startsWith("truck")) ? { usage: ["truck"] } : {}),
           },
         },
         `${o.id}/parking`,
       ),
     );
   }
-  return features.map((f) => {
-    const d = f["details"] as Record<string, unknown>;
-    if (d["usage"] === undefined) delete d["usage"];
-    return f;
-  });
+  return features;
 }
 
 /** NVDB control and weigh stations: the station type, how it weighs, and when the scale can be used. */
@@ -435,12 +302,6 @@ function ontarioTime(value: string) {
     "America/Toronto",
   );
 }
-const COMPASS: Record<string, string> = {
-  Northbound: "N",
-  Southbound: "S",
-  Eastbound: "E",
-  Westbound: "W",
-};
 
 /**
  * Ontario 511 rest areas carry no coordinates, only the highway, direction

@@ -8,9 +8,9 @@ import {
   readCapXml,
   readMeteoAlarm,
 } from "@openconditions/hazards";
-import { sealRecord } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { productionRegistry } from "../index.js";
+import { type Draft, sealAllAt } from "./fit-records.js";
 
 /**
  * Alerts fit check: real CAP messages from four publishers, read by the
@@ -35,8 +35,6 @@ const registry = productionRegistry();
 const utf8 = (name: string) =>
   readFileSync(new URL(`./fixtures/alerts/${name}`, import.meta.url), "utf8");
 const bytes = (name: string) => Buffer.from(utf8(name));
-
-type Draft = Record<string, unknown>;
 
 /**
  * A feed as its region file writes it: the fields its records take from the
@@ -93,6 +91,7 @@ const DWD_AT = "2026-09-29T05:40:00Z";
 const ECCC_AT = "2026-09-30T15:00:00Z";
 const METEOALARM_AT = "2026-09-25T22:00:00Z";
 
+const sealAll = sealAllAt(registry, NWS_AT);
 const ctx = (fetchedAt: string) => ({ fetchedAt, cadenceSec: 120, reference: {} });
 
 const cap = hazardsDomain.formats["cap"]!;
@@ -117,17 +116,6 @@ const meteoalarmPoll = (alerts: readonly CapAlert[]): Draft[] =>
 
 const meteoalarmAlerts = readMeteoAlarm(bytes("meteoalarm-warnings.json"));
 const meteoalarmSituations = meteoalarmPoll(meteoalarmAlerts);
-
-function sealAll(records: readonly Draft[]) {
-  return records.flatMap((r) => {
-    const sealed = sealRecord(registry, r, {
-      instanceId: "fit.example",
-      revision: 1,
-      recordedAt: NWS_AT,
-    });
-    return sealed.ok ? [] : [{ id: r["id"], issues: sealed.issues }];
-  });
-}
 
 const byKind = (records: readonly Draft[]) =>
   records.map((r) => [r["type"], r["subtype"]].filter(Boolean).join("."));
@@ -327,6 +315,7 @@ describe("alerts fit check, cases the captures lack", () => {
       "2026-09-29T05:42:00Z",
     ) as [Draft];
     expect(sealAll([original, update])).toEqual([]);
+    expect(identifierOf(original)).toBe(alert.identifier);
     expect(identifierOf(update)).toBe("dwd-thunderstorm-update");
     expect(original["groupId"]).toBe(alert.identifier);
     expect(update["groupId"]).toBe(alert.identifier);

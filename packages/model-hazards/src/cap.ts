@@ -69,11 +69,8 @@ export function capPolygon(text: string): Position[][] | null {
   const last = ring[ring.length - 1];
   if (first === undefined || last === undefined) return null;
   if (first[0] !== last[0] || first[1] !== last[1]) return null;
-  const open = ring.slice(0, -1);
-  const firstOpen = open[0];
-  if (firstOpen === undefined) return null;
-  const unwrapped: Position[] = [firstOpen];
-  for (const [x, y] of open.slice(1)) {
+  const unwrapped: Position[] = [first];
+  for (const [x, y] of ring.slice(1, -1)) {
     const prev = unwrapped[unwrapped.length - 1];
     if (prev === undefined) return null;
     unwrapped.push([x + 360 * Math.round((prev[0] - x) / 360), y]);

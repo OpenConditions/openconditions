@@ -26,6 +26,12 @@ export const RAIL_CROSSING_WARNINGS = [
   "yield_sign",
 ] as const;
 
+const nbiCondition = () =>
+  z
+    .string()
+    .regex(/^[0-9N]$/)
+    .optional();
+
 const clearance = z.strictObject({
   /**
    * `carried`: the road on or through the structure (a tunnel bore, a
@@ -87,22 +93,10 @@ export const ROADS_NETWORK_KINDS = [
           postingEvaluation: z.enum(["0", "1", "2", "3", "4", "5"]).optional(),
           conditions: z
             .strictObject({
-              deck: z
-                .string()
-                .regex(/^[0-9N]$/)
-                .optional(),
-              superstructure: z
-                .string()
-                .regex(/^[0-9N]$/)
-                .optional(),
-              substructure: z
-                .string()
-                .regex(/^[0-9N]$/)
-                .optional(),
-              culvert: z
-                .string()
-                .regex(/^[0-9N]$/)
-                .optional(),
+              deck: nbiCondition(),
+              superstructure: nbiCondition(),
+              substructure: nbiCondition(),
+              culvert: nbiCondition(),
             })
             .optional(),
         })

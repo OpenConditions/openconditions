@@ -156,6 +156,20 @@ describe("source crosswalk coverage", () => {
     }
   });
 
+  it("preserves the meaning of DATEX and WZDx source spellings", () => {
+    expect(DATEX2_DELAY_BANDS.betweenTenMinutesAndThirtyMinutes).toBe(
+      "between_ten_minutes_and_thirty_minutes",
+    );
+    expect(DATEX2_DELAY_TYPES.delaysOfUncertainDuration).toBe("delays_of_uncertain_duration");
+    expect(DATEX2_SOURCE_TYPES.roadOperatorPatrol).toBe("road_operator_patrol");
+    expect(DATEX2_ROADWORKS_SCALES.major).toBe("major");
+    expect(DATEX2_ROADWORKS_DURATIONS.longTerm).toBe("long_term");
+    expect(WZDX_VEHICLE_IMPACTS["some-lanes-closed-merge-left"]).toBe(
+      "some_lanes_closed_merge_left",
+    );
+    expect(WZDX_WORKER_PRESENCE_METHODS["check-in-app"]).toBe("check_in_app");
+  });
+
   it("maps every WZDx 4.2 event type, work type, restriction type, unit and worker presence value, and every 3.1 lane type", () => {
     expect(sorted(Object.keys(WZDX_SITUATIONS))).toEqual(
       sorted([

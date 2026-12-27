@@ -40,6 +40,14 @@ type JsonObject = { [key: string]: Json };
 /** Where a value sits in a document: object keys and array indexes from the root. */
 export type JsonPath = readonly (string | number)[];
 
+/** A record's id as the parsers read one: text, or a finite number's decimal text. */
+export const fuzzRecordId = (value: unknown): string | undefined =>
+  typeof value === "number" && Number.isFinite(value)
+    ? String(value)
+    : typeof value === "string" && value.trim() !== ""
+      ? value.trim()
+      : undefined;
+
 /** Keys every plain object answers through its prototype: a lookup table read with them must not. */
 export const INHERITED_KEYS = [
   "__proto__",

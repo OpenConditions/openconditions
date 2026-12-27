@@ -4,8 +4,10 @@ import { FUZZINESS } from "../kernel/location.js";
 import type { Result } from "../kernel/result.js";
 import { Iso8601, PointGeometry, RecordRef, RevisionedId } from "../kernel/scalars.js";
 import type { LocationRef } from "../kernel/types.js";
-import type { Registry, ValidationIssue, ValidationResult } from "../registry/build.js";
+import { enumOf } from "../kernel/vocab.js";
+import type { Registry, ValidationResult } from "../registry/build.js";
 import { majorOf } from "../registry/define.js";
+import { issuesOf } from "../registry/validation-issues.js";
 
 /**
  * What a reporter signs. A claim is the reporter's statement only: who they
@@ -101,14 +103,11 @@ export function claimSchema(registry: Registry): z.ZodType<ReportClaim> {
   const k = registry.kernel;
   const crowdKinds = registry.kinds("situation").filter((e) => e.crowd !== undefined);
   const crowdProperties = registry.properties().filter((p) => p.crowd !== undefined);
-  const enumOrNever = (codes: string[]) =>
-    codes.length === 0 ? z.never() : z.enum(codes as [string, ...string[]]);
-
   const situation = z
     .strictObject({
       v: z.literal(CLAIM_VERSION),
       claimClass: z.literal("situation"),
-      kind: enumOrNever(crowdKinds.map((e) => e.code)),
+      kind: enumOf(crowdKinds.map((e) => e.code)),
       type: z.string().min(1),
       subtype: z.string().min(1).optional(),
       geometry: k.Geometry.refine(
@@ -173,7 +172,7 @@ export function claimSchema(registry: Registry): z.ZodType<ReportClaim> {
         }),
         z.strictObject({ location: k.LocationRef }),
       ]),
-      property: enumOrNever(crowdProperties.map((p) => p.code)),
+      property: enumOf(crowdProperties.map((p) => p.code)),
       qualifiers: z.record(z.string(), z.unknown()).optional(),
       result: z.record(z.string(), z.unknown()),
       geometry: PointGeometry,
@@ -213,13 +212,6 @@ export function claimSchema(registry: Registry): z.ZodType<ReportClaim> {
   schemas.set(registry, schema);
   return schema as unknown as z.ZodType<ReportClaim>;
 }
-
-const issuesOf = (error: z.ZodError): ValidationIssue[] =>
-  error.issues.map((i) => ({
-    path: i.path.map((p) => (typeof p === "symbol" ? String(p) : p)),
-    code: i.code,
-    message: i.message,
-  }));
 
 /** Hard validation of a report claim against a registry. */
 export function validateClaim(registry: Registry, claim: unknown): ValidationResult<ReportClaim> {

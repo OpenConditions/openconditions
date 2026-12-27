@@ -42,11 +42,6 @@ const SAILING = {
   componentKinds: ["ferry_leg"],
 } as const;
 
-const departure = () => ({
-  /** One sailing, named by its scheduled departure. */
-  departure: Iso8601,
-});
-
 /**
  * The maritime registry module: road ferries. A route joins its terminals;
  * a leg is one terminal-to-terminal crossing of a route, the unit a sailing
@@ -132,7 +127,8 @@ export const maritimeModule: RegistryModule = {
       description: "Vehicle spaces still free on one sailing for drivers without a reservation.",
       result: { type: "count" },
       subjects: [SAILING],
-      qualifiers: departure,
+      // Vehicle space belongs to one sailing, named by its scheduled departure.
+      qualifiers: () => ({ departure: Iso8601 }),
       freshnessWindowSec: 900,
       retention: { changeOnly: true, latestOnly: true },
     }),

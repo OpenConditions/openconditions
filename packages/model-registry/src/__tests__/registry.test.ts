@@ -34,8 +34,7 @@ describe("production registry", () => {
 
   it("registers every domain OpenConditions models", () => {
     const registry = productionRegistry();
-    expect(productionModules.map((m) => m.name)).toEqual([
-      "kernel",
+    const domains = [
       "roads",
       "weather",
       "vehicles",
@@ -46,19 +45,9 @@ describe("production registry", () => {
       "border",
       "maritime",
       "hazards",
-    ]);
-    expect(registry.domains().map((d) => d.code)).toEqual([
-      "roads",
-      "weather",
-      "vehicles",
-      "parking",
-      "charging",
-      "fuel",
-      "facilities",
-      "border",
-      "maritime",
-      "hazards",
-    ]);
+    ];
+    expect(productionModules.map((m) => m.name)).toEqual(["kernel", ...domains]);
+    expect(registry.domains().map((d) => d.code)).toEqual(domains);
     expect(registry.kind("situation", "roadworks")?.domain).toBe("roads");
     expect(registry.vocabulary("source_format")!.values).toContain("datex2");
   });
