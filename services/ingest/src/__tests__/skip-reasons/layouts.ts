@@ -1,8 +1,6 @@
 import type { SkipExemptions, SkipSample, SkipSamples } from "./sample.js";
 
-const json = (doc: unknown) => JSON.stringify(doc);
-
-const collection = (features: unknown[]) => json({ type: "FeatureCollection", features });
+const collection = (features: unknown[]) => JSON.stringify({ type: "FeatureCollection", features });
 
 const placed = (id: string) => ({
   type: "Feature",
@@ -17,7 +15,7 @@ const geojsonWithoutGeometry = collection([
 ]);
 
 /** One record, then an element that is no object. */
-const jsonWithNonObject = json([{ id: "a", lon: 8.54, lat: 47.37 }, 5]);
+const jsonWithNonObject = JSON.stringify([{ id: "a", lon: 8.54, lat: 47.37 }, 5]);
 
 /** One placed row, one whose coordinates are empty. */
 const csvWithoutPosition = "id,lon,lat\na,8.54,47.37\nb,,\n";
@@ -50,7 +48,7 @@ function layoutSamples(domain: string, mapping: Record<string, unknown>): SkipSa
   return samples;
 }
 
-const elements = (list: unknown[]) => json({ elements: list });
+const elements = (list: unknown[]) => JSON.stringify({ elements: list });
 
 export const SAMPLES: SkipSamples = {
   ...layoutSamples("charging", CHARGING),

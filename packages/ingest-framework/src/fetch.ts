@@ -98,8 +98,9 @@ function unzipped(result: FetchResult, unzip: NonNullable<FeedEndpoint["unzip"]>
  *
  * `feed.catalog`, when present, resolves a registry into children (live, with a
  * vendored-snapshot fallback) and fans the URLs of their `role` endpoints out
- * tolerantly (takes precedence over the feed's own URL) — always "fetched",
- * since registry sub-feeds are best-effort and not conditionally cached.
+ * tolerantly, taking precedence over the feed's own URL. Registry requests
+ * skip conditional caching. An empty set yields no endpoint, failed siblings
+ * yield a partial result and failure of every request throws.
  * Otherwise the endpoint's `url` or `urls` are templates, and `expand` fans them
  * out over a comma-separated credential. Multi-URL sets fetch with bounded
  * concurrency so a large resolved URL set cannot fire every request at once. An
@@ -179,10 +180,8 @@ async function fetchRole(
   const endpointUrls = () =>
     withChangesSince(resolveEndpointUrls(feed, role, env, cell, at), endpoint, opts.since);
 
-  // Scrubs the feed's own secret values out of any string before it reaches a
-  // log or `FeedStatusStore` — computed once, at the source, so every
-  // downstream log/error is pre-scrubbed of values a syntax-only redactor like
-  // `redactUrl` would miss (e.g. a credential duplicated into the URL path).
+  // Query masking misses credentials embedded in URL paths. Read current
+  // secret values on each use so rotating file credentials are scrubbed too.
   const redact = (s: string) => redactSecrets(s, feedSecretValues(feed, env));
 
   // The caller's fetch is the guarded one without credentials; the feed's

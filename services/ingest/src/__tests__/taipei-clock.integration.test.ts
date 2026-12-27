@@ -1,34 +1,16 @@
-import { readFileSync } from "node:fs";
-import { productionRegistry } from "@openconditions/model-registry";
-import type { ParkingCatalogFeed } from "@openconditions/parking";
-import {
-  ensureObservationPartitions,
-  retentionClasses,
-  syncSources,
-} from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { registerApiRoutes } from "../api/routes.js";
-import { registerScope } from "../api/scope.js";
 import { publishFeatures, writeModel } from "../pipeline/publish.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
-import { repoFeed } from "./helpers/catalog.js";
+import { prepareTaipeiApp, taipeiFeed, taipeiFixture } from "./taipei-fixtures.js";
 
 let db: TestDatabase;
 let app = Fastify();
 let now = "2026-11-07T08:11:00Z";
-const base = structuredClone(repoFeed("tw-tpe-pma-parking")) as ParkingCatalogFeed;
-delete base.disabled;
-const fixture = (role: string) =>
-  readFileSync(
-    new URL(
-      `../../../../packages/parking/src/__tests__/fixtures/taipei-${role}.xml`,
-      import.meta.url,
-    ),
-  );
-let sites = fixture("sites");
-let status = fixture("status");
+const base = taipeiFeed();
+let sites = taipeiFixture("sites");
+let status = taipeiFixture("status");
 let requests: string[] = [];
 let notModified = false;
 let roles: ReturnType<typeof createRoleState> | undefined;
@@ -36,24 +18,13 @@ const qualified = false;
 beforeEach(async () => {
   app = Fastify();
   now = "2026-11-07T08:26:00Z";
-  sites = fixture("sites");
-  status = Buffer.from(fixture("status").toString().replace("16:10", "16:00"));
+  sites = taipeiFixture("sites");
+  status = Buffer.from(taipeiFixture("status").toString().replace("16:10", "16:00"));
   roles = createRoleState();
   notModified = false;
   requests = [];
   db = await createTestDatabase();
-  await ensureObservationPartitions(db.sql, {
-    classes: retentionClasses(productionRegistry()),
-    now: new Date(now),
-  });
-  await syncSources(db.sql, [base]);
-  registerScope(app, undefined);
-  registerApiRoutes(app, db.sql, {
-    registry: productionRegistry(),
-    catalog: { sources: [base] },
-    now: () => new Date(now),
-  });
-  await app.ready();
+  await prepareTaipeiApp(app, db, base, () => new Date(now));
 });
 afterEach(async () => {
   await app.close();
@@ -76,6 +47,16 @@ async function poll() {
     },
   });
 }
+function advancePublication() {
+  now = "2026-11-07T08:31:00Z";
+  status = Buffer.from(
+    status
+      .toString()
+      .replace("16:00", "16:05")
+      .replace("<AVAILABLECAR>17</AVAILABLECAR>", "<AVAILABLECAR>16</AVAILABLECAR>"),
+  );
+}
+
 async function latest(canonical: boolean) {
   const response = await app.inject(
     `/features?kind=parking_site&expand=latest&canonical=${canonical ? 1 : 0}`,
@@ -98,7 +79,7 @@ it("expires persisted canonical/public fusion by advancing only the API read clo
 });
 it("keeps network validation separate during repeated persistent-role 304s", async () => {
   now = "2026-11-07T08:11:00Z";
-  status = fixture("status");
+  status = taipeiFixture("status");
   expect((await poll()).count).toBeGreaterThan(0);
   notModified = true;
   for (const at of ["2026-11-07T08:16:00Z", "2026-11-07T08:21:00Z", "2026-11-07T08:41:00Z"]) {
@@ -118,13 +99,7 @@ it("keeps network validation separate during repeated persistent-role 304s", asy
 });
 it("accepts delayed increasing publication clocks but refuses same and backwards replay", async () => {
   expect((await poll()).count).toBeGreaterThan(0);
-  now = "2026-11-07T08:31:00Z";
-  status = Buffer.from(
-    status
-      .toString()
-      .replace("16:00", "16:05")
-      .replace("<AVAILABLECAR>17</AVAILABLECAR>", "<AVAILABLECAR>16</AVAILABLECAR>"),
-  );
+  advancePublication();
   expect((await poll()).outcome).toBe("changed");
   roles = undefined;
   now = "2026-11-07T08:32:00Z";
@@ -142,13 +117,7 @@ it("rolls back the publication clock and rows together, then permits retry", asy
     IF NEW.source_published_at > OLD.source_published_at THEN RAISE EXCEPTION 'injected clock rollback'; END IF;
     RETURN NEW; END $$`;
   await db.sql`CREATE TRIGGER reject_clock BEFORE UPDATE ON conditions.source_status FOR EACH ROW EXECUTE FUNCTION conditions.reject_clock()`;
-  now = "2026-11-07T08:31:00Z";
-  status = Buffer.from(
-    status
-      .toString()
-      .replace("16:00", "16:05")
-      .replace("<AVAILABLECAR>17</AVAILABLECAR>", "<AVAILABLECAR>16</AVAILABLECAR>"),
-  );
+  advancePublication();
   expect((await poll()).count).toBe(0);
   expect(
     await db.sql`SELECT reading FROM conditions.observation_latest ORDER BY source_id, series_id`,
@@ -164,13 +133,7 @@ it("rolls back the publication clock and rows together, then permits retry", asy
 });
 it("serializes concurrent acceptance of the same source clock", async () => {
   await poll();
-  now = "2026-11-07T08:31:00Z";
-  status = Buffer.from(
-    status
-      .toString()
-      .replace("16:00", "16:05")
-      .replace("<AVAILABLECAR>17</AVAILABLECAR>", "<AVAILABLECAR>16</AVAILABLECAR>"),
-  );
+  advancePublication();
   roles = undefined;
   const results = await Promise.all([poll(), poll()]);
   expect(results.filter((r) => r.outcome === "changed")).toHaveLength(1);

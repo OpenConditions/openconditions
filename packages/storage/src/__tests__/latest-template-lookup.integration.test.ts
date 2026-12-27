@@ -32,7 +32,7 @@ beforeEach(async () => {
   await sql`TRUNCATE conditions.observation`;
 });
 
-async function write(drafts: Rec[], cycle: number) {
+async function write(drafts: Rec[], cycle: number, activeRegistry = registry) {
   const rejected: Rejection[] = [];
   const counts = await sql.begin((tx) =>
     writeObservationsIn(
@@ -40,7 +40,7 @@ async function write(drafts: Rec[], cycle: number) {
       source,
       drafts,
       {
-        registry,
+        registry: activeRegistry,
         instanceId: "lookup.local",
         complete: false,
         now: new Date(start + cycle * 300_000).toISOString(),
@@ -90,25 +90,8 @@ describe("latest template lookup", () => {
       draft["id"] = observationId(source, draft as Parameters<typeof observationId>[1]);
       return draft;
     };
-    const poll = async (cycle: number, provider: string) => {
-      const rejected: Rejection[] = [];
-      const counts = await sql.begin((tx) =>
-        writeObservationsIn(
-          tx,
-          source,
-          [category(cycle, provider)],
-          {
-            registry: historyRegistry(),
-            instanceId: "lookup.local",
-            complete: false,
-            now: new Date(start + cycle * 300_000).toISOString(),
-          },
-          rejected,
-        ),
-      );
-      expect(rejected).toEqual([]);
-      return counts;
-    };
+    const poll = (cycle: number, provider: string) =>
+      write([category(cycle, provider)], cycle, historyRegistry());
     await poll(0, "Original publisher");
     await sql`UPDATE conditions.observation_latest SET template_hash='older-template-encoding'`;
     expect(await poll(1, "Original publisher")).toMatchObject({

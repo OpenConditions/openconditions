@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ownedMonitorIssue } from "./lib/owned-monitor-issue.mjs";
 
 const repository = "OpenConditions/openconditions";
 const root = `/repos/${repository}`;
@@ -152,32 +153,9 @@ function managedBody(previous, report) {
   assert(match && hash(match[1]) === match[2], "managed diagnostics edited; preserve for review");
   return `${previous.slice(0, starts[0].index)}${section}${previous.slice(ends[0].index + endMarker.length)}`;
 }
-function ownedIssue(value) {
-  assert(
-    positive(value?.id) &&
-      positive(value.number) &&
-      typeof value.node_id === "string" &&
-      !value.pull_request &&
-      value.state === "open" &&
-      value.title === title &&
-      value.user?.id === 41898282 &&
-      value.user.login === "github-actions[bot]" &&
-      value.user.type === "Bot" &&
-      typeof value.body === "string" &&
-      typeof value.updated_at === "string",
-    "report ownership/state changed; no human issue mutation",
-  );
-  return {
-    id: value.id,
-    number: value.number,
-    node_id: value.node_id,
-    state: value.state,
-    title: value.title,
-    body: value.body,
-    updated_at: value.updated_at,
-    userId: value.user.id,
-  };
-}
+const ownedIssue = (value) =>
+  ownedMonitorIssue(value, title, "report ownership/state changed; no human issue mutation");
+
 async function publish(api, report) {
   const repo = await api("GET", root);
   assert(

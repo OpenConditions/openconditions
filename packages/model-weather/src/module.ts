@@ -53,12 +53,7 @@ const SITE: SubjectSpec = {
 };
 const SERIES: Retention = { latestOnly: true };
 
-const quantity = (
-  code: string,
-  unit: string,
-  description: string,
-  retention: Retention = SERIES,
-): PropertyEntry =>
+const quantity = (code: string, unit: string, description: string): PropertyEntry =>
   defineProperty({
     code,
     domain: DOMAIN,
@@ -67,7 +62,7 @@ const quantity = (
     result: { type: "quantity", unit },
     subjects: [SITE],
     freshnessWindowSec: HOUR,
-    retention,
+    retention: SERIES,
   });
 
 /** The measured and forecast weather and road-surface properties. */

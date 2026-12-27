@@ -1,13 +1,12 @@
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activateRoadGraph, beginRoadGraphRebuild } from "../pipeline/graph-state.js";
 import { importOsmRoads, type OsmRegion } from "../pipeline/osm-import.js";
 import { runSegmentRebuild } from "../pipeline/segment-rebuild.js";
-import { seedFlowSource, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
+import { siteKey, writeSiteReadings } from "./helpers/flow-series.js";
+import { useTestSql } from "./helpers/integration-sql.js";
 import { situationDraft, writeSituations } from "./helpers/situations.js";
 
-let db: TestDatabase;
 let sql: postgres.Sql;
 
 const GENERATION = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -40,7 +39,6 @@ const fetchFn = (async () => new Response(fixture, { status: 200 })) as unknown 
 
 async function seedFlowSensor(): Promise<void> {
   // ~11 m north of the way, at its midpoint longitude — inside the 35 m snap gate.
-  await seedFlowSource(sql, "test-flow");
   await writeSiteReadings(
     sql,
     "test-flow",
@@ -79,14 +77,12 @@ beforeEach(() => {
   process.env["SEGMENT_REGIONS"] = ONE_REGION;
 });
 
-beforeAll(async () => {
-  db = await createTestDatabase({ pool: { max: 3 } });
-  sql = db.sql;
-});
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+useTestSql(
+  (client) => {
+    sql = client;
+  },
+  { max: 3 },
+);
 
 afterEach(async () => {
   delete process.env["SEGMENT_REGIONS"];
@@ -102,7 +98,6 @@ afterEach(async () => {
 
 describe("runSegmentRebuild", () => {
   it("runs import -> build -> encode -> match -> rebind in order and is idempotent", async () => {
-    process.env["SEGMENT_REGIONS"] = ONE_REGION;
     await seedFlowSensor();
     await seedClosureSituation();
 
@@ -201,7 +196,6 @@ describe("runSegmentRebuild", () => {
   });
 
   it("continues to later stages when a middle stage throws", async () => {
-    process.env["SEGMENT_REGIONS"] = ONE_REGION;
     await seedFlowSensor();
 
     // Inject a throwing encode stage in the middle; import, build, match and
@@ -234,7 +228,6 @@ describe("runSegmentRebuild", () => {
   }, 30_000);
 
   it("returns the rebuild's own counts when the rebind stage throws", async () => {
-    process.env["SEGMENT_REGIONS"] = ONE_REGION;
     await seedFlowSensor();
 
     // The rebind is a consumer of the spine, not part of building it: a
@@ -254,7 +247,6 @@ describe("runSegmentRebuild", () => {
   }, 30_000);
 
   it("does not activate or rebind a graph built after a partial configured-region import", async () => {
-    process.env["SEGMENT_REGIONS"] = ONE_REGION;
     await runSegmentRebuild(sql, { fetch: fetchFn, now: () => NOW, overpassUrl: OVERPASS });
     const [before] = await sql<{ generation: string; status: string }[]>`
       SELECT generation, status FROM conditions.road_graph_state WHERE singleton`;

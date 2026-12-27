@@ -8,10 +8,14 @@ import {
   recordSkipped,
 } from "@openconditions/ingest-framework";
 import type { HazardsCatalogFeed } from "../feed-schema.js";
-import { freshness, pointLocation, provenance, utcInstant, withObservationId } from "../records.js";
-
-/** A detection stays current as long as a FIRMS one: the longest age range a map offers, three days. */
-const DETECTION_WINDOW_MS = 72 * 3_600_000;
+import { pointLocation, provenance, utcInstant, withObservationId } from "../records.js";
+import {
+  dayNight,
+  pixelCollector,
+  pixelFreshness,
+  pixelNumber,
+  pixelPosition,
+} from "./fire-pixels.js";
 
 /** The columns every row needs. */
 const REQUIRED = ["lat", "lon", "day", "time", "FRP", "satellite"];
@@ -63,14 +67,6 @@ function metadata(lines: readonly string[], name: string): string | undefined {
   return undefined;
 }
 
-const DAY_NIGHT: Readonly<Record<string, string>> = { D: "day", N: "night" };
-
-const number = (value: string): number | undefined => {
-  if (value === "") return undefined;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : undefined;
-};
-
 /** `day` (`YYYY-MM-DD`) and `time` (`HH:MM:SS`) as a UTC instant, or undefined when either is no time. */
 function acquiredAt(day: string, time: string): Date | undefined {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !/^\d{2}:\d{2}:\d{2}$/.test(time)) return undefined;
@@ -91,7 +87,7 @@ function qualityOf(
 ): Record<string, unknown> | undefined {
   const code = /^[012]$/.test(classCell) ? CONFIDENCE_CLASSES[Number(classCell)] : undefined;
   if (classCell !== "" && code === undefined) recordSkipped(feed.id, "unknown_value");
-  const percent = number(percentCell);
+  const percent = pixelNumber(percentCell);
   // The product writes a tenth of a percent, which a plain division blurs (78.3 / 100).
   const fraction =
     percent !== undefined && percent >= 0 && percent <= 100
@@ -117,29 +113,18 @@ function readRow(
   fetchedAt: string,
 ): RecordDraft | RecordSkipReason {
   const cell = (name: string): string => cells[index.get(name) ?? -1]?.trim() ?? "";
-  if (cell("lat") === "" && cell("lon") === "") return "no_geometry";
-  const latitude = number(cell("lat"));
-  const longitude = number(cell("lon"));
-  if (
-    latitude === undefined ||
-    longitude === undefined ||
-    Math.abs(latitude) > 90 ||
-    Math.abs(longitude) > 180
-  ) {
-    return "malformed";
-  }
+  const position = pixelPosition(cell("lat"), cell("lon"));
+  if (typeof position === "string") return position;
   const at = acquiredAt(cell("day"), cell("time"));
-  const frp = number(cell("FRP"));
+  const frp = pixelNumber(cell("FRP"));
   const satellite = cell("satellite");
   if (at === undefined || frp === undefined || frp < 0 || satellite === "") return "malformed";
 
-  const brightness = number(cell("MWIR_BT"));
-  const uncertainty = number(cell("FRPerr"));
-  const scan = number(cell("actrack"));
-  const track = number(cell("altrack"));
-  const pass = cell("D/N");
-  const daynight = Object.hasOwn(DAY_NIGHT, pass) ? DAY_NIGHT[pass] : undefined;
-  if (pass !== "" && daynight === undefined) recordSkipped(feed.id, "unknown_value");
+  const brightness = pixelNumber(cell("MWIR_BT"));
+  const uncertainty = pixelNumber(cell("FRPerr"));
+  const scan = pixelNumber(cell("actrack"));
+  const track = pixelNumber(cell("altrack"));
+  const daynight = dayNight(cell("D/N"), feed.id);
   const channel = cell("used_channel");
   const quality = qualityOf(cell("confidence_class"), cell("confidence"), feed);
   const draft = {
@@ -147,12 +132,12 @@ function readRow(
     kind: "observation",
     property: "fire.frp",
     temporality: "live",
-    location: pointLocation([longitude, latitude], "low_res"),
+    location: pointLocation(position, "low_res"),
     provenance: provenance(
       feed,
       `${satellite}:${cell("lat")},${cell("lon")}:${cell("day")}T${cell("time")}`,
     ),
-    freshness: freshness(fetchedAt, utcInstant(new Date(at.getTime() + DETECTION_WINDOW_MS))),
+    freshness: pixelFreshness(fetchedAt, at),
     subject: { kind: "location" },
     // The product's FRP uncertainty is the reading's accuracy, in its unit.
     result: {
@@ -203,7 +188,7 @@ export function parseSlstrFrp(
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
-  const seen = new Set<string>();
+  const collect = pixelCollector(feed.id, out.observations);
   const bodies = payloads["fires"] ?? [];
   let unreadable = 0;
   for (const body of bodies) {
@@ -216,13 +201,7 @@ export function parseSlstrFrp(
     const version = metadata(lines.slice(0, header.at), "processing_baseline");
     for (const line of lines.slice(header.at + 1)) {
       if (line.trim() === "" || line.startsWith("#")) continue;
-      const draft = readRow(line.split(","), header.index, version, feed, ctx.fetchedAt);
-      if (typeof draft === "string") {
-        recordSkipped(feed.id, draft);
-      } else if (!seen.has(String(draft["id"]))) {
-        seen.add(String(draft["id"]));
-        out.observations.push(draft);
-      }
+      collect(readRow(line.split(","), header.index, version, feed, ctx.fetchedAt));
     }
   }
   if (bodies.length > 0 && unreadable === bodies.length) {

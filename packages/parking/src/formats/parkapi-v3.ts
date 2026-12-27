@@ -38,6 +38,7 @@ import {
   validCount,
   zonedInstant,
 } from "../site.js";
+import { text } from "./values.js";
 
 /**
  * One entry of a site's `restrictions[]`: an audience (`type`) the site, or
@@ -162,9 +163,6 @@ function licenseId(text: string): string {
   }
   return t;
 }
-
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
 function coordinate(value: unknown): number | undefined {
   const n = typeof value === "string" ? Number.parseFloat(value) : value;
@@ -606,43 +604,44 @@ function pointOf(record: { lat?: unknown; lon?: unknown }): [number, number] | u
   return lonLat(lon, lat);
 }
 
-/** A placed car bay of the spots payload. */
-interface PlacedSpot {
-  spot: ParkApiSpot;
+interface Placement {
   id: string;
   point: [number, number];
 }
 
-/**
- * The car bays of the spots payload. A bay that is no object or has no id is
- * malformed, one without a placeable point has no geometry, and one of a
- * purpose ParkAPI does not define is of an unknown type; bays for bicycles,
- * motorcycles and items are left out by design, as their sites are.
- */
+interface PlacedSpot extends Placement {
+  spot: ParkApiSpot;
+}
+
+/** Sites and spots share the car purpose, identity and geometry checks, in that order. */
+function placement(feed: ParkingCatalogFeed, record: ParkApiSite): Placement | undefined {
+  if (typeof record !== "object" || record === null || Array.isArray(record)) {
+    recordSkipped(feed.id, "malformed");
+    return undefined;
+  }
+  const purpose = record.purpose ?? "CAR";
+  if (purpose !== "CAR") {
+    if (!PURPOSES.has(purpose)) recordSkipped(feed.id, "unknown_type");
+    return undefined;
+  }
+  const id = idOf(record.id);
+  if (id === undefined) {
+    recordSkipped(feed.id, "malformed");
+    return undefined;
+  }
+  const point = pointOf(record);
+  if (point === undefined) {
+    recordSkipped(feed.id, "no_geometry");
+    return undefined;
+  }
+  return { id, point };
+}
+
 function spotsOf(feed: ParkingCatalogFeed, payloads: FeedPayloads): PlacedSpot[] {
   return (payloads["spots"] ?? []).flatMap((body) =>
-    items<unknown>(body).flatMap((item) => {
-      if (typeof item !== "object" || item === null || Array.isArray(item)) {
-        recordSkipped(feed.id, "malformed");
-        return [];
-      }
-      const spot = item as ParkApiSpot;
-      const purpose = spot.purpose ?? "CAR";
-      if (purpose !== "CAR") {
-        if (!PURPOSES.has(purpose)) recordSkipped(feed.id, "unknown_type");
-        return [];
-      }
-      const id = idOf(spot.id);
-      if (id === undefined) {
-        recordSkipped(feed.id, "malformed");
-        return [];
-      }
-      const point = pointOf(spot);
-      if (point === undefined) {
-        recordSkipped(feed.id, "no_geometry");
-        return [];
-      }
-      return [{ spot, id, point }];
+    items<ParkApiSpot>(body).flatMap((spot) => {
+      const placed = placement(feed, spot);
+      return placed === undefined ? [] : [{ spot, ...placed }];
     }),
   );
 }
@@ -807,27 +806,10 @@ export function parseParkApiV3(
   };
   const kept = new Set<string>();
   for (const body of payloads["main"] ?? []) {
-    for (const item of items<unknown>(body)) {
-      if (typeof item !== "object" || item === null || Array.isArray(item)) {
-        recordSkipped(feed.id, "malformed");
-        continue;
-      }
-      const site = item as ParkApiSite;
-      const purpose = site.purpose ?? "CAR";
-      if (purpose !== "CAR") {
-        if (!PURPOSES.has(purpose)) recordSkipped(feed.id, "unknown_type");
-        continue;
-      }
-      const stationId = idOf(site.id);
-      if (stationId === undefined) {
-        recordSkipped(feed.id, "malformed");
-        continue;
-      }
-      const point = pointOf(site);
-      if (point === undefined) {
-        recordSkipped(feed.id, "no_geometry");
-        continue;
-      }
+    for (const site of items<ParkApiSite>(body)) {
+      const placed = placement(feed, site);
+      if (placed === undefined) continue;
+      const { id: stationId, point } = placed;
       kept.add(stationId);
       publish(site, stationId, point, spotsOfSite.get(stationId) ?? []);
     }

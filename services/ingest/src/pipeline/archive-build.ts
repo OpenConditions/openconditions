@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { link, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { type QueryRunner, withPolledValidity } from "@openconditions/core";
+import { withPolledValidity } from "@openconditions/core";
 import { coreLog, scanLatestObservations, scanRecords } from "@openconditions/core/server";
 import { type RecordClass, type Registry, sha256Hex } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
@@ -14,6 +14,7 @@ import {
 } from "@openconditions/publishers";
 import { fileWriter } from "hyparquet-writer";
 import type postgres from "postgres";
+import { runner } from "../query-runner.js";
 
 type Sql = postgres.Sql;
 
@@ -63,10 +64,7 @@ async function* polledPages(
   tx: postgres.TransactionSql,
   registry: Registry,
 ): AsyncGenerator<Record<string, unknown>[]> {
-  const db: QueryRunner = {
-    execute: async <T>(query: string, params?: unknown[]) =>
-      (await tx.unsafe(query, params as never)) as T,
-  };
+  const db = runner(tx);
   for await (const page of scanLatestObservations(tx)) {
     yield await withPolledValidity(db, registry, page);
   }

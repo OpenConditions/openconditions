@@ -1,20 +1,24 @@
 import type { BBox } from "@openmapx/integration-sdk/geo";
 import type { FuelStation } from "@openmapx/integration-sdk/sites";
-import {
-  createMockIntegrationContext,
-  type FakeHttpRequest,
-  fakeHttpClient,
-} from "@openmapx/integration-sdk/testing";
+import { fakeHttpClient } from "@openmapx/integration-sdk/testing";
 import { assert, describe, expect, test } from "vitest";
 import { createOpenConditionsClient } from "../src/backend/client.js";
 import type { LatestReading } from "../src/backend/features/record.js";
 import { recordToFuelStation } from "../src/backend/fuel/map.js";
 import { createFuelStationProvider } from "../src/backend/fuel/provider.js";
-import { setup } from "../src/backend/index.js";
 import { createLiveSources, type LiveSources } from "../src/backend/sources.js";
-import { CROWD_PROVENANCE, CROWD_READING_CREDIT, CROWD_SOURCES } from "./fixtures/crowd.js";
+import { CROWD_PROVENANCE, CROWD_READING_CREDIT } from "./fixtures/crowd.js";
 import featureResponse from "./fixtures/feature-fuel.json" with { type: "json" };
 import featuresResponse from "./fixtures/features-fuel.json" with { type: "json" };
+import {
+  BASE_URL,
+  cursorOf,
+  EVERY_SOURCE,
+  listed,
+  listing,
+  NOT_FOUND,
+  type Responder,
+} from "./support.js";
 
 /*
  * The fixtures are OpenConditions answers recorded from its on-demand fuel
@@ -26,7 +30,6 @@ import featuresResponse from "./fixtures/features-fuel.json" with { type: "json"
 
 type Rec = Record<string, unknown>;
 
-const BASE_URL = "http://openconditions.test:4100";
 const BBOX: BBox = [13.438, 52.528, 13.443, 52.533];
 const STATION_ID =
   "oc:feature:test.local:a67be90d7c9e08332bd48ece645292a72da97dc47fb407ed5c82f76c09900129";
@@ -48,8 +51,6 @@ function fuelStation(...args: Parameters<typeof recordToFuelStation>): FuelStati
   return station;
 }
 
-type Responder = (req: FakeHttpRequest) => unknown;
-
 /** A fuel provider over a fake OpenConditions answering with `respond`. */
 function providerWith(respond: Responder, sources: LiveSources = EVERY_SOURCE) {
   const http = fakeHttpClient(respond);
@@ -57,28 +58,6 @@ function providerWith(respond: Responder, sources: LiveSources = EVERY_SOURCE) {
   assert.exists(client);
   return { http, provider: createFuelStationProvider(client, sources) };
 }
-
-/** A live list that lists every source, for the tests that are not about the list. */
-const EVERY_SOURCE: LiveSources = {
-  ready: true,
-  has: () => true,
-  link: () => undefined,
-  crowd: () => undefined,
-  noticeOf: () => undefined,
-  fireSources: () => [],
-};
-
-/** A live list of `ids`, as the `/sources` sync fills it. */
-function listed(...ids: string[]) {
-  const live = createLiveSources();
-  live.update(ids.map((sourceId) => ({ sourceId, url: `https://${sourceId}.example` })));
-  return live;
-}
-
-const listing =
-  (body: unknown): Responder =>
-  (req) =>
-    req.url === `${BASE_URL}/features` ? body : undefined;
 
 /** The fixture's station under ids of its own, at `at`: members `oc:feature:tk:<local>` and `oc:feature:osm:<local>`. */
 function stationRecord(local: string, at: [number, number]): Rec {
@@ -102,22 +81,11 @@ function stationRecord(local: string, at: [number, number]): Rec {
   return record;
 }
 
-const NOT_FOUND = { status: 404, headers: {}, body: { error: "no such feature" } };
-
 function product(station: FuelStation, key: string) {
   return station.products.find((p) => p.key === key);
 }
 
 describe("fuel-stations-openconditions", () => {
-  test("setup registers the fuel provider beside the road-conditions provider", async () => {
-    const ctx = createMockIntegrationContext({
-      id: "openconditions",
-      requiredServices: { "openconditions-ingest": BASE_URL },
-    });
-    await setup(ctx);
-    expect(ctx.registered.fuelStations.map((p) => p.id)).toEqual(["fuel-stations-openconditions"]);
-  });
-
   test("maps a canonical OC station into products with their own price times", async () => {
     const body = clone(featuresResponse) as unknown as Rec;
     const e10 = readingsOf(body).find(
@@ -481,8 +449,6 @@ describe("fuel-stations-openconditions", () => {
       latest: {},
       next,
     });
-    const cursorOf = (req: FakeHttpRequest) =>
-      (req.options?.params as Rec | undefined)?.cursor as string | undefined;
     const { http, provider } = providerWith((req) => {
       const cursor = cursorOf(req);
       const n = cursor === undefined ? 1 : Number(cursor.slice(1));
@@ -503,8 +469,6 @@ describe("fuel-stations-openconditions", () => {
   });
 
   test("the 2000-station cap counts stations kept, with a bound on the records read", async () => {
-    const cursorOf = (req: FakeHttpRequest) =>
-      (req.options?.params as Rec | undefined)?.cursor as string | undefined;
     // Every other record is no fuel station, so a page keeps 200 stations.
     const page = (n: number, mappable: boolean) => ({
       records: Array.from({ length: 400 }, (_, i) => {
@@ -541,8 +505,6 @@ describe("fuel-stations-openconditions", () => {
       latest: {},
       next: `c${n + 1}`,
     });
-    const cursorOf = (req: FakeHttpRequest) =>
-      (req.options?.params as Rec | undefined)?.cursor as string | undefined;
     const { provider } = providerWith((req) => {
       const cursor = cursorOf(req);
       if (cursor === "c2") throw new Error("The operation was aborted due to timeout");
@@ -607,8 +569,8 @@ describe("fuel-stations-openconditions", () => {
   });
 
   test("a searched station is opened from a fresh read of the box around it", async () => {
-    // `/features/:id` would serve the expired on-demand members until the
-    // sweep; the bbox read fetches the cell again and links the members anew.
+    // A fresh area read can find a relinked station by a member id even
+    // when the original cluster id no longer resolves.
     const { http, provider } = providerWith((req) =>
       req.method === "getResponse" ? NOT_FOUND : clone(featuresResponse),
     );
@@ -922,7 +884,6 @@ describe("recordToFuelStation", () => {
       canonical([fuelProduct("diesel")]),
       [fused],
       unlisted(SURVIVOR, MEMBER, "crowd"),
-      CROWD_SOURCES,
     );
     expect(station.products[0]).toMatchObject({ price: { amount: 1.55, currency: "EUR" } });
     expect(station.attributions.map((a) => a.sourceId)).toEqual([SURVIVOR, MEMBER, "crowd"]);
@@ -933,7 +894,6 @@ describe("recordToFuelStation", () => {
       canonical([fuelProduct("diesel")]),
       [price("diesel", 1.5, "2026-10-04T10:00:00Z", SURVIVOR)],
       unlisted(SURVIVOR, MEMBER, "crowd"),
-      CROWD_SOURCES,
     );
     expect(plain.attributions.map((a) => a.sourceId)).toEqual([SURVIVOR, MEMBER]);
   });

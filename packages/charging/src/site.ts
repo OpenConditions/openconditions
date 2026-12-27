@@ -1,5 +1,6 @@
 import {
   countryAlpha2 as alpha2,
+  countryOf,
   type ParseContext,
   type RecordDraft,
 } from "@openconditions/ingest-framework";
@@ -308,13 +309,6 @@ export function parsePowerKw(value: unknown, bareUnit: "kW" | "W" = "kW"): numbe
     if (m[2] !== undefined) unit = m[2].toLowerCase() === "kw" ? "kW" : "W";
   } else return undefined;
   return positive(unit === "W" ? Math.round(amount) / 1000 : amount);
-}
-
-/** The country a feed's region names; none for `eu` and `global`. */
-function countryOf(feed: ChargingFeed): string | undefined {
-  return /^[a-z]{2}$/.test(feed.region) && feed.region !== "eu"
-    ? feed.region.toUpperCase()
-    : undefined;
 }
 
 function addressOf(address: SiteAddress | undefined, country: string | undefined) {
@@ -740,6 +734,17 @@ export function siteDraft(feed: ChargingFeed, input: SiteInput, fetchedAt: strin
   };
 }
 
+interface EvseStatusInput {
+  stationId: string;
+  evseKey: string;
+  status: EvseStatus;
+  upstream?: Upstream;
+  /** When the source last changed the status, a UTC instant; the fetch without it. */
+  at?: string;
+  /** The site's `[lon, lat]`; unlocated without it. */
+  point?: [number, number];
+}
+
 /**
  * A status reading of a charge point or one of its connectors, as of `at`,
  * the time its source gives the status; as of the fetch where the source
@@ -749,13 +754,7 @@ export function siteDraft(feed: ChargingFeed, input: SiteInput, fetchedAt: strin
  */
 function statusReading(
   feed: ChargingFeed,
-  r: {
-    stationId: string;
-    status: EvseStatus;
-    at?: string;
-    point?: [number, number];
-    upstream?: Upstream;
-  },
+  r: EvseStatusInput,
   property: string,
   key: string,
   ctx: ReadingContext,
@@ -787,16 +786,7 @@ function statusReading(
 /** `charging.evse_status`: what a charge point is doing. */
 export function evseStatusDraft(
   feed: ChargingFeed,
-  r: {
-    stationId: string;
-    evseKey: string;
-    status: EvseStatus;
-    upstream?: Upstream;
-    /** When the source last changed the status, a UTC instant; the fetch without it. */
-    at?: string;
-    /** The site's `[lon, lat]`; unlocated without it. */
-    point?: [number, number];
-  },
+  r: EvseStatusInput,
   ctx: ReadingContext,
 ): RecordDraft {
   return statusReading(feed, r, "charging.evse_status", evseKey(r.evseKey), ctx);
@@ -809,15 +799,7 @@ export function evseStatusDraft(
  */
 export function connectorStatusDraft(
   feed: ChargingFeed,
-  r: {
-    stationId: string;
-    evseKey: string;
-    connectorId: string;
-    status: EvseStatus;
-    upstream?: Upstream;
-    at?: string;
-    point?: [number, number];
-  },
+  r: EvseStatusInput & { connectorId: string },
   ctx: ReadingContext,
 ): RecordDraft {
   const key = connectorKey(r.evseKey, r.connectorId);

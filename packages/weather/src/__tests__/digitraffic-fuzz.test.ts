@@ -3,6 +3,7 @@ import {
   enumsByProperty,
   fuzzParameters,
   fuzzTimeout,
+  fuzzRecordId as idOf,
   type JsonPath,
   jsonSchemaEnums,
   mutateJson,
@@ -51,13 +52,6 @@ function payloads(role: keyof typeof CAPTURE, docs: unknown[]): FeedPayloads {
   return { ...captured, [role]: docs.map(body) };
 }
 
-const idOf = (value: unknown): string | undefined =>
-  typeof value === "number" && Number.isFinite(value)
-    ? String(value)
-    : typeof value === "string" && value.trim() !== ""
-      ? value.trim()
-      : undefined;
-
 /**
  * The stations of a list each parse should account for: a permanently
  * removed one is left out by design, and one listed twice is one station.
@@ -76,7 +70,7 @@ function stationsOf(list: unknown): number {
 }
 
 /** One parse checked: no throw, every draft seals and is valid data, and no station is lost unseen. */
-function check(input: FeedPayloads, applied: readonly string[], stations?: number) {
+function check(input: FeedPayloads, applied: readonly string[], stations: number) {
   __resetSkips();
   const feed = catalogFeed(FEED);
   const out = weatherDomain.formats["digitraffic-weather"]!.parse(
@@ -89,11 +83,9 @@ function check(input: FeedPayloads, applied: readonly string[], stations?: numbe
   expect(sealFailures(drafts), what).toEqual([]);
   expect(draftProblems(drafts), what).toEqual([]);
   const skipped = skippedRecords(drainSkipped(feed.id));
-  if (stations !== undefined) {
-    const written = new Set(out.features.map((f) => f["id"])).size;
-    expect(written, what).toBeLessThanOrEqual(stations);
-    expect(written + skipped + (out.rejected ?? 0), what).toBeGreaterThanOrEqual(stations);
-  }
+  const written = new Set(out.features.map((f) => f["id"])).size;
+  expect(written, what).toBeLessThanOrEqual(stations);
+  expect(written + skipped + (out.rejected ?? 0), what).toBeGreaterThanOrEqual(stations);
 }
 
 const below =

@@ -1,40 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { flowFeed, flows, readings, site, siteIds, value } from "./flow-fixtures.js";
+import { flowFeed, flows, readings, site, siteIds, text, value } from "./flow-fixtures.js";
 
 const FEED = "se-trafikverket-flow";
 const feed = flowFeed(FEED);
 
-const payload = JSON.stringify({
-  RESPONSE: {
-    RESULT: [
-      {
-        TrafficFlow: [
-          {
-            SiteId: "TMS-1",
-            AverageVehicleSpeed: 92,
-            VehicleFlowRate: 800,
-            MeasurementTime: "2026-03-04T14:30:00Z",
-            Geometry: { WGS84: "POINT (18.06 59.33)" },
-          },
-          {
-            SiteId: "TMS-2",
-            AverageVehicleSpeed: -1,
-            Geometry: { WGS84: "POINT (17.0 58.0)" },
-          },
-          {
-            SiteId: "TMS-3",
-            VehicleFlowRate: 100,
-            Geometry: { WGS84: "POINT (16.0 57.0)" },
-          },
-          {
-            SiteId: "TMS-4",
-            AverageVehicleSpeed: 80,
-          },
-        ],
-      },
-    ],
-  },
-});
+const payload = text("flow/trafikverket-flow.json");
 
 describe("Trafikverket TrafficFlow", () => {
   it("places the site at the inline WGS84 point with its km/h speed and flow rate", () => {

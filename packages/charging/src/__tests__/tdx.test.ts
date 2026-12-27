@@ -1,8 +1,8 @@
-import type { FeedPayloads, ParseOutput, RecordDraft } from "@openconditions/ingest-framework";
+import type { FeedPayloads, ParseOutput } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { chargingParser } from "./helpers/charging-parser.js";
+import { type Component, components, siteFor } from "./helpers/components.js";
 import { byReadingId, fullAndStatus } from "./helpers/status-only.js";
 
 // The live capture is stamped 2026-10-06T07:04:36+08:00.
@@ -23,25 +23,10 @@ function payloads(editRates?: (rows: RateRow[]) => void): FeedPayloads {
   };
 }
 
-function parse(input: FeedPayloads = payloads()): ParseOutput {
-  const out = chargingDomain.formats["tdx"]!.parse(
-    catalogFeed("tw-tdx-charging"),
-    input,
-    parseContext(FETCHED, 3600),
-  );
-  expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
-  return out;
-}
+const parsePayloads = chargingParser("tdx", "tw-tdx-charging", FETCHED, 3600);
+const parse = (input: FeedPayloads = payloads()) => parsePayloads(input);
 
-type Component = {
-  key: string;
-  parentKey?: string;
-  kind: string;
-  details: Record<string, unknown>;
-};
-const components = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) as Component[];
-const site = (out: ParseOutput, id: string) =>
-  out.features.find((f) => f["id"] === `oc:feature:tw-tdx-charging:${id}`);
+const site = siteFor("tw-tdx-charging");
 const offersOf = (out: ParseOutput, id: string) =>
   out.offers.filter(
     (o) => (o["subject"] as { id: string }).id === `oc:feature:tw-tdx-charging:${id}`,

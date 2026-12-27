@@ -5,7 +5,6 @@
  * bytes, time). The pull itself is bounded by a time slice, not by a rate.
  * The peer is a fake that serves pages signed with a key the peer record pins.
  */
-import { runMigrations } from "@openconditions/core/server";
 import {
   blockPeer,
   generateInstanceKey,
@@ -17,16 +16,10 @@ import {
   unblockPeer,
 } from "@openconditions/federation";
 import { schemaVersions } from "@openconditions/model";
-import { ensurePostgis } from "@openconditions/test-database";
-import {
-  assertPostgisProfile,
-  POSTGIS_IMAGES,
-  postgisProfile,
-} from "@openconditions/test-database/profile";
-import postgres from "postgres";
-import { GenericContainer, Wait } from "testcontainers";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type postgres from "postgres";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PULL_PAGE_LIMIT, type PullContext, pullPeer } from "../puller.js";
+import { dedicatedDatabase, suiteResources } from "./dedicated-database.integration.js";
 import { peerSituation, registry } from "./record-fixtures.js";
 
 const PEER = "peer.example.org";
@@ -55,7 +48,7 @@ vi.mock("@openconditions/test-database/profile", async (importOriginal) => {
 });
 
 let sql: postgres.Sql;
-let containerStop: () => Promise<unknown>;
+const resources = suiteResources();
 let peerKey: InstanceKey;
 let localKey: InstanceKey;
 let stranger: InstanceKey;
@@ -166,11 +159,7 @@ const landed = async () =>
     r.id.slice(r.id.lastIndexOf(":") + 1),
   );
 
-const cursor = async () =>
-  (
-    await sql<{ cursor: string }[]>`
-      SELECT cursor FROM conditions.federation_peer_cursor WHERE peer_instance_id = ${PEER}`
-  )[0]?.cursor;
+const cursor = async () => (await storedCursor())?.cursor;
 
 const storedCursor = async () =>
   (
@@ -201,36 +190,16 @@ async function holdCursor(at: string, epoch: string, resetAt: Date | null = null
 }
 
 beforeAll(async () => {
-  const profile = postgisProfile();
-  const container = await new GenericContainer(POSTGIS_IMAGES[profile])
-    .withEnvironment({
-      POSTGRES_DB: "conditions_test",
-      POSTGRES_USER: "oc",
-      POSTGRES_PASSWORD: "oc",
-    })
-    .withExposedPorts(5432)
-    .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
-    .start();
-  containerStop = () => container.stop();
-  const url = `postgres://oc:oc@${container.getHost()}:${container.getMappedPort(5432)}/conditions_test`;
-  sql = postgres(url, { max: 4, onnotice: () => {} });
-  await assertPostgisProfile(sql, profile, {
-    fixture: "puller.integration.test",
-    containerId: container.getId(),
+  sql = await dedicatedDatabase(resources, "puller.integration.test", {
+    max: 4,
+    onnotice: () => {},
   });
-  await ensurePostgis(url);
-  await runMigrations(url);
   const now = new Date().toISOString();
   peerKey = await generateInstanceKey(now);
   localKey = await generateInstanceKey(now);
   stranger = await generateInstanceKey(now);
   await storePeerVersions(sql, PEER, schemaVersions(registry), now);
 }, 120_000);
-
-afterAll(async () => {
-  await sql?.end();
-  await containerStop?.();
-}, 30_000);
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.federation_peer_cursor,

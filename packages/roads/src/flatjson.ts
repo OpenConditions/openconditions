@@ -1,6 +1,7 @@
 import { recordSkipped } from "@openconditions/ingest-framework";
 import { featuresToRoadEvents } from "./geojson.js";
 import type { RoadEvent } from "./model.js";
+import { jsonValue } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 /**
@@ -26,14 +27,7 @@ export function parseFlatJson(
   input: string | Buffer | unknown,
   src: SourceDescriptor,
 ): RoadEvent[] {
-  let data: unknown = input;
-  if (typeof input === "string" || Buffer.isBuffer(input)) {
-    try {
-      data = JSON.parse(input.toString("utf8"));
-    } catch {
-      return [];
-    }
-  }
+  const data = jsonValue(input);
   const rows = recordsAt(data, src.geojson?.arrayPath);
   // A row that is no object has no fields to map.
   const records = rows.filter(

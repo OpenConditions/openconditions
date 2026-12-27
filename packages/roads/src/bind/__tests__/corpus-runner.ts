@@ -1,8 +1,8 @@
 /**
  * Loader and aggregate metrics for the binding evaluation corpus. Each case
  * directory holds a real event, a frozen OSM spine and the hand-verified
- * expectation; the ratchet test and the inspect script both read them through
- * here, so the corpus stays offline and reproducible.
+ * expectation. The ratchet test reads these files together so the evaluation
+ * stays offline and reproducible.
  */
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";

@@ -2,6 +2,7 @@ import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/in
 import { beforeEach, describe, expect, test } from "vitest";
 import { parseSbb } from "../formats/sbb.js";
 import { fixture, parseContext, sbbFeed } from "./helpers/parking-feed.js";
+import { areas } from "./helpers/parking-output.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-05T04:04:17Z";
@@ -21,14 +22,6 @@ function parse(body: Buffer = fixture("sbb-parking.json")): ParseOutput {
 
 const site = (out: ParseOutput, stationId: string) =>
   out.features.find((f) => f["id"] === `oc:feature:ch-sbb-parking:${stationId}`);
-
-const areas = (out: ParseOutput, stationId: string) =>
-  (
-    (site(out, stationId)?.["components"] ?? []) as {
-      key: string;
-      details: { capacity?: number };
-    }[]
-  ).map((c) => [c.key, c.details.capacity]);
 
 type Element = {
   components: { type: string; price: { amount: string; currency: string }; stepSize?: number }[];
@@ -64,13 +57,13 @@ describe("sbb", () => {
       name: [{ lang: "und", text: "Castione-Arbedo" }],
       details: { capacityTotal: 200, usage: ["park_and_ride"] },
     });
-    expect(areas(out, CASTIONE)).toEqual([
+    expect(areas(site(out, CASTIONE))).toEqual([
       ["car:any", 200],
       ["car:disabled", 4],
       ["car:ev_charging", 2],
     ]);
     // Categories published as 0 are no areas.
-    expect(areas(out, RHYHALDE)).toEqual([["car:any", 20]]);
+    expect(areas(site(out, RHYHALDE))).toEqual([["car:any", 20]]);
     expect(site(out, RHYHALDE)).toMatchObject({ type: "off_street" });
   });
 
@@ -191,7 +184,6 @@ describe("sbb skips", () => {
   test("SBB: notes, reservation, longest stay, station and the facility's area", () => {
     const out = parse();
     const castione = site(out, CASTIONE);
-    expect(castione?.["description"]).toHaveLength(4);
     expect(
       (castione?.["description"] as { lang: string }[] | undefined)?.map((d) => d.lang),
     ).toEqual(["de", "fr", "it", "en"]);
@@ -235,7 +227,7 @@ describe("sbb skips", () => {
         ]),
       ]),
     );
-    expect(areas(out, "G")).toEqual([["car:any", 10]]);
+    expect(areas(site(out, "G"))).toEqual([["car:any", 10]]);
     expect(drainSkipped(sbbFeed().id)).toEqual({ unknown_value: 1 });
   });
 
@@ -245,10 +237,7 @@ describe("sbb skips", () => {
       collection([
         car("H", { type: "Point", coordinates: [7.4, 146.9] }),
         {
-          ...car("I", { type: "GeometryCollection", geometries: [null, point] }, [
-            null,
-            { categoryType: "STANDARD", total: 10 },
-          ]),
+          ...car("I", { type: "GeometryCollection", geometries: [null, point] }),
           properties: {
             parkingFacilityCategory: "CAR",
             displayName: "I",
@@ -262,7 +251,7 @@ describe("sbb skips", () => {
       ]),
     );
     expect(out.features.map((f) => String(f["id"]).split(":").pop())).toEqual(["I"]);
-    expect(areas(out, "I")).toEqual([["car:any", 10]]);
+    expect(areas(site(out, "I"))).toEqual([["car:any", 10]]);
     expect(rows(out, "I")).toEqual([["parking_time", "2.50", 1800, "0 min", undefined, undefined]]);
     expect(drainSkipped(sbbFeed().id)).toEqual({ malformed: 1 });
   });

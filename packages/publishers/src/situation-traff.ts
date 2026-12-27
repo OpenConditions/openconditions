@@ -1,10 +1,5 @@
-import {
-  type Effect,
-  effectValidity,
-  type Registry,
-  type SituationClass,
-  type Validity,
-} from "@openconditions/model";
+import type { Effect, Registry, SituationClass, Validity } from "@openconditions/model";
+import { effectSemantics, hasOwnPlace } from "./effect-semantics.js";
 import { type ExportDiagnosticSink, ProjectionDiagnostics } from "./export-diagnostics.js";
 import {
   definesManagementNature,
@@ -317,28 +312,6 @@ function buildLocation(
     return undefined;
   }
   return loc;
-}
-
-/** Whether an effect holds at a place of its own rather than its situation's. */
-const hasOwnPlace = (effect: Effect) =>
-  (effect.location as { geometry?: unknown } | undefined)?.geometry != null;
-
-/** Stable comparison of canonical semantics, excluding record identity/provenance.
- * Keep unprojected fields: equal wire events can still describe different restrictions.
- */
-function effectSemantics(effect: Effect, validity: Validity): string {
-  const { id: _id, sourceRecordRef: _ref, source: _source, ...fields } = effect;
-  const canonical = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(canonical);
-    if (value !== null && typeof value === "object")
-      return Object.fromEntries(
-        Object.entries(value)
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([key, item]) => [key, canonical(item)]),
-      );
-    return value;
-  };
-  return JSON.stringify(canonical({ ...fields, validity: effectValidity(effect, validity) }));
 }
 
 /** The events of `effects` in force or scheduled at `at`, appended to `out`. */

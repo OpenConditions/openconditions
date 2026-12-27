@@ -4,6 +4,7 @@ import { recordSkipped } from "@openconditions/ingest-framework";
 import { type Schedule, zonedWallClockToInstant } from "@openconditions/model";
 import { AUTOBAHN_SITUATIONS, autobahnClassification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
+import { feedOrigin } from "./feed-origin.js";
 import type { LaneStatus, Restriction, RoadEvent, RoadEventType, RoadRef } from "./model.js";
 import { buildLocalSchedule, type LocalSchedule, withTimezone } from "./schedule.js";
 import { coarseType } from "./situation/classes.js";
@@ -109,7 +110,6 @@ function hasFlowFields(item: AutobahnItem): boolean {
 }
 
 function coerceTimestamp(raw: unknown): string | null {
-  if (raw == null) return null;
   if (typeof raw !== "string") return null;
   if (raw.trim() === "") return null;
 
@@ -262,20 +262,26 @@ const END_RE = /Ende:\s*(\d{1,2})\.(\d{1,2})\.(\d{2,4})\s+um\s+(\d{1,2}):(\d{2})
 
 function parseWindowList(description: string): ParsedWindow[] {
   const out: ParsedWindow[] = [];
+  type WallTime = [year: string, month: string, day: string, hour: string, minute: string];
+  const append = (start: WallTime, end: WallTime) => {
+    const startISO = berlinWallClockToISO(...start);
+    const endISO = berlinWallClockToISO(...end);
+    if (!startISO || !endISO) return;
+    const [year, month, day, hour, minute] = start;
+    const [, , , endHour, endMinute] = end;
+    out.push({
+      startISO,
+      endISO,
+      startDate: localDate(year, month, day),
+      timeStart: localTime(hour, minute),
+      timeEnd: localTime(endHour, endMinute),
+    });
+  };
   // Cross-date / overnight windows.
   for (const m of description.matchAll(WINDOW_CROSS_DATE_RE)) {
     const [, d1, mo1, y1, h1, mi1, d2, mo2, y2, h2, mi2] = m;
     if (!d1 || !mo1 || !y1 || !h1 || !mi1 || !d2 || !mo2 || !y2 || !h2 || !mi2) continue;
-    const startISO = berlinWallClockToISO(y1, mo1, d1, h1, mi1);
-    const endISO = berlinWallClockToISO(y2, mo2, d2, h2, mi2);
-    if (!startISO || !endISO) continue;
-    out.push({
-      startISO,
-      endISO,
-      startDate: localDate(y1, mo1, d1),
-      timeStart: localTime(h1, mi1),
-      timeEnd: localTime(h2, mi2),
-    });
+    append([y1, mo1, d1, h1, mi1], [y2, mo2, d2, h2, mi2]);
   }
   // Same-day windows ("… von HH:MM bis HH:MM Uhr"). The two patterns are
   // structurally disjoint — a cross-date line has "bis zum <date>", never
@@ -283,16 +289,7 @@ function parseWindowList(description: string): ParsedWindow[] {
   for (const m of description.matchAll(WINDOW_SAME_DAY_RE)) {
     const [, d, mo, y, h1, mi1, h2, mi2] = m;
     if (!d || !mo || !y || !h1 || !mi1 || !h2 || !mi2) continue;
-    const startISO = berlinWallClockToISO(y, mo, d, h1, mi1);
-    const endISO = berlinWallClockToISO(y, mo, d, h2, mi2);
-    if (!startISO || !endISO) continue;
-    out.push({
-      startISO,
-      endISO,
-      startDate: localDate(y, mo, d),
-      timeStart: localTime(h1, mi1),
-      timeEnd: localTime(h2, mi2),
-    });
+    append([y, mo, d, h1, mi1], [y, mo, d, h2, mi2]);
   }
   return out;
 }
@@ -580,14 +577,7 @@ export function parseAutobahn(
         validFrom,
         validTo,
         ...(schedule && schedule.length > 0 ? { schedule } : {}),
-        origin: {
-          kind: "feed",
-          attribution: {
-            provider: src.attribution,
-            license: src.license,
-            url: src.licenseUrl,
-          },
-        },
+        origin: feedOrigin(src),
         dataUpdatedAt: validFrom ?? new Date().toISOString(),
         fetchedAt: new Date().toISOString(),
         isStale: false,

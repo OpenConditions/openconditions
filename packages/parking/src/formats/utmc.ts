@@ -16,6 +16,7 @@ import {
   siteDraft,
   statusDraft,
 } from "../site.js";
+import { bareArray, finite, text } from "./values.js";
 
 /** One car park of the UTMC static feed (Tyne and Wear Open Data Services §5.4). */
 interface UtmcStatic {
@@ -48,32 +49,15 @@ const STATES: Readonly<Record<string, ParkingStatus>> = {
   OPEN: "open",
 };
 
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
-
-const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-
-/** A bare JSON array of records. */
-function records<T>(body: Buffer, role: string): T[] {
-  const doc = JSON.parse(body.toString("utf8")) as unknown;
-  if (!Array.isArray(doc)) throw new Error(`utmc: ${role} body is not an array`);
-  return doc as T[];
-}
-
 /** Tyne and Wear's time, for a timestamp written without an offset. */
 const TIME_ZONE = "Europe/London";
-
-interface StaticSite {
-  input: SiteInput;
-  capacity?: number;
-}
 
 /**
  * The site of a static record, or why it gives none: `malformed` without
  * an id or with a coordinate that is no number in range, `no_geometry` without a
  * definition or a point.
  */
-function staticSite(record: UtmcStatic): StaticSite | "malformed" | "no_geometry" {
+function staticSite(record: UtmcStatic): SiteInput | "malformed" | "no_geometry" {
   const stationId =
     typeof record === "object" && record !== null ? text(record.systemCodeNumber) : undefined;
   if (stationId === undefined) return "malformed";
@@ -87,21 +71,18 @@ function staticSite(record: UtmcStatic): StaticSite | "malformed" | "no_geometry
   const counted = finite(capacity) && capacity > 0 ? capacity : undefined;
   const description = text(definition?.longDescription);
   return {
-    input: {
-      stationId,
-      point,
-      lang: "en",
-      name: text(definition?.shortDescription) ?? `Car Park ${stationId}`,
-      ...(description === undefined ? {} : { notes: description }),
-      ...(counted === undefined ? {} : { capacityTotal: counted }),
-    },
-    ...(counted === undefined ? {} : { capacity: counted }),
+    stationId,
+    point,
+    lang: "en",
+    name: text(definition?.shortDescription) ?? `Car Park ${stationId}`,
+    ...(description === undefined ? {} : { notes: description }),
+    ...(counted === undefined ? {} : { capacityTotal: counted }),
   };
 }
 
 function readingsOf(
   feed: ParkingCatalogFeed,
-  site: StaticSite,
+  site: SiteInput,
   record: UtmcDynamic,
   ctx: ParseContext,
 ): RecordDraft[] {
@@ -114,16 +95,16 @@ function readingsOf(
     recordSkipped(feed.id, "unknown_value");
   }
   const reading = {
-    stationId: site.input.stationId,
+    stationId: site.stationId,
     at: at ?? ctx.fetchedAt,
-    point: site.input.point,
+    point: site.point,
   };
   const out: (RecordDraft | undefined)[] = occupancyDrafts(
     feed,
     reading,
     {
       ...(finite(dynamic.occupancy) ? { occupied: dynamic.occupancy } : {}),
-      ...(site.capacity === undefined ? {} : { capacity: site.capacity }),
+      ...(site.capacityTotal === undefined ? {} : { capacity: site.capacityTotal }),
     },
     ctx,
   );
@@ -149,12 +130,12 @@ export function parseUtmc(
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
-  const sites = new Map<string, StaticSite>();
+  const sites = new Map<string, SiteInput>();
   // Every car park the static feed names, placed or not: a skipped car
   // park's dynamic record is not counted a second time.
   const named = new Set<string>();
   for (const body of payloads["sites"] ?? []) {
-    for (const record of records<UtmcStatic>(body, "sites")) {
+    for (const record of bareArray<UtmcStatic>(body, "utmc: sites")) {
       const site = staticSite(record);
       if (typeof site === "string") {
         const id =
@@ -163,14 +144,14 @@ export function parseUtmc(
         recordSkipped(feed.id, site);
         continue;
       }
-      named.add(site.input.stationId);
-      if (sites.has(site.input.stationId)) continue;
-      sites.set(site.input.stationId, site);
-      out.features.push(siteDraft(feed, site.input, ctx.fetchedAt));
+      named.add(site.stationId);
+      if (sites.has(site.stationId)) continue;
+      sites.set(site.stationId, site);
+      out.features.push(siteDraft(feed, site, ctx.fetchedAt));
     }
   }
   for (const body of payloads["status"] ?? []) {
-    for (const record of records<UtmcDynamic>(body, "status")) {
+    for (const record of bareArray<UtmcDynamic>(body, "utmc: status")) {
       if (typeof record !== "object" || record === null) {
         recordSkipped(feed.id, "malformed");
         continue;

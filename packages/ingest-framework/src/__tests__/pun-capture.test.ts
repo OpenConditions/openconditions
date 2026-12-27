@@ -13,6 +13,22 @@ vi.mock("../pun-coordination.js", () => ({
     work: (b: { next: number; reserveUntil: () => Promise<void> }) => Promise<unknown>,
   ) => work({ next: 0, reserveUntil: async () => {} }),
 }));
+// Observe failures immediately. Native gzip still needs real event-loop turns
+// while fake time advances the host queue.
+async function replay<T>(pending: Promise<T>): Promise<T> {
+  let settled = false;
+  const done = () => {
+    settled = true;
+  };
+  const observed = pending.then(done, done);
+  for (let tick = 0; !settled && tick <= PUN_BUDGET.elapsedMs / 1000; tick++) {
+    await vi.advanceTimersByTimeAsync(1000);
+    await realDelay(1);
+  }
+  await observed;
+  return pending;
+}
+
 const directory = process.env["PUN_CAPTURE_DIR"];
 it.skipIf(!directory)(
   "replays the complete captured generation through the actual acquisition integrity and cache logic",
@@ -40,22 +56,7 @@ it.skipIf(!directory)(
             : readFileSync(join(cache, path.replace("/", "_"))),
         );
       }, state);
-      let settled = false;
-      const observed = pending.then(
-        () => {
-          settled = true;
-        },
-        () => {
-          settled = true;
-        },
-      );
-      // Give native gzip real event-loop turns while only pacing is accelerated.
-      for (let tick = 0; !settled && tick <= PUN_BUDGET.elapsedMs / 1000; tick++) {
-        await vi.advanceTimersByTimeAsync(1000);
-        await realDelay(1);
-      }
-      await observed;
-      const result = await pending;
+      const result = await replay(pending);
       expect(result.status).toBe("fetched");
       expect(calls).toBe(manifest.files.length + 2);
       expect(state.conditional.size).toBe(0);
@@ -87,21 +88,7 @@ it.skipIf(!directory)(
           cachedCalls++;
           return new Response(first);
         }, state);
-        let cachedDone = false;
-        const cachedObserved = cached.then(
-          () => {
-            cachedDone = true;
-          },
-          () => {
-            cachedDone = true;
-          },
-        );
-        for (let tick = 0; !cachedDone && tick <= PUN_BUDGET.elapsedMs / 1000; tick++) {
-          await vi.advanceTimersByTimeAsync(1000);
-          await realDelay(1);
-        }
-        await cachedObserved;
-        expect((await cached).status).toBe("fetched");
+        expect((await replay(cached)).status).toBe("fetched");
         expect(cachedCalls).toBe(2);
         writeFileSync(
           join(root, "cache-replay.json"),

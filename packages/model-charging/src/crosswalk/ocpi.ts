@@ -1,4 +1,5 @@
 import type { SourceTable, TargetTable } from "@openconditions/model";
+import { OCPI_CONNECTOR_CODES } from "../connector-standards.js";
 
 /** OCPI 2.2.1 codes → OpenConditions values, and back for the OCPI-shaped read API. */
 
@@ -33,50 +34,7 @@ export const OCPI_EVSE_STATUSES_OUT: TargetTable = {
  * plus OCPI 2.3's SAE_J3400.
  */
 export const OCPI_CONNECTOR_STANDARDS: SourceTable = Object.fromEntries(
-  [
-    "CHADEMO",
-    "CHAOJI",
-    "DOMESTIC_A",
-    "DOMESTIC_B",
-    "DOMESTIC_C",
-    "DOMESTIC_D",
-    "DOMESTIC_E",
-    "DOMESTIC_F",
-    "DOMESTIC_G",
-    "DOMESTIC_H",
-    "DOMESTIC_I",
-    "DOMESTIC_J",
-    "DOMESTIC_K",
-    "DOMESTIC_L",
-    "DOMESTIC_M",
-    "DOMESTIC_N",
-    "DOMESTIC_O",
-    "GBT_AC",
-    "GBT_DC",
-    "IEC_60309_2_single_16",
-    "IEC_60309_2_three_16",
-    "IEC_60309_2_three_32",
-    "IEC_60309_2_three_64",
-    "IEC_62196_T1",
-    "IEC_62196_T1_COMBO",
-    "IEC_62196_T2",
-    "IEC_62196_T2_COMBO",
-    "IEC_62196_T3A",
-    "IEC_62196_T3C",
-    "NEMA_5_20",
-    "NEMA_6_30",
-    "NEMA_6_50",
-    "NEMA_10_30",
-    "NEMA_10_50",
-    "NEMA_14_30",
-    "NEMA_14_50",
-    "PANTOGRAPH_BOTTOM_UP",
-    "PANTOGRAPH_TOP_DOWN",
-    "TESLA_R",
-    "TESLA_S",
-    "SAE_J3400",
-    "UNKNOWN",
-  ].map((value) => [value, value]),
+  [...OCPI_CONNECTOR_CODES, "UNKNOWN"].map((value) => [value, value]),
 );
 
 export const OCPI_CONNECTOR_STANDARDS_OUT: TargetTable = {
@@ -120,28 +78,18 @@ export const OCPI_FACILITIES: SourceTable = {
   WIFI: "wifi",
 };
 
-export const OCPI_FACILITIES_OUT: TargetTable = {
-  hotel: "HOTEL",
-  restaurant: "RESTAURANT",
-  cafe: "CAFE",
-  mall: "MALL",
-  supermarket: "SUPERMARKET",
-  sport: "SPORT",
-  recreation_area: "RECREATION_AREA",
-  nature: "NATURE",
-  museum: "MUSEUM",
-  bike_sharing: "BIKE_SHARING",
-  bus_stop: "BUS_STOP",
-  taxi_stand: "TAXI_STAND",
-  tram_stop: "TRAM_STOP",
-  metro_station: "METRO_STATION",
-  train_station: "TRAIN_STATION",
-  airport: "AIRPORT",
-  parking: "PARKING_LOT",
-  carpool_parking: "CARPOOL_PARKING",
-  petrol_station: "FUEL_STATION",
-  wifi: "WIFI",
-};
+function facilityTargets(): TargetTable {
+  const targets = new Map<string, string>();
+  for (const [code, amenity] of Object.entries(OCPI_FACILITIES)) {
+    if (amenity === null || targets.has(amenity)) {
+      throw new Error(`OCPI facility ${code} needs a unique amenity to emit`);
+    }
+    targets.set(amenity, code);
+  }
+  return Object.fromEntries(targets);
+}
+
+export const OCPI_FACILITIES_OUT: TargetTable = facilityTargets();
 
 /** OCPI tariff dimensions → the kernel's price component types. */
 export const OCPI_TARIFF_DIMENSIONS: Readonly<Record<string, string>> = {

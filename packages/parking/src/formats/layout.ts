@@ -6,6 +6,7 @@ import {
   fieldId,
   type LayoutRow,
   lookupField as lookup,
+  matchesFilters,
   type ParseContext,
   type ParseOutput,
   type RecordSkipReason,
@@ -55,16 +56,6 @@ const holds = (
   fields: Record<string, unknown>,
   rule: { field: FieldRef; equals: string | number | boolean },
 ) => text(fields, rule.field) === String(rule.equals);
-
-function kept(fields: Record<string, unknown>, mapping: ParkingMapping): boolean {
-  return (mapping.filter ?? []).every((f) => {
-    const value = text(fields, f.field);
-    const among = (list: readonly (string | number)[]) =>
-      value !== undefined && list.some((v) => String(v) === value);
-    if (f.include !== undefined && !among(f.include)) return false;
-    return !(f.exclude !== undefined && among(f.exclude));
-  });
-}
 
 const D_M_Y_H_M = /^(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
 /** An ISO 8601 date and time, with or without an offset; nothing else is read as one. */
@@ -230,7 +221,7 @@ export function parseLayout(
   const unknown = () => recordSkipped(feed.id, "unknown_value");
   for (const body of bodies) {
     for (const row of decodeLayout(kind, body, feed.layout ?? {}, skip)) {
-      if (!kept(row.fields, mapping)) continue;
+      if (!matchesFilters(row.fields, mapping.filter)) continue;
       if (row.point === undefined) {
         skip(row.unplaced ?? "no_geometry");
         continue;

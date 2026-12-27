@@ -88,7 +88,6 @@ export const SAMPLES: SkipSamples = {
         "</value></Data></ExtendedData></Placemark></Document></kml>",
     },
   },
-  // A site whose geometry is null.
   "charging/geofa": {
     reason: "unknown_value",
     payloads: {

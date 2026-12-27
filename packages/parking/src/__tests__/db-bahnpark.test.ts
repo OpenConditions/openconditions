@@ -2,6 +2,7 @@ import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/in
 import { beforeEach, describe, expect, test } from "vitest";
 import { parseDbBahnpark } from "../formats/db-bahnpark.js";
 import { dbBahnparkFeed, fixture, parseContext } from "./helpers/parking-feed.js";
+import { areas } from "./helpers/parking-output.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-05T04:00:00Z";
@@ -16,14 +17,6 @@ const sample = () => parse(fixture("db-bahnpark-sample.json"));
 
 const site = (out: ParseOutput, stationId: string) =>
   out.features.find((f) => f["id"] === `oc:feature:de-db-bahnpark-parking:${stationId}`);
-
-const areas = (out: ParseOutput, stationId: string) =>
-  (
-    (site(out, stationId)?.["components"] ?? []) as {
-      key: string;
-      details: { capacity?: number };
-    }[]
-  ).map((c) => [c.key, c.details.capacity]);
 
 /** One facility with the given prices, as the API writes it. */
 const facility = (prices: { duration: string; price: number; group?: string }[]) => ({
@@ -97,7 +90,7 @@ describe("db-bahnpark", () => {
 
   test("DB BahnPark: a charging station is an EV area without a count", () => {
     const out = sample();
-    expect(areas(out, "100")).toEqual([
+    expect(areas(site(out, "100"))).toEqual([
       ["car:any", 920],
       ["car:disabled", 16],
       ["car:ev_charging", undefined],
@@ -143,7 +136,7 @@ describe("db-bahnpark", () => {
       lifecycle: "temporarily_closed",
       details: { layout: "underground" },
     });
-    expect(areas(out, "300")).toEqual([]);
+    expect(areas(site(out, "300"))).toEqual([]);
     expect(out.offers.map((o) => o["id"])).toEqual(["oc:offer:de-db-bahnpark-parking:100:1"]);
   });
 

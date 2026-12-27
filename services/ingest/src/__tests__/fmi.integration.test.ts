@@ -18,10 +18,15 @@ const fixture = (name: string) =>
   readFileSync(
     join(import.meta.dirname, "../../../../packages/weather/src/__tests__/fixtures/fmi", name),
   );
+function restrictedMetadata(xml: Buffer) {
+  return Buffer.from(
+    xml
+      .toString()
+      .replace("<ef:mobile>", "<ef:accessConstraints>restricted</ef:accessConstraints><ef:mobile>"),
+  );
+}
 const registry = productionRegistry();
 const feed = structuredClone(repoFeed("fi-fmi-weather"));
-// Offline fixture qualification explicitly removes catalogue scheduling disablement.
-delete feed.disabled;
 feed.endpoints.sites = { url: "https://opendata.fmi.fi/fixture/stations", cadenceSec: 86400 };
 feed.endpoints.status = { url: "https://opendata.fmi.fi/fixture/observations", cadenceSec: 600 };
 let db: TestDatabase;
@@ -48,6 +53,10 @@ const get = async (path: string) => {
   return res.json();
 };
 beforeAll(async () => {
+  expect(feed.disabled).toBeUndefined();
+  const format = formatOf(feed);
+  expect(format.acquisitionBlocked).toBeUndefined();
+  expect(format.acquisitionBlockedReason).toBeUndefined();
   db = await createTestDatabase();
   await ensureObservationPartitions(db.sql, {
     classes: retentionClasses(registry),
@@ -63,86 +72,70 @@ afterAll(async () => {
 });
 
 test("FMI worker/API retain coherent last-good subsets and expire by source time", async () => {
-  const format = formatOf(feed);
-  const gate = format.acquisitionBlocked;
-  delete format.acquisitionBlocked;
-  try {
-    const combine = (names: string[]) => {
-      const base = fixture(names[0]!).toString();
-      const members = names.map(
-        (n) =>
-          fixture(n)
-            .toString()
-            .match(/<wfs:member>[\s\S]*<\/wfs:member>/)![0],
-      );
-      return Buffer.from(
-        base
-          .replace(/<wfs:member>[\s\S]*<\/wfs:member>/, members.join("\n"))
-          .replace('numberMatched="1"', 'numberMatched="' + names.length + '"')
-          .replace('numberReturned="1"', 'numberReturned="' + names.length + '"'),
-      );
-    };
-    metadata = combine(["station-101004.xml", "station-100971.xml"]);
-    expect((await poll()).error).toBeUndefined();
-    const features = await get("/features?source=fi-fmi-weather");
-    expect(features.records).toHaveLength(2);
-    const readings = await get("/observations/latest?source=fi-fmi-weather");
-    expect(readings.records).toHaveLength(14);
-    expect(readings.records[0].provenance.attribution.license).toBe("CC-BY-4.0");
-    expect(JSON.stringify(await get("/sources"))).toContain("normalized by OpenConditions");
-    const original = readings.records.find(
-      (o: { property: string; subject: { featureId: string } }) =>
-        o.property === "weather.air_temperature" && o.subject.featureId.endsWith(":101004"),
+  const combine = (names: string[]) => {
+    const base = fixture(names[0]!).toString();
+    const members = names.map(
+      (n) =>
+        fixture(n)
+          .toString()
+          .match(/<wfs:member>[\s\S]*<\/wfs:member>/)![0],
     );
-    observations = Buffer.from(observations.toString().replace("1.4 0.7 95.0", "1.8 0.7 95.0"));
-    expect((await poll()).error).toBeUndefined();
-    const corrected = (await get("/observations/latest?source=fi-fmi-weather")).records.find(
-      (o: { id: string }) => o.id === original.id,
+    return Buffer.from(
+      base
+        .replace(/<wfs:member>[\s\S]*<\/wfs:member>/, members.join("\n"))
+        .replace('numberMatched="1"', 'numberMatched="' + names.length + '"')
+        .replace('numberReturned="1"', 'numberReturned="' + names.length + '"'),
     );
-    expect(corrected.result.value).toBe(1.8);
-    expect(corrected.quality).toBeUndefined();
-    const history = await app.inject(
-      "/observations?subject=" +
-        encodeURIComponent(original.subject.featureId) +
-        "&component=t2m&property=weather.air_temperature&source=fi-fmi-weather",
-    );
-    expect(history.statusCode).toBe(400);
-    expect(history.json().error).toContain("keeps no history");
-    // A fresh, valid partial metadata generation must not tombstone the omitted station.
-    metadata = combine(["station-101004.xml"]);
-    clock = "2026-11-07T01:15:00Z";
-    expect((await poll()).error).toBeUndefined();
-    expect((await get("/features?source=fi-fmi-weather")).records).toHaveLength(2);
-    expect((await get("/observations/latest?source=fi-fmi-weather")).records).toHaveLength(14);
-    metadata = Buffer.from(
-      metadata
-        .toString()
-        .replace(
-          "<ef:mobile>",
-          "<ef:accessConstraints>restricted</ef:accessConstraints><ef:mobile>",
-        ),
-    );
-    clock = "2026-11-07T01:25:00Z";
-    expect((await poll()).error).toMatch(/rights/);
-    expect((await get("/features?source=fi-fmi-weather")).records).toHaveLength(2);
-    observations = Buffer.from("<invalid>");
-    clock = "2026-11-07T01:35:00Z";
-    expect((await poll()).error).toBeDefined();
-    clock = "2026-11-07T02:05:00Z";
-    expect((await get("/observations/latest?source=fi-fmi-weather")).records).toEqual([]);
-  } finally {
-    format.acquisitionBlocked = gate;
-  }
+  };
+  metadata = combine(["station-101004.xml", "station-100971.xml"]);
+  expect((await poll()).error).toBeUndefined();
+  const features = await get("/features?source=fi-fmi-weather");
+  expect(features.records).toHaveLength(2);
+  const readings = await get("/observations/latest?source=fi-fmi-weather");
+  expect(readings.records).toHaveLength(14);
+  expect(readings.records[0].provenance.attribution.license).toBe("CC-BY-4.0");
+  expect(JSON.stringify(await get("/sources"))).toContain("normalized by OpenConditions");
+  const original = readings.records.find(
+    (o: { property: string; subject: { featureId: string } }) =>
+      o.property === "weather.air_temperature" && o.subject.featureId.endsWith(":101004"),
+  );
+  observations = Buffer.from(observations.toString().replace("1.4 0.7 95.0", "1.8 0.7 95.0"));
+  expect((await poll()).error).toBeUndefined();
+  const corrected = (await get("/observations/latest?source=fi-fmi-weather")).records.find(
+    (o: { id: string }) => o.id === original.id,
+  );
+  expect(corrected.result.value).toBe(1.8);
+  expect(corrected.quality).toBeUndefined();
+  const history = await app.inject(
+    "/observations?subject=" +
+      encodeURIComponent(original.subject.featureId) +
+      "&component=t2m&property=weather.air_temperature&source=fi-fmi-weather",
+  );
+  expect(history.statusCode).toBe(400);
+  expect(history.json().error).toContain("keeps no history");
+  // A fresh, valid partial metadata generation must not tombstone the omitted station.
+  metadata = combine(["station-101004.xml"]);
+  clock = "2026-11-07T01:15:00Z";
+  expect((await poll()).error).toBeUndefined();
+  expect((await get("/features?source=fi-fmi-weather")).records).toHaveLength(2);
+  expect((await get("/observations/latest?source=fi-fmi-weather")).records).toHaveLength(14);
+  metadata = restrictedMetadata(metadata);
+  clock = "2026-11-07T01:25:00Z";
+  expect((await poll()).error).toMatch(/rights/);
+  expect((await get("/features?source=fi-fmi-weather")).records).toHaveLength(2);
+  observations = Buffer.from("<invalid>");
+  clock = "2026-11-07T01:35:00Z";
+  expect((await poll()).error).toBeDefined();
+  clock = "2026-11-07T02:05:00Z";
+  expect((await get("/observations/latest?source=fi-fmi-weather")).records).toEqual([]);
 });
 
 test.each(["identity", "namespace", "epoch", "axes", "rights", "storage"])(
   "FMI rejected %s generation preserves accepted roles and API, then recovers full and status cadence",
   async (kind) => {
-    const format = formatOf(feed),
-      gate = format.acquisitionBlocked;
-    delete format.acquisitionBlocked;
     const roles = createRoleState();
     const originalSites = feed.endpoints.sites;
+    if (!originalSites) throw new Error("Missing FMI fixture sites endpoint");
     if (kind === "rights" || kind === "storage")
       feed.endpoints.sites = {
         urls: [
@@ -186,6 +179,13 @@ test.each(["identity", "namespace", "epoch", "axes", "rights", "storage"])(
       etag = "rejected-v2";
       const before = (await get("/observations/latest?source=fi-fmi-weather")).records;
       const features = (await get("/features?source=fi-fmi-weather")).records;
+      async function expectAccepted() {
+        expect(JSON.stringify(roles)).toBe(accepted);
+        expect(roles.statusIndex).toBe(acceptedIndex);
+        expect(JSON.stringify([...roles.statusIndex!])).toBe(acceptedIndexValues);
+        expect((await get("/observations/latest?source=fi-fmi-weather")).records).toEqual(before);
+        expect((await get("/features?source=fi-fmi-weather")).records).toEqual(features);
+      }
       const raw = observations.toString();
       if (kind === "identity")
         observations = Buffer.from(
@@ -212,15 +212,7 @@ test.each(["identity", "namespace", "epoch", "axes", "rights", "storage"])(
             '<gmlcov:SimpleMultiPoint axisLabels="time Lat Long" ',
           ),
         );
-      if (kind === "rights")
-        metadata = Buffer.from(
-          metadata
-            .toString()
-            .replace(
-              "<ef:mobile>",
-              "<ef:accessConstraints>restricted</ef:accessConstraints><ef:mobile>",
-            ),
-        );
+      if (kind === "rights") metadata = restrictedMetadata(metadata);
       if (kind === "storage") {
         await db.sql.unsafe(
           "CREATE FUNCTION conditions.fmi_reject() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced canonical failure'; END $$",
@@ -232,11 +224,7 @@ test.each(["identity", "namespace", "epoch", "axes", "rights", "storage"])(
       }
       clock = "2026-11-07T01:16:00Z";
       expect((await scheduled()).error).toBeDefined();
-      expect(JSON.stringify(roles)).toBe(accepted);
-      expect(roles.statusIndex).toBe(acceptedIndex);
-      expect(JSON.stringify([...roles.statusIndex!])).toBe(acceptedIndexValues);
-      expect((await get("/observations/latest?source=fi-fmi-weather")).records).toEqual(before);
-      expect((await get("/features?source=fi-fmi-weather")).records).toEqual(features);
+      await expectAccepted();
       if (kind === "namespace") {
         // Reuse this accepted generation: an independent XML case would repeat its
         // setup/recovery HTTP calls and exhaust the real shared per-feed quota.
@@ -248,11 +236,7 @@ test.each(["identity", "namespace", "epoch", "axes", "rights", "storage"])(
         );
         observations = fixture("observations.xml");
         expect((await scheduled()).error).toMatch(/XML/);
-        expect(JSON.stringify(roles)).toBe(accepted);
-        expect(roles.statusIndex).toBe(acceptedIndex);
-        expect(JSON.stringify([...roles.statusIndex!])).toBe(acceptedIndexValues);
-        expect((await get("/observations/latest?source=fi-fmi-weather")).records).toEqual(before);
-        expect((await get("/features?source=fi-fmi-weather")).records).toEqual(features);
+        await expectAccepted();
       }
       if (kind === "storage") {
         await db.sql.unsafe("DROP TRIGGER fmi_reject ON conditions.feature");
@@ -286,9 +270,7 @@ test.each(["identity", "namespace", "epoch", "axes", "rights", "storage"])(
       expect(temp.result.value).toBe(1.9);
       expect(temp.provenance.attribution.license).toBe("CC-BY-4.0");
     } finally {
-      format.acquisitionBlocked = gate;
-      if (originalSites === undefined) delete feed.endpoints.sites;
-      else feed.endpoints.sites = originalSites;
+      feed.endpoints.sites = originalSites;
     }
   },
 );

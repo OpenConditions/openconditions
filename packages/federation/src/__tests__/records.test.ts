@@ -98,6 +98,31 @@ function crowdAccident(evidence?: string) {
       } as FederatedRecord);
 }
 
+function evseReading(instant: string) {
+  const draft = {
+    class: "observation",
+    kind: "observation",
+    property: "charging.evse_status",
+    temporality: "live",
+    location,
+    provenance: {
+      origin: "feed",
+      sourceId: "de-bw-ocpdb",
+      sourceFormat: "ocpi",
+      accessMode: "bulk",
+      recordId: "x",
+      attribution: { provider: "MobiData BW", license: "CC-BY-4.0" },
+      privacy: { class: "authoritative" },
+    },
+    freshness: { fetchedAt: NOW },
+    subject: { kind: "feature", featureId: "oc:feature:de-bw-ocpdb:1", componentKey: "1" },
+    result: { type: "category", value: "available", vocabulary: "evse_status" },
+    phenomenonTime: { instant },
+    aggregation: "instantaneous",
+  };
+  return sealed({ id: observationId("de-bw-ocpdb", draft as never), ...draft });
+}
+
 const entry = (record: FederatedRecord, seq: number): RecordOutboxEntry => ({
   seq,
   txid: "1000",
@@ -128,28 +153,7 @@ describe("what the outbox carries", () => {
       provenance: { ...feedClosure().provenance, accessMode: "on_demand" },
     } as FederatedRecord;
     expect(federatedSnapshot(onDemand, { federateExtras: false })).toBeUndefined();
-    const draft = {
-      class: "observation",
-      kind: "observation",
-      property: "charging.evse_status",
-      temporality: "live",
-      location,
-      provenance: {
-        origin: "feed",
-        sourceId: "de-bw-ocpdb",
-        sourceFormat: "ocpi",
-        accessMode: "bulk",
-        recordId: "x",
-        attribution: { provider: "MobiData BW", license: "CC-BY-4.0" },
-        privacy: { class: "authoritative" },
-      },
-      freshness: { fetchedAt: NOW },
-      subject: { kind: "feature", featureId: "oc:feature:de-bw-ocpdb:1", componentKey: "1" },
-      result: { type: "category", value: "available", vocabulary: "evse_status" },
-      phenomenonTime: { instant: "2026-10-01T11:00:00Z" },
-      aggregation: "instantaneous",
-    };
-    const status = sealed({ id: observationId("de-bw-ocpdb", draft as never), ...draft });
+    const status = evseReading("2026-10-01T11:00:00Z");
     const fusion = fuse(
       registry,
       "charging.evse_status",
@@ -232,33 +236,19 @@ describe("the subscriber filter on records", () => {
   });
 
   it("ages a reading by when it was journalled: a state stated days ago, changed now, passes", () => {
-    const draft = {
-      class: "observation",
-      kind: "observation",
-      property: "charging.evse_status",
-      temporality: "live",
-      location,
-      provenance: {
-        origin: "feed",
-        sourceId: "de-bw-ocpdb",
-        sourceFormat: "ocpi",
-        accessMode: "bulk",
-        recordId: "x",
-        attribution: { provider: "MobiData BW", license: "CC-BY-4.0" },
-        privacy: { class: "authoritative" },
-      },
-      freshness: { fetchedAt: NOW },
-      subject: { kind: "feature", featureId: "oc:feature:de-bw-ocpdb:1", componentKey: "1" },
-      result: { type: "category", value: "available", vocabulary: "evse_status" },
-      // Unchanged for two days, first written now.
-      phenomenonTime: { instant: "2026-09-29T12:00:00Z" },
-      aggregation: "instantaneous",
-    };
-    const status = sealed({ id: observationId("de-bw-ocpdb", draft as never), ...draft });
+    // Unchanged for two days, first written now.
+    const status = evseReading("2026-09-29T12:00:00Z");
     const journalled = entry(status, 20);
     expect(applyRecordFilter([journalled], { maxAgeSec: 3600 }, NOW)).toHaveLength(1);
     const old = { ...journalled, createdAt: "2026-09-29T12:00:00Z" };
     expect(applyRecordFilter([old], { maxAgeSec: 3600 }, NOW)).toEqual([]);
+  });
+
+  it("keeps ETag filter keys canonical while preserving the order of array values", () => {
+    const tag = (kinds: string[]) =>
+      outboxEtag("1000.1", "epoch", OUTBOX_CURSOR_START, 10, { maxAgeSec: 60, kinds }, 1);
+    expect(tag(["incident", "closure"])).toBe('"1000.1-3011e2ff206467cb"');
+    expect(tag(["closure", "incident"])).toBe('"1000.1-971621e9b8cf767c"');
   });
 
   it("changes the ETag when the only situation ages out at the same scanned cursor", () => {

@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { scriptKindForFile } from "./lib/typescript-ast.ts";
 
 /**
  * Architecture import boundaries.
@@ -129,15 +130,7 @@ const BELOW_ASSEMBLY = [
   "packages/ingest-framework/",
   "packages/datex2/",
   "packages/ocpi/",
-  "packages/roads/",
-  "packages/fuel/",
-  "packages/parking/",
-  "packages/charging/",
-  "packages/cameras/",
-  "packages/hazards/",
-  "packages/weather/",
-  "packages/vehicles/",
-  "packages/border/",
+  ...DOMAIN_PARSERS.map((name) => `packages/${name}/`),
 ];
 
 /** Files whose conclusions must not depend on federation transport health. */
@@ -240,15 +233,6 @@ function moduleSpecifiers(source: ts.SourceFile): { text: string; node: ts.Node 
   };
   visit(source);
   return found;
-}
-
-function scriptKindForFile(path: string): ts.ScriptKind {
-  if (path.endsWith(".tsx")) return ts.ScriptKind.TSX;
-  if (path.endsWith(".jsx")) return ts.ScriptKind.JSX;
-  if (path.endsWith(".js") || path.endsWith(".mjs") || path.endsWith(".cjs")) {
-    return ts.ScriptKind.JS;
-  }
-  return ts.ScriptKind.TS;
 }
 
 /** `path` is repo-relative and posix-separated, as the scopes are written. */

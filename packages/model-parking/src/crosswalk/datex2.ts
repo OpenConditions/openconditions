@@ -177,19 +177,6 @@ export const DATEX2_V2_PARKING_STATUSES_OUT: TargetTable = {
  * speed. Keyed by the enumeration, because DATEX's travel-time trend uses
  * the same words for a value that rises rather than fills.
  */
-export const DATEX2_V3_PARKING_TRENDS: SourceTable = {
-  "parkingOccupancyTrend:decreasing": "clearing",
-  "parkingOccupancyTrend:decreasingQuickly": "clearing",
-  "parkingOccupancyTrend:decreasingSlowly": "clearing",
-  "parkingOccupancyTrend:increasing": "filling",
-  "parkingOccupancyTrend:increasingQuickly": "filling",
-  "parkingOccupancyTrend:increasingSlowly": "filling",
-  "parkingOccupancyTrend:stable": "steady",
-  "parkingOccupancyTrend:unknown": null,
-  "parkingOccupancyTrend:other": null,
-  "parkingOccupancyTrend:_extended": null,
-};
-
 export const DATEX2_V2_PARKING_TRENDS: SourceTable = {
   "parkingOccupancyTrend:decreasing": "clearing",
   "parkingOccupancyTrend:decreasingQuickly": "clearing",
@@ -200,6 +187,11 @@ export const DATEX2_V2_PARKING_TRENDS: SourceTable = {
   "parkingOccupancyTrend:stable": "steady",
   "parkingOccupancyTrend:unknown": null,
   "parkingOccupancyTrend:other": null,
+};
+
+export const DATEX2_V3_PARKING_TRENDS: SourceTable = {
+  ...DATEX2_V2_PARKING_TRENDS,
+  "parkingOccupancyTrend:_extended": null,
 };
 
 export const DATEX2_PARKING_TRENDS_OUT: TargetTable = {

@@ -8,11 +8,11 @@ import {
   drainSkipped,
   type FeedPayloads,
   type ParseOutput,
-  type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { chargingDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
+import { components } from "./helpers/components.js";
 import {
   booleanValues,
   csvRecords,
@@ -28,12 +28,6 @@ const FETCHED = "2026-10-06T02:45:56Z";
 const RECENT = "2026-10-06T01:00:00Z";
 
 type Row = Record<string, string>;
-type Component = {
-  key: string;
-  parentKey?: string;
-  kind: string;
-  details: Record<string, unknown>;
-};
 
 function parse(payloads: FeedPayloads): ParseOutput {
   return chargingDomain.formats["irve"]!.parse(
@@ -59,7 +53,6 @@ const PDC = BASE["id_pdc_itinerance"]!;
 const staticCsv = (...rows: Row[]) => Buffer.from(csv(STATIC_HEADER, rows));
 const one = (over: Row = {}) => parse({ main: [staticCsv({ ...BASE, ...over })] });
 const site = (out: ParseOutput) => out.features[0];
-const components = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) as Component[];
 const evse = (out: ParseOutput) => components(site(out)).find((c) => c.kind === "evse");
 const connectors = (out: ParseOutput): Record<string, unknown>[] =>
   components(site(out))
@@ -424,7 +417,7 @@ describe("IRVE booleans through the parser", () => {
   const restricted = (to: string) => (out: ParseOutput, on: boolean) =>
     ((evse(out)?.details["parkingRestrictions"] as string[] | undefined) ?? []).includes(to) === on;
   /** The base point has a Type 2 plug only, without saying whether its cable is attached. */
-  const BOOLEANS: Record<string, ((out: ParseOutput, on: boolean) => boolean) | string> = {
+  const BOOLEANS: Record<string, (out: ParseOutput, on: boolean) => boolean> = {
     prise_type_ef: plugPresent("ef"),
     prise_type_2: plugPresent("2"),
     prise_type_combo_ccs: plugPresent("combo_ccs"),
@@ -457,15 +450,6 @@ describe("IRVE booleans through the parser", () => {
       const values = booleanValues(fieldOf(statique, name));
       const check = BOOLEANS[name]!;
       const all = [...values.true, ...values.false];
-      if (typeof check === "string") {
-        // Unread: the column changes nothing the parser publishes.
-        const blank = JSON.stringify(one({ [name]: "" }).features);
-        assertCovered(name, all, {
-          handled: (v) => JSON.stringify(one({ [name]: v }).features) !== blank,
-          unsupported: Object.fromEntries(all.map((v) => [v, check])),
-        });
-        return;
-      }
       assertCovered(name, all, {
         handled: (v) => {
           const out = one({ [name]: v });

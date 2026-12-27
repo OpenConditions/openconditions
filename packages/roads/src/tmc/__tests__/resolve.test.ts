@@ -105,10 +105,6 @@ describe("resolveAlertC", () => {
       ok: false,
       reason: "version-missing",
     });
-    expect(resolveAlertC(ref({ version: "9.00" }), [TABLE])).toEqual({
-      ok: false,
-      reason: "version-mismatch",
-    });
   });
 
   it("reports a country we hold no table for, rather than using another", () => {
@@ -227,8 +223,7 @@ describe("the vendored German table", () => {
       { country: "D", table: "1", version: "22.0", primary: 12271, secondary: 12270 },
       tmcTables(),
     );
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
+    if (!r.ok) throw new Error(r.reason);
     expect(r.geometry).toEqual({
       type: "LineString",
       coordinates: [

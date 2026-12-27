@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
 import { parse } from "yaml";
+import { testDirectory } from "./test-directory.js";
 
 const workflow = parse(readFileSync(".github/workflows/atlas-refresh.yml", "utf8"));
 const steps = workflow.jobs.refresh.steps;
@@ -18,8 +18,7 @@ it.each([
 ] as const)(
   "checks atlas counts %i to %i and %i to %i before opening a PR",
   (oldWzdx, wzdx, oldAutobahn, autobahn, expected) => {
-    const cwd = mkdtempSync(join(tmpdir(), "atlas-guard-"));
-    onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
+    const cwd = testDirectory("atlas-guard-");
     mkdirSync(join(cwd, "atlas"));
     const children = (prefix: string, length: number) =>
       Array.from({ length }, (_, i) => ({ id: prefix + i, parentSourceId: "parent" }));

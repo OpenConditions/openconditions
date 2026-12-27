@@ -15,6 +15,12 @@ const closure = (id: string): Rec => ({
   compliance: "mandatory",
   normalization: "complete",
 });
+const phaseDetails = (id: string, start: string) => ({
+  kind: "roadworks",
+  v: 1,
+  phases: [{ id, validity: { status: "planned", start }, effects: [closure(id)] }],
+});
+
 function situation(source: string, local = "a", lon = 6.81): Rec {
   return {
     id: `oc:situation:${source}:${local}`,
@@ -463,20 +469,8 @@ describe("conservative situation deduplication", () => {
       b = situation("two", "b");
     for (const r of [a, b])
       Object.assign(r, { kind: "roadworks", type: "works", subtype: "maintenance" });
-    a["details"] = {
-      kind: "roadworks",
-      v: 1,
-      phases: [
-        { id: "a/p", validity: { status: "planned", start: START }, effects: [closure("a/p")] },
-      ],
-    };
-    b["details"] = {
-      kind: "roadworks",
-      v: 1,
-      phases: [
-        { id: "b/p", validity: { status: "planned", start: END }, effects: [closure("b/p")] },
-      ],
-    };
+    a["details"] = phaseDetails("a/p", START);
+    b["details"] = phaseDetails("b/p", END);
     retains(a, b);
   });
 
@@ -487,20 +481,8 @@ describe("conservative situation deduplication", () => {
       Object.assign(r, { kind: "roadworks", type: "works", subtype: "maintenance" });
     a["effects"] = [];
     b["effects"] = [];
-    a["details"] = {
-      kind: "roadworks",
-      v: 1,
-      phases: [
-        { id: "a/p", validity: { status: "planned", start: START }, effects: [closure("a/p")] },
-      ],
-    };
-    b["details"] = {
-      kind: "roadworks",
-      v: 1,
-      phases: [
-        { id: "b/p", validity: { status: "planned", start: START }, effects: [closure("b/p")] },
-      ],
-    };
+    a["details"] = phaseDetails("a/p", START);
+    b["details"] = phaseDetails("b/p", START);
     expect(dedupeSituations([a, b])).toHaveLength(1);
   });
 

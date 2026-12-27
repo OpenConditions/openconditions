@@ -129,6 +129,13 @@ test("malformed unknown coordinates and contradictory nil dates fail closed", ()
   ).toThrow();
 });
 
+test("a repeated optional origin date cannot pass as an absent time", () => {
+  const xml = fixture("33_12_01_240613_VXSE52")
+    .toString()
+    .replace("</OriginTime>", "</OriginTime><OriginTime/>");
+  expect(() => readJmaReport(Buffer.from(xml), "VXSE52")).toThrow("JMA: expected element");
+});
+
 test("qualitative shallow depth remains unknown across native line breaks", () => {
   const xml = fixture("33_12_01_240613_VXSE52")
     .toString()

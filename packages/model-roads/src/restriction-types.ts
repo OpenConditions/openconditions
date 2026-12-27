@@ -11,18 +11,20 @@ import type { Schedule } from "@openconditions/model";
  * excludes the record from shared routing and from lossy exports.
  */
 
-/** Closed set of reasons a source restriction could not be normalized. */
-export type RestrictionIssueCode =
-  | "unsupported_type"
-  | "unsupported_unit"
-  | "unsupported_operator"
-  | "invalid_value"
-  | "invalid_window"
-  | "unsupported_schedule"
-  | "unsupported_status"
-  | "unknown_vehicle"
-  | "compound_condition"
-  | "conflicting_direction";
+/** The closed issue-code set of contract version 1. */
+export const RESTRICTION_ISSUE_CODES = [
+  "unsupported_type",
+  "unsupported_unit",
+  "unsupported_operator",
+  "invalid_value",
+  "invalid_window",
+  "unsupported_schedule",
+  "unsupported_status",
+  "unknown_vehicle",
+  "compound_condition",
+  "conflicting_direction",
+] as const;
+export type RestrictionIssueCode = (typeof RESTRICTION_ISSUE_CODES)[number];
 
 /**
  * A bounded, allowlisted bag of original source tokens. Adapters choose which

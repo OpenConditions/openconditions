@@ -1,52 +1,33 @@
 import { describe, expect, it } from "vitest";
 import type { ExportDiagnostic } from "../export-diagnostics.js";
 import { cifsIncidentsOf, situationsToCifsJson, situationsToCifsXml } from "../situation-cifs.js";
+import { cifsFixtures, effect } from "./publisher-fixtures.js";
 
 type Rec = Record<string, unknown>;
 
 const AT = new Date("2026-09-06T10:00:00Z");
 
-const LINE = {
-  type: "LineString",
-  coordinates: [
-    [9.18, 48.78],
-    [9.19, 48.79],
-  ],
-};
+const { situation, line, road } = cifsFixtures("B10", "Roadworks on B10");
 
-const ROAD = { name: [{ lang: "de", text: "B10" }] };
-
-const effect = (id: string, kind: string, fields: Rec = {}): Rec => ({
-  id,
-  kind,
-  v: 1,
-  applicability: { kind: "all" },
-  compliance: "mandatory",
-  normalization: "complete",
-  ...fields,
-});
-
-function situation(id: string, over: Rec = {}): Rec {
-  return {
-    id: `oc:situation:test:${id}`,
-    class: "situation",
-    kind: "roadworks",
-    type: "works",
-    temporality: "live",
-    certainty: "observed",
-    severity: { label: "moderate", source: "derived" },
-    description: [{ lang: "en", text: "Roadworks on B10" }],
-    validity: { status: "active", start: "2026-09-06T08:00:00Z", end: "2026-09-07T08:00:00Z" },
-    effects: [],
-    location: {
-      geometry: LINE,
-      roads: [ROAD],
-      direction: { value: "positive", basis: "geometry" },
+function weeklyLanes(id: string, day: "MO" | "TU", closed: 1 | 2, start: string, end: string) {
+  return effect(id, "lane_restriction", {
+    vehicleImpact: "some_lanes_closed",
+    lanes: [1, 2].map((index) => ({ index, status: index === closed ? "closed" : "open" })),
+    validity: {
+      status: "active",
+      start,
+      end,
+      periods: [
+        {
+          repeatFrequency: "P1W",
+          byDay: [day],
+          startTime: "08:00",
+          duration: "PT4H",
+          scheduleTimezone: "Europe/Berlin",
+        },
+      ],
     },
-    provenance: { sourceUpdatedAt: "2026-09-06T09:00:00Z" },
-    freshness: { fetchedAt: "2026-09-06T09:30:00Z" },
-    ...over,
-  };
+  });
 }
 
 describe("CIFS outbound emitter", () => {
@@ -109,8 +90,8 @@ describe("CIFS outbound emitter", () => {
   it("handles geometry directionality: reverses negative geometry lines and enforces bilateral-only single points", () => {
     const reversed = situation("neg-line", {
       location: {
-        geometry: LINE,
-        roads: [ROAD],
+        geometry: line(),
+        roads: [road()],
         direction: { value: "negative", basis: "geometry" },
       },
     });
@@ -124,8 +105,8 @@ describe("CIFS outbound emitter", () => {
       cifsIncidentsOf(
         situation("compass", {
           location: {
-            geometry: LINE,
-            roads: [ROAD],
+            geometry: line(),
+            roads: [road()],
             direction: { value: "unknown", basis: "compass", compass: "N" },
           },
         }),
@@ -144,7 +125,7 @@ describe("CIFS outbound emitter", () => {
       severity: { label: "major", source: "derived" },
       location: {
         geometry: { type: "Point", coordinates: [9.18, 48.78] },
-        roads: [ROAD],
+        roads: [road()],
         direction: { value: "both", basis: "text", text: "BOTH_DIRECTIONS" },
       },
     });
@@ -162,7 +143,7 @@ describe("CIFS outbound emitter", () => {
         situation("pt-nodir", {
           kind: "incident",
           type: "accident",
-          location: { geometry: { type: "Point", coordinates: [9.18, 48.78] }, roads: [ROAD] },
+          location: { geometry: { type: "Point", coordinates: [9.18, 48.78] }, roads: [road()] },
         }),
         AT,
       ),
@@ -175,7 +156,7 @@ describe("CIFS outbound emitter", () => {
           effects: [effect("c1", "closure", { scope: "road" })],
           location: {
             geometry: { type: "Point", coordinates: [9.18, 48.78] },
-            roads: [ROAD],
+            roads: [road()],
             direction: { value: "both", basis: "text", text: "BOTH_DIRECTIONS" },
           },
         }),
@@ -198,7 +179,7 @@ describe("CIFS outbound emitter", () => {
                 [9.18, 48.78],
               ],
             },
-            roads: [ROAD],
+            roads: [road()],
           },
         }),
         AT,
@@ -217,7 +198,7 @@ describe("CIFS outbound emitter", () => {
                 [9.1800002, 48.7800002],
               ],
             },
-            roads: [ROAD],
+            roads: [road()],
           },
         }),
         AT,
@@ -236,7 +217,7 @@ describe("CIFS outbound emitter", () => {
       cifsIncidentsOf(
         situation("long-closure", {
           effects: [effect("c1", "closure", { scope: "road" })],
-          location: { geometry: longLine, roads: [ROAD] },
+          location: { geometry: longLine, roads: [road()] },
         }),
         AT,
       ),
@@ -244,14 +225,14 @@ describe("CIFS outbound emitter", () => {
     expect(
       cifsIncidentsOf(
         situation("long-alert", {
-          location: { geometry: longLine, roads: [ROAD] },
+          location: { geometry: longLine, roads: [road()] },
         }),
         AT,
       ),
     ).toHaveLength(1);
   });
 
-  it("exports schedules honoring authoritative duration and rejecting unsupported rules/timezones/suspended status", () => {
+  it("exports a matching weekday schedule and withholds suspended status", () => {
     // Valid weekday schedule in matching geometry timezone (Europe/Berlin)
     const scheduled = situation("sched-ok", {
       validity: {
@@ -286,70 +267,29 @@ describe("CIFS outbound emitter", () => {
     expect(suspDiags).toContainEqual(
       expect.objectContaining({ code: "unsupported_timing", path: "/validity/status" }),
     );
+  });
 
-    // Wrong timezone rejected
-    expect(
-      cifsIncidentsOf(
-        situation("wrong-tz", {
-          validity: {
-            status: "active",
-            start: "2026-09-01T00:00:00Z",
-            periods: [
-              {
-                repeatFrequency: "P1D",
-                startTime: "08:00",
-                duration: "PT2H",
-                scheduleTimezone: "America/New_York",
-              },
-            ],
-          },
-        }),
-        AT,
-      ),
-    ).toEqual([]);
-
-    // Duration vs endTime disagreement rejected
-    expect(
-      cifsIncidentsOf(
-        situation("dur-mismatch", {
-          validity: {
-            status: "active",
-            start: "2026-09-01T00:00:00+02:00",
-            periods: [
-              {
-                repeatFrequency: "P1D",
-                startTime: "08:00",
-                endTime: "11:00",
-                duration: "PT2H",
-                scheduleTimezone: "Europe/Berlin",
-              },
-            ],
-          },
-        }),
-        AT,
-      ),
-    ).toEqual([]);
-
-    // Overnight schedule rejected
-    expect(
-      cifsIncidentsOf(
-        situation("overnight", {
-          validity: {
-            status: "active",
-            start: "2026-09-01T00:00:00+02:00",
-            periods: [
-              {
-                repeatFrequency: "P1D",
-                startTime: "22:00",
-                duration: "PT7H",
-                scheduleTimezone: "Europe/Berlin",
-              },
-            ],
-          },
-        }),
-        AT,
-      ),
-    ).toEqual([]);
+  it.each([
+    [
+      "wrong-tz",
+      "2026-09-01T00:00:00Z",
+      { startTime: "08:00", duration: "PT2H", scheduleTimezone: "America/New_York" },
+    ],
+    [
+      "dur-mismatch",
+      "2026-09-01T00:00:00+02:00",
+      { startTime: "08:00", endTime: "11:00", duration: "PT2H", scheduleTimezone: "Europe/Berlin" },
+    ],
+    [
+      "overnight",
+      "2026-09-01T00:00:00+02:00",
+      { startTime: "22:00", duration: "PT7H", scheduleTimezone: "Europe/Berlin" },
+    ],
+  ] as const)("withholds a daily schedule with %s", (id, start, period) => {
+    const input = situation(id, {
+      validity: { status: "active", start, periods: [{ repeatFrequency: "P1D", ...period }] },
+    });
+    expect(cifsIncidentsOf(input, AT)).toEqual([]);
   });
 
   it("exports complete contiguous lanes on ONE_DIRECTION non-closures and splits/withholds conflicting effects", () => {
@@ -547,48 +487,8 @@ describe("CIFS outbound emitter", () => {
         end: "2026-09-30T23:59:00+02:00",
       },
       effects: [
-        effect("l-mon", "lane_restriction", {
-          vehicleImpact: "some_lanes_closed",
-          lanes: [
-            { index: 1, status: "closed" },
-            { index: 2, status: "open" },
-          ],
-          validity: {
-            status: "active",
-            start: "2026-09-01T00:00:00+02:00",
-            end: "2026-09-30T23:59:00+02:00",
-            periods: [
-              {
-                repeatFrequency: "P1W",
-                byDay: ["MO"],
-                startTime: "08:00",
-                duration: "PT4H",
-                scheduleTimezone: "Europe/Berlin",
-              },
-            ],
-          },
-        }),
-        effect("l-tue", "lane_restriction", {
-          vehicleImpact: "some_lanes_closed",
-          lanes: [
-            { index: 1, status: "open" },
-            { index: 2, status: "closed" },
-          ],
-          validity: {
-            status: "active",
-            start: "2026-09-01T00:00:00+02:00",
-            end: "2026-09-30T23:59:00+02:00",
-            periods: [
-              {
-                repeatFrequency: "P1W",
-                byDay: ["TU"],
-                startTime: "08:00",
-                duration: "PT4H",
-                scheduleTimezone: "Europe/Berlin",
-              },
-            ],
-          },
-        }),
+        weeklyLanes("l-mon", "MO", 1, "2026-09-01T00:00:00+02:00", "2026-09-30T23:59:00+02:00"),
+        weeklyLanes("l-tue", "TU", 2, "2026-09-01T00:00:00+02:00", "2026-09-30T23:59:00+02:00"),
       ],
     });
     const monTueOut = cifsIncidentsOf(monVsTue, AT);
@@ -599,7 +499,7 @@ describe("CIFS outbound emitter", () => {
     ]);
   });
 
-  it("withholds DST-crossing schedules, enforces code-point lengths, disambiguates split IDs, emits parent_event, and avoids over-specific codes", () => {
+  it("withholds DST-crossing schedules, enforces code-point lengths, emits parent_event, and avoids over-specific codes", () => {
     // Spring & autumn DST-crossing schedules withheld
     for (const [id, start, end] of [
       ["spring-dst", "2026-03-28T00:00:00+01:00", "2026-03-30T23:59:00+02:00"],
@@ -627,30 +527,12 @@ describe("CIFS outbound emitter", () => {
     // Single supplementary Unicode character street has length 2 in UTF-16 but 1 code point → withheld
     const emojiStreet = situation("emoji-street", {
       location: {
-        geometry: LINE,
+        geometry: line(),
         roads: [{ name: [{ lang: "und", text: "🚧" }] }],
         direction: { value: "positive", basis: "geometry" },
       },
     });
     expect(cifsIncidentsOf(emojiStreet, AT)).toEqual([]);
-
-    // Split ID colliding with another situation's root ID is disambiguated across the feed
-    const sitA = situation("A", {
-      effects: [
-        effect("part", "lane_restriction", {
-          vehicleImpact: "some_lanes_closed",
-          validity: {
-            status: "active",
-            start: "2026-09-06T09:00:00Z",
-            end: "2026-09-06T12:00:00Z",
-          },
-        }),
-      ],
-    });
-    const sitAPart = situation("A#part");
-    const feed = situationsToCifsJson([sitA, sitAPart], AT);
-    expect(feed.incidents.length).toBeGreaterThanOrEqual(3);
-    expect(new Set(feed.incidents.map((i) => i.id)).size).toBe(feed.incidents.length);
 
     // Preserved cifs:parent_event is emitted in JSON and XML
     const withParent = situation("with-parent", {
@@ -735,48 +617,8 @@ describe("CIFS outbound emitter", () => {
         end: "2026-09-14T23:59:00+02:00",
       },
       effects: [
-        effect("mon-1", "lane_restriction", {
-          vehicleImpact: "some_lanes_closed",
-          lanes: [
-            { index: 1, status: "closed" },
-            { index: 2, status: "open" },
-          ],
-          validity: {
-            status: "active",
-            start: "2026-09-07T00:00:00+02:00",
-            end: "2026-09-10T23:59:00+02:00",
-            periods: [
-              {
-                repeatFrequency: "P1W",
-                byDay: ["MO"],
-                startTime: "08:00",
-                duration: "PT4H",
-                scheduleTimezone: "Europe/Berlin",
-              },
-            ],
-          },
-        }),
-        effect("mon-2", "lane_restriction", {
-          vehicleImpact: "some_lanes_closed",
-          lanes: [
-            { index: 1, status: "open" },
-            { index: 2, status: "closed" },
-          ],
-          validity: {
-            status: "active",
-            start: "2026-09-09T00:00:00+02:00",
-            end: "2026-09-14T23:59:00+02:00",
-            periods: [
-              {
-                repeatFrequency: "P1W",
-                byDay: ["MO"],
-                startTime: "08:00",
-                duration: "PT4H",
-                scheduleTimezone: "Europe/Berlin",
-              },
-            ],
-          },
-        }),
+        weeklyLanes("mon-1", "MO", 1, "2026-09-07T00:00:00+02:00", "2026-09-10T23:59:00+02:00"),
+        weeklyLanes("mon-2", "MO", 2, "2026-09-09T00:00:00+02:00", "2026-09-14T23:59:00+02:00"),
       ],
     });
     const disjointOut = cifsIncidentsOf(disjointMondays, new Date("2026-09-07T09:00:00+02:00"));

@@ -135,9 +135,5 @@ export function readDelimited(
     feed(decoder.write(payload.subarray(offset, offset + chunkBytes)));
   }
   feed(decoder.end());
-  if (quoteSeen) {
-    quoteSeen = false;
-    quoted = false;
-  }
   if (cell.length > 0 || cellStarted || cellIndex > 0 || touched) endRecord();
 }

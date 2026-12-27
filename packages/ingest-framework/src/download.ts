@@ -7,15 +7,9 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fetch as undiciFetch } from "undici";
 import { guardedFetch, guardOptionsFromEnv } from "./egress.js";
+import { envInt } from "./env-number.js";
 
 const GB = 1024 * 1024 * 1024;
-
-function envInt(env: NodeJS.ProcessEnv, key: string, fallback: number): number {
-  const raw = env[key];
-  if (raw == null || raw === "") return fallback;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : fallback;
-}
 
 /**
  * The URL's last path segment when it's a plain filename (letters, digits,

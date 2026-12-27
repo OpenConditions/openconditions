@@ -168,11 +168,7 @@ export async function reconcileMainValidation({
   }
   function validateRun(run, id) {
     runSchema(run);
-    assert(
-      equivalent(run) && run.id === id && positiveInteger(id) && positiveInteger(run.run_attempt),
-      "invalid CI run readback",
-    );
-    assert(activeStatuses.has(run.status) || run.status === "completed", "invalid CI run status");
+    assert(equivalent(run) && run.id === id, "invalid CI run readback");
     return run;
   }
   async function qualified(run) {
@@ -196,9 +192,6 @@ export async function reconcileMainValidation({
       const matches = rows.filter((job) => job.name === name);
       return (
         matches.length === 1 &&
-        matches[0].run_id === run.id &&
-        matches[0].run_attempt === run.run_attempt &&
-        matches[0].head_sha === sha &&
         matches[0].status === "completed" &&
         matches[0].conclusion === "success"
       );

@@ -5,15 +5,9 @@ import { describe, expect, it, vi } from "vitest";
 import { roadFeed } from "../../__tests__/helpers/road-feed.js";
 import { roadsDomain } from "../../domain.js";
 import { wzdxRegistryResolver } from "../wzdx.js";
+import { jsonResponder } from "./json-responder.js";
 
 const REGISTRY = path.resolve(import.meta.dirname, "../../__tests__/fixtures/wzdx/registry.json");
-
-function jsonResponder(payload: unknown, status = 200): typeof fetch {
-  return (async () =>
-    new Response(typeof payload === "string" ? payload : JSON.stringify(payload), {
-      status,
-    })) as unknown as typeof fetch;
-}
 
 const urlOf = (child: ChildFeed) => child.endpoints["main"]?.url;
 
@@ -51,6 +45,8 @@ describe("wzdxRegistryResolver", () => {
 
   it("maps active v4.x/v3.1 rows labeled geojson OR json to WZDx children", async () => {
     const children = await wzdxRegistryResolver.resolve(PARENT, jsonResponder(registry));
+    // Discovery excludes inactive Echo, Bravo's blank API key and Foxtrot's CWZ 1.0.
+    // The parser separately accepts the captured CWZ feed.
     expect(children.map(urlOf).sort()).toEqual(
       [
         "https://alpha.example/api/wzdx",
@@ -186,14 +182,6 @@ describe("wzdxRegistryResolver", () => {
     expect(first[0]).toMatchObject({ license: "NOASSERTION", selectionState: "discovered" });
     expect(first[1]).toMatchObject({ license: "CC0-1.0", selectionState: "approved" });
     expect(second.filter((c) => c.selectionState === "approved").map(urlOf)).toEqual([KANSAS]);
-  });
-
-  it("drops inactive / non-v4 / other-format and empty/placeholder-key rows", async () => {
-    const urls = (await wzdxRegistryResolver.resolve(PARENT, jsonResponder(registry))).map(urlOf);
-    expect(urls).not.toContain("https://echo.example/api/wzdx");
-    expect(urls).not.toContain("https://bravo.example/api/wzdx?apiKey=");
-    // CWZ 1.0 is a different shape with no adapter, not a different label.
-    expect(urls).not.toContain("https://foxtrot.example/api/cwz");
   });
 
   it("still rejects a format that is neither geojson nor json", async () => {

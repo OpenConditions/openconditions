@@ -1,9 +1,4 @@
-/**
- * Shared fixtures for the DP release-glue tests. Not a test file (no `.test.ts`
- * suffix), so vitest does not execute it directly — it only supplies a standard
- * manifest, params, and mechanism config so each invariant test starts from the
- * same fixed, data-independent schedule.
- */
+/** Fixed release schedule and recording mechanism for the DP tests. */
 import {
   buildReleaseManifest,
   RecordingDpMechanism,

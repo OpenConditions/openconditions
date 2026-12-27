@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { FlowSites } from "../flow-output.js";
 import { createSiteTableParser, equipmentOf, parseDatexSiteTable } from "../siteTable.js";
 import { fixture, text } from "./flow-fixtures.js";
 
@@ -38,10 +37,7 @@ describe("parseDatexSiteTable", () => {
 
   it("keeps what resolved before a truncation", () => {
     const xml = text(TABLE);
-    let sites: FlowSites = new Map();
-    expect(() => {
-      sites = parseDatexSiteTable(xml.slice(0, xml.indexOf("PZH01_MST_0029-00")));
-    }).not.toThrow();
+    const sites = parseDatexSiteTable(xml.slice(0, xml.indexOf("PZH01_MST_0029-00")));
     expect(sites.get("PZH01_MST_0065_00")?.geometry.type).toBe("Point");
   });
 

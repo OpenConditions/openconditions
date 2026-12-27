@@ -97,22 +97,21 @@ function skipQuotedLiteral(message: string, index: number): number {
   return i;
 }
 
+function advanceApostrophe(message: string, index: number, inPlural: boolean): number {
+  const next = message[index + 1];
+  if (next === "'") return index + 2;
+  if (next === "{" || next === "}" || (inPlural && next === "#"))
+    return skipQuotedLiteral(message, index);
+  return index + 1;
+}
+
 function skipSimpleArgumentBody(message: string, index: number): number {
   let i = index;
   let depth = 1;
   while (i < message.length && depth > 0) {
     const ch = message[i];
     if (ch === "'") {
-      const next = message[i + 1];
-      if (next === "'") {
-        i += 2;
-        continue;
-      }
-      if (next === "{" || next === "}") {
-        i = skipQuotedLiteral(message, i);
-        continue;
-      }
-      i += 1;
+      i = advanceApostrophe(message, i, false);
       continue;
     }
     if (ch === "{") depth += 1;
@@ -133,16 +132,7 @@ function parseIcuMessage(
   while (i < message.length) {
     const ch = message[i];
     if (ch === "'") {
-      const next = message[i + 1];
-      if (next === "'") {
-        i += 2;
-        continue;
-      }
-      if (next === "{" || next === "}" || (inPlural && next === "#")) {
-        i = skipQuotedLiteral(message, i);
-        continue;
-      }
-      i += 1;
+      i = advanceApostrophe(message, i, inPlural);
       continue;
     }
     if (ch === "}" && stopAtCloseBrace) {

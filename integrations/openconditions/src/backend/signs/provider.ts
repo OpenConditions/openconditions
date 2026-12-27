@@ -41,7 +41,6 @@ export function createMessageSignProvider(
   return {
     id: PROVIDER_ID,
     async searchSigns(bbox, q) {
-      // No list yet: every sign is missing until it arrives, whatever the view.
       if (!sources.ready) return { signs: [], partial: "unavailable" };
       const { items, partArea } = await reader.search(
         bbox,

@@ -1,9 +1,4 @@
-import {
-  __resetSkips,
-  drainSkipped,
-  type ParseOutput,
-  type RecordDraft,
-} from "@openconditions/ingest-framework";
+import { __resetSkips, drainSkipped, type RecordDraft } from "@openconditions/ingest-framework";
 import {
   buildRegistry,
   kernelModule,
@@ -12,35 +7,19 @@ import {
 } from "@openconditions/model";
 import { chargingModule } from "@openconditions/model-charging";
 import { beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
-import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { catalogFeed, fixture } from "./helpers/charging-feed.js";
+import { chargingParser } from "./helpers/charging-parser.js";
+import { type Component, components, siteFor } from "./helpers/components.js";
 
 const FETCHED = "2026-10-06T02:46:45Z";
 
-function parse(body: Buffer): ParseOutput {
-  const out = chargingDomain.formats["overpass"]!.parse(
-    catalogFeed("osm-charging"),
-    { main: [body] },
-    parseContext(FETCHED, 21600),
-  );
-  expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
-  return out;
-}
+const parsePayloads = chargingParser("overpass", "osm-charging", FETCHED, 21600);
+const parse = (body: Buffer) => parsePayloads({ main: [body] });
 
 const osm = () => parse(fixture("overpass-charging.json"));
 const elements = (list: unknown[]) => Buffer.from(JSON.stringify({ elements: list }));
 
-type Component = {
-  key: string;
-  parentKey?: string;
-  kind: string;
-  externalIds?: { scheme: string; id: string }[];
-  details: Record<string, unknown>;
-};
-const components = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) as Component[];
-const site = (out: ParseOutput, element: string) =>
-  out.features.find((f) => f["id"] === `oc:feature:osm-charging:${element}`);
+const site = siteFor("osm-charging");
 
 describe("overpass", () => {
   test("Overpass: a way with socket:type2=2 is one EVSE of quantity 2 at 11 kW; a bicycle charger is skipped", () => {

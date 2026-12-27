@@ -42,7 +42,6 @@ import {
   roadworksOf,
   speedLimitOf,
   subtypeOf,
-  vehiclesAffectedOf,
   workZoneTypeOf,
 } from "./datex-effects.js";
 import { detourGeometryOf } from "./datex-geometry.js";
@@ -56,6 +55,7 @@ import {
   restrictionDirectionOf,
   roadsOf,
 } from "./datex-location.js";
+import { datexApplicabilityVehicles } from "./datex-restrictions.js";
 import { resolveDatexSchedules } from "./datex-schedule.js";
 import {
   datexModelVersion,
@@ -65,6 +65,7 @@ import {
   recordBody,
   text,
 } from "./datex-xml.js";
+import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, UnresolvedRoadEvent } from "./model.js";
 import { coarseOf, coarseType } from "./situation/classes.js";
 import { entryOf } from "./situation/location.js";
@@ -219,14 +220,7 @@ function parseDatexInternal(
       }
     }
 
-    // The record class says what the record is. Without one (`SituationRecord`
-    // is abstract) the record breaks the schema; one neither version defines
-    // is a type this parser cannot read. Either is dropped and counted, never
-    // published as an unclassified "other". In a complete snapshot it is held
-    // like an unplaceable record, so its situation is not ended.
-    const recType = elementType(rec) || className || "";
-    if (!RECORD_CLASSES.has(recType)) {
-      recordSkipped(src.id, recType === "" ? "malformed" : "unknown_type");
+    const recordUnlocatable = () => {
       records.push({
         id: prefixedId,
         version,
@@ -235,6 +229,17 @@ function parseDatexInternal(
         disposition: "unlocatable",
         ...(situationId ? { situationId } : {}),
       });
+    };
+
+    // The record class says what the record is. Without one (`SituationRecord`
+    // is abstract) the record breaks the schema; one neither version defines
+    // is a type this parser cannot read. Either is dropped and counted, never
+    // published as an unclassified "other". In a complete snapshot it is held
+    // like an unplaceable record, so its situation is not ended.
+    const recType = elementType(rec) || className || "";
+    if (!RECORD_CLASSES.has(recType)) {
+      recordSkipped(src.id, recType === "" ? "malformed" : "unknown_type");
+      recordUnlocatable();
       continue;
     }
 
@@ -252,14 +257,7 @@ function parseDatexInternal(
       geometryStats.skippedAlertCOnly++;
       // A valid record we cannot place is accounted for, never fabricated at a
       // centroid and never mistaken for a withdrawal upstream.
-      records.push({
-        id: prefixedId,
-        version,
-        versionTime,
-        fingerprint: canonicalSnapshotValue(rec),
-        disposition: "unlocatable",
-        ...(situationId ? { situationId } : {}),
-      });
+      recordUnlocatable();
       continue;
     }
 
@@ -392,7 +390,8 @@ function parseDatexInternal(
       restrictions: RESTRICTION_CONTRACT_SOURCES.has(src.id)
         ? legacyRestrictionsOf(restrictionDetails)
         : dimensionRestrictionsOf(rec),
-      vehiclesAffected: vehiclesAffectedOf(rec),
+      // A vehicle involved in the incident need not be subject to the measure.
+      vehiclesAffected: datexApplicabilityVehicles(rec),
       ...(restrictionDetails ? { restrictionDetails } : {}),
       detour: textFields.detour,
       detourGeometry: detourGeometryOf(rec, reproject, lonFirst),
@@ -413,14 +412,7 @@ function parseDatexInternal(
       description: textFields.descriptionText,
       validFrom: schedules.rawStart ?? null,
       validTo: schedules.overrunEnd === undefined ? (schedules.rawEnd ?? null) : null,
-      origin: {
-        kind: "feed" as const,
-        attribution: {
-          provider: src.attribution,
-          license: src.license,
-          url: src.licenseUrl,
-        },
-      },
+      origin: feedOrigin(src),
       dataUpdatedAt: dataUpdatedAt ?? new Date().toISOString(),
       fetchedAt: new Date().toISOString(),
       isStale: false,

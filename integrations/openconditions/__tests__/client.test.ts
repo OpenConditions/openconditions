@@ -9,7 +9,7 @@ import manifest from "../manifest.json" with { type: "json" };
 import { createOpenConditionsClient } from "../src/backend/client.js";
 import { setup } from "../src/backend/index.js";
 import sourcesAnswer from "./fixtures/sources.json" with { type: "json" };
-import { nth } from "./support.js";
+import { expectProviders, nth } from "./support.js";
 
 const SERVICE = { url: "http://oc.test:4100/" };
 const INGEST_URL = "http://openmapx-openconditions-ingest:4100";
@@ -22,7 +22,7 @@ describe("setup", () => {
     const ctx = createMockIntegrationContext({ id: "openconditions", http, secrets: { get } });
     await expect(setup(ctx)).resolves.toBeUndefined();
     expect(get).not.toHaveBeenCalled();
-    expect(ctx.registered.roadConditions).toHaveLength(0);
+    expectProviders(ctx.registered, "bare");
     expect(ctx.registered.dataSourceLists).toEqual([]);
     expect(await nth(ctx.registered.healthChecks, 0)()).toMatchObject({
       status: "unconfigured",
@@ -139,9 +139,7 @@ describe("setup", () => {
     expect(nth(http.calls, 0).options?.headers).toEqual({
       Authorization: `Bearer ${OPERATOR_TOKEN}`,
     });
-    expect(ctx.registered.roadConditions.map((p) => p.id)).toEqual([
-      "road-conditions-openconditions",
-    ]);
+    expectProviders(ctx.registered, "configured");
   });
 
   test("reads in public scope without an operator token", async () => {
@@ -231,7 +229,6 @@ describe("createOpenConditionsClient", () => {
     const http = fakeHttpClient({ "/situations": { records: [], next: null } });
     const client = createOpenConditionsClient(SERVICE, " s3cret ", http);
     assert.exists(client);
-    expect(client.baseUrl).toBe("http://oc.test:4100");
     await client.get("/situations", { bbox: "1,2,3,4", limit: 10, kind: undefined });
     expect(http.calls).toHaveLength(1);
     expect(http.calls[0]?.url).toBe("http://oc.test:4100/situations");

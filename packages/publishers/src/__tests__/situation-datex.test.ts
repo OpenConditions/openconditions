@@ -3,21 +3,12 @@ import { parseEvents, type RoadFeed } from "@openconditions/roads";
 import { XMLParser } from "fast-xml-parser";
 import { describe, expect, it } from "vitest";
 import { datexRecordsOf, situationsToDatex } from "../situation-datex.js";
+import { effect } from "./publisher-fixtures.js";
 
 type Rec = Record<string, unknown>;
 
 const AT = new Date("2026-09-06T10:00:00Z");
 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@_" });
-
-const effect = (id: string, kind: string, fields: Rec = {}): Rec => ({
-  id,
-  kind,
-  v: 1,
-  applicability: { kind: "all" },
-  compliance: "mandatory",
-  normalization: "complete",
-  ...fields,
-});
 
 const closure = (over: Rec = {}): Rec =>
   situation({

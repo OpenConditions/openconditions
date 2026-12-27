@@ -1,52 +1,25 @@
-import { readFileSync } from "node:fs";
 import { productionRegistry } from "@openconditions/model-registry";
-import { type ParkingCatalogFeed, rateDraft } from "@openconditions/parking";
-import {
-  ensureObservationPartitions,
-  retentionClasses,
-  syncSources,
-  writeSnapshot,
-} from "@openconditions/storage";
+import { rateDraft } from "@openconditions/parking";
+import { writeSnapshot } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { registerApiRoutes } from "../api/routes.js";
-import { registerScope } from "../api/scope.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
-import { repoFeed } from "./helpers/catalog.js";
+import { prepareTaipeiApp, taipeiFeed, taipeiFixture } from "./taipei-fixtures.js";
 
 let db: TestDatabase;
 const app = Fastify();
 let now = "2026-11-07T08:11:00Z";
-const base = structuredClone(repoFeed("tw-tpe-pma-parking")) as ParkingCatalogFeed;
-delete base.disabled;
-const fixture = (role: string) =>
-  readFileSync(
-    new URL(
-      `../../../../packages/parking/src/__tests__/fixtures/taipei-${role}.xml`,
-      import.meta.url,
-    ),
-  );
-let sites = fixture("sites");
-let status = fixture("status");
+const base = taipeiFeed();
+let sites = taipeiFixture("sites");
+let status = taipeiFixture("status");
 let failed = false;
 let failStatus = false;
 let roles: ReturnType<typeof createRoleState> | undefined;
 let qualified = true;
 beforeAll(async () => {
   db = await createTestDatabase();
-  await ensureObservationPartitions(db.sql, {
-    classes: retentionClasses(productionRegistry()),
-    now: new Date(now),
-  });
-  await syncSources(db.sql, [base]);
-  registerScope(app, undefined);
-  registerApiRoutes(app, db.sql, {
-    registry: productionRegistry(),
-    catalog: { sources: [base] },
-    now: () => new Date(now),
-  });
-  await app.ready();
+  await prepareTaipeiApp(app, db, base, () => new Date(now));
 });
 afterAll(async () => {
   await app.close();

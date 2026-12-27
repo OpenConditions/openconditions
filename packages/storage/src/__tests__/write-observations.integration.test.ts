@@ -1,34 +1,25 @@
 import { readGrid, recordFromHistory, recordOf } from "@openconditions/core";
 import { captureLicensing } from "@openconditions/ingest-framework";
 import { contentHash, observationId, sealRecord } from "@openconditions/model";
-import { createTestDatabase } from "@openconditions/test-database";
 import postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { beforeEach, describe, expect, it } from "vitest";
 import { writeRecord } from "../write-record.js";
 import { type WriteContext, writeSnapshot, writeSnapshotIn } from "../write-records.js";
 import { FETCHED_AT, featureDraft, firePixel, observationDraft } from "./drafts.js";
 import { historyRegistry } from "./history-registry.js";
+import { useStorageDatabase } from "./storage-database.integration.js";
 
-let db: Awaited<ReturnType<typeof createTestDatabase>>;
+let dbUrl: string;
 let sql: postgres.Sql;
 // The history machinery is tested on the histories properties used to keep.
 const registry = historyRegistry();
 const NOW = "2026-10-01T10:00:05.000Z";
 const ctx: WriteContext = { registry, instanceId: "test.local", now: NOW, complete: true };
 
-beforeAll(async () => {
-  db = await createTestDatabase();
+useStorageDatabase(registry, NOW, (db) => {
   sql = db.sql;
-  await ensureObservationPartitions(sql, {
-    classes: retentionClasses(registry),
-    now: new Date(NOW),
-  });
-}, 120_000);
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+  dbUrl = db.url;
+});
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.observation_latest CASCADE`;
@@ -1033,29 +1024,19 @@ describe("observation writes", () => {
     expect(after!["geometry"]).toEqual(moved);
   });
 
-  it("keep one history row for a reading a poll repeats", async () => {
-    const summary = await writeSnapshot(
-      sql,
-      "nl-ndw-flow",
-      { observations: [speed(60, "2026-10-01T10:00:00Z"), speed(61, "2026-10-01T10:00:00Z")] },
-      ctx,
-    );
-    expect(summary.rejected).toEqual([]);
-    expect((await history()).map((r) => r["value_num"])).toEqual([61]);
-  });
-
-  it("keep one history row for a reading a poll repeats under another spelling of its instant", async () => {
-    const summary = await writeSnapshot(
-      sql,
-      "nl-ndw-flow",
-      {
-        observations: [speed(60, "2026-10-01T10:00:00Z"), speed(61, "2026-10-01T12:00:00+02:00")],
-      },
-      ctx,
-    );
-    expect(summary.rejected).toEqual([]);
-    expect((await history()).map((r) => r["value_num"])).toEqual([61]);
-  });
+  it.each(["2026-10-01T10:00:00Z", "2026-10-01T12:00:00+02:00"])(
+    "keeps the last value when the poll repeats the same instant at %s",
+    async (repeatedAt) => {
+      const summary = await writeSnapshot(
+        sql,
+        "nl-ndw-flow",
+        { observations: [speed(60, "2026-10-01T10:00:00Z"), speed(61, repeatedAt)] },
+        ctx,
+      );
+      expect(summary.rejected).toEqual([]);
+      expect((await history()).map((r) => r["value_num"])).toEqual([61]);
+    },
+  );
 
   it("set a series' result type from the registry when only its reading moves", async () => {
     await writeSnapshot(
@@ -1093,7 +1074,7 @@ describe("observation writes", () => {
             const result = (value as typeof tx.unsafe).call(target, query, params as never);
             if (!query.includes("JOIN jsonb_to_recordset")) return result;
             return result.then(async (rows: unknown) => {
-              await db.sql`DELETE FROM conditions.observation_latest`;
+              await sql`DELETE FROM conditions.observation_latest`;
               return rows;
             });
           };
@@ -1360,7 +1341,7 @@ describe("transient readings", () => {
     const queries: string[] = [];
     const readsLatest = (query: string) =>
       /\bSELECT\b[\s\S]*\b(?:FROM|JOIN)\s+conditions\.observation_latest\b/i.test(query);
-    const traced = postgres(db.url, {
+    const traced = postgres(dbUrl, {
       max: 1,
       onnotice: () => {},
       debug: (_, query) => queries.push(query),
@@ -1397,7 +1378,7 @@ describe("transient readings", () => {
       WHERE source_id = ${FIRMS} AND contributor_receipt_id IS NOT NULL`;
     expect(cleared.count).toBe(2_500);
     const sent: number[] = [];
-    const traced = postgres(db.url, {
+    const traced = postgres(dbUrl, {
       max: 1,
       onnotice: () => {},
       debug: (_, query, params) => {

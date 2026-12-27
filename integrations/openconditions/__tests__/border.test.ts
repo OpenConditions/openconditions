@@ -1,19 +1,12 @@
 import type { BBox } from "@openmapx/integration-sdk/geo";
-import {
-  createMockIntegrationContext,
-  type FakeHttpRequest,
-  fakeHttpClient,
-} from "@openmapx/integration-sdk/testing";
+import { type FakeHttpRequest, fakeHttpClient } from "@openmapx/integration-sdk/testing";
 import { describe, expect, test } from "vitest";
 import { recordToBorderCrossing } from "../src/backend/border/map.js";
 import { createBorderCrossingProvider } from "../src/backend/border/provider.js";
 import { type LatestReading, rec } from "../src/backend/features/record.js";
-import { setup } from "../src/backend/index.js";
 import type { LiveSources } from "../src/backend/sources.js";
-import stringsDe from "../strings/de.json" with { type: "json" };
-import stringsEn from "../strings/en.json" with { type: "json" };
 import featuresResponse from "./fixtures/features-border.json" with { type: "json" };
-import { connectedClient, found, nth } from "./support.js";
+import { BASE_URL, connectedClient, EVERY_SOURCE, found, nth } from "./support.js";
 
 /*
  * `features-border.json` is the `GET /features?kind=border_crossing&canonical=1&expand=components,latest`
@@ -23,7 +16,6 @@ import { connectedClient, found, nth } from "./support.js";
 
 type Rec = Record<string, unknown>;
 
-const BASE_URL = "http://openconditions.test:4100";
 const BBOX: BBox = [-110, 31, -67, 49.5];
 /** Seven minutes after CBP's page. */
 const NOW = new Date("2026-10-14T23:45:00Z");
@@ -37,15 +29,6 @@ const named = (answer: Body, name: string) =>
     answer.records.find((r) => JSON.stringify(r.name).includes(`"${name}"`)),
     name,
   );
-
-const EVERY_SOURCE: LiveSources = {
-  ready: true,
-  has: () => true,
-  link: () => undefined,
-  crowd: () => undefined,
-  noticeOf: () => undefined,
-  fireSources: () => [],
-};
 
 function providerWith(answer: unknown, sources: LiveSources = EVERY_SOURCE) {
   const http = fakeHttpClient((req: FakeHttpRequest) =>
@@ -345,29 +328,5 @@ describe("border-crossings-openconditions", () => {
     await expect(waiting.provider.getCrossing("x")).resolves.toBeNull();
     const unlisted = providerWith(body(), { ...EVERY_SOURCE, has: () => false });
     await expect(unlisted.provider.searchCrossings(BBOX)).resolves.toEqual({ crossings: [] });
-  });
-
-  test("setup registers the border-crossings provider; none without a resolved ingest service", async () => {
-    const ctx = createMockIntegrationContext({
-      id: "openconditions",
-      requiredServices: { "openconditions-ingest": BASE_URL },
-    });
-    await setup(ctx);
-    expect(ctx.registered.borderCrossings.map((p) => p.id)).toEqual([
-      "border-crossings-openconditions",
-    ]);
-
-    const bare = createMockIntegrationContext({ id: "openconditions" });
-    await setup(bare);
-    expect(bare.registered.borderCrossings).toEqual([]);
-  });
-
-  test("the data-flow disclosure names what crossings send and receive", () => {
-    for (const strings of [stringsEn, stringsDe]) {
-      const domain = strings.dataSources["domain:border-crossings"];
-      expect(domain.purpose).toBeTruthy();
-      expect(domain.dataSent).toBeTruthy();
-      expect(domain.dataReceived).toBeTruthy();
-    }
   });
 });

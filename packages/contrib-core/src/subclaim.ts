@@ -4,13 +4,7 @@ import type { ReporterKey } from "./keys.js";
 import { normalizeLowS } from "./lowS.js";
 import type { SignedSubClaim, SubClaimBody, VerifyResult } from "./types.js";
 import { assertSubClaimBody, ENVELOPE_FIELDS } from "./validate.js";
-import {
-  decodeRawSignature,
-  ECDSA_SIGN_PARAMS,
-  errorMessage,
-  importVerifyKey,
-  resolveVerificationJwk,
-} from "./verifyCommon.js";
+import { ECDSA_SIGN_PARAMS, verifyEnvelope } from "./verifyCommon.js";
 
 /**
  * Extract the signable body from a signed sub-claim: every own field except
@@ -61,32 +55,10 @@ export async function verifySubClaim(
   sub: SignedSubClaim,
   knownJwk?: JsonWebKey,
 ): Promise<VerifyResult> {
-  try {
-    if (sub === null || typeof sub !== "object") {
-      return { ok: false, error: "sub-claim must be an object" };
-    }
-    if (sub.alg !== "ES256") {
-      return { ok: false, error: `alg must be exactly "ES256", got "${String(sub.alg)}"` };
-    }
-    const resolved = await resolveVerificationJwk(sub.keyId, sub.pubJwk, knownJwk);
-    if ("error" in resolved) {
-      return { ok: false, error: resolved.error };
-    }
+  return verifyEnvelope(sub, "sub-claim", knownJwk, () => {
     const body = subClaimBodyOf(sub);
     const bytes = boundedCanonicalBytes(body, "subClaim body");
     assertSubClaimBody(body);
-    const signature = decodeRawSignature(sub.signature);
-    const publicKey = await importVerifyKey(resolved.jwk);
-    const ok = await globalThis.crypto.subtle.verify(
-      ECDSA_SIGN_PARAMS,
-      publicKey,
-      signature,
-      bytes,
-    );
-    return ok
-      ? { ok: true, keyId: sub.keyId }
-      : { ok: false, keyId: sub.keyId, error: "signature verification failed" };
-  } catch (err) {
-    return { ok: false, error: errorMessage(err) };
-  }
+    return bytes;
+  });
 }

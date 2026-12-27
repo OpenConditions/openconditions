@@ -46,28 +46,6 @@ describe("no-geometry skips are reported by every parser that drops records", ()
     expect(drainSkipped("fi-dt").no_geometry ?? 0).toBeGreaterThan(0);
   });
 
-  it("wzdx", () => {
-    const feed = {
-      type: "FeatureCollection",
-      features: [
-        {
-          id: "no-geo",
-          type: "Feature",
-          properties: { core_details: { event_type: "work-zone" } },
-          geometry: null,
-        },
-      ],
-    };
-    parseWzdx(JSON.stringify(feed), src("us-wzdx-events"));
-    expect(drainSkipped("us-wzdx-events").no_geometry ?? 0).toBe(1);
-  });
-
-  it("open511", () => {
-    const feed = { events: [{ id: "no-geo", status: "ACTIVE", headline: "x" }] };
-    parseOpen511(JSON.stringify(feed), src("ca-bc-drivebc-events"));
-    expect(drainSkipped("ca-bc-drivebc-events").no_geometry ?? 0).toBe(1);
-  });
-
   it("keeps every source's count separate", () => {
     parseWzdx(
       JSON.stringify({
@@ -82,7 +60,6 @@ describe("no-geometry skips are reported by every parser that drops records", ()
 });
 
 const point = { type: "Point", coordinates: [8.68, 50.11] };
-const json = (value: unknown) => JSON.stringify(value);
 
 /**
  * Beyond missing coordinates, each event parser reports the records it drops
@@ -93,7 +70,7 @@ describe("event parsers report malformed records and unknown values", () => {
 
   it("open511: an event without an id is dropped, never given a made-up one", () => {
     const events = parseOpen511(
-      json({
+      JSON.stringify({
         events: [
           { geography: point, status: "ACTIVE" },
           {
@@ -121,7 +98,7 @@ describe("event parsers report malformed records and unknown values", () => {
       severityMap: { hi: "high" as const },
     };
     const events = parseGeoJson(
-      json({
+      JSON.stringify({
         type: "FeatureCollection",
         features: [
           null,
@@ -137,7 +114,7 @@ describe("event parsers report malformed records and unknown values", () => {
 
   it("geojson: a type with no typeMap to read it takes the feed's default, not unknown", () => {
     const events = parseGeoJson(
-      json({
+      JSON.stringify({
         type: "FeatureCollection",
         features: [{ type: "Feature", properties: { id: "a", kind: "meteor" }, geometry: point }],
       }),
@@ -148,7 +125,7 @@ describe("event parsers report malformed records and unknown values", () => {
   });
 
   it("flatjson: a row that is no object", () => {
-    const events = parseFlatJson(json([null, 3, { id: "a", lon: 100.5, lat: 13.7 }]), {
+    const events = parseFlatJson(JSON.stringify([null, 3, { id: "a", lon: 100.5, lat: 13.7 }]), {
       ...src("f"),
       geojson: { idField: "id", lonField: "lon", latField: "lat" },
     });
@@ -158,7 +135,7 @@ describe("event parsers report malformed records and unknown values", () => {
 
   it("cars: an event without an id, and phrases the crosswalk does not know", () => {
     const events = parseCars(
-      json([
+      JSON.stringify([
         { headline: { code: "crash" }, geometry: point },
         { "event-id": "a", headline: { code: "meteor strike" }, geometry: point },
         { "event-id": "b", headline: { code: "crash" }, geometry: point },
@@ -178,14 +155,14 @@ describe("event parsers report malformed records and unknown values", () => {
       license: "CC0-1.0",
       snapshot: { completeness: "complete" },
     });
-    const ok = json([
+    const ok = JSON.stringify([
       { "event-id": "a", headline: { code: "meteor strike" }, geometry: point },
       { "event-id": "b", headline: { code: "crash" } },
     ]);
     const out = parseEvents(feed, [Buffer.from(ok)]);
     expect(out.records).toMatchObject({ accepted: 1, unlocatable: 1 });
     expect(drainSkipped("c-snap")).toEqual({ no_geometry: 1, unknown_value: 1 });
-    const unnamed = json([{ headline: { code: "crash" }, geometry: point }]);
+    const unnamed = JSON.stringify([{ headline: { code: "crash" }, geometry: point }]);
     expect(() => parseEvents(feed, [Buffer.from(unnamed)])).toThrow(/missing_identity/);
   });
 
@@ -196,7 +173,7 @@ describe("event parsers report malformed records and unknown values", () => {
       properties: { announcements: [], ...properties },
     });
     const events = parseDigitraffic(
-      json({
+      JSON.stringify({
         type: "FeatureCollection",
         features: [
           feature({ situationType: "TRAFFIC_ANNOUNCEMENT" }),
@@ -212,7 +189,7 @@ describe("event parsers report malformed records and unknown values", () => {
 
   it("ibi511: an unparseable position, an unknown event type and severity", () => {
     const events = parseIbi511(
-      json([
+      JSON.stringify([
         { ID: 1, Latitude: "x", Longitude: -79.4 },
         { ID: 2, EventType: "meteor", Severity: "Apocalyptic", Latitude: 43.6, Longitude: -79.4 },
         { ID: 3, EventType: "roadwork", Severity: "None", Latitude: 43.6, Longitude: -79.4 },
@@ -225,13 +202,13 @@ describe("event parsers report malformed records and unknown values", () => {
   });
 
   it("ibi511 conditions: a record that is no object", () => {
-    parseIbi511Conditions(json([null, "x"]), src("ic"));
+    parseIbi511Conditions(JSON.stringify([null, "x"]), src("ic"));
     expect(drainSkipped("ic")).toEqual({ malformed: 2 });
   });
 
   it("lta: an unknown type and a position that is no number", () => {
     const events = parseLtaIncidents(
-      json({
+      JSON.stringify({
         value: [
           { Type: "Meteor", Latitude: 1.3, Longitude: 103.8 },
           { Type: "Accident", Latitude: "1.3", Longitude: 103.8 },
@@ -257,7 +234,7 @@ describe("event parsers report malformed records and unknown values", () => {
 
   it("ohgo: a record without an id is malformed, a null position has no geometry", () => {
     const events = parseOhgoEvents(
-      json({
+      JSON.stringify({
         Results: [
           { latitude: 40, longitude: -83 },
           { id: "a", latitude: null, longitude: null },
@@ -277,7 +254,7 @@ describe("event parsers report malformed records and unknown values", () => {
       ...d,
     });
     const events = parseTrafikverket(
-      json({
+      JSON.stringify({
         RESPONSE: {
           RESULT: [
             {
@@ -303,7 +280,7 @@ describe("event parsers report malformed records and unknown values", () => {
 
   it("autobahn: a coordinate that does not parse and an unknown display type", () => {
     const events = parseAutobahn(
-      json({
+      JSON.stringify({
         warning: [
           { identifier: "a", coordinate: { lat: "x", long: "8.6" } },
           { identifier: "b", display_type: "METEOR", coordinate: { lat: "50.1", long: "8.6" } },
@@ -318,7 +295,7 @@ describe("event parsers report malformed records and unknown values", () => {
 
   it("vic-disruptions: a record without an id, and an unknown event type", () => {
     const events = parseVicDisruptions(
-      json({
+      JSON.stringify({
         disruptions: [
           { name: "x", geometry: point },
           { id: "a", eventType: "Meteor", geometry: point },

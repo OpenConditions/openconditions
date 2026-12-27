@@ -1,9 +1,11 @@
-import { coreLog, toIsoTimestamp, validityBound } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { toIsoTimestamp, validityBound } from "@openconditions/core";
 import { TRAFIKVERKET_SITUATIONS, trafikverketClassification } from "@openconditions/model-roads";
 import type { Geometry, Position } from "geojson";
 import { dedupeRoadEvents } from "./dedupe.js";
+import { recordEventSkips } from "./event-skips.js";
+import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
+import { jsonValue } from "./reader-fields.js";
 import { coarseType } from "./situation/classes.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -212,14 +214,7 @@ export function parseTrafikverket(
   input: string | Buffer | unknown,
   src: SourceDescriptor,
 ): RoadEvent[] {
-  let data: unknown = input;
-  if (typeof input === "string" || Buffer.isBuffer(input)) {
-    try {
-      data = JSON.parse(input.toString("utf8"));
-    } catch {
-      return [];
-    }
-  }
+  const data = jsonValue(input);
   const results = (data as { RESPONSE?: { RESULT?: unknown[] } })?.RESPONSE?.RESULT;
   if (!Array.isArray(results)) return [];
 
@@ -307,10 +302,7 @@ export function parseTrafikverket(
           validFrom: validityBound(dev.StartTime, "start", { timeZone: src.timeZone }) ?? null,
           validTo: validityBound(dev.EndTime, "end", { timeZone: src.timeZone }) ?? null,
           sourceRaw: dev as Record<string, unknown>,
-          origin: {
-            kind: "feed",
-            attribution: { provider: src.attribution, license: src.license, url: src.licenseUrl },
-          },
+          origin: feedOrigin(src),
           dataUpdatedAt: updated ?? toIsoTimestamp(dev.CreationTime, src.timeZone) ?? fetchedAt,
           fetchedAt,
           isStale: false,
@@ -319,14 +311,7 @@ export function parseTrafikverket(
     }
   }
 
-  if (skippedNoGeometry > 0) {
-    coreLog.debug(
-      `[trafikverket] ${src.id}: skipped ${skippedNoGeometry} record(s) with no usable geometry`,
-    );
-    recordSkipped(src.id, "no_geometry", skippedNoGeometry);
-  }
-  recordSkipped(src.id, "malformed", malformed);
-  recordSkipped(src.id, "unknown_value", unknownValues);
+  recordEventSkips("trafikverket", src.id, skippedNoGeometry, malformed, unknownValues);
 
   return dedupeRoadEvents(out);
 }

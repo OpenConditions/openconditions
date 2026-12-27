@@ -1,8 +1,10 @@
 import { type EffectState, effectStateAt } from "@openconditions/model";
-import type { Feature, FeatureCollection, Geometry } from "geojson";
 import { projectionEffects } from "./export-validity.js";
+import {
+  recordCollection,
+  type RecordCollection as SituationFeatureCollection,
+} from "./geojson-collection.js";
 import { geoJsonLdContext, recordIri } from "./geojson-ld.js";
-import { rfc7946Geometry } from "./rfc7946.js";
 import type { FeedInfo } from "./types.js";
 
 type Rec = Record<string, unknown>;
@@ -40,14 +42,7 @@ export function nextEffectTransition(situations: readonly Rec[], at: Date): stri
   return best;
 }
 
-export type SituationFeatureCollection = FeatureCollection<Geometry | null, Rec> & {
-  attribution?: string;
-  license?: string;
-  url?: string;
-  timestamp?: string;
-  /** The cursor of the next page; null when this page is the last. */
-  next?: string | null;
-};
+export type { SituationFeatureCollection };
 
 export interface SituationGeoJsonOptions {
   /** The instant effect states are evaluated at. Default now. */
@@ -69,24 +64,9 @@ export function situationsToGeoJSON(
   opts: SituationGeoJsonOptions = {},
 ): SituationFeatureCollection {
   const at = opts.at ?? new Date();
-  const features = situations.map((situation): Feature<Geometry | null, Rec> => {
-    const { geometry, ...location } = (situation["location"] as Rec | undefined) ?? {};
-    return {
-      type: "Feature",
-      id: String(situation["id"]),
-      geometry: rfc7946Geometry((geometry as Geometry | null | undefined) ?? null),
-      properties: { ...situation, location, effectStates: effectStatesAt(situation, at) },
-    };
-  });
-  return {
-    type: "FeatureCollection",
-    ...(info.attribution ? { attribution: info.attribution } : {}),
-    ...(info.license ? { license: info.license } : {}),
-    ...(info.url ? { url: info.url } : {}),
-    ...(info.timestamp ? { timestamp: info.timestamp } : {}),
-    ...(opts.next !== undefined ? { next: opts.next } : {}),
-    features,
-  };
+  return recordCollection(situations, info, opts.next, (situation) => ({
+    effectStates: effectStatesAt(situation, at),
+  }));
 }
 
 /** The schema.org and SOSA terms a situation's fields map to. */

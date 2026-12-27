@@ -10,32 +10,7 @@
  * the Privacy Pass exchange.
  */
 
-export { enrollReporter } from "./attester/enroll.js";
-export {
-  createReportingGrant,
-  type GrantVerification,
-  resolveGrantSecret,
-  verifyReportingGrant,
-} from "./attester/grant.js";
-export {
-  ATTESTER_POLICY,
-  type AttesterCtx,
-  assessEntitlement,
-  type DeviceProof,
-  type Entitlement,
-  type ReporterRow,
-} from "./attester/policy.js";
-export {
-  type AttestationClaim,
-  type AttestationVerificationResult,
-  type AttestationVerifier,
-  type AttestationVerifierCtx,
-  type OsmAuthVerificationResult,
-  type OsmAuthVerifier,
-  type OsmAuthVerifierCtx,
-  UNVERIFIED_ATTESTATION,
-  UNVERIFIED_OSM_AUTH,
-} from "./attester/verifier.js";
+export * from "./attester/index.js";
 export {
   isValidContextPart,
   type PublicContext,

@@ -66,41 +66,22 @@ describe("Buffer tolerance", () => {
     license: "CC-BY-4.0",
   } as const;
 
-  it("parseOpen511 accepts a Buffer and yields the same event count as the object", () => {
-    const obj = JSON.parse(readFileSync(join(FIXTURES, "drivebc/events.json"), "utf8"));
-    const buf = Buffer.from(JSON.stringify(obj), "utf8");
-    const fromObj = parseOpen511(obj, drivebc_src);
-    const fromBuf = parseOpen511(buf, drivebc_src);
-    expect(fromBuf.length).toBeGreaterThan(0);
-    expect(fromBuf.length).toBe(fromObj.length);
-  });
-
-  it("parseWzdx accepts a Buffer and yields the same event count as the object", () => {
-    const obj = JSON.parse(readFileSync(join(FIXTURES, "wzdx/feed.json"), "utf8"));
-    const buf = Buffer.from(JSON.stringify(obj), "utf8");
-    const fromObj = parseWzdx(obj, wzdx_src);
-    const fromBuf = parseWzdx(buf, wzdx_src);
-    expect(fromBuf.length).toBeGreaterThan(0);
-    expect(fromBuf.length).toBe(fromObj.length);
-  });
-
-  it("parseAutobahn accepts a Buffer and yields the same event count as the object", () => {
-    const obj = JSON.parse(readFileSync(join(FIXTURES, "autobahn/warning.json"), "utf8"));
-    const buf = Buffer.from(JSON.stringify(obj), "utf8");
-    const fromObj = parseAutobahn(obj, autobahn_src, "warning");
-    const fromBuf = parseAutobahn(buf, autobahn_src, "warning");
-    expect(fromBuf.length).toBeGreaterThan(0);
-    expect(fromBuf.length).toBe(fromObj.length);
-  });
-
-  it("parseDigitraffic accepts a Buffer and yields the same event count as the object", () => {
-    const obj = JSON.parse(readFileSync(join(FIXTURES, "digitraffic/messages.json"), "utf8"));
-    const buf = Buffer.from(JSON.stringify(obj), "utf8");
-    const fromObj = parseDigitraffic(obj, digitraffic_src);
-    const fromBuf = parseDigitraffic(buf, digitraffic_src);
-    expect(fromBuf.length).toBeGreaterThan(0);
-    expect(fromBuf.length).toBe(fromObj.length);
-  });
+  it.each([
+    ["drivebc/events.json", parseOpen511, drivebc_src, undefined],
+    ["wzdx/feed.json", parseWzdx, wzdx_src, undefined],
+    ["autobahn/warning.json", parseAutobahn, autobahn_src, "warning"],
+    ["digitraffic/messages.json", parseDigitraffic, digitraffic_src, undefined],
+  ] as const)(
+    "%s yields the same nonzero event count as a Buffer and an object",
+    (path, parse, source, service) => {
+      const obj = JSON.parse(readFileSync(join(FIXTURES, path), "utf8"));
+      const buf = Buffer.from(JSON.stringify(obj), "utf8");
+      const fromObj = parse(obj, source, service);
+      const fromBuf = parse(buf, source, service);
+      expect(fromBuf.length).toBeGreaterThan(0);
+      expect(fromBuf.length).toBe(fromObj.length);
+    },
+  );
 });
 
 describe("feedToSourceDescriptor", () => {

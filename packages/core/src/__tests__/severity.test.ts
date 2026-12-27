@@ -1,55 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { deriveSeverity, normaliseSeverity } from "../severity.js";
+import type { Severity } from "../types.js";
 
 describe("normaliseSeverity", () => {
-  it("maps Open511 MAJOR to high with severitySource declared", () => {
-    const result = normaliseSeverity("MAJOR", { format: "open511" });
-    expect(result).toEqual({ severity: "high", severitySource: "declared" });
-  });
-
-  it("maps Open511 MINOR to low", () => {
-    const result = normaliseSeverity("MINOR", { format: "open511" });
-    expect(result).toEqual({ severity: "low", severitySource: "declared" });
-  });
-
-  it("maps Open511 MODERATE to medium", () => {
-    const result = normaliseSeverity("MODERATE", { format: "open511" });
-    expect(result).toEqual({ severity: "medium", severitySource: "declared" });
-  });
-
-  it("maps Open511 UNKNOWN to unknown", () => {
-    const result = normaliseSeverity("UNKNOWN", { format: "open511" });
-    expect(result).toEqual({ severity: "unknown", severitySource: "declared" });
-  });
-
-  it("maps DATEX II lowest to low", () => {
-    const result = normaliseSeverity("lowest", { format: "datex2" });
-    expect(result).toEqual({ severity: "low", severitySource: "declared" });
-  });
-
-  it("maps DATEX II medium to medium", () => {
-    const result = normaliseSeverity("medium", { format: "datex2" });
-    expect(result).toEqual({ severity: "medium", severitySource: "declared" });
-  });
-
-  it("maps DATEX II high to high", () => {
-    const result = normaliseSeverity("high", { format: "datex2" });
-    expect(result).toEqual({ severity: "high", severitySource: "declared" });
-  });
-
-  it("maps DATEX II highest to critical", () => {
-    const result = normaliseSeverity("highest", { format: "datex2" });
-    expect(result).toEqual({ severity: "critical", severitySource: "declared" });
-  });
-
-  it("keeps a DATEX II rating of none as none, not as an unknown rating", () => {
-    const result = normaliseSeverity("none", { format: "datex2" });
-    expect(result).toEqual({ severity: "none", severitySource: "declared" });
-  });
-
-  it("returns unknown for unrecognised values", () => {
-    const result = normaliseSeverity("BOGUS", { format: "open511" });
-    expect(result).toEqual({ severity: "unknown", severitySource: "declared" });
+  it.each<["open511" | "datex2", string, Severity]>([
+    ["open511", "MAJOR", "high"],
+    ["open511", "MINOR", "low"],
+    ["open511", "MODERATE", "medium"],
+    ["open511", "UNKNOWN", "unknown"],
+    ["datex2", "lowest", "low"],
+    ["datex2", "medium", "medium"],
+    ["datex2", "high", "high"],
+    ["datex2", "highest", "critical"],
+    ["datex2", "none", "none"],
+    ["open511", "BOGUS", "unknown"],
+  ])("maps %s %s to %s", (format, raw, severity) => {
+    expect(normaliseSeverity(raw, { format })).toEqual({ severity, severitySource: "declared" });
   });
 
   it("reads a token naming an inherited property as unrecognised", () => {

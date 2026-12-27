@@ -122,6 +122,15 @@ async function publish(observations: RecordDraft[], at: string, rejected = 0) {
   }
 }
 
+async function seedFeatures(...ids: string[]) {
+  await writeSnapshot(
+    sql,
+    source.id,
+    { features: ids.map(feature) },
+    { ...model, now: T1, complete: true },
+  );
+}
+
 async function status() {
   const [row] = await sql`SELECT last_success_at, last_network_success_at, freshness_deadline,
     last_publication_at, publication_revision, last_outcome, last_row_count, active_event_count,
@@ -134,18 +143,8 @@ const counts = { activeEvents: 1, rowCount: 1, inserted: 0, updated: 1, deleted:
 
 describe("publishReadings", () => {
   it("publishes observations atomically with success status and the live feature count without metadata scans", async () => {
-    await writeSnapshot(
-      sql,
-      source.id,
-      { features: [feature("s1"), feature("withdrawn")] },
-      { ...model, now: T1, complete: true },
-    );
-    await writeSnapshot(
-      sql,
-      source.id,
-      { features: [feature("s1")] },
-      { ...model, now: T1, complete: true },
-    );
+    await seedFeatures("s1", "withdrawn");
+    await seedFeatures("s1");
     const metadata = await sql`SELECT id, record FROM conditions.feature ORDER BY id`;
     const history =
       await sql`SELECT feature_id, revision FROM conditions.feature_revision ORDER BY feature_id, revision`;
@@ -214,12 +213,7 @@ describe("publishReadings", () => {
   });
 
   it("advances publication and freshness for empty and duplicate-reading polls without changing retained observations", async () => {
-    await writeSnapshot(
-      sql,
-      source.id,
-      { features: [feature("s1")] },
-      { ...model, now: T1, complete: true },
-    );
+    await seedFeatures("s1");
     await publish([reading(70, T1)], T1);
     const duplicate = await publish([reading(70, T1)], T2);
     expect(duplicate.summary.observations).toMatchObject({ unchanged: 1, history: 0 });
@@ -242,12 +236,7 @@ describe("publishReadings", () => {
     expect(classScans).toEqual([]);
   });
   it("rolls back observation writes when closing the publication status fails", async () => {
-    await writeSnapshot(
-      sql,
-      source.id,
-      { features: [feature("s1")] },
-      { ...model, now: T1, complete: true },
-    );
+    await seedFeatures("s1");
     await publish([reading(70, T1)], T1);
     await publish([], T1);
     const before = await status();

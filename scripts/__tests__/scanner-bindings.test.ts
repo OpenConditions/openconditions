@@ -1,17 +1,16 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
 import { findCodeHygieneFindings } from "../check-code-hygiene.ts";
 import { collectModuleSpecifiers } from "../check-dead-files.ts";
 import { checkPackageDeclaredImports } from "../check-declared-imports.ts";
 import { findEgressHttpFindings } from "../check-egress-http.ts";
+import { testDirectory } from "./test-directory.js";
 
 const path = "packages/sample/src/example.ts";
 
 function declared(source: string) {
-  const root = mkdtempSync(join(tmpdir(), "loader-bindings-"));
-  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const root = testDirectory("loader-bindings-");
   const pkg = join(root, "packages/sample");
   mkdirSync(join(pkg, "src"), { recursive: true });
   writeFileSync(join(pkg, "package.json"), '{"name":"sample"}');

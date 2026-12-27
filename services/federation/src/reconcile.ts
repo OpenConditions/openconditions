@@ -49,11 +49,9 @@ import {
   applyRecordFilter,
   compareVersions,
   type FederatedRecord,
-  type InstanceKey,
   isPeerBlocked,
   loadPeerProtocolVersion,
   loadPeerVersions,
-  type NonceStore,
   type PeerRecord,
   peerRouteUrl,
   RECORD_STATE_CLASSES,
@@ -72,12 +70,12 @@ import {
   signedPeerRequest,
   verifyPeerResponse,
 } from "@openconditions/federation";
-import type { Registry } from "@openconditions/model";
 import { DECIDED_TOMBSTONE_REASONS } from "@openconditions/storage";
 import type postgres from "postgres";
 import {
   filterQuery,
   PageTooLarge,
+  type PeerExchangeContext,
   PULL_MAX_PAGE_BYTES,
   PULL_PAGE_TIMEOUT_MS,
   readCapped,
@@ -96,19 +94,9 @@ export function reconcileAfter(pull: { more?: boolean; error?: string }): boolea
   return pull.more === false && pull.error === undefined;
 }
 
-export interface ReconcileContext {
-  registry: Registry;
-  localInstanceId: string;
-  signingKey: InstanceKey;
-  fetchImpl: typeof fetch;
-  /** Replay cache of the peers' response signatures. */
-  nonceStore: NonceStore;
-  /** The clock (ISO 8601), which also measures the time slice. */
-  now: () => string;
+export interface ReconcileContext extends PeerExchangeContext {
   /** How long the round runs; default {@link RECONCILE_SLICE_MS}. */
   sliceMs?: number;
-  /** How long an answer may take; default {@link PULL_PAGE_TIMEOUT_MS}. */
-  pageTimeoutMs?: number;
   /** The crowd hooks a landed report goes through; injectable for tests. */
   inboxDeps?: InboxDeps;
 }

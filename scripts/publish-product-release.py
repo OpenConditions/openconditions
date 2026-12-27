@@ -586,11 +586,8 @@ def publish(api, registry, files, images, fence, clock=None):
     route = f"{N.PREFIX}/releases/{release['id']}"
     latest_tag = api.json(N.PREFIX + "/git/ref/tags/" + tag)
     N.require(
-        latest_tag.get("object") == {"type": "commit", "sha": q["tagTargetSha"]}
-        or (
-            latest_tag.get("object", {}).get("type") == "commit"
-            and latest_tag["object"].get("sha") == q["tagTargetSha"]
-        ),
+        latest_tag.get("object", {}).get("type") == "commit"
+        and latest_tag["object"].get("sha") == q["tagTargetSha"],
         "tag changed before publish",
     )
     release = api.json(route)

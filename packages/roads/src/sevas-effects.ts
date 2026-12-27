@@ -1,4 +1,4 @@
-import type { Effect, Issue, Schedule, VehicleSelector } from "@openconditions/model";
+import type { DirectionRef, Effect, Issue, Schedule, VehicleSelector } from "@openconditions/model";
 
 const BOOLEAN_FLAGS = [
   "1010_51",
@@ -33,6 +33,20 @@ const decimal = (s: string | undefined) =>
 const minutes = (s: string) =>
   /^([01]\d|2[0-3]):[0-5]\d$/.test(s) ? Number(s.slice(0, 2)) * 60 + Number(s.slice(3)) : undefined;
 
+export function sevasDirection(fahrtri: string | undefined): DirectionRef {
+  return {
+    basis: "geometry",
+    value:
+      fahrtri === "0"
+        ? "both"
+        : fahrtri === "1"
+          ? "positive"
+          : fahrtri === "2"
+            ? "negative"
+            : "unknown",
+  };
+}
+
 /** Translate only source predicates expressible in the canonical vehicle/effect vocabulary. */
 export function sevasEffects(p: Readonly<Record<string, string>>, recordId: string): Effect[] {
   const issues: Issue[] = [];
@@ -60,17 +74,7 @@ export function sevasEffects(p: Readonly<Record<string, string>>, recordId: stri
     )
       issue("unsupported_type", key, value);
   }
-  const direction = {
-    basis: "geometry" as const,
-    value:
-      p["fahrtri"] === "0"
-        ? ("both" as const)
-        : p["fahrtri"] === "1"
-          ? ("positive" as const)
-          : p["fahrtri"] === "2"
-            ? ("negative" as const)
-            : ("unknown" as const),
-  };
+  const direction = sevasDirection(p["fahrtri"]);
   if (direction.value === "unknown") issue("conflicting_direction", "fahrtri", p["fahrtri"]);
   const periods = schedules(p, () =>
     issue(

@@ -1,7 +1,6 @@
 import { buildRegistry, kernelModule } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { restrictionEffects } from "../restriction-effects.js";
-import type { RoadRestrictionFact } from "../restriction-types.js";
 import {
   boundRestrictionIssue,
   intersectRestrictionWindows,
@@ -15,7 +14,7 @@ describe("restriction envelope validation", () => {
   it("rejects invalid values and an empty apparently complete restriction", () => {
     const good = restrictionDetails();
     expect(isRoadRestrictionDetails(good)).toBe(true);
-    for (const value of [0, -1, Infinity, NaN, "26000"]) {
+    for (const value of [0, -1, Infinity, -Infinity, NaN, "26000"]) {
       const bad = structuredClone(good);
       Object.assign(bad.facts[0]!, { value });
       expect(isRoadRestrictionDetails(bad)).toBe(false);
@@ -30,17 +29,15 @@ describe("restriction envelope validation", () => {
   });
 
   it("rejects a unit that does not match its dimension", () => {
-    const kgAsMetres = restrictionDetails();
-    Object.assign(kgAsMetres.facts[0]!, { unit: "m" });
-    expect(isRoadRestrictionDetails(kgAsMetres)).toBe(false);
-
-    const heightInKg = restrictionDetails();
-    Object.assign(heightInKg.facts[0]!, { dimension: "height", value: 5.5, unit: "kg" });
-    expect(isRoadRestrictionDetails(heightInKg)).toBe(false);
-
-    const unknownUnit = restrictionDetails();
-    Object.assign(unknownUnit.facts[0]!, { unit: "t" });
-    expect(isRoadRestrictionDetails(unknownUnit)).toBe(false);
+    for (const patch of [
+      { unit: "m" },
+      { dimension: "height", value: 5.5, unit: "kg" },
+      { unit: "t" },
+    ]) {
+      const details = restrictionDetails();
+      Object.assign(details.facts[0]!, patch);
+      expect(isRoadRestrictionDetails(details), JSON.stringify(patch)).toBe(false);
+    }
   });
 
   it("refuses to call a non-lte comparator a permitted maximum", () => {
@@ -102,13 +99,13 @@ describe("restriction envelope validation", () => {
       validTo: base.validTo,
       sourceTokens: { sourcePath: "announcements[0]", vehicleType: "lorry" },
       context: base.context,
-    } as unknown as RoadRestrictionFact;
+    };
     expect(isRoadRestrictionDetails({ ...details, facts: [classFact] })).toBe(true);
 
-    const unverified = { ...classFact, value: "tractor" } as unknown as RoadRestrictionFact;
+    const unverified = { ...classFact, value: "tractor" };
     expect(isRoadRestrictionDetails({ ...details, facts: [unverified] })).toBe(false);
 
-    const numeric = { ...classFact, value: 7 } as unknown as RoadRestrictionFact;
+    const numeric = { ...classFact, value: 7 };
     expect(isRoadRestrictionDetails({ ...details, facts: [numeric] })).toBe(false);
 
     const usage = {
@@ -176,6 +173,7 @@ describe("restriction envelope validation", () => {
 
   it("rejects non-JSON and nonfinite source tokens", () => {
     for (const tokens of [
+      new Date("2026-07-19T21:00:00Z"),
       { quantity: Number.POSITIVE_INFINITY },
       { when: new Date("2026-07-19T21:00:00Z") },
       { read: () => 1 },

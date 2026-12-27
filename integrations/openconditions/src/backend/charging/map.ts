@@ -9,26 +9,24 @@ import type {
 } from "@openmapx/integration-sdk/sites";
 import {
   addressOf,
-  allowedReadings,
   type CreditSources,
   countryOf,
   credit,
   firstText,
   instantOf,
-  itemIdOf,
   keyPrefixesOf,
   type LatestReading,
   list,
   moneyAmount,
   NO_SOURCES,
   newestReading,
+  oneOf,
   osmOpeningHoursOf,
-  pointOf,
+  pointFeature,
   type Rec,
   readingCredits,
   rec,
   recordCredits,
-  sourcesOf,
   splitKey,
   str,
   stringsOf,
@@ -69,10 +67,6 @@ const SECONDS_PER_UNIT: Readonly<Record<string, number>> = {
   d: 86_400,
   wk: 604_800,
 };
-
-function oneOf<T extends string>(set: ReadonlySet<string>, value: unknown): T | undefined {
-  return typeof value === "string" && set.has(value) ? (value as T) : undefined;
-}
 
 function number(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
@@ -276,9 +270,8 @@ function statusOf(
  * instance's own and public: a reading they contributed to is kept and
  * credits them. Null when the record is not a placeable charging site, or
  * when its survivor is excluded: the name, address and operator are the
- * survivor's and cannot be told apart from it. A credit takes its source's
- * link and its licence name from `sources`. A reading past its `validUntil`
- * at `now` is stale.
+ * survivor's and cannot be told apart from it. A credit missing its link
+ * takes the link from `sources`. A reading past its `validUntil` at `now` is stale.
  */
 export function recordToChargingSite(
   record: Rec,
@@ -288,19 +281,11 @@ export function recordToChargingSite(
   sources: CreditSources = NO_SOURCES,
   now: Date = new Date(),
 ): ChargingSite | null {
-  const id = itemIdOf(record);
-  const location = rec(record["location"]);
-  const coordinates = pointOf(location);
-  if (!id || record["kind"] !== "charging_site" || !coordinates) return null;
-  const all = sourcesOf(record);
-  const survivor = all[0];
-  if (survivor === undefined || excluded(survivor.id)) return null;
-  const kept = all.filter((s) => !excluded(s.id));
-  const prefixes = keyPrefixesOf(
-    record,
-    all.map((s) => s.id),
-  );
-  const readings = Map.groupBy(allowedReadings(latest, excluded), (r) => r.componentKey);
+  const point = pointFeature(record, "charging_site", latest, excluded);
+  if (!point) return null;
+  const { id, location, coordinates, kept, readings: allowed, survivor } = point;
+  const prefixes = keyPrefixesOf(record, point.all);
+  const readings = Map.groupBy(allowed, (r) => r.componentKey);
   const components = list(record["components"]);
   const connectorsByParent = Map.groupBy(
     components.filter((c) => c["kind"] === "connector"),

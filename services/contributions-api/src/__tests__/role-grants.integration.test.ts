@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { publicVerif } from "@cloudflare/privacypass-ts";
 import {
   generateReporterKey,
@@ -52,6 +50,13 @@ import {
   seedPeerCrowdReport,
   situationClaim,
 } from "./crowd-fixtures.integration.js";
+import {
+  chargingPair,
+  draftOf,
+  e5Price,
+  fuelRecords,
+  fuelStation,
+} from "./facility-fixtures.integration.js";
 
 /**
  * The contributions service's flows, run as its own role holding only what
@@ -74,113 +79,14 @@ const ENV = {
   OPENCONDITIONS_REVIEWER_TOKEN: REVIEWER_TOKEN,
   OPENCONDITIONS_INSTANCE_ID: INSTANCE,
 };
-const MODEL_TESTS = path.resolve(
-  import.meta.dirname,
-  "../../../../packages/model-registry/src/__tests__",
-);
 
-interface OcpdbLocation {
-  id: string;
-  coordinates: { latitude: number; longitude: number };
-  evses: { uid: string; status: string }[];
-}
-
-/** A charging site and its charge points' statuses, as the charging feed writes them. */
-function chargingSite(loc: OcpdbLocation, fetchedAt: string) {
-  const id = `oc:feature:de-bw-mobidata-charging:${loc.id}`;
-  const provenance = {
-    origin: "feed",
-    sourceId: "de-bw-mobidata-charging",
-    sourceFormat: "ocpi",
-    accessMode: "bulk",
-    recordId: loc.id,
-    attribution: { provider: "MobiData BW", license: "CC-BY-4.0" },
-    privacy: { class: "authoritative" },
-  };
-  const location = {
-    geometry: { type: "Point", coordinates: [loc.coordinates.longitude, loc.coordinates.latitude] },
-    extent: "point",
-    geometryOrigin: "source",
-    fuzziness: "exact",
-  };
-  const feature: Rec = {
-    id,
-    class: "feature",
-    kind: "charging_site",
-    temporality: "static",
-    lifecycle: "operational",
-    location,
-    externalIds: [{ scheme: "provider", id: loc.id, authority: "de-bw-mobidata-charging/ocpdb" }],
-    provenance,
-    freshness: { fetchedAt },
-    components: loc.evses.map((evse) => ({
-      key: evse.uid,
-      kind: "evse",
-      details: { kind: "evse", v: 1, uid: evse.uid },
-    })),
-    details: { kind: "charging_site", v: 1 },
-  };
-  const statuses = loc.evses
-    .filter((evse) => evse.status !== "STATIC")
-    .map((evse) => {
-      const draft: Rec = {
-        class: "observation",
-        kind: "observation",
-        property: "charging.evse_status",
-        temporality: "live",
-        location,
-        provenance,
-        freshness: { fetchedAt },
-        subject: { kind: "feature", featureId: id, componentKey: evse.uid },
-        result: {
-          type: "category",
-          value: registry.crosswalk.value("evse_status", "ocpi", evse.status) ?? "unknown",
-          vocabulary: "evse_status",
-        },
-        phenomenonTime: { instant: fetchedAt },
-        aggregation: "instantaneous",
-      };
-      return { id: observationId("de-bw-mobidata-charging", draft as never), ...draft };
-    });
-  return { feature, statuses };
-}
-
-/** One site with live charge points, and a register's site of the same points without a state. */
-const [site, register] = (
-  JSON.parse(
-    readFileSync(path.join(MODEL_TESTS, "fixtures/crowd/ocpdb-luisenstrasse-2f.json"), "utf8"),
-  ).items as OcpdbLocation[]
-).map((l) => chargingSite(l, "2026-10-01T06:40:00.000Z")) as [
-  ReturnType<typeof chargingSite>,
-  ReturnType<typeof chargingSite>,
-];
+// This role fixture identifies both sources under the OCPDB authority.
+const { live: site, register } = chargingPair("de-bw-mobidata-charging/ocpdb");
 const chargePoints = (site.feature["components"] as { key: string }[]).map((c) => c.key);
 
-/** The ministry's fuel stations and prices (MINETUR, CC BY 4.0), as sealed golden records. */
-const fuel = (
-  JSON.parse(readFileSync(path.join(MODEL_TESTS, "golden/facilities.json"), "utf8")) as Rec[]
-).filter((r) => (r["provenance"] as Rec)["sourceId"] === "es-minetur-fuel");
-const station = fuel.find((r) => r["id"] === "oc:feature:es-minetur-fuel:3119")!;
-const e5 = fuel.find(
-  (r) =>
-    r["class"] === "observation" &&
-    (r["subject"] as Rec)["componentKey"] === "e5" &&
-    (r["subject"] as Rec)["featureId"] === station["id"],
-)!;
-
-/** The draft a sealed golden record was made from. */
-function draftOf(sealed: Rec): Rec {
-  const {
-    canonicalId: _c,
-    domain: _d,
-    revision: _r,
-    recordedAt: _t,
-    contentHash: _h,
-    ...draft
-  } = sealed;
-  const { instanceId: _i, ...provenance } = draft["provenance"] as Rec;
-  return { ...draft, provenance };
-}
+const fuel = fuelRecords();
+const station = fuelStation(fuel);
+const e5 = e5Price(fuel, station);
 
 const clock = { now: "2026-07-12T08:00:00.000Z" };
 let db: TestDatabase;

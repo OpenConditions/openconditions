@@ -3,23 +3,19 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
-  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
 import { DOC, SCHEMA_DIR, staleModelArtifacts } from "../gen-model-artifacts.ts";
+import { testDirectory } from "./test-directory.js";
 
 function scratch() {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "oc-generator-")));
-  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
+  return realpathSync(testDirectory("oc-generator-"));
 }
 
 it("preserves existing schemas on render failure and removes obsolete files on successful write", async () => {

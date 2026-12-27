@@ -30,22 +30,11 @@ import {
 } from "../site.js";
 import { indexStatus, type StatusIndexDraft, statusReader, subjectsOf } from "../status.js";
 import { tariffDraft } from "../tariff.js";
-import { isRecord, placeFromText, type Raw, text, unplacedReason } from "./raw.js";
+import { isRecord, placeFromText, type Raw, rowsOf, text, unplacedReason } from "./raw.js";
 
 const ZONE = "Europe/Warsaw";
 
 const STANDARDS: ReadonlySet<string> = new Set(CONNECTOR_STANDARDS);
-
-/** The rows of a reader file: `{ data: [...] }`, or the list itself. */
-function rowsOf(bodies: readonly Buffer[] | undefined): Raw[] {
-  return (bodies ?? []).flatMap((body) => {
-    const doc = JSON.parse(body.toString("utf8")) as unknown;
-    const rows = isRecord(doc) ? doc["data"] : doc;
-    return Array.isArray(rows) ? rows.filter(isRecord) : [];
-  });
-}
-
-const idOf = (value: unknown): string | undefined => text(value);
 
 /** One of the dictionary's tables (`connector_interface`, `charging_mode`): names by id. */
 function dictionaryTable(dictionary: Raw[], table: string): Map<string, string> {
@@ -54,7 +43,7 @@ function dictionaryTable(dictionary: Raw[], table: string): Map<string, string> 
     const list = tables[table];
     if (!Array.isArray(list)) continue;
     for (const entry of list.filter(isRecord)) {
-      const id = idOf(entry["id"]);
+      const id = text(entry["id"]);
       const name = text(entry["name"]);
       if (id !== undefined && name !== undefined) names.set(id, name);
     }
@@ -110,7 +99,7 @@ interface Dynamic {
 function dynamicOf(rows: Raw[]): Map<string, Dynamic> {
   const byPoint = new Map<string, Dynamic>();
   for (const row of rows) {
-    const id = idOf(row["point_id"]);
+    const id = text(row["point_id"]);
     if (id === undefined) continue;
     const status = isRecord(row["status"]) ? row["status"] : {};
     const prices = (Array.isArray(row["prices"]) ? row["prices"] : [])
@@ -240,7 +229,7 @@ function imagesOf(row: Raw, category: ImageCategory): ImageInput[] {
 }
 
 const list = (value: unknown): string[] =>
-  Array.isArray(value) ? value.flatMap((v) => idOf(v) ?? []) : [];
+  Array.isArray(value) ? value.flatMap((v) => text(v) ?? []) : [];
 
 function hoursOf(pool: Raw): string | undefined {
   const periods: WeeklyPeriod[] = (
@@ -279,7 +268,7 @@ export function parseEipa(
   const points = rowsOf(payloads["points"]);
   const operators = new Map<string, Raw>();
   for (const o of rowsOf(payloads["operators"])) {
-    const id = idOf(o["id"]);
+    const id = text(o["id"]);
     if (id !== undefined) operators.set(id, o);
   }
   const dictionary = rowsOf(payloads["dictionary"]);
@@ -290,19 +279,19 @@ export function parseEipa(
 
   const stationsOf = new Map<string, Raw[]>();
   for (const station of stations) {
-    const pool = idOf(station["pool_id"]);
+    const pool = text(station["pool_id"]);
     if (pool !== undefined) stationsOf.set(pool, [...(stationsOf.get(pool) ?? []), station]);
   }
   const pointsOf = new Map<string, Raw[]>();
   for (const point of points) {
-    const station = idOf(point["station_id"]);
+    const station = text(point["station_id"]);
     if (station !== undefined) pointsOf.set(station, [...(pointsOf.get(station) ?? []), point]);
   }
 
   const index: StatusIndexDraft = new Map();
   const seen = new Set<string>();
   for (const pool of pools) {
-    const poolId = idOf(pool["id"]);
+    const poolId = text(pool["id"]);
     if (poolId === undefined) {
       recordSkipped(feed.id, "malformed");
       continue;
@@ -324,7 +313,7 @@ export function parseEipa(
     }
 
     // The pool's own operator fields, where the operator gave them for the pool, else the operator's.
-    const operator = operators.get(idOf(pool["operator_id"]) ?? "");
+    const operator = operators.get(text(pool["operator_id"]) ?? "");
     const operatorField = (field: string) =>
       text(pool[`operator_${field}`]) ?? text(operator?.[field]);
     const operatorName = operatorField("name");
@@ -335,8 +324,8 @@ export function parseEipa(
     for (const station of poolStations) {
       const stationPoint = placeFromText(station["latitude"], station["longitude"]);
       const stationImages = imagesOf(station, "equipment");
-      for (const p of pointsOf.get(idOf(station["id"]) ?? "") ?? []) {
-        const pointId = idOf(p["id"]);
+      for (const p of pointsOf.get(text(station["id"]) ?? "") ?? []) {
+        const pointId = text(p["id"]);
         if (pointId === undefined) {
           recordSkipped(feed.id, "malformed");
           continue;
@@ -355,7 +344,7 @@ export function parseEipa(
         const solutions = (Array.isArray(p["charging_solutions"]) ? p["charging_solutions"] : [])
           .filter(isRecord)
           .map((s) => {
-            const id = idOf(s["mode"]);
+            const id = text(s["mode"]);
             const name = id === undefined ? undefined : modes.get(id);
             const mode = modeOf(name);
             if (id !== undefined && mode.mode === undefined) unread();

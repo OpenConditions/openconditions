@@ -28,9 +28,7 @@ jobs:
       contents: write # push the refresh branch
       pull-requests: write # open the refresh PR
     env:
-      # Don't run the local Husky git hooks (pre-push runs the full test suite) when
-      # the create-pull-request action makes its internal commit/push — CI already
-      # built the packages, and a data-only refresh shouldn't re-run the suite here.
+      # Skip local Husky hooks for the automated refresh commit and push.
       HUSKY: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

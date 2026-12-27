@@ -2,14 +2,12 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { pythonTest } from "./product-python.js";
 import { setupRelease } from "./product-release-fixtures.js";
 
 const proof = "scripts/fixtures/prove-product-preparation.py";
-it("fails preview promotion on intervening registry drift", () => {
-  const result = spawnSync("python3", ["-B", "scripts/__tests__/test_product_preview.py"], {
-    encoding: "utf8",
-  });
-  expect(result.status, result.stderr).toBe(0);
+pythonTest("fails preview promotion on intervening registry drift", "test_product_preview.py", {
+  timeout: 10_000,
 });
 
 it("refuses optimized offline proofs before any receipt or tool access", () => {

@@ -36,12 +36,9 @@ import {
 } from "./route-context.js";
 import { scopeOf } from "./scope.js";
 import {
-  CifsFeedTooLargeError,
-  MAX_CIFS_BYTES,
-  MAX_TRAFF_BYTES,
-  readCifsSnapshot,
-  readTraffSnapshot,
-  TraffFeedTooLargeError,
+  CompleteFeedTooLargeError,
+  MAX_COMPLETE_FEED_BYTES,
+  readCompletePublicSnapshot,
 } from "./traff.js";
 
 /** Live streams open at once, `STREAM_MAX_CONNECTIONS` (default 100). */
@@ -134,27 +131,21 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
     return reply.send({ records, next });
   });
 
-  app.get("/situations.geojson", async (req, reply) => {
-    const q = parseSituations(req, reply);
-    if (!q) return reply;
-    const { at, records, next } = await page(q, "public");
-    cacheFor(reply, records, at);
-    reply.header("Content-Type", "application/geo+json");
-    reply.header("X-Data-License", licensesOf(records));
-    const info = { ...FEED_INFO, timestamp: new Date().toISOString() };
-    return reply.send(situationsToGeoJSON(records, info, { at, next }));
-  });
-
-  app.get("/situations.jsonld", async (req, reply) => {
-    const q = parseSituations(req, reply);
-    if (!q) return reply;
-    const { at, records, next } = await page(q, "public");
-    cacheFor(reply, records, at);
-    reply.header("Content-Type", "application/ld+json");
-    reply.header("X-Data-License", licensesOf(records));
-    const info = { ...FEED_INFO, timestamp: new Date().toISOString() };
-    return reply.send(situationsToJsonLd(records, info, { at, next }));
-  });
+  for (const [path, mediaType, serialize] of [
+    ["/situations.geojson", "application/geo+json", situationsToGeoJSON],
+    ["/situations.jsonld", "application/ld+json", situationsToJsonLd],
+  ] as const) {
+    app.get(path, async (req, reply) => {
+      const q = parseSituations(req, reply);
+      if (!q) return reply;
+      const { at, records, next } = await page(q, "public");
+      cacheFor(reply, records, at);
+      reply.header("Content-Type", mediaType);
+      reply.header("X-Data-License", licensesOf(records));
+      const info = { ...FEED_INFO, timestamp: new Date().toISOString() };
+      return reply.send(serialize(records, info, { at, next }));
+    });
+  }
 
   app.get("/traff.xml", async (req, reply) => {
     const q = parse(TraffQuery, req.query, reply);
@@ -169,7 +160,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
         });
     }
     try {
-      const read = await readTraffSnapshot(sql, {
+      const read = await readCompletePublicSnapshot(sql, "TraFF", {
         at,
         ...filtersOf(q),
         ...(q.subtype ? { subtypes: q.subtype } : {}),
@@ -182,13 +173,14 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
       const records =
         q.dedupe === "1" && q.simplify === undefined ? dedupeSituations(shown) : shown;
       const xml = situationsToTraff(deps.registry, records, at);
-      if (Buffer.byteLength(xml, "utf8") > MAX_TRAFF_BYTES) throw new TraffFeedTooLargeError();
+      if (Buffer.byteLength(xml, "utf8") > MAX_COMPLETE_FEED_BYTES)
+        throw new CompleteFeedTooLargeError("TraFF");
       cacheFor(reply, records, at);
       reply.header("Content-Type", "application/xml; charset=utf-8");
       reply.header("X-Data-License", licensesOf(records));
       return reply.send(xml);
     } catch (error) {
-      if (!(error instanceof TraffFeedTooLargeError)) throw error;
+      if (!(error instanceof CompleteFeedTooLargeError)) throw error;
       reply.header("Cache-Control", "no-store");
       return reply.status(413).send({ error: error.message });
     }
@@ -199,7 +191,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
     if (!q) return reply;
     const at = q.at ? new Date(q.at) : now();
     try {
-      const read = await readCifsSnapshot(sql, {
+      const read = await readCompletePublicSnapshot(sql, "CIFS", {
         at,
         ...filtersOf(q),
         ...(q.subtype ? { subtypes: q.subtype } : {}),
@@ -212,7 +204,8 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
         wire === "xml"
           ? situationsToCifsXml(records, at, info)
           : JSON.stringify(situationsToCifsJson(records, at, info));
-      if (Buffer.byteLength(body, "utf8") > MAX_CIFS_BYTES) throw new CifsFeedTooLargeError();
+      if (Buffer.byteLength(body, "utf8") > MAX_COMPLETE_FEED_BYTES)
+        throw new CompleteFeedTooLargeError("CIFS");
       cacheFor(reply, records, at);
       reply.header(
         "Content-Type",
@@ -221,7 +214,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
       reply.header("X-Data-License", licensesOf(records));
       return reply.send(body);
     } catch (error) {
-      if (!(error instanceof CifsFeedTooLargeError)) throw error;
+      if (!(error instanceof CompleteFeedTooLargeError)) throw error;
       reply.header("Cache-Control", "no-store");
       return reply.status(413).send({ error: error.message });
     }

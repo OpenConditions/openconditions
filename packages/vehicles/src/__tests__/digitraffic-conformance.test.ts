@@ -73,8 +73,7 @@ describe("digitraffic maintenance tracking against Digitraffic's OpenAPI", () =>
     });
   });
 
-  test("a listed task keeps its code and counts nothing", ({ skip }) => {
-    if (unavailable) skip(unavailable);
+  test("a listed task keeps its code and counts nothing", () => {
     for (const task of Object.keys(UNREAD_TASKS)) {
       const { value, extras, skips } = readTask(task);
       expect(value, task).not.toHaveProperty("activity");

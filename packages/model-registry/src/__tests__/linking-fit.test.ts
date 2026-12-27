@@ -10,6 +10,7 @@ import {
 } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { productionRegistry } from "../index.js";
+import { ocpdbFeed } from "./fit-records.js";
 
 /**
  * Feature identity linking against real records of one city. Captured
@@ -74,16 +75,6 @@ const osmFeatures = (kind: string, amenity: string): LinkableFeature[] =>
       },
     ];
   });
-
-/** `de-bw-mobidata-charging`: the fields its records take from the feed. */
-const ocpdbFeed = {
-  id: "de-bw-mobidata-charging",
-  format: "ocpi",
-  region: "de",
-  license: "DL-DE-BY-2.0",
-  licenseUrl: "https://www.govdata.de/dl-de/by-2-0",
-  attribution: "MobiData BW (NVBW), Datenlizenz Deutschland – Namensnennung – Version 2.0",
-} as ChargingCatalogFeed;
 
 /**
  * The database's sites as the charging parser writes them. Their provider id

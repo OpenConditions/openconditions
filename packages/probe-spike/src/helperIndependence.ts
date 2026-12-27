@@ -36,19 +36,27 @@ function normalize(value: string): string {
   return normalized.slice(0, end);
 }
 
-/** True when Leader and Helper are plausibly the same operator. */
-export function isSameOperator(topology: AggregatorTopology): boolean {
+function firstConflict(topology: AggregatorTopology): string | undefined {
   const { leader, helper } = topology;
-  if (normalize(leader.operatorId) === normalize(helper.operatorId)) return true;
-  if (normalize(leader.endpoint) === normalize(helper.endpoint)) return true;
+  if (normalize(leader.operatorId) === normalize(helper.operatorId)) {
+    return `Leader and Helper share operator id "${leader.operatorId}"`;
+  }
+  if (normalize(leader.endpoint) === normalize(helper.endpoint)) {
+    return `Leader and Helper share endpoint "${leader.endpoint}"`;
+  }
   if (
     leader.hpkeConfigId !== undefined &&
     helper.hpkeConfigId !== undefined &&
     normalize(leader.hpkeConfigId) === normalize(helper.hpkeConfigId)
   ) {
-    return true;
+    return "Leader and Helper share an HPKE config id";
   }
-  return false;
+  return undefined;
+}
+
+/** True when Leader and Helper are plausibly the same operator. */
+export function isSameOperator(topology: AggregatorTopology): boolean {
+  return firstConflict(topology) !== undefined;
 }
 
 /**
@@ -59,18 +67,6 @@ export function isSameOperator(topology: AggregatorTopology): boolean {
  */
 export function assertHelperIndependentForProduction(topology: AggregatorTopology): void {
   if (topology.environment !== "production") return;
-  const { leader, helper } = topology;
-  if (normalize(leader.operatorId) === normalize(helper.operatorId)) {
-    throw new SameOperatorHelperError(`Leader and Helper share operator id "${leader.operatorId}"`);
-  }
-  if (normalize(leader.endpoint) === normalize(helper.endpoint)) {
-    throw new SameOperatorHelperError(`Leader and Helper share endpoint "${leader.endpoint}"`);
-  }
-  if (
-    leader.hpkeConfigId !== undefined &&
-    helper.hpkeConfigId !== undefined &&
-    normalize(leader.hpkeConfigId) === normalize(helper.hpkeConfigId)
-  ) {
-    throw new SameOperatorHelperError("Leader and Helper share an HPKE config id");
-  }
+  const reason = firstConflict(topology);
+  if (reason !== undefined) throw new SameOperatorHelperError(reason);
 }

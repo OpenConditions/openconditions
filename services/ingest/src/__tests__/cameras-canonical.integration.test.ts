@@ -14,6 +14,7 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
+import { cameraContext, canonicalOf, north } from "./helpers/canonical.js";
 import { repoFeed } from "./helpers/catalog.js";
 
 /**
@@ -45,23 +46,13 @@ let db: TestDatabase;
 let sql: postgres.Sql;
 let app: FastifyInstance;
 
-const ctx = (cadenceSec: number) => ({
-  fetchedAt: NOW.toISOString(),
-  cadenceSec,
-  reference: {},
-});
+const ctx = (cadenceSec: number) => cameraContext(NOW, cadenceSec);
 const wctx = (complete: boolean) => ({
   registry: productionRegistry(),
   instanceId: "test.local",
   now: NOW.toISOString(),
   complete,
 });
-
-/** `[lon, lat]` moved north by `metres`. */
-const north = ([lon, lat]: readonly number[], metres: number): [number, number] => [
-  lon!,
-  lat! + metres / 111_320,
-];
 
 /** OpenStreetMap webcams at the given places, as Overpass answers them. */
 function osmCameras(nodes: { id: number; at: [number, number]; webcam: string }[]): Buffer {
@@ -175,16 +166,9 @@ afterAll(async () => {
   await db?.close();
 }, 30_000);
 
-const canonicalOf = async (featureId: string) => {
-  const [row] = await sql<{ canonical_feature_id: string; member_ids: string[] }[]>`
-    SELECT canonical_feature_id, member_ids
-      FROM conditions.feature_canonical WHERE ${featureId} = ANY(member_ids)`;
-  return row!;
-};
-
 describe("canonical cameras", () => {
   test("a Digitraffic camera and the OSM webcam 8 m away are one camera with both members' views", async () => {
-    const cluster = await canonicalOf(C01503);
+    const cluster = await canonicalOf(sql, C01503);
     expect([...cluster.member_ids].sort()).toEqual([C01503, OSM_NODE]);
 
     const res = await app.inject({
@@ -232,7 +216,7 @@ describe("canonical cameras", () => {
   });
 
   test("a Windy webcam linked into a Digitraffic station keeps its own page and terms on its view", async () => {
-    const cluster = await canonicalOf(C01632);
+    const cluster = await canonicalOf(sql, C01632);
     expect([...cluster.member_ids].sort()).toEqual([C01632, WINDY_WEBCAM]);
 
     const res = await app.inject({
@@ -268,8 +252,8 @@ describe("canonical cameras", () => {
   });
 
   test("two webcams of one source 5 m apart stay two cameras", async () => {
-    const first = await canonicalOf("oc:feature:osm-cameras:node_702");
-    const second = await canonicalOf("oc:feature:osm-cameras:node_703");
+    const first = await canonicalOf(sql, "oc:feature:osm-cameras:node_702");
+    const second = await canonicalOf(sql, "oc:feature:osm-cameras:node_703");
     expect(first.member_ids).toEqual(["oc:feature:osm-cameras:node_702"]);
     expect(second.member_ids).toEqual(["oc:feature:osm-cameras:node_703"]);
   });

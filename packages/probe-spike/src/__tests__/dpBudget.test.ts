@@ -1,32 +1,15 @@
 import { describe, expect, it } from "vitest";
-import {
-  BudgetLedger,
-  RecordingDpMechanism,
-  ReleaseStore,
-  releaseWithDp,
-  type SpeedTuple,
-} from "../index.js";
-import { allSumValues, standardManifest, standardParams } from "./dpFixtures.js";
+import { BudgetLedger, ReleaseStore, releaseWithDp, type SpeedTuple } from "../index.js";
+import { allSumValues, standardManifest, standardMechanism, standardParams } from "./dpFixtures.js";
 
-// A release-threshold of 1 so a single admitted unit is enough to release,
-// isolating the budget decision from the private-selection decision.
-function thresholdOneMechanism(): RecordingDpMechanism {
-  return new RecordingDpMechanism({
-    sumStandIn: 42,
-    selectThreshold: 1,
-    epsilonSpentPerSum: 0.5,
-    epsilonSpentPerSelect: 0.1,
-    deltaSpentPerSelect: 1e-6,
-  });
-}
-
+// Threshold one lets a single admitted unit release, isolating the budget decision.
 describe("invariant 5: user-level budget, fail-closed", () => {
   const manifest = standardManifest();
   // Per-cell cost = epsilonSum + epsilonSelect = 0.6; budget = 1.0 fits one cell.
   const params = standardParams({ budget: { epsilon: 1.0, delta: 1e-3 } });
 
   it("suppresses an over-budget unit but lets a within-budget unit's release proceed", () => {
-    const mechanism = thresholdOneMechanism();
+    const mechanism = standardMechanism(1);
     const ledger = new BudgetLedger(params.budget);
     ledger.charge("U_exhausted", { epsilon: 0.8, delta: 0 }); // remaining 0.2 < 0.6
     const store = new ReleaseStore();
@@ -50,7 +33,7 @@ describe("invariant 5: user-level budget, fail-closed", () => {
   it.each([false, true])(
     "detects an exhausted unit entering a release with skipBudget=%s",
     (skipBudget) => {
-      const mechanism = thresholdOneMechanism();
+      const mechanism = standardMechanism(1);
       const ledger = new BudgetLedger(params.budget);
       ledger.charge("spent", { epsilon: 1, delta: 0 });
       const data = [{ privacyUnitId: "spent", segmentId: "seg-a", timestampMs: 1000, speed: 80 }];
@@ -64,7 +47,7 @@ describe("invariant 5: user-level budget, fail-closed", () => {
   );
 
   it("produces NO release when the only contributor is out of budget", () => {
-    const mechanism = thresholdOneMechanism();
+    const mechanism = standardMechanism(1);
     const ledger = new BudgetLedger(params.budget);
     ledger.charge("U_exhausted", { epsilon: 0.9, delta: 0 });
     const store = new ReleaseStore();
@@ -82,7 +65,7 @@ describe("invariant 5: user-level budget, fail-closed", () => {
     { boundary: "segments", segmentId: "seg-b", timestampMs: 1_000 },
     { boundary: "windows", segmentId: "seg-a", timestampMs: 3_600_001 },
   ])("tracks one unit's cumulative spend across $boundary", ({ segmentId, timestampMs }) => {
-    const mechanism = thresholdOneMechanism();
+    const mechanism = standardMechanism(1);
     const ledger = new BudgetLedger(params.budget); // budget 1.0
     const store = new ReleaseStore();
 

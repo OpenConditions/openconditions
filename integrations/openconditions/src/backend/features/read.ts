@@ -290,11 +290,10 @@ export interface FeatureReader<T> {
 /**
  * Searches and opens the canonical features of one kind.
  *
- * On-demand records expire. `/features/:id` keeps serving an expired record
- * until it is swept and then answers 404, while a bbox read fetches the
- * expired cell again. So a feature a search returned is opened by reading
- * the box around where it was: the reader remembers each searched feature's
- * position under its own id and every member record's id.
+ * A cluster can change as on-demand members expire or are linked again.
+ * Reopen a searched feature near its last position, matching its id or a
+ * member id. This also refreshes the cell on older instances. Fall back to
+ * the id endpoint when the area no longer contains a match.
  */
 export function createFeatureReader<T extends Placed>(
   client: OpenConditionsClient,

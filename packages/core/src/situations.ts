@@ -1,10 +1,16 @@
 import { type SEVERITY_LABELS, UpstreamSource } from "@openconditions/model";
 import { EVIDENCE, withEvidence } from "./db/records.js";
 import type { QueryRunner } from "./query-runner.js";
-import { binder, hasOnlySourceFilter, inBox, type Scope, scopeClauses } from "./record-filters.js";
+import {
+  binder,
+  hasOnlySourceFilter,
+  inBox,
+  type RecordFilters,
+  recordFilterClauses,
+} from "./record-filters.js";
 import { situationCompatibilityKey } from "./situation-compatibility.js";
 import { type Shape, sameMeasureAcrossSources, shapeOf } from "./situation-overlap.js";
-import { haversineMeters } from "./spatial.js";
+import { haversineMeters, vertexMean } from "./spatial.js";
 
 type Rec = Record<string, unknown>;
 
@@ -12,18 +18,10 @@ type Rec = Record<string, unknown>;
 export type SeverityLabel = (typeof SEVERITY_LABELS)[number];
 const SEVERITY_ORDER: readonly SeverityLabel[] = ["none", "minor", "moderate", "major", "critical"];
 
-export interface SituationQuery {
-  scope: Scope;
-  /** west, south, east, north. */
-  bbox?: [number, number, number, number];
-  kinds?: readonly string[];
+export interface SituationQuery extends RecordFilters {
   /** Every kind but these. */
   excludeKinds?: readonly string[];
-  types?: readonly string[];
   subtypes?: readonly string[];
-  domain?: string;
-  sources?: readonly string[];
-  origins?: readonly string[];
   /** Only situations at least this severe. */
   minSeverity?: SeverityLabel;
   /** The instant situations are current at: not yet ended or expired. Default now. */
@@ -107,10 +105,12 @@ export async function listSituations(db: QueryRunner, q: SituationQuery): Promis
   const at = (q.at ?? new Date()).toISOString();
   const params: unknown[] = [at];
   const p = binder(params);
+  // The spatial predicate also admits effects outside the root geometry.
+  const { bbox, ...filters } = q;
   const clauses = [
     "s.tombstoned_at IS NULL",
     "(s.expires_at IS NULL OR s.expires_at > $1::timestamptz)",
-    ...scopeClauses("s", q.scope),
+    ...recordFilterClauses("s", filters, p),
   ];
   if (q.from !== undefined) {
     clauses.push(
@@ -124,13 +124,8 @@ export async function listSituations(db: QueryRunner, q: SituationQuery): Promis
       "s.validity_status NOT IN ('ended', 'cancelled')",
     );
   }
-  if (q.kinds?.length) clauses.push(`s.kind = ANY(${p([...q.kinds])}::text[])`);
   if (q.excludeKinds?.length) clauses.push(`s.kind <> ALL(${p([...q.excludeKinds])}::text[])`);
-  if (q.types?.length) clauses.push(`s.type = ANY(${p([...q.types])}::text[])`);
   if (q.subtypes?.length) clauses.push(`s.subtype = ANY(${p([...q.subtypes])}::text[])`);
-  if (q.domain) clauses.push(`s.domain = ${p(q.domain)}`);
-  if (q.sources?.length) clauses.push(`s.source_id = ANY(${p([...q.sources])}::text[])`);
-  if (q.origins?.length) clauses.push(`s.origin = ANY(${p([...q.origins])}::text[])`);
   if (q.minSeverity && q.minSeverity !== "unknown") {
     const allowed = SEVERITY_ORDER.slice(SEVERITY_ORDER.indexOf(q.minSeverity));
     clauses.push(`s.severity = ANY(${p(allowed)}::text[])`);
@@ -162,7 +157,7 @@ export async function listSituations(db: QueryRunner, q: SituationQuery): Promis
       : "s.id";
   const rows = await db.execute<Rec[]>(
     situationPageSql(
-      q.bbox,
+      bbox,
       p,
       clauses,
       (clauses) =>
@@ -189,20 +184,8 @@ const SAME_ROAD_M = 250;
 
 /** A geometry's representative point: the mean of its vertices. */
 function pointOf(geometry: unknown): [number, number] | undefined {
-  const coords: [number, number][] = [];
-  const visit = (c: unknown): void => {
-    if (!Array.isArray(c)) return;
-    if (typeof c[0] === "number" && typeof c[1] === "number") coords.push([c[0], c[1]]);
-    else for (const x of c) visit(x);
-  };
   const g = geometry as { coordinates?: unknown; geometries?: { coordinates?: unknown }[] } | null;
-  visit(g?.coordinates);
-  for (const part of g?.geometries ?? []) visit(part.coordinates);
-  if (coords.length === 0) return undefined;
-  return [
-    coords.reduce((s, c) => s + c[0], 0) / coords.length,
-    coords.reduce((s, c) => s + c[1], 0) / coords.length,
-  ];
+  return vertexMean(g?.coordinates, g?.geometries);
 }
 
 function roadRefs(record: Rec): Set<string> {

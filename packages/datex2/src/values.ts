@@ -59,9 +59,7 @@ export function localAttribute(node: unknown, name: string): string | undefined 
 
 /** The record's class from its `xsi:type`, without the namespace prefix. */
 export function elementType(rec: XmlObject): string {
-  const raw = localAttribute(rec, "type") ?? "";
-  const colonIdx = raw.indexOf(":");
-  return colonIdx >= 0 ? raw.slice(colonIdx + 1) : raw;
+  return stripXmlNamespace(localAttribute(rec, "type") ?? "");
 }
 
 /**

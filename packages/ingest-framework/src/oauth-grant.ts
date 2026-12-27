@@ -182,7 +182,11 @@ function refreshAt(grant: StoredGrant, auth: AuthorizationCodeAuth): number {
 }
 
 /** The grant as a token answer leaves it; a provider that does not rotate keeps the refresh token. */
-function granted(answer: TokenAnswer, prior: StoredGrant | undefined, now: number): StoredGrant {
+function granted(
+  answer: TokenAnswer,
+  prior: Pick<StoredGrant, "refreshToken" | "refreshIssuedAt"> | undefined,
+  now: number,
+): StoredGrant {
   const refreshToken = answer.refreshToken ?? prior?.refreshToken;
   if (refreshToken === undefined) throw new Error("token response has no refresh_token");
   return {
@@ -328,18 +332,7 @@ export class OAuthGrants {
       }
       const at = this.now();
       const prior =
-        presented === undefined
-          ? undefined
-          : {
-              refreshToken: presented,
-              refreshIssuedAt: at,
-              accessToken: null,
-              accessExpiresAt: null,
-              rejectedAt: null,
-              lastError: null,
-              lastErrorAt: null,
-              updatedAt: at,
-            };
+        presented === undefined ? undefined : { refreshToken: presented, refreshIssuedAt: at };
       const next = granted(answer.ok, prior, at);
       await write(next);
       return next;

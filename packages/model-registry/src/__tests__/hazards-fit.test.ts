@@ -1,13 +1,9 @@
 import { readFileSync } from "node:fs";
 import { type HazardsCatalogFeed, hazardsDomain } from "@openconditions/hazards";
-import {
-  buildRegistry,
-  extendVocabulary,
-  type RegistryModule,
-  sealRecord,
-} from "@openconditions/model";
+import { buildRegistry, extendVocabulary, type RegistryModule } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { productionModules } from "../index.js";
+import { type Draft, sealAllAt } from "./fit-records.js";
 
 /**
  * Hazards fit check: real published records of fire detections, fire
@@ -35,13 +31,12 @@ const fitFormats: RegistryModule = {
 };
 const registry = buildRegistry([...productionModules, fitFormats]);
 const FETCHED = "2026-10-01T00:30:00Z";
+const sealAll = sealAllAt(registry, FETCHED);
 
 const utf8 = (name: string) =>
   readFileSync(new URL(`./fixtures/hazards/${name}`, import.meta.url), "utf8");
 const json = (name: string) => JSON.parse(utf8(name));
 const bytes = (name: string) => Buffer.from(utf8(name));
-
-type Draft = Record<string, unknown>;
 
 /**
  * A feed as its region file writes it: the fields its records take from the
@@ -80,63 +75,6 @@ function provenance(
 }
 
 const en = (text: string) => [{ lang: "en", text }];
-
-interface Hazard {
-  prov: ReturnType<typeof provenance>;
-  localId: string;
-  type: string;
-  subtype?: string;
-  location: object;
-  validity: object;
-  details: object;
-  planned?: boolean;
-  certainty?: string;
-  severity?: object;
-  headline?: object;
-  externalIds?: object[];
-}
-
-function hazard(h: Hazard): Draft {
-  return {
-    id: `oc:situation:${h.prov.sourceId}:${h.localId}`,
-    class: "situation",
-    kind: "natural_hazard",
-    type: h.type,
-    ...(h.subtype === undefined ? {} : { subtype: h.subtype }),
-    temporality: "live",
-    ...(h.externalIds === undefined ? {} : { externalIds: h.externalIds }),
-    location: h.location,
-    provenance: h.prov,
-    freshness: { fetchedAt: FETCHED },
-    planned: h.planned ?? false,
-    certainty: h.certainty ?? "observed",
-    severity: h.severity ?? { label: "unknown" },
-    ...(h.headline === undefined ? {} : { headline: h.headline }),
-    validity: h.validity,
-    effects: [],
-    details: { kind: "natural_hazard", v: 1, ...h.details },
-  };
-}
-
-const area = (geometry: object | null, admin?: object, areaDescription?: object) => ({
-  geometry,
-  extent: "area",
-  geometryOrigin: geometry === null ? "none" : "source",
-  fuzziness: "exact",
-  ...(admin === undefined ? {} : { admin }),
-  ...(areaDescription === undefined ? {} : { areaDescription }),
-});
-
-function sealAll(records: readonly Draft[]) {
-  return records.flatMap((r) => {
-    const sealed = sealRecord(registry, r, {
-      instanceId: "fit.example",
-      revision: 1,
-      recordedAt: FETCHED,
-    });
-    return sealed.ok ? [] : [{ id: r["id"], issues: sealed.issues }];
-  });
-}
 
 const FIRMS_LICENSE = "CC0-1.0";
 const VIIRS = feedOf(
@@ -217,34 +155,45 @@ function ea(): Draft[] {
     const areaId = w.floodAreaID;
     const floodArea = w.floodArea;
     const changed = london(w.timeSeverityChanged);
-    return hazard({
-      prov: provenance(
-        "gb-ea-floods",
-        "ea-flood-monitoring",
-        areaId,
-        "Environment Agency",
-        "OGL-UK-3.0",
-        london(w.timeMessageChanged),
-      ),
-      localId: areaId,
+    const geometry = areaId === "111WATCHXH" ? polygon : null;
+    const prov = provenance(
+      "gb-ea-floods",
+      "ea-flood-monitoring",
+      areaId,
+      "Environment Agency",
+      "OGL-UK-3.0",
+      london(w.timeMessageChanged),
+    );
+    return {
+      id: `oc:situation:${prov.sourceId}:${areaId}`,
+      class: "situation",
+      kind: "natural_hazard",
       type: "flood",
       subtype: w.isTidal ? "coastal" : "river",
+      temporality: "live",
+      location: {
+        geometry,
+        extent: "area",
+        geometryOrigin: geometry === null ? "none" : "source",
+        fuzziness: "exact",
+        admin: { country: "GB", municipality: floodArea.county },
+        areaDescription: en(w.description),
+      },
+      provenance: prov,
+      freshness: { fetchedAt: FETCHED },
+      planned: false,
       certainty: level?.certainty ?? "unknown",
       severity:
         level === undefined
           ? { label: "unknown", declaredRaw: w.severity }
           : { label: level.label, source: "declared", declaredRaw: w.severity },
-      location: area(
-        areaId === "111WATCHXH" ? polygon : null,
-        { country: "GB", municipality: floodArea.county },
-        en(w.description),
-      ),
       validity:
         level === undefined
           ? { status: "ended", end: changed, endedReason: "source_ended" }
           : { status: "active", start: changed },
-      details: { waterBody: floodArea.riverOrSea },
-    });
+      effects: [],
+      details: { kind: "natural_hazard", v: 1, waterBody: floodArea.riverOrSea },
+    };
   });
 }
 

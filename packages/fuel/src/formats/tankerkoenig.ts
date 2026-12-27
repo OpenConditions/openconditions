@@ -16,20 +16,15 @@ import {
   stationDraft,
   stationPosition,
 } from "../station.js";
+import { coordinate, text as trimmedText } from "./station-fields.js";
 
 /** The three grades the MTS-K reports, by their field in the answer. */
 const GRADES: readonly FuelGrade[] = ["e5", "e10", "diesel"];
 
 type Station = Record<string, unknown>;
 
-/** A coordinate: undefined when absent, NaN when present but not a number. */
-const coordinate = (value: unknown): number | undefined =>
-  value === undefined || value === null ? undefined : typeof value === "number" ? value : NaN;
-
-const text = (value: unknown): string | undefined => {
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
-};
+const text = (value: unknown): string | undefined =>
+  typeof value === "number" && Number.isFinite(value) ? String(value) : trimmedText(value);
 
 /**
  * A German postcode: five digits. The API sends it as a number, which loses

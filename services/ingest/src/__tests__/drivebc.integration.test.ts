@@ -30,6 +30,11 @@ const bytes = Buffer.from(
     .toString("utf8")
     .replace(/^(521,520,.*?),,Lower Mainland/m, "$1,Synthetic north-view credit,Lower Mainland"),
 );
+const lines = bytes.toString("utf8").split("\n");
+const oneView = Buffer.from(lines.filter((line) => !line.startsWith("521,")).join("\n"));
+const withoutGroup520 = Buffer.from(
+  lines.filter((line) => line.split(",")[1] !== "520").join("\n"),
+);
 const FEATURE = "oc:feature:ca-bc-drivebc-cameras:520";
 type Component = { key: string; details: Record<string, unknown> };
 type Reading = {
@@ -159,7 +164,6 @@ test("actual pipeline publishes public view credits and keeps last good inventor
   // Equal rank falls back to lexical feature id, making DriveBC the non-survivor.
   const peer = { ...feed, id: "aa-camera-peer" };
   await syncSources(db.sql, [feed, peer]);
-  const lines = bytes.toString("utf8").split("\n");
   const peerBytes = Buffer.from(
     [lines[0], lines.find((line) => line.startsWith("520,"))!.replace(/^520,/, "9000,")].join("\n"),
   );
@@ -173,7 +177,6 @@ test("actual pipeline publishes public view credits and keeps last good inventor
   assertViews(canonical, canonicalId, `${feed.id}/`, ["520", "521"]);
 
   now = "2026-11-07T02:00:00Z";
-  const oneView = Buffer.from(lines.filter((line) => !line.startsWith("521,")).join("\n"));
   expect((await runSource(feed, { ...deps, fetch: serve(oneView) })).error).toBeUndefined();
   const [surviving] =
     await db.sql`SELECT tombstone_reason, record FROM conditions.feature WHERE id = ${FEATURE}`;
@@ -190,14 +193,7 @@ test("actual pipeline publishes public view credits and keeps last good inventor
   ).not.toContain(`${feed.id}/521`);
   expect(current.latest[canonicalId]!.map((r) => r.componentKey)).not.toContain(`${feed.id}/521`);
 
-  const shortened = Buffer.from(
-    bytes
-      .toString("utf8")
-      .split("\n")
-      .filter((line) => line.split(",")[1] !== "520")
-      .join("\n"),
-  );
-  const withdrawn = await runSource(feed, { ...deps, fetch: serve(shortened) });
+  const withdrawn = await runSource(feed, { ...deps, fetch: serve(withoutGroup520) });
   expect(withdrawn.error).toBeUndefined();
   const rows =
     await db.sql`SELECT tombstone_reason FROM conditions.feature WHERE source_id = ${feed.id} AND id = 'oc:feature:ca-bc-drivebc-cameras:520'`;
@@ -255,9 +251,9 @@ test("enabled partial catalogue retains missing groups on shrink", async () => {
   await syncSources(db.sql, [feed, partial]);
   const deps = { sql: db.sql, lookup, now: () => now, fetch: serve(bytes) };
   expect((await runSource(partial, deps)).error).toBeUndefined();
-  const lines = bytes.toString("utf8").split("\n");
-  const shortened = Buffer.from(lines.filter((line) => line.split(",")[1] !== "520").join("\n"));
-  expect((await runSource(partial, { ...deps, fetch: serve(shortened) })).error).toBeUndefined();
+  expect(
+    (await runSource(partial, { ...deps, fetch: serve(withoutGroup520) })).error,
+  ).toBeUndefined();
   const [held] =
     await db.sql`SELECT tombstone_reason FROM conditions.feature WHERE id = 'oc:feature:partial-drivebc:520'`;
   expect(held?.tombstone_reason).toBeNull();
@@ -276,14 +272,7 @@ test("partial present-group shrink never exposes readings for removed components
   await syncSources(db.sql, [feed, partial]);
   const deps = { sql: db.sql, lookup, now: () => now, fetch: serve(bytes) };
   expect((await runSource(partial, deps)).error).toBeUndefined();
-  const shortened = Buffer.from(
-    bytes
-      .toString("utf8")
-      .split("\n")
-      .filter((line) => !line.startsWith("521,"))
-      .join("\n"),
-  );
-  expect((await runSource(partial, { ...deps, fetch: serve(shortened) })).error).toBeUndefined();
+  expect((await runSource(partial, { ...deps, fetch: serve(oneView) })).error).toBeUndefined();
   const id = `oc:feature:${partial.id}:520`;
   const held =
     await db.sql`SELECT reading FROM conditions.observation_latest WHERE feature_id = ${id}`;

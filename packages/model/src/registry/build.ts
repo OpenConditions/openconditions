@@ -31,6 +31,7 @@ import {
   type ResultSchemaEntry,
   type SelectorEntry,
 } from "./define.js";
+import { issuesOf } from "./validation-issues.js";
 
 export interface Vocabulary {
   code: string;
@@ -497,10 +498,16 @@ export function buildRegistry(modules: readonly RegistryModule[]): Registry {
     if (k.details === undefined) {
       throw new RegistryError(`kind ${k.class}:${k.code}: details schema missing`);
     }
+    const shape = k.details(kernel);
+    const missing = k.identity?.fields?.find((f) => !(f in shape));
+    if (missing !== undefined)
+      throw new RegistryError(
+        `kind ${k.class}:${k.code}: identity field "${missing}" is not a detail`,
+      );
     let schema = z.strictObject({
       kind: z.literal(k.code),
       v: z.literal(majorOf(k.version)),
-      ...k.details(kernel),
+      ...shape,
     });
     if (k.refineDetails) {
       const refine = k.refineDetails;
@@ -526,15 +533,6 @@ export function buildRegistry(modules: readonly RegistryModule[]): Registry {
       .filter((k) => k.class === "component")
       .map((k) => [k.code, componentSchema(kernel, k, detailsSchema(k))]),
   );
-  for (const k of kinds.values()) {
-    const fields = k.identity?.fields ?? [];
-    const shape = k.details?.(kernel) ?? {};
-    const missing = fields.find((f) => !(f in shape));
-    if (missing !== undefined)
-      throw new RegistryError(
-        `kind ${k.class}:${k.code}: identity field "${missing}" is not a detail`,
-      );
-  }
   const vocabValues = (code: string) => requireVocab(code, "property").values;
   const selectorList = [...selectors.values()];
   const observationParts = new Map(
@@ -656,11 +654,7 @@ export function buildRegistry(modules: readonly RegistryModule[]): Registry {
       if (parsed.success) return { ok: true, value: parsed.data as Record<string, unknown> };
       return {
         ok: false,
-        issues: parsed.error.issues.map((i) => ({
-          path: i.path.map((p) => (typeof p === "symbol" ? String(p) : p)),
-          code: i.code,
-          message: i.message,
-        })),
+        issues: issuesOf(parsed.error),
       };
     };
   const validateDraft = validateAt("draft");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { base, feature, observation, ok, registry } from "./network-drafts.js";
+import { base, expectValid, feature, observation, registry } from "./network-drafts.js";
 
 describe("tolls", () => {
   const station = feature("toll_point", "bom-1", {
@@ -17,7 +17,7 @@ describe("tolls", () => {
   };
 
   it("registers toll points as sites with an open status", () => {
-    expect(ok(station)).toBe(true);
+    expectValid(station);
     expect(registry.kind("feature", "toll_point")?.traits).toEqual(["operated_site"]);
   });
 
@@ -40,7 +40,7 @@ describe("tolls", () => {
       ],
       validity: { status: "active" },
     };
-    expect(ok(tariff)).toBe(true);
+    expectValid(tariff);
   });
 
   it("observes a dynamic toll per journey, never per kilometre", () => {
@@ -48,16 +48,16 @@ describe("tolls", () => {
       entryName: [{ lang: "en", text: "SR 524" }],
       exitName: [{ lang: "en", text: "NE 128th" }],
     });
-    const price = (per: string, qualifiers?: object) =>
+    const price = (per: string, qualifiers?: Record<string, unknown>) =>
       observation(
         section,
         "toll.price",
         { type: "money", amount: "1.25", currency: "USD", per },
         qualifiers,
       );
-    expect(ok(section)).toBe(true);
-    expect(ok(price("1"))).toBe(true);
-    expect(ok(price("1", { vehicleClass: "truck" }))).toBe(true);
+    expectValid(section);
+    expectValid(price("1"));
+    expectValid(price("1", { vehicleClass: "truck" }));
     expect(registry.validateDraft(price("km")).ok).toBe(false);
     expect(registry.validateDraft(price("1", {})).ok).toBe(false);
   });

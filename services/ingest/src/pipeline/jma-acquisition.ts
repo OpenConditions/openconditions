@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { setImmediate as yieldTurn } from "node:timers/promises";
+import { setTimeout as delay, setImmediate as yieldTurn } from "node:timers/promises";
 import { type JmaFamily, type JmaReport, jmaDataUrl } from "@openconditions/hazards";
 import { guardedFetch, type LookupFn } from "@openconditions/ingest-framework";
 import { closeJmaNative, type JmaNativeSession, jmaNative } from "./jma-native-process.js";
@@ -101,18 +101,12 @@ export class JmaAcquisition {
           )
         )
           throw error;
-        await new Promise<void>((resolve, reject) => {
-          const abort = () => {
-            clearTimeout(timer);
-            reject(signal.reason);
-          };
-          const timer = setTimeout(() => {
-            signal.removeEventListener("abort", abort);
-            resolve();
-          }, 250);
-          signal.addEventListener("abort", abort, { once: true });
-          if (signal.aborted) abort();
-        });
+        try {
+          await delay(250, undefined, { signal });
+        } catch (error) {
+          signal.throwIfAborted();
+          throw error;
+        }
       }
     }
   }

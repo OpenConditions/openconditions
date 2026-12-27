@@ -1,19 +1,13 @@
 import type { BBox } from "@openmapx/integration-sdk/geo";
-import {
-  createMockIntegrationContext,
-  type FakeHttpRequest,
-  fakeHttpClient,
-} from "@openmapx/integration-sdk/testing";
+import { type FakeHttpRequest, fakeHttpClient } from "@openmapx/integration-sdk/testing";
 import { assert, describe, expect, test } from "vitest";
 import { createOpenConditionsClient } from "../src/backend/client.js";
 import type { LatestReading } from "../src/backend/features/record.js";
-import { setup } from "../src/backend/index.js";
 import { recordToMessageSign } from "../src/backend/signs/map.js";
 import { createMessageSignProvider } from "../src/backend/signs/provider.js";
 import type { LiveSources } from "../src/backend/sources.js";
-import stringsDe from "../strings/de.json" with { type: "json" };
-import stringsEn from "../strings/en.json" with { type: "json" };
 import featuresResponse from "./fixtures/features-signs.json" with { type: "json" };
+import { BASE_URL, EVERY_SOURCE } from "./support.js";
 
 /*
  * `features-signs.json` is a documented sample of the
@@ -23,22 +17,12 @@ import featuresResponse from "./fixtures/features-signs.json" with { type: "json
 
 type Rec = Record<string, unknown>;
 
-const BASE_URL = "http://openconditions.test:4100";
 const BBOX: BBox = [-74.0, 42.6, -73.7, 42.9];
 const SHOWING = "oc:feature:us-ny-511-signs:nySigns:Sample:_S-101";
 const BLANK = "oc:feature:us-ny-511-signs:nySigns:Sample:_S-102";
 
 type Body = { records: Rec[]; latest: Record<string, Rec[]> };
 const body = () => structuredClone(featuresResponse) as unknown as Body;
-
-const EVERY_SOURCE: LiveSources = {
-  ready: true,
-  has: () => true,
-  link: () => undefined,
-  crowd: () => undefined,
-  noticeOf: () => undefined,
-  fireSources: () => [],
-};
 
 function providerWith(answer: unknown, sources: LiveSources = EVERY_SOURCE) {
   const http = fakeHttpClient((req: FakeHttpRequest) =>
@@ -126,27 +110,5 @@ describe("message-signs-openconditions", () => {
     ((reading.result as Rec).value as Rec).workingStatus = "fault";
     const sign = recordToMessageSign(record, readings);
     expect(sign).toMatchObject({ status: "fault", pages: [] });
-  });
-
-  test("setup registers the message-signs provider; none without a resolved ingest service", async () => {
-    const ctx = createMockIntegrationContext({
-      id: "openconditions",
-      requiredServices: { "openconditions-ingest": BASE_URL },
-    });
-    await setup(ctx);
-    expect(ctx.registered.messageSigns.map((p) => p.id)).toEqual(["message-signs-openconditions"]);
-
-    const bare = createMockIntegrationContext({ id: "openconditions" });
-    await setup(bare);
-    expect(bare.registered.messageSigns).toEqual([]);
-  });
-
-  test("the data-flow disclosure names what signs send and receive", () => {
-    for (const strings of [stringsEn, stringsDe]) {
-      const domain = strings.dataSources["domain:message-signs"];
-      expect(domain.purpose).toBeTruthy();
-      expect(domain.dataSent).toBeTruthy();
-      expect(domain.dataReceived).toBeTruthy();
-    }
   });
 });

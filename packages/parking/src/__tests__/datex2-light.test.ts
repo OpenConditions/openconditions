@@ -10,6 +10,7 @@ import {
   mobidromParkrideFeed,
   parseContext,
 } from "./helpers/parking-feed.js";
+import { areas, readingsByProperty } from "./helpers/parking-output.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-05T03:30:40Z";
@@ -26,22 +27,7 @@ const parkride = () => parse(mobidromParkrideFeed(), fixture("mobidrom-parkride.
 const site = (out: ParseOutput, stationId: string) =>
   out.features.find((f) => String(f["id"]).endsWith(`:${stationId}`));
 
-function readings(out: ParseOutput, stationId: string): Record<string, unknown> {
-  const featureId = site(out, stationId)?.["id"];
-  return Object.fromEntries(
-    out.observations
-      .filter((o) => (o["subject"] as { featureId: string }).featureId === featureId)
-      .map((o) => [o["property"], (o["result"] as { value: unknown }).value]),
-  );
-}
-
-const areas = (out: ParseOutput, stationId: string) =>
-  (
-    (site(out, stationId)?.["components"] ?? []) as {
-      key: string;
-      details: { capacity?: number };
-    }[]
-  ).map((c) => [c.key, c.details.capacity]);
+const readings = readingsByProperty(site);
 
 /** One site bean, written as the exporter writes it. */
 const bean = (fields: Record<string, unknown>) => ({
@@ -283,26 +269,26 @@ describe("datex2-light", () => {
       const out = parse(mobidromFeed(), body(word));
       expect(drainSkipped(mobidromFeed().id)).toEqual(counted);
       expect(site(out, "test-1")?.["type"]).toBe(site(unknown, "test-1")?.["type"]);
-      expect(areas(out, "test-1")).toEqual([]);
+      expect(areas(site(out, "test-1"))).toEqual([]);
       expect(readings(out, "test-1")).toEqual(readings(unknown, "test-1"));
     }
   });
 
   test("DATEX Light: assignments are areas, with a count only where one is given", () => {
     const out = nrw();
-    expect(areas(out, "32[Stadthalle]")).toEqual([
+    expect(areas(site(out, "32[Stadthalle]"))).toEqual([
       ["car:disabled", 2],
       ["car:women", 9],
     ]);
-    expect(areas(out, "parking-contipark-de-107700")).toEqual([
+    expect(areas(site(out, "parking-contipark-de-107700"))).toEqual([
       ["car:women", 22],
       ["car:disabled", 9],
       ["car:family", 20],
     ]);
     // A charging assignment without a count, and the equipment list saying so.
-    expect(areas(out, "parking-apag-8621")).toEqual([["car:ev_charging", 2]]);
+    expect(areas(site(out, "parking-apag-8621"))).toEqual([["car:ev_charging", 2]]);
     // A published 0 means none: no women's or family area.
-    expect(areas(parkride(), "park-and-ride-vrr-33461")).toEqual([["car:disabled", 3]]);
+    expect(areas(site(parkride(), "park-and-ride-vrr-33461"))).toEqual([["car:disabled", 3]]);
     // An assignment that gives no count says only that the site has such spaces.
     const stated = parse(
       mobidromFeed(),
@@ -317,7 +303,7 @@ describe("datex2-light", () => {
         ]),
       ),
     );
-    expect(areas(stated, "test-1")).toEqual([["car:disabled", undefined]]);
+    expect(areas(site(stated, "test-1"))).toEqual([["car:disabled", undefined]]);
   });
 
   test("DATEX Light: the tariff, opening hours and free flag are kept as published", () => {

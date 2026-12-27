@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readCapXml } from "@openconditions/hazards";
+import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { buildRegistry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
-import { createTestDatabase } from "@openconditions/test-database";
+import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import { expect, it, onTestFinished } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { createParseProcess } from "../pipeline/parse-process.js";
+import { createParseProcess, type ParseProcess } from "../pipeline/parse-process.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { checkSmnWindow, smnMessages } from "../pipeline/smn-messages.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
@@ -25,6 +26,29 @@ const captures = JSON.parse(readFileSync(new URL("provenance.json", dir), "utf8"
   headers: Record<string, string>;
 }[];
 const at = "2026-11-09T07:11:40Z";
+
+function replayPoll(
+  db: TestDatabase,
+  registry: ReturnType<typeof buildRegistry>,
+  feed: CatalogFeed,
+  parseProcess: ParseProcess,
+  fetch: typeof globalThis.fetch,
+) {
+  // Replay removes the network pacer. Provider pacing is measured in the capture receipt.
+  return runSource(
+    { ...feed, requestLimits: undefined },
+    {
+      sql: db.sql,
+      fetch,
+      now: () => at,
+      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      model: { registry, instanceId: "test.local" },
+      roles: createRoleState(),
+      parseProcess,
+    },
+  );
+}
+
 it("publishes all independent current captured variants as partial scope with lossless durable originals", async () => {
   const db = await createTestDatabase();
   onTestFinished(() => db.close());
@@ -61,36 +85,13 @@ it("publishes all independent current captured variants as partial scope with lo
             `<rss version="2.0"><channel><lastBuildDate>${new Date(at).toUTCString()}</lastBuildDate><copyright>Licencia CC BY 4.0</copyright><item><link>${seed.capture.url}</link></item></channel></rss>`,
           )
         : new Response(seed.body)) as typeof globalThis.fetch;
-    const seedResult = await runSource(
-      { ...feed, requestLimits: undefined },
-      {
-        sql: db.sql,
-        fetch: seedFetch,
-        now: () => at,
-        lookup: async () => [{ address: "93.184.216.34", family: 4 }],
-        model: { registry, instanceId: "test.local" },
-        roles: createRoleState(),
-        parseProcess: parser,
-      },
-    );
+    const seedResult = await replayPoll(db, registry, feed, parser, seedFetch);
     expect(seedResult.error).toBeUndefined();
     expect(parser.running).toBe(true);
     const before =
       await db.sql`SELECT id, record FROM conditions.situation WHERE source_id=${feed.id} AND tombstoned_at IS NULL ORDER BY id`;
     expect(before).toHaveLength(1);
-    // Replay removes the network pacer; provider pacing is measured in the capture receipt.
-    const result = await runSource(
-      { ...feed, requestLimits: undefined },
-      {
-        sql: db.sql,
-        fetch,
-        now: () => at,
-        lookup: async () => [{ address: "93.184.216.34", family: 4 }],
-        model: { registry, instanceId: "test.local" },
-        roles: createRoleState(),
-        parseProcess: parser,
-      },
-    );
+    const result = await replayPoll(db, registry, feed, parser, fetch);
     expect(result.error).toBeUndefined();
     expect(calls).toHaveLength(42);
     const durable =
@@ -167,18 +168,7 @@ it("publishes all independent current captured variants as partial scope with lo
     const staleWindow = await smnMessages(db.sql, feed, [], at);
     await parser.close();
     parser = createParseProcess({ minBytes: 1 });
-    const replay = await runSource(
-      { ...feed, requestLimits: undefined },
-      {
-        sql: db.sql,
-        fetch,
-        now: () => at,
-        lookup: async () => [{ address: "93.184.216.34", family: 4 }],
-        model: { registry, instanceId: "test.local" },
-        roles: createRoleState(),
-        parseProcess: parser,
-      },
-    );
+    const replay = await replayPoll(db, registry, feed, parser, fetch);
     expect(replay.error).toBeUndefined();
     await expect(
       db.sql.begin(async (tx) => {
@@ -240,7 +230,7 @@ for (const order of [
     onTestFinished(() => db.close());
     let parser = createParseProcess({ minBytes: 1 });
     const registry = buildRegistry(productionModules);
-    const feed = { ...repoFeed("ar-smn-alerts"), requestLimits: undefined };
+    const feed = repoFeed("ar-smn-alerts");
     const app = Fastify();
     const originals = order.map((name) => readFileSync(new URL(name, dir)));
     let body = originals[0]!;
@@ -256,16 +246,7 @@ for (const order of [
         { headers: { etag: version } },
       );
     }) as typeof globalThis.fetch;
-    const tick = () =>
-      runSource(feed, {
-        sql: db.sql,
-        fetch,
-        now: () => at,
-        lookup: async () => [{ address: "93.184.216.34", family: 4 }],
-        model: { registry, instanceId: "test.local" },
-        roles: createRoleState(),
-        parseProcess: parser,
-      });
+    const tick = () => replayPoll(db, registry, feed, parser, fetch);
     const rows = () =>
       db.sql`SELECT id, record FROM conditions.situation WHERE source_id=${feed.id} AND tombstoned_at IS NULL ORDER BY id`;
     const durable = () =>
@@ -386,7 +367,7 @@ it.each(["severity", "grouped-event"])(
     onTestFinished(() => db.close());
     const parser = createParseProcess({ minBytes: 1 });
     const registry = buildRegistry(productionModules);
-    const feed = { ...repoFeed("ar-smn-alerts"), requestLimits: undefined };
+    const feed = repoFeed("ar-smn-alerts");
     const original = readFileSync(new URL("ar-000.xml", dir), "utf8");
     const base = readCapXml(Buffer.from(original), true);
     let body = Buffer.from(
@@ -403,16 +384,7 @@ it.each(["severity", "grouped-event"])(
           : body,
         { headers: { etag: version } },
       )) as typeof globalThis.fetch;
-    const tick = () =>
-      runSource(feed, {
-        sql: db.sql,
-        fetch,
-        now: () => at,
-        lookup: async () => [{ address: "93.184.216.34", family: 4 }],
-        model: { registry, instanceId: "test.local" },
-        roles: createRoleState(),
-        parseProcess: parser,
-      });
+    const tick = () => replayPoll(db, registry, feed, parser, fetch);
     const originals = () => db.sql`SELECT * FROM conditions.smn_cap_message ORDER BY variant`;
     const rows = () => db.sql`SELECT id,record,tombstoned_at FROM conditions.situation ORDER BY id`;
     const decisions = () => db.sql`SELECT * FROM conditions.smn_cap_decision`;

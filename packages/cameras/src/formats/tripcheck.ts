@@ -15,7 +15,7 @@ import {
   viewKey,
 } from "../camera.js";
 import type { CamerasCatalogFeed } from "../feed-schema.js";
-import { isRecord, jsonOf, lonLat, numberOf, positionSkip, textOf, urlOf } from "../records.js";
+import { isRecord, jsonOf, numberOf, placedCamera, textOf, urlOf } from "../records.js";
 
 interface Device {
   point: [number, number];
@@ -76,16 +76,9 @@ export function parseTripcheck(
       : undefined;
     for (const record of doc["CCTVInventoryRequest"]) {
       const row = isRecord(record) ? record : {};
-      const cameraId = textOf(row["device-id"]);
-      const point = lonLat(row["longitude"], row["latitude"]);
-      if (cameraId === undefined) {
-        recordSkipped(feed.id, "malformed");
-        continue;
-      }
-      if (point === undefined) {
-        recordSkipped(feed.id, positionSkip(row["longitude"], row["latitude"]));
-        continue;
-      }
+      const placed = placedCamera(feed.id, row["device-id"], row["longitude"], row["latitude"]);
+      if (placed === undefined) continue;
+      const { cameraId, point } = placed;
       let device = devices.get(cameraId);
       if (device === undefined) {
         const route = textOf(row["route-id"]);

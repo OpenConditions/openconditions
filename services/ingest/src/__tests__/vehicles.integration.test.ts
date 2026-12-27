@@ -120,7 +120,6 @@ it("tracks anonymous Digitraffic positions through repeated polls, movement, an 
     subject: { kind: "location" },
     provenance: { sourceId: SOURCE, upstream: [{ publisher: "Harja/Väylävirasto" }] },
   });
-  // Ten minutes after 23:21:16 only the last two reports stand.
   expect(await positions("2026-10-14T23:31:30.000Z")).toHaveLength(1);
 
   // Digitraffic's next answer holds the vehicle of 202635031 under a new tracking, further north.

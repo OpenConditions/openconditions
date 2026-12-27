@@ -1,20 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CatalogFeed } from "@openconditions/ingest-framework";
-import { productionRegistry } from "@openconditions/model-registry";
-import {
-  ensureObservationPartitions,
-  retentionClasses,
-  syncSources,
-} from "@openconditions/storage";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
-import Fastify, { type FastifyInstance } from "fastify";
-import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { registerApiRoutes } from "../api/routes.js";
-import { registerScope } from "../api/scope.js";
+import { describe, expect, test } from "vitest";
 import { repoFeed } from "./helpers/catalog.js";
-import { fakeLookup } from "./helpers/on-demand.js";
+import { useOnDemandApi } from "./helpers/on-demand-api.js";
 
 /**
  * The repo catalogue's on-demand fuel sources read through: Tankerkönig and
@@ -34,9 +22,6 @@ const FIXTURES = join(import.meta.dirname, "../../../../packages/fuel/src/__test
 const BBOX = "13.438,52.528,13.443,52.533";
 const READ = `/features?bbox=${BBOX}&kind=fuel_station&canonical=1&expand=components,latest`;
 
-let db: TestDatabase;
-let sql: postgres.Sql;
-let app: FastifyInstance;
 const asked: { url: string; method: string; body: string }[] = [];
 
 /** Tankerkönig and Overpass, answering from the fixtures. */
@@ -56,51 +41,15 @@ const upstream = (async (input: string | URL | Request, init?: RequestInit) => {
   });
 }) as typeof fetch;
 
-let feeds: CatalogFeed[];
-
-beforeAll(async () => {
-  db = await createTestDatabase();
-  sql = db.sql;
-  await ensureObservationPartitions(sql, {
-    classes: retentionClasses(productionRegistry()),
-    now: NOW,
-  });
-  feeds = [repoFeed("de-tankerkoenig-fuel"), repoFeed("osm-fuel")];
-  await syncSources(
-    sql,
-    feeds.map((feed) => ({ ...feed })),
-  );
-  app = Fastify();
-  registerScope(app, TOKEN);
-  registerApiRoutes(app, sql, {
-    registry: productionRegistry(),
-    now: () => NOW,
-    onDemand: {
-      catalog: { feeds },
-      fetch: upstream,
-      lookup: fakeLookup,
-      deadlineMs: 10_000,
-      instanceId: "test.local",
-      env: { DE_TANKERKOENIG_FUEL_API_KEY: "tk-test-key" },
-    },
-  });
-  await app.ready();
-}, 120_000);
-
-afterAll(async () => {
-  await app?.close();
-  await db?.close();
-}, 30_000);
-
-const read = async (operator: boolean) => {
-  const res = await app.inject({
-    method: "GET",
-    url: READ,
-    ...(operator ? { headers: { authorization: `Bearer ${TOKEN}` } } : {}),
-  });
-  expect(res.statusCode, res.body).toBe(200);
-  return res.json() as Rec & { records: Rec[]; latest: Record<string, Rec[]>; coverage: Rec };
-};
+const api = useOnDemandApi({
+  now: NOW,
+  token: TOKEN,
+  fetch: upstream,
+  feeds: [repoFeed("de-tankerkoenig-fuel"), repoFeed("osm-fuel")],
+  env: { DE_TANKERKOENIG_FUEL_API_KEY: "tk-test-key" },
+});
+const read = (operator: boolean) =>
+  api.get<Rec & { records: Rec[]; latest: Record<string, Rec[]>; coverage: Rec }>(READ, operator);
 
 describe("on-demand fuel read-through", () => {
   test("links Tankerkönig and OSM stations, hides restricted cells and limits a second search", async () => {
@@ -171,25 +120,16 @@ describe("on-demand fuel read-through", () => {
 
     // Cells no read has fetched yet.
     const elsewhere = "/features?bbox=13.71,52.71,13.72,52.72&kind=fuel_station";
-    const get = async (url: string, operator: boolean) => {
-      const res = await app.inject({
-        method: "GET",
-        url,
-        ...(operator ? { headers: { authorization: `Bearer ${TOKEN}` } } : {}),
-      });
-      expect(res.statusCode, res.body).toBe(200);
-      return res.json() as Rec;
-    };
     const before = asked.length;
-    const open = await get(elsewhere, false);
-    const named = await get(`${elsewhere}&source=osm-fuel,de-tankerkoenig-fuel`, false);
+    const open = await api.get(elsewhere, false);
+    const named = await api.get(`${elsewhere}&source=osm-fuel,de-tankerkoenig-fuel`, false);
     expect(asked).toHaveLength(before);
     // Neither source took part, so neither is named in the coverage.
     expect(open["coverage"]).toBeUndefined();
     expect(named["coverage"]).toBeUndefined();
 
     // Tankerkönig's one request a minute went to the first read.
-    const operator = await get(elsewhere, true);
+    const operator = await api.get(elsewhere, true);
     expect(asked.slice(before).map((a) => new URL(a.url).hostname)).toEqual(["overpass-api.de"]);
     expect(operator["coverage"]).toEqual({
       partial: true,

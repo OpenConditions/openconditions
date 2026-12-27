@@ -4,22 +4,13 @@ import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { describe, expect, it, vi } from "vitest";
 import { validateXML } from "xmllint-wasm";
 import { situationsToTraff, traffEventsOf } from "../situation-traff.js";
+import { effect } from "./publisher-fixtures.js";
 
 type Rec = Record<string, unknown>;
 
 const registry = productionRegistry();
 const AT = new Date("2026-09-06T10:00:00Z");
 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@_" });
-
-const effect = (id: string, kind: string, fields: Rec = {}): Rec => ({
-  id,
-  kind,
-  v: 1,
-  applicability: { kind: "all" },
-  compliance: "mandatory",
-  normalization: "complete",
-  ...fields,
-});
 
 function situation(over: Rec = {}): Rec {
   return {
@@ -530,6 +521,8 @@ describe("situationsToTraff", () => {
     });
     expect(result.errors).toEqual([]);
     expect(parser.parse(xml).feed.message["@_forecast"]).toBe("true");
+    expect(xml).toContain('forecast="true"');
+    expect(XMLValidator.validate(xml)).toBe(true);
   });
 
   it("writes only TraFF 0.8 event types, each in its class, including compound class names", () => {
@@ -681,12 +674,6 @@ describe("TraFF direction and reader compatibility", () => {
       "@_expiration_time": "9999-12-31T23:59:59Z",
       "@_end_time": "9999-12-31T23:59:59Z",
     });
-  });
-
-  it("writes a forecast's flag with its value, so the feed stays well-formed XML", () => {
-    const xml = situationsToTraff(registry, [situation({ temporality: "forecast" })], AT);
-    expect(xml).toContain('forecast="true"');
-    expect(XMLValidator.validate(xml)).toBe(true);
   });
 
   it("writes coordinates within 1e-6 of zero as decimals, not in exponent notation", () => {

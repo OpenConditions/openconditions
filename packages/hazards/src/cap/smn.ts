@@ -40,14 +40,10 @@ export function smnOutput(
         references: refs,
       });
     // An ambiguous multi-target action grants no partial replacement authority.
-    if (ambiguous) {
+    // A partly unresolved cancel also leaves known targets uncertain.
+    // An update with missing targets retains its independent authority.
+    if (ambiguous || (a.msgType === "Cancel" && missing)) {
       withheld.add(id);
-      for (const ids of matches) for (const target of ids) withheld.add(target);
-      continue;
-    }
-    if (a.msgType === "Cancel" && missing) {
-      withheld.add(id);
-      // Known targets of a partly unresolved cancel also have uncertain validity.
       for (const ids of matches) for (const target of ids) withheld.add(target);
       continue;
     }

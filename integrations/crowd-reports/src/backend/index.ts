@@ -99,22 +99,20 @@ export async function setup(ctx: IntegrationContext): Promise<void> {
     }
   });
 
-  // POST /reports → /contrib/reports (signed SignedReport envelope in the body).
-  ctx.registerRoute(
-    "POST",
-    "/reports",
-    async (req, reply) => {
+  function post(path: "/reports" | "/enroll" | "/tokens"): RouteHandler {
+    return async (req, reply) => {
       try {
-        const result = await forward("POST", "/contrib/reports", req.body);
+        const result = await forward("POST", `/contrib${path}`, req.body);
         if (!result) return unavailable(reply);
         reply.status(result.status).send(result.body);
       } catch (err) {
-        ctx.log.error("crowd-reports relay POST /reports failed", err);
+        ctx.log.error(`crowd-reports relay POST ${path} failed`, err);
         unavailable(reply);
       }
-    },
-    { rateLimitTier: "contribution" },
-  );
+    };
+  }
+
+  ctx.registerRoute("POST", "/reports", post("/reports"), { rateLimitTier: "contribution" });
 
   // POST /reports/:class/:id/:action[?component=] → /contrib/reports/:class/:id/:action
   // (confirm/negate/flag on a record; a component names part of a feature).
@@ -157,39 +155,8 @@ export async function setup(ctx: IntegrationContext): Promise<void> {
     { rateLimitTier: "contribution" },
   );
 
-  // POST /enroll → /contrib/enroll (device-key enrollment for reporting grants).
-  ctx.registerRoute(
-    "POST",
-    "/enroll",
-    async (req, reply) => {
-      try {
-        const result = await forward("POST", "/contrib/enroll", req.body);
-        if (!result) return unavailable(reply);
-        reply.status(result.status).send(result.body);
-      } catch (err) {
-        ctx.log.error("crowd-reports relay POST /enroll failed", err);
-        unavailable(reply);
-      }
-    },
-    { rateLimitTier: "enrollment" },
-  );
-
-  // POST /tokens → /contrib/tokens (exchange an enrollment for reporting tokens).
-  ctx.registerRoute(
-    "POST",
-    "/tokens",
-    async (req, reply) => {
-      try {
-        const result = await forward("POST", "/contrib/tokens", req.body);
-        if (!result) return unavailable(reply);
-        reply.status(result.status).send(result.body);
-      } catch (err) {
-        ctx.log.error("crowd-reports relay POST /tokens failed", err);
-        unavailable(reply);
-      }
-    },
-    { rateLimitTier: "contribution" },
-  );
+  ctx.registerRoute("POST", "/enroll", post("/enroll"), { rateLimitTier: "enrollment" });
+  ctx.registerRoute("POST", "/tokens", post("/tokens"), { rateLimitTier: "contribution" });
 
   // GET /issuer-keys → /contrib/issuer-keys (public issuer keys; cached briefly).
   // Only successful (2xx) upstream responses are cached — caching a transient

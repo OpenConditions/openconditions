@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { parsePowerKw } from "../site.js";
 import { catalogFeed, parseContext } from "./helpers/charging-feed.js";
+import { components } from "./helpers/components.js";
 import { sealFailures } from "./helpers/seal.js";
 import { fullAndStatus } from "./helpers/status-only.js";
 
@@ -33,15 +34,13 @@ test("colocation reserves occupied prefixes and original keys, including bays an
   ]);
   expect(full.features).toHaveLength(1);
   expect(sealFailures([...full.features, ...full.observations])).toEqual([]);
-  const components = full.features[0]!["components"] as { key: string; kind: string }[];
-  expect(components).toContainEqual(expect.objectContaining({ key: "B:1:2", kind: "evse" }));
-  expect(components).toContainEqual(
-    expect.objectContaining({ key: "B:1:3/2", parentKey: "B:1:3" }),
-  );
-  expect(components.find((c) => c.key === "B:1:3")).toMatchObject({
+  const merged = components(full.features[0]);
+  expect(merged).toContainEqual(expect.objectContaining({ key: "B:1:2", kind: "evse" }));
+  expect(merged).toContainEqual(expect.objectContaining({ key: "B:1:3/2", parentKey: "B:1:3" }));
+  expect(merged.find((c) => c.key === "B:1:3")).toMatchObject({
     details: { bays: [{ key: "B:bay:p:2" }] },
   });
-  expect(components).toContainEqual(
+  expect(merged).toContainEqual(
     expect.objectContaining({ key: "B:bay:p:2", kind: "charging_bay" }),
   );
   expect(full.observations).toHaveLength(5);
@@ -109,7 +108,7 @@ test("numeric ties in bay, point and connector keys have a stable order", () => 
       evses: keys.map((uid) => ({ uid, connectors: keys.map((id) => ({ id })) })),
     },
   ]);
-  expect((full.features[0]!["components"] as { key: string }[]).map((c) => c.key)).toEqual([
+  expect(components(full.features[0]).map((c) => c.key)).toEqual([
     "p01",
     "p01/p01",
     "p01/p1",

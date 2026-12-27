@@ -61,11 +61,12 @@ function altered(change: (dir: string) => void): string {
   return out;
 }
 
-function manifest(dir: string, edit: (m: Record<string, unknown>) => void) {
-  const f = join(dir, "package.json");
-  const m = JSON.parse(readFileSync(f, "utf8")) as Record<string, unknown>;
-  edit(m);
-  writeFileSync(f, JSON.stringify(m));
+function patchManifest(patch: Record<string, unknown>) {
+  return (dir: string) => {
+    const path = join(dir, "package.json");
+    const manifest = JSON.parse(readFileSync(path, "utf8"));
+    writeFileSync(path, JSON.stringify({ ...manifest, ...patch }));
+  };
 }
 
 describe("public package boundary", () => {
@@ -105,72 +106,24 @@ describe("public package boundary", () => {
   }, 150_000);
 
   test.each([
-    [
-      "private candidate",
-      (d: string) =>
-        manifest(d, (m) => {
-          m.private = true;
-        }),
-      /private/,
-    ],
-    [
-      "unknown package",
-      (d: string) =>
-        manifest(d, (m) => {
-          m.name = "@openconditions/core";
-        }),
-      /not allowlisted/,
-    ],
-    [
-      "foreign scope",
-      (d: string) =>
-        manifest(d, (m) => {
-          m.name = "@other/ocpi";
-        }),
-      /not allowlisted/,
-    ],
+    ["private candidate", patchManifest({ private: true }), /private/],
+    ["unknown package", patchManifest({ name: "@openconditions/core" }), /not allowlisted/],
+    ["foreign scope", patchManifest({ name: "@other/ocpi" }), /not allowlisted/],
     ["missing dist", (d: string) => rmSync(join(d, "dist/index.js")), /missing packed file/],
     ["missing types", (d: string) => rmSync(join(d, "dist/index.d.cts")), /missing packed file/],
     ["missing license", (d: string) => rmSync(join(d, "LICENSE")), /missing packed file/],
     ["missing README", (d: string) => rmSync(join(d, "README.md")), /missing packed file/],
-    [
-      "legacy entry",
-      (d: string) =>
-        manifest(d, (m) => {
-          m.main = "./dist/absent.cjs";
-        }),
-      /entry metadata/,
-    ],
-    [
-      "unknown export",
-      (d: string) =>
-        manifest(d, (m) => {
-          m.exports = { ".": "./dist/absent.js" };
-        }),
-      /exports/,
-    ],
+    ["legacy entry", patchManifest({ main: "./dist/absent.cjs" }), /entry metadata/],
+    ["unknown export", patchManifest({ exports: { ".": "./dist/absent.js" } }), /exports/],
     [
       "workspace dependency",
-      (d: string) =>
-        manifest(d, (m) => {
-          m.dependencies = { "@openconditions/core": "workspace:*" };
-        }),
+      patchManifest({ dependencies: { "@openconditions/core": "workspace:*" } }),
       /dependency/,
     ],
-    [
-      "file dependency",
-      (d: string) =>
-        manifest(d, (m) => {
-          m.dependencies = { x: "file:../x" };
-        }),
-      /dependency/,
-    ],
+    ["file dependency", patchManifest({ dependencies: { x: "file:../x" } }), /dependency/],
     [
       "unqualified public dependency",
-      (d: string) =>
-        manifest(d, (m) => {
-          m.dependencies = { "@openconditions/core": "0.1.0" };
-        }),
+      patchManifest({ dependencies: { "@openconditions/core": "0.1.0" } }),
       /dependency/,
     ],
     [

@@ -1,7 +1,5 @@
 import type { SkipExemptions, SkipSamples } from "./sample.js";
 
-const json = (value: unknown) => JSON.stringify(value);
-
 const IRWIN = "{11111111-2222-3333-4444-555555555555}";
 const SQUARE = {
   type: "Polygon",
@@ -30,7 +28,7 @@ export const SAMPLES: SkipSamples = {
   "hazards/slstr-frp": {
     reason: "no_geometry",
     payloads: {
-      granules: json({ type: "FeatureCollection", features: [] }),
+      granules: JSON.stringify({ type: "FeatureCollection", features: [] }),
       fires: [
         "#title = SLSTR Level 2 Product, Fire Radiative Power (FRP) measurement, Near Real Time (NRT)",
         "lat(deg),lon(deg),day,time,D/N,FRP(MW),FRPerr(MW),used_channel,confidence(%),confidence_class(lower=0;nominal=1;higher=2),MWIR_BT(K),IFOV_area(m2),SZA(deg),VZA(deg),actrack(km),altrack(km),satellite",
@@ -43,7 +41,7 @@ export const SAMPLES: SkipSamples = {
   "hazards/wfigs": {
     reason: "no_geometry",
     payloads: {
-      incidents: json({
+      incidents: JSON.stringify({
         type: "FeatureCollection",
         features: [
           {
@@ -58,7 +56,7 @@ export const SAMPLES: SkipSamples = {
   "hazards/effis": {
     reason: "no_geometry",
     payloads: {
-      main: json({
+      main: JSON.stringify({
         type: "FeatureCollection",
         features: [
           {
@@ -74,7 +72,7 @@ export const SAMPLES: SkipSamples = {
   "hazards/hms": {
     reason: "unknown_value",
     payloads: {
-      main: json({
+      main: JSON.stringify({
         type: "FeatureCollection",
         features: [
           {
@@ -89,7 +87,7 @@ export const SAMPLES: SkipSamples = {
   "hazards/usgs": {
     reason: "no_geometry",
     payloads: {
-      recent: json({
+      recent: JSON.stringify({
         type: "FeatureCollection",
         features: [
           {
@@ -100,14 +98,14 @@ export const SAMPLES: SkipSamples = {
           },
         ],
       }),
-      window: json({ type: "FeatureCollection", features: [] }),
+      window: JSON.stringify({ type: "FeatureCollection", features: [] }),
     },
   },
   // An event of a category EONET has added since.
   "hazards/eonet": {
     reason: "unknown_type",
     payloads: {
-      open: json({
+      open: JSON.stringify({
         events: [
           {
             id: "EONET_1",

@@ -11,6 +11,18 @@ const at = "2026-10-27T05:00:00Z";
 const later = "2026-10-27T05:00:02Z";
 const old = "2026-10-27T04:59:00Z";
 const repo = { id: 1276024943, full_name: "OpenConditions/openconditions", default_branch: "main" };
+function trustedEnvironment() {
+  return {
+    GITHUB_REPOSITORY: repo.full_name,
+    GITHUB_REPOSITORY_ID: String(repo.id),
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_WORKFLOW_REF: `${repo.full_name}/.github/workflows/issue-label-lifecycle.yml@refs/heads/main`,
+    GITHUB_WORKFLOW_SHA: "a".repeat(40),
+    GITHUB_EVENT_NAME: "issues",
+    ISSUE_TRIAGE_LIFECYCLE_ENABLED: "true",
+    GITHUB_TOKEN: "fixture-token",
+  };
+}
 const names = [
   "needs-triage",
   "needs-info",
@@ -191,17 +203,7 @@ globalThis.fetch = (url, options) => {
 };`,
     );
     args = ["--import", preloadPath, fileURLToPath(moduleUrl), "lifecycle"];
-    env = {
-      GITHUB_REPOSITORY: repo.full_name,
-      GITHUB_REPOSITORY_ID: String(repo.id),
-      GITHUB_REF: "refs/heads/main",
-      GITHUB_WORKFLOW_REF: `${repo.full_name}/.github/workflows/issue-label-lifecycle.yml@refs/heads/main`,
-      GITHUB_WORKFLOW_SHA: "a".repeat(40),
-      GITHUB_EVENT_NAME: "issues",
-      GITHUB_EVENT_PATH: eventPath,
-      ISSUE_TRIAGE_LIFECYCLE_ENABLED: "true",
-      GITHUB_TOKEN: "fixture-token",
-    };
+    env = { ...trustedEnvironment(), GITHUB_EVENT_PATH: eventPath };
   }
   const child = spawn(process.execPath, args, {
     cwd: fileURLToPath(new URL("../..", import.meta.url)),
@@ -509,16 +511,8 @@ test("read-only observation fails for truncated or duplicate pagination", async 
 test.each(["disabled", "wrong-ref", "wrong-workflow", "wrong-repository", "wrong-mode"])(
   "production command rejects %s before any authority is used",
   async (kind) => {
-    const env = {
-      GITHUB_REPOSITORY: repo.full_name,
-      GITHUB_REPOSITORY_ID: String(repo.id),
-      GITHUB_REF: "refs/heads/main",
-      GITHUB_WORKFLOW_REF: `${repo.full_name}/.github/workflows/issue-label-lifecycle.yml@refs/heads/main`,
-      GITHUB_WORKFLOW_SHA: "a".repeat(40),
-      GITHUB_EVENT_NAME: "issues",
-      ISSUE_TRIAGE_LIFECYCLE_ENABLED: kind === "disabled" ? "false" : "true",
-      GITHUB_TOKEN: "fixture-token",
-    };
+    const env = trustedEnvironment();
+    if (kind === "disabled") env.ISSUE_TRIAGE_LIFECYCLE_ENABLED = "false";
     if (kind === "wrong-ref") env.GITHUB_REF = "refs/heads/feature";
     if (kind === "wrong-workflow") env.GITHUB_WORKFLOW_REF = "untrusted.yml@refs/heads/main";
     if (kind === "wrong-repository") env.GITHUB_REPOSITORY_ID = "1";

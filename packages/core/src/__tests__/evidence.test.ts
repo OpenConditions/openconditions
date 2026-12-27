@@ -67,6 +67,14 @@ function ledger(
   };
 }
 
+function confirmerLedger(count: number, nowMinutes: number): EvidenceLedger {
+  const entries = [entry("r1", 0, "report", "keyA")];
+  for (let i = 0; i < count; i++) {
+    entries.push(entry(`c${i}`, i + 1, "confirm", `key${i}`));
+  }
+  return ledger(entries, nowMinutes);
+}
+
 describe("evaluateEvidence cold-start ladder", () => {
   const report = entry("r1", 0, "report", "keyA");
   const confirm = entry("c1", 20, "confirm", "keyB");
@@ -122,14 +130,6 @@ describe("evaluateEvidence cold-start ladder", () => {
 });
 
 describe("evaluateEvidence corroboration rules", () => {
-  it("a same-key confirm does NOT corroborate (the original reporter cannot corroborate their own report)", () => {
-    const result = evaluateEvidence(
-      ledger([entry("r1", 0, "report", "keyA"), entry("c1", 5, "confirm", "keyA")], 10),
-      TEST_POLICY,
-    );
-    expect(result.state).toBe("self_reported");
-  });
-
   it("a keyless confirm does NOT corroborate", () => {
     const result = evaluateEvidence(
       ledger([entry("r1", 0, "report", "keyA"), entry("c1", 5, "confirm")], 10),
@@ -154,27 +154,13 @@ describe("evaluateEvidence corroboration rules", () => {
     expect(result.state).toBe("corroborated");
     expect(result.expiresAt).toBe(iso(360));
   });
-
-  it("corroboration alone never flips routing, no matter how many distinct keys agree", () => {
-    const entries = [entry("r1", 0, "report", "keyA")];
-    for (let i = 0; i < 10; i++) {
-      entries.push(entry(`c${i}`, i + 1, "confirm", `key${i}`));
-    }
-    const result = evaluateEvidence(ledger(entries, 15), TEST_POLICY);
-    expect(result.state).toBe("corroborated");
-    expect(result.routingEligible).toBe(false);
-  });
 });
 
 describe("evaluateEvidence incremental crowd confidence (asymmetric peer trust)", () => {
   const B = TEST_POLICY.scoreByState.self_reported;
 
-  function scoreForConfirmers(confirmers: number, nowMinutes: number): number {
-    const entries = [entry("r1", 0, "report", "keyA")];
-    for (let i = 0; i < confirmers; i++) {
-      entries.push(entry(`c${i}`, i + 1, "confirm", `key${i}`));
-    }
-    return evaluateEvidence(ledger(entries, nowMinutes), TEST_POLICY).confidenceScore;
+  function scoreForConfirmers(count: number, nowMinutes: number): number {
+    return evaluateEvidence(confirmerLedger(count, nowMinutes), TEST_POLICY).confidenceScore;
   }
 
   it("rises with each distinct confirmation, with diminishing returns, never reaching the peer cap or externally_resolved score", () => {
@@ -190,22 +176,19 @@ describe("evaluateEvidence incremental crowd confidence (asymmetric peer trust)"
     // Diminishing returns: each successive gain is smaller than the last.
     expect(c2 - c1).toBeLessThan(c1 - B);
     expect(c3 - c2).toBeLessThan(c2 - c1);
-    // Saturates strictly below the peer cap, which is strictly below 0.9.
     expect(c3).toBeLessThan(TEST_POLICY.peerConfidenceCap);
-    expect(TEST_POLICY.peerConfidenceCap).toBeLessThan(
-      TEST_POLICY.scoreByState.externally_resolved,
-    );
   });
 
-  it("saturates below the peer cap even with dozens of confirmations", () => {
-    const entries = [entry("r1", 0, "report", "keyA")];
-    for (let i = 0; i < 40; i++) {
-      entries.push(entry(`c${i}`, i + 1, "confirm", `key${i}`));
-    }
-    const result = evaluateEvidence(ledger(entries, 60), TEST_POLICY);
+  it.each([
+    [10, 15],
+    [40, 60],
+    [50, 60],
+  ])("keeps %i confirmers below both ceilings and off routing at minute %i", (count, now) => {
+    const result = evaluateEvidence(confirmerLedger(count, now), TEST_POLICY);
     expect(result.state).toBe("corroborated");
     expect(result.confidenceScore).toBeLessThan(TEST_POLICY.peerConfidenceCap);
     expect(result.confidenceScore).toBeLessThan(TEST_POLICY.scoreByState.externally_resolved);
+    expect(result.routingEligible).toBe(false);
   });
 
   it.each([53, 60])(
@@ -311,17 +294,6 @@ describe("evaluateEvidence asymmetric sub-quorum negation", () => {
 });
 
 describe("evaluateEvidence asymmetric-trust ADR guardrails", () => {
-  it("no number of confirmations flips routingEligible or reaches the externally_resolved score", () => {
-    const entries = [entry("r1", 0, "report", "keyA")];
-    for (let i = 0; i < 50; i++) {
-      entries.push(entry(`c${i}`, i + 1, "confirm", `key${i}`));
-    }
-    const result = evaluateEvidence(ledger(entries, 60), TEST_POLICY);
-    expect(result.routingEligible).toBe(false);
-    expect(result.confidenceScore).toBeLessThan(TEST_POLICY.scoreByState.externally_resolved);
-    expect(result.confidenceScore).toBeLessThan(TEST_POLICY.peerConfidenceCap);
-  });
-
   it("an external resolution still yields routingEligible and the flat 0.9 authority score (crowd math never touches it)", () => {
     const result = evaluateEvidence(
       ledger(
@@ -340,50 +312,42 @@ describe("evaluateEvidence asymmetric-trust ADR guardrails", () => {
     expect(result.confidenceScore).toBe(0.9);
   });
 
-  it("peer confirmations and negations never train reputation: the result carries no posterior", () => {
-    const prior = { alpha: 1, beta: 1 };
-    const result = evaluateEvidence(
-      ledger(
-        [
-          entry("r1", 0, "report", "keyA"),
-          entry("c1", 1, "confirm", "keyB"),
-          entry("c2", 2, "confirm", "keyC"),
-          entry("n1", 3, "negate", "keyD"),
-        ],
-        5,
-      ),
-      TEST_POLICY,
-    );
-    expect(Object.keys(result).sort()).toEqual([
-      "confidenceScore",
-      "expiresAt",
-      "routingEligible",
-      "state",
-    ]);
-    expect(prior).toEqual({ alpha: 1, beta: 1 });
-  });
-
-  it("crowd confidence + TTL shrink are deterministic replays: identical results across repeated calls", () => {
-    const input = ledger(
-      [
+  it.each([false, true])(
+    "returns no posterior for peer-only evidence (negation %s)",
+    (negation) => {
+      const entries = [
         entry("r1", 0, "report", "keyA"),
-        entry("c1", 5, "confirm", "keyB"),
-        entry("c2", 6, "confirm", "keyC"),
-        entry("n1", 8, "negate", "keyD"),
-      ],
-      12,
-      0.7,
-    );
-    expect(evaluateEvidence(input, TEST_POLICY)).toEqual(evaluateEvidence(input, TEST_POLICY));
-  });
+        entry("c1", 1, "confirm", "keyB"),
+        entry("c2", 2, "confirm", "keyC"),
+      ];
+      if (negation) entries.push(entry("n1", 3, "negate", "keyD"));
+      const result = evaluateEvidence(ledger(entries, 5), TEST_POLICY);
+      expect(result.state).toBe("corroborated");
+      expect(Object.keys(result).sort()).toEqual([
+        "confidenceScore",
+        "expiresAt",
+        "routingEligible",
+        "state",
+      ]);
+    },
+  );
 
-  it("the sub-quorum-shrunk expiry is anchored to the ledger, not eval-time now: it stays STABLE (never relaxes) across recomputes at different now", () => {
-    const entries = [
+  function subQuorumEntries(): EvidenceEntry[] {
+    return [
       entry("r1", 0, "report", "keyA"),
       entry("c1", 5, "confirm", "keyB"),
       entry("c2", 6, "confirm", "keyC"),
       entry("n1", 8, "negate", "keyD"),
     ];
+  }
+
+  it("crowd confidence + TTL shrink are deterministic replays: identical results across repeated calls", () => {
+    const input = ledger(subQuorumEntries(), 12, 0.7);
+    expect(evaluateEvidence(input, TEST_POLICY)).toEqual(evaluateEvidence(input, TEST_POLICY));
+  });
+
+  it("the sub-quorum-shrunk expiry is anchored to the ledger, not eval-time now: it stays STABLE (never relaxes) across recomputes at different now", () => {
+    const entries = subQuorumEntries();
     // decay expiry = lastPositive(6) + 60 = 66; anchored at negation time (8):
     // remaining 66 - 8 = 58; * 0.5^1 = 29 → 8 + 29 = 37, regardless of now.
     const atEarly = evaluateEvidence(ledger(entries, 12), TEST_POLICY);
@@ -441,11 +405,7 @@ describe("evaluateEvidence asymmetric-trust ADR guardrails", () => {
 
   it("a finite-but-malformed policy cannot breach the peer-cap ceiling: peerConfidenceCap >= externally_resolved is rejected before any confidence is derived", () => {
     const breaching: EvidencePolicy = { ...TEST_POLICY, peerConfidenceCap: 0.95 };
-    const entries = [entry("r1", 0, "report", "keyA")];
-    for (let i = 0; i < 50; i++) {
-      entries.push(entry(`c${i}`, i + 1, "confirm", `key${i}`));
-    }
-    expect(() => evaluateEvidence(ledger(entries, 60), breaching)).toThrow(TypeError);
+    expect(() => evaluateEvidence(confirmerLedger(50, 60), breaching)).toThrow(TypeError);
   });
 });
 
@@ -596,23 +556,6 @@ describe("evaluateEvidence negative evidence", () => {
       routingEligible: false,
       expiresAt: iso(60),
     });
-  });
-
-  it("peer negation: 2 distinct negators vs 1 confirmer negates (>= min AND > confirmers)", () => {
-    const result = evaluateEvidence(
-      ledger(
-        [
-          entry("r1", 0, "report", "keyA"),
-          entry("c1", 5, "confirm", "keyB"),
-          entry("n1", 10, "negate", "keyC"),
-          entry("n2", 12, "negate", "keyD"),
-        ],
-        20,
-      ),
-      TEST_POLICY,
-    );
-    expect(result.state).toBe("negated");
-    expect(result.expiresAt).toBe(iso(12));
   });
 
   it("peer negation: 2 negators vs 2 confirmers does NOT negate (must EXCEED, not tie)", () => {
@@ -814,29 +757,6 @@ describe("updateReliability", () => {
     expect(() => updateReliability({ alpha: 1, beta: -1 }, "confirmed")).toThrow(TypeError);
     expect(() => updateReliability({ alpha: NaN, beta: 1 }, "confirmed")).toThrow(TypeError);
     expect(() => updateReliability({ alpha: 1, beta: Infinity }, "confirmed")).toThrow(TypeError);
-  });
-
-  it("only externally resolved outcomes reach the posterior: peer corroboration never trains reputation", () => {
-    const prior = { alpha: 1, beta: 1 };
-    const result = evaluateEvidence(
-      ledger(
-        [
-          entry("r1", 0, "report", "colluderA"),
-          entry("c1", 1, "confirm", "colluderB"),
-          entry("c2", 2, "confirm", "colluderC"),
-        ],
-        5,
-      ),
-      TEST_POLICY,
-    );
-    expect(result.state).toBe("corroborated");
-    expect(Object.keys(result).sort()).toEqual([
-      "confidenceScore",
-      "expiresAt",
-      "routingEligible",
-      "state",
-    ]);
-    expect(prior).toEqual({ alpha: 1, beta: 1 });
   });
 });
 

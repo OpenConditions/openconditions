@@ -30,7 +30,9 @@ describe("DATEX elaborated data", () => {
   it("keeps speed (v), volume (q) and the stated status", () => {
     const out = flows(feed, xml, sites);
     expect(value(out, FEED, "MQ_A1_0042", "traffic.speed")).toBe(48);
+    // A flow without a vehicle class still contributes its site volume.
     expect(value(out, FEED, "MQ_A1_0042", "traffic.volume")).toBe(1800);
+    expect(value(out, FEED, "MQ_A7_0100", "traffic.volume")).toBe(900);
     expect(value(out, FEED, "MQ_A1_0042", "traffic.los")).toBe("heavy");
     // Heavy is no congestion.
     expect(out.situations).toEqual([]);

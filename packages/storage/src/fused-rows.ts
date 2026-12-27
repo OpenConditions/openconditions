@@ -31,6 +31,7 @@ import type postgres from "postgres";
 import { type ColumnSpec, insertRows, type Sql, upsertClause } from "./bulk.js";
 import { clustersHolding, inHeld } from "./canonical-holding.js";
 import { maintenanceBatchSize } from "./maintenance-batch.js";
+import { effectiveFrom } from "./observation-rows.js";
 import { SERIES_COLUMNS, SERIES_KEY, seriesRowOf } from "./write-observations.js";
 
 type Rec = Record<string, unknown>;
@@ -127,7 +128,6 @@ export interface FusedCounts {
 }
 
 interface CandidateRow {
-  series_id: string;
   feature_id: string;
   component_key: string | null;
   source_id: string;
@@ -354,7 +354,7 @@ async function refreshCanonical(
   const fresh = ctx.freshSources ?? [];
 
   const rows = await tx<CandidateRow[]>`
-    SELECT l.series_id::text AS series_id, l.feature_id, l.component_key, l.source_id, l.property,
+    SELECT l.feature_id, l.component_key, l.source_id, l.property,
            l.qualifier_key, conditions.observation_record(l.template, l.reading) AS record,
            l.evidence_state, s.tier, s.restricted,
            COALESCE(l.source_id <> ALL(${fresh as string[]}::text[]) AND ss.source IS NOT NULL
@@ -375,7 +375,6 @@ async function refreshCanonical(
     canonical: CanonicalRow;
     componentKey: string | undefined;
     property: string;
-    qualifierKey: string;
     candidates: { row: CandidateRow; candidate: FusionCandidate; public: boolean }[];
   }
   const groups = new Map<string, Group>();
@@ -411,7 +410,6 @@ async function refreshCanonical(
       canonical: c,
       componentKey,
       property: row.property,
-      qualifierKey: row.qualifier_key,
       candidates: [],
     };
     group.candidates.push({
@@ -530,9 +528,7 @@ async function refreshCanonical(
     keep.add(k);
     const prev = held.get(k);
     const sameValue = prev !== undefined && jcs(prev.record["result"]) === jcs(record["result"]);
-    const sinceAt = sameValue
-      ? prev.since_at.toISOString()
-      : new Date(Date.parse(startOf(record))).toISOString();
+    const sinceAt = sameValue ? prev.since_at.toISOString() : effectiveFrom(record);
     // Compared as stored: the stored record carries its `sinceAt`.
     const stored = { ...record, sinceAt };
     if (
@@ -815,22 +811,14 @@ export async function refreshFlippedFusions(
   return flipped.length;
 }
 
-const startOf = (record: Rec): string => {
-  const t = record["phenomenonTime"] as { instant?: string; start?: string };
-  const value = t.instant ?? t.start;
-  if (value === undefined) throw new TypeError("observation missing phenomenonTime instant/start");
-  return value;
-};
-
 /** Deletes the fused rows, full and public, of canonical features that no longer exist. */
 async function dropFused(tx: Sql, canonicalIds: readonly string[]): Promise<number> {
   if (canonicalIds.length === 0) return 0;
   const rows = await tx`
     DELETE FROM conditions.observation_latest
      WHERE source_id = ANY(${[...FUSED_SOURCE_IDS]}::text[])
-       AND feature_id = ANY(${canonicalIds as string[]}::text[])
-    RETURNING series_id`;
-  return rows.length;
+       AND feature_id = ANY(${canonicalIds as string[]}::text[])`;
+  return rows.count;
 }
 
 /** Advisory lock namespaces of {@link lockKeys}, always taken in this order. */

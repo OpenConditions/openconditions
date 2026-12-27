@@ -28,26 +28,7 @@ N, Q = P.N, P.N.Q
 
 
 def discover(api, source, clock):
-    data = api.json(
-        f"{N.PREFIX}/actions/workflows/ci.yml/runs?head_sha={source}&event=push&per_page=100&page=1"
-    )
-    runs = data.get("workflow_runs")
-    N.require(
-        type(runs) is list
-        and len(runs) == data.get("total_count")
-        and 0 < len(runs) <= 100,
-        "No complete exact-source CI inventory; wait for owning main CI",
-    )
-    N.require(
-        all(
-            x.get("head_sha") == source
-            and x.get("event") == "push"
-            and N.positive(x.get("id"))
-            for x in runs
-        ),
-        "Wrong exact-source main producer inventory",
-    )
-    selected = max(runs, key=lambda x: x["id"])
+    selected = P.latest_push(api, source, discovery=True)
     N.require(
         selected.get("status") == "completed"
         and selected.get("conclusion") == "success"

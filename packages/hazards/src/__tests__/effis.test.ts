@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import {
   __resetSkips,
   drainSkipped,
@@ -8,6 +7,8 @@ import {
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
 import { hazardsDomain } from "../domain.js";
+import { runBoundedScript } from "./helpers/bounded-script.js";
+import { buffer, type Collection, collection } from "./helpers/geojson.js";
 import { effisFeed, fixture, parseContext } from "./helpers/hazards-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
@@ -20,13 +21,6 @@ const parse = (payloads: FeedPayloads): ParseOutput =>
 const byId = (out: ParseOutput, id: string) =>
   out.situations.find((s) => s["id"] === `oc:situation:eu-effis-fires:${id}`) as RecordDraft;
 const admin = (s: RecordDraft) => (s["location"] as { admin?: object }).admin;
-
-interface Collection {
-  features: { properties: Record<string, unknown>; geometry: unknown }[];
-}
-const collection = (name: string): Collection =>
-  JSON.parse(fixture(name).toString("utf8")) as Collection;
-const buffer = (c: unknown) => Buffer.from(JSON.stringify(c));
 
 describe("the effis format over the fit capture", () => {
   const out = parse({ main: [fixture("effis-burnt-areas.geojson")] });
@@ -230,13 +224,8 @@ describe("the effis format over an answer that is no layer", () => {
   });
 
   test("rejects an incomplete OGC answer without rescanning opening fragments", () => {
-    const child = spawnSync(
-      process.execPath,
-      [
-        "--max-old-space-size=96",
-        "--input-type=module",
-        "-e",
-        `import assert from "node:assert/strict";
+    runBoundedScript(
+      `import assert from "node:assert/strict";
          const { parseEffis } = await import(process.argv[1]);
          const [feed, ctx] = process.argv.slice(2).map((s) => JSON.parse(s));
          const parse = (xml) => parseEffis(feed, { main: [Buffer.from(xml)] }, ctx);
@@ -247,16 +236,9 @@ describe("the effis format over an answer that is no layer", () => {
          assert.throws(() => parse("<ExceptionText".repeat(20000)),
            { message: "EFFIS answered an OGC exception" });
          console.log("decoded");`,
-        new URL("../../dist/index.js", import.meta.url).href,
-        JSON.stringify(feed),
-        JSON.stringify(parseContext(FETCHED, 3600)),
-      ],
-      { encoding: "utf8", timeout: 2000, maxBuffer: 4096 },
+      JSON.stringify(feed),
+      JSON.stringify(parseContext(FETCHED, 3600)),
     );
-    expect(child.stdout).toContain("control passed");
-    expect(child.error).toBeUndefined();
-    expect(child.status, child.stderr).toBe(0);
-    expect(child.stdout.trim()).toBe("control passed\ndecoded");
   });
 
   test("a body without features fails the parse", () => {

@@ -20,22 +20,16 @@
  * skipped. A `posList` (gml linear) wins over a coordinate pair, which wins over
  * a display point — the same priority the DOM parser used.
  */
-import { flattenString, stripXmlNamespace } from "@openconditions/datex2";
+import { flattenString, parseLatLonList, stripXmlNamespace } from "@openconditions/datex2";
 import type { LineString, Point } from "geojson";
-import { SaxesParser } from "saxes";
-import type { FlowChannel, FlowSite, FlowSites } from "./flow-output.js";
+import type { FlowChannel, FlowSites } from "./flow-output.js";
 import { datexLaneNumber, datexValueProperty, datexVehicleClass } from "./flow-reading.js";
+import { createSiteXmlReader, readSites, type SiteTableParser } from "./site-xml.js";
 
 /** Geometry shapes a measurement site can resolve to. */
 type SiteGeometry = Point | LineString;
 
-/** Incremental, streaming site-table parser. */
-export interface SiteTableParser {
-  /** Feed a chunk of decoded XML text. Chunks may split mid-element. */
-  write(chunk: string): void;
-  /** Finalise parsing and return the sites by id. */
-  close(): FlowSites;
-}
+export type { SiteTableParser } from "./site-xml.js";
 
 /**
  * A free-text equipment description (DATEX `measurementEquipmentTypeUsed`,
@@ -94,13 +88,7 @@ interface RecordState {
   equipment?: string;
   channels?: Map<string, FlowChannel>;
   // The measurementSpecificCharacteristics index being read.
-  characteristic?: {
-    index: string;
-    lane?: number;
-    vehicleClass?: string;
-    periodSec?: number;
-    property?: string;
-  };
+  characteristic?: FlowChannel & { index: string };
 }
 
 function freshRecord(id: string | undefined): RecordState {
@@ -121,11 +109,7 @@ function geometryForRecord(r: RecordState): SiteGeometry | null {
     r.startLat !== undefined &&
     r.startLon !== undefined &&
     r.endLat !== undefined &&
-    r.endLon !== undefined &&
-    Number.isFinite(r.startLat) &&
-    Number.isFinite(r.startLon) &&
-    Number.isFinite(r.endLat) &&
-    Number.isFinite(r.endLon)
+    r.endLon !== undefined
   ) {
     return {
       type: "LineString",
@@ -136,12 +120,7 @@ function geometryForRecord(r: RecordState): SiteGeometry | null {
     };
   }
 
-  if (
-    r.displayLat !== undefined &&
-    r.displayLon !== undefined &&
-    Number.isFinite(r.displayLat) &&
-    Number.isFinite(r.displayLon)
-  ) {
+  if (r.displayLat !== undefined && r.displayLon !== undefined) {
     return { type: "Point", coordinates: [r.displayLon, r.displayLat] };
   }
 
@@ -160,7 +139,7 @@ function geometryForRecord(r: RecordState): SiteGeometry | null {
  * constant-ish per-record overhead — never a DOM.
  */
 export function createSiteTableParser(): SiteTableParser {
-  const map = new Map<string, FlowSite>();
+  const { parser, map, reader } = createSiteXmlReader();
   const channelCache = new Map<string, FlowChannel>();
 
   // Stack of stripped local element names, used to know where text belongs.
@@ -183,27 +162,6 @@ export function createSiteTableParser(): SiteTableParser {
     | null = null;
   let nameLang: string | undefined;
   let textBuffer = "";
-  let failed = false;
-
-  // No namespace resolution (xmlns defaults to false): tag names arrive verbatim
-  // (e.g. `gml:posList`), which we normalise with stripXmlNamespace. This also
-  // means saxes never errors on prefixes bound by xmlns attributes we ignore.
-  // Not a fragment parser: the table is a complete document (it carries an XML
-  // declaration), and fragment mode rejects that declaration when it straddles a
-  // chunk boundary. Position tracking is off — pure overhead for our scan.
-  const parser = new SaxesParser({
-    position: false,
-  });
-
-  // Entity-bomb safety: reject any DOCTYPE/internal subset outright. saxes does
-  // not expand custom (DTD-declared) entities anyway, but a feed shipping a
-  // DOCTYPE is not a shape we accept.
-  parser.on("doctype", () => {
-    throw new Error("XML DOCTYPE/entity declarations are not allowed");
-  });
-
-  // Leave SAX errors unhandled so they abort the current write immediately.
-  // The write and close guards retain the sites completed before the error.
 
   const flushText = (): void => {
     if (textTarget == null || record == null) {
@@ -236,19 +194,7 @@ export function createSiteTableParser(): SiteTableParser {
       const vehicleClass = datexVehicleClass(textBuffer);
       if (vehicleClass !== undefined) record.characteristic.vehicleClass ??= vehicleClass;
     } else if (textTarget === "posList") {
-      const nums = textBuffer.trim().split(/\s+/).map(Number);
-      for (let i = 0; i + 1 < nums.length; i += 2) {
-        const lat = nums[i];
-        const lon = nums[i + 1];
-        if (
-          lat !== undefined &&
-          lon !== undefined &&
-          Number.isFinite(lat) &&
-          Number.isFinite(lon)
-        ) {
-          record.posListCoords.push([lon, lat]);
-        }
-      }
+      for (const point of parseLatLonList(textBuffer)) record.posListCoords.push(point);
     } else {
       const value = finiteOrNaN(textBuffer);
       if (Number.isFinite(value)) {
@@ -332,16 +278,7 @@ export function createSiteTableParser(): SiteTableParser {
       capture("vehicleType");
     } else if (local === "linearCoordinatesStartPoint") endpoint = "start";
     else if (local === "linearCoordinatesEndPoint") endpoint = "end";
-    else if (local === "posList") {
-      textTarget = "posList";
-      textBuffer = "";
-    } else if (local === "latitude") {
-      textTarget = "latitude";
-      textBuffer = "";
-    } else if (local === "longitude") {
-      textTarget = "longitude";
-      textBuffer = "";
-    }
+    else if (local === "posList" || local === "latitude" || local === "longitude") capture(local);
   });
 
   parser.on("text", (text) => {
@@ -395,26 +332,7 @@ export function createSiteTableParser(): SiteTableParser {
     stack.pop();
   });
 
-  return {
-    write(chunk: string): void {
-      if (failed) return;
-      try {
-        parser.write(chunk);
-      } catch {
-        failed = true;
-      }
-    },
-    close(): FlowSites {
-      if (!failed) {
-        try {
-          parser.close();
-        } catch {
-          failed = true;
-        }
-      }
-      return map;
-    },
-  };
+  return reader;
 }
 
 /**
@@ -428,8 +346,5 @@ export function createSiteTableParser(): SiteTableParser {
  * NDW table should stream chunks through `createSiteTableParser` instead.
  */
 export function parseDatexSiteTable(input: string | Buffer): FlowSites {
-  const str = Buffer.isBuffer(input) ? input.toString("utf8") : input;
-  const parser = createSiteTableParser();
-  parser.write(str);
-  return parser.close();
+  return readSites(input, createSiteTableParser());
 }

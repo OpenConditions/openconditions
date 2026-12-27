@@ -1,30 +1,12 @@
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
 import { camerasDomain } from "../domain.js";
-import { cameraFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
+import { catalogFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-14T07:00:00Z";
 
-const nyFeed = () =>
-  cameraFeed("us", {
-    operator: "511",
-    subdivision: "ny",
-    product: "cameras",
-    name: "511NY cameras (New York)",
-    tier: "authoritative",
-    format: "cars-cctv",
-    endpoints: {
-      main: { url: "https://nysdot.carsprogram.org/hub/data/cctv.xml", cadenceSec: 900 },
-    },
-    credentials: { user: { title: "Username" }, password: { title: "Password" } },
-    auth: { kind: "basic", user: "user", password: "password" },
-    freshnessWindowSec: 3600,
-    license: "LicenseRef-511NY-DAA",
-    attribution: "511NY / New York State DOT",
-    privacyUrl: "https://511ny.org/privacy",
-    cameras: { imageHosts: ["public.carsprogram.org/cameras/NYSDOT/"] },
-  });
+const nyFeed = () => catalogFeed("us-ny-511-cameras");
 
 const parse = () =>
   camerasDomain.formats["cars-cctv"]!.parse(

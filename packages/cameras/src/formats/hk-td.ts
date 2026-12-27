@@ -28,27 +28,18 @@ function imagesOf(body: Buffer): Image[] {
   const doc = parseXmlDocument(body);
   const list = doc["image-list"];
   if (!isXmlObject(list)) throw new Error("the camera list has no image-list root");
-  return xmlNodeToArray(list["image"]).flatMap((image): Image[] => {
-    if (!isXmlObject(image)) return [{}];
+  return xmlNodeToArray(list["image"]).map((image): Image => {
+    if (!isXmlObject(image)) return {};
     const field = (name: string) => clean(xmlText(image[name]));
-    const key = field("key");
-    const region = field("region");
-    const district = field("district");
-    const description = field("description");
-    const latitude = field("latitude");
-    const longitude = field("longitude");
-    const url = field("url");
-    return [
-      {
-        ...(key === undefined ? {} : { key }),
-        ...(region === undefined ? {} : { region }),
-        ...(district === undefined ? {} : { district }),
-        ...(description === undefined ? {} : { description }),
-        ...(latitude === undefined ? {} : { latitude }),
-        ...(longitude === undefined ? {} : { longitude }),
-        ...(url === undefined ? {} : { url }),
-      },
-    ];
+    return {
+      key: field("key"),
+      region: field("region"),
+      district: field("district"),
+      description: field("description"),
+      latitude: field("latitude"),
+      longitude: field("longitude"),
+      url: field("url"),
+    };
   });
 }
 

@@ -2,6 +2,7 @@ import type { OutdatedRefreshCounts } from "@openconditions/storage";
 import { describe, expect, it, vi } from "vitest";
 import { type OutdatedRefresh, startFusedRefresh } from "../fused-refresh.js";
 import { shutdown } from "../shutdown.js";
+import { interruptBatch } from "./helpers/shutdown-budget.js";
 
 const counts = (over: Partial<OutdatedRefreshCounts> = {}): OutdatedRefreshCounts => ({
   sources: [],
@@ -137,33 +138,13 @@ describe("shutdown", () => {
 
   it("logs a batch the budget cut short as stopped at shutdown, not as a failure", async () => {
     const log = logger();
-    let ended = false;
-    let batchStarted!: () => void;
-    const inBatch = new Promise<void>((resolve) => {
-      batchStarted = resolve;
-    });
-    const fusedRefresh = startFusedRefresh(async ({ onStart }) => {
-      onStart?.({ sources: ["a"], total: 2 });
-      batchStarted();
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      if (ended) throw new Error("write CONNECTION_ENDED");
-      return counts({ sources: ["a"], features: 2, total: 2 });
-    }, log);
-    await inBatch;
-    await shutdown({
-      stop: [],
-      background: [fusedRefresh],
-      app: { close: async () => undefined },
-      databases: [
-        {
-          end: async () => {
-            ended = true;
-          },
-        },
-      ],
-      budgetMs: 10,
-    });
-    await fusedRefresh.done;
+    await interruptBatch((batch) =>
+      startFusedRefresh(async ({ onStart }) => {
+        onStart?.({ sources: ["a"], total: 2 });
+        await batch();
+        return counts({ sources: ["a"], features: 2, total: 2 });
+      }, log),
+    );
     expect(log.error).not.toHaveBeenCalled();
     expect(log.info.mock.calls.at(-1)).toEqual([
       "[ingest] fusion refresh stopped at shutdown; the next boot resumes it:",

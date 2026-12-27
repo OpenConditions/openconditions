@@ -6,6 +6,7 @@ import {
   type ParseOutput,
   recordSkipped,
   type SkipReason,
+  osmTag as tag,
 } from "@openconditions/ingest-framework";
 import type { AUDIENCES, PAYMENT_METHODS } from "@openconditions/model";
 import {
@@ -193,11 +194,6 @@ function productsOf(
   }
   return [...out.values()];
 }
-
-const tag = (tags: Record<string, string>, key: string): string | undefined => {
-  const value = tags[key]?.trim();
-  return value ? value : undefined;
-};
 
 /**
  * OpenStreetMap filling stations (`amenity=fuel`) as Overpass answers for a

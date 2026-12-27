@@ -251,14 +251,7 @@ export function sourceOf(
       : {}),
     ...(s.name !== undefined
       ? {
-          "com:sourceName": {
-            "com:values": {
-              "com:value": datexText(s.name, diagnostics, `${path}/name`).map((t) => ({
-                "@_lang": t.lang,
-                "#text": t.text,
-              })),
-            },
-          },
+          "com:sourceName": multilingual(datexText(s.name, diagnostics, `${path}/name`)),
         }
       : {}),
     ...(s.type !== undefined ? { "com:sourceType": camelCase(s.type) } : {}),

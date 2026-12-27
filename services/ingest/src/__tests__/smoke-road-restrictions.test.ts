@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +7,12 @@ import { type LookupFn, readCatalogDir } from "@openconditions/ingest-framework"
 import { roadsDomain } from "@openconditions/roads";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runRestrictionSmoke } from "../ops/smoke-road-restrictions.js";
+import {
+  EMPTY,
+  ndwRestrictionsXml,
+  ROADWORKS,
+  roadworks,
+} from "./helpers/road-restriction-fixtures.js";
 
 /**
  * The smoke command, offline. Fixture responses and a fake DNS lookup keep this
@@ -15,24 +20,9 @@ import { runRestrictionSmoke } from "../ops/smoke-road-restrictions.js";
  * database path is proved by the restriction integration suites.
  */
 
-const FIXTURE_URL = new URL(
-  "../../../../packages/roads/src/__tests__/fixtures/digitraffic/v2-restrictions.json",
-  import.meta.url,
-);
-
-const V2 = "https://tie.digitraffic.fi/api/traffic-message/v2";
-const ROADWORKS = `${V2}/roadworks`;
-const EMPTY = { type: "FeatureCollection", features: [] };
 const CHECKED_AT = "2026-09-12T07:14:00.000Z";
 
 const fakeLookup: LookupFn = async () => [{ address: "93.184.216.34", family: 4 }];
-
-function roadworks(): { type: string; features: Array<Record<string, unknown>> } {
-  return JSON.parse(readFileSync(FIXTURE_URL, "utf8")) as {
-    type: string;
-    features: Array<Record<string, unknown>>;
-  };
-}
 
 function serve(payload: unknown, opts: { failWeights?: boolean } = {}): typeof fetch {
   return (async (input: string | URL | Request) => {
@@ -309,13 +299,7 @@ describe("runRestrictionSmoke", () => {
  * endpoint serves it.
  */
 describe("runRestrictionSmoke — nl-ndw-events", () => {
-  const ndwXml = readFileSync(
-    new URL(
-      "../../../../packages/roads/src/__tests__/fixtures/ndw/restrictions-v3.xml",
-      import.meta.url,
-    ),
-    "utf8",
-  );
+  const ndwXml = ndwRestrictionsXml();
 
   function serveXml(body: string, status = 200): typeof fetch {
     return (async () =>

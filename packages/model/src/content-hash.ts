@@ -155,18 +155,9 @@ const ROLES: Record<"situation" | "feature" | "observation" | "offer", Record<st
 };
 
 function rolesFor(cls: unknown): Record<string, Role> | undefined {
-  switch (cls) {
-    case "situation":
-      return SITUATION;
-    case "feature":
-      return FEATURE;
-    case "observation":
-      return OBSERVATION;
-    case "offer":
-      return OFFER;
-    default:
-      return undefined;
-  }
+  return typeof cls === "string" && Object.hasOwn(ROLES, cls)
+    ? ROLES[cls as keyof typeof ROLES]
+    : undefined;
 }
 
 /** The content (hashed) top-level fields of a record class. */

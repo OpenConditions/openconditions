@@ -9,6 +9,7 @@ import {
 import { resolveInstanceId } from "@openconditions/core/server";
 import {
   type Catalog,
+  type CatalogFeed,
   type EffectiveRights,
   isPublicLicense,
   missingCredentials,
@@ -40,6 +41,7 @@ import {
   type SourceOperationalStatus,
   type SourceStatusReader,
 } from "./pipeline/source-status.js";
+import { runner } from "./query-runner.js";
 
 type Sql = postgres.Sql;
 
@@ -261,16 +263,6 @@ function median(values: number[]): number {
   return upper;
 }
 
-/** Adapt postgres-js to the QueryRunner (`execute`) interface the readers expect. */
-function runner(sql: Sql) {
-  return {
-    async execute<T = unknown>(q: string, p?: unknown[]): Promise<T> {
-      const rows = p ? await sql.unsafe(q, p as never[]) : await sql.unsafe(q);
-      return rows as T;
-    },
-  };
-}
-
 /** One row of the `GET /feeds/status` listing: feed metadata + its run status. */
 type FeedStatusRow = {
   id: string;
@@ -294,10 +286,7 @@ function legacyStatus(status: SourceOperationalStatus): FeedRunStatus {
   return {
     ...(status.lastAttemptAt ? { lastRunAt: status.lastAttemptAt } : {}),
     ...(status.lastNetworkSuccessAt ? { lastSuccessAt: status.lastNetworkSuccessAt } : {}),
-    ...(status.lastError ? { lastError: status.lastError } : {}),
-    ...(status.lastErrorAt ? { lastErrorAt: status.lastErrorAt } : {}),
     ...(status.activeEvents != null ? { lastRowCount: status.activeEvents } : {}),
-    ...(status.lastDurationMs != null ? { lastDurationMs: status.lastDurationMs } : {}),
   };
 }
 
@@ -346,22 +335,30 @@ export function registerFeedStatusRoute(
     } catch (err) {
       app.log.error({ err }, "binding metrics unavailable for /feeds/status");
     }
-    const feeds: FeedStatusRow[] = [];
-    for (const feed of catalog.feeds) {
+    const metadata = (feed: CatalogFeed) => ({
+      id: feed.id,
+      name: feed.name,
+      domain: feed.domain,
+      cadenceSec: feed.cadenceSec,
+      freshnessWindowSec: feed.freshnessWindowSec,
+      rights: feed.rights,
+    });
+    const configured = (feed: CatalogFeed): FeedStatusRow => {
       const missingEnv = missingCredentials(feed);
-      const binding = metrics.get(feed.id);
-      const persisted = durable.get(feed.id);
-      feeds.push({
-        id: feed.id,
-        name: feed.name,
-        domain: feed.domain,
+      return {
+        ...metadata(feed),
         hasCredentials: missingEnv.length === 0,
         missingEnv,
         selectionState: feed.selectionState ?? "configured",
+      };
+    };
+    const feeds: FeedStatusRow[] = [];
+    for (const feed of catalog.feeds) {
+      const binding = metrics.get(feed.id);
+      const persisted = durable.get(feed.id);
+      feeds.push({
+        ...configured(feed),
         parentSourceId: feed.parentSourceId,
-        cadenceSec: feed.cadenceSec,
-        freshnessWindowSec: feed.freshnessWindowSec,
-        rights: feed.rights,
         ...(persisted
           ? { ...legacyStatus(persisted), ...persisted }
           : (statusStore.get(feed.id) ?? {})),
@@ -370,30 +367,16 @@ export function registerFeedStatusRoute(
     }
     for (const feed of catalog.discovered) {
       feeds.push({
-        id: feed.id,
-        name: feed.name,
-        domain: feed.domain,
+        ...metadata(feed),
         hasCredentials: false,
         missingEnv: [],
         selectionState: "discovered",
         parentSourceId: feed.parentSourceId,
-        cadenceSec: feed.cadenceSec,
-        freshnessWindowSec: feed.freshnessWindowSec,
-        rights: feed.rights,
       });
     }
     for (const feed of catalog.disabled) {
-      const missingEnv = missingCredentials(feed);
       feeds.push({
-        id: feed.id,
-        name: feed.name,
-        domain: feed.domain,
-        hasCredentials: missingEnv.length === 0,
-        missingEnv,
-        selectionState: feed.selectionState ?? "configured",
-        cadenceSec: feed.cadenceSec,
-        freshnessWindowSec: feed.freshnessWindowSec,
-        rights: feed.rights,
+        ...configured(feed),
         state: "disabled",
         ...(feed.disabled !== undefined ? { disabledReason: feed.disabled.reason } : {}),
       });

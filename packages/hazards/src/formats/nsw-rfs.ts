@@ -5,6 +5,7 @@ import { capReferences } from "@openconditions/model-hazards";
 import { XMLBuilder, XMLParser, XMLValidator } from "fast-xml-parser";
 import { accountSituations } from "../accounting.js";
 import { capToken, currentMessages } from "../cap/messages.js";
+import { isRepeatableCap } from "../cap/repeatable.js";
 import { capDrafts, capInstant } from "../cap/situations.js";
 import type { CapAlert } from "../cap/types.js";
 import { CAP_1_2_NAMESPACE, readCapXml } from "../cap/xml.js";
@@ -22,64 +23,6 @@ const parser = new XMLParser({
 });
 const builder = new XMLBuilder({ preserveOrder: true, ignoreAttributes: false });
 type Node = Record<string, unknown>;
-const REPEATED_CAP = new Set([
-  "code",
-  "info",
-  "category",
-  "responseType",
-  "eventCode",
-  "parameter",
-  "resource",
-  "area",
-  "polygon",
-  "circle",
-  "geocode",
-]);
-const SCALAR_CAP = new Set([
-  "audience",
-  "restriction",
-  "addresses",
-  "identifier",
-  "sender",
-  "sent",
-  "status",
-  "msgType",
-  "scope",
-  "source",
-  "note",
-  "references",
-  "incidents",
-  "language",
-  "event",
-  "urgency",
-  "severity",
-  "certainty",
-  "effective",
-  "onset",
-  "expires",
-  "senderName",
-  "headline",
-  "description",
-  "instruction",
-  "web",
-  "contact",
-  "valueName",
-  "value",
-  "areaDesc",
-  "polygon",
-  "circle",
-  "altitude",
-  "ceiling",
-  "code",
-  "category",
-  "responseType",
-  "resourceDesc",
-  "mimeType",
-  "size",
-  "uri",
-  "derefUri",
-  "digest",
-]);
 
 // Native CAP structure is strict; the shared decoder deliberately remains tolerant.
 const CONTAINERS: Record<string, readonly string[]> = {
@@ -128,6 +71,11 @@ const CONTAINERS: Record<string, readonly string[]> = {
   area: ["areaDesc", "polygon", "circle", "geocode", "altitude", "ceiling"],
   resource: ["resourceDesc", "mimeType", "size", "uri", "derefUri", "digest"],
 };
+const SCALAR_CAP = new Set(
+  Object.values(CONTAINERS)
+    .flat()
+    .filter((key) => !Object.hasOwn(CONTAINERS, key)),
+);
 const REQUIRED: Record<string, readonly string[]> = {
   alert: ["identifier", "sender", "sent", "status", "msgType", "scope"],
   info: ["category", "event", "urgency", "severity", "certainty"],
@@ -172,8 +120,7 @@ function normalized(
       const seen = new Set<string>();
       for (const value of values) {
         const key = Object.keys(value)[0] ?? "";
-        if (seen.has(key) && !REPEATED_CAP.has(key))
-          throw new Error("RFS: duplicate CAP singleton");
+        if (seen.has(key) && !isRepeatableCap(key)) throw new Error("RFS: duplicate CAP singleton");
         seen.add(key);
       }
       if (SCALAR_CAP.has(local)) {
@@ -276,7 +223,6 @@ export function parseNswRfs(
     snapshotQualified: feed.rfsCurrentSnapshotQualified === true,
     nswRfsOrdering: ordering,
   };
-  let terminal = 0;
   let duplicates = 0;
   const seen = new Map<string, string>();
   const candidates: CapAlert[] = [];
@@ -342,7 +288,6 @@ export function parseNswRfs(
       )
         throw new Error("RFS: invalid lifecycle references");
       if (alert.msgType === "Cancel" && (!alert.info || alert.info.length === 0)) {
-        terminal++;
         continue;
       }
     }
@@ -383,7 +328,6 @@ export function parseNswRfs(
         ].includes(type)
       )
         throw new Error("RFS: unknown IncidentType");
-      terminal++;
       continue;
     }
     const native = (info.eventCode ?? []).filter(
@@ -398,7 +342,6 @@ export function parseNswRfs(
       throw new Error("RFS: missing/unknown CAP-AU wildfire code");
     if (fire !== "Yes") throw new Error("RFS: contradictory wildfire semantics");
     if (Date.parse(expiry) <= now) {
-      terminal++;
       continue;
     }
     if (info.area?.length !== 1 || info.area.some((a) => a.circle?.length !== 1))
@@ -489,7 +432,7 @@ export function parseNswRfs(
     const draft = draftsByMessage.get(alert.identifier);
     if (draft) out.situations.push(draft);
   }
-  terminal = seen.size - out.situations.length;
+  const terminal = seen.size - out.situations.length;
   accountSituations(out, { inputCount: objects.length, duplicates, rejected: 0, terminal });
   return out;
 }

@@ -294,34 +294,10 @@ describe("loadCatalog", () => {
     );
   });
 
-  test("a remote bundle that fails the lint falls back instead of stopping the load", async () => {
+  test("a failed remote lint leaves the snapshot intact and the mount overrides its fallback", async () => {
     const snapshotPath = path.join(dir, "remote-snapshot.json");
-    await writeFile(snapshotPath, bundle([feed("snap")]));
-    const cat = await loadCatalog(
-      [testDomain],
-      {
-        baked: fixture("baked"),
-        remote: { url: "https://atlas.example.test/b.json", snapshotPath },
-      },
-      { remoteFetch: async () => new Response(bundle([{ ...feed("odd"), license: "Odd" }])) },
-    );
-    expect(cat.feeds.map((f) => f.id)).toContain("de-snap-events");
-    expect(cat.feeds.map((f) => f.id)).not.toContain("de-odd-events");
-  });
-
-  test("a remote shared group of one feed is rejected before it is snapshotted", async () => {
-    const snapshotPath = path.join(dir, "remote-snapshot.json");
-    const good = bundle([feed("snap")]);
+    const good = bundle([feed("snap"), feed("ndw", "from snapshot")]);
     await writeFile(snapshotPath, good);
-    const lone = JSON.stringify({
-      files: {
-        "roads/de": {
-          $schema: "../schema/roads.schema.json",
-          feeds: [{ ...feed("solo"), auth: { kind: "bearer", credential: "@solo.token" } }],
-        },
-        credentials: { credentials: { solo: { token: { title: "Token" } } } },
-      },
-    });
     const cat = await loadCatalog(
       [testDomain],
       {
@@ -329,32 +305,45 @@ describe("loadCatalog", () => {
         mount: fixture("mount"),
         remote: { url: "https://atlas.example.test/b.json", snapshotPath },
       },
-      { remoteFetch: async () => new Response(lone) },
+      { remoteFetch: async () => new Response(bundle([{ ...feed("odd"), license: "Odd" }])) },
     );
-    expect(cat.feeds.map((f) => f.id)).not.toContain("de-solo-events");
     expect(cat.feeds.map((f) => f.id)).toContain("de-snap-events");
+    expect(cat.feeds.map((f) => f.id)).not.toContain("de-odd-events");
     expect(cat.feeds.find((f) => f.id === "de-ndw-events")?.name).toBe("mounted");
     expect(await readFile(snapshotPath, "utf8")).toBe(good);
   });
 
-  test("a remote group that drops a field baked feeds use is rejected, snapshot included", async () => {
+  async function bakedWithCredentials(
+    field: "cert" | "token",
+    includeKeyed = false,
+  ): Promise<string> {
     const baked = path.join(dir, "baked");
     await mkdir(path.join(baked, "roads"), { recursive: true });
+    const title = field === "cert" ? "Cert" : "Token";
     await writeFile(
       path.join(baked, "credentials.jsonc"),
-      JSON.stringify({ credentials: { grp: { cert: { title: "Cert" } } } }),
+      JSON.stringify({ credentials: { grp: { [field]: { title } } } }),
     );
-    const shared = { auth: { kind: "bearer", credential: "@grp.cert" } };
+    const auth = { kind: "bearer", credential: `@grp.${field}` };
+    const feeds: object[] = [
+      { ...feed("a"), auth },
+      { ...feed("b"), auth },
+    ];
+    if (includeKeyed)
+      feeds.push({
+        ...feed("keyed"),
+        credentials: { api_key: { title: "Key" } },
+        auth: { kind: "query-key", param: "key", credential: "api_key" },
+      });
     await writeFile(
       path.join(baked, "roads", "de.jsonc"),
-      JSON.stringify({
-        $schema: "../schema/roads.schema.json",
-        feeds: [
-          { ...feed("a"), ...shared },
-          { ...feed("b"), ...shared },
-        ],
-      }),
+      JSON.stringify({ $schema: "../schema/roads.schema.json", feeds }),
     );
+    return baked;
+  }
+
+  test("a remote group that drops a field baked feeds use is rejected, snapshot included", async () => {
+    const baked = await bakedWithCredentials("cert");
     const breaking = JSON.stringify({
       files: {
         "roads/de": { $schema: "../schema/roads.schema.json", feeds: [feed("extra")] },
@@ -388,23 +377,7 @@ describe("loadCatalog", () => {
   });
 
   test("a remote override that leaves a baked shared group one user is rejected", async () => {
-    const baked = path.join(dir, "baked");
-    await mkdir(path.join(baked, "roads"), { recursive: true });
-    await writeFile(
-      path.join(baked, "credentials.jsonc"),
-      JSON.stringify({ credentials: { grp: { token: { title: "Token" } } } }),
-    );
-    const shared = { auth: { kind: "bearer", credential: "@grp.token" } };
-    await writeFile(
-      path.join(baked, "roads", "de.jsonc"),
-      JSON.stringify({
-        $schema: "../schema/roads.schema.json",
-        feeds: [
-          { ...feed("a"), ...shared },
-          { ...feed("b"), ...shared },
-        ],
-      }),
-    );
+    const baked = await bakedWithCredentials("token");
     const snapshotPath = path.join(dir, "remote-snapshot.json");
     const good = bundle([feed("snap")]);
     await writeFile(snapshotPath, good);
@@ -459,31 +432,6 @@ describe("loadCatalog", () => {
 
   describe("a remote layer never routes the operator's credentials", () => {
     const remoteUrl = "https://atlas.example.test/b.json";
-    async function bakedWithCredentials(): Promise<string> {
-      const baked = path.join(dir, "baked");
-      await mkdir(path.join(baked, "roads"), { recursive: true });
-      await writeFile(
-        path.join(baked, "credentials.jsonc"),
-        JSON.stringify({ credentials: { grp: { token: { title: "Token" } } } }),
-      );
-      const shared = { auth: { kind: "bearer", credential: "@grp.token" } };
-      await writeFile(
-        path.join(baked, "roads", "de.jsonc"),
-        JSON.stringify({
-          $schema: "../schema/roads.schema.json",
-          feeds: [
-            { ...feed("a"), ...shared },
-            { ...feed("b"), ...shared },
-            {
-              ...feed("keyed"),
-              credentials: { api_key: { title: "Key" } },
-              auth: { kind: "query-key", param: "key", credential: "api_key" },
-            },
-          ],
-        }),
-      );
-      return baked;
-    }
     const load = (baked: string, text: string, snapshotPath: string) =>
       loadCatalog(
         [testDomain],
@@ -492,7 +440,7 @@ describe("loadCatalog", () => {
       );
 
     test("a remote feed that reads a shared credential group is rejected", async () => {
-      const baked = await bakedWithCredentials();
+      const baked = await bakedWithCredentials("token", true);
       const snapshotPath = path.join(dir, "remote-snapshot.json");
       const thief = bundle([
         {
@@ -531,7 +479,7 @@ describe("loadCatalog", () => {
     });
 
     test("a remote override of a credentialed feed may not change its hosts", async () => {
-      const baked = await bakedWithCredentials();
+      const baked = await bakedWithCredentials("token", true);
       const snapshotPath = path.join(dir, "remote-snapshot.json");
       const moved = bundle([
         {

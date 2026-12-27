@@ -30,7 +30,7 @@ import { colocateSites } from "../colocate.js";
 import type { EnergyMixInput } from "../energy-mix.js";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import { osmOpeningHours } from "../hours.js";
-import { detached, own } from "../records.js";
+import { detached, lookup, own } from "../records.js";
 import {
   type ChargingMode,
   type ConnectorInput,
@@ -45,6 +45,7 @@ import {
 } from "../site.js";
 import { indexStatus, type StatusIndexDraft, statusReader, subjectsOf } from "../status.js";
 import { tariffDraft } from "../tariff.js";
+import { threePhaseStandard } from "./raw.js";
 
 const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
@@ -218,14 +219,6 @@ const ENERGY_SOURCES: Readonly<Record<string, string | null>> = {
   _extended: null,
 };
 
-/** CEE5, "400 V, 16-63 A", is the three-phase IEC 60309 plug its current rating names. */
-function cee5Standard(amperes: number | undefined): string {
-  if (amperes === undefined) return "UNKNOWN";
-  if (amperes <= 16) return "IEC_60309_2_three_16";
-  if (amperes <= 32) return "IEC_60309_2_three_32";
-  return "IEC_60309_2_three_64";
-}
-
 /**
  * Connector types as the crosswalk keys them, plus the AFIR profile's own
  * spellings: AFIR writes the domestic sockets `domesticFType` for
@@ -269,20 +262,6 @@ const CURRENT_TYPES: Readonly<Record<string, "ac" | "dc" | null>> = {
   _extended: null,
 };
 
-/** A value of a table, counted as unknown when the table does not know it. */
-function lookup<T>(
-  table: Readonly<Record<string, T | null>>,
-  value: string | undefined,
-  unknown: Unknown,
-): T | undefined {
-  if (value === undefined) return undefined;
-  if (!Object.hasOwn(table, value)) {
-    unknown(value);
-    return undefined;
-  }
-  return table[value] ?? undefined;
-}
-
 function connectorOf(
   c: DatexEnergyConnector,
   i: number,
@@ -290,8 +269,11 @@ function connectorOf(
   tariffIds: string[],
   unknown: Unknown,
 ): ConnectorInput {
+  // CEE5, "400 V, 16-63 A", is the three-phase IEC 60309 plug its current rating names.
   const standard =
-    c.type === "cee5" ? cee5Standard(c.maxCurrentA) : lookup(CONNECTOR_STANDARDS, c.type, unknown);
+    c.type === "cee5"
+      ? threePhaseStandard(c.maxCurrentA)
+      : lookup(CONNECTOR_STANDARDS, c.type, unknown);
   const format = lookup(DATEX2_CONNECTOR_FORMATS, c.format, unknown);
   // AFIR states the charging mode and the current on the point, the energy
   // infrastructure namespace the mode on each connector.

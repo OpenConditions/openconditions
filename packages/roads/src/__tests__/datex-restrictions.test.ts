@@ -1,11 +1,18 @@
-import { readFileSync } from "node:fs";
 import { buildRegistry, kernelModule } from "@openconditions/model";
 import { isRoadRestrictionDetails, roadsModule } from "@openconditions/model-roads";
 import { describe, expect, it } from "vitest";
 import { parseDatexSituations, parseDatexSnapshot } from "../datex.js";
 import { situationDrafts } from "../situation/assemble.js";
 import { reconcileRoadSnapshots } from "../snapshot.js";
-import type { SourceDescriptor } from "../types.js";
+import {
+  eventOf,
+  HEIGHT_ID,
+  LORRY_NEGATIVE_ID,
+  LORRY_POSITIVE_ID,
+  ndwSnapshot,
+  ndwSource,
+  xml,
+} from "./helpers/ndw-restrictions.js";
 
 /**
  * Source fixture: the reviewed 2026-09-12 NDW capture reduced to six real
@@ -13,33 +20,9 @@ import type { SourceDescriptor } from "../types.js";
  * that XML and are explicitly labelled synthetic; none of them claims to have
  * appeared in the live feed.
  */
-const xml = readFileSync(new URL("./fixtures/ndw/restrictions-v3.xml", import.meta.url), "utf8");
-
-const ndwSource: SourceDescriptor = {
-  id: "nl-ndw-events",
-  attribution: "NDW / Rijkswaterstaat",
-  country: "NL",
-  license: "CC0-1.0",
-  licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
-};
-
-const HEIGHT_ID = "nl-ndw-events:RWS01_M1080891_NARROW_LANES_D2_WWA";
 const EMERGENCY_ID = "nl-ndw-events:RWS01_M1080891_EMERGENCY_SERVICES_D2_WWA";
 const DISPLACEMENT_ID = "nl-ndw-events:RWS01_M1080891_DISPLACEMENT_D2_WWA";
 const OBSTRUCTION_ID = "nl-ndw-events:NDW08_2e188db4-9bff-492d-bf28-90e17bffac8c";
-const LORRY_POSITIVE_ID = "nl-ndw-events:NLRWS_0005382945_1";
-const LORRY_NEGATIVE_ID = "nl-ndw-events:NLRWS_0005406494_1";
-
-function snapshot(source = xml) {
-  return reconcileRoadSnapshots([parseDatexSnapshot(source, ndwSource)]);
-}
-
-// biome-ignore lint/suspicious/noExplicitAny: observations are a union of resolved and unresolved events.
-function eventOf(id: string, source = xml): any {
-  const found = snapshot(source).observations.find((e) => e.id === id);
-  if (!found) throw new Error(`no observation ${id}`);
-  return found;
-}
 
 /** Replace the height record's applicability group with a synthetic variant. */
 function withHeightApplicability(replacement: string): string {
@@ -74,7 +57,7 @@ describe("ndw applicability extraction from the real capture", () => {
   ].sort();
 
   it("keeps every distinct source id, including the collocated records", () => {
-    const parsed = snapshot();
+    const parsed = ndwSnapshot();
     expect(parsed.uniqueCount).toBe(6);
     const ids = parsed.observations.map((e) => e.id).sort();
     expect(ids).toEqual(expectedIds);
@@ -97,7 +80,7 @@ describe("ndw applicability extraction from the real capture", () => {
     expect(height.type).toBe("road_closure");
     expect(height.roadState).toBe("closed");
     expect(isRoadRestrictionDetails(height.restrictionDetails)).toBe(true);
-    expect(height.restrictionDetails.facts).toEqual([
+    expect(height.restrictionDetails!.facts).toEqual([
       expect.objectContaining({
         kind: "dimension",
         dimension: "height",
@@ -112,8 +95,8 @@ describe("ndw applicability extraction from the real capture", () => {
         }),
       }),
     ]);
-    expect(height.restrictionDetails.vehicleScope).toBe("specific");
-    expect(height.restrictionDetails.source).toMatchObject({
+    expect(height.restrictionDetails!.vehicleScope).toBe("specific");
+    expect(height.restrictionDetails!.source).toMatchObject({
       sourceId: "nl-ndw-events",
       recordId: "RWS01_M1080891_NARROW_LANES_D2_WWA",
       recordVersion: "133",
@@ -121,7 +104,7 @@ describe("ndw applicability extraction from the real capture", () => {
       licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
       attribution: "NDW / Rijkswaterstaat",
     });
-    expect(height.restrictionDetails.facts[0].context.compliance).toBe("mandatory");
+    expect(height.restrictionDetails!.facts[0]!.context.compliance).toBe("mandatory");
   });
 
   it("reads the source management type rather than the record id headline", () => {
@@ -140,8 +123,8 @@ describe("ndw applicability extraction from the real capture", () => {
   it("maps both live lorry records to a truck class fact and keeps their prose", () => {
     for (const id of [LORRY_POSITIVE_ID, LORRY_NEGATIVE_ID]) {
       const event = eventOf(id);
-      expect(event.restrictionDetails.facts).toHaveLength(1);
-      const fact = event.restrictionDetails.facts[0];
+      expect(event.restrictionDetails!.facts).toHaveLength(1);
+      const fact = event.restrictionDetails!.facts[0]!;
       expect(fact).toMatchObject({
         kind: "vehicle_class",
         value: "truck",
@@ -154,23 +137,22 @@ describe("ndw applicability extraction from the real capture", () => {
         },
       ]);
       // The prose mentions 3500 kg and line buses; neither becomes a fact.
-      expect(event.restrictionDetails.facts).toHaveLength(1);
-      expect(JSON.stringify(event.restrictionDetails.facts)).not.toContain("gross_weight");
-      expect(event.restrictionDetails.completeness).toBe("complete");
+      expect(JSON.stringify(event.restrictionDetails!.facts)).not.toContain("gross_weight");
+      expect(event.restrictionDetails!.completeness).toBe("complete");
       expect(event.vehiclesAffected).toEqual(["lorry"]);
     }
   });
 
   it("maps the live emergency-services usage without turning it into a class", () => {
     const event = eventOf(EMERGENCY_ID);
-    expect(event.restrictionDetails.facts).toEqual([
+    expect(event.restrictionDetails!.facts).toEqual([
       expect.objectContaining({
         kind: "vehicle_usage",
         value: "emergency_services",
         meaning: "event_applies_when",
       }),
     ]);
-    expect(event.restrictionDetails.facts[0].context.compliance).toBe("advisory");
+    expect(event.restrictionDetails!.facts[0]!.context.compliance).toBe("advisory");
     expect(event.vehiclesAffected).toEqual(["emergencyServices"]);
   });
 
@@ -192,7 +174,7 @@ describe("ndw synthetic applicability variants", () => {
     const source = withHeightApplicability(
       "<sit:forVehiclesWithCharacteristicsOf><com:heightCharacteristic><com:comparisonOperator>lessThan</com:comparisonOperator><com:vehicleHeight>4.5</com:vehicleHeight></com:heightCharacteristic></sit:forVehiclesWithCharacteristicsOf>",
     );
-    const details = eventOf(HEIGHT_ID, source).restrictionDetails;
+    const details = eventOf(HEIGHT_ID, source).restrictionDetails!;
     expect(details.facts).toEqual([]);
     expect(details.vehicleScope).toBe("unknown");
     expect(details.completeness).toBe("partial");
@@ -205,7 +187,7 @@ describe("ndw synthetic applicability variants", () => {
     const source = withHeightApplicability(
       "<sit:forVehiclesWithCharacteristicsOf><com:heightCharacteristic><com:vehicleHeight>4.5</com:vehicleHeight></com:heightCharacteristic></sit:forVehiclesWithCharacteristicsOf>",
     );
-    const details = eventOf(HEIGHT_ID, source).restrictionDetails;
+    const details = eventOf(HEIGHT_ID, source).restrictionDetails!;
     expect(details.facts).toEqual([]);
     expect(details.issues).toContainEqual(
       expect.objectContaining({ code: "unsupported_operator" }),
@@ -218,7 +200,7 @@ describe("ndw synthetic applicability variants", () => {
       const source = withHeightApplicability(
         `<sit:forVehiclesWithCharacteristicsOf><com:heightCharacteristic><com:comparisonOperator>greaterThan</com:comparisonOperator><com:vehicleHeight>${value}</com:vehicleHeight></com:heightCharacteristic></sit:forVehiclesWithCharacteristicsOf>`,
       );
-      const details = eventOf(HEIGHT_ID, source).restrictionDetails;
+      const details = eventOf(HEIGHT_ID, source).restrictionDetails!;
       expect(details.facts).toEqual([]);
       expect(details.vehicleScope).toBe("unknown");
       expect(details.issues).toContainEqual(expect.objectContaining({ code: "invalid_value" }));
@@ -229,7 +211,7 @@ describe("ndw synthetic applicability variants", () => {
     const source = withHeightApplicability(
       "<sit:forVehiclesWithCharacteristicsOf><com:heightCharacteristic><com:comparisonOperator>greaterThan</com:comparisonOperator></com:heightCharacteristic></sit:forVehiclesWithCharacteristicsOf>",
     );
-    const details = eventOf(HEIGHT_ID, source).restrictionDetails;
+    const details = eventOf(HEIGHT_ID, source).restrictionDetails!;
     expect(details.facts).toEqual([]);
     expect(details.issues).toContainEqual(expect.objectContaining({ code: "invalid_value" }));
   });
@@ -239,9 +221,9 @@ describe("ndw synthetic applicability variants", () => {
       "<sit:forVehiclesWithCharacteristicsOf><com:grossWeightCharacteristic><com:comparisonOperator>greaterThan</com:comparisonOperator><com:grossVehicleWeight>3500</com:grossVehicleWeight></com:grossWeightCharacteristic></sit:forVehiclesWithCharacteristicsOf>",
     );
     const event = eventOf(HEIGHT_ID, source);
-    expect(event.restrictionDetails.facts).toEqual([]);
-    expect(event.restrictionDetails.completeness).toBe("partial");
-    expect(event.restrictionDetails.issues).toContainEqual(
+    expect(event.restrictionDetails!.facts).toEqual([]);
+    expect(event.restrictionDetails!.completeness).toBe("partial");
+    expect(event.restrictionDetails!.issues).toContainEqual(
       expect.objectContaining({ code: "unsupported_type" }),
     );
     expect(event.restrictions ?? []).toEqual([]);
@@ -251,7 +233,7 @@ describe("ndw synthetic applicability variants", () => {
     const source = withHeightApplicability(
       "<sit:forVehiclesWithCharacteristicsOf><com:widthCharacteristic><com:comparisonOperator>greaterThan</com:comparisonOperator><com:vehicleWidth>3</com:vehicleWidth></com:widthCharacteristic></sit:forVehiclesWithCharacteristicsOf>",
     );
-    const details = eventOf(HEIGHT_ID, source).restrictionDetails;
+    const details = eventOf(HEIGHT_ID, source).restrictionDetails!;
     expect(details.facts).toEqual([]);
     expect(details.issues).toContainEqual(expect.objectContaining({ code: "unsupported_type" }));
   });
@@ -260,7 +242,7 @@ describe("ndw synthetic applicability variants", () => {
     const source = withHeightApplicability(
       "<sit:forVehiclesWithCharacteristicsOf><com:vehicleType>agriculturalVehicle</com:vehicleType></sit:forVehiclesWithCharacteristicsOf>",
     );
-    const details = eventOf(HEIGHT_ID, source).restrictionDetails;
+    const details = eventOf(HEIGHT_ID, source).restrictionDetails!;
     expect(details.facts).toEqual([]);
     expect(details.vehicleScope).toBe("unknown");
     expect(details.issues).toContainEqual(
@@ -272,13 +254,10 @@ describe("ndw synthetic applicability variants", () => {
     const source = withHeightApplicability(
       "<sit:forVehiclesWithCharacteristicsOf><com:heightCharacteristic><com:comparisonOperator>greaterThan</com:comparisonOperator><com:vehicleHeight>4.5</com:vehicleHeight></com:heightCharacteristic><com:vehicleType>lorry</com:vehicleType></sit:forVehiclesWithCharacteristicsOf>",
     );
-    const details = eventOf(HEIGHT_ID, source).restrictionDetails;
+    const details = eventOf(HEIGHT_ID, source).restrictionDetails!;
     expect(details.completeness).toBe("partial");
     expect(details.issues).toContainEqual(expect.objectContaining({ code: "compound_condition" }));
-    expect(details.facts.map((f: { kind: string }) => f.kind).sort()).toEqual([
-      "dimension",
-      "vehicle_class",
-    ]);
+    expect(details.facts.map((f) => f.kind).sort()).toEqual(["dimension", "vehicle_class"]);
   });
 
   it("keeps repeated applicability groups distinguishable and uninterpreted", () => {
@@ -286,17 +265,15 @@ describe("ndw synthetic applicability variants", () => {
       "<sit:forVehiclesWithCharacteristicsOf><com:heightCharacteristic><com:comparisonOperator>greaterThan</com:comparisonOperator><com:vehicleHeight>4.5</com:vehicleHeight></com:heightCharacteristic></sit:forVehiclesWithCharacteristicsOf>" +
         "<sit:forVehiclesWithCharacteristicsOf><com:vehicleType>lorry</com:vehicleType></sit:forVehiclesWithCharacteristicsOf>",
     );
-    const details = eventOf(HEIGHT_ID, source).restrictionDetails;
+    const details = eventOf(HEIGHT_ID, source).restrictionDetails!;
     expect(details.issues).toContainEqual(expect.objectContaining({ code: "compound_condition" }));
-    const paths = details.facts.map(
-      (f: { sourceTokens: { sourcePath: string } }) => f.sourceTokens.sourcePath,
-    );
+    const paths = details.facts.map((f) => f.sourceTokens["sourcePath"]);
     expect(new Set(paths).size).toBe(2);
   });
 
   it("never emits an empty envelope that could read as all vehicles", () => {
     const source = withHeightApplicability("<sit:forVehiclesWithCharacteristicsOf/>");
-    const details = eventOf(HEIGHT_ID, source).restrictionDetails;
+    const details = eventOf(HEIGHT_ID, source).restrictionDetails!;
     expect(details.facts).toEqual([]);
     expect(details.vehicleScope).toBe("unknown");
     expect(details.completeness).toBe("partial");
@@ -317,7 +294,7 @@ describe("ndw synthetic applicability variants", () => {
       "Verbod voor vrachtverkeer en autobussen (&gt;3500kg). Lijnbussen toegestaan.",
       "&lt;script&gt;alert(1)&lt;/script&gt; &amp; co",
     );
-    const fact = eventOf(LORRY_POSITIVE_ID, source).restrictionDetails.facts[0];
+    const fact = eventOf(LORRY_POSITIVE_ID, source).restrictionDetails!.facts[0]!;
     expect(fact.context.comments).toEqual([
       { text: "<script>alert(1)</script> & co", language: "nl" },
     ]);

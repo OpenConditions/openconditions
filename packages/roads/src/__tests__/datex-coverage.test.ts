@@ -444,28 +444,24 @@ describe.each(VERSIONS)(
 
     if ("weeksOfMonth" in vocab) {
       it("reports every week of the month as a recurrence it cannot carry", () => {
-        assertCovered(`${label} WeekOfMonthEnum`, vocab.weeksOfMonth, {
-          handled: () => false,
-          unsupported: Object.fromEntries(
-            vocab.weeksOfMonth.map((week) => [
-              week,
-              "a schedule has no week of the month (and v2.3 does not say how weeks are counted); every effect carries unsupported_schedule, so the record never routes as if in force every week",
-            ]),
-          ),
-        });
-        const { event } = parseRecord(version, {
-          recordClass: "Accident",
-          body: "<:accidentType>collision</:accidentType>",
-          timeSpec: recurrence(
-            "<:applicableDay>monday</:applicableDay><:applicableWeek>firstWeekOfMonth</:applicableWeek>",
-          ),
-        });
-        expect(event?.situation?.effectIssues).toContainEqual(
-          expect.objectContaining({
-            code: "unsupported_schedule",
-            sourceTokens: { unsupportedFields: ["applicableWeek"] },
-          }),
-        );
+        // A schedule cannot express a week of the month, and v2.3 leaves week
+        // numbering unspecified. The measure must never route as active every week.
+        expect(vocab.weeksOfMonth.length).toBeGreaterThan(0);
+        for (const week of vocab.weeksOfMonth) {
+          const { event } = parseRecord(version, {
+            recordClass: "Accident",
+            body: "<:accidentType>collision</:accidentType>",
+            timeSpec: recurrence(
+              `<:applicableDay>monday</:applicableDay><:applicableWeek>${week}</:applicableWeek>`,
+            ),
+          });
+          expect(event?.situation?.effectIssues, week).toContainEqual(
+            expect.objectContaining({
+              code: "unsupported_schedule",
+              sourceTokens: { unsupportedFields: ["applicableWeek"] },
+            }),
+          );
+        }
       });
     }
 

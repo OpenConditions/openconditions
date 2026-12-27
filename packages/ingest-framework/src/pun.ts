@@ -226,10 +226,7 @@ async function acquirePunGeneration(
   state: FetchState | undefined,
   signal: AbortSignal,
 ): Promise<FetchResult> {
-  const staged = new Map<
-    string,
-    FetchState["conditional"] extends Map<string, infer V> ? V : never
-  >();
+  const staged: FetchState["conditional"] = new Map();
   const responses: Buffer[] = [];
   const payloads: ReturnType<typeof digestPayload>[] = [];
   const get = async (url: string, conditional: boolean) => {

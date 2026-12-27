@@ -32,32 +32,31 @@ describe("parseAutobahn — values of the wrong shape", () => {
   });
 });
 
+const parseWarnings = () =>
+  parseAutobahn(readFileSync(FIXTURE_PATH, "utf8"), AUTOBAHN_SOURCE, "warning");
+
 describe("parseAutobahn — warning fixture", () => {
   it("parses at least one RoadEvent", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseAutobahn(json, AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
 
     expect(events.length).toBeGreaterThan(0);
   });
 
   it("emits sourceFormat:'autobahn' and domain:'roads' on every event", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseAutobahn(json, AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
 
     expect(events.every((ev) => ev.sourceFormat === "autobahn")).toBe(true);
     expect(events.every((ev) => ev.domain === "roads")).toBe(true);
   });
 
   it("emits kind:'event' on every event", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseAutobahn(json, AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
 
     expect(events.every((ev) => ev.kind === "event")).toBe(true);
   });
 
   it("includes geometry on every emitted event", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseAutobahn(json, AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
 
     for (const ev of events) {
       expect(ev.geometry).toBeDefined();
@@ -68,8 +67,7 @@ describe("parseAutobahn — warning fixture", () => {
   });
 
   it("prefers GeoJSON geometry (LineString) over coordinate Point when both are present", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseAutobahn(json, AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
 
     const flowItem = events.find((ev) =>
       ev.id.includes("INRIX--vi-avl.2026-06-22_18-23-00-000_001.de0"),
@@ -79,8 +77,7 @@ describe("parseAutobahn — warning fixture", () => {
   });
 
   it("falls back to coordinate Point when GeoJSON geometry is absent", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseAutobahn(json, AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
 
     const blockedItem = events.find((ev) =>
       ev.id.includes("EVA--vi-blk.2026-06-22_10-00-00-000.de1"),
@@ -93,16 +90,14 @@ describe("parseAutobahn — warning fixture", () => {
   });
 
   it("skips items with neither geometry nor coordinate and does not throw", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseAutobahn(json, AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
 
     const noGeoItem = events.find((ev) => ev.id.includes("EVA--vi-nogeo"));
     expect(noGeoItem).toBeUndefined();
   });
 
   it("coerces string isBlocked:'true' to roadState:'closed'", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseAutobahn(json, AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
 
     const blockedItem = events.find((ev) =>
       ev.id.includes("EVA--vi-blk.2026-06-22_10-00-00-000.de1"),
@@ -112,8 +107,7 @@ describe("parseAutobahn — warning fixture", () => {
   });
 
   it("leaves roadState undefined when isBlocked is 'false'", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseAutobahn(json, AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
 
     const nonBlocked = events.find((ev) =>
       ev.id.includes("INRIX--vi-avl.2026-06-22_18-23-00-000_001.de0"),
@@ -123,8 +117,7 @@ describe("parseAutobahn — warning fixture", () => {
   });
 
   it("joins description string array into a single string", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseAutobahn(json, AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
 
     const flowItem = events.find((ev) =>
       ev.id.includes("INRIX--vi-avl.2026-06-22_18-23-00-000_001.de0"),
@@ -136,8 +129,7 @@ describe("parseAutobahn — warning fixture", () => {
   });
 
   it("maps flow fields (delayTimeValue/abnormalTrafficType) to type:'congestion' category:'conditions'", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseAutobahn(json, AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
 
     const flowItem = events.find((ev) =>
       ev.id.includes("INRIX--vi-avl.2026-06-22_18-23-00-000_001.de0"),
@@ -148,15 +140,13 @@ describe("parseAutobahn — warning fixture", () => {
   });
 
   it("sets severitySource:'derived' on every event", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseAutobahn(json, AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
 
     expect(events.every((ev) => ev.severitySource === "derived")).toBe(true);
   });
 
   it("derives 'high' severity for isBlocked:'true' (roadState:'closed')", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseAutobahn(json, AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
 
     const blockedItem = events.find((ev) =>
       ev.id.includes("EVA--vi-blk.2026-06-22_10-00-00-000.de1"),
@@ -166,15 +156,13 @@ describe("parseAutobahn — warning fixture", () => {
   });
 
   it("prefixes event id with source id", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseAutobahn(json, AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
 
     expect(events.every((ev) => ev.id.startsWith("de-autobahn-events:"))).toBe(true);
   });
 
   it("carries license from the source descriptor via origin", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseAutobahn(json, AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
 
     for (const ev of events) {
       expect(ev.origin.kind).toBe("feed");
@@ -185,8 +173,7 @@ describe("parseAutobahn — warning fixture", () => {
   });
 
   it("coerces parseable startTimestamp to ISO string", () => {
-    const json = readFileSync(FIXTURE_PATH, "utf8");
-    const events = parseAutobahn(json, AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
 
     const isoItem = events.find((ev) =>
       ev.id.includes("INRIX--vi-avl.2026-06-22_18-23-00-000_001.de0"),
@@ -219,18 +206,15 @@ describe("parseAutobahn — warning fixture", () => {
     expect(events.length).toBeGreaterThan(0);
   });
 
-  it("never throws on empty warning array", () => {
-    expect(() => parseAutobahn({ warning: [] }, AUTOBAHN_SOURCE, "warning")).not.toThrow();
+  it("returns no events for an empty warning array", () => {
     expect(parseAutobahn({ warning: [] }, AUTOBAHN_SOURCE, "warning")).toEqual([]);
   });
 
-  it("never throws on missing service key", () => {
-    expect(() => parseAutobahn({}, AUTOBAHN_SOURCE, "warning")).not.toThrow();
+  it("returns no events for a missing service key", () => {
     expect(parseAutobahn({}, AUTOBAHN_SOURCE, "warning")).toEqual([]);
   });
 
-  it("never throws on invalid JSON string", () => {
-    expect(() => parseAutobahn("not-valid-json", AUTOBAHN_SOURCE, "warning")).not.toThrow();
+  it("returns no events for an invalid JSON string", () => {
     expect(parseAutobahn("not-valid-json", AUTOBAHN_SOURCE, "warning")).toEqual([]);
   });
 });
@@ -447,7 +431,7 @@ describe("parseAutobahn — classification", () => {
 
 describe("parseAutobahn — road extraction from title", () => {
   it("extracts the autobahn designation from the title into roads[]", () => {
-    const events = parseAutobahn(readFileSync(FIXTURE_PATH, "utf8"), AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
     const withRoad = events.find((e) => e.roads.length > 0);
     expect(withRoad).toBeDefined();
     expect(withRoad!.roads[0]!.ref).toMatch(/^A\d/);
@@ -491,7 +475,7 @@ describe("parseAutobahn — extended fields", () => {
 
 describe("parseAutobahn — delaySeconds from congestion delayTimeValue", () => {
   it("converts the minute-valued delayTimeValue to delaySeconds on the congestion path", () => {
-    const events = parseAutobahn(readFileSync(FIXTURE_PATH, "utf8"), AUTOBAHN_SOURCE, "warning");
+    const events = parseWarnings();
     const flowItem = events.find((ev) =>
       ev.id.includes("INRIX--vi-avl.2026-06-22_18-23-00-000_001.de0"),
     );
@@ -721,93 +705,47 @@ describe("parseAutobahn — structured validity (Europe/Berlin)", () => {
 });
 
 describe("parseAutobahn — restrictions from prose", () => {
-  it("parses 'Durchfahrtsbreite: N m' into a width restriction (dot decimal)", () => {
-    const feed = {
-      warning: [
-        {
-          identifier: "width-dot",
-          title: "A4 | Köln - Aachen",
-          coordinate: { lat: 50.8, long: 6.5 },
-          description: ["Baustelle", "Durchfahrtsbreite: 3.25 m"],
-        },
-      ],
+  function restrictions(identifier: string, description: string[]) {
+    const item = {
+      identifier,
+      title: "A4 | Köln - Aachen",
+      coordinate: { lat: 50.8, long: 6.5 },
+      description,
     };
-    const [ev] = parseAutobahn(feed, AUTOBAHN_SOURCE, "warning");
-    expect(ev!.restrictions).toEqual([{ type: "width", value: 3.25, unit: "m" }]);
+    const [event] = parseAutobahn({ warning: [item] }, AUTOBAHN_SOURCE, "warning");
+    return event!.restrictions;
+  }
+
+  it("parses 'Durchfahrtsbreite: N m' into a width restriction (dot decimal)", () => {
+    const result = restrictions("width-dot", ["Baustelle", "Durchfahrtsbreite: 3.25 m"]);
+    expect(result).toEqual([{ type: "width", value: 3.25, unit: "m" }]);
   });
 
   it("parses width with a comma decimal", () => {
-    const feed = {
-      warning: [
-        {
-          identifier: "width-comma",
-          title: "A4 | Köln - Aachen",
-          coordinate: { lat: 50.8, long: 6.5 },
-          description: ["Durchfahrtsbreite: 2,75 m"],
-        },
-      ],
-    };
-    const [ev] = parseAutobahn(feed, AUTOBAHN_SOURCE, "warning");
-    expect(ev!.restrictions).toEqual([{ type: "width", value: 2.75, unit: "m" }]);
+    const result = restrictions("width-comma", ["Durchfahrtsbreite: 2,75 m"]);
+    expect(result).toEqual([{ type: "width", value: 2.75, unit: "m" }]);
   });
 
   it("parses 'Durchfahrtshöhe' (and the 'Durchfahrtshoehe' spelling) into a height restriction", () => {
-    const umlaut = {
-      warning: [
-        {
-          identifier: "height-umlaut",
-          title: "A4 | Köln - Aachen",
-          coordinate: { lat: 50.8, long: 6.5 },
-          description: ["Durchfahrtshöhe: 3,8 m"],
-        },
-      ],
-    };
-    const ascii = {
-      warning: [
-        {
-          identifier: "height-ascii",
-          title: "A4 | Köln - Aachen",
-          coordinate: { lat: 50.8, long: 6.5 },
-          description: ["Durchfahrtshoehe: 4.0 m"],
-        },
-      ],
-    };
-    const [umlautEv] = parseAutobahn(umlaut, AUTOBAHN_SOURCE, "warning");
-    const [asciiEv] = parseAutobahn(ascii, AUTOBAHN_SOURCE, "warning");
-    expect(umlautEv!.restrictions).toEqual([{ type: "height", value: 3.8, unit: "m" }]);
-    expect(asciiEv!.restrictions).toEqual([{ type: "height", value: 4.0, unit: "m" }]);
+    const umlaut = restrictions("height-umlaut", ["Durchfahrtshöhe: 3,8 m"]);
+    const ascii = restrictions("height-ascii", ["Durchfahrtshoehe: 4.0 m"]);
+    expect(umlaut).toEqual([{ type: "height", value: 3.8, unit: "m" }]);
+    expect(ascii).toEqual([{ type: "height", value: 4.0, unit: "m" }]);
   });
 
   it("emits both width and height restrictions when both are present", () => {
-    const feed = {
-      warning: [
-        {
-          identifier: "width-and-height",
-          title: "A4 | Köln - Aachen",
-          coordinate: { lat: 50.8, long: 6.5 },
-          description: ["Durchfahrtsbreite: 3.0 m", "Durchfahrtshöhe: 3,5 m"],
-        },
-      ],
-    };
-    const [ev] = parseAutobahn(feed, AUTOBAHN_SOURCE, "warning");
-    expect(ev!.restrictions).toEqual([
+    const result = restrictions("width-and-height", [
+      "Durchfahrtsbreite: 3.0 m",
+      "Durchfahrtshöhe: 3,5 m",
+    ]);
+    expect(result).toEqual([
       { type: "width", value: 3.0, unit: "m" },
       { type: "height", value: 3.5, unit: "m" },
     ]);
   });
 
   it("leaves restrictions undefined when no dimension prose is present", () => {
-    const feed = {
-      warning: [
-        {
-          identifier: "no-restriction",
-          title: "A4 | Köln - Aachen",
-          coordinate: { lat: 50.8, long: 6.5 },
-          description: ["Baustelle"],
-        },
-      ],
-    };
-    const [ev] = parseAutobahn(feed, AUTOBAHN_SOURCE, "warning");
-    expect(ev!.restrictions).toBeUndefined();
+    const result = restrictions("no-restriction", ["Baustelle"]);
+    expect(result).toBeUndefined();
   });
 });

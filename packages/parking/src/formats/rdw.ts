@@ -8,6 +8,7 @@ import {
 import type { ParkingSiteType } from "@openconditions/model-parking";
 import type { ParkingCatalogFeed } from "../feed-schema.js";
 import { type AreaInput, entryOf, lonLat, type SiteInput, siteDraft } from "../site.js";
+import { bareArray, text } from "./values.js";
 
 /** One row of SPECIFICATIES PARKEERGEBIED (`b3us-f26s`); every value is a string. */
 interface RdwSpecs {
@@ -41,9 +42,6 @@ const USAGES: Readonly<Record<string, { type: ParkingSiteType; usage?: string }>
 /** How the datasets write yes: `1` (live), `True` and `Ja` (older exports). */
 const YES = new Set(["1", "true", "ja", "j", "yes", "y"]);
 
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
-
 /** A count above zero. */
 function positive(value: unknown): number | undefined {
   const t = text(value);
@@ -74,13 +72,6 @@ const keyOf = (row: { areamanagerid?: string; areaid?: string }) => {
   const area = text(row.areaid);
   return manager === undefined || area === undefined ? undefined : `${manager}/${area}`;
 };
-
-/** A JSON array of Socrata rows. */
-function rows<T>(body: Buffer, role: string): T[] {
-  const doc = JSON.parse(body.toString("utf8")) as unknown;
-  if (!Array.isArray(doc)) throw new Error(`rdw: ${role} body is not an array`);
-  return doc as T[];
-}
 
 /**
  * An area's point, or why it has none: `no_geometry` without a coordinate
@@ -155,7 +146,7 @@ export function parseRdw(
   const out = emptyParseOutput();
   const specs = new Map<string, RdwSpecs>();
   for (const body of payloads["specs"] ?? []) {
-    for (const row of rows<RdwSpecs>(body, "specs")) {
+    for (const row of bareArray<RdwSpecs>(body, "rdw: specs")) {
       const key = isRow(row) ? keyOf(row) : undefined;
       if (key === undefined) recordSkipped(feed.id, "malformed");
       else if (!specs.has(key)) specs.set(key, row);
@@ -163,7 +154,7 @@ export function parseRdw(
   }
   const seen = new Set<string>();
   for (const body of payloads["areas"] ?? []) {
-    for (const area of rows<RdwArea>(body, "areas")) {
+    for (const area of bareArray<RdwArea>(body, "rdw: areas")) {
       const stationId = isRow(area) ? keyOf(area) : undefined;
       if (stationId === undefined) {
         recordSkipped(feed.id, "malformed");

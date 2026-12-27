@@ -1,42 +1,15 @@
-import { spawnSync } from "node:child_process";
-import {
-  __resetSkips,
-  drainSkipped,
-  type FeedPayloads,
-  type ParseOutput,
-  type RecordDraft,
-} from "@openconditions/ingest-framework";
+import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
+import { expectBoundedParse } from "./helpers/bounded-dist.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { chargingParser } from "./helpers/charging-parser.js";
+import { connectorsOf, evsesOf, siteFor } from "./helpers/components.js";
 
 const FETCHED = "2026-10-06T02:45:56Z";
 
-function parse(payloads: FeedPayloads): ParseOutput {
-  const out = chargingDomain.formats["nobil"]!.parse(
-    catalogFeed("no-nobil-charging"),
-    payloads,
-    parseContext(FETCHED),
-  );
-  expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
-  return out;
-}
+const parse = chargingParser("nobil", "no-nobil-charging", FETCHED);
 
-type Component = {
-  key: string;
-  parentKey?: string;
-  kind: string;
-  details: Record<string, unknown>;
-  externalIds?: { scheme: string; id: string }[];
-};
-const components = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) as Component[];
-const site = (out: ParseOutput, id: string) =>
-  out.features.find((f) => f["id"] === `oc:feature:no-nobil-charging:${id}`);
-const evsesOf = (draft: RecordDraft | undefined) =>
-  components(draft).filter((c) => c.kind === "evse");
-const connectorsOf = (draft: RecordDraft | undefined, evse: string) =>
-  components(draft).filter((c) => c.kind === "connector" && c.parentKey === evse);
+const site = siteFor("no-nobil-charging");
 
 const dump = () => parse({ main: [fixture("nobil.json")] });
 
@@ -305,13 +278,8 @@ describe("NOBIL searchable numeric fields", () => {
       ctx: parseContext(FETCHED),
       mode,
     });
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--max-old-space-size=96",
-        "--input-type=module",
-        "-e",
-        `
+    expectBoundedParse(
+      `
       import assert from "node:assert/strict";
       const { parseNobil } = await import(process.argv[1]);
       const { doc, feed, ctx, mode } = JSON.parse(process.argv[2]);
@@ -324,14 +292,7 @@ describe("NOBIL searchable numeric fields", () => {
       assert.equal(out.features.length, mode === "point" ? 0 : 1);
       console.log("decoded");
     `,
-        new URL("../../dist/index.js", import.meta.url).href,
-        data,
-      ],
-      { encoding: "utf8", timeout: 2000, maxBuffer: 4096 },
+      data,
     );
-    expect(result.stdout).toContain("control passed");
-    expect(result.error).toBeUndefined();
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout.trim()).toBe("control passed\ndecoded");
   });
 });

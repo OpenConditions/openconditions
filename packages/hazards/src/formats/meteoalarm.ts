@@ -1,6 +1,7 @@
 import type { FeedPayloads, ParseContext, ParseOutput } from "@openconditions/ingest-framework";
 import type { Geometry } from "geojson";
 import { capOutput } from "../cap/accounting.js";
+import { areaShapes } from "../cap/area-shapes.js";
 import type { DerivedShape, ShapeTable } from "../cap/situations.js";
 import type { CapAlert, CapArea } from "../cap/types.js";
 import type { HazardsCatalogFeed } from "../feed-schema.js";
@@ -106,28 +107,6 @@ export function readMeteoAlarm(body: Buffer): CapAlert[] {
   return decodeMeteoAlarm(body).alerts;
 }
 
-/** The raw shape of each EMMA region in MeteoAlarm's geocode file, by code. */
-function emmaRegions(bodies: readonly Buffer[]): Map<string, unknown> {
-  const regions = new Map<string, unknown>();
-  for (const body of bodies) {
-    try {
-      const root: unknown = JSON.parse(body.toString("utf8"));
-      const features = isRecord(root) ? root["features"] : undefined;
-      if (!Array.isArray(features)) continue;
-      for (const f of features) {
-        const properties = isRecord(f) ? f["properties"] : undefined;
-        const code = isRecord(properties) ? properties["code"] : undefined;
-        if (typeof code === "string" && !regions.has(code) && isRecord(f)) {
-          regions.set(code, f["geometry"]);
-        }
-      }
-    } catch {
-      // A geocode file that does not read leaves the areas with their codes.
-    }
-  }
-  return regions;
-}
-
 let aliases: Map<string, string[]> | undefined;
 
 /**
@@ -212,16 +191,10 @@ export function parseMeteoAlarm(
   }
   if (bodies.length > 0 && unreadablePayloads === bodies.length) throw firstError;
 
-  let regions: Map<string, unknown> | undefined;
-  const shapes = new Map<string, Geometry | null>();
-  const shapeOf = (code: string): Geometry | null => {
-    const known = shapes.get(code);
-    if (known !== undefined) return known;
-    regions ??= emmaRegions(payloads["geocodes"] ?? []);
-    const shape = derivedShape(regions.get(code), DERIVED_SHAPE_TOLERANCE_DEG);
-    shapes.set(code, shape);
-    return shape;
-  };
+  const { shapeOf } = areaShapes(payloads["geocodes"] ?? [], (properties) => {
+    const code = properties["code"];
+    return typeof code === "string" ? code : undefined;
+  });
   const geometryOf = (area: CapArea): DerivedShape | undefined => {
     // The hub writes the JSON, but an entry that is no name and string value is skipped, not a failed parse.
     const codes = (Array.isArray(area.geocode) ? area.geocode : []).flatMap((g: unknown) =>

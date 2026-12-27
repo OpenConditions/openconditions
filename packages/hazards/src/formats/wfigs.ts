@@ -12,8 +12,8 @@ import { arcgisFeatures } from "../arcgis.js";
 import type { HazardsCatalogFeed } from "../feed-schema.js";
 import { pointGeometry, polygonalGeometry } from "../geometry.js";
 import { freshness, isRecord, provenance, situationId, utcInstant } from "../records.js";
+import { ACRE_HA, finite, round2, text } from "./values.js";
 
-const ACRE_HA = 0.40468564224;
 const IRWIN = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/;
 const CAUSES: Readonly<Record<string, string>> = {
   Natural: "natural",
@@ -68,12 +68,6 @@ type Properties = Record<string, unknown>;
 const attr = (p: Properties | undefined, name: string): unknown =>
   p === undefined ? undefined : (p[`attr_${name}`] ?? p[name] ?? undefined);
 
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
-
-const finite = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isFinite(value) ? value : undefined;
-
 /** ArcGIS writes a date as milliseconds since the epoch. */
 function instant(value: unknown): string | undefined {
   const ms = finite(value);
@@ -116,8 +110,6 @@ interface Incident {
   incident?: Properties;
   point?: Geometry;
 }
-
-const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /** The category an incident belongs to: the incident layer's, else the perimeter's own. */
 function categoryOf(entry: Incident): string | undefined {

@@ -297,59 +297,48 @@ describe("useSubmitReport", () => {
     );
   });
 
-  it("ignores a late submit result after reset so a reopened dialog stays open", async () => {
+  function deferSubmit(recordId: string) {
+    const reply = Promise.withResolvers<Response>();
+    sdk.request.mockReturnValueOnce(reply.promise);
+    return () =>
+      act(async () => {
+        reply.resolve({
+          ok: true,
+          json: async () => ({
+            record: { class: "situation", id: recordId },
+            evidenceState: "self_reported",
+            routingEligible: false,
+          }),
+        } as Response);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+  }
+
+  it("ignores a late submit result after reset", async () => {
     await seedGrant("CACHED-GRANT", Date.now());
-    let resolveSubmit!: (value: Response) => void;
-    sdk.request.mockImplementation(
-      () =>
-        new Promise<Response>((resolve) => {
-          resolveSubmit = resolve;
-        }),
-    );
+    const finish = deferSubmit("r-late");
 
     const { result } = renderHookWithQuery(() => useSubmitReport());
-    let dialogOpen = true;
-    const onSuccess = vi.fn(() => {
-      dialogOpen = false;
-    });
+    const onSuccess = vi.fn();
 
     act(() => result.current.mutate(CLAIM, { onSuccess }));
     await waitFor(() => expect(sdk.request).toHaveBeenCalledWith("/reports", expect.anything()));
     expect(result.current.isPending).toBe(true);
 
-    // Cancel closes the dialog and resets the hook; the user then reopens it.
     act(() => result.current.reset());
     expect(result.current.isPending).toBe(false);
-    dialogOpen = true;
 
-    await act(async () => {
-      resolveSubmit({
-        ok: true,
-        json: async () => ({
-          record: { class: "situation", id: "r-late" },
-          evidenceState: "self_reported",
-          routingEligible: false,
-        }),
-      } as Response);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    await finish();
 
     expect(onSuccess).not.toHaveBeenCalled();
-    expect(dialogOpen).toBe(true);
     expect(result.current.isSuccess).toBe(false);
     expect(result.current.data).toBeUndefined();
   });
 
   it("ignores a late submit result after unmount", async () => {
     await seedGrant("CACHED-GRANT", Date.now());
-    let resolveSubmit!: (value: Response) => void;
-    sdk.request.mockImplementation(
-      () =>
-        new Promise<Response>((resolve) => {
-          resolveSubmit = resolve;
-        }),
-    );
+    const finish = deferSubmit("r-unmounted");
 
     const { result, unmount } = renderHookWithQuery(() => useSubmitReport());
     const onSuccess = vi.fn();
@@ -359,18 +348,7 @@ describe("useSubmitReport", () => {
 
     unmount();
 
-    await act(async () => {
-      resolveSubmit({
-        ok: true,
-        json: async () => ({
-          record: { class: "situation", id: "r-unmounted" },
-          evidenceState: "self_reported",
-          routingEligible: false,
-        }),
-      } as Response);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    await finish();
 
     expect(onSuccess).not.toHaveBeenCalled();
   });

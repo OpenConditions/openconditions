@@ -1,38 +1,14 @@
-import {
-  __resetSkips,
-  drainSkipped,
-  type FeedPayloads,
-  type ParseOutput,
-  type RecordDraft,
-} from "@openconditions/ingest-framework";
+import { __resetSkips, drainSkipped, type RecordDraft } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
-import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { fixture } from "./helpers/charging-feed.js";
+import { chargingParser } from "./helpers/charging-parser.js";
+import { components, evsesOf, siteFor } from "./helpers/components.js";
 
 const FETCHED = "2026-10-06T02:45:56Z";
 
-function parse(payloads: FeedPayloads): ParseOutput {
-  const out = chargingDomain.formats["afdc"]!.parse(
-    catalogFeed("us-afdc-charging"),
-    payloads,
-    parseContext(FETCHED),
-  );
-  expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
-  return out;
-}
+const parse = chargingParser("afdc", "us-afdc-charging", FETCHED);
 
-type Component = {
-  key: string;
-  parentKey?: string;
-  kind: string;
-  details: Record<string, unknown>;
-};
-const components = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) as Component[];
-const site = (out: ParseOutput, id: string) =>
-  out.features.find((f) => f["id"] === `oc:feature:us-afdc-charging:${id}`);
-const evsesOf = (draft: RecordDraft | undefined) =>
-  components(draft).filter((c) => c.kind === "evse");
+const site = siteFor("us-afdc-charging");
 const connectorsOf = (draft: RecordDraft | undefined) =>
   components(draft).filter((c) => c.kind === "connector");
 

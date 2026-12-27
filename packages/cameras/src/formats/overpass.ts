@@ -6,6 +6,7 @@ import {
   type ParseOutput,
   type RecordSkipReason,
   recordSkipped,
+  osmTag as tag,
 } from "@openconditions/ingest-framework";
 import { COMPASS_POINTS, type LocalizedText } from "@openconditions/model";
 import {
@@ -18,15 +19,10 @@ import {
   type ViewInput,
 } from "../camera.js";
 import type { CamerasCatalogFeed } from "../feed-schema.js";
-import { urlOf } from "../records.js";
+import { entryOf, urlOf } from "../records.js";
 
 /** OSM text is in whatever language the mapper wrote it. */
 const UNDETERMINED = "und";
-
-const tag = (tags: Record<string, string>, key: string): string | undefined => {
-  const value = tags[key]?.trim();
-  return value ? value : undefined;
-};
 
 /** The tags that hold a webcam's address, in the order they are read. */
 const WEBCAM_TAGS = ["contact:webcam", "webcam", "contact:webcam:1"];
@@ -172,12 +168,10 @@ export function parseOverpassCameras(
       const page = url === undefined || isImage ? website : url;
       const ele = ELEVATION.exec(tag(tags, "ele") ?? "");
       const mount = tag(tags, "camera:mount");
-      const mounting =
-        mount !== undefined && Object.hasOwn(MOUNTINGS, mount) ? MOUNTINGS[mount] : undefined;
+      const mounting = entryOf(MOUNTINGS, mount);
       if (mount !== undefined && mounting === undefined) unknown();
       const cameraType = tag(tags, "camera:type");
-      const ptz =
-        cameraType !== undefined && Object.hasOwn(PTZ, cameraType) ? PTZ[cameraType] : undefined;
+      const ptz = entryOf(PTZ, cameraType);
       if (cameraType !== undefined && ptz === undefined) unknown();
       const operator = tag(tags, "operator");
       const cameraId = `${element.type}/${element.id}`;

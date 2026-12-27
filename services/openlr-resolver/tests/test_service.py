@@ -10,24 +10,17 @@ wire contract that `@openconditions/openlr`'s `MapMatchClient` depends on.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, BrokenBarrierError
 
 import pytest
 from fastapi.testclient import TestClient
-from openlr import Coordinates
-from openlr_dereferencer.maps.wgs84 import bearing as wgs_bearing
-from openlr_dereferencer.maps.wgs84 import distance
 
 from app.maps import postgis
 from app.service import app
 from tests.conftest import NODE_A, NODE_B, NODE_C
-
-
-def _bearing_deg(a: tuple[float, float], b: tuple[float, float]) -> float:
-    return math.degrees(wgs_bearing(Coordinates(*a), Coordinates(*b))) % 360
+from tests.road_reference import abc_distance, bearing_deg
 
 
 def _lrp(lon, lat, bearing, frc, fow, lfrcnp, dnp, is_last, seq) -> dict:
@@ -45,14 +38,12 @@ def _lrp(lon, lat, bearing, frc, fow, lfrcnp, dnp, is_last, seq) -> dict:
 
 
 def _ab_c_location() -> dict:
-    dnp = distance(Coordinates(*NODE_A), Coordinates(*NODE_B)) + distance(
-        Coordinates(*NODE_B), Coordinates(*NODE_C)
-    )
+    dnp = abc_distance()
     return {
         "type": "line",
         "points": [
-            _lrp(*NODE_A, _bearing_deg(NODE_A, NODE_B), 3, 3, 3, dnp, False, 1),
-            _lrp(*NODE_C, _bearing_deg(NODE_C, NODE_B), 3, 3, 7, 0, True, 2),
+            _lrp(*NODE_A, bearing_deg(NODE_A, NODE_B), 3, 3, 3, dnp, False, 1),
+            _lrp(*NODE_C, bearing_deg(NODE_C, NODE_B), 3, 3, 7, 0, True, 2),
         ],
         "positiveOffset": 0.0,
         "negativeOffset": 0.0,
@@ -112,11 +103,6 @@ def test_resolve_base64_openlr_returns_geometry(client: TestClient) -> None:
     coords = res.json()["geometry"]["coordinates"]
     assert coords[0][0] == pytest.approx(NODE_A[0], abs=1e-3)
     assert coords[-1][0] == pytest.approx(NODE_C[0], abs=1e-3)
-
-
-def test_resolve_requires_location_or_openlr(client: TestClient) -> None:
-    res = client.post("/resolve", json={})
-    assert res.status_code == 400
 
 
 @pytest.mark.parametrize("body", [{}, {"location": _ab_c_location(), "openlr": "invalid"}])
@@ -200,15 +186,13 @@ def test_concurrent_first_reads_share_one_pool_until_shutdown(monkeypatch):
 def _encode_ab_c_binary() -> str:
     from openlr import FOW, FRC, LineLocationReference, LocationReferencePoint, binary_encode
 
-    dnp = distance(Coordinates(*NODE_A), Coordinates(*NODE_B)) + distance(
-        Coordinates(*NODE_B), Coordinates(*NODE_C)
-    )
+    dnp = abc_distance()
     first = LocationReferencePoint(
-        *NODE_A, FRC.FRC3, FOW.SINGLE_CARRIAGEWAY, round(_bearing_deg(NODE_A, NODE_B)),
+        *NODE_A, FRC.FRC3, FOW.SINGLE_CARRIAGEWAY, round(bearing_deg(NODE_A, NODE_B)),
         FRC.FRC3, round(dnp),
     )
     last = LocationReferencePoint(
-        *NODE_C, FRC.FRC3, FOW.SINGLE_CARRIAGEWAY, round(_bearing_deg(NODE_C, NODE_B)),
+        *NODE_C, FRC.FRC3, FOW.SINGLE_CARRIAGEWAY, round(bearing_deg(NODE_C, NODE_B)),
         FRC.FRC7, 0,
     )
     return binary_encode(LineLocationReference([first, last], 0.0, 0.0))

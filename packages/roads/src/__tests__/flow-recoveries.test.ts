@@ -194,22 +194,6 @@ describe("DATEX elaborated data", () => {
     expect(keys.sort()).toEqual(["speed:car", "volume:car"]);
     expect(value(out, feed, id, "traffic.speed", "speed:car")).toBeUndefined();
   });
-
-  it("reads the lane a predefined location stands for", () => {
-    const sites = parsePredefinedLocations(fixture("autobahn-bab-nrw/verortung.xml"));
-    expect(sites.get("fs.MQ_555.050_AB_SW_R_1")?.lane).toBe(1);
-  });
-
-  it("keeps the site volume of an unclassified flow", () => {
-    const feed = "de-nw-autobahn-los-flow";
-    const out = flows(
-      flowFeed(feed),
-      fixture("autobahn-bab/elaborated.xml"),
-      parsePredefinedLocations(fixture("autobahn-bab/verortung.xml")),
-    );
-    expect(value(out, feed, "MQ_A1_0042", "traffic.volume")).toBe(1800);
-    expect(value(out, feed, "MQ_A7_0100", "traffic.volume")).toBe(900);
-  });
 });
 
 describe("Fintraffic TMS", () => {

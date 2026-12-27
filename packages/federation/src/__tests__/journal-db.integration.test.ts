@@ -15,6 +15,7 @@ import {
 import { readOutbox } from "../outbox.js";
 import {
   incidentDraft,
+  journalSize,
   situationId,
   startDatabase,
   subscribe,
@@ -48,12 +49,6 @@ async function identity(): Promise<{
     SELECT database_oid::text AS database_oid, system_identifier::text AS system_identifier
       FROM conditions.federation_journal`;
   return row!;
-}
-
-async function journalSize(): Promise<number> {
-  const [row] = await sql<{ count: number }[]>`
-    SELECT count(*)::int AS count FROM conditions.federation_outbox`;
-  return row?.count ?? 0;
 }
 
 async function subscriptions() {
@@ -106,7 +101,7 @@ describe("ensureJournalEpoch", () => {
     expect(lines).toEqual([]);
     const after = await journal();
     expect(BigInt(after!.seen_xid)).toBeGreaterThan(BigInt(before!.seen_xid));
-    expect(await journalSize()).toBe(1);
+    expect(await journalSize(sql)).toBe(1);
     expect((await subscriptions())[0]!.cursor).toBe("5.1");
   });
 
@@ -120,7 +115,7 @@ describe("ensureJournalEpoch", () => {
     expect(started).toMatchObject({ started: true, reason: "transaction-ids-went-back" });
     expect(started.epoch).not.toBe(before!.epoch);
     expect(lines).toEqual([`journal epoch ${started.epoch} started: transaction-ids-went-back`]);
-    expect(await journalSize()).toBe(0);
+    expect(await journalSize(sql)).toBe(0);
     expect(await subscriptions()).toEqual([
       { id: "all", cursor: "0.0", revision: held!.revision + 1 },
     ]);
@@ -138,7 +133,7 @@ describe("ensureJournalEpoch", () => {
               ${sql.json({ sourceId: "some-source", polledAt: NOW })}, '900000000000'::xid8)`;
     const started = await ensureJournalEpoch(sql, { now: NOW });
     expect(started).toMatchObject({ started: true, reason: "transaction-ids-went-back" });
-    expect(await journalSize()).toBe(0);
+    expect(await journalSize(sql)).toBe(0);
     expect((await subscriptions())[0]!.cursor).toBe("0.0");
   });
 
@@ -248,7 +243,7 @@ describe("ensureJournalEpoch", () => {
     const started = await ensureJournalEpoch(sql, { now: NOW });
     expect(started).toMatchObject({ started: true, reason: "requested" });
     expect((await journal())?.epoch).toBe(started.epoch);
-    expect(await journalSize()).toBe(0);
+    expect(await journalSize(sql)).toBe(0);
     expect((await subscriptions())[0]!.cursor).toBe("0.0");
   });
 
@@ -264,7 +259,7 @@ describe("ensureJournalEpoch", () => {
     const started = await ensureJournalEpoch(sql, { now: NOW });
     expect(started).toMatchObject({ started: true, reason: "timeline-changed" });
     expect((await journal())!.timeline_id).toBe(timeline);
-    expect(await journalSize()).toBe(0);
+    expect(await journalSize(sql)).toBe(0);
   });
 
   it("stores the database's OID and the cluster's system identifier", async () => {
@@ -293,7 +288,7 @@ describe("ensureJournalEpoch", () => {
     expect(started).toMatchObject({ started: true, reason: "database-replaced" });
     expect(started.epoch).not.toBe(before!.epoch);
     expect(lines).toEqual([`journal epoch ${started.epoch} started: database-replaced`]);
-    expect(await journalSize()).toBe(0);
+    expect(await journalSize(sql)).toBe(0);
     expect((await subscriptions())[0]!.cursor).toBe("0.0");
     expect((await identity()).database_oid).toBe(String(Number(stored.database_oid) + 1));
   });
@@ -307,7 +302,7 @@ describe("ensureJournalEpoch", () => {
     });
     expect(started).toMatchObject({ started: true, reason: "database-replaced" });
     expect((await identity()).system_identifier).toBe("7000000000000000001");
-    expect(await journalSize()).toBe(0);
+    expect(await journalSize(sql)).toBe(0);
   });
 
   it("fills in an identity not stored yet without a new epoch, and keeps the epoch when it is unchanged", async () => {
@@ -328,7 +323,7 @@ describe("ensureJournalEpoch", () => {
     });
     expect(unread).toEqual({ epoch: before!.epoch, started: false });
     expect(await identity()).toEqual(stored);
-    expect(await journalSize()).toBe(1);
+    expect(await journalSize(sql)).toBe(1);
   });
 
   it("goes on without the timeline under a role that may not read it", async () => {

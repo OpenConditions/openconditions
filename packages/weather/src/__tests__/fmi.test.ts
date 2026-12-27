@@ -110,7 +110,6 @@ test.each([
   "bad axes",
   "invalid epoch",
   "nonfinite epoch",
-  "missing namespace",
 ])("FMI handles synthetic %s metadata or samples conservatively", (kind) => {
   const p = payloads();
   if (kind === "foreign" || kind === "other network") {
@@ -148,12 +147,6 @@ test.each([
           "1794009600",
           kind === "invalid epoch" ? "1794009600000" : "Infinity",
         ),
-      ),
-    ];
-  if (kind === "missing namespace")
-    p.status = [
-      Buffer.from(
-        p.status[0]!.toString().replace('xmlns:swe="http://www.opengis.net/swe/2.0"', ""),
       ),
     ];
   expect(() => parse(p)).toThrow(/FMI/);

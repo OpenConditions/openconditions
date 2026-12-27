@@ -22,19 +22,20 @@ const row = (properties: Record<string, unknown> = {}) => ({
     ...properties,
   },
 });
+const collection = (features: ReturnType<typeof row>[], name: string | undefined) =>
+  Buffer.from(
+    JSON.stringify({
+      type: "FeatureCollection",
+      ...(name === undefined ? {} : { crs: { properties: { name } } }),
+      features,
+    }),
+  );
+
 const parse = (rows = [row()], at = "2026-11-07T12:00:00Z") =>
   chargingDomain.formats["geofa"]!.parse(
     catalogFeed("dk-geofa-charging"),
     {
-      main: [
-        Buffer.from(
-          JSON.stringify({
-            type: "FeatureCollection",
-            crs: { properties: { name: "EPSG:4326" } },
-            features: rows,
-          }),
-        ),
-      ],
+      main: [collection(rows, "EPSG:4326")],
     },
     parseContext(at),
   );
@@ -141,15 +142,7 @@ test("strict snapshot still rejects duplicate facility identities", () => {
     chargingDomain.formats["geofa"]!.parse(
       feed,
       {
-        main: [
-          Buffer.from(
-            JSON.stringify({
-              type: "FeatureCollection",
-              crs: { properties: { name: "EPSG:4326" } },
-              features: [row(), row()],
-            }),
-          ),
-        ],
+        main: [collection([row(), row()], "EPSG:4326")],
       },
       parseContext("2026-11-09T06:00:00Z"),
     ),
@@ -228,15 +221,7 @@ test("reordering pages preserves canonical facility and component drafts", () =>
   const bodies = [
     row(),
     row({ objekt_id: "b", internationalt_id: "DK*SPA*E3", internationalt_id1: "DK*SPA*E4" }),
-  ].map((feature) =>
-    Buffer.from(
-      JSON.stringify({
-        type: "FeatureCollection",
-        crs: { properties: { name: "EPSG:4326" } },
-        features: [feature],
-      }),
-    ),
-  );
+  ].map((feature) => collection([feature], "EPSG:4326"));
   const one = chargingDomain.formats["geofa"]!.parse(
     feed,
     { main: bodies },
@@ -269,15 +254,7 @@ test("non-withdrawing GeoFA inventory expires at the earlier static TTL or Copen
   const out = chargingDomain.formats["geofa"]!.parse(
     feed,
     {
-      main: [
-        Buffer.from(
-          JSON.stringify({
-            type: "FeatureCollection",
-            crs: { properties: { name: "EPSG:4326" } },
-            features: [row({ gyldig_til: "2026-10-25" })],
-          }),
-        ),
-      ],
+      main: [collection([row({ gyldig_til: "2026-10-25" })], "EPSG:4326")],
     },
     parseContext(at),
   );
@@ -294,15 +271,7 @@ const parsePartial = (features: ReturnType<typeof row>[]) => {
   return chargingDomain.formats["geofa"]!.parse(
     feed,
     {
-      main: [
-        Buffer.from(
-          JSON.stringify({
-            type: "FeatureCollection",
-            crs: { properties: { name: "EPSG:4326" } },
-            features,
-          }),
-        ),
-      ],
+      main: [collection(features, "EPSG:4326")],
     },
     parseContext("2026-11-09T06:00:00Z"),
   );
@@ -356,15 +325,7 @@ test("all five captured duplicate facilities preserve agreeing payloads and both
 test("agreeing coordinates in different CRSs cannot coalesce a facility", () => {
   const feed = catalogFeed("dk-geofa-charging");
   feed.endpoints["main"]!.geofa = { nonWithdrawing: true };
-  const bodies = ["EPSG:4326", "EPSG:25832"].map((name) =>
-    Buffer.from(
-      JSON.stringify({
-        type: "FeatureCollection",
-        crs: { properties: { name } },
-        features: [row()],
-      }),
-    ),
-  );
+  const bodies = ["EPSG:4326", "EPSG:25832"].map((name) => collection([row()], name));
   expect(() =>
     chargingDomain.formats["geofa"]!.parse(
       feed,
@@ -387,13 +348,7 @@ test("CRS aliases share geographic axes but missing declaration needs byte-bound
   const feed = catalogFeed("dk-geofa-charging");
   const url = feed.endpoints["main"]!.url!;
   const bodies = ["urn:ogc:def:crs:OGC:1.3:CRS84", undefined].map((name) =>
-    Buffer.from(
-      JSON.stringify({
-        type: "FeatureCollection",
-        ...(name ? { crs: { properties: { name } } } : {}),
-        features: [row()],
-      }),
-    ),
+    collection([row()], name),
   );
   const ctx = parseContext("2026-11-09T06:00:00Z");
   expect(() => chargingDomain.formats["geofa"]!.parse(feed, { main: [bodies[1]!] }, ctx)).toThrow(
@@ -420,15 +375,7 @@ test("CRS aliases share geographic axes but missing declaration needs byte-bound
 test.each(["EPSG:3857", "EPSG:25832"])("request evidence cannot override declared %s", (name) => {
   const feed = catalogFeed("dk-geofa-charging");
   feed.endpoints["main"]!.geofa = { nonWithdrawing: true };
-  const bodies = ["urn:ogc:def:crs:OGC:1.3:CRS84", name].map((crs) =>
-    Buffer.from(
-      JSON.stringify({
-        type: "FeatureCollection",
-        crs: { properties: { name: crs } },
-        features: [row()],
-      }),
-    ),
-  );
+  const bodies = ["urn:ogc:def:crs:OGC:1.3:CRS84", name].map((crs) => collection([row()], crs));
   expect(() =>
     chargingDomain.formats["geofa"]!.parse(
       feed,
@@ -458,7 +405,7 @@ test.each([
   const feed = catalogFeed("dk-geofa-charging");
   const request = new URL(feed.endpoints["main"]!.url!);
   request.searchParams.set(key!, value!);
-  const body = Buffer.from(JSON.stringify({ type: "FeatureCollection", features: [row()] }));
+  const body = collection([row()], undefined);
   expect(() =>
     chargingDomain.formats["geofa"]!.parse(
       feed,
@@ -473,7 +420,7 @@ test.each([
 
 test("missing CRS evidence permits bounded pagination and rejects duplicate query semantics", () => {
   const feed = catalogFeed("dk-geofa-charging");
-  const body = Buffer.from(JSON.stringify({ type: "FeatureCollection", features: [row()] }));
+  const body = collection([row()], undefined);
   const parseRequest = (request: URL) =>
     chargingDomain.formats["geofa"]!.parse(
       feed,

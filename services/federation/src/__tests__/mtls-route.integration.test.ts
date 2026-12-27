@@ -2,7 +2,6 @@ import {
   generateInstanceKey,
   type InstanceKey,
   type MtlsContext,
-  signMessage,
   storePeerVersions,
 } from "@openconditions/federation";
 import { schemaVersions } from "@openconditions/model";
@@ -15,29 +14,19 @@ import type { FastifyRequest } from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "../server.js";
+import { routeActor } from "./actor-fixtures.js";
 import { pageOf, peerSituation, registry, situationId } from "./record-fixtures.js";
+import { signed } from "./signed-requests.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
 let mtlsPeer: InstanceKey;
 let plainPeer: InstanceKey;
 
-const BASE_URL = "https://conditions.example.org";
 const ARCHIVE_URL = "https://conditions.example.org/archive";
 const PINNED_FINGERPRINT = "AA:BB:CC:DD";
 
-const ACTOR_CONFIG = {
-  instanceId: "oc-test",
-  baseUrl: BASE_URL,
-  operator: "Test Operator",
-  jurisdiction: "NL",
-  coverage: { iso3166: ["NL"] },
-  license: "ODbL-1.0",
-  trustTier: 1,
-  capabilities: {
-    convergenceBound: 300,
-  },
-};
+const ACTOR_CONFIG = routeActor();
 
 let enabledEnv: Record<string, string>;
 
@@ -53,24 +42,6 @@ function mtlsContextFor(req: FastifyRequest): MtlsContext | undefined {
   if (header === "bad-fp") return { authorized: true, fingerprint: "99:99:99:99" };
   if (header === "unauthorized") return { authorized: false, fingerprint: PINNED_FINGERPRINT };
   return undefined;
-}
-
-async function signed(
-  key: InstanceKey,
-  method: string,
-  path: string,
-  bodyObj?: unknown,
-): Promise<{ headers: Record<string, string>; payload?: Buffer }> {
-  const body = bodyObj === undefined ? undefined : Buffer.from(JSON.stringify(bodyObj));
-  const s = await signMessage({
-    method,
-    url: `${BASE_URL}${path}`,
-    headers: body ? { "content-type": "application/json" } : {},
-    ...(body ? { body } : {}),
-    keyId: key.keyId,
-    privateKey: key.privateKey,
-  });
-  return { headers: s.headers, ...(body ? { payload: body } : {}) };
 }
 
 beforeAll(async () => {
@@ -112,81 +83,35 @@ afterAll(async () => {
   await db?.close();
 }, 30_000);
 
+const rejectedCertificates = [
+  { cert: undefined, reason: "mtls-required", local: "m1", txid: "100" },
+  { cert: "unauthorized", reason: "mtls-required", local: "m2", txid: "110" },
+  { cert: "bad-fp", reason: "mtls-fingerprint-mismatch", local: "m3", txid: "120" },
+];
+
 describe("POST /peer/inbox — the optional mTLS gate under RFC 9421 signing", () => {
-  it("rejects a validly-signed mtlsRequired peer that presents NO client cert (mtls-required)", async () => {
-    const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
-    try {
-      const page = pageOf([
-        {
-          seq: 1,
-          txid: "100",
-          record: peerSituation("peer-mtls", "m1"),
-        },
-      ]);
-      const req = await signed(mtlsPeer, "POST", "/peer/inbox", page);
-      const res = await app.inject({
-        method: "POST",
-        url: "/peer/inbox",
-        headers: req.headers,
-        payload: req.payload,
-      });
-      expect(res.statusCode).toBe(403);
-      expect(res.headers["federation-reason"]).toBe("mtls-required");
-      expect(await countRows("m1")).toBe(0);
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
-  it("rejects a validly-signed mtlsRequired peer whose cert the TLS layer did not authorize", async () => {
-    const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
-    try {
-      const page = pageOf([
-        {
-          seq: 1,
-          txid: "110",
-          record: peerSituation("peer-mtls", "m2"),
-        },
-      ]);
-      const req = await signed(mtlsPeer, "POST", "/peer/inbox", page);
-      const res = await app.inject({
-        method: "POST",
-        url: "/peer/inbox",
-        headers: { ...req.headers, "x-test-cert": "unauthorized" },
-        payload: req.payload,
-      });
-      expect(res.statusCode).toBe(403);
-      expect(res.headers["federation-reason"]).toBe("mtls-required");
-      expect(await countRows("m2")).toBe(0);
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
-  it("rejects a validly-signed mtlsRequired peer whose authorized cert is not the pinned fingerprint", async () => {
-    const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
-    try {
-      const page = pageOf([
-        {
-          seq: 1,
-          txid: "120",
-          record: peerSituation("peer-mtls", "m3"),
-        },
-      ]);
-      const req = await signed(mtlsPeer, "POST", "/peer/inbox", page);
-      const res = await app.inject({
-        method: "POST",
-        url: "/peer/inbox",
-        headers: { ...req.headers, "x-test-cert": "bad-fp" },
-        payload: req.payload,
-      });
-      expect(res.statusCode).toBe(403);
-      expect(res.headers["federation-reason"]).toBe("mtls-fingerprint-mismatch");
-      expect(await countRows("m3")).toBe(0);
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
+  it.each(rejectedCertificates)(
+    "rejects a signed page with client certificate $cert ($reason)",
+    async ({ cert, reason, local, txid }) => {
+      const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
+      try {
+        const page = pageOf([{ seq: 1, txid, record: peerSituation("peer-mtls", local) }]);
+        const req = await signed(mtlsPeer, "POST", "/peer/inbox", page);
+        const res = await app.inject({
+          method: "POST",
+          url: "/peer/inbox",
+          headers: cert === undefined ? req.headers : { ...req.headers, "x-test-cert": cert },
+          payload: req.payload,
+        });
+        expect(res.statusCode).toBe(403);
+        expect(res.headers["federation-reason"]).toBe(reason);
+        expect(await countRows(local)).toBe(0);
+      } finally {
+        await app.close();
+      }
+    },
+    30_000,
+  );
 
   it("accepts a validly-signed mtlsRequired peer presenting an authorized, pinned cert", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
@@ -265,14 +190,14 @@ describe("POST /peer/inbox — the optional mTLS gate under RFC 9421 signing", (
   }, 30_000);
 });
 
-describe("GET /peer/backfill — the mTLS gate is threaded uniformly (proxy-aware resolver)", () => {
+describe.each(["/peer/backfill", "/peer/outbox"])("GET %s — proxy-aware mTLS", (path) => {
   it("accepts a validly-signed mtlsRequired peer presenting an authorized, pinned cert", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
     try {
-      const req = await signed(mtlsPeer, "GET", "/peer/backfill");
+      const req = await signed(mtlsPeer, "GET", path);
       const res = await app.inject({
         method: "GET",
-        url: "/peer/backfill",
+        url: path,
         headers: { ...req.headers, "x-test-cert": "authorized" },
       });
       expect(res.statusCode).toBe(200);
@@ -281,55 +206,32 @@ describe("GET /peer/backfill — the mTLS gate is threaded uniformly (proxy-awar
     }
   }, 30_000);
 
-  it("rejects the same peer presenting NO client cert (fail-closed still runs)", async () => {
-    const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
-    try {
-      const req = await signed(mtlsPeer, "GET", "/peer/backfill");
-      const res = await app.inject({ method: "GET", url: "/peer/backfill", headers: req.headers });
-      expect(res.statusCode).toBe(403);
-      expect(res.headers["federation-reason"]).toBe("mtls-required");
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
-  it("rejects an unauthorized (unverified) cert (fail-closed still runs)", async () => {
-    const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
-    try {
-      const req = await signed(mtlsPeer, "GET", "/peer/backfill");
-      const res = await app.inject({
-        method: "GET",
-        url: "/peer/backfill",
-        headers: { ...req.headers, "x-test-cert": "unauthorized" },
-      });
-      expect(res.statusCode).toBe(403);
-      expect(res.headers["federation-reason"]).toBe("mtls-required");
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
-  it("rejects an authorized cert whose fingerprint is not pinned (mtls-fingerprint-mismatch)", async () => {
-    const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
-    try {
-      const req = await signed(mtlsPeer, "GET", "/peer/backfill");
-      const res = await app.inject({
-        method: "GET",
-        url: "/peer/backfill",
-        headers: { ...req.headers, "x-test-cert": "bad-fp" },
-      });
-      expect(res.statusCode).toBe(403);
-      expect(res.headers["federation-reason"]).toBe("mtls-fingerprint-mismatch");
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
+  it.each(rejectedCertificates)(
+    "rejects a signed request with client certificate $cert ($reason)",
+    async ({ cert, reason }) => {
+      const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
+      try {
+        const req = await signed(mtlsPeer, "GET", path);
+        const res = await app.inject({
+          method: "GET",
+          url: path,
+          ...req,
+          headers: cert === undefined ? req.headers : { ...req.headers, "x-test-cert": cert },
+        });
+        expect(res.statusCode).toBe(403);
+        expect(res.headers["federation-reason"]).toBe(reason);
+      } finally {
+        await app.close();
+      }
+    },
+    30_000,
+  );
 
   it("leaves a non-mTLS peer unaffected: a valid signature alone passes", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
     try {
-      const req = await signed(plainPeer, "GET", "/peer/backfill");
-      const res = await app.inject({ method: "GET", url: "/peer/backfill", headers: req.headers });
+      const req = await signed(plainPeer, "GET", path);
+      const res = await app.inject({ method: "GET", url: path, headers: req.headers });
       expect(res.statusCode).toBe(200);
     } finally {
       await app.close();
@@ -340,10 +242,10 @@ describe("GET /peer/backfill — the mTLS gate is threaded uniformly (proxy-awar
     const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
     try {
       // Sign for the bare path but request a different query → signature mismatch.
-      const req = await signed(mtlsPeer, "GET", "/peer/backfill");
+      const req = await signed(mtlsPeer, "GET", path);
       const res = await app.inject({
         method: "GET",
-        url: "/peer/backfill?limit=5",
+        url: `${path}?limit=5`,
         headers: { ...req.headers, "x-test-cert": "authorized" },
       });
       expect(res.statusCode).toBe(401);
@@ -375,56 +277,26 @@ describe("POST /peer/subscriptions — the mTLS gate is threaded uniformly (prox
     }
   }, 30_000);
 
-  it("rejects the same peer presenting NO client cert (fail-closed still runs)", async () => {
-    const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
-    try {
-      const req = await signed(mtlsPeer, "POST", "/peer/subscriptions", { deliveryMode: "pull" });
-      const res = await app.inject({
-        method: "POST",
-        url: "/peer/subscriptions",
-        headers: req.headers,
-        payload: req.payload,
-      });
-      expect(res.statusCode).toBe(403);
-      expect(res.headers["federation-reason"]).toBe("mtls-required");
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
-  it("rejects an unauthorized (unverified) cert (fail-closed still runs)", async () => {
-    const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
-    try {
-      const req = await signed(mtlsPeer, "POST", "/peer/subscriptions", { deliveryMode: "pull" });
-      const res = await app.inject({
-        method: "POST",
-        url: "/peer/subscriptions",
-        headers: { ...req.headers, "x-test-cert": "unauthorized" },
-        payload: req.payload,
-      });
-      expect(res.statusCode).toBe(403);
-      expect(res.headers["federation-reason"]).toBe("mtls-required");
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
-  it("rejects an authorized cert whose fingerprint is not pinned (mtls-fingerprint-mismatch)", async () => {
-    const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
-    try {
-      const req = await signed(mtlsPeer, "POST", "/peer/subscriptions", { deliveryMode: "pull" });
-      const res = await app.inject({
-        method: "POST",
-        url: "/peer/subscriptions",
-        headers: { ...req.headers, "x-test-cert": "bad-fp" },
-        payload: req.payload,
-      });
-      expect(res.statusCode).toBe(403);
-      expect(res.headers["federation-reason"]).toBe("mtls-fingerprint-mismatch");
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
+  it.each(rejectedCertificates)(
+    "rejects a signed request with client certificate $cert ($reason)",
+    async ({ cert, reason }) => {
+      const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
+      try {
+        const req = await signed(mtlsPeer, "POST", "/peer/subscriptions", { deliveryMode: "pull" });
+        const res = await app.inject({
+          method: "POST",
+          url: "/peer/subscriptions",
+          ...req,
+          headers: cert === undefined ? req.headers : { ...req.headers, "x-test-cert": cert },
+        });
+        expect(res.statusCode).toBe(403);
+        expect(res.headers["federation-reason"]).toBe(reason);
+      } finally {
+        await app.close();
+      }
+    },
+    30_000,
+  );
 
   it("leaves a non-mTLS peer unaffected: a valid signature alone passes", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
@@ -461,95 +333,6 @@ describe("POST /peer/subscriptions — the mTLS gate is threaded uniformly (prox
   }, 30_000);
 });
 
-describe("GET /peer/outbox — the optionalPeer mTLS gate is threaded (proxy-aware resolver)", () => {
-  it("accepts a validly-signed mtlsRequired peer presenting an authorized, pinned cert", async () => {
-    const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
-    try {
-      const req = await signed(mtlsPeer, "GET", "/peer/outbox");
-      const res = await app.inject({
-        method: "GET",
-        url: "/peer/outbox",
-        headers: { ...req.headers, "x-test-cert": "authorized" },
-      });
-      expect(res.statusCode).toBe(200);
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
-  it("rejects the same peer presenting NO client cert (fail-closed still runs)", async () => {
-    const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
-    try {
-      const req = await signed(mtlsPeer, "GET", "/peer/outbox");
-      const res = await app.inject({ method: "GET", url: "/peer/outbox", headers: req.headers });
-      expect(res.statusCode).toBe(403);
-      expect(res.headers["federation-reason"]).toBe("mtls-required");
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
-  it("rejects an unauthorized (unverified) cert (fail-closed still runs)", async () => {
-    const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
-    try {
-      const req = await signed(mtlsPeer, "GET", "/peer/outbox");
-      const res = await app.inject({
-        method: "GET",
-        url: "/peer/outbox",
-        headers: { ...req.headers, "x-test-cert": "unauthorized" },
-      });
-      expect(res.statusCode).toBe(403);
-      expect(res.headers["federation-reason"]).toBe("mtls-required");
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
-  it("rejects an authorized cert whose fingerprint is not pinned (mtls-fingerprint-mismatch)", async () => {
-    const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
-    try {
-      const req = await signed(mtlsPeer, "GET", "/peer/outbox");
-      const res = await app.inject({
-        method: "GET",
-        url: "/peer/outbox",
-        headers: { ...req.headers, "x-test-cert": "bad-fp" },
-      });
-      expect(res.statusCode).toBe(403);
-      expect(res.headers["federation-reason"]).toBe("mtls-fingerprint-mismatch");
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
-  it("leaves a non-mTLS peer unaffected: a valid signature alone passes", async () => {
-    const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
-    try {
-      const req = await signed(plainPeer, "GET", "/peer/outbox");
-      const res = await app.inject({ method: "GET", url: "/peer/outbox", headers: req.headers });
-      expect(res.statusCode).toBe(200);
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
-  it("keeps RFC 9421 signing FIRST: a valid cert but a bad signature is still 401", async () => {
-    const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
-    try {
-      // Sign for the bare path but request a different query → signature mismatch.
-      const req = await signed(mtlsPeer, "GET", "/peer/outbox");
-      const res = await app.inject({
-        method: "GET",
-        url: "/peer/outbox?limit=5",
-        headers: { ...req.headers, "x-test-cert": "authorized" },
-      });
-      expect(res.statusCode).toBe(401);
-      expect(res.headers["federation-reason"]).not.toMatch(/^mtls-/);
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-});
-
 describe("POST /peer/inbox — mTLS a TLS-terminating proxy verified", () => {
   const env = () => ({
     ...enabledEnv,
@@ -577,7 +360,7 @@ describe("POST /peer/inbox — mTLS a TLS-terminating proxy verified", () => {
     expect(res.json().accepted).toBe(1);
     expect(
       await sql`
-      SELECT instance_id FROM conditions.situation WHERE id = ${situationId("proxy-pinned")}`,
+        SELECT instance_id FROM conditions.situation WHERE id = ${situationId("proxy-pinned")}`,
     ).toEqual([{ instance_id: "peer-mtls" }]);
   }, 30_000);
 
@@ -650,6 +433,6 @@ describe("POST /peer/inbox — mTLS a TLS-terminating proxy verified", () => {
 async function countRows(local: string): Promise<number> {
   const rows = await sql<{ n: string }[]>`
     SELECT count(*)::text AS n FROM conditions.situation
-    WHERE id = ${`oc:situation:nl-ndw-events:${local}`}`;
+    WHERE id = ${situationId(local)}`;
   return Number(rows[0]!.n);
 }

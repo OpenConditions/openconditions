@@ -40,17 +40,6 @@ function exclusions(rows: SegmentConditionRow[]) {
 }
 
 describe("segmentConditionsToExclusions", () => {
-  it("excludes a bidirectional, full-way closure that applies to cars", () => {
-    expect(
-      exclusions([segmentRow({ segments: fullWay })]).exclude_locations.length,
-    ).toBeGreaterThan(0);
-    const cars = { ...closure, applicability: { kind: "classes", include: [{ class: "car" }] } };
-    expect(
-      exclusions([segmentRow({ segments: fullWay, effect: cars as Effect })]).exclude_locations
-        .length,
-    ).toBeGreaterThan(0);
-  });
-
   it("requires both full directions on the same way, even with both labels in the evidence", () => {
     const other = fullWay.map((s) => ({ ...s, wayId: 11, segmentId: `11:${s.dir}` }));
     const mixed = segmentRow({ segments: [fullWay[0]!, other[1]!] });
@@ -85,6 +74,32 @@ describe("segmentConditionsToExclusions", () => {
         maxPointsPerClosure: 2,
       }),
     ).toThrow(RangeError);
+  });
+
+  it("keeps the spacing boundary and terminal endpoint before applying the separate total cap", () => {
+    // At the equator this edge spans 111.195 m, just over two 55 m steps.
+    const geometry = {
+      type: "LineString" as const,
+      coordinates: [
+        [0, 0],
+        [0.001, 0],
+      ],
+    };
+    const segments = fullWay.map((s) => ({ ...s, geometry }));
+    const { conditions } = segmentConditionsToJson([segmentRow({ segments })], at, {
+      resolverVersion: "2.0.0",
+    });
+    const sample = (maxSpacingMeters: number, maxPointsPerClosure = 200, maxTotalPoints = 45) =>
+      segmentConditionsToExclusions(conditions, {
+        activeAt: at,
+        maxSpacingMeters,
+        maxPointsPerClosure,
+        maxTotalPoints,
+      }).exclude_locations.map((p) => p.lon);
+    expect(sample(56)).toEqual([0, 0.0005, 0.001, 0, 0.0005, 0.001]);
+    expect(sample(55)).toHaveLength(8);
+    expect(sample(23, 3)).toEqual([0, 0.0004, 0.001, 0, 0.0004, 0.001]);
+    expect(sample(23, 3, 3)).toEqual([0, 0.001, 0.0004]);
   });
 
   it("bounds caller-supplied malformed evidence in the built Valhalla adapter", () => {

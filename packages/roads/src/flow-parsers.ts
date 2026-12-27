@@ -16,30 +16,8 @@ import { parseHkRawFlow } from "./hk.js";
 import { parseDatexMeasuredData } from "./measuredData.js";
 import { parseMivFlow } from "./miv.js";
 
-/** Every flow format; the wire formats `FLOW_PARSERS` reads. */
-export const FLOW_FORMAT_CODES = [
-  "digitraffic-traffic-measurement",
-  "datex2-measured",
-  "datex2-elaborated",
-  "fintraffic-tms",
-  "webtris",
-  "nyc-dot",
-  "ohgo",
-  "trafikverket-flow",
-  "bonn",
-  "informo",
-  "lta-speedbands",
-  "miv",
-  "fdt",
-  "hk-td",
-  "geojson-flow",
-  "bcn-trams",
-] as const;
-
-export type FlowFormatCode = (typeof FLOW_FORMAT_CODES)[number];
-
 /** The flow parser of every flow format. */
-const FLOW_PARSERS: Record<FlowFormatCode, FlowParser> = {
+const FLOW_PARSERS = {
   "digitraffic-traffic-measurement": parseDigitrafficFlow,
   "datex2-measured": parseDatexMeasuredData,
   "datex2-elaborated": parseElaboratedFlow,
@@ -56,7 +34,14 @@ const FLOW_PARSERS: Record<FlowFormatCode, FlowParser> = {
   "hk-td": parseHkRawFlow,
   "geojson-flow": parseGeojsonFlow,
   "bcn-trams": parseBcnTramsFlow,
-};
+} satisfies Record<string, FlowParser>;
+
+export type FlowFormatCode = keyof typeof FLOW_PARSERS;
+
+/** Every flow format in parser registration order. */
+export const FLOW_FORMAT_CODES: readonly FlowFormatCode[] = Object.keys(
+  FLOW_PARSERS,
+) as FlowFormatCode[];
 
 /** The flow parser of a format; throws when no flow parser reads it. */
 export function flowParserOf(format: string): FlowParser {

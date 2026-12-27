@@ -1,14 +1,9 @@
 import { coreLog } from "@openconditions/core";
-import {
-  getXmlChild,
-  getXmlChildren,
-  isXmlObject,
-  parseXmlDocument,
-  xmlText,
-} from "@openconditions/datex2";
+import { getXmlChild, getXmlChildren, xmlText } from "@openconditions/datex2";
 import { recordSkipped } from "@openconditions/ingest-framework";
 import type { FlowContext, FlowSite, FlowSites } from "./flow-output.js";
 import { type FlowParse, type FlowReading, plausibleSpeed } from "./flow-reading.js";
+import { readFlowXml } from "./flow-xml.js";
 import type { SourceDescriptor } from "./types.js";
 
 /** Parse a MIV number, which uses a comma decimal separator (no thousands sep). */
@@ -42,17 +37,11 @@ const MIV_PERIOD_SEC = 60;
  */
 export function parseMivConfig(input: string | Buffer): FlowSites {
   const map = new Map<string, FlowSite>();
-  let doc: ReturnType<typeof parseXmlDocument>;
-  try {
-    doc = parseXmlDocument(input, {
-      removeNSPrefix: true,
-      ignoreAttributes: false,
-      isArray: (n) => n === "meetpunt",
-    });
-  } catch {
-    return map;
-  }
-  const root = isXmlObject(doc) ? (getXmlChild(doc, "mivconfig") ?? doc) : null;
+  const root = readFlowXml(input, {
+    wrapper: "mivconfig",
+    record: "meetpunt",
+    ignoreAttributes: false,
+  });
   if (!root) return map;
 
   for (const mp of getXmlChildren(root, "meetpunt")) {
@@ -93,19 +82,12 @@ export function parseMivFlow(
   sites: FlowSites | undefined,
   _ctx: FlowContext,
 ): FlowParse {
-  let doc: ReturnType<typeof parseXmlDocument>;
-  try {
-    doc = parseXmlDocument(input, {
-      removeNSPrefix: true,
-      ignoreAttributes: false,
-      isArray: (n) => n === "meetpunt" || n === "meetdata",
-    });
-  } catch {
-    return { readings: [], failed: true };
-  }
-  const wrapped = doc["miv"];
-  if (wrapped === "") return { readings: [] };
-  const root = isXmlObject(wrapped) ? wrapped : Object.hasOwn(doc, "meetpunt") ? doc : undefined;
+  const root = readFlowXml(input, {
+    wrapper: "miv",
+    record: "meetpunt",
+    nestedArrays: ["meetdata"],
+    ignoreAttributes: false,
+  });
   if (!root) return { readings: [], failed: true };
 
   const readings: FlowReading[] = [];

@@ -4,7 +4,7 @@
  * Düsseldorf, published by the Autobahn feed.
  */
 import { productionRegistry } from "@openconditions/model-registry";
-import { type WriteSummary, writeSnapshot } from "@openconditions/storage";
+import { sweepRecords, type WriteSummary, writeSnapshot } from "@openconditions/storage";
 import type postgres from "postgres";
 
 type Rec = Record<string, unknown>;
@@ -131,4 +131,32 @@ export async function writeSituations(
     throw new Error(`rejected drafts: ${JSON.stringify(summary.rejected)}`);
   }
   return summary;
+}
+
+/** Copy a validated stored record to exercise large reads without thousands of ingest writes. */
+export async function seedBulkSituations(sql: postgres.Sql, count: number, over: Rec = {}) {
+  await writeSituations(sql, "de-autobahn-events", [situationDraft("seed", over)]);
+  await sql`
+    WITH copies AS MATERIALIZED (
+    SELECT jsonb_populate_record(NULL::conditions.situation, to_jsonb(s) ||
+      jsonb_build_object('id', n.id, 'canonical_id', n.id, 'source_record_id', n.local,
+        'record', jsonb_set(jsonb_set(s.record, '{id}', to_jsonb(n.id)),
+          '{provenance,recordId}', to_jsonb(n.local)))) AS row
+    FROM conditions.situation s
+    CROSS JOIN (SELECT 'item-' || lpad(i::text, 5, '0') AS local,
+      'oc:situation:de-autobahn-events:item-' || lpad(i::text, 5, '0') AS id
+      FROM generate_series(1, ${count}) i) n
+    WHERE s.id = 'oc:situation:de-autobahn-events:seed')
+    INSERT INTO conditions.situation SELECT (row).* FROM copies`;
+  await sql`DELETE FROM conditions.situation WHERE id = 'oc:situation:de-autobahn-events:seed'`;
+}
+
+export function sweepSituations(sql: postgres.Sql) {
+  return sweepRecords(sql, {
+    registry,
+    instanceId: "test.local",
+    now: new Date().toISOString(),
+    maxAgeSec: 3600,
+    historyDays: 7,
+  });
 }

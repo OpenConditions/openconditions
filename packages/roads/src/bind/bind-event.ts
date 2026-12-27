@@ -172,7 +172,7 @@ function candidatesFor(
 ): Candidate[] {
   const out: Candidate[] = [];
   for (const s of grid.near(p)) {
-    if (s.coords.length === 0 || !grid.mayReach(p, s)) continue;
+    if (!grid.mayReach(p, s)) continue;
     const pr = projectOntoPolyline(p, s.coords);
     if (pr.offsetM > maxOffsetM) continue;
     const delta = bearing == null ? null : bearingDelta(bearing, pr.bearing);

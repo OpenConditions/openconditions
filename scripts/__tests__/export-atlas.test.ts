@@ -1,21 +1,16 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type IngestDomain, loadCatalog, readCatalogDir } from "@openconditions/ingest-framework";
 import { autobahnIndexResolver } from "@openconditions/roads";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { INGEST_DOMAINS, loadIngestCatalog } from "../../services/ingest/src/domains.js";
 import { buildAtlas, resolverParent } from "../export-atlas.js";
 import { FEEDS_DIR, REPO_ROOT } from "../lib/catalog-paths.js";
+import { testDirectory } from "./test-directory.js";
 
 const roads = INGEST_DOMAINS.find((d) => d.id === "roads") as IngestDomain;
 const repo = readCatalogDir(FEEDS_DIR, INGEST_DOMAINS);
 const vendored = new Map(roads.resolvers.map((r) => [r.id, r.snapshot]));
-
-const dirs: string[] = [];
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
 
 const ids = (feeds: readonly { id: string }[]) => feeds.map((f) => f.id).sort();
 
@@ -31,8 +26,7 @@ describe("buildAtlas", () => {
     // Over the baked catalogue, as an instance pulls it: a remote layer may
     // update a credentialed feed in place but never introduce one, so every
     // shared-credential feed it carries must match a baked feed.
-    const dir = mkdtempSync(join(tmpdir(), "oc-atlas-"));
-    dirs.push(dir);
+    const dir = testDirectory("oc-atlas-");
     const snapshotPath = join(dir, "remote.json");
     const fromAtlas = await loadCatalog(
       INGEST_DOMAINS,

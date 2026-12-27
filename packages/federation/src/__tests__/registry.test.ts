@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { stringify } from "yaml";
 import type { ActorDocument } from "../actor.js";
-import { multibaseFromRawEd25519 } from "../multibase.js";
 import { loadPeers, type PeerRecord, verifyActorAgainstPin } from "../peers.js";
 import {
   parseRegistryEntry,
@@ -9,12 +8,7 @@ import {
   registryEntryFileName,
   registryToPeerRecords,
 } from "../registry.js";
-
-function randomMultibase(): string {
-  const raw = new Uint8Array(32);
-  globalThis.crypto.getRandomValues(raw);
-  return multibaseFromRawEd25519(raw);
-}
+import { randomMultibase } from "./multibase-fixture.js";
 
 function sampleEntryObject(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {

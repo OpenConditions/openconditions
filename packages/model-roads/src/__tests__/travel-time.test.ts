@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { feature, m, observation, ok, registry } from "./network-drafts.js";
+import { expectValid, feature, m, observation, registry } from "./network-drafts.js";
 
 describe("travel times", () => {
   const route = feature("travel_time_route", "100357", {
@@ -10,10 +10,10 @@ describe("travel times", () => {
   });
 
   it("observes a journey time in seconds on its route", () => {
-    expect(ok(route)).toBe(true);
-    expect(
-      ok(observation(route, "traffic.travel_time", { type: "quantity", value: 142, unit: "s" })),
-    ).toBe(true);
+    expectValid(route);
+    expectValid(
+      observation(route, "traffic.travel_time", { type: "quantity", value: 142, unit: "s" }),
+    );
     expect(
       registry.validateDraft(
         observation(route, "traffic.travel_time", { type: "quantity", value: 2.4, unit: "min" }),
@@ -22,15 +22,13 @@ describe("travel times", () => {
   });
 
   it("observes the level of service a publisher states per route", () => {
-    expect(
-      ok(
-        observation(route, "traffic.los", {
-          type: "category",
-          value: "free_flow",
-          vocabulary: "los",
-        }),
-      ),
-    ).toBe(true);
+    expectValid(
+      observation(route, "traffic.los", {
+        type: "category",
+        value: "free_flow",
+        vocabulary: "los",
+      }),
+    );
   });
 
   it("reads DATEX travel times and their trend", () => {

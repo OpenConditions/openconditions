@@ -206,10 +206,8 @@ export function evaluateEvidence(
   ) {
     throw new TypeError("evaluateEvidence: reporterLowerBound must be finite and within [0, 1]");
   }
-  if (!Number.isFinite(policy.reliabilityWeight)) {
-    throw new TypeError("evaluateEvidence: policy.reliabilityWeight must be finite");
-  }
   for (const field of [
+    "reliabilityWeight",
     "peerConfidenceCap",
     "confirmDecay",
     "negateAsymmetry",
@@ -269,23 +267,13 @@ export function evaluateEvidence(
     seenIds.add(entry.id);
   }
 
-  const reports = admissible.filter(({ entry }) => entry.kind === "report");
-  const firstReport = reports[0];
+  const firstReport = admissible.find(({ entry }) => entry.kind === "report");
   if (firstReport === undefined) {
     throw new TypeError("evaluateEvidence: ledger has no admissible report entry");
   }
   const originatingKey = firstReport.entry.reporterKey;
 
   const confirmerKeys = new Set<string>();
-  for (const item of admissible) {
-    const { entry } = item;
-    const isPeerPositive =
-      entry.kind === "confirm" || (entry.kind === "report" && item !== firstReport);
-    if (isPeerPositive && entry.reporterKey !== undefined && entry.reporterKey !== originatingKey) {
-      confirmerKeys.add(entry.reporterKey);
-    }
-  }
-
   const negatorKeys = new Set<string>();
   let lastPeerNegate: SortedEntry | undefined;
   let retraction: SortedEntry | undefined;
@@ -296,6 +284,9 @@ export function evaluateEvidence(
     const { entry } = item;
     if (entry.kind === "report" || entry.kind === "confirm") {
       lastPositiveAtMs = Math.max(lastPositiveAtMs, item.atMs);
+      if (entry.reporterKey !== undefined && entry.reporterKey !== originatingKey) {
+        confirmerKeys.add(entry.reporterKey);
+      }
     } else if (entry.kind === "external" && entry.external !== undefined) {
       lastExternal = item;
     } else if (entry.kind === "cancel" || entry.kind === "negate") {
@@ -334,16 +325,11 @@ export function evaluateEvidence(
   ) {
     state = "negated";
     expiresAtMs = lastPeerNegate.atMs;
-  } else if (1 + confirmerKeys.size >= policy.corroborationMinDistinctKeys) {
-    state = "corroborated";
-    expiresAtMs = shrinkExpiryForNegations(
-      decayExpiryMs,
-      lastPeerNegate?.atMs ?? decayExpiryMs,
-      negatorKeys.size,
-      policy.negateShrinkFactor,
-    );
   } else {
-    state = "self_reported";
+    state =
+      1 + confirmerKeys.size >= policy.corroborationMinDistinctKeys
+        ? "corroborated"
+        : "self_reported";
     expiresAtMs = shrinkExpiryForNegations(
       decayExpiryMs,
       lastPeerNegate?.atMs ?? decayExpiryMs,

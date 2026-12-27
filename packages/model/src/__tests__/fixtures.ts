@@ -148,6 +148,32 @@ export function withObservationId<T extends { id: string }>(draft: T): T {
   return { ...draft, id: observationId(namespace, draft as never) };
 }
 
+export const losDraft = (value: string) =>
+  withObservationId({
+    ...draftBase("observation", "S-1:los"),
+    class: "observation",
+    kind: "observation",
+    property: "traffic.los",
+    subject: { kind: "feature", featureId: "oc:feature:de-ndw:SITE-1" },
+    result: { type: "category", value, vocabulary: "los" },
+    phenomenonTime: { instant: "2026-09-18T09:59:00Z" },
+    aggregation: "instantaneous",
+  });
+
+export const priceDraft = (over: Record<string, unknown> = {}) =>
+  withObservationId({
+    ...draftBase("observation", "PADD1:e5"),
+    class: "observation",
+    kind: "observation",
+    property: "fuel.price",
+    subject: { kind: "location" },
+    qualifiers: { product: "e5" },
+    result: { type: "money", amount: "1.799", currency: "EUR", per: "L" },
+    phenomenonTime: { instant: "2026-09-18T09:00:00Z" },
+    aggregation: "mean",
+    ...over,
+  });
+
 export function stored<T extends { id: string; provenance: object }>(draft: T, domain = "roads") {
   const [, , ns, ...rest] = draft.id.split(":");
   return {

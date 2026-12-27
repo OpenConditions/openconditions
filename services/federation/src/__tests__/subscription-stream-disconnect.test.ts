@@ -4,7 +4,7 @@ import type { FederationSubscription, OutboxPage } from "@openconditions/federat
 import { InMemoryNonceStore } from "@openconditions/federation";
 import Fastify from "fastify";
 import type postgres from "postgres";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PeerBook } from "../peer-book.js";
 
 const createdSchedulers: ManagedScheduler[] = [];
@@ -69,12 +69,10 @@ function emptyPage(highWaterMark = "0.0"): OutboxPage & { withheld: Map<string, 
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
+  const promise = new Promise<T>((res) => {
     resolve = res;
-    reject = rej;
   });
-  return { promise, resolve, reject };
+  return { promise, resolve };
 }
 
 async function buildApp() {
@@ -98,15 +96,28 @@ async function buildApp() {
   return { app, port };
 }
 
-describe("GET /peer/stream disconnect lifecycle", () => {
-  afterEach(() => {
-    for (const scheduler of createdSchedulers.splice(0)) {
-      scheduler.close();
-    }
-    vi.clearAllMocks();
+function openStream(port: number) {
+  const req = httpRequest({
+    host: "127.0.0.1",
+    port,
+    path: "/peer/stream?subscriptionId=sub-1",
+    method: "GET",
+  });
+  req.on("error", () => {
+    // Expected ECONNRESET when the client intentionally destroys the socket mid-stream.
   });
 
-  it("closes streamScheduler and schedules no timers if the client disconnects during the initial poll", async () => {
+  const firstChunk = deferred<void>();
+  req.on("response", (res) => {
+    res.on("error", () => {});
+    res.once("data", () => firstChunk.resolve());
+  });
+  req.end();
+  return { req, firstChunk: firstChunk.promise };
+}
+
+describe("GET /peer/stream disconnect lifecycle", () => {
+  beforeEach(() => {
     mockAuthenticatePeerRequest.mockResolvedValue({
       ok: true,
       peerId: "peer-a",
@@ -118,7 +129,16 @@ describe("GET /peer/stream disconnect lifecycle", () => {
       epoch: "00000000-0000-4000-8000-000000000000",
       cursorAhead: false,
     });
+  });
 
+  afterEach(() => {
+    for (const scheduler of createdSchedulers.splice(0)) {
+      scheduler.close();
+    }
+    vi.clearAllMocks();
+  });
+
+  it("closes streamScheduler and schedules no timers if the client disconnects during the initial poll", async () => {
     const outboxStarted = deferred<void>();
     const outboxResult = deferred<OutboxPage & { withheld: Map<string, number> }>();
     mockReadOutbox.mockImplementation(() => {
@@ -128,25 +148,10 @@ describe("GET /peer/stream disconnect lifecycle", () => {
 
     const { app, port } = await buildApp();
     try {
-      const req = httpRequest({
-        host: "127.0.0.1",
-        port,
-        path: "/peer/stream?subscriptionId=sub-1",
-        method: "GET",
-      });
-      req.on("error", () => {
-        // Expected ECONNRESET when the client intentionally destroys the socket mid-stream.
-      });
-
-      const headersReceived = deferred<void>();
-      req.on("response", (res) => {
-        res.on("error", () => {});
-        res.once("data", () => headersReceived.resolve());
-      });
-      req.end();
+      const { req, firstChunk } = openStream(port);
 
       // Wait until the server has written the initial journal frame and is awaiting readOutbox.
-      await Promise.all([headersReceived.promise, outboxStarted.promise]);
+      await Promise.all([firstChunk, outboxStarted.promise]);
 
       expect(createdSchedulers).toHaveLength(1);
       const streamScheduler = createdSchedulers[0]!;
@@ -196,37 +201,13 @@ describe("GET /peer/stream disconnect lifecycle", () => {
   });
 
   it("closes streamScheduler cleanly when the client disconnects after timers have started", async () => {
-    mockAuthenticatePeerRequest.mockResolvedValue({
-      ok: true,
-      peerId: "peer-a",
-      keyId: "test-key",
-    });
-    mockIsPeerBlocked.mockResolvedValue(false);
-    mockGetSubscription.mockResolvedValue(SUBSCRIPTION);
-    mockReadCursorStanding.mockResolvedValue({
-      epoch: "00000000-0000-4000-8000-000000000000",
-      cursorAhead: false,
-    });
     mockReadOutbox.mockResolvedValue(emptyPage("10.1"));
 
     const { app, port } = await buildApp();
     try {
-      const req = httpRequest({
-        host: "127.0.0.1",
-        port,
-        path: "/peer/stream?subscriptionId=sub-1",
-        method: "GET",
-      });
-      req.on("error", () => {});
+      const { req, firstChunk } = openStream(port);
 
-      const firstChunk = deferred<void>();
-      req.on("response", (res) => {
-        res.on("error", () => {});
-        res.once("data", () => firstChunk.resolve());
-      });
-      req.end();
-
-      await firstChunk.promise;
+      await firstChunk;
       await new Promise<void>((resolve) => setImmediate(resolve));
 
       expect(createdSchedulers).toHaveLength(1);

@@ -1,3 +1,4 @@
+import { vertexMean } from "./spatial.js";
 import type { GeoJsonGeometry } from "./types.js";
 
 const METERS_PER_DEG_LAT = 111_320;
@@ -7,31 +8,12 @@ const METERS_PER_DEG_LAT = 111_320;
  * stable cheap choice for a quantized key.
  */
 export function centroid(geometry: GeoJsonGeometry): [number, number] {
-  let sumLon = 0;
-  let sumLat = 0;
-  let count = 0;
-  const walk = (c: unknown): void => {
-    if (!Array.isArray(c)) return;
-    if (typeof c[0] === "number" && typeof c[1] === "number") {
-      sumLon += c[0];
-      sumLat += c[1];
-      count++;
-      return;
-    }
-    for (const x of c) walk(x);
-  };
-  const g = geometry as { coordinates?: unknown; geometries?: GeoJsonGeometry[] };
-  if (Array.isArray(g.geometries)) {
-    for (const sub of g.geometries) {
-      walk((sub as { coordinates?: unknown }).coordinates);
-    }
-  } else {
-    walk(g.coordinates);
-  }
-  if (count === 0) {
-    throw new TypeError("geometry has no positions");
-  }
-  return [sumLon / count, sumLat / count];
+  const g = geometry as { coordinates?: unknown; geometries?: { coordinates?: unknown }[] };
+  const point = Array.isArray(g.geometries)
+    ? vertexMean(undefined, g.geometries)
+    : vertexMean(g.coordinates);
+  if (!point) throw new TypeError("geometry has no positions");
+  return point;
 }
 
 /**

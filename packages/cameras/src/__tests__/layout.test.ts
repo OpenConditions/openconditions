@@ -7,7 +7,7 @@ import {
 import { beforeEach, describe, expect, test } from "vitest";
 import { camerasDomain } from "../domain.js";
 import type { CamerasCatalogFeed } from "../feed-schema.js";
-import { cameraFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
+import { cameraFeed, catalogFeed, fixture, parseContext, value } from "./helpers/cameras-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
@@ -20,154 +20,17 @@ const base = {
   privacyUrl: "https://example.org/privacy",
 } as const;
 
-/** Statens vegvesen's keyless WFS layer, one record per view. */
-const npraFeed = () =>
-  cameraFeed("no", {
-    ...base,
-    operator: "vegvesen",
-    name: "Statens vegvesen web cameras",
-    format: "geojson",
-    endpoints: {
-      main: {
-        url: "https://ogckart-sn1.atlas.vegvesen.no/datex_3_1/ows?service=WFS&version=1.0.0&request=GetFeature&typeName=datex_3_1%3ACctvSimple&outputFormat=application%2Fjson",
-        cadenceSec: 600,
-      },
-    },
-    freshnessWindowSec: 1800,
-    license: "NLOD-2.0",
-    attribution: "Statens vegvesen",
-    layout: {},
-    cameras: {
-      imageHosts: ["kamera.atlas.vegvesen.no"],
-      groupBy: { field: "cameraId", pattern: "^([^_]+)_" },
-      viewKey: "cameraId",
-      name: "description",
-      lang: "no",
-      viewName: "orientationDescription",
-      road: "roadNumber",
-      type: "traffic",
-      imageUrl: "stillImageUrl",
-      streamUrl: "videoUrl",
-      streamType: "hls",
-      status: {
-        field: "status.stillImageAvailability",
-        map: {
-          videoOrImagesAvailable: "online",
-          videoOrImagesUnavailableDueToCameraFault: "offline",
-        },
-      },
-      imageRedistribution: "allowed",
-    },
-  });
-
-/** Vegagerðin's camera list, one row per view of a weather station. */
-const icelandFeed = () =>
-  cameraFeed("is", {
-    ...base,
-    operator: "vegagerdin",
-    name: "Vegagerðin web cameras",
-    format: "json",
-    endpoints: {
-      main: { url: "https://gagnaveita.vegagerdin.is/api/vefmyndavelar2014_1", cadenceSec: 86400 },
-    },
-    freshnessWindowSec: 172800,
-    license: "CC-BY-4.0",
-    attribution: "Vegagerðin",
-    layout: { lon: "Lengd", lat: "Breidd" },
-    cameras: {
-      imageHosts: ["www.vegagerdin.is"],
-      id: "Maelist_nr",
-      viewKey: { field: "Slod", pattern: "/([^/]+)\\.jpg$" },
-      name: "Myndavel",
-      lang: "is",
-      viewName: "Skyring",
-      road: "NrVegur",
-      type: "weather",
-      imageUrl: "Slod",
-      imageRedistribution: "allowed",
-    },
-  });
-
-/** Caltrans' documented directions; a camera on the median is on neither carriageway. */
-const COMPASS = { North: "N", South: "S", East: "E", West: "W", Median: "none" } as const;
-
-/** Caltrans' district files, one camera per record. */
-const caltransFeed = (imageHosts = ["cwwp2.dot.ca.gov"]) =>
-  cameraFeed("us", {
-    ...base,
-    subdivision: "ca",
-    operator: "caltrans",
-    name: "Caltrans CCTV",
-    format: "json",
-    endpoints: {
-      main: {
-        urls: [
-          "https://cwwp2.dot.ca.gov/data/d7/cctv/cctvStatusD07.json",
-          "https://cwwp2.dot.ca.gov/data/d9/cctv/cctvStatusD09.json",
-        ],
-        fanout: "tolerant",
-        cadenceSec: 3600,
-      },
-    },
-    freshnessWindowSec: 86400,
-    license: "LicenseRef-Caltrans-Conditions-of-Use",
-    attribution: "Caltrans",
-    layout: { records: "data", lon: "cctv.location.longitude", lat: "cctv.location.latitude" },
-    cameras: {
-      imageHosts,
-      id: ["cctv.location.district", "cctv.index"],
-      name: "cctv.location.locationName",
-      lang: "en",
-      type: "traffic",
-      road: "cctv.location.route",
-      milepost: "cctv.location.milepost",
-      elevation: { field: "cctv.location.elevation", unit: "ft" },
-      viewName: "cctv.imageData.imageDescription",
-      direction: { field: "cctv.location.direction", map: COMPASS },
-      absent: ["Not Reported"],
-      imageUrl: "cctv.imageData.static.currentImageURL",
-      streamUrl: "cctv.imageData.streamingVideoURL",
-      streamType: "hls",
-      status: { field: "cctv.inService", map: { true: "unknown", false: "offline" } },
-      refreshSec: { field: "cctv.imageData.static.currentImageUpdateFrequency", unit: "min" },
-      imageRedistribution: "allowed",
-    },
-  });
+const npraFeed = () => catalogFeed("no-vegvesen-cameras");
+const icelandFeed = () => catalogFeed("is-vegagerdin-cameras");
+const caltransFeed = (imageHosts?: string[]) =>
+  catalogFeed("us-ca-caltrans-cameras", imageHosts === undefined ? undefined : { imageHosts });
 
 /**
  * Transport for NSW's cameras: a FeatureCollection whose camera id is the
  * Feature's own `id`, outside `properties`, so the feed reads the collection
  * through the JSON layout.
  */
-const nswFeed = () =>
-  cameraFeed("au", {
-    ...base,
-    subdivision: "nsw",
-    operator: "livetraffic",
-    name: "Live Traffic NSW cameras",
-    format: "json",
-    endpoints: {
-      main: { url: "https://api.transport.nsw.gov.au/v1/live/cameras", cadenceSec: 3600 },
-    },
-    freshnessWindowSec: 7200,
-    license: "CC-BY-4.0",
-    attribution: "Transport for NSW",
-    layout: { records: "features", geometryPath: "geometry" },
-    cameras: {
-      imageHosts: ["webcams.transport.nsw.gov.au", "data.livetraffic.com"],
-      id: "id",
-      name: "properties.title",
-      description: "properties.view",
-      lang: "en",
-      type: "traffic",
-      direction: {
-        field: "properties.direction",
-        map: { N: "N", "N-E": "NE", E: "E", "S-E": "SE", S: "S", "S-W": "SW", W: "W", "N-W": "NW" },
-      },
-      imageUrl: "properties.href",
-      imageRedistribution: "allowed",
-    },
-  });
+const nswFeed = () => catalogFeed("au-nsw-livetraffic-cameras");
 
 function parse(feed: CamerasCatalogFeed, ...bodies: Buffer[]): ParseOutput {
   return camerasDomain.formats[feed.format]!.parse(
@@ -182,8 +45,6 @@ const views = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) 
 const camera = (out: ParseOutput, id: string) => out.features.find((f) => f["id"] === id);
 const readingsOf = (out: ParseOutput, featureId: string) =>
   out.observations.filter((o) => (o["subject"] as { featureId: string }).featureId === featureId);
-const value = (reading: RecordDraft | undefined) =>
-  (reading?.["result"] as { value: Record<string, unknown> } | undefined)?.value;
 
 describe("layout", () => {
   test("NPRA views group into one camera per site", () => {

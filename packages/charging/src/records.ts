@@ -1,4 +1,5 @@
 import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { clean, utcInstant } from "@openconditions/ingest-framework";
 import { Bcp47, sourceRecordId } from "@openconditions/model";
 
 /** What a charging record takes from its feed. */
@@ -9,11 +10,6 @@ export type ChargingFeed = Pick<
 
 /** The upstream publishers an aggregator took a record from. */
 export type Upstream = NonNullable<import("@openconditions/model").MergedSource["upstream"]>;
-
-/** An instant in UTC at second precision, as the drafts carry it. */
-export function utcInstant(at: Date): string {
-  return at.toISOString().replace(/\.000Z$/, "Z");
-}
 
 /** 0000-01-01T00:00:00Z and the last millisecond of 9999: the instants RFC 3339's four-digit years reach. */
 const FIRST_INSTANT_MS = -62_167_219_200_000;
@@ -47,52 +43,6 @@ export function siteId(feed: Pick<ChargingFeed, "id">, stationId: string): strin
   return sourceRecordId("feature", feed.id, stationId);
 }
 
-/**
- * When an on-demand feed's answer fetched at `fetchedAt` stops being current:
- * `onDemand.ttlSec` later. Undefined for a bulk feed, whose next poll replaces
- * the answer.
- */
-export function freshness(feed: ChargingFeed, fetchedAt: string): Record<string, unknown> {
-  const ttlSec = feed.onDemand?.ttlSec;
-  if (ttlSec === undefined) return { fetchedAt };
-  return { fetchedAt, expiresAt: utcInstant(new Date(Date.parse(fetchedAt) + ttlSec * 1000)) };
-}
-
-export function provenance(
-  feed: ChargingFeed,
-  recordId: string,
-  upstream?: Upstream,
-): Record<string, unknown> {
-  return {
-    origin: "feed",
-    sourceId: feed.id,
-    sourceFormat: feed.format,
-    accessMode: feed.accessMode ?? "bulk",
-    recordId,
-    attribution: {
-      provider: feed.attribution,
-      license: feed.license,
-      ...(feed.licenseUrl === undefined ? {} : { licenseUrl: feed.licenseUrl }),
-    },
-    ...(upstream === undefined || upstream.length === 0
-      ? {}
-      : { upstream: structuredClone(upstream) }),
-    privacy: { class: "authoritative" },
-  };
-}
-
-export function pointLocation(
-  point: [number, number],
-  geometryOrigin: "source" | "derived" = "source",
-): Record<string, unknown> {
-  return {
-    geometry: { type: "Point", coordinates: [point[0], point[1]] },
-    extent: "point",
-    geometryOrigin,
-    fuzziness: "exact",
-  };
-}
-
 export const UNLOCATED = {
   geometry: null,
   extent: "none",
@@ -115,10 +65,19 @@ export function own<T>(table: Readonly<Record<string, T>>, key: string | undefin
   return key !== undefined && Object.hasOwn(table, key) ? table[key] : undefined;
 }
 
-export const clean = (value: string | undefined): string | undefined => {
-  const text = value?.trim();
-  return text ? text : undefined;
-};
+/** Report unrecognized codes. Missing and explicitly unmapped codes are both silent. */
+export function lookup<T>(
+  table: Readonly<Record<string, T | null>>,
+  value: string | undefined,
+  unknown: (value: string) => void,
+): T | undefined {
+  if (value === undefined) return undefined;
+  if (!Object.hasOwn(table, value)) {
+    unknown(value);
+    return undefined;
+  }
+  return table[value] ?? undefined;
+}
 
 /**
  * A source's language tag as the model holds it: a well-formed BCP 47 tag,
@@ -130,12 +89,11 @@ export function languageOf(value: string | undefined): string {
   return tag !== undefined && Bcp47.safeParse(tag).success ? tag : "und";
 }
 
-/** A web page the model can hold: http(s) only, a bare `www.` host taken as https. */
-export function webUrl(value: string | undefined): string | undefined {
-  const text = clean(value);
-  if (text === undefined) return undefined;
-  const url = /^www\./i.test(text) ? `https://${text}` : text;
-  if (!URL.canParse(url)) return undefined;
-  const { protocol } = new URL(url);
-  return protocol === "http:" || protocol === "https:" ? url : undefined;
-}
+export {
+  clean,
+  freshness,
+  pointLocation,
+  siteProvenance as provenance,
+  utcInstant,
+  webUrl,
+} from "@openconditions/ingest-framework";

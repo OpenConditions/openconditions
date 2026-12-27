@@ -5,12 +5,7 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { InMemoryNonceStore, verifyMessage } from "../http-signature.js";
 import { type InstanceKey, loadActiveKeys, maintainInstanceKey } from "../keys.js";
-import {
-  encodeOutboxCursor,
-  OUTBOX_PAGE_MAX_ENTRY_BYTES,
-  type OutboxCursor,
-  readOutbox,
-} from "../outbox.js";
+import { encodeOutboxCursor, OUTBOX_PAGE_MAX_ENTRY_BYTES, readOutbox } from "../outbox.js";
 import { blockPeer, unblockPeer } from "../peer-blocklist.js";
 import {
   type DisabledPush,
@@ -28,6 +23,7 @@ import {
 } from "../subscriptions.js";
 import {
   incidentDraft,
+  journalFrontier,
   roadworksDraft,
   situationId,
   startDatabase,
@@ -54,7 +50,6 @@ const PARTOF = "https://conditions.example.org/peer/outbox";
 const PEER_ID = "oc-neighbor";
 
 interface CapturedPush {
-  headers: Record<string, string>;
   body: Buffer;
   items: RecordOutboxEntry[];
   cursor: string;
@@ -62,13 +57,12 @@ interface CapturedPush {
 }
 
 /** A mock peer inbox: verifies the RFC-9421 signature over the received bytes,
- *  records the page, and returns the queued HTTP status. */
-function mockInbox(statuses: number[]): {
+ *  records the page and returns the given status. */
+function mockInbox(status: number): {
   fetchImpl: typeof fetch;
   captured: CapturedPush[];
 } {
   const captured: CapturedPush[] = [];
-  let call = 0;
   const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
     const body = Buffer.from((init?.body as Buffer) ?? Buffer.alloc(0));
     const headers = init?.headers as Record<string, string>;
@@ -85,25 +79,14 @@ function mockInbox(statuses: number[]): {
       highWaterMark: string;
     };
     captured.push({
-      headers,
       body,
       items: page.orderedItems,
       cursor: page.highWaterMark,
       signatureOk: verified.ok,
     });
-    const status = statuses[call] ?? statuses[statuses.length - 1] ?? 200;
-    call += 1;
     return new Response(null, { status });
   }) as unknown as typeof fetch;
   return { fetchImpl, captured };
-}
-
-async function frontier(): Promise<OutboxCursor> {
-  const [row] = await sql<{ txid: string; seq: string }[]>`
-    SELECT txid::text AS txid, seq::text AS seq
-    FROM conditions.federation_outbox o
-    ORDER BY o.txid DESC, o.seq DESC LIMIT 1`;
-  return row ? { txid: row.txid, seq: Number(row.seq) } : { txid: "0", seq: 0 };
 }
 
 /** The wire composite cursor of a journalled situation's (latest) entry. */
@@ -143,6 +126,7 @@ async function insertEvent(
 async function webhookSubFromNow(opts: {
   priorityOnly: boolean;
   bbox: [number, number, number, number];
+  kinds?: string[];
 }): Promise<FederationSubscription> {
   const sub = await createSubscription(
     sql,
@@ -151,11 +135,11 @@ async function webhookSubFromNow(opts: {
       deliveryMode: "webhook",
       inboxUrl: INBOX_URL,
       priorityOnly: opts.priorityOnly,
-      filter: { bbox: opts.bbox },
+      filter: { bbox: opts.bbox, ...(opts.kinds ? { kinds: opts.kinds } : {}) },
     },
     NOW,
   );
-  const start = encodeOutboxCursor(await frontier());
+  const start = encodeOutboxCursor(await journalFrontier(sql));
   await sql`UPDATE conditions.federation_subscription SET cursor = ${start} WHERE id = ${sub.id}`;
   return (await getSubscription(sql, sub.id, NOW))!;
 }
@@ -186,7 +170,7 @@ describe("deliverWebhook — signed page, cursor advance, priority gating", () =
     await insertEvent("push-a", { kind: "incident", lon: 10.5 });
     await insertEvent("push-b", { kind: "incident", lon: 10.6 });
 
-    const { fetchImpl, captured } = mockInbox([200]);
+    const { fetchImpl, captured } = mockInbox(200);
     const outcome = await deliverWebhook(sql, sub, {
       signingKey,
       fetchImpl,
@@ -211,23 +195,15 @@ describe("deliverWebhook — signed page, cursor advance, priority gating", () =
     // event, never jumping past the non-priority one (whose completeness is pull).
     const bbox: [number, number, number, number] = [12.0, 51.0, 13.0, 53.0];
     const filter = { bbox, kinds: ["incident", "roadworks"] };
-    const sub = await createSubscription(
-      sql,
-      PEER_ID,
-      { deliveryMode: "webhook", inboxUrl: INBOX_URL, priorityOnly: true, filter },
-      NOW,
-    );
-    const start = encodeOutboxCursor(await frontier());
-    await sql`UPDATE conditions.federation_subscription SET cursor = ${start} WHERE id = ${sub.id}`;
-    const fresh = (await getSubscription(sql, sub.id, NOW))!;
+    const sub = await webhookSubFromNow({ priorityOnly: true, ...filter });
 
     // X (priority) FIRST, then Y (non-priority) — Y trails X in the journal.
     await insertEvent("pri-closure", { kind: "incident", lon: 12.4 });
     await insertEvent("pri-works", { kind: "roadworks", lon: 12.5 });
     const closureCursor = await cursorOfObject("pri-closure");
 
-    const { fetchImpl, captured } = mockInbox([200]);
-    const outcome = await deliverWebhook(sql, fresh, {
+    const { fetchImpl, captured } = mockInbox(200);
+    const outcome = await deliverWebhook(sql, sub, {
       signingKey,
       fetchImpl,
       partOf: PARTOF,
@@ -244,22 +220,14 @@ describe("deliverWebhook — signed page, cursor advance, priority gating", () =
 
     // Completeness: the peer's OWN pull (not priorityOnly) from its start cursor
     // returns BOTH — the non-priority roadwork is never lost.
-    const pull = await readOutbox(sql, { after: start, filter, now: NOW, limit: 500 });
+    const pull = await readOutbox(sql, { after: sub.cursor, filter, now: NOW, limit: 500 });
     expect(pull.orderedItems.map(localOf)).toEqual(["pri-closure", "pri-works"]);
   }, 30_000);
 
   it("does not starve behind a long run of non-priority events (SQL-level restriction)", async () => {
     const bbox: [number, number, number, number] = [22.0, 51.0, 23.0, 53.0];
     const filter = { bbox, kinds: ["incident", "roadworks"] };
-    const sub = await createSubscription(
-      sql,
-      PEER_ID,
-      { deliveryMode: "webhook", inboxUrl: INBOX_URL, priorityOnly: true, filter },
-      NOW,
-    );
-    const start = encodeOutboxCursor(await frontier());
-    await sql`UPDATE conditions.federation_subscription SET cursor = ${start} WHERE id = ${sub.id}`;
-    const fresh = (await getSubscription(sql, sub.id, NOW))!;
+    const sub = await webhookSubFromNow({ priorityOnly: true, ...filter });
 
     // Three non-priority events then one priority, delivered with limit=2 — a
     // post-filter approach would starve (scan 2 roadworks, keep none, re-scan);
@@ -269,8 +237,8 @@ describe("deliverWebhook — signed page, cursor advance, priority gating", () =
     await insertEvent("starve-w3", { kind: "roadworks", lon: 22.3 });
     await insertEvent("starve-closure", { kind: "incident", lon: 22.4 });
 
-    const { fetchImpl, captured } = mockInbox([200]);
-    const outcome = await deliverWebhook(sql, fresh, {
+    const { fetchImpl, captured } = mockInbox(200);
+    const outcome = await deliverWebhook(sql, sub, {
       signingKey,
       fetchImpl,
       partOf: PARTOF,
@@ -288,7 +256,7 @@ describe("deliverWebhook — signed page, cursor advance, priority gating", () =
       tombstoneRecords(tx, "situation", [situationId("retract-works")], "withdrawn", writeCtx()),
     );
 
-    const { fetchImpl, captured } = mockInbox([200]);
+    const { fetchImpl, captured } = mockInbox(200);
     const outcome = await deliverWebhook(sql, sub, {
       signingKey,
       fetchImpl,
@@ -312,7 +280,7 @@ describe("deliverWebhook — priorityRestricted self-describing marker", () => {
     const sub = await webhookSubFromNow({ priorityOnly: true, bbox });
     await insertEvent("mark-pri", { kind: "incident", lon: 40.5 });
 
-    const { fetchImpl, captured } = mockInbox([200]);
+    const { fetchImpl, captured } = mockInbox(200);
     await deliverWebhook(sql, sub, { signingKey, fetchImpl, partOf: PARTOF, now: NOW });
 
     const page = JSON.parse(captured[0]!.body.toString("utf8")) as { priorityRestricted?: boolean };
@@ -324,7 +292,7 @@ describe("deliverWebhook — priorityRestricted self-describing marker", () => {
     const sub = await webhookSubFromNow({ priorityOnly: false, bbox });
     await insertEvent("mark-full", { kind: "incident", lon: 42.5 });
 
-    const { fetchImpl, captured } = mockInbox([200]);
+    const { fetchImpl, captured } = mockInbox(200);
     await deliverWebhook(sql, sub, { signingKey, fetchImpl, partOf: PARTOF, now: NOW });
 
     const page = JSON.parse(captured[0]!.body.toString("utf8")) as { priorityRestricted?: boolean };
@@ -336,7 +304,7 @@ describe("deliverWebhook — priorityRestricted self-describing marker", () => {
     const filter = { bbox };
     // The capture journals while a subscription wants the record.
     await createSubscription(sql, PEER_ID, { deliveryMode: "pull", filter }, NOW);
-    const start = encodeOutboxCursor(await frontier());
+    const start = encodeOutboxCursor(await journalFrontier(sql));
     await insertEvent("mark-pull", { kind: "incident", lon: 44.5 });
 
     const pull = await readOutbox(sql, { after: start, filter, now: NOW, limit: 500 });
@@ -351,7 +319,7 @@ describe("deliverWebhook — the journal's epoch", () => {
     const sub = await webhookSubFromNow({ priorityOnly: false, bbox });
     await insertEvent("epoch-pushed", { kind: "incident", lon: 46.5 });
 
-    const { fetchImpl, captured } = mockInbox([200]);
+    const { fetchImpl, captured } = mockInbox(200);
     await deliverWebhook(sql, sub, { signingKey, fetchImpl, partOf: PARTOF, now: NOW });
 
     const [row] = await sql<{ epoch: string }[]>`
@@ -369,7 +337,7 @@ describe("deliverWebhook — the journal's epoch", () => {
       UPDATE conditions.federation_subscription SET cursor = '900000000000.1' WHERE id = ${sub.id}`;
     const ahead = (await getSubscription(sql, sub.id, NOW))!;
 
-    const { fetchImpl, captured } = mockInbox([200]);
+    const { fetchImpl, captured } = mockInbox(200);
     const outcome = await deliverWebhook(sql, ahead, {
       signingKey,
       fetchImpl,
@@ -402,7 +370,7 @@ describe("deliverWebhook — failure disables push after the threshold", () => {
     await insertEvent("fail-a", { lon: 14.5 });
 
     const cursorBefore = sub.cursor;
-    const { fetchImpl } = mockInbox([500]);
+    const { fetchImpl } = mockInbox(500);
     for (let i = 1; i <= PUSH_FAILURE_THRESHOLD; i++) {
       const outcome = await deliverWebhook(sql, sub, {
         signingKey,
@@ -440,7 +408,7 @@ describe("deliverWebhook — priorityOnly=false is full-fidelity; push and pull 
 
     // First push (limit 2) is ACKED: the peer receives [a,b] and stores the
     // page frontier as the last cursor it saw.
-    const first = mockInbox([200]);
+    const first = mockInbox(200);
     const out1 = await deliverWebhook(sql, sub, {
       signingKey,
       fetchImpl: first.fetchImpl,
@@ -449,14 +417,13 @@ describe("deliverWebhook — priorityOnly=false is full-fidelity; push and pull 
       limit: 2,
     });
     expect(out1.status).toBe("delivered");
-    const pushed = first.captured[0]!.items.map(localOf);
     const peerLastCursor = first.captured[0]!.cursor; // the cursor the peer saw
-    expect(pushed).toEqual(["share-a", "share-b"]);
+    expect(first.captured[0]!.items.map(localOf)).toEqual(["share-a", "share-b"]);
 
     // Second push is DROPPED (inbox 5xx): the publisher does NOT advance the
     // cursor, so nothing is acked past [a,b].
     const sub2 = (await getSubscription(sql, sub.id, NOW))!;
-    const second = mockInbox([503]);
+    const second = mockInbox(503);
     const out2 = await deliverWebhook(sql, sub2, {
       signingKey,
       fetchImpl: second.fetchImpl,
@@ -471,15 +438,9 @@ describe("deliverWebhook — priorityOnly=false is full-fidelity; push and pull 
     // FALLBACK: the peer pulls /peer/outbox from the last cursor it saw. It gets
     // EXACTLY the events it missed, in order — no gap, no double-delivery.
     const pull = await readOutbox(sql, { after: peerLastCursor, filter, now: NOW, limit: 500 });
-    const pulled = pull.orderedItems.map(localOf);
-    expect(pulled).toEqual(["share-c", "share-d"]);
+    expect(pull.orderedItems.map(localOf)).toEqual(["share-c", "share-d"]);
 
-    // The union of pushed + pulled = every matching event, each exactly once.
-    const union = [...pushed, ...pulled];
-    expect(union).toEqual(["share-a", "share-b", "share-c", "share-d"]);
-    expect(new Set(union).size).toBe(union.length);
-
-    // And the pull re-run from the ORIGINAL start proves the same total set.
+    // A pull from the original start returns the complete sequence.
     const all = await readOutbox(sql, { after: startCursor, filter, now: NOW, limit: 500 });
     expect(all.orderedItems.map(localOf)).toEqual(["share-a", "share-b", "share-c", "share-d"]);
   }, 30_000);
@@ -489,15 +450,7 @@ describe("deliverWebhook — priorityOnly push (priority) + peer pull (all) = ev
   it("a dropped priority push re-pushes; the peer's independent pull covers everything", async () => {
     const bbox: [number, number, number, number] = [24.0, 51.0, 25.0, 53.0];
     const filter = { bbox, kinds: ["incident", "roadworks"] };
-    const sub = await createSubscription(
-      sql,
-      PEER_ID,
-      { deliveryMode: "webhook", inboxUrl: INBOX_URL, priorityOnly: true, filter },
-      NOW,
-    );
-    const startCursor = encodeOutboxCursor(await frontier());
-    await sql`UPDATE conditions.federation_subscription SET cursor = ${startCursor} WHERE id = ${sub.id}`;
-    const fresh = (await getSubscription(sql, sub.id, NOW))!;
+    const sub = await webhookSubFromNow({ priorityOnly: true, ...filter });
 
     // Priority and non-priority matching events, interleaved.
     await insertEvent("mix-p1", { kind: "incident", lon: 24.1 });
@@ -506,8 +459,8 @@ describe("deliverWebhook — priorityOnly push (priority) + peer pull (all) = ev
     await insertEvent("mix-n2", { kind: "roadworks", lon: 24.4 });
 
     // First priority push (limit 1 priority) is ACKED → P1 delivered, cursor→P1.
-    const first = mockInbox([200]);
-    const out1 = await deliverWebhook(sql, fresh, {
+    const first = mockInbox(200);
+    const out1 = await deliverWebhook(sql, sub, {
       signingKey,
       fetchImpl: first.fetchImpl,
       partOf: PARTOF,
@@ -516,12 +469,11 @@ describe("deliverWebhook — priorityOnly push (priority) + peer pull (all) = ev
     });
     expect(out1.status).toBe("delivered");
     expect(first.captured[0]!.items.map(localOf)).toEqual(["mix-p1"]);
-    const pushedPriority = [...first.captured[0]!.items.map(localOf)];
 
     // Second priority push (P2) is DROPPED → cursor NOT advanced past P1.
     const afterAck = (await getSubscription(sql, sub.id, NOW))!;
     const cursorAfterAck = afterAck.cursor;
-    const second = mockInbox([500]);
+    const second = mockInbox(500);
     const out2 = await deliverWebhook(sql, afterAck, {
       signingKey,
       fetchImpl: second.fetchImpl,
@@ -536,7 +488,7 @@ describe("deliverWebhook — priorityOnly push (priority) + peer pull (all) = ev
 
     // A re-push from the unadvanced cursor re-sends P2 (idempotent) — no priority
     // event is lost by the drop.
-    const retry = mockInbox([200]);
+    const retry = mockInbox(200);
     const out3 = await deliverWebhook(sql, afterDrop, {
       signingKey,
       fetchImpl: retry.fetchImpl,
@@ -549,15 +501,8 @@ describe("deliverWebhook — priorityOnly push (priority) + peer pull (all) = ev
 
     // COMPLETENESS: the peer's OWN pull (independent cursor, NOT priorityOnly)
     // returns every matching event — priority AND non-priority — exactly once.
-    const pull = await readOutbox(sql, { after: startCursor, filter, now: NOW, limit: 500 });
-    const pulled = pull.orderedItems.map(localOf);
-    expect(pulled).toEqual(["mix-p1", "mix-n1", "mix-p2", "mix-n2"]);
-
-    // The push channel only ever carried priority events; the deduped union of
-    // push(priority) and pull(all) is exactly every matching event once.
-    const union = new Set([...pushedPriority, ...pulled]);
-    expect([...union].sort()).toEqual(["mix-n1", "mix-n2", "mix-p1", "mix-p2"]);
-    for (const id of pushedPriority) expect(pulled).toContain(id); // push ⊆ pull
+    const pull = await readOutbox(sql, { after: sub.cursor, filter, now: NOW, limit: 500 });
+    expect(pull.orderedItems.map(localOf)).toEqual(["mix-p1", "mix-n1", "mix-p2", "mix-n2"]);
   }, 30_000);
 });
 
@@ -671,7 +616,6 @@ describe("runWebhookDeliveryCycle — who is pushed what", () => {
   });
 
   it("pushes a subscriber nothing older than its window, and nothing once unpinned or blocked", async () => {
-    await sql`DELETE FROM conditions.federation_subscription`;
     await webhookSubFromNow({ priorityOnly: false, bbox: [4, 50, 6, 54] });
     await insertEvent("window-old");
     await sql`
@@ -680,7 +624,7 @@ describe("runWebhookDeliveryCycle — who is pushed what", () => {
     await insertEvent("window-new");
     const dayAgo = () => new Date(Date.now() - 86_400_000).toISOString();
 
-    const unpinned = mockInbox([200]);
+    const unpinned = mockInbox(200);
     expect(
       await runWebhookDeliveryCycle(
         sql,
@@ -688,14 +632,14 @@ describe("runWebhookDeliveryCycle — who is pushed what", () => {
       ),
     ).toMatchObject({ attempted: 0 });
     await blockPeer(sql, { peerId: PEER_ID, createdBy: "test", now: NOW });
-    const blocked = mockInbox([200]);
+    const blocked = mockInbox(200);
     expect(await runWebhookDeliveryCycle(sql, options(blocked.fetchImpl, dayAgo))).toMatchObject({
       attempted: 0,
     });
     expect([...unpinned.captured, ...blocked.captured]).toEqual([]);
 
     await unblockPeer(sql, PEER_ID);
-    const pinned = mockInbox([200]);
+    const pinned = mockInbox(200);
     expect(await runWebhookDeliveryCycle(sql, options(pinned.fetchImpl, dayAgo))).toMatchObject({
       attempted: 1,
       delivered: 1,
@@ -704,7 +648,6 @@ describe("runWebhookDeliveryCycle — who is pushed what", () => {
   });
 
   it("waits out an inbox that asks it to retry later, counting no failure", async () => {
-    await sql`DELETE FROM conditions.federation_subscription`;
     const sub = await webhookSubFromNow({ priorityOnly: false, bbox: [4, 50, 6, 54] });
     await insertEvent("throttled");
     const answers = [
@@ -762,7 +705,6 @@ describe("runWebhookDeliveryCycle — who is pushed what", () => {
   });
 
   it("pushes a run larger than one page over several cycles, moving the cursor page by page", async () => {
-    await sql`DELETE FROM conditions.federation_subscription`;
     const sub = await webhookSubFromNow({ priorityOnly: false, bbox: [4, 50, 6, 54] });
     const names = Array.from({ length: 9 }, (_, i) => `bulky-${i}`);
     const headline = [{ lang: "nl", text: "x".repeat(250_000) }];
@@ -776,7 +718,7 @@ describe("runWebhookDeliveryCycle — who is pushed what", () => {
     );
     await insertEvent("after-oversized");
 
-    const inbox = mockInbox([200]);
+    const inbox = mockInbox(200);
     const cursors: string[] = [];
     const withheld: string[] = [];
     for (let cycle = 0; cycle < 10; cycle++) {
@@ -806,7 +748,6 @@ describe("runWebhookDeliveryCycle — who is pushed what", () => {
   }, 60_000);
 
   it("is never downgraded by an inbox it waits for, however long its backlog lasts", async () => {
-    await sql`DELETE FROM conditions.federation_subscription`;
     await webhookSubFromNow({ priorityOnly: false, bbox: [4, 50, 6, 54] });
     const names = Array.from({ length: 24 }, (_, i) => `backlog-${i}`);
     for (const name of names) await insertEvent(name);
@@ -856,10 +797,9 @@ describe("runWebhookDeliveryCycle — who is pushed what", () => {
   }, 120_000);
 
   it("pushes nothing to a subscription whose lease ran out", async () => {
-    await sql`DELETE FROM conditions.federation_subscription`;
     const sub = await webhookSubFromNow({ priorityOnly: false, bbox: [4, 50, 6, 54] });
     await insertEvent("lapsed");
-    const lapsed = mockInbox([200]);
+    const lapsed = mockInbox(200);
     const expired = await runWebhookDeliveryCycle(sql, {
       signingKey,
       fetchImpl: lapsed.fetchImpl,
@@ -869,7 +809,7 @@ describe("runWebhookDeliveryCycle — who is pushed what", () => {
     expect(expired).toMatchObject({ attempted: 0 });
     expect(lapsed.captured).toEqual([]);
 
-    const live = mockInbox([200]);
+    const live = mockInbox(200);
     const justBefore = new Date(Date.parse(sub.expiresAt) - 1000).toISOString();
     expect(
       await runWebhookDeliveryCycle(sql, {
@@ -882,10 +822,9 @@ describe("runWebhookDeliveryCycle — who is pushed what", () => {
   });
 
   it("names each subscription it disabled, with the last answer its inbox gave", async () => {
-    await sql`DELETE FROM conditions.federation_subscription`;
     const sub = await webhookSubFromNow({ priorityOnly: false, bbox: [4, 50, 6, 54] });
     await insertEvent("disabling");
-    const failing = mockInbox([502]);
+    const failing = mockInbox(502);
     const disabled: DisabledPush[] = [];
     for (let i = 1; i <= PUSH_FAILURE_THRESHOLD; i++) {
       const result = await runWebhookDeliveryCycle(sql, {

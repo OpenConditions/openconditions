@@ -30,7 +30,7 @@
  * types, and such a status, are unknown values. A document of a DATEX model
  * version the parser was not written for has every site skipped.
  */
-import { flattenString, stripXmlNamespace } from "@openconditions/datex2";
+import { flattenString, parseLatLonList, stripXmlNamespace } from "@openconditions/datex2";
 import { type RecordSkipReason, recordSkipped } from "@openconditions/ingest-framework";
 import type { LineString } from "geojson";
 import { SaxesParser } from "saxes";
@@ -41,7 +41,6 @@ import {
   type FlowParse,
   type FlowReading,
   laneIndex,
-  mapDatexTrafficStatus,
   mean,
   measuredReading,
   OCCUPANCY,
@@ -49,6 +48,7 @@ import {
   SPEED,
   siteSpeed,
   siteVolume,
+  unreadStatus,
   VOLUME,
 } from "./flow-reading.js";
 import type { SourceDescriptor } from "./types.js";
@@ -129,12 +129,6 @@ function xsiType(attrs: Record<string, string>): string | undefined {
     if (stripXmlNamespace(name) === "type" && name !== "type") return stripXmlNamespace(value);
   }
   return undefined;
-}
-
-/** A stated traffic status no level of service reads; DATEX's own `unknown` states none. */
-function unreadStatus(raw: string | undefined): boolean {
-  const t = raw?.trim();
-  return !!t && t.toLowerCase() !== "unknown" && mapDatexTrafficStatus(t) === "unknown";
 }
 
 /**
@@ -404,19 +398,7 @@ export function createMeasuredDataParser(
           textTarget = null;
           break;
         case "posList": {
-          const nums = textBuffer.trim().split(/\s+/).map(Number);
-          for (let i = 0; i + 1 < nums.length; i += 2) {
-            const lat = nums[i];
-            const lon = nums[i + 1];
-            if (
-              lat !== undefined &&
-              lon !== undefined &&
-              Number.isFinite(lat) &&
-              Number.isFinite(lon)
-            ) {
-              site.posListCoords.push([lon, lat]);
-            }
-          }
+          for (const point of parseLatLonList(textBuffer)) site.posListCoords.push(point);
           textTarget = null;
           break;
         }

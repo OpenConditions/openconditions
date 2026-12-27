@@ -1,19 +1,13 @@
 import type { BBox } from "@openmapx/integration-sdk/geo";
-import {
-  createMockIntegrationContext,
-  type FakeHttpRequest,
-  fakeHttpClient,
-} from "@openmapx/integration-sdk/testing";
+import { type FakeHttpRequest, fakeHttpClient } from "@openmapx/integration-sdk/testing";
 import { assert, describe, expect, test } from "vitest";
 import { createOpenConditionsClient } from "../src/backend/client.js";
-import { setup } from "../src/backend/index.js";
 import type { LiveSources } from "../src/backend/sources.js";
 import { readingToServiceVehicle } from "../src/backend/vehicles/map.js";
 import { createServiceVehicleProvider } from "../src/backend/vehicles/provider.js";
-import stringsDe from "../strings/de.json" with { type: "json" };
-import stringsEn from "../strings/en.json" with { type: "json" };
 import observationsResponse from "./fixtures/observations-vehicles.json" with { type: "json" };
 import trailsResponse from "./fixtures/observations-vehicles-trails.json" with { type: "json" };
+import { BASE_URL, EVERY_SOURCE } from "./support.js";
 
 /*
  * `observations-vehicles.json` is the `GET /observations/latest?property=vehicle.position` answer
@@ -23,7 +17,6 @@ import trailsResponse from "./fixtures/observations-vehicles-trails.json" with {
 
 type Rec = Record<string, unknown>;
 
-const BASE_URL = "http://openconditions.test:4100";
 const BBOX: BBox = [19, 59, 32, 71];
 const FEED = "fi-digitraffic-maintenance";
 /** Before the first of the eight positions expires. */
@@ -31,15 +24,6 @@ const NOW = new Date("2026-10-14T23:25:00Z");
 
 type Body = { records: Rec[]; next: string | null };
 const body = () => structuredClone(observationsResponse) as unknown as Body;
-
-const EVERY_SOURCE: LiveSources = {
-  ready: true,
-  has: () => true,
-  link: () => undefined,
-  crowd: () => undefined,
-  noticeOf: () => undefined,
-  fireSources: () => [],
-};
 
 function providerWith(
   answer: (req: FakeHttpRequest) => unknown,
@@ -280,29 +264,5 @@ describe("service-vehicles-openconditions", () => {
   test("fails on an answer that is no page of readings", async () => {
     const { provider } = providerWith(() => ({ error: "maintenance" }));
     await expect(provider.searchVehicles(BBOX)).rejects.toThrow(/Malformed/);
-  });
-
-  test("setup registers the service-vehicles provider; none without a resolved ingest service", async () => {
-    const ctx = createMockIntegrationContext({
-      id: "openconditions",
-      requiredServices: { "openconditions-ingest": BASE_URL },
-    });
-    await setup(ctx);
-    expect(ctx.registered.serviceVehicles.map((p) => p.id)).toEqual([
-      "service-vehicles-openconditions",
-    ]);
-
-    const bare = createMockIntegrationContext({ id: "openconditions" });
-    await setup(bare);
-    expect(bare.registered.serviceVehicles).toEqual([]);
-  });
-
-  test("the data-flow disclosure names what vehicle positions send and receive", () => {
-    for (const strings of [stringsEn, stringsDe]) {
-      const domain = strings.dataSources["domain:service-vehicles"];
-      expect(domain.purpose).toBeTruthy();
-      expect(domain.dataSent).toBeTruthy();
-      expect(domain.dataReceived).toBeTruthy();
-    }
   });
 });

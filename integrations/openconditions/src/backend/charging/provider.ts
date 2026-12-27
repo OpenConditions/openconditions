@@ -1,6 +1,6 @@
 import type { ChargingSiteProvider } from "@openmapx/integration-sdk/sites";
 import type { OpenConditionsClient } from "../client.js";
-import type { SiteEvidenceReader } from "../evidence/read.js";
+import type { SiteProviderOptions } from "../evidence/read.js";
 import { createFeatureReader, excludedBy } from "../features/read.js";
 import type { LiveSources } from "../sources.js";
 import { recordToChargingSite } from "./map.js";
@@ -15,15 +15,6 @@ const MAX_SITES = 8000;
 /** How many searched sites the provider remembers the position of. */
 const REMEMBERED = 10_000;
 const EXPAND = "components,latest,offers";
-
-export interface ChargingSiteProviderOptions {
-  /** How many searched sites to remember; 10,000 by default. */
-  remembered?: number;
-  /** The clock readings are judged stale by. */
-  now?: () => Date;
-  /** The coverage evidence reader, shared with the other place providers; without it the provider has no operational evidence. */
-  evidence?: SiteEvidenceReader;
-}
 
 /**
  * A `charging-sites` provider backed by the OpenConditions feature API:
@@ -43,7 +34,7 @@ export interface ChargingSiteProviderOptions {
 export function createChargingSiteProvider(
   client: OpenConditionsClient,
   sources: LiveSources,
-  options: ChargingSiteProviderOptions = {},
+  options: SiteProviderOptions = {},
 ): ChargingSiteProvider {
   const now = options.now ?? (() => new Date());
   const evidence = options.evidence;
@@ -65,7 +56,6 @@ export function createChargingSiteProvider(
   return {
     id: PROVIDER_ID,
     async searchSites(bbox, q) {
-      // No list yet: every site is missing until it arrives, whatever the view.
       if (!sources.ready) return { sites: [], partial: "unavailable" };
       const { items, partArea } = await reader.search(
         bbox,

@@ -27,6 +27,13 @@ describe("content hash", () => {
     expect(contentHash({ ...rec, extras: { x: 1 } })).not.toBe(contentHash(rec));
   });
 
+  it.each(["constructor", "toString", "__proto__", ["situation"]])(
+    "refuses unknown or non-string classes (%j)",
+    (cls) => {
+      expect(() => contentOf({ class: cls })).toThrow(`unknown class ${String(cls)}`);
+    },
+  );
+
   it("refuses keys it has not classified", () => {
     expect(() => contentOf({ ...incidentDraft(), surprise: 1 })).toThrow(
       /unclassified key "surprise"/,
@@ -35,17 +42,18 @@ describe("content hash", () => {
 });
 
 describe("sealRecord", () => {
+  const opts = {
+    instanceId: "maps.example.org",
+    revision: 1,
+    recordedAt: "2026-09-18T10:00:01Z",
+  };
+
   it.each(["x", "é", "🗺"])("bounds the full id and references by UTF-8 bytes (%s)", (unit) => {
     const id = `oc:situation:demo:${unit.repeat(100)}`.padEnd(
       512 - (Buffer.byteLength(unit) - unit.length) * 100,
       "x",
     );
     expect(Buffer.byteLength(id)).toBe(512);
-    const opts = {
-      instanceId: "maps.example.org",
-      revision: 1,
-      recordedAt: "2026-09-18T10:00:01Z",
-    };
     expect(sealRecord(registry, { ...incidentDraft(), id }, opts).ok).toBe(true);
     expect(sealRecord(registry, { ...incidentDraft(), id: `${id}x` }, opts).ok).toBe(false);
     const withRef = (target: string) =>
@@ -61,11 +69,7 @@ describe("sealRecord", () => {
     expect(withRef(`${id}x`).ok).toBe(false);
   });
   it("stamps derived fields and validates the stored record", () => {
-    const sealed = sealRecord(registry, incidentDraft(), {
-      instanceId: "maps.example.org",
-      revision: 1,
-      recordedAt: "2026-09-18T10:00:01Z",
-    });
+    const sealed = sealRecord(registry, incidentDraft(), opts);
     expect(sealed.ok).toBe(true);
     if (!sealed.ok) return;
     expect(sealed.value).toMatchObject({
@@ -78,11 +82,6 @@ describe("sealRecord", () => {
   });
 
   it("takes the content hash a writer already computed for the draft", () => {
-    const opts = {
-      instanceId: "maps.example.org",
-      revision: 1,
-      recordedAt: "2026-09-18T10:00:01Z",
-    };
     const hash = contentHash(incidentDraft());
     const sealed = sealRecord(registry, incidentDraft(), { ...opts, contentHash: hash });
     const computed = sealRecord(registry, incidentDraft(), opts);
@@ -94,11 +93,6 @@ describe("sealRecord", () => {
   });
 
   it("stores and hashes an unpaired surrogate in source text as U+FFFD", () => {
-    const opts = {
-      instanceId: "maps.example.org",
-      revision: 1,
-      recordedAt: "2026-09-18T10:00:01Z",
-    };
     const draft = { ...incidentDraft(), headline: [{ lang: "en", text: "Crash \uD83D at km 3" }] };
     const clean = { ...incidentDraft(), headline: [{ lang: "en", text: "Crash � at km 3" }] };
     expect(contentHash(draft)).toBe(contentHash(clean));

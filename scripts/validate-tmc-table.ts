@@ -30,6 +30,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { haversineMeters as haversine } from "../packages/core/src/spatial.js";
 import { resolveAlertC, tmcTables } from "../packages/roads/src/tmc/index.js";
 
 interface Row {
@@ -78,16 +79,6 @@ function parseCsv(text: string): Row[] {
   return rows
     .filter((r) => r.length === header.length)
     .map((r) => Object.fromEntries(header.map((h, i) => [h, r[i] ?? ""])) as unknown as Row);
-}
-
-function haversine(a: [number, number], b: [number, number]): number {
-  const R = 6371000;
-  const p1 = (a[1] * Math.PI) / 180;
-  const p2 = (b[1] * Math.PI) / 180;
-  const dp = ((b[1] - a[1]) * Math.PI) / 180;
-  const dl = ((b[0] - a[0]) * Math.PI) / 180;
-  const h = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(h));
 }
 
 /** Distance from a point to a segment, good enough at city scale. */

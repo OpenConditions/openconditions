@@ -1,11 +1,11 @@
 import { sealInstanceId } from "@openconditions/core/server";
 import { isPeerBlocked } from "@openconditions/federation";
 import { productionRegistry } from "@openconditions/model-registry";
-import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type AdminDeps, runAdminCommand, sealedInstanceId } from "../ops/admin.js";
+import { syncNdwSource } from "./ndw-fixtures.js";
 import { OWN_INSTANCE, ownSituation, situationId, storeSituation } from "./record-fixtures.js";
 
 let db: TestDatabase;
@@ -16,22 +16,7 @@ const NOW = "2026-11-17T12:00:00.000Z";
 beforeAll(async () => {
   db = await createTestDatabase({ pool: { max: 3 } });
   sql = db.sql;
-  await syncSources(sql, [
-    {
-      id: "nl-ndw-events",
-      domain: "roads",
-      format: "datex2",
-      product: "events",
-      tier: "authoritative",
-      country: "NL",
-      operator: "NDW",
-      license: "CC0-1.0",
-      attribution: "NDW",
-      restricted: false,
-      cadenceSec: 60,
-      freshnessWindowSec: 600,
-    },
-  ]);
+  await syncNdwSource(sql);
 }, 120_000);
 
 afterAll(async () => {

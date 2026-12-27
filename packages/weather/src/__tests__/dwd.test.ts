@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { unzipEntries } from "@openconditions/ingest-framework";
+import { buildZip } from "@openconditions/ingest-framework/test/zip";
 import { expect, test } from "vitest";
 import { DWD_ROLES, dwdSites, dwdTime, parseDwd } from "../formats/dwd.js";
 import { sealFailures } from "./helpers/seal.js";
 import { catalogFeed, parseContext } from "./helpers/weather-feed.js";
-import { buildZip } from "./helpers/zip.js";
 
 const fixture = (s: string) => readFileSync(new URL(`./fixtures/dwd/${s}`, import.meta.url));
 const feed = () => catalogFeed("de-dwd-cdc-weather");

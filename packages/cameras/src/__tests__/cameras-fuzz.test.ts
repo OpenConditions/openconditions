@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   enumsByProperty,
   fuzzTimeout,
@@ -11,7 +9,7 @@ import {
 import { DATEX2_DGT_ES } from "@openconditions/conformance/standards/datex2-dgt-es";
 import { DIGITRAFFIC_ROAD } from "@openconditions/conformance/standards/digitraffic-road";
 import { beforeAll, describe, test } from "vitest";
-import { fixture } from "./helpers/cameras-feed.js";
+import { dgtCapture, fixture } from "./helpers/cameras-feed.js";
 import { childText, elements, fuzzJson, fuzzXml, idOf } from "./helpers/fuzz.js";
 
 const json = (name: string): unknown => JSON.parse(fixture(name).toString("utf8"));
@@ -119,21 +117,6 @@ describe("DGT's DATEX II device publication, mutated within the schemas' enumera
     else enumerations = xsdEnumerations(pinned.files).map((e) => e.values);
   }, 120_000);
 
-  const DGT = readFileSync(
-    join(
-      import.meta.dirname,
-      "..",
-      "..",
-      "..",
-      "datex2",
-      "src",
-      "__tests__",
-      "fixtures",
-      "es-dgt-cameras.xml",
-    ),
-    "utf8",
-  );
-
   test(
     "devices",
     async ({ skip }) => {
@@ -142,7 +125,7 @@ describe("DGT's DATEX II device publication, mutated within the schemas' enumera
         {
           feed: "es-dgt-cameras",
           role: "main",
-          base: DGT,
+          base: dgtCapture().toString("utf8"),
           // A device of another type is no camera and is not counted.
           records: (xml) =>
             elements(xml, "ns2:device")

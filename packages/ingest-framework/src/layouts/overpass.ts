@@ -87,3 +87,8 @@ export function decodeOverpass(
   }
   return out;
 }
+
+export const osmTag = (tags: Record<string, string>, key: string): string | undefined => {
+  const value = tags[key]?.trim();
+  return value ? value : undefined;
+};

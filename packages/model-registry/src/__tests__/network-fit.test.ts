@@ -1,15 +1,26 @@
 import { readFileSync } from "node:fs";
-import {
-  buildRegistry,
-  extendVocabulary,
-  observationId,
-  type RegistryModule,
-  sealRecord,
-} from "@openconditions/model";
+import { buildRegistry, extendVocabulary, type RegistryModule } from "@openconditions/model";
 import { type StructureInput, structureRestrictions } from "@openconditions/model-roads";
 import { XMLParser } from "fast-xml-parser";
 import { describe, expect, it } from "vitest";
 import { productionModules } from "../index.js";
+import {
+  type Draft,
+  type Feature,
+  featuresAt,
+  observationsAt,
+  point,
+  provenance,
+  sealAllAt,
+} from "./fit-records.js";
+import {
+  COMPASS,
+  type NvdbObject,
+  nvdbLocation,
+  nvdbProvenance,
+  prop,
+  zoned,
+} from "./road-fixtures.js";
 
 /**
  * Road network fit check: real published records of structures, level
@@ -57,6 +68,9 @@ const fitFormats: RegistryModule = {
 const registry = buildRegistry([...productionModules, fitFormats]);
 const crosswalk = registry.crosswalk;
 const FETCHED = "2026-09-29T21:10:00Z";
+const sealAll = sealAllAt(registry, FETCHED);
+const feature = featuresAt(FETCHED);
+const observation = observationsAt(FETCHED);
 
 const text = (name: string) =>
   readFileSync(new URL(`./fixtures/network/${name}`, import.meta.url), "latin1");
@@ -68,131 +82,17 @@ const xml = (name: string) =>
     utf8(name),
   );
 
-type Draft = Record<string, unknown>;
-
-function provenance(
-  sourceId: string,
-  sourceFormat: string,
-  recordId: string,
-  provider: string,
-  license: string,
-) {
-  return {
-    origin: "feed",
-    sourceId,
-    sourceFormat,
-    accessMode: "bulk",
-    recordId,
-    attribution: { provider, license },
-    privacy: { class: "authoritative" },
-  };
-}
-
 const at = (geometry: object | null, extent = "point") => ({
   geometry,
   extent,
   geometryOrigin: geometry === null ? "none" : "source",
   fuzziness: "exact",
 });
-const point = (lon: number, lat: number) => at({ type: "Point", coordinates: [lon, lat] });
 const en = (value: string) => [{ lang: "en", text: value }];
 const nb = (value: string) => [{ lang: "nb", text: value }];
 const m = (value: number) => ({ value, unit: "m" });
 
-interface Feature {
-  id: string;
-  location: unknown;
-  provenance: ReturnType<typeof provenance>;
-}
-
-function feature(
-  prov: ReturnType<typeof provenance> & { recordVersion?: string },
-  kind: string,
-  location: unknown,
-  rest: Record<string, unknown>,
-): Draft & Feature {
-  return {
-    id: `oc:feature:${prov.sourceId}:${prov.recordId}`,
-    class: "feature",
-    kind,
-    temporality: "static",
-    location,
-    provenance: prov,
-    freshness: { fetchedAt: FETCHED },
-    lifecycle: "operational",
-    ...rest,
-  } as Draft & Feature;
-}
-
-function observation(
-  subject: Feature,
-  o: {
-    property: string;
-    result: unknown;
-    at: { instant: string } | { start: string; end: string };
-    qualifiers?: Record<string, unknown>;
-    aggregation?: string;
-    quality?: object;
-    baseline?: object;
-  },
-): Draft {
-  const draft = {
-    class: "observation",
-    kind: "observation",
-    property: o.property,
-    temporality: "live",
-    location: subject.location,
-    provenance: subject.provenance,
-    freshness: { fetchedAt: FETCHED },
-    subject: { kind: "feature", featureId: subject.id },
-    ...(o.qualifiers === undefined ? {} : { qualifiers: o.qualifiers }),
-    result: o.result,
-    phenomenonTime: o.at,
-    aggregation: o.aggregation ?? "instantaneous",
-    ...(o.quality === undefined ? {} : { quality: o.quality }),
-    ...(o.baseline === undefined ? {} : { baseline: o.baseline }),
-  };
-  return { id: observationId(subject.provenance.sourceId, draft as never), ...draft };
-}
-
 const category = (value: string, vocabulary: string) => ({ type: "category", value, vocabulary });
-
-/** Seals every record; returns the validation issues of those that fail. */
-function sealAll(records: readonly Draft[]) {
-  return records.flatMap((r) => {
-    const sealed = sealRecord(registry, r, {
-      instanceId: "fit.example",
-      revision: 1,
-      recordedAt: FETCHED,
-    });
-    return sealed.ok ? [] : [{ id: r["id"], issues: sealed.issues }];
-  });
-}
-
-/** An instant for a local wall-clock time in an IANA zone, with its offset. */
-function zoned(date: string, time: string, zone: string): string {
-  const guess = Date.parse(`${date}T${time}Z`);
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: zone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).formatToParts(new Date(guess));
-  const get = (t: string) => parts.find((p) => p.type === t)!.value;
-  const shown = Date.parse(
-    `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}:${get("second")}Z`,
-  );
-  const offsetMin = (shown - guess) / 60000;
-  const sign = offsetMin < 0 ? "-" : "+";
-  const abs = Math.abs(offsetMin);
-  const hh = String(Math.floor(abs / 60)).padStart(2, "0");
-  const mm = String(abs % 60).padStart(2, "0");
-  return `${date}T${time}${sign}${hh}:${mm}`;
-}
 
 /** WCF `/Date(ms±hhmm)/` → an instant with that offset; undefined for .NET's minimum date. */
 function wcfDate(value: string): string | undefined {
@@ -238,50 +138,7 @@ function utm33(easting: number, northing: number): [number, number] {
   return [round(15 + (lon * 180) / Math.PI), round((lat * 180) / Math.PI)];
 }
 
-interface NvdbObject {
-  id: number;
-  metadata: { versjon: number; sist_modifisert?: string };
-  egenskaper: { navn: string; verdi?: unknown; enum_id?: number }[];
-  geometri: { wkt: string };
-  relasjoner?: { barn?: { type: { id: number }; vegobjekter: number[] }[] };
-  lokasjon: { vegsystemreferanser?: { kortform: string }[] };
-}
 const nvdb = (name: string) => json(name).objekter as NvdbObject[];
-const prop = <T = string>(o: NvdbObject, name: string) =>
-  o.egenskaper.find((e) => e.navn === name)?.verdi as T | undefined;
-
-/**
- * NVDB's WKT lists latitude before longitude, and a Z of -999999 means the
- * height is unknown; both are corrected here, so a geometry leaves in
- * RFC 7946 order.
- */
-function nvdbGeometry(wkt: string): { type: string; coordinates: unknown } {
-  const pairs = (s: string) =>
-    s.split(",").map((p) => {
-      const [lat, lon] = p.trim().split(/\s+/).map(Number);
-      return [lon!, lat!];
-    });
-  const body = wkt.slice(wkt.indexOf("(")).replace(/^\(+|\)+$/g, "");
-  if (wkt.startsWith("POINT")) return { type: "Point", coordinates: pairs(body)[0] };
-  if (wkt.startsWith("LINESTRING")) return { type: "LineString", coordinates: pairs(body) };
-  return { type: "Polygon", coordinates: [pairs(body)] };
-}
-const nvdbLocation = (o: NvdbObject) => {
-  const geometry = nvdbGeometry(o.geometri.wkt);
-  const ref = o.lokasjon.vegsystemreferanser?.[0]?.kortform;
-  return {
-    ...at(
-      geometry,
-      geometry.type === "Point" ? "point" : geometry.type === "LineString" ? "linear" : "area",
-    ),
-    admin: { country: "NO" },
-    ...(ref === undefined ? {} : { roads: [{ ref: ref.split(" ")[0] }] }),
-  };
-};
-const nvdbProvenance = (o: NvdbObject) => ({
-  ...provenance("no-nvdb", "nvdb", String(o.id), "Statens vegvesen", "NLOD-2.0"),
-  recordVersion: String(o.metadata.versjon),
-});
 
 /** NVDB `Type hinder` → the structure the height restriction belongs to; the rest are not structures. */
 const NVDB_HEIGHT_OBSTACLES: Record<string, string | null> = {
@@ -391,7 +248,6 @@ function nbiStructures() {
           ? [{ road: "crossed", height: m(under), basis: "measured" }]
           : []),
       ];
-      const cond = (v: string) => (/^[0-9N]$/.test(v) ? { value: v } : {});
       const conditions = Object.fromEntries(
         (
           [
@@ -400,7 +256,7 @@ function nbiStructures() {
             ["substructure", r["SUBSTRUCTURE_COND_060"]],
             ["culvert", r["CULVERT_COND_062"]],
           ] as [string, string][]
-        ).flatMap(([k, v]) => ("value" in cond(v) ? [[k, v]] : [])),
+        ).flatMap(([k, v]) => (/^[0-9N]$/.test(v) ? [[k, v]] : [])),
       );
       out.push(
         feature(
@@ -905,12 +761,6 @@ interface WsdotPass {
     restrictionTwo: { travelDirectionName: string; publicPage: string };
   };
 }
-const COMPASS: Record<string, string> = {
-  Northbound: "N",
-  Southbound: "S",
-  Eastbound: "E",
-  Westbound: "W",
-};
 
 /**
  * WSDOT pass reports state a restriction per direction in free text; only

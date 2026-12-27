@@ -7,22 +7,33 @@ import { testFeed } from "./helpers/catalog.js";
 let db: TestDatabase;
 let sql: postgres.Sql;
 
-const stations = JSON.stringify({
-  type: "FeatureCollection",
-  features: [
-    {
+function stationRegistry(ids: readonly number[]) {
+  return JSON.stringify({
+    type: "FeatureCollection",
+    features: ids.map((id) => ({
       type: "Feature",
-      id: 23001,
+      id,
       properties: {},
       geometry: { type: "Point", coordinates: [24.9, 60.2] },
-    },
-  ],
-});
+    })),
+  });
+}
+const stations = stationRegistry([23001]);
 
 const constants = JSON.stringify({
   id: 23001,
   sensorConstantValues: [{ name: "VVAPAAS1", value: 118, validFrom: "01-01", validTo: "12-31" }],
 });
+
+function trackingFetch(ids: readonly number[], seen: string[]): typeof fetch {
+  const registry = stationRegistry(ids);
+  return async (url) => {
+    const path = String(url);
+    if (!path.includes("sensor-constants")) return new Response(registry);
+    seen.push(path.split("/").at(-2)!);
+    return new Response(constants);
+  };
+}
 
 const feed = testFeed({
   id: "fi-fintraffic-flow",
@@ -153,14 +164,8 @@ describe("updateFintrafficNativeBaselines", () => {
 
   it("keeps polling when station cancellation stalls or rejects and writes only the success", async () => {
     const mixed = { ...feed, id: "fi-fintraffic-mixed" };
-    const registry = Response.json({
-      type: "FeatureCollection",
-      features: [23002, 23003, 23004, 23001].map((id) => ({
-        type: "Feature",
-        id,
-        properties: {},
-        geometry: { type: "Point", coordinates: [24.9, 60.2] },
-      })),
+    const registry = new Response(stationRegistry([23002, 23003, 23004, 23001]), {
+      headers: { "content-type": "application/json" },
     });
     const cancel = vi
       .fn<() => Promise<void>>()
@@ -221,30 +226,14 @@ describe("updateFintrafficNativeBaselines", () => {
   }, 30_000);
 
   it("respects batchCap, never requesting more stations than the cap", async () => {
-    const manyStations = JSON.stringify({
-      type: "FeatureCollection",
-      features: Array.from({ length: 5 }, (_, i) => ({
-        type: "Feature",
-        id: 30000 + i,
-        properties: {},
-        geometry: { type: "Point", coordinates: [24.9, 60.2] },
-      })),
-    });
-    let constantsRequests = 0;
-    const counting = (async (url: string) => {
-      if (String(url).includes("sensor-constants")) {
-        constantsRequests += 1;
-        return new Response(constants, { status: 200 });
-      }
-      return new Response(manyStations, { status: 200 });
-    }) as unknown as typeof fetch;
-
+    const ids = Array.from({ length: 5 }, (_, i) => 30000 + i);
+    const seen: string[] = [];
     await updateFintrafficNativeBaselines(sql, feed, {
-      fetch: counting,
+      fetch: trackingFetch(ids, seen),
       now: () => new Date("2026-07-15T00:00:00Z"),
       batchCap: 2,
     });
-    expect(constantsRequests).toBe(2);
+    expect(seen).toHaveLength(2);
   }, 30_000);
 
   it("sends the sites endpoint's headers on both the registry and sensor-constants sub-fetches", async () => {
@@ -285,31 +274,6 @@ describe("updateFintrafficNativeBaselines", () => {
     // Registry order: 40001 (A), 40002 (B), 40003 (C), 40004 (D), 40005 (E).
     const REGISTRY_IDS = [40001, 40002, 40003, 40004, 40005];
 
-    function priorityStationsGeoJson(): string {
-      return JSON.stringify({
-        type: "FeatureCollection",
-        features: REGISTRY_IDS.map((id) => ({
-          type: "Feature",
-          id,
-          properties: {},
-          geometry: { type: "Point", coordinates: [24.9, 60.2] },
-        })),
-      });
-    }
-
-    /** Records the station id of every sensor-constants sub-fetch, in request order. */
-    function trackingFetch(seen: string[]): typeof fetch {
-      return (async (url: string) => {
-        const s = String(url);
-        if (s.includes("sensor-constants")) {
-          const stationId = s.split("/").at(-2)!;
-          seen.push(stationId);
-          return new Response(constants, { status: 200 });
-        }
-        return new Response(priorityStationsGeoJson(), { status: 200 });
-      }) as unknown as typeof fetch;
-    }
-
     it("processes uncovered stations first, then oldest-baseline stations, over the raw registry slice", async () => {
       // 40001 (A) already has an old native baseline; 40003 (C) has a newer
       // one. 40002/40004/40005 (B/D/E) have none and must win priority.
@@ -322,7 +286,7 @@ describe("updateFintrafficNativeBaselines", () => {
 
       const seen: string[] = [];
       await updateFintrafficNativeBaselines(sql, priorityFeed, {
-        fetch: trackingFetch(seen),
+        fetch: trackingFetch(REGISTRY_IDS, seen),
         now: () => new Date("2026-07-15T00:00:00Z"),
         batchCap: 3,
       });
@@ -345,7 +309,7 @@ describe("updateFintrafficNativeBaselines", () => {
 
       const seen: string[] = [];
       const { updated } = await updateFintrafficNativeBaselines(throwingSql, priorityFeed, {
-        fetch: trackingFetch(seen),
+        fetch: trackingFetch(REGISTRY_IDS, seen),
         now: () => new Date("2026-07-15T00:00:00Z"),
         batchCap: 3,
       });
@@ -360,16 +324,6 @@ describe("updateFintrafficNativeBaselines", () => {
 
       // Registry order: 50001 (A), 50002 (B), 50003 (C).
       const ids = [50001, 50002, 50003];
-      const geo = JSON.stringify({
-        type: "FeatureCollection",
-        features: ids.map((id) => ({
-          type: "Feature",
-          id,
-          properties: {},
-          geometry: { type: "Point", coordinates: [24.9, 60.2] },
-        })),
-      });
-
       // 50001 (A) and 50002 (B) already have native baselines, B older than A;
       // 50003 (C) has none and wins priority as uncovered. batchCap covers the
       // whole registry, so the batch also reaches the two covered stations,
@@ -382,18 +336,8 @@ describe("updateFintrafficNativeBaselines", () => {
           ('feature:oc:feature:fintraffic-tms-fi-priority-covered:50002-1', ${coveredFeed.id}, -1, -1, 100, 'native', 0, '2020-01-01T00:00:00Z')`;
 
       const seen: string[] = [];
-      const trackingFetch = (async (url: string) => {
-        const s = String(url);
-        if (s.includes("sensor-constants")) {
-          const stationId = s.split("/").at(-2)!;
-          seen.push(stationId);
-          return new Response(constants, { status: 200 });
-        }
-        return new Response(geo, { status: 200 });
-      }) as unknown as typeof fetch;
-
       await updateFintrafficNativeBaselines(sql, coveredFeed, {
-        fetch: trackingFetch,
+        fetch: trackingFetch(ids, seen),
         now: () => new Date("2026-07-15T00:00:00Z"),
         batchCap: 3,
       });

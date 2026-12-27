@@ -18,6 +18,16 @@ import {
 } from "drizzle-orm/pg-core";
 import { conditionsSchema, geometry, tstz } from "./columns.js";
 
+/** Immutable versioned display receipts shared by actual acquired readings. Never catalogue-backfilled. */
+export const contributorReceipt = conditionsSchema.table("contributor_receipt", {
+  id: text("id").primaryKey(),
+  version: smallint("version").notNull(),
+  contributors: jsonb("contributors").notNull(),
+  /** Captured rights and publisher evidence; never reconstructed from the latest series. */
+  provenance: jsonb("provenance"),
+  createdAt: tstz("created_at").notNull().defaultNow(),
+});
+
 /**
  * The series registry and the reading in effect now, one row per subject,
  * property, qualifiers and source. `series_id` keys the compact history in
@@ -39,24 +49,10 @@ import { conditionsSchema, geometry, tstz } from "./columns.js";
  * `@fused-public` beside it), false on a `@fused` row with a contributor
  * that is not public, and null on every other row. A crowd row carries the
  * evidence summary of the report it holds, materialised from its `report_evidence` ledger as a crowd
- * situation's is. The custom migrations set `fillfactor = 50`, and nothing
- * indexes `value_num`, `reading` or the effective times: the per-poll
- * updates of a quantity series without an expiry (every flow reading) stay
- * HOT. A category or boolean series (`value_text`) and one with an expiry
- * (`expires_at`) are indexed by what they change; they change far less often.
- * Page pruning cleans up after HOT updates, so the custom migrations also
- * raise the table's autovacuum and autoanalyze thresholds.
+ * situation's is.
+ *
+ * The migrations set `fillfactor = 50` to leave space for heap-only updates (HOT). The BRIN on `effective_from` permits HOT updates to flow readings, whose `value_num` and `reading` have no index. Changes to `value_text` or `expires_at` update their indexes less often. Page pruning reclaims space after HOT updates, so the migrations raise the autovacuum and autoanalyze thresholds.
  */
-/** Immutable versioned display receipts shared by actual acquired readings. Never catalogue-backfilled. */
-export const contributorReceipt = conditionsSchema.table("contributor_receipt", {
-  id: text("id").primaryKey(),
-  version: smallint("version").notNull(),
-  contributors: jsonb("contributors").notNull(),
-  /** Captured rights and publisher evidence; never reconstructed from the latest series. */
-  provenance: jsonb("provenance"),
-  createdAt: tstz("created_at").notNull().defaultNow(),
-});
-
 export const observationLatest = conditionsSchema.table(
   "observation_latest",
   // Fixed-width columns first, widest alignment first, then the

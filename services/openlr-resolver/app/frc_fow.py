@@ -23,18 +23,7 @@ from __future__ import annotations
 
 from enum import IntEnum
 
-
-class Frc(IntEnum):
-    """Functional Road Class. 0 is the most important road, 7 the least."""
-
-    FRC0 = 0
-    FRC1 = 1
-    FRC2 = 2
-    FRC3 = 3
-    FRC4 = 4
-    FRC5 = 5
-    FRC6 = 6
-    FRC7 = 7
+from openlr import FRC as Frc
 
 
 class Fow(IntEnum):

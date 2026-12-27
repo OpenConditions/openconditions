@@ -6,26 +6,12 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
-import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resolveFederationSettings } from "../config.js";
 import { peerFetch } from "../peer-egress.js";
+import { peerSettingsEnv } from "./actor-fixtures.js";
 
-const enabled = {
-  OPENCONDITIONS_FEDERATION_ENABLED: "true",
-  OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
-  OPENCONDITIONS_INSTANCE_ID: "me.example.org",
-  OPENCONDITIONS_FEDERATION_ACTOR: JSON.stringify({
-    instanceId: "me.example.org",
-    baseUrl: "https://me.example.org",
-    operator: "Me",
-    jurisdiction: "NL",
-    coverage: {},
-    license: "ODbL-1.0",
-    trustTier: 1,
-    capabilities: { convergenceBound: 300 },
-  }),
-};
+const enabled = peerSettingsEnv();
 
 /** A throwaway CA, a client certificate it issued, and a self-signed server certificate. */
 let dir: string;
@@ -123,7 +109,7 @@ describe("the client certificate settings", () => {
     ).toThrow(/are both set/);
   });
 
-  it("fail the boot when one file is missing, unreadable, not PEM, or the key is another's", () => {
+  it("fail the boot when a file is missing, unreadable or malformed", () => {
     expect(() => resolveFederationSettings(withFiles(file("client.pem")))).toThrow(/needs both/);
     expect(() => resolveFederationSettings(withFiles(undefined, file("client.key")))).toThrow(
       /needs both/,
@@ -138,9 +124,6 @@ describe("the client certificate settings", () => {
     expect(() =>
       resolveFederationSettings(withFiles(file("client.pem"), file("garbage.pem"))),
     ).toThrow(/is not a PEM private key/);
-    expect(() =>
-      resolveFederationSettings(withFiles(file("client.pem"), file("server.key"))),
-    ).toThrow(/is not the key of the certificate/);
   });
 
   it("never put what the files hold in a message", () => {

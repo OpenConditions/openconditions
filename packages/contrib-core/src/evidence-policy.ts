@@ -26,7 +26,7 @@ export const EVIDENCE_POLICY_DEFAULTS = {
   confirmDecay: 0.5,
   negateAsymmetry: 2,
   negateShrinkFactor: 0.5,
-} as const;
+} as const satisfies Partial<EvidencePolicy>;
 
 /**
  * The evidence policy for a crowd report of a kind and type, or of a
@@ -36,16 +36,11 @@ export const EVIDENCE_POLICY_DEFAULTS = {
  */
 export function crowdEvidencePolicy(rules: ResolvedCrowdRules): EvidencePolicy {
   return {
-    policyVersion: EVIDENCE_POLICY_DEFAULTS.policyVersion,
+    ...EVIDENCE_POLICY_DEFAULTS,
     corroborationMinDistinctKeys: rules.corroborationKeys,
     peerNegationMinKeys: rules.negationKeys,
     ttlSec: rules.ttlSec,
     maxLifetimeSec: rules.maxLifetimeSec,
     scoreByState: { ...EVIDENCE_POLICY_DEFAULTS.scoreByState },
-    reliabilityWeight: EVIDENCE_POLICY_DEFAULTS.reliabilityWeight,
-    peerConfidenceCap: EVIDENCE_POLICY_DEFAULTS.peerConfidenceCap,
-    confirmDecay: EVIDENCE_POLICY_DEFAULTS.confirmDecay,
-    negateAsymmetry: EVIDENCE_POLICY_DEFAULTS.negateAsymmetry,
-    negateShrinkFactor: EVIDENCE_POLICY_DEFAULTS.negateShrinkFactor,
   };
 }

@@ -11,6 +11,30 @@ import { REPO_CATALOG } from "./helpers/catalog.js";
 
 const CHECKED_IN = new URL("../../openapi.json", import.meta.url);
 
+type Operation = {
+  summary: string;
+  parameters: { name: string; required: boolean; schema: unknown; description?: string }[];
+  security: Record<string, string[]>[];
+  responses: Record<string, { content?: Record<string, unknown> }>;
+};
+
+function operations() {
+  const doc = openApiDocument();
+  const lookup = (path: string) => (doc.paths[path] as { get: Operation } | undefined)?.get;
+  const op = (path: string) => lookup(path)!;
+  return {
+    doc,
+    op,
+    names: (path: string) => lookup(path)?.parameters.map((p) => p.name),
+    required: (path: string) =>
+      op(path)
+        .parameters.filter((p) => p.required)
+        .map((p) => p.name),
+    summary: (path: string) => op(path).summary,
+    responses: (path: string) => op(path).responses,
+  };
+}
+
 describe("the OpenAPI document", () => {
   it("matches the checked-in copy (UPDATE_OPENAPI=1 rewrites it, never under CI)", () => {
     const generated = `${JSON.stringify(openApiDocument(), null, 2)}\n`;
@@ -72,34 +96,20 @@ describe("the OpenAPI document", () => {
   });
 
   it("documents the publish routes' filters, media types and scope", () => {
-    const doc = openApiDocument();
-    const op = (path: string) =>
-      (
-        doc.paths[path] as {
-          get: {
-            parameters: { name: string; required: boolean }[];
-            security: Record<string, string[]>[];
-            responses: Record<string, { content?: Record<string, unknown> }>;
-          };
-        }
-      ).get;
-    const required = (path: string) =>
-      op(path)
-        .parameters.filter((p) => p.required)
-        .map((p) => p.name);
+    const { op, names, required, responses } = operations();
     expect(required("/valhalla/exclusions.json")).toEqual(["bbox"]);
-    expect(op("/valhalla/exclusions.json").parameters.map((p) => p.name)).toEqual(["bbox", "at"]);
+    expect(names("/valhalla/exclusions.json")).toEqual(["bbox", "at"]);
     expect(required("/segments.geojson")).toEqual(["bbox"]);
     expect(required("/segments/conditions.json")).toEqual([]);
-    expect(op("/segments/conditions.json").parameters.map((p) => p.name)).toEqual(["bbox", "at"]);
+    expect(names("/segments/conditions.json")).toEqual(["bbox", "at"]);
     expect(op("/segments/speed.csv").parameters).toEqual([]);
-    expect(Object.keys(op("/segments/speed.csv").responses["200"]!.content!)).toEqual(["text/csv"]);
-    expect(Object.keys(op("/segments.geojson").responses["200"]!.content!)).toEqual([
+    expect(Object.keys(responses("/segments/speed.csv")["200"]!.content!)).toEqual(["text/csv"]);
+    expect(Object.keys(responses("/segments.geojson")["200"]!.content!)).toEqual([
       "application/geo+json",
     ]);
     for (const route of PUBLISH_ROUTES) {
       expect(op(route.path).security, route.path).toEqual([{}, { operatorToken: [] }]);
-      expect(op(route.path).responses["429"], route.path).toBeDefined();
+      expect(responses(route.path)["429"], route.path).toBeDefined();
     }
   });
 
@@ -110,11 +120,7 @@ describe("the OpenAPI document", () => {
   });
 
   it("describes the feature, offer and observation routes with their own filters", () => {
-    const doc = openApiDocument();
-    const names = (path: string) =>
-      (
-        doc.paths[path] as { get: { parameters: { name: string }[] } } | undefined
-      )?.get.parameters.map((p) => p.name);
+    const { names } = operations();
     expect(names("/features")).toEqual(
       expect.arrayContaining(["bbox", "kind", "canonical", "expand", "cursor", "limit"]),
     );
@@ -129,11 +135,7 @@ describe("the OpenAPI document", () => {
   });
 
   it("documents the situation window, subtype and simplify, the readings since, and the grid", () => {
-    const doc = openApiDocument();
-    const names = (path: string) =>
-      (
-        doc.paths[path] as { get: { parameters: { name: string }[] } } | undefined
-      )?.get.parameters.map((p) => p.name);
+    const { names, required } = operations();
     expect(names("/situations")).toEqual(
       expect.arrayContaining(["from", "to", "subtype", "simplify", "at", "horizonDays"]),
     );
@@ -148,26 +150,14 @@ describe("the OpenAPI document", () => {
       "source",
       "minConfidence",
     ]);
-    const grid = (
-      doc.paths["/observations/grid"] as {
-        get: { parameters: { name: string; required: boolean }[] };
-      }
-    ).get.parameters;
-    expect(grid.filter((p) => p.required).map((p) => p.name)).toEqual([
-      "property",
-      "bbox",
-      "cellDeg",
-      "since",
-    ]);
+    expect(required("/observations/grid")).toEqual(["property", "bbox", "cellDeg", "since"]);
     // The stream and the other collections take no window.
     expect(names("/stream")).not.toContain("from");
     expect(names("/features")).not.toContain("subtype");
   });
 
   it("documents exact native cell IDs and known partial or absent canonical credits", () => {
-    const { summary } = (
-      openApiDocument().paths["/observations/grid"] as { get: { summary: string } }
-    ).get;
+    const summary = operations().summary("/observations/grid");
     expect(summary).toContain("native_sources");
     expect(summary).toContain("lineage_complete");
     expect(summary).toContain("Partial cells retain known credits");
@@ -175,21 +165,19 @@ describe("the OpenAPI document", () => {
   });
 
   it("names the sources fields format, qualifier and notice", () => {
-    const { summary } = (openApiDocument().paths["/sources"] as { get: { summary: string } }).get;
+    const summary = operations().summary("/sources");
     expect(summary).toMatch(/`format`/);
     expect(summary).toMatch(/`qualifier`/);
     expect(summary).toMatch(/`notice`/);
   });
 
   it("names the terms fields /sources serves, the note included", () => {
-    const doc = openApiDocument();
-    const { summary } = (doc.paths["/sources"] as { get: { summary: string } }).get;
+    const summary = operations().summary("/sources");
     expect(summary).toMatch(/terms \(url, review date and note\)/);
   });
 
   it("says which collections read on-demand sources through and report their coverage", () => {
-    const doc = openApiDocument();
-    const summary = (path: string) => (doc.paths[path] as { get: { summary: string } }).get.summary;
+    const { summary } = operations();
     for (const path of ["/features", "/offers", "/observations/latest"]) {
       expect(summary(path), path).toMatch(/on-demand.*`coverage: /s);
     }
@@ -199,10 +187,7 @@ describe("the OpenAPI document", () => {
   });
 
   it("describes every query parameter of a collection, with the page limit's bounds", () => {
-    const doc = openApiDocument();
-    const params = (
-      doc.paths["/situations"] as { get: { parameters: { name: string; schema: unknown }[] } }
-    ).get.parameters;
+    const params = operations().op("/situations").parameters;
     expect(params.map((p) => p.name)).toEqual(
       expect.arrayContaining(["bbox", "kind", "minSeverity", "at", "cursor", "limit", "dedupe"]),
     );
@@ -214,25 +199,16 @@ describe("the OpenAPI document", () => {
   });
 
   it("says the dedupe fold stops at a page boundary", () => {
-    const doc = openApiDocument();
-    const params = (
-      doc.paths["/situations"] as { get: { parameters: { name: string; description?: string }[] } }
-    ).get.parameters;
+    const params = operations().op("/situations").parameters;
     expect(params.find((p) => p.name === "dedupe")?.description).toMatch(/within one page/);
   });
 
   it("offers the operator bearer token on every route but the public emitters, and its 401", () => {
-    const doc = openApiDocument();
+    const { doc, op } = operations();
     expect(doc.components.securitySchemes.operatorToken).toMatchObject({
       type: "http",
       scheme: "bearer",
     });
-    const op = (path: string) =>
-      (
-        doc.paths[path] as {
-          get: { security: Record<string, string[]>[]; responses: Record<string, unknown> };
-        }
-      ).get;
     const emitters = [
       "/situations.geojson",
       "/situations.jsonld",
@@ -254,17 +230,14 @@ describe("the OpenAPI document", () => {
   });
 
   it("documents the rate limit's 429 on every route and the stream cap's 503", () => {
-    const doc = openApiDocument();
-    const responses = (path: string) =>
-      (doc.paths[path] as { get: { responses: Record<string, unknown> } }).get.responses;
+    const { responses } = operations();
     for (const route of API_ROUTES) expect(responses(route.path)["429"], route.path).toBeDefined();
     expect(responses("/stream")["503"]).toBeDefined();
     expect(responses("/situations")["503"]).toBeUndefined();
   });
 
   it("says a single record past its expiry answers 404, and when /features/{id} refetches", () => {
-    const doc = openApiDocument();
-    const summary = (path: string) => (doc.paths[path] as { get: { summary: string } }).get.summary;
+    const { summary } = operations();
     for (const path of ["/situations/{id}", "/features/{id}", "/offers/{id}"]) {
       expect(summary(path), path).toMatch(/past its `freshness\.expiresAt`.*404/s);
     }
@@ -272,8 +245,7 @@ describe("the OpenAPI document", () => {
   });
 
   it("says /sources names the scope it was served in, and the coverage is scoped", () => {
-    const doc = openApiDocument();
-    const summary = (path: string) => (doc.paths[path] as { get: { summary: string } }).get.summary;
+    const { summary } = operations();
     expect(summary("/sources")).toMatch(/`scope`/);
     expect(summary("/coverage")).toMatch(/restricted/);
   });
@@ -281,18 +253,12 @@ describe("the OpenAPI document", () => {
 
 describe("complete TraFF API contract", () => {
   it("offers filters without page controls and documents explicit oversized errors", () => {
-    const op = (
-      openApiDocument().paths["/traff.xml"] as {
-        get: {
-          parameters: { name: string }[];
-          responses: Record<string, unknown>;
-        };
-      }
-    ).get;
-    expect(op.parameters.map((p) => p.name)).toContain("bbox");
-    expect(op.parameters.map((p) => p.name)).not.toContain("cursor");
-    expect(op.parameters.map((p) => p.name)).not.toContain("limit");
-    expect(op.responses["413"]).toBeDefined();
+    const { names, responses } = operations();
+    const params = names("/traff.xml");
+    expect(params).toContain("bbox");
+    expect(params).not.toContain("cursor");
+    expect(params).not.toContain("limit");
+    expect(responses("/traff.xml")["413"]).toBeDefined();
   });
 });
 
@@ -300,22 +266,16 @@ describe("complete CIFS API contract", () => {
   it.each(["/cifs.xml", "/cifs.json"])(
     "%s offers point-in-time filters without page controls, simplify or from/to and documents 413",
     (path) => {
-      const op = (
-        openApiDocument().paths[path] as {
-          get: {
-            parameters: { name: string }[];
-            responses: Record<string, unknown>;
-          };
-        }
-      ).get;
-      expect(op.parameters.map((p) => p.name)).toContain("bbox");
-      expect(op.parameters.map((p) => p.name)).toContain("at");
-      expect(op.parameters.map((p) => p.name)).not.toContain("cursor");
-      expect(op.parameters.map((p) => p.name)).not.toContain("limit");
-      expect(op.parameters.map((p) => p.name)).not.toContain("simplify");
-      expect(op.parameters.map((p) => p.name)).not.toContain("from");
-      expect(op.parameters.map((p) => p.name)).not.toContain("to");
-      expect(op.responses["413"]).toBeDefined();
+      const { names, responses } = operations();
+      const params = names(path);
+      expect(params).toContain("bbox");
+      expect(params).toContain("at");
+      expect(params).not.toContain("cursor");
+      expect(params).not.toContain("limit");
+      expect(params).not.toContain("simplify");
+      expect(params).not.toContain("from");
+      expect(params).not.toContain("to");
+      expect(responses(path)["413"]).toBeDefined();
     },
   );
 });

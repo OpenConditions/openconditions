@@ -31,41 +31,23 @@ import {
   FEDERATION_REASON_HEADER,
   type FederationFailureReason,
   loadPeerVersions,
-  type MtlsContext,
-  type NonceStore,
   type PeerHealthFailure,
-  type RateLimiter,
   recordPeerFailure,
 } from "@openconditions/federation";
 import type { Registry } from "@openconditions/model";
-import type { FastifyInstance, FastifyRequest } from "fastify";
-import type postgres from "postgres";
-import type { PeerBook } from "./peer-book.js";
-import { requirePeer, respondIfBlocked } from "./peer-request.js";
+import type { FastifyInstance } from "fastify";
+import { type MeteredPeerRouteContext, requirePeer, respondIfBlocked } from "./peer-request.js";
 
 const INBOX_PATH = "/peer/inbox";
 
 /** How long a peer whose capabilities are not yet known waits before retrying. */
 const CAPABILITIES_RETRY_SEC = 60;
 
-export interface InboxRouteContext {
-  sql: postgres.Sql;
+export interface InboxRouteContext extends MeteredPeerRouteContext {
   /** The running registry peer records are admitted against. */
   registry: Registry;
-  /** The pinned peers, as they are trusted now. */
-  peers: PeerBook;
-  /** The instance's configured base URL — the authority the signed target-uri uses. */
-  baseUrl: string;
   /** This instance's own id (threaded into the ingest's local-row ownership rules). */
   localInstanceId: string;
-  /** Per-peer replay cache shared across the authenticated routes. */
-  nonceStore: NonceStore;
-  /** Shared per-peer transport rate limiter (inbox + backfill). */
-  rateLimiter: RateLimiter;
-  /** Resolves the request's TLS client-cert context for the optional mTLS gate. */
-  mtlsContextFor?: (req: FastifyRequest) => MtlsContext | undefined;
-  /** Injectable clock (ISO 8601). */
-  now: () => string;
 }
 
 /**
@@ -86,10 +68,6 @@ function healthFailureForReason(reason: FederationFailureReason): PeerHealthFail
     default:
       return null;
   }
-}
-
-function tierForPeer(peers: PeerBook, peerId: string): 0 | 1 | 2 {
-  return peers.find(peerId)?.trustTier ?? 0;
 }
 
 export function registerInboxRoutes(app: FastifyInstance, ctx: InboxRouteContext): void {
@@ -132,7 +110,7 @@ export function registerInboxRoutes(app: FastifyInstance, ctx: InboxRouteContext
     const rate = ctx.rateLimiter.check(
       peerId,
       "inbox",
-      tierForPeer(ctx.peers, peerId),
+      ctx.peers.find(peerId)?.trustTier ?? 0,
       items.length,
       Date.parse(ctx.now()),
     );

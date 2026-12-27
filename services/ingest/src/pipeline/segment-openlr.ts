@@ -1,17 +1,12 @@
 import { coreLog } from "@openconditions/core/server";
 import { encodeOpenlrLine } from "@openconditions/openlr";
 import type postgres from "postgres";
+import { chunk } from "./chunk.js";
 
 type Sql = postgres.Sql;
 
 // Rows per bulk UPDATE — mirrors the chunking in osm-import.ts.
 const CHUNK_SIZE = 1000;
-
-function chunk<T>(arr: T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
-  return out;
-}
 
 /**
  * Functional Road Class from an OSM `highway` value, per the OpenLR spec's
@@ -34,13 +29,8 @@ function deriveFrc(highway: string): number {
   }
 }
 
-/**
- * Form of Way per the OpenLR enum. `road_segment`/`osm_road` don't track OSM's
- * `junction` tag today, so the ROUNDABOUT (4) branch never fires yet — it's
- * kept here so a future `junction` column only needs to thread the value in.
- */
-function deriveFow(highway: string, oneway: boolean, junction?: string | null): number {
-  if (junction === "roundabout") return 4;
+/** OpenLR Form of Way. Without OSM junction tags we cannot identify roundabouts. */
+function deriveFow(highway: string, oneway: boolean): number {
   if (highway === "motorway" || highway === "motorway_link") return 1;
   if (oneway) return 2;
   return 3;
@@ -80,10 +70,6 @@ export async function encodeSegmentOpenlr(sql: Sql): Promise<{ encoded: number }
     FROM conditions.road_segment s
     JOIN conditions.osm_road r ON r.way_id = s.way_id
     WHERE s.openlr IS NULL`;
-
-  if (rows.length === 0) {
-    return { encoded: 0 };
-  }
 
   const updates: { segment_id: string; openlr: string }[] = [];
   let skipped = 0;

@@ -98,12 +98,7 @@ def create(
 ):
     clock = clock or (lambda: datetime.now(UTC))
     P.owning_checkout(repo)
-    N.require(
-        P.git(repo, "rev-parse", "HEAD").decode().strip() == source
-        and not P.git(repo, "status", "--porcelain").strip(),
-        "Caller checkout changed",
-    )
-    P.policy(repo, source, source)
+    P.policy(repo, source, source, diagnostic="Caller checkout changed")
     N.require(
         N.positive(current_run)
         and N.positive(current_attempt)

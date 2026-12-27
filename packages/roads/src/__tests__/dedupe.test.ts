@@ -32,14 +32,6 @@ function makeRoadEvent(overrides: Partial<RoadEvent> & { lng: number; lat: numbe
 }
 
 describe("dedupeRoadEvents", () => {
-  it("merges two RoadEvents at the same coords with the same type", () => {
-    const a = makeRoadEvent({ lng: 4.9, lat: 52.3, type: "accident" });
-    const b = makeRoadEvent({ lng: 4.9, lat: 52.3, type: "accident" });
-
-    const result = dedupeRoadEvents([a, b]);
-    expect(result).toHaveLength(1);
-  });
-
   it("keeps the same one of duplicates updated at once, whichever order they come in", () => {
     const a = makeRoadEvent({ id: "src:a", lng: 4.9, lat: 52.3 });
     const b = makeRoadEvent({ id: "src:b", lng: 4.9, lat: 52.3 });

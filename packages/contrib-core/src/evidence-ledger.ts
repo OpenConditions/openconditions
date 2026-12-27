@@ -100,17 +100,14 @@ export function evidenceRowsToLedger(rows: ReportEvidenceRow[], now: string): Ev
         });
         break;
       case "reviewer_accept":
-        entries.push({
-          ...base,
-          kind: "external",
-          external: { source: "reviewer", outcome: "confirmed" },
-        });
-        break;
       case "reviewer_reject":
         entries.push({
           ...base,
           kind: "external",
-          external: { source: "reviewer", outcome: "rejected" },
+          external: {
+            source: "reviewer",
+            outcome: row.evidenceKind === "reviewer_accept" ? "confirmed" : "rejected",
+          },
         });
         break;
       default:

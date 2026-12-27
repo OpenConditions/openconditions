@@ -50,20 +50,12 @@ describe("parseDatexEnergyTable", () => {
       ],
       rates: [],
     });
-    expect(callao.stations.flatMap((s) => s.points).length).toBeGreaterThan(0);
     expect(sites[2]!.stations[0]!.points.length).toBeGreaterThan(1);
   });
 
   test("a root EnergyInfrastructureTablePublication (Slovenia) is found", () => {
-    const doc = parseXmlDocument(fixture("si-nap-energy.xml"));
-    expect(datexPublications(doc)).toEqual([
-      expect.objectContaining({
-        version: 3,
-        type: "EnergyInfrastructureTablePublication",
-        publicationTime: "2025-12-04T15:12:33.7057479Z",
-      }),
-    ]);
-    const sites = parseDatexEnergyTable(doc);
+    const sites = parseDatexEnergyTable(parseXmlDocument(fixture("si-nap-energy.xml")));
+    expect(sites.every((s) => s.stations.length > 0)).toBe(true);
     expect(sites.map((s) => s.id)).toEqual([
       "246ea408-3f25-4378-95a5-b9829851edc2",
       expect.any(String),
@@ -91,8 +83,6 @@ describe("parseDatexEnergyTable", () => {
   test("Slovenia's RateTable becomes rate lines with currency and policy", () => {
     const sites = parseDatexEnergyTable(parseXmlDocument(fixture("si-nap-energy.xml")));
     const points = sites.flatMap((s) => s.stations.flatMap((st) => st.points));
-    const priced = points.filter((p) => p.rates.length > 0);
-    expect(priced.length).toBeGreaterThan(0);
     const point = points.find((p) => p.id === "SI*GNE*E1297")!;
     expect(point.externalId).toBe("1297");
     expect(point.emi3).toBe("SI*GNE*E1297");

@@ -1,16 +1,10 @@
 import { normaliseTariff } from "@openconditions/ocpi";
 import { describe, expect, test } from "vitest";
-import { type ChargingFeed, siteDraft, siteId } from "../site.js";
+import { siteDraft, siteId } from "../site.js";
 import { tariffDraft, tariffOfferId, unreadableTariff } from "../tariff.js";
+import { germanFeed as FEED } from "./helpers/german-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
-const FEED: ChargingFeed = {
-  id: "de-test-charging",
-  format: "ocpi",
-  attribution: "Test publisher",
-  license: "CC-BY-4.0",
-  region: "de",
-};
 const CTX = { fetchedAt: "2026-10-06T06:00:00Z", point: [8.4037, 49.0069] as [number, number] };
 
 const offer = (raw: Record<string, unknown>) => {

@@ -1,6 +1,6 @@
 import type { CameraProvider } from "@openmapx/integration-sdk/road";
 import type { OpenConditionsClient } from "../client.js";
-import type { SiteEvidenceReader } from "../evidence/read.js";
+import type { SiteProviderOptions } from "../evidence/read.js";
 import { createFeatureReader, excludedBy } from "../features/read.js";
 import type { MediaSources } from "../sources.js";
 import { recordToCamera } from "./map.js";
@@ -14,15 +14,6 @@ const MAX_CAMERAS = 2000;
 /** How many searched cameras the provider remembers the position of. */
 const REMEMBERED = 10_000;
 const EXPAND = "components,latest";
-
-export interface CameraProviderOptions {
-  /** How many searched cameras to remember; 10,000 by default. */
-  remembered?: number;
-  /** The clock readings are judged stale by. */
-  now?: () => Date;
-  /** The coverage evidence reader, shared with the place providers; without it the provider has no operational evidence. */
-  evidence?: SiteEvidenceReader;
-}
 
 /**
  * A `cameras` provider backed by the OpenConditions feature API: canonical
@@ -44,7 +35,7 @@ export interface CameraProviderOptions {
 export function createCameraProvider(
   client: OpenConditionsClient,
   sources: MediaSources,
-  options: CameraProviderOptions = {},
+  options: SiteProviderOptions = {},
 ): CameraProvider {
   const now = options.now ?? (() => new Date());
   const evidence = options.evidence;
@@ -62,7 +53,6 @@ export function createCameraProvider(
   return {
     id: PROVIDER_ID,
     async searchCameras(bbox, q) {
-      // No list yet: every camera is missing until it arrives, whatever the view.
       if (!sources.ready) return { cameras: [], partial: "unavailable" };
       const { items, partArea } = await reader.search(
         bbox,

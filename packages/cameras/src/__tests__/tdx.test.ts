@@ -1,51 +1,12 @@
-import {
-  __resetSkips,
-  drainSkipped,
-  type ParseOutput,
-  type RecordDraft,
-} from "@openconditions/ingest-framework";
+import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
 import { camerasDomain } from "../domain.js";
-import { cameraFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { catalogFeed, fixture, parseContext, value, viewDetails } from "./helpers/cameras-feed.js";
+import { expectCamerasSealed, sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
 
-/** TDX's freeway and highway CCTV lists, one request each. */
-const tdxFeed = () =>
-  cameraFeed("tw", {
-    operator: "tdx",
-    product: "cameras",
-    name: "TDX road CCTV",
-    tier: "authoritative",
-    format: "tdx",
-    endpoints: {
-      main: {
-        urls: [
-          "https://tdx.transportdata.tw/api/basic/v2/Road/Traffic/CCTV/Freeway?$top=10000&$format=JSON",
-          "https://tdx.transportdata.tw/api/basic/v2/Road/Traffic/CCTV/Highway?$top=10000&$format=JSON",
-        ],
-        fanout: "tolerant",
-        cadenceSec: 86400,
-      },
-    },
-    credentials: {
-      client_id: { title: "Client ID" },
-      client_secret: { title: "Client secret" },
-    },
-    auth: {
-      kind: "oauth2-client-credentials",
-      tokenUrl: "https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token",
-      clientId: "client_id",
-      clientSecret: "client_secret",
-    },
-    requestLimits: { perMinute: 5 },
-    freshnessWindowSec: 172800,
-    license: "OGDL-Taiwan-1.0",
-    attribution: "交通部TDX平臺",
-    privacyUrl: "https://tdx.transportdata.tw/term",
-    cameras: { imageHosts: ["*.thb.gov.tw"] },
-  });
+const tdxFeed = () => catalogFeed("tw-tdx-cameras");
 
 function parse(): ParseOutput {
   return camerasDomain.formats["tdx"]!.parse(
@@ -61,16 +22,13 @@ const reading = (out: ParseOutput, id: string) =>
   out.observations.find(
     (o) => (o["subject"] as { featureId: string }).featureId === `oc:feature:tw-tdx-cameras:${id}`,
   );
-const value = (r: RecordDraft | undefined) =>
-  (r?.["result"] as { value: Record<string, unknown> } | undefined)?.value;
-const viewDetails = (draft: RecordDraft | undefined) =>
-  ((draft?.["components"] ?? []) as { details: Record<string, unknown> }[])[0]?.details;
 
 describe("tdx", () => {
   beforeEach(() => __resetSkips());
 
   test("a freeway camera has only its MJPEG stream", () => {
     const out = parse();
+    expectCamerasSealed(out);
     expect(out.features).toHaveLength(5);
     const n1 = camera(out, "CCTV-N1-S-0.000-M");
     expect(n1).toMatchObject({
@@ -137,11 +95,6 @@ describe("tdx", () => {
     // A freeway-bureau camera on the highway list streams only.
     expect(value(reading(out, "CCTV-T74-E-0.610-M"))).not.toHaveProperty("imageUrl");
     expect(out.rejected ?? 0).toBe(0);
-  });
-
-  test("every camera and reading seals", () => {
-    const out = parse();
-    expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
   });
 
   test("a road direction other than a compass point or A is an unknown value", () => {

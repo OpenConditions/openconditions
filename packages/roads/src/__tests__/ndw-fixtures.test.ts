@@ -6,7 +6,6 @@ import {
   getXmlChildren,
   getXmlChildText,
   parseXmlDocument,
-  xmlNodeToArray,
 } from "@openconditions/datex2";
 import { describe, expect, it } from "vitest";
 
@@ -43,14 +42,13 @@ function situationRecords(): Array<Record<string, unknown>> {
   const doc = parseFixture();
   const container = getXmlChild(doc, "messageContainer");
   const payload = getXmlChild(container, "payload");
-  return xmlNodeToArray(getXmlChildren(payload, "situation")).flatMap((situation) =>
+  return getXmlChildren(payload, "situation").flatMap((situation) =>
     getXmlChildren(situation, "situationRecord"),
   );
 }
 
 describe("ndw reduced restriction fixture", () => {
   it("parses as the declared complete situation publication", () => {
-    expect(() => parseFixture()).not.toThrow();
     const payload = getXmlChild(getXmlChild(parseFixture(), "messageContainer"), "payload");
     expect(getXmlAttribute(payload, "type")).toBe("sit:SituationPublication");
     expect(xml).toContain("http://datex2.eu/schema/3/messageContainer");

@@ -1,5 +1,5 @@
 import { haversineMeters } from "@openconditions/core";
-import type { Geometry } from "geojson";
+import type { Geometry, Position } from "geojson";
 import type { RoadEvent } from "./model.js";
 import { bucketKey, clusterIndices, neighborKeys } from "./spatial-cluster.js";
 
@@ -8,43 +8,30 @@ const MERGE_DISTANCE_M = 60;
 /** Their texts must overlap this much (Jaccard over word tokens) to be one. */
 const LABEL_JACCARD_MIN = 0.5;
 
+function vertexMean(positions: readonly Position[]): [number, number] {
+  const coords = positions as readonly [number, number][];
+  const lng = coords.reduce((s, c) => s + c[0], 0) / coords.length;
+  const lat = coords.reduce((s, c) => s + c[1], 0) / coords.length;
+  return [lng, lat];
+}
+
 function representativePoint(geometry: Geometry): [number, number] {
   if (geometry.type === "Point") {
     const [lng, lat] = geometry.coordinates as [number, number];
     return [lng, lat];
   }
-  if (geometry.type === "LineString") {
-    const coords = geometry.coordinates as [number, number][];
-    const lng = coords.reduce((s, c) => s + c[0], 0) / coords.length;
-    const lat = coords.reduce((s, c) => s + c[1], 0) / coords.length;
-    return [lng, lat];
+  if (geometry.type === "LineString" || geometry.type === "MultiPoint") {
+    return vertexMean(geometry.coordinates);
   }
   if (geometry.type === "Polygon") {
-    const ring = (geometry.coordinates[0] as [number, number][]).slice(0, -1);
-    const n = ring.length;
-    const lng = ring.reduce((s, c) => s + c[0], 0) / n;
-    const lat = ring.reduce((s, c) => s + c[1], 0) / n;
-    return [lng, lat];
-  }
-  if (geometry.type === "MultiPoint") {
-    const coords = geometry.coordinates as [number, number][];
-    const lng = coords.reduce((s, c) => s + c[0], 0) / coords.length;
-    const lat = coords.reduce((s, c) => s + c[1], 0) / coords.length;
-    return [lng, lat];
+    const exterior = geometry.coordinates[0] as Position[];
+    return vertexMean(exterior.slice(0, -1));
   }
   if (geometry.type === "MultiLineString") {
-    const all = (geometry.coordinates as [number, number][][]).flat();
-    const lng = all.reduce((s, c) => s + c[0], 0) / all.length;
-    const lat = all.reduce((s, c) => s + c[1], 0) / all.length;
-    return [lng, lat];
+    return vertexMean(geometry.coordinates.flat());
   }
   if (geometry.type === "MultiPolygon") {
-    const all = (geometry.coordinates as [number, number][][][]).flatMap((poly) =>
-      (poly[0] ?? []).slice(0, -1),
-    );
-    const lng = all.reduce((s, c) => s + c[0], 0) / all.length;
-    const lat = all.reduce((s, c) => s + c[1], 0) / all.length;
-    return [lng, lat];
+    return vertexMean(geometry.coordinates.flatMap((poly) => (poly[0] ?? []).slice(0, -1)));
   }
   if (geometry.type === "GeometryCollection") {
     const first = geometry.geometries[0];

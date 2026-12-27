@@ -2,6 +2,7 @@ import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { observationId } from "@openconditions/model";
 import { beforeEach, describe, expect, test } from "vitest";
 import { fuelDomain } from "../domain.js";
+import { readingsFor } from "./helpers/component-readings.js";
 import { fixture, parseContext, prixCarburantsFeed } from "./helpers/fuel-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
@@ -33,16 +34,7 @@ const station = (features: Draft[], id: number) => features.find((f) => f["id"] 
 
 const keys = (feature: Draft) => (feature["components"] as { key: string }[]).map((c) => c.key);
 
-const readings = (observations: Draft[], id: number, property: string) =>
-  new Map(
-    observations
-      .filter(
-        (o) =>
-          o["property"] === property &&
-          (o["subject"] as { featureId: string }).featureId === featureId(id),
-      )
-      .map((o) => [(o["subject"] as { componentKey: string }).componentKey, o]),
-  );
+const readings = readingsFor(featureId);
 
 /** The fixture with one station's fields replaced. */
 function patched(id: number, fields: Record<string, unknown>): Buffer {

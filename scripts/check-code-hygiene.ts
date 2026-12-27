@@ -12,6 +12,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { scriptKindForFile } from "./lib/typescript-ast.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -51,32 +52,12 @@ function isInScope(file: string): boolean {
   return true;
 }
 
-function lineForOffset(lineStarts: readonly number[], offset: number): number {
-  let low = 0;
-  let high = lineStarts.length - 1;
-  while (low < high) {
-    const mid = (low + high + 1) >> 1;
-    if ((lineStarts[mid] ?? 0) <= offset) low = mid;
-    else high = mid - 1;
-  }
-  return low + 1;
-}
-
 function isWholeLineStart(source: string, lineStart: number, tokenStart: number): boolean {
   for (let index = lineStart; index < tokenStart; index++) {
     const ch = source.charCodeAt(index);
     if (ch !== 32 && ch !== 9) return false;
   }
   return true;
-}
-
-function scriptKindForFile(file: string): ts.ScriptKind {
-  if (file.endsWith(".tsx")) return ts.ScriptKind.TSX;
-  if (file.endsWith(".jsx")) return ts.ScriptKind.JSX;
-  if (file.endsWith(".js") || file.endsWith(".mjs") || file.endsWith(".cjs")) {
-    return ts.ScriptKind.JS;
-  }
-  return ts.ScriptKind.TS;
 }
 
 export function findCodeHygieneFindings(file: string, source: string): CodeHygieneFinding[] {
@@ -135,14 +116,14 @@ export function findCodeHygieneFindings(file: string, source: string): CodeHygie
   visit(sourceFile);
 
   const findings: CodeHygieneFinding[] = [];
-  const lineStarts = sourceFile.getLineStarts();
   const sortedRanges = [...commentsByPos.values()].sort((a, b) => a.pos - b.pos);
 
   for (const range of sortedRanges) {
     const start = range.pos;
     const text = source.slice(range.pos, range.end);
-    const line = lineForOffset(lineStarts, start);
-    const lineStart = lineStarts[line - 1] ?? 0;
+    const position = sourceFile.getLineAndCharacterOfPosition(start);
+    const line = position.line + 1;
+    const lineStart = start - position.character;
 
     if (
       range.kind === ts.SyntaxKind.SingleLineCommentTrivia &&

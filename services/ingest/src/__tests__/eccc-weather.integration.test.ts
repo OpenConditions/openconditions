@@ -63,13 +63,13 @@ const upstream = (async (input: unknown, init?: RequestInit) => {
     { headers: { etag: `"${at}"` } },
   );
 }) as typeof fetch;
-const poll = () =>
-  runSource(feed, {
+const poll = (source = feed, state = roles) =>
+  runSource(source, {
     sql: db.sql,
     fetch: upstream,
     lookup: async () => [{ address: "93.184.216.34", family: 4 as const }],
     now: () => at,
-    roles,
+    roles: state,
     model: { registry: productionRegistry(), instanceId: "test.local" },
   });
 beforeAll(async () => {
@@ -249,15 +249,7 @@ test("bounded rolling inventory absence retains fresh readings", async () => {
   const state = createRoleState();
   currentSites = sites;
   currentStatus = status;
-  const run = () =>
-    runSource(isolated, {
-      sql: db.sql,
-      fetch: upstream,
-      lookup: async () => [{ address: "93.184.216.34", family: 4 as const }],
-      now: () => at,
-      roles: state,
-      model: { registry: productionRegistry(), instanceId: "test.local" },
-    });
+  const run = () => poll(isolated, state);
   expect((await run()).error).toBeUndefined();
   at = "2026-11-08T01:20:00Z";
   state.lastFetchedAt["sites"] = 0;
@@ -281,14 +273,7 @@ test("acquisition aborts an oversized response and restores held state", async (
     endpoints: { ...feed.endpoints, status: { ...statusEndpoint, maxResponseBytes: 64 } },
   };
   const state = createRoleState();
-  const result = await runSource(bounded, {
-    sql: db.sql,
-    fetch: upstream,
-    lookup: async () => [{ address: "93.184.216.34", family: 4 as const }],
-    now: () => at,
-    roles: state,
-    model: { registry: productionRegistry(), instanceId: "test.local" },
-  });
+  const result = await poll(bounded, state);
   expect(result.error).toMatch(/exceeded|exceeds/);
   expect(state).toEqual(createRoleState());
 });
@@ -302,15 +287,7 @@ test.each([false, true])(
     currentSites = sites;
     currentStatus = structuredClone(status);
     at = "2026-11-08T01:10:00Z";
-    const run = () =>
-      runSource(isolated, {
-        sql: db.sql,
-        fetch: upstream,
-        lookup: async () => [{ address: "93.184.216.34", family: 4 as const }],
-        now: () => at,
-        roles: state,
-        model: { registry: productionRegistry(), instanceId: "test.local" },
-      });
+    const run = () => poll(isolated, state);
     const latest = async () =>
       (await app.inject({ url: `/observations/latest?source=${isolated.id}` })).json().records;
     const temp = async () =>
@@ -436,15 +413,7 @@ test("rights-changing retained features refuse the whole generation and all publ
   currentSites = sites;
   currentStatus = status;
   at = "2026-11-08T01:10:00Z";
-  const run = () =>
-    runSource(isolated, {
-      sql: db.sql,
-      fetch: upstream,
-      lookup: async () => [{ address: "93.184.216.34", family: 4 as const }],
-      now: () => at,
-      roles: state,
-      model: { registry: productionRegistry(), instanceId: "test.local" },
-    });
+  const run = () => poll(isolated, state);
   expect((await run()).error).toBeUndefined();
   state.lastFetchedAt["sites"] = 0;
   const before = deserialize(serialize(state));

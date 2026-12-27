@@ -48,7 +48,6 @@ export function createRoadWeatherProvider(
   return {
     id: PROVIDER_ID,
     async searchStations(bbox, q) {
-      // No list yet: every station is missing until it arrives, whatever the view.
       if (!sources.ready) return { stations: [], partial: "unavailable" };
       const { items, partArea } = await reader.search(
         bbox,

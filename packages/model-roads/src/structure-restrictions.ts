@@ -71,12 +71,9 @@ export function structureRestrictions(structure: StructureInput): Record<string,
   const d = structure.details;
   for (const road of ["carried", "crossed"] as const) {
     const forRoad = (d.clearances ?? []).filter((c) => c.road === road);
-    if (forRoad.length === 0) continue;
     const signed = lowest(forRoad.filter((c) => c.basis === "signed"));
-    const physical =
-      lowest(forRoad.filter((c) => c.basis === "calculated")) ??
-      lowest(forRoad.filter((c) => c.basis !== "signed"));
-    const chosen = signed ?? physical;
+    const chosen =
+      signed ?? lowest(forRoad.filter((c) => c.basis === "calculated")) ?? lowest(forRoad);
     if (chosen === undefined) continue;
     out.push(
       restriction(structure, `${road}/height`, road, {

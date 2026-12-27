@@ -67,7 +67,6 @@ export async function writeSensorObservations(
             SELECT permission.license FROM jsonb_array_elements(COALESCE(receipt.provenance->'upstream', '[]'::jsonb)) u
             CROSS JOIN LATERAL(VALUES(CASE WHEN u ? 'license' THEN COALESCE(u->>'license','') END),(CASE WHEN u ? 'source' THEN COALESCE(u #>> '{source,attribution,license}','') END)) permission(license)
             WHERE permission.license IS NOT NULL) END AS permission_licenses,
-        COALESCE(l.effective_until, l.effective_from) AS input_at,
         CASE WHEN l.property = 'traffic.los'
           THEN GREATEST(COALESCE(l.effective_until, l.effective_from), l.los_confirmed_at,
             CASE WHEN l.los_confirmed_at = st.last_publication_at THEN st.last_success_at END)
@@ -162,13 +161,7 @@ export async function writeSensorObservations(
         avg(site.ff_kph) AS free_flow_kph,
         CASE WHEN avg(site.ff_kph) > 0 AND avg(site.speed) IS NOT NULL
           THEN avg(site.speed) / avg(site.ff_kph) END AS speed_ratio,
-        max(
-          CASE WHEN site.speed IS NULL THEN
-            CASE site.los
-              WHEN 'blocked' THEN 4 WHEN 'stationary' THEN 3 WHEN 'queuing' THEN 2
-              WHEN 'heavy' THEN 1 WHEN 'free_flow' THEN 0 ELSE -1 END
-          ELSE -1 END
-        ) AS declared_rank,
+        max(site.worst) AS declared_rank,
         count(*) AS sample_count,
         conditions.flow_permission_union(jsonb_agg(to_jsonb(site.permission_licenses))) AS permission_licenses,
         max(site.observed_at) AS observed_at,
@@ -306,8 +299,7 @@ export async function fuseSegmentSpeed(
                         WHEN 1 THEN 'heavy' WHEN 0 THEN 'free_flow' ELSE NULL END,
         sp.speed_los
       ),
-      CASE WHEN sp.segment_id IS NOT NULL THEN 'measured'
-           WHEN d.segment_id IS NOT NULL THEN 'measured' END, COALESCE(sp.source_tier, d.source_tier),
+      'measured', COALESCE(sp.source_tier, d.source_tier),
       ARRAY(SELECT DISTINCT source FROM conditions.segment_observation o2
             WHERE o2.segment_id = segs.segment_id AND (o2.expires_at IS NULL OR o2.expires_at > ${nowIso}::timestamptz)),
       false, COALESCE(sp.observed_at, d.observed_at), ${nowIso},

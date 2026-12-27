@@ -334,8 +334,6 @@ function point(n: Node, finnish = true): [number, number] {
     xy.length !== 2 ||
     lat === undefined ||
     lon === undefined ||
-    !Number.isFinite(lat) ||
-    !Number.isFinite(lon) ||
     Math.abs(lat) > 90 ||
     Math.abs(lon) > 180
   )
@@ -507,8 +505,7 @@ function observations(
           })
         )
           fail("metadata observation position conflict");
-        if (points.has(key) && points.get(key) !== id(loc)) return fail("ambiguous position join");
-        points.set(key, id(loc));
+        points.set(key, stationId);
       }
       const start = instant(text(member, "gml:beginPosition"));
       const end = instant(text(member, "gml:endPosition"));
@@ -521,7 +518,6 @@ function observations(
           lat === undefined ||
           lon === undefined ||
           epoch === undefined ||
-          ![lat, lon, epoch].every(Number.isFinite) ||
           !Number.isSafeInteger(epoch) ||
           epoch < 0 ||
           epoch > 253402300799
@@ -545,7 +541,7 @@ function observations(
           if (station?.lifecycle !== "operational" || time > at || at - time > 3600_000) return;
           const param = FMI_PARAMETERS.find((x) => x.key === field);
           if (!param) return;
-          if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(tuple)) return;
+          if (!decimal.test(tuple)) return;
           const value = Number(tuple);
           if (!Number.isFinite(value) || value < param.min || value > param.max) return;
           const draft = reading(feed, ctx.fetchedAt, {
@@ -555,13 +551,10 @@ function observations(
             property: param.property,
             result: { type: "quantity", unit: param.unit, value },
             measuredAt: utcInstant(new Date(time)),
+            expiresAt: utcInstant(new Date(time + 3600_000)),
             windowSec: param.windowSec,
             aggregation: param.aggregation,
           });
-          draft.freshness = {
-            fetchedAt: ctx.fetchedAt,
-            expiresAt: utcInstant(new Date(time + 3600_000)),
-          };
           const key = `${stationId}:${field}`;
           const prior = latest.get(key);
           if (!prior || epoch >= prior.epoch) latest.set(key, { epoch, draft });

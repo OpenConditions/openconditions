@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { testCatalogue } from "../catalogue.js";
 import { assertCovered, coverageGaps } from "../coverage.js";
 import {
   definitionEnum,
@@ -215,6 +216,48 @@ describe("coverage", () => {
       coverageGaps(["a", "b", "c"], { handled: ["a", "z"], unsupported: { a: "x", y: "gone" } }),
     ).toEqual({ unhandled: ["b", "c"], stale: ["y"], contradictory: ["a"] });
     expect(() => assertCovered("status", ["a", "b"], { handled: ["a"] })).toThrow(/b/);
+  });
+});
+
+describe("testCatalogue", () => {
+  it("reads a domain lazily once and resolves shared settings before cloning each feed", () => {
+    const domain = { id: "fuel" };
+    const read = vi.fn(() => ({
+      files: [
+        {
+          path: "fuel/global.jsonc",
+          domain: "fuel",
+          region: "global",
+          maintainers: ["team"],
+          feeds: [{ id: "stations", disabled: true }],
+        },
+      ],
+      credentials: { groups: { overpass: { urls: ["https://example.org"] } } },
+    }));
+    const { catalogue, catalogFeed } = testCatalogue(
+      "feeds",
+      domain,
+      read,
+      (definition, origin) => ({
+        ...definition,
+        ...origin,
+        urls: origin.shared.overpass.urls,
+      }),
+    );
+    expect(read).not.toHaveBeenCalled();
+    catalogFeed("stations").urls.push("local");
+    expect(catalogFeed("stations")).toMatchObject({
+      id: "stations",
+      disabled: true,
+      file: "fuel/global.jsonc",
+      domain: "fuel",
+      region: "global",
+      maintainers: ["team"],
+      urls: ["https://example.org"],
+    });
+    expect(catalogue().size).toBe(1);
+    expect(() => catalogFeed("missing")).toThrow("no feed missing in feeds/fuel");
+    expect(read).toHaveBeenCalledExactlyOnceWith("feeds", [domain], { otherDomains: "ignore" });
   });
 });
 

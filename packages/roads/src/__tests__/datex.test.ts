@@ -18,9 +18,12 @@ const NDW_SOURCE = {
 } as const;
 
 describe("parseDatexSituations — NDW actueel_beeld.xml fixture", () => {
+  const parseNdw = (source: SourceDescriptor = NDW_SOURCE) =>
+    parseDatexSituations(readFileSync(NDW_FIXTURE_PATH), source);
+  const { licenseUrl: _licenseUrl, ...withoutUrl } = NDW_SOURCE;
+
   it("parses at least one RoadEvent with a Point geometry", () => {
-    const xml = readFileSync(NDW_FIXTURE_PATH);
-    const events = parseDatexSituations(xml, NDW_SOURCE);
+    const events = parseNdw();
 
     expect(events.length).toBeGreaterThan(0);
 
@@ -29,24 +32,21 @@ describe("parseDatexSituations — NDW actueel_beeld.xml fixture", () => {
   });
 
   it("emits sourceFormat:'datex2' and domain:'roads' on every event", () => {
-    const xml = readFileSync(NDW_FIXTURE_PATH);
-    const events = parseDatexSituations(xml, NDW_SOURCE);
+    const events = parseNdw();
 
     expect(events.every((ev) => ev.sourceFormat === "datex2")).toBe(true);
     expect(events.every((ev) => ev.domain === "roads")).toBe(true);
   });
 
   it("maps at least one event to a non-other type", () => {
-    const xml = readFileSync(NDW_FIXTURE_PATH);
-    const events = parseDatexSituations(xml, NDW_SOURCE);
+    const events = parseNdw();
 
     const nonOther = events.filter((ev) => ev.type !== "other");
     expect(nonOther.length).toBeGreaterThan(0);
   });
 
   it("carries CC0-1.0 license from the source descriptor", () => {
-    const xml = readFileSync(NDW_FIXTURE_PATH);
-    const events = parseDatexSituations(xml, NDW_SOURCE);
+    const events = parseNdw();
 
     expect(events.length).toBeGreaterThan(0);
     for (const ev of events) {
@@ -57,17 +57,19 @@ describe("parseDatexSituations — NDW actueel_beeld.xml fixture", () => {
     }
   });
 
-  it("sets kind:'event' and isStale:false on every event", () => {
-    const xml = readFileSync(NDW_FIXTURE_PATH);
-    const events = parseDatexSituations(xml, NDW_SOURCE);
+  it.each([
+    ["with", NDW_SOURCE],
+    ["without", withoutUrl],
+  ] as const)("sets kind:'event' and isStale:false %s a licence URL", (_label, source) => {
+    const events = parseNdw(source);
+    expect(events.length).toBeGreaterThan(0);
 
     expect(events.every((ev) => ev.kind === "event")).toBe(true);
     expect(events.every((ev) => ev.isStale === false)).toBe(true);
   });
 
   it("reads situation-level overallSeverity so at least one event has severity !== 'unknown'", () => {
-    const xml = readFileSync(NDW_FIXTURE_PATH);
-    const events = parseDatexSituations(xml, NDW_SOURCE);
+    const events = parseNdw();
 
     const nonUnknown = events.filter((ev) => ev.severity !== "unknown");
     expect(nonUnknown.length).toBeGreaterThan(0);
@@ -522,20 +524,9 @@ describe("a safety-related DATEX message", () => {
 
 describe("parseDatexSituations — OpenLR unresolved markers", () => {
   it("emits an unresolved marker when a record has openlrBinary but no coordinate", () => {
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<messageContainer xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" modelBaseVersion="3">
-  <payload xsi:type="SituationPublication">
-    <situation id="S_OLR">
-      <situationRecord xsi:type="RoadOrCarriagewayOrLaneManagement" id="R_OLR" version="1">
-        <situationRecordVersionTime>2024-01-01T00:00:00Z</situationRecordVersionTime>
-        <validity><validityStatus>active</validityStatus></validity>
-        <locationReference xsi:type="OpenlrPointAlongLine">
-          <openlrBinary>ABcDefGHiJkL==</openlrBinary>
-        </locationReference>
-      </situationRecord>
-    </situation>
-  </payload>
-</messageContainer>`;
+    const xml = v3Record(`<locationReference xsi:type="OpenlrPointAlongLine">
+        <openlrBinary>ABcDefGHiJkL==</openlrBinary>
+      </locationReference>`);
 
     const events = parseDatexSituations(xml, NDW_SOURCE);
     expect(events).toHaveLength(1);
@@ -544,45 +535,29 @@ describe("parseDatexSituations — OpenLR unresolved markers", () => {
   });
 
   it("does NOT emit an unresolved marker when a record has neither coordinates nor openlrBinary", () => {
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<messageContainer xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" modelBaseVersion="3">
-  <payload xsi:type="SituationPublication">
-    <situation id="S_NONE">
-      <situationRecord xsi:type="Accident" id="R_NONE" version="1">
-        <situationRecordVersionTime>2024-01-01T00:00:00Z</situationRecordVersionTime>
-        <validity><validityStatus>active</validityStatus></validity>
-        <locationReference xsi:type="AlertCPoint">
-          <alertCPoint><alertCLocationCountryCode>8</alertCLocationCountryCode></alertCPoint>
-        </locationReference>
-      </situationRecord>
-    </situation>
-  </payload>
-</messageContainer>`;
+    const xml = v3Record(
+      `<locationReference xsi:type="AlertCPoint">
+        <alertCPoint><alertCLocationCountryCode>8</alertCLocationCountryCode></alertCPoint>
+      </locationReference>`,
+      "Accident",
+    );
 
     const events = parseDatexSituations(xml, NDW_SOURCE);
     expect(events).toHaveLength(0);
   });
 
   it("does NOT regress coordinate-bearing records — they still get geometry", () => {
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<messageContainer xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" modelBaseVersion="3">
-  <payload xsi:type="SituationPublication">
-    <situation id="S_COORD">
-      <situationRecord xsi:type="Accident" id="R_COORD" version="1">
-        <situationRecordVersionTime>2024-01-01T00:00:00Z</situationRecordVersionTime>
-        <validity><validityStatus>active</validityStatus></validity>
-        <locationReference xsi:type="PointLocation">
-          <pointByCoordinates>
-            <pointCoordinates>
-              <latitude>52.0</latitude>
-              <longitude>4.5</longitude>
-            </pointCoordinates>
-          </pointByCoordinates>
-        </locationReference>
-      </situationRecord>
-    </situation>
-  </payload>
-</messageContainer>`;
+    const xml = v3Record(
+      `<locationReference xsi:type="PointLocation">
+        <pointByCoordinates>
+          <pointCoordinates>
+            <latitude>52.0</latitude>
+            <longitude>4.5</longitude>
+          </pointCoordinates>
+        </pointByCoordinates>
+      </locationReference>`,
+      "Accident",
+    );
 
     const events = parseDatexSituations(xml, NDW_SOURCE);
     expect(events).toHaveLength(1);

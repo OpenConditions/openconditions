@@ -1,13 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
-import { buildRegistry, kernelModule, sealRecord } from "@openconditions/model";
-import { roadsModule } from "@openconditions/model-roads";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { RoadFeed } from "../feed-schema.js";
 import { parseEvents } from "../parse.js";
-import { roadFeed } from "./helpers/road-feed.js";
-import { hasTestFeed, testFeed } from "./helpers/test-feeds.js";
+import { json, sealGolden } from "./helpers/golden.js";
+import { testFeed } from "./helpers/test-feeds.js";
 
 /**
  * Golden fixtures for every current road event source format: the reviewed
@@ -18,13 +15,10 @@ import { hasTestFeed, testFeed } from "./helpers/test-feeds.js";
  * DATEX and Digitraffic fixtures are read as complete snapshots, the path that
  * carries record versions.
  */
-const registry = buildRegistry([kernelModule, roadsModule]);
 const FROZEN = "2026-09-18T10:00:00.000Z";
 
 function feedOf(feedId: string, format: string, complete: boolean): RoadFeed {
-  const base = hasTestFeed(feedId)
-    ? testFeed(feedId, { format })
-    : roadFeed({ id: feedId, region: "se", attribution: feedId, license: "CC0-1.0", format });
+  const base = testFeed(feedId, { format });
   return complete ? { ...base, snapshot: { completeness: "complete" } } : base;
 }
 
@@ -120,22 +114,10 @@ function sealAll(name: string, feedId: string, fixture: string, format: string) 
   const input = readFileSync(join(import.meta.dirname, "fixtures", fixture));
   const parsed = parseEvents(feed, [input]);
   const drafts = parsed.situations;
-  const sealed = drafts.map((d) =>
-    sealRecord(registry, d, { instanceId: "golden.test", revision: 1, recordedAt: FROZEN }),
-  );
-  const failures = sealed.flatMap((s, i) => {
-    if (!s.ok) return [{ id: drafts[i]!["id"], issues: s.issues.slice(0, 5) }];
-    // A sealed record is a stored record as it is: validating it changes nothing.
-    const stored = registry.validate(s.value);
-    return stored.ok && isDeepStrictEqual(stored.value, s.value)
-      ? []
-      : [{ id: drafts[i]!["id"], issues: stored.ok ? ["changed by validation"] : stored.issues }];
-  });
-  return { name, parsed, drafts, sealed, failures };
+  return { name, parsed, drafts, ...sealGolden(drafts, FROZEN) };
 }
 
 const golden = (name: string) => join(import.meta.dirname, "golden", `${name}.json`);
-const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
 describe("situation golden fixtures", () => {
   beforeAll(() => {
@@ -145,23 +127,20 @@ describe("situation golden fixtures", () => {
   afterAll(() => vi.useRealTimers());
 
   it.each(CASES)("%s: every situation seals and matches its golden file", async (...args) => {
-    const { name, drafts, sealed, failures } = sealAll(...args);
+    const { name, drafts, values, failures } = sealAll(...args);
     expect(drafts.length).toBeGreaterThan(0);
     expect(failures).toEqual([]);
-    await expect(json(sealed.map((s) => (s.ok ? s.value : null)))).toMatchFileSnapshot(
-      golden(name),
-    );
+    await expect(json(values)).toMatchFileSnapshot(golden(name));
   });
 
   it("nl-ndw-events full snapshot: every situation seals; the summary matches its golden file", async () => {
-    const { sealed, failures, parsed } = sealAll(
+    const { values, failures, parsed } = sealAll(
       "datex2-ndw",
       "nl-ndw-events",
       "ndw/actueel_beeld.xml",
       "datex2",
     );
     expect(failures).toEqual([]);
-    const values = sealed.flatMap((s) => (s.ok ? [s.value] : []));
     const byCode: Record<string, number> = {};
     const byEffect: Record<string, number> = {};
     for (const v of values) {

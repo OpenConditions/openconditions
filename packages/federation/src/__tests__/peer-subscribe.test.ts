@@ -94,6 +94,13 @@ describe("ensurePeerSubscription keeps the lease of a matching subscription", ()
     }
   });
 
+  it("counts a peer's own __proto__ filter key when comparing the subscription", async () => {
+    const filter = { ...WANT.filter, ["__proto__"]: { field: true } };
+    const { outcome, asked } = await ensure({ ...held(inDays(30)), filter });
+    expect(outcome).toEqual({ ok: true, status: "updated", id: "sub-1" });
+    expect(asked).toEqual(["GET", "PATCH"]);
+  });
+
   it("still says updated when the subscription differs, renewing it with the patch", async () => {
     const { outcome, asked } = await ensure({ ...held(inDays(3)), priorityOnly: true });
     expect(outcome).toEqual({ ok: true, status: "updated", id: "sub-1" });

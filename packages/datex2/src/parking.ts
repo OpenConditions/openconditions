@@ -134,22 +134,13 @@ export interface DatexParkingRecord {
   tariffs: DatexParkingTariff[];
 }
 
-export interface DatexParkingGroupStatus {
+export interface DatexParkingGroupStatus extends Counts {
   index: string;
-  capacity?: number;
-  vacant?: number;
-  occupied?: number;
-  occupancyPct?: number;
 }
 
-export interface DatexParkingStatus {
+export interface DatexParkingStatus extends Counts {
   recordId: string;
   at?: string;
-  /** The spaces the site has now, where they differ from its table's. */
-  capacity?: number;
-  vacant?: number;
-  occupied?: number;
-  occupancyPct?: number;
   statusCodes: string[];
   trendCode?: string;
   groups: DatexParkingGroupStatus[];
@@ -503,6 +494,7 @@ export function parseDatexParkingTable(
 }
 
 interface Counts {
+  /** The spaces the site or group has now, where they differ from its table's. */
   capacity?: number;
   vacant?: number;
   occupied?: number;

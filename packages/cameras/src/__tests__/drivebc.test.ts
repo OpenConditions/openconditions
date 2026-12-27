@@ -35,12 +35,15 @@ const header = "id,cam_group,longitude,latitude,links_imageURL,links_camDetailsP
 const row = (id: number, credit = "") =>
   `${id},32,-123,49,https://www.drivebc.ca/images/${id}.jpg,https://www.drivebc.ca/cameras/${id},${credit}\n`;
 describe("per-view catalogue credits", () => {
-  test("keeps the row's page and plain credit on each view and image provenance", () => {
-    const out = parseLayout(
+  const parse = (rows: string) =>
+    parseLayout(
       feed(),
-      { main: [Buffer.from(header + row(1) + row(2, "Imagery &amp; power: <b>Capilano</b>"))] },
+      { main: [Buffer.from(header + rows)] },
       parseContext("2026-11-07T00:00:00Z"),
     );
+
+  test("keeps the row's page and plain credit on each view and image provenance", () => {
+    const out = parse(row(1) + row(2, "Imagery &amp; power: <b>Capilano</b>"));
     expect(out.features[0]?.components).toMatchObject([
       { details: { detailUrl: "https://www.drivebc.ca/cameras/1" } },
       {
@@ -59,11 +62,7 @@ describe("per-view catalogue credits", () => {
     expect(JSON.stringify(out)).not.toContain('"imageAt"');
   });
   test("decodes each credit entity only once", () => {
-    const out = parseLayout(
-      feed(),
-      { main: [Buffer.from(header + row(1, "&amp;lt;b&amp;gt; &amp;quot; &amp;#39;"))] },
-      parseContext("2026-11-07T00:00:00Z"),
-    );
+    const out = parse(row(1, "&amp;lt;b&amp;gt; &amp;quot; &amp;#39;"));
     expect(out.features[0]?.components).toMatchObject([
       { details: { credit: "&lt;b&gt; &quot; &#39;" } },
     ]);
@@ -72,12 +71,6 @@ describe("per-view catalogue credits", () => {
     });
   });
   test("row order and identical repeats preserve view identity, and unsafe images are dropped", () => {
-    const parse = (body: string) =>
-      parseLayout(
-        feed(),
-        { main: [Buffer.from(header + body)] },
-        parseContext("2026-11-07T00:00:00Z"),
-      );
     const first = parse(row(1) + row(2));
     expect(parse(row(2) + row(1))).toEqual(first);
     expect(parse(row(1) + row(1) + row(2))).toEqual(first);
@@ -87,13 +80,7 @@ describe("per-view catalogue credits", () => {
     expect(parse(row(1).replace(",-123,49,", ",bad,49,")).features).toEqual([]);
   });
   test("conflicting duplicate views fail rather than selecting a row by order", () => {
-    expect(() =>
-      parseLayout(
-        feed(),
-        { main: [Buffer.from(header + row(1) + row(1, "different"))] },
-        parseContext("2026-11-07T00:00:00Z"),
-      ),
-    ).toThrow(/conflicting/);
+    expect(() => parse(row(1) + row(1, "different"))).toThrow(/conflicting/);
   });
 });
 

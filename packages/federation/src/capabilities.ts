@@ -100,15 +100,7 @@ export function compareVersions(a: string, b: string): number {
 /** The ordered (following `local`) de-duplicated intersection of two sets. */
 function intersect(local: string[], peer: string[]): string[] {
   const peerSet = new Set(peer);
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const value of local) {
-    if (peerSet.has(value) && !seen.has(value)) {
-      seen.add(value);
-      out.push(value);
-    }
-  }
-  return out;
+  return [...new Set(local)].filter((value) => peerSet.has(value));
 }
 
 /**
@@ -124,13 +116,7 @@ export function negotiateCapabilities(
   peer: NegotiableCapabilities,
 ): NegotiatedCapabilities {
   const common = intersect(protocolSet(local), protocolSet(peer));
-  if (common.length === 0) {
-    throw new CapabilityNegotiationError(
-      `no mutually-supported protocol version (local: ${protocolSet(local).join(", ")}; ` +
-        `peer: ${protocolSet(peer).join(", ")})`,
-    );
-  }
-  const protocolVersion = [...common].sort(compareVersions).at(-1);
+  const protocolVersion = common.sort(compareVersions).at(-1);
   if (protocolVersion === undefined) {
     throw new CapabilityNegotiationError(
       `no mutually-supported protocol version (local: ${protocolSet(local).join(", ")}; ` +

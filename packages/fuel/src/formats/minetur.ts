@@ -17,6 +17,7 @@ import {
   stationPosition,
   utcInstant,
 } from "../station.js";
+import { text } from "./station-fields.js";
 
 /**
  * The price column of each grade, in the order a station's products are
@@ -144,11 +145,6 @@ function publicationTime(fecha: unknown): string {
   if (at === null) throw new Error(`MINETUR: unreadable Fecha ${JSON.stringify(fecha)}`);
   return utcInstant(at);
 }
-
-const text = (value: unknown): string | undefined => {
-  const t = typeof value === "string" ? value.trim() : undefined;
-  return t ? t : undefined;
-};
 
 /** The ministry's weekday letters, Monday (`L`, lunes) to Sunday (`D`, domingo). */
 const WEEKDAYS = ["L", "M", "X", "J", "V", "S", "D"] as const;

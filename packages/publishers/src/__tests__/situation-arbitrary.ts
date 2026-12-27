@@ -362,12 +362,6 @@ function validity(statuses: readonly string[]): fc.Arbitrary<Rec> {
 
 export interface SituationArbitraries {
   registry: Registry;
-  /** A candidate draft, which the registry may still reject. */
-  candidate: fc.Arbitrary<Rec>;
-  /** A draft sealed as the store holds it, or undefined when the registry rejects it. */
-  sealed: (draft: Rec) => Rec | undefined;
-  /** A situation draft the registry accepts, sealed as the store holds it. */
-  situation: fc.Arbitrary<Rec>;
   /** Several of them with distinct ids. */
   situations: (max: number) => fc.Arbitrary<Rec[]>;
 }
@@ -632,12 +626,8 @@ export function situationArbitraries(): SituationArbitraries {
     return out.ok ? out.value : undefined;
   };
 
-  const situation = candidate.map(sealed).filter((s): s is Rec => s !== undefined);
   return {
     registry,
-    candidate,
-    sealed,
-    situation,
     situations: (max) =>
       fc
         .array(candidate, { minLength: 1, maxLength: max })

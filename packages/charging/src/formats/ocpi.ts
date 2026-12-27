@@ -120,6 +120,15 @@ const BAY_DIRECTIONS: ReadonlySet<string> = new Set(
 );
 const BAY_POSITIONS: ReadonlySet<string> = new Set(EVSE_BAY_POSITIONS.map((p) => p.toUpperCase()));
 
+const imageOf = (image: OcpiImage, category: ImageCategory): ImageInput => ({
+  url: image.url,
+  category,
+  ...(image.thumbnail === undefined ? {} : { thumbnail: image.thumbnail }),
+  ...(image.type === undefined ? {} : { format: image.type }),
+  ...(image.width === undefined ? {} : { width: image.width }),
+  ...(image.height === undefined ? {} : { height: image.height }),
+});
+
 /** The images of a record whose category OCPI defines; another category is counted in `unread`. */
 function imagesOf(images: readonly OcpiImage[] | undefined, unread: () => void): ImageInput[] {
   return (images ?? []).flatMap((image) => {
@@ -128,33 +137,16 @@ function imagesOf(images: readonly OcpiImage[] | undefined, unread: () => void):
       unread();
       return [];
     }
-    return [
-      {
-        url: image.url,
-        category: category as ImageCategory,
-        ...(image.thumbnail === undefined ? {} : { thumbnail: image.thumbnail }),
-        ...(image.type === undefined ? {} : { format: image.type }),
-        ...(image.width === undefined ? {} : { width: image.width }),
-        ...(image.height === undefined ? {} : { height: image.height }),
-      },
-    ];
+    return [imageOf(image, category as ImageCategory)];
   });
 }
 
 /** A business's logo, which says whose logo it is by where it stands. */
 const logoOf = (details: OcpiLocation["operator"], category: ImageCategory): ImageInput[] =>
-  details?.logo === undefined
-    ? []
-    : [
-        {
-          url: details.logo.url,
-          category,
-          ...(details.logo.thumbnail === undefined ? {} : { thumbnail: details.logo.thumbnail }),
-          ...(details.logo.type === undefined ? {} : { format: details.logo.type }),
-          ...(details.logo.width === undefined ? {} : { width: details.logo.width }),
-          ...(details.logo.height === undefined ? {} : { height: details.logo.height }),
-        },
-      ];
+  details?.logo === undefined ? [] : [imageOf(details.logo, category)];
+
+const businessOf = (details: OcpiLocation["operator"]): SiteInput["operator"] =>
+  details === undefined ? undefined : { name: details.name, website: details.website };
 
 const displayTexts = (list: readonly { language: string; text: string }[] | undefined) =>
   (list ?? []).map((t) => ({ lang: languageOf(t.language), text: t.text }));
@@ -529,7 +521,6 @@ export function mapOcpi(
       }
     }
 
-    const operator = loc.operator;
     const amenities = (loc.facilities ?? []).flatMap((f) => {
       const amenity = own(OCPI_FACILITIES, f.toUpperCase());
       if (typeof amenity === "string") return [amenity];
@@ -577,32 +568,9 @@ export function mapOcpi(
         : {}),
       point,
       ...(loc.name === undefined ? {} : { name: loc.name }),
-      ...(operator === undefined
-        ? {}
-        : {
-            operator: {
-              name: operator.name,
-              ...(operator.website === undefined ? {} : { website: operator.website }),
-            },
-          }),
-      ...(loc.owner === undefined
-        ? {}
-        : {
-            owner: {
-              name: loc.owner.name,
-              ...(loc.owner.website === undefined ? {} : { website: loc.owner.website }),
-            },
-          }),
-      ...(loc.suboperator === undefined
-        ? {}
-        : {
-            suboperator: {
-              name: loc.suboperator.name,
-              ...(loc.suboperator.website === undefined
-                ? {}
-                : { website: loc.suboperator.website }),
-            },
-          }),
+      operator: businessOf(loc.operator),
+      owner: businessOf(loc.owner),
+      suboperator: businessOf(loc.suboperator),
       address: {
         street: loc.address,
         postalCode: loc.postal_code,

@@ -90,26 +90,18 @@ describe("reproducible official VILD import", () => {
       ),
     ).toThrow(/edition/i);
     expect(() => buildVildSnapshot(files({ projection: 'PROJCS["RD"]' }))).toThrow(/WGS84/i);
-    expect(() =>
-      buildVildSnapshot(
-        files({
-          pointShp: shp([
-            [Number.NaN, 52],
-            [5, 52],
-          ]),
-        }),
-      ),
-    ).toThrow(/coordinate/i);
-    expect(() =>
-      buildVildSnapshot(
-        files({
-          pointShp: shp([
-            [190, 52],
-            [5, 52],
-          ]),
-        }),
-      ),
-    ).toThrow(/coordinate/i);
+    for (const lon of [Number.NaN, 190]) {
+      expect(() =>
+        buildVildSnapshot(
+          files({
+            pointShp: shp([
+              [lon, 52],
+              [5, 52],
+            ]),
+          }),
+        ),
+      ).toThrow(/coordinate/i);
+    }
   });
   it("refuses changed archive bytes before extraction", () => {
     expect(() => verifyVildArchive(Buffer.from("not the pinned distribution"))).toThrow(/SHA-256/i);

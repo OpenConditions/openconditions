@@ -13,7 +13,8 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
-    }
+    },
+    "./test/facilities": "./src/__tests__/facility-fixtures.ts"
   },
   "files": [
     "dist",

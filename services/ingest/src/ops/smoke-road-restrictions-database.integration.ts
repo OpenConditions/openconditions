@@ -149,8 +149,7 @@ export async function runRestrictionSmokeWithDatabase(
 
     // `runSource` binds internally from `process.env`, so the region this run
     // just built has to be visible there too. Without it that pass would write
-    // `no_coverage` for every record and the explicit pass below would then
-    // skip them all as unchanged. Restored in the `finally` of this block.
+    // `no_coverage` for every record.
     const previousEnv = {
       SEGMENT_REGIONS: process.env["SEGMENT_REGIONS"],
       BIND_ENABLED: process.env["BIND_ENABLED"],

@@ -2,19 +2,15 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stringify } from "yaml";
-import { multibaseFromRawEd25519 } from "../multibase.js";
 import { registryEntryFileName } from "../registry.js";
 import { type SignedRegistry, signRegistry, type TufRoleConfig } from "../tuf/repo.js";
 import { generateTufSigner, type TufSigner } from "../tuf/signing.js";
+import { randomMultibase } from "./multibase-fixture.js";
+
+export { randomMultibase };
 
 export function tempDir(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
-}
-
-export function randomMultibase(): string {
-  const raw = new Uint8Array(32);
-  globalThis.crypto.getRandomValues(raw);
-  return multibaseFromRawEd25519(raw);
 }
 
 export function sampleEntry(id: string, overrides: Record<string, unknown> = {}): object {

@@ -5,6 +5,7 @@ import {
   carsClassification,
   type RoadClassification,
 } from "@openconditions/model-roads";
+import { feedOrigin } from "./feed-origin.js";
 import type { LaneStatus, RoadEvent } from "./model.js";
 import { buildLocalSchedule, jsDayToICal, type LocalSchedule, withTimezone } from "./schedule.js";
 import { coarseOf } from "./situation/classes.js";
@@ -340,10 +341,7 @@ function carsEvent(
     ...(schedule === undefined ? {} : { schedule }),
     ...(ev.counties && ev.counties.length > 0 ? { regions: [...ev.counties] } : {}),
     sourceRaw: ev as Record<string, unknown>,
-    origin: {
-      kind: "feed",
-      attribution: { provider: src.attribution, license: src.license, url: src.licenseUrl },
-    },
+    origin: feedOrigin(src),
     dataUpdatedAt: updated ?? fetchedAt,
     fetchedAt,
     isStale: false,

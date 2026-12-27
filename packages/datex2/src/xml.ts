@@ -14,7 +14,6 @@ export interface XmlParseOptions {
 const XML_ATTRIBUTE_PREFIX = "@_";
 
 function validationMessage(result: unknown): string {
-  if (result === true) return "";
   if (
     typeof result === "object" &&
     result !== null &&

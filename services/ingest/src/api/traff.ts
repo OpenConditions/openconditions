@@ -1,41 +1,27 @@
-import { listSituations, type QueryRunner, type SituationQuery } from "@openconditions/core";
+import { listSituations, type SituationQuery } from "@openconditions/core";
 import type postgres from "postgres";
+import { runner } from "../query-runner.js";
 
 const PAGE_SIZE = 5000;
 const MAX_SITUATIONS = 20_000;
-const MAX_COMPLETE_FEED_BYTES = 32 * 1024 * 1024;
-export const MAX_TRAFF_BYTES = MAX_COMPLETE_FEED_BYTES;
-export const MAX_CIFS_BYTES = MAX_COMPLETE_FEED_BYTES;
-
-class CompleteFeedTooLargeError extends Error {
-  constructor(feedName: string) {
+export const MAX_COMPLETE_FEED_BYTES = 32 * 1024 * 1024;
+export class CompleteFeedTooLargeError extends Error {
+  constructor(feedName: "TraFF" | "CIFS") {
     super(`${feedName} feed too large; narrow the bbox, source or time filters`);
   }
 }
 
-export class TraffFeedTooLargeError extends CompleteFeedTooLargeError {
-  constructor() {
-    super("TraFF");
-  }
-}
-
-export class CifsFeedTooLargeError extends CompleteFeedTooLargeError {
-  constructor() {
-    super("CIFS");
-  }
-}
+type CompleteQuery = Omit<SituationQuery, "scope" | "cursor" | "limit"> & { at: Date };
 
 /** Read a bounded, consistent public snapshot; never return a successful partial feed. */
-async function readCompletePublicSnapshot(
+export async function readCompletePublicSnapshot(
   sql: postgres.Sql,
-  query: Omit<SituationQuery, "scope" | "cursor" | "limit"> & { at: Date },
-  tooLarge: () => CompleteFeedTooLargeError = () => new CompleteFeedTooLargeError("Feed"),
+  ...[feedName, query]:
+    | ["TraFF", CompleteQuery]
+    | ["CIFS", Omit<CompleteQuery, "simplify"> & { simplify?: never }]
 ): Promise<Record<string, unknown>[]> {
   return sql.begin("isolation level repeatable read read only", async (tx) => {
-    const db: QueryRunner = {
-      execute: async <T>(text: string, params?: unknown[]) =>
-        (await tx.unsafe(text, params as never)) as T,
-    };
+    const db = runner(tx);
     const out: Record<string, unknown>[] = [];
     let cursor: string | null = null;
     do {
@@ -47,24 +33,9 @@ async function readCompletePublicSnapshot(
       });
       out.push(...read.records);
       cursor = read.next;
-      if (cursor !== null && out.length >= MAX_SITUATIONS) throw tooLarge();
+      if (cursor !== null && out.length >= MAX_SITUATIONS)
+        throw new CompleteFeedTooLargeError(feedName);
     } while (cursor !== null);
     return out;
   });
-}
-
-/** Read a bounded, consistent public snapshot for TraFF; never return a successful partial feed. */
-export async function readTraffSnapshot(
-  sql: postgres.Sql,
-  query: Omit<SituationQuery, "scope" | "cursor" | "limit"> & { at: Date },
-): Promise<Record<string, unknown>[]> {
-  return readCompletePublicSnapshot(sql, query, () => new TraffFeedTooLargeError());
-}
-
-/** Read a bounded, consistent public snapshot for CIFS; never return a successful partial feed. */
-export async function readCifsSnapshot(
-  sql: postgres.Sql,
-  query: Omit<SituationQuery, "scope" | "cursor" | "limit" | "simplify"> & { at: Date },
-): Promise<Record<string, unknown>[]> {
-  return readCompletePublicSnapshot(sql, query, () => new CifsFeedTooLargeError());
 }

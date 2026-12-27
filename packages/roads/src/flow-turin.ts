@@ -1,22 +1,12 @@
 import { coreLog } from "@openconditions/core";
-import {
-  getXmlChild,
-  getXmlChildren,
-  isXmlObject,
-  parseXmlDocument,
-  xmlText,
-} from "@openconditions/datex2";
+import { getXmlChild, getXmlChildren, xmlText } from "@openconditions/datex2";
 import { recordSkipped } from "@openconditions/ingest-framework";
 import type { Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import { type FlowParse, type FlowReading, plausibleSpeed } from "./flow-reading.js";
+import { readFlowXml } from "./flow-xml.js";
+import { num } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
-
-function num(raw: unknown): number | undefined {
-  if (raw == null || raw === "") return undefined;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : undefined;
-}
 
 /**
  * Parse the Turin 5T real-time traffic-flow feed (`opendata.5t.torino.it/get_fdt`).
@@ -38,19 +28,11 @@ export function parseTurinFlow(
   _sites: FlowSites | undefined,
   _ctx: FlowContext,
 ): FlowParse {
-  let doc: ReturnType<typeof parseXmlDocument>;
-  try {
-    doc = parseXmlDocument(input, {
-      removeNSPrefix: true,
-      ignoreAttributes: false,
-      isArray: (n) => n === "FDT_data",
-    });
-  } catch {
-    return { readings: [], failed: true };
-  }
-  const wrapped = doc["traffic_data"];
-  if (wrapped === "") return { readings: [] };
-  const root = isXmlObject(wrapped) ? wrapped : Object.hasOwn(doc, "FDT_data") ? doc : undefined;
+  const root = readFlowXml(input, {
+    wrapper: "traffic_data",
+    record: "FDT_data",
+    ignoreAttributes: false,
+  });
   if (!root) return { readings: [], failed: true };
 
   const genTime = xmlText(root["@_generation_time"]);

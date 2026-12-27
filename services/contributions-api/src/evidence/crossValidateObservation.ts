@@ -23,10 +23,6 @@ import { applyExternalResolution } from "../reputation/resolve.js";
 type Sql = postgres.Sql;
 type Rec = Record<string, unknown>;
 
-export interface CrossValidateObservationDeps {
-  applyExternalResolution?: typeof applyExternalResolution;
-}
-
 interface CrowdRow {
   subject_key: string;
   feature_id: string | null;
@@ -62,9 +58,7 @@ export async function crossValidateObservation(
   registry: Registry,
   observationId: string,
   now: string,
-  deps: CrossValidateObservationDeps = {},
 ): Promise<string | null> {
-  const resolve = deps.applyExternalResolution ?? applyExternalResolution;
   const [crowd] = await sql<CrowdRow[]>`
     SELECT subject_key, feature_id, component_key, property, qualifier_key,
            conditions.observation_record(template, reading) AS record, evidence_state, expires_at
@@ -88,7 +82,7 @@ export async function crossValidateObservation(
       if (!observationConfirms(registry, report, reading as unknown as AgreeingObservation))
         continue;
       const id = reading["id"] as string;
-      await resolve(
+      await applyExternalResolution(
         sql,
         registry,
         { class: "observation", id: observationId },

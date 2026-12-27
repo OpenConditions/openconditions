@@ -1,6 +1,7 @@
-import { redactSecrets, redactUrl, type SkipCounts } from "@openconditions/ingest-framework";
+import type { SkipCounts } from "@openconditions/ingest-framework";
 import { clearShrink, journalSourceLiveness } from "@openconditions/storage";
 import type postgres from "postgres";
+import { scrubFeedMessage } from "../feed-error.js";
 import { inScope, type SourceScope } from "../ingest-role.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
@@ -109,22 +110,6 @@ function normalizedOutcome(update: SourceStatusUpdate): SourcePollOutcome {
   return update.outcome;
 }
 
-function sanitizeError(raw: string | undefined): string | undefined {
-  if (!raw) return undefined;
-  const values: string[] = [];
-  for (const match of raw.matchAll(/https?:\/\/\S+/g)) {
-    try {
-      for (const value of new URL(match[0]).searchParams.values()) if (value) values.push(value);
-    } catch {
-      // redactUrl below also handles malformed URL-looking strings.
-    }
-  }
-  return redactSecrets(
-    raw.replace(/https?:\/\/\S+/g, (url) => redactUrl(url)),
-    values,
-  ).slice(0, 1_000);
-}
-
 const iso = (value: Date | string | null): string | undefined =>
   value == null ? undefined : new Date(value).toISOString();
 
@@ -145,7 +130,7 @@ export async function upsertSourceStatus(
     (update.rowCount != null
       ? { activeEvents: update.rowCount, inserted: 0, updated: 0, deleted: 0, rejected: 0 }
       : undefined);
-  const error = sanitizeError(update.error);
+  const error = update.error ? scrubFeedMessage(update.error).slice(0, 1_000) : undefined;
   const durationMs = update.durationMs == null ? null : Math.max(0, Math.round(update.durationMs));
   const p = update.partitions;
   const skipped =

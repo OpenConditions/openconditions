@@ -61,6 +61,19 @@ async function get(url: string) {
 
 const ids = (body: Rec) => (body["records"] as Rec[]).map((r) => r["id"]);
 
+async function seedShareAlike() {
+  const shareAlike = at("sa", 6.81, 51.2, {}, "de-sa");
+  await writeSituations(sql, "de-sa", [
+    {
+      ...shareAlike,
+      provenance: {
+        ...(shareAlike["provenance"] as Rec),
+        attribution: { provider: "SA", license: "CC-BY-SA-4.0" },
+      },
+    },
+  ]);
+}
+
 describe("GET /situations", () => {
   it("walks every live situation once, page by page", async () => {
     await writeSituations(
@@ -172,16 +185,7 @@ describe("GET /situations", () => {
 
   it("withholds share-alike records and names the licences served", async () => {
     await writeSituations(sql, "de-autobahn-events", [at("open", 6.81, 51.2)]);
-    const shareAlike = at("sa", 6.81, 51.2, {}, "de-sa");
-    await writeSituations(sql, "de-sa", [
-      {
-        ...shareAlike,
-        provenance: {
-          ...(shareAlike["provenance"] as Rec),
-          attribution: { provider: "SA", license: "CC-BY-SA-4.0" },
-        },
-      },
-    ]);
+    await seedShareAlike();
     const { res, body } = await get(`/situations?${AT}`);
     expect(ids(body)).toEqual(["oc:situation:de-autobahn-events:open"]);
     expect(res.headers["x-data-license"]).toBe("DL-DE-BY-2.0");
@@ -360,16 +364,7 @@ describe("GET /situations.geojson and .jsonld", () => {
 describe("GET /traff.xml and /datex2/situations.xml", () => {
   it("emit public tellable situations, with TraFF complete and DATEX paged", async () => {
     await writeSituations(sql, "de-autobahn-events", [at("t1", 6.81, 51.2), at("t2", 6.82, 51.2)]);
-    const shareAlike = at("sa", 6.81, 51.2, {}, "de-sa");
-    await writeSituations(sql, "de-sa", [
-      {
-        ...shareAlike,
-        provenance: {
-          ...(shareAlike["provenance"] as Rec),
-          attribution: { provider: "SA", license: "CC-BY-SA-4.0" },
-        },
-      },
-    ]);
+    await seedShareAlike();
     const traff = await app.inject({ method: "GET", url: `/traff.xml?${AT}` });
     expect(traff.statusCode).toBe(200);
     expect(traff.headers["content-type"]).toContain("application/xml");

@@ -69,16 +69,19 @@ def history(api, omit=None):
     return result
 
 
-def latest_manifest(api, source, run_id, attempt, clock):
+def latest_push(api, source, *, discovery):
+    """Read the current push inventory afresh for discovery and each qualification."""
     selected = api.json(
         f"{N.PREFIX}/actions/workflows/ci.yml/runs?head_sha={source}&event=push&per_page=100&page=1"
     )
     runs = selected.get("workflow_runs")
     require(
-        isinstance(runs, list)
+        (type(runs) is list if discovery else isinstance(runs, list))
         and len(runs) == selected.get("total_count")
         and 0 < len(runs) <= 100,
-        "incomplete main run inventory",
+        "No complete exact-source CI inventory; wait for owning main CI"
+        if discovery
+        else "incomplete main run inventory",
     )
     require(
         all(
@@ -87,11 +90,16 @@ def latest_manifest(api, source, run_id, attempt, clock):
             and N.positive(x.get("id"))
             for x in runs
         ),
-        "wrong main run selection",
+        "Wrong exact-source main producer inventory"
+        if discovery
+        else "wrong main run selection",
     )
-    require(
-        max(x["id"] for x in runs) == run_id, "B run is not latest exact-source push"
-    )
+    return max(runs, key=lambda x: x["id"])
+
+
+def latest_manifest(api, source, run_id, attempt, clock):
+    selected = latest_push(api, source, discovery=False)
+    require(selected["id"] == run_id, "B run is not latest exact-source push")
     producer, jobs = N.inspect_run(api, source, run_id, attempt, clock(), True)
     require(producer["event"] == "push", "B must be a completed main push")
     return {
@@ -116,14 +124,14 @@ def latest_manifest(api, source, run_id, attempt, clock):
     }
 
 
-def policy(repo, tool_source, image_source):
+def policy(repo, tool_source, image_source, *, diagnostic="trusted checkout changed"):
     # Tools execute only from the owning workflow's immutable main checkout.
     # A's passive Git bytes are checked by the metadata/context comparator, not
     # by requiring every historic process helper to equal today's implementation.
     require(
         git(repo, "rev-parse", "HEAD").decode().strip() == tool_source
         and not git(repo, "status", "--porcelain").strip(),
-        "trusted checkout changed",
+        diagnostic,
     )
 
 

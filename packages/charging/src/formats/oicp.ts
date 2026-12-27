@@ -13,7 +13,7 @@ import { colocateSites } from "../colocate.js";
 import type { EnergyMixInput } from "../energy-mix.js";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import { osmOpeningHours, type WeeklyPeriod } from "../hours.js";
-import { own } from "../records.js";
+import { lookup, own } from "../records.js";
 import {
   type BayInput,
   type ChargingMode,
@@ -28,19 +28,15 @@ import {
   type TextInput,
 } from "../site.js";
 import { indexStatus, type StatusIndexDraft, statusReader, subjectsOf } from "../status.js";
-import { unplacedReason } from "./raw.js";
-
-type Raw = Record<string, unknown>;
-
-const isRecord = (value: unknown): value is Raw =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const text = (value: unknown): string | undefined => {
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  if (typeof value !== "string") return undefined;
-  const t = value.trim();
-  return t === "" ? undefined : t;
-};
+import {
+  isRecord,
+  positiveNumber as num,
+  placeAt,
+  type Raw,
+  text,
+  threePhaseStandard,
+  unplacedReason,
+} from "./raw.js";
 
 /**
  * A field of an OICP object by its name, whatever its case: Hubject writes
@@ -59,13 +55,6 @@ function field(record: unknown, name: string): unknown {
 }
 
 const textOf = (record: unknown, name: string) => text(field(record, name));
-
-/** A number written as a number or as text (`"230"`). */
-const num = (value: unknown): number | undefined => {
-  const t = text(value);
-  const n = t === undefined ? Number.NaN : Number(t.replace(",", "."));
-  return Number.isFinite(n) && n > 0 ? n : undefined;
-};
 
 /** A list OICP writes as an array, or (in the Swiss federal file) as one object. */
 const listOf = (value: unknown): unknown[] =>
@@ -103,14 +92,6 @@ const PLUGS: Readonly<Record<string, { standard: string; format?: "socket" | "ca
   "CCS Combo 1 Plug (Cable Attached)": { standard: "IEC_62196_T1_COMBO", format: "cable" },
   CHAdeMO: { standard: "CHADEMO", format: "cable" },
 };
-
-/** The three-phase IEC 60309 plug a facility's current rating names; unknown without one. */
-function threePhase(amperes: number | undefined): string {
-  if (amperes === undefined) return "UNKNOWN";
-  if (amperes <= 16) return "IEC_60309_2_three_16";
-  if (amperes <= 32) return "IEC_60309_2_three_32";
-  return "IEC_60309_2_three_64";
-}
 
 const POWER_TYPES: ReadonlySet<string> = new Set(CONNECTOR_POWER_TYPES);
 
@@ -251,11 +232,7 @@ function pointOf(geo: unknown): [number, number] | undefined {
     lat = degreesOf(field(dms, "Latitude"));
     lon = degreesOf(field(dms, "Longitude"));
   }
-  if (lat === undefined || lon === undefined || !Number.isFinite(lat) || !Number.isFinite(lon)) {
-    return undefined;
-  }
-  if (Math.abs(lat) > 90 || Math.abs(lon) > 180 || (lat === 0 && lon === 0)) return undefined;
-  return [lon, lat];
+  return lat === undefined || lon === undefined ? undefined : placeAt(lat, lon);
 }
 
 /** Why `pointOf` placed nothing: no coordinates written, or unreadable ones. */
@@ -319,7 +296,7 @@ function connectorsOf(record: Raw, unread: Unread): ConnectorInput[] {
     });
     const standard =
       known?.standard === "IEC_60309_2_three"
-        ? threePhase(amperage)
+        ? threePhaseStandard(amperage)
         : (known?.standard ?? "UNKNOWN");
     return [
       {
@@ -419,20 +396,6 @@ interface Pool {
   point: [number, number];
   operator?: string;
   records: Raw[];
-}
-
-/** A value of an enumerated field from a table, counted when OICP does not define it. */
-function lookup<T>(
-  table: Readonly<Record<string, T | null>>,
-  value: string | undefined,
-  unread: Unread,
-): T | undefined {
-  if (value === undefined) return undefined;
-  if (!Object.hasOwn(table, value)) {
-    unread();
-    return undefined;
-  }
-  return table[value] ?? undefined;
 }
 
 function siteOf(stationId: string, pool: Pool, unread: Unread): SiteInput {

@@ -8,9 +8,6 @@
 #
 #   docker build -t openconditions-ingest -f services/ingest/Dockerfile .
 #
-# The release workflow (.github/workflows/release.yml) builds it with `context: .`
-# for the same reason.
-#
 # Runtime is a single esbuild bundle: tsup inlines @openconditions/* + drizzle-orm
 # (see services/ingest/tsup.config.ts) and copies the migrations to dist/drizzle,
 # so only fastify, postgres, croner and impit (a native binary, loaded on first
@@ -27,9 +24,7 @@ RUN npm install --global corepack@0.37.0 \
     && pnpm --version
 ENV HUSKY=0
 
-# Production runtime dependencies only (fastify, postgres, croner, impit —
-# everything else is bundled into dist).
-FROM base AS prod-deps
+FROM base AS manifests
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/core/package.json packages/core/
@@ -61,42 +56,16 @@ COPY packages/model-roads/package.json packages/model-roads/
 COPY packages/model-vehicles/package.json packages/model-vehicles/
 COPY packages/model-weather/package.json packages/model-weather/
 COPY services/ingest/package.json services/ingest/
+
+# Production runtime dependencies only (fastify, postgres, croner, impit —
+# everything else is bundled into dist).
+FROM manifests AS prod-deps
 RUN pnpm install --filter @openconditions/ingest... --frozen-lockfile --prod --ignore-scripts
 
 # Build the bundle (needs dev deps + the workspace package sources, which tsup
 # resolves through each package's built dist — turbo builds them in order).
-FROM base AS builder
-WORKDIR /app
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
-COPY packages/core/package.json packages/core/
-COPY packages/datex2/package.json packages/datex2/
-COPY packages/ocpi/package.json packages/ocpi/
-COPY packages/ingest-framework/package.json packages/ingest-framework/
-COPY packages/roads/package.json packages/roads/
-COPY packages/fuel/package.json packages/fuel/
-COPY packages/parking/package.json packages/parking/
-COPY packages/charging/package.json packages/charging/
-COPY packages/cameras/package.json packages/cameras/
-COPY packages/hazards/package.json packages/hazards/
-COPY packages/weather/package.json packages/weather/
-COPY packages/vehicles/package.json packages/vehicles/
-COPY packages/border/package.json packages/border/
-COPY packages/publishers/package.json packages/publishers/
-COPY packages/openlr/package.json packages/openlr/
-COPY packages/storage/package.json packages/storage/
-COPY packages/model/package.json packages/model/
-COPY packages/model-border/package.json packages/model-border/
-COPY packages/model-charging/package.json packages/model-charging/
-COPY packages/model-facilities/package.json packages/model-facilities/
-COPY packages/model-fuel/package.json packages/model-fuel/
-COPY packages/model-hazards/package.json packages/model-hazards/
-COPY packages/model-maritime/package.json packages/model-maritime/
-COPY packages/model-parking/package.json packages/model-parking/
-COPY packages/model-registry/package.json packages/model-registry/
-COPY packages/model-roads/package.json packages/model-roads/
-COPY packages/model-vehicles/package.json packages/model-vehicles/
-COPY packages/model-weather/package.json packages/model-weather/
-COPY services/ingest/package.json services/ingest/
+FROM manifests AS builder
+COPY tsconfig.base.json ./
 RUN pnpm install --filter @openconditions/ingest... --frozen-lockfile --ignore-scripts
 
 COPY tsconfig.base.json turbo.json ./

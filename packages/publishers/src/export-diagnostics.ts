@@ -2,11 +2,10 @@ import {
   type Effect,
   isRestrictionEvidence,
   isVehicleSpecific,
-  situationEffects,
   type Validity,
 } from "@openconditions/model";
 
-import { projectionEffects } from "./export-validity.js";
+import { type ProjectionEffect, projectionEffects } from "./export-validity.js";
 
 type Rec = Record<string, unknown>;
 export interface ExportDiagnostic {
@@ -46,21 +45,17 @@ export class ProjectionDiagnostics {
   ) {}
 
   private paths: Map<Effect, string> | undefined;
+  private contexts?: ProjectionEffect[];
+
+  private get effects() {
+    this.contexts ??= projectionEffects(this.situation);
+    return this.contexts;
+  }
 
   effectPath(effect: Effect): string {
     if (!this.sink) return "";
     if (!this.paths) {
-      this.paths = new Map();
-      for (const [i, e] of ((this.situation["effects"] as Effect[] | undefined) ?? []).entries()) {
-        this.paths.set(e, `/effects/${i}`);
-      }
-      const details = this.situation["details"] as
-        | { phases?: { effects?: Effect[] }[] }
-        | undefined;
-      for (const [p, phase] of (details?.phases ?? []).entries()) {
-        for (const [i, e] of (phase.effects ?? []).entries())
-          this.paths.set(e, `/details/phases/${p}/effects/${i}`);
-      }
+      this.paths = new Map(this.effects.map(({ effect, effectPath }) => [effect, effectPath]));
     }
     const path = this.paths.get(effect);
     if (path === undefined)
@@ -128,7 +123,7 @@ export class ProjectionDiagnostics {
       }
     };
     timing(this.situation["validity"] as Validity, "/validity");
-    for (const context of projectionEffects(this.situation))
+    for (const context of this.effects)
       if (context.validityPath !== "/validity")
         timing(context.validity, context.validityPath, context.effect);
     const coarse = (location: Rec | undefined, path: string, effect?: Effect) => {
@@ -149,7 +144,7 @@ export class ProjectionDiagnostics {
       }
     };
     coarse(this.situation["location"] as Rec | undefined, "/location");
-    for (const effect of situationEffects(this.situation)) {
+    for (const { effect } of this.effects) {
       const path = this.effectPath(effect);
       coarse(effect.location as Rec | undefined, `${path}/location`, effect);
       // Every vehicle but some is a vehicle condition too: writing it as

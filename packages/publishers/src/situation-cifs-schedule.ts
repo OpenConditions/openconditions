@@ -6,7 +6,7 @@ import {
   type Validity,
   zonedWallClockToInstant,
 } from "@openconditions/model";
-import { scheduleWindowCrossesDst } from "@openconditions/roads";
+import { fmtHhMm, scheduleWindowCrossesDst } from "@openconditions/roads";
 import type { CifsSchedule } from "./situation-cifs-types.js";
 
 const SCHEDULE_DAY_KEYS = [
@@ -43,12 +43,6 @@ function parseDurationMinutes(value: string | undefined): number | undefined {
   if (seconds !== 0) return undefined;
   const total = days * 1440 + hours * 60 + minutes;
   return total > 0 ? total : undefined;
-}
-
-function fmtHhMm(totalMinutes: number): string {
-  const h = Math.floor(totalMinutes / 60);
-  const m = totalMinutes % 60;
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
 /**

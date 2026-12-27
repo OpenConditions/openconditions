@@ -15,6 +15,7 @@ import { sourceRecordId } from "@openconditions/model";
 import type postgres from "postgres";
 import type { RawArchive } from "../raw/archive.js";
 import { rawTierFor } from "../raw/tiers.js";
+import { payloadBytes } from "./parse-gate.js";
 import type { ParseProcess } from "./parse-process.js";
 import type { WriteModel } from "./publish.js";
 
@@ -280,10 +281,7 @@ export async function runGeonet(
       },
       prior?.revisions,
     );
-    const payloadBytes = Object.values(acquired.payloads)
-      .flat()
-      .reduce((n, b) => n + b.length, 0);
-    if (deps.parseProcess && payloadBytes >= deps.parseProcess.minBytes) {
+    if (deps.parseProcess && payloadBytes(acquired.payloads) >= deps.parseProcess.minBytes) {
       const parsed = await deps.parseProcess.parse({
         feed: src,
         payloads: Object.fromEntries(

@@ -230,6 +230,16 @@ const subjectsTwice = (records: Rec[]) => {
 };
 
 describe("reader scope", () => {
+  const canonicalReadings = async (scope: Scope) =>
+    (
+      await listLatestObservations(runner, registry, {
+        scope,
+        at: AT,
+        limit: 500,
+        canonical: true,
+      })
+    ).records;
+
   test("public scope withholds a restricted source's features, offers, situations and readings", async () => {
     expect(await everyClass("public")).toEqual({
       features: [PUBLIC],
@@ -254,20 +264,11 @@ describe("reader scope", () => {
   test("public latest readings serve the public fusion, operator the full one", async () => {
     const { publicOnly } = await fusedIds();
     expect(publicOnly.length).toBeGreaterThan(0);
-    const canonical = async (scope: Scope) =>
-      (
-        await listLatestObservations(runner, registry, {
-          scope,
-          at: AT,
-          limit: 500,
-          canonical: true,
-        })
-      ).records;
     // The full and the public fusion of one subject share a record id: tell them apart by source.
     const e5Fusions = (records: Rec[]) =>
       records.filter((r) => derivedIds(r).includes(e5["id"] as string));
 
-    const shown = await canonical("public");
+    const shown = await canonicalReadings("public");
     const [publicE5, ...otherPublic] = e5Fusions(shown);
     expect(otherPublic).toEqual([]);
     expect((publicE5!["provenance"] as Rec)["sourceId"]).toBe(FUSED_PUBLIC_SOURCE_ID);
@@ -278,7 +279,7 @@ describe("reader scope", () => {
     expect(shown.map((r) => r["id"])).toContain(speed["id"]);
     expect(subjectsTwice(shown)).toEqual([]);
 
-    const all = await canonical("operator");
+    const all = await canonicalReadings("operator");
     const [fullE5, ...otherFull] = e5Fusions(all);
     expect(otherFull).toEqual([]);
     expect((fullE5!["provenance"] as Rec)["sourceId"]).toBe(FUSED_SOURCE_ID);
@@ -355,17 +356,8 @@ describe("reader scope", () => {
     const [canonical] = await sql<{ canonical_feature_id: string }[]>`
       SELECT canonical_feature_id FROM conditions.feature_canonical
        WHERE ${station["id"] as string} = ANY(member_ids)`;
-    const read = async (scope: Scope) =>
-      (
-        await listLatestObservations(runner, registry, {
-          scope,
-          at: AT,
-          limit: 500,
-          canonical: true,
-        })
-      ).records;
-    const beforePublic = await read("public");
-    const beforeOperator = await read("operator");
+    const beforePublic = await canonicalReadings("public");
+    const beforeOperator = await canonicalReadings("operator");
     const counts = await sql.begin((tx) =>
       refreshFused(
         tx,
@@ -380,8 +372,8 @@ describe("reader scope", () => {
     );
     expect(counts.deleted).toBe(0);
     expect(counts.written + counts.unchanged).toBeGreaterThan(0);
-    expect(await read("public")).toEqual(beforePublic);
-    expect(await read("operator")).toEqual(beforeOperator);
+    expect(await canonicalReadings("public")).toEqual(beforePublic);
+    expect(await canonicalReadings("operator")).toEqual(beforeOperator);
     expect(JSON.stringify(beforePublic)).not.toContain(RESTRICTED);
     expect(JSON.stringify(beforeOperator)).toContain(RESTRICTED);
     const [history] = await sql<{ n: number }[]>`

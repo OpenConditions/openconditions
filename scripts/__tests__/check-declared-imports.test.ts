@@ -1,17 +1,13 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   checkDeclaredImports,
   checkPackageDeclaredImports,
   packageNameOf,
 } from "../check-declared-imports.ts";
-
-const dirs: string[] = [];
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
+import { testDirectory } from "./test-directory.js";
 
 describe("check-declared-imports", () => {
   it("parses package names from bare and scoped specifiers", () => {
@@ -27,8 +23,7 @@ describe("check-declared-imports", () => {
   });
 
   it("rejects bare node:-only module names like test/sqlite and tracks createRequire calls", () => {
-    const root = mkdtempSync(join(tmpdir(), "oc-declared-creq-"));
-    dirs.push(root);
+    const root = testDirectory("oc-declared-creq-");
     const pkgDir = join(root, "packages", "demo");
     mkdirSync(join(pkgDir, "src"), { recursive: true });
     writeFileSync(
@@ -58,61 +53,28 @@ describe("check-declared-imports", () => {
     );
 
     const violations = checkPackageDeclaredImports(pkgDir, root);
-    expect(violations).toEqual([
-      {
+    const expected = [
+      [4, "test"],
+      [5, "sqlite"],
+      [7, "phantom"],
+      [9, "phantom-aliased"],
+      [11, "phantom-ns"],
+      [12, "phantom-inline"],
+    ] as const;
+    expect(violations).toEqual(
+      expected.map(([line, specifier]) => ({
         packageName: "@openconditions/demo",
         file: "packages/demo/src/index.ts",
-        line: 4,
-        specifier: "test",
-        packageSpec: "test",
+        line,
+        specifier,
+        packageSpec: specifier,
         scope: "runtime",
-      },
-      {
-        packageName: "@openconditions/demo",
-        file: "packages/demo/src/index.ts",
-        line: 5,
-        specifier: "sqlite",
-        packageSpec: "sqlite",
-        scope: "runtime",
-      },
-      {
-        packageName: "@openconditions/demo",
-        file: "packages/demo/src/index.ts",
-        line: 7,
-        specifier: "phantom",
-        packageSpec: "phantom",
-        scope: "runtime",
-      },
-      {
-        packageName: "@openconditions/demo",
-        file: "packages/demo/src/index.ts",
-        line: 9,
-        specifier: "phantom-aliased",
-        packageSpec: "phantom-aliased",
-        scope: "runtime",
-      },
-      {
-        packageName: "@openconditions/demo",
-        file: "packages/demo/src/index.ts",
-        line: 11,
-        specifier: "phantom-ns",
-        packageSpec: "phantom-ns",
-        scope: "runtime",
-      },
-      {
-        packageName: "@openconditions/demo",
-        file: "packages/demo/src/index.ts",
-        line: 12,
-        specifier: "phantom-inline",
-        packageSpec: "phantom-inline",
-        scope: "runtime",
-      },
-    ]);
+      })),
+    );
   });
 
   it("flags undeclared runtime imports while allowing declared deps, self-imports, and @types for type-only imports", () => {
-    const root = mkdtempSync(join(tmpdir(), "oc-declared-"));
-    dirs.push(root);
+    const root = testDirectory("oc-declared-");
     const pkgDir = join(root, "packages", "demo");
     mkdirSync(join(pkgDir, "src"), { recursive: true });
     writeFileSync(

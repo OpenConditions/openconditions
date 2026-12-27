@@ -232,6 +232,35 @@ describe("the cap format: shapes for areas named only by warn cell", () => {
     const south = polygonsOf("209000002");
     expect(south).toHaveLength(2);
     expect(Math.max(...latitudes(south))).toBeLessThan(48);
+
+    // A group present in the raw layer never borrows its members, even with no usable shape.
+    const group = Buffer.from(
+      JSON.stringify({
+        features: [
+          { properties: { WARNCELLID: " 209000001 " }, geometry: null },
+          {
+            properties: { WARNCELLID: 209000001 },
+            geometry: {
+              type: "Polygon",
+              coordinates: [
+                [
+                  [0, 0],
+                  [1, 0],
+                  [0, 1],
+                  [0, 0],
+                ],
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    const direct = parse(
+      dwdFeed(),
+      { alerts: lakeGroup("209000001"), areas: [group, ...areas()] },
+      COAST_AT,
+    );
+    expect(locationOf(direct.situations[0]!).geometry).toBeNull();
   });
 
   test("without the area layers, or with layers that do not read, the codes stand alone", () => {

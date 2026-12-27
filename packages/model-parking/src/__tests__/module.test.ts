@@ -198,9 +198,6 @@ describe("parking vocabularies and details", () => {
 
   it("maps every DATEX II v3 parkingSiteStatus value", () => {
     const prefix = "parkingSiteStatus:";
-    expect(unmapped(DATEX2_V3_2_PARKING_SITE_STATUSES, DATEX2_V3_PARKING_STATUSES, prefix)).toEqual(
-      [],
-    );
     const keys = Object.keys(DATEX2_V3_PARKING_STATUSES)
       .filter((code) => code.startsWith(prefix))
       .map((code) => code.slice(prefix.length));

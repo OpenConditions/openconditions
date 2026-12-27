@@ -1,7 +1,8 @@
 import { recordSkipped } from "@openconditions/ingest-framework";
 import type { Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
-import { type FlowParse, type FlowReading, parseJson, plausibleSpeed } from "./flow-reading.js";
+import { type FlowParse, type FlowReading, plausibleSpeed } from "./flow-reading.js";
+import { parseJson } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 interface Flow {

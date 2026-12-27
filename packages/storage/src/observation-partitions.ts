@@ -1,6 +1,7 @@
 import type { PropertyEntry, Registry } from "@openconditions/model";
 import type postgres from "postgres";
 import { isLockTimeout } from "./db-timeouts.js";
+import { rollupFrontiers } from "./observation-latest-lookup.js";
 
 const DAY_MS = 86_400_000;
 
@@ -189,9 +190,7 @@ export async function dropExpiredObservationPartitions(
     rolledUp.set(days, (rolledUp.get(days) ?? new Set()).add(period));
     rolledUpProperties.set(period, [...(rolledUpProperties.get(period) ?? []), p.code]);
   }
-  const progress = await sql<{ period: string; finalized_before: Date }[]>`
-    SELECT period, finalized_before FROM conditions.observation_rollup_progress`;
-  const frontiers = new Map(progress.map((r) => [r.period, r.finalized_before.getTime()]));
+  const frontiers = await rollupFrontiers(sql);
   const awaitsRollup = async (name: string, end: number) => {
     for (const [period, properties] of rolledUpProperties) {
       const frontier = frontiers.get(period) ?? 0;
@@ -210,19 +209,13 @@ export async function dropExpiredObservationPartitions(
   const dropped: string[] = [];
   const names = await partitionNames(sql);
   for (const name of names) {
-    const day = /^observation_r(\d+)_d(\d{4})(\d{2})(\d{2})$/.exec(name);
-    const month = /^observation_r(\d+)_m(\d{4})(\d{2})$/.exec(name);
-    const m = day ?? month;
-    if (m === null) continue;
-    const days = Number(m[1]);
-    const end =
-      day !== null
-        ? Date.UTC(Number(m[2]), Number(m[3]) - 1, Number(m[4])) + DAY_MS
-        : Date.UTC(Number(m[2]), Number(m[3]), 1);
+    const range = partitionRange(name);
+    if (range === undefined) continue;
+    const { days, end, daily } = range;
     if (!classes.has(days)) {
       if (await awaitsRollup(name, end)) continue;
     } else {
-      if (day === null || days === 0 || end > now - days * DAY_MS - DROP_SLACK_MS) continue;
+      if (!daily || days === 0 || end > now - days * DAY_MS - DROP_SLACK_MS) continue;
       const pending = [...(rolledUp.get(days) ?? [])].some((p) => (frontiers.get(p) ?? 0) < end);
       if (pending) {
         const [held] = await sql.unsafe<{ any: boolean }[]>(
@@ -282,15 +275,22 @@ export async function maintainObservationPartitions(
   }
 }
 
-/**
- * The end of the range a day or month partition holds, or undefined for a
- * list partition.
- */
-function partitionEnd(name: string): number | undefined {
-  const day = /^observation_r\d+_d(\d{4})(\d{2})(\d{2})$/.exec(name);
-  if (day !== null) return Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3])) + DAY_MS;
-  const month = /^observation_r\d+_m(\d{4})(\d{2})$/.exec(name);
-  if (month !== null) return Date.UTC(Number(month[1]), Number(month[2]), 1);
+/** A day or month child partition. List parents never name a range. */
+function partitionRange(name: string) {
+  const day = /^observation_r(\d+)_d(\d{4})(\d{2})(\d{2})$/.exec(name);
+  if (day !== null)
+    return {
+      days: Number(day[1]),
+      daily: true,
+      end: Date.UTC(Number(day[2]), Number(day[3]) - 1, Number(day[4])) + DAY_MS,
+    };
+  const month = /^observation_r(\d+)_m(\d{4})(\d{2})$/.exec(name);
+  if (month !== null)
+    return {
+      days: Number(month[1]),
+      daily: false,
+      end: Date.UTC(Number(month[2]), Number(month[3]), 1),
+    };
   return undefined;
 }
 
@@ -318,7 +318,7 @@ export async function analyzeClosedObservationPartitions(
      WHERE s.schemaname = 'conditions' AND s.relname = ANY(${await partitionNames(sql)})`;
   const analyzed: string[] = [];
   for (const row of rows) {
-    const end = partitionEnd(row.name);
+    const end = partitionRange(row.name)?.end;
     if (end === undefined || end > now) continue;
     if (row.analyzed !== null && (row.analyzed.getTime() >= end || Number(row.changed) === 0)) {
       continue;

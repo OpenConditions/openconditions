@@ -141,3 +141,16 @@ export function accidentClaim(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+export const priceClaim = (overrides: Record<string, unknown> = {}) => ({
+  v: 1,
+  claimClass: "observation",
+  subject: { featureId: "oc:feature:es-minetur:4375", componentKey: "e5" },
+  property: "fuel.price",
+  result: { type: "money", amount: "1.479", currency: "EUR", per: "L" },
+  // About 15 m from the station, at the pole.
+  geometry: { type: "Point", coordinates: [-3.7037, 40.4169] },
+  reportedAt: "2026-10-01T11:58:00Z",
+  nonce: "nonce-0000000000000002",
+  ...overrides,
+});

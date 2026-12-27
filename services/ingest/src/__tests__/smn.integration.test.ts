@@ -35,6 +35,19 @@ afterAll(async () => {
   await app?.close();
   await db?.close();
 });
+
+function pollSmn(source: typeof feed, fetch: typeof globalThis.fetch, now: () => string) {
+  return runSource(source, {
+    sql: db.sql,
+    fetch,
+    now,
+    lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+    model: { registry, instanceId: "test.local" },
+    roles: createRoleState(),
+    parseProcess: parser,
+  });
+}
+
 it("retains rolling messages across restart, applies cancel without info and refuses partial children", async () => {
   let body = cap;
   const indexLinks = [url];
@@ -47,16 +60,7 @@ it("retains rolling messages across restart, applies cancel without info and ref
       );
     return broken ? new Response("failed", { status: 503 }) : new Response(body);
   }) as typeof globalThis.fetch;
-  const tick = () =>
-    runSource(feed, {
-      sql: db.sql,
-      fetch,
-      now: () => clock,
-      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
-      model: { registry, instanceId: "test.local" },
-      roles: createRoleState(),
-      parseProcess: parser,
-    });
+  const tick = () => pollSmn(feed, fetch, () => clock);
   const live = () =>
     db.sql`SELECT id, ST_IsValid(geom) AS valid FROM conditions.situation WHERE source_id=${feed.id} AND tombstoned_at IS NULL`;
   expect((await tick()).error).toBeUndefined();
@@ -116,16 +120,7 @@ it("seals the researched wind and duplicate-vertex Zonda polygons, then expires 
           `<rss version="2.0"><channel><lastBuildDate>${new Date(at).toUTCString()}</lastBuildDate><copyright>Licencia CC BY 4.0</copyright>${paths.map((link) => `<item><link>${link}</link></item>`).join("")}</channel></rss>`,
         )
       : new Response(String(input) === paths[0] ? wind : zonda)) as typeof globalThis.fetch;
-  const tick = () =>
-    runSource(source, {
-      sql: db.sql,
-      fetch,
-      now: () => at,
-      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
-      model: { registry, instanceId: "test.local" },
-      roles: createRoleState(),
-      parseProcess: parser,
-    });
+  const tick = () => pollSmn(source, fetch, () => at);
   expect((await tick()).error).toBeUndefined();
   const rows =
     await db.sql`SELECT id, ST_IsValid(geom) AS valid, record FROM conditions.situation WHERE source_id=${source.id} AND tombstoned_at IS NULL`;
@@ -179,16 +174,7 @@ it("retains both hazards, exact durable bytes and validators after a malformed s
       { headers: { etag: version } },
     );
   }) as typeof globalThis.fetch;
-  const tick = () =>
-    runSource(source, {
-      sql: db.sql,
-      fetch,
-      now: () => "2026-11-07T15:48:00Z",
-      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
-      model: { registry, instanceId: "test.local" },
-      roles: createRoleState(),
-      parseProcess: parser,
-    });
+  const tick = () => pollSmn(source, fetch, () => "2026-11-07T15:48:00Z");
   const live = () =>
     db.sql`SELECT id, record FROM conditions.situation WHERE source_id=${source.id} AND tombstoned_at IS NULL ORDER BY id`;
   const durable = () =>

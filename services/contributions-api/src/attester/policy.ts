@@ -174,12 +174,10 @@ export function assessEntitlement(proof: DeviceProof, ctx: AttesterCtx): Entitle
   let trust = weights.base;
   if (tenure >= 7) {
     trust += weights.accountAgeAtLeast7Days;
+    signals.push(`tenure ${Math.floor(tenure)}d (server-observed)`);
   }
   if (tenure >= 30) {
     trust += weights.accountAgeAtLeast30Days;
-  }
-  if (tenure >= 7) {
-    signals.push(`tenure ${Math.floor(tenure)}d (server-observed)`);
   }
   if (proof.attestation !== undefined && ctx.attestationVerified === true) {
     trust += weights.attestationPresent;

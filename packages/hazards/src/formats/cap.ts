@@ -6,14 +6,14 @@ import type {
 } from "@openconditions/ingest-framework";
 import { capReferences } from "@openconditions/model-hazards";
 import { XMLValidator } from "fast-xml-parser";
-import type { Geometry } from "geojson";
 import { capOutput } from "../cap/accounting.js";
+import { areaShapes } from "../cap/area-shapes.js";
 import { capDrafts, type DerivedShape } from "../cap/situations.js";
 import { smnOutput } from "../cap/smn.js";
 import type { CapAlert, CapArea } from "../cap/types.js";
 import { CapReadError, readCapXml } from "../cap/xml.js";
 import type { HazardsCatalogFeed } from "../feed-schema.js";
-import { DERIVED_SHAPE_TOLERANCE_DEG, derivedShape, unionPolygons } from "../geometry.js";
+import { unionPolygons } from "../geometry.js";
 import { isRecord } from "../records.js";
 
 /**
@@ -48,31 +48,6 @@ const LAKE_GROUPS: ReadonlyMap<string, readonly string[]> = new Map([
 ]);
 
 /**
- * The raw shape of each warn cell in the `areas` role's GeoJSON layers (DWD's
- * coast and lake warning areas), by `WARNCELLID`. A layer that does not read
- * adds none.
- */
-function warnCellShapes(bodies: readonly Buffer[]): Map<string, unknown> {
-  const cells = new Map<string, unknown>();
-  for (const body of bodies) {
-    try {
-      const root: unknown = JSON.parse(body.toString("utf8"));
-      const features = isRecord(root) ? root["features"] : undefined;
-      if (!Array.isArray(features)) continue;
-      for (const f of features) {
-        const properties = isRecord(f) ? f["properties"] : undefined;
-        const id = isRecord(properties) ? properties["WARNCELLID"] : undefined;
-        const key = typeof id === "number" || typeof id === "string" ? String(id).trim() : "";
-        if (key !== "" && !cells.has(key) && isRecord(f)) cells.set(key, f["geometry"]);
-      }
-    } catch {
-      // A layer that does not read leaves the areas with their codes.
-    }
-  }
-  return cells;
-}
-
-/**
  * The shape of an area CAP names only by warn cell: the union of the shapes
  * the `areas` role gives its `WARNCELLID` codes (derived, simplified once). A
  * lake group the layers give no shape stands for its members; a member they
@@ -83,15 +58,12 @@ function warnCellGeometry(
   bodies: readonly Buffer[] | undefined,
 ): ((area: CapArea) => DerivedShape | undefined) | undefined {
   if (bodies === undefined || bodies.length === 0) return undefined;
-  const cells = warnCellShapes(bodies);
-  const shapes = new Map<string, Geometry | null>();
-  const shapeOf = (id: string): Geometry | null => {
-    const known = shapes.get(id);
-    if (known !== undefined) return known;
-    const shape = derivedShape(cells.get(id), DERIVED_SHAPE_TOLERANCE_DEG);
-    shapes.set(id, shape);
-    return shape;
-  };
+  const cells = areaShapes(bodies, (properties) => {
+    const id = properties["WARNCELLID"];
+    return typeof id === "number" || typeof id === "string"
+      ? String(id).trim() || undefined
+      : undefined;
+  });
   const cellsOf = (id: string): readonly string[] =>
     cells.has(id) ? [id] : (LAKE_GROUPS.get(id) ?? [id]);
   return (area) => {
@@ -102,7 +74,7 @@ function warnCellGeometry(
           : [],
       ),
     );
-    const geometry = unionPolygons([...ids].flatMap((id) => shapeOf(id) ?? []));
+    const geometry = unionPolygons([...ids].flatMap((id) => cells.shapeOf(id) ?? []));
     return geometry === null ? undefined : { geometry, origin: "derived" };
   };
 }

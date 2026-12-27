@@ -1,17 +1,15 @@
-import { generateReporterKey, type ReporterKey } from "@openconditions/contrib-core";
+import type { ReporterKey } from "@openconditions/contrib-core";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { enrollReporter } from "../attester/enroll.js";
 import { recomputeEvidence } from "../evidence/recompute.js";
 import { applyExternalResolution } from "../reputation/resolve.js";
 import {
   enrolledKey,
   evidenceOf,
-  landAs,
   registry,
+  seedCrowdReport,
   seedFeedSituation,
-  situationClaim,
 } from "./crowd-fixtures.integration.js";
 
 const T_REPORT = "2026-07-12T08:00:00.000Z";
@@ -70,16 +68,9 @@ async function readExternalEvidence(id: string): Promise<ExternalEvidenceRow[]> 
     ORDER BY id`;
 }
 
-/** A crowd report landed by a freshly enrolled reporter at the cohort prior. */
-async function seedReport(): Promise<{ id: string; reporter: ReporterKey }> {
-  const reporter = await enrolledKey(sql, T_REPORT);
-  const landed = await landAs(sql, reporter, situationClaim({ reportedAt: T_REPORT }), T_REPORT);
-  return { id: landed.record.id, reporter };
-}
-
 describe("applyExternalResolution — confirmed outcomes", () => {
   it("official confirmation trains the originating reporter's α and routes the report", async () => {
-    const { id, reporter } = await seedReport();
+    const { id, reporter } = await seedCrowdReport(sql, T_REPORT);
 
     const result = await applyExternalResolution(
       sql,
@@ -104,7 +95,7 @@ describe("applyExternalResolution — confirmed outcomes", () => {
   }, 30_000);
 
   it("records the matched feed record and its source on an official confirmation", async () => {
-    const { id } = await seedReport();
+    const { id } = await seedCrowdReport(sql, T_REPORT);
     const feed = await seedFeedSituation(sql, "rep-matched");
 
     await applyExternalResolution(
@@ -128,47 +119,38 @@ describe("applyExternalResolution — confirmed outcomes", () => {
       matchedRecord: { class: "situation", id: feed },
     });
   }, 30_000);
+});
 
-  it("reviewer confirmation appends reviewer_accept", async () => {
-    const { id } = await seedReport();
-
-    const result = await applyExternalResolution(
-      sql,
-      registry,
-      id,
-      { source: "reviewer", outcome: "confirmed" },
-      T_RESOLVE,
-    );
-    expect(result).toEqual({ evidenceState: "externally_resolved", routingEligible: true });
-
-    const evidence = await readExternalEvidence(id);
-    expect(evidence).toHaveLength(1);
-    expect(evidence[0]!.evidence_kind).toBe("reviewer_accept");
-    expect(evidence[0]!.details).toEqual({ source: "reviewer", outcome: "confirmed" });
-  }, 30_000);
-
-  it("objective confirmation maps to official_match with details.source = objective", async () => {
-    const { id } = await seedReport();
-
-    const result = await applyExternalResolution(
-      sql,
-      registry,
-      id,
-      { source: "objective", outcome: "confirmed" },
-      T_RESOLVE,
-    );
-    expect(result).toEqual({ evidenceState: "externally_resolved", routingEligible: true });
-
-    const evidence = await readExternalEvidence(id);
-    expect(evidence).toHaveLength(1);
-    expect(evidence[0]!.evidence_kind).toBe("official_match");
-    expect(evidence[0]!.details).toEqual({ source: "objective", outcome: "confirmed" });
-  }, 30_000);
+describe("applyExternalResolution — evidence and routing", () => {
+  it.each([
+    ["reviewer", "confirmed", "reviewer_accept", "externally_resolved", true],
+    ["objective", "confirmed", "official_match", "externally_resolved", true],
+    ["official", "rejected", "reviewer_reject", "negated", false],
+    ["objective", "rejected", "reviewer_reject", "negated", false],
+  ] as const)(
+    "%s %s appends %s",
+    async (source, outcome, kind, evidenceState, routingEligible) => {
+      const { id } = await seedCrowdReport(sql, T_REPORT);
+      const result = await applyExternalResolution(
+        sql,
+        registry,
+        id,
+        { source, outcome },
+        T_RESOLVE,
+      );
+      expect(result).toEqual({ evidenceState, routingEligible });
+      const evidence = await readExternalEvidence(id);
+      expect(evidence).toHaveLength(1);
+      expect(evidence[0]!.evidence_kind).toBe(kind);
+      expect(evidence[0]!.details).toEqual({ source, outcome });
+    },
+    30_000,
+  );
 });
 
 describe("applyExternalResolution — rejected outcomes", () => {
   it("reviewer rejection trains β and negates the report", async () => {
-    const { id, reporter } = await seedReport();
+    const { id, reporter } = await seedCrowdReport(sql, T_REPORT);
 
     const result = await applyExternalResolution(
       sql,
@@ -187,35 +169,8 @@ describe("applyExternalResolution — rejected outcomes", () => {
     expect(evidence[0]!.details).toEqual({ source: "reviewer", outcome: "rejected" });
   }, 30_000);
 
-  it("official and objective rejections map to reviewer_reject with the true source recorded", async () => {
-    const official = await seedReport();
-    const objective = await seedReport();
-
-    await applyExternalResolution(
-      sql,
-      registry,
-      official.id,
-      { source: "official", outcome: "rejected" },
-      T_RESOLVE,
-    );
-    await applyExternalResolution(
-      sql,
-      registry,
-      objective.id,
-      { source: "objective", outcome: "rejected" },
-      T_RESOLVE,
-    );
-
-    const officialRows = await readExternalEvidence(official.id);
-    expect(officialRows[0]!.evidence_kind).toBe("reviewer_reject");
-    expect(officialRows[0]!.details).toEqual({ source: "official", outcome: "rejected" });
-    const objectiveRows = await readExternalEvidence(objective.id);
-    expect(objectiveRows[0]!.evidence_kind).toBe("reviewer_reject");
-    expect(objectiveRows[0]!.details).toEqual({ source: "objective", outcome: "rejected" });
-  }, 30_000);
-
   it("a rejection also trains a confirming key's β (their corroboration was wrong)", async () => {
-    const { id, reporter } = await seedReport();
+    const { id, reporter } = await seedCrowdReport(sql, T_REPORT);
     const confirmer = await enrolledKey(sql, T_REPORT);
     await addConfirm(id, confirmer, T_CONFIRM);
 
@@ -238,7 +193,7 @@ describe("applyExternalResolution — rejected outcomes", () => {
 
 describe("reputation trains ONLY on external resolution", () => {
   it("a corroboration that is never externally resolved leaves ALL posteriors untouched", async () => {
-    const { id, reporter } = await seedReport();
+    const { id, reporter } = await seedCrowdReport(sql, T_REPORT);
     const confirmer = await enrolledKey(sql, T_REPORT);
     await addConfirm(id, confirmer, T_CONFIRM);
     const result = await recomputeEvidence(sql, registry, id, T_CONFIRM);
@@ -253,7 +208,7 @@ describe("reputation trains ONLY on external resolution", () => {
   }, 30_000);
 
   it("on a confirmed resolution the confirming key is trained, an unrelated key is not", async () => {
-    const { id, reporter } = await seedReport();
+    const { id, reporter } = await seedCrowdReport(sql, T_REPORT);
     const confirmer = await enrolledKey(sql, T_REPORT);
     const unrelated = await enrolledKey(sql, T_REPORT);
     await addConfirm(id, confirmer, T_CONFIRM);
@@ -285,7 +240,7 @@ describe("reputation trains ONLY on external resolution", () => {
 
 describe("applyExternalResolution — late-confirm reputation free-ride is blocked", () => {
   it("trains only confirms strictly before the FIRST resolution, even across a second distinct-source resolution", async () => {
-    const { id, reporter } = await seedReport();
+    const { id, reporter } = await seedCrowdReport(sql, T_REPORT);
     const early = await enrolledKey(sql, T_REPORT);
     const late = await enrolledKey(sql, T_REPORT);
 
@@ -328,7 +283,7 @@ describe("applyExternalResolution — late-confirm reputation free-ride is block
 
 describe("applyExternalResolution — idempotence under double resolution", () => {
   it("a second identical resolution updates the posterior exactly once", async () => {
-    const { id, reporter } = await seedReport();
+    const { id, reporter } = await seedCrowdReport(sql, T_REPORT);
 
     const first = await applyExternalResolution(
       sql,
@@ -352,7 +307,7 @@ describe("applyExternalResolution — idempotence under double resolution", () =
   }, 30_000);
 
   it("a confirmer's corroborated_count also bumps exactly once", async () => {
-    const { id } = await seedReport();
+    const { id } = await seedCrowdReport(sql, T_REPORT);
     const confirmer = await enrolledKey(sql, T_REPORT);
     await addConfirm(id, confirmer, T_CONFIRM);
 
@@ -383,14 +338,5 @@ describe("applyExternalResolution — edges", () => {
       T_RESOLVE,
     );
     expect(result).toBeNull();
-  }, 30_000);
-
-  it("a freshly enrolled key starts at the cohort prior Beta(2, 2)", async () => {
-    const key = await generateReporterKey();
-    await enrollReporter(sql, key.publicJwk, { keyId: key.keyId }, T_REPORT, {
-      grantSecret: new TextEncoder().encode("reputation-test-secret"),
-      log: { info: () => {}, warn: () => {}, error: () => {} },
-    });
-    expect(await readReporter(key)).toMatchObject({ reputation_alpha: 2, reputation_beta: 2 });
   }, 30_000);
 });

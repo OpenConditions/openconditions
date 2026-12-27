@@ -1,10 +1,12 @@
 import { coreLog, toIsoTimestamp, validityBound } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework";
 import { type Schedule, Schedule as ScheduleSchema } from "@openconditions/model";
 import { VIC_SITUATIONS, vicClassification } from "@openconditions/model-roads";
 import type { Geometry } from "geojson";
 import { dedupeRoadEvents } from "./dedupe.js";
+import { recordEventSkips } from "./event-skips.js";
+import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
+import { parseJson, str } from "./reader-fields.js";
 import { entryOf, usableGeometry } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -48,12 +50,6 @@ const TYPE_BY_EVENT: Record<string, RoadEventType> = {
 };
 
 type Record_ = Record<string, unknown>;
-
-function str(v: unknown): string | undefined {
-  if (typeof v === "string") return v.length > 0 ? v : undefined;
-  if (typeof v === "number") return String(v);
-  return undefined;
-}
 
 function obj(v: unknown): Record_ | undefined {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Record_) : undefined;
@@ -169,10 +165,7 @@ function baseEvent(
     geometry,
     severity: "unknown",
     severitySource: "derived",
-    origin: {
-      kind: "feed",
-      attribution: { provider: src.attribution, license: src.license, url: src.licenseUrl },
-    },
+    origin: feedOrigin(src),
     fetchedAt: now,
     isStale: false,
   };
@@ -250,14 +243,7 @@ function parsePlanned(records: unknown[], src: SourceDescriptor, now: string): R
       dataUpdatedAt: toIsoTimestamp(r.lastUpdated, src.timeZone) ?? validFrom ?? now,
     });
   }
-  if (skippedNoGeometry > 0) {
-    coreLog.debug(
-      `[vic-disruptions] ${src.id}: skipped ${skippedNoGeometry} record(s) with no usable geometry`,
-    );
-    recordSkipped(src.id, "no_geometry", skippedNoGeometry);
-  }
-  recordSkipped(src.id, "malformed", malformed);
-  recordSkipped(src.id, "unknown_value", unknownValues);
+  recordEventSkips("vic-disruptions", src.id, skippedNoGeometry, malformed, unknownValues);
   return out;
 }
 
@@ -313,20 +299,10 @@ function parseUnplanned(features: unknown[], src: SourceDescriptor, now: string)
       validFrom: validityBound(p.created, "start", { timeZone: src.timeZone }) ?? null,
       validTo: validityBound(p.endTime, "end", { timeZone: src.timeZone }) ?? null,
       sourceRaw: p,
-      dataUpdatedAt:
-        toIsoTimestamp(p.lastUpdated, src.timeZone) ??
-        toIsoTimestamp(p.created, src.timeZone) ??
-        now,
+      dataUpdatedAt: recordTime ?? now,
     });
   }
-  if (skippedNoGeometry > 0) {
-    coreLog.debug(
-      `[vic-disruptions] ${src.id}: skipped ${skippedNoGeometry} record(s) with no usable geometry`,
-    );
-    recordSkipped(src.id, "no_geometry", skippedNoGeometry);
-  }
-  recordSkipped(src.id, "malformed", malformed);
-  recordSkipped(src.id, "unknown_value", unknownValues);
+  recordEventSkips("vic-disruptions", src.id, skippedNoGeometry, malformed, unknownValues);
   return out;
 }
 
@@ -342,12 +318,7 @@ function parseUnplanned(features: unknown[], src: SourceDescriptor, now: string)
  * silently, a response that reports more records logs a warning.
  */
 export function parseVicDisruptions(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
-  let payload: unknown;
-  try {
-    payload = JSON.parse(Buffer.isBuffer(input) ? input.toString("utf8") : input);
-  } catch {
-    return [];
-  }
+  const payload = parseJson(input);
   const body = obj(payload);
   if (!body) return [];
   const now = new Date().toISOString();

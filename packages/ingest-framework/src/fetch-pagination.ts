@@ -20,22 +20,6 @@ const arcgisCycles = new WeakMap<
   Map<string, { active: boolean; next: number; failures: number }>
 >();
 
-/**
- * Count the records at `path` (dot-separated) in a JSON page body. Throws when
- * the body is not JSON so a corrupt page fails the whole cycle (last-good
- * preserved) rather than silently ending pagination early. The collection must
- * exist and be an array, including on the terminal empty page, unless the
- * JSON is converted from XML (`xmlLists`): then a lone object is a list of
- * one, and a page after the first without the collection is an empty list.
- */
-function countJsonRecords(
-  buffer: Buffer,
-  path: string,
-  lists: { xml: boolean; firstPage: boolean },
-): number {
-  return countRecords(parsePage(buffer), path, lists);
-}
-
 function parsePage(buffer: Buffer): unknown {
   try {
     return JSON.parse(buffer.toString("utf8"));
@@ -44,6 +28,11 @@ function parsePage(buffer: Buffer): unknown {
   }
 }
 
+/**
+ * Count the records at a dotted path. Even a terminal page needs an array.
+ * For JSON converted from XML, a lone object counts as one record and a
+ * missing collection after the first page counts as an empty list.
+ */
 function countRecords(
   doc: unknown,
   path: string,
@@ -127,14 +116,16 @@ async function fetchPaginated(
       const { buffer, payload } = await fetchOne(url, fetchFn, pageInit, undefined, false, redact);
       bytes += buffer.length;
       if (pg.arcgis && bytes > 10 * 1024 * 1024) throw new Error("pagination: byte limit exceeded");
-      const count = countJsonRecords(buffer, recordsPath, {
+      const doc = parsePage(buffer) as Record<string, unknown> & {
+        properties?: { exceededTransferLimit?: unknown };
+      };
+      const count = countRecords(doc, recordsPath, {
         xml: pg.xmlLists === true,
         firstPage: page === 0,
       });
       // ArcGIS can return a short page while still reporting truncation. Such
       // a page cannot prove completeness; offset advancement would skip rows.
       if (!pg.xmlLists && !pg.arcgis) {
-        const doc = JSON.parse(buffer.toString("utf8"));
         if (doc?.error) throw new Error(`pagination: ${feedId} provider returned an error page`);
         if (recordsPath === "features" && doc?.type !== "FeatureCollection") {
           throw new Error(`pagination: ${feedId} expected a GeoJSON FeatureCollection`);
@@ -147,7 +138,6 @@ async function fetchPaginated(
       }
       let more: boolean | undefined;
       if (pg.arcgis) {
-        const doc = parsePage(buffer) as Record<string, unknown>;
         if (
           doc["error"] !== undefined ||
           (doc["exceededTransferLimit"] !== undefined &&

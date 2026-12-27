@@ -3,6 +3,7 @@ import { createTestDatabase } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { relinkFeatures } from "../canonical-view.js";
+import { nodesOf, type PlanNode } from "./explain-plan.js";
 
 /**
  * A charging register beside a parking one, as a national poll meets them:
@@ -50,14 +51,6 @@ afterAll(async () => {
   await traced?.end();
   await db?.close();
 });
-
-interface PlanNode extends Record<string, unknown> {
-  Plans?: PlanNode[];
-}
-
-function nodesOf(plan: PlanNode): PlanNode[] {
-  return [plan, ...(plan.Plans ?? []).flatMap(nodesOf)];
-}
 
 function externalIdIntersections(plan: PlanNode): PlanNode[] {
   return nodesOf(plan).filter(

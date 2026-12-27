@@ -40,7 +40,6 @@ describe("REPORT_CATEGORIES", () => {
 
 describe("defaultSeverityForCategory", () => {
   it("preselects a plausible severity per category so a report is one tap fewer", () => {
-    // A full closure is the most severe; congestion the least.
     expect(defaultSeverityForCategory("road_closure")).toBe(5);
     expect(defaultSeverityForCategory("accident")).toBe(4);
     expect(defaultSeverityForCategory("lane_closure")).toBe(3);
@@ -121,14 +120,8 @@ describe("situationForCategory", () => {
 });
 
 describe("generateNonce", () => {
-  it("produces a 16..64 char [A-Za-z0-9_-] token", () => {
-    const nonce = generateNonce();
-    expect(nonce).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
-  });
-
-  it("clamps out-of-range lengths into the valid window", () => {
-    expect(generateNonce(4)).toHaveLength(16);
-    expect(generateNonce(999)).toHaveLength(64);
+  it("produces a 24-character URL-safe nonce", () => {
+    expect(generateNonce()).toMatch(/^[A-Za-z0-9_-]{24}$/);
   });
 });
 

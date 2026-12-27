@@ -62,12 +62,7 @@ describe("loadPeers", () => {
 
   it("rejects a peer without a usable bilateral pin", async () => {
     const key = await generateInstanceKey(NOW);
-    const valid = {
-      instanceId: "a",
-      actorUrl: ACTOR_URL,
-      trustTier: 1,
-      pinnedKeys: [key.publicKeyMultibase],
-    };
+    const valid = peer([key.publicKeyMultibase], { instanceId: "a" });
     expect(() => loadPeers([{ ...valid, pinnedKeys: [] }])).toThrow(TypeError);
     expect(() => loadPeers([{ ...valid, pinnedKeys: undefined }])).toThrow(TypeError);
     expect(() => loadPeers([{ ...valid, pinnedKeys: ["not-a-multikey"] }])).toThrow(TypeError);
@@ -86,12 +81,7 @@ describe("loadPeers", () => {
 
   it("rejects bad instanceId, actorUrl, trustTier, and duplicate instanceIds", async () => {
     const key = await generateInstanceKey(NOW);
-    const valid = {
-      instanceId: "a",
-      actorUrl: ACTOR_URL,
-      trustTier: 1,
-      pinnedKeys: [key.publicKeyMultibase],
-    };
+    const valid = peer([key.publicKeyMultibase], { instanceId: "a" });
     expect(() => loadPeers([{ ...valid, instanceId: "" }])).toThrow(TypeError);
     expect(() => loadPeers([{ ...valid, actorUrl: "ftp://x" }])).toThrow(TypeError);
     expect(() => loadPeers([{ ...valid, trustTier: 5 }])).toThrow(TypeError);
@@ -100,12 +90,7 @@ describe("loadPeers", () => {
 
   it("parses the optional mTLS gate fields and validates their shape", async () => {
     const key = await generateInstanceKey(NOW);
-    const valid = {
-      instanceId: "a",
-      actorUrl: ACTOR_URL,
-      trustTier: 1 as const,
-      pinnedKeys: [key.publicKeyMultibase],
-    };
+    const valid = peer([key.publicKeyMultibase], { instanceId: "a" });
     const withMtls = { ...valid, mtlsRequired: true, mtlsFingerprints: ["AA:BB"] };
     expect(loadPeers([withMtls])[0]).toMatchObject({
       mtlsRequired: true,
@@ -120,12 +105,7 @@ describe("loadPeers", () => {
 
   it("parses what this instance subscribes to, refusing what a peer would not push", async () => {
     const key = await generateInstanceKey(NOW);
-    const valid = {
-      instanceId: "a",
-      actorUrl: ACTOR_URL,
-      trustTier: 1 as const,
-      pinnedKeys: [key.publicKeyMultibase],
-    };
+    const valid = peer([key.publicKeyMultibase], { instanceId: "a" });
     const subscribe = { filter: { kinds: ["closure"], sourceLiveness: true }, priorityOnly: true };
     expect(loadPeers([{ ...valid, subscribe }])[0]!.subscribe).toEqual(subscribe);
     expect(loadPeers([valid])[0]!.subscribe).toBeUndefined();
@@ -152,12 +132,7 @@ describe("loadPeers", () => {
 
   it("parses what this instance pulls, any filter a pull accepts", async () => {
     const key = await generateInstanceKey(NOW);
-    const valid = {
-      instanceId: "a",
-      actorUrl: ACTOR_URL,
-      trustTier: 1 as const,
-      pinnedKeys: [key.publicKeyMultibase],
-    };
+    const valid = peer([key.publicKeyMultibase], { instanceId: "a" });
     expect(loadPeers([{ ...valid, pull: {} }])[0]!.pull).toEqual({ filter: {} });
     const pull = { filter: { classes: ["situation"], sourceLiveness: true } };
     expect(loadPeers([{ ...valid, pull }])[0]!.pull).toEqual(pull);
@@ -188,23 +163,14 @@ describe("verifyActorAgainstPin", () => {
     expect(result.matchedKeys).toEqual([oldKey.publicKeyMultibase]);
   });
 
-  it("rejects a substituted runtime key (actor serves only unpinned keys)", async () => {
+  it("rejects a substituted key, including an older key outside the current pin set", async () => {
     const pinned = await generateInstanceKey(NOW);
-    const substituted = await generateInstanceKey(NOW);
+    const substituted = await generateInstanceKey("2025-01-01T00:00:00.000Z");
     const actor = await actorWith([substituted]);
     const result = verifyActorAgainstPin(actor, peer([pinned.publicKeyMultibase]));
     expect(result.ok).toBe(false);
     expect(result.reason).toMatch(/unpinned/);
     expect(result.matchedKeys).toEqual([]);
-  });
-
-  it("rejects a rolled-back actor serving only a retired key that was never pinned", async () => {
-    const retired = await generateInstanceKey("2025-01-01T00:00:00.000Z");
-    const current = await generateInstanceKey(NOW);
-    const rolledBack = await actorWith([retired]);
-    const result = verifyActorAgainstPin(rolledBack, peer([current.publicKeyMultibase]));
-    expect(result.ok).toBe(false);
-    expect(result.reason).toMatch(/unpinned/);
   });
 
   it("rejects an actor document that serves no keys at all", async () => {

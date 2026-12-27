@@ -17,15 +17,9 @@ import {
   PARKING_PAYLOAD_SCHEMA,
 } from "@openconditions/conformance/standards/datex2-v3.2";
 import { beforeAll, describe, expect, test } from "vitest";
-import {
-  parseDatexCameraDevices,
-  parseDatexEnergyStatus,
-  parseDatexEnergyTable,
-  parseDatexParkingStatus,
-  parseDatexParkingTable,
-  parseXmlDocument,
-} from "../index.js";
 
+// The decoder suites in parking.test.ts, energy.test.ts and devices.test.ts
+// check what survives each provider deviation listed in FIXTURES.
 const fixture = (name: string): string =>
   readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 
@@ -268,57 +262,5 @@ describe("DATEX fixtures against the official schemas", () => {
     expect(published.map((v) => statuses.find((s) => s.toLowerCase() === v.toLowerCase()))).toEqual(
       ["available", "charging", "inoperative", "outOfOrder", "removed", "unknown"],
     );
-  });
-});
-
-describe("the decoders read past the publishers' deviations", () => {
-  test("CITA's space groups without index or basics are read, indexed by position", () => {
-    const records = parseDatexParkingTable(parseXmlDocument(fixture("cita-static.xml")));
-    expect(records.find((r) => r.id === "G-MB-B")?.groups.slice(0, 2)).toEqual([
-      { index: "0", vehicleTypes: ["lorry"], userGroups: [], characterised: true, spaces: 106 },
-      { index: "1", vehicleTypes: [], userGroups: [], characterised: true, spaces: 0 },
-    ]);
-  });
-
-  test("NDW's negative occupied counts are no count", () => {
-    const xml = fixture("ndw-truck-status.xml");
-    const negative = [...xml.matchAll(/<ns2:parkingNumberOfOccupiedSpaces>-/g)].length;
-    expect(negative).toBeGreaterThan(0);
-    const statuses = parseDatexParkingStatus(parseXmlDocument(xml));
-    const counts = statuses.flatMap((s) => [s.occupied, ...s.groups.map((g) => g.occupied)]);
-    expect(counts.every((n) => n === undefined || n >= 0)).toBe(true);
-  });
-
-  test("DGT's nil accessibility is not read, and its sites are", () => {
-    expect(parseDatexEnergyTable(parseXmlDocument(fixture("es-dgt-energy.xml")))).toHaveLength(3);
-  });
-
-  test("Slovenia's root publication and its unversioned stations are read", () => {
-    const sites = parseDatexEnergyTable(parseXmlDocument(fixture("si-nap-energy.xml")));
-    expect(sites).toHaveLength(3);
-    expect(sites.every((s) => s.stations.length > 0)).toBe(true);
-  });
-
-  test("Lithuania's https namespaces, id attributes and upper-case statuses are read", () => {
-    const statuses = parseDatexEnergyStatus(parseXmlDocument(fixture("lt-energy-status.xml")));
-    expect(statuses[0]).toMatchObject({
-      refillPointId: "0",
-      siteId: "EGI-S-257",
-      stationId: "EGI-ST-257",
-      connectorIndex: "1",
-      status: "removed",
-    });
-    expect(new Set(statuses.map((s) => s.status))).toEqual(
-      new Set(["available", "charging", "inoperative", "outOfOrder", "removed", "unknown"]),
-    );
-  });
-
-  test("DGT's level C cameras are read; the hand-made sign is no camera", () => {
-    const devices = parseDatexCameraDevices(parseXmlDocument(fixture("es-dgt-cameras.xml")));
-    expect(devices.map((d) => d.id)).toEqual(["176130", "2", "167979"]);
-    expect(devices[0]).toMatchObject({
-      imageUrl: "https://etraffic.dgt.es/camarasEtraffic/176130.jpg",
-      kilometrePoint: 25.3,
-    });
   });
 });

@@ -28,14 +28,12 @@ interface ParameterSpec {
 interface RequestBodySpec {
   description: string;
   required: boolean;
-  mediaType?: string;
   schema: Record<string, unknown>;
 }
 
 /** One HTTP response specification on a route. */
 interface ResponseSpec {
   description: string;
-  mediaTypes?: readonly string[];
 }
 
 /** One HTTP operation of the contributions service as the OpenAPI document describes it. */
@@ -51,7 +49,6 @@ export interface ContribRoute {
   responses: Readonly<Record<string, ResponseSpec>>;
 }
 
-const JSON_MEDIA = ["application/json"] as const;
 const PUBLIC_SECURITY: readonly Record<string, readonly string[]>[] = [{}];
 const REPORTER_BEARER_SECURITY: readonly Record<string, readonly string[]>[] = [
   { reportingGrant: [] },
@@ -84,89 +81,42 @@ const POSITION_2D_SCHEMA: Record<string, unknown> = {
   description: "2D WGS84 coordinate pair `[longitude, latitude]`.",
 };
 
-const POINT_GEOMETRY_SCHEMA: Record<string, unknown> = {
-  type: "object",
-  additionalProperties: false,
-  required: ["type", "coordinates"],
-  properties: {
-    type: { type: "string", const: "Point" },
-    coordinates: POSITION_2D_SCHEMA,
-  },
+function geometrySchema(type: string, coordinates: Record<string, unknown>) {
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: ["type", "coordinates"],
+    properties: {
+      type: { type: "string", const: type },
+      coordinates,
+    },
+  };
+}
+
+function coordinateArray(minItems: number, items: Record<string, unknown>) {
+  return { type: "array", minItems, items };
+}
+
+const POINT_GEOMETRY_SCHEMA = {
+  ...geometrySchema("Point", POSITION_2D_SCHEMA),
   description: "2D WGS84 GeoJSON Point.",
 };
+const LINE_COORDINATES = coordinateArray(2, POSITION_2D_SCHEMA);
+const RING_COORDINATES = coordinateArray(4, POSITION_2D_SCHEMA);
 
 const SIMPLE_GEOJSON_GEOMETRY_SCHEMAS: readonly Record<string, unknown>[] = [
   POINT_GEOMETRY_SCHEMA,
-  {
-    type: "object",
-    additionalProperties: false,
-    required: ["type", "coordinates"],
-    properties: {
-      type: { type: "string", const: "MultiPoint" },
-      coordinates: { type: "array", minItems: 1, items: POSITION_2D_SCHEMA },
-    },
-  },
-  {
-    type: "object",
-    additionalProperties: false,
-    required: ["type", "coordinates"],
-    properties: {
-      type: { type: "string", const: "LineString" },
-      coordinates: { type: "array", minItems: 2, items: POSITION_2D_SCHEMA },
-    },
-  },
-  {
-    type: "object",
-    additionalProperties: false,
-    required: ["type", "coordinates"],
-    properties: {
-      type: { type: "string", const: "MultiLineString" },
-      coordinates: {
-        type: "array",
-        minItems: 1,
-        items: { type: "array", minItems: 2, items: POSITION_2D_SCHEMA },
-      },
-    },
-  },
-  {
-    type: "object",
-    additionalProperties: false,
-    required: ["type", "coordinates"],
-    properties: {
-      type: { type: "string", const: "Polygon" },
-      coordinates: {
-        type: "array",
-        minItems: 1,
-        items: {
-          type: "array",
-          minItems: 4,
-          items: POSITION_2D_SCHEMA,
-          description: "Closed linear ring (first position equals last).",
-        },
-      },
-    },
-  },
-  {
-    type: "object",
-    additionalProperties: false,
-    required: ["type", "coordinates"],
-    properties: {
-      type: { type: "string", const: "MultiPolygon" },
-      coordinates: {
-        type: "array",
-        minItems: 1,
-        items: {
-          type: "array",
-          minItems: 1,
-          items: {
-            type: "array",
-            minItems: 4,
-            items: POSITION_2D_SCHEMA,
-          },
-        },
-      },
-    },
-  },
+  geometrySchema("MultiPoint", coordinateArray(1, POSITION_2D_SCHEMA)),
+  geometrySchema("LineString", LINE_COORDINATES),
+  geometrySchema("MultiLineString", coordinateArray(1, LINE_COORDINATES)),
+  geometrySchema(
+    "Polygon",
+    coordinateArray(1, {
+      ...RING_COORDINATES,
+      description: "Closed linear ring (first position equals last).",
+    }),
+  ),
+  geometrySchema("MultiPolygon", coordinateArray(1, coordinateArray(1, RING_COORDINATES))),
 ];
 
 const GEOJSON_GEOMETRY_SCHEMA: Record<string, unknown> = {
@@ -386,7 +336,6 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
     responses: {
       "200": {
         description: "Service is healthy",
-        mediaTypes: JSON_MEDIA,
       },
     },
   },
@@ -448,20 +397,16 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
       "200": {
         description:
           "Enrollment entitlement (`{ reportingGrant, grantTokens, trustSignal, reason }`)",
-        mediaTypes: JSON_MEDIA,
       },
       "400": {
         description:
           "Missing or malformed `pubJwk` or `proof`, or `proof.keyId` does not match the `pubJwk` thumbprint",
-        mediaTypes: JSON_MEDIA,
       },
       "403": {
         description: "Reporter key is blocked (`grantTokens: 0`; no reporting grant issued)",
-        mediaTypes: JSON_MEDIA,
       },
       "429": {
         description: "Enrollment rate limit exceeded",
-        mediaTypes: JSON_MEDIA,
       },
     },
   },
@@ -510,24 +455,19 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
     responses: {
       "200": {
         description: "Blind-RSA token response (`{ token }` base64url)",
-        mediaTypes: JSON_MEDIA,
       },
       "400": {
         description:
           "Missing fields, unsupported `purpose`, invalid base64url `blindedRequest`, or invalid/unknown-key blinded token request",
-        mediaTypes: JSON_MEDIA,
       },
       "401": {
         description: "Invalid or expired `reportingGrant`",
-        mediaTypes: JSON_MEDIA,
       },
       "403": {
         description: "Reporter is not enrolled, is blocked, or token issuance was refused",
-        mediaTypes: JSON_MEDIA,
       },
       "429": {
         description: "Per-epoch token issuance quota exhausted",
-        mediaTypes: JSON_MEDIA,
       },
     },
   },
@@ -588,35 +528,28 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
       "200": {
         description:
           "Landed crowd situation (`{ record, evidenceState, routingEligible }`) or crowd observation (`{ record, evidenceState }`)",
-        mediaTypes: JSON_MEDIA,
       },
       "400": {
         description:
           'Missing fields, unsupported `report.claim.v` (`code: "CLAIM_VERSION_UNSUPPORTED"`), or failed signature/schema verification',
-        mediaTypes: JSON_MEDIA,
       },
       "401": {
         description:
           "Invalid or expired `reportingGrant`, or grant key does not match `report.keyId`",
-        mediaTypes: JSON_MEDIA,
       },
       "403": {
         description: "Reporter is not enrolled or is blocked",
-        mediaTypes: JSON_MEDIA,
       },
       "409": {
         description:
           'Conflicting crowd observation reading for the same subject and instant (`reason: "conflicting_report"`)',
-        mediaTypes: JSON_MEDIA,
       },
       "422": {
         description:
           'Implausible or invalid geometry, claim refused by the registry, or police category disabled on this instance (`reason: "police_category_disabled"`)',
-        mediaTypes: JSON_MEDIA,
       },
       "429": {
         description: "Reporter submission rate limit exceeded",
-        mediaTypes: JSON_MEDIA,
       },
     },
   },
@@ -768,34 +701,27 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
       "200": {
         description:
           "Recorded vote (`{ record, evidenceState, routingEligible?, action }` for `confirm`/`negate`, or `{ flagged: true }` for `flag`)",
-        mediaTypes: JSON_MEDIA,
       },
       "400": {
         description:
           "Missing fields, unsupported `subClaim.v`, failed signature verification, `claimType` mismatch with route `action`, or `subClaim.subject` mismatch with route path/component",
-        mediaTypes: JSON_MEDIA,
       },
       "401": {
         description:
           "Invalid or expired `reportingGrant`, or grant key does not match `subClaim.keyId`",
-        mediaTypes: JSON_MEDIA,
       },
       "403": {
         description: "Reporter is not enrolled or is blocked",
-        mediaTypes: JSON_MEDIA,
       },
       "404": {
         description: "Unknown record class, unknown sub-claim action, or target record not found",
-        mediaTypes: JSON_MEDIA,
       },
       "409": {
         description: "Target record has ended/expired or is already resolved",
-        mediaTypes: JSON_MEDIA,
       },
       "422": {
         description:
           'Implausible or invalid optional Point geometry, or unsupported action for the record class (`reason: "unsupported_record_class"`)',
-        mediaTypes: JSON_MEDIA,
       },
     },
   },
@@ -811,19 +737,15 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
       "200": {
         description:
           "Caller's advisory standing (`{ keyId, reliabilityLowerBound, status, note }`)",
-        mediaTypes: JSON_MEDIA,
       },
       "401": {
         description: "Missing, invalid or expired reporting grant bearer token",
-        mediaTypes: JSON_MEDIA,
       },
       "404": {
         description: "Reporter is not enrolled",
-        mediaTypes: JSON_MEDIA,
       },
       "429": {
         description: `More than ${ATTESTER_POLICY.reporterReadLimitPerMinute} reputation requests per minute from this client address. Retry after the interval in Retry-After.`,
-        mediaTypes: JSON_MEDIA,
       },
     },
   },
@@ -863,16 +785,13 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
     responses: {
       "200": {
         description: "Flagged situations page (`{ items, nextBefore, nextBeforeId }`)",
-        mediaTypes: JSON_MEDIA,
       },
       "400": {
         description:
           "Only one of `before`/`beforeId` was supplied, or `before` is not a valid ISO 8601 timestamp",
-        mediaTypes: JSON_MEDIA,
       },
       "401": {
         description: "Missing or invalid operator reviewer bearer token",
-        mediaTypes: JSON_MEDIA,
       },
     },
   },
@@ -913,25 +832,20 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
       "200": {
         description:
           "Resolution outcome (`{ record, evidenceState, routingEligible, tombstoned }`)",
-        mediaTypes: JSON_MEDIA,
       },
       "401": {
         description: "Missing or invalid operator reviewer bearer token",
-        mediaTypes: JSON_MEDIA,
       },
       "404": {
         description: "Unknown decision or situation not found",
-        mediaTypes: JSON_MEDIA,
       },
       "409": {
         description:
           "Situation is already resolved/ended, or attempting to reject a non-crowd (feed) situation",
-        mediaTypes: JSON_MEDIA,
       },
       "422": {
         description:
           'Unsupported record class (`reason: "unsupported_record_class"`; reviewers decide on situations only)',
-        mediaTypes: JSON_MEDIA,
       },
     },
   },
@@ -946,11 +860,9 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
       "200": {
         description:
           "Blocked reporter keys (`{ items: [{ keyId, reason, createdAt, createdBy }] }`)",
-        mediaTypes: JSON_MEDIA,
       },
       "401": {
         description: "Missing or invalid operator reviewer bearer token",
-        mediaTypes: JSON_MEDIA,
       },
     },
   },
@@ -983,15 +895,12 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
     responses: {
       "200": {
         description: "Reporter key blocked (`{ keyId, blocked: true }`)",
-        mediaTypes: JSON_MEDIA,
       },
       "400": {
         description: "`keyId` is missing or empty",
-        mediaTypes: JSON_MEDIA,
       },
       "401": {
         description: "Missing or invalid operator reviewer bearer token",
-        mediaTypes: JSON_MEDIA,
       },
     },
   },
@@ -1014,11 +923,9 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
     responses: {
       "200": {
         description: "Reporter key unblocked (`{ keyId, blocked: false }`)",
-        mediaTypes: JSON_MEDIA,
       },
       "401": {
         description: "Missing or invalid operator reviewer bearer token",
-        mediaTypes: JSON_MEDIA,
       },
     },
   },
@@ -1032,7 +939,6 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
     responses: {
       "200": {
         description: "Active Blind-RSA issuer public keys",
-        mediaTypes: JSON_MEDIA,
       },
     },
   },
@@ -1045,9 +951,7 @@ function serializeResponses(
   for (const [status, spec] of Object.entries(responses)) {
     out[status] = {
       description: spec.description,
-      ...(spec.mediaTypes && spec.mediaTypes.length > 0
-        ? { content: Object.fromEntries(spec.mediaTypes.map((type) => [type, {}])) }
-        : {}),
+      content: { "application/json": {} },
     };
   }
   return out;
@@ -1076,7 +980,7 @@ export function openApiDocument() {
               description: route.requestBody.description,
               required: route.requestBody.required,
               content: {
-                [route.requestBody.mediaType ?? "application/json"]: {
+                "application/json": {
                   schema: route.requestBody.schema,
                 },
               },

@@ -10,8 +10,8 @@ import { describe, expect, it } from "vitest";
 import { parseDatexSnapshot } from "../datex.js";
 import { parseDigitrafficSnapshot } from "../digitraffic.js";
 import { reconcileRoadSnapshots } from "../snapshot.js";
-import type { SourceDescriptor } from "../types.js";
 import { restrictionDetails } from "./fixtures/restriction-event.js";
+import { finlandSource, ndwSource } from "./fixtures/restriction-sources.js";
 
 /**
  * The kernel Effect absorbs the restriction contract: every
@@ -20,21 +20,6 @@ import { restrictionDetails } from "./fixtures/restriction-event.js";
  * and every issue accounted for.
  */
 const kernel = buildRegistry([kernelModule]).kernel;
-
-const ndw: SourceDescriptor = {
-  id: "nl-ndw-events",
-  attribution: "NDW / Rijkswaterstaat",
-  country: "NL",
-  license: "CC0-1.0",
-  licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
-};
-const fintraffic: SourceDescriptor = {
-  id: "fi-digitraffic-events",
-  attribution: "Fintraffic / Digitraffic",
-  country: "FI",
-  license: "CC-BY-4.0",
-  licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
-};
 
 function envelopes(): RoadRestrictionDetailsV1[] {
   const ndwXml = readFileSync(
@@ -45,9 +30,9 @@ function envelopes(): RoadRestrictionDetailsV1[] {
     readFileSync(new URL("./fixtures/digitraffic/v2-restrictions.json", import.meta.url), "utf8"),
   );
   const observations = [
-    ...reconcileRoadSnapshots([parseDatexSnapshot(ndwXml, ndw)]).observations,
+    ...reconcileRoadSnapshots([parseDatexSnapshot(ndwXml, ndwSource)]).observations,
     ...reconcileRoadSnapshots([
-      parseDigitrafficSnapshot(dtJson, fintraffic, { fetchedAt: "2026-09-12T07:14:00.000Z" }),
+      parseDigitrafficSnapshot(dtJson, finlandSource, { fetchedAt: "2026-09-12T07:14:00.000Z" }),
     ]).observations,
   ];
   return observations

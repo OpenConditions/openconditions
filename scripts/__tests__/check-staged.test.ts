@@ -5,7 +5,6 @@ import {
   existsSync,
   fstatSync,
   mkdirSync,
-  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -14,20 +13,18 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { testDirectory } from "./test-directory.js";
 
 const helper = resolve("scripts/check-staged.mjs");
-const roots: string[] = [];
 function command(cwd: string, args: string[]) {
   const result = spawnSync("git", args, { cwd, encoding: "utf8" });
   if (result.status !== 0) throw new Error(result.stderr);
   return result.stdout;
 }
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "oc-staged-test-"));
-  roots.push(root);
+  const root = testDirectory("oc-staged-test-");
   command(root, ["init", "-q"]);
   command(root, ["config", "user.name", "Fixture"]);
   command(root, ["config", "user.email", "fixture@example.invalid"]);
@@ -86,14 +83,9 @@ function localHelper(root: string, body?: string) {
   return script;
 }
 
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
-
 describe("staged checker command", () => {
   it("accepts an unborn repository without creating a source index", () => {
-    const root = mkdtempSync(join(tmpdir(), "oc-staged-unborn-"));
-    roots.push(root);
+    const root = testDirectory("oc-staged-unborn-");
     command(root, ["init", "-q"]);
     const scratch = join(root, "scratch");
     mkdirSync(scratch);

@@ -1,22 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { testDirectory } from "./test-directory.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const PLUGIN = join(ROOT, "scripts/biome-plugins/noRawServiceInterval.grit");
 const BIOME = join(ROOT, "node_modules/.bin/biome");
 
-const dirs: string[] = [];
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
 function lintFixture(source: string): { ok: boolean; output: string } {
-  const dir = mkdtempSync(join(tmpdir(), "oc-grit-interval-"));
-  dirs.push(dir);
+  const dir = testDirectory("oc-grit-interval-");
   writeFileSync(
     join(dir, "biome.json"),
     JSON.stringify({

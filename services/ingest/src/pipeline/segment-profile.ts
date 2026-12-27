@@ -53,11 +53,9 @@ function regionTzCase(sql: Sql, regions: OsmRegion[]) {
  * assigns it wholly to the local hour its start falls in, where per-sample
  * bucketing would have split it. Revisit the rollup grain before adding one.
  *
- * The region -> tz mapping is generated from `loadOsmRegions()` at call
- * time (single source of truth = config, not a hand-maintained SQL CASE); a
- * region with no valid `tz` is simply absent from the CASE, so its rows are
- * dropped by the `tzmap.tz IS NOT NULL` guard rather than failing the whole
- * run.
+ * `loadOsmRegions()` rejects invalid configured time zones. The
+ * `tzmap.tz IS NOT NULL` guard skips retained rows from regions outside
+ * the current configuration.
  */
 export async function deriveSegmentProfiles(
   sql: Sql,

@@ -11,16 +11,16 @@ const payloads = () => ({
 });
 const feed = () => catalogFeed("tw-tpe-pma-parking");
 describe("Taipei XML", () => {
-  it("registers both required roles and retains static and suffixed identifiers", () => {
-    expect(parkingDomain.formats["taipei"]?.endpoints).toEqual({
-      sites: { required: true },
-      status: { required: true },
-    });
-    const out = parseTaipei(feed(), payloads(), parseContext(now));
+  it("keeps static and suffixed IDs and publishes fresh readings with partial authority", () => {
+    const f = feed();
+    expect(f.disabled).toBeUndefined();
+    expect(parkingDomain.lintFeed?.(f)).toEqual([]);
+    const out = parseTaipei(f, payloads(), parseContext(now));
     expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
     expect(out.features).toHaveLength(5);
     expect(JSON.stringify(out.features)).toContain("TPE0201U03");
     expect(out.observations.length).toBeGreaterThan(0);
+    expect(out.observations.every((r) => r["freshness"] !== undefined)).toBe(true);
     for (const feature of out.features)
       expect(feature["details"]).not.toHaveProperty("capacityTotal");
     expect(out.publication).toMatchObject({
@@ -133,20 +133,6 @@ it("keeps stable IDs across row order and tag case, and handles absent/zero/mult
     expect((location.entrances ?? []).map((e) => e.point.coordinates)).toEqual(expected);
   }
 });
-it("allows enabled partial operation without granting snapshot authority", () => {
-  const f = feed();
-  delete f.disabled;
-  expect(parkingDomain.lintFeed?.(f)).toEqual([]);
-  const out = parseTaipei(f, payloads(), parseContext(now));
-  expect(out.publication).toMatchObject({
-    featuresComplete: false,
-    offersComplete: false,
-    statesComplete: false,
-  });
-  expect(out.observations.length).toBeGreaterThan(0);
-  expect(out.observations.every((r) => r["freshness"] !== undefined)).toBe(true);
-});
-
 it("interprets CST under other process timezones", () => {
   const original = process.env["TZ"];
   try {

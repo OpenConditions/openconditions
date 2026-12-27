@@ -141,11 +141,6 @@ function defaultHeadline(type: string): string {
   return labels[type] ?? "Traffic information";
 }
 
-/** Human cause text (DATEX `cause/causeDescription`), a multilingual block. */
-function causeDescriptionOf(rec: XmlObject): string | undefined {
-  return multilingual(getXmlChild(getXmlChild(rec, "cause"), "causeDescription"), "en");
-}
-
 /**
  * All `<generalPublicComment>` entries on the record as `{ type, text }`. `type`
  * is the DATEX `commentExtension/commentExtended/commentType2` discriminator —
@@ -193,12 +188,12 @@ export interface DatexTextFields {
 export function extractDatexTextFields(rec: XmlObject, type: string): DatexTextFields {
   const comments = publicComments(rec, "en");
   const typed = (re: RegExp) => comments.find((c) => c.type && re.test(c.type));
-  const commentByType = (re: RegExp): string | undefined => typed(re)?.text;
   const fallbackComment = getXmlChild(rec, "comment");
   const fallbackAll = multilingualText(fallbackComment);
+  const fallbackText = multilingual(fallbackComment, "en");
   const causeNode = getXmlChild(getXmlChild(rec, "cause"), "causeDescription");
   const causeAll = multilingualText(causeNode);
-  const causeDesc = causeDescriptionOf(rec);
+  const causeDesc = multilingual(causeNode, "en");
   // Prefer a name/title-typed comment as the headline; the work-type or any
   // other comment as the description; a route/diversion comment as the detour.
   // A comment that only says it is a description still leads, in document
@@ -207,18 +202,15 @@ export function extractDatexTextFields(rec: XmlObject, type: string): DatexTextF
     typed(/name|title|head/i) ??
     comments.find((c) => !c.type || c.type === "description") ??
     comments[0];
-  const sourceHeadline = headlineComment?.text ?? multilingual(fallbackComment, "en") ?? causeDesc;
-  const headlineAll =
-    headlineComment?.all ?? (multilingual(fallbackComment, "en") ? fallbackAll : causeAll);
+  const sourceHeadline = headlineComment?.text ?? fallbackText ?? causeDesc;
+  const headlineAll = headlineComment?.all ?? (fallbackText ? fallbackAll : causeAll);
   const headlineText = sourceHeadline ?? defaultHeadline(type);
   const descriptionComment =
     comments.find(
       (c) => c !== headlineComment && c.type !== undefined && /type|description|desc/i.test(c.type),
     ) ?? comments.find((c) => c !== headlineComment && c.text !== headlineText);
-  const descriptionText =
-    descriptionComment?.text ?? multilingual(fallbackComment, "en") ?? causeDesc;
-  const descriptionAll =
-    descriptionComment?.all ?? (multilingual(fallbackComment, "en") ? fallbackAll : causeAll);
+  const descriptionText = descriptionComment?.text ?? fallbackText ?? causeDesc;
+  const descriptionAll = descriptionComment?.all ?? (fallbackText ? fallbackAll : causeAll);
   const detourComment = typed(/route|recommend|divers|detour|umleit/i);
   // Every comment the headline and description did not take stays a comment.
   const otherComments = comments
@@ -227,7 +219,7 @@ export function extractDatexTextFields(rec: XmlObject, type: string): DatexTextF
       type: c === detourComment ? ("detour" as const) : ("public" as const),
       text: c.all,
     }));
-  const detour = commentByType(/route|recommend|divers|detour|umleit/i) ?? detourOf(rec);
+  const detour = detourComment?.text ?? detourOf(rec);
 
   return {
     ...(sourceHeadline !== undefined ? { sourceHeadline } : {}),

@@ -80,26 +80,13 @@ describe("canonical signature enforcement at verification", () => {
     return verifyReport(registry, { ...report, signature: b64u(raw) });
   }
 
-  it("rejects s = 0", async () => {
-    const result = await verifyWithRaw(rawSignature(1n, 0n));
-    expect(result.ok).toBe(false);
-    expect(result.error).toMatch(/non-canonical signature/);
-  });
-
-  it("rejects s > n/2 (high-S form)", async () => {
-    const result = await verifyWithRaw(rawSignature(1n, P256_HALF_ORDER + 1n));
-    expect(result.ok).toBe(false);
-    expect(result.error).toMatch(/non-canonical signature/);
-  });
-
-  it("rejects r = 0", async () => {
-    const result = await verifyWithRaw(rawSignature(0n, 1n));
-    expect(result.ok).toBe(false);
-    expect(result.error).toMatch(/non-canonical signature/);
-  });
-
-  it("rejects r >= n", async () => {
-    const result = await verifyWithRaw(rawSignature(P256_ORDER, 1n));
+  it.each([
+    { boundary: "s = 0", r: 1n, s: 0n },
+    { boundary: "s > n/2 (high-S form)", r: 1n, s: P256_HALF_ORDER + 1n },
+    { boundary: "r = 0", r: 0n, s: 1n },
+    { boundary: "r >= n", r: P256_ORDER, s: 1n },
+  ])("rejects $boundary", async ({ r, s }) => {
+    const result = await verifyWithRaw(rawSignature(r, s));
     expect(result.ok).toBe(false);
     expect(result.error).toMatch(/non-canonical signature/);
   });

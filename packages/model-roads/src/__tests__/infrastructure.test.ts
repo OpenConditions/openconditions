@@ -1,62 +1,30 @@
-import {
-  buildRegistry,
-  kernelModule,
-  type LinkableFeature,
-  observationId,
-  proposeLink,
-} from "@openconditions/model";
+import { type LinkableFeature, proposeLink } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
-import { CAMERA_SOURCE_FORMATS, roadsModule } from "../module.js";
+import { CAMERA_SOURCE_FORMATS } from "../module.js";
+import { draftsFor, expectValid, registry } from "./network-drafts.js";
 
-const registry = buildRegistry([kernelModule, roadsModule]);
-
-const base = (cls: "feature" | "observation", localId: string) => ({
-  id: `oc:${cls}:nl-ndw-vms:${localId}`,
-  temporality: cls === "feature" ? "static" : "live",
-  location: {
-    geometry: { type: "Point", coordinates: [5.89, 51.97] },
-    extent: "point",
-    geometryOrigin: "source",
-    fuzziness: "exact",
-  },
-  provenance: {
-    origin: "feed",
-    sourceId: "nl-ndw-vms",
-    sourceFormat: "datex2",
-    accessMode: "bulk",
-    recordId: localId,
-    attribution: { provider: "NDW", license: "CC0-1.0" },
-    privacy: { class: "authoritative" },
-  },
-  freshness: { fetchedAt: "2026-09-19T16:05:00Z" },
+const { feature, observation } = draftsFor({
+  sourceId: "nl-ndw-vms",
+  coordinates: [5.89, 51.97],
+  attribution: { provider: "NDW", license: "CC0-1.0" },
+  fetchedAt: "2026-09-19T16:05:00Z",
+  observedAt: "2026-09-19T15:57:16Z",
 });
 
-const sign = {
-  ...base("feature", "VMS-1"),
-  class: "feature",
-  kind: "vms",
-  type: "matrix",
-  lifecycle: "operational",
-  components: [{ key: "1", kind: "sign_face", details: { kind: "sign_face", v: 1, vmsIndex: 1 } }],
-  details: { kind: "vms", v: 1, mounting: "roadside" },
-};
+const sign = feature(
+  "vms",
+  "VMS-1",
+  { mounting: "roadside" },
+  {
+    type: "matrix",
+    components: [
+      { key: "1", kind: "sign_face", details: { kind: "sign_face", v: 1, vmsIndex: 1 } },
+    ],
+  },
+);
 
 function reading(property: string, result: unknown, componentKey?: string) {
-  const draft = {
-    ...base("observation", "x"),
-    class: "observation",
-    kind: "observation",
-    property,
-    subject: {
-      kind: "feature",
-      featureId: sign.id,
-      ...(componentKey === undefined ? {} : { componentKey }),
-    },
-    result,
-    phenomenonTime: { instant: "2026-09-19T15:57:16Z" },
-    aggregation: "instantaneous",
-  };
-  return { ...draft, id: observationId("nl-ndw-vms", draft as never) };
+  return observation({ id: sign.id, componentKey }, property, result);
 }
 
 describe("roads infrastructure", () => {
@@ -68,7 +36,7 @@ describe("roads infrastructure", () => {
   });
 
   it("validates a sign with its faces and what a face shows", () => {
-    expect(registry.validateDraft(sign)).toMatchObject({ ok: true });
+    expectValid(sign);
     const display = reading(
       "vms.display",
       {
@@ -86,7 +54,12 @@ describe("roads infrastructure", () => {
       },
       "1",
     );
-    expect(registry.validateDraft(display)).toMatchObject({ ok: true });
+    expect(display.subject).toEqual({
+      kind: "feature",
+      featureId: "oc:feature:nl-ndw-vms:VMS-1",
+      componentKey: "1",
+    });
+    expectValid(display);
   });
 
   it("closes the device status to its vocabulary", () => {
@@ -95,7 +68,7 @@ describe("roads infrastructure", () => {
       value: "ok",
       vocabulary: "device_status",
     });
-    expect(registry.validateDraft(ok)).toMatchObject({ ok: true });
+    expectValid(ok);
     const bad = reading("device.status", {
       type: "category",
       value: "broken",
@@ -105,21 +78,12 @@ describe("roads infrastructure", () => {
   });
 
   it("requires a camera to say what its image licence allows", () => {
-    const camera = {
-      ...base("feature", "CAM-1"),
-      class: "feature",
-      kind: "camera",
-      type: "traffic",
-      lifecycle: "operational",
-      details: { kind: "camera", v: 1 },
-    };
+    const camera = feature("camera", "CAM-1", {}, { type: "traffic" });
     expect(registry.validateDraft(camera)).toMatchObject({ ok: false });
-    expect(
-      registry.validateDraft({
-        ...camera,
-        details: { kind: "camera", v: 1, imageRedistribution: "link_only" },
-      }),
-    ).toMatchObject({ ok: true });
+    expectValid({
+      ...camera,
+      details: { kind: "camera", v: 1, imageRedistribution: "link_only" },
+    });
   });
 
   it("writes sign displays and camera images once per change and keeps no history of them", () => {

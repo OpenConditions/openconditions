@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { feature, m, ok, registry } from "./network-drafts.js";
+import { expectValid, feature, m, registry } from "./network-drafts.js";
 
 describe("structures", () => {
   const tunnel = feature(
@@ -18,7 +18,7 @@ describe("structures", () => {
   );
 
   it("keeps every clearance a register publishes, with how it was obtained", () => {
-    expect(ok(tunnel)).toBe(true);
+    expectValid(tunnel);
   });
 
   it("holds heights to metres", () => {
@@ -33,6 +33,13 @@ describe("structures", () => {
   });
 
   it("keeps the inventory's own codes for a US bridge", () => {
+    const nbi = {
+      structureNumber: "00000000001",
+      stateCode: "11",
+      openStatus: "P",
+      postingEvaluation: "4",
+      conditions: { deck: "6", superstructure: "5", substructure: "6", culvert: "N" },
+    };
     const bridge = feature(
       "structure",
       "DC-00000000001",
@@ -41,17 +48,15 @@ describe("structures", () => {
         crosses: "KENILWORTH AVE",
         yearBuilt: 1961,
         clearances: [{ road: "crossed", height: m(4.39), basis: "measured" }],
-        nbi: {
-          structureNumber: "00000000001",
-          stateCode: "11",
-          openStatus: "P",
-          postingEvaluation: "4",
-          conditions: { deck: "6", superstructure: "5", substructure: "6", culvert: "N" },
-        },
+        nbi,
       },
       { type: "bridge" },
     );
-    expect(ok(bridge)).toBe(true);
+    expectValid(bridge);
+    for (const conditions of [{ deck: "10" }, { superstructure: "X" }, { pier: "1" }]) {
+      const bad = { ...bridge, details: { ...bridge.details, nbi: { ...nbi, conditions } } };
+      expect(registry.validateDraft(bad).ok, JSON.stringify(conditions)).toBe(false);
+    }
   });
 });
 
@@ -64,7 +69,7 @@ describe("rail crossings, blackspots and roadside devices", () => {
       tracks: 2,
       usage: "road",
     });
-    expect(ok(crossing)).toBe(true);
+    expectValid(crossing);
     expect(
       registry.validateDraft({ ...crossing, details: { ...crossing.details, position: "level" } })
         .ok,
@@ -79,11 +84,11 @@ describe("rail crossings, blackspots and roadside devices", () => {
       rate: { value: 114.52, basis: "injury collisions per 100 million vehicle-km" },
       band: "Twice Above Average Rate",
     });
-    expect(ok(spot)).toBe(true);
+    expectValid(spot);
   });
 
   it("registers emergency phones and lane-control gantries, the gantry as a field device", () => {
-    expect(ok(feature("emergency_phone", "sos-1", {}))).toBe(true);
+    expectValid(feature("emergency_phone", "sos-1", {}));
     expect(registry.kind("feature", "lane_control_gantry")?.traits).toEqual(["field_device"]);
   });
 

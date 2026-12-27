@@ -55,7 +55,7 @@ async function clock<T>(work: () => Promise<T>) {
   }
 }
 describe("PUN acquisition", () => {
-  it("freezes and rechecks manifest, then returns complete digest-checked bundle", async () => {
+  it("freezes and rechecks the digest-checked bundle with default settings and no assertion flags", async () => {
     const urls: string[] = [];
     const result = await clock(() =>
       run(async (input) => {
@@ -161,32 +161,24 @@ describe("PUN acquisition", () => {
     });
   });
 });
-it("promptly defers long backoff and later polls make zero calls until the retained deadline", async () => {
-  await clock(async () => {
-    const fn = vi.fn(
-      async () => new Response(null, { status: 429, headers: { "Retry-After": "90000" } }),
-    );
-    const start = Date.now();
-    await expect(run(fn)).rejects.toThrow(/later poll/);
-    expect(Date.now() - start).toBeLessThan(PUN_BUDGET.elapsedMs);
-    const calls = fn.mock.calls.length;
-    await expect(run(fn)).rejects.toThrow(/later poll/);
-    expect(fn).toHaveBeenCalledTimes(calls);
-    await vi.advanceTimersByTimeAsync(90000000);
-  });
-});
+it.each([429, 503])(
+  "promptly defers HTTP %i and makes no further calls during the cooldown",
+  async (status) => {
+    await clock(async () => {
+      const fn = vi.fn(
+        async () => new Response(null, { status, headers: { "Retry-After": "90000" } }),
+      );
+      const start = Date.now();
+      await expect(run(fn)).rejects.toThrow(/later poll/);
+      expect(Date.now() - start).toBeLessThan(PUN_BUDGET.elapsedMs);
+      expect(fn).toHaveBeenCalledTimes(1);
+      await expect(run(fn)).rejects.toThrow(/later poll/);
+      expect(fn).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(90_000_001);
+    });
+  },
+);
 
-it("acquires qualified PUN with default runtime settings and no assertion flags", async () => {
-  const result = await clock(() =>
-    fetchEndpoint(
-      feed,
-      "main",
-      async (input) => new Response(String(input).endsWith("manifest.json") ? manifest() : shard),
-      { state: createFetchState(), env: {} },
-    ),
-  );
-  expect(result.status).toBe("fetched");
-});
 it("aborts an active body and releases the host queue", async () => {
   await clock(async () => {
     await vi.advanceTimersByTimeAsync(100000000);
@@ -289,18 +281,6 @@ it("cancels a pacing wait without shortening the next permitted request time", a
     expect(starts).toHaveLength(1);
     await fetch(feed.endpoints.main!.url!);
     expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(1000);
-  });
-});
-it("preserves Retry-After on 503 failures for a later acquisition", async () => {
-  await clock(async () => {
-    const fn = vi.fn(
-      async () => new Response(null, { status: 503, headers: { "Retry-After": "90000" } }),
-    );
-    await expect(run(fn)).rejects.toThrow(/later poll/);
-    const calls = fn.mock.calls.length;
-    await expect(run(fn)).rejects.toThrow(/later poll/);
-    expect(fn).toHaveBeenCalledTimes(calls);
-    await vi.advanceTimersByTimeAsync(90000000);
   });
 });
 it("reuses a digest-matching accepted shard without spending another municipal request", async () => {

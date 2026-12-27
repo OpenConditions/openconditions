@@ -53,13 +53,11 @@ test("future activation and ended versions are not current features", () => {
 });
 
 test("unknown enums and garages do not invent layouts or access", () => {
-  for (const type of ["PARKERINGSHUS"]) {
-    const r = rows();
-    r[0].aktivVersjon.typeParkeringsomrade = type;
-    const site = parse(r).features[0]!;
-    expect((site["details"] as Record<string, unknown>)["layout"]).toBeUndefined();
-    expect(site["access"]).toBeUndefined();
-  }
+  const garage = rows();
+  garage[0].aktivVersjon.typeParkeringsomrade = "PARKERINGSHUS";
+  const site = parse(garage).features[0]!;
+  expect((site["details"] as Record<string, unknown>)["layout"]).toBeUndefined();
+  expect(site["access"]).toBeUndefined();
   for (const type of ["IKKE_VALGT", "NEW", null, ["LANGS_KJOREBANE"]]) {
     const r = rows();
     r[0].aktivVersjon.typeParkeringsomrade = type;

@@ -9,6 +9,8 @@ import {
   RevisionedId,
 } from "@openconditions/model";
 import { z } from "zod";
+import { OCPI_CONNECTOR_CODES } from "./connector-standards.js";
+import { OCPI_2_2_1 } from "./vocabularies/ocpi.js";
 
 const DOMAIN = "charging";
 const V = "1.0";
@@ -50,60 +52,10 @@ export const CHARGING_SITE_STATUSES = [
 ] as const;
 
 /** OCPI `ConnectorType`, verbatim (2.2.1 plus 2.3's SAE_J3400), plus MCS for megawatt charging. */
-export const CONNECTOR_STANDARDS = [
-  "CHADEMO",
-  "CHAOJI",
-  "DOMESTIC_A",
-  "DOMESTIC_B",
-  "DOMESTIC_C",
-  "DOMESTIC_D",
-  "DOMESTIC_E",
-  "DOMESTIC_F",
-  "DOMESTIC_G",
-  "DOMESTIC_H",
-  "DOMESTIC_I",
-  "DOMESTIC_J",
-  "DOMESTIC_K",
-  "DOMESTIC_L",
-  "DOMESTIC_M",
-  "DOMESTIC_N",
-  "DOMESTIC_O",
-  "GBT_AC",
-  "GBT_DC",
-  "IEC_60309_2_single_16",
-  "IEC_60309_2_three_16",
-  "IEC_60309_2_three_32",
-  "IEC_60309_2_three_64",
-  "IEC_62196_T1",
-  "IEC_62196_T1_COMBO",
-  "IEC_62196_T2",
-  "IEC_62196_T2_COMBO",
-  "IEC_62196_T3A",
-  "IEC_62196_T3C",
-  "NEMA_5_20",
-  "NEMA_6_30",
-  "NEMA_6_50",
-  "NEMA_10_30",
-  "NEMA_10_50",
-  "NEMA_14_30",
-  "NEMA_14_50",
-  "PANTOGRAPH_BOTTOM_UP",
-  "PANTOGRAPH_TOP_DOWN",
-  "TESLA_R",
-  "TESLA_S",
-  "SAE_J3400",
-  "MCS",
-  "UNKNOWN",
-] as const;
+export const CONNECTOR_STANDARDS = [...OCPI_CONNECTOR_CODES, "MCS", "UNKNOWN"] as const;
 
 /** How a connector delivers power: OCPI's `PowerType`. */
-export const CONNECTOR_POWER_TYPES = [
-  "AC_1_PHASE",
-  "AC_2_PHASE",
-  "AC_2_PHASE_SPLIT",
-  "AC_3_PHASE",
-  "DC",
-] as const;
+export const CONNECTOR_POWER_TYPES = [...OCPI_2_2_1.powerTypes] as const;
 
 /** Where a charging site's vehicles stand: OCPI's `ParkingType` plus `other`. */
 export const CHARGING_PARKING_TYPES = [

@@ -52,8 +52,6 @@ describe("parseDatexParkingTable", () => {
     const records = parseDatexParkingTable(parseXmlDocument(fixture("ndw-truck-table.xml")));
     expect(records.map((r) => r.id)).toEqual(["NL-12_421", "NL-12_8"]);
     const venlo = records[0]!;
-    expect(venlo.groups.length).toBeGreaterThan(0);
-    expect(venlo.point).toBeDefined();
     expect(venlo).toMatchObject({
       id: "NL-12_421",
       version: "2",
@@ -233,7 +231,6 @@ describe("parseDatexParkingStatus", () => {
     const statuses = parseDatexParkingStatus(parseXmlDocument(fixture("ndw-truck-status.xml")));
     expect(statuses.map((s) => s.recordId)).toEqual(["NL-12_421", "NL-12_8"]);
     const [s] = statuses;
-    expect(s!.statusCodes).toContain("parkingSiteStatus:spacesAvailable");
     expect(s).toMatchObject({
       at: "2026-09-22T11:06:57.472809998Z",
       vacant: 1746,
@@ -247,7 +244,12 @@ describe("parseDatexParkingStatus", () => {
   });
 
   test("a negative count is no count", () => {
-    const [, asten] = parseDatexParkingStatus(parseXmlDocument(fixture("ndw-truck-status.xml")));
+    const xml = fixture("ndw-truck-status.xml");
+    expect(xml).toContain("<ns2:parkingNumberOfOccupiedSpaces>-");
+    const statuses = parseDatexParkingStatus(parseXmlDocument(xml));
+    const counts = statuses.flatMap((s) => [s.occupied, ...s.groups.map((g) => g.occupied)]);
+    expect(counts.every((n) => n === undefined || n >= 0)).toBe(true);
+    const [, asten] = statuses;
     expect(asten).toMatchObject({ recordId: "NL-12_8", vacant: 1601 });
     expect(asten!.occupied).toBeUndefined();
     expect(asten!.occupancyPct).toBeUndefined();

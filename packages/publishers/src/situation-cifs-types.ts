@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DirectionRef, Effect, Validity } from "@openconditions/model";
 import type { CifsType, CifsXsdSubtype } from "@openconditions/model-roads";
+import { canonicalJson, hasOwnPlace } from "./effect-semantics.js";
 import { xmlChars, xmlIdPart } from "./xml.js";
 
 export type CifsRec = Record<string, unknown>;
@@ -111,21 +112,6 @@ export function fmtCoord(n: number): string {
   return s === "-0.000000" ? "0.000000" : s;
 }
 
-export function canonicalJson(value: unknown): string {
-  const sort = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(sort);
-    if (v !== null && typeof v === "object") {
-      return Object.fromEntries(
-        Object.entries(v as CifsRec)
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([k, item]) => [k, sort(item)]),
-      );
-    }
-    return v;
-  };
-  return JSON.stringify(sort(value));
-}
-
 export function validityKey(v: Validity): string {
   const start = v.start !== undefined ? Date.parse(v.start) : null;
   const end = v.end !== undefined ? Date.parse(v.end) : null;
@@ -140,9 +126,6 @@ export function validityKey(v: Validity): string {
 export function directionKey(d: DirectionRef | undefined): string {
   return canonicalJson(d ?? null);
 }
-
-export const hasOwnPlace = (effect: Effect): boolean =>
-  (effect.location as { geometry?: unknown } | undefined)?.geometry != null;
 
 export function effectiveLocationOf(situation: CifsRec, effect?: Effect): CifsRec {
   const base = situation["location"] as CifsRec;

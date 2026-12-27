@@ -1,6 +1,8 @@
 import { recordSkipped } from "@openconditions/ingest-framework";
 import { SaxesParser, type SaxesTagNS } from "saxes";
+import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent } from "./model.js";
+import { sevasDirection } from "./sevas-effects.js";
 import { canonicalSnapshotValue, type RoadSnapshotReport } from "./snapshot.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -122,14 +124,6 @@ export function parseSevasSnapshot(
               subtype: sign === "262" ? "weight" : "height",
             }
           : { kind: "restriction", type: "access" };
-    const direction =
-      props["fahrtri"] === "0"
-        ? "both"
-        : props["fahrtri"] === "1"
-          ? "positive"
-          : props["fahrtri"] === "2"
-            ? "negative"
-            : "unknown";
     const event: RoadEvent = {
       id,
       source: src.id,
@@ -143,7 +137,7 @@ export function parseSevasSnapshot(
       severitySource: "derived",
       status: "active",
       geometry: { type: "LineString", coordinates },
-      directionRef: { basis: "geometry", value: direction },
+      directionRef: sevasDirection(props["fahrtri"]),
       headline: `SEVAS ${sign}${props["name"] ? `: ${props["name"]}` : ""}`,
       roads: props["name"] ? [{ name: props["name"] }] : [],
       situation: {
@@ -153,10 +147,7 @@ export function parseSevasSnapshot(
         ),
       },
       sourceRaw: props,
-      origin: {
-        kind: "feed",
-        attribution: { provider: src.attribution, license: src.license, url: src.licenseUrl },
-      },
+      origin: feedOrigin(src),
       dataUpdatedAt: now,
       fetchedAt: now,
       isStale: false,

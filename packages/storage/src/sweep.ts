@@ -393,23 +393,29 @@ async function crowdBatches(
   busy: () => void,
   batch: (tx: postgres.TransactionSql) => Promise<number>,
 ): Promise<number> {
-  let n = 0;
-  for (;;) {
-    let taken: number;
-    try {
-      taken = (await sql.begin(async (tx) => {
+  return retentionBatches(
+    busy,
+    () =>
+      sql.begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(hashtext('crowd'))`;
         return batch(tx);
-      })) as number;
+      }) as Promise<number>,
+  );
+}
+
+async function retentionBatches(busy: () => void, batch: () => Promise<number>): Promise<number> {
+  let total = 0;
+  for (;;) {
+    try {
+      const taken = await batch();
+      total += taken;
+      if (taken < RETENTION_BATCH) return total;
     } catch (err) {
       if (!isLockTimeout(err)) throw err;
       busy();
-      break;
+      return total;
     }
-    n += taken;
-    if (taken < RETENTION_BATCH) return n;
   }
-  return n;
 }
 
 /**
@@ -426,27 +432,15 @@ async function deleteInBatches(
   params: readonly (string | number)[],
 ): Promise<number> {
   const cols = key.join(", ");
-  let n = 0;
-  for (;;) {
-    let taken: number;
-    try {
-      const rows = await sql.unsafe(
-        `DELETE FROM conditions.${table} WHERE (${cols}) IN (
-           SELECT ${cols} FROM conditions.${table} WHERE ${where}
-            LIMIT ${RETENTION_BATCH} FOR UPDATE SKIP LOCKED)
-         RETURNING 1`,
-        [...params],
-      );
-      taken = rows.length;
-    } catch (err) {
-      if (!isLockTimeout(err)) throw err;
-      busy();
-      break;
-    }
-    n += taken;
-    if (taken < RETENTION_BATCH) return n;
-  }
-  return n;
+  return retentionBatches(busy, async () => {
+    const rows = await sql.unsafe(
+      `DELETE FROM conditions.${table} WHERE (${cols}) IN (
+         SELECT ${cols} FROM conditions.${table} WHERE ${where}
+          LIMIT ${RETENTION_BATCH} FOR UPDATE SKIP LOCKED)`,
+      [...params],
+    );
+    return rows.count;
+  });
 }
 
 /**

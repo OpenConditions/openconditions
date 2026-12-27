@@ -186,10 +186,10 @@ export function parseEcccStatus(
   const revisions = new Map<string, ObservationRevision>();
   // Whole seconds omit the fractional suffix. Compare instants numerically
   // so a later correction or suppression always has the last word.
-  const ordered = [...candidates].sort(
-    ([, a], [, b]) => a.stationId.localeCompare(b.stationId) || a.measuredMs - b.measuredMs,
+  const ordered = [...candidates.values()].sort(
+    (a, b) => a.stationId.localeCompare(b.stationId) || a.measuredMs - b.measuredMs,
   );
-  for (const [key, candidate] of ordered) {
+  for (const candidate of ordered) {
     const { props: p, stationId, measuredAt } = candidate;
     const subject = index.get(stationId)?.[0];
     if (subject?.point === undefined) continue;
@@ -231,6 +231,7 @@ export function parseEcccStatus(
           unit: spec.modelUnit,
         },
         measuredAt,
+        expiresAt: utcInstant(new Date(candidate.measuredMs + 3600_000)),
         ...(windowSec === undefined ? {} : { windowSec }),
         aggregation:
           spec.property === "weather.precipitation_amount"
@@ -239,10 +240,6 @@ export function parseEcccStatus(
               ? "instantaneous"
               : "mean",
       });
-      draft["freshness"] = {
-        fetchedAt: ctx.fetchedAt,
-        expiresAt: utcInstant(new Date(Date.parse(measuredAt) + 3600000)),
-      };
       const provenance = draft["provenance"] as Record<string, unknown>;
       provenance["recordId"] = candidate.filename;
       provenance["sourceUpdatedAt"] = instantOf(text(p["processed_date_tm"]));
@@ -253,9 +250,8 @@ export function parseEcccStatus(
       if (notice && notice !== feed.attribution)
         (provenance["attribution"] as Record<string, unknown>)["provider"] =
           `${feed.attribution}; ${notice}`;
-      latest.set(`${stationId}/${spec.property}`, draft);
+      latest.set(channel, draft);
     }
-    void key;
   }
   return {
     observations: [...latest.values()],

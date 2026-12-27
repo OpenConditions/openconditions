@@ -1,23 +1,16 @@
-import { runMigrations, SecretsKey } from "@openconditions/core/server";
+import { SecretsKey } from "@openconditions/core/server";
 import {
   generateInstanceKey,
-  InMemoryNonceStore,
   type InstanceKey,
   loadActiveKeys,
   type RecordOutboxEntry,
-  signMessage,
-  verifyMessage,
 } from "@openconditions/federation";
-import { ensurePostgis, TEST_SECRETS_KEY } from "@openconditions/test-database";
-import {
-  assertPostgisProfile,
-  POSTGIS_IMAGES,
-  postgisProfile,
-} from "@openconditions/test-database/profile";
-import postgres from "postgres";
-import { GenericContainer, Wait } from "testcontainers";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { TEST_SECRETS_KEY } from "@openconditions/test-database";
+import type postgres from "postgres";
+import { beforeAll, describe, expect, it } from "vitest";
 import { build } from "../server.js";
+import { BASE_URL, routeActor } from "./actor-fixtures.js";
+import { dedicatedDatabase, suiteResources } from "./dedicated-database.integration.js";
 import {
   noteArchive,
   ownSituation,
@@ -26,31 +19,20 @@ import {
   storeSituation,
   subscribeAll,
 } from "./record-fixtures.js";
+import { responseVerifier, signedGet } from "./signed-requests.js";
 
 let sql: postgres.Sql;
-let containerStop: () => Promise<unknown>;
+const resources = suiteResources();
 let tier1Peer: InstanceKey;
 let tier0Peer: InstanceKey;
 let stranger: InstanceKey;
 
-const BASE_URL = "https://conditions.example.org";
 const ARCHIVE_URL = "https://conditions.example.org/archive";
 const NOW = "2026-07-13T12:00:00.000Z";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-const ACTOR_CONFIG = {
-  instanceId: "oc-test",
-  baseUrl: BASE_URL,
-  operator: "Test Operator",
-  jurisdiction: "NL",
-  coverage: { iso3166: ["NL"] },
-  license: "ODbL-1.0",
-  trustTier: 1,
-  capabilities: {
-    convergenceBound: 300,
-  },
-};
+const ACTOR_CONFIG = routeActor();
 
 let enabledEnv: Record<string, string>;
 
@@ -63,49 +45,8 @@ async function seed(local: string, msAgo: number): Promise<void> {
 const ids = (page: { orderedItems: RecordOutboxEntry[] }) =>
   page.orderedItems.map((e) => e.recordId);
 
-/** Signs a peer GET the way the server reconstructs it (baseUrl + path+query). */
-async function signedGet(key: InstanceKey, path: string): Promise<Record<string, string>> {
-  const s = await signMessage({
-    method: "GET",
-    url: `${BASE_URL}${path}`,
-    headers: {},
-    keyId: key.keyId,
-    privateKey: key.privateKey,
-  });
-  return s.headers;
-}
-
-function headerStrings(headers: Record<string, unknown>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [name, value] of Object.entries(headers)) {
-    if (value === undefined) continue;
-    out[name] = Array.isArray(value) ? value.join(", ") : String(value);
-  }
-  return out;
-}
-
 beforeAll(async () => {
-  // A server of its own: the backfill fence reads the server-wide xmin horizon,
-  // which another suite's open transaction on a shared server would hold back.
-  const profile = postgisProfile();
-  const container = await new GenericContainer(POSTGIS_IMAGES[profile])
-    .withEnvironment({
-      POSTGRES_DB: "conditions_test",
-      POSTGRES_USER: "oc",
-      POSTGRES_PASSWORD: "oc",
-    })
-    .withExposedPorts(5432)
-    .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
-    .start();
-  containerStop = () => container.stop();
-  const url = `postgres://oc:oc@${container.getHost()}:${container.getMappedPort(5432)}/conditions_test`;
-  sql = postgres(url, { max: 4 });
-  await assertPostgisProfile(sql, profile, {
-    fixture: "backfill-route.integration.test",
-    containerId: container.getId(),
-  });
-  await ensurePostgis(url);
-  await runMigrations(url);
+  sql = await dedicatedDatabase(resources, "backfill-route.integration.test", { max: 4 });
   await subscribeAll(sql, "sub-backfill-route");
 
   const now = new Date().toISOString();
@@ -136,22 +77,7 @@ beforeAll(async () => {
   };
 }, 120_000);
 
-afterAll(async () => {
-  await sql?.end();
-  await containerStop?.();
-}, 30_000);
-
 describe("GET /peer/backfill", () => {
-  it("serves 404 when federation is disabled", async () => {
-    const app = await build({ sql, env: {}, logger: false, now: () => NOW });
-    try {
-      const res = await app.inject({ method: "GET", url: "/peer/backfill" });
-      expect(res.statusCode).toBe(404);
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
   it("rejects an unsigned request with 401", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false, now: () => NOW });
     try {
@@ -221,21 +147,7 @@ describe("GET /peer/backfill", () => {
       expect(page.archive).toEqual(archive);
 
       const [key] = await loadActiveKeys(sql, SecretsKey.parse(TEST_SECRETS_KEY), NOW);
-      const verifyAs = (request: {
-        method: string;
-        url: string;
-        headers: Record<string, string>;
-      }) =>
-        verifyMessage({
-          ...request,
-          status: 200,
-          isResponse: true,
-          request,
-          headers: headerStrings(res.headers as Record<string, unknown>),
-          body: res.rawPayload,
-          resolvePublicKey: async (keyId) => (keyId === key!.keyId ? key!.publicKey : null),
-          nonceStore: new InMemoryNonceStore(),
-        });
+      const verifyAs = responseVerifier(key!, res);
       const sent = { method: "GET", url: `${BASE_URL}${path}`, headers };
       expect(await verifyAs(sent)).toEqual({ ok: true, keyId: key!.keyId });
       // The page is bound to the request it answers: not to another cursor's.

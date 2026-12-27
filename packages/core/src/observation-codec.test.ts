@@ -73,37 +73,31 @@ describe("history raw references", () => {
   });
 });
 
+function legacyReading() {
+  return structuredClone({
+    ...compact,
+    id: record.id,
+    canonicalId: record.canonicalId,
+    revision,
+    aggregation,
+    temporality,
+  });
+}
+
 describe("latest observation codec", () => {
   it("expands a compact reading to the original complete record", () => {
     expect(recordOf({ ...shared, revision, aggregation, temporality }, compact)).toEqual(record);
   });
 
   it("continues reading the original full identity and per-reading metadata", () => {
-    expect(
-      recordOf(shared, {
-        ...compact,
-        id: record.id,
-        canonicalId: record.canonicalId,
-        revision,
-        aggregation,
-        temporality,
-      }),
-    ).toEqual(record);
+    expect(recordOf(shared, legacyReading())).toEqual(record);
   });
 
   it("round trips every field while reducing repeated reading metadata", () => {
     const reading = readingOf(record);
     expect(recordOf(templateOf(record), reading)).toEqual(record);
-    const legacy = {
-      ...compact,
-      id: record.id,
-      canonicalId: record.canonicalId,
-      revision,
-      aggregation,
-      temporality,
-    };
     expect(Buffer.byteLength(JSON.stringify(reading))).toBeLessThan(
-      Buffer.byteLength(JSON.stringify(legacy)) * 0.8,
+      Buffer.byteLength(JSON.stringify(legacyReading())) * 0.8,
     );
   });
 

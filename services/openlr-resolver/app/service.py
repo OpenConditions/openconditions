@@ -35,16 +35,8 @@ async def _lifespan(application: FastAPI):
 app = FastAPI(title="openlr-resolver", version="0.1.0", lifespan=_lifespan)
 
 
-def reader_provider():
-    """Return the active `MapReader`.
-
-    Defined as an attribute on the app so tests can swap in an in-memory graph
-    without a database. Production uses the PostGIS reader.
-    """
-
-    return get_reader()
-
-
+# Keep the importable alias and let tests override the per-request factory.
+reader_provider = get_reader
 app.state.reader_provider = reader_provider
 
 

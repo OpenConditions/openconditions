@@ -1,13 +1,8 @@
-import {
-  drainSkipped,
-  type FeedPayloads,
-  type ParseOutput,
-  type RecordDraft,
-} from "@openconditions/ingest-framework";
+import { drainSkipped, type ParseOutput } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { chargingParser } from "./helpers/charging-parser.js";
+import { components, evsesOf, siteFor } from "./helpers/components.js";
 import { byReadingId, fullAndStatus } from "./helpers/status-only.js";
 
 const FETCHED = "2026-10-06T02:45:56Z";
@@ -17,28 +12,9 @@ beforeEach(() => {
   drainSkipped(FEED_ID);
 });
 
-function parse(payloads: FeedPayloads, fetchedAt = FETCHED): ParseOutput {
-  const out = chargingDomain.formats["irve"]!.parse(
-    catalogFeed("fr-irve-charging"),
-    payloads,
-    parseContext(fetchedAt),
-  );
-  expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
-  return out;
-}
+const parse = chargingParser("irve", FEED_ID, FETCHED);
 
-type Component = {
-  key: string;
-  parentKey?: string;
-  kind: string;
-  details: Record<string, unknown>;
-  externalIds?: { scheme: string; id: string }[];
-};
-const components = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) as Component[];
-const site = (out: ParseOutput, id: string) =>
-  out.features.find((f) => f["id"] === `oc:feature:fr-irve-charging:${id}`);
-const evsesOf = (draft: RecordDraft | undefined) =>
-  components(draft).filter((c) => c.kind === "evse");
+const site = siteFor(FEED_ID);
 const readings = (out: ParseOutput) =>
   out.observations.map((o) => ({
     key: (o["subject"] as { componentKey: string }).componentKey,
@@ -48,6 +24,19 @@ const readings = (out: ParseOutput) =>
 
 const both = () =>
   parse({ main: [fixture("irve-static.csv")], status: [fixture("irve-dynamic.csv")] });
+
+function nearbyStations() {
+  const lines = fixture("irve-static.csv").toString("utf8").split("\n");
+  // The second PDC under a station of its own, 4 m east: one station per charger.
+  const second = lines[2]!
+    .replace(",FRBFCPVDIUF,", ",FRBFCPVDIUG,")
+    .replace('"[4.335454, 47.490227]"', '"[4.335507, 47.490227]"');
+  expect(second).toContain(",FRBFCPVDIUG,");
+  expect(second).toContain('"[4.335507, 47.490227]"');
+  expect(second).toContain(",FRBFCEVDIUF2,");
+  lines[2] = second;
+  return Buffer.from(lines.join("\n"));
+}
 
 describe("irve", () => {
   test("IRVE: two PDCs of one station are two EVSEs; 'occupe' is occupied, read at its horodatage", () => {
@@ -81,16 +70,8 @@ describe("irve", () => {
   });
 
   test("IRVE: one operator's stations within 15 m are one site", () => {
-    const lines = fixture("irve-static.csv").toString("utf8").split("\n");
-    // The second PDC under a station of its own, 4 m east: one station per charger.
-    const second = lines[2]!
-      .replace(",FRBFCPVDIUF,", ",FRBFCPVDIUG,")
-      .replace('"[4.335454, 47.490227]"', '"[4.335507, 47.490227]"');
-    expect(second).toContain(",FRBFCPVDIUG,");
-    expect(second).toContain('"[4.335507, 47.490227]"');
-    expect(second).toContain(",FRBFCEVDIUF2,");
     const out = parse({
-      main: [Buffer.from([lines[0], lines[1], second, ...lines.slice(3)].join("\n"))],
+      main: [nearbyStations()],
       status: [fixture("irve-dynamic.csv")],
     });
     expect(site(out, "FRBFCPVDIUG")).toBeUndefined();
@@ -221,14 +202,6 @@ describe("irve", () => {
   });
 
   test("IRVE: status alone lands on the site a merged station joined; an unknown PDC is rejected", () => {
-    const lines = fixture("irve-static.csv").toString("utf8").split("\n");
-    const second = lines[2]!
-      .replace(",FRBFCPVDIUF,", ",FRBFCPVDIUG,")
-      .replace('"[4.335454, 47.490227]"', '"[4.335507, 47.490227]"');
-    expect(second).toContain(",FRBFCPVDIUG,");
-    expect(second).toContain('"[4.335507, 47.490227]"');
-    expect(second).toContain(",FRBFCEVDIUF2,");
-    const main = Buffer.from([lines[0], lines[1], second, ...lines.slice(3)].join("\n"));
     const rows = [
       "id_pdc_itinerance,etat_pdc,occupation_pdc,horodatage",
       "FRBFCEVDIUF1,en_service,libre,2026-10-05T10:00:00Z",
@@ -238,7 +211,7 @@ describe("irve", () => {
     const { full, status } = fullAndStatus(
       "irve",
       catalogFeed("fr-irve-charging"),
-      { main: [main], status: [Buffer.from(rows)] },
+      { main: [nearbyStations()], status: [Buffer.from(rows)] },
       parseContext(FETCHED),
     );
     expect(byReadingId(status.observations)).toEqual(byReadingId(full.observations));

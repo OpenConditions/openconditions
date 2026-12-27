@@ -8,7 +8,9 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { createGunzip } from "node:zlib";
 import { Agent, fetch as undiciFetch } from "undici";
+import { envInt } from "./env-number.js";
 import { GUNZIP_CHUNK_BYTES } from "./held.js";
+import { redactUrl as redact } from "./redact.js";
 
 const PRIVATE_HOST_RANGES: RegExp[] = [
   /^127\./,
@@ -179,17 +181,6 @@ export interface FetchGuardOptions {
 }
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-
-/** Redact query-string values so a rejected URL never leaks a credential into logs. */
-function redact(url: string): string {
-  try {
-    const u = new URL(url);
-    for (const k of [...u.searchParams.keys()]) u.searchParams.set(k, "***");
-    return u.toString();
-  } catch {
-    return url.split("?")[0] ?? url;
-  }
-}
 
 /** The request headers a redirect to another host keeps: none can carry a credential. */
 export const CROSS_HOST_HEADERS: ReadonlySet<string> = new Set([
@@ -463,14 +454,6 @@ export function guardedFetch(
       throw error;
     }
   }) as typeof fetch;
-}
-
-function envInt(env: NodeJS.ProcessEnv, key: string, fallback: number): number {
-  const raw = env[key];
-  // Compose injects "" for an unset ${VAR:-}; treat empty as absent.
-  if (raw == null || raw === "") return fallback;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : fallback;
 }
 
 /**

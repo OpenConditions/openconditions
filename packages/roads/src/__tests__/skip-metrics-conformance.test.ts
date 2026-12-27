@@ -114,22 +114,20 @@ const src = (id: string): SourceDescriptor => ({
 });
 
 /** Every situation format (measurement formats read flow, not events). */
-function eventFormats(): string[] {
-  return Object.values(roadsDomain.formats)
-    .filter((f) => f.kind === "situations")
-    .map((f) => f.id)
-    .sort();
-}
+const EVENT_FORMATS = Object.values(roadsDomain.formats)
+  .filter((f) => f.kind === "situations")
+  .map((f) => f.id)
+  .sort();
 
 describe("no-geometry accounting is instrumented for every situation format", () => {
   beforeEach(() => __resetSkips());
 
   it("every situation format has a geometry-less sample or a written exemption", () => {
-    const missing = eventFormats().filter((f) => !(f in GEOMETRYLESS_SAMPLE) && !(f in EXEMPT));
+    const missing = EVENT_FORMATS.filter((f) => !(f in GEOMETRYLESS_SAMPLE) && !(f in EXEMPT));
     expect(missing, `add a sample to GEOMETRYLESS_SAMPLE for: ${missing.join(", ")}`).toEqual([]);
   });
 
-  it.each(eventFormats().filter((f) => f in GEOMETRYLESS_SAMPLE))(
+  it.each(EVENT_FORMATS.filter((f) => f in GEOMETRYLESS_SAMPLE))(
     "%s drops the record AND reports the loss",
     (format) => {
       const id = `conformance-${format}`;
@@ -139,7 +137,7 @@ describe("no-geometry accounting is instrumented for every situation format", ()
       expect(
         drainSkipped(id).no_geometry ?? 0,
         `${format} dropped a record without reporting it — an absent count reads as "loses nothing"`,
-      ).toBeGreaterThan(0);
+      ).toBe(1);
     },
   );
 });

@@ -1,5 +1,8 @@
 import { Iso8601 } from "@openconditions/model";
 import { z } from "zod";
+
+const INTENSITIES = ["0", "1", "2", "3", "4", "5-", "5+", "6-", "6+", "7", "不明"] as const;
+
 /** JMAXML 1.3 transport and native semantics, distinct from InfoKindVersion. */
 export const JmaDetails = z.strictObject({
   messageUrl: z.url(),
@@ -31,7 +34,7 @@ export const JmaDetails = z.strictObject({
   warningCode: z.string().min(1).optional(),
   warningWording: z.string().min(1).optional(),
   warningStatus: z.string().optional(),
-  intensity: z.enum(["0", "1", "2", "3", "4", "5-", "5+", "6-", "6+", "7", "不明"]).optional(),
+  intensity: z.enum(INTENSITIES).optional(),
   shakingAreas: z
     .array(
       z.strictObject({
@@ -43,12 +46,8 @@ export const JmaDetails = z.strictObject({
         ]),
         code: z.string().min(1),
         name: z.string().min(1),
-        maxIntensity: z
-          .enum(["0", "1", "2", "3", "4", "5-", "5+", "6-", "6+", "7", "不明"])
-          .optional(),
-        intensity: z
-          .enum(["0", "1", "2", "3", "4", "5-", "5+", "6-", "6+", "7", "不明"])
-          .optional(),
+        maxIntensity: z.enum(INTENSITIES).optional(),
+        intensity: z.enum(INTENSITIES).optional(),
       }),
     )
     .max(10000)

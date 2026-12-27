@@ -5,6 +5,7 @@ import {
   draftProblems,
   enumsByProperty,
   fuzzParameters,
+  fuzzRecordId,
   mutateJson,
   mutateXml,
   mutations,
@@ -12,6 +13,19 @@ import {
 } from "../fuzz.js";
 
 const DOC = { items: [{ id: "a", status: "OPEN", n: 3, ok: true, tags: ["x", "y"] }], total: 1 };
+
+it("reads textual and finite numeric record ids without coercing missing values", () => {
+  expect([" a ", 0, 1.5, "  ", NaN, Infinity, null, false].map(fuzzRecordId)).toEqual([
+    "a",
+    "0",
+    "1.5",
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
 
 describe("mutateJson", () => {
   it("leaves the input alone and keeps to the places it is given", async () => {

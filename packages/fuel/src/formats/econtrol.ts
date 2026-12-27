@@ -18,6 +18,7 @@ import {
   stationDraft,
   stationPosition,
 } from "../station.js";
+import { coordinate, text } from "./station-fields.js";
 
 /**
  * The E-Control fuel types: diesel, Super 95 and CNG (sold by the kilogram).
@@ -91,13 +92,6 @@ function paymentOf(methods: Station["paymentMethods"]): PaymentMethod[] {
     ...(text(methods?.others) ? (["other"] as const) : []),
   ];
 }
-
-/** A coordinate: undefined when absent, NaN when present but not a number. */
-const coordinate = (value: unknown): number | undefined =>
-  value === undefined || value === null ? undefined : typeof value === "number" ? value : NaN;
-
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
 /**
  * Who pumps the fuel a station prices: its staff when it offers attended

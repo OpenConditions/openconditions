@@ -11,26 +11,24 @@ import type {
 } from "@openmapx/integration-sdk/sites";
 import {
   addressOf,
-  allowedReadings,
   type CreditSources,
   countryOf,
   credit,
   firstText,
   instantOf,
-  itemIdOf,
   keyPrefixesOf,
   type LatestReading,
   list,
   moneyAmount,
   NO_SOURCES,
   newestReading,
+  oneOf,
   osmOpeningHoursOf,
-  pointOf,
+  pointFeature,
   type Rec,
   readingCredits,
   rec,
   recordCredits,
-  sourcesOf,
   splitKey,
   str,
   stringsOf,
@@ -90,10 +88,6 @@ const MINUTES_PER_UNIT: Readonly<Record<string, number>> = {
 };
 
 const CENTIMETRES_PER_UNIT: Readonly<Record<string, number>> = { m: 100, cm: 1 };
-
-function oneOf<T extends string>(set: ReadonlySet<string>, value: unknown): T | undefined {
-  return typeof value === "string" && set.has(value) ? (value as T) : undefined;
-}
 
 /** A count a reading or record can mean: a whole number of zero or more. */
 function countOf(value: unknown): number | undefined {
@@ -175,9 +169,7 @@ function rateOf(offer: Rec): ParkingRate | undefined {
     const restrictions = rec(element["restrictions"]);
     const fromMin = minutesOf(restrictions["minDuration"]);
     const toMin = minutesOf(restrictions["maxDuration"]);
-    const userGroups = Array.isArray(restrictions["userGroups"])
-      ? restrictions["userGroups"].filter((g): g is string => typeof g === "string" && g !== "")
-      : [];
+    const userGroups = stringsOf(restrictions["userGroups"]);
     for (const component of list(element["components"])) {
       const type = component["type"];
       const price = rec(component["price"]);
@@ -222,8 +214,7 @@ const counted = (area: ParkingArea) =>
  * credits them. Null when the record is not a placeable parking site, or when
  * its survivor is excluded: the name, address and counts are the survivor's
  * and cannot be told apart from it. A credit the record carries without a
- * link takes its source's link from `sources`, and its licence name from
- * there too. A reading past its `validUntil` at `now` is stale.
+ * link takes its source's link from `sources`. A reading past its `validUntil` at `now` is stale.
  */
 export function recordToParkingSite(
   record: Rec,
@@ -233,19 +224,10 @@ export function recordToParkingSite(
   sources: CreditSources = NO_SOURCES,
   now: Date = new Date(),
 ): ParkingSite | null {
-  const id = itemIdOf(record);
-  const location = rec(record["location"]);
-  const coordinates = pointOf(location);
-  if (!id || record["kind"] !== "parking_site" || !coordinates) return null;
-  const all = sourcesOf(record);
-  const survivor = all[0];
-  if (survivor === undefined || excluded(survivor.id)) return null;
-  const kept = all.filter((s) => !excluded(s.id));
-  const prefixes = keyPrefixesOf(
-    record,
-    all.map((s) => s.id),
-  );
-  const readings = allowedReadings(latest, excluded);
+  const point = pointFeature(record, "parking_site", latest, excluded);
+  if (!point) return null;
+  const { id, location, coordinates, kept, readings, survivor } = point;
+  const prefixes = keyPrefixesOf(record, point.all);
   const site = countsOf(readings, undefined, now);
 
   const areas: ParkingArea[] = [];
@@ -276,7 +258,6 @@ export function recordToParkingSite(
     // Two areas under one key are one area: a counted one replaces one that only says it exists.
     if (!current) areas.push(area);
     else if (!counted(current) && counted(area)) areas[held] = area;
-    else continue;
   }
 
   const rates = offers

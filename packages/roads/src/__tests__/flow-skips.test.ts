@@ -29,7 +29,6 @@ const src: SourceDescriptor = {
 };
 const point = { type: "Point" as const, coordinates: [10, 50] as [number, number] };
 const sites = (...ids: string[]): FlowSites => new Map(ids.map((id) => [id, { geometry: point }]));
-const json = (v: unknown) => JSON.stringify(v);
 
 /**
  * Every flow parser records what it drops, and what it keeps without a value
@@ -47,7 +46,7 @@ describe("flow parsers record their skips", () => {
       ],
     };
     const out = parseDigitrafficFlow(
-      json({
+      JSON.stringify({
         features: [
           { geometry: null, properties: { id: "a" } },
           { geometry: { type: "Point", coordinates: [24, 60] }, properties: { id: "b" } },
@@ -100,7 +99,7 @@ describe("flow parsers record their skips", () => {
       ],
     };
     const out = parseBonnFlow(
-      json({
+      JSON.stringify({
         features: [
           { geometry: line, properties: { verkehrsstatus: "frei" } },
           { geometry: null, properties: { strecke_id: 1, verkehrsstatus: "frei" } },
@@ -123,7 +122,7 @@ describe("flow parsers record their skips", () => {
   it("fintraffic-tms: a station the registry does not hold, one without an id", () => {
     const sensor = { name: "KESKINOPEUS_5MIN_LIUKUVA_SUUNTA1", value: 80 };
     parseFintrafficFlow(
-      json({
+      JSON.stringify({
         stations: [{ id: 1, sensorValues: [sensor] }, { id: 2, sensorValues: [sensor] }, {}],
       }),
       src,
@@ -140,7 +139,7 @@ describe("flow parsers record their skips", () => {
     };
     const geometry = { type: "Point", coordinates: [1, 47] };
     const out = parseGeojsonFlow(
-      json({
+      JSON.stringify({
         features: [
           { geometry: null, properties: { id: "a", speed: 40 } },
           {
@@ -163,7 +162,7 @@ describe("flow parsers record their skips", () => {
   it("lta-speedbands: no id, no coordinates, a broken coordinate, no band", () => {
     const at = { StartLon: 103.8, StartLat: 1.3, EndLon: 103.81, EndLat: 1.31 };
     const out = parseLtaSpeedBands(
-      json({
+      JSON.stringify({
         value: [
           { ...at, MinimumSpeed: 10, MaximumSpeed: 20 },
           { LinkID: 1, MinimumSpeed: 10, MaximumSpeed: 20 },
@@ -197,7 +196,7 @@ describe("flow parsers record their skips", () => {
   it("nyc-dot: no polyline, an unreadable speed; an absent speed is no skip", () => {
     const link_points = "40.7,-74 40.71,-74.01";
     const out = parseNycDotFlow(
-      json([
+      JSON.stringify([
         { link_id: "1", speed: "30" },
         { link_id: "2", speed: "fast", link_points },
         { link_id: "3", link_points },
@@ -213,7 +212,7 @@ describe("flow parsers record their skips", () => {
 
   it("ohgo: no position, no speed; a null position is not 0,0", () => {
     const out = parseOhgoFlow(
-      json({
+      JSON.stringify({
         Results: [
           { Id: "1", Latitude: null, Longitude: null, CurrentAvgSpeed: 50 },
           { Id: "2", Latitude: 40, Longitude: -83 },
@@ -230,7 +229,7 @@ describe("flow parsers record their skips", () => {
 
   it("trafikverket-flow: no point, an unreadable point", () => {
     parseTrafikverketFlow(
-      json({
+      JSON.stringify({
         RESPONSE: {
           RESULT: [
             {
@@ -273,7 +272,7 @@ describe("flow parsers record their skips", () => {
       "Total Volume": "10",
     });
     const out = parseWebtrisFlow(
-      json({
+      JSON.stringify({
         Rows: [
           row("Unnamed", "10:00:00"),
           row("1/1", "10:00:00"),

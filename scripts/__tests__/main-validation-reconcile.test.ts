@@ -67,7 +67,6 @@ interface Fixture {
   wallClock?: number;
   runs?: Row[];
   jobs?: Row[];
-  detail?: Row;
   branch?: string;
   dispatchStatus?: number;
   readback?: Row;
@@ -169,7 +168,7 @@ async function fixture(options: Fixture = {}) {
       return send(
         options.changedAttempt && detailReads > 1
           ? run({ run_attempt: 2 })
-          : (options.detail ?? state.find((r) => r.id === 11)),
+          : state.find((r) => r.id === 11),
       );
     }
     if (url.pathname === `${prefix}/actions/runs/11/attempts/1/jobs`)

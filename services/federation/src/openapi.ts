@@ -60,16 +60,13 @@ export interface FederationRoute {
 const JSON_MEDIA = [FEDERATION_JSON] as const;
 const SSE_MEDIA = ["text/event-stream"] as const;
 
-const PUBLIC_SECURITY: readonly Record<string, readonly string[]>[] = [{}];
-const PEER_SECURITY: readonly Record<string, readonly string[]>[] = [
-  { httpSignature: [] },
-  { httpSignature: [], peerMtls: [] },
-];
-const OPTIONAL_PEER_SECURITY: readonly Record<string, readonly string[]>[] = [
-  {},
-  { httpSignature: [] },
-  { httpSignature: [], peerMtls: [] },
-];
+const NO_SCOPES: readonly string[] = Object.freeze([]);
+const PUBLIC_SECURITY = Object.freeze([Object.freeze({})]);
+const PEER_SECURITY = Object.freeze([
+  Object.freeze({ httpSignature: NO_SCOPES }),
+  Object.freeze({ httpSignature: NO_SCOPES, peerMtls: NO_SCOPES }),
+]);
+const OPTIONAL_PEER_SECURITY = Object.freeze([...PUBLIC_SECURITY, ...PEER_SECURITY]);
 
 const COMPOSITE_CURSOR_SCHEMA: Record<string, unknown> = {
   type: "string",
@@ -169,11 +166,17 @@ const OUTBOX_QUERY_PARAMETERS: readonly ParameterSpec[] = [
   ...RECORD_FILTER_QUERY_PARAMETERS,
 ];
 
-const NON_EMPTY_TRIMMED_STRING_SCHEMA: Record<string, unknown> = {
+const NON_EMPTY_TRIMMED_STRING_SCHEMA = Object.freeze({
   type: "string",
   minLength: 1,
   pattern: "\\S",
-};
+});
+
+const NON_EMPTY_STRING_LIST = Object.freeze({
+  type: "array",
+  minItems: 1,
+  items: NON_EMPTY_TRIMMED_STRING_SCHEMA,
+});
 
 const BOUNDED_FILTER_CONSTRAINT: Record<string, unknown> = {
   anyOf: [
@@ -221,26 +224,10 @@ const SUBSCRIPTION_FILTER_SCHEMA: Record<string, unknown> = {
       description:
         'Non-empty record class allow-list. Including `"observation"` requires `properties` to be present.',
     },
-    kinds: {
-      type: "array",
-      minItems: 1,
-      items: NON_EMPTY_TRIMMED_STRING_SCHEMA,
-    },
-    domains: {
-      type: "array",
-      minItems: 1,
-      items: NON_EMPTY_TRIMMED_STRING_SCHEMA,
-    },
-    properties: {
-      type: "array",
-      minItems: 1,
-      items: NON_EMPTY_TRIMMED_STRING_SCHEMA,
-    },
-    privacyClasses: {
-      type: "array",
-      minItems: 1,
-      items: NON_EMPTY_TRIMMED_STRING_SCHEMA,
-    },
+    kinds: NON_EMPTY_STRING_LIST,
+    domains: NON_EMPTY_STRING_LIST,
+    properties: NON_EMPTY_STRING_LIST,
+    privacyClasses: NON_EMPTY_STRING_LIST,
     minEvidenceTier: { type: "string", enum: [...EVIDENCE_TIERS] },
     maxAgeSec: {
       type: "number",

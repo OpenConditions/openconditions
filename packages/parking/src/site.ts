@@ -1,9 +1,16 @@
 import {
   type CatalogFeed,
+  clean,
+  countryOf,
+  freshness,
   type ParseContext,
   type ParseOutput,
+  pointLocation,
+  siteProvenance as provenance,
   type RecordDraft,
   recordSkipped,
+  utcInstant,
+  webUrl,
 } from "@openconditions/ingest-framework";
 import {
   type AUDIENCES,
@@ -228,22 +235,6 @@ export function lonLat(lon: unknown, lat: unknown): [number, number] | undefined
 }
 
 /**
- * A code table's own entry for a publisher's token; an inherited key such as
- * `constructor` or `toString` is none, like any token the table lacks.
- */
-export function entryOf<T>(
-  table: Readonly<Record<string, T>>,
-  key: string | null | undefined,
-): T | undefined {
-  return key != null && Object.hasOwn(table, key) ? table[key] : undefined;
-}
-
-/** An instant in UTC at second precision, as the drafts carry it. */
-export function utcInstant(at: Date): string {
-  return at.toISOString().replace(/\.000Z$/, "Z");
-}
-
-/**
  * Whether an instant has a four-digit year, which RFC 3339 requires:
  * JavaScript reads and writes years past 9999 and before 0 with a sign and
  * six digits (`+012026-…`), which no reader of the drafts accepts.
@@ -331,78 +322,10 @@ export function siteId(feed: Pick<ParkingFeed, "id">, stationId: string): string
   return sourceRecordId("feature", feed.id, stationId);
 }
 
-/** The country a feed's region names; none for `eu` and `global`. */
-function countryOf(feed: ParkingFeed): string | undefined {
-  return /^[a-z]{2}$/.test(feed.region) && feed.region !== "eu"
-    ? feed.region.toUpperCase()
-    : undefined;
-}
-
-/**
- * When an on-demand feed's answer fetched at `fetchedAt` stops being current:
- * `onDemand.ttlSec` later. Undefined for a bulk feed, whose next poll replaces
- * the answer.
- */
-function freshness(feed: ParkingFeed, fetchedAt: string): Record<string, unknown> {
-  const ttlSec = feed.onDemand?.ttlSec;
-  if (ttlSec === undefined) return { fetchedAt };
-  return { fetchedAt, expiresAt: utcInstant(new Date(Date.parse(fetchedAt) + ttlSec * 1000)) };
-}
-
-function provenance(
-  feed: ParkingFeed,
-  recordId: string,
-  upstream?: SiteInput["upstream"],
-): Record<string, unknown> {
-  return {
-    origin: "feed",
-    sourceId: feed.id,
-    sourceFormat: feed.format,
-    accessMode: feed.accessMode ?? "bulk",
-    recordId,
-    attribution: {
-      provider: feed.attribution,
-      license: feed.license,
-      ...(feed.licenseUrl === undefined ? {} : { licenseUrl: feed.licenseUrl }),
-    },
-    ...(upstream === undefined || upstream.length === 0
-      ? {}
-      : { upstream: structuredClone(upstream) }),
-    privacy: { class: "authoritative" },
-  };
-}
-
-function pointLocation(
-  point: [number, number],
-  geometryOrigin: "source" | "derived" = "source",
-): Record<string, unknown> {
-  return {
-    geometry: { type: "Point", coordinates: [point[0], point[1]] },
-    extent: "point",
-    geometryOrigin,
-    fuzziness: "exact",
-  };
-}
-
 const UNLOCATED = { geometry: null, extent: "none", geometryOrigin: "none", fuzziness: "exact" };
-
-const clean = (value: string | undefined): string | undefined => {
-  const text = value?.trim();
-  return text ? text : undefined;
-};
 
 /** An e-mail address the model can hold. */
 const EMAIL = z.email();
-
-/** A web page the model can hold: http(s) only, a bare `www.` host taken as https. */
-function webUrl(value: string | undefined): string | undefined {
-  const text = clean(value);
-  if (text === undefined) return undefined;
-  const url = /^www\./i.test(text) ? `https://${text}` : text;
-  if (!URL.canParse(url)) return undefined;
-  const { protocol } = new URL(url);
-  return protocol === "http:" || protocol === "https:" ? url : undefined;
-}
 
 function addressOf(input: SiteInput, country: string | undefined) {
   if (country === undefined || input.address === undefined) return undefined;
@@ -517,12 +440,14 @@ export function siteDraft(feed: ParkingFeed, input: SiteInput, fetchedAt: string
   const country = stated !== undefined && /^[A-Z]{2}$/.test(stated) ? stated : countryOf(feed);
   const address = addressOf(input, country);
   const components = [...areaComponents(input.areas), ...spaceComponents(input.spaces, lang)];
-  const name = Array.isArray(input.name)
-    ? input.name.flatMap((n) => {
-        const t = clean(n.text);
-        return t === undefined ? [] : [{ lang: n.lang, text: t }];
-      })
-    : text(input.name);
+  const multilingual = (value: SiteInput["name"]) =>
+    Array.isArray(value)
+      ? value.flatMap((entry) => {
+          const t = clean(entry.text);
+          return t === undefined ? [] : [{ lang: entry.lang, text: t }];
+        })
+      : text(value);
+  const name = multilingual(input.name);
   const organisation = (
     role: "operator" | "owner",
     name: string | undefined,
@@ -543,12 +468,7 @@ export function siteDraft(feed: ParkingFeed, input: SiteInput, fetchedAt: string
   };
   const operator = organisation("operator", input.operator, input.operatorContact);
   const owner = organisation("owner", input.owner, input.ownerContact);
-  const description = Array.isArray(input.notes)
-    ? input.notes.flatMap((n) => {
-        const t = clean(n.text);
-        return t === undefined ? [] : [{ lang: n.lang, text: t }];
-      })
-    : text(input.notes);
+  const description = multilingual(input.notes);
   const hours = input.openingHoursUnreadable ? undefined : openingHours(input.openingHoursOsm);
   const spec = (input.openingHoursSpec ?? []).map((s) => ({ ...s, days: [...s.days] }));
   const payment = [
@@ -914,3 +834,5 @@ export function rateDraft(
     freshness: freshness(feed, input.fetchedAt),
   };
 }
+
+export { entryOf, utcInstant } from "@openconditions/ingest-framework";

@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import type { LookupFn } from "@openconditions/ingest-framework";
-import type { OsmWay, SpineSubgraph } from "@openconditions/roads";
-import { sweepRecords } from "@openconditions/storage";
+import type { SpineSubgraph } from "@openconditions/roads";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
@@ -17,7 +16,8 @@ import { runSource } from "../pipeline/run.js";
 import { buildSegments } from "../pipeline/segment-build.js";
 import { registerPublishRoutes } from "../publish-routes.js";
 import { REPO_CATALOG, repoFeed, testFeed } from "./helpers/catalog.js";
-import { registry, writeSituations } from "./helpers/situations.js";
+import { liveSituationIds, spineToWays, storedSituation } from "./helpers/restrictions.js";
+import { registry, sweepSituations, writeSituations } from "./helpers/situations.js";
 
 /**
  * The NDW slice end to end against a real disposable PostGIS: fetch the
@@ -117,29 +117,6 @@ const controlFeed = testFeed({
   },
 });
 
-/**
- * Convert the frozen directed spine into the `OsmWay` rows the importer
- * consumes: one forward segment per way. `oneway` is inferred false only where
- * the capture also holds the paired backward segment.
- */
-function spineToWays(subgraph: SpineSubgraph): OsmWay[] {
-  const backward = new Set(
-    subgraph.segments.filter((s) => s.dir === "b").map((s) => String(s.wayId)),
-  );
-  const ways: OsmWay[] = [];
-  for (const segment of subgraph.segments) {
-    if (segment.dir !== "f") continue;
-    ways.push({
-      wayId: segment.wayId,
-      coords: segment.coords as [number, number][],
-      highway: segment.highway,
-      oneway: !backward.has(String(segment.wayId)),
-      ...(segment.ref ? { ref: segment.ref } : {}),
-    });
-  }
-  return ways;
-}
-
 /** Serve one gzip XML body, as the real endpoint does. */
 function serveXml(body: string, init: { status?: number; etag?: string } = {}): typeof fetch {
   const status = init.status ?? 200;
@@ -190,26 +167,8 @@ beforeEach(async () => {
   await sql`DELETE FROM conditions.source_status WHERE source = ${SOURCE}`;
 });
 
-/** Live situations of the feed: a withdrawn or expired one is tombstoned, not deleted. */
-async function ids(): Promise<string[]> {
-  const rows = await sql<{ id: string }[]>`
-    SELECT id FROM conditions.situation
-     WHERE source_id = ${SOURCE} AND tombstoned_at IS NULL ORDER BY id`;
-  return rows.map((r) => r.id);
-}
-
-async function stored(id: string) {
-  const [row] = await sql<
-    {
-      content_hash: string;
-      revision: number;
-      tombstone_reason: string | null;
-      record: Record<string, unknown>;
-    }[]
-  >`SELECT content_hash, revision, tombstone_reason, record FROM conditions.situation
-     WHERE id = ${id}`;
-  return row;
-}
+const ids = () => liveSituationIds(sql, SOURCE);
+const stored = (id: string) => storedSituation(sql, id);
 
 /** A stored effect's model value, by its condition id. */
 async function effect(conditionId: string): Promise<Record<string, unknown> | undefined> {
@@ -240,15 +199,6 @@ async function ownBinding(id: string) {
   return sql<{ effect_id: string; status: string; record_revision: number }[]>`
     SELECT effect_id, status, record_revision FROM conditions.record_binding
      WHERE record_class = 'situation' AND record_id = ${id} ORDER BY effect_id`;
-}
-
-function sweep() {
-  return sweepRecords(sql, {
-    ...MODEL,
-    now: new Date().toISOString(),
-    maxAgeSec: 3600,
-    historyDays: 7,
-  });
 }
 
 async function ingest(
@@ -383,12 +333,12 @@ describe("ndw record lifecycle against a real database", () => {
     );
     await sql`UPDATE conditions.source_status
       SET last_success_at = now() - interval '301 seconds' WHERE source = ${SOURCE}`;
-    await sweep();
+    await sweepSituations(sql);
     expect(await ids()).toHaveLength(4);
 
     await sql`UPDATE conditions.source_status
       SET last_success_at = now() - interval '3601 seconds' WHERE source = ${SOURCE}`;
-    await sweep();
+    await sweepSituations(sql);
     expect(await ids()).toEqual([]);
     expect((await stored(ROADWORKS_ID))?.tombstone_reason).toBe("expired");
   }, 240_000);
@@ -401,7 +351,7 @@ describe("ndw record lifecycle against a real database", () => {
     const [window] = await sql<{ valid_to: Date | null }[]>`
       SELECT valid_to FROM conditions.situation_effect WHERE situation_id = ${LORRY_POSITIVE_ID}`;
     expect(window!.valid_to).toBeNull();
-    await sweep();
+    await sweepSituations(sql);
     expect(await ids()).toContain(LORRY_POSITIVE_ID);
   }, 180_000);
 

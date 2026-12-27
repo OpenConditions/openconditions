@@ -93,20 +93,10 @@ describe("AST architecture boundaries", () => {
     const source = 'import { fuelDomain } from "@openconditions/fuel";';
     const fit = "packages/model-registry/src/__tests__/fit.test.ts";
     expect(await violations(source, fit)).toBe(0);
-    expect(await violations('import { roadsDomain } from "@openconditions/roads";', fit)).toBe(0);
-    expect(await violations('import { parkingDomain } from "@openconditions/parking";', fit)).toBe(
-      0,
-    );
-    expect(
-      await violations('import { chargingDomain } from "@openconditions/charging";', fit),
-    ).toBe(0);
-    expect(await violations('import { camerasDomain } from "@openconditions/cameras";', fit)).toBe(
-      0,
-    );
-    expect(await violations('import { hazardsDomain } from "@openconditions/hazards";', fit)).toBe(
-      0,
-    );
-    expect(await violations('import { borderDomain } from "@openconditions/border";', fit)).toBe(0);
+    for (const domain of ["roads", "parking", "charging", "cameras", "hazards", "border"]) {
+      const namedImport = `import { ${domain}Domain } from "@openconditions/${domain}";`;
+      expect(await violations(namedImport, fit), domain).toBe(0);
+    }
     expect(await violations(source, "packages/model-registry/src/index.ts")).toBe(1);
     for (const other of ["core", "ingest-framework", "storage"]) {
       expect(await violations(`import { x } from "@openconditions/${other}";`, fit)).toBe(1);

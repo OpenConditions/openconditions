@@ -17,108 +17,20 @@
  * journal, not what the peer may hold.
  */
 
-import {
-  FEDERATION_JSON,
-  FEDERATION_REASON_HEADER,
-  type InstanceKey,
-  type MtlsContext,
-  type NonceStore,
-  type RateLimiter,
-  readRecordState,
-  readRecords,
-  readRecordsRequest,
-  recordPeerFailure,
-  signMessage,
-} from "@openconditions/federation";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type postgres from "postgres";
+import { readRecordState, readRecords, readRecordsRequest } from "@openconditions/federation";
+import type { FastifyInstance } from "fastify";
 import { OutboxQueryError, parseStateQuery } from "./outbox-query.js";
-import type { PeerBook } from "./peer-book.js";
-import { headerStrings, requirePeer, respondIfBlocked } from "./peer-request.js";
+import { admitRead, type SignedReadContext, sendSignedRead } from "./signed-read.js";
 import { warnWithheld } from "./withheld.js";
 
 export const STATE_PATH = "/peer/state";
 export const RECORDS_PATH = "/peer/records";
 
-export interface StateRouteContext {
-  sql: postgres.Sql;
-  /** The pinned peers — the tier authority. */
-  peers: PeerBook;
-  /** The instance's configured base URL — the authority the signed target-uri uses. */
-  baseUrl: string;
-  /** Per-peer replay cache shared across the authenticated routes. */
-  nonceStore: NonceStore;
-  /** Loads the newest active signing key (self-healing a rotation). */
-  signingKey: () => Promise<InstanceKey>;
-  /** Shared per-peer transport rate limiter (inbox, backfill and outbox). */
-  rateLimiter: RateLimiter;
-  /** Resolves the request's TLS client-cert context for the optional mTLS gate. */
-  mtlsContextFor?: (req: FastifyRequest) => MtlsContext | undefined;
-  /** Injectable clock (ISO 8601). */
-  now: () => string;
-}
+export type StateRouteContext = SignedReadContext;
 
 export function registerStateRoutes(app: FastifyInstance, ctx: StateRouteContext): void {
-  /**
-   * The peer a request is from, once it passed the gates and its journal-read
-   * budget; null when an answer was sent.
-   */
-  async function admit(
-    req: FastifyRequest,
-    reply: FastifyReply,
-    body?: Buffer,
-  ): Promise<string | null> {
-    const peerId = await requirePeer(ctx, req, reply, body);
-    if (peerId === null) return null;
-    if (await respondIfBlocked(ctx.sql, peerId, reply)) return null;
-    const peer = ctx.peers.find(peerId);
-    if (peer === undefined) {
-      await reply.status(401).send({ error: "authenticated peer is not in the registry" });
-      return null;
-    }
-    const rate = ctx.rateLimiter.check(
-      peerId,
-      "backfill",
-      peer.trustTier,
-      1,
-      Date.parse(ctx.now()),
-    );
-    if (!rate.ok) {
-      await recordPeerFailure(ctx.sql, peerId, "rate", ctx.now());
-      await reply
-        .status(429)
-        .header("Retry-After", String(rate.retryAfterSec ?? 60))
-        .header(FEDERATION_REASON_HEADER, "rate-limited")
-        .send({ error: "journal read rate limit exceeded", retryAfterSec: rate.retryAfterSec });
-      return null;
-    }
-    return peerId;
-  }
-
-  /** Sends `page` signed and bound to the request it answers. */
-  async function sendSigned(req: FastifyRequest, reply: FastifyReply, page: unknown) {
-    const key = await ctx.signingKey();
-    const body = Buffer.from(JSON.stringify(page));
-    const answered = {
-      method: req.method,
-      url: `${ctx.baseUrl}${req.url}`,
-      headers: headerStrings(req.headers),
-    };
-    const signed = await signMessage({
-      ...answered,
-      headers: { "content-type": FEDERATION_JSON },
-      body,
-      keyId: key.keyId,
-      privateKey: key.privateKey,
-      isResponse: true,
-      status: 200,
-      request: answered,
-    });
-    return reply.status(200).headers(signed.headers).send(body);
-  }
-
   app.get(STATE_PATH, async (req, reply) => {
-    if ((await admit(req, reply)) === null) return reply;
+    if ((await admitRead(ctx, req, reply, "journal read")) === null) return reply;
     let parsed: ReturnType<typeof parseStateQuery>;
     try {
       parsed = parseStateQuery(req.query as Record<string, unknown>);
@@ -127,20 +39,16 @@ export function registerStateRoutes(app: FastifyInstance, ctx: StateRouteContext
       throw err;
     }
     const page = await readRecordState(ctx.sql, {
-      cls: parsed.cls,
+      ...parsed,
       partOf: `${ctx.baseUrl}${STATE_PATH}`,
       now: ctx.now(),
-      ...(parsed.after !== undefined ? { after: parsed.after } : {}),
-      ...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
-      ...(parsed.filter !== undefined ? { filter: parsed.filter } : {}),
-      ...(parsed.nextParams !== undefined ? { nextParams: parsed.nextParams } : {}),
     });
-    return sendSigned(req, reply, page);
+    return sendSignedRead(ctx, req, reply, page);
   });
 
   app.post(RECORDS_PATH, async (req, reply) => {
     const body = (req.body as Buffer | undefined) ?? Buffer.alloc(0);
-    if ((await admit(req, reply, body)) === null) return reply;
+    if ((await admitRead(ctx, req, reply, "journal read", body)) === null) return reply;
     let request: unknown;
     try {
       request = JSON.parse(body.toString("utf8"));
@@ -155,6 +63,6 @@ export function registerStateRoutes(app: FastifyInstance, ctx: StateRouteContext
       now: ctx.now(),
     });
     warnWithheld(withheld);
-    return sendSigned(req, reply, page);
+    return sendSignedRead(ctx, req, reply, page);
   });
 }

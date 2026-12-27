@@ -152,25 +152,18 @@ describe("disposable storage database profiles and cleanup", () => {
     },
   );
 
-  it("stops after post-start address resolution failure without a pool", async () => {
-    const failure = new Error("address unavailable");
-    state.host.mockImplementation(() => {
-      throw failure;
-    });
-    await expect(createDedicatedTestDatabase()).rejects.toBe(failure);
-    expect(state.end).not.toHaveBeenCalled();
-    expect(state.stop).toHaveBeenCalledOnce();
-  });
-
-  it("stops after pool construction failure", async () => {
-    const failure = new Error("pool construction failed");
-    state.postgres.mockImplementation(() => {
-      throw failure;
-    });
-    await expect(createDedicatedTestDatabase()).rejects.toBe(failure);
-    expect(state.end).not.toHaveBeenCalled();
-    expect(state.stop).toHaveBeenCalledOnce();
-  });
+  it.each(["host", "postgres"] as const)(
+    "stops after %s fails before a pool is available",
+    async (stage) => {
+      const failure = new Error(`${stage} failed`);
+      state[stage].mockImplementation(() => {
+        throw failure;
+      });
+      await expect(createDedicatedTestDatabase()).rejects.toBe(failure);
+      expect(state.end).not.toHaveBeenCalled();
+      expect(state.stop).toHaveBeenCalledOnce();
+    },
+  );
 
   it.each(["query", "migrations"] as const)(
     "preserves %s failure while independently attempting both cleanup operations",
@@ -258,17 +251,17 @@ describe("database ownership audit", () => {
     }
   });
 
-  it("retains the exact handle when its ID accessor throws, without an absence claim", async () => {
-    const actual = startedHandle();
-    const accessor = new Error("ID unavailable");
-    actual.getId.mockImplementation(() => {
-      throw accessor;
-    });
+  async function checkUnidentifiedContainer(
+    actual: ReturnType<typeof startedHandle>,
+    failure?: Error,
+  ) {
     state.start.mockResolvedValue(actual);
     const owned: OwnedDatabase[] = [];
     const restore = captureDatabaseStart(owned);
     try {
-      await expect(new GenericContainer("database").start()).rejects.toBe(accessor);
+      const started = new GenericContainer("database").start();
+      if (failure) await expect(started).rejects.toBe(failure);
+      else await expect(started).rejects.toThrow();
       expect(owned).toEqual([{ container: actual }]);
       await expect(cleanupProfileDatabase(undefined, owned)).rejects.toThrow(
         "Disposable profile cleanup failed",
@@ -280,6 +273,15 @@ describe("database ownership audit", () => {
     } finally {
       restore();
     }
+  }
+
+  it("retains the exact handle when its ID accessor throws, without an absence claim", async () => {
+    const actual = startedHandle();
+    const accessor = new Error("ID unavailable");
+    actual.getId.mockImplementation(() => {
+      throw accessor;
+    });
+    await checkUnidentifiedContainer(actual, accessor);
   });
 
   it.each(["", "invalid", undefined, 160004])(
@@ -287,22 +289,7 @@ describe("database ownership audit", () => {
     async (id) => {
       const actual = startedHandle();
       actual.getId.mockReturnValue(id);
-      state.start.mockResolvedValue(actual);
-      const owned: OwnedDatabase[] = [];
-      const restore = captureDatabaseStart(owned);
-      try {
-        await expect(new GenericContainer("database").start()).rejects.toThrow();
-        expect(owned).toEqual([{ container: actual }]);
-        await expect(cleanupProfileDatabase(undefined, owned)).rejects.toThrow(
-          "Disposable profile cleanup failed",
-        );
-        expect(actual.stop).toHaveBeenCalledOnce();
-        expect(actual.getId).toHaveBeenCalledOnce();
-        expect(state.runtime).not.toHaveBeenCalled();
-        expect(state.inspect).not.toHaveBeenCalled();
-      } finally {
-        restore();
-      }
+      await checkUnidentifiedContainer(actual);
     },
   );
 

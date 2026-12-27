@@ -345,6 +345,20 @@ describe("the nws format: zone shapes", () => {
     return { out, location: locationOf(out.situations[0]!) };
   };
 
+  test("a supplied blank polygon shell blocks zone fallback but keeps the zone references", () => {
+    const { c, f } = watch();
+    f.geometry = { type: "Polygon", coordinates: [[]] };
+    const { location } = place(c, zones());
+    expect(location).toMatchObject({
+      geometry: null,
+      geometryOrigin: "none",
+      external: [
+        { system: "nws:forecast", code: "FLZ019" },
+        { system: "nws:county", code: "FLC079" },
+      ],
+    });
+  });
+
   test("a watch with a forecast zone and a county zone is the two shapes, derived", () => {
     const { c } = watch();
     const { out, location } = place(c, zones());

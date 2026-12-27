@@ -1,29 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { GeojsonFlowMapping } from "../types.js";
 import { flowFeed, flows, readings, site, siteIds, value } from "./flow-fixtures.js";
 
 /** Rennes-style mapping: measured speed + native free-flow + DATEX status. */
 const RENNES = "fr-rennesmetropole-flow";
-const rennes = flowFeed(RENNES, "geojson-flow", {
-  flowMap: {
-    idField: "predefinedlocationreference",
-    speedField: "averagevehiclespeed",
-    freeFlowField: "vitesse_maxi",
-    statusField: "trafficstatus",
-    updatedField: "datetime",
-  },
-});
+const rennes = flowFeed(RENNES);
 
 /** Bordeaux-style mapping: categorical status only, mapped to DATEX tokens. */
 const BORDEAUX = "fr-bordeauxmetropole-flow";
-const bordeaux = flowFeed(BORDEAUX, "geojson-flow", {
-  flowMap: {
-    idField: "ident",
-    statusField: "etat",
-    statusMap: { FLUIDE: "freeFlow", DENSE: "heavy", EMBOUTEILLE: "congested", INCONNU: "unknown" },
-    updatedField: "mdate",
-  },
-});
+const bordeaux = flowFeed(BORDEAUX);
 
 const line = (a: [number, number], b: [number, number]) => ({
   type: "LineString" as const,
@@ -115,15 +99,8 @@ describe("GeoJSON flow", () => {
 
   it("maps averageSpeed + condition and unwraps a GeometryCollection (Victoria shape)", () => {
     const VIC = "au-vic-vicroads-flow";
-    const flowMap: GeojsonFlowMapping = {
-      idField: "id",
-      speedField: "averageSpeed",
-      statusField: "condition",
-      statusMap: { Light: "freeFlow", Medium: "heavy", Heavy: "congested" },
-      updatedField: "publishedTime",
-    };
     const out = flows(
-      flowFeed(VIC, "geojson-flow", { flowMap }),
+      flowFeed(VIC),
       collection({
         type: "Feature",
         geometry: {

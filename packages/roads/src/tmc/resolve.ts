@@ -191,14 +191,6 @@ export function resolveAlertC(ref: AlertCReference, tables: TmcLocationTable[]):
         [primary.lon, primary.lat] as [number, number],
       ];
 
-  if (coordinates.length < 2) {
-    return {
-      ok: true,
-      table,
-      ...(viaRoadMatch ? { viaRoadMatch } : {}),
-      geometry: { type: "Point", coordinates: [primary.lon, primary.lat] },
-    };
-  }
   return {
     ok: true,
     table,

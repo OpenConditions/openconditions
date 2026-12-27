@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { type ChargingCatalogFeed, chargingDomain } from "@openconditions/charging";
+import { chargingDomain } from "@openconditions/charging";
 import {
   buildRegistry,
   canonicalClusters,
@@ -21,6 +21,7 @@ import {
 } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { productionModules } from "../index.js";
+import { provenance as feed, ocpdbFeed, point } from "./fit-records.js";
 
 /**
  * Crowd fit check: reports a driver can make, landed on the production
@@ -52,29 +53,6 @@ const OTHER_KEY = "8nR0Y3oQ2kX7cS1wV5bT9uZ4aE6dF0gH2jK4lM6nP8q";
 
 const json = (dir: string, name: string) =>
   JSON.parse(readFileSync(new URL(`./fixtures/${dir}/${name}`, import.meta.url), "utf8"));
-
-const point = (lon: number, lat: number) => ({
-  geometry: { type: "Point", coordinates: [lon, lat] },
-  extent: "point",
-  geometryOrigin: "source",
-  fuzziness: "exact",
-});
-
-const feed = (
-  sourceId: string,
-  sourceFormat: string,
-  recordId: string,
-  provider: string,
-  license: string,
-) => ({
-  origin: "feed",
-  sourceId,
-  sourceFormat,
-  accessMode: "bulk",
-  recordId,
-  attribution: { provider, license },
-  privacy: { class: "authoritative" },
-});
 
 const seal = (draft: Record<string, unknown>, recordedAt = "2026-10-01T12:00:00Z") =>
   sealRecord(registry, draft, { instanceId: INSTANCE, revision: 1, recordedAt });
@@ -267,7 +245,19 @@ describe("a closure the motorway operator publishes", () => {
     details: { kind: "closure", v: 1 },
   });
 
-  const report = (lon: number, lat: number, reportedAt = "2026-10-01T11:58:00Z") => {
+  const report = (
+    lon: number,
+    lat: number,
+    {
+      reportedAt,
+      receivedAt,
+      subtype,
+    }: { reportedAt: string; receivedAt: string; subtype?: "ramp" } = {
+      reportedAt: "2026-10-01T11:58:00Z",
+      receivedAt: "2026-10-01T12:00:00Z",
+      subtype: "ramp",
+    },
+  ) => {
     const landed = landClaim(
       registry,
       {
@@ -276,7 +266,7 @@ describe("a closure the motorway operator publishes", () => {
           claimClass: "situation",
           kind: "closure",
           type: "closure",
-          subtype: "ramp",
+          ...(subtype === undefined ? {} : { subtype }),
           geometry: { type: "Point", coordinates: [lon, lat] },
           fuzziness: "exact",
           reportedAt,
@@ -284,7 +274,7 @@ describe("a closure the motorway operator publishes", () => {
         },
         keyId: KEY,
       },
-      ctx("2026-10-01T12:00:00Z"),
+      ctx(receivedAt),
     );
     if (!landed.ok) throw new Error(JSON.stringify(landed.issues));
     return landed.draft as never;
@@ -297,26 +287,11 @@ describe("a closure the motorway operator publishes", () => {
 
   it("does not resolve a report on the motorway half a kilometre away, or before the works", () => {
     expect(situationsAgree(registry, report(8.5546, 49.1435), ramp as never)).toBe(false);
-    const early = landClaim(
-      registry,
-      {
-        claim: {
-          v: 1,
-          claimClass: "situation",
-          kind: "closure",
-          type: "closure",
-          geometry: { type: "Point", coordinates: [8.561, 49.14682] },
-          fuzziness: "exact",
-          reportedAt: "2026-09-19T04:30:00Z",
-          nonce: nextNonce(),
-        },
-        keyId: KEY,
-      },
-      ctx("2026-09-19T05:00:00Z"),
-    );
-    expect(early.ok).toBe(true);
-    if (!early.ok) return;
-    expect(situationsAgree(registry, early.draft as never, ramp as never)).toBe(false);
+    const early = report(8.561, 49.14682, {
+      reportedAt: "2026-09-19T04:30:00Z",
+      receivedAt: "2026-09-19T05:00:00Z",
+    });
+    expect(situationsAgree(registry, early, ramp as never)).toBe(false);
   });
 });
 
@@ -325,16 +300,6 @@ interface OcpdbLocation {
   coordinates: { latitude: number; longitude: number };
   evses: { uid: string }[];
 }
-
-/** `de-bw-mobidata-charging`: the fields its records take from the feed. */
-const ocpdbFeed = {
-  id: "de-bw-mobidata-charging",
-  format: "ocpi",
-  region: "de",
-  license: "DL-DE-BY-2.0",
-  licenseUrl: "https://www.govdata.de/dl-de/by-2-0",
-  attribution: "MobiData BW (NVBW), Datenlizenz Deutschland – Namensnennung – Version 2.0",
-} as ChargingCatalogFeed;
 
 /**
  * One OCPDB location as the charging parser writes it, sealed, with its
@@ -417,28 +382,34 @@ describe("a charge point two sources describe", () => {
   });
 
   const charging = "262397002";
-  const broken = (reportedAt: string, keyId = KEY) =>
+  const broken = ({
+    componentKey = charging,
+    // In the car park, a few metres from the charge points.
+    coordinates = [8.40478, 49.00062],
+  }: {
+    componentKey?: string;
+    coordinates?: [number, number];
+  } = {}) =>
     landClaim(
       registry,
       {
         claim: {
           v: 1,
           claimClass: "observation",
-          subject: { featureId: live.feature["id"] as string, componentKey: charging },
+          subject: { featureId: live.feature["id"] as string, componentKey },
           property: "charging.evse_status",
           result: { type: "category", value: "out_of_order", vocabulary: "evse_status" },
-          // In the car park, a few metres from the charge points.
-          geometry: { type: "Point", coordinates: [8.40478, 49.00062] },
-          reportedAt,
+          geometry: { type: "Point", coordinates },
+          reportedAt: "2026-10-01T06:58:00Z",
           nonce: nextNonce(),
         },
-        keyId,
+        keyId: KEY,
       },
       ctx("2026-10-01T07:00:00Z", resolveFeature),
     );
 
   it("lands a driver's report on the canonical charge point", () => {
-    const landed = broken("2026-10-01T06:58:00Z");
+    const landed = broken();
     expect(landed.ok).toBe(true);
     if (!landed.ok) return;
     expect(landed.draft["subject"]).toEqual({
@@ -450,45 +421,13 @@ describe("a charge point two sources describe", () => {
   });
 
   it("refuses a report made from across town", () => {
-    const landed = landClaim(
-      registry,
-      {
-        claim: {
-          v: 1,
-          claimClass: "observation",
-          subject: { featureId: live.feature["id"] as string, componentKey: charging },
-          property: "charging.evse_status",
-          result: { type: "category", value: "out_of_order", vocabulary: "evse_status" },
-          // At the Lorenzstraße charge points, 1.5 km away.
-          geometry: { type: "Point", coordinates: [8.38377, 49.00106] },
-          reportedAt: "2026-10-01T06:58:00Z",
-          nonce: nextNonce(),
-        },
-        keyId: KEY,
-      },
-      ctx("2026-10-01T07:00:00Z", resolveFeature),
-    );
+    // At the Lorenzstraße charge points, 1.5 km away.
+    const landed = broken({ coordinates: [8.38377, 49.00106] });
     expect(landed).toMatchObject({ ok: false, issues: [{ code: "out_of_reach" }] });
   });
 
   it("refuses a report about a charge point neither source has", () => {
-    const landed = landClaim(
-      registry,
-      {
-        claim: {
-          v: 1,
-          claimClass: "observation",
-          subject: { featureId: live.feature["id"] as string, componentKey: "no-such-point" },
-          property: "charging.evse_status",
-          result: { type: "category", value: "out_of_order", vocabulary: "evse_status" },
-          geometry: { type: "Point", coordinates: [8.40478, 49.00062] },
-          reportedAt: "2026-10-01T06:58:00Z",
-          nonce: nextNonce(),
-        },
-        keyId: KEY,
-      },
-      ctx("2026-10-01T07:00:00Z", resolveFeature),
-    );
+    const landed = broken({ componentKey: "no-such-point" });
     expect(landed).toMatchObject({
       ok: false,
       issues: [{ code: "unknown_subject", path: ["subject"] }],
@@ -499,7 +438,7 @@ describe("a charge point two sources describe", () => {
     (s) => (s["subject"] as { componentKey: string }).componentKey === charging,
   )!;
   const candidates = (stale: boolean, state: "self_reported" | "negated"): FusionCandidate[] => {
-    const landed = broken("2026-10-01T06:58:00Z");
+    const landed = broken();
     if (!landed.ok) throw new Error("did not land");
     return [
       { observation: feedStatus as unknown as FusableObservation, sourceTier: "aggregator", stale },

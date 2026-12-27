@@ -1,5 +1,5 @@
-import { setTimeout as sleep } from "node:timers/promises";
 import type postgres from "postgres";
+import { type WaitForSealOptions, waitForSeal } from "../wait-for-seal.js";
 import {
   SECRETS_KEY_VARIABLE,
   type SecretPlace,
@@ -13,8 +13,6 @@ const PLACE: SecretPlace = { table: "secrets_key_check", column: "value", row: "
 
 /** The fixed text the check row seals. */
 const CHECK_TEXT = "openconditions secrets key check";
-
-const DEFAULT_POLL_MS = 2_000;
 
 /** This service's secrets key is not the one the ingest service sealed the check row with. */
 export class SecretsKeyMismatchError extends Error {
@@ -69,13 +67,7 @@ export async function sealSecretsKeyCheck(sql: postgres.Sql, key: SecretsKey): P
   }
 }
 
-export interface WaitForSecretsKeyCheckOptions {
-  /** How long to wait for the ingest service to write the row. */
-  timeoutMs: number;
-  pollMs?: number;
-  /** Called once when the row is not there yet. */
-  onWait?: () => void;
-}
+export interface WaitForSecretsKeyCheckOptions extends WaitForSealOptions {}
 
 /**
  * The start of a service that does not migrate, after
@@ -89,22 +81,10 @@ export async function waitForSecretsKeyCheck(
   key: SecretsKey,
   options: WaitForSecretsKeyCheckOptions,
 ): Promise<void> {
-  const pollMs = options.pollMs ?? DEFAULT_POLL_MS;
-  const deadline = Date.now() + options.timeoutMs;
-  let told = false;
-  for (;;) {
-    if ((await verifySecretsKeyCheck(sql, key)) === "match") return;
-    const left = deadline - Date.now();
-    if (left <= 0) {
-      throw new Error(
-        `the ingest service did not seal conditions.secrets_key_check within ${options.timeoutMs} ms: ` +
-          `start the ingest service with ${SECRETS_KEY_VARIABLE} first`,
-      );
-    }
-    if (!told) {
-      options.onWait?.();
-      told = true;
-    }
-    await sleep(Math.min(pollMs, left));
-  }
+  return waitForSeal(
+    () => verifySecretsKeyCheck(sql, key),
+    "secrets_key_check",
+    SECRETS_KEY_VARIABLE,
+    options,
+  );
 }

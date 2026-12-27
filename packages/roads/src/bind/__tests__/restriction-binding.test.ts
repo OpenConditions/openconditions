@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { finlandSource, ndwSource } from "../../__tests__/fixtures/restriction-sources.js";
 import { parseDatexSituations } from "../../datex.js";
 import { parseDigitraffic } from "../../digitraffic.js";
-import type { SourceDescriptor } from "../../types.js";
 import { bindEvent, toBindInput } from "../bind-event.js";
 import type { SpineSubgraph } from "../types.js";
 
@@ -27,15 +27,7 @@ const raw = JSON.parse(
   ),
 );
 
-const src: SourceDescriptor = {
-  id: "fi-digitraffic-events",
-  attribution: "Fintraffic / Digitraffic",
-  country: "FI",
-  license: "CC-BY-4.0",
-  licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
-};
-
-const events = parseDigitraffic(raw, src);
+const events = parseDigitraffic(raw, finlandSource);
 
 function eventById(id: string) {
   const event = events.find((e) => e.id === id);
@@ -198,14 +190,6 @@ describe("ndw restriction event binding on the frozen A76 spine", () => {
   const a76 = JSON.parse(
     readFileSync(new URL("./fixtures/ndw-a76/spine.json", import.meta.url), "utf8"),
   ) as SpineSubgraph;
-
-  const ndwSource: SourceDescriptor = {
-    id: "nl-ndw-events",
-    attribution: "NDW / Rijkswaterstaat",
-    country: "NL",
-    license: "CC0-1.0",
-    licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
-  };
 
   const ndwEvents = parseDatexSituations(
     readFileSync(

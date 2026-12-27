@@ -2,6 +2,7 @@ import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/in
 import { beforeEach, describe, expect, test } from "vitest";
 import { parseRdw } from "../formats/rdw.js";
 import { fixture, parseContext, rdwFeed } from "./helpers/parking-feed.js";
+import { areas } from "./helpers/parking-output.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-05T04:00:00Z";
@@ -24,14 +25,6 @@ const fixtures = () =>
 
 const site = (out: ParseOutput, stationId: string) =>
   out.features.find((f) => f["id"] === `oc:feature:nl-rdw-parking:${stationId}`);
-
-const areas = (out: ParseOutput, stationId: string) =>
-  (
-    (site(out, stationId)?.["components"] ?? []) as {
-      key: string;
-      details: { capacity?: number };
-    }[]
-  ).map((c) => [c.key, c.details.capacity]);
 
 describe("rdw", () => {
   test("RDW: specs win over geo counts and a garage that is also P+R keeps one site", () => {
@@ -56,7 +49,7 @@ describe("rdw", () => {
       // The specifications' 320 and 2.00 m, not the area dataset's 300 and 1.95 m.
       details: { capacityTotal: 320, heightLimit: { value: 2, unit: "m" } },
     });
-    expect(areas(out, "100/G1")).toEqual([
+    expect(areas(site(out, "100/G1"))).toEqual([
       ["car:any", 320],
       ["car:ev_charging", undefined],
       ["car:disabled", undefined],
@@ -121,13 +114,13 @@ describe("rdw", () => {
         ]),
       ],
     );
-    expect(areas(out, "114/114_NOORD")).toEqual([
+    expect(areas(site(out, "114/114_NOORD"))).toEqual([
       ["car:any", 754],
       ["car:ev_charging", undefined],
       ["car:disabled", undefined],
     ]);
     expect(site(out, "114/114_NOORD")?.["details"]).not.toHaveProperty("heightLimit");
-    expect(areas(out, "153/010106")).toEqual([["car:any", 335]]);
+    expect(areas(site(out, "153/010106"))).toEqual([["car:any", 335]]);
   });
 });
 

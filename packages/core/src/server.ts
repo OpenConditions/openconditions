@@ -14,4 +14,5 @@ export * from "./db/index.js";
 export * from "./diagnostics/coreLog.js";
 export * from "./instance.js";
 export * from "./instance-identity.js";
+export { parsePoolMax } from "./server/pool.js";
 export * from "./server/scheduler.js";

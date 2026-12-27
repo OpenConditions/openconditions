@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { ownedMonitorIssue } from "./lib/owned-monitor-issue.mjs";
 
 const endpoints = [
   "https://registry.npmjs.org/hyparquet-writer",
@@ -163,31 +164,8 @@ function managedBody(previous, report) {
   assert(match && digest(match[1]) === match[2], "managed diagnostics edited; preserve for review");
   return previous.slice(0, a[0].index) + section + previous.slice(b[0].index + end.length);
 }
-function owned(value) {
-  assert(
-    Number.isSafeInteger(value?.id) &&
-      value.id > 0 &&
-      Number.isSafeInteger(value.number) &&
-      value.number > 0 &&
-      typeof value.node_id === "string" &&
-      !value.pull_request &&
-      value.state === "open" &&
-      value.title === title &&
-      value.user?.id === 41898282 &&
-      value.user.login === "github-actions[bot]" &&
-      value.user.type === "Bot" &&
-      typeof value.body === "string" &&
-      typeof value.updated_at === "string",
-    "report ownership/state changed",
-  );
-  return {
-    id: value.id,
-    number: value.number,
-    node_id: value.node_id,
-    body: value.body,
-    updated_at: value.updated_at,
-  };
-}
+const owned = (value) => ownedMonitorIssue(value, title, "report ownership/state changed");
+
 // Supplied by pinned actions/github-script; pagination and HTTP errors stay in Octokit.
 // The workflow disables retries; an uncertain write is never repeated or rolled back.
 export async function publish(github, report) {

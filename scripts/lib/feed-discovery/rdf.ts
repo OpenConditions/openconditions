@@ -126,12 +126,8 @@ export function parseRdf(xml: string): {
   });
   const text = (value: string) => {
     const current = stack.at(-1);
-    if (!current) {
-      if (value.trim()) reject();
-      return;
-    }
-    // Indentation between RDF child nodes is structure, not a literal value.
-    if (current.kind !== "property") {
+    // Only a property can contain a literal. Indentation elsewhere is structural.
+    if (current?.kind !== "property") {
       if (value.trim()) reject();
       return;
     }
@@ -151,7 +147,7 @@ export function parseRdf(xml: string): {
         frame.predicate,
         frame.value ?? { text: frame.text.trim(), lang: frame.lang },
       );
-    } else if (frame.text.trim()) reject();
+    }
   });
   try {
     parser.write(xml).close();

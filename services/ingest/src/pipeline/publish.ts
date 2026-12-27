@@ -42,21 +42,13 @@ export interface WriteModel {
   instanceId: string;
 }
 
-let defaultRegistry: Registry | undefined;
-
-/** The production registry polls seal their records against, built once. */
-export function defaultWriteRegistry(): Registry {
-  defaultRegistry ??= productionRegistry();
-  return defaultRegistry;
-}
-
 /**
  * The production registry and this instance's id, unless the caller supplies
  * its own. The id is the one the service validated at boot.
  */
 export function writeModel(over: Partial<WriteModel> = {}): WriteModel {
   return {
-    registry: over.registry ?? defaultWriteRegistry(),
+    registry: over.registry ?? productionRegistry(),
     instanceId: over.instanceId ?? resolveInstanceId(),
   };
 }
@@ -245,6 +237,37 @@ export interface PollIdentity {
   payloadHashes?: readonly string[];
 }
 
+interface PublicationInput {
+  rejected: number;
+  skipped?: SkipCounts;
+  poll: PollIdentity;
+  durationMs: number;
+  now: string;
+  model: WriteModel;
+}
+
+function recordPublication(
+  tx: postgres.TransactionSql,
+  src: Pick<CatalogFeed, "id" | "freshnessWindowSec">,
+  input: PublicationInput,
+  counts: PublicationCounts,
+  outcome: "changed" | "complete_empty",
+  warning?: string,
+): Promise<void> {
+  return upsertSourceStatus(tx, src.id, {
+    freshnessWindowSec: src.freshnessWindowSec,
+    outcome,
+    attemptAt: input.poll.at,
+    networkValidated: true,
+    durationMs: input.durationMs,
+    attemptId: input.poll.id,
+    ...(input.skipped ? { skipped: input.skipped } : {}),
+    ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
+    ...(warning ? { error: warning } : {}),
+    publication: counts,
+  });
+}
+
 /** Situation ids still published upstream that this poll could not place. */
 export class UnlocatableRetainedError extends Error {}
 
@@ -263,7 +286,7 @@ export class UnlocatableRetainedError extends Error {}
 export async function publishSituations(
   sql: Sql,
   src: Pick<CatalogFeed, "id" | "freshnessWindowSec">,
-  input: {
+  input: PublicationInput & {
     situations: readonly RecordDraft[];
     smnWindow?: SmnWindow;
     smnDecision?: ParseOutput["smn"];
@@ -272,12 +295,6 @@ export async function publishSituations(
     unlocatable?: readonly string[];
     /** Local ids of the records behind `unlocatable`; a stored effect's id begins with its record's. */
     unlocatableRecords?: readonly string[];
-    rejected: number;
-    skipped?: SkipCounts;
-    poll: PollIdentity;
-    durationMs: number;
-    now: string;
-    model: WriteModel;
   },
 ): Promise<WriteSummary> {
   const situations = input.situations;
@@ -420,19 +437,13 @@ async function withOngoingOnsets(
 export async function publishFlows(
   sql: Sql,
   src: Pick<CatalogFeed, "id" | "freshnessWindowSec">,
-  input: {
+  input: PublicationInput & {
     output: FlowOutput;
     atomic?: boolean;
     /** Whether the poll could derive congestion at all; default true. */
     situationsComplete?: boolean;
     /** The poll restates every transient reading in effect: one it does not restate has ended. */
     restatesTransient?: boolean;
-    rejected: number;
-    skipped?: SkipCounts;
-    poll: PollIdentity;
-    durationMs: number;
-    now: string;
-    model: WriteModel;
   },
 ): Promise<{ summary: WriteSummary; counts: PublicationCounts }> {
   const cache = latestCache.begin(src.id);
@@ -505,17 +516,7 @@ export async function publishFlows(
       deleted: s.withdrawn,
       rejected: input.rejected + summary.rejected.length,
     };
-    await upsertSourceStatus(tx, src.id, {
-      freshnessWindowSec: src.freshnessWindowSec,
-      outcome: "changed",
-      attemptAt: input.poll.at,
-      networkValidated: true,
-      durationMs: input.durationMs,
-      attemptId: input.poll.id,
-      ...(input.skipped ? { skipped: input.skipped } : {}),
-      ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
-      publication: counts,
-    });
+    await recordPublication(tx, src, input, counts, "changed");
     return { summary, counts };
   }) as Promise<{ summary: WriteSummary; counts: PublicationCounts }>;
   return withCache(cache, published);
@@ -554,7 +555,7 @@ async function assertCoherentReadings(
 export async function publishFeatures(
   sql: Sql,
   src: Pick<CatalogFeed, "id" | "freshnessWindowSec" | "snapshot">,
-  input: {
+  input: PublicationInput & {
     output: Pick<
       ParseOutput,
       "features" | "observations" | "offers" | "publication" | "featuresComplete"
@@ -563,12 +564,6 @@ export async function publishFeatures(
     dwdStationPayloads?: FeedPayloads;
     /** SMHI requires all stored records and retained reading rights to agree before commit. */
     atomicCoherence?: boolean;
-    rejected: number;
-    skipped?: SkipCounts;
-    poll: PollIdentity;
-    durationMs: number;
-    now: string;
-    model: WriteModel;
     /** Shown on the status beside the publication, e.g. a held payload standing in for a failed role. */
     warning?: string;
     /** Every role's states are in the output: a polled series it does not state has ended. */
@@ -689,18 +684,14 @@ export async function publishFeatures(
       deleted: f.withdrawn + o.withdrawn,
       rejected: input.rejected + summary.rejected.length,
     };
-    await upsertSourceStatus(tx, src.id, {
-      freshnessWindowSec: src.freshnessWindowSec,
-      outcome: output.features.length === 0 ? "complete_empty" : "changed",
-      attemptAt: input.poll.at,
-      networkValidated: true,
-      durationMs: input.durationMs,
-      attemptId: input.poll.id,
-      ...(input.skipped ? { skipped: input.skipped } : {}),
-      ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
-      ...(input.warning ? { error: input.warning } : {}),
-      publication: counts,
-    });
+    await recordPublication(
+      tx,
+      src,
+      input,
+      counts,
+      output.features.length === 0 ? "complete_empty" : "changed",
+      input.warning,
+    );
     if (output.publication?.sourcePublishedAt !== undefined) {
       await tx`UPDATE conditions.source_status
         SET source_published_at = ${output.publication.sourcePublishedAt}::timestamptz
@@ -721,18 +712,12 @@ export async function publishFeatures(
 export async function publishReadings(
   sql: Sql,
   src: Pick<CatalogFeed, "id" | "freshnessWindowSec">,
-  input: {
+  input: PublicationInput & {
     observations: readonly RecordDraft[];
     atomicCandidate?: boolean;
     observationRevisions?: import("@openconditions/ingest-framework").ObservationRevision[];
     /** SMHI requires all stored records and retained reading rights to agree before commit. */
     atomicCoherence?: boolean;
-    rejected: number;
-    skipped?: SkipCounts;
-    poll: PollIdentity;
-    durationMs: number;
-    now: string;
-    model: WriteModel;
     /** Shown on the status beside the publication, e.g. a held payload standing in for a failed role. */
     warning?: string;
   },
@@ -773,18 +758,7 @@ export async function publishReadings(
       deleted: 0,
       rejected: input.rejected + summary.rejected.length,
     };
-    await upsertSourceStatus(tx, src.id, {
-      freshnessWindowSec: src.freshnessWindowSec,
-      outcome: "changed",
-      attemptAt: input.poll.at,
-      networkValidated: true,
-      durationMs: input.durationMs,
-      attemptId: input.poll.id,
-      ...(input.skipped ? { skipped: input.skipped } : {}),
-      ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
-      ...(input.warning ? { error: input.warning } : {}),
-      publication: counts,
-    });
+    await recordPublication(tx, src, input, counts, "changed", input.warning);
     return { summary, counts };
   }) as Promise<{ summary: WriteSummary; counts: PublicationCounts }>;
   return withCache(cache, published);

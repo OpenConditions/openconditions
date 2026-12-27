@@ -3,6 +3,7 @@ import { recordSkipped } from "@openconditions/ingest-framework";
 import type { LineString } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import type { FlowParse, FlowReading } from "./flow-reading.js";
+import { num, parseJson } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 interface SpeedBandRow {
@@ -15,12 +16,6 @@ interface SpeedBandRow {
   StartLat?: unknown;
   EndLon?: unknown;
   EndLat?: unknown;
-}
-
-function num(raw: unknown): number | undefined {
-  if (raw == null || raw === "") return undefined;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : undefined;
 }
 
 /**
@@ -46,12 +41,7 @@ export function parseLtaSpeedBands(
   _sites: FlowSites | undefined,
   _ctx: FlowContext,
 ): FlowParse {
-  let doc: unknown;
-  try {
-    doc = JSON.parse(Buffer.isBuffer(input) ? input.toString("utf8") : input);
-  } catch {
-    return { readings: [], failed: true };
-  }
+  const doc = parseJson(input);
   const rows = (doc as { value?: unknown })?.value;
   if (!Array.isArray(rows)) return { readings: [], failed: true };
 

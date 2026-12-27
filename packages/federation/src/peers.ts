@@ -11,6 +11,7 @@
  */
 import { isInstanceId } from "@openconditions/model";
 import type { ActorCoverage, ActorDocument } from "./actor.js";
+import { isHttpUrl } from "./http-url.js";
 import { rawEd25519FromMultibase } from "./multibase.js";
 import type { PeerPull, PeerSubscribe } from "./peer-subscribe.js";
 import type { RecordFilter } from "./record-filter.js";
@@ -58,16 +59,6 @@ export interface PinVerification {
   reason?: string;
   /** The pinned multibase keys the actor actually serves. */
   matchedKeys: string[];
-}
-
-function isHttpUrl(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" || url.protocol === "http:";
-  } catch {
-    return false;
-  }
 }
 
 function fail(index: number, message: string): never {

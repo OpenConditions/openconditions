@@ -4,8 +4,6 @@ import type { SkipExemptions, SkipSamples } from "./sample.js";
 
 const national = repoFeed("no-vegvesen-parking");
 
-const json = (value: unknown) => JSON.stringify(value);
-
 export const SAMPLES: SkipSamples = {
   "parking/vegvesen-parkreg": {
     reason: "unknown_value",
@@ -14,8 +12,8 @@ export const SAMPLES: SkipSamples = {
       parkreg: { qualified: true, acquisitionSha256: parkregAcquisitionHash(national) },
     },
     payloads: {
-      inventory: json([{ id: 1 }]),
-      main: json([
+      inventory: JSON.stringify([{ id: 1 }]),
+      main: JSON.stringify([
         {
           id: 1,
           breddegrad: 59.9,
@@ -49,7 +47,7 @@ export const SAMPLES: SkipSamples = {
   "parking/db-bahnpark": {
     reason: "no_geometry",
     payloads: {
-      main: json([
+      main: JSON.stringify([
         {
           id: 1,
           type: { name: "Parkhaus" },
@@ -63,8 +61,8 @@ export const SAMPLES: SkipSamples = {
   "parking/rdw": {
     reason: "no_geometry",
     payloads: {
-      specs: json([]),
-      areas: json([
+      specs: JSON.stringify([]),
+      areas: JSON.stringify([
         {
           areamanagerid: "100",
           areaid: "G1",
@@ -79,7 +77,7 @@ export const SAMPLES: SkipSamples = {
   "parking/sbb": {
     reason: "no_geometry",
     payloads: {
-      main: json({
+      main: JSON.stringify({
         type: "FeatureCollection",
         features: [
           {
@@ -102,20 +100,20 @@ export const SAMPLES: SkipSamples = {
   "parking/opendatahub": {
     reason: "no_geometry",
     payloads: {
-      sites: json({
+      sites: JSON.stringify({
         data: [
           { scode: "A", sname: "A", scoordinate: { x: 11.34, y: 46.5, srid: 4326 } },
           { scode: "B", sname: "B", scoordinate: { x: null, y: null, srid: 4326 } },
         ],
       }),
-      status: json({ data: [] }),
+      status: JSON.stringify({ data: [] }),
     },
   },
   // A car park without SVY21 coordinates.
   "parking/hdb": {
     reason: "no_geometry",
     payloads: {
-      sites: json({
+      sites: JSON.stringify({
         result: {
           records: [
             {
@@ -129,14 +127,14 @@ export const SAMPLES: SkipSamples = {
           ],
         },
       }),
-      status: json({ items: [{ carpark_data: [] }] }),
+      status: JSON.stringify({ items: [{ carpark_data: [] }] }),
     },
   },
   // A car park state the format does not know; the car park and its counts are kept.
   "parking/utmc": {
     reason: "unknown_value",
     payloads: {
-      sites: json([
+      sites: JSON.stringify([
         {
           systemCodeNumber: "CP1",
           definitions: [
@@ -145,7 +143,7 @@ export const SAMPLES: SkipSamples = {
           configurations: [{ capacity: 200 }],
         },
       ]),
-      status: json([
+      status: JSON.stringify([
         {
           systemCodeNumber: "CP1",
           dynamics: [
@@ -159,7 +157,7 @@ export const SAMPLES: SkipSamples = {
   "parking/tfnsw": {
     reason: "no_geometry",
     payloads: {
-      main: json([
+      main: JSON.stringify([
         {
           facility_id: "26",
           spots: "100",

@@ -11,37 +11,10 @@ import {
 } from "../catalog/credentials.js";
 import type { CatalogFeed } from "../catalog/types.js";
 
+import { catalogFeed } from "./helpers/catalog-feed.js";
+
 function feed(partial: Partial<CatalogFeed>): CatalogFeed {
-  return {
-    id: "de-hh-autobahn-flow",
-    domain: "roads",
-    region: "de",
-    country: "DE",
-    file: "feeds/roads/de.jsonc",
-    maintainers: [],
-    operator: "autobahn",
-    product: "flow",
-    name: "n",
-    format: "datex2",
-    tier: "authoritative",
-    endpoints: { main: { url: "https://a", cadenceSec: 60 } },
-    freshnessWindowSec: 300,
-    license: "CC0-1.0",
-    attribution: "a",
-    privacyUrl: "https://p",
-    rights: {
-      display: true,
-      redistribution: true,
-      derivedRedistribution: true,
-      commercialUse: true,
-      attributionRequired: false,
-      retention: true,
-      shareAlike: false,
-    },
-    coverage: {},
-    cadenceSec: 60,
-    ...partial,
-  } as CatalogFeed;
+  return catalogFeed({ id: "de-hh-autobahn-flow", ...partial });
 }
 
 describe("credentials", () => {

@@ -4,14 +4,12 @@ import type { CatalogResolver } from "../catalog/resolvers.js";
 import type { CatalogFeed } from "../catalog/types.js";
 import { emptyParseOutput } from "../parse-output.js";
 
-const emptyOutput = emptyParseOutput;
-
 const format = (id: string, products: string[]): FeedFormat => ({
   id,
   kind: "situations",
   products,
   endpoints: { main: { required: true } },
-  parse: () => emptyOutput(),
+  parse: () => emptyParseOutput(),
 });
 
 const resolver = (id: string): CatalogResolver => ({
@@ -40,15 +38,7 @@ describe("defineIngestDomain", () => {
         products: ["events"],
         feedShape: {},
         resolvers: [],
-        formats: {
-          f: {
-            id: "f",
-            kind: "situations",
-            products: ["flow"],
-            endpoints: { main: { required: true } },
-            parse: () => emptyOutput(),
-          },
-        },
+        formats: { f: format("f", ["flow"]) },
       }),
     ).toThrow(/product flow/);
   });
@@ -84,10 +74,10 @@ describe("defineIngestDomain", () => {
           kind: "measurements",
           products: ["flow"],
           endpoints: { main: { required: true }, sites: { required: false, decoders: ["d"] } },
-          parse: (feed) => (feed.laneNumbering ? emptyOutput() : emptyOutput()),
+          parse: (feed) => (feed.laneNumbering ? emptyParseOutput() : emptyParseOutput()),
           stream: {
             read: async (feed) => ({
-              output: emptyOutput(),
+              output: emptyParseOutput(),
               payload: { url: feed.id, sha256: "", bytes: 0 },
             }),
           },

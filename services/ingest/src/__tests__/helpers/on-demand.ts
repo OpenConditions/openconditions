@@ -1,19 +1,15 @@
 import {
   type CatalogFeed,
   defineIngestDomain,
-  emptyParseOutput,
   type FeedDefinition,
   type IngestDomain,
   type LookupFn,
   toCatalogFeed,
 } from "@openconditions/ingest-framework";
-import {
-  buildRegistry,
-  extendVocabulary,
-  observationId,
-  type Registry,
-} from "@openconditions/model";
+import { buildRegistry, extendVocabulary, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
+import type { ReadThroughDeps } from "../../on-demand/read-through.js";
+import { fuelStations } from "./fuel-stations.js";
 
 /**
  * A test-only on-demand source: an upstream answering one fuel station per
@@ -21,110 +17,9 @@ import { productionModules } from "@openconditions/model-registry";
  * Test-only: no runtime module imports this helper.
  */
 
-type Rec = Record<string, unknown>;
-
 const FORMAT = "cell-stations";
 
 export const START = new Date("2026-10-03T10:00:00.000Z");
-
-/**
- * Parses a JSON list of `{ id, lon, lat, e5 }` stations, dated by the fetch;
- * a station marked `capped` stands for an answer cut at a result cap.
- */
-function parseStations(
-  feed: CatalogFeed,
-  payloads: Readonly<Record<string, readonly Buffer[]>>,
-  ctx: { fetchedAt: string },
-) {
-  const out = emptyParseOutput();
-  for (const buffer of payloads["main"] ?? []) {
-    const stations = JSON.parse(buffer.toString("utf8")) as {
-      id: string;
-      lon: number;
-      lat: number;
-      e5: string;
-      capped?: boolean;
-    }[];
-    for (const s of stations) {
-      if (s.capped) out.truncated = true;
-      const featureId = `oc:feature:${feed.id}:${s.id}`;
-      const provenance = {
-        origin: "feed",
-        sourceId: feed.id,
-        sourceFormat: FORMAT,
-        accessMode: "bulk",
-        recordId: s.id,
-        attribution: { provider: "payload claim", license: "payload claim" },
-        privacy: { class: "authoritative" },
-      };
-      const location = {
-        geometry: { type: "Point", coordinates: [s.lon, s.lat] },
-        extent: "point",
-        geometryOrigin: "source",
-        fuzziness: "exact",
-      };
-      const freshness = { fetchedAt: ctx.fetchedAt };
-      out.features.push({
-        id: featureId,
-        class: "feature",
-        kind: "fuel_station",
-        temporality: "static",
-        lifecycle: "operational",
-        name: [{ lang: "de", text: `Station ${s.id}` }],
-        location,
-        provenance,
-        freshness,
-        access: { audience: "public" },
-        components: [
-          {
-            key: "e5",
-            kind: "fuel_product",
-            details: {
-              kind: "fuel_product",
-              v: 1,
-              grade: "e5",
-              per: "L",
-              priceBasis: "gross",
-              priceLevel: "standard",
-              vehicleScope: "any",
-            },
-          },
-        ],
-        details: { kind: "fuel_station", v: 1, productsComplete: false },
-      });
-      const price: Rec = {
-        class: "observation",
-        kind: "observation",
-        temporality: "live",
-        location,
-        provenance,
-        freshness,
-        property: "fuel.price",
-        subject: { kind: "feature", featureId, componentKey: "e5" },
-        result: { type: "money", amount: s.e5, currency: "EUR", per: "L" },
-        phenomenonTime: { instant: ctx.fetchedAt },
-        aggregation: "instantaneous",
-      };
-      price["id"] = observationId(feed.id, price as never);
-      out.observations.push(price);
-      out.offers.push({
-        id: `oc:offer:${feed.id}:${s.id}`,
-        class: "offer",
-        kind: "energy_tariff",
-        temporality: "static",
-        location,
-        provenance,
-        freshness,
-        subject: { class: "feature", id: featureId },
-        currency: "EUR",
-        elements: [{ components: [{ type: "energy", price: { amount: s.e5, currency: "EUR" } }] }],
-        priceIncludesVat: true,
-        validity: { status: "active" },
-      });
-    }
-  }
-  return out;
-}
 
 export const testDomain: IngestDomain = defineIngestDomain({
   id: "fuel",
@@ -137,7 +32,13 @@ export const testDomain: IngestDomain = defineIngestDomain({
       products: ["fuel"],
       produces: { kinds: ["fuel_station", "energy_tariff"], properties: ["fuel.price"] },
       endpoints: { main: { required: true } },
-      parse: parseStations,
+      parse: (feed, payloads, ctx) =>
+        fuelStations(feed, payloads, {
+          format: FORMAT,
+          fetchedAt: ctx.fetchedAt,
+          productsComplete: false,
+          isCapped: (station) => station.capped === true,
+        }),
     },
   },
   resolvers: [],
@@ -244,5 +145,33 @@ export function upstream() {
     answerCapped(on: boolean) {
       capped = on;
     },
+  };
+}
+
+export async function mockOnDemandDomain(importOriginal: <T>() => Promise<T>) {
+  const original = await importOriginal<typeof import("../../domains.js")>();
+  const isTest = (feed: { domain: string }) => feed.domain === "fuel";
+  return {
+    ...original,
+    domainOf: (feed: Parameters<typeof original.domainOf>[0]) =>
+      isTest(feed) ? testDomain : original.domainOf(feed),
+    formatOf: (feed: Parameters<typeof original.formatOf>[0]) =>
+      isTest(feed) ? testDomain.formats[feed.format]! : original.formatOf(feed),
+  };
+}
+
+export function readThroughDeps(
+  fetch: typeof globalThis.fetch,
+  deadlineMs: number,
+  options: Pick<Partial<ReadThroughDeps>, "now" | "env"> = {},
+): ReadThroughDeps {
+  return {
+    fetch,
+    deadlineMs,
+    now: () => START,
+    registry,
+    instanceId: "test.local",
+    lookup: fakeLookup,
+    ...options,
   };
 }

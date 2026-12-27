@@ -90,12 +90,16 @@ afterAll(async () => {
   await db?.close();
 });
 
-test("qualified worker snapshot reaches public API and only complete snapshots withdraw", async () => {
-  expect((await tick()).error).toBeUndefined();
+function expectEmptyRoleCaches() {
   expect(roles.payloads).toEqual({});
   expect(roles.urls).toEqual({});
   expect(roles.items).toEqual({});
   expect(roles.answers).toEqual({});
+}
+
+test("qualified worker snapshot reaches public API and only complete snapshots withdraw", async () => {
+  expect((await tick()).error).toBeUndefined();
+  expectEmptyRoleCaches();
   const original = await live();
   expect(original).toHaveLength(2);
   const response = await app.inject({
@@ -178,10 +182,7 @@ test("qualified snapshot cannot withdraw through held-role fallback and no-reten
   records = structuredClone(captured);
   day++;
   expect((await tick()).error).toBeUndefined();
-  expect(roles.payloads).toEqual({});
-  expect(roles.urls).toEqual({});
-  expect(roles.items).toEqual({});
-  expect(roles.answers).toEqual({});
+  expectEmptyRoleCaches();
 }, 60000);
 
 test("worker rejects equal-ID organization subsets and preserves last-good", async () => {
@@ -224,10 +225,7 @@ test("no-retention re-evaluates activation/end dates across mixed and all condit
     conditionalMode = mode;
     expect((await tick()).error).toBeUndefined();
     expect(await live()).toEqual([`oc:feature:${feed.id}:98316`]);
-    expect(roles.payloads).toEqual({});
-    expect(roles.urls).toEqual({});
-    expect(roles.items).toEqual({});
-    expect(roles.answers).toEqual({});
+    expectEmptyRoleCaches();
     const original = await live();
     day++;
     unexpected304 = true;

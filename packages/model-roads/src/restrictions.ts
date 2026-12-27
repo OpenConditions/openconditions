@@ -1,6 +1,7 @@
 import { Schedule } from "@openconditions/model";
 import { z } from "zod";
 import {
+  RESTRICTION_ISSUE_CODES,
   RESTRICTION_TEXT_LIMIT,
   type RestrictionIssue,
   type RoadRestrictionDetailsV1,
@@ -130,7 +131,6 @@ const tokensSchema = z.custom<Record<string, unknown>>(
     value !== null &&
     typeof value === "object" &&
     !Array.isArray(value) &&
-    Object.getPrototypeOf(value) === Object.prototype &&
     isFiniteJsonValue(value, 0),
   { message: "expected a bounded finite-JSON token object" },
 );
@@ -157,20 +157,6 @@ const workingHoursSchema = z.object({
   exceptDate: z.array(z.string()).optional(),
   scheduleTimezone: z.string().min(1),
 });
-
-/** The closed issue-code set of contract version 1. */
-export const RESTRICTION_ISSUE_CODES = [
-  "unsupported_type",
-  "unsupported_unit",
-  "unsupported_operator",
-  "invalid_value",
-  "invalid_window",
-  "unsupported_schedule",
-  "unsupported_status",
-  "unknown_vehicle",
-  "compound_condition",
-  "conflicting_direction",
-] as const;
 
 const issueSchema = z.object({
   code: z.enum(RESTRICTION_ISSUE_CODES),
@@ -260,26 +246,18 @@ const factSchema = z.discriminatedUnion("kind", [
  */
 function dimensionConsistent(fact: Extract<RoadRestrictionFact, { kind: "dimension" }>): boolean {
   return (
-    Number.isFinite(fact.value) &&
     fact.value > 0 &&
     (fact.dimension === "gross_weight" ? fact.unit === "kg" : fact.unit === "m") &&
     (fact.meaning !== "maximum_permitted" || fact.operator === "lte")
   );
 }
 
-type EnvelopeForRefine = {
-  facts: RoadRestrictionFact[];
-  vehicleScope: string;
-  completeness: string;
-  issues: unknown[];
-};
-
 /**
  * Cross-field envelope rules. An empty `facts` array is only meaningful as
  * declared partial/unknown evidence with at least one issue — never as a
  * complete statement that nothing is restricted.
  */
-function refineEnvelope(details: EnvelopeForRefine, ctx: z.RefinementCtx): void {
+function refineEnvelope(details: RoadRestrictionDetailsV1, ctx: z.RefinementCtx): void {
   if (details.facts.length === 0) {
     if (
       details.vehicleScope !== "unknown" ||
@@ -327,7 +305,7 @@ const envelopeShape = {
 
 const detailsSchema = z
   .object({ ...envelopeShape, facts: z.array(factSchema) })
-  .superRefine((value, ctx) => refineEnvelope(value as EnvelopeForRefine, ctx));
+  .superRefine(refineEnvelope);
 
 /** Strict validation of a persisted (unevaluated) restriction envelope. */
 export function isRoadRestrictionDetails(value: unknown): value is RoadRestrictionDetailsV1 {

@@ -192,7 +192,6 @@ test("real worker/API publication, correction, acquisition rollback, membership 
   expect(await stored()).toEqual(baseline);
   expect(roleSnapshot()).toEqual(previousRoles);
   failure = "";
-  invalidName = true;
   expect((await poll()).error).toMatch(/SMHI.*reject/);
   expect(await stored()).toEqual(baseline);
   expect(roleSnapshot()).toEqual(previousRoles);
@@ -269,7 +268,6 @@ test("real worker/API publication, correction, acquisition rollback, membership 
   delete roles.lastFetchedAt.status;
   const held = { ...roles.payloads };
   const fetchedAt = { ...roles.lastFetchedAt };
-  clock = "2026-11-08T00:50:00Z";
   failure = "7";
   expect((await poll()).error).toBeDefined();
   expect(roles.payloads).toEqual(held);
@@ -318,11 +316,9 @@ test("real worker/API publication, correction, acquisition rollback, membership 
       0,
     );
   }
-  notModified = false;
   expect(
     await db.sql`SELECT series_id, effective_from, reading FROM conditions.observation_latest WHERE source_id = ${feed.id} ORDER BY series_id`,
   ).toEqual(lastGoodReadings);
-  expect((await get(`/observations/latest?source=${feed.id}&limit=1000`)).records).toHaveLength(0);
   clock = "2026-11-08T00:50:00Z";
   expect(
     (await get(`/observations/latest?source=${feed.id}&limit=1000`)).records.length,

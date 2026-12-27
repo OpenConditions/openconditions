@@ -81,6 +81,15 @@ test("independent expected mapping, source times, zero rain and quality", () => 
   expect(out.features).toHaveLength(1);
   expect(out.observations).toHaveLength(8);
   expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
+  const instant = { instant: "2026-11-08T00:00:00Z" };
+  const tenMinutes = { start: "2026-11-07T23:50:00Z", end: "2026-11-08T00:00:00Z" };
+  const hour = { start: "2026-11-07T23:00:00Z", end: "2026-11-08T00:00:00Z" };
+  const zero = (
+    property: string,
+    unit: string,
+    aggregation: string,
+    time: typeof instant | typeof hour,
+  ) => [property, { type: "quantity", value: 0, unit }, aggregation, time];
   expect(
     out.observations.map((o) => [
       o["property"],
@@ -89,54 +98,14 @@ test("independent expected mapping, source times, zero rain and quality", () => 
       o["phenomenonTime"],
     ]),
   ).toEqual([
-    [
-      "weather.air_temperature",
-      { type: "quantity", value: 0, unit: "Cel" },
-      "instantaneous",
-      { instant: "2026-11-08T00:00:00Z" },
-    ],
-    [
-      "weather.dew_point",
-      { type: "quantity", value: 0, unit: "Cel" },
-      "instantaneous",
-      { instant: "2026-11-08T00:00:00Z" },
-    ],
-    [
-      "weather.humidity",
-      { type: "quantity", value: 0, unit: "%" },
-      "instantaneous",
-      { instant: "2026-11-08T00:00:00Z" },
-    ],
-    [
-      "weather.visibility",
-      { type: "quantity", value: 0, unit: "m" },
-      "instantaneous",
-      { instant: "2026-11-08T00:00:00Z" },
-    ],
-    [
-      "weather.wind_direction",
-      { type: "quantity", value: 0, unit: "deg" },
-      "mean",
-      { start: "2026-11-07T23:50:00Z", end: "2026-11-08T00:00:00Z" },
-    ],
-    [
-      "weather.wind_speed",
-      { type: "quantity", value: 0, unit: "m/s" },
-      "mean",
-      { start: "2026-11-07T23:50:00Z", end: "2026-11-08T00:00:00Z" },
-    ],
-    [
-      "weather.wind_gust",
-      { type: "quantity", value: 0, unit: "m/s" },
-      "max",
-      { start: "2026-11-07T23:00:00Z", end: "2026-11-08T00:00:00Z" },
-    ],
-    [
-      "weather.precipitation_amount",
-      { type: "quantity", value: 0, unit: "mm" },
-      "sum",
-      { start: "2026-11-07T23:00:00Z", end: "2026-11-08T00:00:00Z" },
-    ],
+    zero("weather.air_temperature", "Cel", "instantaneous", instant),
+    zero("weather.dew_point", "Cel", "instantaneous", instant),
+    zero("weather.humidity", "%", "instantaneous", instant),
+    zero("weather.visibility", "m", "instantaneous", instant),
+    zero("weather.wind_direction", "deg", "mean", tenMinutes),
+    zero("weather.wind_speed", "m/s", "mean", tenMinutes),
+    zero("weather.wind_gust", "m/s", "max", hour),
+    zero("weather.precipitation_amount", "mm", "sum", hour),
   ]);
   expect(out.observations[0]).toMatchObject({
     quality: { supplierCode: "Y" },

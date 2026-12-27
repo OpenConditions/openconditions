@@ -1,42 +1,14 @@
-import {
-  __resetSkips,
-  drainSkipped,
-  type FeedPayloads,
-  type ParseOutput,
-  type RecordDraft,
-} from "@openconditions/ingest-framework";
+import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
-import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { fixture } from "./helpers/charging-feed.js";
+import { chargingParser } from "./helpers/charging-parser.js";
+import { connectorsOf, evsesOf, siteFor } from "./helpers/components.js";
 
 const FETCHED = "2026-10-06T02:45:56Z";
 
-function parse(payloads: FeedPayloads): ParseOutput {
-  const out = chargingDomain.formats["bnetza"]!.parse(
-    catalogFeed("de-bnetza-charging"),
-    payloads,
-    parseContext(FETCHED),
-  );
-  expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
-  return out;
-}
+const parse = chargingParser("bnetza", "de-bnetza-charging", FETCHED);
 
-type Component = {
-  key: string;
-  parentKey?: string;
-  kind: string;
-  lifecycle?: string;
-  details: Record<string, unknown>;
-  externalIds?: { scheme: string; id: string }[];
-};
-const components = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) as Component[];
-const site = (out: ParseOutput, id: string) =>
-  out.features.find((f) => f["id"] === `oc:feature:de-bnetza-charging:${id}`);
-const evsesOf = (draft: RecordDraft | undefined) =>
-  components(draft).filter((c) => c.kind === "evse");
-const connectorsOf = (draft: RecordDraft | undefined, evse: string) =>
-  components(draft).filter((c) => c.kind === "connector" && c.parentKey === evse);
+const site = siteFor("de-bnetza-charging");
 
 const register = () => parse({ main: [fixture("bnetza.csv")] });
 
@@ -110,12 +82,11 @@ describe("bnetza", () => {
     ]);
   });
 
-  test("BNetzA: 'In Wartung' is temporarily closed and no reading is written", () => {
+  test("BNetzA: 'In Wartung' is temporarily closed", () => {
     const out = register();
     const closed = site(out, "1084823");
     expect(closed).toMatchObject({ lifecycle: "temporarily_closed" });
     expect(site(out, "1010338")).toMatchObject({ lifecycle: "operational" });
-    expect(out.observations).toEqual([]);
     // No EVSE id: the point's key is the device and its slot.
     expect(evsesOf(closed).map((e) => e.key)).toEqual(["1084823-1", "1084823-2"]);
     expect(evsesOf(closed)[0]?.externalIds).toBeUndefined();

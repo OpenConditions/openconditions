@@ -16,6 +16,7 @@
  */
 import { isInstanceId } from "@openconditions/model";
 import { FEDERATION_PROTOCOL_VERSION } from "./capabilities.js";
+import { isHttpUrl } from "./http-url.js";
 import type { KeyEndorsement, PublicInstanceKey } from "./keys.js";
 import { RECORD_FILTER_KEYS } from "./record-filter.js";
 import { DELIVERY_MODES } from "./subscriptions.js";
@@ -175,16 +176,6 @@ export function buildActorDocument(
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
-}
-
-function isHttpUrl(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" || url.protocol === "http:";
-  } catch {
-    return false;
-  }
 }
 
 function fail(field: string, expectation: string): never {

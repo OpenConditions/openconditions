@@ -1,9 +1,8 @@
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { run } from "./docker-context-fixtures.js";
+import { pythonTest } from "./product-python.js";
 import { setupRelease } from "./product-release-fixtures.js";
 
 it("accepts metadata-only preparation with all four actual BuildKit exports and preserves Git/index/source", () => {
@@ -30,38 +29,24 @@ it("accepts metadata-only preparation with all four actual BuildKit exports and 
   expect(r.indexAfter).toEqual(r.indexBefore);
 }, 180000);
 
-it("discovers owning identities and gives a simple explicit publication action", () => {
-  const p = spawnSync(
-    "python3",
-    ["-B", fileURLToPath(new URL("test_product_flow.py", import.meta.url))],
-    { encoding: "utf8", timeout: 180000, maxBuffer: 16 * 1024 * 1024 },
-  );
-  expect(p.status, p.stdout + p.stderr).toBe(0);
-}, 185000);
+pythonTest(
+  "discovers owning identities and gives a simple explicit publication action",
+  "test_product_flow.py",
+  { timeout: 180_000 },
+);
 
-it("executes owned PostgreSQL recovery and native rehearsal refusal controls", () => {
-  const p = spawnSync(
-    "python3",
-    ["-B", fileURLToPath(new URL("test_product_rehearsal.py", import.meta.url))],
-    { encoding: "utf8", timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
-  );
-  expect(p.status, p.stdout + p.stderr).toBe(0);
-}, 245000);
+pythonTest(
+  "executes owned PostgreSQL recovery and native rehearsal refusal controls",
+  "test_product_rehearsal.py",
+);
 
-it("publishes exact bytes through owned HTTP/Git/OCI and stops conflicts", () => {
-  const p = spawnSync(
-    "python3",
-    ["-B", fileURLToPath(new URL("test_product_publication.py", import.meta.url))],
-    { encoding: "utf8", timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
-  );
-  expect(p.status, p.stdout + p.stderr).toBe(0);
-}, 245000);
+pythonTest(
+  "publishes exact bytes through owned HTTP/Git/OCI and stops conflicts",
+  "test_product_publication.py",
+);
 
-it("qualifies only read-only A/B authorities through actual HTTP, archives, Git, Node and BuildKit", () => {
-  const r = spawnSync(
-    "python3",
-    [fileURLToPath(new URL("test_product_qualification.py", import.meta.url))],
-    { encoding: "utf8", timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
-  );
-  expect(r.status, r.stdout + r.stderr).toBe(0);
-}, 245000);
+pythonTest(
+  "qualifies only read-only A/B authorities through actual HTTP, archives, Git, Node and BuildKit",
+  "test_product_qualification.py",
+  { allowBytecode: true },
+);

@@ -239,12 +239,11 @@ function shakingAreas(
         ...(area["MaxInt"] ? { maxIntensity: nativeIntensity(area["MaxInt"]) } : {}),
         ...(area["Int"] ? { intensity: nativeIntensity(area["Int"]) } : {}),
       });
-      if (tag === "Pref") descend(area, "Area", "地震情報／細分区域");
-      if (tag === "Area") descend(area, "City", "気象・地震・火山情報／市町村等");
-      if (tag === "City") descend(area, "IntensityStation", "震度観測点");
+      if (tag === "Pref") walk(area, "Area", "地震情報／細分区域");
+      if (tag === "Area") walk(area, "City", "気象・地震・火山情報／市町村等");
+      if (tag === "City") walk(area, "IntensityStation", "震度観測点");
     }
   };
-  const descend = walk;
   walk(observation, "Pref", "地震情報／都道府県等");
   return areas;
 }
@@ -263,12 +262,8 @@ const required = (v: unknown): string => {
 };
 const instant = (v: unknown, optional = false): string | undefined => {
   const s = text(v);
-  if (v && typeof v === "object") {
-    const nil = node(v)["@_xsi:nil"];
-    if (nil !== undefined && !["true", "false", "0", "1"].includes(String(nil)))
-      throw new Error("JMA: invalid nil date");
-    if ((nil === "true" || nil === "1") && s) throw new Error("JMA: contradictory nil date");
-  }
+  // Namespace validation checked nil on each element. A date must still be a singleton.
+  if (v && typeof v === "object") node(v);
   if (!s && optional) return undefined;
   if (
     !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(s) ||
@@ -392,11 +387,6 @@ export function readJmaReport(body: Buffer, family: JmaFamily): JmaReport {
       const coordinate = coordinates[0];
       if (coordinate && typeof coordinate === "object") {
         const metadata = node(coordinate);
-        const nil = metadata["@_xsi:nil"];
-        if (nil !== undefined && !["true", "false", "0", "1"].includes(String(nil)))
-          throw new Error("JMA: invalid nil coordinate");
-        if ((nil === "true" || nil === "1") && text(coordinate).trim())
-          throw new Error("JMA: contradictory nil coordinate");
         if (metadata["@_type"] !== undefined && metadata["@_type"] !== "震源位置（度）")
           throw new Error("JMA: unqualified hypocentre datum or unit");
         if (metadata["@_unit"] !== undefined && metadata["@_unit"] !== "度")

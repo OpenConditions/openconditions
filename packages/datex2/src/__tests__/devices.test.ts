@@ -26,6 +26,21 @@ describe("parseDatexCameraDevices", () => {
     });
   });
 
+  test("prefers direct road information and searches repeated children for nonblank text", () => {
+    const doc =
+      parseXmlDocument(`<payload xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="DevicePublication">
+      <device id="c"><typeOfDevice>camera</typeOfDevice><pointLocation>
+        <extension><roadInformation><roadName>Wrong road</roadName></roadInformation></extension>
+        <roadInformation roadName="attribute"><part><roadName> </roadName></part>
+          <part><roadName>Right road</roadName><roadDestination>North</roadDestination></part>
+        </roadInformation>
+      </pointLocation></device>
+    </payload>`);
+    expect(parseDatexCameraDevices(doc)).toMatchObject([
+      { id: "c", roadName: "Right road", roadDestination: "North" },
+    ]);
+  });
+
   test("a device without a destination omits it and keeps a both-way road direction", () => {
     const ap6 = devices[2]!;
     expect(ap6).toMatchObject({

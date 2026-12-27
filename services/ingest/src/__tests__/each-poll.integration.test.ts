@@ -4,7 +4,6 @@ import {
   emptyParseOutput,
   type FeedDefinition,
   type IngestDomain,
-  type LookupFn,
   toCatalogFeed,
 } from "@openconditions/ingest-framework";
 import { buildRegistry, extendVocabulary, type Registry } from "@openconditions/model";
@@ -13,7 +12,8 @@ import { ensureObservationPartitions, retentionClasses } from "@openconditions/s
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
+import { itemStation, lastAttempt, liveItemIds, tickFor } from "./helpers/fuel-poll.js";
 
 const FORMAT = "station-details";
 
@@ -21,33 +21,7 @@ const FORMAT = "station-details";
 function parseDetails(feed: CatalogFeed, payloads: Readonly<Record<string, readonly Buffer[]>>) {
   const out = emptyParseOutput();
   for (const buffer of payloads["detail"] ?? []) {
-    const s = JSON.parse(buffer.toString("utf8")) as { id: string; lon: number; lat: number };
-    out.features.push({
-      id: `oc:feature:${feed.id}:${s.id}`,
-      class: "feature",
-      kind: "fuel_station",
-      temporality: "static",
-      lifecycle: "operational",
-      name: [{ lang: "de", text: `Station ${s.id}` }],
-      location: {
-        geometry: { type: "Point", coordinates: [s.lon, s.lat] },
-        extent: "point",
-        geometryOrigin: "source",
-        fuzziness: "exact",
-      },
-      provenance: {
-        origin: "feed",
-        sourceId: feed.id,
-        sourceFormat: FORMAT,
-        accessMode: "bulk",
-        recordId: s.id,
-        attribution: { provider: "payload claim", license: "payload claim" },
-        privacy: { class: "authoritative" },
-      },
-      freshness: { fetchedAt: "2026-10-03T10:00:00Z" },
-      access: { audience: "public" },
-      details: { kind: "fuel_station", v: 1, productsComplete: true },
-    });
+    out.features.push(itemStation(buffer, feed.id, FORMAT, "2026-10-03T10:00:00Z"));
   }
   return out;
 }
@@ -73,15 +47,8 @@ const testDomain: IngestDomain = defineIngestDomain({
 });
 
 vi.mock("../domains.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../domains.js")>();
-  const isTest = (feed: { domain: string }) => feed.domain === "fuel";
-  return {
-    ...original,
-    domainOf: (feed: Parameters<typeof original.domainOf>[0]) =>
-      isTest(feed) ? testDomain : original.domainOf(feed),
-    formatOf: (feed: Parameters<typeof original.formatOf>[0]) =>
-      isTest(feed) ? testDomain.formats[feed.format]! : original.formatOf(feed),
-  };
+  const { withFuelDomain } = await import("./helpers/fuel-domain.js");
+  return withFuelDomain(await importOriginal<typeof import("../domains.js")>(), () => testDomain);
 });
 
 const registry: Registry = buildRegistry([
@@ -91,8 +58,6 @@ const registry: Registry = buildRegistry([
     entries: [extendVocabulary({ vocabulary: "source_format", values: [FORMAT] })],
   },
 ]);
-
-const fakeLookup: LookupFn = async () => [{ address: "93.184.216.34", family: 4 }];
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -174,28 +139,9 @@ function harness(
     if (answer.failIds.includes(id)) return new Response("upstream error", { status: 503 });
     return new Response(JSON.stringify({ id, lon: 8, lat: 50 }));
   }) as typeof globalThis.fetch;
-  const tick = (offsetMs: number) =>
-    runSource(feed, {
-      sql,
-      fetch,
-      now: () => at(offsetMs),
-      lookup: fakeLookup,
-      model: { registry, instanceId: "test.local" },
-      roles,
-    });
-  const liveFeatures = async () =>
-    (
-      await sql<{ id: string }[]>`
-        SELECT id FROM conditions.feature
-         WHERE source_id = ${feed.id} AND tombstoned_at IS NULL ORDER BY id`
-    ).map((r) => r.id.slice(r.id.lastIndexOf(":") + 1));
-  const lastAttempt = async () => {
-    const [row] = await sql<{ outcome: string; error: string | null }[]>`
-      SELECT outcome, error FROM conditions.source_poll_attempt
-       WHERE source = ${feed.id} ORDER BY id DESC LIMIT 1`;
-    return row!;
-  };
-  return { answer, requested, tick, liveFeatures, lastAttempt };
+  const tick = tickFor(feed, { sql, fetch, roles, registry, at });
+  const liveFeatures = () => liveItemIds(sql, feed.id);
+  return { answer, requested, tick, liveFeatures, lastAttempt: () => lastAttempt(sql, feed.id) };
 }
 
 describe("poll of a feed with a per-item role", () => {

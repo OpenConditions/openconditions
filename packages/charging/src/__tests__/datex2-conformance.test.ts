@@ -8,15 +8,11 @@ import {
   xsdSubtypes,
 } from "@openconditions/conformance";
 import { DATEX2_V3 } from "@openconditions/conformance/standards/datex2-v3";
-import {
-  __resetSkips,
-  drainSkipped,
-  type ParseOutput,
-  type RecordDraft,
-} from "@openconditions/ingest-framework";
+import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/ingest-framework";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { chargingDomain } from "../domain.js";
 import { catalogFeed, parseContext } from "./helpers/charging-feed.js";
+import { components } from "./helpers/components.js";
 import { sealFailures } from "./helpers/seal.js";
 
 /**
@@ -81,8 +77,6 @@ function parse(main: Buffer, status?: Buffer): ParseOutput {
   return out;
 }
 
-type Component = { key: string; kind: string; details: Record<string, unknown> };
-const components = (f: RecordDraft | undefined) => (f?.["components"] ?? []) as Component[];
 const connector = (out: ParseOutput) =>
   components(out.features[0]).find((c) => c.kind === "connector")?.details;
 const access = (out: ParseOutput) =>
@@ -326,9 +320,7 @@ describe("DATEX II v3.7 energy infrastructure through the charging parser", () =
         handled: (v) => {
           const out = parse(doc, statusOf(ns, v));
           if (v === "planned") {
-            const evse = components(out.features[0]).find((c) => c.kind === "evse") as
-              | (Component & { lifecycle?: string })
-              | undefined;
+            const evse = components(out.features[0]).find((c) => c.kind === "evse");
             return evse?.lifecycle === "planned" && out.observations.length === 0;
           }
           // A removed point is no charge point, and a site of only that point no site.
@@ -385,11 +377,7 @@ describe("DATEX II v3.7 energy infrastructure through the charging parser", () =
             }
             return PARKING_TYPES[v] !== undefined && details?.parkingType === PARKING_TYPES[v];
           },
-          unsupported: Object.fromEntries(
-            Object.entries(SITE_TYPES_UNSUPPORTED).filter(
-              ([v]) => v !== "roofedStation" || ns === EGI,
-            ),
-          ),
+          unsupported: SITE_TYPES_UNSUPPORTED,
         },
       );
     });

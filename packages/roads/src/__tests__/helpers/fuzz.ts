@@ -1,10 +1,5 @@
 import { draftProblems } from "@openconditions/conformance";
-import {
-  drainSkipped,
-  type ParseOutput,
-  type SkipCounts,
-  skippedRecords,
-} from "@openconditions/ingest-framework";
+import { drainSkipped, type ParseOutput, skippedRecords } from "@openconditions/ingest-framework";
 import { buildRegistry, kernelModule, sealRecord } from "@openconditions/model";
 import { roadsModule } from "@openconditions/model-roads";
 import { vi } from "vitest";
@@ -16,10 +11,9 @@ import { situationParserOf } from "../../parse.js";
 const registry = buildRegistry([kernelModule, roadsModule]);
 const FETCHED_AT = "2026-10-20T10:00:00.000Z";
 
-/** What one random document made: the parse output, its skips, and every problem found. */
+/** What one random document made: the parse output and every problem found. */
 export interface FuzzResult {
   out: ParseOutput;
-  skips: SkipCounts;
   problems: string[];
 }
 
@@ -41,7 +35,7 @@ export function parseFuzzed(feed: RoadFeed, payload: Buffer): FuzzResult {
       reference: {},
     },
   );
-  const skips = drainSkipped(feed.id);
+  drainSkipped(feed.id);
   const drafts = [...out.situations, ...out.features, ...out.observations, ...out.offers];
   const problems = drafts.flatMap((draft) => {
     let sealed: ReturnType<typeof sealRecord>;
@@ -66,7 +60,7 @@ export function parseFuzzed(feed: RoadFeed, payload: Buffer): FuzzResult {
       problems.push(`accounting: ${JSON.stringify(records)}`);
     if (placed !== records.uniqueCount) problems.push(`accounting: ${JSON.stringify(records)}`);
   }
-  return { out, skips, problems };
+  return { out, problems };
 }
 
 /**

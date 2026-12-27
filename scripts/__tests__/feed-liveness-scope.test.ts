@@ -1,16 +1,15 @@
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { runFeedsCheck } from "../feeds-check.js";
+import { testDirectory } from "./test-directory.js";
 
 const { validateChecker } = await import(new URL("../run-feed-liveness.mjs", import.meta.url).href);
 
 it.each([true, false])(
   "retains complete keyless evidence beside unprobed PUN when the checked feed is healthy=%s",
   async (healthy) => {
-    const dir = mkdtempSync(join(tmpdir(), "liveness-scope-"));
-    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const dir = testDirectory("liveness-scope-");
     mkdirSync(join(dir, "charging"));
     copyFileSync("feeds/charging/it.jsonc", join(dir, "charging/it.jsonc"));
     mkdirSync(join(dir, "roads"));

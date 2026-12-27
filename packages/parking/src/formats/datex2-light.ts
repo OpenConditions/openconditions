@@ -16,7 +16,6 @@ import {
 import type { ParkingCatalogFeed } from "../feed-schema.js";
 import {
   type AreaInput,
-  areaKey,
   entryOf,
   occupancyDrafts,
   type ParkingTrend,
@@ -27,6 +26,7 @@ import {
   trendDraft,
   zonedInstant,
 } from "../site.js";
+import { finite, text } from "./values.js";
 
 /** One assignment of a site's spaces to a user group, fuel or vehicle. */
 interface LightAssignment {
@@ -131,13 +131,8 @@ export function repairMojibake(text: string): string {
   }
 }
 
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
-
 const lines = (values: unknown): string[] =>
   Array.isArray(values) ? values.map(text).filter((v): v is string => v !== undefined) : [];
-
-const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
 /**
  * `[lon, lat]` from the display coordinates, an object or a GeoJSON point.
@@ -269,13 +264,7 @@ function areasOf(site: LightSite): AreaInput[] {
   for (const [pattern, userGroup] of EQUIPMENT_AREAS) {
     if (equipment.some((line) => pattern.test(line))) out.push({ vehicleType: "car", userGroup });
   }
-  const seen = new Set<string>();
-  return out.filter((area) => {
-    const key = areaKey(area);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  return out;
 }
 
 function isParkAndRide(site: LightSite, stationId: string): boolean {
@@ -421,8 +410,6 @@ function readingsOf(
   return out.filter((d): d is RecordDraft => d !== undefined);
 }
 
-const instant = (value: unknown): string | undefined => zonedInstant(text(value));
-
 /** The sites of a body and its publication time: the light publication, or a bare array. */
 function sitesOf(body: Buffer): { sites: LightSite[]; publishedAt?: string } {
   const doc = JSON.parse(body.toString("utf8"), (_key, value) =>
@@ -433,7 +420,7 @@ function sitesOf(body: Buffer): { sites: LightSite[]; publishedAt?: string } {
     ?.parkingPublicationLight;
   const sites = publication?.["parkingSite"];
   if (!Array.isArray(sites)) throw new Error("datex2-light: body has no parkingSite array");
-  const publishedAt = instant(publication?.["publicationTime"]);
+  const publishedAt = zonedInstant(publication?.["publicationTime"]);
   return { sites: sites as LightSite[], ...(publishedAt === undefined ? {} : { publishedAt }) };
 }
 
@@ -477,7 +464,10 @@ export function parseDatex2Light(
       unknown += unreadValues(site);
       out.features.push(siteDraft(feed, siteInput(feed, site, stationId, point), ctx.fetchedAt));
       const at =
-        instant(site.lastUpdate) ?? instant(site.publicationTime) ?? publishedAt ?? ctx.fetchedAt;
+        zonedInstant(site.lastUpdate) ??
+        zonedInstant(site.publicationTime) ??
+        publishedAt ??
+        ctx.fetchedAt;
       out.observations.push(...readingsOf(feed, site, { stationId, at, point }, ctx));
     }
   }

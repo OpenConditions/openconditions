@@ -10,6 +10,7 @@ import {
   rec,
   sourcesOf,
   str,
+  stringsOf,
   upstreamCredits,
 } from "../features/record.js";
 
@@ -70,7 +71,6 @@ export function readingToServiceVehicle(
   }
   const bearing = value.bearingDeg;
   const activity = str(value.activity);
-  const tasks = rec(record.extras).tasks;
   const expiresAt = str(rec(record.freshness).expiresAt);
   const trail = trailOf(value.trail);
   return {
@@ -89,9 +89,7 @@ export function readingToServiceVehicle(
         ? { plowDown: false }
         : {}),
     ...(typeof value.spreaderOn === "boolean" ? { spreaderOn: value.spreaderOn } : {}),
-    tasks: Array.isArray(tasks)
-      ? tasks.filter((t): t is string => typeof t === "string" && t.length > 0)
-      : [],
+    tasks: stringsOf(rec(record.extras).tasks),
     observedAt,
     ...(expiresAt ? { expiresAt } : {}),
     sources: kept.map((s) => s.id),

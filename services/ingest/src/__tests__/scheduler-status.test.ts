@@ -24,8 +24,7 @@ describe("scheduleFeed", () => {
       deps: { sql, fetch, now: () => "2026-11-09T02:00:00Z" },
       env: {},
     };
-    const { disabled: _disabled, ...enabled } = feed;
-    const job = scheduleFeed(enabled, context);
+    const job = scheduleFeed(feed, context);
     try {
       expect(job).toBeDefined();
     } finally {
@@ -33,7 +32,7 @@ describe("scheduleFeed", () => {
     }
     expect(
       scheduleFeed(
-        { ...enabled, disabled: { reason: "operator stop", since: "2026-11-09" } },
+        { ...feed, disabled: { reason: "operator stop", since: "2026-11-09" } },
         context,
       ),
     ).toBeUndefined();
@@ -170,21 +169,8 @@ describe("runFeedOnce", () => {
     expect(store.get("demo")?.lastError).toBe("HTTP 503");
     expect(store.get("demo")?.lastSuccessAt).toBeUndefined();
   });
-  it("records the run's per-source skip counts", async () => {
-    const store = new FeedStatusStore();
-    const runSource = vi.fn(async () => ({
-      count: 40,
-      durationMs: 120,
-      skipped: { no_geometry: 11, unknown_value: 3 },
-    }));
-    await runFeedOnce(feed, { sql: {} as never, fetch, now: () => "x" }, store, {
-      runSource,
-      now: () => "2026-07-01T00:10:00.000Z",
-    });
-    expect(store.get("demo")?.lastSkipped).toEqual({ no_geometry: 11, unknown_value: 3 });
-  });
 
-  it("clears a previous run's skip count when the next run drops nothing", async () => {
+  it("records per-source skip counts and clears them when the next run drops nothing", async () => {
     const store = new FeedStatusStore();
     const deps = { sql: {} as never, fetch, now: () => "x" };
     await runFeedOnce(feed, deps, store, {
@@ -195,6 +181,7 @@ describe("runFeedOnce", () => {
       })),
       now: () => "2026-07-01T00:10:00.000Z",
     });
+    expect(store.get("demo")?.lastSkipped).toEqual({ no_geometry: 11, unknown_value: 3 });
     await runFeedOnce(feed, deps, store, {
       runSource: vi.fn(async () => ({ count: 51, durationMs: 130 })),
       now: () => "2026-07-01T00:15:00.000Z",

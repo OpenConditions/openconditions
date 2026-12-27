@@ -7,6 +7,7 @@ import {
 import { describe, expect, test } from "vitest";
 import { parseParkApiV3 } from "../formats/parkapi-v3.js";
 import { fixture, mobidataFeed, parseContext } from "./helpers/parking-feed.js";
+import { readingsByProperty } from "./helpers/parking-output.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-05T03:31:40Z";
@@ -26,14 +27,7 @@ const both = () => parse(fixture("parkapi-v3-sites.json"), fixture("parkapi-v3-s
 const site = (out: ParseOutput, stationId: string) =>
   out.features.find((f) => f["id"] === `oc:feature:de-bw-mobidata-parking:${stationId}`);
 
-function readings(out: ParseOutput, stationId: string): Record<string, unknown> {
-  const featureId = site(out, stationId)?.["id"];
-  return Object.fromEntries(
-    out.observations
-      .filter((o) => (o["subject"] as { featureId: string }).featureId === featureId)
-      .map((o) => [o["property"], (o["result"] as { value: unknown }).value]),
-  );
-}
+const readings = readingsByProperty(site);
 
 /** The fixture with its items replaced, for cases the capture holds no site of. */
 function sitesWith(edit: (items: Record<string, unknown>[]) => Record<string, unknown>[]) {

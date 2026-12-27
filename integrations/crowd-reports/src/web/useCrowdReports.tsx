@@ -54,9 +54,6 @@ export function crowdDeviceKeyStore(onClosed?: () => void) {
 /** Entitlement returned by POST /contrib/enroll (relayed via /enroll). */
 interface Entitlement {
   reportingGrant?: unknown;
-  grantTokens?: unknown;
-  trustSignal?: unknown;
-  reason?: string;
 }
 
 /** The cached grant for this key, or null when there is none or it belongs to another key. */
@@ -121,7 +118,6 @@ export function useContributorSession() {
   const storage = useIntegrationStorage();
   const keyRef = useRef<DeviceKey | null>(null);
   const grantRef = useRef<CachedGrant | null>(null);
-  const [keyId, setKeyId] = useState<string | null>(null);
 
   const ensureKey = useCallback(async (): Promise<DeviceKey> => {
     if (keyRef.current) return keyRef.current;
@@ -131,11 +127,9 @@ export function useContributorSession() {
       crowdDeviceKeyStore(() => {
         keyRef.current = null;
         grantRef.current = null;
-        setKeyId(null);
       }),
     );
     keyRef.current = key;
-    setKeyId(key.keyId);
     return key;
   }, []);
 
@@ -172,7 +166,7 @@ export function useContributorSession() {
     return enroll(key);
   }, [ensureKey, enroll, storage]);
 
-  return { ensureKey, ensureGrant, keyId };
+  return { ensureKey, ensureGrant };
 }
 
 /** The contributions-api's answer to a landed report: the record it became and its evidence. */
@@ -198,7 +192,6 @@ const IDLE_SUBMIT_STATE: SubmitState = { status: "idle", data: undefined, error:
 
 export interface SubmitReportCallbacks {
   onSuccess?: (data: SubmitReportResult) => void;
-  onError?: (error: Error) => void;
 }
 
 export interface SubmitReportHandle {
@@ -263,7 +256,6 @@ export function useSubmitReport(): SubmitReportHandle {
           const error = err instanceof Error ? err : new Error(String(err));
           if (!mountedRef.current || requestIdRef.current !== id) return;
           setState({ status: "error", data: undefined, error });
-          callbacks?.onError?.(error);
         }
       })();
     },

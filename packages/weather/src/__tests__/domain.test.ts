@@ -8,6 +8,7 @@ import { WEATHER_SOURCE_FORMATS } from "@openconditions/model-weather";
 import { expect, test } from "vitest";
 import { WEATHER_PRODUCTS, weatherDomain } from "../domain.js";
 import { weatherFeedShape } from "../feed-schema.js";
+import { type ReadingInput, reading } from "../station.js";
 import { weatherRegistry } from "./helpers/seal.js";
 import { catalogFeed, parseContext, weatherCatalogue } from "./helpers/weather-feed.js";
 
@@ -134,4 +135,24 @@ test("a format without a payload parses to nothing", () => {
     expect(out.observations).toEqual([]);
     expect(out.offers).toEqual([]);
   }
+});
+
+test("holding a measurement to the fetch time leaves its source expiry and identity intact", () => {
+  const feed = catalogFeed("fi-digitraffic-weather");
+  const fetchedAt = "2026-10-14T23:25:19Z";
+  const input: ReadingInput = {
+    stationId: "1001",
+    point: [24, 60],
+    property: "weather.air_temperature",
+    result: { type: "quantity", value: 9.9, unit: "Cel" },
+    measuredAt: "2026-10-14T23:30:00Z",
+    aggregation: "instantaneous",
+  };
+  const withoutExpiry = reading(feed, fetchedAt, input);
+  expect(withoutExpiry.freshness).toStrictEqual({ fetchedAt });
+  const expiresAt = "2026-10-15T00:30:00Z";
+  const withExpiry = reading(feed, fetchedAt, { ...input, expiresAt });
+  expect(withExpiry.phenomenonTime).toEqual({ instant: fetchedAt });
+  expect(withExpiry.freshness).toEqual({ fetchedAt, expiresAt });
+  expect(withExpiry.id).toBe(withoutExpiry.id);
 });

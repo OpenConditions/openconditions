@@ -11,6 +11,7 @@ import {
 } from "../observation-rollup.js";
 import { writeSnapshot } from "../write-records.js";
 import { observationDraft } from "./drafts.js";
+import { nodesOf, type PlanNode } from "./explain-plan.js";
 import { historyRegistry } from "./history-registry.js";
 
 let db: Awaited<ReturnType<typeof createTestDatabase>>;
@@ -81,12 +82,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await db?.close();
 }, 30_000);
-
-interface PlanNode extends Record<string, unknown> {
-  Plans?: PlanNode[];
-}
-
-const nodesOf = (plan: PlanNode): PlanNode[] => [plan, ...(plan.Plans ?? []).flatMap(nodesOf)];
 
 /**
  * The joins with an aggregate on both sides. Estimated at one row each, such

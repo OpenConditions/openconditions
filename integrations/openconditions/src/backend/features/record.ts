@@ -56,8 +56,20 @@ const CONTRIBUTOR_ID = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
  */
 export const CROWD = "crowd";
 
+export function isRecord(value: unknown): value is Rec {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function optionalRec(value: unknown): Rec | undefined {
+  return isRecord(value) ? value : undefined;
+}
+
 export function rec(value: unknown): Rec {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Rec) : {};
+  return optionalRec(value) ?? {};
+}
+
+export function oneOf<T extends string>(set: ReadonlySet<string>, value: unknown): T | undefined {
+  return typeof value === "string" && set.has(value) ? (value as T) : undefined;
 }
 
 export function str(value: unknown): string | undefined {
@@ -221,7 +233,7 @@ export function readingCurrent(reading: LatestReading, now: number, freshMs: num
 }
 
 /** When a reading was observed, in epoch milliseconds; -Infinity when it does not say. */
-function observedAt(reading: LatestReading): number {
+export function observedAt(reading: LatestReading): number {
   const at = instantOf(reading.phenomenonTime);
   const ms = at === undefined ? Number.NaN : Date.parse(at);
   return Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY;
@@ -268,8 +280,6 @@ export function allowedReadings(
 export interface CreditSources {
   /** A source's link by source id. */
   link(sourceId: string): string | undefined;
-  /** The crowd's credit, as `/sources` states it. */
-  crowd(): Attribution | undefined;
   /** The notice a source's publisher requires to accompany any display of its data. */
   noticeOf?(sourceId: string): string | undefined;
 }
@@ -285,11 +295,8 @@ export function noticeCredits(
   });
 }
 
-/** No live data sources: no links and no crowd credit. */
-export const NO_SOURCES: CreditSources = {
-  link: () => undefined,
-  crowd: () => undefined,
-};
+/** No live source links. */
+export const NO_SOURCES: CreditSources = { link: () => undefined };
 
 /** Selected observation credits never borrow a feature's or the current source catalogue's terms. */
 export function readingCredits(
@@ -578,6 +585,37 @@ export function pointOf(location: Rec): [number, number] | undefined {
   return typeof lon === "number" && typeof lat === "number" ? [lon, lat] : undefined;
 }
 
+/**
+ * The survivor supplies the feature's identity and location, so excluding it
+ * excludes the whole point. Component owners still need every source prefix,
+ * including those excluded from display.
+ */
+export function pointFeature(
+  record: Rec,
+  kind: string,
+  latest: readonly LatestReading[],
+  excluded: (sourceId: string) => boolean,
+) {
+  if (record.kind !== kind) return null;
+  const id = itemIdOf(record);
+  const location = rec(record.location);
+  const coordinates = pointOf(location);
+  if (!id || !coordinates) return null;
+  const all = sourcesOf(record);
+  const survivor = all[0];
+  if (!survivor || excluded(survivor.id)) return null;
+  const kept = all.filter((source) => !excluded(source.id));
+  return {
+    id,
+    location,
+    coordinates,
+    all,
+    survivor,
+    kept,
+    readings: allowedReadings(latest, excluded),
+  };
+}
+
 /** A prefix a canonical component key may carry, and the source whose component it marks. */
 export interface KeyPrefix {
   prefix: string;
@@ -592,7 +630,8 @@ const FEATURE_ID = /^oc:feature:([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?):(.+)$/;
  * component already took `<sourceId>/<key>`. A member's local id counts only
  * when the record's namespace is one of the feature's sources.
  */
-export function keyPrefixesOf(record: Rec, sourceIds: readonly string[]): KeyPrefix[] {
+export function keyPrefixesOf(record: Rec, sources: readonly RecordSource[]): KeyPrefix[] {
+  const sourceIds = sources.map((source) => source.id);
   const locals = memberIdsOf(record).flatMap((memberId) => {
     const [, namespace, localId] = FEATURE_ID.exec(memberId) ?? [];
     return namespace && localId && sourceIds.includes(namespace)

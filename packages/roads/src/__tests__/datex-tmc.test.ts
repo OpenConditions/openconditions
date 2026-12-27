@@ -9,6 +9,8 @@ import type { SourceDescriptor } from "../types.js";
  * cover the path that places such records from the vendored location table.
  */
 
+beforeEach(() => __resetSkips());
+
 const SOURCE: SourceDescriptor = {
   id: "de-test-mobilithek",
   attribution: "Test",
@@ -18,24 +20,26 @@ const SOURCE: SourceDescriptor = {
 
 /**
  * The shape the German state feeds actually publish: DATEX v2, location nested
- * under `groupOfLocations` (not `locationReference`), and no coordinates.
+ * under `groupOfLocations` instead of `locationReference`.
  */
-function alertCOnly(inner: string): Buffer {
+function v2Record(recordClass: string, locationClass: string, inner: string): Buffer {
   return Buffer.from(
     `<?xml version="1.0" encoding="UTF-8"?>
 <d2LogicalModel xmlns="http://datex2.eu/schema/2/2_0">
   <payloadPublication xsi:type="SituationPublication" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
     <situation id="S1">
-      <situationRecord xsi:type="Accident" id="R1">
+      <situationRecord xsi:type="${recordClass}" id="R1">
         <situationRecordCreationTime>2026-07-31T00:00:00Z</situationRecordCreationTime>
         <validity><validityStatus>active</validityStatus></validity>
-        <groupOfLocations xsi:type="Linear">${inner}</groupOfLocations>
+        <groupOfLocations xsi:type="${locationClass}">${inner}</groupOfLocations>
       </situationRecord>
     </situation>
   </payloadPublication>
 </d2LogicalModel>`,
   );
 }
+
+const alertCOnly = (inner: string) => v2Record("Accident", "Linear", inner);
 
 /** Giengen/Herbrechtingen -> Heidenheim, a real pair from LCL 22.0. */
 const LINEAR = `<alertCLinear xsi:type="AlertCMethod4Linear">
@@ -50,8 +54,6 @@ const LINEAR = `<alertCLinear xsi:type="AlertCMethod4Linear">
 const version = (v: string) => LINEAR.replace("22.0", v);
 
 describe("DATEX records carrying only an Alert-C location", () => {
-  beforeEach(() => __resetSkips());
-
   it("places a linear location as the stretch between its coded points", () => {
     const events = parseDatexSituations(alertCOnly(LINEAR), SOURCE);
 
@@ -63,7 +65,6 @@ describe("DATEX records carrying only an Alert-C location", () => {
         [10.2144, 48.6899],
       ],
     });
-    // Nothing was lost, so nothing should be reported as lost.
     expect(drainSkipped(SOURCE.id).no_geometry ?? 0).toBe(0);
   });
 
@@ -88,20 +89,7 @@ describe("DATEX records carrying only an Alert-C location", () => {
       <alertCMethod4PrimaryPointLocation><alertCLocation><specificLocation>12271</specificLocation></alertCLocation></alertCMethod4PrimaryPointLocation>
       <alertCMethod4SecondaryPointLocation><alertCLocation><specificLocation>12270</specificLocation></alertCLocation></alertCMethod4SecondaryPointLocation>`;
 
-    const xml = Buffer.from(
-      `<?xml version="1.0" encoding="UTF-8"?>
-<d2LogicalModel xmlns="http://datex2.eu/schema/2/2_0">
-  <payloadPublication xsi:type="SituationPublication" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-    <situation id="S1">
-      <situationRecord xsi:type="Accident" id="R1">
-        <situationRecordCreationTime>2026-07-31T00:00:00Z</situationRecordCreationTime>
-        <validity><validityStatus>active</validityStatus></validity>
-        <groupOfLocations xsi:type="AlertCLinear">${inline}</groupOfLocations>
-      </situationRecord>
-    </situation>
-  </payloadPublication>
-</d2LogicalModel>`,
-    );
+    const xml = v2Record("Accident", "AlertCLinear", inline);
 
     const [event] = parseDatexSituations(xml, SOURCE);
     expect(event!.geometry).toEqual({
@@ -182,23 +170,7 @@ describe("DATEX records carrying only an Alert-C location", () => {
  * were losing all of them.
  */
 describe("DATEX records located only by a display coordinate", () => {
-  beforeEach(() => __resetSkips());
-
-  const area = (inner: string) =>
-    Buffer.from(
-      `<?xml version="1.0" encoding="UTF-8"?>
-<d2LogicalModel xmlns="http://datex2.eu/schema/2/2_0">
-  <payloadPublication xsi:type="SituationPublication" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-    <situation id="S1">
-      <situationRecord xsi:type="Accident" id="R1">
-        <situationRecordCreationTime>2026-07-31T00:00:00Z</situationRecordCreationTime>
-        <validity><validityStatus>active</validityStatus></validity>
-        <groupOfLocations xsi:type="Area">${inner}</groupOfLocations>
-      </situationRecord>
-    </situation>
-  </payloadPublication>
-</d2LogicalModel>`,
-    );
+  const area = (inner: string) => v2Record("Accident", "Area", inner);
 
   const DISPLAY = `<locationForDisplay><latitude>50.1109</latitude><longitude>8.6821</longitude></locationForDisplay>`;
 
@@ -252,23 +224,8 @@ describe("DATEX records located only by a display coordinate", () => {
  * endpoints resolved to nothing and was dropped.
  */
 describe("DATEX linearByCoordinates endpoints", () => {
-  beforeEach(() => __resetSkips());
-
   const linear = (inner: string) =>
-    Buffer.from(
-      `<?xml version="1.0" encoding="UTF-8"?>
-<d2LogicalModel xmlns="http://datex2.eu/schema/2/2_0">
-  <payloadPublication xsi:type="SituationPublication" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-    <situation id="S1">
-      <situationRecord xsi:type="Accident" id="R1">
-        <situationRecordCreationTime>2026-07-31T00:00:00Z</situationRecordCreationTime>
-        <validity><validityStatus>active</validityStatus></validity>
-        <groupOfLocations xsi:type="Linear"><linearByCoordinates>${inner}</linearByCoordinates></groupOfLocations>
-      </situationRecord>
-    </situation>
-  </payloadPublication>
-</d2LogicalModel>`,
-    );
+    v2Record("Accident", "Linear", `<linearByCoordinates>${inner}</linearByCoordinates>`);
 
   const START_END = `
     <start><latitude>48.6206291</latitude><longitude>10.2168311</longitude></start>
@@ -329,24 +286,13 @@ describe("DATEX linearByCoordinates endpoints", () => {
  * as if they were degrees, putting 62 records nowhere at all.
  */
 describe("DATEX feeds publishing an undeclared projected grid", () => {
-  beforeEach(() => __resetSkips());
-
   const utm33 = (posList: string) =>
-    Buffer.from(
-      `<?xml version="1.0" encoding="UTF-8"?>
-<d2LogicalModel xmlns="http://datex2.eu/schema/2/2_0">
-  <payloadPublication xsi:type="SituationPublication" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-    <situation id="S1">
-      <situationRecord xsi:type="MaintenanceWorks" id="R1">
-        <situationRecordCreationTime>2026-07-31T00:00:00Z</situationRecordCreationTime>
-        <validity><validityStatus>active</validityStatus></validity>
-        <groupOfLocations xsi:type="Linear"><linearExtension><linearExtended>
+    v2Record(
+      "MaintenanceWorks",
+      "Linear",
+      `<linearExtension><linearExtended>
           <gmlLineString><posList>${posList}</posList></gmlLineString>
-        </linearExtended></linearExtension></groupOfLocations>
-      </situationRecord>
-    </situation>
-  </payloadPublication>
-</d2LogicalModel>`,
+        </linearExtended></linearExtension>`,
     );
 
   const POS = "33342865.72 6020207.51 33342859.99 6020464.00";
@@ -378,23 +324,8 @@ describe("DATEX feeds publishing an undeclared projected grid", () => {
  * keyed on element names could find it. All 298 records a poll were dropped.
  */
 describe("DATEX geometry under an unnamed element", () => {
-  beforeEach(() => __resetSkips());
-
   const wrapped = (inner: string) =>
-    Buffer.from(
-      `<?xml version="1.0" encoding="UTF-8"?>
-<d2LogicalModel xmlns="http://datex2.eu/schema/2/2_0">
-  <payloadPublication xsi:type="SituationPublication" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-    <situation id="S1">
-      <situationRecord xsi:type="MaintenanceWorks" id="R1">
-        <situationRecordCreationTime>2026-07-31T00:00:00Z</situationRecordCreationTime>
-        <validity><validityStatus>active</validityStatus></validity>
-        <groupOfLocations xsi:type="Linear"><linearExtension>${inner}</linearExtension></groupOfLocations>
-      </situationRecord>
-    </situation>
-  </payloadPublication>
-</d2LogicalModel>`,
-    );
+    v2Record("MaintenanceWorks", "Linear", `<linearExtension>${inner}</linearExtension>`);
 
   it("reads a coordinate list whatever element wraps it", () => {
     const events = parseDatexSituations(

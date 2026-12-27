@@ -210,7 +210,6 @@ describe("MINETUR", () => {
   });
 
   test("a Margen the ministry does not define is counted", () => {
-    __resetSkips();
     parse(patched("15959", { Margen: "X" }));
     // 15083's Monday-only Horario is the other value not read.
     expect(drainSkipped(FEED)).toEqual({ unknown_value: 2, no_geometry: 1 });
@@ -257,7 +256,6 @@ describe("MINETUR", () => {
   });
 
   test("a share that is no percentage is counted and not read", () => {
-    __resetSkips();
     const { features } = parse(
       patched("15959", { "Precio Biodiesel": "1,749", "% Éster metílico": "siete" }),
     );

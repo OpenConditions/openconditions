@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { isInEffectAt, nextScheduleTransition, scheduleStateAt } from "../schedule/in-effect.js";
+import {
+  isInEffectAt,
+  nextScheduleTransition,
+  parseHhMm,
+  scheduleStateAt,
+} from "../schedule/in-effect.js";
 import { zonedWallClockToInstant } from "../schedule/wall-clock.js";
 
 const BERLIN = "Europe/Berlin";
@@ -12,6 +17,21 @@ const ONE_OFF = {
   duration: "P2DT9H",
   scheduleTimezone: BERLIN,
 };
+
+describe("local clock prefixes", () => {
+  it.each([
+    ["8:05:00+02:00", 485],
+    ["23:59", 1439],
+    ["24:00", 1440],
+    ["24:01", null],
+    ["25:00", null],
+    ["10:60", null],
+    ["sunset", null],
+    [undefined, null],
+  ] as const)("reads %s in minutes with bounded hours and minutes", (clock, expected) => {
+    expect(parseHhMm(clock)).toBe(expected);
+  });
+});
 
 describe("a one-off window longer than a day", () => {
   it("is in effect throughout, and not after it ends", () => {

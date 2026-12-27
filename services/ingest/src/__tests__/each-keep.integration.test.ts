@@ -4,7 +4,6 @@ import {
   emptyParseOutput,
   type FeedDefinition,
   type IngestDomain,
-  type LookupFn,
   toCatalogFeed,
 } from "@openconditions/ingest-framework";
 import {
@@ -17,8 +16,9 @@ import { productionModules } from "@openconditions/model-registry";
 import { ensureObservationPartitions, retentionClasses } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createRoleState } from "../pipeline/run.js";
+import { itemStation, liveItemIds, tickFor } from "./helpers/fuel-poll.js";
 import { clearPriceReceipts } from "./helpers/price-receipts.js";
 
 const FORMAT = "station-items";
@@ -32,33 +32,7 @@ function parseStations(feed: CatalogFeed, payloads: Readonly<Record<string, read
   parsed.push(feed.id);
   const out = emptyParseOutput();
   for (const buffer of payloads[STATION_ROLE[feed.id] ?? "detail"] ?? []) {
-    const s = JSON.parse(buffer.toString("utf8")) as { id: string; lon: number; lat: number };
-    out.features.push({
-      id: `oc:feature:${feed.id}:${s.id}`,
-      class: "feature",
-      kind: "fuel_station",
-      temporality: "static",
-      lifecycle: "operational",
-      name: [{ lang: "de", text: `Station ${s.id}` }],
-      location: {
-        geometry: { type: "Point", coordinates: [s.lon, s.lat] },
-        extent: "point",
-        geometryOrigin: "source",
-        fuzziness: "exact",
-      },
-      provenance: {
-        origin: "feed",
-        sourceId: feed.id,
-        sourceFormat: FORMAT,
-        accessMode: "bulk",
-        recordId: s.id,
-        attribution: { provider: "payload claim", license: "payload claim" },
-        privacy: { class: "authoritative" },
-      },
-      freshness: { fetchedAt: "2026-10-08T10:00:00Z" },
-      access: { audience: "public" },
-      details: { kind: "fuel_station", v: 1, productsComplete: true },
-    });
+    out.features.push(itemStation(buffer, feed.id, FORMAT, "2026-10-08T10:00:00Z"));
   }
   if (WITH_READINGS.has(feed.id))
     for (const feature of out.features) {
@@ -107,15 +81,8 @@ const testDomain: IngestDomain = defineIngestDomain({
 });
 
 vi.mock("../domains.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../domains.js")>();
-  const isTest = (feed: { domain: string }) => feed.domain === "fuel";
-  return {
-    ...original,
-    domainOf: (feed: Parameters<typeof original.domainOf>[0]) =>
-      isTest(feed) ? testDomain : original.domainOf(feed),
-    formatOf: (feed: Parameters<typeof original.formatOf>[0]) =>
-      isTest(feed) ? testDomain.formats[feed.format]! : original.formatOf(feed),
-  };
+  const { withFuelDomain } = await import("./helpers/fuel-domain.js");
+  return withFuelDomain(await importOriginal<typeof import("../domains.js")>(), () => testDomain);
 });
 
 const registry: Registry = buildRegistry([
@@ -125,8 +92,6 @@ const registry: Registry = buildRegistry([
     entries: [extendVocabulary({ vocabulary: "source_format", values: [FORMAT] })],
   },
 ]);
-
-const fakeLookup: LookupFn = async () => [{ address: "93.184.216.34", family: 4 }];
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -152,7 +117,6 @@ function harness(
   operator: string,
   endpoints: FeedDefinition["endpoints"],
   serve: (url: string) => Response,
-  over: Partial<FeedDefinition> = {},
   stationRole = "detail",
   withReadings = false,
 ) {
@@ -168,7 +132,6 @@ function harness(
     license: "CC0-1.0",
     attribution: "Test stations",
     privacyUrl: "https://example.test/privacy",
-    ...over,
   };
   const feed = toCatalogFeed(definition, {
     domain: "fuel",
@@ -185,21 +148,8 @@ function harness(
     requested.push(href);
     return serve(href);
   }) as typeof globalThis.fetch;
-  const tick = (offsetMs: number) =>
-    runSource(feed, {
-      sql,
-      fetch,
-      now: () => at(offsetMs),
-      lookup: fakeLookup,
-      model: { registry, instanceId: "test.local" },
-      roles,
-    });
-  const liveFeatures = async () =>
-    (
-      await sql<{ id: string }[]>`
-        SELECT id FROM conditions.feature
-         WHERE source_id = ${feed.id} AND tombstoned_at IS NULL ORDER BY id`
-    ).map((r) => r.id.slice(r.id.lastIndexOf(":") + 1));
+  const tick = tickFor(feed, { sql, fetch, roles, registry, at });
+  const liveFeatures = () => liveItemIds(sql, feed.id);
   return { feed, roles, requested, tick, liveFeatures };
 }
 
@@ -297,6 +247,10 @@ describe("each keep and held payload age", () => {
   }, 60_000);
 
   describe("a walk whose office listing fails", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
     const root = "https://dd.example.test/20261008/alerts/";
     const LINKS = [
       'href="([A-Z]{4}/)"',
@@ -330,7 +284,6 @@ describe("each keep and held payload age", () => {
           const file = /\/([a-z])\.cap$/.exec(url)?.[1];
           return file ? station(file) : new Response("not found", { status: 404 });
         },
-        {},
         "detail",
         withReadings,
       );
@@ -343,19 +296,15 @@ describe("each keep and held payload age", () => {
       expect(await before.liveFeatures()).toEqual(["a", "b"]);
 
       // A restarted process holds nothing, and one office listing fails.
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      try {
-        down.add(`${root}CWUL/`);
-        const after = offices("walk-cold", down);
-        const result = await after.tick(120_000);
-        expect(result.outcome).toBe("partial");
-        expect(result.error).toMatch(/partial snapshot: 1\/\d+ partitions failed/);
-        expect(await after.liveFeatures()).toEqual(["a", "b"]);
-        // What answered is kept for the next poll all the same.
-        expect(after.roles.items["detail"]?.has(`${root}CWTO/09/a.cap`)).toBe(true);
-      } finally {
-        warn.mockRestore();
-      }
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      down.add(`${root}CWUL/`);
+      const after = offices("walk-cold", down);
+      const result = await after.tick(120_000);
+      expect(result.outcome).toBe("partial");
+      expect(result.error).toMatch(/partial snapshot: 1\/\d+ partitions failed/);
+      expect(await after.liveFeatures()).toEqual(["a", "b"]);
+      // What answered is kept for the next poll all the same.
+      expect(after.roles.items["detail"]?.has(`${root}CWTO/09/a.cap`)).toBe(true);
     }, 60_000);
 
     it("with a kept copy, the copy stands in and the poll publishes", async () => {
@@ -364,19 +313,15 @@ describe("each keep and held payload age", () => {
       expect((await h.tick(0)).error).toBeUndefined();
       const expectLegacy = await clearPriceReceipts(sql, h.feed.id);
 
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      try {
-        down.add(`${root}CWUL/`);
-        h.requested.length = 0;
-        const result = await h.tick(120_000);
-        expect(result.error).toBeUndefined();
-        expect(result.outcome).not.toBe("partial");
-        expect(h.requested).toContain(`${root}CWUL/`);
-        expect(await h.liveFeatures()).toEqual(["a", "b"]);
-        await expectLegacy();
-      } finally {
-        warn.mockRestore();
-      }
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      down.add(`${root}CWUL/`);
+      h.requested.length = 0;
+      const result = await h.tick(120_000);
+      expect(result.error).toBeUndefined();
+      expect(result.outcome).not.toBe("partial");
+      expect(h.requested).toContain(`${root}CWUL/`);
+      expect(await h.liveFeatures()).toEqual(["a", "b"]);
+      await expectLegacy();
     }, 60_000);
   });
 
@@ -396,7 +341,6 @@ describe("each keep and held payload age", () => {
         url.endsWith("/sites.json")
           ? new Response(JSON.stringify({ stations: ids.map((id) => ({ id })) }))
           : station(url.slice(url.lastIndexOf("/") + 1)),
-      {},
       "detail",
       true,
     );
@@ -460,7 +404,6 @@ describe("each keep and held payload age", () => {
           if (answer.extraFails) return new Response("upstream error", { status: 503 });
           return new Response("{}");
         },
-        {},
         "main",
       );
       return { ...h, answer };

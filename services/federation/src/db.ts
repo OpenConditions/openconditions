@@ -1,3 +1,4 @@
+import { parsePoolMax } from "@openconditions/core/server";
 import type postgres from "postgres";
 
 /**
@@ -9,15 +10,6 @@ export const FEDERATION_POOL_DEFAULTS = {
   api: 2,
   lock: 1,
 } as const;
-
-function parsePoolMax(env: NodeJS.ProcessEnv, key: string, fallback: number): number {
-  const raw = env[key]?.trim();
-  if (!raw) return fallback;
-  if (!/^[1-9]\d*$/.test(raw) || Number(raw) >= 2 ** 32) {
-    throw new Error(`${key}: "${env[key]}" must be a positive integer`);
-  }
-  return Number(raw);
-}
 
 /**
  * Options for the federation service's main request and cron pool.

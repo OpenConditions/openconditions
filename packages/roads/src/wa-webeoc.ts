@@ -1,5 +1,6 @@
 import { recordSkipped } from "@openconditions/ingest-framework";
 import { boundRestrictionIssue, registeredClassification } from "@openconditions/model-roads";
+import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent } from "./model.js";
 import { coarseOf } from "./situation/classes.js";
 import { usableGeometry } from "./situation/location.js";
@@ -176,10 +177,7 @@ export function parseWaWebeocSnapshot(
           }
         : {}),
       sourceRaw: p,
-      origin: {
-        kind: "feed",
-        attribution: { provider: src.attribution, license: src.license, url: src.licenseUrl },
-      },
+      origin: feedOrigin(src),
       dataUpdatedAt: now,
       fetchedAt: now,
       isStale: false,

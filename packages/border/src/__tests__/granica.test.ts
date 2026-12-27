@@ -1,28 +1,7 @@
 import { expect, it } from "vitest";
 import { borderDomain } from "../domain.js";
-import { fixture, parseContext } from "./helpers/border-feed.js";
-
-it("registers the pure HTML transport and publishes six source-dated queues", () => {
-  const format = borderDomain.formats["granica-html"];
-  expect(format).toBeDefined();
-  const out = format!.parse(
-    {
-      id: "pl-granica-waits",
-      format: "granica-html",
-      attribution:
-        "Ministerstwo Finansów / Krajowa Administracja Skarbowa; granica.gov.pl; converted to OpenConditions.",
-      license: "CC-BY-4.0",
-    } as never,
-    { main: [fixture("granica-2026-11-08.html.txt")] },
-    parseContext("2026-11-08T07:22:57Z"),
-  );
-  expect(out.features).toHaveLength(3);
-  expect(out.observations).toHaveLength(6);
-  expect(out.observations.map((o) => o["property"])).toEqual(Array(6).fill("border.wait"));
-});
-
 import { granicaInstant } from "../formats/granica.js";
-import { catalogFeed } from "./helpers/border-feed.js";
+import { catalogFeed, fixture, parseContext } from "./helpers/border-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const html = () => fixture("granica-2026-11-08.html.txt").toString("utf8");
@@ -33,8 +12,12 @@ const read = (body = html(), fetchedAt = "2026-11-08T07:22:57Z") =>
     parseContext(fetchedAt),
   );
 
-it("seals canonical DMC eligibility, source credit and CC0 geometry provenance", () => {
+it("publishes six source-dated waits with DMC eligibility, source credit and CC0 geometry provenance", () => {
+  expect(borderDomain.formats["granica-html"]).toBeDefined();
   const out = read();
+  expect(out.features).toHaveLength(3);
+  expect(out.observations).toHaveLength(6);
+  expect(out.observations.map((o) => o["property"])).toEqual(Array(6).fill("border.wait"));
   expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
   expect(out.features[0]).toMatchObject({
     id: "oc:feature:pl-granica-waits:401030",

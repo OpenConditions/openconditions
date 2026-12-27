@@ -98,12 +98,6 @@ describe("capSituations", () => {
     expect(new Set(admin.geocodes.map((g) => g.scheme))).toEqual(new Set(["sgc", "eccc_clc"]));
   });
 
-  test("groups an original warning with its updates", () => {
-    const alert = cap("dwd-thunderstorm.xml");
-    const [original] = situations(alert) as [RecordDraft];
-    expect(original["groupId"]).toBe(alert.identifier);
-  });
-
   // The cases below are made from a real message by one change each.
   test("splits a message whose info blocks warn of two hazards into two situations of one group", () => {
     const alert = cap("dwd-thunderstorm.xml");

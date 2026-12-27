@@ -1,37 +1,16 @@
-import { spawnSync } from "node:child_process";
-import {
-  __resetSkips,
-  drainSkipped,
-  type ParseOutput,
-  type RecordDraft,
-} from "@openconditions/ingest-framework";
+import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
+import { expectBoundedParse } from "./helpers/bounded-dist.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { chargingParser } from "./helpers/charging-parser.js";
+import { components, siteFor } from "./helpers/components.js";
 
 const FETCHED = "2026-10-06T04:10:00Z";
 
-function parse(body: Buffer = fixture("evroam.geojson")): ParseOutput {
-  const out = chargingDomain.formats["evroam"]!.parse(
-    catalogFeed("nz-nzta-charging"),
-    { main: [body] },
-    parseContext(FETCHED, 86400),
-  );
-  expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
-  return out;
-}
+const parsePayloads = chargingParser("evroam", "nz-nzta-charging", FETCHED, 86400);
+const parse = (body: Buffer = fixture("evroam.geojson")) => parsePayloads({ main: [body] });
 
-type Component = {
-  key: string;
-  parentKey?: string;
-  kind: string;
-  lifecycle?: string;
-  details: Record<string, unknown>;
-};
-const components = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) as Component[];
-const site = (out: ParseOutput, id: string) =>
-  out.features.find((f) => f["id"] === `oc:feature:nz-nzta-charging:${id}`);
+const site = siteFor("nz-nzta-charging");
 
 describe("evroam", () => {
   test("EVRoam: a tethered CCS group of two is one EVSE of quantity 2 with a cable connector", () => {
@@ -89,7 +68,6 @@ describe("evroam", () => {
       },
       openingHours: { osm: "24/7", twentyFourSeven: true },
     });
-    expect(out.observations).toEqual([]);
   });
 
   test("EVRoam: sockets and tethered plugs, a single point without a count, and free charging", () => {
@@ -231,13 +209,8 @@ describe("evroam", () => {
       ctx: parseContext(FETCHED, 86400),
       doc,
     });
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--max-old-space-size=96",
-        "--input-type=module",
-        "-e",
-        `
+    expectBoundedParse(
+      `
         import assert from "node:assert/strict";
         const { parseEvroam } = await import(process.argv[1]);
         const { feed, ctx, doc } = JSON.parse(process.argv[2]);
@@ -255,14 +228,7 @@ describe("evroam", () => {
         assert.equal(out.features[0].components?.length ?? 0, 0);
         console.log("decoded");
       `,
-        new URL("../../dist/index.js", import.meta.url).href,
-        data,
-      ],
-      { encoding: "utf8", timeout: 2000, maxBuffer: 4096 },
+      data,
     );
-    expect(result.stdout).toContain("control passed");
-    expect(result.error).toBeUndefined();
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout.trim()).toBe("control passed\ndecoded");
   });
 });

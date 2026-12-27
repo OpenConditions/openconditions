@@ -9,6 +9,7 @@ import {
 } from "@openconditions/model-roads";
 import { digitrafficRestrictionDetails } from "./digitraffic-restrictions.js";
 import { normalizeDtToken } from "./digitraffic-token.js";
+import { feedOrigin } from "./feed-origin.js";
 import type { Restriction, RoadEvent, RoadEventType, RoadRef } from "./model.js";
 import { coarseOf, coarseType } from "./situation/classes.js";
 import { usableGeometry } from "./situation/location.js";
@@ -93,17 +94,10 @@ interface DtRestriction {
   };
 }
 
-interface DtWorkingHour {
-  weekday?: unknown;
-  startTime?: unknown;
-  endTime?: unknown;
-}
-
 interface DtRoadWorkPhase {
   severity?: unknown;
   workTypes?: DtWorkType[];
   restrictions?: DtRestriction[];
-  workingHours?: DtWorkingHour[];
   comment?: unknown;
 }
 
@@ -323,6 +317,11 @@ interface DtAdminPoint {
   province?: unknown;
 }
 
+function addText(texts: Set<string>, value: unknown): void {
+  const text = coerceString(value);
+  if (text !== null) texts.add(text);
+}
+
 /** Distinct administrative areas (municipality/province + areaLocation names). */
 function regionsFromAnnouncement(ann: DigitrafficAnnouncement | null): string[] | undefined {
   const locationDetails = ann?.["locationDetails"] as
@@ -334,42 +333,24 @@ function regionsFromAnnouncement(ann: DigitrafficAnnouncement | null): string[] 
         areaLocation?: { areas?: { name?: unknown }[] };
       }
     | undefined;
-  const seen = new Set<string>();
-  const out: string[] = [];
-  const add = (v: unknown) => {
-    const s = coerceString(v);
-    if (s && !seen.has(s)) {
-      seen.add(s);
-      out.push(s);
-    }
-  };
+  const regions = new Set<string>();
   const ral = locationDetails?.roadAddressLocation;
-  add(ral?.primaryPoint?.municipality);
-  add(ral?.primaryPoint?.province);
-  add(ral?.secondaryPoint?.municipality);
-  add(ral?.secondaryPoint?.province);
+  addText(regions, ral?.primaryPoint?.municipality);
+  addText(regions, ral?.primaryPoint?.province);
+  addText(regions, ral?.secondaryPoint?.municipality);
+  addText(regions, ral?.secondaryPoint?.province);
   for (const area of locationDetails?.areaLocation?.areas ?? []) {
-    add(area?.name);
+    addText(regions, area?.name);
   }
-  return out.length > 0 ? out : undefined;
+  return regions.size > 0 ? [...regions] : undefined;
 }
 
 /** Announcement comment plus any substantive road-work-phase comments. */
 function descriptionFromAnnouncement(ann: DigitrafficAnnouncement | null): string | undefined {
-  const seen = new Set<string>();
-  const parts: string[] = [];
-  const add = (v: unknown) => {
-    const s = coerceString(v);
-    if (s && !seen.has(s)) {
-      seen.add(s);
-      parts.push(s);
-    }
-  };
-  add(ann?.["comment"]);
-  for (const p of roadWorkPhases(ann)) {
-    add(p.comment);
-  }
-  if (parts.length > 0) return parts.join("\n");
+  const parts = new Set<string>();
+  addText(parts, ann?.["comment"]);
+  for (const p of roadWorkPhases(ann)) addText(parts, p.comment);
+  if (parts.size > 0) return [...parts].join("\n");
   return locationDescription(ann);
 }
 
@@ -493,23 +474,12 @@ function buildDigitrafficEvent(
 
   const restrictions = restrictionsFromPhases(ann) ?? restrictionsFromFeatures(ann);
   const speedLimitKph = speedLimitFromPhases(ann) ?? speedLimitFromFeatures(ann);
-  const terminal = terminalStatusOf(props, ann);
   // A record reaching here was not ended, so an early-closing value it states
   // is one the vocabulary does not hold.
-  if (
-    terminal === undefined &&
-    [props["earlyClosing"], ann?.["earlyClosing"]].some((v) => coerceString(v) !== null)
-  ) {
+  if ([props["earlyClosing"], ann?.["earlyClosing"]].some((v) => coerceString(v) !== null)) {
     recordSkipped(src.id, "unknown_value");
   }
   const restrictionDetails = digitrafficRestrictionDetails(props as Record<string, unknown>, src);
-
-  const dataUpdatedAt =
-    coerceString(props.versionTime) ??
-    coerceString(props.dataUpdatedTime) ??
-    coerceString(props.releaseTime) ??
-    publicationTime ??
-    fetchedAt;
 
   const recordTime =
     coerceString(props.versionTime) ??
@@ -534,9 +504,7 @@ function buildDigitrafficEvent(
     isPlanned,
     severity,
     severitySource: phaseSeverity ? "declared" : "derived",
-    // An explicitly closed record is inactive, not merely absent; a cancelled
-    // one keeps its own status. No cancellation timestamp is invented.
-    status: terminal === "canceled" ? "cancelled" : terminal === "closed" ? "inactive" : "active",
+    status: "active",
     geometry,
     direction: directionFromAnnouncement(ann),
     roads: roadsFromAnnouncement(ann),
@@ -561,15 +529,8 @@ function buildDigitrafficEvent(
         ? { observationTimestampBasis: { sourcePath: "$.dataUpdatedTime", value: publicationTime } }
         : {}),
     },
-    origin: {
-      kind: "feed",
-      attribution: {
-        provider: src.attribution,
-        license: src.license,
-        url: src.licenseUrl,
-      },
-    },
-    dataUpdatedAt,
+    origin: feedOrigin(src),
+    dataUpdatedAt: recordTime ?? publicationTime ?? fetchedAt,
     fetchedAt,
     isStale: false,
   };

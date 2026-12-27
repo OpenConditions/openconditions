@@ -1,3 +1,5 @@
+import type { CatalogFeed } from "./catalog/types.js";
+
 /** ISO 3166-1 alpha-3 codes, each followed by its alpha-2 code. */
 const PAIRS =
   "ABWAW AFGAF AGOAO AIAAI ALAAX ALBAL ANDAD AREAE ARGAR ARMAM ASMAS ATAAQ ATFTF ATGAG AUSAU " +
@@ -33,4 +35,10 @@ export function countryAlpha2(code: string | undefined): string | undefined {
   if (c === undefined) return undefined;
   if (/^[A-Z]{2}$/.test(c)) return c;
   return ALPHA2_OF.get(c);
+}
+
+export function countryOf(feed: Pick<CatalogFeed, "region">): string | undefined {
+  return /^[a-z]{2}$/.test(feed.region) && feed.region !== "eu"
+    ? feed.region.toUpperCase()
+    : undefined;
 }

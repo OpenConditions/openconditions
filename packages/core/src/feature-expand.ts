@@ -1,5 +1,4 @@
 import {
-  type Attribution,
   FUSED_SOURCE_IDS,
   isFusedSourceId,
   type MergedSource,
@@ -21,14 +20,12 @@ import { withPolledValidity } from "./validity.js";
 type Rec = Record<string, unknown>;
 
 /** Captured credit only: no reporter, raw payload, origin chain or private evidence. */
-type ReadingAttribution = PublicAttribution;
-
 export interface ReadingProvenance {
   sourceId: string;
-  attribution: ReadingAttribution;
+  attribution: PublicAttribution;
   upstream?: MergedSource["upstream"];
   mergedSources?: (Omit<MergedSource, "link" | "attribution"> & {
-    attribution: ReadingAttribution;
+    attribution: PublicAttribution;
   })[];
 }
 
@@ -157,10 +154,8 @@ function readingComponentKey(
  * reading is served. A crowd reading of a canonical feature shows through
  * its fused reading, as `listLatestObservations` serves it. A polled feed's
  * reading of a change-only property, and a fusion of such readings, carries
- * the validity its sources' polling gives it (`withPolledValidity`). Two
- * statements for a page, whatever its size; one where every canonical
- * feature carries its components; one more where a reading takes its
- * validity from its sources' polling.
+ * the validity its sources' polling gives it (`withPolledValidity`).
+ * An empty page needs no queries. Otherwise one query reads the page, one may fetch missing canonical components and up to two look up local and federated polling times, regardless of page size.
  */
 export async function latestOfFeatures(
   db: QueryRunner,
@@ -274,16 +269,11 @@ export async function latestOfFeatures(
   return out;
 }
 
-/** Only fields that describe the public credit, never internal permission evidence. */
-function readingAttribution(captured: Attribution): ReadingAttribution {
-  return publicAttributionOf(captured);
-}
-
 /** Public credit projection shared by expanded readings and historical aggregates. */
 export function readingProvenanceOf(captured: ReadingProvenance): ReadingProvenance {
   return structuredClone({
     sourceId: captured.sourceId,
-    attribution: readingAttribution(captured.attribution),
+    attribution: publicAttributionOf(captured.attribution),
     ...(captured.upstream === undefined ? {} : { upstream: captured.upstream }),
     ...(captured.mergedSources === undefined
       ? {}
@@ -291,7 +281,7 @@ export function readingProvenanceOf(captured: ReadingProvenance): ReadingProvena
           mergedSources: captured.mergedSources.map((m) => ({
             source: m.source,
             recordId: m.recordId,
-            attribution: readingAttribution(m.attribution),
+            attribution: publicAttributionOf(m.attribution),
             ...(m.upstream === undefined ? {} : { upstream: m.upstream }),
           })),
         }),

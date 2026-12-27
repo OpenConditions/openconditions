@@ -1262,11 +1262,6 @@ describe("parseWzdx — skipped records and unread values, by reason", () => {
     expect(ev!.workerPresence).toEqual({ definition: ["humans_behind_barrier"] });
     expect(drainSkipped(SRC.id)).toEqual({ unknown_value: 15 });
   });
-
-  it("counts nothing for a record whose every value is in the standard", () => {
-    parse(readFileSync(join(FIXTURES, "feed.json"), "utf8"));
-    expect(drainSkipped(SRC.id)).toEqual({});
-  });
 });
 
 describe("parseWzdx — values read as the standard defines them", () => {

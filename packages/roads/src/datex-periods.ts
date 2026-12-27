@@ -4,6 +4,7 @@ import {
   type Schedule,
   zonedWallClockToInstant,
 } from "@openconditions/model";
+import { isoDuration } from "./iso-duration.js";
 import type { LocalSchedule } from "./schedule.js";
 
 /**
@@ -24,19 +25,6 @@ const DAY_MS = 86_400_000;
 /** A local date `n` days after `date`. */
 function addDays(date: string, n: number): string {
   return new Date(Date.parse(`${date}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
-}
-
-/** An ISO 8601 duration of days, hours, minutes and seconds. */
-function isoDuration(ms: number): string {
-  const total = Math.round(ms / 1000);
-  const [d, h, m, s] = [
-    Math.floor(total / 86_400),
-    Math.floor((total % 86_400) / 3_600),
-    Math.floor((total % 3_600) / 60),
-    total % 60,
-  ];
-  const time = `${h ? `${h}H` : ""}${m ? `${m}M` : ""}${s ? `${s}S` : ""}`;
-  return `P${d ? `${d}D` : ""}${time ? `T${time}` : ""}`;
 }
 
 /** A DATEX date-time as epoch milliseconds; one without a zone designator is local. */

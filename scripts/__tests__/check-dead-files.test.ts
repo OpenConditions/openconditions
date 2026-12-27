@@ -1,22 +1,15 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   checkDeadFiles,
   collectModuleSpecifiers,
   resolveRelativeSource,
 } from "../check-dead-files.ts";
-
-const dirs: string[] = [];
-
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
+import { testDirectory } from "./test-directory.js";
 
 function createTempRepo(): string {
-  const root = mkdtempSync(join(tmpdir(), "oc-dead-files-"));
-  dirs.push(root);
+  const root = testDirectory("oc-dead-files-");
   writeFileSync(
     join(root, "package.json"),
     JSON.stringify({ name: "fixture-repo", private: true }),
@@ -29,6 +22,16 @@ function writeFixtureFile(root: string, relPath: string, content: string): strin
   mkdirSync(dirname(abs), { recursive: true });
   writeFileSync(abs, content);
   return abs;
+}
+
+function demoRepo(): string {
+  const root = createTempRepo();
+  writeFixtureFile(
+    root,
+    "packages/demo/package.json",
+    JSON.stringify({ name: "@demo/pkg", exports: { ".": "./dist/index.js" } }),
+  );
+  return root;
 }
 
 describe("check-dead-files", () => {
@@ -109,15 +112,7 @@ describe("check-dead-files", () => {
   });
 
   it("detects unreferenced orphan files and test-only files never imported by production code", () => {
-    const root = createTempRepo();
-    writeFixtureFile(
-      root,
-      "packages/demo/package.json",
-      JSON.stringify({
-        name: "@demo/pkg",
-        exports: { ".": "./dist/index.js" },
-      }),
-    );
+    const root = demoRepo();
     writeFixtureFile(root, "packages/demo/src/index.ts", "export const ok = true;\n");
     writeFixtureFile(root, "packages/demo/src/unused.ts", "export const dead = 1;\n");
     writeFixtureFile(
@@ -280,15 +275,7 @@ describe("check-dead-files", () => {
   });
 
   it("resolves local const string bindings in dynamic import() and require()", () => {
-    const root = createTempRepo();
-    writeFixtureFile(
-      root,
-      "packages/demo/package.json",
-      JSON.stringify({
-        name: "@demo/pkg",
-        exports: { ".": "./dist/index.js" },
-      }),
-    );
+    const root = demoRepo();
     writeFixtureFile(
       root,
       "packages/demo/src/index.ts",
@@ -335,15 +322,7 @@ describe("check-dead-files", () => {
   });
 
   it("follows renamed createRequire imports with const string bindings", () => {
-    const root = createTempRepo();
-    writeFixtureFile(
-      root,
-      "packages/demo/package.json",
-      JSON.stringify({
-        name: "@demo/pkg",
-        exports: { ".": "./dist/index.js" },
-      }),
-    );
+    const root = demoRepo();
     writeFixtureFile(
       root,
       "packages/demo/src/index.ts",

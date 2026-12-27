@@ -11,6 +11,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { extendLoaderScope, isRequireFnExpr, type LoaderScope } from "./lib/module-loaders.ts";
+import { resolveStringExpression } from "./lib/typescript-ast.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -82,8 +84,6 @@ function isExcludedSourceFile(relFromSrc: string): boolean {
   const fileName = parts.at(-1) ?? "";
   if (
     fileName.endsWith(".d.ts") ||
-    fileName.endsWith(".d.mts") ||
-    fileName.endsWith(".d.cts") ||
     fileName.endsWith(".test.ts") ||
     fileName.endsWith(".test.tsx") ||
     fileName.endsWith(".spec.ts") ||
@@ -192,275 +192,6 @@ function isImportMetaUrl(node: ts.Expression): boolean {
   );
 }
 
-const MODULE_BUILTINS = new Set(["module", "node:module"]);
-
-type LoaderBindingKind = "shadowed" | "module-namespace" | "create-require-fn" | "require-fn";
-
-interface SpecifierScope {
-  constStrings: ReadonlyMap<string, string>;
-  loaders: ReadonlyMap<string, LoaderBindingKind>;
-}
-
-function bindingElementPropertyKey(el: ts.BindingElement): string | undefined {
-  if (el.propertyName === undefined) {
-    return ts.isIdentifier(el.name) ? el.name.text : undefined;
-  }
-  if (ts.isIdentifier(el.propertyName) || ts.isStringLiteralLike(el.propertyName)) {
-    return el.propertyName.text;
-  }
-  if (ts.isComputedPropertyName(el.propertyName)) {
-    const inner = unwrapExpression(el.propertyName.expression);
-    if (ts.isStringLiteralLike(inner)) return inner.text;
-  }
-  return undefined;
-}
-
-function unwrapExpression(expr: ts.Expression): ts.Expression {
-  let current = expr;
-  for (;;) {
-    if (
-      ts.isParenthesizedExpression(current) ||
-      ts.isAsExpression(current) ||
-      ts.isTypeAssertionExpression(current) ||
-      ts.isSatisfiesExpression(current) ||
-      ts.isNonNullExpression(current)
-    ) {
-      current = current.expression;
-      continue;
-    }
-    return current;
-  }
-}
-
-function resolveStringExpression(
-  node: ts.Node | undefined,
-  constStrings: ReadonlyMap<string, string>,
-): string | undefined {
-  if (node === undefined || !ts.isExpression(node)) return undefined;
-  const inner = unwrapExpression(node);
-  if (ts.isStringLiteralLike(inner)) return inner.text;
-  if (ts.isIdentifier(inner)) return constStrings.get(inner.text);
-  return undefined;
-}
-
-function isModuleNamespaceExpr(expr: ts.Expression, scope: SpecifierScope): boolean {
-  const inner = unwrapExpression(expr);
-  if (ts.isIdentifier(inner) && scope.loaders.get(inner.text) === "module-namespace") return true;
-  if (ts.isAwaitExpression(inner)) return isModuleNamespaceExpr(inner.expression, scope);
-  if (ts.isCallExpression(inner)) {
-    const isDynamic = inner.expression.kind === ts.SyntaxKind.ImportKeyword;
-    const isReq = isRequireFnExpr(inner.expression, scope);
-    const spec = resolveStringExpression(inner.arguments[0], scope.constStrings);
-    return (isDynamic || isReq) && spec !== undefined && MODULE_BUILTINS.has(spec);
-  }
-  return false;
-}
-
-function isCreateRequireFnExpr(expr: ts.Expression, scope: SpecifierScope): boolean {
-  const inner = unwrapExpression(expr);
-  if (ts.isIdentifier(inner)) {
-    const bound = scope.loaders.get(inner.text);
-    if (bound === "create-require-fn") return true;
-    if (bound !== undefined) return false;
-    return inner.text === "createRequire";
-  }
-  if (ts.isPropertyAccessExpression(inner) && inner.name.text === "createRequire") {
-    return isModuleNamespaceExpr(inner.expression, scope);
-  }
-  if (ts.isElementAccessExpression(inner)) {
-    const arg = unwrapExpression(inner.argumentExpression);
-    if (ts.isStringLiteralLike(arg) && arg.text === "createRequire") {
-      return isModuleNamespaceExpr(inner.expression, scope);
-    }
-  }
-  return false;
-}
-
-function isCreateRequireCall(expr: ts.Expression, scope: SpecifierScope): boolean {
-  const inner = unwrapExpression(expr);
-  return ts.isCallExpression(inner) && isCreateRequireFnExpr(inner.expression, scope);
-}
-
-function isRequireFnExpr(expr: ts.Expression, scope: SpecifierScope): boolean {
-  const inner = unwrapExpression(expr);
-  if (isCreateRequireCall(inner, scope)) return true;
-  if (ts.isIdentifier(inner)) {
-    const bound = scope.loaders.get(inner.text);
-    if (bound === "require-fn") return true;
-    if (bound !== undefined) return false;
-    return inner.text === "require";
-  }
-  return false;
-}
-
-function isConstScopeNode(node: ts.Node): boolean {
-  return (
-    ts.isSourceFile(node) ||
-    ts.isBlock(node) ||
-    ts.isFunctionLike(node) ||
-    ts.isCaseClause(node) ||
-    ts.isDefaultClause(node) ||
-    ts.isModuleBlock(node) ||
-    ts.isForStatement(node) ||
-    ts.isForInStatement(node) ||
-    ts.isForOfStatement(node) ||
-    ts.isCatchClause(node)
-  );
-}
-
-function shadowNames(
-  name: ts.BindingName,
-  constStrings: Map<string, string>,
-  loaders: Map<string, LoaderBindingKind>,
-): void {
-  if (ts.isIdentifier(name)) {
-    constStrings.delete(name.text);
-    loaders.set(name.text, "shadowed");
-  } else {
-    for (const el of name.elements) {
-      if (ts.isBindingElement(el)) shadowNames(el.name, constStrings, loaders);
-    }
-  }
-}
-
-function recordLoaderVarDecl(
-  decl: ts.VariableDeclaration,
-  isConst: boolean,
-  constStrings: Map<string, string>,
-  loaders: Map<string, LoaderBindingKind>,
-): void {
-  const scope: SpecifierScope = { constStrings, loaders };
-  const init = decl.initializer;
-  if (ts.isIdentifier(decl.name)) {
-    constStrings.delete(decl.name.text);
-    if (init !== undefined) {
-      if (isModuleNamespaceExpr(init, scope)) {
-        loaders.set(decl.name.text, "module-namespace");
-        return;
-      }
-      if (isCreateRequireFnExpr(init, scope)) {
-        loaders.set(decl.name.text, "create-require-fn");
-        return;
-      }
-      if (isCreateRequireCall(init, scope) || isRequireFnExpr(init, scope)) {
-        loaders.set(decl.name.text, "require-fn");
-        return;
-      }
-      if (isConst) {
-        const value = resolveStringExpression(init, constStrings);
-        if (value !== undefined) {
-          constStrings.set(decl.name.text, value);
-          loaders.set(decl.name.text, "shadowed");
-          return;
-        }
-      }
-    }
-    loaders.set(decl.name.text, "shadowed");
-    return;
-  }
-  if (
-    ts.isObjectBindingPattern(decl.name) &&
-    init !== undefined &&
-    isModuleNamespaceExpr(init, scope)
-  ) {
-    for (const el of decl.name.elements) {
-      if (bindingElementPropertyKey(el) === "createRequire" && ts.isIdentifier(el.name)) {
-        loaders.set(el.name.text, "create-require-fn");
-        constStrings.delete(el.name.text);
-      } else {
-        shadowNames(el.name, constStrings, loaders);
-      }
-    }
-    return;
-  }
-  shadowNames(decl.name, constStrings, loaders);
-}
-
-function extendSpecifierScope(node: ts.Node, parent: SpecifierScope): SpecifierScope {
-  if (!isConstScopeNode(node)) return parent;
-  const constStrings = new Map(parent.constStrings);
-  const loaders = new Map(parent.loaders);
-
-  if (ts.isFunctionLike(node)) {
-    if (
-      (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) &&
-      node.name !== undefined
-    ) {
-      constStrings.delete(node.name.text);
-      loaders.set(node.name.text, "shadowed");
-    }
-    for (const param of node.parameters) shadowNames(param.name, constStrings, loaders);
-  }
-  if (ts.isCatchClause(node) && node.variableDeclaration) {
-    shadowNames(node.variableDeclaration.name, constStrings, loaders);
-  }
-  if (
-    (ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node)) &&
-    node.initializer &&
-    ts.isVariableDeclarationList(node.initializer)
-  ) {
-    const isConst = (node.initializer.flags & ts.NodeFlags.Const) !== 0;
-    for (const decl of node.initializer.declarations) {
-      recordLoaderVarDecl(decl, isConst, constStrings, loaders);
-    }
-  }
-
-  if (
-    ts.isSourceFile(node) ||
-    ts.isBlock(node) ||
-    ts.isCaseClause(node) ||
-    ts.isDefaultClause(node) ||
-    ts.isModuleBlock(node)
-  ) {
-    // Runtime ESM imports are available before any initializer, even if written later.
-    for (const stmt of node.statements) {
-      if (ts.isImportDeclaration(stmt) && stmt.importClause && !stmt.importClause.isTypeOnly) {
-        const isModule =
-          ts.isStringLiteralLike(stmt.moduleSpecifier) &&
-          MODULE_BUILTINS.has(stmt.moduleSpecifier.text);
-        if (stmt.importClause.name) {
-          loaders.set(stmt.importClause.name.text, isModule ? "module-namespace" : "shadowed");
-          constStrings.delete(stmt.importClause.name.text);
-        }
-        const named = stmt.importClause.namedBindings;
-        if (named && ts.isNamespaceImport(named)) {
-          loaders.set(named.name.text, isModule ? "module-namespace" : "shadowed");
-          constStrings.delete(named.name.text);
-        } else if (named && ts.isNamedImports(named)) {
-          for (const spec of named.elements) {
-            if (spec.isTypeOnly) continue;
-            const imported = spec.propertyName?.text ?? spec.name.text;
-            loaders.set(
-              spec.name.text,
-              isModule && imported === "createRequire" ? "create-require-fn" : "shadowed",
-            );
-            constStrings.delete(spec.name.text);
-          }
-        }
-      }
-    }
-    for (const stmt of node.statements) {
-      if (ts.isImportEqualsDeclaration(stmt) && !stmt.isTypeOnly) {
-        const isModule =
-          ts.isExternalModuleReference(stmt.moduleReference) &&
-          ts.isStringLiteralLike(stmt.moduleReference.expression) &&
-          MODULE_BUILTINS.has(stmt.moduleReference.expression.text);
-        loaders.set(stmt.name.text, isModule ? "module-namespace" : "shadowed");
-        constStrings.delete(stmt.name.text);
-      } else if (ts.isVariableStatement(stmt)) {
-        const isConst = (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0;
-        for (const decl of stmt.declarationList.declarations) {
-          recordLoaderVarDecl(decl, isConst, constStrings, loaders);
-        }
-      } else if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) && stmt.name) {
-        constStrings.delete(stmt.name.text);
-        loaders.set(stmt.name.text, "shadowed");
-      }
-    }
-  }
-  return { constStrings, loaders };
-}
-
 /**
  * Extracts all static and dynamic module specifiers referenced by a TypeScript or
  * JavaScript file using the TypeScript compiler AST.
@@ -489,8 +220,8 @@ export function collectModuleSpecifiers(source: string, filePath: string): strin
     if (resolved !== undefined) found.push(resolved);
   };
 
-  const visit = (node: ts.Node, scope: SpecifierScope): void => {
-    const nextScope = extendSpecifierScope(node, scope);
+  const visit = (node: ts.Node, scope: LoaderScope): void => {
+    const nextScope = extendLoaderScope(node, scope);
 
     if (ts.isImportDeclaration(node)) {
       recordLiteral(node.moduleSpecifier);
@@ -524,7 +255,7 @@ export function collectModuleSpecifiers(source: string, filePath: string): strin
     ts.forEachChild(node, (child) => visit(child, nextScope));
   };
 
-  visit(parsed, { constStrings: new Map(), loaders: new Map() });
+  visit(parsed, { policy: "reachability", constStrings: new Map(), loaders: new Map() });
   return found;
 }
 

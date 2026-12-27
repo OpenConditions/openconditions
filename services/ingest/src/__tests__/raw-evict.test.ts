@@ -83,16 +83,13 @@ describe("planEviction over the cap", () => {
   const situation = series("nl-ndw-events", "situation", 14 * 24, 60);
   const observation = series("nl-ndw-flow", "observation", 7 * 24, 60);
   const all = [...situation, ...observation];
-  const keptBytes = (cap: number) => {
-    const { evict } = planEviction(all, policy({ maxBytes: cap }));
-    return all.length * 100 - evict.length * 100;
-  };
 
   it("shortens the observation feeds' thinned window before the situation feeds'", () => {
-    const { evict, rung } = planEviction(all, policy({ maxBytes: (all.length - 30) * 100 }));
+    const maxBytes = (all.length - 30) * 100;
+    const { evict, rung } = planEviction(all, policy({ maxBytes }));
     expect(rung).toBe(1);
     expect(evict.every((r) => r.tier === "observation")).toBe(true);
-    expect(keptBytes((all.length - 30) * 100)).toBeLessThanOrEqual((all.length - 30) * 100);
+    expect((all.length - evict.length) * 100).toBeLessThanOrEqual(maxBytes);
   });
 
   it("thins further before it touches the hot window", () => {

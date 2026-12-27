@@ -61,6 +61,28 @@ const winner = (candidates: FusionCandidate[]) =>
       | undefined
   )?.value;
 
+type FusionTarget = Parameters<typeof fusedObservation>[2];
+
+function canonicalTarget({
+  componentKey,
+  sourceId,
+}: {
+  componentKey?: string;
+  sourceId?: FusionTarget["sourceId"];
+} = {}): FusionTarget {
+  return {
+    subject: {
+      kind: "feature",
+      featureId: "oc:feature:oc.example.org:c1",
+      ...(componentKey === undefined ? {} : { componentKey }),
+    },
+    location: { geometry: null, extent: "none", geometryOrigin: "none", fuzziness: "exact" },
+    instanceId: "oc.example.org",
+    now: NOW,
+    ...(sourceId === undefined ? {} : { sourceId }),
+  };
+}
+
 describe("fusion", () => {
   it("ranks crowd rows by evidence and other rows by their source's tier", () => {
     expect(fusionTierOf(crowd("blocked", NOW, "corroborated"))).toBe("crowd_corroborated");
@@ -78,30 +100,27 @@ describe("fusion", () => {
     expect(winner([lapsed])).toBeUndefined();
   });
 
-  it("honours explicit bulk source expiry despite healthy repeated polls", () => {
-    const a = feed("free_flow", "2026-10-01T10:00:00Z");
-    a.observation.freshness = { expiresAt: NOW };
-    expect(winner([a])).toBeUndefined();
-  });
-
-  it("preserves on-demand candidate policy while its stored deadline controls public visibility", () => {
-    const a = feed("free_flow", "2026-10-01T10:00:00Z");
-    a.observation.provenance.accessMode = "on_demand";
-    a.observation.freshness = { expiresAt: NOW };
-    expect(winner([a])).toBe("free_flow");
-  });
+  it.each([
+    ["bulk", "2026-10-01T10:00:00Z", NOW, undefined],
+    ["bulk", "2026-10-01T08:00:00Z", "2026-10-01T10:00:00Z", undefined],
+    ["on_demand", "2026-10-01T10:00:00Z", NOW, "free_flow"],
+    ["on_demand", "2026-10-01T08:00:00Z", "2026-10-01T10:00:00Z", "free_flow"],
+  ] as const)(
+    "checks %s candidate eligibility at %s with expiry %s",
+    (mode, at, expiresAt, expected) => {
+      const candidate = feed("free_flow", at);
+      candidate.observation.provenance.accessMode = mode;
+      candidate.observation.freshness = { expiresAt };
+      expect(winner([candidate])).toBe(expected);
+    },
+  );
 
   it("propagates bulk source deadlines to the fused row", () => {
     const a = feed("free_flow", "2026-10-01T11:00:00Z");
     const deadline = "2026-10-01T13:00:00Z";
     a.observation.freshness = { expiresAt: deadline };
     const fusion = fuse(crowdRegistry, "charging.evse_status", [a], NOW)!;
-    const result = fusedObservation(crowdRegistry, fusion, {
-      subject: { kind: "feature", featureId: "oc:feature:oc.example.org:c1" },
-      location: { geometry: null, extent: "none", geometryOrigin: "none", fuzziness: "exact" },
-      instanceId: "oc.example.org",
-      now: NOW,
-    });
+    const result = fusedObservation(crowdRegistry, fusion, canonicalTarget());
     expect(result.ok).toBe(true);
     if (result.ok)
       expect(result.value["freshness"]).toMatchObject({
@@ -209,12 +228,7 @@ describe("fusion", () => {
       upstream: [{ publisher: "Second operator", license: "CC0-1.0" }],
     });
     const fusion = fuse(crowdRegistry, "charging.evse_status", [a, b], NOW)!;
-    const fused = fusedObservation(crowdRegistry, fusion, {
-      subject: { kind: "feature", featureId: "oc:feature:oc.example.org:c1" },
-      location: { geometry: null, extent: "none", geometryOrigin: "none", fuzziness: "exact" },
-      instanceId: "oc.example.org",
-      now: NOW,
-    });
+    const fused = fusedObservation(crowdRegistry, fusion, canonicalTarget());
     expect(fused.ok).toBe(true);
     if (!fused.ok) return;
     const merged = (fused.value as { provenance: { mergedSources: { upstream?: unknown }[] } })
@@ -269,12 +283,7 @@ describe("fusion", () => {
     onDemand.observation.provenance.accessMode = "on_demand";
     onDemand.observation.freshness = { expiresAt: "2026-10-01T12:10:00Z" };
     const fusion = fuse(crowdRegistry, "charging.evse_status", [onDemand], NOW)!;
-    const fused = fusedObservation(crowdRegistry, fusion, {
-      subject: { kind: "feature", featureId: "oc:feature:oc.example.org:c1", componentKey: "2" },
-      location: { geometry: null, extent: "none", geometryOrigin: "none", fuzziness: "exact" },
-      instanceId: "oc.example.org",
-      now: NOW,
-    });
+    const fused = fusedObservation(crowdRegistry, fusion, canonicalTarget({ componentKey: "2" }));
     expect(fused.ok && fused.value["provenance"]).toMatchObject({ accessMode: "on_demand" });
     expect(fused.ok && fused.value["freshness"]).toMatchObject({
       expiresAt: "2026-10-01T12:10:00.000Z",
@@ -288,31 +297,16 @@ describe("fusion", () => {
       [feed("free_flow", "2026-10-01T11:00:00Z")],
       NOW,
     )!;
-    const fused = fusedObservation(crowdRegistry, fusion, {
-      subject: { kind: "feature", featureId: "oc:feature:oc.example.org:c1", componentKey: "2" },
-      location: { geometry: null, extent: "none", geometryOrigin: "none", fuzziness: "exact" },
-      instanceId: "oc.example.org",
-      now: NOW,
-      sourceId: FUSED_PUBLIC_SOURCE_ID,
-    });
+    const fused = fusedObservation(
+      crowdRegistry,
+      fusion,
+      canonicalTarget({ componentKey: "2", sourceId: FUSED_PUBLIC_SOURCE_ID }),
+    );
     expect(fused.ok && fused.value["provenance"]).toMatchObject({
       origin: "derived",
       sourceId: "@fused-public",
     });
   });
-});
-
-it("does not fuse a publisher snapshot past its explicit expiry", () => {
-  const c = feed("free_flow", "2026-10-01T08:00:00Z");
-  c.observation.freshness = { expiresAt: "2026-10-01T10:00:00Z" };
-  expect(winner([c])).toBeUndefined();
-});
-
-it("preserves existing on-demand expiry handling at the storage lifecycle seam", () => {
-  const c = feed("free_flow", "2026-10-01T08:00:00Z");
-  c.observation.provenance.accessMode = "on_demand";
-  c.observation.freshness = { expiresAt: "2026-10-01T10:00:00Z" };
-  expect(winner([c])).toBe("free_flow");
 });
 
 it.each([false, true])(
@@ -330,12 +324,7 @@ it.each([false, true])(
       bulk.observation.id,
       other.observation.id,
     ]);
-    const result = fusedObservation(crowdRegistry, fusion, {
-      subject: { kind: "feature", featureId: "oc:feature:oc.example.org:c1", componentKey: "2" },
-      location: { geometry: null, extent: "none", geometryOrigin: "none", fuzziness: "exact" },
-      instanceId: "oc.example.org",
-      now: NOW,
-    });
+    const result = fusedObservation(crowdRegistry, fusion, canonicalTarget({ componentKey: "2" }));
     expect(result.ok && result.value["freshness"]).toMatchObject({
       expiresAt: "2026-10-01T12:02:00.000Z",
     });

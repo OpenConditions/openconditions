@@ -17,39 +17,7 @@ export {
 } from "./aggregation.js";
 export { type EncodeBenchmarkResult, runEncodeBenchmark } from "./benchmark.js";
 export { PUBLIC_METADATA_DISCLOSURE, type PublicMetadataDisclosure } from "./disclosure.js";
-export {
-  type BoundedSumCall,
-  BudgetLedger,
-  buildReleaseManifest,
-  controlProjection,
-  type DpMechanism,
-  listPartitions,
-  type MechanismCall,
-  type MechanismControlProjection,
-  OverlappingWindowError,
-  type Partition,
-  partitionKey,
-  plannedPartitions,
-  RecordingDpMechanism,
-  type RecordingMechanismConfig,
-  type ReleasedRow,
-  type ReleaseFaults,
-  type ReleaseManifest,
-  type ReleaseManifestConfig,
-  type ReleaseParams,
-  type ReleaseResult,
-  ReleaseStore,
-  type ReleaseWindow,
-  releaseWithDp,
-  type SelectPartitionCall,
-  SPEED_PUBLIC_LOWER,
-  SPEED_PUBLIC_UPPER,
-  type SpeedTuple,
-  type SuppressedCell,
-  type UnitBudget,
-  type UnitSpend,
-  windowForTimestamp,
-} from "./dp/index.js";
+export * from "./dp/index.js";
 export {
   cellCount,
   type EncodedReport,

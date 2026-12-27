@@ -7,8 +7,7 @@ export const conditionsSchema = pgSchema("conditions");
 /** A `timestamp with time zone` column. */
 export const tstz = (name: string) => timestamp(name, { withTimezone: true });
 
-/** PostGIS geometry column. Requires the `postgis` extension (created by the
- * first migration, which drizzle-kit cannot model on its own). */
+/** PostGIS must be installed before migrations create geometry columns. */
 export const geometry = customType<{ data: string }>({
   dataType() {
     return "geometry(Geometry, 4326)";

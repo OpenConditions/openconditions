@@ -74,19 +74,12 @@ describe("natural hazards", () => {
   });
 
   it("registers an earthquake with its magnitude and its depth in metres", () => {
-    const { subtype: _, ...quake } = {
-      ...withDetails({
-        magnitude: { value: 5.6, scale: "mww" },
-        depth: { value: 8000, unit: "m" },
-      }),
-      type: "earthquake",
-    };
-    expect(registry.validateDraft(quake).ok).toBe(true);
-    const km = {
-      ...quake,
-      details: { kind: "natural_hazard", v: 1, depth: { value: 8, unit: "km" } },
-    };
-    expect(registry.validateDraft(km).ok).toBe(false);
+    const quake = hazard("earthquake", {
+      magnitude: { value: 5.6, scale: "mww" },
+      depth: { value: 8000, unit: "m" },
+    });
+    expect(valid(quake)).toBe(true);
+    expect(valid(amend(quake, { depth: { value: 8, unit: "km" } }))).toBe(false);
   });
 
   it("names a fire's cause only in the words registers use", () => {
@@ -228,13 +221,13 @@ describe("natural hazards", () => {
   });
 
   it("names a volcano by its Global Volcanism Program number", () => {
-    const { subtype: _fireOnly, ...event } = perimeter;
-    const volcano = {
-      ...event,
-      type: "volcano",
-      externalIds: [{ scheme: "gvp:volcano", id: "357070" }],
-      details: { kind: "natural_hazard", v: 1 },
-    };
+    const volcano = hazard(
+      "volcano",
+      {},
+      {
+        externalIds: [{ scheme: "gvp:volcano", id: "357070" }],
+      },
+    );
     expect(valid(volcano)).toBe(true);
   });
 

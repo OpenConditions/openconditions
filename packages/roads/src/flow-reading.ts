@@ -129,7 +129,7 @@ export const QUEUING_LOS: ReadonlySet<Los> = new Set(["queuing", "stationary", "
  * service. DATEX v3's `slow` (traffic moving below its normal speed without
  * queuing) reads as heavy, as v2's `slowTraffic` does.
  */
-export function mapDatexTrafficStatus(raw: string | undefined): Los {
+function mapDatexTrafficStatus(raw: string | undefined): Los {
   if (!raw) return "unknown";
   const lower = raw.toLowerCase().trim();
   if (lower === "freeflow" || lower === "free_flow" || lower === "normaltraffic")
@@ -146,6 +146,12 @@ export function mapDatexTrafficStatus(raw: string | undefined): Los {
   if (lower === "stationary" || lower === "standstill") return "stationary";
   if (lower === "blocked" || lower === "impossible") return "blocked";
   return "unknown";
+}
+
+/** A stated traffic status no level of service reads; DATEX's own `unknown` states none. */
+export function unreadStatus(raw: string | undefined): boolean {
+  const t = raw?.trim();
+  return !!t && t.toLowerCase() !== "unknown" && mapDatexTrafficStatus(t) === "unknown";
 }
 
 /**
@@ -311,12 +317,4 @@ export function siteVolume(
 /** The mean of a list, undefined when empty. */
 export function mean(xs: readonly number[]): number | undefined {
   return xs.length === 0 ? undefined : xs.reduce((s, x) => s + x, 0) / xs.length;
-}
-
-export function parseJson(input: string | Buffer): unknown {
-  try {
-    return JSON.parse(Buffer.isBuffer(input) ? input.toString("utf8") : input);
-  } catch {
-    return undefined;
-  }
 }

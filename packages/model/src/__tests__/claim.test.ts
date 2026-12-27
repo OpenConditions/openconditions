@@ -1,21 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { validateClaim, validateSubClaim } from "../crowd/claim.js";
-import { accidentClaim, crowdRegistry } from "./crowd-fixtures.js";
+import { accidentClaim, crowdRegistry, priceClaim } from "./crowd-fixtures.js";
 
 const messages = (r: ReturnType<typeof validateClaim>) =>
   r.ok ? [] : r.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
-
-const priceClaim = (overrides: Record<string, unknown> = {}) => ({
-  v: 1,
-  claimClass: "observation",
-  subject: { featureId: "oc:feature:es-minetur:4375", componentKey: "e5" },
-  property: "fuel.price",
-  result: { type: "money", amount: "1.479", currency: "EUR", per: "L" },
-  geometry: { type: "Point", coordinates: [-3.7037, 40.4169] },
-  reportedAt: "2026-10-01T11:58:00Z",
-  nonce: "nonce-0000000000000002",
-  ...overrides,
-});
 
 describe("report claims", () => {
   it("accepts a situation claim of a kind the crowd reports", () => {

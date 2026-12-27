@@ -146,17 +146,18 @@ describe("inspectSnapshotCompleteness", () => {
     ).toThrow(/declared 2.*retrieved 1/);
   });
 
+  const datex = {
+    id: "complete-datex",
+    snapshot: {
+      completeness: "complete",
+      rootElement: "d2LogicalModel",
+      publicationElement: "payloadPublication",
+      publicationType: "SituationPublication",
+      recordElement: "situationRecord",
+    },
+  } as SnapshotSource;
+
   it("recognizes a validated DATEX document with zero situation records", () => {
-    const datex = {
-      id: "complete-datex",
-      snapshot: {
-        completeness: "complete",
-        rootElement: "d2LogicalModel",
-        publicationElement: "payloadPublication",
-        publicationType: "SituationPublication",
-        recordElement: "situationRecord",
-      },
-    } as SnapshotSource;
     const xml = Buffer.from(
       '<?xml version="1.0"?><d2LogicalModel xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><payloadPublication xsi:type="SituationPublication"><publicationTime>2026-09-11T00:00:00Z</publicationTime></payloadPublication></d2LogicalModel>',
     );
@@ -169,34 +170,12 @@ describe("inspectSnapshotCompleteness", () => {
   });
 
   it("rejects malformed XML before it can authorize an empty DATEX publication", () => {
-    const datex = {
-      id: "complete-datex",
-      snapshot: {
-        completeness: "complete",
-        rootElement: "d2LogicalModel",
-        publicationElement: "payloadPublication",
-        publicationType: "SituationPublication",
-        recordElement: "situationRecord",
-      },
-    } as SnapshotSource;
-
     expect(() => inspectSnapshotCompleteness(datex, [Buffer.from("<d2LogicalModel>")])).toThrow(
       /Invalid XML/,
     );
   });
 
   it("rejects unrelated well-formed XML before it can authorize an empty publication", () => {
-    const datex = {
-      id: "complete-datex",
-      snapshot: {
-        completeness: "complete",
-        rootElement: "d2LogicalModel",
-        publicationElement: "payloadPublication",
-        publicationType: "SituationPublication",
-        recordElement: "situationRecord",
-      },
-    } as SnapshotSource;
-
     expect(() =>
       inspectSnapshotCompleteness(datex, [Buffer.from("<html><body>maintenance</body></html>")]),
     ).toThrow(/d2LogicalModel/);

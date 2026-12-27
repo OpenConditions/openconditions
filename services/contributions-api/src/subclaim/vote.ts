@@ -1,9 +1,10 @@
 import type { SignedSubClaim } from "@openconditions/contrib-core";
-import { crowdLocalId, type EvidenceState, type Registry } from "@openconditions/model";
+import type { EvidenceState, Registry } from "@openconditions/model";
 import type postgres from "postgres";
 import { lockCrowd } from "../crowd.js";
 import { recomputeEvidence } from "../evidence/recompute.js";
 import { GeometryInvalidError, isGeometryError } from "../landing/land.js";
+import { recordVote } from "./recordVote.js";
 
 type Sql = postgres.Sql;
 
@@ -71,8 +72,6 @@ async function castWithin(
   now: string,
 ): Promise<VoteOutcome> {
   const action = subClaim.claimType;
-  const subClaimId = crowdLocalId(subClaim.keyId, subClaim.nonce);
-  const geom = subClaim.geometry === undefined ? null : JSON.stringify(subClaim.geometry);
   return sql.begin(async (tx) => {
     await lockCrowd(tx);
     const [target] = await tx<SituationVoteRow[]>`
@@ -92,19 +91,7 @@ async function castWithin(
       return { code: 409, error: "report already resolved" };
     }
 
-    const inserted = await tx<{ id: string }[]>`
-      INSERT INTO conditions.sub_claim
-        (id, subject_class, subject_id, claim_type, key_id, reason, geom, signature, created_at)
-      VALUES (
-        ${subClaimId}, 'situation', ${situationId}, ${action}, ${subClaim.keyId},
-        ${subClaim.reason ?? null},
-        ${geom === null ? null : tx`ST_SetSRID(ST_GeomFromGeoJSON(${geom}), 4326)`},
-        ${subClaim.signature}, ${now}
-      )
-      ON CONFLICT DO NOTHING
-      RETURNING id
-    `;
-    const isNew = inserted.length > 0;
+    const isNew = await recordVote(tx, "situation", situationId, subClaim, now);
 
     if (action === "flag") {
       if (isNew) {
@@ -118,18 +105,6 @@ async function castWithin(
 
     let state = { evidenceState: target.evidence_state, routingEligible: target.routing_eligible };
     if (isNew) {
-      await tx`
-        INSERT INTO conditions.report_evidence
-          (record_class, record_id, evidence_kind, actor_key_id, occurred_at, details)
-        SELECT 'situation', ${situationId}, ${action}, ${subClaim.keyId}, ${now},
-               ${tx.json({ via: "sub-claim", subClaimId })}
-        WHERE NOT EXISTS (
-          SELECT 1 FROM conditions.report_evidence
-          WHERE record_class = 'situation' AND record_id = ${situationId}
-            AND evidence_kind = ${action}
-            AND actor_key_id = ${subClaim.keyId}
-        )
-      `;
       const result = await recomputeEvidence(sql, registry, situationId, now, tx);
       if (result !== null) {
         state = { evidenceState: result.state, routingEligible: result.routingEligible };

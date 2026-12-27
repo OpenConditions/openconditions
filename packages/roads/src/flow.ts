@@ -9,7 +9,7 @@ import { zonedWallClockToInstant } from "@openconditions/model";
 import type { LineString } from "geojson";
 import type { FlowContext } from "./flow-output.js";
 import type { FlowParse, FlowReading, Los } from "./flow-reading.js";
-import { parseJson } from "./flow-reading.js";
+import { parseJson } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 /**

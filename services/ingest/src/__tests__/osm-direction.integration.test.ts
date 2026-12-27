@@ -13,7 +13,7 @@ import {
 import { buildSegments } from "../pipeline/segment-build.js";
 import { encodeSegmentOpenlr } from "../pipeline/segment-openlr.js";
 import { runSegmentRebuild } from "../pipeline/segment-rebuild.js";
-import { seedFlowSource, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
+import { siteKey, writeSiteReadings } from "./helpers/flow-series.js";
 import { situationDraft, writeSituations } from "./helpers/situations.js";
 
 const NOW = "2026-09-06T10:00:00Z";
@@ -234,7 +234,6 @@ describe("OSM one-way direction through the stored spine", () => {
         },
       },
     ]);
-    await seedFlowSource(sql, "direction-flow");
     await writeSiteReadings(
       sql,
       "direction-flow",

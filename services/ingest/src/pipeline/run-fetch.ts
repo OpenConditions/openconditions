@@ -98,14 +98,10 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     (dataRoles(src).length > 1 || format.reparseUnchanged === true)
       ? deps.roles
       : undefined;
-  /** The data roles whose payloads changed this poll. */
-  let fetched: string[] = [];
   const acquiredRoles = new Set<string>();
   // A due role that failed while its latest payload is held: the poll goes on
   // with that payload, and the role stays due for the next tick.
   const warnings: string[] = [];
-  /** Due roles the network answered (fetched or not modified). */
-  let answered = 0;
   let leftOut = false;
   let smnRetrieval: Parameters<typeof smnMessages>[5];
   const polledAt = Date.parse(attemptAt);
@@ -211,7 +207,6 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   // The roles whose fetch failed: a role of changes failing past its
   // window has missed some, and its snapshot falls due again.
   const failed: string[] = [];
-  const gap = (role: string) => failed.push(role);
   /** The roles the network answered this poll, fetched or not modified. */
   const renewed = new Set<string>();
 
@@ -236,23 +231,17 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
               : deps.roles?.urls[eachRole];
         const kept = deps.roles?.items[role];
         const since = changesSince(role);
+        const transport = guardedFeedFetch(
+          deps,
+          src.endpoints[role]?.timeoutSec,
+          src.endpoints[role]?.maxResponseBytes,
+        );
         result = await fetchEndpoint(
           src,
           role,
           src.format === "smhi-metobs"
-            ? smhiHttpPolicy(deps.roles).wrap(
-                guardedFeedFetch(
-                  deps,
-                  src.endpoints[role]?.timeoutSec,
-                  src.endpoints[role]?.maxResponseBytes,
-                ),
-                httpDeadline,
-              )
-            : guardedFeedFetch(
-                deps,
-                src.endpoints[role]?.timeoutSec,
-                src.endpoints[role]?.maxResponseBytes,
-              ),
+            ? smhiHttpPolicy(deps.roles).wrap(transport, httpDeadline)
+            : transport,
           {
             state: deps.fetchState,
             resolvers: domainOf(src).resolvers,
@@ -270,7 +259,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       } catch (err) {
         deps.acquisitionCheck?.();
         const reason = feedErrorMessage(src, err, env);
-        gap(role);
+        failed.push(role);
         // A tolerant `urls` role whose every URL failed stands in URL by URL,
         // each held answer judged by its own age: the role's held copy may
         // carry answers older than the poll that kept it.
@@ -415,7 +404,6 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         freshUrls[role] = result.urls;
         if (src.format === "geofa") payloadEvidence[role] = result.payloads;
       }
-      answered++;
       renewed.add(role);
     }
 
@@ -445,7 +433,8 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       }
     }
 
-    fetched = Object.keys(fresh);
+    // Snapshot the changed roles before held copies replace the fresh bodies.
+    const fetched = Object.keys(fresh);
     if (keptRoles) {
       for (const [role, spec] of Object.entries(format.endpoints)) {
         // A snapshot answered anew (or confirmed unchanged) starts its roles
@@ -485,7 +474,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         delete deps.roles.failing[role];
       }
     }
-    if (answered === 0 && warnings.length > 0) {
+    if (renewed.size === 0 && warnings.length > 0) {
       // Every due role failed and its held payload stood in: nothing was
       // validated against the network, so the source's freshness stays as it was.
       const error = warnings.join("; ");
@@ -503,7 +492,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       };
     }
 
-    statusState.sourceClockNetworkValidated = answered > 0 && warnings.length === 0;
+    statusState.sourceClockNetworkValidated = renewed.size > 0 && warnings.length === 0;
     if (fetched.length === 0 && !format.sourceClock && !format.reparseUnchanged) {
       await recordStatus({
         freshnessWindowSec: src.freshnessWindowSec,

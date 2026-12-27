@@ -1,26 +1,11 @@
 /**
- * The differential-privacy RELEASE GLUE — the layer where real DP-integration
- * bugs live, and the ONLY thing this spike proves. The glue owns clamping,
- * contribution bounding (one tuple per privacy unit per cell), cross-partition
- * contribution bounding, per-unit budget (fail-closed), idempotent retry, and the
- * data-independent partition schedule. The actual noise + accounting stay behind
- * `DpMechanism` (a recording double in tests). The glue makes NO
- * differential-privacy guarantee — it proves GLUE correctness only.
- *
- * The single load-bearing design choice: the glue queries EVERY public partition
- * unconditionally (one `selectPartition` then one `boundedSum` per cell, in the
- * manifest's fixed order), so the mechanism call sequence and query count are a
- * pure function of the manifest — never of the data. Suppression filters the
- * OUTPUT ROWS, not the query schedule. This is what makes the grey-box
- * add/remove-one-device-epoch audit pass BY CONSTRUCTION: two neighboring
- * datasets drive byte-identical call sequences, parameters, and control-flow
- * traces; only the data-bearing payloads (`values`, `rawCount`) and the emitted
- * rows differ.
+ * This non-production experiment offers no differential-privacy guarantee.
+ * The recording mechanism lets the tests check which queries run and what
+ * data reaches them. The real mechanism must supply noise and accounting.
  */
 import type { BudgetLedger, UnitBudget, UnitSpend } from "./budget.js";
 import {
   listPartitions,
-  type Partition,
   partitionKey,
   type ReleaseManifest,
   windowForTimestamp,
@@ -141,11 +126,6 @@ export class ReleaseStore {
   }
 }
 
-interface CellTuple {
-  privacyUnitId: string;
-  clampedSpeed: number;
-}
-
 function clampSpeed(raw: number, lower: number, upper: number): number {
   if (!Number.isFinite(raw)) return lower;
   return Math.min(upper, Math.max(lower, raw));
@@ -166,7 +146,7 @@ function shapeContributions(
   params: ReleaseParams,
   ledger: BudgetLedger,
   faults: ReleaseFaults,
-): { byPartition: Map<string, CellTuple[]>; charges: Map<string, UnitSpend> } {
+): { byPartition: Map<string, number[]>; charges: Map<string, UnitSpend> } {
   const segmentDomain = new Set(manifest.segmentIds);
   const perCellCost: UnitSpend = {
     epsilon: params.epsilonSum + params.epsilonSelect,
@@ -229,36 +209,27 @@ function shapeContributions(
 
   // 4. Fail-closed per-unit budget over the cells the unit still influences.
   const charges = new Map<string, UnitSpend>();
-  const unitAdmitted = new Map<string, boolean>();
   for (const [unit, allowed] of unitAllowedCells) {
-    if (faults.skipBudget) {
-      unitAdmitted.set(unit, true);
-      continue;
-    }
+    if (faults.skipBudget) continue;
     const cost: UnitSpend = {
       epsilon: perCellCost.epsilon * allowed.size,
       delta: perCellCost.delta * allowed.size,
     };
-    if (ledger.canAfford(unit, cost)) {
-      charges.set(unit, cost);
-      unitAdmitted.set(unit, true);
-    } else {
-      unitAdmitted.set(unit, false); // exhausted → suppressed, fail closed
-    }
+    if (ledger.canAfford(unit, cost)) charges.set(unit, cost);
   }
 
   // 5. Materialize the surviving per-partition values.
-  const byPartition = new Map<string, CellTuple[]>();
+  const byPartition = new Map<string, number[]>();
   for (const item of deduped) {
     const allowed = unitAllowedCells.get(item.privacyUnitId);
     if (!allowed?.has(item.key)) continue;
-    if (unitAdmitted.get(item.privacyUnitId) === false) continue;
+    if (!faults.skipBudget && !charges.has(item.privacyUnitId)) continue;
     let bucket = byPartition.get(item.key);
     if (!bucket) {
       bucket = [];
       byPartition.set(item.key, bucket);
     }
-    bucket.push({ privacyUnitId: item.privacyUnitId, clampedSpeed: item.clampedSpeed });
+    bucket.push(item.clampedSpeed);
   }
 
   return { byPartition, charges };
@@ -291,10 +262,8 @@ export function releaseWithDp(
 
   const { byPartition, charges } = shapeContributions(dataset, manifest, params, ledger, faults);
 
-  // Correct glue iterates the fixed manifest grid unconditionally so the query
-  // schedule is a pure function of the manifest. The skipEmptyPartitions fault
-  // makes the loop data-dependent (only non-empty cells), which the grey-box
-  // audit must catch on a neighboring dataset that fills a previously-empty cell.
+  // Call selectPartition and boundedSum for every cell, even empty or suppressed ones.
+  // Skipping either query would reveal occupancy through the call trace.
   const grid = listPartitions(manifest);
   const partitions = faults.skipEmptyPartitions
     ? grid.filter((p) => (byPartition.get(partitionKey(p)) ?? []).length > 0)
@@ -307,8 +276,7 @@ export function releaseWithDp(
   for (const partition of partitions) {
     const key = partitionKey(partition);
     trace.push(`partition ${key}`);
-    const cellTuples = byPartition.get(key) ?? [];
-    const values = cellTuples.map((t) => t.clampedSpeed);
+    const values = byPartition.get(key) ?? [];
     const rawCount = values.length;
 
     trace.push("query select");
@@ -356,9 +324,4 @@ export function releaseWithDp(
   };
   store.commit(manifest.version, result);
   return result;
-}
-
-/** The public partition grid a release will query (for pre-audit inspection). */
-export function plannedPartitions(manifest: ReleaseManifest): Partition[] {
-  return listPartitions(manifest);
 }

@@ -1,18 +1,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { testDirectory } from "./test-directory.js";
 
 const { cachedToolsMismatch, ledgerPackages, pinMismatch, tarballVersion, writeRejectedArchives } =
   await import(new URL("../acquire-product-tools.mjs", import.meta.url).href);
@@ -47,10 +39,6 @@ describe("OpenMapX public packages", () => {
   const withAlteredPin = (name: string) => ({
     ...pins,
     packages: { ...pins.packages, [name]: { version: "1.0.0", archiveSha256: hex("f") } },
-  });
-  const owned: string[] = [];
-  afterEach(() => {
-    for (const p of owned.splice(0)) rmSync(p, { recursive: true, force: true });
   });
 
   it("packs every ledger package of the pinned commit beside the CLI", () => {
@@ -137,8 +125,7 @@ describe("OpenMapX public packages", () => {
   });
 
   it("reads the reported package version from the packed tarball manifest", () => {
-    const dir = mkdtempSync(join(tmpdir(), "oc-tarball-version-"));
-    owned.push(dir);
+    const dir = testDirectory("oc-tarball-version-");
     mkdirSync(join(dir, "package"));
     writeFileSync(
       join(dir, "package/package.json"),
@@ -150,8 +137,7 @@ describe("OpenMapX public packages", () => {
   });
 
   it("removes a stale rejected directory before writing new rejected archives", () => {
-    const dir = mkdtempSync(join(tmpdir(), "oc-rejected-clean-"));
-    owned.push(dir);
+    const dir = testDirectory("oc-rejected-clean-");
     const rejected = join(dir, "tools.rejected");
     const packed = join(dir, "packed");
     mkdirSync(join(rejected, "sdk"), { recursive: true });
@@ -176,8 +162,7 @@ describe("OpenMapX public packages", () => {
   });
 
   it("accepts restored tools only when every archive still has its reviewed hash", () => {
-    const dir = mkdtempSync(join(tmpdir(), "oc-cached-tools-"));
-    owned.push(dir);
+    const dir = testDirectory("oc-cached-tools-");
     const hash = (text: string) => createHash("sha256").update(text).digest("hex");
     const pins = {
       portable: { name: "@openmapx/extension-cli", archiveSha256: hash("cli") },
@@ -206,8 +191,7 @@ describe("OpenMapX public packages", () => {
   });
 
   it("fails closed from the command line on restored tools that differ from the contract", () => {
-    const dir = mkdtempSync(join(tmpdir(), "oc-cached-tools-cli-"));
-    owned.push(dir);
+    const dir = testDirectory("oc-cached-tools-cli-");
     mkdirSync(join(dir, "sdk"));
     writeFileSync(join(dir, "portable.tgz"), "not the pinned CLI");
     const script = fileURLToPath(new URL("../acquire-product-tools.mjs", import.meta.url));

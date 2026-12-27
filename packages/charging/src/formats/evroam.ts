@@ -105,13 +105,6 @@ const rounded = (degrees: number) => String(Number(degrees.toFixed(4)));
 const isTrue = (value: unknown) => ["true", "1"].includes(text(value)?.toLowerCase() ?? "");
 const isFalse = (value: unknown) => ["false", "0"].includes(text(value)?.toLowerCase() ?? "");
 
-/** `maxTimeLimit`: minutes, or none where it says there is no limit. */
-function timeLimitOf(value: unknown): number | undefined {
-  const limit = text(value);
-  if (limit === undefined || /^(?:unlimited|no limit|none)$/i.test(limit)) return undefined;
-  return positiveInteger(limit);
-}
-
 function siteLifecycle(groups: Group[]): Lifecycle {
   if (groups.some((g) => g.status === "operative")) return "operational";
   if (groups.length > 0 && groups.every((g) => g.status === "inoperative")) {
@@ -203,8 +196,8 @@ export function parseEvroam(
       for (const g of groups) {
         if (g.plug.standard === "UNKNOWN") recordSkipped(feed.id, "unknown_value");
       }
-      // The car park's time limit is each charge point's bay's.
-      const limit = timeLimitOf(props["maxTimeLimit"]);
+      // Each bay takes the car park's limit in minutes. "Unlimited", "no limit" and "none" give none.
+      const limit = positiveInteger(props["maxTimeLimit"]);
       const evses: EvseInput[] = unitsOf(groups).map((unit, i) => {
         const [g] = unit;
         const lifecycle = own(LIFECYCLES, g?.status) ?? undefined;

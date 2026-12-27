@@ -91,11 +91,10 @@ async function publish(tx: Sql, cls: RevisionedClass, ids: readonly string[]): P
         AND r.tombstoned_at IS NULL
         AND conditions.federation_may_carry(r.record, r.access_mode, r.source_id)
         AND conditions.federation_wants('${cls}')
-        AND (last.operation IS NULL OR last.operation = 'delete')
-     RETURNING record_id`,
+        AND (last.operation IS NULL OR last.operation = 'delete')`,
     [ids as string[]],
   );
-  return rows.length;
+  return rows.count;
 }
 
 /**
@@ -124,9 +123,42 @@ async function publishReadings(tx: Sql, seriesIds: readonly number[]): Promise<n
         SELECT o.operation FROM conditions.federation_outbox o
          WHERE o.record_class = 'observation' AND o.record_id = x.rec ->> 'id'
          ORDER BY o.seq DESC LIMIT 1) last ON true
-     WHERE last.operation IS NULL OR last.operation = 'delete'
-    RETURNING record_id`;
-  return rows.length;
+     WHERE last.operation IS NULL OR last.operation = 'delete'`;
+  return rows.count;
+}
+
+interface JournalPage {
+  ids: string[] | number[];
+  journalled: number;
+}
+
+/** One ordered page under the caller's source lock. Only a seed skips tombstones. */
+async function journalPage(
+  tx: Sql,
+  source: string,
+  unit: RevisionedClass | "observation",
+  mode: "seed" | "publish" | "retract",
+  after: string | number | undefined,
+  size: number,
+): Promise<JournalPage> {
+  if (unit === "observation") {
+    const series = await tx<{ series_id: string }[]>`
+      SELECT series_id FROM conditions.observation_latest
+       WHERE source_id = ${source} AND series_id > ${after ?? 0}
+       ORDER BY series_id LIMIT ${size}`;
+    const ids = series.map((s) => Number(s.series_id));
+    return { ids, journalled: await publishReadings(tx, ids) };
+  }
+  const records = await tx.unsafe<{ id: string }[]>(
+    `SELECT id FROM conditions.${unit}
+      WHERE source_id = $1 AND id > $2 ${mode === "seed" ? "AND tombstoned_at IS NULL" : ""}
+      ORDER BY id LIMIT $3`,
+    [source, after ?? "", size],
+  );
+  const ids = records.map((r) => r.id);
+  const journalled =
+    mode === "retract" ? await retract(tx, unit, ids) : await publish(tx, unit, ids);
+  return { ids, journalled };
 }
 
 /**
@@ -212,29 +244,17 @@ export async function reconcileFederation(
               UPDATE conditions.source SET federation_pending = true
                WHERE id = ${flip.id} AND NOT federation_pending`;
           }
-          let ids: (string | number)[];
-          let journalled: number;
-          if (unit === "observation") {
-            const series = await tx<{ series_id: string }[]>`
-              SELECT series_id FROM conditions.observation_latest
-               WHERE source_id = ${flip.id} AND series_id > ${after ?? 0}
-               ORDER BY series_id LIMIT ${size}`;
-            ids = series.map((s) => Number(s.series_id));
-            journalled = await publishReadings(tx, ids as number[]);
-          } else {
-            const records = await tx.unsafe<{ id: string }[]>(
-              `SELECT id FROM conditions.${unit} WHERE source_id = $1 AND id > $2
-                ORDER BY id LIMIT $3`,
-              [flip.id, after ?? "", size],
-            );
-            ids = records.map((r) => r.id);
-            journalled = flip.restricted
-              ? await retract(tx, unit, ids as string[])
-              : await publish(tx, unit, ids as string[]);
-          }
-          if (ids.length < size && u === units.length - 1) await settle(tx, [flip]);
-          return { ids, journalled };
-        })) as { ids: (string | number)[]; journalled: number };
+          const page = await journalPage(
+            tx,
+            flip.id,
+            unit,
+            flip.restricted ? "retract" : "publish",
+            after,
+            size,
+          );
+          if (page.ids.length < size && u === units.length - 1) await settle(tx, [flip]);
+          return page;
+        })) as JournalPage;
         first = false;
         counts.journalled += page.journalled;
         opts.onBatch?.({ source: flip.id, journalled: counts.journalled });
@@ -308,23 +328,8 @@ async function seedSource(
       if (signal?.aborted === true) return;
       const page = (await sql.begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(hashtext(${source}))`;
-        if (unit === "observation") {
-          const series = await tx<{ series_id: string }[]>`
-              SELECT series_id FROM conditions.observation_latest
-               WHERE source_id = ${source} AND series_id > ${after ?? 0}
-               ORDER BY series_id LIMIT ${size}`;
-          const ids = series.map((s) => Number(s.series_id));
-          return { ids, journalled: await publishReadings(tx, ids) };
-        }
-        const records = await tx.unsafe<{ id: string }[]>(
-          `SELECT id FROM conditions.${unit}
-              WHERE source_id = $1 AND id > $2 AND tombstoned_at IS NULL
-              ORDER BY id LIMIT $3`,
-          [source, after ?? "", size],
-        );
-        const ids = records.map((r) => r.id);
-        return { ids, journalled: await publish(tx, unit, ids) };
-      })) as { ids: (string | number)[]; journalled: number };
+        return journalPage(tx, source, unit, "seed", after, size);
+      })) as JournalPage;
       committed(page.journalled);
       if (page.ids.length < size) break;
       after = page.ids.at(-1);

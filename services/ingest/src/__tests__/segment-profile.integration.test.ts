@@ -1,11 +1,10 @@
 import { SPEED_BIN_WIDTH_KPH } from "@openconditions/storage";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deriveSegmentProfiles } from "../pipeline/segment-profile.js";
 import { seedSpeedHour, siteKey } from "./helpers/flow-series.js";
+import { useTestSql } from "./helpers/integration-sql.js";
 
-let db: TestDatabase;
 let sql: postgres.Sql;
 
 const NOW = "2026-01-01T00:00:00.000Z";
@@ -57,14 +56,12 @@ beforeEach(() =>
 );
 afterEach(() => vi.unstubAllEnvs());
 
-beforeAll(async () => {
-  db = await createTestDatabase({ pool: { max: 3 } });
-  sql = db.sql;
-});
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+useTestSql(
+  (client) => {
+    sql = client;
+  },
+  { max: 3 },
+);
 
 describe("deriveSegmentProfiles", () => {
   it("buckets by REGION-LOCAL hour, not the UTC instant (rush-hour offset regression)", async () => {

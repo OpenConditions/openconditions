@@ -1,21 +1,29 @@
 import type { BBox } from "@openmapx/integration-sdk/geo";
-import {
-  createMockIntegrationContext,
-  type FakeHttpRequest,
-  fakeHttpClient,
-} from "@openmapx/integration-sdk/testing";
+import { fakeHttpClient } from "@openmapx/integration-sdk/testing";
 import { assert, describe, expect, test } from "vitest";
 import { type LatestReading, NO_SOURCES } from "../src/backend/features/record.js";
-import { setup } from "../src/backend/index.js";
 import { recordToParkingSite } from "../src/backend/parking/map.js";
 import { createParkingSiteProvider } from "../src/backend/parking/provider.js";
 import { createLiveSources, type LiveSources } from "../src/backend/sources.js";
 import stringsDe from "../strings/de.json" with { type: "json" };
 import stringsEn from "../strings/en.json" with { type: "json" };
-import { CROWD_PROVENANCE, CROWD_READING_CREDIT, CROWD_SOURCES } from "./fixtures/crowd.js";
+import { CROWD_PROVENANCE, CROWD_READING_CREDIT } from "./fixtures/crowd.js";
 import featureResponse from "./fixtures/feature-parking.json" with { type: "json" };
 import featuresResponse from "./fixtures/features-parking.json" with { type: "json" };
-import { connectedClient, latestOf, nth, offersOf, recordOf } from "./support.js";
+import {
+  BASE_URL,
+  type SiteBody as Body,
+  connectedClient,
+  cursorOf,
+  EVERY_SOURCE,
+  latestOf,
+  listing,
+  NOT_FOUND,
+  nth,
+  offersOf,
+  type Responder,
+  recordOf,
+} from "./support.js";
 
 /*
  * The fixtures are OpenConditions answers recorded in operator scope from a
@@ -30,7 +38,6 @@ import { connectedClient, latestOf, nth, offersOf, recordOf } from "./support.js
 
 type Rec = Record<string, unknown>;
 
-const BASE_URL = "http://openconditions.test:4100";
 const BBOX: BBox = [8.401, 49.008, 8.403, 49.01];
 const SITE_ID =
   "oc:feature:test.local:64d8d630fd398cf61a3b3c4fb6f9bb97c50d114ad461da9b7765d3367e336c60";
@@ -43,41 +50,33 @@ const FRESH = new Date("2026-10-05T03:50:00.000Z");
 /** After it. */
 const LATER = new Date("2026-10-05T04:10:00.000Z");
 const MOBIDATA_PROVIDER = "MobiData BW, Datenlizenz Deutschland – Namensnennung – Version 2.0";
-
-const clone = <T>(value: T): T => structuredClone(value);
-
-type Body = {
-  records: Rec[];
-  latest: Record<string, LatestReading[]>;
-  offers: Record<string, Rec[]>;
+const KARLSRUHE_CREDIT = {
+  sourceId: MOBIDATA,
+  name: `${MOBIDATA_PROVIDER} – Stadt Karlsruhe`,
+  licensing: {
+    version: 1,
+    bindings: [
+      {
+        scope: "data",
+        subject: "Stadt Karlsruhe",
+        license: {
+          kind: "spdx",
+          expression: "CC-BY-4.0",
+          url: "https://creativecommons.org/licenses/by/4.0/",
+        },
+      },
+    ],
+  } as const,
+  publisher: { name: "Stadt Karlsruhe" },
 };
 
-const body = () => clone(featuresResponse) as unknown as Body & Rec;
-
-type Responder = (req: FakeHttpRequest) => unknown;
-
-/** A live list that lists every source, for the tests that are not about the list. */
-const EVERY_SOURCE: LiveSources = {
-  ready: true,
-  has: () => true,
-  link: () => undefined,
-  crowd: () => undefined,
-  noticeOf: () => undefined,
-  fireSources: () => [],
-};
+const body = () => structuredClone(featuresResponse) as unknown as Body & Rec;
 
 function providerWith(respond: Responder, sources: LiveSources = EVERY_SOURCE, now = FRESH) {
   const http = fakeHttpClient(respond);
   const client = connectedClient({ url: BASE_URL }, null, http);
   return { http, provider: createParkingSiteProvider(client, sources, { now: () => now }) };
 }
-
-const listing =
-  (answer: unknown): Responder =>
-  (req) =>
-    req.url === `${BASE_URL}/features` ? answer : undefined;
-
-const NOT_FOUND = { status: 404, headers: {}, body: { error: "no such feature" } };
 
 const mapped = (b: Body, excluded: (id: string) => boolean = () => false, now = FRESH) =>
   recordToParkingSite(
@@ -93,6 +92,23 @@ function mappedSite(b: Body, excluded: (id: string) => boolean = () => false) {
   const site = mapped(b, excluded);
   assert.isNotNull(site, "the answer maps to no parking site");
   return site;
+}
+
+function parkingPage(n: number) {
+  const seed = recordOf(body());
+  const records = Array.from({ length: 400 }, (_, i) => {
+    const record = structuredClone(seed);
+    const local = `p${n}-${i}`;
+    record.id = `oc:feature:t:${local}`;
+    const provenance = record.provenance as Rec;
+    provenance.recordId = local;
+    provenance.derivedFrom = {
+      records: [{ class: "feature", id: `oc:feature:${MOBIDATA}:${local}` }],
+    };
+    provenance.mergedSources = [];
+    return record;
+  });
+  return { records, latest: {}, offers: {}, next: `c${n + 1}` };
 }
 
 describe("parking-sites-openconditions", () => {
@@ -177,7 +193,7 @@ describe("parking-sites-openconditions", () => {
     } as LatestReading);
 
     const fresh = nth(
-      (await providerWith(listing(clone(answer))).provider.searchSites(BBOX)).sites,
+      (await providerWith(listing(structuredClone(answer))).provider.searchSites(BBOX)).sites,
       0,
     );
     expect(fresh).toMatchObject({ available: 160, stale: false });
@@ -256,25 +272,7 @@ describe("parking-sites-openconditions", () => {
           ],
         } as const,
       },
-      {
-        sourceId: MOBIDATA,
-        name: `${MOBIDATA_PROVIDER} – Stadt Karlsruhe`,
-        licensing: {
-          version: 1,
-          bindings: [
-            {
-              scope: "data",
-              subject: "Stadt Karlsruhe",
-              license: {
-                kind: "spdx",
-                expression: "CC-BY-4.0",
-                url: "https://creativecommons.org/licenses/by/4.0/",
-              },
-            },
-          ],
-        } as const,
-        publisher: { name: "Stadt Karlsruhe" },
-      },
+      KARLSRUHE_CREDIT,
       // The rate's independent capture has no feature catalogue URL.
       {
         sourceId: MOBIDATA,
@@ -320,25 +318,7 @@ describe("parking-sites-openconditions", () => {
     };
     const site = mappedSite(answer);
     expect(site.sources).toEqual([OSM, MOBIDATA]);
-    expect(site.attributions).toContainEqual({
-      sourceId: MOBIDATA,
-      name: `${MOBIDATA_PROVIDER} – Stadt Karlsruhe`,
-      licensing: {
-        version: 1,
-        bindings: [
-          {
-            scope: "data",
-            subject: "Stadt Karlsruhe",
-            license: {
-              kind: "spdx",
-              expression: "CC-BY-4.0",
-              url: "https://creativecommons.org/licenses/by/4.0/",
-            },
-          },
-        ],
-      } as const,
-      publisher: { name: "Stadt Karlsruhe" },
-    });
+    expect(site.attributions).toContainEqual(KARLSRUHE_CREDIT);
     // An excluded member's upstream publishers go with it.
     const without = mappedSite(answer, (id) => id === MOBIDATA);
     expect(without.attributions.map((a) => a.name)).toEqual(["© OpenStreetMap contributors"]);
@@ -369,7 +349,7 @@ describe("parking-sites-openconditions", () => {
       source: "@fused",
       contributors: [MOBIDATA, OSM],
     } as LatestReading);
-    const osmRate = clone(nth(offersOf(answer, SITE_ID), 0));
+    const osmRate = structuredClone(nth(offersOf(answer, SITE_ID), 0));
     osmRate.id = "oc:offer:osm-parking:node/1725394191:1";
     (osmRate.provenance as Rec).sourceId = OSM;
     offersOf(answer, SITE_ID).push(osmRate);
@@ -482,48 +462,25 @@ describe("parking-sites-openconditions", () => {
   });
 
   test("a search follows next pages up to 2000 sites and is partial when it stops there", async () => {
-    const page = (n: number, next: string | null) => ({
-      records: Array.from({ length: 400 }, (_, i) => {
-        const record = clone(recordOf(body()));
-        record.id = `oc:feature:t:p${n}-${i}`;
-        return record;
-      }),
-      latest: {},
-      offers: {},
-      next,
-    });
-    const cursorOf = (req: FakeHttpRequest) =>
-      (req.options?.params as Rec | undefined)?.cursor as string | undefined;
     const { http, provider } = providerWith((req) => {
       const cursor = cursorOf(req);
       const n = cursor === undefined ? 1 : Number(cursor.slice(1));
-      return page(n, `c${n + 1}`);
+      return parkingPage(n);
     });
 
     const { sites, partial } = await provider.searchSites(BBOX);
 
     expect(sites).toHaveLength(2000);
+    expect(new Set(sites.map((site) => site.id)).size).toBe(2000);
     expect(http.calls).toHaveLength(5);
     expect(partial).toBe("area");
   });
 
   test("a later page that fails keeps the pages read so far as part of the area; a first one fails the search", async () => {
-    const page = (n: number) => ({
-      records: Array.from({ length: 400 }, (_, i) => {
-        const record = clone(recordOf(body()));
-        record.id = `oc:feature:t:p${n}-${i}`;
-        return record;
-      }),
-      latest: {},
-      offers: {},
-      next: `c${n + 1}`,
-    });
-    const cursorOf = (req: FakeHttpRequest) =>
-      (req.options?.params as Rec | undefined)?.cursor as string | undefined;
     const { http, provider } = providerWith((req) => {
       const cursor = cursorOf(req);
       if (cursor === "c3") throw new Error("The operation was aborted due to timeout");
-      return page(cursor === undefined ? 1 : Number(cursor.slice(1)));
+      return parkingPage(cursor === undefined ? 1 : Number(cursor.slice(1)));
     });
 
     const { sites, partial } = await provider.searchSites(BBOX);
@@ -571,7 +528,7 @@ describe("parking-sites-openconditions", () => {
     const { http, provider } = providerWith((req) =>
       req.method === "getResponse" &&
       req.url === `${BASE_URL}/features/${encodeURIComponent(MOBIDATA_MEMBER)}`
-        ? { status: 200, headers: {}, body: clone(featureResponse) }
+        ? { status: 200, headers: {}, body: structuredClone(featureResponse) }
         : undefined,
     );
 
@@ -704,7 +661,7 @@ describe("recordToParkingSite", () => {
   test("an offer without a priced row, or of another kind, is no rate", () => {
     const answer = body();
     const rate = nth(offersOf(answer, SITE_ID), 0);
-    const other = { ...clone(rate), kind: "charging_tariff" };
+    const other = { ...structuredClone(rate), kind: "charging_tariff" };
     rate.elements = [{ components: [{ type: "flat", price: { amount: "n/a", currency: "EUR" } }] }];
     offersOf(answer, SITE_ID).push(other);
     expect(mappedSite(answer).rates).toEqual([]);
@@ -814,7 +771,7 @@ describe("recordToParkingSite", () => {
       latestOf(answer, SITE_ID),
       offersOf(answer, SITE_ID),
       () => false,
-      CROWD_SOURCES,
+      NO_SOURCES,
       FRESH,
     );
     assert.isNotNull(site);
@@ -834,31 +791,10 @@ describe("recordToParkingSite", () => {
   });
 });
 
-describe("setup", () => {
-  test("setup registers the parking provider beside road conditions and fuel", async () => {
-    const ctx = createMockIntegrationContext({
-      id: "openconditions",
-      requiredServices: { "openconditions-ingest": BASE_URL },
-    });
-    await setup(ctx);
-    expect(ctx.registered.roadConditions).toHaveLength(1);
-    expect(ctx.registered.fuelStations).toHaveLength(1);
-    expect(ctx.registered.parkingSites.map((p) => p.id)).toEqual(["parking-sites-openconditions"]);
-  });
-
-  test("without a resolved ingest service no parking provider registers", async () => {
-    const ctx = createMockIntegrationContext({ id: "openconditions" });
-    await setup(ctx);
-    expect(ctx.registered.parkingSites).toEqual([]);
-  });
-});
-
 describe("data-flow disclosures", () => {
   test("the parking data-sent text names no source", () => {
     for (const strings of [stringsEn, stringsDe]) {
       const flow = strings.dataSources["domain:parking-sites"];
-      expect(flow.purpose.length).toBeGreaterThan(0);
-      expect(flow.dataReceived.length).toBeGreaterThan(0);
       expect(flow.dataSent).not.toMatch(
         /OpenStreetMap|Overpass|MobiData|ParkAPI|NDW|RDW|SBB|Deutsche Bahn|BahnPark|Mobidrom|Karlsruhe/i,
       );

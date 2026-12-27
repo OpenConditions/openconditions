@@ -6,24 +6,22 @@ import type {
   BorderWaitStatus,
 } from "@openmapx/integration-sdk/road";
 import {
-  allowedReadings,
   type CreditSources,
   credit,
   firstText,
   instantOf,
-  itemIdOf,
   keyPrefixesOf,
   type LatestReading,
   list,
   NO_SOURCES,
   newestReading,
   noticeCredits,
-  pointOf,
+  oneOf,
+  pointFeature,
   type Rec,
   readingCredits,
   readingCurrent,
   rec,
-  sourcesOf,
   splitKey,
   str,
   upstreamCredits,
@@ -53,10 +51,6 @@ const WAIT_STATUSES: ReadonlySet<string> = new Set<BorderWaitStatus>([
 ]);
 const COUNTRY = /^[A-Z]{2}$/;
 
-function oneOf<T extends string>(set: ReadonlySet<string>, value: unknown): T | undefined {
-  return typeof value === "string" && set.has(value) ? (value as T) : undefined;
-}
-
 const country = (value: unknown): string | undefined =>
   typeof value === "string" && COUNTRY.test(value) ? value : undefined;
 
@@ -84,19 +78,10 @@ export function recordToBorderCrossing(
   sources: CreditSources = NO_SOURCES,
   now: Date = new Date(),
 ): BorderCrossing | null {
-  const id = itemIdOf(record);
-  const location = rec(record.location);
-  const coordinates = pointOf(location);
-  if (!id || record.kind !== "border_crossing" || !coordinates) return null;
-  const all = sourcesOf(record);
-  const survivor = all[0];
-  if (survivor === undefined || excluded(survivor.id)) return null;
-  const kept = all.filter((s) => !excluded(s.id));
-  const prefixes = keyPrefixesOf(
-    record,
-    all.map((s) => s.id),
-  );
-  const readings = allowedReadings(latest, excluded);
+  const point = pointFeature(record, "border_crossing", latest, excluded);
+  if (!point) return null;
+  const { id, location, coordinates, kept, readings, survivor } = point;
+  const prefixes = keyPrefixesOf(record, point.all);
   const at = now.getTime();
 
   const queues: BorderCrossingQueue[] = [];

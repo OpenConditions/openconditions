@@ -14,12 +14,14 @@ import { jcs, sha256Hex } from "@openconditions/model";
 import { type RoadClassification, registeredClassification } from "@openconditions/model-roads";
 import type { Geometry } from "geojson";
 import { dedupeRoadEvents, dropSupersededRoadEvents } from "./dedupe.js";
+import { feedOrigin } from "./feed-origin.js";
 import {
   type GeoJsonMapping,
   isRoadEventType,
   type RoadEvent,
   type RoadEventType,
 } from "./model.js";
+import { str } from "./reader-fields.js";
 import { type CoarseType, coarseOf, coarseType } from "./situation/classes.js";
 import { entryOf } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
@@ -49,12 +51,6 @@ function get(props: Record<string, unknown>, path: string | undefined): unknown 
     else return undefined;
   }
   return cur;
-}
-
-function str(v: unknown): string | undefined {
-  if (typeof v === "string") return v.length > 0 ? v : undefined;
-  if (typeof v === "number") return String(v);
-  return undefined;
 }
 
 /**
@@ -442,10 +438,7 @@ export function featuresToRoadEvents(
         ? { validTo: boundOf(get(props, mapping.validToField), "end", times) }
         : {}),
       sourceRaw: raw,
-      origin: {
-        kind: "feed",
-        attribution: { provider: src.attribution, license: src.license, url: src.licenseUrl },
-      },
+      origin: feedOrigin(src),
       dataUpdatedAt: recordTime ?? updated ?? now,
       fetchedAt: now,
       isStale: false,

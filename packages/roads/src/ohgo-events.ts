@@ -1,8 +1,10 @@
-import { coreLog, toIsoTimestamp, validityBound } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { toIsoTimestamp, validityBound } from "@openconditions/core";
 import { OHGO_SITUATIONS, ohgoClassification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
+import { recordEventSkips } from "./event-skips.js";
+import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
+import { parseJson, str } from "./reader-fields.js";
 import { entryOf } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -26,12 +28,6 @@ function field(r: Record_, ...names: string[]): unknown {
     const hit = Object.keys(r).find((k) => k.toLowerCase() === name.toLowerCase());
     if (hit) return r[hit];
   }
-  return undefined;
-}
-
-function str(v: unknown): string | undefined {
-  if (typeof v === "string") return v.length > 0 ? v : undefined;
-  if (typeof v === "number") return String(v);
   return undefined;
 }
 
@@ -68,12 +64,7 @@ const ROAD_STATE_BY_STATUS: Record<string, NonNullable<RoadEvent["roadState"]>> 
 
 /** The `{ Results: [...] }` envelope, tolerating either casing. */
 function records(input: string | Buffer): unknown[] {
-  let payload: unknown;
-  try {
-    payload = JSON.parse(Buffer.isBuffer(input) ? input.toString("utf8") : input);
-  } catch {
-    return [];
-  }
+  const payload = parseJson(input);
   if (!payload || typeof payload !== "object") return [];
   const results = field(payload as Record_, "Results", "results");
   return Array.isArray(results) ? results : [];
@@ -174,24 +165,14 @@ export function parseOhgoEvents(input: string | Buffer, src: SourceDescriptor): 
       validFrom: validFrom ?? null,
       validTo: validTo ?? null,
       sourceRaw: r,
-      origin: {
-        kind: "feed",
-        attribution: { provider: src.attribution, license: src.license, url: src.licenseUrl },
-      },
+      origin: feedOrigin(src),
       dataUpdatedAt: toIsoTimestamp(field(r, "lastUpdated"), src.timeZone) ?? now,
       fetchedAt: now,
       isStale: false,
     });
   }
 
-  if (skippedNoGeometry > 0) {
-    coreLog.debug(
-      `[ohgo-events] ${src.id}: skipped ${skippedNoGeometry} record(s) with no usable geometry`,
-    );
-    recordSkipped(src.id, "no_geometry", skippedNoGeometry);
-  }
-  recordSkipped(src.id, "malformed", malformed);
-  recordSkipped(src.id, "unknown_value", unknownValues);
+  recordEventSkips("ohgo-events", src.id, skippedNoGeometry, malformed, unknownValues);
 
   return dedupeRoadEvents(out);
 }

@@ -389,18 +389,19 @@ export function digitrafficRestrictionDetails(
         phaseWindowMalformed ||
         ownWindowMalformed ||
         intersection.issue !== undefined;
+      const windowTokens = () => ({
+        eventWindow: { ...eventWindow },
+        phaseWindow: { ...phaseWindow },
+        ...(ownWindow.validFrom !== null || ownWindow.validTo !== null
+          ? { restrictionWindow: { ...ownWindow } }
+          : {}),
+      });
       if (windowBroken) {
         issues.push({
           code: "invalid_window",
           factId,
           sourcePath,
-          sourceTokens: {
-            eventWindow: { ...eventWindow },
-            phaseWindow: { ...phaseWindow },
-            ...(ownWindow.validFrom !== null || ownWindow.validTo !== null
-              ? { restrictionWindow: { ...ownWindow } }
-              : {}),
-          },
+          sourceTokens: windowTokens(),
         });
       }
       if (direction.conflict) {
@@ -444,11 +445,7 @@ export function digitrafficRestrictionDetails(
           ...(unit !== null ? { unit } : {}),
           phaseId,
           ...(direction.token !== null ? { direction: direction.token } : {}),
-          eventWindow: { ...eventWindow },
-          phaseWindow: { ...phaseWindow },
-          ...(ownWindow.validFrom !== null || ownWindow.validTo !== null
-            ? { restrictionWindow: { ...ownWindow } }
-            : {}),
+          ...windowTokens(),
         },
         context: {
           ...(workingHours !== undefined ? { workingHours } : {}),

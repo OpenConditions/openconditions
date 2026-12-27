@@ -60,12 +60,6 @@ describe("buildActorDocument", () => {
     expect("supportedTypes" in doc).toBe(false);
   });
 
-  it("advertises the schema versions of the running registry", async () => {
-    const key = await generateInstanceKey(NOW);
-    const doc = buildActorDocument(config(), [key], VERSIONS);
-    expect(doc.capabilities.schemaVersions).toEqual(VERSIONS);
-  });
-
   it("advertises what the build does: its wire format, delivery modes and filter keys", async () => {
     const key = await generateInstanceKey(NOW);
     const doc = buildActorDocument(config(), [key], VERSIONS);

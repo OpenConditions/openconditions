@@ -10,11 +10,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   for (const p of owned.splice(0)) rmSync(p, { recursive: true, force: true });
 });
-function setup() {
-  const f = fixture();
-  owned.push(f.repo);
-  return f;
-}
+const setup = () => fixture(owned);
 function result(r: ReturnType<typeof check>) {
   expect(r.error).toBeUndefined();
   expect(r.stderr, r.stderr).toBe("");

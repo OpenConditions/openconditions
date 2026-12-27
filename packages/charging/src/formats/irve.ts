@@ -14,7 +14,6 @@ import { osmOpeningHours, type WeeklyPeriod } from "../hours.js";
 import { own } from "../records.js";
 import {
   type ConnectorInput,
-  type EvseInput,
   type EvseStatus,
   emi3Of,
   instantIn,
@@ -178,11 +177,6 @@ function hoursOf(raw: string | undefined): string | undefined {
   return osmOpeningHours(periods);
 }
 
-interface Station {
-  input: SiteInput;
-  evses: EvseInput[];
-}
-
 const AUDIENCE: Readonly<Record<string, (typeof AUDIENCES)[number]>> = {
   "accès libre": "public",
   "accès réservé": "restricted",
@@ -302,7 +296,7 @@ function stationOf(
   row: DelimitedRow,
   stationId: string,
   point: [number, number],
-): Station {
+): SiteInput {
   const operator = text(row["nom_operateur"]);
   const owner = text(row["nom_amenageur"]);
   const siren = text(row["siren_amenageur"]);
@@ -317,59 +311,49 @@ function stationOf(
   const audience = enumerated(feedId, AUDIENCE, row["condition_acces"]);
   const parkingType = enumerated(feedId, PARKING, row["implantation_station"]);
   const adHoc = booleanOf(feedId, row["paiement_acte"]);
-  const evses: EvseInput[] = [];
   return {
-    evses,
-    input: {
-      stationId,
-      point,
-      lang: "fr",
-      name: text(row["nom_station"]),
-      ...(operator === undefined
-        ? {}
-        : {
-            operator: {
-              name: operator,
-              ...(text(row["contact_operateur"]) === undefined
-                ? {}
-                : { email: text(row["contact_operateur"]) }),
-              ...(text(row["telephone_operateur"]) === undefined
-                ? {}
-                : { phone: text(row["telephone_operateur"]) }),
-            },
-          }),
-      ...(owner === undefined
-        ? {}
-        : {
-            owner: {
-              name: owner,
-              ...(text(row["contact_amenageur"]) === undefined
-                ? {}
-                : { email: text(row["contact_amenageur"]) }),
-              ...(siren === undefined || !SIREN.test(siren)
-                ? {}
-                : { ids: [{ scheme: "siren", id: siren }] }),
-            },
-          }),
-      brand: row["nom_enseigne"],
-      address: {
-        text: row["adresse_station"],
-        postalCode: row["consolidated_code_postal"],
-        city: row["consolidated_commune"],
-      },
-      ...(insee === undefined || !INSEE.test(insee)
-        ? {}
-        : { geocodes: [{ scheme: "insee", code: insee }] }),
-      ...(adHoc === undefined ? {} : { adHocCharging: adHoc }),
-      ...(osm === undefined ? {} : { openingHoursOsm: osm }),
-      ...(osm === undefined && hoursText !== undefined ? { openingHoursText: hoursText } : {}),
-      tariffText: row["tarification"],
-      notes: row["observations"],
-      ...(audience === undefined ? {} : { audience }),
-      ...(payment.length === 0 ? {} : { payment }),
-      ...(parkingType === undefined ? {} : { parkingType }),
-      evses,
+    stationId,
+    point,
+    lang: "fr",
+    name: text(row["nom_station"]),
+    ...(operator === undefined
+      ? {}
+      : {
+          operator: {
+            name: operator,
+            email: text(row["contact_operateur"]),
+            phone: text(row["telephone_operateur"]),
+          },
+        }),
+    ...(owner === undefined
+      ? {}
+      : {
+          owner: {
+            name: owner,
+            email: text(row["contact_amenageur"]),
+            ...(siren === undefined || !SIREN.test(siren)
+              ? {}
+              : { ids: [{ scheme: "siren", id: siren }] }),
+          },
+        }),
+    brand: row["nom_enseigne"],
+    address: {
+      text: row["adresse_station"],
+      postalCode: row["consolidated_code_postal"],
+      city: row["consolidated_commune"],
     },
+    ...(insee === undefined || !INSEE.test(insee)
+      ? {}
+      : { geocodes: [{ scheme: "insee", code: insee }] }),
+    ...(adHoc === undefined ? {} : { adHocCharging: adHoc }),
+    ...(osm === undefined ? {} : { openingHoursOsm: osm }),
+    ...(osm === undefined && hoursText !== undefined ? { openingHoursText: hoursText } : {}),
+    tariffText: row["tarification"],
+    notes: row["observations"],
+    ...(audience === undefined ? {} : { audience }),
+    ...(payment.length === 0 ? {} : { payment }),
+    ...(parkingType === undefined ? {} : { parkingType }),
+    evses: [],
   };
 }
 
@@ -442,7 +426,7 @@ export function parseIrve(
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
-  const stations = new Map<string, Station>();
+  const stations = new Map<string, SiteInput>();
   const pdcs: StatusIndexDraft = new Map();
   for (const body of payloads["main"] ?? []) {
     readDelimited(body, { delimiter: ",", columns: STATIC_COLUMNS }, (row) => {
@@ -490,7 +474,7 @@ export function parseIrve(
       });
       // The dynamic file names a point by its itinerance id alone.
       if (pdc === undefined) return;
-      const subject = { stationId, evseKey: pdc, point: station.input.point };
+      const subject = { stationId, evseKey: pdc, point: station.point };
       indexStatus(pdcs, pdc, subject);
       for (const { id } of connectors) {
         if ((PLUG_STATES as readonly string[]).includes(id)) {
@@ -500,7 +484,7 @@ export function parseIrve(
     });
   }
   for (const station of stations.values()) {
-    out.features.push(siteDraft(feed, station.input, ctx.fetchedAt));
+    out.features.push(siteDraft(feed, station, ctx.fetchedAt));
   }
   out.statusIndex = pdcs;
   colocateSites(out);

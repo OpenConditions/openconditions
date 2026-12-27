@@ -1,5 +1,4 @@
 import type { Attribution } from "@openmapx/integration-sdk/attribution";
-import type { CreditSources } from "../../src/backend/features/record.js";
 
 /** The crowd credit an instance's `/sources` states, as OpenMapX reads it. */
 export const CROWD_CREDIT: Attribution = {
@@ -17,12 +16,6 @@ export const CROWD_CREDIT: Attribution = {
       },
     ],
   },
-};
-
-/** Live sources that state the crowd's credit and give no links. */
-export const CROWD_SOURCES: CreditSources = {
-  link: () => undefined,
-  crowd: () => CROWD_CREDIT,
 };
 
 /** Synthetic expanded observation capture, independent of the later /sources catalogue. */

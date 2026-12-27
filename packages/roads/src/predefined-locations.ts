@@ -11,10 +11,9 @@
  */
 import { flattenString, stripXmlNamespace } from "@openconditions/datex2";
 import type { LineString, Point } from "geojson";
-import { SaxesParser } from "saxes";
-import type { FlowSite, FlowSites } from "./flow-output.js";
+import type { FlowSites } from "./flow-output.js";
 import { datexLaneNumber } from "./flow-reading.js";
-import type { SiteTableParser } from "./siteTable.js";
+import { createSiteXmlReader, readSites, type SiteTableParser } from "./site-xml.js";
 
 type SiteGeometry = Point | LineString;
 
@@ -46,29 +45,16 @@ function geometryForRecord(r: RecordState): SiteGeometry | null {
 }
 
 export function createPredefinedLocationsParser(): SiteTableParser {
-  const map = new Map<string, FlowSite>();
+  const { parser, map, reader } = createSiteXmlReader();
   const stack: string[] = [];
   let record: RecordState | null = null;
   let textTarget: "latitude" | "longitude" | "lane" | "name" | null = null;
   let nameLang: string | undefined;
   let textBuffer = "";
-  let failed = false;
-
-  const parser = new SaxesParser({ position: false });
-  parser.on("doctype", () => {
-    throw new Error("XML DOCTYPE/entity declarations are not allowed");
-  });
-  // Leave SAX errors unhandled so they abort the current write immediately.
-  // The write and close guards retain the sites completed before the error.
 
   const flushCoordinatePair = (): void => {
     if (record == null) return;
-    if (
-      record.curLat !== undefined &&
-      record.curLon !== undefined &&
-      Number.isFinite(record.curLat) &&
-      Number.isFinite(record.curLon)
-    ) {
+    if (record.curLat !== undefined && record.curLon !== undefined) {
       record.points.push([record.curLon, record.curLat]);
     }
     record.curLat = undefined;
@@ -153,31 +139,9 @@ export function createPredefinedLocationsParser(): SiteTableParser {
     }
   });
 
-  return {
-    write(chunk: string): void {
-      if (failed) return;
-      try {
-        parser.write(chunk);
-      } catch {
-        failed = true;
-      }
-    },
-    close(): FlowSites {
-      if (!failed) {
-        try {
-          parser.close();
-        } catch {
-          failed = true;
-        }
-      }
-      return map;
-    },
-  };
+  return reader;
 }
 
 export function parsePredefinedLocations(input: string | Buffer): FlowSites {
-  const str = Buffer.isBuffer(input) ? input.toString("utf8") : input;
-  const parser = createPredefinedLocationsParser();
-  parser.write(str);
-  return parser.close();
+  return readSites(input, createPredefinedLocationsParser());
 }

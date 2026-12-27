@@ -9,16 +9,9 @@ import {
   measurementCell,
   PUBLIC_METADATA_DISCLOSURE,
   prepareReport,
-  type RegionSpec,
   shardStructured,
 } from "../index.js";
-
-const REGION: RegionSpec = {
-  regionId: "region-nl-utrecht-coarse",
-  window: "2026-07-14T08:00Z/1h",
-  segmentCount: 16,
-  speedBucketCount: 8,
-};
+import { REGION } from "./utrechtRegion.js";
 
 describe("invariant 4: share confidentiality", () => {
   it("neither the Leader nor the Helper input or output share alone equals the measurement", async () => {

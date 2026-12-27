@@ -1,30 +1,15 @@
-import type { ParseOutput, RecordDraft } from "@openconditions/ingest-framework";
+import type { ParseOutput } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
-import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { fixture } from "./helpers/charging-feed.js";
+import { chargingParser } from "./helpers/charging-parser.js";
+import { components, siteFor } from "./helpers/components.js";
 
 const FETCHED = "2026-10-06T03:00:00Z";
 
-function parse(body: Buffer = fixture("lta-batch.json")): ParseOutput {
-  const out = chargingDomain.formats["lta"]!.parse(
-    catalogFeed("sg-lta-charging"),
-    { main: [body] },
-    parseContext(FETCHED, 300),
-  );
-  expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
-  return out;
-}
+const parsePayloads = chargingParser("lta", "sg-lta-charging", FETCHED, 300);
+const parse = (body: Buffer = fixture("lta-batch.json")) => parsePayloads({ main: [body] });
 
-type Component = {
-  key: string;
-  parentKey?: string;
-  kind: string;
-  details: Record<string, unknown>;
-};
-const components = (draft: RecordDraft | undefined) => (draft?.["components"] ?? []) as Component[];
-const site = (out: ParseOutput, id: string) =>
-  out.features.find((f) => f["id"] === `oc:feature:sg-lta-charging:${id}`);
+const site = siteFor("sg-lta-charging");
 const offer = (out: ParseOutput, station: string, tariff: string) =>
   out.offers.find((o) => o["id"] === `oc:offer:sg-lta-charging:${station}:${tariff}`);
 const states = (out: ParseOutput) =>

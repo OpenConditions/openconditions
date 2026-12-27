@@ -6,7 +6,7 @@ import {
   type FeedPayloads,
   type ParseOutput,
 } from "@openconditions/ingest-framework";
-import { beforeAll, beforeEach, describe, test } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 import { weatherDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/weather-feed.js";
 
@@ -34,8 +34,6 @@ beforeAll(async () => {
   if ("unavailable" in pinned) unavailable = pinned.unavailable;
   else api = await pinnedJson<Schemas>(DIGITRAFFIC_ROAD, "openapi.json");
 }, 60_000);
-
-beforeEach(() => __resetSkips());
 
 const enumOf = (schema: string, property: string): string[] =>
   api!.components.schemas[schema]?.properties[property]?.enum ?? [];

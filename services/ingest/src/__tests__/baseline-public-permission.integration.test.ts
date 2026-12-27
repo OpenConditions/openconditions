@@ -91,17 +91,7 @@ async function acquireBaseline(license: string, rich = false) {
     SELECT series_id,date_trunc('hour',now()),30,ARRAY[40]::smallint[],ARRAY[30],80,80,80,ARRAY[contributor_receipt_id],true FROM conditions.observation_latest`;
   await deriveBaselines(sql, { minSamples: 1 });
 }
-it("keeps restricted or unknown historical-derived denominators out of fresh public enrichment", async () => {
-  await acquireBaseline("ODbL-1.0");
-  expect((await loadBaselineMap(sql, "native")).has(siteKey("native", "a"))).toBe(false);
-  const [held] =
-    await sql`SELECT free_flow_kph FROM conditions.sensor_baseline WHERE dow_bucket=-1`;
-  expect(held!.free_flow_kph).toBeGreaterThan(80);
-});
-it("retains exact historical supplier terms in enriched observation and derived congestion after stamping", async () => {
-  await acquireBaseline("CC-BY-4.0");
-  const map = await loadBaselineMap(sql, "native");
-  expect(map.has(siteKey("native", "a"))).toBe(true);
+async function enrichCurrent(map: Awaited<ReturnType<typeof loadBaselineMap>>, url?: string) {
   const later = new Date(Date.parse(NOW) + 60000).toISOString();
   await writeSiteReadings(
     sql,
@@ -112,7 +102,7 @@ it("retains exact historical supplier terms in enriched observation and derived 
         speed: 5,
         at: later,
         geometry: { type: "Point", coordinates: [5.1, 52.1] },
-        attribution: { provider: "Current supplier", license: "CC0-1.0" },
+        attribution: { provider: "Current supplier", license: "CC0-1.0", ...(url ? { url } : {}) },
       },
     ],
     later,
@@ -129,8 +119,23 @@ it("retains exact historical supplier terms in enriched observation and derived 
   );
   expect(enriched.observations).toHaveLength(1);
   expect(enriched.situations).toHaveLength(1);
-  for (const draft of [...enriched.observations, ...enriched.situations]) {
-    const stamped = stampAttribution(draft as never, feed as never);
+  return [...enriched.observations, ...enriched.situations].map((draft) =>
+    stampAttribution(draft as never, feed as never),
+  );
+}
+
+it("keeps restricted or unknown historical-derived denominators out of fresh public enrichment", async () => {
+  await acquireBaseline("ODbL-1.0");
+  expect((await loadBaselineMap(sql, "native")).has(siteKey("native", "a"))).toBe(false);
+  const [held] =
+    await sql`SELECT free_flow_kph FROM conditions.sensor_baseline WHERE dow_bucket=-1`;
+  expect(held!.free_flow_kph).toBeGreaterThan(80);
+});
+it("retains exact historical supplier terms in enriched observation and derived congestion after stamping", async () => {
+  await acquireBaseline("CC-BY-4.0");
+  const map = await loadBaselineMap(sql, "native");
+  expect(map.has(siteKey("native", "a"))).toBe(true);
+  for (const stamped of await enrichCurrent(map)) {
     const provenance = stamped["provenance"] as {
       upstream: { publisher: string; licensing?: unknown }[];
     };
@@ -183,39 +188,7 @@ it("preserves the full historical source snapshot and original source link throu
       policyIds: ["original-policy"],
     },
   });
-  const later = new Date(Date.parse(NOW) + 60000).toISOString();
-  await writeSiteReadings(
-    sql,
-    "native",
-    [
-      {
-        site: "a",
-        speed: 5,
-        at: later,
-        geometry: { type: "Point", coordinates: [5.1, 52.1] },
-        attribution: {
-          provider: "Current supplier",
-          license: "CC0-1.0",
-          url: "https://current.test/different-dataset",
-        },
-      },
-    ],
-    later,
-  );
-  const [row] = await sql`SELECT template,reading FROM conditions.observation_latest`;
-  const enriched = enrichReadings(
-    feed,
-    {
-      features: [],
-      situations: [],
-      observations: [recordOf(row!.template, row!.reading) as Record<string, unknown>],
-    },
-    map,
-  );
-  expect(enriched.observations).toHaveLength(1);
-  expect(enriched.situations).toHaveLength(1);
-  for (const draft of [...enriched.observations, ...enriched.situations]) {
-    const stamped = stampAttribution(draft as never, feed as never);
+  for (const stamped of await enrichCurrent(map, "https://current.test/different-dataset")) {
     const p = stamped["provenance"] as {
       attribution: never;
       upstream: NonNullable<typeof baseline.upstream>;

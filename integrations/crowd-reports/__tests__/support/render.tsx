@@ -11,11 +11,6 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createElement, type ReactNode } from "react";
-import { afterEach } from "vitest";
-
-afterEach(() => {
-  cleanup();
-});
 
 export function createTestQueryClient(): QueryClient {
   return new QueryClient({

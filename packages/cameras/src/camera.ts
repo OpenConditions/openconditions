@@ -413,6 +413,7 @@ export function imageReading(
   const held = Number.isFinite(stated) ? Math.min(stated, fetched) : undefined;
   const imageAt = held === undefined ? undefined : utcInstant(new Date(held));
   const at = held ?? fetched;
+  const source = provenance(feed, input.cameraId, clean(input.upstream));
   const draft = {
     class: "observation",
     kind: "observation",
@@ -423,9 +424,9 @@ export function imageReading(
         ? { ...UNLOCATED }
         : pointLocation(input.point, input.geometryOrigin),
     provenance: {
-      ...provenance(feed, input.cameraId, clean(input.upstream)),
+      ...source,
       attribution: {
-        ...(provenance(feed, input.cameraId)["attribution"] as Record<string, unknown>),
+        ...(source["attribution"] as Record<string, unknown>),
         ...(clean(input.credit) === undefined && urlOf(input.detailUrl) === undefined
           ? {}
           : {

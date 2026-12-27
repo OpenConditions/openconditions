@@ -12,8 +12,8 @@ import { accountSituations } from "../accounting.js";
 import type { HazardsCatalogFeed } from "../feed-schema.js";
 import { pointGeometry, polygonalGeometry } from "../geometry.js";
 import { freshness, isRecord, provenance, situationId, utcInstant } from "../records.js";
+import { ACRE_HA, finite, round2, text } from "./values.js";
 
-const ACRE_HA = 0.40468564224;
 const NM2_HA = 342.99;
 const DAY_MS = 86_400_000;
 
@@ -49,14 +49,6 @@ const AREA_HA: Readonly<Record<string, number>> = {
 };
 
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
-
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
-
-const finite = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isFinite(value) ? value : undefined;
-
-const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /** An instant EONET wrote in UTC, as milliseconds; undefined when it is not one. */
 function instantMs(value: unknown): number | undefined {

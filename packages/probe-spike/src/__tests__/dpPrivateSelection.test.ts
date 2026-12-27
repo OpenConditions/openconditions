@@ -14,12 +14,17 @@ describe("invariant 2: private selection, no exact-k", () => {
     { privacyUnitId: "U3", segmentId: "seg-b", timestampMs: 1_000, speed: 90 },
   ];
 
-  it("releases a cell only when selectPartition returns released, and suppresses the rest auditably", () => {
+  function run() {
     const mechanism = standardMechanism(2);
     const ledger = new BudgetLedger(params.budget);
     const store = new ReleaseStore();
 
     const result = releaseWithDp(dataset, manifest, params, mechanism, ledger, store);
+    return { result, mechanism };
+  }
+
+  it("releases a cell only when selectPartition returns released, and suppresses the rest auditably", () => {
+    const { result, mechanism } = run();
 
     // The above-threshold cell is released; the below-threshold cell is withheld.
     expect(result.rows.map((r) => `${r.segmentId}/${r.windowId}`)).toContain("seg-a/w1");
@@ -31,26 +36,19 @@ describe("invariant 2: private selection, no exact-k", () => {
   });
 
   it("never publishes the raw contributor count as k / sample_count or a divisor", () => {
-    const mechanism = standardMechanism(2);
-    const ledger = new BudgetLedger(params.budget);
-    const store = new ReleaseStore();
-
-    const result = releaseWithDp(dataset, manifest, params, mechanism, ledger, store);
+    const { result, mechanism } = run();
 
     expect(result.rows).toHaveLength(1);
-    for (const row of result.rows) {
-      expect(row.noisySum).toBe(42); // the mechanism's sum, not 42 / 2 contributors
-      expect(Object.keys(row).sort()).toEqual(["noisySum", "segmentId", "windowId"]);
-      const asRecord = row as unknown as Record<string, unknown>;
-      expect(asRecord.k).toBeUndefined();
-      expect(asRecord.sample_count).toBeUndefined();
-      expect(asRecord.rawCount).toBeUndefined();
-    }
+    const row = result.rows[0]!;
+    expect(row.noisySum).toBe(42); // Dividing by the two contributors would publish 21.
+    expect(Object.keys(row).sort()).toEqual(["noisySum", "segmentId", "windowId"]);
+    expect(row).not.toHaveProperty("k");
+    expect(row).not.toHaveProperty("sample_count");
+    expect(row).not.toHaveProperty("rawCount");
 
     // The raw count IS handed to the private-selection mechanism (which owns it),
     // proving it exists but is never surfaced in the released row.
-    const selectCalls = mechanism.calls.filter((c) => c.method === "selectPartition");
-    const segA = selectCalls.find((c) => c.method === "selectPartition" && c.rawCount === 2);
+    const segA = mechanism.calls.find((c) => c.method === "selectPartition" && c.rawCount === 2);
     expect(segA).toBeDefined();
   });
 });

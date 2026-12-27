@@ -13,6 +13,7 @@ import {
 } from "@openconditions/ingest-framework";
 import type { ParkingCatalogFeed } from "../feed-schema.js";
 import { type AreaInput, availableDraft, siteDraft } from "../site.js";
+import { text } from "./values.js";
 
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** The publisher's CST is Taiwan standard time, never the host's timezone. */
@@ -88,8 +89,6 @@ const object = (raw: unknown): XmlObject => {
     throw new Error("taipei: ambiguous element case");
   return Object.fromEntries(entries);
 };
-const text = (v: unknown): string | undefined =>
-  typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
 const count = (v: unknown): number | undefined => {
   const s = text(v);
   if (s === undefined || !/^\d+$/.test(s)) return undefined;

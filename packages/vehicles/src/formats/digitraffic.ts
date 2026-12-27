@@ -371,13 +371,12 @@ export function parseDigitrafficMaintenance(
     }
     for (const feature of doc["features"]) {
       const props = isRecord(feature) ? feature["properties"] : undefined;
-      const id = isRecord(props) ? props["id"] : undefined;
+      const trackingId = isRecord(props) ? idOf(props["id"]) : undefined;
       const time = isRecord(props) ? epochOf(props["time"]) : undefined;
       if (
         !isRecord(feature) ||
         !isRecord(props) ||
-        (typeof id !== "number" && typeof id !== "string") ||
-        String(id).trim() === "" ||
+        trackingId === undefined ||
         time === undefined
       ) {
         recordSkipped(feed.id, "malformed");
@@ -394,7 +393,6 @@ export function parseDigitrafficMaintenance(
       if (fetched - at > MAX_POSITION_AGE_SEC * 1000) continue;
       const bearing = bearingOf(props["direction"]);
       const source = typeof props["source"] === "string" ? props["source"].trim() : "";
-      const trackingId = String(id).trim();
       const trail = trailOf(routes, trackingId, at, point);
       const tasks = tasksOf(props["tasks"]);
       recordSkipped(

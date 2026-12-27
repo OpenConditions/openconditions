@@ -201,9 +201,7 @@ describe("SEVAS canonical restriction semantics", () => {
       expect(e.normalization).toBe("partial");
       expect(e.validity?.periods).toBeUndefined();
       expect(routingBlockers(e)).toContain("not_normalized");
-      const mayRouteAt =
-        isValidityInEffectAt(e.validity!, new Date(at)) && routingBlockers(e).length === 0;
-      expect(mayRouteAt).toBe(false);
+      expect(effectStateAt(e, { status: "active" }, new Date(at)).state).toBe("unknown");
     },
   );
   it("seals real drafts with retrieval expiry and no invented source clock", () => {

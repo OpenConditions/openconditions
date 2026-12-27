@@ -6,6 +6,7 @@ import {
   type ParseOutput,
   type RecordSkipReason,
   recordSkipped,
+  osmTag as tag,
 } from "@openconditions/ingest-framework";
 import type { AUDIENCES, AUTHENTICATION_METHODS, PAYMENT_METHODS } from "@openconditions/model";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
@@ -127,11 +128,6 @@ const AUDIENCE: Readonly<Record<string, (typeof AUDIENCES)[number]>> = {
   delivery: "restricted",
 };
 
-const tag = (tags: Record<string, string>, key: string): string | undefined => {
-  const value = tags[key]?.trim();
-  return value ? value : undefined;
-};
-
 /** A `name:<lang>` key whose suffix is a language tag (`name:zh-Hant`), not a kind of name (`name:left`). */
 const LOCALISED_NAME = /^name:([a-z]{2,3}(?:-[A-Za-z0-9]{1,8})*)$/;
 
@@ -157,13 +153,13 @@ function namesOf(tags: Record<string, string>): TextInput[] | undefined {
 
 const SOCKET_COUNT = /^socket:([a-z0-9_-]+)$/;
 
-/** The largest of a `;` list of powers with their units (`150kW;300kW`, `11000 W`). */
-function outputKw(value: string | undefined): number | undefined {
-  const powers = (value ?? "")
-    .split(";")
-    .map((p) => parsePowerKw(p))
-    .filter((p) => p !== undefined);
-  return powers.length === 0 ? undefined : Math.max(...powers);
+/** Keep the parsed positions intact for socket groups with matching counts. */
+function maxOutput(outputs: readonly (number | undefined)[]): number | undefined {
+  let max: number | undefined;
+  for (const kw of outputs) {
+    if (kw !== undefined && (max === undefined || kw > max)) max = kw;
+  }
+  return max;
 }
 
 /** A bare positive number (`400`, `32`); a value with words is left out. */
@@ -225,7 +221,7 @@ function evsesOf(tags: Record<string, string>, unknown: () => void): EvseInput[]
               count: counts.every((c) => /^\d+$/.test(c))
                 ? counts.reduce((sum, c) => sum + Number(c), 0)
                 : undefined,
-              power: outputKw(tag(tags, `${key}:output`)),
+              power: maxOutput(outputs),
               suffix: "",
             },
           ];
@@ -343,8 +339,6 @@ export function parseOverpassCharging(
         const id = tag(tags, `ref:${scheme}`);
         return id === undefined || !/^\d+$/.test(id) ? [] : [{ scheme, id, authority: OSM }];
       });
-      const optional = <K extends keyof SiteInput>(key: K, value: SiteInput[K] | undefined) =>
-        value === undefined ? {} : { [key]: value };
       const input: SiteInput = {
         stationId: `${element.type}/${element.id}`,
         providerId: false,
@@ -352,29 +346,20 @@ export function parseOverpassCharging(
         ...(element.centre ? { geometryOrigin: "derived" as const } : {}),
         lang: UNDETERMINED,
         externalIds: [{ scheme: `osm:${element.type}`, id: String(element.id) }, ...crossFeed],
-        ...optional("name", namesOf(tags)),
-        ...optional(
-          "operator",
-          operator === undefined
-            ? undefined
-            : {
-                name: operator,
-                ...(wikidata === undefined ? {} : { wikidata }),
-                ...(email === undefined ? {} : { email }),
-              },
-        ),
-        ...optional("owner", owner === undefined ? undefined : { name: owner }),
-        ...optional("brand", brand),
-        ...optional("website", tag(tags, "website") ?? tag(tags, "contact:website")),
-        ...optional("hotline", tag(tags, "phone") ?? tag(tags, "contact:phone")),
-        ...optional("notes", tag(tags, "description")),
-        ...optional("openingHoursOsm", tag(tags, "opening_hours")),
-        ...optional("audience", audience),
-        ...(payment.length === 0 ? {} : { payment }),
-        ...(authentication.length === 0 ? {} : { authentication }),
-        ...(covered === undefined ? {} : { roofed: covered }),
+        name: namesOf(tags),
+        operator: operator === undefined ? undefined : { name: operator, wikidata, email },
+        owner: owner === undefined ? undefined : { name: owner },
+        brand,
+        website: tag(tags, "website") ?? tag(tags, "contact:website"),
+        hotline: tag(tags, "phone") ?? tag(tags, "contact:phone"),
+        notes: tag(tags, "description"),
+        openingHoursOsm: tag(tags, "opening_hours"),
+        audience,
+        payment,
+        authentication,
+        roofed: covered,
         // `charge` is the price as the mapper wrote it, `fee=yes` without one says only that it costs.
-        ...optional("tariffText", charge),
+        tariffText: charge,
         ...(image === undefined || !/^https?:\/\//i.test(image)
           ? {}
           : { images: [{ url: image, category: "site" as const }] }),

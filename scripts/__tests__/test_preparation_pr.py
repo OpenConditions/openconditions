@@ -316,6 +316,17 @@ class PreparationTests(T.ProductTests):
 
         self.adapter = Adapter()
 
+    def after_write(self, suffix, callback):
+        original = self.adapter.mutate
+
+        def mutate(route, body):
+            result = original(route, body)
+            if route.endswith(suffix):
+                callback(result)
+            return result
+
+        self.adapter.mutate = mutate
+
     def create(self):
         return M.create(
             self.adapter,
@@ -373,15 +384,10 @@ class PreparationTests(T.ProductTests):
         self.assertEqual(self.posts, [])
 
     def test_preparation_payload_drift(self):
-        real = self.adapter.mutate
+        def expire_upload(_result):
+            self.upload["expired"] = True
 
-        def mutate(route, body):
-            result = real(route, body)
-            if route.endswith("/git/commits"):
-                self.upload["expired"] = True
-            return result
-
-        self.adapter.mutate = mutate
+        self.after_write("/git/commits", expire_upload)
         with self.assertRaisesRegex(ValueError, "changed"):
             self.create()
         self.assertEqual(
@@ -454,15 +460,10 @@ class PreparationTests(T.ProductTests):
             self.assertEqual(self.posts, [])
 
     def test_preparation_unknown_write_stops(self):
-        real = self.adapter.mutate
+        def lose_response(_result):
+            raise OSError("unknown response after owned remote effect")
 
-        def mutate(route, body):
-            result = real(route, body)
-            if route.endswith("/git/refs"):
-                raise OSError("unknown response after owned remote effect")
-            return result
-
-        self.adapter.mutate = mutate
+        self.after_write("/git/refs", lose_response)
         with self.assertRaises(OSError):
             self.create()
         self.assertEqual(len(self.posts), 3)
@@ -473,30 +474,20 @@ class PreparationTests(T.ProductTests):
         self.assertEqual(len(self.posts), 3)
 
     def test_preparation_wrong_tree_stops_before_branch(self):
-        real = self.adapter.mutate
+        def change_tree(result):
+            result["sha"] = "1" * 40
 
-        def mutate(route, body):
-            result = real(route, body)
-            if route.endswith("/git/trees"):
-                result["sha"] = "1" * 40
-            return result
-
-        self.adapter.mutate = mutate
+        self.after_write("/git/trees", change_tree)
         with self.assertRaisesRegex(ValueError, "Prepared tree differs"):
             self.create()
         self.assertEqual(len(self.posts), 1)
         self.assertIsNone(self.ref)
 
     def test_preparation_expiry_before_branch(self):
-        real = self.adapter.mutate
+        def advance_clock(_result):
+            self.now += timedelta(days=4)
 
-        def mutate(route, body):
-            result = real(route, body)
-            if route.endswith("/git/trees"):
-                self.now += timedelta(days=4)
-            return result
-
-        self.adapter.mutate = mutate
+        self.after_write("/git/trees", advance_clock)
         with self.assertRaisesRegex(ValueError, "expired/changed"):
             self.create()
         self.assertEqual(len(self.posts), 1)

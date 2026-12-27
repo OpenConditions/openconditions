@@ -1,29 +1,14 @@
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { refreshSegmentSpeed } from "../pipeline/segment-speed.js";
 import { siteKey, writeSiteReadings } from "./helpers/flow-series.js";
+import { useTestSql } from "./helpers/integration-sql.js";
+import { referenceSegmentSeeder } from "./helpers/reference-segment.js";
 
-let db: TestDatabase;
 let sql: postgres.Sql;
+let seedRefSegment: ReturnType<typeof referenceSegmentSeeder>;
 
 const NOW = "2026-01-01T00:00:00.000Z";
-
-async function seedSegment(
-  segmentId: string,
-  wayId: number,
-  dir: string,
-  ref: string,
-  wkt: string,
-  freeFlowKph: number,
-): Promise<void> {
-  await sql`
-    INSERT INTO conditions.road_segment
-      (segment_id, way_id, dir, geom, highway, ref, length_m, min_zoom, free_flow_kph, computed_at)
-    VALUES (${segmentId}, ${wayId}, ${dir},
-      ST_SetSRID(ST_GeomFromText(${wkt}), 4326),
-      'motorway', ${ref}, 1000, 5, ${freeFlowKph}, ${NOW})`;
-}
 
 async function seedFlow(
   site: string,
@@ -54,27 +39,26 @@ async function seedSensorSegment(subjectKey: string, segmentId: string): Promise
     VALUES (${subjectKey}, ${segmentId}, 0.5, 5.0, ${NOW})`;
 }
 
-beforeAll(async () => {
-  db = await createTestDatabase({ pool: { max: 3 } });
-  sql = db.sql;
-});
-
-afterAll(async () => {
-  await db?.close();
-}, 30_000);
+useTestSql(
+  (client) => {
+    sql = client;
+    seedRefSegment = referenceSegmentSeeder(client, NOW);
+  },
+  { max: 3 },
+);
 
 describe("refreshSegmentSpeed", () => {
   it("runs write -> fuse -> propagate in order, yielding one measured segment_speed row for the " +
     "sensored segment and one estimated row for its continuing gap neighbor", async () => {
     // A: bound flow sensor via sensor_segment, current 40 kph on a 100 kph
     // free-flow segment.
-    await seedSegment("940:f", 940, "f", "job-a1", "LINESTRING(6.0 50.0, 6.1 50.0)", 100);
+    await seedRefSegment("940:f", 940, "f", "job-a1", "LINESTRING(6.0 50.0, 6.1 50.0)", 100);
     const site = await seedFlow("job-sensor:1", "job-test-src", 40, 100);
     await seedSensorSegment(site, "940:f");
 
     // B: continuation of A (B's start = A's end, same ref/highway), no
     // sensor of its own -- the row propagateSegmentSpeed should fill.
-    await seedSegment("941:f", 941, "f", "job-a1", "LINESTRING(6.1 50.0, 6.2 50.0)", 120);
+    await seedRefSegment("941:f", 941, "f", "job-a1", "LINESTRING(6.1 50.0, 6.2 50.0)", 120);
 
     const result = await refreshSegmentSpeed(sql, () => NOW);
     expect(result.written).toBe(1);

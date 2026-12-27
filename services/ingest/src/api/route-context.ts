@@ -25,6 +25,7 @@ import {
   type ReadThroughQuery,
   readThrough,
 } from "../on-demand/read-through.js";
+import { runner } from "../query-runner.js";
 import type { InFlight } from "../shutdown.js";
 import { queryError, type StreamQuery } from "./query.js";
 import { scopeOf } from "./scope.js";
@@ -265,10 +266,7 @@ export interface ApiContext {
 }
 
 export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiContext {
-  const db: QueryRunner = {
-    execute: async <T>(query: string, params?: unknown[]) =>
-      (await sql.unsafe(query, params as never)) as T,
-  };
+  const db = runner(sql);
   const now = deps.now ?? (() => new Date());
 
   /**

@@ -1,11 +1,5 @@
 import { coreLog } from "@openconditions/core";
-import {
-  getXmlChild,
-  getXmlChildren,
-  isXmlObject,
-  parseXmlDocument,
-  xmlText,
-} from "@openconditions/datex2";
+import { getXmlChild, getXmlChildren, xmlText } from "@openconditions/datex2";
 import { recordSkipped } from "@openconditions/ingest-framework";
 import { localTimestamp } from "./flow.js";
 import type { FlowContext, FlowSite, FlowSites } from "./flow-output.js";
@@ -20,13 +14,9 @@ import {
   SPEED,
   VOLUME,
 } from "./flow-reading.js";
+import { readFlowXml } from "./flow-xml.js";
+import { num } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
-
-function num(raw: unknown): number | undefined {
-  if (raw == null || raw === "") return undefined;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : undefined;
-}
 
 /**
  * Build the detector sites (point and road name) from the HK TD detector-locations CSV
@@ -96,23 +86,13 @@ export function parseHkRawFlow(
   sites: FlowSites | undefined,
   _ctx: FlowContext,
 ): FlowParse {
-  let doc: ReturnType<typeof parseXmlDocument>;
-  try {
-    doc = parseXmlDocument(input, {
-      removeNSPrefix: true,
-      ignoreAttributes: true,
-      isArray: (n) => n === "period" || n === "detector" || n === "lane",
-    });
-  } catch {
-    return { readings: [], failed: true };
-  }
-  const wrapped = doc["raw_speed_volume_list"];
-  if (wrapped === "") return { readings: [] };
-  const root = isXmlObject(wrapped)
-    ? wrapped
-    : Object.hasOwn(doc, "period") || Object.hasOwn(doc, "periods")
-      ? doc
-      : undefined;
+  const root = readFlowXml(input, {
+    wrapper: "raw_speed_volume_list",
+    record: "period",
+    container: "periods",
+    nestedArrays: ["detector", "lane"],
+    ignoreAttributes: true,
+  });
   if (!root) return { readings: [], failed: true };
 
   const periods = getXmlChildren(getXmlChild(root, "periods") ?? root, "period");

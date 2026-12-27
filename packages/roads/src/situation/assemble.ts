@@ -17,6 +17,7 @@ import {
   type RoadClassification,
   WZDX_RELATIONS,
 } from "@openconditions/model-roads";
+import { isoDuration } from "../iso-duration.js";
 import type { RoadEvent } from "../model.js";
 import type { RoadSnapshotRecord, SnapshotEvent } from "../snapshot.js";
 import type { SourceDescriptor } from "../types.js";
@@ -43,13 +44,14 @@ export interface AssembleOptions {
 /** Kinds that name what a record does rather than what it is; they fold into the group's nature. */
 const EFFECT_ONLY_KINDS = new Set(["closure", "restriction", "winter_operation", "other"]);
 
-const DECLARED_SEVERITY: Record<string, string> = {
+const SEVERITY = {
+  unknown: undefined,
   none: "none",
   low: "minor",
   medium: "moderate",
   high: "major",
   critical: "critical",
-};
+} as const satisfies Record<RoadEvent["severity"], DerivedSeverity | "none" | undefined>;
 
 const STATUS: Record<RoadEvent["status"], Validity["status"]> = {
   active: "active",
@@ -125,19 +127,6 @@ function localIdOf(event: SnapshotEvent): string {
 /** The record id of a source's situation by its local id. */
 const situationIdOf = (source: SourceDescriptor, localId: string) =>
   sourceRecordId("situation", source.id, localId);
-
-/** A positive span in milliseconds as an ISO 8601 duration of days, hours, minutes and seconds. */
-function isoDuration(ms: number): string {
-  const total = Math.round(ms / 1000);
-  const [d, h, m, s] = [
-    Math.floor(total / 86_400),
-    Math.floor((total % 86_400) / 3_600),
-    Math.floor((total % 3_600) / 60),
-    total % 60,
-  ];
-  const time = `${h ? `${h}H` : ""}${m ? `${m}M` : ""}${s ? `${s}S` : ""}`;
-  return `P${d ? `${d}D` : ""}${time ? `T${time}` : ""}`;
-}
 
 /**
  * A parser schedule as a kernel Schedule. DATEX `validPeriod` bounds are
@@ -269,13 +258,6 @@ function detailsOf(c: RoadClassification, event: RoadEvent): Record<string, unkn
   }
 }
 
-const FLOOR_SEVERITY: Record<NonNullable<RoadEvent["severityFloor"]>, DerivedSeverity> = {
-  low: "minor",
-  medium: "moderate",
-  high: "major",
-  critical: "critical",
-};
-
 const DERIVED_RANK: Record<DerivedSeverity, number> = {
   minor: 1,
   moderate: 2,
@@ -290,19 +272,17 @@ function atLeast(derived: DerivedSeverity | undefined, floor: DerivedSeverity | 
 }
 
 function severityOf(c: RoadClassification, event: RoadEvent, effects: readonly Effect[]) {
-  const declared =
-    event.severitySource === "declared" ? DECLARED_SEVERITY[event.severity] : undefined;
+  const declared = event.severitySource === "declared" ? SEVERITY[event.severity] : undefined;
   const level = event.severityLevel !== undefined ? { level: event.severityLevel } : {};
   const raw = event.situation?.severityRaw?.trim();
   const token = raw ? { declaredRaw: raw } : {};
   if (declared !== undefined) return { label: declared, source: "declared", ...level, ...token };
-  const assessed =
-    event.severitySource === "assessed" ? DECLARED_SEVERITY[event.severity] : undefined;
+  const assessed = event.severitySource === "assessed" ? SEVERITY[event.severity] : undefined;
   if (assessed !== undefined) return { label: assessed, source: "derived", ...level, ...token };
   const rule = ROADS_SITUATION_KINDS.find((k) => k.code === c.kind)?.deriveSeverity;
   const derived = atLeast(
     rule?.({ type: c.type, ...(c.subtype ? { subtype: c.subtype } : {}), effects }),
-    event.severityFloor !== undefined ? FLOOR_SEVERITY[event.severityFloor] : undefined,
+    event.severityFloor !== undefined ? SEVERITY[event.severityFloor] : undefined,
   );
   return derived !== undefined
     ? { label: derived, source: "derived", ...level, ...token }

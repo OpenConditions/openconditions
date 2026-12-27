@@ -1,20 +1,11 @@
 import { spawnSync } from "node:child_process";
-import {
-  chmodSync,
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, expect, test, vi } from "vitest";
-
+import { expect, test, vi } from "vitest";
 // @ts-expect-error Node module is also loaded directly by github-script.
 import { checkRegistry, publish, validate } from "../link-monitor.mjs";
+import { testDirectory } from "./test-directory.js";
 
 const script = fileURLToPath(new URL("../link-monitor.mjs", import.meta.url));
 const fixture = (name: string) =>
@@ -32,10 +23,6 @@ const inputs = (name = "healthy", exit = "0") => ({
   exit,
   version: "lychee 0.24.2",
   registry: rows(),
-});
-const dirs: string[] = [];
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 test("classifies complete healthy, cached and broken-link results", () => {
@@ -108,8 +95,7 @@ test.each([
   "healthy",
   "unhealthy",
 ])("real validator CLI handles %s without silently passing missing evidence", (mode) => {
-  const dir = mkdtempSync(join(tmpdir(), "oc-links-"));
-  dirs.push(dir);
+  const dir = testDirectory("oc-links-");
   const output = join(dir, "lychee");
   mkdirSync(output);
   if (mode !== "missing")
@@ -178,8 +164,7 @@ test("updates only bot-owned fixed-title body, preserving legacy and outside tex
   const c = client();
   await publish(c.github, report());
   const firstCall = c.update.mock.calls[0]?.[0];
-  expect(firstCall).toBeDefined();
-  if (!firstCall) return;
+  if (!firstCall) throw new Error("expected an issue update");
   const first = firstCall.body;
   expect(first).toContain("Human introduction\n\nOld diagnostic bytes\n");
   const second = client(`Before\n${first}\nAfter`);
@@ -253,8 +238,7 @@ test("rejects changed write responses and post-write readback failure without re
 });
 
 test("real registry CLI strips reporting tokens before executing every curl child", () => {
-  const dir = mkdtempSync(join(tmpdir(), "oc-links-child-"));
-  dirs.push(dir);
+  const dir = testDirectory("oc-links-child-");
   copyFileSync(new URL("./fixtures/link-monitor/curl.sh", import.meta.url), join(dir, "curl"));
   chmodSync(join(dir, "curl"), 0o700);
   const result = spawnSync(process.execPath, [script, "registry"], {

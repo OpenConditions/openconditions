@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+import { deepEqual as equal } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -21,7 +21,6 @@ const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const fail = (message) => {
   throw new Error(message);
 };
-const equal = (a, b, message) => assert.deepEqual(a, b, message);
 const childEnv = { ...process.env, NODE_PATH: "", NODE_OPTIONS: "" };
 for (const key of ["GITHUB_TOKEN", "GH_TOKEN", "NODE_AUTH_TOKEN", "NPM_TOKEN"])
   delete childEnv[key];
@@ -320,7 +319,6 @@ try {
   } else {
     if (options["--sha256"]) fail("--sha256 requires --tarball");
     output = output ?? mkdtempSync(join(tmpdir(), "oc-public-candidate-"));
-    mkdirSync(output, { recursive: true });
     if (readdirSync(output).length !== 0) fail("pack output must be empty");
     run("pnpm", ["--filter", "@openconditions/ocpi...", "build"], root, "candidate build");
     run(

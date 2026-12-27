@@ -421,18 +421,7 @@ async function applyRetraction(
       return `a ${entry.recordClass} is not tombstoned`;
     }
     const cls = entry.recordClass as RevisionedClass;
-    const [row] = await tx.unsafe<
-      {
-        source_id: string;
-        instance_id: string;
-        tombstone_reason: string | null;
-        revision: number;
-      }[]
-    >(
-      `SELECT source_id, instance_id, tombstone_reason, revision
-         FROM conditions.${cls} WHERE id = $1`,
-      [entry.recordId],
-    );
+    const row = await storedVersion(tx, cls, entry.recordId);
     // Nothing to end: the record never reached this instance (a filter kept
     // it out), or the retraction arrives a second time, by push and by pull.
     if (row === undefined) return "stale";

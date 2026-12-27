@@ -17,24 +17,18 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse, parseAllDocuments, stringify } from "yaml";
+import { put as putFile } from "./docker-context-fixtures.js";
 
 const root = resolve(import.meta.dirname, "../..");
 const packageManager: string = JSON.parse(
   readFileSync(join(root, "package.json"), "utf8"),
 ).packageManager;
 const pnpmVersion = packageManager.slice("pnpm@".length);
-function fixture(
-  change: Record<string, string>,
-  baseline: Record<string, string> = {},
-  afterWrite?: (directory: string) => void,
-) {
+function fixture(change: Record<string, string>, afterWrite?: (directory: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), "oc-release-"));
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
-  const put = (path: string, text: string) => {
-    mkdirSync(dirname(join(dir, path)), { recursive: true });
-    writeFileSync(join(dir, path), text);
-  };
+  const put = putFile.bind(null, dir);
   try {
     git("init", "-q");
     git("config", "user.email", "fixture@example.invalid");
@@ -49,7 +43,6 @@ function fixture(
     );
     put("packages/ocpi/src/index.ts", "export const x=1;\n");
     put(".changeset/README.md", "Package notes\n");
-    for (const [path, text] of Object.entries(baseline)) put(path, text);
     git("add", ".");
     git("-c", "commit.gpgsign=false", "commit", "-qm", "base");
     const base = git("rev-parse", "HEAD");
@@ -90,25 +83,23 @@ describe("source-only package information", () => {
     const r = fixture({ [path]: "Ordinary reviewed change\n" });
     expect(r.status, r.output).toBe(0);
   });
-  it.each(["runtime", "development", "optional native build"])(
-    "allows ordinary %s dependency input changes",
-    (kind) => {
-      const path = kind === "runtime" ? "packages/ocpi/package.json" : "pnpm-lock.yaml";
-      const value =
-        kind === "runtime"
-          ? JSON.stringify({
-              name: "@openconditions/ocpi",
-              version: "0.1.0",
-              dependencies: { dep: "1.0.0" },
-              exports: { ".": "./dist/index.js" },
-            })
-          : `lockfileVersion: 9.0\n# reviewed ${kind} resolution change\n`;
-      const r = fixture({ [path]: value });
-      expect(r.status, r.output).toBe(0);
-    },
-  );
+  it("allows ordinary runtime dependency changes", () => {
+    const r = fixture({
+      "packages/ocpi/package.json": JSON.stringify({
+        name: "@openconditions/ocpi",
+        version: "0.1.0",
+        dependencies: { dep: "1.0.0" },
+        exports: { ".": "./dist/index.js" },
+      }),
+    });
+    expect(r.status, r.output).toBe(0);
+  });
+  it("allows an ordinary lockfile change", () => {
+    const r = fixture({ "pnpm-lock.yaml": "lockfileVersion: 9.0\n# reviewed resolution change\n" });
+    expect(r.status, r.output).toBe(0);
+  });
   it("rejects a note symlink whose Git blob otherwise parses as a valid Changeset", () => {
-    const r = fixture({ ".changeset/change.md": note }, {}, (directory) => {
+    const r = fixture({ ".changeset/change.md": note }, (directory) => {
       const path = join(directory, ".changeset/change.md");
       rmSync(path);
       symlinkSync(note, path);
