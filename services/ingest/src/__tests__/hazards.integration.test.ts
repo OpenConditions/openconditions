@@ -1419,17 +1419,20 @@ describe("JMA durable worker publication", () => {
       "2012-02-14T12:42:53Z",
       clock,
     );
-    let message =
+    const original =
       "https://www.data.jma.go.jp/developer/xml/data/20261107030000_0_VXSE52_010000.xml";
+    let message = original;
     let payload = clean;
-    const fetcher = vi.fn(
-      async (input: Parameters<typeof fetch>[0]) =>
-        new Response(
-          String(input).includes("/data/")
-            ? payload
-            : `<feed xmlns="http://www.w3.org/2005/Atom"><updated>${clock}</updated><entry><id>${message}</id><link href="${message}"/></entry></feed>`,
-        ),
-    );
+    const fetcher = vi.fn(async (input: Parameters<typeof fetch>[0]) => {
+      const url = String(input);
+      if (url.includes("/data/")) return new Response(url === original ? clean : payload);
+      // A failed poll triggers gap recovery. Keep the hourly index on the cleared
+      // report so its cached entry cannot mask the next short-index mutation.
+      const id = url.endsWith("_l.xml") ? original : message;
+      return new Response(
+        `<feed xmlns="http://www.w3.org/2005/Atom"><updated>${clock}</updated><entry><id>${id}</id><link href="${id}"/></entry></feed>`,
+      );
+    });
     const deps = {
       sql,
       now: () => clock,
