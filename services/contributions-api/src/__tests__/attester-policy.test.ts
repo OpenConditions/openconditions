@@ -239,12 +239,19 @@ describe("assessEntitlement — shape", () => {
     expect(ent.reason.length).toBeGreaterThan(0);
   });
 
-  it("trustSignal is always within [0, 1]", () => {
-    for (const age of [undefined, 0, 6, 7, 29, 30, 10_000]) {
-      const ent = assessEntitlement(proofFor({ accountAgeDays: age }), { now: NOW });
-      expect(ent.trustSignal).toBeGreaterThanOrEqual(0);
-      expect(ent.trustSignal).toBeLessThanOrEqual(1);
-    }
+  it.each([
+    [0, 0.3],
+    [6, 0.3],
+    [7, 0.5],
+    [29, 0.5],
+    [30, 0.7],
+    [10_000, 0.7],
+  ])("server tenure of %i days earns trust %f", (days, expected) => {
+    const ent = assessEntitlement(proofFor(), {
+      now: NOW,
+      reporterRow: reporterFor({ createdAt: seenDaysAgo(days) }),
+    });
+    expect(ent.trustSignal).toBeCloseTo(expected, 10);
   });
 });
 

@@ -46,6 +46,14 @@ export interface ReleaseManifestConfig {
   windows: readonly ReleaseWindow[];
 }
 
+function assertUniqueSegments(segmentIds: readonly string[]): void {
+  const seen = new Set<string>();
+  for (const id of segmentIds) {
+    if (seen.has(id)) throw new OverlappingWindowError(`duplicate segment id "${id}"`);
+    seen.add(id);
+  }
+}
+
 /**
  * Builds a manifest from a schedule config, rejecting any window set that is not
  * tumbling. Windows are sorted by `startMs`; a window whose start precedes the
@@ -83,6 +91,7 @@ export function buildReleaseManifest(config: ReleaseManifestConfig): ReleaseMani
   if (segmentIds.length === 0) {
     throw new OverlappingWindowError("at least one segment is required in the public domain");
   }
+  assertUniqueSegments(segmentIds);
   return { version: config.version, segmentIds, windows: sorted };
 }
 
@@ -93,6 +102,8 @@ export function buildReleaseManifest(config: ReleaseManifestConfig): ReleaseMani
  * on the data.
  */
 export function listPartitions(manifest: ReleaseManifest): Partition[] {
+  // Callers can also supply a manifest directly, bypassing the builder.
+  assertUniqueSegments(manifest.segmentIds);
   const partitions: Partition[] = [];
   for (const segmentId of manifest.segmentIds) {
     for (const window of manifest.windows) {

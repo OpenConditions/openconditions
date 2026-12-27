@@ -243,7 +243,9 @@ describe("signReport / verifyReport", () => {
   describe("claim validation", () => {
     async function expectInvalid(claim: ReportClaim, pattern: RegExp): Promise<void> {
       const key = await generateReporterKey();
-      await expect(sign(claim, key)).rejects.toThrow(pattern);
+      const signed = sign(claim, key);
+      await expect(signed).rejects.toThrow(TypeError);
+      await expect(signed).rejects.toThrow(pattern);
       // The same claim smuggled into a signed envelope must fail verification.
       const valid = await sign(makeClaim(), key);
       const result = await verify({ ...valid, claim });

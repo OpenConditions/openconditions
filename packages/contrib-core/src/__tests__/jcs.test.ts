@@ -64,6 +64,13 @@ describe("canonicalClaimBytes (RFC 8785 JCS)", () => {
     expect(() => canonicalClaimBytes(undefined)).toThrow(TypeError);
   });
 
+  it("preserves the canonicalizer's circular reference error", () => {
+    const circular: unknown[] = [];
+    circular.push(circular);
+    expect(() => canonicalClaimBytes(circular)).toThrow(/Circular reference/);
+    expect(() => canonicalClaimBytes(circular)).not.toThrow(TypeError);
+  });
+
   it("exports the 64 KiB wire cap", () => {
     expect(MAX_CANONICAL_BYTES).toBe(65536);
   });

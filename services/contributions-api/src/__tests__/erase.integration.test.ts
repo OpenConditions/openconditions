@@ -5,7 +5,7 @@ import { productionModules } from "@openconditions/model-registry";
 import { writeSnapshot } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import { ERASURE_REASON, eraseRecord, isErased } from "../federation/tombstone.js";
 import { INSTANCE, registry, seedFeedSituation } from "./crowd-fixtures.integration.js";
 
@@ -83,12 +83,21 @@ async function stored(id: string) {
 beforeAll(async () => {
   db = await createTestDatabase({ pool: { max: 10 } });
   sql = db.sql;
+  await subscribe();
+});
+
+async function subscribe() {
   // The outbox journals only for a subscriber; this one wants every class.
   await sql`
     INSERT INTO conditions.federation_subscription
       (id, peer_id, delivery_mode, created_at, updated_at)
     VALUES ('sub-erase', 'peer-erase', 'pull', now(), now())`;
-});
+}
+
+async function unsubscribe() {
+  await sql`DELETE FROM conditions.federation_subscription WHERE id = 'sub-erase'`;
+  onTestFinished(subscribe);
+}
 
 afterAll(async () => {
   await db?.close();
@@ -144,10 +153,9 @@ describe("eraseRecord", () => {
     expect(await journal(bystander)).toEqual([
       { operation: "create", revision: 1, tombstone_reason: null },
     ]);
-  }, 30_000);
 
-  it("records the erasure fact under the full record id digest", async () => {
-    const id = "oc:situation:de-autobahn-events:E1";
+    // The erasure fact is keyed by the digest of the full record id.
+    expect(id).toBe("oc:situation:de-autobahn-events:E1");
     const facts = await sql<{ reason: string; tombstoned_at: Date; expires_at: Date }[]>`
       SELECT reason, tombstoned_at, expires_at FROM conditions.federation_tombstone
       WHERE record_id_hash = encode(sha256(convert_to(${id},'UTF8')), 'hex')`;
@@ -157,16 +165,14 @@ describe("eraseRecord", () => {
     expect(facts[0]!.expires_at.toISOString()).toBe("2026-08-11T08:00:00.000Z");
     expect(await isErased(sql, id, LATER)).toBe(true);
     expect(await isErased(sql, id.replace(":situation:", ":feature:"), LATER)).toBe(false);
-  }, 30_000);
 
-  it("changes nothing when the record is already erased", async () => {
-    const id = "oc:situation:de-autobahn-events:E1";
+    // A repeat erasure leaves the original revision, date and journal intact.
     expect(await eraseRecord(sql, registry, { class: "situation", id }, LATER, INSTANCE)).toBe(
       "already erased",
     );
-    const row = await stored(id);
-    expect(row.revision).toBe(3);
-    expect(row.tombstoned_at?.toISOString()).toBe(ERASED_AT);
+    const unchanged = await stored(id);
+    expect(unchanged.revision).toBe(3);
+    expect(unchanged.tombstoned_at?.toISOString()).toBe(ERASED_AT);
     expect(await journal(id)).toHaveLength(1);
     const [fact] = await sql<{ tombstoned_at: Date }[]>`
       SELECT tombstoned_at FROM conditions.federation_tombstone
@@ -199,16 +205,25 @@ describe("eraseRecord", () => {
 
   it("answers not found for a record this instance does not hold", async () => {
     const ref = { class: "situation" as const, id: "oc:situation:de-autobahn-events:missing" };
+    const countFacts = async () => {
+      const [row] = await sql<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM conditions.federation_tombstone`;
+      return row!.n;
+    };
+    const before = await countFacts();
     expect(await eraseRecord(sql, registry, ref, ERASED_AT, INSTANCE)).toBe("not found");
-    const [facts] = await sql<{ n: number }[]>`
-      SELECT count(*)::int AS n FROM conditions.federation_tombstone`;
-    expect(facts!.n).toBe(2);
+    expect(await countFacts()).toBe(before);
+    expect(
+      await sql`
+      SELECT 1 FROM conditions.federation_tombstone
+      WHERE record_id_hash = encode(sha256(convert_to(${ref.id},'UTF8')), 'hex')`,
+    ).toHaveLength(0);
   }, 30_000);
 
   it("purges and retracts a journalled record after its subscriber left", async () => {
     const id = await seedFeedSituation(sql, "E4", {}, T0);
     expect(await journal(id)).toHaveLength(1);
-    await sql`DELETE FROM conditions.federation_subscription`;
+    await unsubscribe();
 
     expect(await eraseRecord(sql, registry, { class: "situation", id }, ERASED_AT, INSTANCE)).toBe(
       "erased",
@@ -222,7 +237,9 @@ describe("eraseRecord", () => {
   }, 30_000);
 
   it("journals no tombstone of a record never journalled while nobody subscribes", async () => {
+    await unsubscribe();
     const id = await seedFeedSituation(sql, "E5", {}, T0);
+    expect(await journal(id)).toEqual([]);
     expect(await eraseRecord(sql, registry, { class: "situation", id }, ERASED_AT, INSTANCE)).toBe(
       "erased",
     );

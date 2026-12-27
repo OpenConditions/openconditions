@@ -338,6 +338,26 @@ describe("landing a peer's records", () => {
     expect(row!.record["severity"]).toMatchObject({ label: "major" });
   });
 
+  it.each(["create", "update"])(
+    "skips a %s with null provenance and lands the next entry",
+    async (operation) => {
+      const invalid: Rec = { ...peerSituation("p-null"), provenance: null };
+      const valid = peerSituation("p-after-null", 2);
+      const result = await ingestFederatedPage(
+        sql,
+        page({ ...change(invalid, 1), operation }, change(valid, 2)),
+        ctx(),
+      );
+      expect(result).toMatchObject({
+        accepted: 1,
+        skipped: [{ recordId: invalid["id"], reason: "provenance: provenance is missing" }],
+        maxCursor: "10.2",
+      });
+      expect(await rowOf(invalid["id"] as string)).toBeUndefined();
+      expect(await rowOf(valid["id"] as string)).toMatchObject({ instance_id: PEER, revision: 2 });
+    },
+  );
+
   it("skips and reports what it may not keep while the rest of the page lands", async () => {
     const valid = peerSituation("p-3");
     const relayed = peerSituation("p-4");

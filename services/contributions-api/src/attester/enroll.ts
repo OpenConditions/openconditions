@@ -19,6 +19,7 @@ import {
   type ReporterRow,
   validateDeviceProof,
 } from "./policy.js";
+import { lockReporterKey } from "./reporterLock.js";
 import {
   type AttestationVerifier,
   type OsmAuthVerifier,
@@ -99,37 +100,6 @@ export async function enrollReporter(
     throw new TypeError("enrollReporter: proof.keyId does not match the pubJwk thumbprint");
   }
 
-  const existingRows = await sql<
-    { status: "active" | "blocked"; corroborated_count: number; created_at: Date }[]
-  >`
-    SELECT status, corroborated_count, created_at
-    FROM conditions.reporter WHERE key_id = ${thumbprint}
-  `;
-
-  // A key on the operator block list can never (re-)enroll to active — even if
-  // it has no reporter row yet (block-before-enroll). The block list is the
-  // source of truth; enrollment reflects it and fails closed.
-  const blockRows = await sql`
-    SELECT 1 FROM conditions.block_list WHERE key_id = ${thumbprint}
-  `;
-  const isBlockListed = blockRows.length > 0;
-
-  const effectiveStatus: "active" | "blocked" = isBlockListed
-    ? "blocked"
-    : (existingRows[0]?.status ?? "active");
-  const reporterRow: ReporterRow | null =
-    existingRows[0] === undefined && !isBlockListed
-      ? null
-      : {
-          keyId: thumbprint,
-          status: effectiveStatus,
-          corroboratedCount: existingRows[0]?.corroborated_count ?? 0,
-          // Tenure comes from the pre-insert created_at (set once, never reset).
-          // A block-before-enroll synthetic row has no real created_at → null →
-          // zero tenure, never a crash.
-          createdAt: existingRows[0]?.created_at ?? null,
-        };
-
   // Resolve the attestation verdict OUT of the pure policy: a present blob only
   // earns the trust bump when the injected verifier confirms it. Absent or
   // unverified attestation is never a gate — the reporter stays fully eligible.
@@ -175,30 +145,73 @@ export async function enrollReporter(
     }
   }
 
-  const entitlement = assessEntitlement(proof, {
-    now: nowIso,
-    reporterRow,
-    attestationVerified,
-    osmAuthVerified,
-  });
+  // The advisory verifiers can take arbitrarily long. Only take the lock
+  // once they finish, then read both sources of block status and issue the
+  // grant against that same decision.
+  const entitlement = await sql.begin(async (tx) => {
+    await lockReporterKey(tx, thumbprint);
+    const existingRows = await tx<
+      { status: "active" | "blocked"; corroborated_count: number; created_at: Date }[]
+    >`
+      SELECT status, corroborated_count, created_at
+      FROM conditions.reporter WHERE key_id = ${thumbprint} FOR UPDATE
+    `;
 
-  const now = new Date(nowIso);
-  const expiresAt = new Date(now.getTime() + ATTESTER_POLICY.entitlementTtlMs);
-  await sql`
-    INSERT INTO conditions.reporter
-      (key_id, pub_jwk, reputation_alpha, reputation_beta, trust_signal,
-       entitlement_expires_at, status, created_at, last_active_at)
-    VALUES
-      (${thumbprint}, ${sql.json(publicKey as never)}, ${ATTESTER_POLICY.cohortPriorAlpha},
-       ${ATTESTER_POLICY.cohortPriorBeta}, ${entitlement.trustSignal}, ${expiresAt},
-       ${isBlockListed ? "blocked" : "active"}, ${now}, ${now})
-    ON CONFLICT (key_id) DO UPDATE SET
-      pub_jwk = EXCLUDED.pub_jwk,
-      last_active_at = EXCLUDED.last_active_at,
-      trust_signal = EXCLUDED.trust_signal,
-      entitlement_expires_at = EXCLUDED.entitlement_expires_at,
-      status = CASE WHEN ${isBlockListed} THEN 'blocked' ELSE conditions.reporter.status END
-  `;
+    // A key on the operator block list can never (re-)enroll to active — even if
+    // it has no reporter row yet (block-before-enroll). The block list is the
+    // source of truth; enrollment reflects it and fails closed.
+    const blockRows = await tx`
+      SELECT 1 FROM conditions.block_list WHERE key_id = ${thumbprint}
+    `;
+    const isBlockListed = blockRows.length > 0;
+
+    const effectiveStatus: "active" | "blocked" = isBlockListed
+      ? "blocked"
+      : (existingRows[0]?.status ?? "active");
+    const reporterRow: ReporterRow | null =
+      existingRows[0] === undefined && !isBlockListed
+        ? null
+        : {
+            keyId: thumbprint,
+            status: effectiveStatus,
+            corroboratedCount: existingRows[0]?.corroborated_count ?? 0,
+            // Tenure comes from the pre-insert created_at (set once, never reset).
+            // A block-before-enroll synthetic row has no real created_at → null →
+            // zero tenure, never a crash.
+            createdAt: existingRows[0]?.created_at ?? null,
+          };
+
+    const entitlement = assessEntitlement(proof, {
+      now: nowIso,
+      reporterRow,
+      attestationVerified,
+      osmAuthVerified,
+    });
+
+    const now = new Date(nowIso);
+    const expiresAt = new Date(now.getTime() + ATTESTER_POLICY.entitlementTtlMs);
+    await tx`
+      INSERT INTO conditions.reporter
+        (key_id, pub_jwk, reputation_alpha, reputation_beta, trust_signal,
+         entitlement_expires_at, status, created_at, last_active_at)
+      VALUES
+        (${thumbprint}, ${tx.json(publicKey as never)}, ${ATTESTER_POLICY.cohortPriorAlpha},
+         ${ATTESTER_POLICY.cohortPriorBeta}, ${entitlement.trustSignal}, ${expiresAt},
+         ${isBlockListed ? "blocked" : "active"}, ${now}, ${now})
+      ON CONFLICT (key_id) DO UPDATE SET
+        pub_jwk = EXCLUDED.pub_jwk,
+        last_active_at = EXCLUDED.last_active_at,
+        trust_signal = EXCLUDED.trust_signal,
+        entitlement_expires_at = EXCLUDED.entitlement_expires_at,
+        status = CASE WHEN ${isBlockListed} THEN 'blocked' ELSE conditions.reporter.status END
+    `;
+
+    if (entitlement.grantTokens === 0) {
+      return entitlement;
+    }
+    const reportingGrant = await createReportingGrant(thumbprint, nowIso, deps.grantSecret);
+    return { ...entitlement, reportingGrant };
+  });
 
   deps.log.info(
     {
@@ -209,9 +222,5 @@ export async function enrollReporter(
     "reporter enrollment assessed",
   );
 
-  if (entitlement.grantTokens === 0) {
-    return entitlement;
-  }
-  const reportingGrant = await createReportingGrant(thumbprint, nowIso, deps.grantSecret);
-  return { ...entitlement, reportingGrant };
+  return entitlement;
 }

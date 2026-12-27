@@ -506,8 +506,8 @@ describe("POST /contrib/reports/situation/:id/:action — sub-claim geometry scr
   }, 60_000);
 
   it.each([
-    ["a nested position", { type: "Point", coordinates: [[4.9, 52.37]] }],
-    ["an out-of-range Point", { type: "Point", coordinates: [999, 999] }],
+    ["a nested position", { type: "Point", coordinates: [[4.9, 52.37]] }, "coordinates"],
+    ["an out-of-range Point", { type: "Point", coordinates: [999, 999] }, "coordinates.0"],
     [
       "a LineString",
       {
@@ -517,17 +517,22 @@ describe("POST /contrib/reports/situation/:id/:action — sub-claim geometry scr
           [4.91, 52.38],
         ],
       },
+      "type",
     ],
   ])(
     "refuses %s at verification (400), never stores it and never 500s",
-    async (label, geometry) => {
+    async (label, geometry, field) => {
       const { id } = await landSituation(`geo-bad-${label.replaceAll(/[^a-z]/g, "")}`.slice(0, 40));
       const keyB = await generateReporterKey();
       const grantB = await enroll(keyB);
       const sub = withBody(await signSub(keyB, id, "confirm"), { geometry });
       const res = await vote(id, "confirm", sub, grantB);
       expect(res.statusCode).toBe(400);
-      expect((res.json() as { error: string }).error).toMatch(/sub-claim verification failed/);
+      expect(res.json()).toMatchObject({
+        error: expect.stringContaining(
+          `sub-claim verification failed (subClaim.geometry.${field}:`,
+        ),
+      });
       expect(await countSubClaims(id, keyB.keyId, "confirm")).toBe(0);
       expect(await countEvidence(id, "confirm", keyB.keyId)).toBe(0);
     },

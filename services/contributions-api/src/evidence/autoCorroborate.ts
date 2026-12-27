@@ -4,7 +4,7 @@
  * phenomenon is already nearby — the same kind and type, in effect when this
  * one was reported, within the kind's match distance (`situationsAgree`) —
  * the two are merged. The survivor is NOT "the just-landed report":
- * `applyCorroboration` chooses it by a stable global order (earlier survives)
+ * `mergePair` chooses it by a stable global order (earlier survives)
  * under the row lock, so two concurrent landings converge on one survivor
  * instead of annihilating each other. Two independent witnesses raise the
  * survivor to `corroborated`.
@@ -19,7 +19,7 @@
 import { crowdRulesFor, type Registry, situationsAgree } from "@openconditions/model";
 import type postgres from "postgres";
 import { actorOf, agreeing, loadSituation, loadSituations, nearbySituations } from "../crowd.js";
-import { applyCorroboration, resolveSurvivors } from "./corroborate.js";
+import { mergePair, resolveSurvivors } from "./corroborate.js";
 
 type Sql = postgres.Sql;
 
@@ -83,8 +83,9 @@ export async function autoCorroborateOnLanding(
     // that lands later (an offline upload) still meets the later one.
     const [a, b] = [agreeing(target), agreeing(survivor)];
     if (!situationsAgree(registry, a, b) && !situationsAgree(registry, b, a)) continue;
-    await applyCorroboration(sql, registry, situationId, survivor.id, now);
-    corroborated.push(survivor.id);
+    if (await mergePair(sql, registry, situationId, survivor.id, now, "automatic")) {
+      corroborated.push(survivor.id);
+    }
   }
   return corroborated;
 }

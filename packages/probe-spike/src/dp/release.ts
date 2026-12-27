@@ -129,7 +129,7 @@ export class ReleaseStore {
   private readonly committed = new Map<string, ReleaseResult>();
 
   get(version: string): ReleaseResult | undefined {
-    return this.committed.get(version);
+    return structuredClone(this.committed.get(version));
   }
 
   has(version: string): boolean {
@@ -137,7 +137,7 @@ export class ReleaseStore {
   }
 
   commit(version: string, result: ReleaseResult): void {
-    this.committed.set(version, result);
+    this.committed.set(version, structuredClone(result));
   }
 }
 

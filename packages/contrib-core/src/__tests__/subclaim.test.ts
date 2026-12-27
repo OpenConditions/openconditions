@@ -114,6 +114,17 @@ describe("signSubClaim / verifySubClaim", () => {
     expect(result.error).toMatch(/signature/i);
   });
 
+  it("rejects lone surrogates as TypeError and preserves the verifier diagnostic", async () => {
+    const key = await generateReporterKey();
+    const reason = "\udfff";
+    await expect(signSubClaim(makeBody({ reason }), key)).rejects.toThrow(TypeError);
+    const signed = await signSubClaim(makeBody(), key);
+    await expect(verifySubClaim({ ...signed, reason })).resolves.toEqual({
+      ok: false,
+      error: "Lone surrogate is not allowed",
+    });
+  });
+
   it("rejects an invalid claimType", async () => {
     const key = await generateReporterKey();
     await expect(signSubClaim(makeBody({ claimType: "deny" }), key)).rejects.toThrow(/claimType/);

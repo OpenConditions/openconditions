@@ -30,8 +30,7 @@ A guard test greps the workspace to assert nothing under `services/*` imports
    epoch: the spike exports `PROBE_TOKENS_PER_EPOCH = 1` and the production probe
    issuance path MUST pass it to `issueToken`. The shipped attester default
    (`grantTokensPerEpoch = 20`) does NOT enforce this on its own.
-3. **Replay cannot enter two batches** — a replayed token or a replayed report
-   id/nonce is rejected before aggregation.
+3. **Tokens are single-use and context-bound.** The aggregator deduplicates report IDs within each batch. Independently admitted keys may reuse an ID across different batches.
 4. **Share confidentiality** — neither the Leader nor the Helper share (input or
    output) alone reveals the segment or the speed; only the combined aggregation
    over the batch yields the aggregate.

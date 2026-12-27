@@ -134,7 +134,36 @@ describe("invariant 2: one admitted key/epoch -> at most one accepted contributi
   }, 60_000);
 });
 
-describe("invariant 3: replay cannot enter two batches", () => {
+describe("invariant 3: single-use tokens and per-batch report deduplication", () => {
+  it("admits the same report ID in distinct tasks with independent eligible tokens", async () => {
+    const reportId = (await encodePrivateSegment(REGION, { segmentIndex: 2, clampedSpeed: 55 }))
+      .nonce;
+    const hex = Buffer.from(reportId).toString("hex");
+    const tasks = ["task-batch-a", "task-batch-b"];
+    for (const taskId of tasks) {
+      const key = await enroll();
+      const context: PublicContext = { purpose: "probe", taskId, epoch: "2026-07-14" };
+      const tokenBytes = await mint(key.keyId, context, PROBE_TOKENS_PER_EPOCH);
+      const result = await acceptProbeReport(sql, redeem, {
+        tokenBytes,
+        context,
+        reportId,
+        nowIso: NOW,
+      });
+      expect(result).toEqual({
+        accepted: true,
+        batch: publicContextString(context),
+        reportId: hex,
+      });
+    }
+    const rows = await sql<{ batch: string }[]>`
+      SELECT batch FROM probe_spike.batch_report WHERE report_id = ${hex} ORDER BY batch`;
+    expect(rows.map((row) => row.batch)).toEqual([
+      "probe:task-batch-a:2026-07-14",
+      "probe:task-batch-b:2026-07-14",
+    ]);
+  }, 60_000);
+
   it("a replayed token (same token + report) is refused on the second submission", async () => {
     const key = await enroll();
     const ctx: ContributionContext = {

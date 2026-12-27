@@ -387,6 +387,9 @@ describe("POST /contrib/reports — rejections at the trust boundary", () => {
     const res = await postReport(await withClaim(key, claim), grant);
     expect(res.statusCode).toBe(400);
     expect((res.json() as { error: string }).error).toMatch(/report verification failed/);
+    expect(res.json()).toMatchObject({
+      error: expect.stringContaining('claim.type: "teleporter" is not a type of incident'),
+    });
     expect(await readSituation(crowdId(key, "bad-type-000000001"))).toBeUndefined();
   }, 60_000);
 
@@ -400,6 +403,9 @@ describe("POST /contrib/reports — rejections at the trust boundary", () => {
 
     const res = await postReport(await withClaim(key, claim), grant);
     expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({
+      error: expect.stringContaining('claim: Unrecognized key: "attributes"'),
+    });
     expect(await readSituation(crowdId(key, "attributes-0000001"))).toBeUndefined();
   }, 60_000);
 
@@ -413,6 +419,9 @@ describe("POST /contrib/reports — rejections at the trust boundary", () => {
 
     const res = await postReport(await withClaim(key, claim), grant);
     expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({
+      error: expect.stringContaining("claim.geometry.coordinates.0:"),
+    });
     expect(await readSituation(crowdId(key, "oob-geo-000000001"))).toBeUndefined();
   }, 60_000);
 
@@ -426,6 +435,7 @@ describe("POST /contrib/reports — rejections at the trust boundary", () => {
 
     const res = await postReport(await withClaim(key, claim), grant);
     expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ error: expect.stringContaining("claim.geometry:") });
     expect(await readSituation(crowdId(key, "arity-mismatch-0001"))).toBeUndefined();
   }, 60_000);
 
@@ -634,12 +644,14 @@ describe("POST /contrib/reports — landing auto-corroborates independent report
   }, 60_000);
 
   it("a failing official cross-validation hook never fails the landing (best-effort)", async () => {
+    const calls: string[] = [];
     const throwingApp = await build({
       sql,
       env: ENV,
       logger: false,
       now: () => NOW,
-      crossValidateAgainstFeeds: async () => {
+      crossValidateAgainstFeeds: async (_sql, _registry, id) => {
+        calls.push(id);
         throw new Error("cross-validate boom");
       },
     });
@@ -652,7 +664,9 @@ describe("POST /contrib/reports — landing auto-corroborates independent report
       });
       const res = await postReport(report, grant, throwingApp);
       expect(res.statusCode).toBe(200);
-      const row = await readSituation(crowdId(key, "xval-boom-0000001"));
+      const id = crowdId(key, "xval-boom-0000001");
+      expect(calls).toEqual([id]);
+      const row = await readSituation(id);
       expect(row!.evidence_state).toBe("self_reported");
     } finally {
       await throwingApp.close();
@@ -660,12 +674,14 @@ describe("POST /contrib/reports — landing auto-corroborates independent report
   }, 60_000);
 
   it("a failing auto-corroboration hook never fails the landing (best-effort)", async () => {
+    const calls: string[] = [];
     const throwingApp = await build({
       sql,
       env: ENV,
       logger: false,
       now: () => NOW,
-      autoCorroborate: async () => {
+      autoCorroborate: async (_sql, _registry, id) => {
+        calls.push(id);
         throw new Error("matcher boom");
       },
     });
@@ -678,7 +694,9 @@ describe("POST /contrib/reports — landing auto-corroborates independent report
       });
       const res = await postReport(report, grant, throwingApp);
       expect(res.statusCode).toBe(200);
-      const row = await readSituation(crowdId(key, "corrob-boom-000001"));
+      const id = crowdId(key, "corrob-boom-000001");
+      expect(calls).toEqual([id]);
+      const row = await readSituation(id);
       expect(row!.evidence_state).toBe("self_reported");
     } finally {
       await throwingApp.close();
@@ -700,6 +718,7 @@ describe("POST /contrib/reports — police-category gate (DEFAULT OFF)", () => {
 
     const res = await postReport(await withClaim(key, policeClaim("police-prod-000001")), grant);
     expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ error: expect.stringContaining("claim.kind:") });
     expect(await readSituation(crowdId(key, "police-prod-000001"))).toBeUndefined();
   }, 60_000);
 

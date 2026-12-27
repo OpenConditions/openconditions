@@ -50,6 +50,49 @@ function candidateFilter(sql: Sql, which: Candidates, now: string) {
     AND expires_at > ${now}`;
 }
 
+type Queue = Candidates | "observation";
+interface Candidate {
+  id: string;
+  priority: string;
+  tie: string;
+}
+
+// Each pool has three independent sweeps. Keep the last sort key, not an
+// offset: a routed or expired row can disappear between ticks. Text preserves
+// the database timestamp precision and bigint series ids across the round trip.
+const cursors = new WeakMap<Sql, Partial<Record<Queue, Candidate>>>();
+
+async function nextBatch(sql: Sql, which: Queue, now: string, limit: number) {
+  const positions = cursors.get(sql) ?? {};
+  cursors.set(sql, positions);
+  const after = positions[which];
+  const reading = which === "observation";
+  const priority =
+    which === "local" ? sql`COALESCE(valid_from, 'infinity'::timestamptz)` : sql`expires_at`;
+  const tie = reading ? sql`series_id` : sql`id`;
+  const id = reading ? sql`crowd_record_id` : sql`id`;
+  const candidates = reading
+    ? sql`FROM conditions.observation_latest
+          WHERE source_id = 'crowd' AND expires_at > ${now}
+            AND evidence_state IN ('self_reported', 'corroborated')
+            AND reading #>> '{provenance,reporter,keyId}' IS NOT NULL`
+    : sql`FROM conditions.situation WHERE ${candidateFilter(sql, which, now)}`;
+  // Put the unvisited suffix first, wrapping to the start in the same query.
+  const wrap =
+    after === undefined
+      ? sql``
+      : sql`(${priority}, ${tie}) <= (${after.priority}::timestamptz, ${after.tie}),`;
+  const rows = await sql<Candidate[]>`
+    SELECT ${id} AS id, ${priority}::text AS priority, ${tie}::text AS tie
+    ${candidates}
+    ORDER BY ${wrap} ${priority}, ${tie}
+    LIMIT ${limit + 1}`;
+  const overflow = rows.length > limit;
+  const batch = overflow ? rows.slice(0, limit) : rows;
+  positions[which] = overflow ? batch.at(-1) : undefined;
+  return { batch, overflow };
+}
+
 async function sweep(
   sql: Sql,
   registry: Registry,
@@ -61,16 +104,7 @@ async function sweep(
   const maxBatch = deps.maxBatch ?? DEFAULT_SWEEP_MAX_BATCH;
   const log = deps.log ?? (() => {});
   const label = which === "local" ? "cross-validate-sweep" : "federated-cross-validate-sweep";
-  const order = which === "local" ? sql`valid_from ASC, id` : sql`expires_at ASC, id`;
-
-  const rows = await sql<{ id: string }[]>`
-    SELECT id FROM conditions.situation
-    WHERE ${candidateFilter(sql, which, now)}
-    ORDER BY ${order}
-    LIMIT ${maxBatch + 1}
-  `;
-  const overflow = rows.length > maxBatch;
-  const batch = overflow ? rows.slice(0, maxBatch) : rows;
+  const { batch, overflow } = await nextBatch(sql, which, now, maxBatch);
   if (overflow) {
     const [{ n: total } = { n: batch.length }] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM conditions.situation
@@ -143,13 +177,7 @@ export async function sweepCrossValidateObservations(
   const crossValidate = deps.crossValidateObservation ?? defaultCrossValidateObservation;
   const maxBatch = deps.maxBatch ?? DEFAULT_SWEEP_MAX_BATCH;
   const log = deps.log ?? (() => {});
-  const rows = await sql<{ id: string }[]>`
-    SELECT crowd_record_id AS id FROM conditions.observation_latest
-     WHERE source_id = 'crowd' AND expires_at > ${now}
-       AND evidence_state IN ('self_reported', 'corroborated')
-       AND reading #>> '{provenance,reporter,keyId}' IS NOT NULL
-     ORDER BY expires_at, series_id
-     LIMIT ${maxBatch}`;
+  const { batch: rows } = await nextBatch(sql, "observation", now, maxBatch);
   let routed = 0;
   for (const { id } of rows) {
     try {

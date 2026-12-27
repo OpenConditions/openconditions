@@ -55,7 +55,7 @@ import {
   assertIssuerKeysOpen,
   DEFAULT_ISSUER_NAME,
   ensureIssuerKeys,
-  loadIssuerPublicKeys,
+  publishedIssuerKeys,
 } from "./issuer/keys.js";
 import { TokenVerifier } from "./issuer/verify.js";
 import { ClaimRefusedError, GeometryInvalidError, landReport } from "./landing/land.js";
@@ -913,7 +913,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   );
 
   app.get("/contrib/issuer-keys", async (_req, reply) => {
-    const keys = await loadIssuerPublicKeys(sql, now());
+    const keys = await publishedIssuerKeys(sql, secretsKey, now());
     return reply.send({
       issuer: issuerName,
       keys: keys.map((k) => ({

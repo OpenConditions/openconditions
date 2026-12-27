@@ -169,7 +169,11 @@ export async function landObservationReport(
     });
   } catch (err) {
     const failure = isGeometryError(err) ? new GeometryInvalidError(err) : err;
-    if (failure instanceof ClaimRefusedError || failure instanceof GeometryInvalidError) {
+    if (
+      failure instanceof ClaimRefusedError ||
+      failure instanceof GeometryInvalidError ||
+      failure instanceof ConflictingReportError
+    ) {
       const [lon, lat] = claim.geometry.coordinates;
       await countRefusal(sql, keyId, lon, lat, ctx.now);
     }

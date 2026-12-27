@@ -925,12 +925,14 @@ describe("StreetComplete rule — piling onto a disputed element", () => {
   }, 60_000);
 
   it("still lands 200 when the post-hoc flag check throws (never fails the landing)", async () => {
+    const calls: string[] = [];
     const throwingApp = await build({
       sql,
       env: ENV,
       logger: false,
       now: () => nowValue,
-      streetCompleteCheck: async () => {
+      streetCompleteCheck: async (_sql, _registry, id) => {
+        calls.push(id);
         throw new Error("boom: matcher blew up");
       },
     });
@@ -959,6 +961,7 @@ describe("StreetComplete rule — piling onto a disputed element", () => {
       // The landing still succeeds despite the hook throwing.
       expect(res.statusCode).toBe(200);
       const id = (res.json() as { record: { id: string } }).record.id;
+      expect(calls).toEqual([id]);
       expect((await readSituation(id))!.tombstone_reason).toBeNull();
     } finally {
       await throwingApp.close();

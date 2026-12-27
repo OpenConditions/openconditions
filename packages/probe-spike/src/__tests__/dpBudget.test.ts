@@ -47,6 +47,22 @@ describe("invariant 5: user-level budget, fail-closed", () => {
     expect(ledger.spent("U_ok").epsilon).toBeCloseTo(0.6);
   });
 
+  it.each([false, true])(
+    "detects an exhausted unit entering a release with skipBudget=%s",
+    (skipBudget) => {
+      const mechanism = thresholdOneMechanism();
+      const ledger = new BudgetLedger(params.budget);
+      ledger.charge("spent", { epsilon: 1, delta: 0 });
+      const data = [{ privacyUnitId: "spent", segmentId: "seg-a", timestampMs: 1000, speed: 80 }];
+      const result = releaseWithDp(data, manifest, params, mechanism, ledger, new ReleaseStore(), {
+        skipBudget,
+      });
+      expect(allSumValues(mechanism)).toEqual(skipBudget ? [80] : []);
+      expect(result.rows).toHaveLength(skipBudget ? 1 : 0);
+      expect(ledger.spent("spent")).toEqual({ epsilon: 1, delta: 0 });
+    },
+  );
+
   it("produces NO release when the only contributor is out of budget", () => {
     const mechanism = thresholdOneMechanism();
     const ledger = new BudgetLedger(params.budget);
@@ -62,7 +78,10 @@ describe("invariant 5: user-level budget, fail-closed", () => {
     expect(result.suppressed.map((s) => `${s.segmentId}/${s.windowId}`)).toContain("seg-b/w1");
   });
 
-  it("tracks cumulative spend across every cell a unit can affect, not per segment", () => {
+  it.each([
+    { boundary: "segments", segmentId: "seg-b", timestampMs: 1_000 },
+    { boundary: "windows", segmentId: "seg-a", timestampMs: 3_600_001 },
+  ])("tracks one unit's cumulative spend across $boundary", ({ segmentId, timestampMs }) => {
     const mechanism = thresholdOneMechanism();
     const ledger = new BudgetLedger(params.budget); // budget 1.0
     const store = new ReleaseStore();
@@ -70,13 +89,12 @@ describe("invariant 5: user-level budget, fail-closed", () => {
     // U_multi is in TWO cells: cost 2 x 0.6 = 1.2 > 1.0 -> dropped from BOTH.
     const dataset: SpeedTuple[] = [
       { privacyUnitId: "U_multi", segmentId: "seg-a", timestampMs: 1_000, speed: 173 },
-      { privacyUnitId: "U_multi", segmentId: "seg-a", timestampMs: 3_600_001, speed: 173 },
+      { privacyUnitId: "U_multi", segmentId, timestampMs, speed: 173 },
     ];
 
     releaseWithDp(dataset, manifest, params, mechanism, ledger, store);
 
-    // A per-segment budget would have admitted each 0.6 cell; the per-unit
-    // cumulative floor refuses both.
+    // Accounting separately on either side of the boundary would admit both.
     expect(allSumValues(mechanism)).not.toContain(173);
     expect(ledger.spent("U_multi").epsilon).toBe(0);
   });

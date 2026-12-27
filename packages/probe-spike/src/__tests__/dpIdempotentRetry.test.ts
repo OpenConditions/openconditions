@@ -10,6 +10,23 @@ describe("invariant 4: idempotent randomness / retry", () => {
     { privacyUnitId: "U2", segmentId: "seg-a", timestampMs: 1_000, speed: 120 },
   ];
 
+  it("isolates committed rows, suppressions and traces from all returned snapshots", () => {
+    const mechanism = standardMechanism(2);
+    const ledger = new BudgetLedger(params.budget);
+    const store = new ReleaseStore();
+    const release = () => releaseWithDp(dataset, manifest, params, mechanism, ledger, store);
+    const first = release();
+    const committed = structuredClone(first);
+    for (const result of [first, release(), store.get(manifest.version)!]) {
+      result.rows[0]!.noisySum = -1;
+      result.suppressed[0]!.windowId = "tampered";
+      result.suppressed.pop();
+      (result.controlTrace as string[]).pop();
+      expect(store.get(manifest.version)).toEqual(committed);
+      expect(release()).toEqual({ ...committed, retried: true });
+    }
+  });
+
   it("returns the committed result and spends the mechanism + budget exactly once on retry", () => {
     const mechanism = standardMechanism(2);
     const ledger = new BudgetLedger(params.budget);

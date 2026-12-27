@@ -25,6 +25,7 @@ import { issueToken } from "../issuer/issue.js";
 import {
   assertIssuerKeysOpen,
   DEFAULT_ISSUER_NAME,
+  ensureIssuerKeys,
   generateIssuerKey,
   loadActiveIssuerKeys,
 } from "../issuer/keys.js";
@@ -359,7 +360,7 @@ async function mintDirect(
   ctx: PublicContext,
   opts: { pickKeyId?: string } = {},
 ): Promise<MintedToken> {
-  const keys = await loadActiveIssuerKeys(sql, secrets, NOW, DEFAULT_ISSUER_NAME);
+  const keys = await ensureIssuerKeys(sql, secrets, NOW, DEFAULT_ISSUER_NAME);
   const issuerKey =
     opts.pickKeyId === undefined ? keys[0]! : keys.find((k) => k.keyId === opts.pickKeyId)!;
   const client = new Client(BlindRSAMode.PSS);
@@ -395,9 +396,18 @@ describe("issuer keys", () => {
     const keys = await loadActiveIssuerKeys(sql, secrets, NOW, DEFAULT_ISSUER_NAME);
     expect(keys.find((k) => k.keyId === expired.keyId)).toBeUndefined();
   }, 60_000);
+});
+
+describe("stored issuer keys", () => {
+  let activeKeyId: string;
+
+  beforeAll(async () => {
+    const keys = await ensureIssuerKeys(sql, secrets, NOW, DEFAULT_ISSUER_NAME);
+    activeKeyId = keys[0]!.keyId;
+  }, 60_000);
 
   it("stores the private key sealed: a dump of the table does not hold it", async () => {
-    const [row] = await sql`SELECT * FROM conditions.issuer_key LIMIT 1`;
+    const [row] = await sql`SELECT * FROM conditions.issuer_key WHERE key_id = ${activeKeyId}`;
     const place = { table: "issuer_key", column: "private_key", row: row!["key_id"] as string };
     const pkcs8 = secrets.open(storedSecret(row!, place)!, place);
     // The opened value is the key's PKCS#8 form, which the dump must not hold.
@@ -424,7 +434,6 @@ describe("issuer keys", () => {
   }, 60_000);
 
   it("does not open a private key copied into another key's row", async () => {
-    const [a] = await loadActiveIssuerKeys(sql, secrets, NOW, DEFAULT_ISSUER_NAME);
     const b = await generateIssuerKey(sql, secrets, NOW);
     const rollBack = new Error("roll the copy back");
     await expect(
@@ -435,7 +444,7 @@ describe("issuer keys", () => {
             private_key_iv = a.private_key_iv,
             private_key_tag = a.private_key_tag
           FROM conditions.issuer_key AS a
-          WHERE a.key_id = ${a!.keyId} AND b.key_id = ${b.keyId}`;
+          WHERE a.key_id = ${activeKeyId} AND b.key_id = ${b.keyId}`;
         await expect(loadActiveIssuerKeys(tx, secrets, NOW, DEFAULT_ISSUER_NAME)).rejects.toThrow(
           `cannot decrypt conditions.issuer_key.private_key of the row ${b.keyId}`,
         );
@@ -499,7 +508,7 @@ describe("quota under concurrency", () => {
     await enroll(key);
     const epoch = "conc-2026-07-12";
     const ctx: PublicContext = { purpose: "report", epoch };
-    const keys = await loadActiveIssuerKeys(sql, secrets, NOW, DEFAULT_ISSUER_NAME);
+    const keys = await ensureIssuerKeys(sql, secrets, NOW, DEFAULT_ISSUER_NAME);
     const issuerKey = keys[0]!;
     const origin = new Origin(BlindRSAMode.PSS);
     const challenge = origin.createTokenChallenge(
@@ -603,6 +612,7 @@ describe("build() fail-closed", () => {
   }, 30_000);
 
   it("throws with a key that cannot open the stored issuer keys", async () => {
+    await ensureIssuerKeys(sql, secrets, NOW, DEFAULT_ISSUER_NAME);
     await expect(
       build({
         sql,
@@ -984,10 +994,11 @@ describe("HTTP surface + end-to-end flow with log separation", () => {
       url: "/contrib/tokens",
       payload: {
         reportingGrant,
-        blindedRequest: "AAAA",
+        blindedRequest: await tokenRequestBody(),
         purpose: "probe",
       },
     });
     expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: "unsupported purpose; only 'report' is served here" });
   }, 30_000);
 });
