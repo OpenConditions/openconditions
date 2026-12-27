@@ -315,7 +315,7 @@ describe("a peer beyond the publisher's window", () => {
     ).toEqual(["0.0"]);
   }, 60_000);
 
-  it("lands the archive, then what changed since its night", async () => {
+  it("lands the archive once and applies changes since its night even when the page is replayed", async () => {
     const result = await pull(archiveServer());
     expect(result.error).toBeUndefined();
     expect(result.beyondWindow).toBe(true);
@@ -331,10 +331,11 @@ describe("a peer beyond the publisher's window", () => {
     const again = await pull(archiveServer(() => Buffer.from("not read")));
     expect(again.error).toBeUndefined();
     expect(again.archive).toBeUndefined();
-  }, 60_000);
 
-  it("does not land an archive it landed already, however often a page names it", async () => {
-    await sqlD`UPDATE conditions.federation_peer_cursor SET cursor = '0.0'`;
+    // Replay the original page with the archive watermark from the successful import.
+    const reset = await sqlD`UPDATE conditions.federation_peer_cursor SET cursor = '0.0'
+      WHERE peer_instance_id = ${A} AND archive_built_at IS NOT NULL`;
+    expect(reset.count).toBe(1);
     const replayed = await pull(archiveServer(() => Buffer.from("not read")));
     expect(replayed.error).toBeUndefined();
     expect(replayed.beyondWindow).toBe(true);

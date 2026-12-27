@@ -28,6 +28,7 @@ import {
   loadSigningKey,
   maintainInstanceKey,
   OUTBOX_PRUNE_INTERVAL_HOURS,
+  type PeerRecord,
   pruneOutbox,
   RECORD_STATE_PROTOCOL_VERSION,
   REGISTRY_SYNC_INTERVAL_HOURS,
@@ -92,6 +93,11 @@ const PARTITION_CYCLE_MS = 60 * 60 * 1000;
 
 /** How often subscriptions whose lease ran out are deleted. */
 const EXPIRY_CYCLE_MS = 60 * 60 * 1000;
+
+// Narrow in place. Copying the peer would snapshot its signing keys before the pull.
+function hasPull(peer: PeerRecord): peer is PeerRecord & { pull: NonNullable<PeerRecord["pull"]> } {
+  return peer.pull !== undefined;
+}
 
 async function boot() {
   const url = requireCredential(process.env, "DATABASE_URL");
@@ -228,7 +234,7 @@ async function boot() {
   // the inbox and their journal reads. This instance's own pull is not metered.
   const rateLimiter = createInMemoryRateLimiter();
   const peers = await PeerBook.load(sql, settings.peers);
-  const app = await build({ sql, rateLimiter, peers, onSubscribed: () => void seed() });
+  const app = await build({ sql, settings, rateLimiter, peers, onSubscribed: () => void seed() });
   if (settings.enabled) void seed();
 
   // Webhook push cron: a latency optimization over pull. Egress is SSRF-guarded
@@ -596,24 +602,19 @@ async function boot() {
       let again = false;
       const signingKey = await loadSigningKey(sql, settings.secretsKey, new Date().toISOString());
       if (!signingKey) return false;
-      for (const peer of peers.all()) {
+      for (const peer of peers.forExchange("all")) {
         if (scheduler.isClosed) return false;
-        const pull = peer.pull;
-        if (pull === undefined) continue;
+        if (!hasPull(peer)) continue;
         if ((retryAt.get(peer.instanceId) ?? 0) > Date.now()) continue;
-        const result = await pullPeer(
-          sql,
-          { ...peer, pull },
-          {
-            registry,
-            localInstanceId,
-            signingKey,
-            fetchImpl: egress,
-            archiveFetch: archiveEgress,
-            nonceStore,
-            now: () => new Date().toISOString(),
-          },
-        ).catch((err: unknown) => ({ error: String(err) }) as const);
+        const result = await pullPeer(sql, peer, {
+          registry,
+          localInstanceId,
+          signingKey,
+          fetchImpl: egress,
+          archiveFetch: archiveEgress,
+          nonceStore,
+          now: () => new Date().toISOString(),
+        }).catch((err: unknown) => ({ error: String(err) }) as const);
         if ("retryAfterSec" in result && result.retryAfterSec !== undefined) {
           retryAt.set(peer.instanceId, Date.now() + result.retryAfterSec * 1000);
         } else {
@@ -649,18 +650,14 @@ async function boot() {
         }
         if (scheduler.isClosed) return false;
         if (!reconcileAfter(result)) continue;
-        const compared = await reconcilePeer(
-          sql,
-          { ...peer, pull },
-          {
-            registry,
-            localInstanceId,
-            signingKey,
-            fetchImpl: egress,
-            nonceStore,
-            now: () => new Date().toISOString(),
-          },
-        ).catch((err: unknown) => ({ status: "failed", error: String(err) }) as const);
+        const compared = await reconcilePeer(sql, peer, {
+          registry,
+          localInstanceId,
+          signingKey,
+          fetchImpl: egress,
+          nonceStore,
+          now: () => new Date().toISOString(),
+        }).catch((err: unknown) => ({ status: "failed", error: String(err) }) as const);
         if (compared.status === "unsupported") {
           if ((unsupportedSaidAt.get(peer.instanceId) ?? 0) <= Date.now() - 86_400_000) {
             unsupportedSaidAt.set(peer.instanceId, Date.now());

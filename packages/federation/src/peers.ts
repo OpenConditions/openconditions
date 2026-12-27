@@ -210,7 +210,13 @@ export function loadPeers(source: string | unknown): PeerRecord[] {
       } catch (err) {
         fail(index, `pull.filter: ${(err as Error).message}`);
       }
-      result.pull = { filter: filter as RecordFilter };
+      // Pull serializes the filter into a journal GET. Only subscription
+      // bodies can carry a fractional age.
+      const pullFilter = filter as RecordFilter;
+      if (pullFilter.maxAgeSec !== undefined && !Number.isSafeInteger(pullFilter.maxAgeSec)) {
+        fail(index, "pull.filter.maxAgeSec must be a positive safe integer");
+      }
+      result.pull = { filter: pullFilter };
     }
     return result;
   });

@@ -33,8 +33,7 @@ export function sampleEntry(id: string, overrides: Record<string, unknown> = {})
   };
 }
 
-export function writeRegistryDir(entries: object[]): string {
-  const dir = tempDir("oc-registry-");
+export function writeRegistryDir(entries: object[], dir = tempDir("oc-registry-")): string {
   for (const entry of entries) {
     const id = (entry as { id: string }).id;
     writeFileSync(join(dir, registryEntryFileName(id)), stringify(entry));

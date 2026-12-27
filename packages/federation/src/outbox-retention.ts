@@ -109,7 +109,8 @@ export interface PruneOutboxOptions {
   archiveHighWaterIso?: string;
   /**
    * Max rows deleted per statement (default {@link DEFAULT_OUTBOX_PRUNE_BATCH_SIZE}).
-   * A non-finite or non-positive value falls back to the default. Pass `sql` as a
+   * Positive fractions round down to at least one row. A non-finite or
+   * non-positive value falls back to the default. Pass `sql` as a
    * pool (not a transaction) so each batch commits between iterations.
    */
   batchSize?: number;
@@ -177,7 +178,7 @@ export async function pruneOutbox(
 
   const batchSize =
     opts.batchSize !== undefined && Number.isFinite(opts.batchSize) && opts.batchSize > 0
-      ? Math.floor(opts.batchSize)
+      ? Math.max(1, Math.floor(opts.batchSize))
       : DEFAULT_OUTBOX_PRUNE_BATCH_SIZE;
 
   // Delete in bounded chunks (oldest first, via the created_at index) so a large

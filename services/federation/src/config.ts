@@ -230,13 +230,15 @@ function resolveProxies(raw: string | undefined): BlockList | undefined {
   if (entries.length === 0) return undefined;
   const list = new BlockList();
   for (const [index, entry] of entries.entries()) {
-    const [address = "", prefix] = entry.split("/");
+    const [address = "", prefix, extra] = entry.split("/");
     const family = isIP(address) === 4 ? "ipv4" : isIP(address) === 6 ? "ipv6" : undefined;
     const bits = prefix === undefined ? undefined : Number(prefix);
     const max = family === "ipv4" ? 32 : 128;
     if (
       family === undefined ||
-      (bits !== undefined && !(Number.isInteger(bits) && bits >= 0 && bits <= max))
+      extra !== undefined ||
+      (prefix !== undefined && !/^\d+$/.test(prefix)) ||
+      (bits !== undefined && bits > max)
     ) {
       throw new Error(
         `OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES: entry #${index + 1} is not an address or subnet`,

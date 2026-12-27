@@ -198,8 +198,8 @@ export function admitFederatedRecord(
     };
   }
   const record = wire as Record<string, unknown>;
-  const provenance = record["provenance"] as Record<string, unknown> | undefined;
-  if (provenance === undefined || typeof provenance !== "object") {
+  const provenance = record["provenance"] as Record<string, unknown> | null | undefined;
+  if (provenance === null || typeof provenance !== "object") {
     return {
       admitted: false,
       issues: [{ path: ["provenance"], code: "invalid_type", message: "provenance is missing" }],

@@ -12,7 +12,7 @@
  * docs/federation-onboarding.md), not a code path here.
  */
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { canonicalize } from "@tufjs/canonical-json";
 import {
@@ -153,6 +153,10 @@ export async function signRegistry(options: SignRegistryOptions): Promise<Signed
     specVersion: TUF_SPEC_VERSION,
     expires: expiresFor("targets"),
   });
+  // Keep the exact bytes that are hashed until the root and all metadata
+  // have passed validation. A rejected release must leave the old set intact.
+  const pending = new Map<string, Buffer>();
+  const copyTargets = resolve(options.registryDir) !== resolve(targetsDir);
   for (const file of targetFiles) {
     const sourcePath = join(options.registryDir, file);
     const bytes = readFileSync(sourcePath);
@@ -162,19 +166,10 @@ export async function signRegistry(options: SignRegistryOptions): Promise<Signed
         `registry file ${file} does not match its entry id "${entry.id}" (expected ${registryEntryFileName(entry.id)})`,
       );
     }
-    if (resolve(options.registryDir) !== resolve(targetsDir)) {
-      copyFileSync(sourcePath, join(targetsDir, file));
-    }
+    if (copyTargets) pending.set(file, bytes);
     targets.addTarget(
       new TargetFile({ length: bytes.length, path: file, hashes: hashesFor(bytes) }),
     );
-  }
-
-  if (resolve(options.registryDir) !== resolve(targetsDir)) {
-    const listed = new Set(targetFiles);
-    for (const file of readdirSync(targetsDir)) {
-      if (file.endsWith(".yaml") && !listed.has(file)) rmSync(join(targetsDir, file));
-    }
   }
 
   const root = new Root({
@@ -252,12 +247,20 @@ export async function signRegistry(options: SignRegistryOptions): Promise<Signed
   const timestampMetadata = new Metadata(timestamp);
   for (const signer of options.roles.timestamp.signers) timestampMetadata.sign(signer.sign);
 
+  const timestampBytes = metadataBytes(timestampMetadata);
+
   // Written only when this version was not published, and never over a file
   // that appeared meanwhile.
   if (published === undefined) writeFileSync(rootPath, rootBytes, { flag: "wx" });
+  if (copyTargets) {
+    for (const [file, bytes] of pending) writeFileSync(join(targetsDir, file), bytes);
+    for (const file of readdirSync(targetsDir)) {
+      if (file.endsWith(".yaml") && !pending.has(file)) rmSync(join(targetsDir, file));
+    }
+  }
   writeFileSync(join(metadataDir, "targets.json"), targetsBytes);
   writeFileSync(join(metadataDir, "snapshot.json"), snapshotBytes);
-  writeFileSync(join(metadataDir, "timestamp.json"), metadataBytes(timestampMetadata));
+  writeFileSync(join(metadataDir, "timestamp.json"), timestampBytes);
 
   return { metadataDir, targetsDir, targetFiles, rootBytes };
 }

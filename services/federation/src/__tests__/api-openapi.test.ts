@@ -148,6 +148,7 @@ describe("federation OpenAPI document", () => {
       const disabled = [...new Set(registeredRoutes(app))];
       const documented = new Set(FEDERATION_ROUTES.map((r) => `${r.method} ${fastifyUrl(r.path)}`));
       expect(disabled.length).toBeGreaterThan(0);
+      expect(disabled.length).toBeLessThan(documented.size);
       for (const route of disabled) {
         expect(documented.has(route), `disabled route ${route} missing from OpenAPI`).toBe(true);
       }

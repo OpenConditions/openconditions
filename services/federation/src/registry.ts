@@ -18,12 +18,8 @@
  * one vouched for. Once a sync succeeded in this process the file is only
  * written, never read.
  *
- * The same bound holds while the process runs: when syncs keep failing past
- * the expiry of the targets metadata the known peers came from, those peers
- * are dropped ({@link RegistryDiscovery.expire}), so whether a blocked or
- * frozen registry's last list is still trusted does not depend on whether
- * the service happened to restart. Peers the operator configured are not the
- * registry's and stay.
+ * The peer book checks the same expiry on access, independently of the sync
+ * schedule. The operator's own pins stay trusted.
  */
 import { createHash } from "node:crypto";
 import { readFile, rename, writeFile } from "node:fs/promises";
@@ -128,7 +124,7 @@ export class RegistryDiscovery {
     );
     const notSelf = (instanceId: string) => instanceId !== this.#self;
     const peers = result.peers.filter((peer) => notSelf(peer.instanceId));
-    this.#peers.discover(peers, this.#self);
+    this.#peers.discover(peers, this.#self, result.targetsExpires);
     this.#last = peers;
     this.#validUntil = result.targetsExpires;
     this.#synced = true;
@@ -180,7 +176,7 @@ export class RegistryDiscovery {
     }
     if (stored.rootSha256 !== this.#rootSha256) return { status: "other-root", file };
     const peers = stored.peers.filter((peer) => peer.instanceId !== this.#self);
-    this.#peers.discover(peers, this.#self);
+    this.#peers.discover(peers, this.#self, stored.targetsExpires);
     this.#last = peers;
     this.#validUntil = stored.targetsExpires;
     return { status: "restored", peers: peers.length, syncedAt: stored.syncedAt, file };

@@ -90,6 +90,7 @@ export interface OwnSituationOptions {
   headline?: string;
   revision?: number;
   recordedAt?: string;
+  fetchedAt?: string;
 }
 
 /** A feed situation this instance sealed, as the write seam stores it. */
@@ -138,7 +139,7 @@ export function ownSituation(local: string, opts: OwnSituationOptions = {}): Rec
         attribution: { provider: "NDW", license: opts.license ?? "CC0-1.0" },
         privacy: { class: "authoritative" },
       },
-      freshness: { fetchedAt: "2026-07-13T10:00:00.000Z" },
+      freshness: { fetchedAt: opts.fetchedAt ?? "2026-07-13T10:00:00.000Z" },
     },
     { instanceId: OWN_INSTANCE, revision: opts.revision ?? 1, recordedAt },
   );

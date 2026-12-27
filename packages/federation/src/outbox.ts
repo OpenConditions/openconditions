@@ -434,8 +434,9 @@ function sortedCanonical(value: unknown): unknown {
 }
 
 /**
- * The STRONG ETag for a page: `"<height>-<hash(after+limit+filter)>"`. The
- * `height` is the FENCED page's own composite frontier
+ * The strong ETag for a page. Supply the serialized response body for
+ * conditional requests: a record can age out of the filter without moving
+ * the frontier. The height is the fenced page's own composite frontier
  * ({@link OutboxPage.highWaterMark}, the encoded `(txid, seq)`) — deriving it
  * from the same query that built the body makes the ETag and the body one
  * consistent snapshot (a row landing between two queries cannot make the body
@@ -458,6 +459,7 @@ export function outboxEtag(
   filter: RecordFilter | undefined,
   tier?: 0 | 1 | 2,
   archiveBuiltAt?: string,
+  body?: Uint8Array,
 ): string {
   const canon = JSON.stringify(
     sortedCanonical({
@@ -469,6 +471,8 @@ export function outboxEtag(
       archive: archiveBuiltAt ?? null,
     }),
   );
-  const hash = createHash("sha256").update(canon).digest("hex").slice(0, 16);
+  const digest = createHash("sha256").update(canon);
+  if (body !== undefined) digest.update(body);
+  const hash = digest.digest("hex").slice(0, 16);
   return `"${height}-${hash}"`;
 }

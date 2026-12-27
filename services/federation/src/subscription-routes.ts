@@ -30,6 +30,7 @@ import {
   type FederationSubscription,
   getSubscription,
   type InboxHosts,
+  isPeerBlocked,
   listSubscriptions,
   type MtlsContext,
   type NonceStore,
@@ -40,12 +41,13 @@ import {
   SubscriptionValidationError,
   type UpdateSubscriptionInput,
   updateSubscription,
+  validateSubscriptionShape,
 } from "@openconditions/federation";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type postgres from "postgres";
 import { backfillFloorIso } from "./backfill.js";
 import type { PeerBook } from "./peer-book.js";
-import { requirePeer, respondIfBlocked } from "./peer-request.js";
+import { requirePeer, requirePeerIdentity, respondIfBlocked } from "./peer-request.js";
 import { SseStreamPump } from "./stream-pump.js";
 import { warnWithheld } from "./withheld.js";
 
@@ -213,14 +215,11 @@ export function registerSubscriptionRoutes(
   });
 
   app.get<{ Querystring: StreamQuery }>(STREAM_PATH, async (req, reply) => {
-    const peerId = await requirePeer(ctx, req, reply);
-    if (peerId === null) return reply;
+    const auth = await requirePeerIdentity(ctx, req, reply);
+    if (auth === null) return reply;
+    const { peerId, keyId } = auth;
     if (await respondIfBlocked(ctx.sql, peerId, reply)) return reply;
 
-    // SSE goes THROUGH the subscription model, never the raw query — so it
-    // inherits the same fail-closed validation (an over-broad filter was already
-    // refused at subscribe time) plus the subscription's priorityOnly gate. No
-    // firehose over a push channel.
     const subscriptionId = req.query.subscriptionId;
     if (subscriptionId === undefined || subscriptionId.length === 0) {
       return reply.status(400).send({ error: "subscriptionId query parameter is required" });
@@ -237,7 +236,20 @@ export function registerSubscriptionRoutes(
     const subscription = await loadOwned(ctx, subscriptionId, peerId, reply);
     if (subscription === null) return reply;
 
+    // A pull subscription may be unbounded. Reuse its filter only if it also
+    // passes the push rules. A webhook's inbox URL is irrelevant to SSE.
     const filter = subscription.filter;
+    try {
+      validateSubscriptionShape({
+        filter,
+        deliveryMode: "sse",
+        inboxUrl: null,
+        priorityOnly: subscription.priorityOnly,
+      });
+    } catch (err) {
+      if (sendRefusal(reply, err)) return reply;
+      throw err;
+    }
     // The push-channel restriction (priority entries only) when priorityOnly, so
     // the SSE cursor advances over the priority subsequence exactly like webhook.
     const priorityOnly = subscription.priorityOnly;
@@ -311,7 +323,33 @@ export function registerSubscriptionRoutes(
             limit: STREAM_TICK_LIMIT,
             now: ctx.now(),
           });
-          warnWithheld(read.withheld);
+          if (isDisconnected()) {
+            cleanup();
+            return read;
+          }
+          // Recheck after the scan, including on drain. Every PATCH bumps the
+          // revision. Stop the pump before it can write a stale page, leaving
+          // the client to resume under the new filter from its last event id.
+          const [current, blocked] = await Promise.all([
+            getSubscription(ctx.sql, subscription.id, ctx.now()),
+            isPeerBlocked(ctx.sql, peerId),
+          ]);
+          const peer = ctx.peers.find(peerId);
+          if (isDisconnected()) {
+            cleanup();
+          } else if (
+            blocked ||
+            current?.peerId !== peerId ||
+            current.revision !== subscription.revision ||
+            Date.parse(current.expiresAt) <= Date.parse(ctx.now()) ||
+            peer?.trustTier !== tier ||
+            !peer.pinnedKeys.includes(keyId)
+          ) {
+            cleanup();
+            reply.raw.end();
+          } else {
+            warnWithheld(read.withheld);
+          }
           return read;
         },
         writer: {

@@ -621,14 +621,16 @@ describe("GET /peer/stream — authenticated SSE THROUGH the subscription model"
 
       const req = await signed(peerA, "GET", path);
       const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: req.headers });
+      expect(res.status).toBe(200);
       const reader = res.body!.getReader();
-      const events = await readEvents(reader, 1, 8000, (e) => e.data.includes("sse-closure"));
-      expect(events.length).toBeGreaterThan(0);
-      expect(events[0]!.event).toBe("record");
-      // The priority closure streamed; the non-priority works did NOT.
-      expect(events.some((e) => e.data.includes("sse-works"))).toBe(false);
-
-      await reader.cancel();
+      try {
+        const events = await readEvents(reader, 2, 8000, (e) => e.event === "record");
+        expect(
+          events.map((e) => (JSON.parse(e.data) as { entry: RecordOutboxEntry }).entry.recordId),
+        ).toEqual([situationId("sse-closure")]);
+      } finally {
+        await reader.cancel();
+      }
     } finally {
       await app.close();
     }
@@ -717,8 +719,8 @@ describe("GET /peer/stream — resuming from a cursor", () => {
   /** The wire cursor of a situation's newest journal entry. */
   async function cursorOf(local: string): Promise<string> {
     const [row] = await sql<{ txid: string; seq: string }[]>`
-      SELECT txid::text AS txid, seq::text AS seq FROM conditions.federation_outbox
-      WHERE record_id = ${situationId(local)} ORDER BY txid DESC, seq DESC LIMIT 1`;
+      SELECT txid::text AS txid, seq::text AS seq FROM conditions.federation_outbox AS o
+      WHERE record_id = ${situationId(local)} ORDER BY o.txid DESC, o.seq DESC LIMIT 1`;
     return `${row!.txid}.${row!.seq}`;
   }
 

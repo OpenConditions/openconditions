@@ -182,21 +182,17 @@ export function createInMemoryRateLimiter(options: RateLimiterOptions = {}): InM
   // alone.
   function noteOverLimit(peerId: string, window: WindowState, now: number): void {
     window.refusals += 1;
-    if (window.refusals < 2) return;
+    if (window.refusals !== 2) return;
     const state = downgrades.get(peerId) ?? {
       lastOverStart: -Infinity,
       streak: 0,
       effectiveTierUntil: 0,
     };
-    if (window.refusals === 2) {
-      // The peer asked again in the window it was told to wait out. A window
-      // of the other kind that overlaps the last counted one adds nothing.
-      const gap = window.windowStart - state.lastOverStart;
-      if (gap > 0) {
-        state.streak = gap < 2 * RATE_WINDOW_MS ? state.streak + 1 : 1;
-        state.lastOverStart = window.windowStart;
-      }
-    }
+    // The other route has its own budget, but overlapping windows count once.
+    const gap = window.windowStart - state.lastOverStart;
+    if (gap < RATE_WINDOW_MS) return;
+    state.streak = gap < 2 * RATE_WINDOW_MS ? state.streak + 1 : 1;
+    state.lastOverStart = window.windowStart;
     if (state.streak >= downgradeWindows) {
       state.effectiveTierUntil = now + cooldownMs;
     }

@@ -15,7 +15,7 @@ import type { FastifyRequest } from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "../server.js";
-import { pageOf, peerSituation, registry } from "./record-fixtures.js";
+import { pageOf, peerSituation, registry, situationId } from "./record-fixtures.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -572,9 +572,13 @@ describe("POST /peer/inbox — mTLS a TLS-terminating proxy verified", () => {
   };
 
   it("accepts the pinned certificate the proxy names, however it writes it", async () => {
-    const res = await post("p1", { "x-client-cert-sha256": "aabbccdd" });
+    const res = await post("proxy-pinned", { "x-client-cert-sha256": "aabbccdd" });
     expect(res.statusCode).toBe(200);
-    expect(await countRows("p1")).toBe(1);
+    expect(res.json().accepted).toBe(1);
+    expect(
+      await sql`
+      SELECT instance_id FROM conditions.situation WHERE id = ${situationId("proxy-pinned")}`,
+    ).toEqual([{ instance_id: "peer-mtls" }]);
   }, 30_000);
 
   it("refuses a request the proxy names no certificate for, or another one", async () => {

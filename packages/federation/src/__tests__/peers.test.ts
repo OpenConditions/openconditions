@@ -139,6 +139,17 @@ describe("loadPeers", () => {
     }
   });
 
+  it("requires safe integer ages for pull queries while subscriptions allow fractions", async () => {
+    const valid = peer([(await generateInstanceKey(NOW)).publicKeyMultibase]);
+    const subscribe = { filter: { kinds: ["closure"], maxAgeSec: 0.5 } };
+    expect(loadPeers([{ ...valid, subscribe }])[0]!.subscribe).toEqual(subscribe);
+    const pull = (maxAgeSec: number) => loadPeers([{ ...valid, pull: { filter: { maxAgeSec } } }]);
+    expect(pull(60)[0]!.pull).toEqual({ filter: { maxAgeSec: 60 } });
+    for (const age of [0.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => pull(age)).toThrow(/pull\.filter.*maxAgeSec/);
+    }
+  });
+
   it("parses what this instance pulls, any filter a pull accepts", async () => {
     const key = await generateInstanceKey(NOW);
     const valid = {

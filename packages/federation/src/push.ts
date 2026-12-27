@@ -79,6 +79,10 @@ export interface WebhookCycleOptions extends Omit<DeliverWebhookOptions, "minCre
   backoff?: Map<string, number>;
 }
 
+// Keep the caller's subscription-id to deadline map intact. A lease renewal
+// changes the revision, but only a different inbox invalidates its wait.
+const retryInboxes = new WeakMap<Map<string, number>, Map<string, string | null>>();
+
 export type DeliverWebhookOutcome =
   | { status: "obsolete" }
   | {
@@ -290,6 +294,21 @@ export async function runWebhookDeliveryCycle(
     WHERE delivery_mode = 'webhook' AND status = 'active' AND expires_at > ${at}
     ORDER BY created_at ASC`;
 
+  let inboxes: Map<string, string | null> | undefined;
+  if (backoff) {
+    inboxes = retryInboxes.get(backoff) ?? new Map();
+    retryInboxes.set(backoff, inboxes);
+    if (backoff.size > 0) {
+      const active = new Set(rows.map(({ id }) => id));
+      for (const [id, until] of backoff) {
+        if (until <= nowMs || !active.has(id)) backoff.delete(id);
+      }
+    }
+    for (const id of inboxes.keys()) {
+      if (!backoff.has(id)) inboxes.delete(id);
+    }
+  }
+
   const result: WebhookCycleResult = {
     attempted: 0,
     delivered: 0,
@@ -317,7 +336,12 @@ export async function runWebhookDeliveryCycle(
       }[]
     >`SELECT * FROM conditions.federation_subscription WHERE id = ${id} AND expires_at > ${at}`;
     if (row?.delivery_mode !== "webhook" || row.status !== "active") continue;
-    if ((backoff?.get(row.id) ?? 0) > nowMs) continue;
+    if (backoff?.has(id)) {
+      const target = inboxes?.get(id);
+      if (target === undefined || target === row.inbox_url) continue;
+      backoff.delete(id);
+      inboxes?.delete(id);
+    }
     const floor = floorFor?.(row.peer_id);
     if (floor === null || (await isPeerBlocked(sql, row.peer_id))) continue;
     const subscription: FederationSubscription = {
@@ -342,10 +366,12 @@ export async function runWebhookDeliveryCycle(
     });
     if (outcome.status === "deferred") {
       backoff?.set(row.id, nowMs + outcome.retryAfterSec * 1000);
+      inboxes?.set(row.id, subscription.inboxUrl);
       result.deferred += 1;
       continue;
     }
     backoff?.delete(row.id);
+    inboxes?.delete(row.id);
     if (outcome.status === "delivered" || outcome.status === "empty") {
       result.withheld.push(...outcome.withheld);
     }

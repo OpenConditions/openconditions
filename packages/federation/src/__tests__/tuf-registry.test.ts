@@ -10,15 +10,8 @@ import {
   TestRootInProductionError,
   verifyRegistryMetadata,
 } from "../tuf/verify.js";
-import {
-  buildRepo,
-  makeRepoKeys,
-  pastDate,
-  rolesFrom,
-  sampleEntry,
-  tempDir,
-  writeRegistryDir,
-} from "./tuf-fixture.js";
+import { makeRepoKeys, pastDate, rolesFrom, sampleEntry } from "./tuf-fixture.js";
+import { buildRepo, tempDir, writeRegistryDir } from "./tuf-test-dirs.js";
 
 describe("signRegistry", () => {
   it("writes a complete TUF metadata repository over the registry", async () => {
@@ -96,6 +89,25 @@ describe("signRegistry", () => {
       }),
     ).rejects.toThrow(/root version 1 is already published/);
     expect(readFileSync(join(first.metadataDir, "1.root.json")).equals(root)).toBe(true);
+  });
+
+  it("keeps all published targets intact when a conflicting root rejects a changed registry", async () => {
+    const registryDir = writeRegistryDir([sampleEntry("openmapx-de"), sampleEntry("openmapx-nl")]);
+    const repo = await buildRepo({ registryDir });
+    const updatedDir = writeRegistryDir([sampleEntry("openmapx-de")]);
+    await expect(
+      buildRepo({ registryDir: updatedDir, repoDir: repo.repoDir, version: 2 }),
+    ).rejects.toThrow(/root version 1 is already published/);
+    expect(readdirSync(repo.targetsDir).sort()).toEqual(["openmapx-de.yaml", "openmapx-nl.yaml"]);
+    for (const file of repo.targetFiles) {
+      expect(readFileSync(join(repo.targetsDir, file))).toEqual(
+        readFileSync(join(registryDir, file)),
+      );
+    }
+    const entries = await verifyRegistryMetadata(repo.repoDir, repo.rootBytes, {
+      cacheDir: tempDir("oc-tuf-cache-"),
+    });
+    expect(entries.map((entry) => entry.id)).toEqual(["openmapx-de", "openmapx-nl"]);
   });
 
   it("removes the entry file of an instance that is no longer listed", async () => {
@@ -422,8 +434,15 @@ describe("verifyRegistryMetadata", () => {
     const repo = await buildRepo({ registryDir });
     const cacheDir = tempDir("oc-tuf-cache-");
     await verifyRegistryMetadata(repo.repoDir, repo.rootBytes, { cacheDir, env: "test" });
+    const input = JSON.parse(repo.rootBytes.toString("utf8"));
+    delete input.signed[TEST_ROOT_MARKER];
+    const allowed = Metadata.fromJSON(MetadataKind.Root, input);
+    allowed.sign(repo.keys.root[0]!.sign, false);
+    const trusted = JSON.stringify(allowed.toJSON());
+    // An empty repository makes reaching refresh fail differently. The cached
+    // root must be rejected before the client tries to fetch any metadata.
     await expect(
-      verifyRegistryMetadata(repo.repoDir, repo.rootBytes, { cacheDir, env: "production" }),
+      verifyRegistryMetadata(tempDir("oc-tuf-empty-"), trusted, { cacheDir, env: "production" }),
     ).rejects.toThrow(TestRootInProductionError);
   });
 });

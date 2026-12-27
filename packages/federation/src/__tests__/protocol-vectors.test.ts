@@ -282,6 +282,7 @@ describe("page.json", () => {
     expect(decodeOutboxCursor(v.page.highWaterMark)).not.toBeNull();
     expect(v.page.epoch.length).toBeGreaterThan(0);
     expect(v.page.epoch.length).toBeLessThanOrEqual(64);
+    let admittedChanges = 0;
     const registry = productionRegistry();
     for (const item of v.page.orderedItems) {
       const read = readInboundEntry(item);
@@ -297,6 +298,7 @@ describe("page.json", () => {
           read.entry.record,
         );
         expect(admitted.admitted).toBe(true);
+        admittedChanges++;
         // The same record from any other instance is refused: peers send their own only.
         const relayed = admitFederatedRecord(
           registry,
@@ -310,6 +312,7 @@ describe("page.json", () => {
         expect(relayed.admitted).toBe(false);
       }
     }
+    expect(admittedChanges).toBeGreaterThan(0);
   });
 });
 

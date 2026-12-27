@@ -7,13 +7,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { PeerRecord } from "../peers.js";
 import { mergePeerRecords, REGISTRY_SYNC_INTERVAL_HOURS, syncRegistry } from "../registry-sync.js";
 import { TestRootInProductionError } from "../tuf/verify.js";
-import {
-  buildRepo,
-  randomMultibase,
-  sampleEntry,
-  tempDir,
-  writeRegistryDir,
-} from "./tuf-fixture.js";
+import { randomMultibase, sampleEntry } from "./tuf-fixture.js";
+import { buildRepo, tempDir, writeRegistryDir } from "./tuf-test-dirs.js";
 
 describe("syncRegistry", () => {
   it("verifies the TUF metadata and returns entries, peers, and a first-sync diff", async () => {

@@ -22,6 +22,7 @@ import type postgres from "postgres";
 export class PeerBook {
   readonly #configured: readonly PeerRecord[];
   #discovered: readonly PeerRecord[] = [];
+  #targetsExpireAt = Infinity;
   #pinned: readonly PeerRecord[];
   #stored = new Map<string, KeyAnchors>();
   #learned = new Map<string, KeyAnchors>();
@@ -52,7 +53,8 @@ export class PeerBook {
    * tier, whatever tier its entry states: a wider window is the operator's
    * to grant, by configuring the peer.
    */
-  discover(discovered: readonly PeerRecord[], self: string): void {
+  discover(discovered: readonly PeerRecord[], self: string, targetsExpires?: string): void {
+    this.#targetsExpireAt = targetsExpires === undefined ? Infinity : Date.parse(targetsExpires);
     const pinnedBy = new Map<string, string>();
     for (const peer of this.#configured) {
       for (const pin of peer.pinnedKeys) pinnedBy.set(pin, peer.instanceId);
@@ -67,6 +69,15 @@ export class PeerBook {
         ),
       }))
       .filter((peer) => peer.pinnedKeys.length > 0);
+    this.#compose();
+  }
+
+  // A verified list can expire between syncs or while a sync is in flight.
+  // Recompose on the first read at expiry so learned keys lose their anchors too.
+  #expireRegistry(): void {
+    if (Date.now() < this.#targetsExpireAt) return;
+    this.#targetsExpireAt = Infinity;
+    this.#discovered = [];
     this.#compose();
   }
 
@@ -95,27 +106,57 @@ export class PeerBook {
     );
   }
 
+  /**
+   * A job can hold a peer across many network awaits. Keep its destination
+   * fixed, but check the current pins when each answer arrives. Upkeep needs
+   * only the anchors, while pull also trusts keys learned from those anchors.
+   */
+  *forExchange(view: "pinned" | "all"): Iterable<PeerRecord> {
+    const snapshot = this[view]();
+    for (const peer of snapshot) {
+      const currentKeys = () => {
+        const current = this[view]();
+        if (current === snapshot) return peer.pinnedKeys;
+        return (
+          current.find((p) => p.instanceId === peer.instanceId && p.actorUrl === peer.actorUrl)
+            ?.pinnedKeys ?? []
+        );
+      };
+      if (currentKeys().length === 0) continue;
+      yield {
+        ...peer,
+        get pinnedKeys() {
+          return currentKeys();
+        },
+      };
+    }
+  }
+
   /** Every peer, trusting its pins and learned keys. */
   all(): readonly PeerRecord[] {
+    this.#expireRegistry();
     return this.#peers;
   }
 
   find(instanceId: string): PeerRecord | undefined {
-    return this.#peers.find((peer) => peer.instanceId === instanceId);
+    return this.all().find((peer) => peer.instanceId === instanceId);
   }
 
   /** Every peer as pinned, by the operator or the registry: its pins alone. */
   pinned(): readonly PeerRecord[] {
+    this.#expireRegistry();
     return this.#pinned;
   }
 
   /** The peers the registry's last verified sync found. */
   discovered(): readonly PeerRecord[] {
+    this.#expireRegistry();
     return this.#discovered;
   }
 
   /** The keys learned of a peer that are trusted, with their anchors. */
   learned(instanceId: string): KeyAnchors {
+    this.#expireRegistry();
     return this.#learned.get(instanceId) ?? new Map();
   }
 }

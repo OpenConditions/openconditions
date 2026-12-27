@@ -73,7 +73,7 @@ export function parseOutboxQuery(query: Record<string, unknown>): ParsedOutboxQu
 
   const bbox = single(query, "bbox");
   if (bbox !== undefined) {
-    const parts = bbox.split(",").map((part) => Number(part));
+    const parts = bbox.split(",").map((part) => (part.trim() === "" ? Number.NaN : Number(part)));
     if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) {
       throw new OutboxQueryError("bbox must be four comma-separated numbers (w,s,e,n)");
     }

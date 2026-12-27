@@ -101,8 +101,8 @@ function mockInbox(statuses: number[]): {
 async function frontier(): Promise<OutboxCursor> {
   const [row] = await sql<{ txid: string; seq: string }[]>`
     SELECT txid::text AS txid, seq::text AS seq
-    FROM conditions.federation_outbox
-    ORDER BY txid DESC, seq DESC LIMIT 1`;
+    FROM conditions.federation_outbox o
+    ORDER BY o.txid DESC, o.seq DESC LIMIT 1`;
   return row ? { txid: row.txid, seq: Number(row.seq) } : { txid: "0", seq: 0 };
 }
 
@@ -605,6 +605,36 @@ describe("subscription edits during delivery", () => {
     },
   );
 
+  it.each(["during", "after"])(
+    "does not apply a deferred inbox's wait to a repair %s the request",
+    async (when) => {
+      const sub = await webhookSubFromNow({ priorityOnly: false, bbox: [4, 50, 6, 54] });
+      await insertEvent(`repair-deferred-${when}`);
+      const backoff = new Map<string, number>();
+      const destinations: string[] = [];
+      const repaired = "https://repaired.example.org/inbox";
+      const repair = () => updateSubscription(sql, sub, { inboxUrl: repaired }, NOW);
+      const cycle = () =>
+        runWebhookDeliveryCycle(sql, {
+          signingKey,
+          partOf: PARTOF,
+          now: NOW,
+          backoff,
+          fetchImpl: async (url) => {
+            destinations.push(String(url));
+            if (String(url) === repaired) return new Response(null, { status: 200 });
+            if (when === "during") await repair();
+            return new Response(null, { status: 429, headers: { "retry-after": "120" } });
+          },
+        });
+      expect(await cycle()).toMatchObject({ attempted: 1, deferred: 1 });
+      if (when === "after") await repair();
+      expect(await cycle()).toMatchObject({ attempted: 1, delivered: 1 });
+      expect(destinations).toEqual([INBOX_URL, repaired]);
+      expect(backoff.size).toBe(0);
+    },
+  );
+
   it("preserves disjoint concurrent edits and rejects stale empty-scan advancement", async () => {
     const sub = await webhookSubFromNow({ priorityOnly: true, bbox: [10, 40, 12, 60] });
     await insertEvent("empty-stale", { lon: 20 });
@@ -695,6 +725,8 @@ describe("runWebhookDeliveryCycle — who is pushed what", () => {
       });
 
     expect(await cycle(0)).toMatchObject({ attempted: 1, delivered: 0, failed: 0, deferred: 1 });
+    // A lease renewal changes the revision, but the inbox still asked us to wait.
+    await updateSubscription(sql, sub, {}, at(5));
     expect(await cycle(10)).toMatchObject({ attempted: 0 });
     expect(await cycle(31)).toMatchObject({ attempted: 1, deferred: 1 });
     expect(await getSubscription(sql, sub.id, NOW)).toMatchObject({
@@ -704,6 +736,29 @@ describe("runWebhookDeliveryCycle — who is pushed what", () => {
     });
     expect(await cycle(62)).toMatchObject({ attempted: 1, delivered: 1 });
     expect(answers).toEqual([]);
+  });
+
+  it("forgets deleted and elapsed retry deadlines while retaining live ones", async () => {
+    const sub = await webhookSubFromNow({ priorityOnly: false, bbox: [4, 50, 6, 54] });
+    await insertEvent("deleted-retry");
+    const backoff = new Map<string, number>();
+    const cycle = () =>
+      runWebhookDeliveryCycle(sql, {
+        signingKey,
+        partOf: PARTOF,
+        now: NOW,
+        backoff,
+        fetchImpl: async () =>
+          new Response(null, { status: 429, headers: { "retry-after": "120" } }),
+      });
+    expect(await cycle()).toMatchObject({ deferred: 1 });
+    const deadline = Date.parse(NOW) + 120_000;
+    backoff.set("elapsed", Date.parse(NOW));
+    expect(await cycle()).toMatchObject({ attempted: 0 });
+    expect([...backoff]).toEqual([[sub.id, deadline]]);
+    await sql`DELETE FROM conditions.federation_subscription WHERE id = ${sub.id}`;
+    expect(await cycle()).toMatchObject({ attempted: 0 });
+    expect(backoff.size).toBe(0);
   });
 
   it("pushes a run larger than one page over several cycles, moving the cursor page by page", async () => {

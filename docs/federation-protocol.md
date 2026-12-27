@@ -248,7 +248,7 @@ After landing a page that says `beyondWindow`, with or without an archive, a sub
 
 A page stays within what a receiver accepts. Its entries take at most 900,000 bytes together, each entry counted as the UTF-8 length of its JSON, which leaves room for the rest of the page under the 1 MiB (1,048,576 bytes) a receiver accepts. When the next entry the filter keeps would take the page past that, the page ends before it: its `highWaterMark` is the cursor of the last entry before it and it carries `next`, so the following request continues with that entry. An entry larger than 900,000 bytes on its own is not federated: it is left out of every page, the `highWaterMark` moves past it as past an entry the filter leaves out, and the reference publisher logs a warning naming the record.
 
-The ETag of an outbox page is `"<highWaterMark>-<hash>"`, the hash covering the epoch, the requested cursor, the limit, the filter, the requester's tier and the archive's `builtAt`. A request whose `If-None-Match` equals it is answered `304` without a body, signed and covering `etag`.
+The ETag of an outbox page is `"<highWaterMark>-<hash>"`, the hash covering the epoch, the requested cursor, the limit, the filter, the requester's tier, the archive's `builtAt` and the serialized page. A reading can age out even when the journal cursor stays the same. A request whose `If-None-Match` equals it is answered `304` without a body, signed and covering `etag`.
 
 An example page is [`page.json`](../packages/federation/src/__tests__/vectors/page.json).
 
@@ -398,7 +398,9 @@ Entries refused inside an authenticated page are listed in `skipped`; they do no
 
 ### The event stream
 
-`GET /peer/stream?subscriptionId=<id>[&after=<cursor>]` (signed; `after` is part of the signed target URI) streams a subscription's entries as server-sent events (`text/event-stream`): `400` without `subscriptionId` or with a malformed cursor, `404` or `403` as for the subscription routes.
+`GET /peer/stream?subscriptionId=<id>[&after=<cursor>]` (signed; `after` is part of the signed target URI) streams a subscription's entries as server-sent events (`text/event-stream`): `400` without `subscriptionId` or with a malformed cursor, `404` or `403` as for the subscription routes. An unbounded filter returns `422` with `over-broad-filter`, even for a pull subscription.
+
+The publisher closes the stream when the subscription changes (including renewal), expires or is deleted, when it blocks the peer or when it stops trusting the signing key. Reconnect under the current policy with the last event ID you received.
 
 The subscriber holds the stream's cursor: server-sent events have no acknowledgement, so the publisher cannot know what arrived and stores nothing of how far a stream got. The stream starts after `after`; without it, after the cursor in a `Last-Event-ID` request header (what an EventSource client sends when it reconnects; every entry event's `id` is its cursor); without either, at the subscription's stored cursor. The `Last-Event-ID` header is not covered by the request signature: like the stream's events, it rests on the transport (TLS), so a client that can set `after` should prefer it. The first event of every stream is
 

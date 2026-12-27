@@ -46,7 +46,7 @@ export async function refreshPeers(
   const local = actorCapabilities(actor.capabilities, schemaVersions(productionRegistry()));
   const inboxUrl = `${actor.baseUrl}/peer/inbox`;
   const results: PeerUpkeep[] = [];
-  for (const peer of peers.pinned()) {
+  for (const peer of peers.forExchange("pinned")) {
     const capabilities = await refreshPeerCapabilities(sql, peer, {
       local,
       fetchImpl: opts.fetchImpl,

@@ -22,6 +22,7 @@ import {
 } from "./record-fixtures.integration.js";
 
 let db: Awaited<ReturnType<typeof startDatabase>>;
+let migrated: JournalState | undefined;
 let sql: postgres.Sql;
 
 const NOW = "2026-10-01T10:10:00.000Z";
@@ -74,6 +75,7 @@ async function burnXid(): Promise<void> {
 beforeAll(async () => {
   db = await startDatabase();
   sql = db.sql;
+  migrated = await journal();
 }, 120_000);
 
 afterAll(async () => {
@@ -89,10 +91,9 @@ beforeEach(async () => {
 });
 
 describe("ensureJournalEpoch", () => {
-  it("finds the row the migration adopted the journal with", async () => {
-    const row = await journal();
-    expect(row?.epoch).toMatch(/^[0-9a-f-]{36}$/);
-    expect(BigInt(row!.seen_xid)).toBeGreaterThan(0n);
+  it("finds the row the migration adopted the journal with", () => {
+    expect(migrated?.epoch).toMatch(/^[0-9a-f-]{36}$/);
+    expect(BigInt(migrated!.seen_xid)).toBeGreaterThan(0n);
   });
 
   it("keeps the epoch, the journal and the push cursors, and notes how far the ids got", async () => {
@@ -205,6 +206,39 @@ describe("ensureJournalEpoch", () => {
     expect(page.epoch).toBe(started.epoch);
     expect(page.orderedItems).toMatchObject([
       { operation: "delete", recordId: situationId("gone"), reason: "rights_revoked", revision: 4 },
+    ]);
+  });
+
+  it("carries interleaved deletes in their old composite order and keeps the sequence advancing", async () => {
+    // Writers 10 and 11 took identities in the order A, C, B but the
+    // old journal served A, B, C. Their timestamps are independent.
+    await sql`
+      INSERT INTO conditions.federation_outbox
+        (operation, record_class, record_id, kind, domain, tombstone_reason, revision, created_at, txid)
+      VALUES
+        ('delete', 'situation', ${situationId("a")}, 'incident', 'roads', 'withdrawn', 1, '2026-09-30T08:00:00Z', '10'::xid8),
+        ('delete', 'situation', ${situationId("c")}, 'incident', 'roads', 'withdrawn', 2, '2026-09-30T09:00:00Z', '11'::xid8),
+        ('delete', 'situation', ${situationId("b")}, 'incident', 'roads', 'rights_revoked', 3, '2026-09-30T10:00:00Z', '10'::xid8)`;
+    const before = await readOutbox(sql, { now: NOW });
+    const describeDeletes = (page: typeof before) =>
+      page.orderedItems.map((item) => {
+        if (item.operation !== "delete") throw new Error("expected a delete");
+        return [item.recordId, item.createdAt, item.reason, item.revision];
+      });
+    expect(describeDeletes(before).map(([id]) => id)).toEqual(
+      ["a", "b", "c"].map((id) => situationId(id)),
+    );
+    await sql`DELETE FROM conditions.federation_journal`;
+    const started = await ensureJournalEpoch(sql, { now: NOW });
+    const after = await readOutbox(sql, { now: NOW });
+    expect(after.epoch).toBe(started.epoch);
+    expect(describeDeletes(after)).toEqual(describeDeletes(before));
+    expect(new Set(after.orderedItems.map((item) => item.txid)).size).toBe(1);
+    const maxSeq = Math.max(...before.orderedItems.map((item) => item.seq));
+    await writeOwn(sql, incidentDraft("after-reset"));
+    const next = await readOutbox(sql, { now: NOW, after: after.highWaterMark });
+    expect(next.orderedItems).toMatchObject([
+      { recordId: situationId("after-reset"), seq: maxSeq + 1 },
     ]);
   });
 

@@ -456,9 +456,13 @@ describe("POST /peer/inbox — the trust boundary", () => {
       // this instance publishes (no auto-sync / propagation).
       const peersDoc = await app.inject({
         method: "GET",
-        url: "/.well-known/openconditions/peers",
+        url: "/.well-known/openconditions/peers.json",
       });
-      expect(JSON.stringify(peersDoc.json())).not.toContain("operator decision");
+      expect(peersDoc.statusCode).toBe(200);
+      expect(peersDoc.json().peers).toContainEqual(
+        expect.objectContaining({ instanceId: "peer-a" }),
+      );
+      expect(peersDoc.body).not.toContain("operator decision");
 
       await unblockPeer(sql, "peer-a");
       const page2 = pageOf([{ seq: 2, txid: "601", record: peerSituation("peer-a", "blk-2") }]);
