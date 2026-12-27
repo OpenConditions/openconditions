@@ -328,8 +328,39 @@ function relationsOf(event: RoadEvent, source: SourceDescriptor, own: ReadonlySe
     .sort((a, b) => RECORD_ORDER.compare(a.ref.id, b.ref.id));
 }
 
-const lookUp = (byLocalId: ReadonlyMap<string, RoadEvent>, id: string) =>
-  byLocalId.get(id) ?? [...byLocalId.entries()].find(([local]) => local.endsWith(`:${id}`))?.[1];
+type EventLookup = (id: string) => RoadEvent | undefined;
+
+function eventLookup(events: readonly RoadEvent[]): EventLookup {
+  const byLocalId = new Map(events.map((e) => [localIdOf(e), e]));
+  let byLastPart: Map<string, string[]> | undefined;
+  return (id) => {
+    const exact = byLocalId.get(id);
+    if (exact !== undefined) return exact;
+
+    // Build once on the first miss. Map order keeps the first matching key
+    // in place even when a later event replaced its value.
+    if (!byLastPart) {
+      byLastPart = new Map();
+      for (const local of byLocalId.keys()) {
+        const colon = local.lastIndexOf(":");
+        if (colon < 0) continue;
+        const part = local.slice(colon + 1);
+        const keys = byLastPart.get(part);
+        if (keys) keys.push(local);
+        else byLastPart.set(part, [local]);
+      }
+    }
+
+    // A related id can itself contain colons, so check the whole suffix.
+    const candidates = byLastPart.get(id.slice(id.lastIndexOf(":") + 1));
+    if (!candidates) return undefined;
+    const suffix = `:${id}`;
+    for (const local of candidates) {
+      if (local.endsWith(suffix)) return byLocalId.get(local);
+    }
+    return undefined;
+  };
+}
 
 /**
  * The event a detour serves, when it is in the snapshot: one the detour names
@@ -338,11 +369,11 @@ const lookUp = (byLocalId: ReadonlyMap<string, RoadEvent>, id: string) =>
  */
 function parentOf(
   detour: RoadEvent,
-  byLocalId: ReadonlyMap<string, RoadEvent>,
+  lookUp: EventLookup,
   namedBy: ReadonlyMap<RoadEvent, RoadEvent>,
 ): RoadEvent | undefined {
   for (const related of detour.relatedEvents ?? []) {
-    const parent = lookUp(byLocalId, related.id);
+    const parent = lookUp(related.id);
     if (parent !== undefined && parent !== detour && parent.type !== "detour") return parent;
   }
   return namedBy.get(detour);
@@ -351,14 +382,14 @@ function parentOf(
 /** Each detour of the snapshot some other event names as its `related-detour`, with the first that does. */
 function detoursNamed(
   events: readonly RoadEvent[],
-  byLocalId: ReadonlyMap<string, RoadEvent>,
+  lookUp: EventLookup,
 ): Map<RoadEvent, RoadEvent> {
   const out = new Map<RoadEvent, RoadEvent>();
   for (const e of events) {
     if (e.type === "detour") continue;
     for (const related of e.relatedEvents ?? []) {
       if (related.type !== "related-detour") continue;
-      const detour = lookUp(byLocalId, related.id);
+      const detour = lookUp(related.id);
       if (detour?.type === "detour" && !out.has(detour)) out.set(detour, e);
     }
   }
@@ -378,13 +409,12 @@ function groupsOf(
   const out: { situationId?: string; events: RoadEvent[] }[] = [];
   const bySituation = new Map<string, RoadEvent[]>();
   const all = events as RoadEvent[];
-  const byLocalId = new Map(all.map((e) => [localIdOf(e), e]));
+  const lookUp = eventLookup(all);
   const ownGroup = new Map<RoadEvent, RoadEvent[]>();
   const deferred: [RoadEvent, RoadEvent][] = [];
-  const namedBy = detoursNamed(all, byLocalId);
+  const namedBy = detoursNamed(all, lookUp);
   for (const e of all) {
-    const parent =
-      e.type === "detour" && !e.situationId ? parentOf(e, byLocalId, namedBy) : undefined;
+    const parent = e.type === "detour" && !e.situationId ? parentOf(e, lookUp, namedBy) : undefined;
     if (parent !== undefined) {
       deferred.push([e, parent]);
       continue;

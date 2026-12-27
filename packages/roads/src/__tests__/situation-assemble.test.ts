@@ -339,6 +339,33 @@ describe("situationDrafts — detours", () => {
     ]);
   });
 
+  it.each([
+    { ids: ["a:W1", "W1"], related: "W1", parent: 1 },
+    { ids: ["b:W1", "a:W1"], related: "W1", parent: 0 },
+    { ids: ["a:W1", "b:W1", "a:W1"], related: "W1", parent: 2 },
+    { ids: ["x:ab:W1", "y:b:W1", "z:b:W1"], related: "b:W1", parent: 1 },
+    { ids: ["x:W1:", "y::W1:"], related: ":W1:", parent: 1 },
+  ])("attaches $related to parent $parent among $ids", ({ ids, related, parent }) => {
+    const drafts = assemble([
+      ...ids.map((id) => event(id, { type: "roadworks" })),
+      detour(related),
+    ]);
+    expect(drafts).toHaveLength(ids.length);
+    expect(effects(drafts[parent]!)).toContainEqual(expect.objectContaining({ kind: "detour" }));
+  });
+
+  it("uses the first event naming the detour only when the detour names no parent", () => {
+    const namesDetour = { relatedEvents: [{ id: "route:D1", type: "related-detour" }] };
+    const parents = [event("W1", namesDetour), event("W2", namesDetour)];
+    const route = (related: string) => ({ ...detour(related), id: `${SRC.id}:a:route:D1` });
+    const fallback = assemble([...parents, route("gone")]);
+    const direct = assemble([...parents, route("W2")]);
+    expect(fallback).toHaveLength(2);
+    expect(effects(fallback[0]!)).toContainEqual(expect.objectContaining({ kind: "detour" }));
+    expect(direct).toHaveLength(2);
+    expect(effects(direct[1]!)).toContainEqual(expect.objectContaining({ kind: "detour" }));
+  });
+
   it("synthesises a derived closure situation for a detour without its parent", () => {
     const [d] = assemble([detour("gone")]);
     expect(d).toMatchObject({ kind: "closure", type: "closure" });
