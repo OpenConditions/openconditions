@@ -49,6 +49,49 @@ export interface SituationPage {
   next: string | null;
 }
 
+// Count raw hits, including multiple effects of the same situation. The
+// extra hit tells us when the two spatial indexes returned only a sample.
+const BOX_HIT_LIMIT = 128;
+// Probe local views only. A regional or world page can fill almost immediately
+// in id order, so leave those queries alone even if some regions are sparse.
+const MAX_PROBE_SPAN_DEG = 0.5;
+
+/** A situation belongs in the box if its own place or any effect's place intersects it. */
+function situationPageSql(
+  bbox: SituationQuery["bbox"],
+  p: (value: unknown) => string,
+  filters: readonly string[],
+  page: (clauses: readonly string[]) => string,
+) {
+  if (!bbox) return page(filters);
+  const root = inBox("s.geom", bbox, p);
+  const effect = inBox("e.geom", bbox, p);
+  const intersects = `(${root} OR EXISTS (SELECT 1 FROM conditions.situation_effect e
+         WHERE e.situation_id = s.id AND ${effect}))`;
+  const [west, south, east, north] = bbox;
+  if (east - west > MAX_PROBE_SPAN_DEG || north - south > MAX_PROBE_SPAN_DEG)
+    return page([...filters, intersects]);
+
+  // An OR across the two tables can walk every situation in id order for
+  // a nearly empty box. Look up a complete small set by id instead. Array
+  // membership counts each situation once, even when several places match.
+  // Keep the limit in both branches so a busy box can still stop at a full
+  // page. The mutually exclusive branches share one statement snapshot.
+  const sparse = page([
+    ...filters,
+    `(SELECT count(*) FROM hits) <= ${BOX_HIT_LIMIT}`,
+    "s.id = ANY(ARRAY(SELECT id FROM hits))",
+  ]);
+  const dense = page([...filters, `(SELECT count(*) FROM hits) > ${BOX_HIT_LIMIT}`, intersects]);
+  return `WITH hits AS MATERIALIZED (
+      SELECT s.id FROM conditions.situation s WHERE ${root}
+      UNION ALL
+      SELECT e.situation_id FROM conditions.situation_effect e WHERE ${effect}
+      LIMIT ${BOX_HIT_LIMIT + 1}
+    )
+    (${sparse}) UNION ALL (${dense}) ORDER BY id`;
+}
+
 /**
  * The live situations matching `q`, one keyset page ordered by id. A
  * situation is current at `at` when it is not tombstoned, its own expiry has
@@ -79,15 +122,6 @@ export async function listSituations(db: QueryRunner, q: SituationQuery): Promis
     clauses.push(
       "(s.valid_to IS NULL OR s.valid_to > $1::timestamptz)",
       "s.validity_status NOT IN ('ended', 'cancelled')",
-    );
-  }
-  if (q.bbox) {
-    // An effect with its own place (a grouped record on another road) puts
-    // its situation in the box too: the routing feed lists effects by their
-    // own place, and a reader must find the situation each one belongs to.
-    clauses.push(
-      `(${inBox("s.geom", q.bbox, p)} OR EXISTS (SELECT 1 FROM conditions.situation_effect e
-         WHERE e.situation_id = s.id AND ${inBox("e.geom", q.bbox, p)}))`,
     );
   }
   if (q.kinds?.length) clauses.push(`s.kind = ANY(${p([...q.kinds])}::text[])`);
@@ -127,11 +161,17 @@ export async function listSituations(db: QueryRunner, q: SituationQuery): Promis
       ? "s.source_id, s.id"
       : "s.id";
   const rows = await db.execute<Rec[]>(
-    `SELECT s.id, ${record}${EVIDENCE.situation}
+    situationPageSql(
+      q.bbox,
+      p,
+      clauses,
+      (clauses) =>
+        `SELECT s.id, ${record}${EVIDENCE.situation}
        FROM conditions.situation s
       WHERE ${clauses.join(" AND ")}
       ORDER BY ${order}
       LIMIT ${p(q.limit + 1)}`,
+    ),
     params,
   );
   const page = rows.slice(0, q.limit);
