@@ -21,6 +21,7 @@ import { ensureObservationPartitions, retentionClasses } from "../observation-pa
 import { type SourceEntry, syncSources } from "../sources.js";
 import { writeRecord } from "../write-record.js";
 import { type WriteContext, writeSnapshot } from "../write-records.js";
+import { expectAdvisoryWait } from "./advisory-wait.integration.js";
 import { goldenFacilities, polled, registry } from "./facility-fixtures.js";
 
 type Rec = Record<string, unknown>;
@@ -480,6 +481,18 @@ describe("the public fusion beside the full one", () => {
   });
 
   test("an all-public fusion that gains a restricted contributor writes the public fusion beside it", async () => {
+    await syncSources(sql, [
+      source(PUBLIC, false),
+      source(RESTRICTED, false),
+      source(RELAY, false),
+    ]);
+    await refresh();
+    expect((await fusedOf("e5")).map((r) => [r.source_id, r.fused_public])).toEqual([
+      [FUSED_SOURCE_ID, true],
+    ]);
+    expect((await fusedOf("e10")).map((r) => [r.source_id, r.fused_public])).toEqual([
+      [FUSED_SOURCE_ID, true],
+    ]);
     await syncSources(sql, [source(PUBLIC, false), source(RESTRICTED, true), source(RELAY, false)]);
     const counts = await refresh();
     expect(counts.deleted).toBe(0);
@@ -492,7 +505,7 @@ describe("the public fusion beside the full one", () => {
     expect(e10.map((r) => [r.source_id, r.fused_public])).toEqual([[FUSED_SOURCE_ID, false]]);
   });
 
-  test("a fusion with nothing left to fuse takes both of its rows with it", async () => {
+  test("losing every candidate removes both rows and losing just the public candidate keeps the full row", async () => {
     const canonical = await canonicalId();
     expect(await fusedOf("sp98")).toHaveLength(2);
     await sql`
@@ -504,12 +517,11 @@ describe("the public fusion beside the full one", () => {
     const counts = await refresh();
     expect(counts.deleted).toBe(2);
     expect(await fusedOf("sp98")).toEqual([]);
-  });
 
-  test("a mixed fusion that loses its last public candidate keeps the full row only", async () => {
+    // Only E5 now has a separate public row.
+    expect(await fusedOf("e5")).toHaveLength(2);
     await syncSources(sql, [source(PUBLIC, true), source(RESTRICTED, true), source(RELAY, false)]);
-    const counts = await refresh();
-    expect(counts.deleted).toBe(1);
+    expect((await refresh()).deleted).toBe(1);
     const e5 = await fusedOf("e5");
     expect(e5.map((r) => [r.source_id, r.fused_public])).toEqual([[FUSED_SOURCE_ID, false]]);
     expect(amountOf(e5[0]!)).toBe("1.999");
@@ -524,18 +536,21 @@ describe("the public fusion beside the full one", () => {
     // Another writer holds the cluster's fused lock: the drop waits for it,
     // so it never deletes a row that writer is about to upsert.
     const holder = await sql.reserve();
-    await holder`SELECT pg_advisory_lock(2, hashtext(${canonical}) & 1023)`;
-    const dropping = sql.begin((tx) =>
-      refreshFused(tx, registry, [], { instanceId: INSTANCE, now: LATER, vanished: [canonical] }),
-    );
-    const waited = await Promise.race([
-      dropping.then(() => "dropped"),
-      new Promise((resolve) => setTimeout(() => resolve("waiting"), 500)),
-    ]);
-    expect(waited).toBe("waiting");
-    await holder`SELECT pg_advisory_unlock(2, hashtext(${canonical}) & 1023)`;
-    holder.release();
-    expect((await dropping).deleted).toBeGreaterThan(5);
+    try {
+      await holder`SELECT pg_advisory_lock(2, hashtext(${canonical}) & 1023)`;
+      const dropping = sql.begin((tx) =>
+        refreshFused(tx, registry, [], { instanceId: INSTANCE, now: LATER, vanished: [canonical] }),
+      );
+      try {
+        await expectAdvisoryWait(holder);
+      } finally {
+        await holder`SELECT pg_advisory_unlock(2, hashtext(${canonical}) & 1023)`;
+        await dropping;
+      }
+      expect((await dropping).deleted).toBeGreaterThan(5);
+    } finally {
+      holder.release();
+    }
     const [left] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM conditions.observation_latest
        WHERE source_id IN (${FUSED_SOURCE_ID}, ${FUSED_PUBLIC_SOURCE_ID})
@@ -552,6 +567,21 @@ describe("a restricted flip at boot", () => {
     await syncSources(sql, sources);
     return refreshOutdated(opts);
   };
+  const baseline = (mirrorRestricted = true): SourceEntry[] => [
+    source(PUBLIC, false),
+    source(RESTRICTED, mirrorRestricted),
+    source(RELAY, false),
+  ];
+  const aggregator = (): SourceEntry[] => [
+    source(PUBLIC, false),
+    { ...source(RESTRICTED, true), tier: "aggregator" },
+    source(RELAY, false),
+  ];
+  const restrictedRegister = (): SourceEntry[] => [
+    source(PUBLIC, true),
+    source(RESTRICTED, true),
+    source(RELAY, false),
+  ];
   const basisOf = async (id: string) => {
     const [row] = await sql`
       SELECT fusion_restricted, fusion_tier FROM conditions.source WHERE id = ${id}`;
@@ -559,7 +589,8 @@ describe("a restricted flip at boot", () => {
   };
 
   test("a source never refreshed is refreshed once, then settled", async () => {
-    // The suites above synced the sources without refreshing their fusions.
+    await syncSources(sql, baseline());
+    expect(await basisOf(RESTRICTED)).toEqual({ fusion_restricted: null, fusion_tier: null });
     const first = await refreshOutdated();
     expect(first.sources).toEqual([RELAY, RESTRICTED, PUBLIC].sort());
     expect(first.settled).toEqual(first.sources);
@@ -574,11 +605,8 @@ describe("a restricted flip at boot", () => {
   });
 
   test("a source turning unrestricted at boot joins the public fusion", async () => {
-    const counts = await boot([
-      source(PUBLIC, false),
-      source(RESTRICTED, false),
-      source(RELAY, false),
-    ]);
+    await boot(baseline());
+    const counts = await boot(baseline(false));
     expect(counts.sources).toEqual([RESTRICTED]);
     expect(counts.settled).toEqual([RESTRICTED]);
     // The mirror has readings on the station only.
@@ -591,11 +619,8 @@ describe("a restricted flip at boot", () => {
   });
 
   test("a source turning restricted at boot leaves the public fusion without it", async () => {
-    const counts = await boot([
-      source(PUBLIC, false),
-      source(RESTRICTED, true),
-      source(RELAY, false),
-    ]);
+    await boot(baseline(false));
+    const counts = await boot(baseline());
     expect(counts.sources).toEqual([RESTRICTED]);
     expect(counts).toMatchObject({ features: 1, total: 1, deleted: 0 });
     const [full, publicOnly] = await fusedOf("e5");
@@ -608,11 +633,8 @@ describe("a restricted flip at boot", () => {
   });
 
   test("a completed refresh is not repeated on the next boot", async () => {
-    const counts = await boot([
-      source(PUBLIC, false),
-      source(RESTRICTED, true),
-      source(RELAY, false),
-    ]);
+    await boot(baseline());
+    const counts = await boot(baseline());
     expect(counts).toEqual({
       sources: [],
       settled: [],
@@ -625,7 +647,8 @@ describe("a restricted flip at boot", () => {
   });
 
   test("a licence reclassification refreshes every source once", async () => {
-    const sources = [source(PUBLIC, false), source(RESTRICTED, true), source(RELAY, false)];
+    const sources = baseline();
+    await boot(sources);
     const licensesOf = async (id: string) => {
       const [row] = await sql<{ fusion_licenses: string | null }[]>`
         SELECT fusion_licenses FROM conditions.source WHERE id = ${id}`;
@@ -647,11 +670,8 @@ describe("a restricted flip at boot", () => {
   });
 
   test("a tier change triggers a refresh", async () => {
-    const counts = await boot([
-      source(PUBLIC, false),
-      { ...source(RESTRICTED, true), tier: "aggregator" },
-      source(RELAY, false),
-    ]);
+    await boot(baseline());
+    const counts = await boot(aggregator());
     expect(counts.sources).toEqual([RESTRICTED]);
     expect(counts).toMatchObject({ settled: [RESTRICTED], features: 1, total: 1 });
     expect(await basisOf(RESTRICTED)).toEqual({
@@ -661,9 +681,14 @@ describe("a restricted flip at boot", () => {
   });
 
   test("a refresh stopped part-way resumes on the next boot", async () => {
+    await boot(aggregator());
+    expect(await basisOf(RESTRICTED)).toEqual({
+      fusion_restricted: true,
+      fusion_tier: "aggregator",
+    });
     const stop = new AbortController();
     const progress: number[] = [];
-    const sources = [source(PUBLIC, true), source(RESTRICTED, true), source(RELAY, false)];
+    const sources = restrictedRegister();
     const counts = await boot(sources, {
       batchSize: 1,
       signal: stop.signal,
@@ -698,16 +723,24 @@ describe("a restricted flip at boot", () => {
   });
 
   test("a refresh that fails part-way resumes on the next boot", async () => {
-    const sources = [source(PUBLIC, false), source(RESTRICTED, true), source(RELAY, false)];
+    await boot(restrictedRegister());
+    expect(await basisOf(PUBLIC)).toEqual({
+      fusion_restricted: true,
+      fusion_tier: "authoritative",
+    });
+    const sources = baseline();
+    const committed: number[] = [];
     let batches = 0;
     const failing = boot(sources, {
       batchSize: 1,
+      onBatch: ({ done }) => committed.push(done),
       now: () => {
         if (++batches === 2) throw new Error("connection lost");
         return LATER;
       },
     });
     await expect(failing).rejects.toThrow("connection lost");
+    expect(committed).toEqual([1]);
     // The failed batch rolled back with the register's basis.
     expect(await basisOf(PUBLIC)).toEqual({
       fusion_restricted: true,
@@ -731,6 +764,18 @@ describe("a restricted flip at boot", () => {
  */
 describe("where a crowd-won public fusion sits", () => {
   const STALE = "2026-09-22T11:00:00.000Z";
+  const refreshCrowd = async (
+    mirrorPoll: string,
+    { registerRestricted = false, mirrorRestricted = true } = {},
+  ) => {
+    await syncSources(sql, [
+      source(PUBLIC, registerRestricted),
+      source(RESTRICTED, mirrorRestricted),
+      source(RELAY, false),
+    ]);
+    await polled(sql, RESTRICTED, mirrorPoll);
+    await refresh();
+  };
   const coordinatesOf = (row: FusedDbRow) =>
     ((row.record["location"] as Rec)["geometry"] as { coordinates: number[] }).coordinates;
   const at = (feature: Rec) =>
@@ -786,14 +831,12 @@ describe("where a crowd-won public fusion sits", () => {
   }, 60_000);
 
   test("an all-public crowd fusion sits at a public member, not at the survivor", async () => {
-    await syncSources(sql, [source(PUBLIC, false), source(RESTRICTED, true), source(RELAY, false)]);
-    // The mirror's E10 price is stale: the crowd's wins alone.
-    await polled(sql, RESTRICTED, STALE);
-    await refresh();
+    await refreshCrowd(STALE);
     expect(located(await fusedOf("e10"))).toEqual([[FUSED_SOURCE_ID, true, at(station)]]);
   });
 
   test("a crowd-won fusion names the crowd as its contributor", async () => {
+    await refreshCrowd(STALE);
     const [row] = await sql<{ fused_sources: string[] }[]>`
       SELECT fused_sources FROM conditions.observation_latest
        WHERE source_id = ${FUSED_SOURCE_ID} AND feature_id = ${await canonicalId()}
@@ -817,8 +860,7 @@ describe("where a crowd-won public fusion sits", () => {
   });
 
   test("the public fusion a crowd value wins sits at a public member, the full one where it did", async () => {
-    await polled(sql, RESTRICTED, LATER);
-    await refresh();
+    await refreshCrowd(LATER);
     const rows = await fusedOf("e10");
     expect(located(rows)).toEqual([
       [FUSED_SOURCE_ID, false, at(twin)],
@@ -829,25 +871,17 @@ describe("where a crowd-won public fusion sits", () => {
   });
 
   test("the first public member in member order is the one chosen", async () => {
-    await syncSources(sql, [
-      source(PUBLIC, false),
-      source(RESTRICTED, false),
-      source(RELAY, false),
-    ]);
-    await polled(sql, RESTRICTED, STALE);
-    await refresh();
+    await refreshCrowd(STALE, { mirrorRestricted: false });
     expect(located(await fusedOf("e10"))).toEqual([[FUSED_SOURCE_ID, true, at(twin)]]);
   });
 
   test("a crowd fusion with no public member to sit at is not public", async () => {
-    await syncSources(sql, [source(PUBLIC, true), source(RESTRICTED, true), source(RELAY, false)]);
-    await refresh();
+    await refreshCrowd(STALE, { registerRestricted: true });
     expect(located(await fusedOf("e10"))).toEqual([[FUSED_SOURCE_ID, false, at(relay)]]);
   });
 
   test("with no public member to sit at, a public fusion is not written", async () => {
-    await polled(sql, RESTRICTED, LATER);
-    await refresh();
+    await refreshCrowd(LATER, { registerRestricted: true });
     expect(located(await fusedOf("e10"))).toEqual([[FUSED_SOURCE_ID, false, at(twin)]]);
   });
 
@@ -1135,7 +1169,10 @@ describe("property scopes in fusion reads", () => {
   test("retains every qualifier series of an in-scope property", async () => {
     const canonical = await canonicalFor(toll);
     const before = await fusedSnapshot([canonical]);
-    expect(before.map((row) => row.qualifier_key).sort()).toHaveLength(2);
+    expect(before.map((row) => row.qualifier_key).sort()).toEqual([
+      '{"vehicleClass":"car"}',
+      '{"vehicleClass":"hgv"}',
+    ]);
     const expected = await expectedRows(canonical, "toll.price");
     const result = await measuredRefresh([
       { featureId: toll["id"] as string, properties: ["toll.price"] },

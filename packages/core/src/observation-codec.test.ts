@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readingOf, recordOf, templateOf } from "./observation-codec.js";
+import { historyRowOf, readingOf, recordOf, templateOf } from "./observation-codec.js";
 
 const localId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const record = {
@@ -52,6 +52,26 @@ const {
   ...own
 } = record;
 const compact = { ...own, id: localId, provenance: { rawRef: { fetchId: 17 } } };
+
+describe("history raw references", () => {
+  const hash = "d".repeat(64);
+  const own = { ...record, provenance: { ...record.provenance, rawRef: { hash } } };
+  const spec = { type: "quantity", unit: "km/h" } as const;
+
+  it("retains a matching hash inline when there is no fetch to join", () => {
+    expect(historyRowOf(own, spec, { payloadHashes: [hash] })).toMatchObject({
+      fetch_id: null,
+      raw_part: null,
+      extra: { provenance: { rawRef: { hash } } },
+    });
+  });
+
+  it("compacts a hash when both parts of the poll reference can be stored", () => {
+    const row = historyRowOf(own, spec, { fetchId: 17, payloadHashes: [hash] });
+    expect(row).toMatchObject({ fetch_id: 17, raw_part: 0 });
+    expect(row).not.toHaveProperty("extra.provenance.rawRef");
+  });
+});
 
 describe("latest observation codec", () => {
   it("expands a compact reading to the original complete record", () => {

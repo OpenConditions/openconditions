@@ -66,6 +66,7 @@ export const sourceStatus = conditionsSchema.table("source_status", {
   lastUpdated: integer("last_updated"),
   lastDeleted: integer("last_deleted"),
   lastRejected: integer("last_rejected"),
+  lastSkipped: jsonb("last_skipped").$type<Record<string, number>>(),
   lastDurationMs: integer("last_duration_ms"),
   consecutiveFailures: integer("consecutive_failures").notNull().default(0),
   lastError: text("last_error"),
@@ -521,7 +522,9 @@ export const federationOutbox = conditionsSchema.table(
     // A change carries its record, a delete its reason and nothing else.
     check(
       "federation_outbox_delete_shape_check",
-      sql`(${t.operation} = 'delete') = (${t.snapshot} IS NULL AND ${t.tombstoneReason} IS NOT NULL)`,
+      sql`(${t.operation} = 'delete' AND ${t.snapshot} IS NULL AND ${t.tombstoneReason} IS NOT NULL)
+        OR (${t.operation} <> 'delete' AND ${t.snapshot} IS NOT NULL
+            AND jsonb_typeof(${t.snapshot}) = 'object' AND ${t.tombstoneReason} IS NULL)`,
     ),
   ],
 );

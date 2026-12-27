@@ -7,6 +7,7 @@ import { ensureObservationPartitions, retentionClasses } from "../observation-pa
 import { REPORTER_RETENTION_MONTHS, type SweepOptions, sweepRecords } from "../sweep.js";
 import { writeRecord } from "../write-record.js";
 import { writeSnapshot } from "../write-records.js";
+import { expectAdvisoryWait } from "./advisory-wait.integration.js";
 import { FETCHED_AT, firePixel, observationDraft, situationDraft } from "./drafts.js";
 
 let db: Awaited<ReturnType<typeof createTestDatabase>>;
@@ -364,14 +365,21 @@ describe("sweepRecords", () => {
     await sql`UPDATE conditions.situation SET tombstoned_at = '2026-06-01T00:00:00Z',
       tombstone_reason = 'withdrawn' WHERE id = 'oc:situation:nl-ndw-events:gone'`;
     const poll = await sql.reserve();
-    await poll`SELECT pg_advisory_lock(hashtext('nl-ndw-events'))`;
-    const swept = sweep(LATER);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const [heldRow] = await sql`SELECT count(*)::int AS held FROM conditions.situation`;
-    expect(heldRow?.["held"]).toBe(2);
-    await poll`SELECT pg_advisory_unlock(hashtext('nl-ndw-events'))`;
-    poll.release();
-    expect(await swept).toMatchObject({ purged: 1, dropped: 1 });
+    try {
+      await poll`SELECT pg_advisory_lock(hashtext('nl-ndw-events'))`;
+      const swept = sweep(LATER);
+      try {
+        await expectAdvisoryWait(poll);
+        const [heldRow] = await sql`SELECT count(*)::int AS held FROM conditions.situation`;
+        expect(heldRow?.["held"]).toBe(2);
+      } finally {
+        await poll`SELECT pg_advisory_unlock(hashtext('nl-ndw-events'))`;
+        await swept;
+      }
+      expect(await swept).toMatchObject({ purged: 1, dropped: 1 });
+    } finally {
+      poll.release();
+    }
   });
 
   it("leaves a source whose lock is held past lock_timeout to the next sweep", async () => {
@@ -406,12 +414,15 @@ describe("sweepRecords", () => {
       expect(await state("oc:situation:nl-ndw-events:exp")).toMatchObject({
         tombstone_reason: null,
       });
-      await poll`SELECT pg_advisory_unlock(hashtext('nl-ndw-events'))`;
-      expect(await sweep(LATER)).toMatchObject({ expired: 1, busy: 0 });
     } finally {
-      poll.release();
-      await maintenance.end();
+      try {
+        await poll`SELECT pg_advisory_unlock(hashtext('nl-ndw-events'))`;
+      } finally {
+        poll.release();
+        await maintenance.end();
+      }
     }
+    expect(await sweep(LATER)).toMatchObject({ expired: 1, busy: 0 });
   });
 });
 
@@ -535,16 +546,53 @@ describe("sweepRecords retention", () => {
     expect(await keys()).toEqual([]);
   });
 
-  it("waits for a landing holding the crowd's lock before deleting reporters", async () => {
+  it("takes the crowd lock before the reporter row lock and deletes in the same transaction", async () => {
+    await reporterActive("stale", "2025-09-01T00:00:00Z");
+    const statements: string[] = [];
+    const maintenance = postgres(db.url, {
+      max: 1,
+      onnotice: () => {},
+      debug: (_, query) => statements.push(query.trim().replace(/\s+/g, " ")),
+    });
+    try {
+      const counts = await sweepRecords(maintenance, {
+        ...write,
+        now: LATER,
+        maxAgeSec: 3600,
+        historyDays: 90,
+      });
+      expect(counts).toMatchObject({ reporters: 1, busy: 0 });
+      const deletion = statements.findIndex((query) =>
+        query.startsWith("DELETE FROM conditions.reporter "),
+      );
+      expect(deletion).toBeGreaterThanOrEqual(3);
+      expect(statements.slice(deletion - 3, deletion + 2)).toEqual([
+        expect.stringMatching(/^begin$/i),
+        "SELECT pg_advisory_xact_lock(hashtext('crowd'))",
+        expect.stringMatching(/^SELECT key_id FROM conditions\.reporter .*FOR UPDATE SKIP LOCKED$/),
+        expect.stringMatching(/^DELETE FROM conditions\.reporter WHERE key_id = ANY/),
+        expect.stringMatching(/^commit$/i),
+      ]);
+      expect(await keys()).toEqual([]);
+    } finally {
+      await maintenance.end();
+    }
+  });
+
+  it("waits for a landing holding the crowd's lock before sweeping crowd data", async () => {
     await reporterActive("stale", "2025-09-01T00:00:00Z");
     const landing = await sql.reserve();
     try {
       await landing`BEGIN`;
       await landing`SELECT pg_advisory_xact_lock(hashtext('crowd'))`;
       const swept = sweep(LATER);
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(await keys()).toEqual(["stale"]);
-      await landing`COMMIT`;
+      try {
+        await expectAdvisoryWait(landing);
+        expect(await keys()).toEqual(["stale"]);
+      } finally {
+        await landing`COMMIT`;
+        await swept;
+      }
       expect(await swept).toMatchObject({ reporters: 1, busy: 0 });
       expect(await keys()).toEqual([]);
     } finally {

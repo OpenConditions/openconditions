@@ -115,7 +115,7 @@ it("matches authority by source, feature and property before comparing clocks an
     // JavaScript orders this rank after "Z" regardless of the database collation.
     { ...speed, rank: "a", signature: "corrected", suppressed: true },
   ]);
-  expect(result.observations.ended).toBe(1);
+  expect(result.observations.ended).toBe(0);
   const rows = await db.sql`SELECT feature_id, property, rank, suppressed
     FROM conditions.observation_revision WHERE source_id='local' ORDER BY feature_id, property`;
   expect(rows).toEqual([

@@ -278,9 +278,11 @@ describe("feature component synchronization", () => {
     expect(summary.rejected).toEqual([]);
     const [featureRow] = await sql`SELECT record FROM conditions.feature`;
     if (!featureRow) throw new Error("expected stored feature row");
-    expect(await storedComponents()).toEqual(
-      componentRows(featureRow["record"] as Record<string, unknown>),
-    );
+    const components = await storedComponents();
+    expect(components).toEqual(componentRows(featureRow["record"] as Record<string, unknown>));
+    expect(components.find((row) => row["key"] === "lane2")?.["external_ids"]).toEqual([
+      { scheme: "provider", authority: "test", id: "lane-2" },
+    ]);
     expect(await componentDml()).toEqual([dml("UPDATE", "lane2")]);
   });
 
@@ -1081,14 +1083,36 @@ describe("writeSnapshot", () => {
 
 describe("promoted columns", () => {
   it("hold exactly what each stored record says", async () => {
+    const accident = situationDraft("a");
+    accident["location"] = {
+      ...(accident["location"] as object),
+      admin: { country: "NL", subdivision: "NL-NH" },
+    };
     await writeSnapshot(
       sql,
       "nl-ndw-events",
-      { situations: [situationDraft("a"), roadworksDraft("w")] },
+      { situations: [accident, roadworksDraft("w")] },
       ctx(T1),
     );
     await writeSnapshot(sql, "nl-ndw-flow", { features: [featureDraft("s1")] }, ctx(T1));
     await writeSnapshot(sql, "de-parking", { offers: [offerDraft("day")] }, ctx(T1));
+    expect(
+      await sql`SELECT kind, type, country, subdivision, source_id, source_record_id, severity, certainty, planned, valid_from
+      FROM conditions.situation WHERE id = 'oc:situation:nl-ndw-events:a'`,
+    ).toEqual([
+      {
+        kind: "incident",
+        type: "accident",
+        country: "NL",
+        subdivision: "NL-NH",
+        source_id: "nl-ndw-events",
+        source_record_id: "a",
+        severity: "major",
+        certainty: "observed",
+        planned: false,
+        valid_from: new Date("2026-10-01T09:00:00Z"),
+      },
+    ]);
     for (const cls of ["situation", "feature", "offer"] as const) {
       const rows = await sql.unsafe(
         `SELECT *, ST_AsGeoJSON(geom)::jsonb AS geom FROM conditions.${cls}`,

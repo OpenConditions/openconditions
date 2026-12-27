@@ -30,6 +30,7 @@ import {
 import type postgres from "postgres";
 import { type ColumnSpec, insertRows, type Sql, upsertClause } from "./bulk.js";
 import { clustersHolding, inHeld } from "./canonical-holding.js";
+import { maintenanceBatchSize } from "./maintenance-batch.js";
 import { SERIES_COLUMNS, SERIES_KEY, seriesRowOf } from "./write-observations.js";
 
 type Rec = Record<string, unknown>;
@@ -148,6 +149,7 @@ interface FusedRow {
   record: Rec;
   since_at: Date;
   fused_public: boolean | null;
+  fused_location_source: string | null;
 }
 
 const FUSED_COLUMNS: ColumnSpec[] = [
@@ -155,6 +157,7 @@ const FUSED_COLUMNS: ColumnSpec[] = [
   { name: "fused_from", type: "text[]" },
   { name: "fused_sources", type: "text[]" },
   { name: "fused_public", type: "boolean" },
+  { name: "fused_location_source", type: "text" },
 ];
 
 // Keep the existing TOAST datum when static credit matches. The new reading
@@ -186,7 +189,7 @@ const comparable = (record: Rec) => {
  * canonical subject compete in `fuse`. A feed row's tier is its source's
  * (`conditions.source.tier`; a source the catalogue does not hold, a peer's,
  * does not fuse here), a crowd row's its evidence; a source is stale when its
- * last successful poll finished longer ago than its freshness window (`lastSuccessEnd`; a source with no
+ * last successful poll finished at least one freshness window ago (`lastSuccessEnd`; a source with no
  * status row yet has never failed one, and counts as fresh). The winner is
  * written as the subject's `@fused` row (latest only: it never enters history
  * or the federation), with its contributing readings' ids in `fused_from`
@@ -219,20 +222,14 @@ export async function refreshFused(
     .filter((s) => s.properties === undefined || s.properties.length > 0);
   if (wanted.length === 0 && vanished.length === 0) return counts;
 
-  const canonical =
-    wanted.length === 0
-      ? []
-      : await loadCanonical(
-          tx,
-          wanted.map((s) => s.featureId),
-        );
-  // Writers of different sources refresh the same fused rows under their own
-  // source locks; each canonical feature's lock, taken in id order, keeps one
-  // refresh from overwriting another's newer view with its older one.
-  await lockKeys(tx, LOCK_SPACES.fused, [
-    ...canonical.map((c) => c.canonicalFeatureId),
-    ...vanished,
-  ]);
+  if (!("savepoint" in tx)) {
+    return tx.begin((inner) => refreshFused(inner, registry, scopes, ctx)) as Promise<FusedCounts>;
+  }
+  const canonical = await lockCanonical(
+    tx,
+    wanted.map((s) => s.featureId),
+    vanished,
+  );
   counts.deleted += await dropFused(tx, vanished);
   // By feature, so a national poll's clusters each look up their own members
   // rather than scanning every scope of the poll.
@@ -248,6 +245,40 @@ export async function refreshFused(
     });
   }
   return counts;
+}
+
+/**
+ * A relink may commit while a refresh waits for the old cluster's lock.
+ * Read membership again after locking. If a member now belongs to an
+ * unlocked cluster, release the whole set before acquiring it in order.
+ */
+async function lockCanonical(
+  tx: postgres.TransactionSql,
+  featureIds: string[],
+  vanished: readonly string[],
+): Promise<CanonicalRow[]> {
+  if (featureIds.length === 0) {
+    await lockKeys(tx, LOCK_SPACES.fused, vanished);
+    return [];
+  }
+  const held = await tx<{ canonical_feature_id: string }[]>`
+    WITH held AS MATERIALIZED (
+      ${clustersHolding(tx, featureIds)}
+      UNION SELECT unnest(${featureIds}::text[]))
+    SELECT c.canonical_feature_id FROM conditions.feature_canonical c WHERE ${inHeld(tx)}`;
+  let ids = held.map((r) => r.canonical_feature_id);
+  for (;;) {
+    const locked = new Set([...ids, ...vanished]);
+    const rows = await tx.savepoint(async (sp) => {
+      await lockKeys(sp, LOCK_SPACES.fused, [...locked]);
+      const current = await loadCanonical(sp, featureIds);
+      if (current.every((c) => locked.has(c.canonicalFeatureId))) return current;
+      ids = current.map((c) => c.canonicalFeatureId);
+      await sp.rollback();
+      return undefined;
+    });
+    if (rows !== undefined) return rows;
+  }
 }
 
 /** Canonical features {@link refreshFused} reads and writes at a time. */
@@ -328,7 +359,7 @@ async function refreshCanonical(
            l.evidence_state, s.tier, s.restricted,
            COALESCE(l.source_id <> ALL(${fresh as string[]}::text[]) AND ss.source IS NOT NULL
              AND (ss.last_success_at IS NULL
-               OR ${tx.unsafe(lastSuccessEnd("ss"))} < ${ctx.now}::timestamptz
+               OR ${tx.unsafe(lastSuccessEnd("ss"))} <= ${ctx.now}::timestamptz
                     - make_interval(secs => ss.freshness_window_sec)), false) AS stale
       FROM conditions.observation_latest l
       LEFT JOIN conditions.source s ON s.id = l.source_id
@@ -419,6 +450,7 @@ async function refreshCanonical(
     ).map((r) => [
       r.id,
       {
+        sourceId: r.source_id,
         location: r.location ?? undefined,
         public: isPublicCandidate({
           restricted: r.restricted,
@@ -432,7 +464,7 @@ async function refreshCanonical(
     group: Group,
     winner: CandidateRow | undefined,
     onlyPublic: boolean,
-  ): LocationRef | undefined => {
+  ): { location: LocationRef; sourceId: string } | undefined => {
     const order = [
       ...(winner === undefined || winner.source_id === CROWD_SOURCE_ID ? [] : [winner.feature_id]),
       group.canonical.survivorId,
@@ -440,13 +472,14 @@ async function refreshCanonical(
     ];
     for (const id of order) {
       const member = members.get(id);
-      if (member?.location !== undefined && (!onlyPublic || member.public)) return member.location;
+      if (member?.location !== undefined && (!onlyPublic || member.public))
+        return { location: member.location, sourceId: member.sourceId };
     }
     return undefined;
   };
   const existing = await tx<FusedRow[]>`
     SELECT series_id::text AS series_id, source_id, subject_key, property, qualifier_key,
-           conditions.observation_record(template, reading) AS record, since_at, fused_public
+           conditions.observation_record(template, reading) AS record, since_at, fused_public, fused_location_source
       FROM conditions.observation_latest
      WHERE source_id = ANY(${[...FUSED_SOURCE_IDS]}::text[])
        AND feature_id = ANY(${[...byCanonical.keys()]}::text[])
@@ -469,17 +502,17 @@ async function refreshCanonical(
     // An all-public fusion with no public member to sit at stays operator-only.
     const publicLocation = allPublic ? locationOf(group, winner, true) : undefined;
     const fusedPublic = publicLocation !== undefined;
-    const location =
+    const located =
       publicLocation ??
       (sourceId === FUSED_SOURCE_ID ? locationOf(group, winner, false) : undefined);
-    if (location === undefined) return;
+    if (located === undefined) return;
     const draft = fusedObservation(registry, fusion, {
       subject: {
         kind: "feature",
         featureId: group.canonical.canonicalFeatureId,
         ...(group.componentKey === undefined ? {} : { componentKey: group.componentKey }),
       },
-      location,
+      location: located.location,
       instanceId: ctx.instanceId,
       now: ctx.now,
       sourceId,
@@ -505,6 +538,7 @@ async function refreshCanonical(
     if (
       prev !== undefined &&
       prev.fused_public === fusedPublic &&
+      prev.fused_location_source === located.sourceId &&
       comparable(prev.record) === comparable(stored)
     ) {
       counts.unchanged++;
@@ -525,6 +559,7 @@ async function refreshCanonical(
         ),
       ],
       fused_public: fusedPublic,
+      fused_location_source: located.sourceId,
     });
   };
   for (const group of groups.values()) {
@@ -598,7 +633,7 @@ export interface OutdatedRefreshCounts extends FusedCounts {
  * and the licence registry's public classification
  * ({@link publicLicenseClassification}). A source's fusions are outdated when
  * the basis they were last refreshed under (`fusion_restricted`,
- * `fusion_tier`, `fusion_licenses`; null for a source never refreshed)
+ * `fusion_tier`, `fusion_licenses`; a null licence basis marks a partial or missing refresh)
  * differs from its current one: a catalogue sync flipped it, a release
  * reclassified a licence (every source then), or an earlier refresh did not
  * finish. The fused rows of every canonical feature an outdated source has a
@@ -618,6 +653,7 @@ export async function refreshOutdatedFusions(
   sql: postgres.Sql,
   opts: OutdatedRefreshOptions,
 ): Promise<OutdatedRefreshCounts> {
+  const size = maintenanceBatchSize(opts.batchSize);
   const counts: OutdatedRefreshCounts = {
     sources: [],
     settled: [],
@@ -651,17 +687,24 @@ export async function refreshOutdatedFusions(
         ON f.feature_id = m.feature_id`;
   const canonicalIds = [...new Set(touched.map((t) => t.canonical_feature_id))].sort();
   const index = new Map(canonicalIds.map((id, i) => [id, i]));
-  // Each source settles with the batch of its last canonical feature.
+  // Invalidate the previous basis on the first partial batch. A reversal
+  // before the final batch must still leave the source due for a refresh.
+  const first = new Map<string, number>();
   const last = new Map<string, number>();
   for (const t of touched) {
     const i = index.get(t.canonical_feature_id);
     if (i === undefined) continue;
+    first.set(t.source_id, Math.min(first.get(t.source_id) ?? Infinity, i));
     last.set(t.source_id, Math.max(last.get(t.source_id) ?? -1, i));
   }
   counts.total = canonicalIds.length;
   opts.onStart?.({ sources: counts.sources, total: counts.total });
-  const settle = async (tx: Sql, ids: readonly string[]) => {
-    const basis = outdated.filter((s) => ids.includes(s.id));
+  const recordBasis = async (tx: Sql, start: number, end: number) => {
+    const inBatch = (i: number | undefined) => i !== undefined && i >= start && i < end;
+    const basis = outdated.flatMap((s) => {
+      const settled = inBatch(last.get(s.id) ?? -1);
+      return settled || inBatch(first.get(s.id)) ? [{ ...s, settled }] : [];
+    });
     if (basis.length === 0) return;
     // Row locks in id order before the update, so two refreshes settling
     // overlapping sources never wait on each other in a cycle.
@@ -671,20 +714,17 @@ export async function refreshOutdatedFusions(
        ORDER BY id FOR NO KEY UPDATE`;
     await tx`
       UPDATE conditions.source s
-         SET fusion_restricted = b.restricted, fusion_tier = b.tier, fusion_licenses = ${licenses}
-        FROM jsonb_to_recordset(${tx.json(basis as never)}) AS b(id text, restricted boolean, tier text)
+         SET fusion_restricted = CASE WHEN b.settled THEN b.restricted ELSE s.fusion_restricted END,
+             fusion_tier = CASE WHEN b.settled THEN b.tier ELSE s.fusion_tier END,
+             fusion_licenses = CASE WHEN b.settled THEN ${licenses}::text END
+        FROM jsonb_to_recordset(${tx.json(basis)}) AS b(id text, restricted boolean, tier text, settled boolean)
        WHERE s.id = b.id`;
-    counts.settled.push(...basis.map((b) => b.id));
+    counts.settled.push(...basis.filter((b) => b.settled).map((b) => b.id));
   };
   const stopped = () => opts.signal?.aborted === true;
   if (stopped()) return counts;
-  await sql.begin((tx) =>
-    settle(
-      tx,
-      counts.sources.filter((id) => !last.has(id)),
-    ),
-  );
-  const size = opts.batchSize ?? 500;
+  // A source without a canonical feature settles immediately.
+  await sql.begin((tx) => recordBasis(tx, -1, 0));
   for (let i = 0; i < canonicalIds.length && !stopped(); i += size) {
     const batch = canonicalIds.slice(i, i + size);
     const end = i + batch.length;
@@ -695,10 +735,7 @@ export async function refreshOutdatedFusions(
         batch.map((featureId) => ({ featureId })),
         { instanceId: opts.instanceId, now: opts.now() },
       );
-      await settle(
-        tx,
-        [...last].filter(([, at]) => at >= i && at < end).map(([id]) => id),
-      );
+      await recordBasis(tx, i, end);
       return c;
     })) as FusedCounts;
     counts.features += batch.length;

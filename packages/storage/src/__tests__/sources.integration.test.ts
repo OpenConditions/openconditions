@@ -90,6 +90,7 @@ describe("syncSources", () => {
   });
 
   it("refreshes a changed source and keeps a dropped one, inactive", async () => {
+    await syncSources(sql, [ndw, longdo]);
     await syncSources(sql, [{ ...ndw, tier: "operator" }]);
     const rows = await sql`SELECT id, tier, active FROM conditions.source ORDER BY id`;
     expect(rows).toEqual([
@@ -99,6 +100,11 @@ describe("syncSources", () => {
   });
 
   it("reactivates a source that is loaded again", async () => {
+    await syncSources(sql, [ndw, longdo]);
+    await syncSources(sql, [ndw]);
+    expect(await sql`SELECT active FROM conditions.source WHERE id = ${longdo.id}`).toEqual([
+      { active: false },
+    ]);
     await syncSources(sql, [ndw, longdo]);
     const rows = await sql`SELECT id, active FROM conditions.source ORDER BY id`;
     expect(rows.map((r) => r["active"])).toEqual([true, true]);

@@ -1,7 +1,7 @@
 import { productionRegistry } from "@openconditions/model-registry";
 import { createTestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
 import {
   pruneRollups,
@@ -103,6 +103,13 @@ function aggregateJoins(plan: PlanNode): PlanNode[] {
 }
 
 describe("rollupObservations", () => {
+  beforeEach(async () => {
+    await sql`TRUNCATE conditions.observation_rollup_progress,
+      conditions.observation_rollup_hourly, conditions.observation_rollup_daily`;
+  });
+
+  const later = new Date("2026-10-01T19:10:00Z");
+
   it("rolls finished hours into a histogram of the declared bin width, leaving open hours", async () => {
     const result = await rollupObservations(sql, { registry, period: "hourly", now: NOW });
     expect(result).toEqual({ through: "2026-10-01T10:00:00.000Z", rows: 1 });
@@ -118,13 +125,11 @@ describe("rollupObservations", () => {
       max: 120,
       mean: (81 + 80.5 + 79 + 120 + 81.9) / 5,
     });
-  });
 
-  it("does nothing again until another hour finishes", async () => {
+    // The frontier moves only when another hour closes.
     expect(await rollupObservations(sql, { registry, period: "hourly", now: NOW })).toEqual({
       rows: 0,
     });
-    const later = new Date("2026-10-01T19:10:00Z");
     expect(await rollupObservations(sql, { registry, period: "hourly", now: later })).toEqual({
       through: "2026-10-01T13:00:00.000Z",
       rows: 1,
@@ -143,6 +148,10 @@ describe("rollupObservations", () => {
   });
 
   it("prunes rollups past their retention", async () => {
+    expect((await rollupObservations(sql, { registry, period: "hourly", now: later })).rows).toBe(
+      2,
+    );
+    expect((await rollupObservations(sql, { registry, period: "daily", now: NOW })).rows).toBe(2);
     const pruned = await pruneRollups(sql, {
       now: new Date("2026-11-20T00:00:00Z"),
       hourlyDays: 35,
@@ -150,6 +159,7 @@ describe("rollupObservations", () => {
       registry,
     });
     expect(pruned).toEqual({ hourly: 2, daily: 0, retired: 0 });
+    expect(await sql`SELECT day_utc FROM conditions.observation_rollup_daily`).toHaveLength(2);
   });
 
   it("prunes the rollups of a property that no longer rolls up", async () => {
@@ -211,7 +221,7 @@ describe("rollupObservations", () => {
     expect(aggregateJoins(plan)).toEqual([]);
   });
 
-  it("reads an hour of history through a block range index, not the whole day", async () => {
+  it("defines a BRIN index on the start of the observation period", async () => {
     const indexes = await sql<{ method: string; def: string }[]>`
       SELECT am.amname AS method, pg_get_indexdef(i.indexrelid) AS def
         FROM pg_index i

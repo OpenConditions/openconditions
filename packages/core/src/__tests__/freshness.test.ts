@@ -21,6 +21,17 @@ describe("isStale", () => {
 });
 
 describe("freshnessNow", () => {
+  it.each([
+    [1499, false],
+    [1500, true],
+    [1501, true],
+  ] as const)("compares a fractional window before rounding an age of %i ms", (ms, stale) => {
+    const updated = "2026-01-01T12:00:00Z";
+    const now = new Date(Date.parse(updated) + ms);
+    expect(isStale(updated, 1.5, now)).toBe(stale);
+    expect(freshnessNow(updated, 1.5, now)).toEqual({ isStale: stale, ageSeconds: 1 });
+  });
+
   it("returns isStale:false and age for fresh data", () => {
     const dataUpdatedAt = "2026-01-01T12:00:00Z";
     const now = new Date("2026-01-01T12:01:00Z");

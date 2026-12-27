@@ -52,12 +52,19 @@ describe("record readers", () => {
   });
 
   it("merge a situation's materialised evidence back into it", async () => {
+    const seed = await writeSnapshot(
+      sql,
+      "nl-ndw-events",
+      { situations: [situationDraft("evidence")] },
+      { ...ctx(T1), complete: false },
+    );
+    expect(seed.counts.situation.created).toBe(1);
     await sql`UPDATE conditions.situation
       SET evidence_state = 'corroborated', confidence_score = 0.8, routing_eligible = false,
           corroborations = 2
-      WHERE id = 'oc:situation:nl-ndw-events:a'`;
+      WHERE id = 'oc:situation:nl-ndw-events:evidence'`;
     expect(
-      (await readRecord(sql, "situation", "oc:situation:nl-ndw-events:a"))?.["evidence"],
+      (await readRecord(sql, "situation", "oc:situation:nl-ndw-events:evidence"))?.["evidence"],
     ).toEqual({
       state: "corroborated",
       confidenceScore: 0.8,

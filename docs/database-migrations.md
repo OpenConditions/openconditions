@@ -8,6 +8,14 @@ Only the ingest service's processes run `runMigrations()`, at every start: the p
 
 The contributions and federation services apply no migrations. At start they call `waitForSchemaVersion()` (`packages/core/src/db/schema-version.ts`), which polls every two seconds until `max(created_at)` in `conditions.__drizzle_migrations` is at least the `when` of the last entry in the journal (`meta/_journal.json`) their build ships. A newer ingest that applied later migrations satisfies it too. A missing schema, table or read grant counts as not migrated yet. After `OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS` (default 300000) the service stops with the version it expected and what it found. Reading the version takes `USAGE` on `conditions` and `SELECT` on the history table, no DDL right. Every service image carries the migrations folder next to its entry, so the journal is the same file the ingest service migrates from. While they wait for a first migration that takes longer than about three minutes, the contributions and federation services report unhealthy, and they recover once it finishes.
 
+## Upgrading observation keys and public fusion
+
+Stop the old writers before starting the upgraded ingest service. Back up the database and keep the old service versions available until you have checked the migration. Start the new primary first, then the other ingest processes, contributions and federation. Coordinate with peers that validate observation IDs for features containing `#`. Older readers can reject those new IDs.
+
+For example, the old key for feature `A#B` also identified component `B` of feature `A`. The migration uses the stored feature and component fields to distinguish them. Existing series keep their numeric IDs. The migration cannot separate readings that have already been combined in one history. Check those series against the original provider records before relying on them. A public fused reading stays hidden until a refresh identifies the source of its location and that source is eligible for publication.
+
+The outbox check requires an object snapshot and no tombstone reason for a create or update. A delete requires a SQL null snapshot and a tombstone reason. If validation fails, the migration transaction rolls back. Check the affected journal entries against the original records and resolve the discrepancy before retrying. Do not truncate the outbox or reset the migration journal.
+
 ## Database roles and grants
 
 OpenMapX provisions the database roles requested by all approved services at installation, including optional services. It sets their search path to `conditions, extensions` and mounts each connection through `DATABASE_URL_FILE`. After each migration run, ingest calls `conditions.grant_consumer_roles()` as the schema owner. The function grants access only to roles that exist and runs with the caller's rights. Only the owner can call it.

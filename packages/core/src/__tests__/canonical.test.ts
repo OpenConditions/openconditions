@@ -38,7 +38,7 @@ describe("centroid", () => {
     ).toEqual([2, 2]);
   });
 
-  it("handles Polygon and MultiPolygon rings", () => {
+  it("averages the supplied Polygon vertices without adding a closing point", () => {
     expect(
       centroid({
         type: "Polygon",
@@ -52,6 +52,32 @@ describe("centroid", () => {
         ],
       }),
     ).toEqual([1, 1]);
+  });
+
+  it("counts closing vertices on every MultiPolygon ring", () => {
+    expect(
+      centroid({
+        type: "MultiPolygon",
+        coordinates: [
+          [
+            [
+              [0, 0],
+              [4, 0],
+              [0, 4],
+              [0, 0],
+            ],
+          ],
+          [
+            [
+              [8, 0],
+              [12, 0],
+              [8, 4],
+              [8, 0],
+            ],
+          ],
+        ],
+      }),
+    ).toEqual([5, 1]);
   });
 
   it("throws a TypeError on a geometry with no positions", () => {

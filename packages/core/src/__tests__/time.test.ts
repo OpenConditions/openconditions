@@ -72,6 +72,25 @@ describe("toIsoTimestamp", () => {
     }
   });
 
+  it.each(["October 29, 2026 10:00", "2026-10-29t10:00"])(
+    "reads %s in the publisher's zone, defaulting to UTC",
+    (value) => {
+      expect(toIsoTimestamp(value, "Europe/Berlin")).toBe("2026-10-29T09:00:00.000Z");
+      expect(toIsoTimestamp(value, "America/New_York")).toBe("2026-10-29T14:00:00.000Z");
+      expect(toIsoTimestamp(value)).toBe("2026-10-29T10:00:00.000Z");
+    },
+  );
+
+  it("distinguishes English midnight from a time with an explicit offset", () => {
+    expect(toIsoTimestamp("October 29, 2026", "Europe/Berlin")).toBe("2026-10-28T23:00:00.000Z");
+    expect(toIsoTimestamp("Thu, 29 Oct 2026 10:00:00 -0400", "Europe/Berlin")).toBe(
+      "2026-10-29T14:00:00.000Z",
+    );
+    expect(toIsoTimestamp("29-Oct-2026", "Europe/Berlin")).toBe("2026-10-28T23:00:00.000Z");
+    expect(toIsoTimestamp("2026-10-29  10:00", "Europe/Berlin")).toBeUndefined();
+    expect(toIsoTimestamp("October 29, 2026 10:00 (", "Europe/Berlin")).toBeUndefined();
+  });
+
   it("reads a time without an offset alike whatever the host's zone", () => {
     const host = process.env["TZ"];
     process.env["TZ"] = "Pacific/Auckland";
@@ -172,6 +191,9 @@ describe("validityBound", () => {
     expect(calendarDayOf("2026-11-01Z")).toBe("2026-11-01");
     expect(calendarDayOf("2026-11-01T00:00:00Z")).toBeUndefined();
     expect(calendarDayOf("2026-11-01T00:00:00Z", { daysAtMidnight: true })).toBe("2026-11-01");
+    expect(nextDay("2026-02-30")).toBeUndefined();
+    expect(nextDay("0000-01-01")).toBeUndefined();
+    expect(nextDay("9999-12-31")).toBeUndefined();
     expect(nextDay("2028-02-28")).toBe("2028-02-29");
     expect(calendarDayOf("2026-11-01z")).toBe("2026-11-01");
     expect(calendarDayOf("2026/10/30 00:00", { daysAtMidnight: true })).toBe("2026-10-30");

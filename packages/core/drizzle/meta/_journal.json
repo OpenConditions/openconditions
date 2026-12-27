@@ -57,6 +57,20 @@
       "when": 1797802837869,
       "tag": "0007_situation_review_queue",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798393348511,
+      "tag": "0008_outbox_and_poll_metadata",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798393361117,
+      "tag": "0009_feature_keys_and_fusion_refresh",
+      "breakpoints": true
     }
   ]
 }

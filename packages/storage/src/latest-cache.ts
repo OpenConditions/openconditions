@@ -15,6 +15,8 @@ export interface LatestEntry {
    * the one in effect matches: its result, credit and baseline.
    */
   restates?: string;
+  /** Fences the merged credit of a polled series, which its content hash omits. */
+  templateHash?: string;
   /** When the reading in effect took effect, ms since the epoch. */
   effectiveFrom: number;
   /** When it expires, ms since the epoch; null when it states no expiry. */

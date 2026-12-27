@@ -127,7 +127,7 @@ describe("retention classes", () => {
 });
 
 describe("observation partitions", () => {
-  it("cover each class's window and the look-ahead, a day to spare, and nothing else", async () => {
+  it("creates each window once and drops only expired days, keeping the unbounded months", async () => {
     const created = await ensureObservationPartitions(sql, {
       classes: [0, 2],
       now: NOW,
@@ -149,15 +149,10 @@ describe("observation partitions", () => {
     await insertReading(0, "2026-09-01T00:00:00Z");
     await expect(insertReading(2, "2026-10-04T00:00:00Z")).rejects.toThrow(/no partition/);
     await expect(insertReading(7, "2026-10-01T00:00:00Z")).rejects.toThrow(/no partition/);
-  });
-
-  it("are created once", async () => {
     expect(
       await ensureObservationPartitions(sql, { classes: [0, 2], now: NOW, aheadDays: 1 }),
     ).toEqual([]);
-  });
 
-  it("drop whole days once every reading in them is past retention, never keep-everything months", async () => {
     const drop = (at: string) =>
       dropExpiredObservationPartitions(sql, { now: new Date(at), registry });
     await sql`INSERT INTO conditions.observation_rollup_progress (period, finalized_before)
@@ -252,7 +247,7 @@ describe("a retention class no property keeps", () => {
     ).map((r) => r.name);
 
   it("goes whole, but for a day holding readings of a rolled-up property the rollup has not reached", async () => {
-    await ensureObservationPartitions(sql, { classes: [1, 7], now: NOW, aheadDays: 1 });
+    await ensureObservationPartitions(sql, { classes: [0, 1, 2, 7], now: NOW, aheadDays: 1 });
     await sql`
       INSERT INTO conditions.observation_latest (series_id, subject_key, property, source_id,
         subject_kind, reading, template, template_hash, access_mode, result_type,
@@ -341,7 +336,7 @@ describe("analysis of closed partitions", () => {
     await insert(day + DAY + 3_600_000, 10);
   });
 
-  it("analyzes a day written to after its last analysis once it has closed, and a day never analyzed", async () => {
+  it("analyzes changed and never-analyzed days once after close and skips open days", async () => {
     const analyzed = await analyzeClosedObservationPartitions(sql, {
       now: new Date(day + DAY + 5 * 60_000),
     });
@@ -350,15 +345,13 @@ describe("analysis of closed partitions", () => {
     const [stats] = await sql<{ reltuples: number }[]>`
       SELECT reltuples FROM pg_class WHERE relname = ${closing}`;
     expect(stats!.reltuples).toBe(1050);
-  });
 
-  it("leaves a closed day unchanged since its analysis, and a day still open", async () => {
-    const analyzed = await analyzeClosedObservationPartitions(sql, {
+    const repeated = await analyzeClosedObservationPartitions(sql, {
       now: new Date(day + DAY + 65 * 60_000),
     });
-    expect(analyzed).not.toContain(before);
-    expect(analyzed).not.toContain(closing);
-    expect(analyzed).not.toContain(open);
+    expect(repeated).not.toContain(before);
+    expect(repeated).not.toContain(closing);
+    expect(repeated).not.toContain(open);
   });
 });
 

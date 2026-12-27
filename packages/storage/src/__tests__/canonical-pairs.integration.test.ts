@@ -31,6 +31,7 @@ beforeAll(async () => {
         recorded_at, content_hash, fetched_at, lifecycle, geom)
       SELECT 'oc:feature:reg:' || ${kind}::text || ':' || n,
              jsonb_build_object('id', 'oc:feature:reg:' || ${kind}::text || ':' || n, 'kind', ${kind}::text,
+               'provenance', jsonb_build_object('sourceId', 'reg', 'sourceFormat', 'ocpi'),
                'externalIds', jsonb_build_array(jsonb_build_object('scheme', 'ocm', 'id', ${kind}::text || n))),
              'oc:feature:reg:' || ${kind}::text || ':' || n, ${kind}::text, ${domain}::text, 'static', 'reg',
              n::text, 'feed', 'bulk', 'authoritative', 'local', 1, now(), 'h', now(), 'operational',
@@ -131,15 +132,13 @@ describe("the pair search of a register's poll", () => {
       (_, i) => `oc:feature:reg:charging_site:${i + 1}`,
     );
     statements.length = 0;
-    await traced
-      .begin((tx) =>
-        relinkFeatures(tx, productionRegistry(), {
-          featureIds: polled,
-          instanceId: "local",
-          now: new Date().toISOString(),
-        }),
-      )
-      .catch(() => undefined);
+    await traced.begin((tx) =>
+      relinkFeatures(tx, productionRegistry(), {
+        featureIds: polled,
+        instanceId: "local",
+        now: new Date().toISOString(),
+      }),
+    );
 
     const search = statements.find(
       (s) => s.query.includes("'externalIds'") && s.query.includes("UNION"),

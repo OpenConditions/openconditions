@@ -208,6 +208,16 @@ describe("evaluateEvidence incremental crowd confidence (asymmetric peer trust)"
     expect(result.confidenceScore).toBeLessThan(TEST_POLICY.scoreByState.externally_resolved);
   });
 
+  it.each([53, 60])(
+    "keeps %i distinct confirmations below observed even at floating-point saturation",
+    (count) => {
+      const score = scoreForConfirmers(count, 60);
+      expect(score).toBeLessThan(TEST_POLICY.peerConfidenceCap);
+      expect(score).toBeGreaterThanOrEqual(scoreForConfirmers(52, 60));
+      expect(confidenceEnum(score)).toBe("likely");
+    },
+  );
+
   it("a self-confirm by the originating key does not raise confidence (exclusion holds)", () => {
     const result = evaluateEvidence(
       ledger([entry("r1", 0, "report", "keyA"), entry("c1", 5, "confirm", "keyA")], 10),
@@ -502,18 +512,16 @@ describe("evaluateEvidence negative evidence", () => {
   });
 
   it("externals with the same at are ordered by id (later id decides)", () => {
-    const result = evaluateEvidence(
-      ledger(
-        [
-          entry("r1", 0, "report", "keyA"),
-          external("xa", 30, "confirmed"),
-          external("xb", 30, "rejected"),
-        ],
-        40,
-      ),
-      TEST_POLICY,
-    );
-    expect(result.state).toBe("negated");
+    const report = entry("r1", 0, "report", "keyA");
+    const a = external("xa", 30, "confirmed");
+    const b = external("xb", 30, "rejected");
+    for (const entries of [
+      [report, a, b],
+      [report, b, a],
+    ]) {
+      const result = evaluateEvidence(ledger(entries, 40), TEST_POLICY);
+      expect(result.state).toBe("negated");
+    }
   });
 
   it("an originating-key cancel is a retraction, negating at the cancel time", () => {
@@ -623,6 +631,21 @@ describe("evaluateEvidence negative evidence", () => {
     );
     expect(result.state).toBe("corroborated");
   });
+
+  it.each(["negate", "cancel"] as const)(
+    "a repeated peer %s cannot revive an expired report",
+    (kind) => {
+      const entries = [
+        entry("r1", 0, "report", "keyA"),
+        entry("n1", 10, "negate", "keyB"),
+        entry("n2", 30, kind, "keyB"),
+      ];
+      expect(evaluateEvidence(ledger(entries, 40), TEST_POLICY)).toMatchObject({
+        state: "expired",
+        expiresAt: iso(35),
+      });
+    },
+  );
 
   it("the same negator key counts once toward peer negation", () => {
     const result = evaluateEvidence(

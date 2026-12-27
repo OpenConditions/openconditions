@@ -2,7 +2,7 @@ import { readGrid, recordFromHistory, recordOf } from "@openconditions/core";
 import { captureLicensing } from "@openconditions/ingest-framework";
 import { contentHash, observationId, sealRecord } from "@openconditions/model";
 import { createTestDatabase } from "@openconditions/test-database";
-import type postgres from "postgres";
+import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
 import { writeRecord } from "../write-record.js";
@@ -1358,26 +1358,27 @@ describe("transient readings", () => {
       firePixel(-100 + (i % 200) * 0.01, 30 + Math.floor(i / 200) * 0.01, "2026-10-01T09:30:00Z"),
     );
     const queries: string[] = [];
-    const summary = await sql.begin((tx) => {
-      const spied = new Proxy(tx, {
-        get(target, prop, receiver) {
-          if (prop === "unsafe") {
-            return (query: string, params?: unknown[]) => {
-              queries.push(query);
-              return target.unsafe(query, params as never);
-            };
-          }
-          return Reflect.get(target, prop, receiver);
-        },
-      });
-      return writeSnapshotIn(spied, FIRMS, { observations: drafts }, ctx);
+    const readsLatest = (query: string) =>
+      /\bSELECT\b[\s\S]*\b(?:FROM|JOIN)\s+conditions\.observation_latest\b/i.test(query);
+    const traced = postgres(db.url, {
+      max: 1,
+      onnotice: () => {},
+      debug: (_, query) => queries.push(query),
     });
-    expect(summary.observations).toMatchObject({ latest: 20_000, history: 20_000, unchanged: 0 });
-    expect(summary.rejected).toEqual([]);
-    expect(queries.length).toBeGreaterThan(0);
-    expect(
-      queries.filter((q) => /SELECT[\s\S]*FROM conditions\.observation_latest/.test(q)),
-    ).toEqual([]);
+    try {
+      await traced`SELECT series_id FROM conditions.observation_latest WHERE source_id = ${FIRMS} LIMIT 1`;
+      expect(queries.filter(readsLatest)).toHaveLength(1);
+      queries.length = 0;
+      const summary = await writeSnapshot(traced, FIRMS, { observations: drafts }, ctx);
+      expect(summary.observations).toMatchObject({ latest: 20_000, history: 20_000, unchanged: 0 });
+      expect(summary.rejected).toEqual([]);
+      expect(
+        queries.some((query) => query.includes("INSERT INTO conditions.observation_latest")),
+      ).toBe(true);
+      expect(queries.filter(readsLatest)).toEqual([]);
+    } finally {
+      await traced.end();
+    }
     expect(await pixels()).toEqual({ latest: 20_001, history: 20_001 });
   }, 120_000);
 
@@ -1385,36 +1386,44 @@ describe("transient readings", () => {
     const drafts = Array.from({ length: 2_500 }, (_, i) =>
       firePixel(-100 + (i % 50) * 0.01, 30 + Math.floor(i / 50) * 0.01, "2026-10-01T09:30:00Z"),
     );
-    await writeSnapshot(sql, FIRMS, { observations: drafts }, ctx);
+    const seed = await writeSnapshot(sql, FIRMS, { observations: drafts }, ctx);
+    expect(seed.rejected).toEqual([]);
+    expect(seed.observations.latest).toBe(2_500);
+    const receipts =
+      () => sql`SELECT series_id, contributor_receipt_id FROM conditions.observation_latest
+      WHERE source_id = ${FIRMS} ORDER BY series_id`;
+    const original = await receipts();
+    const cleared = await sql`UPDATE conditions.observation_latest SET contributor_receipt_id = NULL
+      WHERE source_id = ${FIRMS} AND contributor_receipt_id IS NOT NULL`;
+    expect(cleared.count).toBe(2_500);
     const sent: number[] = [];
-    const summary = await sql.begin((tx) => {
-      const spied = new Proxy(tx, {
-        get(target, prop, receiver) {
-          if (prop === "unsafe") {
-            return (query: string, params?: unknown[]) => {
-              for (const param of params ?? []) {
-                if (typeof param !== "string" || !param.startsWith("[")) continue;
-                sent.push((JSON.parse(param) as unknown[]).length);
-              }
-              return target.unsafe(query, params as never);
-            };
-          }
-          return Reflect.get(target, prop, receiver);
-        },
-      });
-      return writeSnapshotIn(
-        spied,
+    const traced = postgres(db.url, {
+      max: 1,
+      onnotice: () => {},
+      debug: (_, query, params) => {
+        if (
+          /UPDATE\s+conditions\.observation_latest\b[^;]*\bSET\s+contributor_receipt_id\s*=/i.test(
+            query,
+          )
+        ) {
+          sent.push(JSON.parse(params[0]).length);
+        }
+      },
+    });
+    try {
+      const summary = await writeSnapshot(
+        traced,
         FIRMS,
         { observations: drafts },
         { ...ctx, captureEvidence: "acquired" },
       );
-    });
-    expect(summary.observations).toMatchObject({ latest: 0, history: 0, unchanged: 2_500 });
-    expect(Math.max(...sent)).toBeLessThanOrEqual(1_000);
-    const [missingRow] = await sql<{ missing: number }[]>`
-      SELECT count(*)::int AS missing FROM conditions.observation_latest
-       WHERE source_id = ${FIRMS} AND contributor_receipt_id IS NULL`;
-    expect(missingRow?.missing).toBe(0);
+      expect(summary.rejected).toEqual([]);
+      expect(summary.observations).toMatchObject({ latest: 0, history: 0, unchanged: 2_500 });
+      expect(sent).toEqual([1_000, 1_000, 500]);
+      expect(await receipts()).toEqual(original);
+    } finally {
+      await traced.end();
+    }
   }, 120_000);
 });
 

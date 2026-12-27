@@ -628,6 +628,51 @@ describe("dedupeSituations of one measure published by two sources", () => {
     }
   });
 
+  it.each([
+    { normalization: "partial" },
+    { normalization: "complete", applicability: { kind: "unknown" } },
+  ])("preserves phase restriction evidence on overlapping lines (%j)", (restriction) => {
+    const phased = (source: string) =>
+      works(source, "section", line(0, 280), {
+        details: {
+          kind: "roadworks",
+          v: 1,
+          phases: [
+            {
+              id: "p",
+              validity: { status: "planned", start: START },
+              effects: [{ ...closure("p"), ...restriction }],
+            },
+          ],
+        },
+      });
+    const city = phased("city");
+    retains(city, phased("other"));
+    expect(ids(dedupeSituations([state, city]))).toEqual([city["id"]]);
+    expect(ids(dedupeSituations([city, state]))).toEqual([city["id"]]);
+  });
+
+  it.each(["MultiPoint", "GeometryCollection"])(
+    "does not invent a line between isolated points in a %s",
+    (type) => {
+      const points = { type: "MultiPoint", coordinates: line(-60, 360).coordinates };
+      const geometry = type === "MultiPoint" ? points : { type, geometries: [points] };
+      retains(state, works("city", "points", geometry));
+    },
+  );
+
+  it("requires agreeing headlines for isolated points on a line", () => {
+    const points = { type: "MultiPoint", coordinates: line(0, 300).coordinates };
+    retains(state, works("city", "points", points, { headline: [] }));
+  });
+
+  it("keeps the covering line in either order when both state complete closures", () => {
+    const whole: Rec = { ...state, effects: [closure("whole")] };
+    const part = works("city", "part", line(0, 210), { effects: [closure("part")] });
+    expect(ids(dedupeSituations([part, whole]))).toEqual([whole["id"]]);
+    expect(ids(dedupeSituations([whole, part]))).toEqual([whole["id"]]);
+  });
+
   it("keeps a short element inside a long record of the same works", () => {
     retains(state, works("de-autobahn-events", "ramp", line(10, 60)));
   });

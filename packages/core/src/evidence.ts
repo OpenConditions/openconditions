@@ -111,7 +111,13 @@ function crowdConfidence(policy: EvidencePolicy, confirmers: number, negators: n
   const gap = policy.peerConfidenceCap - base;
   const confIncrement = gap * (1 - policy.confirmDecay ** confirmers);
   const negPenalty = policy.negateAsymmetry * gap * (1 - policy.confirmDecay ** negators);
-  return clamp01(base + confIncrement - negPenalty);
+  // Rounding can reach the cap. Limit the peer gain to the preceding
+  // representable score, before any separate reliability adjustment.
+  const cap = policy.peerConfidenceCap;
+  const ceiling = cap - Math.max(Number.MIN_VALUE, cap * (Number.EPSILON / 2));
+  const positive = base + confIncrement;
+  const bounded = gap > 0 ? Math.min(positive, ceiling) : positive;
+  return clamp01(bounded - negPenalty);
 }
 
 /**
@@ -295,7 +301,8 @@ export function evaluateEvidence(
     } else if (entry.kind === "cancel" || entry.kind === "negate") {
       if (originatingKey !== undefined && entry.reporterKey === originatingKey) {
         retraction ??= item;
-      } else if (entry.reporterKey !== undefined) {
+      } else if (entry.reporterKey !== undefined && !negatorKeys.has(entry.reporterKey)) {
+        // Only a new peer can move the shrink anchor or decide a quorum.
         negatorKeys.add(entry.reporterKey);
         lastPeerNegate = item;
       }

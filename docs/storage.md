@@ -416,6 +416,8 @@ unit and, for speeds, the histogram. Fused rows, channel readings
 (`componentHistory: false`) and `latestOnly` properties keep no history, so a
 series read of them is empty.
 
+If a feature ID contains `#`, the subject key uses `feature-v2:<byte length>:<feature ID>` with the length measured in UTF-8 bytes. A component adds `#<component key>` after the ID. Other feature IDs retain the original format. To avoid encoding a key yourself, pass the record ID as `subject` and the component separately. Encode a literal `#` in a URL as `%23`. Stored IDs remain readable. Compact history reconstructs IDs from the series fields. See the [upgrade procedure](database-migrations.md#upgrading-observation-keys-and-public-fusion).
+
 ## Raw payloads
 
 Every decoded response a poll receives is archived once per source, as a zstd

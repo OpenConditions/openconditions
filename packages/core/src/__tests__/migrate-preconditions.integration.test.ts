@@ -34,6 +34,22 @@ async function expectMigratedBy(db: TestDatabase, role: TestRole): Promise<void>
   );
 }
 
+async function migrateThrough(db: TestDatabase, count: number) {
+  const sql = db.sql;
+  await sql`CREATE EXTENSION postgis`;
+  await sql`CREATE SCHEMA conditions`;
+  await sql`CREATE TABLE conditions.__drizzle_migrations (
+    id serial PRIMARY KEY, hash text NOT NULL, created_at bigint)`;
+  const files = readMigrationFiles({ migrationsFolder: resolveMigrationsFolder() });
+  await sql.begin(async (tx) => {
+    for (const migration of files.slice(0, count)) {
+      for (const statement of migration.sql) await tx.unsafe(statement);
+      await tx`INSERT INTO conditions.__drizzle_migrations (hash, created_at)
+        VALUES (${migration.hash}, ${migration.folderMillis})`;
+    }
+  });
+}
+
 describe("runMigrations preconditions", () => {
   it.each([
     { release: "0.9.0", count: 2 },
@@ -44,18 +60,7 @@ describe("runMigrations preconditions", () => {
       const db = await createTestDatabase({ empty: true });
       const sql = db.sql;
       try {
-        await sql`CREATE EXTENSION postgis`;
-        await sql`CREATE SCHEMA conditions`;
-        await sql`CREATE TABLE conditions.__drizzle_migrations (
-          id serial PRIMARY KEY, hash text NOT NULL, created_at bigint)`;
-        const files = readMigrationFiles({ migrationsFolder: resolveMigrationsFolder() });
-        await sql.begin(async (tx) => {
-          for (const migration of files.slice(0, count)) {
-            for (const statement of migration.sql) await tx.unsafe(statement);
-            await tx`INSERT INTO conditions.__drizzle_migrations (hash, created_at)
-              VALUES (${migration.hash}, ${migration.folderMillis})`;
-          }
-        });
+        await migrateThrough(db, count);
 
         await sql`INSERT INTO conditions.federation_tombstone
           (canonical_id, peer_instance_id, reason, expires_at) VALUES
@@ -146,6 +151,99 @@ describe("runMigrations preconditions", () => {
     },
     120_000,
   );
+
+  it("validates the old outbox before upgrading feature series and the fusion basis", async () => {
+    const db = await createTestDatabase({ empty: true });
+    const sql = db.sql;
+    try {
+      await migrateThrough(db, 8);
+      await sql`INSERT INTO conditions.federation_outbox
+        (operation, record_class, record_id, kind, domain, snapshot)
+        VALUES ('liveness', 'observation', 'demo', 'liveness', 'roads', 'null'::jsonb)`;
+      await expect(runMigrations(db.url)).rejects.toMatchObject({ code: "23514" });
+      expect(await sql`SELECT count(*)::int AS n FROM conditions.__drizzle_migrations`).toEqual([
+        { n: 8 },
+      ]);
+      await sql`UPDATE conditions.federation_outbox SET snapshot = '{"sourceId":"demo"}'`;
+
+      await sql`INSERT INTO conditions.source
+        (id, domain, format, product, access_mode, tier, operator, license, attribution,
+         cadence_sec, freshness_window_sec, fusion_restricted, fusion_tier, fusion_licenses)
+        VALUES ('demo', 'roads', 'test', 'flow', 'bulk', 'authoritative', 'demo', 'CC0-1.0', 'demo',
+                300, 900, false, 'authoritative', 'previous')`;
+      await sql`INSERT INTO conditions.observation_latest
+        (series_id, effective_from, since_at, subject_key, property, source_id, subject_kind, feature_id,
+         component_key, access_mode, result_type, template_hash, template, reading, crowd_record_id)
+        SELECT n, now(), now(), 'feature:' || id || coalesce('#' || component, ''), 'traffic.speed',
+          source, 'feature', id, component, 'bulk', 'quantity', 'template', '{}',
+          jsonb_build_object('id', 'r' || n), CASE WHEN source = 'crowd' THEN 'r' || n END
+        FROM (VALUES (1, 'oc:feature:demo:ü#b', NULL, 'demo'),
+                     (2, 'oc:feature:demo:ü', 'b', 'other'),
+                     (3, 'oc:feature:demo:ü#b', 'lane#1', 'crowd'))
+          AS sites(n, id, component, source)`;
+      await sql`INSERT INTO conditions.observation_rollup_daily
+        (series_id, day_utc, sample_count, min, max, mean)
+        VALUES (1, DATE '2026-10-01', 1, 50, 50, 50)`;
+      await sql`INSERT INTO conditions.sensor_baseline
+        (subject_key, source, dow_bucket, tod_bucket, free_flow_kph, method, sample_count, computed_at)
+        VALUES ('feature:oc:feature:demo:ü#b', 'demo', -1, -1, 60, 'derived', 8, now())`;
+      await sql`INSERT INTO conditions.sensor_segment
+        (subject_key, segment_id, fraction, offset_m, matched_at)
+        VALUES ('feature:oc:feature:demo:ü#b', 'segment', 0.5, 1, now())`;
+      await runMigrations(db.url);
+
+      const site = "feature-v2:20:oc:feature:demo:ü#b";
+      expect(
+        await sql`SELECT series_id::text AS series, subject_key, reading->>'id' AS id, crowd_record_id
+        FROM conditions.observation_latest ORDER BY series_id`,
+      ).toEqual([
+        { series: "1", subject_key: site, id: "r1", crowd_record_id: null },
+        {
+          series: "2",
+          subject_key: "feature:oc:feature:demo:ü#b",
+          id: "r2",
+          crowd_record_id: null,
+        },
+        { series: "3", subject_key: `${site}#lane#1`, id: "r3", crowd_record_id: "r3" },
+      ]);
+      expect(
+        await sql`SELECT l.subject_key, r.mean, b.free_flow_kph, s.segment_id
+        FROM conditions.observation_latest l
+        JOIN conditions.observation_rollup_daily r USING (series_id)
+        JOIN conditions.sensor_baseline b USING (subject_key)
+        JOIN conditions.sensor_segment s USING (subject_key)`,
+      ).toEqual([{ subject_key: site, mean: 50, free_flow_kph: 60, segment_id: "segment" }]);
+      expect(
+        await sql`SELECT fusion_licenses, fusion_restricted, fusion_tier FROM conditions.source WHERE id = 'demo'`,
+      ).toEqual([
+        { fusion_licenses: null, fusion_restricted: false, fusion_tier: "authoritative" },
+      ]);
+      expect(
+        await sql`INSERT INTO conditions.source_status (source, freshness_window_sec)
+        VALUES ('demo', 900) RETURNING last_skipped`,
+      ).toEqual([{ last_skipped: null }]);
+      expect(
+        await sql`UPDATE conditions.source_status SET last_skipped = '{"invalid":3}'
+        WHERE source = 'demo' RETURNING last_skipped`,
+      ).toEqual([{ last_skipped: { invalid: 3 } }]);
+
+      for (const [operation, snapshot, reason] of [
+        ["create", null, null],
+        ["update", "{}", "withdrawn"],
+        ["liveness", "null", null],
+        ["update", "[]", null],
+        ["delete", "null", "withdrawn"],
+      ] as const) {
+        await expect(sql`INSERT INTO conditions.federation_outbox
+          (operation, record_class, record_id, kind, domain, snapshot, tombstone_reason)
+          VALUES (${operation}, 'observation', 'demo', 'test', 'roads', ${snapshot}::text::jsonb, ${reason})`).rejects.toMatchObject(
+          { code: "23514", constraint_name: "federation_outbox_delete_shape_check" },
+        );
+      }
+    } finally {
+      await db.close();
+    }
+  }, 120_000);
 
   it("stops with the statement to run when PostGIS is not installed", async () => {
     const db = await createTestDatabase({ empty: true });

@@ -187,69 +187,69 @@ describe("linking Karlsruhe's charge points and car parks through the tables", (
   });
 });
 
-describe("a crowd reading on the canonical car park", () => {
-  const liveComponents = live.feature["components"] as { key: string; kind: string }[];
-  const survivorEvse = liveComponents.find((c) => c.kind === "evse")!.key;
-  const registerEvse = (register.feature["components"] as { key: string; kind: string }[]).find(
-    (c) => c.kind === "evse",
-  )!.key;
-  let before: CanonicalDbRow;
+const liveComponents = live.feature["components"] as { key: string; kind: string }[];
+const survivorEvse = liveComponents.find((c) => c.kind === "evse")!.key;
+const registerEvse = (register.feature["components"] as { key: string; kind: string }[]).find(
+  (c) => c.kind === "evse",
+)!.key;
 
-  const report = async (
-    componentKey: string,
-    nonce: string,
-    reportedAt = "2026-10-01T06:58:00.000Z",
-  ) => {
-    const canonical = await canonicalOf(LIVE);
-    const feature = await sql<
-      { record: Rec }[]
-    >`SELECT record FROM conditions.feature WHERE id = ${LIVE}`;
-    const landed = landClaim(
-      registry,
-      {
-        claim: {
-          v: 1,
-          claimClass: "observation",
-          subject: { featureId: canonical.canonical_feature_id, componentKey },
-          property: "charging.evse_status",
-          result: { type: "category", value: "out_of_order", vocabulary: "evse_status" },
-          geometry: { type: "Point", coordinates: [8.40478, 49.00062] },
-          reportedAt,
-          nonce,
-        },
-        keyId: "GlQczzclqGJy6D0X9dNq8pSYKRfkCqszpEp5g3ZGlwY",
+const report = async (
+  componentKey: string,
+  nonce: string,
+  reportedAt = "2026-10-01T06:58:00.000Z",
+) => {
+  const canonical = await canonicalOf(LIVE);
+  const feature = await sql<
+    { record: Rec }[]
+  >`SELECT record FROM conditions.feature WHERE id = ${LIVE}`;
+  const landed = landClaim(
+    registry,
+    {
+      claim: {
+        v: 1,
+        claimClass: "observation",
+        subject: { featureId: canonical.canonical_feature_id, componentKey },
+        property: "charging.evse_status",
+        result: { type: "category", value: "out_of_order", vocabulary: "evse_status" },
+        geometry: { type: "Point", coordinates: [8.40478, 49.00062] },
+        reportedAt,
+        nonce,
       },
-      {
-        instanceId: INSTANCE,
-        now: NOW,
-        attribution: {
-          provider: `OpenConditions contributors at ${INSTANCE}`,
-          license: "ODbL-1.0",
-        },
-        resolveFeature: (featureId, key) =>
-          featureId === canonical.canonical_feature_id &&
-          (key === undefined || canonical.components.some((c) => c.key === key))
-            ? {
-                featureId,
-                ...(key === undefined ? {} : { componentKey: key }),
-                location: feature[0]!.record["location"] as never,
-              }
-            : undefined,
+      keyId: "GlQczzclqGJy6D0X9dNq8pSYKRfkCqszpEp5g3ZGlwY",
+    },
+    {
+      instanceId: INSTANCE,
+      now: NOW,
+      attribution: {
+        provider: `OpenConditions contributors at ${INSTANCE}`,
+        license: "ODbL-1.0",
       },
-    );
-    if (!landed.ok) throw new Error(JSON.stringify(landed.issues));
-    const written = await writeRecord(
-      sql,
-      { draft: landed.draft },
-      { registry, instanceId: INSTANCE, now: NOW },
-    );
-    expect(written.status).not.toBe("rejected");
-    await sql`
+      resolveFeature: (featureId, key) =>
+        featureId === canonical.canonical_feature_id &&
+        (key === undefined || canonical.components.some((c) => c.key === key))
+          ? {
+              featureId,
+              ...(key === undefined ? {} : { componentKey: key }),
+              location: feature[0]!.record["location"] as never,
+            }
+          : undefined,
+    },
+  );
+  if (!landed.ok) throw new Error(JSON.stringify(landed.issues));
+  const written = await writeRecord(
+    sql,
+    { draft: landed.draft },
+    { registry, instanceId: INSTANCE, now: NOW },
+  );
+  expect(written.status).not.toBe("rejected");
+  await sql`
       UPDATE conditions.observation_latest SET evidence_state = 'self_reported', confidence_score = 0.5
        WHERE crowd_record_id = ${landed.draft["id"] as string}`;
-    return landed.draft["id"] as string;
-  };
+  return landed.draft["id"] as string;
+};
 
+describe("a crowd reading on the canonical car park", () => {
+  let before: CanonicalDbRow;
   beforeAll(async () => {
     before = await canonicalOf(LIVE);
     await report(survivorEvse, "nonce-survivor-0001");
@@ -386,6 +386,7 @@ describe("a crowd reading on the canonical car park", () => {
 
 describe("federation of the canonical view", () => {
   it("journals a feed's reading for a subscriber, never a crowd reading or a fused row", async () => {
+    const crowdId = await report(survivorEvse, "nonce-journal-0001", NOW);
     await sql`
       INSERT INTO conditions.federation_subscription
         (id, peer_id, delivery_mode, filter, created_at, updated_at)
@@ -418,9 +419,15 @@ describe("federation of the canonical view", () => {
     const sources = journal.map((j) => (j.snapshot["provenance"] as Rec)["sourceId"]);
     expect(sources).toEqual(["de-bw-mobidata-charging"]);
 
-    await sql`
-      UPDATE conditions.observation_latest SET reading = jsonb_set(reading, '{freshness,fetchedAt}', to_jsonb(${later}::text))
-       WHERE source_id IN ('crowd', '@fused')`;
+    const changedAt = "2026-10-02T07:01:00.000Z";
+    const changed = await sql<{ source_id: string }[]>`
+      UPDATE conditions.observation_latest
+         SET reading = jsonb_set(reading, '{freshness,fetchedAt}', to_jsonb(${changedAt}::text))
+       WHERE (source_id = '@fused' OR (source_id = 'crowd' AND crowd_record_id = ${crowdId}))
+         AND property = 'charging.evse_status'
+         AND reading IS DISTINCT FROM jsonb_set(reading, '{freshness,fetchedAt}', to_jsonb(${changedAt}::text))
+       RETURNING source_id`;
+    expect(new Set(changed.map((row) => row.source_id))).toEqual(new Set(["crowd", "@fused"]));
     const [outboxRow] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM conditions.federation_outbox WHERE record_class = 'observation'`;
     expect(outboxRow?.n).toBe(1);
