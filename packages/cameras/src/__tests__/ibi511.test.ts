@@ -7,51 +7,16 @@ import {
 import { beforeEach, describe, expect, test } from "vitest";
 import { camerasDomain } from "../domain.js";
 import type { CamerasCatalogFeed } from "../feed-schema.js";
-import { cameraFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
+import { catalogFeed, fixture, parseContext, value, viewDetails } from "./helpers/cameras-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
 
-/** An IBI 511 system's camera list, read with the system's developer key. */
-const ibiFeed = (
-  region: string,
-  subdivision: string,
-  host: string,
-  cameras: Record<string, unknown>,
-  license = "NOASSERTION",
-) =>
-  cameraFeed(region, {
-    operator: "511",
-    subdivision,
-    product: "cameras",
-    name: `${host} cameras`,
-    tier: "authoritative",
-    format: "ibi511",
-    endpoints: {
-      main: { url: `https://${host}/api/v2/get/cameras?format=json`, cadenceSec: 900 },
-    },
-    credentials: { api_key: { title: "Developer key" } },
-    auth: { kind: "query-key", param: "key", credential: "api_key" },
-    requestLimits: { perMinute: 10, keyScope: "instance" },
-    freshnessWindowSec: 3600,
-    license,
-    attribution: host,
-    privacyUrl: `https://${host}/about/privacy`,
-    cameras,
-  });
-
-const ontarioFeed = () =>
-  ibiFeed(
-    "ca",
-    "on",
-    "511on.ca",
-    // No licence is published for the images: Ontario's are neither link-only nor free.
-    { imageHosts: ["511on.ca"], imageRedistribution: "unknown" },
-    "LicenseRef-OGL-ON",
-  );
-const georgiaFeed = () => ibiFeed("us", "ga", "511ga.org", { imageHosts: ["511ga.org"] });
-const idahoFeed = () => ibiFeed("us", "id", "511.idaho.gov", { imageHosts: ["511.idaho.gov"] });
-const louisianaFeed = () => ibiFeed("us", "la", "511la.org", { imageHosts: ["511la.org"] });
+// No licence is published for the images: Ontario's are neither link-only nor free.
+const ontarioFeed = () => catalogFeed("ca-on-511-cameras");
+const georgiaFeed = () => catalogFeed("us-ga-511-cameras");
+const idahoFeed = () => catalogFeed("us-id-511-cameras");
+const louisianaFeed = () => catalogFeed("us-la-511-cameras");
 
 const parse = (feed: CamerasCatalogFeed, name: string): ParseOutput =>
   camerasDomain.formats["ibi511"]!.parse(feed, { main: [fixture(name)] }, parseContext(FETCHED));
@@ -62,11 +27,7 @@ const readings = (out: ParseOutput, feedId: string, id: string) =>
   out.observations.filter(
     (o) => (o["subject"] as { featureId: string }).featureId === `oc:feature:${feedId}:${id}`,
   );
-const value = (r: RecordDraft | undefined) =>
-  (r?.["result"] as { value: Record<string, unknown> } | undefined)?.value;
 const componentKey = (r: RecordDraft) => (r["subject"] as { componentKey: string }).componentKey;
-const viewDetails = (draft: RecordDraft | undefined) =>
-  ((draft?.["components"] ?? []) as { details: Record<string, unknown> }[])[0]?.details;
 
 describe("ibi511", () => {
   beforeEach(() => __resetSkips());

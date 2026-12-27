@@ -16,7 +16,7 @@ import {
   viewKey,
 } from "../camera.js";
 import type { CamerasCatalogFeed } from "../feed-schema.js";
-import { entryOf, isRecord, jsonOf, lonLat, numberOf, positionSkip, textOf } from "../records.js";
+import { entryOf, isRecord, jsonOf, numberOf, placedCamera, textOf } from "../records.js";
 
 /** The IBI 511 systems OpenConditions reads publish in English. */
 const LANG = "en";
@@ -101,20 +101,15 @@ function viewsOf(feed: CamerasCatalogFeed, value: unknown): View[] {
       },
     ];
   });
+  views.sort(
+    (a, b) => (a.sortId ?? Number.POSITIVE_INFINITY) - (b.sortId ?? Number.POSITIVE_INFINITY),
+  );
   const seen = new Set<string>();
-  return views
-    .map((view, order) => ({ view, order }))
-    .sort(
-      (a, b) =>
-        (a.view.sortId ?? Number.POSITIVE_INFINITY) - (b.view.sortId ?? Number.POSITIVE_INFINITY) ||
-        a.order - b.order,
-    )
-    .map(({ view }) => view)
-    .filter(({ key }) => {
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+  return views.filter(({ key }) => {
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /**
@@ -139,16 +134,9 @@ export function parseIbi511(
     if (!Array.isArray(doc)) throw new Error("the camera list is not an array");
     for (const record of doc) {
       const camera = isRecord(record) ? record : {};
-      const cameraId = textOf(camera["Id"]);
-      const point = lonLat(camera["Longitude"], camera["Latitude"]);
-      if (cameraId === undefined) {
-        recordSkipped(feed.id, "malformed");
-        continue;
-      }
-      if (point === undefined) {
-        recordSkipped(feed.id, positionSkip(camera["Longitude"], camera["Latitude"]));
-        continue;
-      }
+      const placed = placedCamera(feed.id, camera["Id"], camera["Longitude"], camera["Latitude"]);
+      if (placed === undefined) continue;
+      const { cameraId, point } = placed;
       const name = textOf(camera["Name"]);
       const location = textOf(camera["Location"]);
       const roadway = textOf(camera["Roadway"]);

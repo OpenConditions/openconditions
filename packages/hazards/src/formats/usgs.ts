@@ -19,6 +19,7 @@ import {
   situationId,
   utcInstant,
 } from "../records.js";
+import { finite, text } from "./values.js";
 
 /** The PAGER alert levels as the severity they declare. */
 const PAGER: Readonly<Record<string, string>> = {
@@ -39,9 +40,6 @@ interface Quake {
   updated: number;
 }
 
-const finite = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isFinite(value) ? value : undefined;
-
 /**
  * Epoch milliseconds of a time an RFC 3339 instant can write: a year from
  * 0000 to 9999, where JavaScript writes others with a sign and six digits.
@@ -54,9 +52,6 @@ const epochMs = (value: unknown): number | undefined => {
     ? ms
     : undefined;
 };
-
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
 /** The features of a summary feed; anything but a GeoJSON feature collection fails the parse. */
 function featuresOf(body: Buffer): unknown[] {

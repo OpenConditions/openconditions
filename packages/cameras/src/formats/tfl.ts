@@ -8,18 +8,14 @@ import {
 import type { COMPASS_POINTS, DirectionRef } from "@openconditions/model";
 import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
 import type { CamerasCatalogFeed } from "../feed-schema.js";
-import { entryOf, isRecord, jsonOf, lonLat, positionSkip, textOf } from "../records.js";
+import { entryOf, isRecord, jsonOf, placedCamera, textOf } from "../records.js";
 
 /** TfL says its images refresh every three minutes. */
 const REFRESH_SEC = 180;
 
-interface Property {
-  value: string;
-}
-
 /** A place's `additionalProperties` by key; a key listed twice keeps its first entry. */
-function propertiesOf(place: Record<string, unknown>): Map<string, Property> {
-  const properties = new Map<string, Property>();
+function propertiesOf(place: Record<string, unknown>): Map<string, string> {
+  const properties = new Map<string, string>();
   for (const entry of Array.isArray(place["additionalProperties"])
     ? place["additionalProperties"]
     : []) {
@@ -27,7 +23,7 @@ function propertiesOf(place: Record<string, unknown>): Map<string, Property> {
     const key = textOf(entry["key"]);
     const value = textOf(entry["value"]);
     if (key === undefined || value === undefined || properties.has(key)) continue;
-    properties.set(key, { value });
+    properties.set(key, value);
   }
   return properties;
 }
@@ -101,22 +97,15 @@ export function parseTfl(
     if (!Array.isArray(doc)) throw new Error("the JamCam list is no array of places");
     for (const record of doc) {
       const place = isRecord(record) ? record : {};
-      const cameraId = textOf(place["id"]);
-      const point = lonLat(place["lon"], place["lat"]);
-      if (cameraId === undefined) {
-        recordSkipped(feed.id, "malformed");
-        continue;
-      }
-      if (point === undefined) {
-        recordSkipped(feed.id, positionSkip(place["lon"], place["lat"]));
-        continue;
-      }
+      const placed = placedCamera(feed.id, place["id"], place["lon"], place["lat"]);
+      if (placed === undefined) continue;
+      const { cameraId, point } = placed;
       if (seen.has(cameraId)) continue;
       seen.add(cameraId);
       const properties = propertiesOf(place);
       const name = textOf(place["commonName"]);
-      const view = properties.get("view")?.value;
-      const available = properties.get("available")?.value.toLowerCase();
+      const view = properties.get("view");
+      const available = properties.get("available")?.toLowerCase();
       if (available !== undefined && available !== "true" && available !== "false") {
         recordSkipped(feed.id, "unknown_value");
       }
@@ -143,8 +132,8 @@ export function parseTfl(
           viewKey: "0",
           status: available === "false" ? "offline" : "unknown",
           point,
-          ...(image === undefined ? {} : { imageUrl: image.value }),
-          ...(clip === undefined ? {} : { streamUrl: clip.value, streamType: "mp4" as const }),
+          ...(image === undefined ? {} : { imageUrl: image }),
+          ...(clip === undefined ? {} : { streamUrl: clip, streamType: "mp4" as const }),
         }),
       );
     }

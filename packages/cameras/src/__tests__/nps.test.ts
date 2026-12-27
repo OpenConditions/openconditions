@@ -3,33 +3,18 @@ import {
   drainSkipped,
   type FeedPayloads,
   type ParseOutput,
-  type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
 import { camerasDomain } from "../domain.js";
-import { cameraFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import type { CamerasBlock } from "../feed-schema.js";
+import { catalogFeed, fixture, parseContext, value } from "./helpers/cameras-feed.js";
+import { expectCamerasSealed } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
 
-const npsFeed = (cameras: Record<string, unknown> = {}) =>
-  cameraFeed("us", {
-    operator: "nps",
-    product: "cameras",
-    name: "National Park Service webcams",
-    tier: "authoritative",
-    format: "nps",
-    endpoints: {
-      main: { url: "https://developer.nps.gov/api/v1/webcams?limit=500", cadenceSec: 86400 },
-    },
-    freshnessWindowSec: 172800,
-    license: "LicenseRef-US-Gov-Public-Domain",
-    attribution: "National Park Service",
-    privacyUrl: "https://www.nps.gov/aboutus/privacy.htm",
-    ...(Object.keys(cameras).length === 0 ? {} : { cameras }),
-  });
+const npsFeed = (cameras?: CamerasBlock) => catalogFeed("us-nps-cameras", cameras);
 
-const parse = (payloads: FeedPayloads, cameras = {}): ParseOutput =>
+const parse = (payloads: FeedPayloads, cameras?: CamerasBlock): ParseOutput =>
   camerasDomain.formats["nps"]!.parse(npsFeed(cameras), payloads, parseContext(FETCHED, 86400));
 
 const doc = () => JSON.parse(fixture("us-nps-webcams.json").toString("utf8"));
@@ -39,8 +24,6 @@ const ID = "oc:feature:us-nps-cameras:";
 const camera = (out: ParseOutput, id: string) => out.features.find((f) => f["id"] === ID + id);
 const reading = (out: ParseOutput, id: string) =>
   out.observations.filter((o) => (o["subject"] as { featureId: string }).featureId === ID + id);
-const value = (r: RecordDraft | undefined) =>
-  (r?.["result"] as { value: Record<string, unknown> } | undefined)?.value;
 
 const AIR = "81B464EA-1DD8-B71B-0B367470E91A4A7F";
 const ANACAPA = "A1D747E2-D28F-7E9B-791E4F715D376D01";
@@ -52,6 +35,7 @@ describe("nps", () => {
 
   test("a camera is its NPS page, typed landscape, without any image", () => {
     const out = parse({ main: [fixture("us-nps-webcams.json")] });
+    expectCamerasSealed(out);
     expect(camera(out, ANACAPA)).toMatchObject({
       type: "landscape",
       name: [{ lang: "en", text: "Anacapa Island Webcam" }],
@@ -186,11 +170,6 @@ describe("nps", () => {
 
   test("a body that is no webcam list fails the parse", () => {
     expect(() => parse({ main: [body({ error: { code: "API_KEY_INVALID" } })] })).toThrow();
-  });
-
-  test("every camera and reading seals", () => {
-    const out = parse({ main: [fixture("us-nps-webcams.json")] });
-    expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
   });
 
   test("a record without an id is malformed; a status other than Active or Inactive an unknown value", () => {

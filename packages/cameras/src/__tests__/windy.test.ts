@@ -3,45 +3,24 @@ import {
   drainSkipped,
   type FeedPayloads,
   type ParseOutput,
-  type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
 import { camerasDomain } from "../domain.js";
-import { cameraFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import type { CamerasBlock } from "../feed-schema.js";
+import { catalogFeed, fixture, parseContext, value } from "./helpers/cameras-feed.js";
+import { expectCamerasSealed } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
 
 /** The cell 0.25 degrees wide around Innsbruck: the third webcam lies south of it. */
 const INNSBRUCK = { id: "0.25/45/189", west: 11.25, south: 47.25, east: 11.5, north: 47.5 };
 
-const windyFeed = (cameras: Record<string, unknown> = {}) =>
-  cameraFeed("global", {
-    operator: "windy",
-    product: "cameras",
-    name: "Windy webcams",
-    tier: "aggregator",
-    format: "windy",
-    endpoints: {
-      main: {
-        url: "https://api.windy.com/webcams/api/v3/webcams?bbox={north},{east},{south},{west}&limit=50&include=categories,images,location,player,urls&lang=en",
-        cadenceSec: 540,
-      },
-    },
-    freshnessWindowSec: 1080,
-    accessMode: "on_demand",
-    onDemand: { cellDeg: 0.25, maxCellsPerRead: 16, probe: [11.39, 47.27], ttlSec: 540 },
-    coverage: { bbox: [-180, -90, 180, 90] },
-    license: "NOASSERTION",
-    attribution: "Webcams provided by windy.com",
-    privacyUrl: "https://www.windy.com/privacy",
-    cameras: { imageHosts: ["images-webcams.windy.com"], ...cameras },
-  });
+const windyFeed = (cameras?: CamerasBlock) => catalogFeed("windy-cameras", cameras);
 
 const page = () => JSON.parse(fixture("windy-webcams.json").toString("utf8"));
 const body = (doc: unknown): Buffer => Buffer.from(JSON.stringify(doc));
 
-const parse = (payloads: FeedPayloads, withCell = false, cameras = {}): ParseOutput =>
+const parse = (payloads: FeedPayloads, withCell = false, cameras?: CamerasBlock): ParseOutput =>
   camerasDomain.formats["windy"]!.parse(windyFeed(cameras), payloads, {
     ...parseContext(FETCHED, 540),
     ...(withCell ? { cell: INNSBRUCK } : {}),
@@ -53,14 +32,13 @@ const reading = (out: ParseOutput, id: string) =>
   out.observations.find(
     (o) => (o["subject"] as { featureId: string }).featureId === `oc:feature:windy-cameras:${id}`,
   );
-const value = (r: RecordDraft | undefined) =>
-  (r?.["result"] as { value: Record<string, unknown> } | undefined)?.value;
 
 describe("windy", () => {
   beforeEach(() => __resetSkips());
 
   test("an active camera reads online with its categories' type, links and images", () => {
     const out = parse({ main: [fixture("windy-webcams.json")] });
+    expectCamerasSealed(out);
     expect(out.features.map((f) => f["id"])).toEqual([
       "oc:feature:windy-cameras:1179853135",
       "oc:feature:windy-cameras:1179853136",
@@ -204,10 +182,5 @@ describe("windy", () => {
 
   test("a page that is no webcam list fails the parse", () => {
     expect(() => parse({ main: [body({ message: "Forbidden" })] })).toThrow();
-  });
-
-  test("every camera and reading seals", () => {
-    const out = parse({ main: [fixture("windy-webcams.json")] });
-    expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
   });
 });

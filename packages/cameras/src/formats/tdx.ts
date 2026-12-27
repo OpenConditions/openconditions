@@ -14,7 +14,7 @@ import {
   type SiteImageInput,
 } from "../camera.js";
 import type { CamerasCatalogFeed } from "../feed-schema.js";
-import { entryOf, isRecord, jsonOf, lonLat, positionSkip, textOf } from "../records.js";
+import { entryOf, isRecord, jsonOf, placedCamera, textOf } from "../records.js";
 
 /** TDX's road names and descriptions are in Traditional Chinese. */
 const LANG = "zh-Hant";
@@ -133,16 +133,14 @@ export function parseTdxCameras(
     }
     for (const record of doc["CCTVs"]) {
       const cctv = isRecord(record) ? record : {};
-      const cameraId = textOf(cctv["CCTVID"]);
-      const point = lonLat(cctv["PositionLon"], cctv["PositionLat"]);
-      if (cameraId === undefined) {
-        recordSkipped(feed.id, "malformed");
-        continue;
-      }
-      if (point === undefined) {
-        recordSkipped(feed.id, positionSkip(cctv["PositionLon"], cctv["PositionLat"]));
-        continue;
-      }
+      const placed = placedCamera(
+        feed.id,
+        cctv["CCTVID"],
+        cctv["PositionLon"],
+        cctv["PositionLat"],
+      );
+      if (placed === undefined) continue;
+      const { cameraId, point } = placed;
       const roadName = textOf(cctv["RoadName"]);
       const mile = textOf(cctv["LocationMile"]);
       const name =

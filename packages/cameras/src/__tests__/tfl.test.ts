@@ -4,36 +4,18 @@ import {
   drainSkipped,
   type FeedPayloads,
   type ParseOutput,
-  type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { matchesImageHost } from "../camera.js";
 import { camerasDomain } from "../domain.js";
-import { cameraFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { catalogFeed, fixture, parseContext, value } from "./helpers/cameras-feed.js";
+import { expectCamerasSealed, sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
 
-const S3_HOST = "s3-eu-west-1.amazonaws.com/jamcams.tfl.gov.uk/";
+const tflFeed = () => catalogFeed("gb-eng-tfl-cameras");
 
-const tflFeed = (cameras: Record<string, unknown> = {}) =>
-  cameraFeed("gb", {
-    subdivision: "eng",
-    operator: "tfl",
-    product: "cameras",
-    name: "TfL JamCams",
-    tier: "authoritative",
-    format: "tfl",
-    endpoints: { main: { url: "https://api.tfl.gov.uk/Place/Type/JamCam", cadenceSec: 3600 } },
-    freshnessWindowSec: 86400,
-    license: "LicenseRef-TfL-Transport-Data-Service",
-    attribution: "Powered by TfL Open Data",
-    privacyUrl: "https://tfl.gov.uk/corporate/privacy-and-cookies/",
-    cameras: { imageHosts: [S3_HOST], ...cameras },
-  });
-
-const parse = (payloads: FeedPayloads, cameras = {}): ParseOutput =>
-  camerasDomain.formats["tfl"]!.parse(tflFeed(cameras), payloads, parseContext(FETCHED, 3600));
+const parse = (payloads: FeedPayloads): ParseOutput =>
+  camerasDomain.formats["tfl"]!.parse(tflFeed(), payloads, parseContext(FETCHED, 3600));
 
 const list = () => JSON.parse(fixture("gb-eng-tfl-jamcams.json").toString("utf8"));
 const body = (doc: unknown): Buffer => Buffer.from(JSON.stringify(doc));
@@ -47,8 +29,6 @@ const ID = "oc:feature:gb-eng-tfl-cameras:JamCams_";
 const camera = (out: ParseOutput, id: string) => out.features.find((f) => f["id"] === ID + id);
 const reading = (out: ParseOutput, id: string) =>
   out.observations.find((o) => (o["subject"] as { featureId: string }).featureId === ID + id);
-const value = (r: RecordDraft | undefined) =>
-  (r?.["result"] as { value: Record<string, unknown> } | undefined)?.value;
 const view = (out: ParseOutput, id: string) =>
   (
     camera(out, id)?.["components"] as
@@ -61,6 +41,7 @@ describe("tfl", () => {
 
   test("a camera reads its properties by key, with the clip as an mp4 stream", () => {
     const out = parse({ main: [fixture("gb-eng-tfl-jamcams.json")] });
+    expectCamerasSealed(out);
     expect(out.features.map((f) => f["id"])).toEqual([
       `${ID}00002.00876`,
       `${ID}00001.07929`,
@@ -87,17 +68,7 @@ describe("tfl", () => {
     expect(value(reading(out, "00001.02255"))?.["status"]).toBe("unknown");
   });
 
-  test("the S3 path URL passes the declared host and another bucket does not", () => {
-    const hosts = [S3_HOST];
-    expect(
-      matchesImageHost(
-        "https://s3-eu-west-1.amazonaws.com/jamcams.tfl.gov.uk/00002.00876.jpg",
-        hosts,
-      ),
-    ).toBe(true);
-    expect(matchesImageHost("https://s3-eu-west-1.amazonaws.com/other-bucket/x.jpg", hosts)).toBe(
-      false,
-    );
+  test("rejects a still in another S3 bucket", () => {
     const doc = list();
     property(doc[0], "imageUrl").value = "https://s3-eu-west-1.amazonaws.com/other-bucket/x.jpg";
     const out = parse({ main: [body(doc)] });
@@ -243,10 +214,5 @@ describe("tfl", () => {
     const out = parse({ main: [body([...places, places[0]]), body([places[0]])] });
     expect(out.features).toHaveLength(places.length);
     expect(out.observations).toHaveLength(places.length);
-  });
-
-  test("every camera and reading seals", () => {
-    const out = parse({ main: [fixture("gb-eng-tfl-jamcams.json")] });
-    expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
   });
 });

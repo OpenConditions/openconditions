@@ -120,6 +120,8 @@ export interface ReadingInput {
   result: Record<string, unknown>;
   /** When the publisher measured the value, a UTC instant: the end of its window when it has one. */
   measuredAt: string;
+  /** Source deadline, independent of the fetch-time clamp on phenomenon time. */
+  expiresAt?: string;
   /** The span the value summarises, ending at `measuredAt`; an instant reading without one. */
   windowSec?: number;
   aggregation: "instantaneous" | "mean" | "max" | "sum";
@@ -148,7 +150,7 @@ export function reading(feed: WeatherFeed, fetchedAt: string, input: ReadingInpu
     temporality: "live",
     location: pointLocation(input.point),
     provenance: provenance(feed, input.stationId),
-    freshness: { fetchedAt },
+    freshness: { fetchedAt, ...optional("expiresAt", input.expiresAt) },
     subject: {
       kind: "feature",
       featureId: stationFeatureId(feed, input.stationId),

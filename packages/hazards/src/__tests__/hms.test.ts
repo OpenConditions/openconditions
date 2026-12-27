@@ -7,6 +7,7 @@ import {
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
 import { hazardsDomain } from "../domain.js";
+import { buffer, collection as readCollection } from "./helpers/geojson.js";
 import { fixture, hmsFeed, parseContext } from "./helpers/hazards-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
@@ -19,12 +20,7 @@ const parse = (payloads: FeedPayloads, at = FETCHED): ParseOutput =>
 const byId = (out: ParseOutput, id: string) =>
   out.situations.find((s) => s["id"] === `oc:situation:us-noaa-hms-smoke:${id}`) as RecordDraft;
 
-interface Collection {
-  features: { properties: Record<string, unknown>; geometry: unknown }[];
-}
-const collection = (): Collection =>
-  JSON.parse(fixture("hms-smoke.geojson").toString("utf8")) as Collection;
-const buffer = (c: unknown) => Buffer.from(JSON.stringify(c));
+const collection = () => readCollection("hms-smoke.geojson");
 const only = (properties: Record<string, unknown>, at?: string) => {
   const c = collection();
   c.features = [

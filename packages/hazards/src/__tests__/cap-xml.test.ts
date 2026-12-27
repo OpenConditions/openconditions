@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
 import { describe, expect, test } from "vitest";
 import { CapReadError, readCapXml } from "../cap/xml.js";
+import { runBoundedScript } from "./helpers/bounded-script.js";
 import { fixture } from "./helpers/hazards-feed.js";
 
 describe("readCapXml", () => {
@@ -207,13 +207,7 @@ describe("readCapXml", () => {
     });
 
     test("handles bounded comment and quoted-attribute data through built public exports", () => {
-      const child = spawnSync(
-        process.execPath,
-        [
-          "--max-old-space-size=96",
-          "--input-type=module",
-          "-e",
-          `import assert from "node:assert/strict";
+      runBoundedScript(`import assert from "node:assert/strict";
          const { readCapXml } = await import(process.argv[1]);
          const read = (xml) => readCapXml(Buffer.from(xml));
          const doc = '<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2"><identifier>x</identifier></alert>';
@@ -225,15 +219,7 @@ describe("readCapXml", () => {
          assert.throws(() => read(attrs), { reason: 'malformed' });
          const prefix = "é".repeat(10000);
          assert.throws(() => read('<' + prefix + ':alert xmlns:' + prefix + '="urn:example:other"><identifier>x</identifier></' + prefix + ':alert>'), { reason: 'malformed' });
-         console.log("decoded");`,
-          new URL("../../dist/index.js", import.meta.url).href,
-        ],
-        { encoding: "utf8", timeout: 2000, maxBuffer: 4096 },
-      );
-      expect(child.stdout).toContain("control passed");
-      expect(child.error).toBeUndefined();
-      expect(child.status, child.stderr).toBe(0);
-      expect(child.stdout.trim()).toBe("control passed\ndecoded");
+         console.log("decoded");`);
     });
   });
 

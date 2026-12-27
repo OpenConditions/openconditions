@@ -7,48 +7,13 @@ import {
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { camerasDomain } from "../domain.js";
-import { cameraFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { catalogFeed, fixture, parseContext, value } from "./helpers/cameras-feed.js";
+import { expectCamerasSealed, sealFailures } from "./helpers/seal.js";
 
 /** A poll a minute after the data document was published. */
 const FETCHED = "2026-10-08T07:16:00Z";
 
-const HEADERS = { "Digitraffic-User": "OpenConditions/1.0", "Accept-Encoding": "gzip" };
-
-/** Fintraffic's weather cameras: the station list, each station's details, and the image times. */
-const digitrafficFeed = () =>
-  cameraFeed("fi", {
-    operator: "digitraffic",
-    product: "cameras",
-    name: "Digitraffic weather cameras",
-    tier: "authoritative",
-    format: "digitraffic",
-    endpoints: {
-      sites: {
-        url: "https://tie.digitraffic.fi/api/weathercam/v1/stations",
-        headers: HEADERS,
-        cadenceSec: 86400,
-      },
-      details: {
-        url: "https://tie.digitraffic.fi/api/weathercam/v1/stations/{item}",
-        each: { role: "sites", records: "features", field: "id" },
-        fanout: "tolerant",
-        headers: HEADERS,
-        cadenceSec: 86400,
-      },
-      status: {
-        url: "https://tie.digitraffic.fi/api/weathercam/v1/stations/data",
-        headers: HEADERS,
-        cadenceSec: 600,
-      },
-    },
-    requestLimits: { perMinute: 60 },
-    freshnessWindowSec: 1800,
-    license: "CC-BY-4.0",
-    attribution: "Source: Fintraffic / digitraffic.fi, license CC 4.0 BY",
-    privacyUrl: "https://www.digitraffic.fi/en/terms-of-service/",
-    cameras: { imageHosts: ["weathercam.digitraffic.fi"] },
-  });
+const digitrafficFeed = () => catalogFeed("fi-digitraffic-cameras");
 
 const format = camerasDomain.formats["digitraffic"]!;
 
@@ -68,14 +33,13 @@ const camera = (out: ParseOutput, id: string) =>
   out.features.find((f) => f["id"] === `oc:feature:fi-digitraffic-cameras:${id}`);
 const reading = (out: { observations: RecordDraft[] }, preset: string) =>
   out.observations.find((o) => (o["subject"] as { componentKey: string }).componentKey === preset);
-const value = (r: RecordDraft | undefined) =>
-  (r?.["result"] as { value: Record<string, unknown> } | undefined)?.value;
 
 describe("digitraffic", () => {
   beforeEach(() => __resetSkips());
 
   test("a station is one weather camera with a view per preset, named from its details", () => {
     const out = parse();
+    expectCamerasSealed(out);
     expect(out.features.map((f) => f["id"])).toEqual([
       "oc:feature:fi-digitraffic-cameras:C01503",
       "oc:feature:fi-digitraffic-cameras:C01539",
@@ -294,11 +258,6 @@ describe("digitraffic", () => {
         whole.statusIndex!,
       ),
     ).toThrow(/carries no stations/);
-  });
-
-  test("every camera and reading seals", () => {
-    const out = parse();
-    expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
   });
 
   test("a station without an id or a position is skipped; unknown codes are unknown values", () => {

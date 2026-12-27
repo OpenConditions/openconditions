@@ -1,6 +1,8 @@
+import type { ParseOutput } from "@openconditions/ingest-framework";
 import { buildRegistry, kernelModule, type Registry, sealRecord } from "@openconditions/model";
 import { chargingModule } from "@openconditions/model-charging";
 import { roadsModule } from "@openconditions/model-roads";
+import { expect } from "vitest";
 
 let registry: Registry | undefined;
 
@@ -24,4 +26,11 @@ export function sealFailures(drafts: readonly Record<string, unknown>[]) {
     });
     return sealed.ok ? [] : [{ id: draft["id"], issues: sealed.issues }];
   });
+}
+
+export function expectCamerasSealed(out: ParseOutput) {
+  expect(
+    sealFailures([...out.features, ...out.observations]),
+    "every camera and reading seals",
+  ).toEqual([]);
 }

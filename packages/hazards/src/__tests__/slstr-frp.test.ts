@@ -1,14 +1,14 @@
-import { spawnSync } from "node:child_process";
 import {
   __resetSkips,
   drainSkipped,
   type FeedPayloads,
   type ParseOutput,
-  type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
 import { hazardsDomain } from "../domain.js";
+import { runBoundedScript } from "./helpers/bounded-script.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/hazards-feed.js";
+import { byLocation } from "./helpers/observations.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-16T21:00:00Z";
@@ -23,13 +23,6 @@ const parse = (...granules: (Buffer | string)[]): ParseOutput =>
     } satisfies FeedPayloads,
     parseContext(FETCHED, 900),
   );
-
-const byLocation = (out: ParseOutput, lat: number, lon: number) =>
-  out.observations.find((o) => {
-    const [x, y] = (o["location"] as { geometry: { coordinates: number[] } }).geometry
-      .coordinates as [number, number];
-    return x === lon && y === lat;
-  }) as RecordDraft;
 
 /** The product's column header row. */
 const HEADER =
@@ -152,6 +145,20 @@ describe("a row or granule that does not read", () => {
     expect(sealFailures(out.observations)).toEqual([]);
   });
 
+  test("keeps the first pixel's written coordinates and full time, counting unknown passes", () => {
+    __resetSkips();
+    const row = good.replace("10,20,", "10.000,20.0,").replace("03:05:00,D", "03:05:07,X");
+    const result = parse(granule(row, row.replace("2.5", "9.5")));
+    expect(result.observations).toMatchObject([
+      {
+        provenance: { recordId: "S3A:10.000,20.0:2026-10-16T03:05:07" },
+        result: { value: 2.5 },
+        freshness: { expiresAt: "2026-10-19T03:05:07Z" },
+      },
+    ]);
+    expect(drainSkipped(feed.id)).toEqual({ unknown_value: 2 });
+  });
+
   test("a pixel without a class or percentage has no quality, and no extra it lacks", () => {
     const bare = byLocation(out, 11, 21);
     expect(bare["quality"]).toBeUndefined();
@@ -223,13 +230,8 @@ describe("column legend grammar", () => {
 
   test("unclosed legends complete within a bounded child process", () => {
     const data = JSON.stringify({ feed, ctx: parseContext(FETCHED, 900) });
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--max-old-space-size=96",
-        "--input-type=module",
-        "-e",
-        `
+    runBoundedScript(
+      `
         import assert from "node:assert/strict";
         const { parseSlstrFrp } = await import(process.argv[1]);
         const { feed, ctx } = JSON.parse(process.argv[2]);
@@ -244,14 +246,7 @@ describe("column legend grammar", () => {
         assert.equal(out.observations[0].result.value, 2.5);
         console.log("decoded");
       `,
-        new URL("../../dist/index.js", import.meta.url).href,
-        data,
-      ],
-      { encoding: "utf8", timeout: 2000, maxBuffer: 4096 },
+      data,
     );
-    expect(result.stdout).toContain("control passed");
-    expect(result.error).toBeUndefined();
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout.trim()).toBe("control passed\ndecoded");
   });
 });

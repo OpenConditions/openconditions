@@ -53,17 +53,15 @@ export function granicaInstant(date: string, minute: string, fetchedAt: string):
 }
 
 function readWait(cell: Element, commercial: boolean): WaitValue | undefined {
-  if (!commercial && /^>7,5T DMC\s/i.test(text(cell))) return fail("unexpected freight class");
-  if (/^(?:>7,5T DMC\s+)?(?:ruch zawieszony|zawieszony)$/i.test(text(cell)))
-    return { status: "closed" };
-  if (attr(cell, "bgcolor")?.toLowerCase() === "#cccccc" || text(cell) === "" || text(cell) === "-")
-    return undefined;
   let value = text(cell);
+  if (!commercial && /^>7,5T DMC\s/i.test(value)) return fail("unexpected freight class");
+  if (/^(?:>7,5T DMC\s+)?(?:ruch zawieszony|zawieszony)$/i.test(value)) return { status: "closed" };
+  if (attr(cell, "bgcolor")?.toLowerCase() === "#cccccc" || value === "" || value === "-")
+    return undefined;
   if (commercial) {
     if (!/^>7,5T DMC\s/.test(value)) return fail("unsupported freight class");
     value = value.replace(/^>7,5T DMC\s*/, "");
   }
-  if (/^(?:ruch zawieszony|zawieszony)$/i.test(value)) return { status: "closed" };
   const m = /^(\d{1,3}):([0-5]\d)$/.exec(value);
   if (!m) return fail("unreadable wait cell");
   const waitMinutes = Number(m[1]) * 60 + Number(m[2]);

@@ -3,43 +3,21 @@ import {
   drainSkipped,
   type FeedPayloads,
   type ParseOutput,
-  type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
 import { camerasDomain } from "../domain.js";
-import { cameraFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { catalogFeed, fixture, parseContext, value } from "./helpers/cameras-feed.js";
+import { expectCamerasSealed } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
 
-const BASE = "https://static.data.gov.hk/td/traffic-snapshot-images/code";
-
-/** The Transport Department's snapshot camera list, in English and in Traditional Chinese. */
-const hkFeed = () =>
-  cameraFeed("hk", {
-    operator: "td",
-    product: "cameras",
-    name: "Transport Department traffic snapshot cameras",
-    tier: "authoritative",
-    format: "hk-td",
-    endpoints: {
-      main: { url: `${BASE}/Traffic_Camera_Locations_En.xml`, cadenceSec: 86400 },
-      names: { url: `${BASE}/Traffic_Camera_Locations_Tc.xml`, cadenceSec: 86400 },
-    },
-    freshnessWindowSec: 172800,
-    license: "LicenseRef-HK-Gov-Open-Data",
-    attribution: "Transport Department, HKSAR",
-    privacyUrl: "https://data.gov.hk/en/privacy-policy",
-    cameras: { imageHosts: ["tdcctv.data.one.gov.hk"] },
-  });
+const hkFeed = () => catalogFeed("hk-td-cameras");
 
 const parse = (payloads: FeedPayloads): ParseOutput =>
   camerasDomain.formats["hk-td"]!.parse(hkFeed(), payloads, parseContext(FETCHED, 86400));
 
 const camera = (out: ParseOutput, id: string) =>
   out.features.find((f) => f["id"] === `oc:feature:hk-td-cameras:${id}`);
-const value = (r: RecordDraft | undefined) =>
-  (r?.["result"] as { value: Record<string, unknown> } | undefined)?.value;
 
 describe("hk-td", () => {
   beforeEach(() => __resetSkips());
@@ -49,6 +27,7 @@ describe("hk-td", () => {
       main: [fixture("hk-td-cameras-en.xml")],
       names: [fixture("hk-td-cameras-tc.xml")],
     });
+    expectCamerasSealed(out);
     expect(out.features.map((f) => f["id"])).toEqual([
       "oc:feature:hk-td-cameras:H429F",
       "oc:feature:hk-td-cameras:H210F",
@@ -92,14 +71,6 @@ describe("hk-td", () => {
     expect(camera(out, "AID01101")?.["name"]).toEqual([
       { lang: "en", text: "Aberdeen Praya Road near Abba House - Eastbound" },
     ]);
-  });
-
-  test("every camera and reading seals", () => {
-    const out = parse({
-      main: [fixture("hk-td-cameras-en.xml")],
-      names: [fixture("hk-td-cameras-tc.xml")],
-    });
-    expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
   });
 
   test("an image without a key is malformed, one without a position has no geometry", () => {

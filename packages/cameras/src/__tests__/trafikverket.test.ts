@@ -1,42 +1,12 @@
-import {
-  __resetSkips,
-  drainSkipped,
-  type ParseOutput,
-  type RecordDraft,
-} from "@openconditions/ingest-framework";
+import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
 import { camerasDomain } from "../domain.js";
-import { cameraFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { catalogFeed, fixture, parseContext, value, viewDetails } from "./helpers/cameras-feed.js";
+import { expectCamerasSealed, sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-08-29T15:30:00Z";
 
-/** Trafikverket's object API, asked for every camera not deleted. */
-const trafikverketFeed = () =>
-  cameraFeed("se", {
-    operator: "trafikverket",
-    product: "cameras",
-    name: "Trafikverket traffic cameras",
-    tier: "authoritative",
-    format: "trafikverket",
-    endpoints: {
-      main: {
-        url: "https://api.trafikinfo.trafikverket.se/v2/data.json",
-        method: "POST",
-        headers: { "Content-Type": "text/xml" },
-        // biome-ignore lint/suspicious/noTemplateCurlyInString: ${api_key} is the catalogue's own credential placeholder, filled at fetch time, not a JavaScript template
-        body: '<REQUEST><LOGIN authenticationkey="${api_key}"/><QUERY objecttype="Camera" namespace="road.infrastructure" schemaversion="1.1"><FILTER><EQ name="Deleted" value="false"/></FILTER></QUERY></REQUEST>',
-        cadenceSec: 600,
-      },
-    },
-    credentials: { api_key: { title: "API key" } },
-    freshnessWindowSec: 1800,
-    license: "CC0-1.0",
-    attribution: "Trafikverket",
-    privacyUrl:
-      "https://www.trafikverket.se/om-oss/kontakta-oss/om-webbplatsen/sa-hanterar-trafikverket-dataskyddsforordningen-gdpr/",
-    cameras: { imageHosts: ["api.trafikinfo.trafikverket.se"] },
-  });
+const trafikverketFeed = () => catalogFeed("se-trafikverket-cameras");
 
 const parse = (body = fixture("se-trafikverket-cameras.json")): ParseOutput =>
   camerasDomain.formats["trafikverket"]!.parse(
@@ -53,10 +23,6 @@ const reading = (out: ParseOutput, id: string) =>
       (o["subject"] as { featureId: string }).featureId ===
       `oc:feature:se-trafikverket-cameras:${id}`,
   );
-const value = (r: RecordDraft | undefined) =>
-  (r?.["result"] as { value: Record<string, unknown> } | undefined)?.value;
-const viewDetails = (draft: RecordDraft | undefined) =>
-  ((draft?.["components"] ?? []) as { details: Record<string, unknown> }[])[0]?.details;
 
 const IMAGES = "https://api.trafikinfo.trafikverket.se/v2/Images/data/road.infrastructure.camera";
 
@@ -65,6 +31,7 @@ describe("trafikverket", () => {
 
   test("a numeric Direction is the view's bearing, and PhotoTime is the image's time", () => {
     const out = parse();
+    expectCamerasSealed(out);
     expect(out.features).toHaveLength(3);
     const rotebro = camera(out, "SE_STA_CAMERA_Orion_387");
     expect(rotebro).toMatchObject({
@@ -198,11 +165,6 @@ describe("trafikverket", () => {
       "oc:feature:se-trafikverket-cameras:SE_STA_CAMERA_Orion_387",
       "oc:feature:se-trafikverket-cameras:SE_STA_CAMERA_Orion_388",
     ]);
-  });
-
-  test("every camera and reading seals", () => {
-    const out = parse();
-    expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
   });
 
   test("a camera without an id or a readable point is malformed, one without a position has no geometry", () => {

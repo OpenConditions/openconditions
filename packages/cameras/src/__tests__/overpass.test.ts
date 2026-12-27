@@ -6,36 +6,12 @@ import {
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
 import { camerasDomain } from "../domain.js";
-import { cameraFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { catalogFeed, fixture, parseContext, value } from "./helpers/cameras-feed.js";
+import { expectCamerasSealed } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
 
-/** OpenStreetMap webcams, read per one-degree cell. */
-const osmFeed = () =>
-  cameraFeed("global", {
-    operator: "osm",
-    product: "cameras",
-    name: "OpenStreetMap webcams",
-    tier: "authoritative",
-    format: "overpass",
-    endpoints: {
-      main: {
-        url: "https://overpass-api.de/api/interpreter",
-        method: "POST",
-        body: 'data=[out:json][timeout:25];nwr["contact:webcam"]({south},{west},{north},{east});out center tags;',
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        cadenceSec: 86400,
-      },
-    },
-    freshnessWindowSec: 172800,
-    accessMode: "on_demand",
-    onDemand: { cellDeg: 1, ttlSec: 86400, maxCellsPerRead: 32, probe: [11.4, 47.27] },
-    coverage: { bbox: [-180, -90, 180, 90] },
-    license: "ODbL-1.0",
-    attribution: "© OpenStreetMap contributors",
-    privacyUrl: "https://osmfoundation.org/wiki/Privacy_Policy",
-  });
+const osmFeed = () => catalogFeed("osm-cameras");
 
 function parse(body: Buffer): ParseOutput {
   return camerasDomain.formats["overpass"]!.parse(
@@ -53,8 +29,6 @@ const reading = (out: ParseOutput, element: string) =>
     (o) =>
       (o["subject"] as { featureId: string }).featureId === `oc:feature:osm-cameras:${element}`,
   );
-const value = (r: RecordDraft | undefined) =>
-  (r?.["result"] as { value: Record<string, unknown> } | undefined)?.value;
 const viewDetails = (draft: RecordDraft | undefined) =>
   ((draft?.["components"] ?? []) as { key: string; details: Record<string, unknown> }[]).map(
     (c) => [c.key, c.details],
@@ -63,6 +37,7 @@ const viewDetails = (draft: RecordDraft | undefined) =>
 describe("overpass", () => {
   test("an OSM webcam page becomes a link, an image URL becomes the still", () => {
     const out = parse(fixture("osm-cameras.json"));
+    expectCamerasSealed(out);
     expect(out.features.map((f) => f["id"])).toEqual([
       "oc:feature:osm-cameras:node_8729244903",
       "oc:feature:osm-cameras:node_9569407667",
@@ -318,11 +293,6 @@ describe("overpass", () => {
     signal.elements[0].tags["camera:mount"] = "traffic_signal";
     const mounted = parse(Buffer.from(JSON.stringify(signal)));
     expect(mounted.features[0]?.["details"]).toMatchObject({ mounting: "pole" });
-  });
-
-  test("every camera seals", () => {
-    const out = parse(fixture("osm-cameras.json"));
-    expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
   });
 });
 

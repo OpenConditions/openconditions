@@ -391,9 +391,8 @@ export function geonetSelect(a: GeonetSolution | undefined, b: GeonetSolution): 
         JSON.stringify(clockKey(older.clocks[component])) !==
         JSON.stringify(clockKey(newer.clocks[component]))
       ) {
-        if (!x || !y || ticks(y) < ticks(x)) return false;
         // Creation metadata cannot silently change under an equal update clock.
-        if (ticks(y) === ticks(x)) return false;
+        if (!x || !y || ticks(y) <= ticks(x)) return false;
         advanced = true;
       }
     }
@@ -458,13 +457,7 @@ export function geonetDraft(
   validateFeature(feature);
   const p = obj(feature["properties"]);
   const id = String(p["publicID"]);
-  const quality = str(p["quality"]);
-  if (
-    !GEONET_ID.test(id) ||
-    !quality ||
-    !["best", "automatic", "preliminary", "deleted"].includes(quality)
-  )
-    throw new Error("Unknown GeoNet quality/identity");
+  const quality = String(p["quality"]);
   if (solution && solution.id !== id) throw new Error("GeoNet enrichment identity mismatch");
   if (solution) {
     for (const c of Object.values(solution.clocks))

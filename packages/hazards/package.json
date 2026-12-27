@@ -13,6 +13,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
+    },
+    "./test/nsw-rfs": {
+      "types": "./dist/nsw-rfs.d.ts",
+      "import": "./dist/nsw-rfs.js",
+      "require": "./dist/nsw-rfs.cjs"
     }
   },
   "main": "./dist/index.cjs",

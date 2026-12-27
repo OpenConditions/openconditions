@@ -274,14 +274,11 @@ export function parseDwd(
         property: c.property,
         result: { type: "quantity", value: sample.value, unit: c.unit },
         measuredAt: sample.time,
+        expiresAt: utcInstant(new Date(Date.parse(sample.time) + 3600_000)),
         windowSec: 600,
         aggregation: c.aggregation,
         supplierCode: `QN:${sample.qn}`,
       });
-      draft.freshness = {
-        fetchedAt: ctx.fetchedAt,
-        expiresAt: utcInstant(new Date(Date.parse(sample.time) + 3600_000)),
-      };
       out.observations.push(draft);
     }
   }

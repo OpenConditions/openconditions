@@ -8,10 +8,14 @@ import {
   recordSkipped,
 } from "@openconditions/ingest-framework";
 import type { HazardsCatalogFeed } from "../feed-schema.js";
-import { freshness, pointLocation, provenance, utcInstant, withObservationId } from "../records.js";
-
-/** A detection stays current for the longest age range a map offers, three days. */
-const DETECTION_WINDOW_MS = 72 * 3_600_000;
+import { pointLocation, provenance, utcInstant, withObservationId } from "../records.js";
+import {
+  dayNight,
+  pixelCollector,
+  pixelFreshness,
+  pixelNumber,
+  pixelPosition,
+} from "./fire-pixels.js";
 
 type Instrument = "viirs" | "modis";
 
@@ -53,12 +57,6 @@ function readHeader(line: string): Header {
   return { instrument, index };
 }
 
-const number = (value: string | undefined): number | undefined => {
-  if (value === undefined || value.trim() === "") return undefined;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : undefined;
-};
-
 /** `acq_date` and the zero-padded or bare `HHMM` of `acq_time` as a UTC instant, or undefined when either is no time. */
 function acquiredAt(date: string, time: string): Date | undefined {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{1,4}$/.test(time)) return undefined;
@@ -97,13 +95,11 @@ function qualityOf(instrument: Instrument, raw: string): Record<string, unknown>
       ? { supplierCode: VIIRS_CONFIDENCE[value] }
       : "unknown";
   }
-  const percent = number(value);
+  const percent = pixelNumber(value);
   return percent !== undefined && percent >= 0 && percent <= 100
     ? { confidence: percent / 100 }
     : "unknown";
 }
-
-const DAY_NIGHT: Readonly<Record<string, string>> = { D: "day", N: "night" };
 
 /**
  * A row's reading, or why it has none: `no_geometry` when it gives no
@@ -117,30 +113,20 @@ function readRow(
   fetchedAt: string,
 ): RecordDraft | RecordSkipReason {
   const cell = (name: string): string => cells[header.index.get(name) ?? -1]?.trim() ?? "";
-  if (cell("latitude") === "" && cell("longitude") === "") return "no_geometry";
-  const latitude = number(cell("latitude"));
-  const longitude = number(cell("longitude"));
-  if (
-    latitude === undefined ||
-    longitude === undefined ||
-    Math.abs(latitude) > 90 ||
-    Math.abs(longitude) > 180
-  ) {
-    return "malformed";
-  }
+  const position = pixelPosition(cell("latitude"), cell("longitude"));
+  if (typeof position === "string") return position;
+  const [longitude, latitude] = position;
   const at = acquiredAt(cell("acq_date"), cell("acq_time"));
-  const frp = number(cell("frp"));
+  const frp = pixelNumber(cell("frp"));
   const satellite = cell("satellite");
   if (at === undefined || frp === undefined || frp < 0 || satellite === "") return "malformed";
 
   const { instrument } = header;
-  const brightness = number(cell(instrument === "viirs" ? "bright_ti4" : "brightness"));
-  const background = number(cell(instrument === "viirs" ? "bright_ti5" : "bright_t31"));
-  const scan = number(cell("scan"));
-  const track = number(cell("track"));
-  const pass = cell("daynight");
-  const daynight = Object.hasOwn(DAY_NIGHT, pass) ? DAY_NIGHT[pass] : undefined;
-  if (pass !== "" && daynight === undefined) recordSkipped(feed.id, "unknown_value");
+  const brightness = pixelNumber(cell(instrument === "viirs" ? "bright_ti4" : "brightness"));
+  const background = pixelNumber(cell(instrument === "viirs" ? "bright_ti5" : "bright_t31"));
+  const scan = pixelNumber(cell("scan"));
+  const track = pixelNumber(cell("track"));
+  const daynight = dayNight(cell("daynight"), feed.id);
   const version = cell("version");
   const read = qualityOf(instrument, cell("confidence"));
   if (read === "unknown") recordSkipped(feed.id, "unknown_value");
@@ -151,15 +137,12 @@ function readRow(
     kind: "observation",
     property: "fire.frp",
     temporality: "live",
-    location: pointLocation(
-      [longitude, latitude],
-      instrument === "viirs" ? "medium_res" : "low_res",
-    ),
+    location: pointLocation(position, instrument === "viirs" ? "medium_res" : "low_res"),
     provenance: provenance(
       feed,
       `${satellite}:${latitude},${longitude}:${cell("acq_date")}T${cell("acq_time").padStart(4, "0")}`,
     ),
-    freshness: freshness(fetchedAt, utcInstant(new Date(at.getTime() + DETECTION_WINDOW_MS))),
+    freshness: pixelFreshness(fetchedAt, at),
     subject: { kind: "location" },
     result: { type: "quantity", value: frp, unit: "MW" },
     phenomenonTime: { instant },
@@ -198,19 +181,13 @@ export function parseFirms(
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
-  const seen = new Set<string>();
+  const collect = pixelCollector(feed.id, out.observations);
   for (const body of payloads["main"] ?? []) {
     const lines = body.toString("utf8").split(/\r?\n/);
     const header = readHeader(lines[0] ?? "");
     for (const line of lines.slice(1)) {
       if (line.trim() === "") continue;
-      const draft = readRow(line.split(","), header, feed, ctx.fetchedAt);
-      if (typeof draft === "string") {
-        recordSkipped(feed.id, draft);
-      } else if (!seen.has(String(draft["id"]))) {
-        seen.add(String(draft["id"]));
-        out.observations.push(draft);
-      }
+      collect(readRow(line.split(","), header, feed, ctx.fetchedAt));
     }
   }
   return out;

@@ -3,11 +3,11 @@ import {
   drainSkipped,
   type FeedPayloads,
   type ParseOutput,
-  type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
 import { hazardsDomain } from "../domain.js";
 import { firmsModisFeed, firmsViirsFeed, fixture, parseContext } from "./helpers/hazards-feed.js";
+import { byLocation } from "./helpers/observations.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T21:10:00Z";
@@ -20,13 +20,6 @@ const parse = (feed: typeof viirs, ...bodies: (Buffer | string)[]): ParseOutput 
     { main: bodies.map((b) => Buffer.from(b)) } satisfies FeedPayloads,
     parseContext(FETCHED, 3600),
   );
-
-const byLocation = (out: ParseOutput, lat: number, lon: number) =>
-  out.observations.find((o) => {
-    const [x, y] = (o["location"] as { geometry: { coordinates: number[] } }).geometry
-      .coordinates as [number, number];
-    return x === lon && y === lat;
-  }) as RecordDraft;
 
 const HEADER =
   "latitude,longitude,bright_ti4,scan,track,acq_date,acq_time,satellite,confidence,version,bright_ti5,frp,daynight";

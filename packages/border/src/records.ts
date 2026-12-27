@@ -1,4 +1,9 @@
-import type { CatalogFeed, RecordDraft } from "@openconditions/ingest-framework";
+import {
+  type CatalogFeed,
+  feedProvenance,
+  pointLocation,
+  type RecordDraft,
+} from "@openconditions/ingest-framework";
 import {
   type COMPARISON_OPERATORS,
   observationId,
@@ -117,30 +122,14 @@ export function crossingDraft(
     temporality: "static",
     lifecycle: "operational",
     location: {
-      geometry: { type: "Point", coordinates: [crossing.lon, crossing.lat] },
-      extent: "point",
-      // Neither agency publishes a position: it is the crossing's Wikidata
-      // coordinate from the vendored table, not the feed's.
-      geometryOrigin: "derived",
-      fuzziness: "exact",
+      // The point comes from Wikidata via the vendored crossing table.
+      ...pointLocation([crossing.lon, crossing.lat], "derived"),
       admin: { country: input.country },
       ...(input.areaDescription === undefined
         ? {}
         : { areaDescription: en(input.areaDescription) }),
     },
-    provenance: {
-      origin: "feed",
-      sourceId: feed.id,
-      sourceFormat: feed.format,
-      accessMode: "bulk",
-      recordId: input.recordId,
-      attribution: {
-        provider: feed.attribution,
-        license: feed.license,
-        ...(feed.licenseUrl === undefined ? {} : { licenseUrl: feed.licenseUrl }),
-      },
-      privacy: { class: "authoritative" },
-    },
+    provenance: feedProvenance(feed, input.recordId, "bulk"),
     freshness: { fetchedAt },
     name: en(input.name),
     ...(input.description === undefined ? {} : { description: en(input.description) }),

@@ -80,8 +80,6 @@ function zoneKeyOf(url: unknown): string | undefined {
 
 interface NwsDecoded {
   alerts: CapAlert[];
-  /** The zones of an area that has no polygon of its own. */
-  zonesOf: Map<CapArea, string[]>;
   /** NWS's `ends` of an alert whose hazard lasts past its CAP `expires`. */
   endsOf: Map<CapInfo, string>;
   /** Features that are no alert at all. */
@@ -96,7 +94,6 @@ function decodeNws(body: Buffer): NwsDecoded {
     throw new Error(`NWS answered no alert collection${title === undefined ? "" : `: ${title}`}`);
   }
   const alerts: CapAlert[] = [];
-  const zonesOf = new Map<CapArea, string[]>();
   const endsOf = new Map<CapInfo, string>();
   let unreadable = 0;
   for (const feature of features) {
@@ -116,7 +113,6 @@ function decodeNws(body: Buffer): NwsDecoded {
       geocode: [...geocodes, ...holes],
       ...(zones.length > 0 ? { zones } : {}),
     };
-    if (polygon.length === 0 && zones.length > 0) zonesOf.set(area, zones);
     const response = text(p["response"]);
     const code = text(p["code"]);
     const info: CapInfo = {
@@ -164,7 +160,7 @@ function decodeNws(body: Buffer): NwsDecoded {
       info: [info],
     });
   }
-  return { alerts, zonesOf, endsOf, unreadable };
+  return { alerts, endsOf, unreadable };
 }
 
 /**
@@ -223,11 +219,12 @@ export function parseNws(
   ctx: ParseContext,
 ): ParseOutput {
   const decoded = (payloads["alerts"] ?? []).map(decodeNws);
-  const zonesOf = new Map(decoded.flatMap((d) => [...d.zonesOf]));
   const endsOf = new Map(decoded.flatMap((d) => [...d.endsOf]));
   const shapes = zoneShapes(payloads["zones"] ?? []);
   const geometryOf = (area: CapArea): DerivedShape | undefined => {
-    const found = (zonesOf.get(area) ?? []).flatMap((id) => shapes.get(id) ?? []);
+    // Even an empty shell was supplied by NWS and blocks zone fallback.
+    if (area.polygon?.length) return undefined;
+    const found = (area.zones ?? []).flatMap((id) => shapes.get(id) ?? []);
     const geometry: Geometry | null = unionPolygons(found);
     return geometry === null ? undefined : { geometry, origin: "derived" };
   };

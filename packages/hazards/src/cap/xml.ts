@@ -1,29 +1,15 @@
 import type { RecordSkipReason } from "@openconditions/ingest-framework";
 import { XMLParser } from "fast-xml-parser";
 import { isRecord } from "../records.js";
+import { isRepeatableCap } from "./repeatable.js";
 import type { CapAlert } from "./types.js";
-
-/** The CAP elements that may repeat, which the decoder always reads as lists. */
-const REPEATED = new Set([
-  "code",
-  "info",
-  "category",
-  "responseType",
-  "eventCode",
-  "parameter",
-  "resource",
-  "area",
-  "polygon",
-  "circle",
-  "geocode",
-]);
 
 const parser = new XMLParser({
   removeNSPrefix: true,
   htmlEntities: true,
   parseTagValue: false,
   captureMetaData: true,
-  isArray: (tag) => REPEATED.has(tag),
+  isArray: isRepeatableCap,
 });
 
 /** The namespace CAP 1.2 puts every element of a message in. */

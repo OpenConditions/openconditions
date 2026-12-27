@@ -35,14 +35,11 @@ const caltransLike = (imageHosts?: string[]) =>
 const context = () => ({ fetchedAt: FETCHED, out: emptyParseOutput() });
 
 describe("matchesImageHost", () => {
-  test("matchesImageHost honours exact, wildcard and path-prefix entries", () => {
+  test("matchesImageHost honours exact and path-prefix entries", () => {
     expect(
       matchesImageHost("https://weathercam.digitraffic.fi/C0150301.jpg", [
         "weathercam.digitraffic.fi",
       ]),
-    ).toBe(true);
-    expect(
-      matchesImageHost("https://cctv-ss02.thb.gov.tw:443/T62/snapshot", ["*.thb.gov.tw"]),
     ).toBe(true);
     expect(
       matchesImageHost("https://s3-eu-west-1.amazonaws.com/jamcams.tfl.gov.uk/00001.06514.jpg", [

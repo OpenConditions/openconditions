@@ -3,12 +3,11 @@ import {
   drainSkipped,
   type FeedPayloads,
   type ParseOutput,
-  type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
 import { camerasDomain } from "../domain.js";
-import { cameraFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import { cameraFeed, fixture, parseContext, value } from "./helpers/cameras-feed.js";
+import { expectCamerasSealed } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
 
@@ -44,8 +43,6 @@ const ID = "oc:feature:us-or-tripcheck-cameras:";
 const camera = (out: ParseOutput, id: string) => out.features.find((f) => f["id"] === ID + id);
 const readings = (out: ParseOutput, id: string) =>
   out.observations.filter((o) => (o["subject"] as { featureId: string }).featureId === ID + id);
-const value = (r: RecordDraft | undefined) =>
-  (r?.["result"] as { value: Record<string, unknown> } | undefined)?.value;
 const views = (out: ParseOutput, id: string) =>
   camera(out, id)?.["components"] as { key: string; kind: string }[];
 
@@ -54,6 +51,7 @@ describe("tripcheck", () => {
 
   test("a camera is named, described and placed on its route", () => {
     const out = parse({ main: [fixture("us-or-tripcheck-cctv-inventory.json")] });
+    expectCamerasSealed(out);
     expect(camera(out, "2240")).toMatchObject({
       type: "traffic",
       name: [{ lang: "en", text: "US 26 at Sylvan" }],
@@ -185,10 +183,5 @@ describe("tripcheck", () => {
     expect(() =>
       parse({ main: [body({ message: "Invalid or missing API subscription key" })] }),
     ).toThrow();
-  });
-
-  test("every camera and reading seals", () => {
-    const out = parse({ main: [fixture("us-or-tripcheck-cctv-inventory.json")] });
-    expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
   });
 });

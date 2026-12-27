@@ -7,6 +7,7 @@ import {
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
 import { hazardsDomain } from "../domain.js";
+import { buffer, collection } from "./helpers/geojson.js";
 import { fixture, parseContext, wfigsFeed } from "./helpers/hazards-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
@@ -21,18 +22,9 @@ const TARTAR = "DB5448A6-FCAC-4041-A817-6F8198161DBA";
 const RX = "B4D2CA1F-461C-4CDA-A854-5AEDD8B20E13";
 const NEWMAN = "C2664A2A-3464-4719-BA12-2AB8224829A4";
 
-interface Collection {
-  features: { properties: Record<string, unknown>; geometry: unknown }[];
-}
-const collection = (name: string): Collection =>
-  JSON.parse(fixture(name).toString("utf8")) as Collection;
-const buffer = (c: unknown) => Buffer.from(JSON.stringify(c));
-const payloads = (
-  perimeters = "nifc-perimeters.geojson",
-  incidents = "nifc-incidents.geojson",
-) => ({
-  perimeters: [fixture(perimeters)],
-  incidents: [fixture(incidents)],
+const payloads = () => ({
+  perimeters: [fixture("nifc-perimeters.geojson")],
+  incidents: [fixture("nifc-incidents.geojson")],
 });
 const byId = (out: ParseOutput, irwin: string) =>
   out.situations.find((s) => s["id"] === `oc:situation:us-nifc-fires:${irwin}`) as RecordDraft;
@@ -60,10 +52,6 @@ describe("the wfigs format over the captured layers", () => {
       type: "wildfire",
       subtype: "wildfire_perimeter",
       planned: false,
-      externalIds: [
-        { scheme: "irwin", id: ASPEN },
-        { scheme: "nwcg:unique_fire_id", id: "2026-COCUX-001160" },
-      ],
       validity: { status: "active", start: "2026-06-29T12:04:46Z" },
       provenance: {
         sourceId: "us-nifc-fires",
@@ -312,7 +300,6 @@ describe("the wfigs format: what an incident says beside its fire", () => {
 
   test("the captures: the unique fire id, where it is, and the team's fire behaviour", () => {
     const out = parse(payloads());
-    expect(sealFailures(out.situations)).toEqual([]);
     const aspen = byId(out, ASPEN);
     expect(aspen["externalIds"]).toEqual([
       { scheme: "irwin", id: ASPEN },

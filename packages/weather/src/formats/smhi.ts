@@ -192,6 +192,7 @@ function readings(
       const date = Math.max(...usable.keys());
       const v = usable.get(date);
       if (!v) continue;
+      const expiresAt = utcInstant(new Date(date + 3600_000));
       const draft = reading(feed, ctx.fetchedAt, {
         stationId: id,
         point: subject.point,
@@ -199,15 +200,12 @@ function readings(
         property: spec.property,
         result: { type: "quantity", value: Number(v["value"]), unit: spec.unit },
         measuredAt: utcInstant(new Date(date)),
+        expiresAt,
         aggregation: spec.aggregation,
         ...("windowSec" in spec ? { windowSec: spec.windowSec } : {}),
         ...(v["quality"] === "Y" ? { supplierCode: "Y" } : {}),
       });
-      draft["freshness"] = {
-        fetchedAt: ctx.fetchedAt,
-        expiresAt: utcInstant(new Date(date + 3600000)),
-      };
-      draft["validUntil"] = utcInstant(new Date(date + 3600000));
+      draft["validUntil"] = expiresAt;
       observations.push(draft);
     }
   }

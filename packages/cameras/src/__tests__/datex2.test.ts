@@ -1,62 +1,33 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import type { ParseOutput, RecordDraft } from "@openconditions/ingest-framework";
+import type { ParseOutput } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
 import { camerasDomain } from "../domain.js";
-import { cameraFeed, parseContext } from "./helpers/cameras-feed.js";
-import { sealFailures } from "./helpers/seal.js";
+import {
+  catalogFeed,
+  dgtCapture,
+  parseContext,
+  value,
+  viewDetails,
+} from "./helpers/cameras-feed.js";
+import { expectCamerasSealed } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
 
-/** DGT's capture, which the datex2 package's decoder tests read too. */
-const DGT = readFileSync(
-  join(
-    import.meta.dirname,
-    "..",
-    "..",
-    "..",
-    "datex2",
-    "src",
-    "__tests__",
-    "fixtures",
-    "es-dgt-cameras.xml",
-  ),
-);
-
-/** DGT's DATEX II v3.7 device publication of its traffic cameras. */
-const dgtFeed = () =>
-  cameraFeed("es", {
-    operator: "dgt",
-    product: "cameras",
-    name: "DGT traffic cameras",
-    tier: "authoritative",
-    format: "datex2",
-    endpoints: {
-      main: {
-        url: "https://nap.dgt.es/datex2/v3/dgt/DevicePublication/camaras_datex2_v37.xml",
-        cadenceSec: 3600,
-      },
-    },
-    freshnessWindowSec: 7200,
-    license: "CC-BY-4.0",
-    attribution: "Dirección General de Tráfico (DGT)",
-    privacyUrl: "https://www.dgt.es/contenido/aviso-legal/",
-    cameras: { imageHosts: ["etraffic.dgt.es"] },
-  });
+const dgtFeed = () => catalogFeed("es-dgt-cameras");
 
 const parse = (): ParseOutput =>
-  camerasDomain.formats["datex2"]!.parse(dgtFeed(), { main: [DGT] }, parseContext(FETCHED, 3600));
+  camerasDomain.formats["datex2"]!.parse(
+    dgtFeed(),
+    { main: [dgtCapture()] },
+    parseContext(FETCHED, 3600),
+  );
 
 const camera = (out: ParseOutput, id: string) =>
   out.features.find((f) => f["id"] === `oc:feature:es-dgt-cameras:${id}`);
-const value = (r: RecordDraft | undefined) =>
-  (r?.["result"] as { value: Record<string, unknown> } | undefined)?.value;
-const viewDetails = (draft: RecordDraft | undefined) =>
-  ((draft?.["components"] ?? []) as { details: Record<string, unknown> }[])[0]?.details;
 
 describe("datex2", () => {
   test("a DGT camera looks along its road reference, named for its road and destination", () => {
     const out = parse();
+    expectCamerasSealed(out);
     expect(out.features.map((f) => f["id"])).toEqual([
       "oc:feature:es-dgt-cameras:176130",
       "oc:feature:es-dgt-cameras:2",
@@ -93,10 +64,5 @@ describe("datex2", () => {
     const both = camera(out, "167979");
     expect(both?.["name"]).toEqual([{ lang: "es", text: "AP-6" }]);
     expect(viewDetails(both)?.["direction"]).toEqual({ value: "both", basis: "road_reference" });
-  });
-
-  test("every camera and reading seals", () => {
-    const out = parse();
-    expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
   });
 });
