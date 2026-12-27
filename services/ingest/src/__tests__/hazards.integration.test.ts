@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
-import { runMigrations, SecretsKey } from "@openconditions/core/server";
+import { SecretsKey } from "@openconditions/core/server";
 import { readOutbox } from "@openconditions/federation";
 import {
   type CatalogFeed,
@@ -17,15 +17,9 @@ import {
   sweepRecords,
   syncSources,
 } from "@openconditions/storage";
-import { ensurePostgis, TEST_SECRETS_KEY, type TestDatabase } from "@openconditions/test-database";
-import {
-  assertPostgisProfile,
-  POSTGIS_IMAGES,
-  postgisProfile,
-} from "@openconditions/test-database/profile";
+import { TEST_SECRETS_KEY, type TestDatabase } from "@openconditions/test-database";
 import Fastify, { type FastifyInstance } from "fastify";
-import postgres from "postgres";
-import { GenericContainer, Wait } from "testcontainers";
+import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
@@ -37,6 +31,7 @@ import { createRoleState, type RunResult, runSource } from "../pipeline/run.js";
 import { createRawArchive, type RawArchive } from "../raw/archive.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { malformedInfo, revisionCycle } from "./helpers/nsw-rfs.js";
+import { startOutboxDatabase } from "./helpers/outbox-database.js";
 import { registry } from "./helpers/situations.js";
 
 /**
@@ -71,47 +66,8 @@ let app: FastifyInstance;
 const apiSources = [...REPO_CATALOG.sources];
 const HAZARDS = REPO_CATALOG.feeds.filter((feed) => feed.domain === "hazards");
 
-// Outbox visibility depends on the server-wide xmin, not just this database.
-// Keep other suites' transactions outside this fixture's federation horizon.
-async function startHazardsDatabase(): Promise<TestDatabase> {
-  const profile = postgisProfile();
-  const container = await new GenericContainer(POSTGIS_IMAGES[profile])
-    .withEnvironment({
-      POSTGRES_DB: "conditions_test",
-      POSTGRES_USER: "oc",
-      POSTGRES_PASSWORD: "oc",
-    })
-    .withExposedPorts(5432)
-    .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
-    .start();
-  const url = `postgres://oc:oc@${container.getHost()}:${container.getMappedPort(5432)}/conditions_test`;
-  const sql = postgres(url, { max: 4, onnotice: () => {} });
-  let closed = false;
-  const close = async () => {
-    if (closed) return;
-    closed = true;
-    try {
-      await sql.end();
-    } finally {
-      await container.stop();
-    }
-  };
-  try {
-    await assertPostgisProfile(sql, profile, {
-      fixture: "hazards.integration.test.ts",
-      containerId: container.getId(),
-    });
-    await ensurePostgis(url);
-    await runMigrations(url);
-    return { sql, url, close };
-  } catch (error) {
-    await close();
-    throw error;
-  }
-}
-
 beforeAll(async () => {
-  db = await startHazardsDatabase();
+  db = await startOutboxDatabase("hazards.integration.test.ts");
   try {
     sql = db.sql;
     await ensureObservationPartitions(sql, {

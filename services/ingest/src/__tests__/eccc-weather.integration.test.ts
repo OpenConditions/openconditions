@@ -15,7 +15,7 @@ import {
   recordArchiveBuffer,
 } from "@openconditions/publishers";
 import { syncSources } from "@openconditions/storage";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import type { TestDatabase } from "@openconditions/test-database";
 import { weatherDomain } from "@openconditions/weather";
 import Fastify from "fastify";
 import { parquetReadObjects } from "hyparquet";
@@ -24,6 +24,7 @@ import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
+import { startOutboxDatabase } from "./helpers/outbox-database.js";
 
 const root = join(import.meta.dirname, "../../../..");
 const file = readCatalogDir(join(root, "feeds"), [weatherDomain], {
@@ -72,7 +73,7 @@ const poll = () =>
     model: { registry: productionRegistry(), instanceId: "test.local" },
   });
 beforeAll(async () => {
-  db = await createTestDatabase();
+  db = await startOutboxDatabase("eccc-weather.integration.test.ts");
   await syncSources(db.sql, [feed]);
   await db.sql`INSERT INTO conditions.federation_subscription
     (id, peer_id, filter, delivery_mode, created_at, updated_at)
