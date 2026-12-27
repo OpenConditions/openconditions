@@ -176,6 +176,8 @@ export function isValidityInEffectAt(validity: Validity, at: Date): boolean {
   return !(validity.exceptions ?? []).some((s) => scheduleStateAt(s, at) === "in");
 }
 
+const NEAR_DAYS = 7;
+
 /**
  * Finds the next instant at which the aggregate schedule changes state. The
  * search is bounded to one leap-year horizon; a schedule with no evaluable
@@ -184,7 +186,7 @@ export function isValidityInEffectAt(validity: Validity, at: Date): boolean {
  */
 export function nextScheduleTransition(schedules: Schedule[], at: Date): string | null {
   if (schedules.length === 0 || Number.isNaN(at.getTime())) return null;
-  const candidates = new Set<number>();
+  const scans: { schedule: Schedule; startTime: string; localDate: string; nextDay: number }[] = [];
   for (const schedule of schedules) {
     const startTime = normalizeStartTime(schedule.startTime ?? "00:00");
     if (!startTime || !schedule.scheduleTimezone) continue;
@@ -194,16 +196,52 @@ export function nextScheduleTransition(schedules: Schedule[], at: Date): string 
     } catch {
       continue;
     }
-    for (let delta = -lookbackDays(schedule); delta <= 366; delta++) {
-      const day = addDaysLocal(localDate, delta);
-      if (!occurrenceStartsOn(schedule, day)) continue;
-      const start = zonedWallClockToInstant(schedule.scheduleTimezone, `${day}T${startTime}`);
-      if (!start) continue;
-      candidates.add(start.getTime());
-      candidates.add(start.getTime() + occurrenceDurationMs(schedule));
+    scans.push({ schedule, startTime, localDate, nextDay: -lookbackDays(schedule) });
+  }
+
+  const candidates = new Set<number>();
+  function collectThrough(lastDay: number) {
+    for (const scan of scans) {
+      const { schedule, localDate, startTime } = scan;
+      for (let delta = scan.nextDay; delta <= lastDay; delta++) {
+        const day = addDaysLocal(localDate, delta);
+        if (!occurrenceStartsOn(schedule, day)) continue;
+        const start = zonedWallClockToInstant(schedule.scheduleTimezone, `${day}T${startTime}`);
+        if (!start) continue;
+        candidates.add(start.getTime());
+        candidates.add(start.getTime() + occurrenceDurationMs(schedule));
+      }
+      scan.nextDay = lastDay + 1;
     }
   }
-  for (const candidate of [...candidates].filter((v) => v > at.getTime()).sort((a, b) => a - b)) {
+
+  let after = at.getTime();
+  const year = at.getUTCFullYear();
+  // Keep the full scan near Date.UTC's 0–99 remapping and expanded ISO years.
+  if (year >= 102 && year <= 9997) {
+    // With offsets under 24h, today's local midnight read as UTC is less than
+    // two days behind at. Each wall-clock correction gives naive UTC minus
+    // one offset, even across a skipped date. The first omitted day (+10)
+    // therefore starts after at + 7 days, and its end cannot be earlier.
+    collectThrough(NEAR_DAYS + 2);
+    const cutoff = after + NEAR_DAYS * 86_400_000;
+    const near = firstTransition(schedules, candidates, after, cutoff);
+    if (near !== null) return near;
+    after = cutoff;
+  }
+  // Keep later endpoints from the first pass, including ends of long windows.
+  collectThrough(366);
+  return firstTransition(schedules, candidates, after, Infinity);
+}
+
+function firstTransition(
+  schedules: Schedule[],
+  candidates: Set<number>,
+  fromExclusive: number,
+  toInclusive: number,
+): string | null {
+  const ordered = [...candidates].filter((v) => v > fromExclusive && v <= toInclusive);
+  for (const candidate of ordered.sort((a, b) => a - b)) {
     const before = schedules.some((schedule) =>
       scheduleOccursAt(schedule, new Date(candidate - 1)),
     );
