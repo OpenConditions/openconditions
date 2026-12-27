@@ -168,10 +168,11 @@ function checkLinking(
   if (!(rules.alwaysMetres > 0) || rules.alwaysMetres > rules.neverMetres) {
     throw new RegistryError(`${where}: 0 < alwaysMetres <= neverMetres`);
   }
-  const thresholds = { ...rules.attribute, ...(rules.pendingAttribute ?? {}) };
-  for (const [field, value] of Object.entries(thresholds)) {
-    if (!(value > 0) || value > 1) {
-      throw new RegistryError(`${where}: ${field} similarity is in (0, 1]`);
+  for (const thresholds of [rules.attribute, rules.pendingAttribute ?? {}]) {
+    for (const [field, value] of Object.entries(thresholds)) {
+      if (!(value > 0) || value > 1) {
+        throw new RegistryError(`${where}: ${field} similarity is in (0, 1]`);
+      }
     }
   }
   for (const [field, min] of Object.entries(rules.pendingAttribute ?? {})) {

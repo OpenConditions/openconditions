@@ -39,6 +39,27 @@ describe("distance to a geometry", () => {
     expect(distanceToGeometryMetres([8.4, 49.01 + NORTH_100M], square)).toBeCloseTo(100, -1);
   });
 
+  it("keeps the short segment continuous at the reporter's opposite meridian", () => {
+    const greenwich = {
+      type: "LineString",
+      coordinates: [
+        [-0.001, 0],
+        [0.001, 0],
+      ],
+    };
+    const dateline = {
+      type: "LineString",
+      coordinates: [
+        [179.999, 0],
+        [-179.999, 0],
+      ],
+    };
+    expect(distanceToGeometryMetres([180, 0], greenwich)).toBeGreaterThan(19_000_000);
+    expect(distanceToGeometryMetres([0, 0], dateline)).toBeGreaterThan(19_000_000);
+    expect(distanceToGeometryMetres([180, 0], dateline)).toBeCloseTo(0);
+    expect(distanceToGeometryMetres([0, 0], greenwich)).toBeCloseTo(0);
+  });
+
   it("measures across the antimeridian the short way round", () => {
     expect(
       distanceToGeometryMetres([179.9995, 0], { type: "Point", coordinates: [-179.9995, 0] }),
@@ -226,6 +247,12 @@ describe("observations agree", () => {
       observationConfirms(crowdRegistry, price("1.479"), {
         ...price("1.479"),
         qualifiers: { product: "e5" },
+      }),
+    ).toBe(false);
+    expect(
+      observationConfirms(crowdRegistry, price("1.479"), {
+        ...price("1.479"),
+        property: "traffic.speed",
       }),
     ).toBe(false);
     expect(observationConfirms(crowdRegistry, price("1.479"), price("1.60"))).toBe(false);

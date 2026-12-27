@@ -14,7 +14,12 @@ describe("effects", () => {
       applicability: { kind: "unknown" },
       compliance: "unknown",
     };
-    expect(effect({ ...base, normalization: "partial" }).success).toBe(false);
+    const partial = effect({
+      ...base,
+      normalization: "partial",
+      issues: [{ code: "unsupported_type", sourcePath: "a.b" }],
+    });
+    expect(partial.error?.issues.map((i) => i.path)).toEqual([["normalization"]]);
     expect(effect({ ...base, normalization: "unsupported" }).success).toBe(false);
     expect(
       effect({

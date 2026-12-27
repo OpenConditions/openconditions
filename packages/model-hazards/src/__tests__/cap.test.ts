@@ -35,6 +35,13 @@ describe("CAP encodings", () => {
     expect(capPolygon("-98.04,39.22 -98.51,38.91 -98.66,38.98 -98.04,39.22")).toBeNull();
   });
 
+  it("distinguishes missing coordinates from the equator and prime meridian", () => {
+    expect(capPolygon("48, 48,11 49,11 48,")).toBeNull();
+    expect(capCircle(",11 0")).toBeNull();
+    expect(capPolygon("48,0 48,11 49,11 48,0")?.[0]?.[0]).toEqual([0, 48]);
+    expect(capCircle("0,11 0")).toEqual({ type: "Point", coordinates: [11, 0] });
+  });
+
   it("splits a polygon across the antimeridian into two rings that stay on the globe", () => {
     const aleutians = capPolygon("51,179 51,-179 52,-179 52,179 51,179");
     expect(aleutians).toHaveLength(2);
@@ -104,8 +111,16 @@ describe("NWS P-VTEC", () => {
   });
 
   it("a date that does not exist is no time", () => {
-    expect(nwsVtec("/O.NEW.KTAE.FA.A.0005.261309T0900Z-261031T2500Z/")).toEqual(
-      expect.not.objectContaining({ begin: expect.anything(), end: expect.anything() }),
-    );
+    const event = nwsVtec("/O.NEW.KTAE.FA.A.0005.261309T0900Z-261031T2500Z/");
+    expect(event).toMatchObject({
+      productClass: "O",
+      action: "NEW",
+      office: "KTAE",
+      phenomenon: "FA",
+      significance: "A",
+      eventNumber: 5,
+    });
+    expect(event).not.toHaveProperty("begin");
+    expect(event).not.toHaveProperty("end");
   });
 });

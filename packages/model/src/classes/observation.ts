@@ -234,8 +234,31 @@ export function observationSchema(
         return;
       }
       entry.refine?.(o as Record<string, unknown>, ctx);
+      // Format checks can report an invalid date while allowing this refinement
+      // to run. Leave that issue intact instead of converting it to ISO for the ID.
+      if (
+        ctx.issues.some(
+          (issue) => issue.path?.[0] === "phenomenonTime" || issue.path?.[0] === "forecast",
+        )
+      )
+        return;
       const parts = parseRecordId(o.id);
-      if (parts !== null && parts.localId !== observationLocalId(o as Keyable)) {
+      // A stored or federated record may still carry an ID issued before the
+      // delimiter was disambiguated. Never seal a new draft with that ID.
+      if (
+        parts !== null &&
+        parts.localId !== observationLocalId(o as Keyable) &&
+        !(
+          stage === "stored" &&
+          o.subject.kind === "feature" &&
+          o.subject.featureId.includes("#") &&
+          parts.localId ===
+            localIdForSubject(
+              o as Keyable,
+              legacyFeatureKey(o.subject.featureId, o.subject.componentKey),
+            )
+        )
+      ) {
         ctx.addIssue({
           code: "custom",
           path: ["id"],
@@ -261,6 +284,23 @@ function locationKeyOf(location: KeyableLocation): string | null {
   return null;
 }
 
+function legacyFeatureKey(featureId: string, componentKey?: string): string {
+  return componentKey === undefined
+    ? `feature:${featureId}`
+    : `feature:${featureId}#${componentKey}`;
+}
+
+/**
+ * The first # separates a component in the original encoding. When the
+ * feature ID itself contains #, prefix its UTF-8 length in a distinct key
+ * space so even a component containing more delimiters stays unambiguous.
+ */
+export function featureSubjectKey(featureId: string, componentKey?: string): string {
+  if (!featureId.includes("#")) return legacyFeatureKey(featureId, componentKey);
+  const key = `feature-v2:${Buffer.byteLength(featureId)}:${featureId}`;
+  return componentKey === undefined ? key : `${key}#${componentKey}`;
+}
+
 /**
  * The storage subject key. Only the identifying part is keyed, never
  * the whole LocationRef: names, fuzziness and geometryOrigin change without
@@ -276,9 +316,7 @@ export function subjectKey(o: {
 }): string {
   switch (o.subject.kind) {
     case "feature":
-      return o.subject.componentKey === undefined
-        ? `feature:${o.subject.featureId}`
-        : `feature:${o.subject.featureId}#${o.subject.componentKey}`;
+      return featureSubjectKey(o.subject.featureId, o.subject.componentKey);
     case "segments":
       return `segments:${sha256Hex(jcs(o.subject.spans))}`;
     case "situation":
@@ -311,11 +349,15 @@ type Keyable = Parameters<typeof subjectKey>[0] & {
  * issue time for a forecast (several forecasts target the same time).
  */
 export function observationLocalId(o: Keyable): string {
+  return localIdForSubject(o, subjectKey(o));
+}
+
+function localIdForSubject(o: Keyable, key: string): string {
   const t = o.phenomenonTime;
   const start = new Date("instant" in t ? t.instant : t.start).toISOString();
   return sha256Hex(
     jcs([
-      subjectKey(o),
+      key,
       o.property,
       qualifierKey(o.qualifiers),
       start,

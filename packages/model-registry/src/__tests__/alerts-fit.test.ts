@@ -290,7 +290,10 @@ describe("alerts fit check, cases the captures lack", () => {
       `oc:situation:us-nws-alerts:${alert.identifier}#2`,
     ]);
     expect(byKind(records)).toEqual(["thunderstorm.tornado", "thunderstorm.severe"]);
-    expect(new Set(records.map((r) => r["groupId"])).size).toBe(1);
+    expect(records.map((r) => r["groupId"])).toEqual([
+      "VTEC:KICT.TO.W.0030:2026",
+      "VTEC:KICT.TO.W.0030:2026",
+    ]);
   });
 
   it("splits a MeteoAlarm message whose hazards differ only in their awareness type", () => {
@@ -309,9 +312,27 @@ describe("alerts fit check, cases the captures lack", () => {
     expect(byKind(records)).toEqual(["wind", "rain"]);
   });
 
-  it("groups an original warning with its updates", () => {
+  it("groups a DWD update with the original warning from an earlier poll", () => {
+    const alert = readCapXml(bytes("dwd-thunderstorm.xml"));
     const [original] = capPoll(DWD, ["dwd-thunderstorm.xml"], DWD_AT) as [Draft];
-    expect(original["groupId"]).toBe(identifierOf(original));
+    const [update] = capMessage(
+      DWD,
+      {
+        ...alert,
+        identifier: "dwd-thunderstorm-update",
+        msgType: "Update",
+        sent: "2026-09-29T07:41:00+02:00",
+        references: `${alert.sender},${alert.identifier},${alert.sent}`,
+      },
+      "2026-09-29T05:42:00Z",
+    ) as [Draft];
+    expect(sealAll([original, update])).toEqual([]);
+    expect(identifierOf(update)).toBe("dwd-thunderstorm-update");
+    expect(original["groupId"]).toBe(alert.identifier);
+    expect(update["groupId"]).toBe(alert.identifier);
+    expect(update["relations"]).toEqual([
+      { relation: "update_of", ref: { class: "situation", id: original["id"] } },
+    ]);
   });
 
   it("keeps a cancellation as a cancelled situation that cancels the warning", () => {

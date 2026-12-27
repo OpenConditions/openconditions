@@ -689,10 +689,19 @@ describe("road infrastructure fit check", () => {
 
   it("keeps Ontario's images unknown: no image time and no image licence", () => {
     const cameras = ontarioCameras();
+    expect(cameras).toHaveLength(3);
+    const images = cameras.flatMap((c) => c.observations);
+    expect(images.map((o) => (o["subject"] as { componentKey: string }).componentKey)).toEqual([
+      "1",
+      "2",
+      "3",
+      "558",
+      "1433",
+    ]);
     expect(cameras.map((c) => c.feature["details"])).toEqual(
       cameras.map(() => expect.objectContaining({ imageRedistribution: "unknown" })),
     );
-    for (const o of cameras.flatMap((c) => c.observations)) {
+    for (const o of images) {
       const value = (o["result"] as { value: Record<string, unknown> }).value;
       expect(value["status"]).toBe("unknown");
       expect(value["imageAt"]).toBeUndefined();

@@ -53,6 +53,7 @@
     "@changesets/cli": "3.2.0",
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
+    "@openconditions/contrib-client": "workspace:*",
     "@openconditions/core": "workspace:*",
     "@openconditions/datex2": "workspace:*",
     "@openconditions/ingest-framework": "workspace:*",

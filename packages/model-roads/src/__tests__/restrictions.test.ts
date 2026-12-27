@@ -1,6 +1,9 @@
+import { buildRegistry, kernelModule } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
+import { restrictionEffects } from "../restriction-effects.js";
 import type { RoadRestrictionFact } from "../restriction-types.js";
 import {
+  boundRestrictionIssue,
   intersectRestrictionWindows,
   isRoadRestrictionDetails,
   normalizeRestrictionDimension,
@@ -107,6 +110,17 @@ describe("restriction envelope validation", () => {
 
     const numeric = { ...classFact, value: 7 } as unknown as RoadRestrictionFact;
     expect(isRoadRestrictionDetails({ ...details, facts: [numeric] })).toBe(false);
+
+    const usage = {
+      ...classFact,
+      kind: "vehicle_usage",
+      value: "emergency_services",
+      sourceTokens: { sourcePath: "announcements[0]", vehicleUsage: "emergencyServices" },
+    };
+    expect(isRoadRestrictionDetails({ ...details, facts: [usage] })).toBe(true);
+    expect(isRoadRestrictionDetails({ ...details, facts: [{ ...usage, value: "taxi" }] })).toBe(
+      false,
+    );
   });
 
   it("rejects duplicate fact ids and non-increasing windows", () => {
@@ -141,6 +155,25 @@ describe("restriction envelope validation", () => {
     ).toBe(false);
   });
 
+  it.each([4096, 4097])(
+    "bounds %i code points without splitting a pair in text or nested tokens",
+    (size) => {
+      const text = "😀".repeat(size);
+      const issue = boundRestrictionIssue({
+        code: "unsupported_type",
+        factId: null,
+        sourcePath: "x",
+        sourceText: text,
+        sourceTokens: { values: [{ text }] },
+      });
+      const expected = size === 4096 ? text : `${"😀".repeat(4095)}…`;
+      expect(issue.sourceText).toBe(expected);
+      expect(issue.sourceTokens).toEqual({ values: [{ text: expected }] });
+      expect(issue.truncated).toBe(size === 4096 ? undefined : true);
+      expect(isRoadRestrictionDetails({ ...restrictionDetails(), issues: [issue] })).toBe(true);
+    },
+  );
+
   it("rejects non-JSON and nonfinite source tokens", () => {
     for (const tokens of [
       { quantity: Number.POSITIVE_INFINITY },
@@ -164,6 +197,129 @@ describe("restriction envelope validation", () => {
       Object.assign(details.source, patch);
       expect(isRoadRestrictionDetails(details)).toBe(false);
     }
+  });
+});
+
+describe("restriction effects", () => {
+  const kernel = buildRegistry([kernelModule]).kernel;
+  const base = { kind: "closure", scope: "road" } as const;
+
+  it("retains failed sibling evidence on each effect and scopes matched issues only to their fact", () => {
+    const details = restrictionDetails();
+    const first = details.facts[0]!;
+    details.facts.push({
+      ...first,
+      id: "height",
+      kind: "dimension",
+      dimension: "height",
+      meaning: "maximum_permitted",
+      operator: "lte",
+      unit: "m",
+      value: 4,
+    });
+    details.completeness = "partial";
+    const failed = {
+      code: "unsupported_unit",
+      sourcePath: "restrictions[0]",
+      sourceTokens: { quantity: 550, unit: "cm" },
+    } as const;
+    const matched = {
+      code: "invalid_window",
+      sourcePath: "restrictions[2].timeAndDuration",
+    } as const;
+    const record = { code: "unsupported_type", sourcePath: "restrictions[3]" } as const;
+    details.issues = [
+      { ...failed, factId: "failed" },
+      { ...matched, factId: first.id },
+      { ...record, factId: null },
+    ];
+    expect(isRoadRestrictionDetails(details)).toBe(true);
+    const effects = restrictionEffects(details, base).map(({ effect }) => effect);
+    expect(effects.map((e) => e.issues)).toEqual([
+      [matched, failed, record],
+      [failed, record],
+    ]);
+    for (const effect of effects) {
+      expect(effect.normalization).toBe("partial");
+      expect(kernel.Effect.safeParse(effect).success).toBe(true);
+    }
+    details.facts = [];
+    details.vehicleScope = "unknown";
+    expect(restrictionEffects(details, base).map(({ effect }) => effect.issues)).toEqual([
+      [failed, matched, record],
+    ]);
+  });
+
+  it.each([
+    { scheduleTimezone: "Bogus/Zone" },
+    { scheduleTimezone: "UTC", byDay: ["XX"] },
+    { scheduleTimezone: "Europe/Vienna", repeatCount: 0 },
+  ])("rejects invalid applicability and keeps unsupported evidence for persisted %j", (period) => {
+    const details = restrictionDetails();
+    details.facts[0]!.schedule = [period];
+    expect(isRoadRestrictionDetails(details)).toBe(false);
+    const effect = restrictionEffects(details, base)[0]!.effect;
+    expect(effect).toMatchObject({
+      kind: "unsupported",
+      normalization: "unsupported",
+      issues: [
+        {
+          code: "unsupported_schedule",
+          sourcePath: "announcements[0].roadWorkPhases[1].restrictions[2].schedule",
+        },
+      ],
+    });
+    expect(kernel.Effect.safeParse(effect).success).toBe(true);
+  });
+
+  it("keeps a broken selector unsupported without dropping a separate limit", () => {
+    const details = restrictionDetails();
+    const fact = details.facts[0]!;
+    details.facts.push(
+      {
+        ...fact,
+        id: "class",
+        kind: "vehicle_class",
+        meaning: "event_applies_when",
+        value: "truck",
+      },
+      {
+        ...fact,
+        id: "usage",
+        kind: "vehicle_usage",
+        meaning: "event_applies_when",
+        value: "emergency_services",
+        sourceTokens: { sourcePath: "vehicleUsage" },
+        schedule: [{ scheduleTimezone: "UTC", byMonth: [13] }],
+      },
+    );
+    expect(restrictionEffects(details, base)).toMatchObject([
+      {
+        effect: {
+          kind: "unsupported",
+          issues: [{ code: "unsupported_schedule", sourcePath: "vehicleUsage.schedule" }],
+        },
+      },
+      {
+        effect: {
+          kind: "dimension_limit",
+          normalization: "complete",
+          value: { value: 26000, unit: "kg" },
+        },
+      },
+    ]);
+  });
+
+  it("uses validated applicability periods independently of display-only working hours", () => {
+    const details = restrictionDetails();
+    const fact = details.facts[0]!;
+    fact.context.workingHours = [{ scheduleTimezone: "local", byDay: ["weekday"] }];
+    fact.schedule = [{ scheduleTimezone: "Europe/Vienna", byDay: ["MO"], repeatCount: 1 }];
+    expect(isRoadRestrictionDetails(details)).toBe(true);
+    const effect = restrictionEffects(details, base)[0]!.effect;
+    expect(effect.validity?.periods).toEqual(fact.schedule);
+    expect(effect.normalization).toBe("complete");
+    expect(kernel.Effect.safeParse(effect).success).toBe(true);
   });
 });
 

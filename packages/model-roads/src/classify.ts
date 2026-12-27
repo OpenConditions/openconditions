@@ -106,6 +106,7 @@ export function open511Classification(
  */
 export function natureFromCauses(causes: readonly string[]): RoadClassification | undefined {
   for (const cause of causes) {
+    if (!Object.hasOwn(CAUSE_NATURES, cause)) continue;
     const code = CAUSE_NATURES[cause];
     if (code) return { ...parseSituationCode(code), causes: [...causes] };
   }
@@ -140,11 +141,11 @@ export function registeredClassification(code: string): RoadClassification | und
   } catch {
     return undefined;
   }
-  const subtypes = (
-    ROADS_SITUATION_KINDS.find((k) => k.code === c.kind)?.types as
-      | Readonly<Record<string, readonly string[]>>
-      | undefined
-  )?.[c.type];
+  const types: Readonly<Record<string, readonly string[]>> | undefined = ROADS_SITUATION_KINDS.find(
+    (k) => k.code === c.kind,
+  )?.types;
+  if (!types || !Object.hasOwn(types, c.type)) return undefined;
+  const subtypes = types[c.type];
   if (subtypes === undefined || (c.subtype !== undefined && !subtypes.includes(c.subtype))) {
     return undefined;
   }

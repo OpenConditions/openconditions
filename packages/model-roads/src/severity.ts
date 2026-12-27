@@ -68,7 +68,8 @@ function longDelay(effects: readonly Effect[]): boolean {
  */
 export function roadsSeverity(byType: Readonly<Record<string, DerivedSeverity>>) {
   return (s: SeverityRuleInput): DerivedSeverity | undefined => {
-    const base = impactSeverity(s.effects) ?? byType[s.type];
+    const base =
+      impactSeverity(s.effects) ?? (Object.hasOwn(byType, s.type) ? byType[s.type] : undefined);
     return longDelay(s.effects) ? max(base, "major") : base;
   };
 }

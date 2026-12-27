@@ -99,7 +99,9 @@ const Ring = z
       const first = ring[0];
       const last = ring[ring.length - 1];
       return (
-        first === undefined || last === undefined || first.every((value, i) => value === last[i])
+        first === undefined ||
+        last === undefined ||
+        (first.length === last.length && first.every((value, i) => value === last[i]))
       );
     },
     { message: "a polygon ring must be closed" },

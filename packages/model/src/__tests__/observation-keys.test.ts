@@ -6,7 +6,7 @@ import {
   subjectKey,
 } from "../classes/observation.js";
 import { jcs } from "../kernel/identity.js";
-import { draftBase, registry } from "./fixtures.js";
+import { draftBase, registry, stored, withObservationId } from "./fixtures.js";
 
 describe("observation storage keys", () => {
   const point = { type: "Point", coordinates: [8, 50] };
@@ -81,6 +81,51 @@ describe("observation ids", () => {
       observationLocalId({ ...speed, subject: { ...speed.subject, componentKey: "2" } }),
     ).not.toBe(id);
     expect(observationLocalId({ ...speed, qualifiers: { lane: 1 } })).not.toBe(id);
+  });
+
+  it("separates # in a feature ID from the component delimiter, including earlier components", () => {
+    const feature = (featureId: string, componentKey?: string) => ({
+      ...speed,
+      subject: { kind: "feature" as const, featureId, componentKey },
+    });
+    const id = "oc:feature:site:A";
+    const readings = [feature(id, "B#C"), feature(`${id}#B`, "C"), feature(`${id}#B#C`)];
+    expect(readings.map(subjectKey)).toEqual([
+      "feature:oc:feature:site:A#B#C",
+      "feature-v2:19:oc:feature:site:A#B#C",
+      "feature-v2:21:oc:feature:site:A#B#C",
+    ]);
+    expect(subjectKey(feature(`${id}#é`))).toBe("feature-v2:20:oc:feature:site:A#é");
+    expect(new Set(readings.map(observationLocalId)).size).toBe(3);
+  });
+
+  it("accepts a legacy # identity only on previously sealed observations", () => {
+    const base = {
+      ...draftBase("observation", "station"),
+      class: "observation",
+      kind: "observation",
+      property: "traffic.los",
+      result: { type: "category", value: "queuing", vocabulary: "los" },
+      phenomenonTime: speed.phenomenonTime,
+      aggregation: "instantaneous",
+    };
+    const station = withObservationId({
+      ...base,
+      subject: { kind: "feature", featureId: "oc:feature:site:A#B" },
+    });
+    const component = withObservationId({
+      ...base,
+      subject: { kind: "feature", featureId: "oc:feature:site:A", componentKey: "B" },
+    });
+    for (const draft of [station, component]) {
+      expect(registry.validateDraft(draft).ok).toBe(true);
+      expect(registry.validate(stored(draft)).ok).toBe(true);
+    }
+    const legacy = { ...station, id: component.id };
+    expect(registry.validateDraft(legacy).ok).toBe(false);
+    expect(registry.observationDraftValidator()(legacy).ok).toBe(false);
+    expect(registry.validate(stored(legacy)).ok).toBe(true);
+    expect(registry.validate(stored({ ...legacy, id: `${component.id}x` })).ok).toBe(false);
   });
 
   it("keeps forecasts for one target time apart by issue time", () => {

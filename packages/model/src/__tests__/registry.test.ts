@@ -346,7 +346,9 @@ describe("buildRegistry", () => {
   });
 
   it("rejects a duplicate module name", () => {
-    expect(() => buildRegistry([kernelModule, testModule, testModule])).toThrow(RegistryError);
+    expect(() =>
+      buildRegistry([kernelModule, testModule, { name: testModule.name, entries: [] }]),
+    ).toThrow('duplicate module "test"');
   });
 });
 
@@ -484,12 +486,14 @@ describe("validate", () => {
     expect(registry.validateDraft({ ...speed, result: { type: "unknown" } })).toMatchObject({
       ok: true,
     });
-    expect(registry.validateDraft({ ...speed, subject: { kind: "location" } })).toMatchObject({
-      ok: false,
-    });
-    expect(registry.validateDraft({ ...speed, qualifiers: { lane: 1 } })).toMatchObject({
-      ok: false,
-    });
+    expect(
+      issuePaths(
+        registry.validateDraft(withObservationId({ ...speed, subject: { kind: "location" } })),
+      ),
+    ).toContain("subject.kind");
+    expect(
+      issuePaths(registry.validateDraft(withObservationId({ ...speed, qualifiers: { lane: 1 } }))),
+    ).toContain("qualifiers");
     expect(registry.validateDraft({ ...speed, temporality: "forecast" })).toMatchObject({
       ok: false,
     });
@@ -604,6 +608,13 @@ describe("linking rules", () => {
 
   it("rejects a similarity outside the unit interval", () => {
     expect(() => build({ ...sane, attribute: { name: 1.5 } })).toThrow(RegistryError);
+  });
+
+  it("validates the accepting threshold even when the same field has a pending threshold", () => {
+    expect(() =>
+      build({ ...sane, attribute: { name: 2 }, pendingAttribute: { name: 0.5 } }),
+    ).toThrow("name similarity is in (0, 1]");
+    expect(() => build({ ...sane, pendingAttribute: { name: 0.5 } })).not.toThrow();
   });
 
   it("rejects a pending threshold that is not below the accepting one", () => {

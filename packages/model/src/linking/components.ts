@@ -105,8 +105,11 @@ export function canonicalComponents(
         continue;
       }
       let key = survivor ? component.key : `${feature.provenance.sourceId}/${component.key}`;
-      if (taken.has(key))
-        key = `${parseRecordId(featureId)?.localId ?? featureId}/${component.key}`;
+      if (taken.has(key)) {
+        const fallback = `${parseRecordId(featureId)?.localId ?? featureId}/${component.key}`;
+        key = fallback;
+        for (let suffix = 2; taken.has(key); suffix++) key = `${fallback}/${suffix}`;
+      }
       taken.add(key);
       const created: Building = {
         key,

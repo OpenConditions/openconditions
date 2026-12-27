@@ -158,6 +158,26 @@ describe("canonical components", () => {
     ]);
   });
 
+  it("allocates a distinct parent when the source and local fallback keys both collide", () => {
+    const a = {
+      ...cpo,
+      components: ["b/x", "b/x/2"].map((key) => ({ kind: "evse", key, details: {} })),
+    };
+    const b = {
+      id: "oc:feature:b:b",
+      provenance: { sourceId: "b" },
+      components: [
+        { kind: "connector", key: "child", parentKey: "x", details: {} },
+        { kind: "evse", key: "x", details: {} },
+      ],
+    };
+    const group = cluster(a.id, [a.id, b.id]);
+    const set = canonicalComponents(crowdRegistry, group, [a, b]);
+    expect(set.map((c) => c.key)).toEqual(["b/x", "b/x/2", "b/x/3", "b/child"]);
+    expect(set[3]?.parentKey).toBe("b/x/3");
+    expect(canonicalComponents(crowdRegistry, group, [b, a])).toEqual(set);
+  });
+
   it("gives every component one canonical key even when two members share a source", () => {
     const twin: ComponentHolder = {
       id: "oc:feature:de-aggregator:10",

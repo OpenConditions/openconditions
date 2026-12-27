@@ -41,8 +41,10 @@ export function capGroupList(text: string): string[] {
 type Position = [number, number];
 
 function pair(point: string): Position | null {
-  const [lat, lon, ...rest] = point.split(",").map(Number);
-  if (rest.length > 0 || lat === undefined || lon === undefined) return null;
+  const [latitude, longitude, ...rest] = point.split(",");
+  if (rest.length > 0 || !latitude || !longitude) return null;
+  const lat = Number(latitude);
+  const lon = Number(longitude);
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
   if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
   return [lon, lat];

@@ -203,6 +203,9 @@ importers:
       '@commitlint/config-conventional':
         specifier: ^21.3.0
         version: 21.3.0
+      '@openconditions/contrib-client':
+        specifier: workspace:*
+        version: link:packages/contrib-client
       '@openconditions/core':
         specifier: workspace:*
         version: link:packages/core

@@ -95,9 +95,14 @@ describe("vehicles module", () => {
     const named = { ...draft, id: observationId("fi-digitraffic-maintenance", draft as never) };
     expect(registry.validateDraft(named)).toMatchObject({ ok: true });
     const onSituation = {
-      ...named,
-      subject: { kind: "situation", situationId: "oc:situation:x:1" },
+      ...draft,
+      subject: { kind: "situation" as const, situationId: "oc:situation:x:1" },
     };
-    expect(registry.validateDraft(onSituation)).toMatchObject({ ok: false });
+    expect(
+      registry.validateDraft({
+        ...onSituation,
+        id: observationId("fi-digitraffic-maintenance", onSituation),
+      }),
+    ).toMatchObject({ ok: false, issues: [{ path: ["subject", "kind"] }] });
   });
 });

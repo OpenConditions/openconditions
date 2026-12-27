@@ -89,7 +89,10 @@ export function matchOsm(
     const operator = tokenSimilarity(textOf(feature.operator?.name), candidate.tags["operator"]);
     const near = distance <= rules.alwaysMetres;
     const agrees =
-      name >= (rules.attribute.name ?? 1) || operator >= (rules.attribute.operator ?? 1);
+      (name >= (rules.attribute.name ?? 1) &&
+        distance <= (rules.attributeWithinMetres?.name ?? Infinity)) ||
+      (operator >= (rules.attribute.operator ?? 1) &&
+        distance <= (rules.attributeWithinMetres?.operator ?? Infinity));
     if (!near && !agrees) continue;
     const match = {
       id: candidate.id,

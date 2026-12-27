@@ -107,13 +107,30 @@ describe("parking crosswalk coverage", () => {
   });
 
   it("classifies every ParkAPI type and purpose pair it publishes", () => {
-    const pairs = PARKAPI_V3.purposes.flatMap((purpose) =>
-      PARKAPI_V3.siteTypes.map((type) => `purpose:${purpose}|type:${type}`),
-    );
-    const known = pairs.filter((code) => code in PARKAPI_PARKING_TYPES);
-    // Not every combination exists: bicycle furniture never has a car purpose.
-    expect(known.length).toBeGreaterThan(0);
-    expect(Object.keys(PARKAPI_PARKING_TYPES).filter((code) => !pairs.includes(code))).toEqual([]);
+    const expected: Record<string, string | null> = {};
+    for (const [purpose, result, types] of [
+      ["CAR", "off_street", ["CAR_PARK", "UNDERGROUND", "OFF_STREET_PARKING_GROUND", "BUILDING"]],
+      ["CAR", "on_street", ["ON_STREET"]],
+      ["CAR", null, ["OTHER"]],
+      ["BIKE", "off_street", ["LOCKERS", "SHED", "FLOOR", "TWO_TIER", "LOCKBOX", "BUILDING"]],
+      ["BIKE", "on_street", ["WALL_LOOPS", "SAFE_WALL_LOOPS", "STANDS"]],
+      ["BIKE", null, ["OTHER"]],
+      ["MOTORCYCLE", "on_street", ["ON_STREET"]],
+      ["MOTORCYCLE", "off_street", ["CAR_PARK"]],
+      ["MOTORCYCLE", null, ["OTHER"]],
+      ["ITEM", null, ["LOCKERS", "LOCKBOX", "OTHER"]],
+    ] as const) {
+      expect(PARKAPI_V3.purposes).toContain(purpose);
+      for (const type of types) {
+        expect(PARKAPI_V3.siteTypes).toContain(type);
+        const code = `purpose:${purpose}|type:${type}`;
+        expected[code] = result === null ? null : `parking_site.${result}`;
+        expect(registry.crosswalk.feature("parkapi", code), code).toEqual(
+          result === null ? undefined : { kind: "parking_site", type: result },
+        );
+      }
+    }
+    expect(PARKAPI_PARKING_TYPES).toStrictEqual(expected);
   });
 
   it("maps every ParkAPI restriction audience to an area or explicitly to none", () => {
@@ -195,8 +212,44 @@ describe("parking vocabularies and details", () => {
     for (const [code, type] of Object.entries(DATEX2_PARKING_VEHICLE_TYPES)) {
       expect(known.has(type), code).toBe(true);
     }
-    expect(DATEX2_PARKING_VEHICLE_TYPES.lorry).toBe("truck");
-    expect(DATEX2_PARKING_VEHICLE_TYPES.heavyHaulageVehicle).toBe("truck");
+    const canonical = new Set<string>([
+      ...DATEX2_V2_PARKING.vehicleTypes,
+      ...DATEX2_V2_PARKING.vehicleTypes2,
+      ...DATEX2_V3_PARKING.vehicleTypes,
+    ]);
+    const supported = {
+      any: ["anyVehicle"],
+      car: [
+        "car",
+        "van",
+        "fourWheelDrive",
+        "vehicleWithCatalyticConverter",
+        "vehicleWithoutCatalyticConverter",
+      ],
+      truck: ["highSidedVehicle", "lorry", "articulatedVehicle", "heavyHaulageVehicle", "tanker"],
+      bus: ["bus", "minibus"],
+      motorcycle: [
+        "motorcycle",
+        "motorscooter",
+        "moped",
+        "motorcycleWithSideCar",
+        "twoWheeledVehicle",
+      ],
+      bicycle: ["bicycle"],
+      caravan: ["caravan", "carWithCaravan", "vehicleWithCaravan"],
+    };
+    for (const [area, codes] of Object.entries(supported)) {
+      for (const code of codes) {
+        expect(canonical.has(code), code).toBe(true);
+        expect(DATEX2_PARKING_VEHICLE_TYPES[code], code).toBe(area);
+      }
+    }
+    expect(
+      Object.keys(DATEX2_PARKING_VEHICLE_TYPES)
+        .filter((code) => canonical.has(code))
+        .sort(),
+    ).toEqual(Object.values(supported).flat().sort());
+    expect(DATEX2_PARKING_VEHICLE_TYPES.fourWheelDriveVehicle).toBe("car");
   });
 
   it("parking_site details take a website and verbatim tariff and opening-hours text", () => {

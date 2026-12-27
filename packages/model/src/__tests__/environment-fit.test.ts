@@ -446,15 +446,29 @@ describe("environment fit check", () => {
     expect(qualifierKey(aqhi!.qualifiers as Record<string, unknown>)).toBe('{"scale":"ca_aqhi"}');
     const noScale: Record<string, unknown> = { ...aqhi! };
     delete noScale["qualifiers"];
-    expect(registry.validateDraft(noScale).ok).toBe(false);
-    expect(registry.validateDraft({ ...aqhi!, qualifiers: {} }).ok).toBe(false);
+    expect(registry.validateDraft(noScale)).toMatchObject({
+      ok: false,
+      issues: [expect.objectContaining({ path: ["qualifiers"] })],
+    });
+    expect(registry.validateDraft({ ...aqhi!, qualifiers: {} })).toMatchObject({
+      ok: false,
+      issues: [expect.objectContaining({ path: ["qualifiers", "scale"] })],
+    });
     const wrongUnit = { ...aqhi!, result: { type: "quantity", value: 1, unit: "ug/m3" } };
     expect(registry.validateDraft(wrongUnit).ok).toBe(false);
   });
 
-  it("rejects a zone-less source timestamp until ingest adds the designator", () => {
+  it("reports invalid source timestamps at the instant and accepts the corrected UTC time", () => {
     const [reading] = sensorCommunity().observations;
-    const naive = { ...reading!, phenomenonTime: { instant: "2026-09-18 10:06:52" } };
-    expect(registry.validateDraft(naive).ok).toBe(false);
+    const validate = (instant: string) =>
+      registry.validateDraft({ ...reading!, phenomenonTime: { instant } });
+    for (const instant of ["2026-09-18 10:06:52", "2026-09-18T10:06:52", "not a time"]) {
+      const result = validate(instant);
+      expect(result.ok ? [] : result.issues.map((i) => i.path)).toContainEqual([
+        "phenomenonTime",
+        "instant",
+      ]);
+    }
+    expect(validate("2026-09-18T10:06:52Z").ok).toBe(true);
   });
 });

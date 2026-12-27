@@ -82,10 +82,22 @@ export type Admission =
   | { admitted: false; issues: readonly ValidationIssue[] };
 
 /** The schemas a record is built from: its own, the kernel's, and its effects', selectors' and result's. */
-function schemasOf(record: Record<string, unknown>, key: string): string[] {
+function schemasOf(record: Record<string, unknown>, key: string, phased: boolean): string[] {
   const keys = ["kernel", key];
-  for (const e of (record["effects"] as { kind?: string }[] | undefined) ?? []) {
-    if (typeof e?.kind === "string") keys.push(`effect/${e.kind}`);
+  // This is the unvalidated wire shape. Nested effect extractors expect
+  // validated details and cannot be called on a malformed phase.
+  const collectEffects = (effects: unknown) => {
+    if (!Array.isArray(effects)) return;
+    for (const effect of effects) {
+      if (typeof effect?.kind === "string") keys.push(`effect/${effect.kind}`);
+    }
+  };
+  collectEffects(record["effects"]);
+  if (phased) {
+    const details = record["details"] as { phases?: unknown } | undefined;
+    if (Array.isArray(details?.phases)) {
+      for (const phase of details.phases) collectEffects(phase?.effects);
+    }
   }
   for (const s of Object.keys((record["affects"] as object | undefined) ?? {}))
     keys.push(`selector/${s}`);
@@ -150,13 +162,14 @@ export function admitRecord(
   if (theirs === undefined || theirs.major !== mine.major) {
     return { admitted: false, skipped: `the peer does not run ${key}@${mine.major}` };
   }
-  for (const k of schemasOf(rec, key)) {
+  const phased = cls === "situation" && registry.kind(cls, code)?.nestedEffects !== undefined;
+  for (const k of schemasOf(rec, key, phased)) {
     const [l, p] = [local.get(k), peer.get(k)];
     if (l !== undefined && p !== undefined && p.major !== l.major) {
       return { admitted: false, skipped: `the peer does not run ${k}@${l.major}` };
     }
   }
-  const newer = schemasOf(rec, key).some((k) => {
+  const newer = schemasOf(rec, key, phased).some((k) => {
     const [l, p] = [local.get(k), peer.get(k)];
     return l !== undefined && p !== undefined && p.major === l.major && p.minor > l.minor;
   });

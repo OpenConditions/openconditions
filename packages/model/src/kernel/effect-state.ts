@@ -121,7 +121,11 @@ const VEHICLE_KINDS = new Set(["dimension_limit", "hazmat", "unsupported"]);
  * itself: what a format without vehicle conditions cannot carry truthfully.
  */
 export function isVehicleSpecific(effect: Pick<Effect, "kind" | "applicability">): boolean {
-  return VEHICLE_KINDS.has(effect.kind) || effect.applicability.kind !== "all";
+  return (
+    VEHICLE_KINDS.has(effect.kind) ||
+    effect.applicability.kind !== "all" ||
+    (effect.applicability.except?.length ?? 0) > 0
+  );
 }
 
 /** Restriction evidence: present, but withheld from shared routing and lossy exports. */

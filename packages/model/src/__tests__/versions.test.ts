@@ -40,6 +40,50 @@ describe("schema versions", () => {
 describe("admitting a peer's record", () => {
   const record = stored(incidentDraft());
 
+  const works = (effects: unknown) => ({
+    ...record,
+    kind: "roadworks",
+    type: "works",
+    subtype: "resurfacing",
+    effects: [],
+    details: {
+      kind: "roadworks",
+      v: 1,
+      phases: [{ id: "first", validity: record.validity, effects }],
+    },
+  });
+  it("leaves malformed effects for validation and keeps major skips first", () => {
+    const invalid = { ...record, effects: {} };
+    expect(admitRecord(registry, local, invalid)).toMatchObject({
+      admitted: false,
+      issues: [expect.objectContaining({ path: ["effects"] })],
+    });
+    expect(admitRecord(registry, bump(local, "kernel", "2.0"), invalid)).toMatchObject({
+      admitted: false,
+      skipped: "the peer runs another kernel major",
+    });
+    expect(admitRecord(registry, local, works({}))).toMatchObject({
+      admitted: false,
+      issues: [expect.objectContaining({ path: ["details", "phases", 0, "effects"] })],
+    });
+  });
+  it("checks a phase's effect major even after a compatible newer minor", () => {
+    const peer = bump(bump(local, "kernel", "1.9"), "effect/closure", "2.0");
+    expect(admitRecord(registry, peer, works(record.effects))).toEqual({
+      admitted: false,
+      skipped: "the peer does not run effect/closure@1",
+    });
+  });
+  it("strips a new field on a phase effect only for a newer minor", () => {
+    const extended = works([{ ...record.effects[0], newLabel: "future" }]);
+    expect(admitRecord(registry, local, extended)).toMatchObject({ admitted: false });
+    expect(admitRecord(registry, bump(local, "effect/closure", "1.9"), extended)).toEqual({
+      admitted: true,
+      stripped: ["details.phases.0.effects.0.newLabel"],
+      record: works(record.effects),
+    });
+  });
+
   it("admits a record of a schema both run", () => {
     const admitted = admitRecord(registry, local, record);
     expect(admitted).toMatchObject({ admitted: true, stripped: [] });

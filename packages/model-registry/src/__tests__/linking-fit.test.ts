@@ -275,8 +275,9 @@ describe("parking sites against OpenStreetMap", () => {
 
   it("gives every site a canonical cluster, merged or alone", () => {
     const all = [...parkapi, ...osm];
+    const inputIds = all.map((f) => f.id).sort();
     const clusters = canonicalClusters(all, accepted, { instanceId: "oc.example" });
-    expect(clusters.flatMap((c) => c.memberIds)).toHaveLength(all.length);
+    expect(clusters.flatMap((c) => c.memberIds).sort()).toEqual(inputIds);
     expect(clusters.filter((c) => c.memberIds.length > 1).length).toBe(accepted.length);
     for (const cluster of clusters) {
       expect(cluster.canonicalFeatureId).toMatch(/^oc:feature:oc\.example:[0-9a-f]{64}$/);
@@ -289,6 +290,7 @@ describe("parking sites against OpenStreetMap", () => {
   it("matches a site to the OSM car park of the same name", () => {
     const site = parkapi.find((f) => f.name?.[0]?.text === "Parkgarage Waldhornstraße")!;
     expect(matchOsm(site, osmCandidates("parking"), parkingRules)).toMatchObject({
+      id: { scheme: "osm:node", id: "1681698050" },
       method: "spatial_tag",
     });
   });

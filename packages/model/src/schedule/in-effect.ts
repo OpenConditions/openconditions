@@ -10,21 +10,24 @@ function parseHhMm(s: string | undefined): number | null {
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 }
 
-/** ISO-8601 duration (PnDTnHnMnS subset) in milliseconds. */
+const DAY_MS = 86_400_000;
+
+/** Fixed ISO-8601 durations. Calendar months and years have no fixed length. */
 export function isoDurationToMs(iso: string | undefined): number | null {
   if (!iso) return null;
-  const m = iso.match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
-  if (!m) return null;
-  const [, d, h, mi, s] = m;
-  return (
-    (Number(d ?? 0) * 86_400 + Number(h ?? 0) * 3_600 + Number(mi ?? 0) * 60 + Number(s ?? 0)) *
-    1_000
+  const m = iso.match(
+    /^P(?!$)(?:(\d+)W)?(?:(\d+)D)?(?:T(?=\d)(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/,
   );
+  if (!m) return null;
+  const [, w, d, h, mi, s] = m;
+  const ms =
+    (Number(w ?? 0) * 7 + Number(d ?? 0)) * DAY_MS +
+    (Number(h ?? 0) * 3_600 + Number(mi ?? 0) * 60 + Number(s ?? 0)) * 1_000;
+  return Number.isSafeInteger(ms) ? ms : null;
 }
 
-function occurrenceDurationMs(s: Schedule): number {
-  const explicit = isoDurationToMs(s.duration);
-  if (explicit != null) return explicit;
+function occurrenceDurationMs(s: Schedule): number | null {
+  if (s.duration !== undefined) return isoDurationToMs(s.duration);
   const a = parseHhMm(s.startTime);
   const b = parseHhMm(s.endTime);
   if (a != null && b != null) {
@@ -37,11 +40,11 @@ function occurrenceDurationMs(s: Schedule): number {
 
 /**
  * How many local days before `at` an occurrence still covering `at` may have
- * started: one for a window within a day or overnight, more for a longer one
- * (a one-off DATEX period). Bounded at a year.
+ * started. A forward offset change can push a late start's end past
+ * another local midnight. Keep a day for that shift, bounded at a year.
  */
-function lookbackDays(s: Schedule): number {
-  return Math.min(366, Math.max(1, Math.ceil(occurrenceDurationMs(s) / 86_400_000)));
+function lookbackDays(duration: number): number {
+  return Math.min(366, Math.ceil(duration / DAY_MS) + 1);
 }
 
 /**
@@ -57,7 +60,7 @@ function normalizeStartTime(raw: string): string | null {
   const m = raw.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/i);
   if (!m) return null;
   const hour = Number(m[1]);
-  if (hour > 23 || Number(m[2]) > 59) return null;
+  if (hour > 23 || Number(m[2]) > 59 || Number(m[3] ?? 0) > 59) return null;
   return `${String(hour).padStart(2, "0")}:${m[2]}:${m[3] ?? "00"}`;
 }
 
@@ -67,7 +70,7 @@ function addDaysLocal(localDate: string, delta: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-function occurrenceStartsOn(s: Schedule, localDate: string): boolean {
+function calendarMatches(s: Schedule, localDate: string): boolean {
   if (s.startDate && localDate < s.startDate.slice(0, 10)) return false;
   if (s.endDate && localDate > s.endDate.slice(0, 10)) return false;
   if (s.exceptDate?.some((x) => x.slice(0, 10) === localDate)) return false;
@@ -89,21 +92,75 @@ function occurrenceStartsOn(s: Schedule, localDate: string): boolean {
   return true;
 }
 
+interface Recurrence {
+  tz: string;
+  startTime: string;
+  duration: number;
+  startsOn: (day: string) => boolean;
+}
+
+/**
+ * A recurrence is anchored to local calendar dates, never elapsed UTC days.
+ * A weekly rule with weekdays selects all of them in each eligible week.
+ * Without a start date only daily or every-week weekday rules have a phase.
+ * Sub-day intervals and calendar durations are unevaluable.
+ */
+function recurrence(s: Schedule): Recurrence | undefined {
+  const tz = s.scheduleTimezone;
+  const startTime = normalizeStartTime(s.startTime ?? "00:00");
+  const duration = occurrenceDurationMs(s);
+  if (!tz || !startTime || duration === null) return undefined;
+  const frequency = s.repeatFrequency ?? "P1D";
+  const interval = frequency === "P1D" ? DAY_MS : isoDurationToMs(frequency);
+  if (interval === null || interval === 0 || interval % DAY_MS !== 0) return undefined;
+  const weekly = /^P\d+W$/.test(frequency) && !!s.byDay?.length;
+  const period = weekly && interval === 7 * DAY_MS ? DAY_MS : interval;
+  const count = s.repeatCount;
+  if (period === DAY_MS && count === undefined) {
+    return { tz, startTime, duration, startsOn: (day) => calendarMatches(s, day) };
+  }
+  if (!s.startDate) return undefined;
+  const first = Date.parse(s.startDate.slice(0, 10));
+  if (!Number.isFinite(first)) return undefined;
+  // Weeks start on Monday. The first week may be partial.
+  const anchor = weekly ? first - ((new Date(first).getUTCDay() + 6) % 7) * DAY_MS : first;
+  const eligible = (day: string, time: number) =>
+    (time - anchor) % period < (weekly ? 7 * DAY_MS : DAY_MS) && calendarMatches(s, day);
+
+  // Count starts after calendar exclusions. State checks can run out of
+  // order during transition search, so remember the last permitted start
+  // and count each earlier date at most once per search.
+  let cursor = first;
+  let seen = 0;
+  let last = Infinity;
+  const startsOn = (day: string) => {
+    const time = Date.parse(day);
+    if (time < first || time > last || !eligible(day, time)) return false;
+    if (count === undefined || time - first < count * DAY_MS) return true;
+    while (cursor <= time && seen < count) {
+      if (eligible(new Date(cursor).toISOString().slice(0, 10), cursor)) {
+        seen++;
+        if (seen === count) last = cursor;
+      }
+      cursor += DAY_MS;
+    }
+    return time <= last;
+  };
+  return { tz, startTime, duration, startsOn };
+}
+
 /**
  * Whether `at` falls inside an occurrence of a schema.org-shaped Schedule,
- * evaluated in the schedule's own `scheduleTimezone`. Checks the occurrences
- * starting on `at`'s local date and on each day before it that an occurrence
- * as long as the schedule's could still cover (the day before, for a window
- * that crosses midnight). `unevaluable` = the zone is missing or unknown,
- * or the start time cannot be turned into an instant. A day the recurrence
- * rules genuinely exclude is `out`, not `unevaluable`.
+ * evaluated in its own timezone. A rule whose interval, zone or wall clock
+ * cannot be evaluated is distinct from a rule that excludes the date.
  */
 export function scheduleStateAt(s: Schedule, at: Date): "in" | "out" | "unevaluable" {
-  const tz = s.scheduleTimezone;
-  if (!tz) return "unevaluable";
-  const startTime = normalizeStartTime(s.startTime ?? "00:00");
-  if (!startTime) return "unevaluable";
-  const durMs = occurrenceDurationMs(s);
+  const rule = recurrence(s);
+  return rule ? stateAt(rule, at) : "unevaluable";
+}
+
+function stateAt(rule: Recurrence, at: Date): "in" | "out" | "unevaluable" {
+  const { tz, startTime, duration, startsOn } = rule;
   let today: string;
   try {
     today = localDateInZone(at, tz);
@@ -111,16 +168,16 @@ export function scheduleStateAt(s: Schedule, at: Date): "in" | "out" | "unevalua
     return "unevaluable";
   }
   let unevaluable = false;
-  for (let delta = 0; delta >= -lookbackDays(s); delta--) {
+  for (let delta = 0; delta >= -lookbackDays(duration); delta--) {
     const day = addDaysLocal(today, delta);
-    if (!occurrenceStartsOn(s, day)) continue;
+    if (!startsOn(day)) continue;
     const start = zonedWallClockToInstant(tz, `${day}T${startTime}`);
     if (!start) {
       unevaluable = true;
       continue;
     }
     const t0 = start.getTime();
-    if (at.getTime() >= t0 && at.getTime() < t0 + durMs) return "in";
+    if (at.getTime() >= t0 && at.getTime() < t0 + duration) return "in";
   }
   return unevaluable ? "unevaluable" : "out";
 }
@@ -186,30 +243,31 @@ const NEAR_DAYS = 7;
  */
 export function nextScheduleTransition(schedules: Schedule[], at: Date): string | null {
   if (schedules.length === 0 || Number.isNaN(at.getTime())) return null;
-  const scans: { schedule: Schedule; startTime: string; localDate: string; nextDay: number }[] = [];
+  const scans: (Recurrence & { localDate: string; nextDay: number })[] = [];
   for (const schedule of schedules) {
-    const startTime = normalizeStartTime(schedule.startTime ?? "00:00");
-    if (!startTime || !schedule.scheduleTimezone) continue;
+    const rule = recurrence(schedule);
+    // An unevaluable member is always treated as active in the aggregate.
+    if (!rule) return null;
     let localDate: string;
     try {
-      localDate = localDateInZone(at, schedule.scheduleTimezone);
+      localDate = localDateInZone(at, rule.tz);
     } catch {
-      continue;
+      return null;
     }
-    scans.push({ schedule, startTime, localDate, nextDay: -lookbackDays(schedule) });
+    scans.push({ ...rule, localDate, nextDay: -lookbackDays(rule.duration) });
   }
 
   const candidates = new Set<number>();
   function collectThrough(lastDay: number) {
     for (const scan of scans) {
-      const { schedule, localDate, startTime } = scan;
+      const { tz, localDate, startTime, duration, startsOn } = scan;
       for (let delta = scan.nextDay; delta <= lastDay; delta++) {
         const day = addDaysLocal(localDate, delta);
-        if (!occurrenceStartsOn(schedule, day)) continue;
-        const start = zonedWallClockToInstant(schedule.scheduleTimezone, `${day}T${startTime}`);
+        if (!startsOn(day)) continue;
+        const start = zonedWallClockToInstant(tz, `${day}T${startTime}`);
         if (!start) continue;
         candidates.add(start.getTime());
-        candidates.add(start.getTime() + occurrenceDurationMs(schedule));
+        candidates.add(start.getTime() + duration);
       }
       scan.nextDay = lastDay + 1;
     }
@@ -225,27 +283,27 @@ export function nextScheduleTransition(schedules: Schedule[], at: Date): string 
     // therefore starts after at + 7 days, and its end cannot be earlier.
     collectThrough(NEAR_DAYS + 2);
     const cutoff = after + NEAR_DAYS * 86_400_000;
-    const near = firstTransition(schedules, candidates, after, cutoff);
+    const near = firstTransition(scans, candidates, after, cutoff);
     if (near !== null) return near;
     after = cutoff;
   }
   // Keep later endpoints from the first pass, including ends of long windows.
   collectThrough(366);
-  return firstTransition(schedules, candidates, after, Infinity);
+  return firstTransition(scans, candidates, after, Infinity);
 }
 
 function firstTransition(
-  schedules: Schedule[],
+  schedules: Recurrence[],
   candidates: Set<number>,
   fromExclusive: number,
   toInclusive: number,
 ): string | null {
   const ordered = [...candidates].filter((v) => v > fromExclusive && v <= toInclusive);
   for (const candidate of ordered.sort((a, b) => a - b)) {
-    const before = schedules.some((schedule) =>
-      scheduleOccursAt(schedule, new Date(candidate - 1)),
+    const before = schedules.some(
+      (schedule) => stateAt(schedule, new Date(candidate - 1)) !== "out",
     );
-    const after = schedules.some((schedule) => scheduleOccursAt(schedule, new Date(candidate)));
+    const after = schedules.some((schedule) => stateAt(schedule, new Date(candidate)) !== "out");
     if (before !== after) return new Date(candidate).toISOString();
   }
   return null;
