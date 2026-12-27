@@ -105,7 +105,55 @@ process.exit(Number(process.env.FIXTURE_CHECKER_STATUS ?? '0'));
   return { root, initial, base, head, merge, event, eventPath, outputPath, receipt, run };
 }
 
+function stackedFixture() {
+  const f = fixture((root) => put(root, "feeds/roads/de.jsonc"));
+  // The lower PR adds de. The upper PR changes nl on top of that test merge.
+  git(f.root, ["update-ref", "refs/remotes/origin/lower", f.head]);
+  git(f.root, ["switch", "-qc", "upper", f.head]);
+  put(f.root, "feeds/roads/nl.jsonc");
+  git(f.root, ["commit", "-qam", "upper"]);
+  const head = git(f.root, ["rev-parse", "HEAD"]);
+  git(f.root, ["checkout", "--detach", f.merge]);
+  git(f.root, ["merge", "--no-ff", "--no-edit", "upper"]);
+  const checkout = git(f.root, ["rev-parse", "HEAD"]);
+  const pr = f.event.pull_request;
+  const stack = { position: 2, size: 2, base: { ref: "main", sha: f.base } };
+  Object.assign(pr, { stack });
+  pr.base = { ...pr.base, ref: "lower", sha: f.head };
+  pr.head = { repo: pr.base.repo, ref: "upper", sha: head };
+  return { ...f, stack, env: { GITHUB_SHA: checkout, GITHUB_HEAD_REF: "upper" } };
+}
+
 describe("changed-feed command with real Git histories", () => {
+  it.each(["main", "lower"])("selects only the upper layer with runtime base %s", (ref) => {
+    const f = stackedFixture();
+    const env = { ...f.env, GITHUB_BASE_REF: ref };
+    const result = f.run("select", env);
+    expect(result.status, result.output).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      base: f.merge,
+      baseTip: f.head,
+      files: ["feeds/roads/nl.jsonc"],
+    });
+    git(f.root, ["update-ref", "refs/remotes/origin/lower", f.initial]);
+    expect(f.run("run", env).status).not.toBe(0);
+    expect(existsSync(f.receipt)).toBe(false);
+  });
+  it.each(["ref", "trunk", "lower", "position", "fork"])(
+    "rejects a mismatched stack %s before running the feed checker",
+    (kind) => {
+      const f = stackedFixture();
+      const pr = f.event.pull_request;
+      if (kind === "trunk") f.stack.base.sha = f.head;
+      if (kind === "lower") pr.base.sha = f.base;
+      if (kind === "position") f.stack.position = 1;
+      if (kind === "fork") pr.head.repo = { full_name: "fork/openconditions" };
+      const result = f.run("run", { ...f.env, GITHUB_BASE_REF: kind === "ref" ? "other" : "main" });
+      expect(result.status, result.output).not.toBe(0);
+      expect(existsSync(f.receipt)).toBe(false);
+      expect(existsSync(f.outputPath)).toBe(false);
+    },
+  );
   it("selects a region-only catalogue change against the exact merge first parent", () => {
     const f = fixture();
     const result = f.run();

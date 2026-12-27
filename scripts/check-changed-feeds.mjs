@@ -76,6 +76,59 @@ function cleanCheckout(expected) {
   }
 }
 
+function branchTip(ref) {
+  const branch = `refs/remotes/origin/${ref}`;
+  git(["check-ref-format", branch]);
+  return sha(git(["rev-parse", "--verify", `${branch}^{commit}`]).text.trim(), "base tip");
+}
+
+function checkBase(eventBase, target, tip) {
+  // Checkout can use a newer target than the event snapshot.
+  for (const [ancestor, descendant] of [
+    [eventBase, target],
+    [target, tip],
+  ]) {
+    if (git(["merge-base", "--is-ancestor", ancestor, descendant], [0, 1]).status !== 0) {
+      throw new Error("Merge base is not an event-base descendant on the fetched base branch");
+    }
+  }
+}
+
+function directTarget(pr, base) {
+  const { stack } = pr;
+  if (!stack || pr.base.ref === stack.base?.ref) return base;
+  if (
+    !sameRepository(pr.head.repo.full_name) ||
+    !Number.isSafeInteger(stack.position) ||
+    stack.position < 2 ||
+    !Number.isSafeInteger(stack.size) ||
+    stack.position > stack.size ||
+    typeof stack.base?.ref !== "string" ||
+    !stack.base.ref
+  ) {
+    throw new Error("Invalid PR stack identity");
+  }
+  // An upper PR merges into the lower PR's test merge. Its second parent
+  // is the direct target branch. Follow first parents back to the stack base.
+  const tip = branchTip(stack.base.ref);
+  const layers = git([
+    "rev-list",
+    "--first-parent",
+    "--parents",
+    `--max-count=${stack.position}`,
+    base,
+    `^${tip}`,
+  ])
+    .text.trim()
+    .split("\n")
+    .map((line) => line.split(" "));
+  if (layers.length >= stack.position || layers.some((layer) => layer.length !== 3)) {
+    throw new Error("Expected lower PR merges above the stack base");
+  }
+  checkBase(sha(stack.base.sha, "stack base"), layers.at(-1)[1], tip);
+  return layers[0][2];
+}
+
 function select() {
   if (env.GITHUB_EVENT_NAME !== "pull_request" || !sameRepository(env.GITHUB_REPOSITORY)) {
     throw new Error("Expected an unprivileged OpenConditions pull_request event");
@@ -95,12 +148,17 @@ function select() {
     env.GITHUB_REF !== `refs/pull/${event.number}/merge` ||
     typeof pr.base?.ref !== "string" ||
     !pr.base.ref ||
-    env.GITHUB_BASE_REF !== pr.base.ref ||
     typeof pr.head?.ref !== "string" ||
     !pr.head.ref ||
     env.GITHUB_HEAD_REF !== pr.head.ref
   ) {
     throw new Error("Missing or inconsistent PR event/repository/ref identity");
+  }
+  if (
+    !env.GITHUB_BASE_REF ||
+    (env.GITHUB_BASE_REF !== pr.base.ref && env.GITHUB_BASE_REF !== pr.stack?.base?.ref)
+  ) {
+    throw new Error("Runtime base ref does not match the PR or its stack");
   }
   const eventBase = sha(pr.base.sha, "event base");
   const head = sha(pr.head.sha, "event head");
@@ -118,22 +176,9 @@ function select() {
   if (git(["rev-parse", "--is-shallow-repository"]).text.trim() !== "false") {
     throw new Error("Full base history is required");
   }
-  const baseRef = `refs/remotes/origin/${pr.base.ref}`;
-  git(["check-ref-format", baseRef]);
-  const baseTip = sha(
-    git(["rev-parse", "--verify", `${baseRef}^{commit}`]).text.trim(),
-    "base tip",
-  );
-  // Checkout may use a newer target than the event snapshot. Bind that target to
-  // the fetched base branch, then diff from it so inherited main changes stay out.
-  for (const [ancestor, descendant] of [
-    [eventBase, base],
-    [base, baseTip],
-  ]) {
-    if (git(["merge-base", "--is-ancestor", ancestor, descendant], [0, 1]).status !== 0) {
-      throw new Error("Merge base is not an event-base descendant on the fetched base branch");
-    }
-  }
+  const baseTip = branchTip(pr.base.ref);
+  checkBase(eventBase, directTarget(pr, base), baseTip);
+  // Diff against the actual first parent so lower layers stay out.
   const diff = (scope) =>
     changes(
       git([
