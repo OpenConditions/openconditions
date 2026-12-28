@@ -46,7 +46,7 @@ async function journal(recordClass = "situation"): Promise<JournalRow[]> {
 /** One complete poll of the Autobahn feed, published as the ingest run does. */
 async function poll(situations: Rec[], now: string): Promise<void> {
   const id = await openPollAttempt(sql, SOURCE, now);
-  const summary = await publishSituations(sql, src, {
+  const { summary } = await publishSituations(sql, src, {
     situations,
     rejected: 0,
     poll: { at: now, id },

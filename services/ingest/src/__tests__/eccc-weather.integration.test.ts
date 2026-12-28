@@ -23,6 +23,7 @@ import { fetch as undiciFetch } from "undici";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
+import { FeedMetrics } from "../feed-metrics.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { startOutboxDatabase } from "./helpers/outbox-database.integration.js";
 
@@ -287,7 +288,20 @@ test.each([false, true])(
     currentSites = sites;
     currentStatus = structuredClone(status);
     at = "2026-11-08T01:10:00Z";
-    const run = () => poll(isolated, state);
+    const metrics = new FeedMetrics();
+    metrics.schedule(isolated);
+    const run = async () => {
+      const finish = metrics.startPoll(isolated);
+      const result = await poll(isolated, state);
+      finish(result);
+      return result;
+    };
+    const recordsWritten = async () =>
+      (await metrics.registry.metrics())
+        .split("\n")
+        .find((l) => l.startsWith("openconditions_feed_records_written_total{"))
+        ?.split(" ")
+        .at(-1);
     const latest = async () =>
       (await app.inject({ url: `/observations/latest?source=${isolated.id}` })).json().records;
     const temp = async () =>
@@ -359,8 +373,14 @@ test.each([false, true])(
     state = createRoleState();
     currentStatus = structuredClone(status);
     at = "2026-11-08T01:25:00Z";
-    expect((await run()).error).toBeUndefined();
+    const written = await recordsWritten();
+    expect(Number(written)).toBeGreaterThan(0);
+    const replayed = await run();
+    expect(replayed.error).toBeUndefined();
     expect(await temp()).toHaveLength(0);
+    // Storage dropped the older revision, so it is not a record written.
+    expect(replayed.count).toBe(0);
+    expect(await recordsWritten()).toBe(written);
     // A higher correction restores exact zero on the same stable series.
     currentStatus = structuredClone(status);
     Object.assign(currentStatus.features[0].properties, {

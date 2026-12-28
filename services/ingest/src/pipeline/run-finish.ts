@@ -283,10 +283,10 @@ async function finishEventPoll(
   }
 
   const rejected = dropped + parseRejected;
-  let summary: WriteSummary;
+  let published: Awaited<ReturnType<typeof publishSituations>>;
   poll.steps.lap("prepare");
   try {
-    summary = await publishSituations(deps.sql, src, {
+    published = await publishSituations(deps.sql, src, {
       situations,
       ...(poll.smnWindow ? { smnWindow: poll.smnWindow, smnDecision: parse.smn } : {}),
       situationsComplete: parse.situationsComplete ?? true,
@@ -305,6 +305,7 @@ async function finishEventPoll(
   } catch (err) {
     return failPublish(poll, err);
   }
+  const { summary, outcome } = published;
   await finishBoundPublication(poll, summary);
 
   const c = summary.counts.situation;
@@ -320,7 +321,7 @@ async function finishEventPoll(
   return {
     count: c.created + c.updated + c.restored,
     durationMs,
-    outcome: parse.smn ? "partial" : situations.length === 0 ? "complete_empty" : "changed",
+    outcome,
     activeEvents: situations.length - summary.rejected.length,
     inserted: c.created + c.restored,
     updated: c.updated,
@@ -416,7 +417,7 @@ async function finishFlowPoll(
   } catch (err) {
     return failPublish(poll, err);
   }
-  const { summary, counts } = published;
+  const { summary, counts, outcome } = published;
   await finishBoundPublication(poll, summary);
 
   const { pastRollup } = summary.observations;
@@ -433,7 +434,7 @@ async function finishFlowPoll(
   return {
     count: counts.inserted + counts.updated,
     durationMs,
-    outcome: "changed",
+    outcome,
     activeEvents: counts.activeEvents,
     inserted: counts.inserted,
     updated: counts.updated,
@@ -522,7 +523,7 @@ async function finishFeaturePoll(
   } catch (err) {
     return failPublish(poll, err);
   }
-  const { summary, counts } = published;
+  const { summary, counts, outcome } = published;
   poll.steps.lap("write");
   poll.steps.writeMs = summary.stepsMs;
   logRejections(src.id, summary);
@@ -541,7 +542,7 @@ async function finishFeaturePoll(
   return {
     count: counts.inserted + counts.updated,
     durationMs,
-    outcome: output.features.length === 0 ? "complete_empty" : "changed",
+    outcome,
     activeEvents: counts.activeEvents,
     inserted: counts.inserted,
     updated: counts.updated,
@@ -581,7 +582,7 @@ export async function finishStatusPoll(
   } catch (err) {
     return failPublish(poll, err);
   }
-  const { summary, counts } = published;
+  const { summary, counts, outcome } = published;
   poll.steps.lap("write");
   poll.steps.writeMs = summary.stepsMs;
   logRejections(src.id, summary);
@@ -599,7 +600,7 @@ export async function finishStatusPoll(
   return {
     count: counts.updated,
     durationMs,
-    outcome: "changed",
+    outcome,
     activeEvents: counts.activeEvents,
     inserted: 0,
     updated: counts.updated,

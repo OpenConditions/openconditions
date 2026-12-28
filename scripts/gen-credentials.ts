@@ -103,6 +103,13 @@ OPENCONDITIONS_OPERATOR_TOKEN=
 # lands for the next read; the response reports the source as \`deadline\`.
 OPENCONDITIONS_ON_DEMAND_DEADLINE_MS=
 
+# Prometheus metrics (optional). Unset port = metrics off. They listen on
+# 127.0.0.1; any address but a loopback one needs the token (at least 32
+# characters), which reads /metrics and nothing else.
+OPENCONDITIONS_METRICS_PORT=
+OPENCONDITIONS_METRICS_HOST=
+OPENCONDITIONS_METRICS_TOKEN=
+
 # Immediate reverse-proxy address ranges to trust for client IPs (optional).
 # Only one proxy hop is accepted. Defaults cover local and container networks.
 TRUST_PROXY_CIDRS=loopback,linklocal,uniquelocal
@@ -172,6 +179,9 @@ OPENCONDITIONS_INGEST_FEEDS=
 # Comma-separated feed ids this process leaves to another one: on the primary,
 # the list the feeds process polls (e.g. nl-ndw-flow,nl-ndw-charging).
 OPENCONDITIONS_INGEST_FEEDS_EXCLUDE=
+# Standalone rolling deployments only. A positive handover timeout (ms)
+# skips migrations. See "Rolling deployments" in services/ingest/README.md.
+OPENCONDITIONS_INGEST_HANDOVER_MS=
 
 ${ENV_MARKER}`;
 

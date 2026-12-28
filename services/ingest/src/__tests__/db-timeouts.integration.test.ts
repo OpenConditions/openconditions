@@ -10,14 +10,14 @@ import {
 import { withHeldLock } from "./helpers/held-lock.js";
 
 let db: TestDatabase;
-let pools: typeof import("../db.js");
+let pools: ReturnType<typeof import("../db.js").openIngestDatabase>;
 const registry = productionRegistry();
 const NOW = new Date("2026-10-10T12:00:00Z");
 
 beforeAll(async () => {
   db = await createTestDatabase();
   vi.stubEnv("DATABASE_URL", db.url);
-  pools = await import("../db.js");
+  pools = (await import("../db.js")).openIngestDatabase();
 }, 180_000);
 
 afterAll(async () => {

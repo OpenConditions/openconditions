@@ -12,7 +12,8 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { FeedMetrics } from "../feed-metrics.js";
+import { createRoleState, type RunResult, runSource } from "../pipeline/run.js";
 import {
   registry,
   seedBulkSituations,
@@ -315,9 +316,35 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
 
     // 5. Empty 200 poll on default partial CIFS does NOT withdraw existing closure
     mode = "empty";
-    const partialEmpty = await pollAt("2026-09-06T10:10:30Z");
+    //    and counts as the outcome stored for it
+    const metrics = new FeedMetrics();
+    metrics.schedule(feed);
+    const meteredPoll = async (source: CatalogFeed, run: () => Promise<RunResult>) => {
+      const finish = metrics.startPoll(source);
+      const result = await run();
+      finish(result);
+      const [stored] = await sql<{ outcome: string }[]>`
+        SELECT outcome FROM conditions.source_poll_attempt
+        WHERE source = ${source.id} ORDER BY id DESC LIMIT 1`;
+      expect(result.outcome).toBe(stored!.outcome);
+      return result;
+    };
+    const polls = async (source: CatalogFeed, outcome: string) =>
+      (await metrics.registry.metrics())
+        .split("\n")
+        .find(
+          (l) =>
+            l.startsWith("openconditions_feed_poll_total{") &&
+            l.includes(`feed="${source.id}"`) &&
+            l.includes(`outcome="${outcome}"`),
+        )
+        ?.split(" ")
+        .at(-1);
+    const partialEmpty = await meteredPoll(feed, () => pollAt("2026-09-06T10:10:30Z"));
     expect(partialEmpty.error).toBeUndefined();
-    expect(partialEmpty).toMatchObject({ outcome: "complete_empty", deleted: 0 });
+    expect(partialEmpty).toMatchObject({ outcome: "changed", deleted: 0 });
+    expect(await polls(feed, "changed")).toBe("1");
+    expect(await polls(feed, "complete_empty")).toBeUndefined();
     await expectLive(feed);
 
     // 6. Qualified complete CIFS feed refuses HTTP 200 failure envelopes (including string "503")
@@ -336,9 +363,12 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
     const heldId = await expectLive(completeFeed);
 
     mode = "empty";
-    const completeEmpty = await pollComplete("2026-09-06T10:02:00Z");
+    const completeEmpty = await meteredPoll(completeFeed, () =>
+      pollComplete("2026-09-06T10:02:00Z"),
+    );
     expect(completeEmpty.error).toBeUndefined();
     expect(completeEmpty).toMatchObject({ outcome: "complete_empty", deleted: 1 });
+    expect(await polls(completeFeed, "complete_empty")).toBe("1");
     const rows =
       await sql`SELECT id, tombstoned_at, tombstone_reason FROM conditions.situation WHERE source_id = ${completeFeed.id}`;
     expect(rows).toEqual([

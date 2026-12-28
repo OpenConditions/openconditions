@@ -146,6 +146,7 @@ describe("observation writes", () => {
     expect(summary.observations).toEqual({
       latest: 1,
       history: 1,
+      kept: 1,
       unchanged: 0,
       outsideRetention: 0,
       pastRollup: 0,
@@ -198,6 +199,7 @@ describe("observation writes", () => {
     expect(again.observations).toEqual({
       latest: 0,
       history: 0,
+      kept: 0,
       unchanged: 1,
       outsideRetention: 0,
       pastRollup: 0,
@@ -212,12 +214,14 @@ describe("observation writes", () => {
       { observations: [speed(80, "2026-10-01T10:01:00Z")] },
       ctx,
     );
-    await writeSnapshot(
+    const summary = await writeSnapshot(
       sql,
       "nl-ndw-flow",
       { observations: [speed(60, "2026-10-01T10:00:00Z"), speed(70, "2026-10-01T10:02:00Z")] },
       ctx,
     );
+    // Two readings stored, in three rows.
+    expect(summary.observations).toMatchObject({ latest: 1, history: 2, kept: 2 });
     const [latest] = await sql`SELECT value_num, effective_from FROM conditions.observation_latest`;
     expect(latest).toEqual({ value_num: 70, effective_from: new Date("2026-10-01T10:02:00Z") });
     expect((await history()).map((r) => r["value_num"])).toEqual([60, 80, 70]);
@@ -261,7 +265,7 @@ describe("observation writes", () => {
       { observations: poll("2026-10-01T10:03:30.000Z") },
       { ...ctx, now: "2026-10-01T10:03:35.000Z" },
     );
-    expect(again.observations).toMatchObject({ latest: 0, history: 0 });
+    expect(again.observations).toMatchObject({ latest: 0, history: 0, kept: 0 });
     const after = await sql`SELECT xmin::text AS xmin, value_num FROM conditions.observation
       ORDER BY phenomenon_start`;
     expect(after).toEqual(before);
@@ -272,7 +276,7 @@ describe("observation writes", () => {
       { observations: [{ ...speed(65, "2026-10-01T10:00:00Z"), freshness: { fetchedAt: NOW } }] },
       ctx,
     );
-    expect(corrected.observations.history).toBe(1);
+    expect(corrected.observations).toMatchObject({ latest: 0, history: 1, kept: 1 });
     expect((await history()).map((r) => r["value_num"])).toEqual([65, 70]);
   });
 
@@ -327,6 +331,7 @@ describe("observation writes", () => {
     expect(again.observations).toEqual({
       latest: 0,
       history: 0,
+      kept: 0,
       unchanged: 1,
       outsideRetention: 0,
       pastRollup: 0,
@@ -919,6 +924,7 @@ describe("observation writes", () => {
     expect(summary.observations).toEqual({
       latest: 1,
       history: 0,
+      kept: 1,
       unchanged: 0,
       outsideRetention: 1,
       pastRollup: 0,
