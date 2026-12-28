@@ -20,14 +20,17 @@ export interface MetricsListener {
   token?: string;
 }
 
-const isLoopback = (host: string) =>
-  host === "localhost" || host === "::1" || (isIPv4(host) && host.startsWith("127."));
+const LOOPBACK = "127.0.0.1";
+
+/** Numeric addresses only: what a name resolves to is the resolver's to say. */
+const isLoopback = (host: string) => host === "::1" || (isIPv4(host) && host.startsWith("127."));
 
 /**
  * Where metrics are served; undefined, metrics off, while
  * `OPENCONDITIONS_METRICS_PORT` is unset or empty. They listen on
  * `OPENCONDITIONS_METRICS_HOST`, the loopback address unless set and never
- * the API's `HOST` by default. Any other address needs
+ * the API's `HOST` by default; `localhost` is read as 127.0.0.1, whatever it
+ * resolves to. Any other address needs
  * `OPENCONDITIONS_METRICS_TOKEN`, so no other machine reads them without it.
  * Throws on such an address without a token, on anything but a port, and on
  * the API's own: a proxy that publishes the API must not publish the metrics.
@@ -45,7 +48,8 @@ export function metricsListenerFromEnv(
   if (port === apiPort) {
     throw new Error(`${METRICS_PORT}: ${port} is the API's port; metrics need one of their own`);
   }
-  const host = env[METRICS_HOST]?.trim() || "127.0.0.1";
+  const named = env[METRICS_HOST]?.trim() || LOOPBACK;
+  const host = named.toLowerCase() === "localhost" ? LOOPBACK : named;
   const token = tokenFromEnv(env, METRICS_TOKEN);
   if (token === undefined && !isLoopback(host)) {
     throw new Error(`${METRICS_HOST}: "${host}" is not a loopback address; set ${METRICS_TOKEN}`);

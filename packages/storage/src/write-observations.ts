@@ -66,6 +66,7 @@ export async function writeObservationsIn(
   const counts: ObservationCounts = {
     latest: 0,
     history: 0,
+    kept: 0,
     unchanged: 0,
     outsideRetention: 0,
     pastRollup: 0,

@@ -23,7 +23,7 @@ The metrics name feeds, their domains and their poll outcomes, all of which the 
 | ---------------------------------------------------------- | --------- | --------------------------- | ------------------------------------------------------------------------------------ |
 | `openconditions_feed_poll_total`                           | counter   | `feed`, `domain`, `outcome` | Polls finished or skipped                                                            |
 | `openconditions_feed_poll_duration_seconds`                | histogram | `feed`, `domain`            | Duration of finished polls, from fetch to publication                                |
-| `openconditions_feed_records_written_total`                | counter   | `feed`, `domain`            | New, changed and restored records; an unchanged record is not counted                |
+| `openconditions_feed_records_written_total`                | counter   | `feed`, `domain`            | New, changed and restored records as stored; one unchanged or superseded is not      |
 | `openconditions_feed_poll_in_progress`                     | gauge     | `feed`, `domain`            | 1 while a poll runs, else 0                                                          |
 | `openconditions_feed_last_success_timestamp_seconds`       | gauge     | `feed`, `domain`            | `lastNetworkSuccessAt` of `/feeds/status`; absent until the feed has succeeded       |
 | `openconditions_feed_freshness_deadline_timestamp_seconds` | gauge     | `feed`, `domain`            | `freshnessDeadline` of `/feeds/status`; absent until a poll has set one              |

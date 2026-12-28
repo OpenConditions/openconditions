@@ -252,7 +252,10 @@ describe("where metrics listen", () => {
         token: TOKEN,
       });
     }
-    for (const host of ["localhost", "::1", "127.0.0.2"]) {
+    for (const name of ["localhost", "LOCALHOST"]) {
+      expect(listener({ ...PORT, OPENCONDITIONS_METRICS_HOST: name })?.host).toBe("127.0.0.1");
+    }
+    for (const host of ["::1", "127.0.0.2"]) {
       expect(listener({ ...PORT, OPENCONDITIONS_METRICS_HOST: host })).toEqual({
         host,
         port: 9464,
