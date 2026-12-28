@@ -33,7 +33,9 @@ Issue types replace bug/enhancement labels on issues. Conventional Commit titles
 
 Read the reported outcome and evidence, then assign a justified type and relevant labels. Use needs-info with a concrete question. Use blocked with the dependency and the condition that would unblock the work. A new comment alone does not establish that missing information or a blocker is resolved.
 
-Priority and Effort are optional maintainer metadata. Leave them unset until evidence supports a value. Public visibility has been explicitly deferred; both fields remain internal. Preserve existing field and option identities when revisiting that organization-level change. Start/target dates remain optional and internal.
+Anyone can see Priority and Effort on public issues. Both fields are optional. Set Priority according to the issue's current importance. Estimate Effort for the full scope of the issue, including work already completed. A merged PR alone doesn't reduce that estimate. Leave either field unset until the evidence supports a value.
+
+Start date and Target date are optional and visible only to organization members. If you change field visibility, keep the existing field and option IDs.
 
 The guarded [issue lifecycle](issue-triage-automation.md) is enabled: eligible opened/reopened issues receive needs-triage, and eligible closed issues lose needs-triage, needs-info and blocked. Preserve closure reasons and links to duplicates or follow-up work. Review delayed, ambiguous or failed transitions manually rather than assuming the automation completed them.
 
