@@ -201,15 +201,8 @@ process of the same image, with its own thread, heap and parse child:
 | `OPENCONDITIONS_INGEST_FEEDS`         | Comma-separated feed ids this process polls; `*` matches any run of characters (`nl-ndw-*`).            | unset (every feed) |
 | `OPENCONDITIONS_INGEST_FEEDS_EXCLUDE` | Comma-separated feed ids (or patterns) this process leaves to another process. Applied after the above. | unset (none)       |
 
-The **primary** serves the HTTP API (on-demand feeds included) and runs what
-one process of a deployment must run: the catalogue sync, partitions, rollups,
-the record sweep, the fusion and federation refreshes, the binding queue's
-drain, the segment, baseline and archive jobs, poll-history pruning and the
-boot rebind. A **feeds** process runs none of it: it migrates the database
-(under the migrations' advisory lock, so two processes never migrate at
-once), polls its feeds and answers `GET /status` for its health check. Each
-process closes, at boot, the poll attempts its own stopped polls left running,
-and archives its feeds' raw payloads under its own `OPENCONDITIONS_RAW_DIR`.
+The **primary** serves the HTTP API, including on-demand reads. It runs the catalogue sync, partitions, rollups, record sweep, fusion and federation refreshes, binding queue drain, segment, baseline and archive jobs, poll-history pruning and boot rebind. A **feeds** process polls its assigned feeds and serves only `GET /status`. By default both roles run migrations under the same advisory lock. Each process closes abandoned poll attempts for the work it claims and archives raw payloads under its own `OPENCONDITIONS_RAW_DIR`.
+
 Each evicts the blobs in its own directory, whichever feed they are of, by the
 same rules as one archive (a source's payloads are weighed together wherever
 they lie); the raw cap (`OPENCONDITIONS_RAW_MAX_BYTES`) applies to each
@@ -218,16 +211,9 @@ payloads it already archived evicted on their normal schedule by the process
 that holds them. A feeds process's polls leave their road-graph binding work
 queued for the primary's next drain.
 
-To split, give both processes the same list, the primary as
-`OPENCONDITIONS_INGEST_FEEDS_EXCLUDE` and the feeds process as
-`OPENCONDITIONS_INGEST_FEEDS`; every polled feed then falls to exactly one of
-them. Each process claims, at boot, every feed it polls (and the primary its
-role) with a PostgreSQL session advisory lock held for its life, and stops
-with an error naming a feed another live process already polls, or saying a
-primary already runs. A name in `OPENCONDITIONS_INGEST_FEEDS` that matches no
-feed of the catalogue stops boot, as does a feeds process left with no feed to
-poll; one in `OPENCONDITIONS_INGEST_FEEDS_EXCLUDE` only warns, so the primary
-keeps serving when a release drops a feed it was told to leave.
+To split the work, set `OPENCONDITIONS_INGEST_FEEDS_EXCLUDE` on the primary and `OPENCONDITIONS_INGEST_FEEDS` on the feeds process to the same list. Each polled feed then belongs to one process. A name in the inclusion list that matches no feed stops startup, as does a feeds process left with nothing to poll. An unmatched exclusion only warns, so the primary keeps serving if a release drops an excluded feed.
+
+Each active process holds PostgreSQL session advisory locks for its polled feeds and the primary also holds the primary lock. By default a conflicting process exits before migrations or HTTP startup. See [Rolling deployments](#rolling-deployments) if your platform starts a replacement before it stops the current process.
 
 The feeds process needs the settings its polls read, set to the primary's
 values: in a standalone deployment `DATABASE_URL`, and in every deployment
@@ -290,6 +276,21 @@ ingest-heavy:
 ```
 
 and give the primary `OPENCONDITIONS_INGEST_FEEDS_EXCLUDE: nl-ndw-flow,nl-ndw-charging`.
+
+## Rolling deployments
+
+By default, stop the old process, wait for it to exit and start its replacement. This briefly interrupts service and works with all supported upgrades. Use this order for the first deployment, to enable or disable handover, and whenever the schema, catalogue, feed assignments or stored data formats change. Stop all ingest processes before a [database upgrade](../../docs/database-migrations.md). Leave `OPENCONDITIONS_INGEST_HANDOVER_MS` unset or set it to `0` so ingest runs migrations and refreshes grants.
+
+OpenMapX sets the timeout to `0` for both managed ingest services. Their shared database role has a [20-connection limit](../../docs/database-migrations.md#connection-budget).
+
+For a standalone platform that waits for a new listener or a successful HTTP check before stopping the old process, enable handover for compatible restarts and releases.
+
+1. With the database already migrated, stop the current process and start it with `OPENCONDITIONS_INGEST_HANDOVER_MS=120000`. This example allows two minutes from listening for the previous process to release its locks. Choose a value longer than the platform's health checks, traffic switch and shutdown grace period combined. Use a direct PostgreSQL connection or session pooling. Transaction pooling loses session locks. Allow connection capacity for both processes during the overlap.
+2. Keep one replica per assignment and replace one process at a time. Give the replacement the same setting, database, instance ID, secrets key, credentials, role, catalogue and feed selection. Both processes must support handover. Rolling startup checks the installed migration version and skips migrations. A different catalogue or assignment cannot take over an overlapping claim.
+3. Check the replacement's listening port or use `GET /status` and accept HTTP 200. While the old process owns the work, the new one reports `"work": "standby"`. A standby primary can serve API requests, including on-demand reads. A standby feeds worker serves only its health check. Waiting for `active` here would block the rollout.
+4. Switch traffic and send the old process `SIGTERM`. It stops timers and drains work before releasing the claims. The replacement takes the claims, closes abandoned polls and starts its jobs. Confirm `"work": "active"` on the replacement and check that poll times advance on the primary's `GET /feeds/status`. Polling can pause during the handover.
+
+If the replacement fails before you stop the old process, keep traffic on the old one and stop the replacement before retrying. Only one replacement can wait for an assignment. A timeout ends the waiting process without taking the old process's locks. If the old process has already stopped, restart one compatible instance and check its status and poll times. Ingest exits if it loses the claims connection. Configure the platform to restart it. For an incompatible upgrade, disable start-first deployment or scale down to zero before starting the new version.
 
 ## Feed sources — layered delivery
 
