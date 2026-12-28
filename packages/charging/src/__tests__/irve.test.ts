@@ -256,6 +256,48 @@ describe("irve", () => {
     expect(site(out, "FRBFCPVDIUF")?.["details"]).toMatchObject({ parkingType: "on_street" });
   });
 
+  test("IRVE: the postcode and commune are read from the end of the address", () => {
+    const [header, , , acelec] = fixture("irve-static.csv").toString("utf8").split("\n");
+    const addressOf = (written: string, insee = "") => {
+      const row = acelec!.replace(
+        '"3 avenue irene joliot curie, 77700 Bailly-romainvilliers",77018,',
+        `"${written}",${insee},`,
+      );
+      expect(row).toContain(`"${written}",${insee},`);
+      const out = parse({ main: [Buffer.from([header, row].join("\n"))] });
+      const location = site(out, "FR073P777022")?.["location"] as { address: object };
+      return location.address;
+    };
+    const read = (text: string, parts: object) => ({ text, country: "FR", ...parts });
+
+    const schema = "3 avenue irene joliot curie, 77700 Bailly-romainvilliers";
+    expect(addressOf(schema, "77018")).toEqual(
+      read(schema, { postalCode: "77700", city: "Bailly-romainvilliers" }),
+    );
+    const france = "287 Avenue Bel Air 06270 Villeneuve-Loubet, France";
+    expect(addressOf(france)).toEqual(
+      read(france, { postalCode: "06270", city: "Villeneuve-Loubet" }),
+    );
+    const swapped = "276 Rue Centrale, Mesquer 44420 France";
+    expect(addressOf(swapped)).toEqual(read(swapped, { postalCode: "44420", city: "Mesquer" }));
+    const corsica = "1 Cours Napoléon 20000 Ajaccio";
+    expect(addressOf(corsica, "2A004")).toEqual(
+      read(corsica, { postalCode: "20000", city: "Ajaccio" }),
+    );
+    // The INSEE code in the postcode's place is no postcode.
+    const code = "16 Rue Jean Jacques Collenot 21603 SEMUR-EN-AUXOIS";
+    expect(addressOf(code, "21603")).toEqual(read(code, { city: "SEMUR-EN-AUXOIS" }));
+    // Another département than the row's commune, no commune, a house number, no code.
+    for (const [text, insee] of [
+      ["28 Rue des Mourettes, 26000 Valence", "83119"],
+      ["12 Rue Denis Papin 37300", ""],
+      ["10350 Route de Lyon", ""],
+      ["250, Rte de Rives", ""],
+    ] as const) {
+      expect(addressOf(text, insee)).toEqual(read(text, {}));
+    }
+  });
+
   test("IRVE: the captured files leave nothing unread", () => {
     both();
     expect(drainSkipped(FEED_ID)).toEqual({});
