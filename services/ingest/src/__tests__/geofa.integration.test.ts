@@ -255,3 +255,55 @@ test("partial EVSE ownership reconciles retained raw claims atomically until exp
     await app.close();
   }
 });
+
+test("a retained EVSE conflict sets aside only the claiming facility", async () => {
+  await db.sql`truncate conditions.feature cascade`;
+  // The earlier tests' fetch failures carry the real clock, ahead of this one.
+  await db.sql`delete from conditions.source_status where source=${base.id}`;
+  minute = 20_000;
+  const src = { ...base, disabled: undefined };
+  await syncSources(db.sql, [src]);
+  const moved = { ...row("new"), properties: { ...row("new").properties } };
+  moved.properties.internationalt_id = "DK SPA Eold";
+  const ids = async () =>
+    (
+      await db.sql<{ id: string }[]>`
+        select id from conditions.feature
+         where source_id=${base.id} and tombstoned_at is null
+           and (record->'freshness'->>'expiresAt')::timestamptz > ${now()}::timestamptz
+         order by id`
+    ).map((r) => r.id.split(":").at(-1));
+  const status = async () =>
+    (
+      await db.sql`select last_outcome, last_rejected, last_error, consecutive_failures,
+        last_success_at from conditions.source_status where source=${base.id}`
+    )[0]!;
+
+  expect((await runNonWithdrawing(src, [row("old"), row("other")])).outcome).toBe("changed");
+  minute += 1440;
+  const polledAt = now();
+  expect(await runNonWithdrawing(src, [moved, row("new2"), row("other")])).toMatchObject({
+    outcome: "changed",
+    inserted: 1,
+    rejected: 1,
+  });
+  expect(await ids()).toEqual(["new2", "old", "other"]);
+  const conflicted = await status();
+  expect(conflicted).toMatchObject({
+    last_outcome: "changed",
+    last_rejected: 1,
+    consecutive_failures: 0,
+    last_success_at: new Date(polledAt),
+  });
+  expect(conflicted["last_error"]).toContain(
+    "oc:feature:dk-geofa-charging:new claims EVSE DKSPAEOLD of retained oc:feature:dk-geofa-charging:old",
+  );
+
+  // The previous owner has expired: the moved EVSE's facility is published.
+  minute += 1440;
+  expect((await runNonWithdrawing(src, [moved, row("new2"), row("other")])).outcome).toBe(
+    "changed",
+  );
+  expect(await ids()).toEqual(["new", "new2", "other"]);
+  expect(await status()).toMatchObject({ last_rejected: 0, last_error: null });
+});
