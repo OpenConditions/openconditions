@@ -1,14 +1,14 @@
 name: Bug report
-description: Report observed behavior that differs from what you expected.
+description: Report something that does not work as expected.
 type: Bug
 labels: [needs-triage]
 body:
   - type: markdown
     attributes:
       value: |
-        Report what you observed, even if it is intermittent or you cannot identify the cause. Link related reports when useful.
+        Describe one problem per report and link any [related issues](https://github.com/OpenConditions/openconditions/issues?q=is%3Aissue). Intermittent reports are welcome. You do not need to know the cause. For usage help, try [Discussions](https://github.com/OpenConditions/openconditions/discussions).
 
-        Report vulnerabilities privately through [SECURITY.md](https://github.com/openconditions/openconditions/blob/main/SECURITY.md). Omit secrets and personal data from public reports.
+        Report suspected vulnerabilities privately through [SECURITY.md](https://github.com/OpenConditions/openconditions/blob/main/SECURITY.md). Leave out credentials, private URLs and personal data.
   - type: textarea
     id: observed
     attributes:
@@ -44,7 +44,7 @@ body:
     id: artifact
     attributes:
       label: Running artifact or source version
-      description: Image repository and digest, package version, release asset or deployment identifier. For a source checkout, give its commit. Unknown is acceptable; your local git HEAD may differ from the installed artifact.
+      description: Image repository and digest, package version, release asset or deployment identifier. For a source checkout, give its commit. Enter Unknown if unavailable. Your checkout may differ from the installed version.
   - type: textarea
     id: context
     attributes:

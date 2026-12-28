@@ -1,58 +1,11 @@
-# Getting help
+# Get help
 
-Thanks for using OpenConditions! This page explains where to go for what.
-OpenConditions is maintained by volunteers — please pick the right channel so
-questions reach the right place and nothing gets lost.
+Start with the [quick start](README.md#quick-start), the [service guides](services/) or [Using OpenConditions with OpenMapX](README.md#using-openconditions-with-openmapx). For a specific source or data format, see the [feed catalogue](feeds/README.md) and [packages](packages/).
 
-## Documentation first
+Ask setup and usage questions in [GitHub Discussions](https://github.com/OpenConditions/openconditions/discussions). Search [existing issues](https://github.com/OpenConditions/openconditions/issues) before [reporting a bug or requesting a feature, feed or task](https://github.com/OpenConditions/openconditions/issues/new/choose).
 
-Most answers live in the repository:
+For a bug, describe what you tried, what happened and what you expected. Include the service, feed ID and running version if known. Intermittent reports are welcome. For a new feed, share any public source pages, access instructions or reuse terms you have. Remove credentials, private URLs and personal data from logs and screenshots.
 
-- **[README](README.md)** — what OpenConditions is, the architecture, and how to
-  run it.
-- **[Services](services/)** — the [`ingest`](services/ingest) service (feeds →
-  PostGIS + public emitter feeds) and the [`openlr-resolver`](services/openlr-resolver).
-- **[Packages](packages/)** — the reusable `@openconditions/*` libraries (the
-  canonical model, parsers, and emitters).
-- **Using OpenConditions with OpenMapX** — install it as an extension via the ingest
-  service's [`service.json`](services/ingest/service.json) manifest; OpenMapX reads it
-  through its built-in OpenConditions integration. See OpenMapX's _Building an
-  external extension_ guide for the end-to-end install flow.
+**Report suspected vulnerabilities privately** using [the security policy](SECURITY.md).
 
-## Questions, ideas, and discussion
-
-For usage questions ("how do I…?"), configuration help, new-feed ideas, and
-general discussion, use
-**[GitHub Discussions](https://github.com/openconditions/openconditions/discussions)**.
-
-Please don't open an issue for a question — issues are reserved for confirmed
-bugs and actionable feature requests.
-
-## Bug reports and feature requests
-
-Use the **[issue tracker](https://github.com/openconditions/openconditions/issues/new/choose)**
-and pick the appropriate template:
-
-- **Bug report** — include reproduction steps and your environment (which feeds
-  are configured, the affected service, and the version / commit SHA).
-- **Feature request** — describe the use case. A new feed source? Link the open
-  data portal and its license.
-
-Before filing, please search existing issues and discussions to avoid duplicates.
-
-## Security issues
-
-**Do not** report security vulnerabilities in public issues or discussions. See
-**[SECURITY.md](SECURITY.md)** for the private disclosure process.
-
-## Contributing
-
-Want to fix or build something yourself? See **[CONTRIBUTING.md](CONTRIBUTING.md)**
-for development setup, the quality bar, and the pull-request workflow.
-
-## Scope of support
-
-OpenConditions is provided under open-source licenses with **no warranty or
-guaranteed support** (see [LICENSING.md](LICENSING.md)). Community help is
-best-effort. If you need commercial support or a license for proprietary use,
-contact the maintainer.
+Community help is best-effort. The [open-source licenses](LICENSING.md) provide no warranty or guaranteed support. Contact the maintainer for commercial support or proprietary licensing. To propose a change yourself, see [Contributing](CONTRIBUTING.md).

@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, test } from "vitest";
+import { parse } from "yaml";
 
 const moduleUrl = new URL("../issue-triage.mjs", import.meta.url).href;
 const at = "2026-10-27T05:00:00Z";
@@ -23,18 +24,12 @@ function trustedEnvironment() {
     GITHUB_TOKEN: "fixture-token",
   };
 }
-const names = [
-  "needs-triage",
-  "needs-info",
-  "blocked",
-  "dependencies",
-  "documentation",
-  "feed",
-  "ci",
-  "docker",
-  "good first issue",
-  "help wanted",
-];
+const github = new URL("../../.github/", import.meta.url);
+const definitions: { name: string; color: string; description: string }[] = JSON.parse(
+  await readFile(new URL("labels.json", github), "utf8"),
+);
+const names = definitions.map(({ name }) => name);
+const workflowLabels = ["needs-triage", "needs-info", "blocked"];
 const label = (name: string) => ({ id: names.indexOf(name) + 100, name });
 const baseIssue = () => ({
   id: 800,
@@ -227,6 +222,34 @@ globalThis.fetch = (url, options) => {
 }
 const writes = (f: Fixture) => f.requests.filter((x) => x.method !== "GET");
 
+test("label definitions match lifecycle targets and cover issue forms and PR labels", async () => {
+  expect(new Set(names).size).toBe(names.length);
+  for (const { color, description } of definitions) {
+    expect(color).toMatch(/^[a-f0-9]{6}$/);
+    expect(description.trim()).not.toBe("");
+  }
+
+  const f = fixture();
+  f.labels = [];
+  const out = await run(f, "drift", true);
+  expect(out.code).toBe(0);
+  expect(out.result.missingTargets.sort()).toEqual(names.toSorted());
+
+  const load = async (path: string) => parse(await readFile(new URL(path, github), "utf8"));
+  for (const file of await readdir(new URL("ISSUE_TEMPLATE/", github))) {
+    if (!/\.ya?ml$/.test(file) || file === "config.yml") continue;
+    const form = await load(`ISSUE_TEMPLATE/${file}`);
+    expect(["Bug", "Feature", "Task"]).toContain(form.type);
+    for (const name of form.labels) expect(names).toContain(name);
+  }
+  for (const update of (await load("dependabot.yml")).updates) {
+    for (const name of update.labels) expect(names).toContain(name);
+  }
+  const atlas = await load("workflows/atlas-refresh.yml");
+  const pr = atlas.jobs.refresh.steps.find((step: { id?: string }) => step.id === "cpr");
+  expect(names).toContain(pr.with.labels);
+});
+
 test.each(["opened", "reopened"])(
   "%s adds only triage and duplicate delivery is idempotent",
   async (action) => {
@@ -241,7 +264,7 @@ test.each(["opened", "reopened"])(
 );
 test("closed removes three owned labels and preserves unrelated labels and issue state", async () => {
   const f = fixture("closed");
-  f.issue.labels.push(...names.slice(0, 3).map(label));
+  f.issue.labels.push(...workflowLabels.map(label));
   f.events.unshift({
     id: 10,
     event: "labeled",
@@ -335,7 +358,7 @@ test.each(["before", "after"])(
 );
 test("reopen between closed-label deletions prevents subsequent deletion", async () => {
   const f = fixture("closed");
-  f.issue.labels.push(...names.slice(0, 3).map(label));
+  f.issue.labels.push(...workflowLabels.map(label));
   let changed = false;
   f.hook = (r) => {
     if (writes(f).length === 1 && !changed && r.method === "GET") {
