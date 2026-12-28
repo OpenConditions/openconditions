@@ -105,9 +105,46 @@ The published host ports bind to loopback by default. Ingest uses 4100, contribu
 
 `docker compose down` keeps named volumes. **`docker compose down --volumes` deletes them, including the bundled database.**
 
+## Backing up and restoring bundled PostGIS
+
+Follow the [backup and recovery guide](../../docs/backup-restore-upgrade.md) for the full inventory, including the secrets key, volumes and erasures. The bundled database has no host port. Use the client tools in the running `postgis` container for the database steps. These examples use its local socket as `openconditions_ingest`. If you require password authentication on that socket, provide a protected `PGPASSFILE` inside the container.
+
+Save the guide’s `backup.sql` and `counts.sql` in a new private directory named `backup` under the Compose directory. From the Compose directory, run the following in a shell that stops on errors.
+
+```bash
+set -e
+umask 077
+ingest_db() {
+  docker compose exec -T --user postgres -e PGUSER=openconditions_ingest -e PGDATABASE=openconditions postgis "$@"
+}
+work=$(ingest_db mktemp -d)
+ingest_db sh -c 'cat > "$1/backup.sql"' sh "$work" < backup/backup.sql
+ingest_db sh -c 'cat > "$1/counts.sql"' sh "$work" < backup/counts.sql
+ingest_db sh -c 'cd "$1" && psql -XqAt -f backup.sql' sh "$work" > backup/openconditions.counts
+ingest_db cat "$work/openconditions.dump" > backup/openconditions.dump
+ingest_db rm "$work/backup.sql" "$work/counts.sql" "$work/openconditions.dump"
+ingest_db rmdir "$work"
+```
+
+Check the counts and record the PostGIS schema as described in the guide. Move the backup off the host. If a command failed, discard partial files and check for a leftover temporary directory in the container.
+
+For a logical restore, use an isolated Compose project with a new database volume. Keep the original project intact. Bring over the `backup` directory and configure the original instance id, secrets key and all database roles the dump needs. Start only the database with `docker compose up --detach --wait postgis`. Follow the guide’s [database preparation steps](../../docs/backup-restore-upgrade.md#1-prepare-an-empty-database), using `docker compose run --rm --no-deps bootstrap` for the service roles. Leave ingest stopped.
+
+Define `ingest_db` as above in the new project’s shell. Check the target with `docker compose ps` and `ingest_db psql -X -c '\conninfo'`. Confirm that `conditions` is empty before restoring.
+
+```bash
+set -e
+umask 077
+ingest_db pg_restore --dbname=openconditions --schema=conditions --exit-on-error --single-transaction < backup/openconditions.dump
+ingest_db psql -XqAt -v ON_ERROR_STOP=1 < backup/counts.sql > backup/restored.counts
+diff backup/openconditions.counts backup/restored.counts
+```
+
+If the counts differ, stop and investigate. Continue with [reconciliation while stopped](../../docs/backup-restore-upgrade.md#3-reconcile-the-restored-data-while-stopped) before starting any service or exposing the restored data.
+
 ## Updates
 
-Back up the database, retain the separate key copy and read the release notes. A new PostgreSQL major version needs a dump and restore. For a compatible update, run `docker compose down` with the old files and profiles. Replace both YAML files from the same release, review the new example settings, then run `docker compose up --detach --wait`. This stops all writers before migrations. See [rolling deployments](../../services/ingest/README.md#rolling-deployments) for the narrower conditions where handover is safe.
+[Back up the database](#backing-up-and-restoring-bundled-postgis), retain the separate key copy and read the release notes. A new PostgreSQL major version needs a dump and restore. For a compatible update, run `docker compose down` with the old files and profiles. Replace both YAML files from the same release, review the new example settings, then run `docker compose up --detach --wait`. This stops all writers before migrations. See [rolling deployments](../../services/ingest/README.md#rolling-deployments) for the narrower conditions where handover is safe.
 
 ## Coolify
 
