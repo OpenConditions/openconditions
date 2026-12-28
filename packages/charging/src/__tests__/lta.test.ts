@@ -147,6 +147,69 @@ describe("lta", () => {
     ]);
   });
 
+  const ORDERS = [
+    ["as listed", <T>(list: T[]) => list],
+    ["reversed", <T>(list: T[]) => [...list].reverse()],
+  ] as const;
+
+  /** The guide's file with its first location listed again, under the same stated id. */
+  const statedTwice = (change: (again: Record<string, unknown>) => void) => {
+    const [first, ...others] = (
+      JSON.parse(fixture("lta-batch.json").toString("utf8")) as { value: Record<string, unknown>[] }
+    ).value;
+    const again = structuredClone(first!);
+    change(again);
+    return [first!, again, ...others];
+  };
+  const point = (location: Record<string, unknown>) =>
+    (
+      location["chargingPoints"] as {
+        evIds: { status: string }[];
+        plugTypes: { price: unknown; chargingSpeed: unknown }[];
+      }[]
+    )[0]!;
+
+  test.each(ORDERS)("LTA: a stated id listed twice alike is one location, %s", (_, order) => {
+    const out = parse(Buffer.from(JSON.stringify(order(statedTwice(() => {})))));
+    const once = parse();
+    expect(site(out, "123456123456")).toEqual(site(once, "123456123456"));
+    expect(out.offers).toHaveLength(once.offers.length);
+    expect(states(out).sort()).toEqual(states(once).sort());
+    expect(drainSkipped("sg-lta-charging")).toEqual({});
+  });
+
+  test.each(ORDERS)("LTA: a stated id listed twice gives no disputed status, %s", (_, order) => {
+    const rows = statedTwice((again) => {
+      point(again).evIds[0]!.status = "0";
+    });
+    const out = parse(Buffer.from(JSON.stringify(order(rows))));
+    expect(states(out).map(([key]) => key)).not.toContain("R123456A-001");
+    // What the two agree on stays, and so does the other location.
+    expect(site(out, "123456123456")).toEqual(site(parse(), "123456123456"));
+    expect(offer(out, "123456123456", "kWh-0.7")).toBeDefined();
+    expect(out.observations).toHaveLength(3);
+    expect(drainSkipped("sg-lta-charging")).toEqual({ malformed: 1 });
+  });
+
+  test("LTA: a location listed twice reads alike in either order", () => {
+    const rows = statedTwice((again) => {
+      Object.assign(again, { name: "Another name", address: "9 Road B Singapore 123456" });
+      Object.assign(point(again), { position: "L9", operator: "EVCO Z" });
+      Object.assign(point(again).plugTypes[0]!, { price: "0.9", chargingSpeed: "99" });
+    });
+    const [listed, reversed] = ORDERS.map(([, order]) =>
+      parse(Buffer.from(JSON.stringify(order(rows)))),
+    );
+    const byId = (list: Record<string, unknown>[]) =>
+      [...list].sort((a, b) => String(a["id"]).localeCompare(String(b["id"])));
+    expect(byId(reversed!.features)).toEqual(byId(listed!.features));
+    expect(byId(reversed!.offers)).toEqual(byId(listed!.offers));
+    expect(states(reversed!).sort()).toEqual(states(listed!).sort());
+    const plug = components(site(listed!, "123456123456")).find((c) => c.kind === "connector");
+    expect(plug!.details).not.toHaveProperty("maxPowerKw");
+    expect(plug!.details).not.toHaveProperty("tariffRefs");
+  });
+
   describe("the live file", () => {
     type Doc = { LastUpdatedTime?: string; evLocationsData: Record<string, unknown>[] };
     const live = () => JSON.parse(fixture("lta-batch-live.json").toString("utf8")) as Doc;
@@ -205,11 +268,6 @@ describe("lta", () => {
       expect(read({ value: live() })).toEqual(read(live()));
     });
 
-    const ORDERS = [
-      ["as listed", <T>(list: T[]) => list],
-      ["reversed", <T>(list: T[]) => [...list].reverse()],
-    ] as const;
-
     /** The file's two locations under the first one's longitude and postal code. */
     const sharingAnId = (latitude?: unknown) => {
       const [first, second] = live().evLocationsData as [
@@ -266,7 +324,7 @@ describe("lta", () => {
     });
 
     test.each(ORDERS)(
-      "LTA: chargers that disagree on a point give no status, and no price without a plug, %s",
+      "LTA: chargers that disagree on a point give neither its status nor its price, %s",
       (_, order) => {
         const { location, chargers } = listedTwice("0", "0.9");
         const out = read({
@@ -276,7 +334,8 @@ describe("lta", () => {
         expect(out.observations).toEqual([]);
         const plugs = components(site(out, "123456123456")).filter((c) => c.kind === "connector");
         expect(plugs).toHaveLength(1);
-        expect(plugs[0]!.details["tariffRefs"]).toEqual(out.offers.map((o) => o["id"]));
+        expect(plugs[0]!.details).not.toHaveProperty("tariffRefs");
+        expect(out.offers).toEqual([]);
         expect(drainSkipped("sg-lta-charging")).toEqual({ malformed: 1 });
       },
     );

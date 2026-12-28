@@ -122,15 +122,13 @@ function derivedId(lon: number, postalCode: string | undefined): string | undefi
 /** One record of a station, placed and identified. */
 interface Part {
   id: string;
-  /** Whether the record writes its id, rather than having it made from its position. */
-  stated: boolean;
   point: [number, number];
   postalCode?: string;
   record: Raw;
   updatedAt?: string;
 }
 
-/** One station: its first record, with the chargers of every part. */
+/** One station: the first of its records in a fixed order, with the chargers of every part. */
 interface Station extends Part {
   chargers: Raw[];
 }
@@ -139,12 +137,23 @@ interface Station extends Part {
 const oneSite = (parts: readonly Part[]) =>
   parts.every((a) => parts.every((b) => haversineMetres(a.point, b.point) <= SAME_SITE_METRES));
 
+/** Rows in the order of the texts `fieldsOf` reads from them, whatever order the file has. */
+function inOrder<T>(rows: readonly T[], fieldsOf: (row: T) => readonly unknown[]): T[] {
+  const keyed = rows.map((row) => ({
+    row,
+    key: fieldsOf(row)
+      .map((value) => text(value) ?? "")
+      .join("\n"),
+  }));
+  return keyed.sort((a, b) => compareIds(a.key, b.key)).map(({ row }) => row);
+}
+
 /**
  * The placed stations of the batch files; what cannot be kept is counted.
- * Records that share a derived id are one location listed in parts when they
- * stand at one place. The id leaves the latitude out, so records elsewhere
- * can share it too: one of their positions is then wrong, and since nothing
- * tells which, none is kept.
+ * Records that share an id, stated or derived, are one location listed in
+ * parts when they stand at one place. Records apart are not: a position is
+ * then wrong, and since nothing tells which, none is kept. The order of the
+ * records and of their chargers changes nothing.
  */
 function stationsOf(feed: ChargingCatalogFeed, bodies: readonly Buffer[]): Station[] {
   const byId = new Map<string, Part[]>();
@@ -162,35 +171,51 @@ function stationsOf(feed: ChargingCatalogFeed, bodies: readonly Buffer[]): Stati
         continue;
       }
       const statedId = text(record["locationId"]);
-      const stated = statedId !== undefined;
       // The location id ends in the six-digit postal code.
       const postalCode = postalCodeOf(record) ?? statedId?.match(/(\d{6})$/)?.[1];
       const id = statedId ?? derivedId(point[0], postalCode);
-      const known = id === undefined ? undefined : byId.get(id);
-      if (id === undefined || (stated && known?.some((part) => part.stated))) {
+      if (id === undefined) {
         recordSkipped(feed.id, "malformed");
         continue;
       }
       const part: Part = {
         id,
-        stated,
         point,
         ...(postalCode === undefined ? {} : { postalCode }),
         record,
         ...(updatedAt === undefined ? {} : { updatedAt }),
       };
+      const known = byId.get(id);
       if (known === undefined) byId.set(id, [part]);
       else known.push(part);
     }
   }
-  return [...byId.values()].flatMap((parts) => {
+  return [...byId.values()].flatMap((listed) => {
+    const parts = inOrder(listed, ({ updatedAt, point, record }) => [
+      updatedAt,
+      ...point,
+      record["name"],
+      record["address"],
+    ]);
     const [first] = parts;
     if (first === undefined) return [];
     if (!oneSite(parts)) {
       recordSkipped(feed.id, "malformed", parts.length);
       return [];
     }
-    return [{ ...first, chargers: parts.flatMap((p) => listOf(p.record["chargingPoints"])) }];
+    const chargers = parts.flatMap((p) => listOf(p.record["chargingPoints"]));
+    // A status is left out, so that a change of status moves no charger.
+    const ordered = inOrder(chargers, (charger) => [
+      charger["operator"],
+      charger["position"],
+      charger["name"],
+      charger["operatingHours"] ?? charger["operationHours"],
+      pointsOf(charger, "")
+        .map(({ key }) => key)
+        .sort()
+        .join(),
+    ]);
+    return [{ ...first, chargers: ordered }];
   });
 }
 
@@ -265,6 +290,112 @@ function identified(plugs: readonly Raw[]): [id: string, plug: Raw][] {
   );
 }
 
+/** What one listing of a connector says of it. */
+interface PlugReading {
+  standard: string;
+  current?: "ac" | "dc";
+  maxPowerKw?: number;
+  /** The price as written, to compare also one that cannot be read. */
+  price?: string;
+  tariff?: OcpiTariff;
+}
+
+function readPlug(feed: ChargingCatalogFeed, plug: Raw): PlugReading {
+  const tariff = tariffOf(plug);
+  const written = [text(plug["price"]), text(plug["priceType"])];
+  const price =
+    tariff?.id ?? (written.some((t) => t !== undefined) ? written.join(" ") : undefined);
+  const current = currentOf(plug);
+  // The live file writes the kW as `powerRating`, the guide as `chargingSpeed`.
+  const kw = parsePowerKw(plug["chargingSpeed"]) ?? parsePowerKw(plug["powerRating"]);
+  const name = text(plug["plugType"]);
+  const standard = standardOf(name);
+  if (name !== undefined && standard === "UNKNOWN") recordSkipped(feed.id, "unknown_value");
+  return {
+    standard,
+    ...(current === undefined ? {} : { current }),
+    ...(kw === undefined ? {} : { maxPowerKw: kw }),
+    ...(price === undefined ? {} : { price }),
+    ...(tariff === undefined ? {} : { tariff }),
+  };
+}
+
+/** A charge point as all of a location's chargers list it. */
+interface ListedPoint {
+  key: string;
+  position?: string;
+  statuses: Set<EvseStatus>;
+  /** By connector id, what each listing says of it. */
+  plugs: Map<string, PlugReading[]>;
+}
+
+/** The charge points the chargers list, by component key, each with every listing of it. */
+function listedPoints(
+  feed: ChargingCatalogFeed,
+  stationId: string,
+  chargers: readonly Raw[],
+): Map<string, ListedPoint> {
+  const points = new Map<string, ListedPoint>();
+  for (const [c, charger] of chargers.entries()) {
+    // The guide's points share their charger's plugs: each is read once.
+    const readings = new Map<Raw, PlugReading>();
+    const position = text(charger["position"]);
+    for (const { key, rows, plugs } of pointsOf(charger, `${stationId}-${c + 1}`)) {
+      const point = points.get(evseKey(key)) ?? {
+        key,
+        ...(position === undefined ? {} : { position }),
+        statuses: new Set(),
+        plugs: new Map(),
+      };
+      points.set(evseKey(key), point);
+      for (const row of rows) {
+        const state =
+          typeof row["status"] === "string" ? row["status"].trim() : text(row["status"]);
+        if (state === undefined) continue;
+        const status = Object.hasOwn(STATES, state) ? STATES[state] : undefined;
+        if (status === undefined) recordSkipped(feed.id, "unknown_value");
+        else point.statuses.add(status);
+      }
+      for (const [id, plug] of identified(plugs)) {
+        const reading = readings.get(plug) ?? readPlug(feed, plug);
+        readings.set(plug, reading);
+        point.plugs.set(id, [...(point.plugs.get(id) ?? []), reading]);
+      }
+    }
+  }
+  return points;
+}
+
+/** The values the listings give, each once; several are a dispute. */
+const claims = <K extends keyof PlugReading>(readings: readonly PlugReading[], field: K) => [
+  ...new Set(readings.flatMap((reading) => reading[field] ?? [])),
+];
+
+/**
+ * A connector as its listings agree on it, without what they dispute. A
+ * listing that leaves a value out disputes nothing.
+ */
+function agreedConnector(id: string, readings: readonly PlugReading[]) {
+  const [currents, powers, prices] = [
+    claims(readings, "current"),
+    claims(readings, "maxPowerKw"),
+    claims(readings, "price"),
+  ];
+  const [current] = currents;
+  const [maxPowerKw] = powers;
+  const tariff =
+    prices.length === 1 ? readings.find((r) => r.tariff !== undefined)?.tariff : undefined;
+  const connector: ConnectorInput = {
+    id,
+    standard: readings[0]?.standard ?? "UNKNOWN",
+    ...(current === undefined || currents.length > 1 ? {} : { current }),
+    ...(maxPowerKw === undefined || powers.length > 1 ? {} : { maxPowerKw }),
+    ...(tariff === undefined ? {} : { tariffIds: [tariff.id] }),
+  };
+  const disputed = [currents, powers, prices].some((values) => values.length > 1);
+  return { connector, tariff, disputed };
+}
+
 /**
  * LTA DataMall's EV charging points batch, the file its `EVCBatch` link
  * names: a location per site (`locationId`, the longitude's decimals and the
@@ -276,12 +407,11 @@ function identified(plugs: readonly Raw[]): [id: string, plug: Raw][] {
  * are read as of the file's `LastUpdatedTime`, or of the fetch without one.
  * Prices include GST. The live file departs from the guide's record in its
  * names, and both are read. A location that has no id and no postal code to
- * make one from, or is listed again under its stated id, is malformed; one
- * without a position, or with one that places nothing, is counted as such. A
- * point listed again under another charger keeps the plugs and prices of the
- * first; one whose listings give different statuses has none, and is counted
- * as malformed. A plug type or a status the guide does not list is left
- * unread and counted.
+ * make one from is malformed; one without a position, or with one that places
+ * nothing, is counted as such. A location or a point listed again is one: what
+ * its listings disagree on (a status, a price, a power) is left out, whichever
+ * comes first, and the point counted as malformed. A plug type or a status the
+ * guide does not list is left unread and counted.
  */
 export function parseLta(
   feed: ChargingCatalogFeed,
@@ -294,51 +424,18 @@ export function parseLta(
     const live = statusIsLive(updatedAt, ctx.fetchedAt);
     const tariffs = new Map<string, OcpiTariff>();
     const evses: EvseInput[] = [];
-    /** Every status the file gives each charge point, by component key. */
-    const states = new Map<string, Set<EvseStatus>>();
-    const connectorOf = (plug: Raw): Omit<ConnectorInput, "id"> => {
-      const tariff = tariffOf(plug);
-      if (tariff !== undefined) tariffs.set(tariff.id, tariff);
-      const current = currentOf(plug);
-      // The live file writes the kW as `powerRating`, the guide as `chargingSpeed`.
-      const kw = parsePowerKw(plug["chargingSpeed"]) ?? parsePowerKw(plug["powerRating"]);
-      const name = text(plug["plugType"]);
-      const standard = standardOf(name);
-      if (name !== undefined && standard === "UNKNOWN") recordSkipped(feed.id, "unknown_value");
-      return {
-        standard,
-        ...(current === undefined ? {} : { current }),
-        ...(kw === undefined ? {} : { maxPowerKw: kw }),
-        ...(tariff === undefined ? {} : { tariffIds: [tariff.id] }),
-      };
-    };
-    for (const [c, charger] of chargers.entries()) {
-      // Read for a point that is kept, so a dropped one leaves no price.
-      const connectors = new Map<Raw, Omit<ConnectorInput, "id">>();
-      const position = text(charger["position"]);
-      for (const { key, rows, plugs } of pointsOf(charger, `${stationId}-${c + 1}`)) {
-        const known = states.get(evseKey(key));
-        const statuses = known ?? new Set<EvseStatus>();
-        for (const row of rows) {
-          const state =
-            typeof row["status"] === "string" ? row["status"].trim() : text(row["status"]);
-          if (state === undefined) continue;
-          const status = Object.hasOwn(STATES, state) ? STATES[state] : undefined;
-          if (status === undefined) recordSkipped(feed.id, "unknown_value");
-          else statuses.add(status);
-        }
-        if (known !== undefined) continue;
-        states.set(evseKey(key), statuses);
-        evses.push({
-          key,
-          ...(position === undefined ? {} : { physicalReference: position }),
-          connectors: identified(plugs).map(([id, plug]) => {
-            const connector = connectors.get(plug) ?? connectorOf(plug);
-            connectors.set(plug, connector);
-            return { id, ...connector };
-          }),
-        });
+    const points = listedPoints(feed, stationId, chargers);
+    for (const { key, position, statuses, plugs } of points.values()) {
+      const agreed = [...plugs].map(([id, readings]) => agreedConnector(id, readings));
+      for (const { tariff } of agreed) if (tariff !== undefined) tariffs.set(tariff.id, tariff);
+      if (statuses.size > 1 || agreed.some(({ disputed }) => disputed)) {
+        recordSkipped(feed.id, "malformed");
       }
+      evses.push({
+        key,
+        ...(position === undefined ? {} : { physicalReference: position }),
+        connectors: agreed.map(({ connector }) => connector),
+      });
     }
 
     const address = text(record["address"]);
@@ -371,12 +468,9 @@ export function parseLta(
       const offer = tariffDraft(feed, stationId, tariff, { fetchedAt: ctx.fetchedAt, point });
       if (offer !== undefined) out.offers.push(offer);
     }
-    for (const [key, [status, ...others]] of states) {
-      if (status === undefined || !live) continue;
-      if (others.length > 0) {
-        recordSkipped(feed.id, "malformed");
-        continue;
-      }
+    for (const [key, { statuses }] of points) {
+      const [status] = statuses;
+      if (status === undefined || statuses.size > 1 || !live) continue;
       out.observations.push(
         evseStatusDraft(
           feed,
