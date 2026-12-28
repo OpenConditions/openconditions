@@ -289,6 +289,12 @@ describe("service manifests on OpenMapX's config model", () => {
     },
   );
 
+  const STANDALONE_BOOTSTRAP_CONNECTIONS = [
+    "OPENCONDITIONS_ADMIN_DATABASE_URL",
+    "OPENCONDITIONS_CONTRIBUTIONS_DATABASE_URL",
+    "OPENCONDITIONS_FEDERATION_DATABASE_URL",
+  ];
+
   /**
    * What a shared package reads on a path the service never takes. The
    * contributions API fetches nothing through the egress guard or the
@@ -370,6 +376,8 @@ describe("service manifests on OpenMapX's config model", () => {
       // marker itself, so elsewhere they stay unset.
       read.delete("OPENMAPX_OSM_QUERY_ENGINE");
       if (dir !== "ingest") for (const name of ["OVERPASS_URL", "OVERPASS_URLS"]) read.delete(name);
+      // The bootstrap command's connections: OpenMapX prepares the database itself.
+      for (const name of STANDALONE_BOOTSTRAP_CONNECTIONS) read.delete(name);
       // Pool sizes for a standalone deployment's own role. Under OpenMapX the
       // roles have a fixed connection limit, so an operator
       // gets no setting that could push their pools past it.
@@ -717,6 +725,7 @@ describe("ingest and federation database connection budgets", () => {
     expect([...ingestDb.matchAll(/\bpostgres\(DATABASE_URL, poolOptions\.\w+\)/g)]).toHaveLength(4);
     const opsCliFiles = [
       "services/federation/src/ops/admin.ts",
+      "services/ingest/src/ops/bootstrap.ts",
       "services/ingest/src/ops/feed-auth.ts",
       "services/ingest/src/ops/raw.ts",
       "services/ingest/src/ops/road-conditions-readiness.ts",
@@ -732,6 +741,7 @@ describe("ingest and federation database connection budgets", () => {
       "services/federation/src/ops/admin.ts": 1,
       "services/federation/src/process-lock.ts": 1,
       "services/ingest/src/db.ts": 4,
+      "services/ingest/src/ops/bootstrap.ts": 1,
       "services/ingest/src/ops/feed-auth.ts": 1,
       "services/ingest/src/ops/raw.ts": 1,
       "services/ingest/src/ops/road-conditions-readiness.ts": 1,
