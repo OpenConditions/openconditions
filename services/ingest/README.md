@@ -117,7 +117,7 @@ still fit the limit. An operator who sets `NODE_OPTIONS` or
 together. A segment region (`SEGMENT_REGIONS`) adds its weekly rebuild to the
 service's heap: about 1.7 GB for Germany.
 
-The national charging registers are the largest polls: IRVE (a 158 MB CSV),
+The national charging registers are the largest polls: IRVE (a 133 MB CSV),
 BNetzA (55 MB), NDW's and OCPDB's OCPI dumps. Their drafts stay on the heap
 from parse until the write commits, so the scheduler parses and writes one
 poll whose payloads reach 16 MiB at a time; smaller polls never wait for it.

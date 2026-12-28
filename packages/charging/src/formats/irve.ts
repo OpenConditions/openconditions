@@ -65,6 +65,7 @@ const STATIC_COLUMNS = [
   "cable_t2_attache",
   "consolidated_longitude",
   "consolidated_latitude",
+  // Of data.gouv.fr's retired base only: the national access point's has neither.
   "consolidated_code_postal",
   "consolidated_commune",
 ] as const;

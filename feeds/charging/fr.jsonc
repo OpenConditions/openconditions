@@ -7,12 +7,15 @@
       "name": "Base nationale des IRVE",
       "tier": "aggregator",
       "format": "irve",
-      // data.gouv.fr's daily consolidation of the static schema (one row per
-      // charge point, about 158 MB), and the national access point's dynamic
-      // consolidation, generated on request, joined by charge-point id.
+      // The national access point's (transport.data.gouv.fr) two consolidations:
+      // the static one, deduplicated nightly (one row per charge point, about
+      // 133 MB; the stable link of its data.gouv.fr resource), and the dynamic
+      // one, generated on request, joined by charge-point id. The static one
+      // replaces data.gouv.fr's own base (dataset 5448d3e0c751df01f85d0572), which
+      // its publisher removes on 2026-12-31.
       "endpoints": {
         "main": {
-          "url": "https://www.data.gouv.fr/api/1/datasets/r/eb76d20a-8501-400e-b336-d85724de5435",
+          "url": "https://www.data.gouv.fr/api/1/datasets/r/4ca78c71-4ea4-475d-bd3a-d4aef88f7bf8",
           "cadenceSec": 86400,
         },
         "status": {
@@ -21,15 +24,15 @@
         },
       },
       "freshnessWindowSec": 3600,
-      "license": "LicenseRef-Licence-Ouverte-1.0",
-      "licenseUrl": "https://www.etalab.gouv.fr/wp-content/uploads/2014/05/Licence_Ouverte.pdf",
-      "attribution": "data.gouv.fr / transport.data.gouv.fr, Base nationale des IRVE, Licence Ouverte 2.0",
+      "license": "etalab-2.0",
+      "licenseUrl": "https://www.etalab.gouv.fr/licence-ouverte-open-licence",
+      "attribution": "transport.data.gouv.fr, Base nationale des IRVE, Licence Ouverte 2.0",
       "homepage": "https://transport.data.gouv.fr/datasets?type=charging-stations",
       "privacyUrl": "https://www.data.gouv.fr/pages/legal/cgu",
       "terms": {
-        "url": "https://www.data.gouv.fr/api/1/datasets/5448d3e0c751df01f85d0572/",
-        "reviewedAt": "2026-10-29",
-        "note": "Licence review 2026-10-29: Licence Ouverte v1.0 (static base); Licence Ouverte v2.0 (dynamic BETA base), not the formerly declared licence. \"\"license\": \"fr-lo\" (data.gouv.fr licence list: \"fr-lo | Licence Ouverte / Open Licence | https://www.etalab.gouv.fr/wp-content/uploads/2014/05/Licence_Ouverte.pdf\")\"",
+        "url": "https://www.data.gouv.fr/api/1/datasets/685965d0ab901919e14a4a1b/",
+        "reviewedAt": "2026-12-28",
+        "note": "Licence review 2026-12-28: Licence Ouverte v2.0 (Etalab), for the static and the dynamic consolidation, both resources of this dataset. \"license\": \"lov2\" (data.gouv.fr licence list: \"lov2 | Licence Ouverte / Open Licence version 2.0 | https://www.etalab.gouv.fr/licence-ouverte-open-licence\")",
       },
     },
   ],
