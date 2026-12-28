@@ -4,7 +4,7 @@ import { compareIds, detached, reserveKey } from "./records.js";
 import { connectorKey, evseKey } from "./site.js";
 
 /** Locations of one operator this close are one site. */
-const SAME_SITE_METRES = 15;
+export const SAME_SITE_METRES = 15;
 
 /** Degrees of latitude per metre, near enough for a grid of 15 m cells. */
 const LAT_PER_METRE = 1 / 111_195;

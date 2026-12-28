@@ -5,6 +5,7 @@ import type {
   FeedFormat,
   ParseContext,
   PayloadDigest,
+  ReceivedResponse,
 } from "@openconditions/ingest-framework";
 import {
   fetchEndpoint,
@@ -207,6 +208,19 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     }
   };
 
+  /** Records responses as this poll's, and archives them until the scheduler shuts down. */
+  const recordHeldOver = async (responses: readonly ReceivedResponse[]) => {
+    statusState.payloadHashes = [
+      ...(statusState.payloadHashes ?? []),
+      ...responses.map(({ payload }) => payload.sha256),
+    ];
+    if (!feedCapture) return;
+    for (const { payload, body } of responses) {
+      if (deps.signal?.aborted) return;
+      await feedCapture.archive.capture({ ...feedCapture.meta, url: payload.url }, body, payload);
+    }
+  };
+
   // The roles whose fetch failed: a role of changes failing past its
   // window has missed some, and its snapshot falls due again.
   const failed: string[] = [];
@@ -249,6 +263,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
             state: deps.fetchState,
             resolvers: domainOf(src).resolvers,
             ...(deps.signal ? { signal: deps.signal } : {}),
+            onHeldOver: recordHeldOver,
             env,
             ...(deps.grants ? { grants: deps.grants } : {}),
             at: polledAt,
