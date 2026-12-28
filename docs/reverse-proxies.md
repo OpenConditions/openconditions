@@ -13,7 +13,7 @@ If everyone behind a CDN shares one rate limit, the service may be counting requ
 
 Use comma-separated IPv4 or IPv6 addresses or subnets. Only `TRUST_PROXY_CIDRS` also accepts `loopback`, `linklocal` and `uniquelocal`. In the contributions and federation lists include every proxy, even the one connecting to the service.
 
-Both ingest roles validate `TRUST_PROXY_CHAIN_CIDRS` at startup, though only primary ingest serves the public API. This setting and `OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES` reject hostnames, hop counts and any combination of ranges that covers all IPv4 or all IPv6 addresses. That includes two complementary `/1` ranges and the IPv4-mapped IPv6 block `::ffff:0:0/96`. Federation still accepts universal ranges for compatibility. Avoid them because any sender could then choose its own address.
+Both ingest roles validate `TRUST_PROXY_CHAIN_CIDRS` at startup, though only primary ingest serves the public API. This setting and `OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES` reject hostnames, hop counts and any combination of ranges that covers all IPv4 or all IPv6 addresses. That includes two complementary `/1` ranges and the IPv4-mapped IPv6 block `::ffff:0:0/96`. A narrower range can still include real clients. For example, `2000::/3` covers much of the public IPv6 Internet. Trust only addresses from which your proxies connect. Federation still accepts universal ranges for compatibility. Avoid them because any sender could then choose its own address.
 
 A service reads the addresses from the nearest proxy outwards and stops at the first one it does not trust. That one is the client. Entries the client added itself come after it and are never read. A connection from an address that is not a trusted proxy counts as that address, whatever its header says.
 
@@ -30,6 +30,8 @@ OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES=172.18.0.2
 ```
 
 The contributions API uses the resolved client address for direct enrollments and `GET /contrib/reporter/me`. A relay such as OpenMapX’s API sends no user address. Enrollments bearing its [relay token](../services/contributions-api/README.md#behind-a-relay) share a separate allowance even behind a trusted proxy.
+
+Ingest and direct enrollment count individual IPv6 addresses. A client with a rotating address can therefore receive more than one allowance. If you need a per-network limit, enforce it at the proxy too. Reporter reads and anonymous federation reads already group IPv6 clients by /64.
 
 ## A CDN or another proxy in front
 
