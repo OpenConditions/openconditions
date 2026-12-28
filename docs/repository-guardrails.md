@@ -1,6 +1,6 @@
 # Repository guardrails
 
-Changes to the protected default branch `main` use a pull request. GitHub enforces zero required approving reviews, resolved review conversations, linear history, and protection against branch deletion and force pushes. Code-owner approval and approval of the last push are not mandatory. There is no merge queue or strict branch-freshness requirement. Review and checks should remain meaningful even though a human approval is optional.
+Changes to the protected default branch `main` use a pull request. GitHub enforces zero required approving reviews, resolved review conversations, linear history, and protection against branch deletion and force pushes. Code-owner approval and approval of the last push are not mandatory. The [merge queue](#qualify-the-merge-queue) tests changes against the latest base. PR branches do not have to be up to date before joining the queue. Review and checks should remain meaningful even though a human approval is optional.
 
 ## Required checks
 
@@ -29,9 +29,11 @@ Secret scanning, push protection and immutable releases are enabled. Stage the c
 
 ## Qualify the merge queue
 
-The workflows support `merge_group` on `main`. Leave the queue requirement off until these workflows are on the default branch and all eight checks pass on a real PR. Record the current rules first. During a supervised rollout, enable a squash queue with one PR per group, keep the existing checks and severity rule, and use an authorized low-risk change. Queueing can merge that PR automatically.
+The [queue rule](https://github.com/OpenConditions/openconditions/rules/30700826) requires squash merges to `main`. GitHub can build two candidates at a time and merges one PR at a time. A candidate includes the changes ahead of it in the queue. Adding a PR authorizes GitHub to merge it when the checks pass. A maintainer may need to enqueue a Dependabot PR because its built-in token cannot add entries itself.
 
-Verify all eight contexts and the native CodeQL rule on the combined commit. Check the dependency review range against the group base and head. Keep version PRs isolated so their exact tree can be validated. If a check is missing, remove the entry and revert only the queue requirement while repairing it. Confirm full main qualification separately after merge. A maintainer may need to enqueue a Dependabot PR because the built-in token cannot add entries itself.
+On a queued change, match all eight [required checks](#required-checks) and the native CodeQL rule to the `merge_group` commit. The title and signature jobs report the PR checks already required for admission. Dependency review compares the group's base and head. Keep version PRs isolated so their exact tree can be validated. After merge, confirm [full main qualification](../CONTRIBUTING.md#main-validation-and-required-checks) separately on the resulting commit.
+
+If a required check is missing, remove the affected entry and inspect the workflow trigger, job name and GitHub App. For a queue-wide failure, record the current rules and disable only the queue rule while repairing it. Keep the existing checks and severity rule in force. Before reactivation, verify that the workflows on `main` handle `merge_group` and that all eight checks pass on a real PR. Test the queue again with an authorized low-risk change.
 
 ## Contributor agreements
 
