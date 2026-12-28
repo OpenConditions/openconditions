@@ -34,16 +34,11 @@ In standalone deployments, prepare the database before the ingest service first 
 
 ## Preparing a standalone database
 
-The ingest image has a command that prepares an existing database, on your own server or a provider's. It needs PostgreSQL 16 or later and does only what an administrator must do before the first migration:
+Run the bootstrap command once against an existing PostgreSQL database before starting ingest. OpenMapX provisions its own database, so skip this step there. Use PostgreSQL 16 or later and PostGIS 3 or later. The command creates PostGIS in `public` if needed and otherwise uses its existing schema.
 
-- creates the PostGIS extension in `public` when the database does not have it yet, or uses it where it is;
-- creates a login role for each service you give it a connection for, with no other attribute;
-- lets the role connect and use the schema PostGIS is in, where `PUBLIC` may not, and sets its search path in this database;
-- creates the empty schema `conditions`, owned by `openconditions_ingest`, so that role needs no `CREATE` on the database.
+Bootstrap creates the login roles you specify and an empty `conditions` schema owned by `openconditions_ingest`. That role needs no database-wide `CREATE` privilege. Use a dedicated cluster or check its existing roles before you start. PostgreSQL roles and their passwords are shared across databases. Ingest grants access to the named consumer roles it finds at migration time, including any you left out of the bootstrap settings.
 
-Tables, functions and grants stay with the migrations. OpenMapX does all of this itself, so do not run the command there.
-
-Write each connection to a file of its own, readable by the image's user (uid 1001). Each service later reads the same file through its own `DATABASE_URL_FILE`. Percent-encode special characters in the passwords, which must be printable ASCII.
+Write each connection URL to its own file readable by the image user (uid 1001). Give each service only its own connection file. All URLs must name the same host, port and database, with an explicit username and password. Percent-encode special characters. Use printable ASCII for service passwords. Only `sslmode` and `application_name` are supported as query parameters. Use a direct connection that preserves the PostgreSQL session for the migration lock.
 
 | Setting (or `<NAME>_FILE`)                  | Connection                                                                     |
 | ------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -59,17 +54,15 @@ docker run --rm --network <database network> -v "$PWD/secrets:/run/secrets:ro" \
   ghcr.io/openconditions/ingest:<version> node dist/bootstrap.js
 ```
 
-In a checkout, the command is `pnpm --filter @openconditions/ingest bootstrap`. It makes its changes in one transaction, then logs in as each service and checks that it finds PostGIS. It exits with 0 only when the database is ready.
+In a checkout, run `pnpm --filter @openconditions/ingest bootstrap`. Bootstrap checks existing logins before making administrative changes in one transaction. If an existing service password differs, correct its URL. Only use `--reset-password <role>` when you intend to change the password everywhere that role is used. PostgreSQL receives a SCRAM verifier for new passwords. Protect the server logs as they can contain these verifiers.
 
-You can run it again at any time, for example to add the federation role to a running instance, which also gives that role its grants. What is already right stays as it is. When it finds something it did not expect, such as a `conditions` schema with another owner, a service role that is a superuser or a different search path, it says what to correct and changes nothing. It never drops anything, and it keeps the password of an existing role: when the URL holds another one, it says so, and `--reset-password <role>` replaces it.
+A successful exit means you can start ingest. Bootstrap checks logins again after committing, so a connection failure at this stage can leave the prepared roles and schema in place. Correct the reported problem and rerun the command. Do not remove the schema. An existing service role must already be able to connect for password verification.
 
-`--check` reports what is missing and changes nothing. It needs no administrator connection when the ingest role exists, which helps with a provider that creates extensions and roles through its own console.
+Start or restart ingest to apply pending migrations and refresh service grants, including when you add a consumer to a running instance. Then run the same command with `--check` and the service URL files. You can omit the administrator URL for this check. It changes no data and returns success only when the expected migration and the requested roles' grants are present. Start contributions and federation after it succeeds.
 
-The administrator needs to be a superuser only where the server requires one to create PostGIS. Otherwise `CREATEROLE` and ownership of the database are enough. When PostgreSQL refuses a step, the command names the right it needs.
+On a managed server, ask the provider to install PostGIS if the administrator cannot. The administrator needs `CREATEROLE`, permission to create the schema, and rights to manage any existing roles and grant access to the PostGIS schema. The command sets each new role's search path to `conditions` followed by the PostGIS schema. If an existing role has its own setting, use that explicit pair. A conflicting path or a schema owned by another role stops preparation.
 
-The command never prints a password. It sends PostgreSQL only the SCRAM-SHA-256 verifier of a new password, so the password does not reach the server's log either.
-
-To restore a dump of the `conditions` schema into a new database, prepare that database first. Then restore as a superuser with `pg_restore --exit-on-error --clean --if-exists`, which replaces the empty schema and keeps the owners and grants of the dump.
+For a logical restore, prepare a fresh database with the original PostGIS schema and all referenced roles. Before starting any service, restore the dump as `openconditions_ingest` with `pg_restore --dbname="$PGDATABASE" --schema=conditions --exit-on-error --single-transaction openconditions.dump`. Keep the instance isolated until you have repeated any erasures made after the backup.
 
 ## Connection budget
 

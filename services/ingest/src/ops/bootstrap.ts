@@ -1,4 +1,9 @@
-import { coreLog, grantConsumerRoles, strictCredential } from "@openconditions/core/server";
+import {
+  appliedSchemaVersion,
+  coreLog,
+  expectedSchemaVersion,
+  strictCredential,
+} from "@openconditions/core/server";
 import { type Env, requireCredential } from "@openconditions/ingest-framework";
 import postgres from "postgres";
 import {
@@ -13,6 +18,7 @@ import {
   type RoleState,
   scramVerifier,
 } from "./bootstrap-plan.js";
+import { CONTRIBUTIONS_GRANTS, FEDERATION_GRANTS, privileges } from "./consumer-grants.js";
 
 const USAGE = `usage: bootstrap [--reset-password <role>]...
        bootstrap --check`;
@@ -30,6 +36,7 @@ const ROLE_URLS = [
 interface ServiceLogin {
   role: string;
   url: string;
+  target: string;
   password: string;
 }
 
@@ -38,7 +45,9 @@ export interface BootstrapDeps {
   out: (line: string) => void;
 }
 
-/** Each of these connects for one short session of its own. */
+/** Only messages constructed here may be shown by the CLI. */
+class BootstrapError extends Error {}
+
 function connect(url: string): postgres.Sql {
   return postgres(url, { max: 1, onnotice: () => {}, connect_timeout: 30 });
 }
@@ -47,12 +56,28 @@ function connect(url: string): postgres.Sql {
 function parseUrl(url: string, variable: string) {
   try {
     const parsed = new URL(url);
+    // postgres.js accepts connection overrides in the query string. Validate
+    // both modes against the same single, explicit destination.
+    if (
+      !["postgres:", "postgresql:"].includes(parsed.protocol) ||
+      !parsed.hostname ||
+      !parsed.username ||
+      !parsed.password ||
+      !parsed.pathname.slice(1) ||
+      parsed.hash ||
+      parsed.hostname.includes(",") ||
+      [...parsed.searchParams.keys()].some((key) => !["sslmode", "application_name"].includes(key))
+    ) {
+      throw new Error();
+    }
     return {
+      target: JSON.stringify([parsed.hostname, parsed.port || "5432", parsed.pathname]),
+      database: decodeURIComponent(parsed.pathname.slice(1)),
       user: decodeURIComponent(parsed.username),
       password: decodeURIComponent(parsed.password),
     };
   } catch {
-    throw new Error(`${variable} is not a valid postgres:// URL`);
+    throw new BootstrapError(`${variable} is not a valid postgres:// URL`);
   }
 }
 
@@ -62,17 +87,17 @@ function serviceLogins(env: Env): ServiceLogin[] {
     const url =
       role === INGEST_ROLE ? requireCredential(env, variable) : strictCredential(env, variable);
     if (url === undefined) continue;
-    const { user, password } = parseUrl(url, variable);
-    if (user !== role) throw new Error(`${variable} must log in as ${role}`);
-    if (password === "") throw new Error(`${variable} holds no password`);
-    logins.push({ role, url, password });
+    const { user, password, target } = parseUrl(url, variable);
+    if (user !== role) throw new BootstrapError(`${variable} must log in as ${role}`);
+    if (password === "") throw new BootstrapError(`${variable} holds no password`);
+    logins.push({ role, url, password, target });
   }
   return logins;
 }
 
 /** Reads what the bootstrap decides on. Any login role may read all of it. */
-export async function readDatabaseState(
-  sql: postgres.Sql,
+async function readDatabaseState(
+  sql: postgres.Sql | postgres.TransactionSql,
   roles: readonly string[],
 ): Promise<DatabaseState> {
   const [base] = await sql<
@@ -84,7 +109,8 @@ export async function readDatabaseState(
       postgis_schema: string;
       schema_owner: string | null;
       foreign_relations: number;
-      journal: number | null;
+      can_set: boolean;
+      owns_membership: boolean;
       public_connects: boolean;
       public_uses_postgis: boolean | null;
       default_path: string | null;
@@ -104,8 +130,11 @@ export async function readDatabaseState(
       pg_get_userbyid(c.nspowner) AS schema_owner,
       (SELECT count(*)::int FROM pg_class r
         WHERE r.relnamespace = c.oid AND r.relowner <> c.nspowner) AS foreign_relations,
-      (SELECT r.oid::int8::float8 FROM pg_class r
-        WHERE r.relnamespace = c.oid AND r.relname = '__drizzle_migrations') AS journal,
+      EXISTS (SELECT FROM pg_roles WHERE rolname = ${INGEST_ROLE}
+        AND pg_has_role(current_user, oid, 'SET')) AS can_set,
+      EXISTS (SELECT FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid
+        WHERE r.rolname = ${INGEST_ROLE} AND m.member = current_user::regrole
+        AND m.grantor = m.member) AS owns_membership,
       has_database_privilege('public', current_database(), 'CONNECT') AS public_connects,
       (SELECT has_schema_privilege('public', n.oid, 'USAGE') FROM pg_namespace n
         WHERE n.nspname = target.postgis_schema) AS public_uses_postgis,
@@ -126,7 +155,6 @@ export async function readDatabaseState(
       search_path: string | null;
       can_connect: boolean;
       uses_postgis: boolean | null;
-      has_grants: boolean | null;
     }[]
   >`
     SELECT r.rolname AS name, r.rolcanlogin AS can_login,
@@ -144,10 +172,7 @@ export async function readDatabaseState(
         ORDER BY s.setdatabase = 0 LIMIT 1) AS search_path,
       has_database_privilege(r.oid, current_database(), 'CONNECT') AS can_connect,
       (SELECT has_schema_privilege(r.oid, n.oid, 'USAGE') FROM pg_namespace n
-        WHERE n.nspname = ${base.postgis_schema}) AS uses_postgis,
-      (SELECT has_schema_privilege(r.oid, j.relnamespace, 'USAGE')
-          AND has_table_privilege(r.oid, j.oid, 'SELECT')
-        FROM pg_class j WHERE j.oid = ${base.journal}::int8::oid) AS has_grants
+        WHERE n.nspname = ${base.postgis_schema}) AS uses_postgis
     FROM pg_roles r WHERE r.rolname = ANY(${[...roles]})`;
   const states = rows.map((row): [string, RoleState] => [
     row.name,
@@ -158,7 +183,6 @@ export async function readDatabaseState(
       inheritedSearchPath: defaultPath,
       canConnect: row.can_connect,
       usesPostgisSchema: row.uses_postgis === true,
-      hasServiceGrants: row.has_grants === true,
     },
   ]);
   return {
@@ -175,56 +199,117 @@ export async function readDatabaseState(
     roles: new Map(states),
     schemaOwner: base.schema_owner ?? undefined,
     foreignRelations: base.foreign_relations,
-    migrated: base.journal !== null,
+    canSetIngest: base.can_set,
+    ownsMembership: base.owns_membership,
   };
 }
 
-/** Applies every step in one transaction, so a refused one leaves nothing behind. */
-async function applySteps(sql: postgres.Sql, plan: Plan): Promise<void> {
+/** Check grants before commit as PostgreSQL can warn without granting a right. */
+async function applySteps(
+  sql: postgres.Sql,
+  plan: Plan,
+  requested: RequestedRole[],
+): Promise<void> {
   await sql.begin(async (tx) => {
     for (const step of plan.steps) {
       try {
         for (const statement of step.statements) await tx.unsafe(statement);
-      } catch (error) {
-        throw new Error(
-          `could not ${step.summary}: ${(error as Error).message} (this needs ${step.needs}); nothing was changed`,
+      } catch {
+        throw new BootstrapError(
+          `could not ${step.summary} (this needs ${step.needs}); nothing was changed`,
         );
       }
     }
+    const after = await readDatabaseState(
+      tx,
+      requested.map((role) => role.name),
+    );
+    const remaining = planBootstrap(
+      after,
+      requested.map((role) => ({ ...role, resetPassword: false })),
+    );
+    const problem = remaining.problems[0] ?? remaining.steps[0]?.summary;
+    if (problem) throw new BootstrapError(`incomplete setup: ${problem}; nothing was changed`);
   });
 }
 
-/** Logs in as each service will, and reports what would stop it. */
-async function checkLogins(
-  logins: readonly ServiceLogin[],
-  database: string,
-  run: { refreshGrants: boolean },
-): Promise<string[]> {
-  const problems: string[] = [];
-  for (const { role, url } of logins) {
-    const sql = connect(url);
-    try {
-      const [row] = await sql<{ database: string; finds_postgis: boolean }[]>`
-        SELECT current_database() AS database, to_regtype('geometry') IS NOT NULL AS finds_postgis`;
-      if (row?.database !== database) {
-        problems.push(`the URL of ${role} opens the database ${row?.database}, not ${database}`);
-      } else if (!row.finds_postgis) {
-        problems.push(`${role} does not find PostGIS through its search path`);
-      } else if (role === INGEST_ROLE && run.refreshGrants) {
-        await grantConsumerRoles(sql);
-      }
-    } catch (error) {
-      const { code, message } = error as { code?: string; message: string };
-      problems.push(
-        code === "28P01"
-          ? `the password in the URL of ${role} is not the role's: correct the URL, or run again with --reset-password ${role}`
-          : `${role} cannot log in: ${message}`,
-      );
-    } finally {
-      await sql.end();
+/** Check the actual session as well as the URL, including on a managed endpoint. */
+async function identity(sql: postgres.Sql, role: string, database: string) {
+  const [session] = await sql<{ id: string; matches: boolean }[]>`
+    SELECT oid::text || '/' || extract(epoch FROM pg_catalog.pg_postmaster_start_time())::text AS id,
+      datname = ${database} AND current_user = ${role} AND session_user = ${role} AS matches
+    FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()`;
+  if (!session?.matches)
+    throw new BootstrapError("the database or login differs from the configured URL");
+  return session.id;
+}
+
+async function verifyLogin(
+  login: ServiceLogin,
+  state: DatabaseState,
+  target: string,
+  prepared: boolean,
+) {
+  const { role, url } = login;
+  const sql = connect(url);
+  try {
+    if ((await identity(sql, role, state.database)) !== target)
+      return `${role} reaches a different server`;
+    if (!prepared && role === INGEST_ROLE && state.schemaOwner === INGEST_ROLE) {
+      await checkVersion(sql);
     }
+    if (prepared) {
+      const [row] = await sql<{ matches: boolean; first_schema: string }[]>`
+        SELECT pg_catalog.to_regtype('geometry') = pg_catalog.to_regtype(
+            pg_catalog.format('%I.geometry', ${state.postgisSchema}::text)) AS matches,
+          pg_catalog.current_schema() AS first_schema`;
+      if (!row?.matches || (role === INGEST_ROLE && row.first_schema !== "conditions")) {
+        return `${role} cannot resolve conditions and PostGIS in the expected search path`;
+      }
+    }
+  } catch (error) {
+    if (error instanceof BootstrapError) throw error;
+    if ((error as { code?: string }).code === "28P01") {
+      return `the password in the URL of ${role} is not the role's: correct the URL, or run again with --reset-password ${role}`;
+    }
+    return `${role} cannot log in to the configured database; check the role, endpoint and CONNECT privilege`;
+  } finally {
+    await sql.end();
   }
-  return problems;
+}
+
+async function checkVersion(sql: postgres.Sql) {
+  const current = await appliedSchemaVersion(sql);
+  const expected = expectedSchemaVersion();
+  if (current.state === "applied" && current.when > expected.when) {
+    throw new BootstrapError("this database needs a newer ingest image");
+  }
+  return { current, expected };
+}
+
+/** Only ingest applies migrations and grants. An empty journal can follow a failed first migration. */
+async function serviceReadiness(logins: ServiceLogin[]): Promise<string[]> {
+  const ingest = logins.find((login) => login.role === INGEST_ROLE);
+  if (!ingest) throw new BootstrapError("missing ingest connection");
+  const sql = connect(ingest.url);
+  try {
+    const { current, expected } = await checkVersion(sql);
+    if (current.state === "unreadable")
+      throw new BootstrapError("ingest cannot read the migration journal");
+    if (current.state !== "applied" || current.when < expected.when)
+      return [`migrations through ${expected.tag}`];
+    const problems: string[] = [];
+    for (const { role } of logins) {
+      if (role === INGEST_ROLE) continue;
+      const required = role === CONTRIBUTIONS_ROLE ? CONTRIBUTIONS_GRANTS : FEDERATION_GRANTS;
+      const held = new Set(await privileges(sql, role));
+      const missing = required.filter((grant) => !held.has(grant));
+      if (missing.length) problems.push(`${role} lacks ${missing.join(", ")}`);
+    }
+    return problems;
+  } finally {
+    await sql.end();
+  }
 }
 
 interface Options {
@@ -239,7 +324,7 @@ function parseArgs(args: readonly string[], logins: readonly ServiceLogin[]): Op
     const role = args[i + 1];
     if (args[i] !== "--reset-password" || role === undefined) return undefined;
     if (!logins.some((login) => login.role === role)) {
-      throw new Error(`--reset-password ${role}: no URL is set for that role`);
+      throw new BootstrapError("--reset-password needs a service role with a configured URL");
     }
     resetPasswords.push(role);
   }
@@ -257,6 +342,9 @@ export async function runBootstrap(
     out(USAGE);
     return 2;
   }
+  if (logins.some(({ password }) => /[^\x20-\x7e]/.test(password))) {
+    throw new BootstrapError("service passwords must be printable ASCII");
+  }
   const requested = logins.map(
     ({ role, password }): RequestedRole => ({
       name: role,
@@ -265,49 +353,75 @@ export async function runBootstrap(
     }),
   );
   const names = requested.map(({ name }) => name);
-  // The check reads public catalogs only, so the ingest role can run it too.
+  // The ingest role can read both the migration journal and the grant catalogs.
   const adminUrl = options.check
     ? (strictCredential(env, ADMIN_URL) ?? requireCredential(env, "DATABASE_URL"))
     : requireCredential(env, ADMIN_URL);
-  if (!options.check && names.includes(parseUrl(adminUrl, ADMIN_URL).user)) {
-    throw new Error(`${ADMIN_URL} must not log in as a service's own role`);
+  const connection = parseUrl(adminUrl, ADMIN_URL);
+  if (!options.check && ROLE_URLS.some(({ role }) => role === connection.user)) {
+    throw new BootstrapError(`${ADMIN_URL} must not log in as a service's own role`);
   }
-
+  if (logins.some((login) => login.target !== connection.target)) {
+    throw new BootstrapError("all URLs must use the same database, host and port");
+  }
   const admin = connect(adminUrl);
   try {
+    await admin`SET search_path TO pg_catalog`;
+    const target = await identity(admin, connection.user, connection.database);
     if (!options.check) {
-      // The lock runMigrations() holds, so neither runs while the other does.
       await admin`SELECT pg_advisory_lock(hashtext('openconditions'), hashtext('migrations'))`;
     }
     const state = await readDatabaseState(admin, names);
-    const plan = planBootstrap(state, requested);
     if (state.postgisVersion) {
-      out(`found: PostGIS ${state.postgisVersion} in schema ${state.postgisSchema}`);
+      out(`found PostGIS ${state.postgisVersion} in ${state.postgisSchema}`);
     }
+    const plan = planBootstrap(state, requested);
     for (const problem of plan.problems) out(`problem: ${problem}`);
-
     if (options.check) {
       for (const { summary } of plan.steps) out(`missing: ${summary}`);
-      if (plan.refreshGrants) out("missing: the service grants, given when ingest next starts");
-      const existing = logins.filter(({ role }) => state.roles.has(role));
-      const refused = await checkLogins(existing, state.database, { refreshGrants: false });
-      for (const problem of refused) out(`problem: ${problem}`);
-      const ready =
-        plan.problems.length + plan.steps.length + refused.length === 0 && !plan.refreshGrants;
-      out(ready ? `${state.database} is ready` : `${state.database} is not ready`);
-      return ready ? 0 : 1;
     }
-
-    if (plan.problems.length > 0) {
+    if (plan.problems.length || (options.check && plan.steps.length)) {
       out("nothing was changed");
       return 1;
     }
-    await applySteps(admin, plan);
-    for (const { summary } of plan.steps) out(`done: ${summary}`);
-    const refused = await checkLogins(logins, state.database, plan);
-    for (const problem of refused) out(`problem: ${problem}`);
-    if (refused.length > 0) return 1;
-    if (plan.refreshGrants) out("done: give the services their grants");
+
+    // Existing passwords must work before *any* DDL, except an explicit reset.
+    if (plan.steps.length) {
+      if (state.schemaOwner) {
+        const { current } = await checkVersion(admin);
+        if (current.state === "unreadable" && options.resetPasswords.includes(INGEST_ROLE)) {
+          throw new BootstrapError(
+            "verify the migration journal with an administrator before resetting the ingest login",
+          );
+        }
+      }
+      for (const login of logins) {
+        if (!state.roles.has(login.role) || options.resetPasswords.includes(login.role)) continue;
+        const reason = await verifyLogin(login, state, target, false);
+        if (reason) {
+          out(`problem: ${reason}; nothing was changed`);
+          return 1;
+        }
+      }
+      await applySteps(admin, plan, requested);
+      for (const { summary } of plan.steps) out(`done: ${summary}`);
+    }
+
+    for (const login of logins) {
+      const reason = await verifyLogin(login, state, target, true);
+      if (reason) {
+        out(`problem: ${reason}`);
+        return 1;
+      }
+    }
+    const pending = await serviceReadiness(logins);
+    if (pending.length) {
+      for (const reason of pending) out(`pending: ${reason}`);
+      out(
+        `${state.database} is prepared; start ingest to apply migrations and grants, then run --check`,
+      );
+      return options.check ? 1 : 0;
+    }
     out(`${state.database} is ready`);
     return 0;
   } finally {
@@ -325,7 +439,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     })
     .catch((error) => {
       // The message only: a driver error also carries its statement.
-      coreLog.error(error instanceof Error ? error.message : "bootstrap failed");
+      coreLog.error(
+        error instanceof BootstrapError
+          ? error.message
+          : "bootstrap failed; check the database URLs, credentials and administrator permissions",
+      );
       process.exitCode = 1;
     });
 }

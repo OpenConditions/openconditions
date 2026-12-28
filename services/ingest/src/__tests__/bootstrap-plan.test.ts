@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  CONTRIBUTIONS_ROLE,
   type DatabaseState,
   findsConditions,
   INGEST_ROLE,
@@ -16,7 +15,6 @@ const readyRole: RoleState = {
   inheritedSearchPath: undefined,
   canConnect: true,
   usesPostgisSchema: true,
-  hasServiceGrants: true,
 };
 
 function state(changes: Partial<DatabaseState> = {}): DatabaseState {
@@ -30,7 +28,8 @@ function state(changes: Partial<DatabaseState> = {}): DatabaseState {
     roles: new Map([[INGEST_ROLE, readyRole]]),
     schemaOwner: INGEST_ROLE,
     foreignRelations: 0,
-    migrated: true,
+    canSetIngest: false,
+    ownsMembership: false,
     ...changes,
   };
 }
@@ -67,8 +66,9 @@ describe("scramVerifier", () => {
 describe("findsConditions", () => {
   it.each([
     ["conditions, public", "public", true],
-    ['"$user", conditions, extensions', "extensions", true],
+    ['"$user", conditions, extensions', "extensions", false],
     ['conditions, "Geo Ext"', "Geo Ext", true],
+    ['conditions, "Geo, ""Ext"""', 'Geo, "Ext"', true],
     ["conditions", "public", false],
     ["public, conditions", "public", false],
     ["", "public", false],
@@ -79,7 +79,7 @@ describe("findsConditions", () => {
 
 describe("planBootstrap", () => {
   it("has nothing to do on a ready database", () => {
-    expect(plan()).toEqual({ problems: [], steps: [], refreshGrants: false });
+    expect(plan()).toEqual({ problems: [], steps: [] });
   });
 
   it("prepares an empty database", () => {
@@ -88,7 +88,6 @@ describe("planBootstrap", () => {
         postgisVersion: undefined,
         roles: new Map(),
         schemaOwner: undefined,
-        migrated: false,
       }),
     ).toEqual([
       'CREATE EXTENSION postgis WITH SCHEMA "public"',
@@ -141,9 +140,21 @@ describe("planBootstrap", () => {
     ]);
   });
 
-  it("refreshes the grants when a service role comes after the migrations", () => {
-    const roles = [role(INGEST_ROLE), role(CONTRIBUTIONS_ROLE)];
-    expect(plan({}, roles).refreshGrants).toBe(true);
-    expect(plan({ migrated: false }, roles).refreshGrants).toBe(false);
+  it("does not revoke existing membership", () => {
+    expect(statements({ isSuperuser: false, canSetIngest: true, schemaOwner: undefined })).toEqual([
+      'CREATE SCHEMA conditions AUTHORIZATION "openconditions_ingest"',
+    ]);
+  });
+  it("restores a preexisting grant with SET disabled", () => {
+    expect(
+      statements({ isSuperuser: false, ownsMembership: true, schemaOwner: undefined }),
+    ).toEqual([
+      'GRANT "openconditions_ingest" TO CURRENT_USER WITH SET TRUE',
+      'CREATE SCHEMA conditions AUTHORIZATION "openconditions_ingest"',
+      'GRANT "openconditions_ingest" TO CURRENT_USER WITH SET FALSE',
+    ]);
+  });
+  it("rejects obsolete PostGIS before provisioning", () => {
+    expect(plan({ postgisVersion: "2.5.0" }).problems.join()).toContain("PostGIS");
   });
 });
