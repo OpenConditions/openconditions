@@ -107,6 +107,28 @@ describe("irve tariffs", () => {
     expect(drainSkipped(FEED_ID)).toEqual({});
   });
 
+  test("versions of one start: the last updated applies, and the same one in any order of the rows", () => {
+    const at = (price: number, start: string, lastUpdated: string): Version => ({
+      raw: { elements: [priced(price)], last_updated: lastUpdated },
+      start,
+    });
+    const day = "2026-12-20 00:00:00";
+    const early = "2026-12-20T00:00:00Z";
+    const cases: [Version, Version, string[] | undefined][] = [
+      // Microseconds apart, within one millisecond.
+      [at(0.5, `${day}.000900+00:00`, early), at(0.6, `${day}.000100+00:00`, early), ["0.5"]],
+      [at(0.5, `${day}+00:00`, "2026-12-21T00:00:00Z"), at(0.6, `${day}+00:00`, early), ["0.5"]],
+      // Nothing says which is the later: either, but always the same.
+      [at(0.5, `${day}+00:00`, early), at(0.6, `${day}+00:00`, early), undefined],
+    ];
+    for (const [a, b, expected] of cases) {
+      const read = prices(withTariffs(a, b));
+      expect(read).toHaveLength(1);
+      expect(prices(withTariffs(b, a))).toEqual(read);
+      if (expected !== undefined) expect(read).toEqual(expected);
+    }
+  });
+
   test("a tariff whose latest version has ended prices nothing; one still to end says when", () => {
     const ended = withTariffs(
       { start: "2026-11-01 00:00:00+00:00" },

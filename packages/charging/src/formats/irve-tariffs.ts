@@ -11,6 +11,8 @@ const TARIFF_COLUMNS = ["raw", "start", "end", "id_pdc_itinerance"] as const;
 interface TariffVersion {
   raw: Record<string, unknown>;
   start: number;
+  /** Decides between versions of one `start`, whatever the order of the rows. */
+  rank: string;
   end: string | undefined;
   /** The JSON list of the charge points it prices, as written. */
   pdcs: string;
@@ -41,7 +43,9 @@ const statesTax = (tariff: OcpiTariff) =>
 
 /**
  * The version of each tariff in force at `now`: of those that have started,
- * the latest, by the tariff's party-qualified id.
+ * the latest, by the tariff's party-qualified id. Versions that start in the
+ * same millisecond go by the exact `start`, then `last_updated`; two that tie
+ * on both by their text, so that every poll reads the same one.
  */
 function versionsInForce(
   feedId: string,
@@ -61,12 +65,20 @@ function versionsInForce(
       if (start > now) return;
       const key = tariffKey(raw, id);
       const held = versions.get(key);
-      if (held !== undefined && held.start > start) return;
+      const pdcs = row["id_pdc_itinerance"] ?? "";
+      const rank = JSON.stringify([row["start"], text(raw["last_updated"]), row["raw"], pdcs]);
+      if (
+        held !== undefined &&
+        (held.start > start || (held.start === start && held.rank > rank))
+      ) {
+        return;
+      }
       versions.set(key, {
         raw,
         start,
+        rank,
         end: instant(row["end"]) ?? instant(raw["end_date_time"]),
-        pdcs: row["id_pdc_itinerance"] ?? "",
+        pdcs,
       });
     });
   }

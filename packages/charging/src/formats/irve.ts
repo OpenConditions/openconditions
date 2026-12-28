@@ -418,7 +418,8 @@ const TARIFF_UPSTREAM: Upstream = [{ publisher: "QualiCharge", license: "etalab-
 /**
  * France's national IRVE base: the static consolidation, one row per charge
  * point (PDC), the dynamic one, a status per PDC, and QualiCharge's tariffs,
- * each an offer of the sites whose PDCs it names, on every plug of them. The static file is read
+ * each an offer of the sites whose PDCs it names. They name no plug, so a
+ * PDC's tariffs stand on every plug it has. The static file is read
  * record by record keeping only the mapped columns, since it is far larger
  * than the rest of the catalogue and its other columns are never used. A
  * station the publisher gave no id ("Non concerné") is grouped by position,
