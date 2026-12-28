@@ -1,6 +1,7 @@
 import { missingCredentials } from "@openconditions/ingest-framework";
 import { describe, expect, it, vi } from "vitest";
 import { FeedStatusStore } from "../feed-status.js";
+import { saveAcquisitionCache } from "../pipeline/acquisition-cache.js";
 import { upsertSourceStatus } from "../pipeline/source-status.js";
 import { createBindingDrain, runFeedOnce, scheduleFeed } from "../scheduler.js";
 import { InFlight } from "../shutdown.js";
@@ -11,9 +12,45 @@ vi.mock("../pipeline/source-status.js", async (importOriginal) => ({
   upsertSourceStatus: vi.fn(async () => {}),
 }));
 
+vi.mock("../pipeline/acquisition-cache.js", () => ({
+  loadAcquisitionCache: vi.fn(async () => undefined),
+  saveAcquisitionCache: vi.fn(async () => {}),
+}));
+
 const feed = testFeed({ id: "demo" });
 
 describe("scheduleFeed", () => {
+  it("tracks the DWD cache save through shutdown", async () => {
+    let finish!: () => void;
+    const writing = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(saveAcquisitionCache).mockReturnValueOnce(writing);
+    const sql = {} as never;
+    const inFlight = new InFlight();
+    const job = scheduleFeed(testFeed({ id: "test-dwd", format: "dwd-cdc-10min" }), {
+      sql,
+      statusStore: new FeedStatusStore(),
+      inFlight,
+      deps: { sql, fetch, now: () => new Date().toISOString() },
+      runSource: async () => ({ count: 0, durationMs: 1 }),
+    });
+    try {
+      const run = job!.trigger();
+      await vi.waitFor(() => expect(saveAcquisitionCache).toHaveBeenCalledOnce());
+      const drained = vi.fn();
+      void inFlight.done.then(drained);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(drained).not.toHaveBeenCalled();
+      finish();
+      await run;
+      await inFlight.done;
+      expect(drained).toHaveBeenCalledOnce();
+    } finally {
+      finish();
+      job?.stop();
+    }
+  });
   it("schedules qualified PUN by default while a disabled entry always wins", () => {
     const feed = repoFeed("it-agid-pun-charging");
     const sql = {} as never;

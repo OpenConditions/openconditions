@@ -409,7 +409,7 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
       : undefined;
   let loaded = false;
   let running = false;
-  const job = new Cron(cronExpr, { catch: true }, async () => {
+  const run = async () => {
     if (running) {
       coreLog.debug(`[scheduler] ${feed.id}: skipping (previous run still active)`);
       void upsertSourceStatus(sql, feed.id, {
@@ -433,11 +433,10 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
         });
         loaded = true;
       }
-      const poll = runFeedOnce(feed, deps, statusStore, {
+      await runFeedOnce(feed, deps, statusStore, {
         ...(ctx.bindingDrain ? { bindingDrain: ctx.bindingDrain } : {}),
         ...(ctx.runSource ? { runSource: ctx.runSource } : {}),
       });
-      await (ctx.inFlight?.track(poll) ?? poll);
     } finally {
       if (cachePath && deps.roles && deps.fetchState) {
         await saveAcquisitionCache(cachePath, cacheConfig, deps.roles, deps.fetchState).catch(
@@ -446,6 +445,10 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
       }
       running = false;
     }
+  };
+  const job = new Cron(cronExpr, { catch: true }, () => {
+    const work = run();
+    return ctx.inFlight?.track(work) ?? work;
   });
   coreLog.info(
     `[scheduler] registered ${feed.domain}/${feed.id} every ${feed.cadenceSec}s (${cronExpr})`,
