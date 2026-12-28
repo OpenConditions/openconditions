@@ -27,6 +27,7 @@ function finishEmpty() {
       },
       recordStatus,
       statesComplete: true,
+      offersLeftOut: false,
       atomicCandidate: false,
     },
     formatOf(src),

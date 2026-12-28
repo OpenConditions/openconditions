@@ -36,6 +36,7 @@ import {
   type OwnershipConflict,
   setAsideOwnershipConflicts,
 } from "./geofa-ownership.js";
+import { dropUnheldRefs, keepStoredOffers } from "./kept-offers.js";
 import { checkNswRfsOrdering } from "./nsw-rfs-ordering.js";
 import { checkSmnWindow, type SmnWindow, storeSmnMessages } from "./smn-messages.js";
 import { type SourcePollOutcome, upsertSourceStatus } from "./source-status.js";
@@ -566,7 +567,9 @@ async function assertCoherentReadings(
  * one it no longer holds is withdrawn; readings are never withdrawn, a series
  * outliving a missing reading, but when every role's states are in it
  * (`statesComplete`) a polled change-only series it does not state ends. The
- * row count is the source's live features.
+ * row count is the source's live features. A poll that went on without the role
+ * its offers are read from (`offersLeftOut`) withdraws none for being absent:
+ * see `keepStoredOffers`.
  */
 export async function publishFeatures(
   sql: Sql,
@@ -574,7 +577,12 @@ export async function publishFeatures(
   input: PublicationInput & {
     output: Pick<
       ParseOutput,
-      "features" | "observations" | "offers" | "publication" | "featuresComplete"
+      | "features"
+      | "observations"
+      | "offers"
+      | "offersNamedOnly"
+      | "publication"
+      | "featuresComplete"
     >;
     /** Current DWD metadata, checked against retained readings under the publication lock. */
     dwdStationPayloads?: FeedPayloads;
@@ -584,6 +592,8 @@ export async function publishFeatures(
     warning?: string;
     /** Every role's states are in the output: a polled series it does not state has ended. */
     statesComplete?: boolean;
+    /** The role the offers are read from is not in the output: the stored ones stand while valid. */
+    offersLeftOut?: boolean;
     featuresComplete?: boolean;
     atomicCandidate?: boolean;
     observationRevisions?: import("@openconditions/ingest-framework").ObservationRevision[];
@@ -593,6 +603,7 @@ export async function publishFeatures(
   const published = sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${src.id}))`;
     const { output } = input;
+    const context = writeContext(input);
     if (input.dwdStationPayloads) {
       await checkDwdRetained(tx, src.id, input.dwdStationPayloads, output, input.now);
     }
@@ -641,21 +652,38 @@ export async function publishFeatures(
           );
       }
     }
+    const featuresComplete =
+      src.snapshot?.completeness !== "partial" &&
+      input.featuresComplete !== false &&
+      output.featuresComplete !== false &&
+      (output.publication?.featuresComplete ?? true);
+    const kept = input.offersLeftOut
+      ? await keepStoredOffers(
+          tx,
+          src.id,
+          context,
+          { features, offers: output.offers, offersNamedOnly: output.offersNamedOnly },
+          featuresComplete,
+        )
+      : undefined;
+    if (output.offersNamedOnly && kept === undefined)
+      features = dropUnheldRefs(features, output.offers);
     const summary = await writeSnapshotIn(
       tx,
       src.id,
-      { features, observations: output.observations, offers: output.offers },
       {
-        ...writeContext(input),
+        features: kept?.features ?? features,
+        observations: output.observations,
+        offers: output.offers,
+      },
+      {
+        ...context,
         atomicCandidate: input.atomicCandidate === true,
         observationRevisions: input.observationRevisions,
         complete: {
-          feature:
-            src.snapshot?.completeness !== "partial" &&
-            input.featuresComplete !== false &&
-            output.featuresComplete !== false &&
-            (output.publication?.featuresComplete ?? true),
+          feature: featuresComplete,
           offer:
+            kept === undefined &&
             src.snapshot?.completeness !== "partial" &&
             (output.publication?.offersComplete ?? true),
         },
@@ -666,6 +694,10 @@ export async function publishFeatures(
         latestCache: cache,
       },
     );
+    if (kept !== undefined && kept.ended.length > 0) {
+      await tombstoneRecords(tx, "offer", kept.ended, "withdrawn", context, summary);
+      summary.counts.offer.withdrawn += kept.ended.length;
+    }
     if (src.id === "dk-geofa-charging" && summary.rejected.length > 0)
       throw new Error("GeoFA: rejected publication; preserving last-good");
     for (const conflict of conflicts)

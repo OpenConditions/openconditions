@@ -12,7 +12,10 @@
       // 133 MB; the stable link of its data.gouv.fr resource), and the dynamic
       // one, generated on request, joined by charge-point id. The static one
       // replaces data.gouv.fr's own base (dataset 5448d3e0c751df01f85d0572), which
-      // its publisher removes on 2026-12-31.
+      // its publisher removes on 2026-12-31. The tariffs are the OCPI export of
+      // QualiCharge (the state's platform operators report to; about 19 MB,
+      // generated on request), joined by charge-point id too. A due one parses
+      // the static base again, so both are read daily.
       "endpoints": {
         "main": {
           "url": "https://www.data.gouv.fr/api/1/datasets/r/4ca78c71-4ea4-475d-bd3a-d4aef88f7bf8",
@@ -22,17 +25,21 @@
           "url": "https://transport.data.gouv.fr/resources/84098/download",
           "cadenceSec": 600,
         },
+        "tariffs": {
+          "url": "https://www.data.gouv.fr/api/1/datasets/r/95b787a1-3c50-4bad-a51c-fa90ccc6661c",
+          "cadenceSec": 86400,
+        },
       },
       "freshnessWindowSec": 3600,
       "license": "etalab-2.0",
       "licenseUrl": "https://www.etalab.gouv.fr/licence-ouverte-open-licence",
-      "attribution": "transport.data.gouv.fr, Base nationale des IRVE, Licence Ouverte 2.0",
+      "attribution": "transport.data.gouv.fr, Base nationale des IRVE; QualiCharge (tariffs), Licence Ouverte 2.0",
       "homepage": "https://transport.data.gouv.fr/datasets?type=charging-stations",
       "privacyUrl": "https://www.data.gouv.fr/pages/legal/cgu",
       "terms": {
         "url": "https://www.data.gouv.fr/api/1/datasets/685965d0ab901919e14a4a1b/",
         "reviewedAt": "2026-12-28",
-        "note": "Licence review 2026-12-28: Licence Ouverte v2.0 (Etalab), for the static and the dynamic consolidation, both resources of this dataset. \"license\": \"lov2\" (data.gouv.fr licence list: \"lov2 | Licence Ouverte / Open Licence version 2.0 | https://www.etalab.gouv.fr/licence-ouverte-open-licence\")",
+        "note": "Licence review 2026-12-28: Licence Ouverte v2.0 (Etalab), for the static and the dynamic consolidation, both resources of this dataset, and for the QualiCharge tariffs (https://www.data.gouv.fr/api/1/datasets/6818bce2d9af175f6e01a1b2/, \"license\": \"lov2\"). \"license\": \"lov2\" (data.gouv.fr licence list: \"lov2 | Licence Ouverte / Open Licence version 2.0 | https://www.etalab.gouv.fr/licence-ouverte-open-licence\")",
       },
     },
   ],

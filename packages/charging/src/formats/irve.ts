@@ -11,7 +11,7 @@ import type { AUDIENCES, PAYMENT_METHODS } from "@openconditions/model";
 import { colocateSites } from "../colocate.js";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import { osmOpeningHours, type WeeklyPeriod } from "../hours.js";
-import { own } from "../records.js";
+import { own, type Upstream } from "../records.js";
 import {
   type ConnectorInput,
   type EvseStatus,
@@ -24,7 +24,9 @@ import {
   statusIsLive,
 } from "../site.js";
 import { indexStatus, type StatusIndexDraft, statusReader, subjectsOf } from "../status.js";
+import { tariffDraft } from "../tariff.js";
 import { type DelimitedRow, readDelimited } from "./delimited.js";
+import { irveTariffs } from "./irve-tariffs.js";
 import { placeAt, placeFromText, text } from "./raw.js";
 
 const ZONE = "Europe/Paris";
@@ -437,9 +439,14 @@ function plugStatusOf(
   }
 }
 
+/** Who gathers and publishes the tariffs of the `tariffs` role. */
+const TARIFF_UPSTREAM: Upstream = [{ publisher: "QualiCharge", license: "etalab-2.0" }];
+
 /**
  * France's national IRVE base: the static consolidation, one row per charge
- * point (PDC), and the dynamic one, a status per PDC. The static file is read
+ * point (PDC), the dynamic one, a status per PDC, and QualiCharge's tariffs,
+ * each an offer of the sites whose PDCs it names. They name no plug, so a
+ * PDC's tariffs stand on every plug it has. The static file is read
  * record by record keeping only the mapped columns, since it is far larger
  * than the rest of the catalogue and its other columns are never used. A
  * station the publisher gave no id ("Non concerné") is grouped by position,
@@ -456,6 +463,22 @@ export function parseIrve(
   const out = emptyParseOutput();
   const stations = new Map<string, SiteInput>();
   const pdcs: StatusIndexDraft = new Map();
+  const tariffs = irveTariffs(feed.id, payloads["tariffs"] ?? [], ctx.fetchedAt);
+  const offered = new Set<string>();
+  /** The ids of a point's tariffs, each made an offer of its station once. */
+  const tariffIdsOf = (pdc: string, station: SiteInput): string[] =>
+    (tariffs.get(pdc) ?? []).flatMap((tariff) => {
+      const offer = tariffDraft(feed, station.stationId, tariff, {
+        fetchedAt: ctx.fetchedAt,
+        point: station.point,
+        upstream: TARIFF_UPSTREAM,
+      });
+      if (offer === undefined) return [];
+      const id = offer["id"] as string;
+      if (!offered.has(id)) out.offers.push(offer);
+      offered.add(id);
+      return [tariff.id];
+    });
   for (const body of payloads["main"] ?? []) {
     readDelimited(body, { delimiter: ",", columns: STATIC_COLUMNS }, (row) => {
       const pdc = usable(row["id_pdc_itinerance"]);
@@ -488,7 +511,10 @@ export function parseIrve(
       const evseId = emi3Of(pdc);
       const access = enumerated(feed.id, ACCESSIBILITY, row["accessibilite_pmr"]);
       const restrictions = restrictionsOf(feed.id, row, access);
-      const connectors = connectorsOf(feed.id, row);
+      const plugs = connectorsOf(feed.id, row);
+      const tariffIds = pdc === undefined || plugs.length === 0 ? [] : tariffIdsOf(pdc, station);
+      const connectors =
+        tariffIds.length === 0 ? plugs : plugs.map((plug) => ({ ...plug, tariffIds }));
       station.evses.push({
         key,
         ...(evseId === undefined ? {} : { evseId }),

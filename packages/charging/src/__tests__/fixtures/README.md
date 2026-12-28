@@ -86,6 +86,12 @@ Wartung`, no EVSE ids), 1085129 (`Kostenlos`, a cable plug), 1142486 and
   (`Mo-Su 08:00-08:00`); `ATHTBE1012062` and `ATHTBE1012063` (one place, a station id
   each); `FRGFXED2240A001A01` and `FRGFXED2240A001A02` (`Non concerné` as the
   station id).
+- `irve-tariffs.csv`: captured at 10:32 UTC on 2026-12-28 from
+  https://www.data.gouv.fr/api/1/datasets/r/95b787a1-3c50-4bad-a51c-fa90ccc6661c
+  (QualiCharge's OCPI tariff export, 19,275,296 bytes, 28,614 rows), Licence
+  Ouverte 2.0. The header and three whole rows: the tariff of `FRBFCPVDIUF`'s
+  two PDCs, and two of the versions of `FRSAST17310` (`DK*MON`), the later one
+  first as in the file.
 - `irve-dynamic.csv`: captured at 05:40 UTC on 2026-10-06 from
   https://transport.data.gouv.fr/resources/84098/download, Licence Ouverte 2.0.
   Four rows of 124,424: both PDCs of `FRBFCPVDIUF` (one out of service, one

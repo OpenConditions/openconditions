@@ -32,6 +32,7 @@ test("a separate primary sees parser reasons, independent of rejections, until t
         deps: { sql, now: () => at, fetch: vi.fn(), model: { instanceId: "test.local" } },
         recordStatus: async () => {},
         statesComplete: true,
+        offersLeftOut: false,
         atomicCandidate: false,
       },
       formatOf(src),

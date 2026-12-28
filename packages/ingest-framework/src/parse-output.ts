@@ -94,6 +94,14 @@ export interface ParseOutput {
   observations: RecordDraft[];
   observationRevisions?: ObservationRevision[];
   offers: RecordDraft[];
+  /**
+   * The offers' role had no payload, and the components' `tariffRefs` are all
+   * the offers the source names for them, held here or not: none on a
+   * component means it names none. The publication keeps the references to
+   * stored offers that still stand and drops the others. Unset, a component
+   * without references says nothing of its offers.
+   */
+  offersNamedOnly?: true;
   /** A complete-snapshot source's record accounting. */
   records?: SnapshotAccounting;
   /** Source records the parse could not use (a station with no usable position), counted as rejected. */

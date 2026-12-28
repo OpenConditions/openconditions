@@ -505,6 +505,7 @@ async function finishFeaturePoll(
     features: stamp(parse.features),
     observations: stamp(parse.observations),
     offers: stamp(parse.offers),
+    ...(parse.offersNamedOnly ? { offersNamedOnly: parse.offersNamedOnly } : {}),
   };
   let published: Awaited<ReturnType<typeof publishFeatures>>;
   poll.steps.lap("prepare");
@@ -515,6 +516,7 @@ async function finishFeaturePoll(
       rejected: (parse.rejected ?? 0) + skippedRecords(skipped),
       ...publicationInput(poll, skipped),
       statesComplete: poll.statesComplete && parse.featuresComplete !== false,
+      offersLeftOut: poll.offersLeftOut,
       featuresComplete: nonWithdrawing ? false : parse.featuresComplete,
       atomicCoherence: src.format === "smhi-metobs",
       atomicCandidate: poll.atomicCandidate,
