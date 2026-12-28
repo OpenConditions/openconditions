@@ -788,7 +788,7 @@ function withCache<T>(cache: LatestCacheWrite, transaction: Promise<T>): Promise
 }
 
 /** What a poll's publication reports on its source's status. */
-export interface PublicationCounts {
+interface PublicationCounts {
   activeEvents: number;
   rowCount: number;
   inserted: number;
