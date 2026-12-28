@@ -19,12 +19,12 @@ export function tokenFromEnv(env: NodeJS.ProcessEnv, key: string): string | unde
   return token;
 }
 
-const BEARER = /^Bearer(?:\s+(.*))?$/i;
+const BEARER_SCHEME = /^Bearer(?=\s|$)/i;
 
 /** The token of an `Authorization` header; undefined without one or with another scheme. */
 export function bearerOf(header: string | undefined): string | undefined {
-  const bearer = BEARER.exec(header?.trim() ?? "");
-  return bearer === null ? undefined : (bearer[1] ?? "").trim();
+  const value = header?.trim() ?? "";
+  return BEARER_SCHEME.test(value) ? value.slice("Bearer".length).trim() : undefined;
 }
 
 const digest = (value: string) => createHash("sha256").update(value, "utf8").digest();
