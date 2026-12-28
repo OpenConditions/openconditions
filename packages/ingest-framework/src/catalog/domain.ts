@@ -36,6 +36,12 @@ export interface EndpointRole {
    * `parseStatus`, without the snapshot.
    */
   status?: boolean;
+  /**
+   * An optional role the format's offers are read from. A poll that goes on
+   * without it cannot state them: the stored offers still valid stay, with
+   * the components' references to them, instead of being withdrawn.
+   */
+  offers?: boolean;
 }
 
 /** Role → the payloads of that role's latest fetch. */

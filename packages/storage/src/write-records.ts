@@ -51,6 +51,8 @@ export interface WriteContext extends PollRef {
    * (see `statesComplete`).
    */
   complete: boolean | Readonly<Partial<Record<RevisionedClass, boolean>>>;
+  /** Stored records a complete snapshot does not speak for: absent from it, they are not withdrawn. */
+  retained?: ReadonlySet<string>;
   /** A required canonical rejection aborts the entire candidate within its transaction. */
   atomicCandidate?: boolean;
   observationRevisions?: readonly import("@openconditions/ingest-framework").ObservationRevision[];
@@ -524,7 +526,13 @@ async function writeClass(
     // Only this instance's own records: a peer's copy of the same source ends
     // when the peer says so, or two instances polling it would flap.
     const gone = [...existing.entries()]
-      .filter(([id, r]) => !r.tombstoned && !byId.has(id) && r.instance_id === ctx.instanceId)
+      .filter(
+        ([id, r]) =>
+          !r.tombstoned &&
+          !byId.has(id) &&
+          r.instance_id === ctx.instanceId &&
+          ctx.retained?.has(id) !== true,
+      )
       .map(([id]) => id);
     await tombstoneRecords(tx, cls, gone, "withdrawn", ctx, summary);
     counts.withdrawn += gone.length;

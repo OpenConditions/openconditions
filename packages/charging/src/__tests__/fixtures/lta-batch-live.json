@@ -1,0 +1,80 @@
+{
+  "LastUpdatedTime": "2026-10-06 10:55:00",
+  "evLocationsData": [
+    {
+      "address": "123 Road A Singapore 123456",
+      "name": "123 Road A",
+      "longtitude": 103.123456,
+      "latitude": 1.123456,
+      "postalCode": "123456",
+      "chargingPoints": [
+        {
+          "status": "1",
+          "operatingHours": "",
+          "operator": "EVCO A",
+          "position": "L1 Lot 123",
+          "name": "123 Road A",
+          "plugTypes": [
+            {
+              "plugType": "Type 2",
+              "current": "AC",
+              "powerRating": "7.4",
+              "price": "0.7",
+              "priceType": "kWh",
+              "evIds": [
+                {
+                  "evCpId": "R123456A-001",
+                  "status": "1"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "address": "45 Example Avenue Singapore 054321",
+      "name": "45 Example Avenue",
+      "longtitude": 103.654321,
+      "latitude": 1.354321,
+      "postalCode": "054321",
+      "chargingPoints": [
+        {
+          "status": "0",
+          "operatingHours": "24 hours",
+          "operator": "EVCO B",
+          "position": "B1 Lot 7",
+          "name": "45 Example Avenue",
+          "plugTypes": [
+            {
+              "plugType": "CCS2",
+              "current": "DC",
+              "powerRating": "50",
+              "price": "0.65",
+              "priceType": "kWh",
+              "evIds": [
+                {
+                  "evCpId": "R654321B-001",
+                  "status": "0"
+                }
+              ]
+            },
+            {
+              "plugType": "Type 2",
+              "current": "AC",
+              "powerRating": "22",
+              "price": "",
+              "priceType": "",
+              "evIds": [
+                {
+                  "evCpId": "R654321B-002",
+                  "status": ""
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -42,7 +42,8 @@ async function poll(
   let manifests = 0;
   return runSource(feed, {
     sql: db.sql,
-    ...(mode === "digest" ? { fetchState: createFetchState() } : {}),
+    // Without the shards an earlier refused pass verified, which a retry would not request.
+    ...(mode === "digest" || mode === "partial" ? { fetchState: createFetchState() } : {}),
     ...(signal ? { signal } : {}),
     env: {},
     fetch: async (input) => {

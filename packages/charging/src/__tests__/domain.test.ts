@@ -62,8 +62,8 @@ test("chargingDomain registers its formats with their roles and what they produc
       main: { required: true },
       status: live,
       changes: { ...live, accumulatesSince: "status" },
-      tariffs: { required: false },
-      associations: { required: false },
+      tariffs: { required: false, offers: true },
+      associations: { required: false, offers: true },
       sources: { required: false },
     },
     oicp: { main: { required: true }, status: live },
@@ -71,11 +71,11 @@ test("chargingDomain registers its formats with their roles and what they produc
     digitraffic: {
       main: { required: true },
       status: live,
-      tariffs: { required: false },
+      tariffs: { required: false, offers: true },
     },
     overpass: main,
     bnetza: main,
-    irve: { main: { required: true }, status: live },
+    irve: { main: { required: true }, status: live, tariffs: { required: false, offers: true } },
     afdc: { ...main, networks: { required: false } },
     nobil: main,
     eipa: {
@@ -84,7 +84,7 @@ test("chargingDomain registers its formats with their roles and what they produc
       points: { required: true },
       operators: { required: false },
       dictionary: { required: false },
-      status: live,
+      status: { ...live, offers: true },
     },
     cynap: main,
     chargy: main,
@@ -95,9 +95,14 @@ test("chargingDomain registers its formats with their roles and what they produc
       status: { ...live, accumulatesSince: "main", changesWindowSec: 600 },
     },
     lta: main,
+    "tii-dxp": {
+      main: { required: true },
+      status: live,
+      tariffs: { required: false, offers: true },
+    },
     tdx: {
       sites: { required: true },
-      tariffs: { required: false },
+      tariffs: { required: false, offers: true },
       status: live,
       connectors: { required: false },
       points: { required: false },
@@ -112,7 +117,7 @@ test("chargingDomain registers its formats with their roles and what they produc
     Object.entries(chargingDomain.formats)
       .filter(([, f]) => f.parseStatus !== undefined)
       .map(([id]) => id),
-  ).toEqual(["ocpi", "oicp", "datex2", "digitraffic", "irve", "eipa", "keco", "tdx"]);
+  ).toEqual(["ocpi", "oicp", "datex2", "digitraffic", "tii-dxp", "irve", "eipa", "keco", "tdx"]);
   for (const [code, format] of Object.entries(chargingDomain.formats)) {
     expect(format.id).toBe(code);
     expect(format.kind).toBe("features");

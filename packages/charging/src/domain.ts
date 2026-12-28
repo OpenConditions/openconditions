@@ -29,6 +29,7 @@ import { parseOicp, parseOicpStatus } from "./formats/oicp.js";
 import { parseOverpassCharging } from "./formats/overpass.js";
 import { parsePun } from "./formats/pun.js";
 import { parseTdx, parseTdxStatus } from "./formats/tdx.js";
+import { parseTiiDxp, parseTiiDxpStatus } from "./formats/tii-dxp.js";
 
 /** What a charging feed publishes: charging sites, their charge points' status and tariffs. */
 export const CHARGING_PRODUCTS = ["charging"] as const;
@@ -61,6 +62,8 @@ function sites(
 }
 
 const optional = { required: false } as const;
+/** What the offers are read from: without it, the stored ones stand while valid. */
+const prices = { required: false, offers: true } as const;
 /** The charge points' live states, polled more often than the rest. */
 const liveStatus = { required: false, status: true } as const;
 
@@ -77,8 +80,8 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
       main: { required: true },
       status: liveStatus,
       changes: { ...liveStatus, accumulatesSince: "status" },
-      tariffs: optional,
-      associations: optional,
+      tariffs: prices,
+      associations: prices,
       sources: optional,
     },
     parseOcpiStatus,
@@ -88,8 +91,15 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
   sites(
     "digitraffic",
     parseDigitraffic,
-    { main: { required: true }, status: liveStatus, tariffs: optional },
+    { main: { required: true }, status: liveStatus, tariffs: prices },
     parseDigitrafficStatus,
+  ),
+  // Every operator's OCPI in one envelope, the statuses in a file of their own.
+  sites(
+    "tii-dxp",
+    parseTiiDxp,
+    { main: { required: true }, status: liveStatus, tariffs: prices },
+    parseTiiDxpStatus,
   ),
   sites("overpass", parseOverpassCharging),
   sites("bnetza", parseBnetza),
@@ -97,8 +107,14 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
     ...sites("geofa", parseGeofa),
     produces: { kinds: ["charging_site", "evse", "connector"], properties: [] },
   },
-  // The static consolidation, and the dynamic one's status per charge point.
-  sites("irve", parseIrve, { main: { required: true }, status: liveStatus }, parseIrveStatus),
+  // The static consolidation, the dynamic one's status per charge point, and
+  // QualiCharge's tariffs.
+  sites(
+    "irve",
+    parseIrve,
+    { main: { required: true }, status: liveStatus, tariffs: prices },
+    parseIrveStatus,
+  ),
   // The stations, and the electric networks list that names their networks.
   sites("afdc", parseAfdc, { main: { required: true }, networks: optional }),
   sites("nobil", parseNobil),
@@ -113,7 +129,7 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
       points: { required: true },
       operators: optional,
       dictionary: optional,
-      status: liveStatus,
+      status: { ...liveStatus, offers: true },
     },
     parseEipaStatus,
   ),
@@ -144,7 +160,7 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
     parseTdx,
     {
       sites: { required: true },
-      tariffs: optional,
+      tariffs: prices,
       status: liveStatus,
       connectors: optional,
       points: optional,

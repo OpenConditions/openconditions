@@ -84,6 +84,14 @@ export interface ParseOutput {
     offersComplete: boolean;
     statesComplete: boolean;
     sourcePublishedAt?: string;
+    /**
+     * For a source with several publishers, a missing site outside these
+     * prefixes or listed in `unread` expires `graceSec` after the first poll
+     * that lacked it. Its offers share that deadline. A site the poll does
+     * report still determines which offers belong to it, even if another
+     * row made its publisher's list incomplete. Omit for a complete source.
+     */
+    stated?: { idPrefixes: string[]; unread: string[]; graceSec: number };
   };
   /** Explicit false preserves absent features and display series until provider qualification. */
   featuresComplete?: boolean;
@@ -94,6 +102,14 @@ export interface ParseOutput {
   observations: RecordDraft[];
   observationRevisions?: ObservationRevision[];
   offers: RecordDraft[];
+  /**
+   * The offers' role had no payload, and the components' `tariffRefs` are all
+   * the offers the source names for them, held here or not: none on a
+   * component means it names none. The publication keeps the references to
+   * stored offers that still stand and drops the others. Unset, a component
+   * without references says nothing of its offers.
+   */
+  offersNamedOnly?: true;
   /** A complete-snapshot source's record accounting. */
   records?: SnapshotAccounting;
   /** Source records the parse could not use (a station with no usable position), counted as rejected. */

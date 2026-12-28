@@ -5,6 +5,7 @@ import type {
   FeedFormat,
   ParseContext,
   PayloadDigest,
+  ReceivedResponse,
 } from "@openconditions/ingest-framework";
 import {
   fetchEndpoint,
@@ -57,7 +58,10 @@ interface FetchedRoles {
   acceptFetch: () => void;
   captureEvidence: boolean;
   warning?: string;
-  leftOut: boolean;
+  /** Whether the poll can end readings that it no longer reports. */
+  statesComplete: boolean;
+  /** A role the offers are read from holds no payload: the parse cannot state them. */
+  offersLeftOut: boolean;
   smnRetrieval?: Parameters<typeof smnMessages>[5];
 }
 
@@ -102,7 +106,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   // A due role that failed while its latest payload is held: the poll goes on
   // with that payload, and the role stays due for the next tick.
   const warnings: string[] = [];
-  let leftOut = false;
+  let statesComplete = true;
   let smnRetrieval: Parameters<typeof smnMessages>[5];
   const polledAt = Date.parse(attemptAt);
 
@@ -204,6 +208,19 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     }
   };
 
+  /** Records responses as this poll's, and archives them until the scheduler shuts down. */
+  const recordHeldOver = async (responses: readonly ReceivedResponse[]) => {
+    statusState.payloadHashes = [
+      ...(statusState.payloadHashes ?? []),
+      ...responses.map(({ payload }) => payload.sha256),
+    ];
+    if (!feedCapture) return;
+    for (const { payload, body } of responses) {
+      if (deps.signal?.aborted) return;
+      await feedCapture.archive.capture({ ...feedCapture.meta, url: payload.url }, body, payload);
+    }
+  };
+
   // The roles whose fetch failed: a role of changes failing past its
   // window has missed some, and its snapshot falls due again.
   const failed: string[] = [];
@@ -246,6 +263,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
             state: deps.fetchState,
             resolvers: domainOf(src).resolvers,
             ...(deps.signal ? { signal: deps.signal } : {}),
+            onHeldOver: recordHeldOver,
             env,
             ...(deps.grants ? { grants: deps.grants } : {}),
             at: polledAt,
@@ -281,8 +299,10 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         }
         // An optional role that never answered: the poll goes on without it,
         // and the role stays due.
-        if (format.endpoints[role]?.required !== false) throw err;
-        leftOut = true;
+        const spec = format.endpoints[role];
+        if (spec?.required !== false) throw err;
+        // A missing price file has no bearing on availability. Some roles supply both.
+        if (!spec.offers || spec.status) statesComplete = false;
         warnings.push(`${role}: ${reason} (left out)`);
         coreLog.warn(`[ingest] ${src.id}: optional ${role} failed, left out: ${reason}`, {
           feed: src.id,
@@ -435,6 +455,16 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
 
     // Snapshot the changed roles before held copies replace the fresh bodies.
     const fetched = Object.keys(fresh);
+    // Whatever left the role without a payload: it failed this poll, or an
+    // earlier one and is not due. A role whose payloads may stand in only for
+    // so long keeps no offer past that either.
+    const offersLeftOut = dataRoles(src).some(
+      (role) =>
+        format.endpoints[role]?.offers === true &&
+        fresh[role] === undefined &&
+        keptRoles?.payloads[role] === undefined &&
+        src.endpoints[role]?.maxPayloadAgeSec === undefined,
+    );
     if (keptRoles) {
       for (const [role, spec] of Object.entries(format.endpoints)) {
         // A snapshot answered anew (or confirmed unchanged) starts its roles
@@ -524,7 +554,8 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       acceptFetch,
       captureEvidence,
       ...(warnings.length > 0 ? { warning: warnings.join("; ") } : {}),
-      leftOut,
+      statesComplete,
+      offersLeftOut,
       ...(smnRetrieval !== undefined ? { smnRetrieval } : {}),
     };
   } catch (err) {
