@@ -1,4 +1,9 @@
-import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
 import {
   runMigrations,
   SecretsKey,
@@ -6,6 +11,7 @@ import {
   waitForSchemaVersion,
 } from "@openconditions/core/server";
 import { ensureJournalEpoch } from "@openconditions/federation";
+import { digestPayload, readRawPayload } from "@openconditions/ingest-framework";
 import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import {
   assertPostgisProfile,
@@ -15,6 +21,8 @@ import {
 import postgres from "postgres";
 import { GenericContainer, type StartedTestContainer, Wait } from "testcontainers";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { buildDailyArchive, pruneErasedArchives } from "../pipeline/archive-build.js";
+import { createRawArchive } from "../raw/archive.js";
 import { checkIngestSecrets } from "../secrets-boot.js";
 import { writeSiteReadings } from "./helpers/flow-series.js";
 import { situationDraft, writeSituations } from "./helpers/situations.js";
@@ -27,6 +35,7 @@ import { situationDraft, writeSituations } from "./helpers/situations.js";
  */
 
 const GUIDE = new URL("../../../../docs/backup-restore-upgrade.md", import.meta.url);
+const FEDERATION = "openconditions_federation";
 const INGEST = "openconditions_ingest";
 const NOW = "2026-09-06T10:00:00.000Z";
 const SOURCE = "de-autobahn-events";
@@ -35,6 +44,7 @@ const KEPT = `oc:situation:${SOURCE}:kept`;
 const resources = new AsyncDisposableStack();
 afterAll(() => resources.disposeAsync(), 30_000);
 
+let dir: string;
 let guide: string;
 let container: StartedTestContainer;
 
@@ -47,17 +57,30 @@ function block(language: string, text: string): string {
   return blocks[0]!;
 }
 
+const url = (database: string, user: string) =>
+  `postgres://${user}:oc@${container.getHost()}:${container.getMappedPort(5432)}/${database}`;
+
 function connect(database: string, user = "oc"): postgres.Sql {
-  const url = `postgres://${user}:oc@${container.getHost()}:${container.getMappedPort(5432)}/${database}`;
-  const sql = postgres(url, { max: 2, onnotice: () => {} });
+  const sql = postgres(url(database, user), { max: 2, onnotice: () => {} });
   resources.defer(() => sql.end());
   return sql;
 }
 
-const migrate = (database: string) =>
-  runMigrations(
-    `postgres://${INGEST}:oc@${container.getHost()}:${container.getMappedPort(5432)}/${database}`,
+const migrate = (database: string) => runMigrations(url(database, INGEST));
+
+const runNode = promisify(execFile);
+async function federationAdmin(database: string, ...args: string[]) {
+  const { stdout } = await runNode(
+    process.execPath,
+    [resolve(import.meta.dirname, "../../../federation/dist/admin.js"), ...args],
+    { env: { DATABASE_URL: url(database, FEDERATION), OPENCONDITIONS_INSTANCE_ID: "test.local" } },
   );
+  return stdout.trim();
+}
+
+async function erase(database: string, id: string) {
+  expect(await federationAdmin(database, "erase", "situation", id)).toBe("erased");
+}
 
 /** Runs a shell block of the guide in the container, connected to `database` as the ingest role. */
 async function shell(script: string, database: string) {
@@ -68,6 +91,8 @@ async function shell(script: string, database: string) {
 }
 
 beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "oc-restore-"));
+  resources.defer(() => rm(dir, { recursive: true, force: true }));
   guide = await readFile(GUIDE, "utf8");
   const profile = postgisProfile();
   container = await new GenericContainer(POSTGIS_IMAGES[profile])
@@ -92,12 +117,70 @@ beforeAll(async () => {
   const prepare = block("sql", "CREATE EXTENSION postgis");
   await admin`CREATE DATABASE source TEMPLATE template0`;
   await admin`CREATE DATABASE restored TEMPLATE template0`;
-  await connect("source").unsafe(prepare);
-  await connect("restored").unsafe(prepare.replace(/^CREATE ROLE .*\n/gm, ""));
-  for (const role of [INGEST, "openconditions_contributions"]) {
+  for (const database of ["source", "restored"]) {
+    const script = database === "source" ? prepare : prepare.replace(/^CREATE ROLE .*\n/gm, "");
+    const result = await container.exec([
+      "sh",
+      "-ec",
+      `psql -X -v ON_ERROR_STOP=1 -U oc -d ${database} <<'SQL'\n${script}SQL`,
+    ]);
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" });
+  }
+  for (const role of [INGEST, "openconditions_contributions", FEDERATION]) {
     await admin.unsafe(`ALTER ROLE ${role} PASSWORD 'oc'`);
   }
 }, 120_000);
+
+/** The shared index covers two stopped processes. Only the primary lost a file. */
+async function captureVolumes(source: postgres.Sql) {
+  const primary = join(dir, "primary");
+  const heavy = join(dir, "heavy");
+  const capture = async (dir: string, sourceId: string, fetchId: number, body: string) => {
+    const raw = createRawArchive(source, { dir });
+    const data = Buffer.from(body);
+    const digest = digestPayload("https://fixture.invalid/feed", data);
+    await raw.capture(
+      { sourceId, fetchId, fetchedAt: new Date(NOW), tier: "hot", url: digest.url },
+      data,
+      digest,
+    );
+  };
+  await capture(primary, "nl-ndw-events", 1, "lost");
+  await capture(primary, "nl-ndw-events", 2, "kept");
+  await capture(heavy, "nl-ndw-flow", 3, "heavy one");
+  await capture(heavy, "nl-ndw-flow", 4, "heavy two");
+  const [lost] = await source`SELECT storage_key FROM conditions.raw_payload WHERE fetch_id = 1`;
+  await rm(join(primary, lost!.storage_key));
+
+  return async (restored: postgres.Sql) => {
+    const inventory = () =>
+      restored.unsafe<{ source_id: string; storage_key: string }[]>(
+        block("sql", "FROM conditions.raw_payload"),
+      );
+    const run = async (command: string) => {
+      const [, ...args] = block("bash", command).trim().split(/\s+/);
+      return runNode(process.execPath, args, {
+        cwd: resolve(import.meta.dirname, "../.."),
+        env: { DATABASE_URL: url("restored", INGEST), OPENCONDITIONS_RAW_DIR: primary },
+      });
+    };
+    expect((await run("forget-missing nl-ndw-events\n")).stdout).toContain(
+      "would forget 1 payload",
+    );
+    expect(await inventory()).toHaveLength(4);
+    expect((await run("forget-missing nl-ndw-events --apply")).stdout).toContain(
+      "forgot 1 payload",
+    );
+    const held = await inventory();
+    const bodies = await Promise.all(
+      held.map(async (row) => {
+        const volume = row.source_id === "nl-ndw-events" ? primary : heavy;
+        return (await readRawPayload(volume, row.storage_key)).toString();
+      }),
+    );
+    expect(bodies.sort()).toEqual(["heavy one", "heavy two", "kept"]);
+  };
+}
 
 it("restores a populated instance with the guide's commands", async () => {
   const key = SecretsKey.parse(TEST_SECRETS_KEY);
@@ -105,7 +188,23 @@ it("restores a populated instance with the guide's commands", async () => {
   const source = connect("source", INGEST);
   await sealInstanceId(source, "test.local");
   await checkIngestSecrets(source, key);
-  await writeSituations(source, SOURCE, [situationDraft("kept"), situationDraft("ended")]);
+  await writeSituations(source, SOURCE, [
+    situationDraft("kept"),
+    situationDraft("ended"),
+    situationDraft("earlier"),
+    situationDraft("later"),
+  ]);
+  const owner = connect("source");
+  await owner`CREATE VIEW public.closures AS SELECT id FROM conditions.situation`;
+
+  // A volume snapshot predates an erasure already applied in the database backup.
+  const archive = await buildDailyArchive(source, { now: () => new Date(NOW), outputDir: dir });
+  const dated = archive!.situation.path;
+  const olderFile = await readFile(dated);
+  await erase("source", `oc:situation:${SOURCE}:earlier`);
+  expect(await pruneErasedArchives(source, dir, new Date().toISOString())).toBe(1);
+  const later = `oc:situation:${SOURCE}:later`;
+  const checkVolumes = await captureVolumes(source);
   const site = { type: "Point" as const, coordinates: [6.8, 51.2] as [number, number] };
   await writeSiteReadings(
     source,
@@ -113,7 +212,13 @@ it("restores a populated instance with the guide's commands", async () => {
     [{ site: "a", geometry: site, at: NOW, speed: 80 }],
     NOW,
   );
-  const sealed = key.seal("private key", {
+  // Contributions imports both halves at boot. Encrypted placeholder text won't open as a key.
+  const pair = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "der" },
+    privateKeyEncoding: { type: "pkcs8", format: "der" },
+  });
+  const sealed = key.seal(pair.privateKey, {
     table: "issuer_key",
     column: "private_key",
     row: "k1",
@@ -121,12 +226,12 @@ it("restores a populated instance with the guide's commands", async () => {
   await source`
     INSERT INTO conditions.issuer_key ${source({
       key_id: "k1",
-      public_key: Buffer.from("public key"),
+      public_key: pair.publicKey,
       private_key_ciphertext: Buffer.from(sealed.ciphertext),
       private_key_iv: Buffer.from(sealed.iv),
       private_key_tag: Buffer.from(sealed.tag),
       not_before: new Date(),
-      not_after: new Date(Date.now() + 86_400_000),
+      not_after: new Date(Date.now() + 7 * 86_400_000),
     })}`;
   await source`
     INSERT INTO conditions.reporter (key_id, pub_jwk, reputation_alpha, reputation_beta,
@@ -138,7 +243,14 @@ it("restores a populated instance with the guide's commands", async () => {
   expect(backup).toMatchObject({ exitCode: 0, stderr: "" });
   // Written after the snapshot: neither the dump nor its counts hold it.
   await source`DELETE FROM conditions.reporter`;
+  await erase("source", later);
+  await federationAdmin("source", "block", "blocked.example");
 
+  const restored = connect("restored", INGEST);
+  expect(
+    await restored`SELECT rolsuper, has_database_privilege(current_database(), 'CREATE') AS can_create
+    FROM pg_roles WHERE rolname = current_user`,
+  ).toEqual([{ rolsuper: false, can_create: false }]);
   const restoreCommand = block("bash", "pg_restore");
   const restore = await shell(restoreCommand, "restored");
   expect(restore).toMatchObject({ exitCode: 0, stderr: "" });
@@ -146,15 +258,49 @@ it("restores a populated instance with the guide's commands", async () => {
   expect(compare).toMatchObject({ exitCode: 0, output: "" });
   const counts = (await shell("cat openconditions.counts", "restored")).stdout.split("\n");
   expect(counts).toEqual(
-    expect.arrayContaining(["situation|2", "observation|1", "issuer_key|1", "reporter|1"]),
+    expect.arrayContaining([
+      "situation|4",
+      "situation_revision|3",
+      "observation|1",
+      "issuer_key|1",
+      "reporter|1",
+    ]),
   );
 
+  // The original database and an unrelated owner's dependent view survive.
+  expect(await owner`SELECT id FROM public.closures WHERE id = ${KEPT}`).toEqual([{ id: KEPT }]);
   // A second restore over the data stops and leaves it alone.
+  const targetOwner = connect("restored");
+  await targetOwner`CREATE VIEW public.closures AS SELECT id FROM conditions.situation`;
   expect((await shell(restoreCommand, "restored")).exitCode).not.toBe(0);
   expect((await shell(block("bash", "diff "), "restored")).exitCode).toBe(0);
 
+  expect(await targetOwner`SELECT id FROM public.closures WHERE id = ${KEPT}`).toEqual([
+    { id: KEPT },
+  ]);
+
+  // Replay decisions as the service roles before starting ingest or serving files.
+  await restored.unsafe(block("sql", "grant_consumer_roles"));
+  expect((await restored`DELETE FROM conditions.reporter WHERE key_id = 'r1'`).count).toBe(1);
+  expect(await federationAdmin("restored", "blocked")).not.toContain("blocked.example");
+  await federationAdmin("restored", "block", "blocked.example");
+  expect(await federationAdmin("restored", "blocked")).toContain("blocked.example");
+  await erase("restored", later);
+  expect(
+    await restored`SELECT tombstone_reason, record->'headline' AS headline
+    FROM conditions.situation WHERE id = ${later}`,
+  ).toEqual([{ tombstone_reason: "rights_revoked", headline: null }]);
+  expect(
+    await restored`SELECT 1 FROM conditions.situation_revision WHERE situation_id = ${later}`,
+  ).toHaveLength(0);
+  // Only the later erasure would run without resetting the restored archive's markers.
+  expect(await restored`SELECT key FROM conditions.archive_erasure`).toHaveLength(1);
+  await writeFile(dated, olderFile);
+  await restored.unsafe(block("sql", "DELETE FROM conditions.archive_erasure"));
+  expect(await pruneErasedArchives(restored, dir, new Date().toISOString())).toBe(2);
+  await checkVolumes(restored);
+
   // The ingest service's start: another id or key is refused, the original ones open everything.
-  const restored = connect("restored", INGEST);
   await migrate("restored");
   await expect(sealInstanceId(restored, "other.local")).rejects.toThrow(/sealed in conditions/);
   await expect(checkIngestSecrets(restored, SecretsKey.parse("c3".repeat(32)))).rejects.toThrow(

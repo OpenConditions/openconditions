@@ -4,12 +4,12 @@ This guide is for an operator who runs the OpenConditions services on their own 
 
 ## What to preserve
 
-Everything is in three places: the `conditions` schema of the database, the services' volumes, and the configuration you keep yourself.
+Back up the `conditions` schema, the services' volumes and the configuration you keep yourself. Keep a separate, protected log of erasures, reporter deletions and blocks so you can replay decisions made after the backup.
 
 | Data                                                         | Where                                                  | If it is lost                                                                                                                                         |
 | ------------------------------------------------------------ | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Secrets key                                                  | Your configuration                                     | The encrypted secrets cannot be read again. You need [new logins, issuer keys and a new federation identity](../README.md#secrets-encrypted-at-rest). |
-| Instance id                                                  | Your configuration, and sealed in the database         | Read it from `conditions.instance_identity`. Every service must be given that value.                                                                  |
+| [Instance id](../README.md#the-instance-id)                  | Your configuration, and sealed in the database         | Read it from `conditions.instance_identity`. Every service must be given that value.                                                                  |
 | Other settings, tokens, feed credentials, actor and peers    | Your configuration                                     | Set them again. Peers must be pinned again from a trusted copy of their keys.                                                                         |
 | Crowd reports, votes, reporters and block lists              | Database                                               | Cannot be rebuilt.                                                                                                                                    |
 | Federation keys, subscriptions, journal and erasures         | Database                                               | Peers have to pin a new identity, and nothing remembers what was erased.                                                                              |
@@ -36,7 +36,7 @@ The OpenLR resolver's road graph is in its own `openlr` schema, which the dump b
 
 ### The database
 
-Dump the `conditions` schema as `openconditions_ingest`, the role that owns it. The services can keep running, as the dump reads one snapshot. Save these two files side by side. The first writes the dump and counts the rows in the same snapshot, so the counts describe exactly what the dump holds.
+Dump the `conditions` schema as `openconditions_ingest`, the role that owns it. The services can keep running, as the dump reads one snapshot. Save these two files side by side. Run the command in a new private directory for each backup. The first script writes the dump and counts the rows in the same snapshot, so the counts describe exactly what the dump holds.
 
 `backup.sql`:
 
@@ -76,21 +76,30 @@ SELECT extnamespace::regnamespace FROM pg_extension WHERE extname = 'postgis';
 
 Check that the command exited with 0 and that the counts of `source`, `situation`, `feature` and `observation` look right for your instance. A dump of the wrong database or schema can restore without any error.
 
-A physical backup (`pg_basebackup`, a provider's snapshots or point-in-time recovery) works too and loses less between backups. It restores the whole server with its roles, and it cannot be restored to another major version. Keep a logical dump as well before each upgrade.
+A physical backup (`pg_basebackup`, a provider's snapshots or point-in-time recovery) can reduce data loss if you also retain the WAL needed for point-in-time recovery. It restores the whole server with its roles, and it cannot be restored to another major version. Keep a logical dump as well before each upgrade.
 
 ### The volumes
 
-The database and the volumes do not have to come from the same moment. [After the restore](#after-the-restore) says how to reconcile them. Copy a volume while its service is stopped, or from a filesystem snapshot.
+The database and the volumes do not have to come from the same moment. Reconcile them [before startup](#3-reconcile-the-restored-data-while-stopped). Copy a volume while its service is stopped, or from a filesystem snapshot.
 
-- Copy the federation volume whenever you use a registry. Always keep the latest copy: an older one has forgotten part of the history that protects against a rollback.
+- Copy the federation volume whenever you use a registry. An older copy lacks part of the history that protects against a rollback, so keep the latest one.
 - Copy the archive if you want to keep its earlier nights.
+- Copy each state directory and any separate PUN coordination directory. Keep a record of which sources each ingest process polled and where it stored their files.
 - The raw payloads are optional. They can take 10 GiB for each ingest process and are only a replay cache.
 
 ## Restoring
 
+Take the public API, peer endpoints and archive distribution offline, including direct routes, mirrors and cached copies you control. Stop all OpenConditions services, automatic restarts and other writers. Primary ingest serves records itself as soon as it starts. Keep the recovery network private and block outgoing peer traffic until you have replayed decisions, checked the archives and verified the restored data. Leave the old instance stopped when you switch over.
+
+For a physical restore, recover the whole cluster in isolation using your backup procedure. Check the recovery point, roles and database, then go to [the checks before startup](#3-reconcile-the-restored-data-while-stopped). The following two steps are for a logical dump.
+
 ### 1. Prepare an empty database
 
-Stop every OpenConditions service. As an administrator, install PostGIS **in the schema it had in the source**, here `extensions`, and create the roles of the services you use. The [roles and grants](database-migrations.md#database-roles-and-grants) are described with the migrations.
+Create a fresh database and keep the original intact. Check the host, database and user with `\conninfo` in `psql`. Inventory anything outside `conditions` that needs the data, such as reporting views, and arrange to recreate or reconnect it on the new target. The schema dump omits these objects.
+
+**Dropping the schema with `CASCADE` can delete dependent objects in other schemas**, including views owned by other users. Do not reset a shared database in place. If you have to plan an in-place replacement, first inventory all dependencies, agree on downtime and reconstruction with their owners, and verify a restorable backup of the entire affected database. A dump of `conditions` alone cannot undo that deletion.
+
+As administrator, install PostGIS in the same schema as on the source (here `extensions`). Use `psql -X -v ON_ERROR_STOP=1` on the new target. Roles belong to the whole cluster. Every grantee in the dump must exist, including `openmapx_tiles_owner` if present. Skip `CREATE ROLE` for existing, verified service accounts. Omit a role and its settings only if neither your deployment nor the dump needs it. Stop if an account belongs to someone else. The [role settings](database-migrations.md#database-roles-and-grants) below apply only to this database.
 
 ```sql
 CREATE SCHEMA extensions;
@@ -98,73 +107,84 @@ CREATE EXTENSION postgis SCHEMA extensions;
 CREATE ROLE openconditions_ingest LOGIN;
 CREATE ROLE openconditions_contributions LOGIN;
 CREATE ROLE openconditions_federation LOGIN;
-ALTER ROLE openconditions_ingest SET search_path = conditions, extensions;
-ALTER ROLE openconditions_contributions SET search_path = conditions, extensions;
-ALTER ROLE openconditions_federation SET search_path = conditions, extensions;
+ALTER ROLE openconditions_ingest IN DATABASE :"DBNAME" SET search_path = conditions, extensions;
+ALTER ROLE openconditions_contributions IN DATABASE :"DBNAME" SET search_path = conditions, extensions;
+ALTER ROLE openconditions_federation IN DATABASE :"DBNAME" SET search_path = conditions, extensions;
 GRANT USAGE ON SCHEMA extensions
   TO openconditions_ingest, openconditions_contributions, openconditions_federation;
 CREATE SCHEMA conditions AUTHORIZATION openconditions_ingest;
 ```
 
-Set the passwords with `\password <role>` in `psql`, which sends them hashed. Create every role that the source had, `openmapx_tiles_owner` included if it exists there, because the dump grants rights to them.
+Set passwords for new logins with `\password <role>` in `psql`. Leave existing passwords alone. If PostGIS lives in `public`, use that schema throughout and skip creating it. Make sure only trusted roles can create objects on the search path.
 
-To restore in place instead, into the database that already has the roles, first make sure you no longer need what is there. Then replace only the schema. This deletes all OpenConditions data in that database:
+### 2. Restore the dump and compare counts
 
-```sql
-DROP SCHEMA conditions CASCADE;
-CREATE SCHEMA conditions AUTHORIZATION openconditions_ingest;
-```
-
-### 2. Restore the dump
-
-Run this as `openconditions_ingest`, before any service starts:
+Switch to `openconditions_ingest` on the **new** database. Confirm the connection and that `conditions` is empty. Restore only a trusted dump, without administrator privileges.
 
 ```bash
 pg_restore --dbname="$PGDATABASE" --schema=conditions --exit-on-error --single-transaction openconditions.dump
 ```
 
-It needs no administrator rights. A failed restore leaves the schema empty, and a restore into a schema that already holds OpenConditions tables stops without changing them. `schema "extensions" does not exist` means that PostGIS is in another schema than in the source.
+A failed restore rolls back the transaction. If a table already exists, check the target before retrying. An error such as `schema "extensions" does not exist` can mean that PostGIS is in a different schema.
 
-Compare the row counts with those of the backup. `diff` must print nothing:
+Before changing any data, compare the row counts. Both commands must succeed and `diff` must print nothing.
 
 ```bash
-psql -XqAt -o restored.counts -f counts.sql
+psql -XqAt -v ON_ERROR_STOP=1 -o restored.counts -f counts.sql
 diff openconditions.counts restored.counts
 ```
 
-### 3. Start the services in order
+### 3. Reconcile the restored data while stopped
 
-Use the version that made the backup, or a later one. Give every service the original instance id and secrets key.
+Use the release that wrote the backup. Point each service and one-off command at the restored database. Supply the original instance id and secrets key to the services that need them. Verify the sealed id against your configuration. Never delete rows from `instance_identity` or `secrets_key_check` to get past a mismatch.
 
-1. **If you use federation**, put the latest registry cache back. After a physical restore, also run `DELETE FROM conditions.federation_journal;`. A dump needs no such step, because the service notices the new database and logs `journal epoch … started: database-replaced`. The [federation guide](federation-onboarding.md#restoring-or-moving-the-database) explains why.
-2. **Start the primary ingest service** and wait until it is healthy. It applies the migrations a later version adds and grants the other roles their access.
-3. **[Repeat what was decided after the backup](#after-the-restore)**, before the services that act on it start.
-4. **Start the heavy-feeds process, contributions and federation**, whichever you use. If you start them earlier, they wait for ingest.
+**Decisions.** Replay decisions since the backup from your separate log before any service starts. For a logical restore, first refresh the service grants as `openconditions_ingest` so the offline commands can use the restored schema.
 
-Never remove a row of `instance_identity` or `secrets_key_check` to get past an error at this point. The error means that the service was given another id or key than the one the data was written with.
+```sql
+SELECT conditions.grant_consumer_roles();
+```
 
-### After the restore
+Run the federation image's [operator commands](federation-onboarding.md#operator-commands) as one-off processes with the original instance id and the database login used by that release of federation (`openconditions_federation` [since 0.10.0](release-notes/0.10.0.md)). Repeat each [erasure](federation-gdpr.md) with `node dist/admin.js erase <situation|feature|offer> <recordId>` and peer block with `node dist/admin.js block <instanceId>`. Check the results, including `node dist/admin.js blocked`. Resolve missing records against the log and any retained copies. Repeat manual reporter deletions and restore reporter blocks too. Keep affected data offline if you cannot account for a decision.
 
-**Decisions.** The backup does not know what was decided after it was made. Repeat the [erasures](federation-gdpr.md), the reporters deleted by hand and the blocks added since. Before federation starts, run the erasures from its image in a one-off container with the service's settings: `node dist/admin.js erase <situation|feature|offer> <recordId>`. Keep a record of these requests outside the database, or you will not know which ones to repeat.
-
-**Archive.** The database remembers which erasures the archive files are already free of. An archive copied before such an erasure still holds the record, and the nightly build would never look at it again. If you put archive files back, or are not sure, have the next build check every file against every erasure in force:
+**Nightly archive.** Restore the files to a private directory. The database may say an erasure was applied even though an older file still contains the record. As `openconditions_ingest`, clear the list of completed archive rewrites on the restored database so the next build checks again.
 
 ```sql
 DELETE FROM conditions.archive_erasure;
 ```
 
-Do not serve the restored files before that build has run. The build only knows erasures that are still [in force](archive.md#nightly-build). Remove older erased records from the files by hand, or leave out the nights that hold them.
+The [nightly build](archive.md#nightly-build) checks only erasures still in force and dated files up to each erasure's day. Check older decisions and any other copies against your log. Remove erased content manually or leave out those files. If the job is disabled, keep the archive offline until you have reconciled it by hand or built it again.
 
-**Raw payloads.** If the raw directory was not restored, or is older than the database, the index names files that are gone. In the primary ingest container, list them and then mark them evicted. Do this only when you are sure that the files are lost, not just unmounted:
+**State directory.** Restore the last good remote catalogue and check it against current restrictions. If a lease was copied, inspect `cruscotto-italia-client/lease/owner.json` in the state directory (or `lease/owner.json` under `PUN_COORDINATION_DIR` if set). Confirm that every process sharing the directory has stopped and no acquisition owns the lease. Check for a failed budget write and respect the latest provider cooldown. Repair any storage failure first. Only then remove the stale `lease` directory. Keep `budget.json`. If ownership or the cooldown is uncertain, leave those feeds stopped.
 
-```bash
-node dist/raw.js forget-missing
-node dist/raw.js forget-missing --apply
+**Raw payloads.** Restore and verify every primary and heavy-feed mount before deciding that any files are lost. Compare these keys with the files under **all** the raw directories, including volumes that held a source before it moved.
+
+```sql
+SELECT source_id, storage_key FROM conditions.raw_payload
+ WHERE evicted_at IS NULL ORDER BY source_id, storage_key;
 ```
 
-**State directory.** Keep the remote catalogue. If `cruscotto-italia-client/lease` was copied with it, the feeds of Cruscotto Italia wait for a process that no longer exists. With every process that shares the directory stopped, remove `lease` and keep `budget.json`.
+Skip cleanup if nothing is missing or a volume is unaccounted for. The index is shared, but `forget-missing` sees only one directory. A stopped process holds no feed claims to protect its files. Never run this cleanup without explicit source ids. If a source spans volumes, first gather all of its surviving files under their storage keys in the directory you will check, or skip that source.
 
-**Feed logins.** Providers can replace a refresh token each time it is used, so the restored one may no longer be accepted. Check with `node dist/feed-auth.js status` in the ingest container and log in again where needed.
+For example, suppose only `nl-ndw-events` lost files and all its surviving files are in the primary volume. Run this preview in a one-off ingest container with the primary role and `OPENCONDITIONS_RAW_DIR` pointing to that volume.
+
+```bash
+node dist/raw.js forget-missing nl-ndw-events
+```
+
+Replace the example id in both commands. If the source and count match the losses you confirmed across all volumes, mark those entries evicted in the same container environment. Otherwise stop and check the mounts again.
+
+```bash
+node dist/raw.js forget-missing nl-ndw-events --apply
+```
+
+**Federation.** Restore the latest trusted registry cache or [re-establish trust](federation-onboarding.md#restoring-or-moving-the-database). After a physical rollback, run `DELETE FROM conditions.federation_journal;` on the restored database before starting federation to request a new epoch. A logical restore to a fresh database normally triggers `database-replaced` automatically. If you cannot rely on detection, request the new epoch explicitly. Keep the outbox, including its deletes.
+
+### 4. Verify privately before reopening
+
+1. Start primary ingest with rolling handover disabled (`OPENCONDITIONS_INGEST_HANDOVER_MS=0`). Wait for `GET /status` to report healthy. Ingest runs migrations and refreshes the other roles' grants. Check feed logins with `node dist/feed-auth.js status` in the ingest container. A provider may have replaced a refresh token since the backup. Log in again where needed.
+2. Start the heavy-feeds process and contributions if used, still privately. Check a known record and a successful poll as in [the rehearsal](#rehearsing-a-restore). Check that erased content and reporter data have not returned. A read by id may still serve a tombstone without the erased content.
+3. Wait for the next private archive build if you restored files. Check its logs for failed writes and failed erasure rewrites. Verify retained nights and the latest files against your decisions before distributing them or enabling peer backfill. A healthy ingest process alone does not establish that the build succeeded. Withhold unverified copies.
+4. Once these checks pass, start federation if used. Verify the new journal epoch in the logs before allowing peer traffic. Restore the public routes and archive distribution only for verified data. Check peer reconciliation as described in the [federation guide](federation-onboarding.md#restoring-or-moving-the-database).
 
 ## Upgrading
 
@@ -172,11 +192,11 @@ Read the [release notes](release-notes) of every version between yours and the n
 
 1. Stop every OpenConditions service, the primary ingest service last.
 2. Back up the database as above, and note the version you are leaving.
-3. Start the primary ingest service on the new version, and wait until it is healthy. It applies all pending migrations in one transaction. If one fails, the schema stays as it was.
+3. Start the primary ingest service on the new version with rolling handover disabled, and wait until it is healthy. It applies all pending migrations in one transaction. If one fails, the schema stays as it was.
 4. Start the other services on the same version.
 5. Check that poll times advance on `GET /feeds/status`.
 
-This order works for every supported upgrade. The [rolling handover](../services/ingest/README.md#rolling-deployments) avoids the interruption, but only between versions with the same schema, catalogue and stored formats, since it applies no migration. To see whether a version adds migrations, compare the entries it ships with the number the database has applied:
+This order works for every supported upgrade. The [rolling handover](../services/ingest/README.md#rolling-deployments) avoids the interruption, but only between versions with the same schema, catalogue, feed assignments and stored formats, since it applies no migration. To see whether a version adds migrations, compare the entries it ships with the number the database has applied:
 
 ```bash
 docker run --rm --entrypoint cat <ingest image> dist/drizzle/meta/_journal.json
@@ -185,34 +205,34 @@ psql -XAt -c 'SELECT count(*) FROM conditions.__drizzle_migrations'
 
 ### Going back
 
-Migrations only go forward: there is no command that undoes one. What going back takes depends on how far the upgrade got.
+Migrations only go forward. Check the migration journal before going back. A startup error can happen after the transaction commits, for example when ingest refreshes grants.
 
-| Situation                                                | How to go back                                                                                                                              | What you lose                        |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| A migration failed                                       | Start the old image again. The transaction left the schema and the migration history as they were.                                          | Nothing                              |
-| The new version added no migration                       | Check its release notes for changes to stored data. If there are none, stop the services and start the old image.                           | Nothing                              |
-| The new version applied a migration, or you are not sure | Stop every service, [restore](#restoring) the backup made before the upgrade in place, then start the old image with the original settings. | Everything written since that backup |
+| Situation                                                | How to go back                                                                                                    | What you lose                        |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| The migration transaction rolled back                    | Start the old image again. The transaction left the schema and the migration history as they were.                | Nothing                              |
+| The new version added no migration                       | Check its release notes for changes to stored data. If there are none, stop the services and start the old image. | Nothing                              |
+| The new version applied a migration, or you are not sure | Stop every service, [restore](#restoring) the pre-upgrade backup to a fresh database and use the old image.       | Everything written since that backup |
 
-The last row applies unless the release notes say that the old version can use the new schema. What you lose there includes crowd reports, readings and erasures, so go through the steps [after the restore](#after-the-restore) as well. Peers keep what they received in the meantime until [their comparison with this instance](federation-onboarding.md#restoring-or-moving-the-database) has run. If you may need the newer data, back up the upgraded database before you replace it. Only the new version can use that second backup.
+The last row applies unless the release notes say that the old version can use the new schema. What you lose there includes crowd reports, readings and erasures, so go through the [checks before startup](#3-reconcile-the-restored-data-while-stopped) as well. Peers keep what they received in the meantime until [their comparison with this instance](federation-onboarding.md#restoring-or-moving-the-database) has run. If you may need the newer data, back up the upgraded database before you replace it. Only the new version can use that second backup.
 
 **Nothing stops you from starting an old image on a newer schema.** It finds no migration of its own to apply, starts and reports healthy, but it can misread or miswrite data in a format it does not know. A healthy status is therefore no proof that going back was safe.
 
 ## Rehearsing a restore
 
-Practise on a separate database server, with copies of the volumes, before you need it. The restored copy has the real identity and secrets of your instance, so keep it from acting as the instance:
+Practise on a separate database server with private copies of the volumes. Apply the shutdown and isolation steps to the rehearsal environment only. The copy has the real identity and secrets of your instance.
 
 - **Leave federation off.** An enabled service would sign as your instance and contact its peers.
-- **Poll one feed that needs no credentials**, by setting `OPENCONDITIONS_INGEST_FEEDS` to its id. A second instance would otherwise use up providers' request limits, and could spend a refresh token that the real one still needs.
+- Use a [mounted feed](../services/ingest/README.md#feed-sources--layered-delivery) with a distinct id and a credential-free test endpoint you control. Set `OPENCONDITIONS_INGEST_FEEDS` to that id, clear `OPENCONDITIONS_INGEST_FEEDS_EXCLUDE` and set `OPENCONDITIONS_FEEDS_REMOTE_ENABLED=false`. Leave other ingest processes off. Allow outbound traffic only to the fixture and test database so the copy cannot spend a live refresh token or use a provider's request quota.
 - **Do not expose it publicly.**
 
-Then follow the restore, and check that:
+Follow the restore through private verification. Skip live provider logins and the step that enables federation. Keep traffic off throughout.
 
-1. the restore exits with 0, and the row counts are the same;
-2. ingest does not start with a wrong instance id (`InstanceIdMismatchError`), nor with a wrong secrets key. Try both before you start it properly, and only on this copy;
-3. ingest becomes healthy with the original id and key, and contributions does after it;
-4. `GET /situations/<id>` or `GET /features/<id>` returns a record that you know from the source;
-5. the feed's next poll succeeds, with a new `last_network_success_at` in `conditions.source_status`.
+1. Check that the restore exits with 0 and the row counts match.
+2. On this copy only, try starting ingest with a different instance id and then with a different secrets key. Expect `InstanceIdMismatchError` and a wrong-key error respectively. Neither attempt should open the HTTP listener.
+3. Start ingest with the original id and key and check `GET /status`. Repeat the health check for contributions after starting it.
+4. Read a known record with `GET /situations/<id>` or `GET /features/<id>`. Compare its content with the source. Check an erased id too if available.
+5. Confirm that the fixture feed's next poll succeeds. Check that `last_network_success_at` in `conditions.source_status` for that source is newer than the start of the rehearsal.
 
 Note the date, the versions and how long it took, then delete the copy and its secrets.
 
-`services/ingest/src/__tests__/backup-restore.integration.test.ts` runs the SQL and the restore command of this guide on a populated database, so that they keep working as the schema changes.
+`services/ingest/src/__tests__/backup-restore.integration.test.ts` runs the guide's backup and restore on a populated database. It checks offline erasures, an older archive and two raw volumes. Run the separate service checks above to verify HTTP and polling.
