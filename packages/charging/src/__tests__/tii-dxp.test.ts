@@ -20,6 +20,24 @@ const dxpPayloads = () => ({
   status: [fixture("tii-dxp-dynamic.json")],
   tariffs: [fixture("tii-dxp-tariffs.json")],
 });
+interface Location {
+  evses: { uid: string; status?: string; connectors: { tariff_ids?: string[] }[] }[];
+}
+interface Answer {
+  cpo: {
+    idro_id: string;
+    locations?: (Location | Record<string, never>)[];
+    tariffs?: { id: string }[];
+  }[];
+}
+/** A fixture as JSON, `change` made to it. */
+function changed(name: string, change: (answer: Answer) => void): Buffer[] {
+  const answer = JSON.parse(fixture(name).toString("utf8")) as Answer;
+  change(answer);
+  return json(answer);
+}
+const operator = (answer: Answer, idroId: string) =>
+  answer.cpo.find((cpo) => cpo.idro_id === idroId)!;
 const json = (doc: unknown) => [Buffer.from(JSON.stringify(doc))];
 
 function parse(payloads: FeedPayloads = dxpPayloads()): ParseOutput {
@@ -90,6 +108,93 @@ describe("tii-dxp", () => {
     });
   });
 
+  test("a tariff id names its own operator's tariff only, even when another's is the one left", () => {
+    const shared = operator(
+      JSON.parse(fixture("tii-dxp-tariffs.json").toString("utf8")) as Answer,
+      "IE-ESB",
+    ).tariffs![0]!.id;
+    const out = parse({
+      ...dxpPayloads(),
+      main: changed("tii-dxp-static.json", (answer) => {
+        for (const location of operator(answer, "IE-EPO").locations as Location[])
+          for (const evse of location.evses)
+            for (const connector of evse.connectors) connector.tariff_ids = [shared];
+      }),
+      tariffs: changed("tii-dxp-tariffs.json", (answer) => {
+        operator(answer, "IE-ESB").tariffs = [];
+        const own = operator(answer, "IE-EPO");
+        own.tariffs = [{ ...own.tariffs![0]!, id: shared }];
+      }),
+    });
+    const tariffRefs = (party: string) =>
+      out.features
+        .filter((f) => String(f["id"]).startsWith(`${SITE}IE*${party}*`))
+        .flatMap((f) => components(f).filter((c) => c.kind === "connector"))
+        .map((c) => (c.details as { tariffRefs?: string[] }).tariffRefs);
+    expect(tariffRefs("ESB").length).toBeGreaterThan(0);
+    expect(tariffRefs("ESB").every((refs) => refs === undefined)).toBe(true);
+    expect(tariffRefs("EPO").length).toBeGreaterThan(0);
+    expect(tariffRefs("EPO").every((refs) => refs?.length === 1)).toBe(true);
+    expect(out.offers.filter((o) => String(o["id"]).includes(":IE*ESB*"))).toEqual([]);
+  });
+
+  test.each<[string, (answer: Answer) => void]>([
+    [
+      "is empty",
+      (answer) => {
+        operator(answer, "IE-ESB").locations = [];
+      },
+    ],
+    [
+      "is missing",
+      (answer) => {
+        delete operator(answer, "IE-ESB").locations;
+      },
+    ],
+    [
+      "cannot be read",
+      (answer) => {
+        operator(answer, "IE-ESB").locations = [{}, {}];
+      },
+    ],
+    [
+      "is gone while its statuses are not",
+      (answer) => {
+        answer.cpo = answer.cpo.filter((cpo) => cpo.idro_id !== "IE-ESB");
+      },
+    ],
+  ])("an operator whose list %s withdraws nothing", (_, change) => {
+    const out = parse({ ...dxpPayloads(), main: changed("tii-dxp-static.json", change) });
+    expect(out.features).toHaveLength(4);
+    expect(out.publication).toEqual({
+      featuresComplete: false,
+      offersComplete: false,
+      statesComplete: true,
+    });
+    expect(parse().publication).toBeUndefined();
+  });
+
+  test.each([
+    ["REMOVED", "removed"],
+    ["PLANNED", "planned"],
+  ])("a point that becomes %s between two full parses is read as such", (code, value) => {
+    const { full, status } = fullAndStatus(
+      "tii-dxp",
+      catalogFeed(FEED),
+      dxpPayloads(),
+      parseContext(FETCHED),
+      {
+        status: changed("tii-dxp-dynamic.json", (answer) => {
+          for (const location of operator(answer, "IE-WNI").locations as Location[])
+            for (const evse of location.evses) evse.status = code;
+        }),
+      },
+    );
+    expect(statusesOf(full, "GB*WNI*268")).toEqual({ "597": "available", "598": "available" });
+    expect(statusesOf(status as ParseOutput, "GB*WNI*268")).toEqual({ "597": value, "598": value });
+    expect(sealFailures(status.observations)).toEqual([]);
+  });
+
   test("the statuses alone, through the full parse's index, give the full parse's readings", () => {
     const { full, status } = fullAndStatus(
       "tii-dxp",
@@ -115,7 +220,6 @@ describe("tii-dxp", () => {
     ["not JSON", "<html>"],
     ["no cpo list", '{"data":[]}'],
     ["no operator", '{"cpo":[]}'],
-    ["an operator without its list", '{"cpo":[{"locations":[{}]},{"idro_id":"IE-ESB"}]}'],
     ["no record", '{"cpo":[{"locations":[]}]}'],
   ])("an answer with %s fails the poll rather than withdraw the country", (_, body) => {
     expect(() => parse({ main: [Buffer.from(body)] })).toThrow();
