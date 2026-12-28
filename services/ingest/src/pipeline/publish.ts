@@ -30,6 +30,7 @@ import {
 } from "@openconditions/storage";
 import type postgres from "postgres";
 import { checkDwdRetained } from "./dwd-retained.js";
+import { keepStoredOffers } from "./kept-offers.js";
 import { checkNswRfsOrdering } from "./nsw-rfs-ordering.js";
 import { checkSmnWindow, type SmnWindow, storeSmnMessages } from "./smn-messages.js";
 import { upsertSourceStatus } from "./source-status.js";
@@ -550,7 +551,9 @@ async function assertCoherentReadings(
  * one it no longer holds is withdrawn; readings are never withdrawn, a series
  * outliving a missing reading, but when every role's states are in it
  * (`statesComplete`) a polled change-only series it does not state ends. The
- * row count is the source's live features.
+ * row count is the source's live features. A poll that went on without the role
+ * its offers are read from (`offersLeftOut`) withdraws none for being absent:
+ * see `keepStoredOffers`.
  */
 export async function publishFeatures(
   sql: Sql,
@@ -568,6 +571,8 @@ export async function publishFeatures(
     warning?: string;
     /** Every role's states are in the output: a polled series it does not state has ended. */
     statesComplete?: boolean;
+    /** The role the offers are read from is not in the output: the stored ones stand while valid. */
+    offersLeftOut?: boolean;
     featuresComplete?: boolean;
     atomicCandidate?: boolean;
     observationRevisions?: import("@openconditions/ingest-framework").ObservationRevision[];
@@ -634,21 +639,31 @@ export async function publishFeatures(
           );
       }
     }
+    const context = writeContext(input);
+    const featuresComplete =
+      src.snapshot?.completeness !== "partial" &&
+      input.featuresComplete !== false &&
+      output.featuresComplete !== false &&
+      (output.publication?.featuresComplete ?? true);
+    const kept = input.offersLeftOut
+      ? await keepStoredOffers(tx, src.id, context.instanceId, input.now, output, featuresComplete)
+      : undefined;
     const summary = await writeSnapshotIn(
       tx,
       src.id,
-      { features: output.features, observations: output.observations, offers: output.offers },
       {
-        ...writeContext(input),
+        features: kept?.features ?? output.features,
+        observations: output.observations,
+        offers: output.offers,
+      },
+      {
+        ...context,
         atomicCandidate: input.atomicCandidate === true,
         observationRevisions: input.observationRevisions,
         complete: {
-          feature:
-            src.snapshot?.completeness !== "partial" &&
-            input.featuresComplete !== false &&
-            output.featuresComplete !== false &&
-            (output.publication?.featuresComplete ?? true),
+          feature: featuresComplete,
           offer:
+            kept === undefined &&
             src.snapshot?.completeness !== "partial" &&
             (output.publication?.offersComplete ?? true),
         },
@@ -659,6 +674,10 @@ export async function publishFeatures(
         latestCache: cache,
       },
     );
+    if (kept !== undefined && kept.ended.length > 0) {
+      await tombstoneRecords(tx, "offer", kept.ended, "withdrawn", context, summary);
+      summary.counts.offer.withdrawn += kept.ended.length;
+    }
     if (src.id === "dk-geofa-charging" && summary.rejected.length > 0)
       throw new Error("GeoFA: rejected publication; preserving last-good");
     if (input.atomicCoherence) {

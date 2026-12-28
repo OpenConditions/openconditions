@@ -14,6 +14,7 @@ interface Answer {
   cpo: {
     idro_id: string;
     locations?: { evses?: { uid: string; status?: string }[] }[];
+    tariffs?: { end_date_time?: string }[];
   }[];
 }
 
@@ -50,7 +51,13 @@ function harness() {
     dynamic: fixture("tii-dxp-dynamic.json"),
     tariffs: fixture("tii-dxp-tariffs.json"),
   };
-  const roles = createRoleState();
+  /** The roles whose downloads fail. */
+  const down = new Set<string>();
+  let roles = createRoleState();
+  /** As a process started again: nothing held from the polls before. */
+  const restart = () => {
+    roles = createRoleState();
+  };
   let requested: string[] = [];
   const poll = async (offsetMs: number) => {
     requested = [];
@@ -61,6 +68,7 @@ function harness() {
       fetch: async (input) => {
         const role = String(input).split("/").pop() as keyof typeof answers;
         requested.push(role);
+        if (down.has(role)) return new Response("unavailable", { status: 500 });
         return new Response(JSON.stringify(answers[role]));
       },
       lookup: async () => [{ address: "93.184.216.34", family: 4 }],
@@ -70,7 +78,7 @@ function harness() {
     expect(result.error).toBeUndefined();
     return requested.sort();
   };
-  return { answers, poll };
+  return { answers, down, poll, restart };
 }
 
 const live = async (table: "feature" | "offer", party: string) =>
@@ -80,6 +88,17 @@ const live = async (table: "feature" | "offer", party: string) =>
        WHERE source_id = ${feed.id} AND tombstoned_at IS NULL
          AND id LIKE ${`%:${party}*%`} ORDER BY id`
   ).map((r) => r.id);
+
+/** The offers the live connectors of an operator name. */
+const named = async (party: string) =>
+  (
+    await db.sql<{ ref: string }[]>`
+      SELECT DISTINCT ref FROM conditions.feature f,
+             jsonb_array_elements(f.record->'components') c,
+             jsonb_array_elements_text(c->'details'->'tariffRefs') ref
+       WHERE f.source_id = ${feed.id} AND f.tombstoned_at IS NULL
+         AND f.id LIKE ${`%:${party}*%`} ORDER BY ref`
+  ).map((r) => r.ref);
 
 const latest = async (site: string) =>
   Object.fromEntries(
@@ -140,5 +159,34 @@ describe("Ireland's national feed in storage", () => {
         for (const evse of cpo.locations![0]!.evses!) if (evse.uid === "597") evse.status = code;
     expect(await poll(600_000)).toEqual(["dynamic"]);
     expect(await latest(site)).toEqual({ "597": value, "598": "available" });
+  });
+
+  it("a failed tariff download after a restart keeps the prices still valid, and no other", async () => {
+    const { answers, down, poll, restart } = harness();
+    // ESB's prices end between the second and the third poll.
+    for (const cpo of answers.tariffs.cpo)
+      if (cpo.idro_id === "IE-ESB")
+        for (const tariff of cpo.tariffs!)
+          tariff.end_date_time = new Date(START + 1.5 * DAY).toISOString();
+    await poll(0);
+    const esb = await live("offer", "IE*ESB");
+    const epo = await live("offer", "IE*EPO");
+    expect(esb.length).toBeGreaterThan(0);
+    expect(epo.length).toBeGreaterThan(0);
+    expect(await named("IE*ESB")).toEqual(esb);
+
+    down.add("tariffs");
+    restart();
+    await poll(DAY);
+    expect(await live("offer", "IE*ESB")).toEqual(esb);
+    expect(await named("IE*ESB")).toEqual(esb);
+
+    restart();
+    await poll(2 * DAY);
+    expect(await live("feature", "IE*ESB")).toHaveLength(2);
+    expect(await live("offer", "IE*ESB")).toEqual([]);
+    expect(await named("IE*ESB")).toEqual([]);
+    expect(await live("offer", "IE*EPO")).toEqual(epo);
+    expect(await named("IE*EPO")).toEqual(epo);
   });
 });

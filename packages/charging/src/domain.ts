@@ -62,6 +62,8 @@ function sites(
 }
 
 const optional = { required: false } as const;
+/** What the offers are read from: without it, the stored ones stand while valid. */
+const prices = { required: false, offers: true } as const;
 /** The charge points' live states, polled more often than the rest. */
 const liveStatus = { required: false, status: true } as const;
 
@@ -78,8 +80,8 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
       main: { required: true },
       status: liveStatus,
       changes: { ...liveStatus, accumulatesSince: "status" },
-      tariffs: optional,
-      associations: optional,
+      tariffs: prices,
+      associations: prices,
       sources: optional,
     },
     parseOcpiStatus,
@@ -89,14 +91,14 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
   sites(
     "digitraffic",
     parseDigitraffic,
-    { main: { required: true }, status: liveStatus, tariffs: optional },
+    { main: { required: true }, status: liveStatus, tariffs: prices },
     parseDigitrafficStatus,
   ),
   // Every operator's OCPI in one envelope, the statuses in a file of their own.
   sites(
     "tii-dxp",
     parseTiiDxp,
-    { main: { required: true }, status: liveStatus, tariffs: optional },
+    { main: { required: true }, status: liveStatus, tariffs: prices },
     parseTiiDxpStatus,
   ),
   sites("overpass", parseOverpassCharging),
@@ -121,7 +123,7 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
       points: { required: true },
       operators: optional,
       dictionary: optional,
-      status: liveStatus,
+      status: { ...liveStatus, offers: true },
     },
     parseEipaStatus,
   ),
@@ -152,7 +154,7 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
     parseTdx,
     {
       sites: { required: true },
-      tariffs: optional,
+      tariffs: prices,
       status: liveStatus,
       connectors: optional,
       points: optional,

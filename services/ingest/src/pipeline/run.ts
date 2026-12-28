@@ -307,6 +307,7 @@ async function runAttempt(
     acceptFetch?: () => void;
     warning?: string;
     statesComplete: boolean;
+    offersLeftOut: boolean;
     smnWindow?: SmnWindow;
   }): PollContext => ({
     src,
@@ -324,6 +325,7 @@ async function runAttempt(
     ...(opts.acceptFetch ? { acceptFetch: opts.acceptFetch } : {}),
     ...(opts.warning ? { warning: opts.warning } : {}),
     statesComplete: opts.statesComplete,
+    offersLeftOut: opts.offersLeftOut,
     atomicCandidate: format.atomicCandidate === true,
     ...(opts.smnWindow ? { smnWindow: opts.smnWindow } : {}),
   });
@@ -352,7 +354,7 @@ async function runAttempt(
       return failAttemptStage("stream", src, env, start, recordStatus, err);
     }
     return finishPoll(
-      buildPollContext({ captureEvidence: true, statesComplete: true }),
+      buildPollContext({ captureEvidence: true, statesComplete: true, offersLeftOut: false }),
       format,
       parsed,
       { heldPayload: true },
@@ -400,6 +402,7 @@ async function runAttempt(
         acceptFetch: fetched.acceptFetch,
         ...(fetched.warning ? { warning: fetched.warning } : {}),
         statesComplete: !fetched.leftOut,
+        offersLeftOut: fetched.offersLeftOut,
         ...(smnWindow ? { smnWindow } : {}),
       }),
     failFetch,

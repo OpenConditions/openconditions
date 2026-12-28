@@ -562,6 +562,13 @@ for an upstream whose bot protection refuses ordinary clients. It needs `https`
 URLs, cannot be combined with `mtls` auth, and keeps the egress checks: private
 addresses are refused by name and by DNS on every hop, and the body is capped.
 
+Where the role a charging feed's prices are read from (`tariffs`, OCPDB's
+`associations`, `eipa`'s `status`) fails with nothing held, as after a restart,
+the poll publishes the sites without it. The prices published before stay, with
+the connectors' references to them, while they are valid; one that ends, or
+whose site leaves, is withdrawn. An answer that states no price withdraws them
+as usual. With `maxPayloadAgeSec` on the role, they are withdrawn instead.
+
 A parking format that reads a site table and the live state of its sites
 declares `sites` and `status` in place of `main` (`datex2`, `opendatahub`,
 `hdb`, `utmc`); each is fetched at its own cadence, and a role that fails while
@@ -572,8 +579,8 @@ daily site table never stops the occupancy. `parkapi-v3` declares `main` and
 
 A charging format reads its sites from `main` and may declare more roles, each
 optional: `status` (the live charge-point states, where they come apart from
-the sites: `ocpi`, `oicp`, `datex2`, `digitraffic`, `irve`, `keco`), `tariffs`
-(`ocpi`, `digitraffic`), and OCPDB's `associations` and `sources` (`ocpi`).
+the sites: `ocpi`, `oicp`, `datex2`, `digitraffic`, `irve`, `keco`, `tii-dxp`), `tariffs`
+(`ocpi`, `digitraffic`, `tii-dxp`), and OCPDB's `associations` and `sources` (`ocpi`).
 `tdx` reads `sites`, `tariffs` and `status`; `eipa` reads the register's files
 as `pools`, `stations` and `points` (required), `operators`, `dictionary` and
 `status`.

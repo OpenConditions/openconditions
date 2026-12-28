@@ -58,6 +58,8 @@ interface FetchedRoles {
   captureEvidence: boolean;
   warning?: string;
   leftOut: boolean;
+  /** A role the offers are read from holds no payload: the parse cannot state them. */
+  offersLeftOut: boolean;
   smnRetrieval?: Parameters<typeof smnMessages>[5];
 }
 
@@ -435,6 +437,16 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
 
     // Snapshot the changed roles before held copies replace the fresh bodies.
     const fetched = Object.keys(fresh);
+    // Whatever left the role without a payload: it failed this poll, or an
+    // earlier one and is not due. A role whose payloads may stand in only for
+    // so long keeps no offer past that either.
+    const offersLeftOut = dataRoles(src).some(
+      (role) =>
+        format.endpoints[role]?.offers === true &&
+        fresh[role] === undefined &&
+        keptRoles?.payloads[role] === undefined &&
+        src.endpoints[role]?.maxPayloadAgeSec === undefined,
+    );
     if (keptRoles) {
       for (const [role, spec] of Object.entries(format.endpoints)) {
         // A snapshot answered anew (or confirmed unchanged) starts its roles
@@ -525,6 +537,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       captureEvidence,
       ...(warnings.length > 0 ? { warning: warnings.join("; ") } : {}),
       leftOut,
+      offersLeftOut,
       ...(smnRetrieval !== undefined ? { smnRetrieval } : {}),
     };
   } catch (err) {
