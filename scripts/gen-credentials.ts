@@ -68,8 +68,9 @@ const DEFAULT_ENV_PREAMBLE = `# OpenConditions ingest — environment configurat
 # --- Service ---------------------------------------------------------------
 
 # PostgreSQL/PostGIS connection (REQUIRED — the service refuses to start without it).
-# Standalone deployments must run \`CREATE EXTENSION postgis\` as a superuser before first start.
-DATABASE_URL=postgres://openconditions:openconditions@localhost:5432/openconditions
+# Prepare a standalone database before the first start: docs/database-migrations.md,
+# "Preparing a standalone database".
+DATABASE_URL=postgres://openconditions_ingest:replace-me@localhost:5432/openconditions
 
 # Secrets key (REQUIRED): 64 hex characters, from \`openssl rand -hex 32\`, made
 # once. The OAuth2 grants' tokens are encrypted with it; every other
