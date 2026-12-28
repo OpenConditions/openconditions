@@ -219,6 +219,8 @@ export interface PollContext {
   warning?: string;
   /** Every data role's states are in the parse: none was left out. */
   statesComplete: boolean;
+  /** The role the offers are read from is not in the parse: the stored ones stand while valid. */
+  offersLeftOut: boolean;
   atomicCandidate: boolean;
 }
 

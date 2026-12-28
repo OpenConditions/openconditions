@@ -511,6 +511,7 @@ async function finishFeaturePoll(
       rejected: (parse.rejected ?? 0) + skippedRecords(skipped),
       ...publicationInput(poll, skipped),
       statesComplete: poll.statesComplete && parse.featuresComplete !== false,
+      offersLeftOut: poll.offersLeftOut,
       featuresComplete: nonWithdrawing ? false : parse.featuresComplete,
       atomicCoherence: src.format === "smhi-metobs",
       atomicCandidate: poll.atomicCandidate,

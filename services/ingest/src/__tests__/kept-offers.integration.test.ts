@@ -1,0 +1,170 @@
+import { readFileSync } from "node:fs";
+import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { syncSources } from "@openconditions/storage";
+import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createRoleState, runSource } from "../pipeline/run.js";
+import { repoFeed } from "./helpers/catalog.js";
+
+const base = repoFeed("fr-irve-charging");
+/** The French feed without its live states, which the offers do not depend on. */
+const feed: CatalogFeed = {
+  ...base,
+  disabled: undefined,
+  endpoints: { main: base.endpoints["main"]!, tariffs: base.endpoints["tariffs"]! },
+};
+const STATIC = readFileSync(
+  new URL("../../../../packages/charging/src/__tests__/fixtures/irve-static.csv", import.meta.url),
+  "utf8",
+);
+const SEMUR = "FRBFCPVDIUF";
+const LYON = "FR073P777022";
+const HEADER = "raw,start,end,id_pdc_itinerance";
+
+/** A row of the tariff export: 0.40 EUR/kWh at `pdc`, until `end` when it has one. */
+function tariff(id: string, pdc: string, end = "") {
+  const raw = {
+    id,
+    currency: "EUR",
+    elements: [{ price_components: [{ type: "ENERGY", price: 0.4, vat: 20, step_size: 1 }] }],
+    last_updated: "2026-12-01T00:00:00Z",
+  };
+  const quoted = (value: unknown) => `"${JSON.stringify(value).replaceAll('"', '""')}"`;
+  return `${quoted(raw)},2026-12-01 00:00:00+00:00,${end},${quoted([pdc])}`;
+}
+const PRICES = [
+  HEADER,
+  tariff("open", "FRBFCEVDIUF1"),
+  tariff("ending", "FR073ERJ5G5279", "2026-12-29 00:00:00+00:00"),
+].join("\n");
+
+let db: TestDatabase;
+beforeAll(async () => {
+  db = await createTestDatabase();
+});
+afterAll(() => db?.close());
+beforeEach(async () => {
+  await db.sql`TRUNCATE conditions.feature, conditions.offer, conditions.source CASCADE`;
+  await db.sql`TRUNCATE conditions.feature_revision, conditions.offer_revision`;
+  await syncSources(db.sql, [feed]);
+});
+
+/** One poll of a process just started, unless `roles` carries a running one's payloads. */
+function poll(
+  at: string,
+  tariffs: string | undefined,
+  { main = STATIC, roles = createRoleState() } = {},
+) {
+  return runSource(feed, {
+    sql: db.sql,
+    roles,
+    now: () => at,
+    lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+    fetch: (async (input: RequestInfo | URL) => {
+      if (String(input) === feed.endpoints["main"]!.url) return new Response(main);
+      return tariffs === undefined
+        ? new Response("unavailable", { status: 500 })
+        : new Response(tariffs);
+    }) as typeof fetch,
+  });
+}
+
+/** The live offers by their site, with the revision and the end each is stored with. */
+const offers = async () =>
+  (
+    await db.sql<{ site: string; revision: number; end: Date | null }[]>`
+      SELECT record->'subject'->>'id' AS site, revision::int AS revision, valid_to AS end
+        FROM conditions.offer WHERE tombstoned_at IS NULL ORDER BY 1 DESC`
+  ).map((o) => [o.site.split(":").at(-1), o.revision, o.end?.toISOString() ?? null]);
+
+/** The live offers no connector names, and the references that name no live offer. */
+async function dangling() {
+  const live = (
+    await db.sql<{ id: string }[]>`SELECT id FROM conditions.offer WHERE tombstoned_at IS NULL`
+  ).map((o) => o.id);
+  const refs = (
+    await db.sql<{ ref: string }[]>`
+      SELECT DISTINCT ref FROM conditions.feature f,
+             jsonb_array_elements(f.record->'components') c,
+             jsonb_array_elements_text(c->'details'->'tariffRefs') ref
+       WHERE f.tombstoned_at IS NULL`
+  ).map((r) => r.ref);
+  return [...live.filter((id) => !refs.includes(id)), ...refs.filter((ref) => !live.includes(ref))];
+}
+
+const revisions = async () =>
+  (
+    await db.sql<{ n: number }[]>`
+      SELECT ((SELECT count(*) FROM conditions.feature_revision)
+            + (SELECT count(*) FROM conditions.offer_revision))::int AS n`
+  )[0]!.n;
+
+const ENDS = "2026-12-29T00:00:00.000Z";
+
+test("after a restart, a failed tariff download leaves the valid prices and their references", async () => {
+  expect(await poll("2026-12-28T10:00:00Z", PRICES)).toMatchObject({ outcome: "changed" });
+  const published = [
+    [SEMUR, 1, null],
+    [LYON, 1, ENDS],
+  ];
+  expect(await offers()).toEqual(published);
+  expect(await dangling()).toEqual([]);
+  const written = await revisions();
+
+  const result = await poll("2026-12-28T11:00:00Z", undefined);
+  expect(result.error).toBeUndefined();
+  expect(await offers()).toEqual(published);
+  expect(await dangling()).toEqual([]);
+  expect(await revisions()).toBe(written);
+
+  // Back again, the same answer changes nothing either.
+  await poll("2026-12-28T12:00:00Z", PRICES);
+  expect(await offers()).toEqual(published);
+  expect(await revisions()).toBe(written);
+});
+
+test("the poll after a failed one keeps them too, in the same process", async () => {
+  await poll("2026-12-28T10:00:00Z", PRICES);
+  const roles = createRoleState();
+  await poll("2026-12-28T11:00:00Z", undefined, { roles });
+  await poll("2026-12-30T11:00:00Z", undefined, { roles });
+  expect(await offers()).toEqual([[SEMUR, 1, null]]);
+  expect(await dangling()).toEqual([]);
+});
+
+test("a price that ends during the outage is withdrawn with its references, not extended", async () => {
+  await poll("2026-12-28T10:00:00Z", PRICES);
+  await poll("2026-12-29T00:00:00Z", undefined);
+  expect(await offers()).toEqual([[SEMUR, 1, null]]);
+  expect(await dangling()).toEqual([]);
+});
+
+test("the prices of a site that leaves during the outage leave with it", async () => {
+  await poll("2026-12-28T10:00:00Z", PRICES);
+  const main = STATIC.split("\n")
+    .filter((line) => !line.includes(SEMUR))
+    .join("\n");
+  await poll("2026-12-28T11:00:00Z", undefined, { main });
+  expect(await offers()).toEqual([[LYON, 1, ENDS]]);
+  expect(await dangling()).toEqual([]);
+});
+
+test("an answer that removes a price withdraws it", async () => {
+  await poll("2026-12-28T10:00:00Z", PRICES);
+  await poll("2026-12-28T11:00:00Z", [HEADER, tariff("open", "FRBFCEVDIUF1")].join("\n"));
+  expect(await offers()).toEqual([[SEMUR, 1, null]]);
+  await poll("2026-12-28T12:00:00Z", HEADER);
+  expect(await offers()).toEqual([]);
+  expect(await dangling()).toEqual([]);
+});
+
+test("a first poll without the tariffs publishes the sites, and the prices follow", async () => {
+  const roles = createRoleState();
+  expect(await poll("2026-12-28T10:00:00Z", undefined, { roles })).toMatchObject({
+    outcome: "changed",
+  });
+  expect(await offers()).toEqual([]);
+  await poll("2026-12-28T10:10:00Z", PRICES, { roles });
+  expect(await offers()).toHaveLength(2);
+  expect(await dangling()).toEqual([]);
+});
