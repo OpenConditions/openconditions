@@ -377,43 +377,51 @@ interface ListedPoint {
   plugs: Map<string, PlugReading[]>;
 }
 
-/** An explicit point id claimed by two operators has no reliable owner. */
-function disputedPoints(feed: ChargingCatalogFeed, sites: Site[]): Set<string> {
-  const owners = new Map<string, Site>();
-  const disputed = new Set<string>();
-  if (sites.length < 2) return disputed;
+/**
+ * A named operator takes precedence over an unnamed listing of the same point.
+ * Never transfer data between listings. Withhold the point if two named
+ * operators claim it, and count the inconsistent id once in either case.
+ */
+function pointOwners(feed: ChargingCatalogFeed, sites: Site[]): Map<string, Site | null> {
+  const owners = new Map<string, Site | null>();
+  const inconsistent = new Set<string>();
+  if (sites.length < 2) return owners;
   for (const site of sites) {
     for (const charger of site.chargers) {
       for (const { key } of pointsOf(charger)) {
         if (!key) continue;
         const id = evseKey(key);
         const owner = owners.get(id);
-        if (owner && owner !== site) disputed.add(id);
-        owners.set(id, site);
+        if (owner === site || owner === null) continue;
+        if (owner) inconsistent.add(id);
+        if (!owner?.operator) owners.set(id, site);
+        else if (site.operator) owners.set(id, null);
       }
     }
   }
-  if (disputed.size) recordSkipped(feed.id, "malformed", disputed.size);
-  return disputed;
+  if (inconsistent.size) recordSkipped(feed.id, "malformed", inconsistent.size);
+  return owners;
 }
 
 function listedPoints(
   feed: ChargingCatalogFeed,
   locationId: string,
-  chargers: Raw[],
-  disputed: Set<string>,
+  site: Site,
+  owners: Map<string, Site | null>,
 ): Map<string, ListedPoint> {
   const points = new Map<string, ListedPoint>();
-  const groups = chargers.map((charger) => ({ charger, listings: pointsOf(charger) }));
+  const groups = site.chargers.map((charger) => ({ charger, listings: pointsOf(charger) }));
   // Reserve explicit keys first. Number unnamed chargers within this operator only.
   const taken = new Set(groups.flatMap(({ listings }) => listings.map(({ key }) => evseKey(key))));
-  for (const [c, { charger, listings }] of groups.entries()) {
+  let unnamed = 0;
+  for (const { charger, listings } of groups) {
     // The guide's points share their charger's plugs: each is read once.
     const readings = new Map<Raw, PlugReading>();
     const position = text(charger["position"]);
     for (const { key: stated, rows, plugs } of listings) {
-      if (stated && disputed.has(evseKey(stated))) continue;
-      const key = stated || reserveKey(taken, evseKey(`${locationId}-${c + 1}`));
+      const owner = stated ? owners.get(evseKey(stated)) : undefined;
+      if (owner !== undefined && owner !== site) continue;
+      const key = stated || reserveKey(taken, evseKey(`${locationId}-${++unnamed}`));
       const point = points.get(evseKey(key)) ?? {
         key,
         ...(position === undefined ? {} : { position }),
@@ -478,8 +486,9 @@ function agreedConnector(id: string, readings: readonly PlugReading[]) {
  * reference, read by its own status; a charger without evIds is one charge
  * point read by the charger's status. "24 hours" is round the clock. Statuses
  * are read as of the file's `LastUpdatedTime`, or of the fetch without one.
- * Prices include GST. Each operator at a location has its own site. The live file departs from the guide's record in its
- * names, and both are read. A location that has no id and no postal code to
+ * Prices include GST. Each operator at a location has its own site. The live
+ * file and the guide use different field names. The parser reads both.
+ * A location that has no id and no postal code to
  * make one from is malformed; one without a position, or with one that places
  * nothing, is counted as such. A location or a point listed again is one: what
  * its listings disagree on (a status, a price, a power) is left out, whichever
@@ -496,9 +505,11 @@ export function parseLta(
     const { point, postalCode, record, updatedAt } = station;
     const live = statusIsLive(updatedAt, ctx.fetchedAt);
     const sites = sitesOf(station);
-    const disputed = disputedPoints(feed, sites);
-    for (const { id: stationId, operator, chargers } of sites) {
-      const own = listedPoints(feed, station.id, chargers, disputed);
+    if (sites.length === 0) recordSkipped(feed.id, "malformed");
+    const owners = pointOwners(feed, sites);
+    for (const site of sites) {
+      const { id: stationId, operator, chargers } = site;
+      const own = listedPoints(feed, station.id, site, owners);
       if (own.size === 0) continue;
       const tariffs = new Map<string, OcpiTariff>();
       const evses: EvseInput[] = [];

@@ -495,6 +495,28 @@ describe("lta", () => {
       expect(drainSkipped("sg-lta-charging")).toEqual({ malformed: 1 });
     });
 
+    test.each(ORDERS)(
+      "LTA: an unnamed listing does not displace or enrich a named owner, %s",
+      (_, order) => {
+        const { location, chargers } = listedTwice("0", "0.7");
+        const only = (chargingPoints: object[]) =>
+          read({ ...live(), evLocationsData: [{ ...location, chargingPoints }] });
+        const named = chargers[0]!;
+        const unknown = { ...chargers[1]!, operator: "" };
+        const unique = { operator: "", id: "another", status: "1" };
+        const expected = only([named, unique]);
+        expect(only(order([named, unknown, unique]))).toEqual(expected);
+        expect(drainSkipped("sg-lta-charging")).toEqual({ malformed: 1 });
+      },
+    );
+
+    test("LTA: a location without chargers is counted and omitted", () => {
+      const { location } = sharedLocation("EVCO A");
+      const out = read({ ...live(), evLocationsData: [{ ...location, chargingPoints: [] }] });
+      expect(out.features).toEqual([]);
+      expect(drainSkipped("sg-lta-charging")).toEqual({ malformed: 1 });
+    });
+
     test("LTA: anonymous charge point keys stay local to their site", () => {
       const { location } = sharedLocation("EVCO B");
       const anon = (operator: string) => ({
@@ -511,6 +533,11 @@ describe("lta", () => {
       expect(site(together, "123456123456,EVCO B")).toEqual(site(onlyB, "123456123456,EVCO B"));
       expect(together.observations).toEqual([...parseSites(a).observations, ...onlyB.observations]);
       expect(together.observations).toHaveLength(2);
+      const anonymous = { ...a, position: "Z" };
+      const first = { ...a, id: "named", position: "A" };
+      expect(parseSites(first, anonymous).observations).toEqual(
+        expect.arrayContaining(parseSites(anonymous).observations),
+      );
       const named = { ...a, id: "123456123456-1" };
       const collision = parseSites(a, named);
       expect(
