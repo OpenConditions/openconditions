@@ -570,8 +570,7 @@ async function assertCoherentReadings(
  * (`statesComplete`) a polled change-only series it does not state ends. The
  * row count is the source's live features. A poll that went on without the role
  * its offers are read from (`offersLeftOut`) withdraws none for being absent:
- * see `keepStoredOffers`. One that speaks for some of its publishers only
- * (`publication.stated`) withdraws nothing of the others: see `retainUnstated`.
+ * see `keepStoredOffers`.
  */
 export async function publishFeatures(
   sql: Sql,
@@ -605,6 +604,7 @@ export async function publishFeatures(
   const published = sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${src.id}))`;
     const { output } = input;
+    const context = writeContext(input);
     if (input.dwdStationPayloads) {
       await checkDwdRetained(tx, src.id, input.dwdStationPayloads, output, input.now);
     }
@@ -635,6 +635,18 @@ export async function publishFeatures(
         throw new Error("source publication did not advance beyond the last accepted publication");
     }
 
+    const stated = output.publication?.stated;
+    if (stated) {
+      context.retained = await retainUnstated(
+        tx,
+        src.id,
+        context.instanceId,
+        input.now,
+        { features, offers: output.offers, offersLeftOut: input.offersLeftOut === true },
+        stated,
+      );
+    }
+
     if (input.atomicCoherence) {
       const previous = await tx<{ record: RecordDraft }[]>`
         SELECT record FROM conditions.feature WHERE source_id = ${src.id} AND tombstoned_at IS NULL`;
@@ -653,32 +665,18 @@ export async function publishFeatures(
           );
       }
     }
-    const context = writeContext(input);
     const featuresComplete =
       src.snapshot?.completeness !== "partial" &&
       input.featuresComplete !== false &&
       output.featuresComplete !== false &&
       (output.publication?.featuresComplete ?? true);
-    const stated = output.publication?.stated;
-    const retained = stated
-      ? await retainUnstated(
-          tx,
-          src.id,
-          context.instanceId,
-          input.now,
-          { features, offers: output.offers },
-          stated,
-        )
-      : undefined;
     const kept = input.offersLeftOut
       ? await keepStoredOffers(
           tx,
           src.id,
-          context.instanceId,
-          input.now,
+          context,
           { features, offers: output.offers, offersNamedOnly: output.offersNamedOnly },
-          // A retained site is not in the poll either, and keeps its offers.
-          featuresComplete && !retained?.size,
+          featuresComplete,
         )
       : undefined;
     if (output.offersNamedOnly && kept === undefined)
@@ -695,7 +693,6 @@ export async function publishFeatures(
         ...context,
         atomicCandidate: input.atomicCandidate === true,
         observationRevisions: input.observationRevisions,
-        ...(retained ? { retained } : {}),
         complete: {
           feature: featuresComplete,
           offer:

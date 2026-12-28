@@ -16,12 +16,27 @@ export async function retainUnstated(
   sourceId: string,
   instanceId: string,
   now: string,
-  output: Pick<ParseOutput, "features" | "offers">,
+  output: Pick<ParseOutput, "features" | "offers"> & { offersLeftOut: boolean },
   stated: StatedScope,
 ): Promise<ReadonlySet<string>> {
   const expiresAt = new Date(Date.parse(now) + stated.graceSec * 1000).toISOString();
   const retained = new Set<string>();
   const unread = new Set(stated.unread);
+  if (output.offersLeftOut) {
+    // A returning site loses its grace deadline on write. Its prices won't be
+    // rewritten, so clear the same deadline on them before checking validity.
+    // Leave independent expiry dates and the tariff's own valid_to intact.
+    await tx`
+      UPDATE conditions.offer o
+         SET expires_at = NULL, record = o.record #- '{freshness,expiresAt}'
+        FROM conditions.feature f
+       WHERE f.id = o.record->'subject'->>'id'
+         AND f.id = ANY(${output.features.map((f) => f["id"] as string)}::text[])
+         AND f.source_id = ${sourceId} AND o.source_id = f.source_id
+         AND f.instance_id = ${instanceId} AND o.instance_id = f.instance_id
+         AND f.tombstoned_at IS NULL AND o.tombstoned_at IS NULL
+         AND f.expires_at > ${now}::timestamptz AND o.expires_at = f.expires_at`;
+  }
   for (const [cls, drafts] of [
     ["feature", output.features],
     ["offer", output.offers],
@@ -32,11 +47,13 @@ export async function retainUnstated(
       SELECT id, ${cls === "feature" ? tx`id` : tx`record->'subject'->>'id'`} AS site FROM ${table}
        WHERE source_id = ${sourceId} AND instance_id = ${instanceId} AND tombstoned_at IS NULL`;
     const unstated = stored
-      .filter(
-        ({ id, site }) =>
-          !ids.has(id) &&
-          (unread.has(site) || !stated.idPrefixes.some((prefix) => id.startsWith(prefix))),
-      )
+      .filter(({ id, site }) => {
+        if (ids.has(id)) return false;
+        // Without prices, only offers of sites already in grace share their deadline.
+        // An unreadable sibling can leave the whole party out of idPrefixes.
+        if (cls === "offer" && output.offersLeftOut) return retained.has(site);
+        return unread.has(site) || !stated.idPrefixes.some((prefix) => id.startsWith(prefix));
+      })
       .map((r) => r.id);
     if (unstated.length === 0) continue;
     await tx`

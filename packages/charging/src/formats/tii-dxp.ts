@@ -147,9 +147,15 @@ function locationsOf(feed: ChargingCatalogFeed, payloads: FeedPayloads): Listed 
     for (const raw of records) {
       const [location] = readAll(feed.id, [raw], normaliseLocation);
       if (location !== undefined) {
-        locations.push(location);
         const party = partyPrefix(location);
-        if (party !== undefined) own.add(party);
+        // The DXP combines many operators. An unqualified id cannot identify a site.
+        if (party === undefined) {
+          recordSkipped(feed.id, "malformed");
+          unnamed = true;
+          continue;
+        }
+        locations.push(location);
+        own.add(party);
         continue;
       }
       const stationId = unreadStationId(raw);

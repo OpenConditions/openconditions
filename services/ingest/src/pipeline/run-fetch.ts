@@ -57,7 +57,8 @@ interface FetchedRoles {
   acceptFetch: () => void;
   captureEvidence: boolean;
   warning?: string;
-  leftOut: boolean;
+  /** Whether the poll can end readings that it no longer reports. */
+  statesComplete: boolean;
   /** A role the offers are read from holds no payload: the parse cannot state them. */
   offersLeftOut: boolean;
   smnRetrieval?: Parameters<typeof smnMessages>[5];
@@ -104,7 +105,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   // A due role that failed while its latest payload is held: the poll goes on
   // with that payload, and the role stays due for the next tick.
   const warnings: string[] = [];
-  let leftOut = false;
+  let statesComplete = true;
   let smnRetrieval: Parameters<typeof smnMessages>[5];
   const polledAt = Date.parse(attemptAt);
 
@@ -283,8 +284,10 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         }
         // An optional role that never answered: the poll goes on without it,
         // and the role stays due.
-        if (format.endpoints[role]?.required !== false) throw err;
-        leftOut = true;
+        const spec = format.endpoints[role];
+        if (spec?.required !== false) throw err;
+        // A missing price file has no bearing on availability. Some roles supply both.
+        if (!spec.offers || spec.status) statesComplete = false;
         warnings.push(`${role}: ${reason} (left out)`);
         coreLog.warn(`[ingest] ${src.id}: optional ${role} failed, left out: ${reason}`, {
           feed: src.id,
@@ -536,7 +539,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       acceptFetch,
       captureEvidence,
       ...(warnings.length > 0 ? { warning: warnings.join("; ") } : {}),
-      leftOut,
+      statesComplete,
       offersLeftOut,
       ...(smnRetrieval !== undefined ? { smnRetrieval } : {}),
     };

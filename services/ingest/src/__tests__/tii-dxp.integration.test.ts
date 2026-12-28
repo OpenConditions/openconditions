@@ -118,7 +118,8 @@ const latest = async (site: string) =>
       await db.sql<{ component: string; value: string }[]>`
         SELECT template #>> '{subject,componentKey}' AS component, value_text AS value
           FROM conditions.observation_latest
-         WHERE source_id = ${feed.id} AND feature_id = ${`oc:feature:${feed.id}:${site}`}`
+         WHERE source_id = ${feed.id} AND feature_id = ${`oc:feature:${feed.id}:${site}`}
+           AND NOT (reading ? 'validUntil')`
     ).map((r) => [r.component, r.value]),
   );
 
@@ -219,20 +220,119 @@ describe("Ireland's national feed in storage", () => {
     expect(await live("offer", "IE*ESB")).toEqual(await named("IE*ESB"));
   });
 
-  it("an absent operator does not hold back what another one withdraws", async () => {
-    const { answers, poll } = harness();
+  it.each([false, true])(
+    "an absent operator does not block another's withdrawal (tariff outage %s)",
+    async (outage) => {
+      const { answers, poll, restart, down } = harness();
+      await poll(0);
+      const esb = await live("feature", "IE*ESB");
+      const prices = await live("offer", "IE*ESB");
+      restart();
+      if (outage) down.add("tariffs");
+      answers.static = {
+        cpo: without(answers.static, "IE-ESB").cpo.map((cpo) =>
+          cpo.idro_id === "IE-EPO" ? { ...cpo, locations: cpo.locations!.slice(1) } : cpo,
+        ),
+      };
+      await poll(DAY);
+      expect(await live("feature", "IE*EPO")).toHaveLength(1);
+      expect(await live("offer", "IE*EPO")).toEqual(await named("IE*EPO"));
+      expect(await live("feature", "IE*ESB")).toEqual(esb);
+      expect(await live("offer", "IE*ESB")).toEqual(prices);
+    },
+  );
+
+  it.each(["party_id", "country_code"] as const)(
+    "a location without %s cannot replace its qualified site",
+    async (key) => {
+      const { answers, poll } = harness();
+      await poll(0);
+      const sites = await live("feature", "IE*ESB");
+      const prices = await live("offer", "IE*ESB");
+      const location = answers.static.cpo.find((cpo) => cpo.idro_id === "IE-ESB")!.locations![1]!;
+      Reflect.deleteProperty(location, key);
+      await poll(DAY);
+      expect(await live("feature", "IE*ESB")).toEqual(sites);
+      expect(await live("offer", "IE*ESB")).toEqual(prices);
+      const other = await db.sql`SELECT id FROM conditions.feature WHERE source_id = ${feed.id}
+        AND tombstoned_at IS NULL AND id NOT LIKE '%*%'`;
+      expect(other).toHaveLength(0);
+    },
+  );
+
+  it("a retained site drops references to expired offers during an outage", async () => {
+    const { answers, poll, restart, down } = harness();
+    const esb = answers.tariffs.cpo.find((cpo) => cpo.idro_id === "IE-ESB")!;
+    for (const tariff of esb.tariffs!)
+      tariff.end_date_time = new Date(START + 1.5 * DAY).toISOString();
     await poll(0);
-    const esb = await live("feature", "IE*ESB");
-    answers.static = {
-      cpo: without(answers.static, "IE-ESB").cpo.map((cpo) =>
-        cpo.idro_id === "IE-EPO" ? { ...cpo, locations: cpo.locations!.slice(1) } : cpo,
-      ),
-    };
+    const prices = await live("offer", "IE*ESB");
+    expect(prices).toHaveLength(2);
+    answers.static = without(answers.static, "IE-ESB");
+    restart();
+    down.add("tariffs");
     await poll(DAY);
-    expect(await live("feature", "IE*EPO")).toHaveLength(1);
-    expect(await live("offer", "IE*EPO")).toEqual(await named("IE*EPO"));
-    expect(await live("feature", "IE*ESB")).toEqual(esb);
+    expect(await named("IE*ESB")).toEqual(prices);
+    await poll(2 * DAY);
+    expect(await live("feature", "IE*ESB")).toHaveLength(2);
+    expect(await live("offer", "IE*ESB")).toEqual([]);
+    expect(await named("IE*ESB")).toEqual([]);
+    await sweep(8 * DAY + 1000);
+    expect(await live("feature", "IE*ESB")).toEqual([]);
   });
+
+  it("an unidentified location does not start the grace period for a readable site's prices", async () => {
+    const { answers, poll, restart, down } = harness();
+    await poll(0);
+    const esb = answers.static.cpo.find((cpo) => cpo.idro_id === "IE-ESB")!;
+    esb.locations![1] = {};
+    restart();
+    down.add("tariffs");
+    await poll(DAY);
+    expect(await live("feature", "IE*ESB")).toHaveLength(2);
+    expect(await live("offer", "IE*ESB")).toHaveLength(2);
+    await poll(7 * DAY);
+    await sweep(8 * DAY + 1000);
+    expect(await live("feature", "IE*ESB")).toHaveLength(1);
+    const refs = await named("IE*ESB");
+    expect(refs).toHaveLength(1);
+    expect(await live("offer", "IE*ESB")).toEqual(refs);
+  });
+
+  it("an operator returning without tariffs keeps its valid offers past the old grace period", async () => {
+    const { answers, poll, restart, down } = harness();
+    const whole = answers.static;
+    await poll(0);
+    const prices = await live("offer", "IE*ESB");
+    expect(prices.length).toBeGreaterThan(0);
+    answers.static = without(whole, "IE-ESB");
+    await poll(DAY);
+    restart();
+    down.add("tariffs");
+    answers.static = whole;
+    await poll(3 * DAY);
+    await poll(7 * DAY);
+    await sweep(8 * DAY + 1000);
+    expect(await live("offer", "IE*ESB")).toEqual(prices);
+    expect(await named("IE*ESB")).toEqual(prices);
+  });
+
+  it.each(["PLANNED", "REMOVED"])(
+    "a full poll ends the old reading of a %s point even without tariffs",
+    async (code) => {
+      const { answers, poll, restart, down } = harness();
+      const site = "GB*WNI*268";
+      await poll(0);
+      expect(await latest(site)).toEqual({ "597": "available", "598": "available" });
+      const location = answers.dynamic.cpo.find((c) => c.idro_id === "IE-WNI")!.locations![0]!;
+      location.evses!.find((evse) => evse.uid === "597")!.status = code;
+      restart();
+      down.add("tariffs");
+      await poll(300_000);
+      await poll(600_000);
+      expect(await latest(site)).toEqual({ "598": "available" });
+    },
+  );
 
   it.each([
     ["REMOVED", "removed"],

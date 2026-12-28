@@ -73,11 +73,6 @@ test("chargingDomain registers its formats with their roles and what they produc
       status: live,
       tariffs: { required: false, offers: true },
     },
-    "tii-dxp": {
-      main: { required: true },
-      status: live,
-      tariffs: { required: false, offers: true },
-    },
     overpass: main,
     bnetza: main,
     irve: { main: { required: true }, status: live },
@@ -100,6 +95,11 @@ test("chargingDomain registers its formats with their roles and what they produc
       status: { ...live, accumulatesSince: "main", changesWindowSec: 600 },
     },
     lta: main,
+    "tii-dxp": {
+      main: { required: true },
+      status: live,
+      tariffs: { required: false, offers: true },
+    },
     tdx: {
       sites: { required: true },
       tariffs: { required: false, offers: true },
