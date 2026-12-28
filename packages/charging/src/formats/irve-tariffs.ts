@@ -13,12 +13,55 @@ interface TariffVersion {
   start: number;
   /** Decides between versions of one `start`, whatever the order of the rows. */
   rank: string;
-  end: string | undefined;
+  /** Undefined for a version open to the end, null for one whose dates cannot all be read. */
+  end: string | undefined | null;
   /** The JSON list of the charge points it prices, as written. */
   pdcs: string;
 }
 
 const instant = (value: unknown) => instantIn("UTC", value);
+
+/** A date the source may leave out: undefined where it does, null where it writes one that cannot be read. */
+const optionalInstant = (value: unknown) =>
+  value === undefined || value === null || value === "" ? undefined : (instant(value) ?? null);
+
+const ms = (at: string) => Date.parse(at);
+
+/**
+ * When a version applies, as both the row (`start`, `end`) and its OCPI tariff
+ * (`start_date_time`, `end_date_time`) allow: from the later start to the
+ * earlier end. The end is null when a date other than the row's `start` cannot
+ * be read, since the version may have ended. Undefined without a readable `start`.
+ */
+function windowOf(
+  row: Record<string, string>,
+  raw: Record<string, unknown>,
+): Pick<TariffVersion, "start" | "end"> | undefined {
+  const start = instant(row["start"]);
+  if (start === undefined) return undefined;
+  const tariffStart = optionalInstant(raw["start_date_time"]);
+  const ends = [optionalInstant(row["end"]), optionalInstant(raw["end_date_time"])];
+  return {
+    start: Math.max(ms(start), ms(tariffStart ?? start)),
+    end:
+      tariffStart === null || ends.includes(null)
+        ? null
+        : ends.filter((e) => typeof e === "string").sort((a, b) => ms(a) - ms(b))[0],
+  };
+}
+
+/** Whether a body is the export: its first line names every column. */
+const isExport = (body: Buffer) => {
+  const line = body.indexOf("\n");
+  const names = body.toString("utf8", 0, line < 0 ? body.length : line).split(",");
+  const header = names.map((name) =>
+    name
+      .replace(/^\uFEFF/, "")
+      .replaceAll('"', "")
+      .trim(),
+  );
+  return TARIFF_COLUMNS.every((column) => header.includes(column));
+};
 
 function json(value: string | undefined): unknown {
   try {
@@ -54,14 +97,17 @@ function versionsInForce(
 ): Map<string, TariffVersion> {
   const versions = new Map<string, TariffVersion>();
   for (const body of bodies) {
+    // An error page read as an empty export would withdraw every price.
+    if (!isExport(body)) throw new Error("the tariffs are not QualiCharge's export");
     readDelimited(body, { delimiter: ",", columns: TARIFF_COLUMNS }, (row) => {
       const raw = json(row["raw"]);
       const id = isRecord(raw) ? text(raw["id"]) : undefined;
-      const start = Date.parse(instant(row["start"]) ?? "");
-      if (!isRecord(raw) || id === undefined || Number.isNaN(start)) {
+      const window = isRecord(raw) ? windowOf(row, raw) : undefined;
+      if (!isRecord(raw) || id === undefined || window === undefined) {
         recordSkipped(feedId, "malformed");
         return;
       }
+      const { start, end } = window;
       if (start > now) return;
       const key = tariffKey(raw, id);
       const held = versions.get(key);
@@ -77,7 +123,7 @@ function versionsInForce(
         raw,
         start,
         rank,
-        end: instant(row["end"]) ?? instant(raw["end_date_time"]),
+        end,
         pdcs,
       });
     });
@@ -91,8 +137,9 @@ function versionsInForce(
  * version of an OCPI tariff, all versions kept, of which the one in force at
  * `fetchedAt` is read. A tariff whose latest version has ended has none. A
  * charge point several tariffs name has them all, the file not saying which
- * applies. A row or tariff that cannot be read, or that has a restriction
- * that cannot, is skipped as `malformed`; an older version never stands in.
+ * applies. A row or tariff that cannot be read, or that has a date or a
+ * restriction that cannot, is skipped as `malformed`; an older version never
+ * stands in. A body that is not the export at all fails the parse.
  */
 export function irveTariffs(
   feedId: string,
@@ -102,7 +149,11 @@ export function irveTariffs(
   const now = Date.parse(fetchedAt);
   const byPdc = new Map<string, OcpiTariff[]>();
   for (const [key, version] of versionsInForce(feedId, bodies, now)) {
-    if (version.end !== undefined && Date.parse(version.end) <= now) continue;
+    if (version.end === null) {
+      recordSkipped(feedId, "malformed");
+      continue;
+    }
+    if (version.end !== undefined && ms(version.end) <= now) continue;
     const pdcs = json(version.pdcs);
     let tariff: OcpiTariff;
     try {

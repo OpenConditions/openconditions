@@ -143,6 +143,56 @@ describe("irve tariffs", () => {
     });
   });
 
+  test("the earlier of the row's end and the tariff's own applies, whichever it is", () => {
+    const january = { row: "2027-01-01 00:00:00+00:00", ocpi: "2027-01-01T00:00:00Z" };
+    const past = { row: "2026-12-27 00:00:00+00:00", ocpi: "2026-12-27T00:00:00Z" };
+    const february = { row: "2027-02-01 00:00:00+00:00", ocpi: "2027-02-01T00:00:00Z" };
+    const ending = (row: { row: string }, ocpi: { ocpi: string }) =>
+      withTariffs({ end: row.row, raw: { end_date_time: ocpi.ocpi } }).offers.map(
+        (o) => (o["validity"] as { end?: string }).end,
+      );
+    expect(ending(january, past)).toEqual([]);
+    expect(ending(past, january)).toEqual([]);
+    expect(ending(january, february)).toEqual([january.ocpi]);
+    expect(ending(february, january)).toEqual([january.ocpi]);
+    expect(drainSkipped(FEED_ID)).toEqual({});
+  });
+
+  test("a version whose own start is still to come leaves the one before it in force", () => {
+    const later = {
+      raw: { elements: [priced(0.9)], start_date_time: "2026-12-29T00:00:00Z" },
+      start: "2026-12-20 00:00:00+00:00",
+    };
+    expect(withTariffs(later).offers).toEqual([]);
+    expect(prices(withTariffs(later, { raw: { elements: [priced(0.4)] } }))).toEqual(["0.4"]);
+    expect(drainSkipped(FEED_ID)).toEqual({});
+  });
+
+  test("a date that cannot be read drops the tariff: no open-ended price, no older version", () => {
+    const older = { start: "2026-11-01 00:00:00+00:00" };
+    const unreadable: Version[] = [
+      { end: "soon" },
+      { raw: { end_date_time: "2026-13-45T00:00:00Z" } },
+      { raw: { end_date_time: 20270101 } },
+      { raw: { start_date_time: "yesterday" } },
+      // One readable end does not vouch for the other.
+      { end: "2027-01-01 00:00:00+00:00", raw: { end_date_time: "never" } },
+    ];
+    for (const version of unreadable) {
+      expect(withTariffs(older, version).offers, JSON.stringify(version)).toEqual([]);
+      expect(drainSkipped(FEED_ID)).toEqual({ malformed: 1 });
+    }
+  });
+
+  test("a body that is not the export fails the parse; the export without a row prices nothing", () => {
+    const read = (body: string) =>
+      parse({ main: [fixture("irve-static.csv")], tariffs: [Buffer.from(body)] });
+    for (const body of ["", "<html><body>Maintenance</body></html>", "raw,start,end\n"]) {
+      expect(() => read(body), body).toThrow("not QualiCharge's export");
+    }
+    expect(read("raw,start,end,id_pdc_itinerance\n").offers).toEqual([]);
+  });
+
   test("a version sent again unchanged is the same offer", () => {
     const raw = { start_date_time: "2026-11-01T00:00:00Z" };
     const offerOf = (start: string) => withTariffs({ raw, start }).offers[0];
