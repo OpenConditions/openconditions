@@ -183,6 +183,34 @@ describe("bootstrap", () => {
     await as("openconditions_ingest", (sql) => sql`SELECT 1`);
   });
 
+  // PostgreSQL applies the role's setting in this database, then the role's
+  // own, then the database's. The login shows which one it really used.
+  it.each([
+    { inDatabase: "conditions, public", everywhere: "public", forAll: "public", ready: true },
+    { inDatabase: "public", everywhere: "conditions, public", forAll: "public", ready: false },
+    { inDatabase: undefined, everywhere: "conditions, public", forAll: "public", ready: true },
+    { inDatabase: undefined, everywhere: "public", forAll: "conditions, public", ready: false },
+  ])("judges the search path that applies: $inDatabase / $everywhere / $forAll", async (paths) => {
+    const settings = env(["openconditions_ingest"]);
+    await bootstrap(settings);
+    const role = "openconditions_ingest";
+    await admin.unsafe(`ALTER ROLE ${role} SET search_path = ${paths.everywhere}`);
+    await admin.unsafe(`ALTER DATABASE ${database} SET search_path = ${paths.forAll}`);
+    await admin.unsafe(
+      paths.inDatabase
+        ? `ALTER ROLE ${role} IN DATABASE ${database} SET search_path = ${paths.inDatabase}`
+        : `ALTER ROLE ${role} IN DATABASE ${database} RESET search_path`,
+    );
+
+    const applied = paths.inDatabase ?? paths.everywhere;
+    expect(await as(role, (sql) => sql`SHOW search_path`)).toEqual([{ search_path: applied }]);
+    for (const args of [["--check"], []]) {
+      const { code, output } = await bootstrap(settings, ...args);
+      expect(code).toBe(paths.ready ? 0 : 1);
+      if (!paths.ready) expect(output).toContain(`the search path of ${role} is "${applied}"`);
+    }
+  });
+
   it("does not take over a schema another role owns", async () => {
     await admin`CREATE SCHEMA conditions`;
     const before = await snapshot();
