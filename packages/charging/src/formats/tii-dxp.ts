@@ -7,6 +7,7 @@ import {
   type StatusIndex,
   type StatusOutput,
 } from "@openconditions/ingest-framework";
+import { sourceRecordId } from "@openconditions/model";
 import {
   isRecord,
   normaliseLocation,
@@ -16,20 +17,21 @@ import {
   text,
 } from "@openconditions/ocpi";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
-import { type EvseState, heldTariff, mapOcpi, ocpiStatusReadings } from "./ocpi.js";
-
-/** One operator's share of a DXP answer; without `records`, its list is missing. */
-interface OperatorShare {
-  idroId?: string;
-  records?: unknown[];
-}
+import { type EvseState, heldTariff, mapOcpi, ocpiStatusReadings, partyPrefix } from "./ocpi.js";
 
 /**
- * The operators of a DXP answer, `{"cpo": [{idro_id, <list>: [...]}]}`. An
- * answer without an operator or a record is refused whole: read as the
- * country's complete set, it would withdraw what it lacks.
+ * How long the sites and offers of an operator stay once the answer lists
+ * none of its locations: an outage between the operator and TII is not told
+ * apart from its leaving, and the locations are read once a day.
  */
-function operatorsOf(body: Buffer, list: "locations" | "tariffs"): OperatorShare[] {
+const ABSENT_OPERATOR_GRACE_SEC = 7 * 86_400;
+
+/**
+ * Each operator's records of a DXP answer, `{"cpo": [{idro_id, <list>:
+ * [...]}]}`; undefined for an operator whose list is missing. An answer
+ * without an operator or a record is refused whole.
+ */
+function operatorsOf(body: Buffer, list: "locations" | "tariffs"): (unknown[] | undefined)[] {
   let doc: unknown;
   try {
     doc = JSON.parse(body.toString("utf8"));
@@ -38,24 +40,19 @@ function operatorsOf(body: Buffer, list: "locations" | "tariffs"): OperatorShare
   }
   const cpos = isRecord(doc) ? doc["cpo"] : undefined;
   if (!Array.isArray(cpos)) throw new OcpiDecodeError("the payload carries no cpo list");
-  const shares = cpos.map((cpo: unknown): OperatorShare => {
-    if (!isRecord(cpo)) return {};
-    const idroId = text(cpo["idro_id"]);
-    const records = cpo[list];
-    return {
-      ...(idroId === undefined ? {} : { idroId }),
-      ...(Array.isArray(records) ? { records: records as unknown[] } : {}),
-    };
+  const operators = cpos.map((cpo: unknown) => {
+    const records = isRecord(cpo) ? cpo[list] : undefined;
+    return Array.isArray(records) ? (records as unknown[]) : undefined;
   });
-  if (!shares.some((s) => s.records !== undefined && s.records.length > 0)) {
+  if (!operators.some((records) => records !== undefined && records.length > 0)) {
     throw new OcpiDecodeError(`the payload lists no ${list}`);
   }
-  return shares;
+  return operators;
 }
 
 /** Every operator's records together; an operator whose list is missing refuses the answer. */
 function recordsOf(body: Buffer, list: "locations" | "tariffs"): unknown[] {
-  return operatorsOf(body, list).flatMap(({ records }, index) => {
+  return operatorsOf(body, list).flatMap((records, index) => {
     if (records === undefined) throw new OcpiDecodeError(`cpo ${index} carries no ${list} list`);
     return records;
   });
@@ -109,42 +106,37 @@ function statesOf(feedId: string, bodies: readonly Buffer[]): Map<string, EvseSt
   return states;
 }
 
+/** The readable locations of the `main` role; an operator without a list is malformed. */
+function locationsOf(feedId: string, payloads: FeedPayloads): OcpiLocation[] {
+  const operators = (payloads["main"] ?? []).flatMap((body) => operatorsOf(body, "locations"));
+  recordSkipped(feedId, "malformed", operators.filter((records) => records === undefined).length);
+  return readAll(
+    feedId,
+    operators.flatMap((records) => records ?? []),
+    normaliseLocation,
+  );
+}
+
 /**
- * The locations of the `main` role, and whether they are every operator's. An
- * operator whose list is missing, empty or unreadable to its last record, or
- * that the `status` role alone lists, is an operator the answer lost, not one
- * that took its sites away.
+ * The ids the answer speaks for: those of the operators with a location in it.
+ * One that is missing, or whose list is missing, empty or unreadable to its
+ * last record, is an operator the answer may have lost.
  */
-function locationsOf(
-  feedId: string,
-  payloads: FeedPayloads,
-): { locations: OcpiLocation[]; complete: boolean } {
-  const locations: OcpiLocation[] = [];
-  const listed = new Set<string>();
-  let complete = true;
-  for (const { idroId, records } of (payloads["main"] ?? []).flatMap((body) =>
-    operatorsOf(body, "locations"),
-  )) {
-    if (idroId !== undefined) listed.add(idroId);
-    if (records === undefined) recordSkipped(feedId, "malformed");
-    const own = readAll(feedId, records ?? [], normaliseLocation);
-    if (own.length === 0) complete = false;
-    for (const location of own) locations.push(location);
-  }
-  for (const { idroId, records = [] } of (payloads["status"] ?? []).flatMap((body) =>
-    operatorsOf(body, "locations"),
-  )) {
-    if (idroId !== undefined && records.length > 0 && !listed.has(idroId)) complete = false;
-  }
-  return { locations, complete };
+function statedPrefixes(feed: ChargingCatalogFeed, locations: readonly OcpiLocation[]): string[] {
+  const parties = new Set(
+    locations.map(partyPrefix).filter((prefix): prefix is string => prefix !== undefined),
+  );
+  return [...parties].flatMap((party) => [
+    sourceRecordId("feature", feed.id, party),
+    sourceRecordId("offer", feed.id, party),
+  ]);
 }
 
 /**
  * Transport Infrastructure Ireland's Data Exchange Platform: OCPI 2.2.1 in an
  * envelope of its own, the locations in `main`, the EVSE states in `status`
- * and the tariffs in `tariffs`; then the OCPI mapping. Where an operator's
- * locations are not all there, the parse withdraws no site and no offer: the
- * sites it does hold are updated, the others stand.
+ * and the tariffs in `tariffs`; then the OCPI mapping. The parse speaks only
+ * for the operators whose locations it holds.
  */
 export function parseTiiDxp(
   feed: ChargingCatalogFeed,
@@ -152,7 +144,7 @@ export function parseTiiDxp(
   ctx: ParseContext,
 ): ParseOutput {
   if ((payloads["main"] ?? []).length === 0) return emptyParseOutput();
-  const { locations, complete } = locationsOf(feed.id, payloads);
+  const locations = locationsOf(feed.id, payloads);
   const tariffs = (payloads["tariffs"] ?? []).flatMap((body) => recordsOf(body, "tariffs"));
   const out = mapOcpi(
     feed,
@@ -166,10 +158,16 @@ export function parseTiiDxp(
     },
     ctx,
   );
-  // The states stay complete: a site the answer lost has none it can be read by.
-  if (!complete) {
-    out.publication = { featuresComplete: false, offersComplete: false, statesComplete: true };
-  }
+  // The states are complete all the same: a site the answer lacks has none it can be read by.
+  out.publication = {
+    featuresComplete: true,
+    offersComplete: true,
+    statesComplete: true,
+    stated: {
+      idPrefixes: statedPrefixes(feed, locations),
+      graceSec: ABSENT_OPERATOR_GRACE_SEC,
+    },
+  };
   return out;
 }
 

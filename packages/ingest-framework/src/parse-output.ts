@@ -84,6 +84,13 @@ export interface ParseOutput {
     offersComplete: boolean;
     statesComplete: boolean;
     sourcePublishedAt?: string;
+    /**
+     * Of a source that gathers several publishers' records, the ids the output
+     * speaks for: a stored site or offer under none of these prefixes is not
+     * withdrawn for being absent, but expires `graceSec` after the first poll
+     * that lacked it. Omitted, the output speaks for the whole source.
+     */
+    stated?: { idPrefixes: string[]; graceSec: number };
   };
   /** Explicit false preserves absent features and display series until provider qualification. */
   featuresComplete?: boolean;

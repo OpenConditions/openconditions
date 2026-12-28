@@ -40,6 +40,7 @@ import { keepStoredOffers } from "./kept-offers.js";
 import { checkNswRfsOrdering } from "./nsw-rfs-ordering.js";
 import { checkSmnWindow, type SmnWindow, storeSmnMessages } from "./smn-messages.js";
 import { type SourcePollOutcome, upsertSourceStatus } from "./source-status.js";
+import { retainUnstated } from "./unstated-records.js";
 
 type Sql = postgres.Sql;
 
@@ -569,7 +570,8 @@ async function assertCoherentReadings(
  * (`statesComplete`) a polled change-only series it does not state ends. The
  * row count is the source's live features. A poll that went on without the role
  * its offers are read from (`offersLeftOut`) withdraws none for being absent:
- * see `keepStoredOffers`.
+ * see `keepStoredOffers`. One that speaks for some of its publishers only
+ * (`publication.stated`) withdraws nothing of the others: see `retainUnstated`.
  */
 export async function publishFeatures(
   sql: Sql,
@@ -652,6 +654,17 @@ export async function publishFeatures(
       input.featuresComplete !== false &&
       output.featuresComplete !== false &&
       (output.publication?.featuresComplete ?? true);
+    const stated = output.publication?.stated;
+    const retained = stated
+      ? await retainUnstated(
+          tx,
+          src.id,
+          context.instanceId,
+          input.now,
+          { features, offers: output.offers },
+          stated,
+        )
+      : undefined;
     const kept = input.offersLeftOut
       ? await keepStoredOffers(
           tx,
@@ -659,7 +672,8 @@ export async function publishFeatures(
           context.instanceId,
           input.now,
           { features, offers: output.offers },
-          featuresComplete,
+          // A retained site is not in the poll either, and keeps its offers.
+          featuresComplete && !retained?.size,
         )
       : undefined;
     const summary = await writeSnapshotIn(
@@ -674,6 +688,7 @@ export async function publishFeatures(
         ...context,
         atomicCandidate: input.atomicCandidate === true,
         observationRevisions: input.observationRevisions,
+        ...(retained ? { retained } : {}),
         complete: {
           feature: featuresComplete,
           offer:

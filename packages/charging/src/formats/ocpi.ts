@@ -266,14 +266,17 @@ function upstreamOf(
   ];
 }
 
+/** What a location's party qualifies its id with (`NL*CKE*`); undefined when it names none. */
+export const partyPrefix = (loc: OcpiLocation): string | undefined =>
+  loc.country_code !== undefined && loc.party_id !== undefined
+    ? `${loc.country_code}*${loc.party_id}*`
+    : undefined;
+
 /**
  * A location's id within the feed: party-qualified (`NL*CKE*238`) where the
  * location names its party, since two parties may use one id.
  */
-const stationIdOf = (loc: OcpiLocation) =>
-  loc.country_code !== undefined && loc.party_id !== undefined
-    ? `${loc.country_code}*${loc.party_id}*${loc.id}`
-    : loc.id;
+const stationIdOf = (loc: OcpiLocation) => `${partyPrefix(loc) ?? ""}${loc.id}`;
 
 function hoursOf(times: OcpiOpeningTimes | undefined): string | undefined {
   if (times === undefined) return undefined;

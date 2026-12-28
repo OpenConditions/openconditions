@@ -3,6 +3,7 @@ import { productionRegistry } from "@openconditions/model-registry";
 import {
   ensureObservationPartitions,
   retentionClasses,
+  sweepRecords,
   syncSources,
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
@@ -100,6 +101,15 @@ const named = async (party: string) =>
          AND f.id LIKE ${`%:${party}*%`} ORDER BY ref`
   ).map((r) => r.ref);
 
+/** How many readings of an operator's charge points still hold. */
+const holding = async (party: string) =>
+  (
+    await db.sql<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM conditions.observation_latest
+       WHERE source_id = ${feed.id} AND feature_id LIKE ${`%:${party}*%`}
+         AND NOT (reading ? 'validUntil')`
+  )[0]!.n;
+
 const latest = async (site: string) =>
   Object.fromEntries(
     (
@@ -111,38 +121,88 @@ const latest = async (site: string) =>
   );
 
 describe("Ireland's national feed in storage", () => {
-  it.each<[string, Answer["cpo"][number]]>([
-    ["empty", { idro_id: "IE-ESB", locations: [] }],
-    ["missing", { idro_id: "IE-ESB" }],
-  ])(
-    "an operator whose list is %s, beside healthy ones, keeps its sites and offers",
-    async (_, lost) => {
-      const { answers, poll } = harness();
-      await poll(0);
-      const sites = await live("feature", "IE*ESB");
-      const offers = await live("offer", "IE*ESB");
-      expect(sites).toHaveLength(2);
-      expect(offers.length).toBeGreaterThan(0);
-      const healthy = answers.static;
+  const without = (answer: Answer, idroId: string): Answer => ({
+    cpo: answer.cpo.filter((cpo) => cpo.idro_id !== idroId),
+  });
+  const sweep = (offsetMs: number) =>
+    sweepRecords(db.sql, {
+      registry,
+      instanceId: "test.local",
+      now: new Date(START + offsetMs).toISOString(),
+      maxAgeSec: 30 * 86_400,
+      historyDays: 30,
+    });
 
-      // ESB's list is lost, the others' are whole.
-      answers.static = {
-        cpo: healthy.cpo.map((cpo) => (cpo.idro_id === "IE-ESB" ? lost : cpo)),
-      };
-      await poll(DAY);
-      expect(await live("feature", "IE*ESB")).toEqual(sites);
-      expect(await live("offer", "IE*ESB")).toEqual(offers);
+  it.each<[string, Answer["cpo"]]>([
+    ["empty", [{ idro_id: "IE-ESB", locations: [] }]],
+    ["missing", [{ idro_id: "IE-ESB" }]],
+  ])("an operator whose list is %s keeps its sites and offers", async (_, lost) => {
+    const { answers, poll } = harness();
+    await poll(0);
+    const sites = await live("feature", "IE*ESB");
+    const offers = await live("offer", "IE*ESB");
+    expect(sites).toHaveLength(2);
+    expect(offers.length).toBeGreaterThan(0);
 
-      // A complete answer withdraws again.
-      answers.static = {
-        cpo: healthy.cpo.map((cpo) =>
-          cpo.idro_id === "IE-ESB" ? { ...cpo, locations: cpo.locations!.slice(1) } : cpo,
-        ),
-      };
-      await poll(2 * DAY);
-      expect(await live("feature", "IE*ESB")).toHaveLength(1);
-    },
-  );
+    answers.static = { cpo: [...lost, ...without(answers.static, "IE-ESB").cpo] };
+    await poll(DAY);
+    expect(await live("feature", "IE*ESB")).toEqual(sites);
+    expect(await live("offer", "IE*ESB")).toEqual(offers);
+  });
+
+  it("an operator gone from every file at once stays a week, without a status, and then leaves", async () => {
+    const { answers, poll } = harness();
+    await poll(0);
+    const sites = await live("feature", "IE*ESB");
+    const offers = await live("offer", "IE*ESB");
+    const whole = { ...answers };
+    const leave = () => {
+      answers.static = without(whole.static, "IE-ESB");
+      answers.dynamic = without(whole.dynamic, "IE-ESB");
+      answers.tariffs = without(whole.tariffs, "IE-ESB");
+    };
+
+    leave();
+    await poll(DAY);
+    // The week runs from the first poll without it, not from each.
+    await poll(4 * DAY);
+    await sweep(8 * DAY - 1000);
+    expect(await live("feature", "IE*ESB")).toEqual(sites);
+    expect(await live("offer", "IE*ESB")).toEqual(offers);
+    expect(await named("IE*ESB")).toEqual(offers);
+    expect(await holding("IE*ESB")).toBe(0);
+
+    // Back before the week is over: nothing lapses.
+    Object.assign(answers, whole);
+    await poll(8 * DAY - 500);
+    await sweep(9 * DAY);
+    expect(await live("feature", "IE*ESB")).toEqual(sites);
+    expect(await live("offer", "IE*ESB")).toEqual(offers);
+    expect(await holding("IE*ESB")).toBeGreaterThan(0);
+
+    leave();
+    await poll(10 * DAY);
+    await poll(17 * DAY);
+    await sweep(17 * DAY + 1000);
+    expect(await live("feature", "IE*ESB")).toEqual([]);
+    expect(await live("offer", "IE*ESB")).toEqual([]);
+    expect(await live("feature", "IE*EPO")).toHaveLength(2);
+  });
+
+  it("an absent operator does not hold back what another one withdraws", async () => {
+    const { answers, poll } = harness();
+    await poll(0);
+    const esb = await live("feature", "IE*ESB");
+    answers.static = {
+      cpo: without(answers.static, "IE-ESB").cpo.map((cpo) =>
+        cpo.idro_id === "IE-EPO" ? { ...cpo, locations: cpo.locations!.slice(1) } : cpo,
+      ),
+    };
+    await poll(DAY);
+    expect(await live("feature", "IE*EPO")).toHaveLength(1);
+    expect(await live("offer", "IE*EPO")).toEqual(await named("IE*EPO"));
+    expect(await live("feature", "IE*ESB")).toEqual(esb);
+  });
 
   it.each([
     ["REMOVED", "removed"],

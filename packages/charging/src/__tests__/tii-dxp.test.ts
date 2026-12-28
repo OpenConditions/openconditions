@@ -158,20 +158,23 @@ describe("tii-dxp", () => {
       },
     ],
     [
-      "is gone while its statuses are not",
+      "is gone with the operator",
       (answer) => {
         answer.cpo = answer.cpo.filter((cpo) => cpo.idro_id !== "IE-ESB");
       },
     ],
-  ])("an operator whose list %s withdraws nothing", (_, change) => {
+  ])("the answer does not speak for an operator whose list %s", (_, change) => {
     const out = parse({ ...dxpPayloads(), main: changed("tii-dxp-static.json", change) });
     expect(out.features).toHaveLength(4);
-    expect(out.publication).toEqual({
-      featuresComplete: false,
-      offersComplete: false,
-      statesComplete: true,
-    });
-    expect(parse().publication).toBeUndefined();
+    const prefixes = (o: ParseOutput) => o.publication!.stated!.idPrefixes;
+    const esb = [`${SITE}IE*ESB*`, `oc:offer:${FEED}:IE*ESB*`];
+    expect(prefixes(out)).not.toEqual(expect.arrayContaining(esb));
+    // An operator's prefix is its OCPI party, not its id in the envelope.
+    expect(prefixes(out)).toContain(`${SITE}GB*WNI*`);
+    const whole = parse();
+    expect(prefixes(whole)).toEqual(expect.arrayContaining(esb));
+    for (const { id } of [...whole.features, ...whole.offers])
+      expect(prefixes(whole).some((prefix) => String(id).startsWith(prefix))).toBe(true);
   });
 
   test.each([
