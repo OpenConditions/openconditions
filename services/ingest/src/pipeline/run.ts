@@ -401,7 +401,7 @@ async function runAttempt(
         captureEvidence: fetched.captureEvidence,
         acceptFetch: fetched.acceptFetch,
         ...(fetched.warning ? { warning: fetched.warning } : {}),
-        statesComplete: !fetched.leftOut,
+        statesComplete: fetched.statesComplete,
         offersLeftOut: fetched.offersLeftOut,
         ...(smnWindow ? { smnWindow } : {}),
       }),

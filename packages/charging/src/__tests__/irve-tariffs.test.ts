@@ -63,6 +63,23 @@ const refs = (out: ParseOutput, evse: string) =>
   connectorsOf(site(out, SEMUR), evse).map((c) => c.details["tariffRefs"]);
 
 describe("irve tariffs", () => {
+  test("duplicate versions respect the earliest end in either order", () => {
+    for (const end of ["2026-12-27 00:00:00+00:00", "unreadable"]) {
+      expect(withTariffs({ end }, {}).offers).toEqual([]);
+      expect(withTariffs({}, { end }).offers).toEqual([]);
+    }
+    const first = { end: "2027-01-01 00:00:00+00:00" };
+    const last = { end: "2027-02-01 00:00:00+00:00" };
+    for (const rows of [
+      [first, last],
+      [last, first],
+    ]) {
+      expect(withTariffs(...rows).offers[0]?.["validity"]).toMatchObject({
+        end: "2027-01-01T00:00:00Z",
+      });
+    }
+  });
+
   test("the captured tariff is one offer of the station, on every plug of the points it names", () => {
     const out = parse({
       main: [fixture("irve-static.csv")],
@@ -106,6 +123,16 @@ describe("irve tariffs", () => {
     expect(prices(out)).toEqual(["0.5"]);
     expect(drainSkipped(FEED_ID)).toEqual({});
   });
+
+  test.each(["2026-12-21T00:00:00Z", "2026-12-21T01:00:00+01:00", undefined])(
+    "a later fractional update wins over %s for the same start",
+    (previous) => {
+      const a = { raw: { last_updated: previous, elements: [priced(0.9)] } };
+      const b = { raw: { last_updated: "2026-12-21T00:00:00.500Z", elements: [priced(0.4)] } };
+      expect(prices(withTariffs(a, b))).toEqual(["0.4"]);
+      expect(prices(withTariffs(b, a))).toEqual(["0.4"]);
+    },
+  );
 
   test("versions of one start: the last updated applies, and the same one in any order of the rows", () => {
     const at = (price: number, start: string, lastUpdated: string): Version => ({

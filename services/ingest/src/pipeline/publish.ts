@@ -603,6 +603,7 @@ export async function publishFeatures(
   const published = sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${src.id}))`;
     const { output } = input;
+    const context = writeContext(input);
     if (input.dwdStationPayloads) {
       await checkDwdRetained(tx, src.id, input.dwdStationPayloads, output, input.now);
     }
@@ -651,7 +652,6 @@ export async function publishFeatures(
           );
       }
     }
-    const context = writeContext(input);
     const featuresComplete =
       src.snapshot?.completeness !== "partial" &&
       input.featuresComplete !== false &&
@@ -661,8 +661,7 @@ export async function publishFeatures(
       ? await keepStoredOffers(
           tx,
           src.id,
-          context.instanceId,
-          input.now,
+          context,
           { features, offers: output.offers, offersNamedOnly: output.offersNamedOnly },
           featuresComplete,
         )

@@ -106,15 +106,15 @@ export interface OcpiInput {
   /** Live states by EVSE uid, overriding the locations' own. */
   statuses: ReadonlyMap<string, EvseState>;
   tariffs: Iterable<TariffSource>;
+  /** OCPDB: the tariff ids of each EVSE uid, which its connectors' own ids do not resolve to. */
+  associations?: ReadonlyMap<string, string[]>;
+  /** OCPDB: the upstream sources a location's `source` names. */
+  sources?: ReadonlyMap<string, OcpdbSource>;
   /**
    * The tariffs could not be read, though the source has them: each connector
    * keeps the ids it names, for the publication to match to the stored offers.
    */
   tariffsLeftOut?: boolean;
-  /** OCPDB: the tariff ids of each EVSE uid, which its connectors' own ids do not resolve to. */
-  associations?: ReadonlyMap<string, string[]>;
-  /** OCPDB: the upstream sources a location's `source` names. */
-  sources?: ReadonlyMap<string, OcpdbSource>;
 }
 
 /** Publishers that write local time without a zone, and the zone they mean. */
@@ -406,12 +406,12 @@ export function mapOcpi(
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
-  if (input.tariffsLeftOut) out.offersNamedOnly = true;
   const resolve = tariffResolver(input.tariffs);
   const index: StatusIndexDraft = new Map();
   const seen = new Set<string>();
   const unreadable = new Set<TariffSource>();
   const inspected = new Set<TariffSource>();
+  if (input.tariffsLeftOut) out.offersNamedOnly = true;
   let unknown = 0;
   const unread = () => {
     unknown++;

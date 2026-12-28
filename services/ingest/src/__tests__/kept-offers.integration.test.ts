@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
-import { syncSources } from "@openconditions/storage";
+import { productionRegistry } from "@openconditions/model-registry";
+import {
+  ensureObservationPartitions,
+  retentionClasses,
+  syncSources,
+} from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { createRoleState, runSource } from "../pipeline/run.js";
@@ -56,7 +61,17 @@ beforeEach(async () => {
 function poll(
   at: string,
   tariffs: string | undefined,
-  { main = STATIC, roles = createRoleState(), src = feed } = {},
+  {
+    main = STATIC,
+    roles = createRoleState(),
+    src = feed,
+    status,
+  }: {
+    main?: string;
+    roles?: ReturnType<typeof createRoleState>;
+    src?: CatalogFeed;
+    status?: string;
+  } = {},
 ) {
   return runSource(src, {
     sql: db.sql,
@@ -65,9 +80,8 @@ function poll(
     lookup: async () => [{ address: "93.184.216.34", family: 4 }],
     fetch: (async (input: RequestInfo | URL) => {
       if (String(input) === src.endpoints["main"]!.url) return new Response(main);
-      return tariffs === undefined
-        ? new Response("unavailable", { status: 500 })
-        : new Response(tariffs);
+      const body = String(input) === src.endpoints["status"]?.url ? status : tariffs;
+      return body === undefined ? new Response("unavailable", { status: 500 }) : new Response(body);
     }) as typeof fetch,
   });
 }
@@ -103,6 +117,33 @@ const revisions = async () =>
   )[0]!.n;
 
 const ENDS = "2026-12-29T00:00:00.000Z";
+
+test("only a missing status file keeps a reading the next poll omits", async () => {
+  const src = { ...base, disabled: undefined };
+  await syncSources(db.sql, [src]);
+  await ensureObservationPartitions(db.sql, {
+    now: new Date("2026-12-28T10:00:00Z"),
+    classes: retentionClasses(productionRegistry()),
+  });
+  const header =
+    "id_pdc_itinerance,etat_pdc,occupation_pdc,horodatage,etat_prise_type_2,etat_prise_type_combo_ccs,etat_prise_type_chademo,etat_prise_type_ef";
+  const statusOf = (...points: string[]) =>
+    [header, ...points.map((id) => `${id},en_service,libre,2026-12-28T09:00:00Z,,,,`)].join("\n");
+  const active = async () =>
+    (
+      await db.sql<{ point: string }[]>`
+    SELECT template #>> '{subject,componentKey}' AS point FROM conditions.observation_latest
+    WHERE source_id = ${src.id} AND NOT (reading ? 'validUntil') ORDER BY 1`
+    ).map((r) => r.point);
+  const points = ["FRBFCEVDIUF1", "FRBFCEVDIUF2"];
+  await poll("2026-12-28T10:00:00Z", PRICES, { src, status: statusOf(...points) });
+  expect(await active()).toEqual(points);
+  await poll("2026-12-28T10:05:00Z", undefined, { src });
+  expect(await active()).toEqual(points);
+  await poll("2026-12-28T10:10:00Z", undefined, { src, status: statusOf("FRBFCEVDIUF2") });
+  expect(await active()).toEqual(["FRBFCEVDIUF2"]);
+  expect(await offers()).toHaveLength(2);
+});
 
 test("after a restart, a failed tariff download leaves the valid prices and their references", async () => {
   expect(await poll("2026-12-28T10:00:00Z", PRICES)).toMatchObject({ outcome: "changed" });
@@ -201,38 +242,42 @@ test("a price another charge point of the site still names stays", async () => {
 });
 
 /** One OCPI location with a connector per entry, each naming those tariffs. */
+const location = (
+  connectors: Record<string, string[] | undefined>,
+  id = "L1",
+  latitude = "52.373",
+) => ({
+  country_code: "NL",
+  party_id: "ABC",
+  id,
+  operator: { name: "Example" },
+  publish: true,
+  address: "Dam 1",
+  city: "Amsterdam",
+  country: "NLD",
+  coordinates: { latitude, longitude: "4.893" },
+  time_zone: "Europe/Amsterdam",
+  last_updated: "2026-12-01T00:00:00Z",
+  evses: Object.entries(connectors).map(([uid, tariffIds]) => ({
+    uid,
+    status: "AVAILABLE",
+    last_updated: "2026-12-28T09:00:00Z",
+    connectors: [
+      {
+        id: "1",
+        standard: "IEC_62196_T2",
+        format: "SOCKET",
+        power_type: "AC_3_PHASE",
+        max_voltage: 230,
+        max_amperage: 16,
+        ...(tariffIds === undefined ? {} : { tariff_ids: tariffIds }),
+        last_updated: "2026-12-01T00:00:00Z",
+      },
+    ],
+  })),
+});
 const locations = (connectors: Record<string, string[] | undefined>) =>
-  JSON.stringify([
-    {
-      country_code: "NL",
-      party_id: "ABC",
-      id: "L1",
-      publish: true,
-      address: "Dam 1",
-      city: "Amsterdam",
-      country: "NLD",
-      coordinates: { latitude: "52.373", longitude: "4.893" },
-      time_zone: "Europe/Amsterdam",
-      last_updated: "2026-12-01T00:00:00Z",
-      evses: Object.entries(connectors).map(([uid, tariffIds]) => ({
-        uid,
-        status: "AVAILABLE",
-        last_updated: "2026-12-28T09:00:00Z",
-        connectors: [
-          {
-            id: "1",
-            standard: "IEC_62196_T2",
-            format: "SOCKET",
-            power_type: "AC_3_PHASE",
-            max_voltage: 230,
-            max_amperage: 16,
-            ...(tariffIds === undefined ? {} : { tariff_ids: tariffIds }),
-            last_updated: "2026-12-01T00:00:00Z",
-          },
-        ],
-      })),
-    },
-  ]);
+  JSON.stringify([location(connectors)]);
 const ocpiTariffs = (...ids: string[]) =>
   JSON.stringify(
     ids.map((id) => ({
@@ -281,6 +326,23 @@ test("a connector that names another tariff goes unpriced until it is read; an u
     main: locations(after),
   });
   expect(await namedBy()).toEqual({ a: ["new-rate"], b: ["same"], c: ["moved"], d: [] });
+  expect(await dangling()).toEqual([]);
+});
+
+test("when a site splits during an outage, a connector cannot borrow the other site's price", async () => {
+  const src = ocpi;
+  const tariffs = ocpiTariffs("old", "same");
+  const pair = (latitude: string) =>
+    JSON.stringify([location({ a: ["old"] }), location({ b: ["same"] }, "L2", latitude)]);
+  await poll("2026-12-28T10:00:00Z", tariffs, { src, main: pair("52.37301") });
+  expect((await offers()).map(([site]) => site)).toEqual(["NL*ABC*L1", "NL*ABC*L1"]);
+  const main = pair("52.390");
+  await poll("2026-12-28T11:00:00Z", undefined, { src, main });
+  expect(await namedBy()).toEqual({ a: ["old"], b: [] });
+  expect(await dangling()).toEqual([]);
+  await poll("2026-12-28T12:00:00Z", tariffs, { src, main });
+  expect((await offers()).map(([site]) => site)).toEqual(["NL*ABC*L2", "NL*ABC*L1"]);
+  expect(await namedBy()).toEqual({ a: ["old"], b: ["same"] });
   expect(await dangling()).toEqual([]);
 });
 

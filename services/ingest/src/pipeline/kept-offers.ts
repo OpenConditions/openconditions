@@ -37,6 +37,11 @@ function mapRefs(feature: RecordDraft, refs: (component: Component) => string[])
   return components.some((c, i) => c !== before[i]) ? { ...feature, components } : feature;
 }
 
+/** A connector can only name a tariff published for its own site. */
+function offerSites(offers: readonly RecordDraft[]) {
+  return new Map(offers.map((offer) => [offer["id"], (offer["subject"] as RecordDraft)?.["id"]]));
+}
+
 /**
  * The features of a poll whose components name offers it could not read
  * (`offersNamedOnly`), naming only those it holds.
@@ -45,8 +50,10 @@ export function dropUnheldRefs(
   features: readonly RecordDraft[],
   offers: readonly RecordDraft[],
 ): RecordDraft[] {
-  const held = new Set(offers.map((o) => o["id"]));
-  return features.map((f) => mapRefs(f, (c) => refsOf(c).filter((ref) => held.has(ref))));
+  const held = offerSites(offers);
+  return features.map((f) =>
+    mapRefs(f, (c) => refsOf(c).filter((ref) => held.get(ref) === f["id"])),
+  );
 }
 
 /**
@@ -65,8 +72,11 @@ export function dropUnheldRefs(
 export async function keepStoredOffers(
   tx: postgres.TransactionSql,
   sourceId: string,
-  instanceId: string,
-  now: string,
+  {
+    instanceId,
+    now,
+    retained,
+  }: { instanceId: string; now: string; retained?: ReadonlySet<string> },
   output: {
     features: RecordDraft[];
     offers: readonly RecordDraft[];
@@ -74,7 +84,7 @@ export async function keepStoredOffers(
   },
   featuresComplete: boolean,
 ): Promise<KeptOffers> {
-  const stated = new Set(output.offers.map((o) => o["id"]));
+  const stated = offerSites(output.offers);
   const sites = new Set(output.features.map((f) => f["id"]));
   const stored = await tx<{ id: string; site: string | null; valid: boolean }[]>`
     SELECT id, record->'subject'->>'id' AS site,
@@ -82,20 +92,25 @@ export async function keepStoredOffers(
              AND (valid_to IS NULL OR valid_to > ${now}::timestamptz) AS valid
       FROM conditions.offer
      WHERE source_id = ${sourceId} AND instance_id = ${instanceId} AND tombstoned_at IS NULL`;
-  const standing = new Set<string>();
-  /** The standing offers of the sites the poll restates. */
-  const restated = new Set<string>();
+  const standing = new Map<string, string>();
   const priced = new Set<string>();
+  const retainedSites = new Set<string>();
   const ended: string[] = [];
   for (const { id, site, valid } of stored) {
     if (stated.has(id)) continue;
+    if (site !== null && retained?.has(site)) {
+      if (!valid) {
+        ended.push(id);
+        retainedSites.add(site);
+      }
+      continue;
+    }
     if (!valid || (featuresComplete && !sites.has(site))) {
       ended.push(id);
       continue;
     }
-    standing.add(id);
     if (site !== null && sites.has(site)) {
-      restated.add(id);
+      standing.set(id, site);
       priced.add(site);
     }
   }
@@ -106,22 +121,23 @@ export async function keepStoredOffers(
       : await tx<{ id: string; components: unknown }[]>`
           SELECT id, record->'components' AS components FROM conditions.feature
            WHERE id = ANY(${[...priced]}::text[]) AND source_id = ${sourceId}
-             AND tombstoned_at IS NULL`;
+             AND instance_id = ${instanceId} AND tombstoned_at IS NULL`;
   const before = new Map(
     rows.map((r) => [
       r.id,
       new Map(componentsOf(r.components).map((c) => [c.key, refsOf(c)] as const)),
     ]),
   );
-  const holds = (ref: string) => standing.has(ref) || stated.has(ref);
   const features = output.features.map((feature) => {
-    const previous = before.get(feature["id"] as string);
+    const site = feature["id"] as string;
+    const previous = before.get(site);
     return mapRefs(feature, (component) => {
       const own = refsOf(component);
-      if (output.offersNamedOnly) return own.filter(holds);
+      if (output.offersNamedOnly)
+        return own.filter((ref) => standing.get(ref) === site || stated.get(ref) === site);
       // In their stored order, so a component that says what it said hashes alike.
       const still = (previous?.get(component.key) ?? []).filter(
-        (ref) => standing.has(ref) || own.includes(ref),
+        (ref) => standing.get(ref) === site || own.includes(ref),
       );
       return [...new Set([...still, ...own])];
     });
@@ -132,6 +148,23 @@ export async function keepStoredOffers(
   const names = new Set(
     features.flatMap((f) => componentsOf(f["components"]).flatMap((c) => refsOf(c))),
   );
-  for (const id of restated) if (named.has(id) && !names.has(id)) ended.push(id);
+  for (const id of standing.keys()) if (named.has(id) && !names.has(id)) ended.push(id);
+
+  if (retainedSites.size > 0) {
+    // Reissue only sites that lose a reference. Keep their original grace
+    // deadline and let the normal writer validate, revise and journal them.
+    const lost = new Set(ended);
+    const retainedRows = await tx<{ draft: RecordDraft }[]>`
+      SELECT record - '{canonicalId,domain,revision,recordedAt,contentHash}'::text[]
+                    #- '{provenance,instanceId}' AS draft
+        FROM conditions.feature
+       WHERE id = ANY(${[...retainedSites]}::text[]) AND source_id = ${sourceId}
+         AND instance_id = ${instanceId} AND tombstoned_at IS NULL
+         AND expires_at > ${now}::timestamptz`;
+    for (const { draft } of retainedRows) {
+      const updated = mapRefs(draft, (c) => refsOf(c).filter((ref) => !lost.has(ref)));
+      if (updated !== draft) features.push(updated);
+    }
+  }
   return { features, ended };
 }

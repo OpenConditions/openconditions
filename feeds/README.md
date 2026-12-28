@@ -565,14 +565,9 @@ for an upstream whose bot protection refuses ordinary clients. It needs `https`
 URLs, cannot be combined with `mtls` auth, and keeps the egress checks: private
 addresses are refused by name and by DNS on every hop, and the body is capped.
 
-Where the role a charging feed's prices are read from (`tariffs`, OCPDB's
-`associations`, `eipa`'s `status`) fails with nothing held, as after a restart,
-the poll publishes the sites without it. The prices published before stay, with
-the connectors' references to them, while they are valid; one that ends, whose
-site leaves, or that no connector of its site names any more, is withdrawn.
-Where the sites name each connector's tariffs (OCPI's `tariff_ids`), a connector
-that names another one goes without a price until that one is read. An answer that states no price withdraws them
-as usual. With `maxPayloadAgeSec` on the role, they are withdrawn instead.
+If a charging feed cannot fetch prices after a restart, it can still publish sites and update availability. This applies to `tariffs`, OCPDB's `associations` and EIPA's `status`. A missing price file alone does not keep old availability readings alive. EIPA's `status` supplies both prices and availability, so losing that file leaves the previous readings in place.
+
+A connector keeps its last valid price only while the offer still belongs to its site. When OCPI's `tariff_ids` change, the connector can use a matching offer at that site or wait for the next download. A withdrawn site loses its offers. A successful empty price file withdraws the previous prices, as does a failed download with no usable copy when the role sets `maxPayloadAgeSec`.
 
 A parking format that reads a site table and the live state of its sites
 declares `sites` and `status` in place of `main` (`datex2`, `opendatahub`,
@@ -582,13 +577,7 @@ daily site table never stops the occupancy. `parkapi-v3` declares `main` and
 `sources` (the upstream sources that type and credit the sites), `rdw` declares
 `specs` and `areas`.
 
-A charging format reads its sites from `main` and may declare more roles, each
-optional: `status` (the live charge-point states, where they come apart from
-the sites: `ocpi`, `oicp`, `datex2`, `digitraffic`, `irve`, `keco`), `tariffs`
-(`ocpi`, `digitraffic`, `irve`), and OCPDB's `associations` and `sources` (`ocpi`).
-`tdx` reads `sites`, `tariffs` and `status`; `eipa` reads the register's files
-as `pools`, `stations` and `points` (required), `operators`, `dictionary` and
-`status`.
+Most charging formats read sites from `main`. They can also read live charge-point states from `status` and prices from `tariffs`. OCPDB adds `associations` and `sources` to `ocpi`. The `tdx` format uses `sites`, `tariffs` and `status`. The `eipa` register requires `pools`, `stations` and `points` and can also read `operators`, `dictionary` and `status`. See `packages/charging/src/domain.ts` for the roles each format supports.
 
 A camera format reads its cameras from `main`, except two. `digitraffic` reads
 the station list as `sites` (required), each station's details as `details`

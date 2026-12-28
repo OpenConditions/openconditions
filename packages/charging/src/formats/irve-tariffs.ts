@@ -27,6 +27,22 @@ const optionalInstant = (value: unknown) =>
 
 const ms = (at: string) => Date.parse(at);
 
+/** Comparable UTC instants, preserving the export's submillisecond precision. */
+function timestampRank(value: unknown): string {
+  const at = instant(value);
+  if (at === undefined) return "";
+  const fraction = typeof value === "string" ? value.match(/\.(\d+)/)?.[1] : undefined;
+  const extra = (fraction ?? "").slice(3, 9).padEnd(6, "0");
+  return new Date(at).toISOString().slice(0, -1) + extra;
+}
+
+function earlierEnd(a: TariffVersion["end"], b: TariffVersion["end"]): TariffVersion["end"] {
+  if (a === null || b === null) return null;
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return ms(a) <= ms(b) ? a : b;
+}
+
 /**
  * When a version applies, as both the row (`start`, `end`) and its OCPI tariff
  * (`start_date_time`, `end_date_time`) allow: from the later start to the
@@ -39,15 +55,12 @@ function windowOf(
 ): { start: number | null; end: TariffVersion["end"] } {
   const start = instant(row["start"]);
   const tariffStart = optionalInstant(raw["start_date_time"]);
-  const ends = [optionalInstant(row["end"]), optionalInstant(raw["end_date_time"])];
   return {
     start:
       start === undefined || tariffStart === null
         ? null
         : Math.max(ms(start), ms(tariffStart ?? start)),
-    end: ends.includes(null)
-      ? null
-      : ends.filter((e) => typeof e === "string").sort((a, b) => ms(a) - ms(b))[0],
+    end: earlierEnd(optionalInstant(row["end"]), optionalInstant(raw["end_date_time"])),
   };
 }
 
@@ -119,7 +132,17 @@ function versionsInForce(
       if (start > now) return;
       const held = versions.get(key);
       const pdcs = row["id_pdc_itinerance"] ?? "";
-      const rank = JSON.stringify([row["start"], text(raw["last_updated"]), row["raw"], pdcs]);
+      const rank = JSON.stringify([
+        timestampRank(row["start"]),
+        timestampRank(raw["last_updated"]),
+        row["raw"],
+        pdcs,
+      ]);
+      // Copies of the same version can disagree on the export's end date.
+      if (held?.start === start && held.rank === rank) {
+        held.end = earlierEnd(held.end, end);
+        return;
+      }
       if (
         held !== undefined &&
         (held.start > start || (held.start === start && held.rank > rank))
