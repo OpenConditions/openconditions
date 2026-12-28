@@ -21,7 +21,7 @@ jobs:
       github.event_name == 'merge_group' ||
       (github.event.issue.pull_request &&
        (github.event.comment.body == 'recheck' ||
-        github.event.comment.body == 'I have read and agree to the OpenConditions CLA v2 (1abde21cbb13).'))
+        github.event.comment.body == 'I have read and agree to the OpenConditions CLA v3 (e44eee9b76f9).'))
     name: check / record signature
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -42,9 +42,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           # Use a new archive, signature path and statement for every change in terms.
-          path-to-document: https://github.com/OpenConditions/openconditions/blob/6d4e3d0025d5933ae06bb11cb43ff3890724c211/agreements/v2.md
-          path-to-signatures: signatures/cla/v2-1abde21cbb133ec42ee584c337bea56c5355c01852a50146df1657cf8a539645.json
+          path-to-document: https://github.com/OpenConditions/openconditions/blob/8687e9ab667f1fcbff27abc8557a0c9f4b16981b/agreements/v3.md
+          path-to-signatures: signatures/cla/v3-e44eee9b76f9af685566d3aeeeb467ba002de04efa758fa32dacaea63ca84a25.json
           branch: cla-signatures
-          custom-pr-sign-comment: I have read and agree to the OpenConditions CLA v2 (1abde21cbb13).
-          custom-allsigned-prcomment: "OpenConditions CLA v2 check passed."
+          custom-pr-sign-comment: I have read and agree to the OpenConditions CLA v3 (e44eee9b76f9).
+          custom-allsigned-prcomment: "OpenConditions CLA v3 check passed."
           allowlist: Medformatik,dependabot[bot],renovate[bot],web-flow,*[bot]

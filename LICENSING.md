@@ -24,6 +24,10 @@ Run `pnpm check:license-metadata` after adding, removing or renaming a component
 
 Vendored third-party code keeps its upstream license. Third-party images such as PostGIS and, with OpenMapX, Valhalla and Redis run in separate containers. They communicate with OpenConditions over the network and retain their own licenses.
 
+## Reusing the federation protocol
+
+The original text and examples in the [federation specification](docs/federation-protocol.md) and the [protocol test vectors](packages/federation/src/__tests__/vectors) are available under [Apache-2.0](packages/federation/LICENSE). You can use them to implement and test a peer independently. This permission covers the project’s own material. Referenced standards, third-party examples and [source data](#source-data-licensing) keep their own terms. The [federation service](services/federation) remains AGPL-3.0-or-later.
+
 ## Trademarks
 
 The [Trademark Policy](https://openconditions.org/trademark) covers the OpenConditions name and logo separately from the code licenses. You can say that your instance runs OpenConditions. You need written permission to brand your own service or fork as OpenConditions.
@@ -40,4 +44,8 @@ The [publishing emitters](packages/publishers), public API, federation, archive 
 
 ## Contributing and relicensing
 
-Under the [individual CLA](CLA.md), you retain ownership. The steward may sublicense and relicense your contributions, including on commercial terms. Recipients rely on the applicable distribution license for copyright permissions. The CLA grants a separate, limited patent license. It does not change rights already granted or cover third-party material. See [how to sign](CONTRIBUTING.md#licensing-and-the-cla).
+You retain ownership of your work. The [individual CLA](CLA.md) allows the steward to sublicense and relicense it, including on proprietary terms. Recipients get copyright permissions from the applicable distribution license. The CLA grants a separate, limited patent license. It does not change rights already granted or cover third-party material.
+
+Under [v3’s open-source commitment](CLA.md#open-source-commitment), the steward must publish the source of the parts they use, free of charge, under each component’s license at submission. For example, a patch to an Apache-2.0 library must remain available under Apache-2.0 even if the steward also licenses it as part of a proprietary product. A public source archive can satisfy this duty. The commitment covers the contributor’s work and leaves all obligations under the distribution licenses intact.
+
+See [how to sign](CONTRIBUTING.md#licensing-and-the-cla) and [how project decisions are made](CONTRIBUTING.md#project-governance).

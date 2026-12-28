@@ -24,6 +24,20 @@ For a feature, describe who needs it and why. Use the Feed request form for a sp
 
 Maintainers follow [issue triage](docs/issue-triage.md) to classify reports and ask for missing details. Before starting substantial work, agree on the scope, dependencies, open decisions and how to verify the result. A small, well-defined fix can go straight to a [pull request](#issues-and-pull-requests).
 
+## Project governance
+
+OpenConditions is founder-led. Florian Rachmann is the project steward and makes the final decisions on project direction, licensing and releases. The goal is to keep a fully functional, self-hostable open-source edition available alongside any commercial offerings. The [CLA](CLA.md#open-source-commitment) sets out the steward’s specific obligations to contributors.
+
+Propose major architectural or licensing changes in [Discussions](https://github.com/OpenConditions/openconditions/discussions) or a public issue before starting work. Describe who would be affected and what alternatives you considered. Maintainers invite feedback and record the decision and its reasons in the public thread. Report [security issues](SECURITY.md) privately.
+
+If you regularly contribute to a component and want to maintain it, start a discussion with examples of your work and the responsibilities you’d like to take on. If the steward invites you to maintain the component, agree on the scope together and record it publicly. Maintaining a component does not transfer stewardship. If stewardship changes, the outgoing steward will explain why in the repository, name the successor and give the effective date. The successor must accept the CLA obligations in writing.
+
+### Interoperability and independent projects
+
+For a change to the [federation protocol](docs/federation-protocol.md), show what a publisher sends and what a subscriber should do. Include the effect on older peers and invite other implementers to try the example. Update the specification and [test vectors](docs/federation-protocol.md#11-test-vectors) together when the wire format changes.
+
+For an independent implementation, see the [reuse terms for the specification and examples](LICENSING.md#reusing-the-federation-protocol). We welcome independently maintained libraries under compatible licenses. Link to the upstream project and its terms when proposing a dependency. Contribute upstream under its own rules. If several projects depend on a shared specification, anyone can propose joint governance in Discussions, including who would review changes and decide compatibility questions.
+
 ## Development setup
 
 Use Node 26 from [`.nvmrc`](.nvmrc) and the pnpm 12 version pinned in [`package.json`](package.json). From the repository root, run `pnpm install --frozen-lockfile`. Build the workspace with `pnpm build` before running a service or testing workspace exports directly. The database test suites need Docker.
@@ -217,15 +231,17 @@ Check the [repository guardrails](docs/repository-guardrails.md) for the active 
 
 OpenConditions uses AGPL-3.0-or-later for the ingest, contributions and federation services, the OpenMapX integrations and several internal packages. The standalone OpenLR resolver and reusable libraries such as `@openconditions/contrib-client` use Apache-2.0. Check the [code inventory](LICENSING.md#code-inventory) for your component.
 
-Read the [individual Contributor License Agreement v2](CLA.md) before signing. You keep ownership of your work. The project steward can license it under other terms, including proprietary ones. Recipients get no separate copyright license from the CLA’s Section 2.
+Read the [individual Contributor License Agreement v3](CLA.md) before signing. You keep ownership and your moral rights. You can discuss an idea, review a PR or share a draft design without signing. The agreement covers original material you intentionally submit for inclusion as a change in a PR.
 
-When CLA Assistant asks, open the [archived terms](https://github.com/OpenConditions/openconditions/blob/6d4e3d0025d5933ae06bb11cb43ff3890724c211/agreements/v2.md). If you agree and have permission to contribute, post the following sentence as a comment on the PR, on its own.
+The steward may also license your work on proprietary terms. [Section 2](CLA.md#open-source-commitment) requires the steward to publish the contributed source under the license that applied to the component when you submitted the change. Publication is due at the first merge, distribution, license grant or use in a network service. This applies even if the PR never merges.
+
+When CLA Assistant asks, open the [archived terms](https://github.com/OpenConditions/openconditions/blob/8687e9ab667f1fcbff27abc8557a0c9f4b16981b/agreements/v3.md). If you agree and have permission to contribute, post the following sentence as a comment on the PR, on its own.
 
 ```text
-I have read and agree to the OpenConditions CLA v2 (1abde21cbb13).
+I have read and agree to the OpenConditions CLA v3 (e44eee9b76f9).
 ```
 
-Your comment and signature record are public. Sign once per repository and version. This covers your contributions in open PRs and later submissions under the same version. A v1 signature stays with v1. If your PR is still open when v2 takes effect, read and sign v2 before merge. If the check stays red, comment `recheck` or ask the maintainer for help.
+Your comment and signature record are public. Sign once per repository and version. Signing covers your contributions in PRs open when you sign and later submissions under that version. Earlier grants and signatures stay with their own versions. If you have an open PR when v3 takes effect, sign v3 before merge even if the old check is green. If the check stays red, comment `recheck` or ask the maintainer for help.
 
 List co-authors and identify third-party material, its source, license and attribution. If your employer holds rights, obtain permission first. Contact the maintainer before submitting work that needs a corporate agreement.
 

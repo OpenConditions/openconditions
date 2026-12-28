@@ -1,5 +1,7 @@
 # Federation wire protocol
 
+The original specification text, examples and [test vectors](#11-test-vectors) are available under [Apache-2.0](../packages/federation/LICENSE). See [reuse terms and third-party material](../LICENSING.md#reusing-the-federation-protocol).
+
 This document specifies how two OpenConditions instances exchange records, at the level a second, independent implementation needs. It describes protocol version **0.3**, which `packages/federation` exports as `FEDERATION_PROTOCOL_VERSION`. The operator side (configuration, pinning, the registry, deployment) is in the [federation onboarding guide](./federation-onboarding.md).
 
 The key words MUST and MUST NOT are used as in RFC 2119 and RFC 8174, and only where an implementation that does otherwise would not interoperate or would weaken the trust model. Everything else describes what the reference implementation (`services/federation`, `packages/federation` and `services/contributions-api/src/federation/inbox.ts`) does. The values in the [test vectors](#11-test-vectors) are checked against that implementation by `packages/federation/src/__tests__/protocol-vectors.test.ts`; where this document and a vector disagree, the vector is right and this document has a bug.
