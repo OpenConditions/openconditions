@@ -1,6 +1,6 @@
 # Federation wire protocol
 
-The original specification text, examples and [test vectors](#11-test-vectors) are available under [Apache-2.0](../packages/federation/LICENSE). See [reuse terms and third-party material](../LICENSING.md#reusing-the-federation-protocol).
+Copyright 2026 Florian Rachmann. The project’s own specification text, examples and [test vector material](#11-test-vectors) are licensed under [Apache-2.0](../packages/federation/LICENSE). [Third-party terms](../LICENSING.md#reusing-the-federation-protocol) apply to the RFC examples and other external material.
 
 This document specifies how two OpenConditions instances exchange records, at the level a second, independent implementation needs. It describes protocol version **0.3**, which `packages/federation` exports as `FEDERATION_PROTOCOL_VERSION`. The operator side (configuration, pinning, the registry, deployment) is in the [federation onboarding guide](./federation-onboarding.md).
 

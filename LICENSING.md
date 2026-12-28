@@ -26,7 +26,9 @@ Vendored third-party code keeps its upstream license. Third-party images such as
 
 ## Reusing the federation protocol
 
-The original text and examples in the [federation specification](docs/federation-protocol.md) and the [protocol test vectors](packages/federation/src/__tests__/vectors) are available under [Apache-2.0](packages/federation/LICENSE). You can use them to implement and test a peer independently. This permission covers the project’s own material. Referenced standards, third-party examples and [source data](#source-data-licensing) keep their own terms. The [federation service](services/federation) remains AGPL-3.0-or-later.
+Florian Rachmann, as project steward, licenses the project’s original [specification text and examples](docs/federation-protocol.md) and its own material in the [protocol test vectors](packages/federation/src/__tests__/vectors) under [Apache-2.0](packages/federation/LICENSE). You can use them to implement and test an independent peer. When redistributing the material, include the license, retain applicable notices and mark modified files. The [federation service](services/federation) remains AGPL-3.0-or-later.
+
+Referenced standards, third-party examples and [source data](#source-data-licensing) keep their own terms. The test key in `signing.json` and its representations in `multibase.json` and `actor.json` come from [RFC 9421 Appendix B.1.4](https://www.rfc-editor.org/rfc/rfc9421.html#appendix-B.1.4). The first case in `content-digest.json` uses the SHA-256 example from [RFC 9530 Appendix D](https://www.rfc-editor.org/rfc/rfc9530.html#appendix-D). Retain the IETF notices with those examples. The [IETF Trust provisions](https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5/) govern reuse of RFC material.
 
 ## Trademarks
 
@@ -44,8 +46,12 @@ The [publishing emitters](packages/publishers), public API, federation, archive 
 
 ## Contributing and relicensing
 
-You retain ownership of your work. The [individual CLA](CLA.md) allows the steward to sublicense and relicense it, including on proprietary terms. Recipients get copyright permissions from the applicable distribution license. The CLA grants a separate, limited patent license. It does not change rights already granted or cover third-party material.
+You keep ownership. The [individual CLA](CLA.md) lets the steward license contributions commercially, including through distributors and resellers. Your rights as a user come from the applicable distribution license. The separate patent grant in Section 3 has its own scope. Independent authority to set project licensing or relicense contributions separately on proprietary terms can pass only to a successor that takes on the same obligations in writing.
 
-Under [v3’s open-source commitment](CLA.md#open-source-commitment), the steward must publish the source of the parts they use, free of charge, under each component’s license at submission. For example, a patch to an Apache-2.0 library must remain available under Apache-2.0 even if the steward also licenses it as part of a proprietary product. A public source archive can satisfy this duty. The commitment covers the contributor’s work and leaves all obligations under the distribution licenses intact.
+Under [v3’s open-source commitment](CLA.md#open-source-commitment), the steward must publish the contributed source they use, even for an unmerged patch used in a hosted service. The public copy must be free, under the steward’s control and usable with its public base. An integrated public revision covers only the material it contains. The promise covers the contributed work and leaves obligations under other licenses intact. It does not guarantee that future versions or private features will be open source.
+
+The applicable notices at submission determine the license for each part. For example, an Apache-2.0 library patch stays available under Apache-2.0. Third-party material inside the same directory keeps its own terms. The source must stay available during the uses listed in Section 2 and for at least three years after the last non-open-source grant covering it. Section 2 specifies when the steward must suspend licensing, distribution and hosting until publication or restoration.
+
+Signing v3 extends the steward’s promises to previously accepted contributions going forward. Earlier grants stay intact. As project policy, the steward follows the same publication, availability and succession commitments for previously accepted work from contributors who have not signed v3. This policy does not sign an agreement for anyone.
 
 See [how to sign](CONTRIBUTING.md#licensing-and-the-cla) and [how project decisions are made](CONTRIBUTING.md#project-governance).

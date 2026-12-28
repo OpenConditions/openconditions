@@ -15,11 +15,11 @@ const statement = `I have read and agree to the OpenConditions CLA v3 (${digest.
 describe("contributor agreement", () => {
   it("binds the signature statement and ledger to this repository's archived terms", () => {
     const archive =
-      "https://github.com/OpenConditions/openconditions/blob/8687e9ab667f1fcbff27abc8557a0c9f4b16981b/agreements/v3.md";
+      "https://github.com/OpenConditions/openconditions/blob/5846b4e413ae7028f09c0e7f3c880f3fb05c4751/agreements/v3.md";
     expect(
       document.startsWith("# OpenConditions Individual Contributor License Agreement v3\n"),
     ).toBe(true);
-    expect(digest).toBe("e44eee9b76f9af685566d3aeeeb467ba002de04efa758fa32dacaea63ca84a25");
+    expect(digest).toBe("79622d82fd089a4a1d1a0c80fb5fc040e55072bd8196b8effee385217b027d74");
     expect(document).toContain(
       "https://github.com/OpenConditions/openconditions/blob/6d4e3d0025d5933ae06bb11cb43ff3890724c211/agreements/v2.md",
     );
@@ -32,6 +32,64 @@ describe("contributor agreement", () => {
     });
     expect(contents("CONTRIBUTING.md")).toContain(archive);
     expect(contents("CONTRIBUTING.md")).toContain(`\n${statement}\n`);
+  });
+
+  it("verifies the live archive and ledger before the assistant can write", async () => {
+    const guard = job.steps[1];
+    expect(guard.if).toBe("github.event_name != 'merge_group'");
+    expect(guard.uses).toMatch(/^actions\/github-script@[0-9a-f]{40}$/);
+    const repo = { owner: "owner", repo: "project" };
+    const signature = { repoId: 7, id: 8, comment_id: 9, pullRequestNo: 10 };
+    const metadata = { version: 3, path: "agreements/v3.md", sha256: digest };
+    const valid = { document: metadata, signedContributors: [signature] };
+    const warnings: string[] = [];
+    const notices: string[] = [];
+    const verify = async (ledger: unknown, terms = document, action = "synchronize") => {
+      const files = new Map([
+        [metadata.path, terms],
+        [assistant.with["path-to-signatures"], JSON.stringify(ledger)],
+      ]);
+      const getContent = async (request: { path: string }) => {
+        expect(request).toEqual({ ...repo, ref: "cla-signatures", path: request.path });
+        const content = files.get(request.path);
+        if (!content) throw new Error("Missing file");
+        return {
+          data: {
+            type: "file",
+            encoding: "base64",
+            content: Buffer.from(content).toString("base64"),
+          },
+        };
+      };
+      return runInNewContext(`(async () => { ${guard.with.script} })()`, {
+        Buffer,
+        require: (id: string) => {
+          expect(id).toBe("node:crypto");
+          return { createHash };
+        },
+        github: { rest: { repos: { getContent } } },
+        context: { repo, payload: { action, repository: { id: 7 } } },
+        core: { warning: (s: string) => warnings.push(s), notice: (s: string) => notices.push(s) },
+      });
+    };
+    await verify({ ...valid, signedContributors: [] });
+    expect(warnings).toEqual([]);
+    await verify(valid, document, "reopened");
+    expect(warnings).toEqual([expect.stringContaining("resubmission")]);
+    expect(notices[0]).toContain("review suggestions");
+    await expect(verify(undefined)).rejects.toThrow("Missing file");
+    await expect(verify(valid, `${document}\n`)).rejects.toThrow("archive");
+    for (const invalid of [
+      { signedContributors: [] },
+      { ...valid, document: { ...metadata, version: 2 } },
+      { ...valid, document: { ...metadata, path: "agreements/v2.md" } },
+      { ...valid, document: { ...metadata, sha256: "stale" } },
+      { ...valid, signedContributors: {} },
+      { ...valid, signedContributors: [{ ...signature, repoId: 11 }] },
+      { ...valid, signedContributors: [{ ...signature, comment_id: null }] },
+    ]) {
+      await expect(verify(invalid)).rejects.toThrow("ledger");
+    }
   });
 
   it("runs the privileged job only for PRs, queue reports and relevant PR comments", () => {
@@ -52,6 +110,7 @@ describe("contributor agreement", () => {
         comment: { body },
       });
     expect(shouldRun("pull_request_target", { action: "opened" })).toBe(true);
+    expect(shouldRun("pull_request_target", { action: "reopened" })).toBe(true);
     for (const merged of [false, true]) {
       expect(shouldRun("pull_request_target", { action: "closed", pull_request: { merged } })).toBe(
         merged,
@@ -66,13 +125,18 @@ describe("contributor agreement", () => {
     expect(comment("I have read and agree to the OpenConditions CLA v2 (1abde21cbb13).")).toBe(
       false,
     );
+    expect(comment("I have read and agree to the OpenConditions CLA v3 (e44eee9b76f9).")).toBe(
+      false,
+    );
     expect(comment(statement.replace("v3", "v2"))).toBe(false);
     expect(comment(statement.replace(digest.slice(0, 12), "000000000000"))).toBe(false);
     expect(comment("unrelated")).toBe(false);
     expect(permissions).toEqual({ contents: "read" });
     expect(job.name).toBe("check / record signature");
-    expect(job.steps).toHaveLength(2);
+    expect(job.steps).toHaveLength(3);
     expect(job.steps[0].if).toBe("github.event_name == 'merge_group'");
+    expect(assistant["continue-on-error"]).toBeUndefined();
+    expect(job.steps[1]["continue-on-error"]).toBeUndefined();
     expect(assistant.if).toBe("github.event_name != 'merge_group'");
     // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
     expect(assistant.env).toEqual({ GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" });
