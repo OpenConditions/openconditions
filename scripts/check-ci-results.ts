@@ -17,7 +17,7 @@ function object(value: unknown): value is Record<string, unknown> {
 }
 
 export function checkCiResults(event: string, needs: unknown, fullMain = false): void {
-  if (!["pull_request", "push", "workflow_dispatch", "schedule"].includes(event)) {
+  if (!["pull_request", "merge_group", "push", "workflow_dispatch", "schedule"].includes(event)) {
     throw new Error("unsupported CI event");
   }
   const expected = fullMain ? [...requiredJobs, "required-ci"] : requiredJobs;
@@ -31,8 +31,17 @@ export function checkCiResults(event: string, needs: unknown, fullMain = false):
   }
 }
 
-export function checkSource(event: string, ref: string, sha: string, expected: string): void {
+export function checkSource(event: string, env: NodeJS.ProcessEnv): void {
+  const { GITHUB_REF: ref, GITHUB_SHA: sha = "", EXPECTED_MAIN_SHA: expected = "" } = env;
   if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error("invalid immutable CI SHA");
+  if (
+    event === "merge_group" &&
+    (env.CI_HEAD_SHA !== sha ||
+      env.CI_BASE_SHA === sha ||
+      !/^[a-f0-9]{40}$/.test(env.CI_BASE_SHA ?? ""))
+  ) {
+    throw new Error("invalid merge group base or candidate SHA");
+  }
   if (
     expected !== "" &&
     (event !== "workflow_dispatch" ||
@@ -49,7 +58,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const env = process.env;
     const event = env.GITHUB_EVENT_NAME ?? "";
     const mode = process.argv[2];
-    checkSource(event, env.GITHUB_REF ?? "", env.GITHUB_SHA ?? "", env.EXPECTED_MAIN_SHA ?? "");
+    checkSource(event, env);
     if (mode === "results" || mode === "full-main") {
       if (
         mode === "full-main" &&

@@ -9,8 +9,8 @@ permissions:
 
 jobs:
   auto-merge:
-    # Only act on Dependabot's own PRs.
-    if: github.actor == 'dependabot[bot]'
+    # A maintainer can trigger another run on a PR authored by Dependabot.
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -26,8 +26,8 @@ jobs:
           steps.meta.outputs.update-type == 'version-update:semver-patch' ||
           steps.meta.outputs.update-type == 'version-update:semver-minor'
         # PR_URL via env (never interpolated into the shell) to avoid injection.
-        # No approval step: the GITHUB_TOKEN can't approve PRs, and main requires
-        # status checks (not reviews), so auto-merge just waits on CI then merges.
+        # The built-in token can request auto-merge but cannot enqueue a PR.
+        # If the PR is still waiting after checks pass, a maintainer adds it to the queue.
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

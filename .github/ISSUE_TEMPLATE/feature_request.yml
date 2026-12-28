@@ -1,23 +1,23 @@
 name: Feature request
-description: Describe a need or a desired capability.
+description: Suggest a capability or improvement.
 type: Feature
 labels: [needs-triage]
 body:
   - type: markdown
     attributes:
       value: |
-        Use the [Feed request form](https://github.com/openconditions/openconditions/issues/new?template=feed_source_request.yml) for a new feed. Open-ended design discussion and usage questions can go to [Discussions](https://github.com/openconditions/openconditions/discussions).
+        Describe one idea and link any [related issues](https://github.com/OpenConditions/openconditions/issues?q=is%3Aissue). You do not need an implementation plan. Use the [feed request form](https://github.com/OpenConditions/openconditions/issues/new?template=feed_source_request.yml) for a new source. Take usage questions and open-ended ideas to [Discussions](https://github.com/OpenConditions/openconditions/discussions).
   - type: textarea
     id: need
     attributes:
-      label: What do you need to do?
+      label: What problem would this solve?
       description: Describe who needs this and the situation they face.
     validations:
       required: true
   - type: textarea
     id: outcome
     attributes:
-      label: Desired outcome
+      label: What would you like to be able to do?
       description: Describe the behavior you want. A proposed implementation is optional.
     validations:
       required: true

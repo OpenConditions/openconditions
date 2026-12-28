@@ -442,27 +442,31 @@ it("replays a version using locked packages without cached registry metadata", (
 
 it("keeps title validation lightweight and source validation in ordinary Node CI", () => {
   const title = parse(readFileSync(join(root, ".github/workflows/pr-title.yml"), "utf8"));
-  expect(Object.keys(title.on)).toEqual(["pull_request_target"]);
+  expect(Object.keys(title.on)).toEqual(["pull_request_target", "merge_group"]);
   expect(title.jobs.validate.name).toBe("Validate conventional commit title");
   expect(title.permissions).toEqual({});
   expect(title.jobs.validate.permissions).toEqual({ "pull-requests": "read", statuses: "write" });
-  expect(title.jobs.validate.steps).toHaveLength(1);
-  expect(title.jobs.validate.steps[0].uses).toBe(
+  expect(title.jobs.validate.steps).toHaveLength(2);
+  const [report, validate] = title.jobs.validate.steps;
+  expect(report.if).toBe("github.event_name == 'merge_group'");
+  expect(report.run).toMatch(/^echo "[^"$`\n]+"$/);
+  expect(validate.if).toBe("github.event_name == 'pull_request_target'");
+  expect(validate.uses).toBe(
     "amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5",
   );
-  expect(title.jobs.validate.steps[0].with.wip).toBe(true);
+  expect(validate.with.wip).toBe(true);
   expect(title.jobs.validate).not.toHaveProperty("if");
   const ci = parse(readFileSync(join(root, ".github/workflows/ci.yml"), "utf8"));
   const step = ci.jobs.ci.steps.find((s: { run?: string }) =>
     s.run?.includes("check:release-information"),
   );
-  expect(step.if).toBe("github.event_name == 'pull_request'");
-  expect(step.env).toEqual({
-    RELEASE_BASE: `\${{ github.event.pull_request.base.sha }}`,
-    RELEASE_HEAD: `\${{ github.event.pull_request.head.sha }}`,
+  expect(step.if).toBe("github.event_name == 'pull_request' || github.event_name == 'merge_group'");
+  expect(ci.env).toMatchObject({
+    CI_BASE_SHA: `\${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}`,
+    CI_HEAD_SHA: `\${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}`,
   });
   expect(step.run).toBe(
-    'pnpm check:release-information --base "$RELEASE_BASE" --head "$RELEASE_HEAD"',
+    'pnpm check:release-information --base "$CI_BASE_SHA" --head "$CI_HEAD_SHA"',
   );
   expect(ci.on.pull_request).toBeNull(); // default source events do not include body edits
 });
