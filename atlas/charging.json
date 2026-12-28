@@ -712,7 +712,7 @@
               "cadenceSec": 86400
             },
             "status": {
-              "url": "https://transport.data.gouv.fr/resources/84098/download",
+              "url": "https://proxy.transport.data.gouv.fr/resource/consolidation-nationale-irve-dynamique?include_origin=1",
               "cadenceSec": 600
             },
             "tariffs": {
@@ -2753,7 +2753,7 @@
           "cadenceSec": 86400
         },
         "status": {
-          "url": "https://transport.data.gouv.fr/resources/84098/download",
+          "url": "https://proxy.transport.data.gouv.fr/resource/consolidation-nationale-irve-dynamique?include_origin=1",
           "cadenceSec": 600
         },
         "tariffs": {

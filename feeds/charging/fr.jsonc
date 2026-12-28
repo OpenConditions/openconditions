@@ -10,7 +10,9 @@
       // The national access point's (transport.data.gouv.fr) two consolidations:
       // the static one, deduplicated nightly (one row per charge point, about
       // 133 MB; the stable link of its data.gouv.fr resource), and the dynamic
-      // one, generated on request, joined by charge-point id. The static one
+      // one, generated on request, joined by charge-point id. The dynamic one is
+      // read from its proxy, whose `include_origin=1` names each row's aggregator
+      // (the resource's own link redirects there without it). The static one
       // replaces data.gouv.fr's own base (dataset 5448d3e0c751df01f85d0572), which
       // its publisher removes on 2026-12-31. The tariffs are the OCPI export of
       // QualiCharge (the state's platform operators report to; about 19 MB,
@@ -22,7 +24,7 @@
           "cadenceSec": 86400,
         },
         "status": {
-          "url": "https://transport.data.gouv.fr/resources/84098/download",
+          "url": "https://proxy.transport.data.gouv.fr/resource/consolidation-nationale-irve-dynamique?include_origin=1",
           "cadenceSec": 600,
         },
         "tariffs": {
