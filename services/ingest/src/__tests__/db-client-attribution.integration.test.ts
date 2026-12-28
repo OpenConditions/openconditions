@@ -91,6 +91,7 @@ const maintenance = (max: number) => ({
   },
 });
 const claims = {
+  onclose: expect.any(Function),
   max: 1,
   idle_timeout: 0,
   max_lifetime: 0,
@@ -184,7 +185,8 @@ describe("database client attribution", () => {
         for (const option of options) {
           const client = actual.default(
             `postgres://fixture:fixture-only@${container.getHost()}:${container.getMappedPort(5432)}/attribution_test`,
-            option as Parameters<typeof actual.default>[1],
+            // These standalone clients are closed directly, outside ingest shutdown.
+            { ...(option as Parameters<typeof actual.default>[1]), onclose: () => {} },
           );
           clients.push(client);
           const [row] =

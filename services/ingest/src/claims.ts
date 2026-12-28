@@ -8,7 +8,7 @@ import type { IngestPlan } from "./ingest-role.js";
  * of one connection that never recycles it, so the claims end with the
  * process. A claim another live process holds fails boot, naming it: two
  * processes polling one feed, or two primaries, is a misconfiguration. The
- * check is the boot's: claims a lost connection drops are not taken again.
+ * service exits if the claims connection is lost.
  */
 export async function claimIngestWork(
   sql: postgres.Sql,

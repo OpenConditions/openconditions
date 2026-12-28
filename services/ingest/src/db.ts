@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import { requireCredential } from "@openconditions/ingest-framework";
 import postgres from "postgres";
 import { ingestPoolOptions } from "./db-pools.js";
@@ -42,6 +43,12 @@ export const apiSql: postgres.Sql | undefined = poolOptions.api
  * meets a held lock tries again on its next run.
  */
 export const maintenanceSql = postgres(DATABASE_URL, poolOptions.maintenance);
+
+poolOptions.claims.onclose = () => {
+  // Reconnecting would silently run jobs without their session locks.
+  coreLog.error("[ingest] claims connection lost; stopping ingest");
+  process.exit(1);
+};
 
 /**
  * The one connection that holds the process's claims (`claimIngestWork`)
