@@ -492,8 +492,43 @@ describe("ocpi", () => {
         console.log("decoded");
       `,
       JSON.stringify({ base, qwc }),
+      15_000,
     );
-  });
+  }, 20_000);
+
+  test("the offers of many sites that name one large tariff share its texts", () => {
+    const { base, qwc } = ndwTariffAndLocation();
+    qwc.evses[0]!.connectors[0]!.tariff_ids = ["shared"];
+    // A copy of the 64 kB text per site would hold 128 MB in a 96 MB heap.
+    expectBoundedParse(
+      `
+        import assert from "node:assert/strict";
+        const { chargingDomain } = await import(process.argv[1]);
+        const { base, qwc } = JSON.parse(process.argv[2]);
+        const feed = { id: "nl-ndw-charging", format: "ocpi", region: "nl", attribution: "NDW", license: "CC0-1.0" };
+        const text = "t".repeat(64_000);
+        const tariff = { ...base, party_id: "QWC", id: "shared", tariff_alt_text: [{ language: "en", text }] };
+        const tariffs = [Buffer.from(JSON.stringify([tariff]))];
+        const sites = (count) => {
+          const main = Array.from({ length: count }, (_, i) => ({
+            ...qwc, id: "l-" + i, coordinates: { latitude: 51 + i / 1000, longitude: 5 },
+          }));
+          const out = chargingDomain.formats.ocpi.parse(
+            feed, { main: [Buffer.from(JSON.stringify(main))], tariffs }, { fetchedAt: "2026-10-06T03:00:00Z" },
+          );
+          assert.equal(out.features.length, count);
+          assert.equal(out.offers.length, count);
+          assert.ok(out.offers.every((offer) => offer.altText[0].text === text));
+        };
+        sites(3);
+        console.log("control passed");
+        sites(2_000);
+        console.log("decoded");
+      `,
+      JSON.stringify({ base, qwc }),
+      15_000,
+    );
+  }, 20_000);
 
   test("two tariff ids of one site that reduce to the same offer key stay two offers", () => {
     const { base, qwc } = ndwTariffAndLocation();

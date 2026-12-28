@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { expect } from "vitest";
 
-export function expectBoundedParse(script: string, data: string) {
+/** `timeout` is part of the bound: raise it where the script checks memory, not time. */
+export function expectBoundedParse(script: string, data: string, timeout = 2000) {
   const result = spawnSync(
     process.execPath,
     [
@@ -12,7 +13,7 @@ export function expectBoundedParse(script: string, data: string) {
       new URL("../../../dist/index.js", import.meta.url).href,
       data,
     ],
-    { encoding: "utf8", timeout: 2000, maxBuffer: 4096 },
+    { encoding: "utf8", timeout, maxBuffer: 4096 },
   );
   expect(result.stdout).toContain("control passed");
   expect(result.error).toBeUndefined();

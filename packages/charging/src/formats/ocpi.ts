@@ -727,10 +727,27 @@ function* locationsOf(feedId: string, bodies: readonly Buffer[]): Generator<Ocpi
   for (const { value } of recordsOf(feedId, bodies, normaliseLocation)) yield value;
 }
 
-/** Every tariff is read once here, so an unreadable one is skipped, and again from its bytes where a site names it. */
+/**
+ * Reads a tariff from its bytes, and keeps it from the second read on: the
+ * offers of every site that names it then share one decoded copy of its
+ * texts, and one that a single site names is not held beside its offer.
+ */
+function rereadTariff(bytes: Buffer): () => OcpiTariff {
+  let read = false;
+  let shared: OcpiTariff | undefined;
+  return () => {
+    if (shared !== undefined) return shared;
+    const tariff = normaliseTariff(JSON.parse(bytes.toString("utf8")));
+    if (read) shared = tariff;
+    read = true;
+    return tariff;
+  };
+}
+
+/** Every tariff is read once here, so an unreadable one is skipped, and again where sites name it. */
 function* tariffsOf(feedId: string, bodies: readonly Buffer[]): Generator<TariffSource, void> {
   for (const { value, bytes } of recordsOf(feedId, bodies, normaliseTariff)) {
-    yield tariffSource(value, () => normaliseTariff(JSON.parse(bytes.toString("utf8"))));
+    yield tariffSource(value, rereadTariff(bytes));
   }
 }
 
