@@ -303,13 +303,13 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
   TRUST_PROXY_CIDRS: {
     title: "Trusted proxy ranges",
     description:
-      "Immediate reverse-proxy address ranges to trust for client IPs; only one proxy hop is accepted.",
+      "Address ranges of proxies that connect directly to primary ingest. These ranges apply only to the first hop.",
     default: "loopback,linklocal,uniquelocal",
   },
   TRUST_PROXY_CHAIN_CIDRS: {
     title: "Trusted proxies beyond the first",
     description:
-      "The comma-separated addresses or subnets (198.51.100.0/24, 2001:db8::/32) of the proxies in front of the trusted reverse proxy, such as a CDN. Only they are believed beyond the first hop; anything else, or a range covering every address, fails boot. Empty: one proxy hop only.",
+      "Comma-separated addresses or subnets of proxies before the immediate proxy, such as a CDN. Leave empty to trust only one hop. Both ingest roles reject invalid entries and lists covering all IPv4 or all IPv6 addresses at startup.",
     default: "",
   },
   OPENCONDITIONS_RAW_MAX_BYTES: {

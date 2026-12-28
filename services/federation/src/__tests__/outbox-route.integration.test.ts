@@ -671,6 +671,9 @@ describe("GET /peer/outbox — rate limits", () => {
       expect(await read("192.0.2.92, 203.0.113.1, 198.51.100.8")).toBe(200);
       expect(await read("192.0.2.93, 203.0.113.1, 198.51.100.7")).toBe(429);
       expect(await read("203.0.113.2, 198.51.100.7")).toBe(200);
+      expect(await read("203.0.113.5, unknown, 198.51.100.7")).toBe(200);
+      expect(await read("192.0.2.1:50001, 198.51.100.8")).toBe(200);
+      expect(await read("192.0.2.1:50002, 198.51.100.7")).toBe(429);
       // A connection that skips the proxies is its own address, whatever it claims.
       expect(await read("203.0.113.3", "192.0.2.50")).toBe(200);
       expect(await read("203.0.113.4", "192.0.2.50")).toBe(200);

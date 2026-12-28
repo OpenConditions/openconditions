@@ -111,7 +111,7 @@ OPENCONDITIONS_METRICS_HOST=
 OPENCONDITIONS_METRICS_TOKEN=
 
 # Immediate reverse-proxy address ranges to trust for client IPs (optional).
-# Only one proxy hop is accepted. Defaults cover local and container networks.
+# By default, trust one hop on local and container networks.
 TRUST_PROXY_CIDRS=loopback,linklocal,uniquelocal
 
 # Proxies in front of that one, such as a CDN: addresses or subnets (optional).

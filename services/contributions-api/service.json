@@ -110,7 +110,7 @@
       "OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES": {
         "type": "string",
         "title": "Trusted proxies",
-        "description": "The comma-separated addresses or subnets (10.0.0.2, 172.18.0.0/16) of every reverse proxy in front of the service. Only from them is X-Forwarded-For believed, the client address enrollments and reputation reads are rate limited by. Anything else, or a range covering every address, fails boot. Not needed for a relay, which sends no user's address. Empty: every client behind a proxy shares the proxy's limit.",
+        "description": "Comma-separated addresses or subnets of every proxy trusted to forward client addresses for direct enrollments and reporter reads. Leave empty to use the socket address. Invalid entries and lists covering all IPv4 or all IPv6 addresses prevent startup. Enrollments with a valid relay token use a separate limit.",
         "default": "",
         "x-openmapx-secret": false
       },

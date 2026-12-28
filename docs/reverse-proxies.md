@@ -1,6 +1,6 @@
 # Running behind reverse proxies
 
-The ingest, contributions and federation services limit public requests per client address. Behind a proxy, every connection comes from the proxy, and the client's address is in the `X-Forwarded-For` header. Anyone can send that header, so each service believes it only from the proxies you name. This guide says what to name, and gives configurations for Nginx, Caddy and Traefik, alone or behind a CDN.
+If everyone behind a CDN shares one rate limit, the service may be counting requests against the CDN’s address. Configure each service to trust only the proxies that handle its traffic. Anyone can send an `X-Forwarded-For` header.
 
 ## What each service trusts
 
@@ -11,7 +11,9 @@ The ingest, contributions and federation services limit public requests per clie
 | Contributions API | `OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES`   | None                                                             |
 | Federation        | `OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES`      | None                                                             |
 
-Except `TRUST_PROXY_CIDRS`, which also takes the names `loopback`, `linklocal` and `uniquelocal`, the settings take comma-separated addresses and subnets, IPv4 or IPv6. The contributions and federation lists name every proxy of the chain, the one that connects included. A number of hops or a host name stops the start. So does a subnet with a zero prefix (`0.0.0.0/0`) in the chain and contributions settings.
+Use comma-separated IPv4 or IPv6 addresses or subnets. Only `TRUST_PROXY_CIDRS` also accepts `loopback`, `linklocal` and `uniquelocal`. In the contributions and federation lists include every proxy, even the one connecting to the service.
+
+Both ingest roles validate `TRUST_PROXY_CHAIN_CIDRS` at startup, though only primary ingest serves the public API. This setting and `OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES` reject hostnames, hop counts and any combination of ranges that covers all IPv4 or all IPv6 addresses. That includes two complementary `/1` ranges and the IPv4-mapped IPv6 block `::ffff:0:0/96`. Federation still accepts universal ranges for compatibility. Avoid them because any sender could then choose its own address.
 
 A service reads the addresses from the nearest proxy outwards and stops at the first one it does not trust. That one is the client. Entries the client added itself come after it and are never read. A connection from an address that is not a trusted proxy counts as that address, whatever its header says.
 
@@ -19,20 +21,23 @@ The default of `TRUST_PROXY_CIDRS` believes any peer with a private address. If 
 
 ## One proxy
 
-With one Nginx, Caddy or Traefik on a private container network, the ingest service needs no setting. For the other services, name the proxy's address or subnet:
+If your proxy connects from a fixed address on a private container network, name that address in each service. Leave `TRUST_PROXY_CHAIN_CIDRS` empty.
 
 ```bash
+TRUST_PROXY_CIDRS=172.18.0.2
 OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES=172.18.0.2
 OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES=172.18.0.2
 ```
 
-A relay such as OpenMapX's API is not a proxy in this sense. It sends no user's address and uses a [relay token](../services/contributions-api/README.md#behind-a-relay) instead.
+The contributions API uses the resolved client address for direct enrollments and `GET /contrib/reporter/me`. A relay such as OpenMapX’s API sends no user address. Enrollments bearing its [relay token](../services/contributions-api/README.md#behind-a-relay) share a separate allowance even behind a trusted proxy.
 
 ## A CDN or another proxy in front
 
 Take the chain client → CDN → reverse proxy → service, with the reverse proxy at `172.18.0.2` and the CDN connecting from `198.51.100.0/24` and `2001:db8:cd::/48`. These are documentation addresses, so replace them with yours. Without further configuration the ingest service sees the CDN's address, and all clients behind it share one limit. There are two ways to fix this.
 
-**Name the chain in the services.** The reverse proxy passes the header on, and the services check it:
+### Name the chain in the services
+
+Have the reverse proxy append the address that connected to it. For ordinary HTTP forwarding, use the following settings. If federation accepts a client certificate header, use the [mutual TLS setup](#peer-certificates) for that service.
 
 ```bash
 TRUST_PROXY_CIDRS=172.18.0.2
@@ -41,21 +46,29 @@ OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES=172.18.0.2,198.51.100.0/24,2001:db8
 OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES=172.18.0.2,198.51.100.0/24,2001:db8:cd::/48
 ```
 
-**Let the reverse proxy resolve the client.** Nginx and Caddy can check the chain themselves and forward a single address. The CDN's ranges are then kept in one place, and the services are configured as for [one proxy](#one-proxy). Traefik needs the first way.
+### Let the reverse proxy resolve the client
 
-The federation service can also take a client certificate's fingerprint from a proxy, and accepts that header from every address in its list. If you use [mutual TLS](federation-onboarding.md#mutual-tls), choose the second way and name only the proxy that verifies the certificate.
+Nginx and Caddy can check the chain themselves and forward a single address. Keep the CDN’s ranges on that proxy and configure the services as for [one proxy](#one-proxy). With the Traefik example, name the chain in the services.
+
+### Peer certificates
+
+For [mutual TLS](federation-onboarding.md#mutual-tls), route the federation hostname directly to the verifier or use TCP passthrough. If a CDN terminates the peer’s TLS connection, a proxy behind it sees the CDN’s connection. Resolving the client IP cannot recover the peer’s certificate.
+
+Only the verifier should reach the federation service. Give it a dedicated, stable address and set `OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES` to that address alone. Every listed address can supply the configured certificate header. With an empty list, the service accepts that header from any connection. The verifier must replace any incoming value with its own verdict. Peers still sign their requests.
 
 ### Protect the origin
 
-- Let only the CDN reach the reverse proxy, with a firewall rule on its ranges or the CDN's own origin authentication. The settings above keep a client that skips the CDN from forging its address, but not from bypassing the CDN's protection.
-- Do not publish the services' own ports. Only the reverse proxy should reach them.
+- For hostnames served through the CDN, restrict access to the origin with a firewall rule on the CDN’s ranges or the CDN’s own origin authentication. A direct connection can bypass the CDN’s protection even if the service identifies the client correctly.
+- Keep service ports off public interfaces. Restrict access to the proxy, including on the host and container networks.
 - A CDN's ranges can be shared by all its customers. An address range alone does not prove that a request passed through your configuration of the CDN.
 - Take the ranges from the list the CDN publishes and check it regularly. A missing range makes the clients behind it share one limit. A range the CDN has given up lets its next owner choose client addresses. The services read the settings at start, so restart them after a change.
-- The CDN has to add the address that connected to it at the end of `X-Forwarded-For`, or replace the header. The services do not read vendor headers such as `CF-Connecting-IP`. An entry with a port, such as `203.0.113.1:50000`, is not an address: its text counts as the client, so a new connection gets a new limit. Have that proxy send the address alone.
+- Have the CDN append the connecting address to `X-Forwarded-For` or replace the header with that address. The services ignore vendor headers such as `CF-Connecting-IP`. Send bare addresses. Malformed client entries such as `203.0.113.1:50000` and `unknown` stop the lookup and share a fallback allowance. Ingest also includes the immediate socket address in its rate key.
 
 ## Proxy configurations
 
-The examples forward to the ingest service at `openconditions-ingest:4100` and leave out TLS. The contributions API (`/contrib/`, port 4200) and the federation service (port 4300) take the same options.
+These examples assume a proxy on a private network shared with the standalone Compose services. Route public reads to `ingest:4100`, `/contrib/` to `contributions-api:4200`, and `/peer/` and `/.well-known/openconditions/` to `federation:4300`. Preserve the path and query for signed requests. Keep the archive on its [separate server](federation-onboarding.md#deploying-it). A proxy running on the host uses the corresponding loopback ports instead. Check the actual socket address each service sees, especially across a container bridge.
+
+Put each service’s settings in its own file beside `compose.yaml` (`ingest.env`, `contributions-api.env` or `federation.env`). Recreate the affected containers after editing those files. In the examples below, replace the upstream, domain and CDN ranges for your installation. Use HTTPS on public listeners. For one proxy without a CDN, omit the CDN trust settings.
 
 ### Nginx
 
@@ -63,7 +76,7 @@ Nginx passes the header on with the address that connected to it at the end:
 
 ```nginx
 location / {
-    proxy_pass http://openconditions-ingest:4100;
+    proxy_pass http://ingest:4100;
     proxy_http_version 1.1;
     proxy_set_header Connection "";
     proxy_set_header Host $host;
@@ -96,14 +109,14 @@ Caddy discards the incoming header unless it comes from a trusted proxy, so name
 }
 
 maps.example.org {
-	reverse_proxy openconditions-ingest:4100
+	reverse_proxy ingest:4100
 }
 ```
 
 To resolve the client in Caddy, forward its result:
 
 ```text
-reverse_proxy openconditions-ingest:4100 {
+reverse_proxy ingest:4100 {
 	header_up X-Forwarded-For {client_ip}
 }
 ```
@@ -124,13 +137,36 @@ entryPoints:
         - "2001:db8:cd::/48"
 ```
 
-Do not set `forwardedHeaders.insecure`, which trusts every sender.
+Leave `forwardedHeaders.insecure` off. It trusts every sender. In the dynamic configuration, attach a router to that entry point. For example, on a dedicated ingest hostname with TLS certificates already configured, use the following route.
+
+```yaml
+http:
+  routers:
+    ingest:
+      rule: "Host(`maps.example.org`)"
+      entryPoints: [websecure]
+      service: ingest
+      tls: {}
+  services:
+    ingest:
+      loadBalancer:
+        servers:
+          - url: "http://ingest:4100"
+```
 
 ## Event streams
 
-`GET /stream` of the ingest service and `GET /peer/stream` of the federation service stay open. They send `X-Accel-Buffering: no`, which turns Nginx's buffering off for them, and a ping when there is nothing new, about every 15 seconds on `/stream`. The configurations above need no extra option for them.
+Disable caching and response buffering for both streams at every hop, including the CDN. Both services send `X-Accel-Buffering: no` for Nginx. Keep idle timeouts well above 15 seconds and check for total connection time limits too. Ingest polls about 15 seconds after the previous cycle finishes and sends a ping if nothing changed. Federation normally sends a ping every three seconds. A slow read or a backed-up connection can delay these intervals.
 
-Keep every idle timeout of the chain well above 15 seconds; Nginx's `proxy_read_timeout` is 60 seconds by default. A CDN can also buffer responses or limit how long one lasts, so check yours. When a proxy closes the stream, an `EventSource` client connects again and gets the current records again, so it has to clear its view when the connection opens. See the [reconnection guide](public-stream-reconnect.md#lifecycle-evidence-and-current-consumer-contract).
+### Public situations
+
+On each successful `GET /stream` open, clear the view for that stream and rebuild it from the current records. `EventSource` normally reconnects automatically. Ingest ignores `Last-Event-ID` because those IDs identify situations. Changes and removals during the gap are not replayed. See the [public reconnection guide](public-stream-reconnect.md#lifecycle-evidence-and-current-consumer-contract).
+
+### Authenticated subscriptions
+
+Keep the records you have. Save the epoch from the opening `journal` event and the last applied `record` or `liveness` event ID (`txid.seq`). Sign a fresh `GET /peer/stream?subscriptionId=<id>&after=<cursor>` on every reconnect. The signed `after` parameter takes precedence over `Last-Event-ID`, which the signature does not cover. Without either, the server uses the subscription’s stored cursor.
+
+Check the opening `journal` event before applying updates. For the same epoch and cursor, apply only subsequent entries. If the epoch changes or the event reports `cursorAhead`, reset the cursor to `0.0`, read from the beginning of the new history and reconcile your copies with the publisher as described in the [federation protocol](federation-protocol.md#the-event-stream).
 
 ## Check your setup
 
@@ -144,8 +180,12 @@ The `remoteAddress` of the `incoming request` line must be your own public addre
 
 The contributions API also logs a warning, at most every ten minutes, when it ignores the header of an enrollment. That means either a proxy its setting does not name or a client that sent the header itself. The service cannot tell the two apart, so compare the connection with your proxies.
 
-To check the stream, the first records or a ping must arrive at once, and pings must follow:
+Check that the public stream sends the first records or a ping promptly, then continues to send updates or pings.
 
 ```bash
 curl -N https://maps.example.org/stream
 ```
+
+In a test environment, force a timeout, add a record while disconnected, then reconnect through the normal listener. Check that the public snapshot includes both the unchanged and new records. On a signed peer stream with a matching subscription, resume from the last applied ID and check that only the new entry arrives.
+
+Both streams passed this check locally through Nginx 1.31.8, Caddy 2.11.9 and Traefik 3.8.0. An outer Nginx stood in for the CDN, appended the connecting address and forwarded responses without buffering. After reconnecting, all six streams stayed open for 65 idle seconds and delivered the next update. Repeat the test through your CDN to check its buffering and timeout policies.

@@ -22,6 +22,55 @@ describe("parseProxyList", () => {
       "PROXIES: entry #1 would trust every address",
     );
   });
+
+  it.each([
+    "0.0.0.0/1,128.0.0.0/1",
+    "192.0.2.1/2,0.0.0.0/1,128.0.0.0/2,10.0.0.0/8",
+    "::/1,8000::/1",
+    "8000::/1,4000::/2,2001:db8::/2",
+    "::ffff:0:0/96",
+    "::fffe:0:0/95",
+    "0.0.0.0/1,::ffff:128.0.0.0/97",
+  ])("rejects universal coverage by %s only for the new settings", (raw) => {
+    expect(parseProxyList("PROXIES", raw)).toBeDefined();
+    expect(() => parseProxyList("PROXIES", raw, { refuseEverything: true })).toThrow(
+      /PROXIES: .*trust every address/,
+    );
+  });
+
+  it("counts overlaps once and lets a single address fill the last gap", () => {
+    const exceptZero = Array.from({ length: 32 }, (_, i) => {
+      const octets = [0, 0, 0, 0];
+      octets[Math.floor(i / 8)] = 128 >> (i % 8);
+      return `${octets.join(".")}/${i + 1}`;
+    }).join(",");
+    const raw = `128.0.0.0/1,${exceptZero},::ffff:0.0.0.1,2001:db8::/32`;
+    const options = { refuseEverything: true };
+    const proxies = parseProxyList("PROXIES", raw, options)!;
+    expect(isTrustedProxy(proxies, "0.0.0.0")).toBe(false);
+    expect(isTrustedProxy(proxies, "0.0.0.1")).toBe(true);
+    expect(() => parseProxyList("PROXIES", `${raw},0.0.0.0`, options)).toThrow(
+      /trust every address/,
+    );
+  });
+
+  it("allows all of IPv6 except a single mapped address", () => {
+    // At each bit of ::ffff:0:0, cover the sibling prefix instead.
+    const raw = Array.from({ length: 128 }, (_, i) => {
+      const groups = [0, 0, 0, 0, 0, 0xffff, 0, 0];
+      const index = Math.floor(i / 16);
+      groups[index] = groups[index]! ^ (0x8000 >> (i % 16));
+      return `${groups.map((n) => n.toString(16)).join(":")}/${i + 1}`;
+    }).join(",");
+    const options = { refuseEverything: true };
+    const proxies = parseProxyList("PROXIES", raw, options)!;
+    expect(isTrustedProxy(proxies, "ffff::1")).toBe(true);
+    expect(isTrustedProxy(proxies, "0.0.0.0")).toBe(false);
+    expect(isTrustedProxy(proxies, "0.0.0.1")).toBe(true);
+    expect(() => parseProxyList("PROXIES", `${raw},::ffff:0:0`, options)).toThrow(
+      /trust every address/,
+    );
+  });
 });
 
 describe("isTrustedProxy", () => {

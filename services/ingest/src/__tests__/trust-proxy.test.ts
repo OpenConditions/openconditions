@@ -1,3 +1,6 @@
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
+import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import { registerScope } from "../api/scope.js";
@@ -106,6 +109,31 @@ describe("createTrustProxy with a proxy chain", () => {
     },
   );
 
+  it.each(["primary", "feeds"])(
+    "refuses a universal chain before %s takes database locks",
+    (role) => {
+      const result = spawnSync(
+        process.execPath,
+        [resolve(import.meta.dirname, "../../dist/index.js")],
+        {
+          encoding: "utf8",
+          timeout: 10_000,
+          env: {
+            DATABASE_URL: "postgres://nobody@127.0.0.1:1/none",
+            OPENCONDITIONS_INSTANCE_ID: "proxy.example.org",
+            OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
+            OPENCONDITIONS_INGEST_ROLE: role,
+            OPENCONDITIONS_INGEST_FEEDS: "de-bw-mobidata-parking",
+            TRUST_PROXY_CHAIN_CIDRS: "0.0.0.0/1,128.0.0.0/1",
+          },
+        },
+      );
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stderr).toMatch(/TRUST_PROXY_CHAIN_CIDRS: .*trust every address/);
+      expect(result.stderr).not.toContain("ECONNREFUSED");
+    },
+  );
+
   it("limits clients behind one chain separately, whatever else they send", async () => {
     const app = Fastify({ trustProxy: createTrustProxy(undefined, CDN) });
     registerScope(app, undefined);
@@ -125,6 +153,11 @@ describe("createTrustProxy with a proxy chain", () => {
       expect(await read("203.0.113.2, 198.51.100.7")).toBe(200);
       expect(await read("203.0.113.1, 198.51.100.7")).toBe(429);
       expect(await read("192.0.2.9, 203.0.113.1, 198.51.100.7")).toBe(429);
+      expect(await read("203.0.113.3, unknown, 198.51.100.7")).toBe(200);
+      expect(await read("203.0.113.4, 192.0.2.1:50000, 198.51.100.8")).toBe(429);
+      expect(await read("192.0.2.1:50001, 198.51.100.7")).toBe(429);
+      expect(await read("203.0.113.3, 198.51.100.7")).toBe(200);
+      expect(await read("::ffff:cb00:7101, 198.51.100.7")).toBe(429);
     } finally {
       await app.close();
     }

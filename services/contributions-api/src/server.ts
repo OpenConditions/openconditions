@@ -10,7 +10,7 @@
  * enrolled key and a token issuance/redemption stay unlinkable in the logs.
  */
 
-import rateLimit from "@fastify/rate-limit";
+import rateLimit, { normalizeIP } from "@fastify/rate-limit";
 import {
   CLAIM_VERSION,
   checkGeometryPlausibility,
@@ -21,6 +21,7 @@ import {
 } from "@openconditions/contrib-core";
 import { type GeoJsonGeometry, reliabilityLowerBound } from "@openconditions/core";
 import {
+  clientAddressKey,
   isTrustedProxy,
   resolveInstanceId,
   secretsKeyFromEnv,
@@ -288,7 +289,11 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   const verifier = new TokenVerifier({ issuerName, log: originLog });
   app.decorate("tokenVerifier", verifier);
 
-  await app.register(rateLimit, { global: false });
+  await app.register(rateLimit, {
+    global: false,
+    // Retain the reporter route's IPv6 /64 grouping after handling malformed input.
+    keyGenerator: (req) => normalizeIP(clientAddressKey(req.ip)),
+  });
 
   // A relayed enrollment is counted in the relay's
   // bucket, since the relay forwards no client address (see relay.ts).
@@ -334,7 +339,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     const allowed =
       relayEnrollLimiter !== undefined && relayed === "relayed"
         ? relayEnrollLimiter.allow(RELAY_BUCKET, nowMs)
-        : enrollLimiter.allow(req.ip, nowMs);
+        : enrollLimiter.allow(clientAddressKey(req.ip), nowMs);
     if (!allowed) {
       return reply.status(429).send({ error: "Too many enrollment attempts" });
     }
