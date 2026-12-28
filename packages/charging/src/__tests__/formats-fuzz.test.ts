@@ -113,6 +113,16 @@ describe("charging formats without a schema", () => {
         { list: "value", runs: 100, sites: 2, firstId: "oc:feature:sg-lta-charging:123456123456" },
         (doc) => parseFeed("sg-lta-charging", { main: [json(doc)] }),
       );
+      await fuzzSites(
+        read("lta-batch-live.json"),
+        {
+          list: "evLocationsData",
+          runs: 100,
+          sites: 2,
+          firstId: "oc:feature:sg-lta-charging:123456123456",
+        },
+        (doc) => parseFeed("sg-lta-charging", { main: [json(doc)] }),
+      );
     },
     fuzzTimeout(5_000),
   );

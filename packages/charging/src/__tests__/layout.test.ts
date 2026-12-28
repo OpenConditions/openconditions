@@ -65,61 +65,94 @@ function evses(draft: RecordDraft) {
 }
 
 describe("geojson", () => {
-  test("Flanders: rows of one location become one site with an EVSE per row and maximaal_vermogen_kw as power", () => {
+  const HEIST = "51.056186,4.702364,50five";
+
+  test("Flanders: one operator's rows at one position become one site with an EVSE per row", () => {
     const out = parse(flandersFeed(), "be-vlg-mow.json");
-    expect(out.features).toHaveLength(3);
+    expect(out.features).toHaveLength(5);
     expect(drainSkipped(flandersFeed().id)).toEqual({});
-    const herent = site(out, "a4d397a0-54ad-11ec-80be-42010a840003");
-    expect(herent).toMatchObject({
+    const heist = site(out, HEIST);
+    expect(heist).toMatchObject({
       kind: "charging_site",
       lifecycle: "operational",
-      operator: { role: "operator", name: [{ lang: "nl", text: "Mobiflow" }] },
-      // Semi-public: open to every driver, for at least ten hours a day.
+      operator: { role: "operator", name: [{ lang: "nl", text: "50five" }] },
+      // Public: open to every driver round the clock.
       access: { audience: "public" },
-      externalIds: [
-        {
-          scheme: "provider",
-          id: "a4d397a0-54ad-11ec-80be-42010a840003",
-          authority: "be-vlg-mow-charging",
-        },
-      ],
+      openingHours: { osm: "24/7", twentyFourSeven: true },
+      externalIds: [{ scheme: "provider", id: HEIST, authority: "be-vlg-mow-charging" }],
       location: {
-        geometry: { type: "Point", coordinates: [4.668648, 50.90203604] },
+        geometry: { type: "Point", coordinates: [4.702364, 51.05618604] },
         address: {
-          street: "Kouterstraat 17",
-          postalCode: "3020",
-          city: "Herent",
-          region: "VLAAMS-BRABANT",
+          street: "Schaliehoevestraat 12",
+          postalCode: "2220",
+          city: "Heist-op-den-Berg",
+          region: "ANTWERPEN",
           country: "BE",
         },
       },
     });
-    expect(herent).not.toHaveProperty("openingHours");
     const ac = {
       standard: "IEC_62196_T2",
       powerType: "AC_3_PHASE",
       current: "ac",
       maxPowerKw: 22,
     };
-    expect(evses(herent)).toEqual([
-      { key: "98597135", connectors: [{ key: "98597135/1", ...ac }] },
-      { key: "98597136", connectors: [{ key: "98597136/1", ...ac }] },
+    expect(evses(heist)).toEqual([
+      { key: "NLLMSE1000065444*1", connectors: [{ key: "NLLMSE1000065444*1/1", ...ac }] },
+      { key: "NLLMSE1000065444*2", connectors: [{ key: "NLLMSE1000065444*2/1", ...ac }] },
     ]);
     const dc = {
       standard: "IEC_62196_T2_COMBO",
       powerType: "DC",
       current: "dc",
-      maxPowerKw: 40,
+      maxPowerKw: 75,
     };
-    expect(evses(site(out, "8c7d64a2-7496-11f1-9d05-42010aa400b8"))).toEqual([
-      { key: "112402427", connectors: [{ key: "112402427/1", ...dc }] },
-      { key: "112402428", connectors: [{ key: "112402428/1", ...dc }] },
+    expect(evses(site(out, "50.875493,4.488353,50five"))).toEqual([
+      { key: "NLLMSE1234739685*1", connectors: [{ key: "NLLMSE1234739685*1/1", ...dc }] },
+      { key: "NLLMSE1234739685*2", connectors: [{ key: "NLLMSE1234739685*2/1", ...dc }] },
     ]);
-    // Public: open to every driver round the clock.
-    expect(site(out, "ff248c18-84d3-11f1-967e-42010aa400b8")).toMatchObject({
-      access: { audience: "public" },
-      openingHours: { osm: "24/7", twentyFourSeven: true },
+    // Semi-public: open to every driver, for at least ten hours a day.
+    const semiPublic = site(out, "50.913749,4.398263,50five");
+    expect(semiPublic).toMatchObject({ access: { audience: "public" } });
+    expect(semiPublic).not.toHaveProperty("openingHours");
+  });
+
+  test("Flanders: a row without an id is still a charge point of its site", () => {
+    const out = parse(flandersFeed(), "be-vlg-mow.json");
+    expect(evses(site(out, "51.299029,4.778831,Alfen")).map((e) => e.key)).toEqual(["row-1"]);
+  });
+
+  test("Flanders: one EVSE id published at two places stays two sites", () => {
+    const doc = JSON.parse(fixture("be-vlg-mow.json").toString("utf8")) as {
+      features: { properties: Record<string, unknown> }[];
+    };
+    const id = doc.features[0]!.properties["uniek_identificatienummer"];
+    doc.features[2]!.properties["uniek_identificatienummer"] = id;
+    const out = parseLayout(
+      flandersFeed(),
+      { main: [Buffer.from(JSON.stringify(doc))] },
+      parseContext(FETCHED),
+    );
+    expect(out.features).toHaveLength(5);
+    expect(evses(site(out, HEIST)).map((e) => e.key)).toContain(id);
+    expect(evses(site(out, "50.913749,4.398263,50five")).map((e) => e.key)).toEqual([id]);
+  });
+
+  test("Flanders: a second plug after a semicolon does not hide the first", () => {
+    const doc = JSON.parse(fixture("be-vlg-mow.json").toString("utf8")) as {
+      features: { properties: Record<string, unknown> }[];
+    };
+    const dc = doc.features.filter((f) => f.properties["stroomtype"] === "dc");
+    for (const f of dc) f.properties["connector"] = "IEC_62196_T2_COMBO; TESLA_S";
+    const out = parseLayout(
+      flandersFeed(),
+      { main: [Buffer.from(JSON.stringify({ ...doc, features: dc }))] },
+      parseContext(FETCHED),
+    );
+    expect(evses(out.features[0]!)[0]!.connectors[0]).toMatchObject({
+      standard: "IEC_62196_T2_COMBO",
     });
+    expect(drainSkipped(flandersFeed().id)).toEqual({});
   });
 
   test("Flanders: a location split across pages is still one site", () => {
@@ -130,8 +163,8 @@ describe("geojson", () => {
       { main: [page(doc.features.slice(0, 1)), page(doc.features.slice(1))] },
       parseContext(FETCHED),
     );
-    expect(out.features).toHaveLength(3);
-    expect(evses(site(out, "a4d397a0-54ad-11ec-80be-42010a840003"))).toHaveLength(2);
+    expect(out.features).toHaveLength(5);
+    expect(evses(site(out, HEIST))).toHaveLength(2);
   });
 
   test("Hong Kong: count columns become EVSEs with quantity by standard", () => {

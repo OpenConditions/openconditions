@@ -200,10 +200,11 @@
           "privacyUrl": "https://www.vlaanderen.be/departement-mobiliteit-en-openbare-werken/privacyverklaring",
           "layout": {},
           "charging": {
-            "id": {
-              "field": "uniek_identificatienummer",
-              "pattern": "^(.+?)__"
-            },
+            "id": [
+              "latitude",
+              "longitude",
+              "uitbater"
+            ],
             "lang": "nl",
             "operator": "uitbater",
             "address": {
@@ -230,12 +231,16 @@
               }
             },
             "evse": {
-              "key": "evse"
+              "key": "uniek_identificatienummer",
+              "evseId": "uniek_identificatienummer"
             },
             "connectors": {
               "row": {
                 "standard": {
-                  "field": "connector"
+                  "field": {
+                    "field": "connector",
+                    "pattern": "^([^;]+)"
+                  }
                 },
                 "powerType": {
                   "field": "stroomtype",
@@ -1932,10 +1937,11 @@
       "privacyUrl": "https://www.vlaanderen.be/departement-mobiliteit-en-openbare-werken/privacyverklaring",
       "layout": {},
       "charging": {
-        "id": {
-          "field": "uniek_identificatienummer",
-          "pattern": "^(.+?)__"
-        },
+        "id": [
+          "latitude",
+          "longitude",
+          "uitbater"
+        ],
         "lang": "nl",
         "operator": "uitbater",
         "address": {
@@ -1962,12 +1968,16 @@
           }
         },
         "evse": {
-          "key": "evse"
+          "key": "uniek_identificatienummer",
+          "evseId": "uniek_identificatienummer"
         },
         "connectors": {
           "row": {
             "standard": {
-              "field": "connector"
+              "field": {
+                "field": "connector",
+                "pattern": "^([^;]+)"
+              }
             },
             "powerType": {
               "field": "stroomtype",
