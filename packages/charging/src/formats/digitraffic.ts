@@ -17,7 +17,7 @@ import {
   text,
 } from "@openconditions/ocpi";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
-import { type EvseState, heldTariff, mapOcpi, ocpiStatusReadings } from "./ocpi.js";
+import { type EvseState, heldTariff, mapOcpi, ocpiStatusReadings, tariffsLeftOut } from "./ocpi.js";
 
 /** The features of a `locations/all` feature collection. */
 function featuresOf(body: Buffer): unknown[] {
@@ -71,7 +71,17 @@ export function parseDigitraffic(
   const tariffs = (payloads["tariffs"] ?? []).flatMap((body) =>
     digitrafficTariffs(body, () => recordSkipped(feed.id, "malformed")),
   );
-  return mapOcpi(feed, { locations, rejected: 0, statuses, tariffs: tariffs.map(heldTariff) }, ctx);
+  return mapOcpi(
+    feed,
+    {
+      locations,
+      rejected: 0,
+      statuses,
+      tariffs: tariffs.map(heldTariff),
+      tariffsLeftOut: tariffsLeftOut(feed, payloads),
+    },
+    ctx,
+  );
 }
 
 /** The EVSE statuses by eMI3 id; an entry without its id or status is malformed. */

@@ -25,6 +25,7 @@ import {
   ocpiStatusReadings,
   partyPrefix,
   stationIdOf,
+  tariffsLeftOut,
 } from "./ocpi.js";
 
 /**
@@ -199,6 +200,7 @@ export function parseTiiDxp(
       statusKey: (loc, evse) => partyUid(loc.country_code, loc.party_id, evse.uid),
       tariffs: readAll(feed.id, tariffs, normaliseTariff).map(heldTariff),
       ownTariffsOnly: true,
+      tariffsLeftOut: tariffsLeftOut(feed, payloads),
     },
     ctx,
   );

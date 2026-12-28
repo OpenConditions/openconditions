@@ -502,6 +502,7 @@ async function finishFeaturePoll(
     features: stamp(parse.features),
     observations: stamp(parse.observations),
     offers: stamp(parse.offers),
+    ...(parse.offersNamedOnly ? { offersNamedOnly: parse.offersNamedOnly } : {}),
   };
   let published: Awaited<ReturnType<typeof publishFeatures>>;
   poll.steps.lap("prepare");

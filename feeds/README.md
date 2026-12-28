@@ -568,8 +568,10 @@ addresses are refused by name and by DNS on every hop, and the body is capped.
 Where the role a charging feed's prices are read from (`tariffs`, OCPDB's
 `associations`, `eipa`'s `status`) fails with nothing held, as after a restart,
 the poll publishes the sites without it. The prices published before stay, with
-the connectors' references to them, while they are valid; one that ends, or
-whose site leaves, is withdrawn. An answer that states no price withdraws them
+the connectors' references to them, while they are valid; one that ends, whose
+site leaves, or that no connector of its site names any more, is withdrawn.
+Where the sites name each connector's tariffs (OCPI's `tariff_ids`), a connector
+that names another one goes without a price until that one is read. An answer that states no price withdraws them
 as usual. With `maxPayloadAgeSec` on the role, they are withdrawn instead.
 
 A parking format that reads a site table and the live state of its sites

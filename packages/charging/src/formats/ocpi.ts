@@ -113,6 +113,11 @@ export interface OcpiInput {
    * when one other party alone publishes it: the feed names every tariff's party.
    */
   ownTariffsOnly?: boolean;
+  /**
+   * The tariffs could not be read, though the source has them: each connector
+   * keeps the ids it names, for the publication to match to the stored offers.
+   */
+  tariffsLeftOut?: boolean;
   /** OCPDB: the tariff ids of each EVSE uid, which its connectors' own ids do not resolve to. */
   associations?: ReadonlyMap<string, string[]>;
   /** OCPDB: the upstream sources a location's `source` names. */
@@ -415,7 +420,9 @@ function pointKeys(evses: readonly OcpiEvse[], parking: OcpiLocation["parking_pl
  * tariff with restrictions that cannot be read is no offer and no connector's
  * tariff, and is skipped once as `malformed`. An enumerated value OCPI does
  * not define, or the model has no place for, is left out and skipped as
- * `unknown_value`, a tariff's once however many sites name it.
+ * `unknown_value`, a tariff's once however many sites name it. Where the
+ * tariffs were left out, the connectors name theirs all the same
+ * (`offersNamedOnly`).
  */
 export function mapOcpi(
   feed: ChargingCatalogFeed,
@@ -423,6 +430,7 @@ export function mapOcpi(
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
+  if (input.tariffsLeftOut) out.offersNamedOnly = true;
   const resolve = tariffResolver(input.tariffs, input.ownTariffsOnly);
   const index: StatusIndexDraft = new Map();
   const seen = new Set<string>();
@@ -480,7 +488,7 @@ export function mapOcpi(
         : (connector.tariff_ids ?? []);
       return ids.flatMap((id) => {
         const tariff = resolve(id, loc);
-        if (tariff === undefined) return [];
+        if (tariff === undefined) return input.tariffsLeftOut ? [id] : [];
         tariffs.set(tariff.id, tariff);
         return [tariff.id];
       });
@@ -561,7 +569,9 @@ export function mapOcpi(
     }
     for (const evse of evseInputs) {
       for (const connector of evse.connectors) {
-        const ids = (connector.tariffIds ?? []).filter((id) => offered.has(id));
+        const ids = (connector.tariffIds ?? []).filter(
+          (id) => offered.has(id) || input.tariffsLeftOut === true,
+        );
         if (ids.length === 0) delete connector.tariffIds;
         else connector.tariffIds = ids;
       }
@@ -814,6 +824,19 @@ function statusesOf(feedId: string, bodies: readonly Buffer[]): Map<string, Evse
   return states;
 }
 
+/**
+ * Whether a feed's `tariffs` role left no payload while what names a tariff
+ * for a connector did: the locations, or OCPDB's associations where the feed
+ * reads them, without which nothing says what a connector named.
+ */
+export const tariffsLeftOut = (
+  feed: Partial<Pick<ChargingCatalogFeed, "endpoints">>,
+  payloads: FeedPayloads,
+): boolean =>
+  (payloads["tariffs"] ?? []).length === 0 &&
+  feed.endpoints?.["tariffs"] !== undefined &&
+  (feed.endpoints["associations"] === undefined || (payloads["associations"] ?? []).length > 0);
+
 /** The tariff ids of each EVSE across the pages of the associations endpoint. */
 function associationsOf(bodies: readonly Buffer[]): Map<string, string[]> {
   const byEvse = new Map<string, string[]>();
@@ -848,6 +871,7 @@ export function parseOcpi(
       rejected: 0,
       statuses: liveStatesOf(feed.id, payloads),
       tariffs: tariffsOf(feed.id, payloads["tariffs"] ?? []),
+      tariffsLeftOut: tariffsLeftOut(feed, payloads),
       ...(associations === undefined || associations.length === 0
         ? {}
         : { associations: associationsOf(associations) }),

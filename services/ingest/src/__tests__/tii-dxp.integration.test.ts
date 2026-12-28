@@ -14,8 +14,10 @@ import { repoFeed } from "./helpers/catalog.js";
 interface Answer {
   cpo: {
     idro_id: string;
-    locations?: { evses?: { uid: string; status?: string }[] }[];
-    tariffs?: { end_date_time?: string }[];
+    locations?: {
+      evses?: { uid: string; status?: string; connectors?: { tariff_ids?: string[] }[] }[];
+    }[];
+    tariffs?: { id?: string; end_date_time?: string }[];
   }[];
 }
 
@@ -276,5 +278,32 @@ describe("Ireland's national feed in storage", () => {
     expect(await named("IE*ESB")).toEqual([]);
     expect(await live("offer", "IE*EPO")).toEqual(epo);
     expect(await named("IE*EPO")).toEqual(epo);
+  });
+
+  it("a connector that changes tariff during the outage is unpriced until the new one is read", async () => {
+    const { answers, down, poll, restart } = harness();
+    await poll(0);
+    const epo = await live("offer", "IE*EPO");
+    down.add("tariffs");
+    restart();
+    const esb = answers.static.cpo.find((cpo) => cpo.idro_id === "IE-ESB")!;
+    for (const location of esb.locations!)
+      for (const evse of location.evses!)
+        for (const connector of evse.connectors!) connector.tariff_ids = ["new-rate"];
+    await poll(DAY);
+    expect(await live("feature", "IE*ESB")).toHaveLength(2);
+    expect(await named("IE*ESB")).toEqual([]);
+    expect(await live("offer", "IE*ESB")).toEqual([]);
+    // The connectors that name what they named keep their price.
+    expect(await live("offer", "IE*EPO")).toEqual(epo);
+    expect(await named("IE*EPO")).toEqual(epo);
+
+    down.clear();
+    const tariffs = answers.tariffs.cpo.find((cpo) => cpo.idro_id === "IE-ESB")!;
+    tariffs.tariffs = [{ ...tariffs.tariffs![0]!, id: "new-rate" }];
+    restart();
+    await poll(2 * DAY);
+    expect(await live("offer", "IE*ESB")).toHaveLength(2);
+    expect(await named("IE*ESB")).toEqual(await live("offer", "IE*ESB"));
   });
 });
