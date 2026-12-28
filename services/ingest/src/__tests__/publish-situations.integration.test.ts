@@ -88,7 +88,12 @@ describe("publishSituations unlocatable guard", () => {
 
   it("publishes when the record it could not place carried nothing stored", async () => {
     await writeSituations(sql, "nl-ndw-events", [accident([])]);
-    const summary = await publish([accident([])], ["oc:situation:nl-ndw-events:NEW1"], ["NEW1"]);
+    const { summary, outcome } = await publish(
+      [accident([])],
+      ["oc:situation:nl-ndw-events:NEW1"],
+      ["NEW1"],
+    );
     expect(summary.counts.situation.unchanged).toBe(1);
+    expect(outcome).toBe("changed");
   });
 });

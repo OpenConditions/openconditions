@@ -15,6 +15,7 @@ import {
   HISTORY_CHANGED,
   HISTORY_COLUMNS,
   HISTORY_KEY,
+  historyRowKey,
   instantKey,
   type ObservationCounts,
   type ObservationWriteContext,
@@ -246,6 +247,8 @@ export async function writeSeries(
   // The whole row of a series written by its reading alone, should its row have gone.
   const wholeRowOf = new Map<number, () => Rec>();
   const history: { key: string; row: Rec }[] = [];
+  // The history row of the reading each series' latest row takes, if it has one.
+  const newestHistoryOf = new Map<string, Rec>();
   // The reading each series' latest row takes.
   const newestOf = new Map<string, { record: Rec; templateHash: string }>();
   for (const [k, records] of bySeries) {
@@ -286,6 +289,7 @@ export async function writeSeries(
       if (current) {
         if (changed) since = effective;
         newest = { ...record, sinceAt: since };
+        newestHistoryOf.delete(k);
       }
       if (
         retentionDays !== undefined &&
@@ -301,6 +305,7 @@ export async function writeSeries(
             ...historyRowOf(record, property.result, retentionDays > 0 ? ctx : {}),
           };
           history.push({ key: k, row });
+          if (current) newestHistoryOf.set(k, row);
           acquisitions.push({ row, provenance: record["provenance"] as Rec, history: true });
         } else {
           counts.outsideRetention++;
@@ -388,9 +393,18 @@ export async function writeSeries(
     HISTORY_COLUMNS,
     [...rows.values()],
     `${upsertClause(HISTORY_KEY, HISTORY_COLUMNS)} WHERE ${HISTORY_CHANGED}`,
-    "series_id",
+    "series_id, phenomenon_start, issued_at",
   );
   counts.history += stored.length;
+  // The reading of a latest row and its history row are one reading.
+  const inLatest = new Set<string>();
+  for (const [k, id] of writtenIds) {
+    const row = newestHistoryOf.get(k);
+    if (row !== undefined) inLatest.add(historyRowKey(id, row));
+  }
+  counts.kept +=
+    written.length +
+    stored.filter((row) => !inLatest.has(historyRowKey(Number(row["series_id"]), row))).length;
   lap("readings/history");
   if (cache === undefined) return;
   for (const k of cached) cache.seen(k);

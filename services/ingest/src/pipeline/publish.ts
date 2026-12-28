@@ -38,7 +38,7 @@ import {
 } from "./geofa-ownership.js";
 import { checkNswRfsOrdering } from "./nsw-rfs-ordering.js";
 import { checkSmnWindow, type SmnWindow, storeSmnMessages } from "./smn-messages.js";
-import { upsertSourceStatus } from "./source-status.js";
+import { type SourcePollOutcome, upsertSourceStatus } from "./source-status.js";
 
 type Sql = postgres.Sql;
 
@@ -252,15 +252,25 @@ interface PublicationInput {
   model: WriteModel;
 }
 
-function recordPublication(
+/** A publication's outcome, as its source's status stores it and its poll returns it. */
+type PublicationOutcome = Extract<SourcePollOutcome, "changed" | "complete_empty" | "partial">;
+
+/** A committed publication of features or readings. */
+interface Published {
+  summary: WriteSummary;
+  counts: PublicationCounts;
+  outcome: PublicationOutcome;
+}
+
+async function recordPublication(
   tx: postgres.TransactionSql,
   src: Pick<CatalogFeed, "id" | "freshnessWindowSec">,
   input: PublicationInput,
   counts: PublicationCounts,
-  outcome: "changed" | "complete_empty",
+  outcome: PublicationOutcome,
   warning?: string,
 ): Promise<void> {
-  return upsertSourceStatus(tx, src.id, {
+  await upsertSourceStatus(tx, src.id, {
     freshnessWindowSec: src.freshnessWindowSec,
     outcome,
     attemptAt: input.poll.at,
@@ -302,9 +312,14 @@ export async function publishSituations(
     /** Local ids of the records behind `unlocatable`; a stored effect's id begins with its record's. */
     unlocatableRecords?: readonly string[];
   },
-): Promise<WriteSummary> {
+): Promise<{ summary: WriteSummary; outcome: PublicationOutcome }> {
   const situations = input.situations;
   const ids = situations.map((d) => String(d["id"]));
+  const outcome: PublicationOutcome = input.smnDecision
+    ? "partial"
+    : situations.length === 0 && input.situationsComplete !== false
+      ? "complete_empty"
+      : "changed";
   return sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${src.id}))`;
     if (input.nswRfsOrdering) await checkNswRfsOrdering(tx, src.id, input.nswRfsOrdering);
@@ -365,11 +380,7 @@ export async function publishSituations(
     const counts = summary.counts.situation;
     await upsertSourceStatus(tx, src.id, {
       freshnessWindowSec: src.freshnessWindowSec,
-      outcome: input.smnDecision
-        ? "partial"
-        : situations.length === 0 && input.situationsComplete !== false
-          ? "complete_empty"
-          : "changed",
+      outcome,
       attemptAt: input.poll.at,
       networkValidated: true,
       durationMs: input.durationMs,
@@ -390,8 +401,8 @@ export async function publishSituations(
         rejected: input.rejected + summary.rejected.length,
       },
     });
-    return summary;
-  }) as Promise<WriteSummary>;
+    return { summary, outcome };
+  }) as Promise<{ summary: WriteSummary; outcome: PublicationOutcome }>;
 }
 
 /**
@@ -451,7 +462,7 @@ export async function publishFlows(
     /** The poll restates every transient reading in effect: one it does not restate has ended. */
     restatesTransient?: boolean;
   },
-): Promise<{ summary: WriteSummary; counts: PublicationCounts }> {
+): Promise<Published> {
   const cache = latestCache.begin(src.id);
   const published = sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${src.id}))`;
@@ -510,21 +521,20 @@ export async function publishFlows(
                WHERE source_id = ${src.id} AND tombstoned_at IS NULL) AS situations`;
     const f = summary.counts.feature;
     const s = summary.counts.situation;
-    const rejectedReadings = summary.rejected.filter((r) => r.class === "observation").length;
-    const readings = output.observations.length - summary.observations.unchanged - rejectedReadings;
     const liveFeatures = live?.features ?? 0;
     const liveSituations = live?.situations ?? 0;
     const counts: PublicationCounts = {
       activeEvents: liveSituations,
       rowCount: liveFeatures + liveSituations,
       inserted: f.created + f.restored + s.created + s.restored,
-      updated: f.updated + s.updated + Math.max(0, readings),
+      updated: f.updated + s.updated + summary.observations.kept,
       deleted: s.withdrawn,
       rejected: input.rejected + summary.rejected.length,
     };
-    await recordPublication(tx, src, input, counts, "changed");
-    return { summary, counts };
-  }) as Promise<{ summary: WriteSummary; counts: PublicationCounts }>;
+    const outcome = "changed";
+    await recordPublication(tx, src, input, counts, outcome);
+    return { summary, counts, outcome };
+  }) as Promise<Published>;
   return withCache(cache, published);
 }
 
@@ -578,7 +588,7 @@ export async function publishFeatures(
     atomicCandidate?: boolean;
     observationRevisions?: import("@openconditions/ingest-framework").ObservationRevision[];
   },
-): Promise<{ summary: WriteSummary; counts: PublicationCounts }> {
+): Promise<Published> {
   const cache = latestCache.begin(src.id);
   const published = sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${src.id}))`;
@@ -679,22 +689,21 @@ export async function publishFeatures(
     const live = liveRow?.live ?? 0;
     const f = summary.counts.feature;
     const o = summary.counts.offer;
-    const rejectedReadings = summary.rejected.filter((r) => r.class === "observation").length;
-    const readings = output.observations.length - summary.observations.unchanged - rejectedReadings;
     const counts: PublicationCounts = {
       activeEvents: live,
       rowCount: live,
       inserted: f.created + f.restored + o.created + o.restored,
-      updated: f.updated + o.updated + Math.max(0, readings),
+      updated: f.updated + o.updated + summary.observations.kept,
       deleted: f.withdrawn + o.withdrawn,
       rejected: input.rejected + summary.rejected.length,
     };
+    const outcome = output.features.length === 0 ? "complete_empty" : "changed";
     await recordPublication(
       tx,
       src,
       input,
       counts,
-      output.features.length === 0 ? "complete_empty" : "changed",
+      outcome,
       conflicts.length > 0 ? describeConflicts(conflicts) : input.warning,
     );
     if (output.publication?.sourcePublishedAt !== undefined) {
@@ -702,8 +711,8 @@ export async function publishFeatures(
         SET source_published_at = ${output.publication.sourcePublishedAt}::timestamptz
         WHERE source = ${src.id}`;
     }
-    return { summary, counts };
-  }) as Promise<{ summary: WriteSummary; counts: PublicationCounts }>;
+    return { summary, counts, outcome };
+  }) as Promise<Published>;
   return withCache(cache, published);
 }
 
@@ -726,7 +735,7 @@ export async function publishReadings(
     /** Shown on the status beside the publication, e.g. a held payload standing in for a failed role. */
     warning?: string;
   },
-): Promise<{ summary: WriteSummary; counts: PublicationCounts }> {
+): Promise<Published> {
   const cache = latestCache.begin(src.id);
   const published = sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${src.id}))`;
@@ -753,19 +762,18 @@ export async function publishReadings(
       SELECT count(*)::int AS live FROM conditions.feature
        WHERE source_id = ${src.id} AND tombstoned_at IS NULL`;
     const live = liveRow?.live ?? 0;
-    const rejectedReadings = summary.rejected.filter((r) => r.class === "observation").length;
-    const readings = input.observations.length - summary.observations.unchanged - rejectedReadings;
     const counts: PublicationCounts = {
       activeEvents: live,
       rowCount: live,
       inserted: 0,
-      updated: Math.max(0, readings),
+      updated: summary.observations.kept,
       deleted: 0,
       rejected: input.rejected + summary.rejected.length,
     };
-    await recordPublication(tx, src, input, counts, "changed", input.warning);
-    return { summary, counts };
-  }) as Promise<{ summary: WriteSummary; counts: PublicationCounts }>;
+    const outcome = "changed";
+    await recordPublication(tx, src, input, counts, outcome, input.warning);
+    return { summary, counts, outcome };
+  }) as Promise<Published>;
   return withCache(cache, published);
 }
 
@@ -792,7 +800,7 @@ function withCache<T>(cache: LatestCacheWrite, transaction: Promise<T>): Promise
 }
 
 /** What a poll's publication reports on its source's status. */
-export interface PublicationCounts {
+interface PublicationCounts {
   activeEvents: number;
   rowCount: number;
   inserted: number;

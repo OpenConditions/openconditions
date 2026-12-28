@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -143,6 +144,15 @@ async function pollWriters() {
   return rows.map((r) => r.writer);
 }
 
+async function metricsPort() {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  server.close();
+  await once(server, "close");
+  return String(port);
+}
+
 it.each(["primary", "feeds"])(
   "serves the replacement %s before handing off its work",
   async (role) => {
@@ -157,8 +167,19 @@ it.each(["primary", "feeds"])(
     const outcome = async () =>
       (await db.sql`SELECT outcome FROM conditions.source_poll_attempt WHERE id = ${attempt}`)[0]
         ?.outcome;
-    const next = launch(role);
+    const port = await metricsPort();
+    const next = launch(role, { OPENCONDITIONS_METRICS_PORT: port });
+    const scrape = async () => {
+      const res = await fetch(`http://127.0.0.1:${port}/metrics`, {
+        signal: AbortSignal.timeout(5000),
+      });
+      expect(res.status).toBe(200);
+      return res.text();
+    };
     expect(await next.ready()).toMatchObject({ status: "ok", work: "standby" });
+    const standby = await scrape();
+    expect(standby).not.toContain(`feed="${feed}"`);
+    expect(standby).toContain("openconditions_feed_status_refresh_timestamp_seconds 0");
     const response = await next.get("/feeds/status");
     if (role === "primary") {
       expect(response.status).toBe(200);
@@ -187,6 +208,10 @@ it.each(["primary", "feeds"])(
     expect(after[0]?.pid).not.toBe(owners[0]?.pid);
     expect(await outcome()).toBe("failed");
     await expect.poll(async () => new Set(await pollWriters()).size, { timeout: 5000 }).toBe(2);
+    expect(await scrape()).toContain(`feed="${feed}"`);
+    await expect
+      .poll(scrape, { timeout: 5000 })
+      .toMatch(/openconditions_feed_status_refresh_timestamp_seconds [1-9]/);
     if (role === "primary") expect(next.log()).toContain("registered segment-speed refresh");
     next.child.kill("SIGTERM");
     expect(await next.exited).toBe(0);

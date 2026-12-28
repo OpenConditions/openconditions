@@ -15,6 +15,7 @@ import { Cron } from "croner";
 import type postgres from "postgres";
 import { fetch as undiciFetch } from "undici";
 import { feedErrorMessage } from "./feed-error.js";
+import type { FeedMetrics } from "./feed-metrics.js";
 import type { FeedStatusStore } from "./feed-status.js";
 import { createOAuthGrants } from "./oauth-grants.js";
 import { loadAcquisitionCache, saveAcquisitionCache } from "./pipeline/acquisition-cache.js";
@@ -55,6 +56,8 @@ export interface RunFeedOnceDeps {
   runSource?: typeof defaultRunSource;
   /** Where a poll asks for the binding queue to be drained. */
   bindingDrain?: Pick<BindingDrain, "request">;
+  /** Where the poll is measured. */
+  metrics?: FeedMetrics;
   now?: () => string;
 }
 
@@ -117,8 +120,10 @@ export async function runFeedOnce(
 ): Promise<void> {
   const run = o.runSource ?? defaultRunSource;
   const now = o.now ?? (() => new Date().toISOString());
+  const finishPoll = o.metrics?.startPoll(src);
   try {
     const result = await run(src, deps);
+    finishPoll?.(result);
     // No endpoint was due: the tick did no poll work, so there is nothing to
     // record; the shared binding queue is drained by the ticks that poll.
     if (result.notDue) return;
@@ -136,6 +141,7 @@ export async function runFeedOnce(
     o.bindingDrain?.request();
   } catch (err) {
     const message = feedErrorMessage(src, err, deps.env);
+    finishPoll?.({ error: message });
     coreLog.error(`[scheduler] ${src.id}: ${message}`);
     statusStore.recordError(src.id, now(), message);
   }
@@ -368,6 +374,8 @@ export interface FeedJobContext {
   inFlight?: Pick<InFlight, "track">;
   /** Where each poll asks for the binding queue to be drained. */
   bindingDrain?: Pick<BindingDrain, "request">;
+  /** Where the feed's polls are measured. */
+  metrics?: FeedMetrics;
   /** Overridable poll runner for unit tests. */
   runSource?: typeof defaultRunSource;
 }
@@ -412,6 +420,7 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
   const run = async () => {
     if (running) {
       coreLog.debug(`[scheduler] ${feed.id}: skipping (previous run still active)`);
+      ctx.metrics?.skipOverlap(feed);
       void upsertSourceStatus(sql, feed.id, {
         freshnessWindowSec: feed.freshnessWindowSec,
         outcome: "skipped_overlap",
@@ -435,6 +444,7 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
       }
       await runFeedOnce(feed, deps, statusStore, {
         ...(ctx.bindingDrain ? { bindingDrain: ctx.bindingDrain } : {}),
+        ...(ctx.metrics ? { metrics: ctx.metrics } : {}),
         ...(ctx.runSource ? { runSource: ctx.runSource } : {}),
       });
     } finally {
@@ -450,6 +460,7 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
     const work = run();
     return ctx.inFlight?.track(work) ?? work;
   });
+  ctx.metrics?.schedule(feed);
   coreLog.info(
     `[scheduler] registered ${feed.domain}/${feed.id} every ${feed.cadenceSec}s (${cronExpr})`,
   );
@@ -470,6 +481,8 @@ export interface SchedulerOptions {
   secretsKey: SecretsKey;
   /** Tracks the feed polls and the binding queue's drain, so shutdown waits for them. */
   inFlight?: Pick<InFlight, "track">;
+  /** Where the feed polls are measured; absent, they are not. */
+  metrics?: FeedMetrics;
   /** Overridable durable status reader for startup catch-up; defaults to `readSourceOperationalStatus(sql)`. */
   readStatus?: SourceStatusReader;
   /** Overridable poll runner for unit tests. */
@@ -541,6 +554,7 @@ export function startScheduler(
       },
       ...(inFlight ? { inFlight } : {}),
       ...(bindingDrain ? { bindingDrain } : {}),
+      ...(opts.metrics ? { metrics: opts.metrics } : {}),
       ...(opts.runSource ? { runSource: opts.runSource } : {}),
     });
     if (job) {

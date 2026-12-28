@@ -34,3 +34,7 @@ overrides:
   # pattern-expansion denial of service (GHSA-g3hv-75wg-m249), 11.0.1 does.
   # Minimatch 11 keeps the `minimatch` export the role path matching calls.
   "@tufjs/models>minimatch": "^11.0.3"
+  # Vitest's optional peer. The ingest's Prometheus client depends on it, so
+  # pnpm would give some workspaces a second Vitest instance, whose types and
+  # `ProvidedContext` augmentations do not reach the first.
+  "vitest>@opentelemetry/api": "-"

@@ -22,6 +22,7 @@ import { claimIngestWork } from "./claims.js";
 import { DATABASE_URL, openIngestDatabase } from "./db.js";
 import { loadIngestCatalog } from "./domains.js";
 import { startFederationReconcile } from "./federation-reconcile.js";
+import { FeedMetrics } from "./feed-metrics.js";
 import { FeedStatusStore } from "./feed-status.js";
 import { startFusedRefresh } from "./fused-refresh.js";
 import {
@@ -32,9 +33,17 @@ import {
 } from "./handover.js";
 import { ingestRoleFromEnv, planIngest } from "./ingest-role.js";
 import { startMemTelemetry } from "./mem.js";
+import {
+  createMetricsServer,
+  metricsListenerFromEnv,
+  startStatusRefresh,
+} from "./metrics-server.js";
 import { activeCellAttempts } from "./on-demand/fetch-cell.js";
 import { onDemandDeadlineMsFromEnv } from "./on-demand/read-through.js";
-import { closeAbandonedPollAttempts } from "./pipeline/source-status.js";
+import {
+  closeAbandonedPollAttempts,
+  readSourceOperationalStatus,
+} from "./pipeline/source-status.js";
 import { registerPublishRoutes } from "./publish-routes.js";
 import { RateLimiter, registerRateLimit } from "./rate-limit.js";
 import { maintainPartitionsAtBoot, startRecordJobs } from "./record-jobs.js";
@@ -58,6 +67,7 @@ async function boot() {
   const timeoutMs = handoverTimeoutMs();
   // A malformed operator token fails boot before anything else runs.
   const operatorToken = role === "primary" ? operatorTokenFromEnv() : undefined;
+  const metricsListener = metricsListenerFromEnv(PORT);
   // The OAuth2 grants' tokens are sealed with it: a missing or malformed key
   // fails boot, and so, after the migrations, does one that is not the key
   // the check row, the stored grants and the stored private keys were sealed
@@ -154,6 +164,9 @@ async function boot() {
     });
   }
 
+  // A standby can serve scrapes but reports no feeds until it owns their polls.
+  const metrics = metricsListener && new FeedMetrics();
+  const metricsApp = metrics && createMetricsServer(metrics, metricsListener?.token);
   const controller = new AbortController();
   const { signal } = controller;
   const stop = [() => controller.abort(), () => limiter.destroy(), startMemTelemetry()];
@@ -173,6 +186,7 @@ async function boot() {
       primary,
       secretsKey,
       inFlight,
+      ...(metrics ? { metrics } : {}),
     });
     const stopRecordJobs = startRecordJobs(sql, maintenanceSql, {
       registry: model,
@@ -181,6 +195,7 @@ async function boot() {
       primary,
     });
     stop.push(stopScheduler, stopRecordJobs);
+    if (metrics) stop.push(startStatusRefresh(metrics, () => readSourceOperationalStatus(sql)));
     if (primary) {
       // The fusions a catalogue change (or an unfinished refresh) left outdated,
       // in the background; until a feature's batch commits, the read-time check
@@ -209,7 +224,7 @@ async function boot() {
   const close = onceShutdown({
     stop,
     background,
-    app,
+    app: { close: () => Promise.all([app.close(), metricsApp?.close()]) },
     databases: apiSql ? [sql, apiSql, maintenanceSql] : [sql, maintenanceSql],
   });
   // Keep the claims session until process exit. A fetch that outlives the
@@ -221,6 +236,12 @@ async function boot() {
   process.on("SIGTERM", stopProcess);
   process.on("SIGINT", stopProcess);
 
+  if (metricsApp && metricsListener) {
+    const { host, port } = metricsListener;
+    await metricsApp.listen({ host, port });
+    if (signal.aborted) return;
+    coreLog.info(`[ingest] serving metrics on ${host}:${port}`);
+  }
   await app.listen({ port: PORT, host: HOST });
   coreLog.info(`[ingest] listening on ${HOST}:${PORT}`);
   if (handover && !signal.aborted) {

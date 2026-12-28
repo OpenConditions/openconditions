@@ -443,6 +443,8 @@ describe("service manifests on OpenMapX's config model", () => {
       RATE_LIMIT_MAX: "120",
       RATE_LIMIT_WINDOW_MS: "60000",
       STREAM_MAX_CONNECTIONS: "100",
+      OPENCONDITIONS_METRICS_PORT: "",
+      OPENCONDITIONS_METRICS_HOST: "",
       TRUST_PROXY_CIDRS: "loopback,linklocal,uniquelocal",
       OPENCONDITIONS_RAW_MAX_BYTES: "",
       OPENCONDITIONS_HISTORY_DAYS: "",
