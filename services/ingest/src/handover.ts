@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { appliedSchemaVersion, expectedSchemaVersion } from "@openconditions/core/server";
 import type { Catalog } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
-import { claimIngestWork } from "./claims.js";
+import { claimIngestWork, IngestClaimConflict } from "./claims.js";
 import type { IngestPlan } from "./ingest-role.js";
 
 const HANDOVER = "OPENCONDITIONS_INGEST_HANDOVER_MS";
@@ -18,6 +18,44 @@ export function handoverTimeoutMs(env = process.env): number {
   return ms;
 }
 
+/** Tag rolling pools by assignment and process. A killed client's SQL can
+ * still be running after PostgreSQL releases its separate claims session. */
+export function rollingSession(plan: IngestPlan) {
+  const group =
+    plan.role === "primary"
+      ? "primary"
+      : createHash("sha256")
+          .update(JSON.stringify(plan.feeds.map((f) => f.id).sort()))
+          .digest("hex")
+          .slice(0, 16);
+  return { group, processId: randomBytes(6).toString("hex") };
+}
+
+export type RollingSession = ReturnType<typeof rollingSession>;
+
+/** A URL or connection proxy can override postgres.js startup parameters. */
+export async function verifyRollingSession(sql: postgres.Sql, session: RollingSession) {
+  const [row] = await sql<{ application_name: string }[]>`
+    SELECT application_name FROM pg_stat_activity WHERE pid = pg_backend_pid()`;
+  if (
+    row?.application_name !== `openconditions-ingest-writer:${session.group}:${session.processId}`
+  ) {
+    throw new Error(
+      "rolling ingest requires a direct database connection without an application_name override",
+    );
+  }
+}
+
+async function previousSessionsEnded(sql: postgres.Sql, session: RollingSession) {
+  const rows = await sql`
+    SELECT 1 FROM pg_stat_activity
+    WHERE datname = current_database() AND application_name LIKE 'openconditions-ingest-%'
+      AND split_part(application_name, ':', 2) = ${session.group}
+      AND split_part(application_name, ':', 3) <> ${session.processId}
+    LIMIT 1`;
+  return rows.length === 0;
+}
+
 /**
  * Serialize startup for this exact work assignment. The first process holds
  * both locks until it is serving and has started its jobs. It then releases
@@ -30,6 +68,7 @@ export async function beginHandover(
   plan: IngestPlan,
   catalog: Catalog,
   timeoutMs: number,
+  session: RollingSession,
 ) {
   const expected = expectedSchemaVersion();
   const applied = await appliedSchemaVersion(claims);
@@ -59,22 +98,38 @@ export async function beginHandover(
     throw new Error("another ingest process is starting or already waiting for handover");
   }
   const standby = !(await take(owner));
-  if (!standby) await claimIngestWork(claims, plan);
+  async function acquire(signal?: AbortSignal) {
+    const deadline = performance.now() + timeoutMs;
+    let ownsMarker = !standby;
+    let claimed = false;
+    while (!signal?.aborted) {
+      // Session teardown can release the marker before the last work lock.
+      // Keep admission while retrying only genuine lock conflicts.
+      ownsMarker ||= (await take(owner)) === true;
+      if (ownsMarker && !claimed) {
+        try {
+          await claimIngestWork(claims, plan);
+          claimed = true;
+        } catch (error) {
+          if (!(error instanceof IngestClaimConflict)) throw error;
+          if (!standby) {
+            throw new Error(
+              "ingest work already claimed with a different catalogue, feed assignment or handover setting; use a stop-first deployment",
+            );
+          }
+        }
+      }
+      if (claimed && (await previousSessionsEnded(claims, session))) return;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) throw new Error(`ingest handover timed out after ${timeoutMs} ms`);
+      await sleep(Math.min(250, remaining), undefined, { signal });
+    }
+  }
 
+  if (!standby) await acquire();
   return {
     standby,
-    async wait(signal: AbortSignal) {
-      const deadline = performance.now() + timeoutMs;
-      while (!signal.aborted) {
-        if (await take(owner)) {
-          await claimIngestWork(claims, plan);
-          return;
-        }
-        const remaining = deadline - performance.now();
-        if (remaining <= 0) throw new Error(`ingest handover timed out after ${timeoutMs} ms`);
-        await sleep(Math.min(250, remaining), undefined, { signal });
-      }
-    },
+    wait: acquire,
     async ready() {
       await claims`SELECT pg_advisory_unlock(${admission}::bigint)`;
     },

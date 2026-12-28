@@ -100,6 +100,15 @@ const fetching = gates(FETCHES_PER_SOURCE);
 /** The cell fetches in flight in this process, by source and cell. */
 const inFlight = new Map<string, Promise<CellOutcome>>();
 
+// Register the insert itself, so recovery also sees a committed attempt
+// whose RETURNING result has not reached this process yet.
+const liveAttempts = new Set<Promise<number>>();
+
+export async function activeCellAttempts(): Promise<Set<number>> {
+  const results = await Promise.allSettled(liveAttempts);
+  return new Set(results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : [])));
+}
+
 /**
  * How long a claim lasts: every request of the cell timing out, one after
  * the other, plus a margin. A claimant that crashed is replaced after that.
@@ -203,8 +212,10 @@ async function fetchAndWrite(
   const env = deps.env ?? process.env;
   const payloadHashes: string[] = [];
   let attemptId: number | undefined;
+  const opening = openPollAttempt(sql, feed.id, at);
+  liveAttempts.add(opening);
   try {
-    attemptId = await openPollAttempt(sql, feed.id, at);
+    attemptId = await opening;
     const ttlSec = feed.onDemand?.ttlSec;
     if (ttlSec === undefined) throw new Error("not an on-demand feed: no onDemand block");
     const payloads: Record<string, readonly Buffer[]> = {};
@@ -343,5 +354,7 @@ async function fetchAndWrite(
       );
     }
     return "failed";
+  } finally {
+    liveAttempts.delete(opening);
   }
 }

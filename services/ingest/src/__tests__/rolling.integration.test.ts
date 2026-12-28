@@ -30,6 +30,11 @@ beforeEach(async () => {
     import { syncBuiltinESMExports } from "node:module";
     const lookup = dns.lookup;
     dns.lookup = async (host, opts) => {
+      if (host === "creativecommons.tankerkoenig.de") {
+        await new Promise(resolve => setTimeout(resolve, 30000));
+        return [];
+      }
+      if (host === "overpass-api.de") return [];
       if (host !== "rollout.invalid") return lookup(host, opts);
       if (process.env.STALL_POLL) {
         process.stdout.write("fixture poll started");
@@ -108,10 +113,10 @@ function launch(role: string, env: NodeJS.ProcessEnv = {}) {
     });
   }
   const url = () => log.match(/Server listening at (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
-  async function get(path: string) {
+  async function get(path: string, headers?: Record<string, string>) {
     const base = url();
     if (!base) throw new Error(log);
-    return fetch(base + path, { signal: AbortSignal.timeout(3000) });
+    return fetch(base + path, { headers: headers ?? {}, signal: AbortSignal.timeout(5000) });
   }
   async function ready() {
     await expect.poll(() => !!url() || child.exitCode !== null, { timeout: 15000 }).toBe(true);
@@ -211,7 +216,8 @@ it("keeps the active primary when a replacement fails validation, times out or i
   await writeFile(file, original.replace("Rollout fixture", "Changed catalogue"));
   const changed = launch("primary");
   expect(await changed.exited).toBe(1);
-  expect(changed.log()).toContain("another primary ingest process");
+  expect(changed.log()).toContain("catalogue");
+  expect(changed.log()).toContain("stop-first");
   await writeFile(file, original);
 
   const timed = launch("primary", { OPENCONDITIONS_INGEST_HANDOVER_MS: "1500" });
@@ -261,7 +267,7 @@ it("preserves default health and refuses overlap until both processes opt in", a
   expect(await first.ready()).toEqual({ status: "ok", service: "openconditions-ingest" });
   const replacement = launch("primary");
   expect(await replacement.exited).toBe(1);
-  expect(replacement.log()).toContain("another primary ingest process");
+  expect(replacement.log()).toContain("stop-first");
   expect(replacement.log()).not.toContain("Server listening");
   expect(await claims()).toHaveLength(1);
 });
@@ -276,4 +282,135 @@ it("ends a poll that outlives the shutdown budget before yielding its claims", a
   await expect.poll(async () => (await next.ready()).work, { timeout: 15000 }).toBe("active");
   await expect.poll(() => first.child.exitCode, { timeout: 1500 }).toBe(0);
   await expect.poll(async () => (await pollWriters()).length, { timeout: 5000 }).toBeGreaterThan(0);
+});
+
+it("waits for the last feed lock even if the owner marker has already gone", async () => {
+  const first = launch("primary");
+  await first.ready();
+  const next = launch("primary");
+  expect(await next.ready()).toMatchObject({ work: "standby" });
+  // Queue a lock ahead of the standby, separating the marker release
+  // from the feed becoming available without relying on backend timing.
+  const finalLock = await db.sql.reserve();
+  try {
+    const held =
+      finalLock`SELECT pg_advisory_lock(hashtext('openconditions-feed'),hashtext(${feed}))`.execute();
+    await expect
+      .poll(
+        async () =>
+          (
+            await db.sql`SELECT 1 FROM pg_locks WHERE NOT granted AND locktype = 'advisory'
+      AND database = (SELECT oid FROM pg_database WHERE datname=current_database())`
+          ).length,
+      )
+      .toBe(1);
+    first.child.kill("SIGTERM");
+    await held;
+    await expect.poll(async () => (await claims()).length, { timeout: 5000 }).toBe(2);
+    expect(await next.ready()).toMatchObject({ work: "standby" });
+  } finally {
+    await finalLock`SELECT pg_advisory_unlock_all()`;
+    finalLock.release();
+  }
+  await expect.poll(async () => (await next.ready()).work, { timeout: 5000 }).toBe("active");
+});
+
+it("waits for a killed owner's database statement before starting its jobs", async () => {
+  const block = await db.sql.reserve();
+  await block`SELECT pg_advisory_lock(753159)`;
+  try {
+    await db.sql`CREATE FUNCTION conditions.stall_poll() RETURNS trigger LANGUAGE plpgsql
+      SET client_connection_check_interval = 0 AS $$
+      BEGIN PERFORM pg_advisory_xact_lock(753159); RETURN NEW; END $$`;
+    await db.sql`CREATE TRIGGER stall BEFORE INSERT ON conditions.source_poll_attempt
+      FOR EACH ROW EXECUTE FUNCTION conditions.stall_poll()`;
+    const first = launch("feeds");
+    await first.ready();
+    const waiting = async () =>
+      (
+        await db.sql`SELECT pid FROM pg_locks WHERE NOT granted AND objid = 753159
+      AND database = (SELECT oid FROM pg_database WHERE datname=current_database())`
+      ).length;
+    await expect.poll(waiting, { timeout: 5000 }).toBe(1);
+    const next = launch("feeds");
+    expect(await next.ready()).toMatchObject({ work: "standby" });
+    const [old] = await claims();
+    first.child.kill("SIGKILL");
+    await first.exited;
+    await expect
+      .poll(async () => (await claims()).some((row) => row.pid !== old?.pid), { timeout: 5000 })
+      .toBe(true);
+    expect(await waiting()).toBe(1);
+    expect(await next.ready()).toMatchObject({ work: "standby" });
+    await block`SELECT pg_advisory_unlock_all()`;
+    await expect.poll(async () => (await next.ready()).work, { timeout: 5000 }).toBe("active");
+  } finally {
+    await block`SELECT pg_advisory_unlock_all()`;
+    block.release();
+  }
+});
+
+it("preserves live standby cell fetches and refreshes source rows only on promotion", async () => {
+  const token = "rollout-test-operator-token-0123456789";
+  const config = {
+    OPENCONDITIONS_OPERATOR_TOKEN: token,
+    DE_TANKERKOENIG_FUEL_API_KEY: "fixture",
+    OPENCONDITIONS_ON_DEMAND_DEADLINE_MS: "50",
+  };
+  const first = launch("primary", config);
+  await first.ready();
+  await db.sql`UPDATE conditions.source SET attribution='old credit' WHERE id = ${feed}`;
+  const credit = async () =>
+    (await db.sql`SELECT attribution FROM conditions.source WHERE id=${feed}`)[0]?.attribution;
+  const next = launch("primary", config);
+  expect(await next.ready()).toMatchObject({ work: "standby" });
+  const response = await next.get(
+    "/features?bbox=13.438,52.528,13.443,52.533&kind=fuel_station&source=de-tankerkoenig-fuel",
+    { authorization: `Bearer ${token}` },
+  );
+  expect(response.status).toBe(200);
+  const cell = async () =>
+    (
+      await db.sql`SELECT outcome FROM conditions.source_poll_attempt WHERE source='de-tankerkoenig-fuel' ORDER BY id DESC LIMIT 1`
+    )[0]?.outcome;
+  await expect.poll(cell, { timeout: 5000 }).toBe("running");
+  expect(await credit()).toBe("old credit");
+  first.child.kill("SIGTERM");
+  await expect.poll(async () => (await next.ready()).work, { timeout: 10000 }).toBe("active");
+  expect(await cell()).toBe("running");
+  expect(await credit()).toBe("Fixture");
+});
+
+it("refuses rolling mode if the database overrides pool identification", async () => {
+  const url = new URL(db.url);
+  url.searchParams.set("application_name", "deployment");
+  const bad = launch("primary", { DATABASE_URL: url.href });
+  await expect
+    .poll(() => bad.child.exitCode !== null || bad.log().includes("Server listening"), {
+      timeout: 15000,
+    })
+    .toBe(true);
+  expect(bad.log()).toContain("application_name");
+  expect(bad.log()).not.toContain("Server listening");
+  expect(await bad.exited).toBe(1);
+});
+
+it("releases ownership after failed promotion so a fresh process can recover", async () => {
+  const first = launch("primary");
+  await first.ready();
+  const next = launch("primary");
+  expect(await next.ready()).toMatchObject({ work: "standby" });
+  await db.sql`CREATE FUNCTION conditions.reject_sync() RETURNS trigger LANGUAGE plpgsql
+    AS $$ BEGIN RAISE EXCEPTION 'fixture refused sync'; END $$`;
+  await db.sql`CREATE TRIGGER reject_sync BEFORE UPDATE ON conditions.source
+    FOR EACH ROW EXECUTE FUNCTION conditions.reject_sync()`;
+  first.child.kill("SIGTERM");
+  expect(await first.exited).toBe(0);
+  expect(await next.exited).toBe(1);
+  expect(next.log()).toContain("fixture refused sync");
+  expect(next.log()).not.toContain("registered segment-speed refresh");
+  await db.sql`DROP TRIGGER reject_sync ON conditions.source`;
+  const recovery = launch("primary");
+  expect(await recovery.ready()).toMatchObject({ work: "active" });
+  expect(await claims()).toHaveLength(1);
 });

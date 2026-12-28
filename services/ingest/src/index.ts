@@ -14,14 +14,20 @@ import { fetch as undiciFetch } from "undici";
 import { recordRouterOptions, registerApiRoutes } from "./api/routes.js";
 import { operatorTokenFromEnv, registerScope } from "./api/scope.js";
 import { claimIngestWork } from "./claims.js";
-import { apiSql, claimsSql, DATABASE_URL, maintenanceSql, sql } from "./db.js";
+import { DATABASE_URL, openIngestDatabase } from "./db.js";
 import { loadIngestCatalog } from "./domains.js";
 import { startFederationReconcile } from "./federation-reconcile.js";
 import { FeedStatusStore } from "./feed-status.js";
 import { startFusedRefresh } from "./fused-refresh.js";
-import { beginHandover, handoverTimeoutMs } from "./handover.js";
+import {
+  beginHandover,
+  handoverTimeoutMs,
+  rollingSession,
+  verifyRollingSession,
+} from "./handover.js";
 import { ingestRoleFromEnv, planIngest } from "./ingest-role.js";
 import { startMemTelemetry } from "./mem.js";
+import { activeCellAttempts } from "./on-demand/fetch-cell.js";
 import { onDemandDeadlineMsFromEnv } from "./on-demand/read-through.js";
 import { closeAbandonedPollAttempts } from "./pipeline/source-status.js";
 import { registerPublishRoutes } from "./publish-routes.js";
@@ -62,7 +68,11 @@ async function boot() {
   const catalog = await loadIngestCatalog();
   const plan = planIngest(catalog);
   const primary = plan.role === "primary";
-  const handover = timeoutMs ? await beginHandover(claimsSql, plan, catalog, timeoutMs) : undefined;
+  const session = timeoutMs ? rollingSession(plan) : undefined;
+  const { sql, apiSql, maintenanceSql, claimsSql } = openIngestDatabase(session);
+  const handover = session
+    ? await beginHandover(claimsSql, plan, catalog, timeoutMs, session)
+    : undefined;
   if (!handover) {
     // A conflicting process must fail before it changes the running service's schema.
     await claimIngestWork(claimsSql, plan);
@@ -70,6 +80,7 @@ async function boot() {
     await runMigrations(DATABASE_URL);
     coreLog.info("[ingest] migrations applied");
   }
+  if (session) await verifyRollingSession(sql, session);
   let standby = handover?.standby ?? false;
   await checkIngestSecrets(sql, secretsKey, standby ? "verify" : "seal");
   if (standby) {
@@ -80,12 +91,14 @@ async function boot() {
   } else {
     await sealInstanceId(sql, instanceId);
   }
-  if (primary && !standby) {
+  async function syncCatalogue() {
     // The catalogue is synced first: a source this release dropped, with its
     // format, is marked inactive before the check reads the loaded formats.
-    await syncSources(sql, catalogueSources(catalog));
+    if (primary) await syncSources(sql, catalogueSources(catalog));
+    await assertStoredCodesRegistered(sql, model);
   }
-  await assertStoredCodesRegistered(sql, model);
+  if (standby) await assertStoredCodesRegistered(sql, model);
+  else await syncCatalogue();
 
   // A feeds process serves its health only: the primary serves the API.
   const app = Fastify(
@@ -139,7 +152,11 @@ async function boot() {
 
   async function startWork() {
     if (primary) await maintainPartitionsAtBoot(maintenanceSql, model, () => new Date());
-    const abandoned = await closeAbandonedPollAttempts(sql, plan.scope);
+    const abandoned = await closeAbandonedPollAttempts(
+      sql,
+      plan.scope,
+      primary && standby ? activeCellAttempts : undefined,
+    );
     if (abandoned > 0) coreLog.warn(`[ingest] closed ${abandoned} poll attempt(s) left running`);
     if (signal.aborted) return;
     const stopScheduler = startScheduler(sql, maintenanceSql, statusStore, catalog, {
@@ -203,6 +220,8 @@ async function boot() {
       if (standby) {
         coreLog.info("[ingest] standby, waiting for the previous process to stop");
         await handover.wait(signal);
+        if (signal.aborted) return;
+        await syncCatalogue();
         if (signal.aborted) return;
         await startWork();
         if (signal.aborted) return;

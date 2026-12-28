@@ -30,7 +30,6 @@ describe("ingest service secrets", () => {
     vi.resetModules();
     const db = await import("../db.js");
     expect(db.DATABASE_URL).toBe(url);
-    await db.sql.end();
   });
 
   test("the operator token is read from OPENCONDITIONS_OPERATOR_TOKEN_FILE", () => {

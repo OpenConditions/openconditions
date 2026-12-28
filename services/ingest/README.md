@@ -154,12 +154,7 @@ OpenMapX shares):
 | `openconditions-ingest-api`         | HTTP reads and on-demand cell writes                                                                             | 20 s      | 5 s       | 1 min               |
 | `openconditions-ingest-maintenance` | Partitions, rollups, the sweep, raw eviction, poll-history pruning, baselines, the archive and the segment spine | 1 h       | 5 s       | 15 min              |
 
-They hold at most 5, 5 and 2 connections, and each closes a connection idle
-for 30 s. One more connection, `openconditions-ingest-claims`, stays open for
-the life of the process and holds its claims (see
-[A second ingest process](#a-second-ingest-process)); migrations open their own
-while they run. A process with the `feeds` role never opens the API pool and
-uses the maintenance pool for its raw eviction only, so it holds at most 8.
+By default the primary uses up to 4 writer connections, 3 API connections and 2 maintenance connections. Idle connections close after 30 seconds. A [feeds process](#a-second-ingest-process) uses up to 3 writer connections and 1 maintenance connection for raw eviction. Both roles keep one additional connection, `openconditions-ingest-claims`, open for the life of the process. Migrations open their own connection while they run.
 
 A poll that runs or waits past them fails with an error starting
 `db_timeout:`, keeps the last publication and is tried again on its next tick.
@@ -285,12 +280,14 @@ OpenMapX sets the timeout to `0` for both managed ingest services. Their shared 
 
 For a standalone platform that waits for a new listener or a successful HTTP check before stopping the old process, enable handover for compatible restarts and releases.
 
-1. With the database already migrated, stop the current process and start it with `OPENCONDITIONS_INGEST_HANDOVER_MS=120000`. This example allows two minutes from listening for the previous process to release its locks. Choose a value longer than the platform's health checks, traffic switch and shutdown grace period combined. Use a direct PostgreSQL connection or session pooling. Transaction pooling loses session locks. Allow connection capacity for both processes during the overlap.
-2. Keep one replica per assignment and replace one process at a time. Give the replacement the same setting, database, instance ID, secrets key, credentials, role, catalogue and feed selection. Both processes must support handover. Rolling startup checks the installed migration version and skips migrations. A different catalogue or assignment cannot take over an overlapping claim.
+1. With the database already migrated, stop the current process and start it with `OPENCONDITIONS_INGEST_HANDOVER_MS=120000`. This gives the replacement two minutes to take over. Allow more time than the platform's health checks, traffic switch and shutdown grace period combined. Use a direct PostgreSQL connection and allow capacity for both processes. Ingest appends an assignment and process ID to the writer, API and maintenance pool names so it can wait for old sessions in `pg_stat_activity`. Leave `application_name` out of `DATABASE_URL`.
+2. Keep one replica per assignment and replace one process at a time. Give the replacement the same setting, database, instance ID, secrets key, credentials, role, catalogue and feed selection. Both processes must support handover. Rolling startup checks the installed migration version and skips migrations. A different catalogue or assignment cannot take over an overlapping claim. With `OPENCONDITIONS_FEEDS_REMOTE_ENABLED=true`, each startup fetches the remote bundle again. Pin the same content for the rollout or stop the old process first if the bundle changed.
 3. Check the replacement's listening port or use `GET /status` and accept HTTP 200. While the old process owns the work, the new one reports `"work": "standby"`. A standby primary can serve API requests, including on-demand reads. A standby feeds worker serves only its health check. Waiting for `active` here would block the rollout.
-4. Switch traffic and send the old process `SIGTERM`. It stops timers and drains work before releasing the claims. The replacement takes the claims, closes abandoned polls and starts its jobs. Confirm `"work": "active"` on the replacement and check that poll times advance on the primary's `GET /feeds/status`. Polling can pause during the handover.
+4. Switch traffic and send the old process `SIGTERM`. It stops timers, drains work and holds the claims until exit. The replacement waits for all claims and previous database sessions, refreshes the catalogue on the primary, closes abandoned polls and starts its jobs. Confirm `"work": "active"` on the replacement and check that poll times advance on the primary's `GET /feeds/status`. Polling can pause during the handover.
 
-If the replacement fails before you stop the old process, keep traffic on the old one and stop the replacement before retrying. Only one replacement can wait for an assignment. A timeout ends the waiting process without taking the old process's locks. If the old process has already stopped, restart one compatible instance and check its status and poll times. Ingest exits if it loses the claims connection. Configure the platform to restart it. For an incompatible upgrade, disable start-first deployment or scale down to zero before starting the new version.
+Allow enough shutdown time for long database statements to finish. A forced kill can leave SQL running after the claims connection closes. Rolling pools request a client connection check every second. If a previous session is still present when the handover times out, check `pg_stat_activity` for the pool names above and wait for that session to end before retrying.
+
+If the replacement fails before you stop the old process, keep traffic on the old one and stop the replacement before retrying. Only one replacement can wait for an assignment. A timeout stops the replacement and releases any claims it acquired. If the old process has already stopped, restart one compatible instance and check its status and poll times. Ingest exits if it loses the claims connection. Configure the platform to restart it. For an incompatible upgrade, disable start-first deployment or scale down to zero before starting the new version.
 
 ## Feed sources — layered delivery
 
