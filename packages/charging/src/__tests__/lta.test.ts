@@ -53,7 +53,7 @@ describe("lta", () => {
         details: { kind: "evse", v: 1 },
       },
       {
-        key: "R123456A-001/1",
+        key: "R123456A-001/type-2",
         parentKey: "R123456A-001",
         kind: "connector",
         details: {
@@ -91,13 +91,13 @@ describe("lta", () => {
       ]),
     ).toEqual([
       ["R654321B-001", undefined, undefined, undefined, undefined],
-      ["R654321B-001/1", "IEC_62196_T2_COMBO", "dc", 50, kwh],
-      ["R654321B-001/2", "IEC_62196_T2", "ac", 22, hour],
+      ["R654321B-001/ccs2", "IEC_62196_T2_COMBO", "dc", 50, kwh],
+      ["R654321B-001/type-2", "IEC_62196_T2", "ac", 22, hour],
       ["R654321B-002", undefined, undefined, undefined, undefined],
-      ["R654321B-002/1", "IEC_62196_T2_COMBO", "dc", 50, kwh],
-      ["R654321B-002/2", "IEC_62196_T2", "ac", 22, hour],
+      ["R654321B-002/ccs2", "IEC_62196_T2_COMBO", "dc", 50, kwh],
+      ["R654321B-002/type-2", "IEC_62196_T2", "ac", 22, hour],
       ["R654321C-001", undefined, undefined, undefined, undefined],
-      ["R654321C-001/1", "IEC_62196_T2", "ac", 22, hour],
+      ["R654321C-001/type-2", "IEC_62196_T2", "ac", 22, hour],
     ]);
     expect(states(out)).toEqual([
       ["R123456A-001", "available", FETCHED],
@@ -179,14 +179,14 @@ describe("lta", () => {
       ).toEqual([
         ["R654321B-001", undefined, undefined, undefined, undefined],
         [
-          "R654321B-001/1",
+          "R654321B-001/ccs2",
           "IEC_62196_T2_COMBO",
           "dc",
           50,
           ["oc:offer:sg-lta-charging:654321054321:kWh-0.65"],
         ],
         ["R654321B-002", undefined, undefined, undefined, undefined],
-        ["R654321B-002/1", "IEC_62196_T2", "ac", 22, undefined],
+        ["R654321B-002/type-2", "IEC_62196_T2", "ac", 22, undefined],
       ]);
     });
 
@@ -295,6 +295,37 @@ describe("lta", () => {
       );
       expect(out.observations).toEqual([]);
       expect(drainSkipped("sg-lta-charging")).toEqual({ malformed: 1 });
+    });
+
+    test("LTA: the order of a point's plugs changes no connector", () => {
+      const [first] = live().evLocationsData as { chargingPoints: Record<string, unknown>[] }[];
+      const evIds = [{ evCpId: "R1", status: "1" }];
+      const plug = (plugType: string, powerRating: string) => ({ plugType, powerRating, evIds });
+      const connectors = (plugTypes: object[]) => {
+        const chargingPoints = [{ ...first!.chargingPoints[0]!, plugTypes }];
+        const out = read({ ...live(), evLocationsData: [{ ...first!, chargingPoints }] });
+        return Object.fromEntries(
+          components(site(out, "123456123456"))
+            .filter((c) => c.kind === "connector")
+            .map((c) => [c.key, c.details["maxPowerKw"]]),
+        );
+      };
+      const plugs = [
+        plug("Type 2", "7.4"),
+        plug("CCS2", "50"),
+        plug("Type 2", "22"),
+        plug("", "3"),
+      ];
+      const expected = connectors(plugs);
+      expect(Object.keys(expected).sort()).toEqual([
+        "R1/ccs2",
+        "R1/plug",
+        "R1/type-2",
+        "R1/type-2-2",
+      ]);
+      expect(connectors([...plugs].reverse())).toEqual(expected);
+      // A new type leaves the others' ids alone.
+      expect(connectors([plug("CHAdeMO", "50"), ...plugs])).toMatchObject(expected);
     });
 
     test("LTA: a location with neither an id nor a postal code is malformed", () => {

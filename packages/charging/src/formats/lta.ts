@@ -9,6 +9,7 @@ import { haversineMetres } from "@openconditions/model";
 import type { OcpiTariff } from "@openconditions/ocpi";
 import { SAME_SITE_METRES } from "../colocate.js";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
+import { compareIds, reserveKey } from "../records.js";
 import {
   type ConnectorInput,
   type EvseInput,
@@ -234,6 +235,37 @@ function currentOf(plug: Raw): "ac" | "dc" | undefined {
 }
 
 /**
+ * A charge point's plug types with an id each. The file numbers none, so the
+ * type names it (`type-2`), and neither the order of the list nor another type
+ * changes an id. Plugs of one type are numbered from the second on
+ * (`type-2-2`), in the order of what else the file says of them.
+ */
+function identified(plugs: readonly Raw[]): [id: string, plug: Raw][] {
+  const rank = (plug: Raw) =>
+    ["current", "powerRating", "chargingSpeed", "priceType", "price"]
+      .map((field) => text(plug[field]) ?? "")
+      .join("\n");
+  const byName = new Map<string, Raw[]>();
+  for (const plug of plugs) {
+    const slug = text(plug["plugType"])
+      ?.toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    const name = slug || "plug";
+    byName.set(name, [...(byName.get(name) ?? []), plug]);
+  }
+  const taken = new Set(byName.keys());
+  return [...byName].flatMap(([name, same]) =>
+    same
+      .sort((a, b) => compareIds(rank(a), rank(b)))
+      .map((plug, i): [string, Raw] => [
+        i === 0 ? name : reserveKey(taken, `${name}-${i + 1}`),
+        plug,
+      ]),
+  );
+}
+
+/**
  * LTA DataMall's EV charging points batch, the file its `EVCBatch` link
  * names: a location per site (`locationId`, the longitude's decimals and the
  * postal code, made from the two where the file leaves it out), each evId of
@@ -300,10 +332,10 @@ export function parseLta(
         evses.push({
           key,
           ...(position === undefined ? {} : { physicalReference: position }),
-          connectors: plugs.map((plug, i) => {
+          connectors: identified(plugs).map(([id, plug]) => {
             const connector = connectors.get(plug) ?? connectorOf(plug);
             connectors.set(plug, connector);
-            return { id: String(i + 1), ...connector };
+            return { id, ...connector };
           }),
         });
       }
