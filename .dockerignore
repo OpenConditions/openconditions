@@ -27,6 +27,7 @@ biome.json
 /services/*/service.json
 /docs/release-notes/
 /integrations/
+/deploy/
 # Local planning material is never an image input.
 /advisor-plans/
 /plans/

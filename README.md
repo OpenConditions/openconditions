@@ -116,6 +116,8 @@ Instances federate their records with each other: the [federation onboarding gui
 
 ## Quick start
 
+To run a released version without OpenMapX, use the [Docker Compose deployment](deploy/compose/README.md). To run from source:
+
 Requires Node 24+ and pnpm 11+ (and a reachable PostGIS).
 
 ```bash

@@ -77,6 +77,8 @@ class ProductTests(F.CandidateTests):
                 "scripts/check-docker-contexts.mjs",
                 "scripts/check-release-inputs.mjs",
                 "scripts/write-archive-index.mjs",
+                "scripts/gen-compose.mjs",
+                "scripts/lib/compose-file.mjs",
                 "scripts/qualify-product-inputs.mjs",
                 "scripts/qualify-product-release.py",
                 "scripts/prepare-product-release.py",
@@ -90,6 +92,7 @@ class ProductTests(F.CandidateTests):
             ],
             ".dockerignore",
             "extension.json",
+            "deploy/compose/compose.yaml",
             "services/openlr-resolver/.dockerignore",
             "services/ingest/.dockerignore",
             "services/openlr-resolver/requirements.txt",
@@ -164,6 +167,11 @@ class ProductTests(F.CandidateTests):
                 "ingest" if role == "ingest-heavy" else role
             ]["digest"]
             self.put(path, d)
+        subprocess.run(
+            ["node", str(self.repo / "scripts/gen-compose.mjs"), "--write"],
+            check=True,
+            capture_output=True,
+        )
         self.b = self.commit()
         self.brun = copy.deepcopy(self.workflow_run)
         self.brun.update(id=456, head_sha=self.b, run_attempt=1)

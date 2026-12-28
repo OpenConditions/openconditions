@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { parseDocument } from "yaml";
 import { checkReleaseInputs } from "./check-release-inputs.mjs";
+import { COMPOSE_FILE, COMPOSE_SERVICES, renderComposeFile } from "./lib/compose-file.mjs";
 import { previousVersionForHistory } from "./qualify-product-inputs.mjs";
 import { contract, validateProductManifests } from "./validate-product-manifests.mjs";
 import {
@@ -81,6 +82,14 @@ export function generateReleaseMetadata(repo, input, notes) {
     data.container.digest = image.digest;
     result[path] = JSON.stringify(data, null, 2) + "\n";
   }
+  result[COMPOSE_FILE] = renderComposeFile(
+    Object.fromEntries(
+      COMPOSE_SERVICES.map((service) => [
+        service,
+        JSON.parse(result[`services/${service}/service.json`]),
+      ]),
+    ),
+  );
   result[`docs/release-notes/${version}.json`] = JSON.stringify(producerInputs, null, 2) + "\n";
   result[`docs/release-notes/${version}.md`] = notes;
   return result;
@@ -128,6 +137,7 @@ export function validatePreparationReceipt(receipt) {
   const paths = [
     "extension.json",
     ...services.map((x) => `services/${x}/service.json`),
+    COMPOSE_FILE,
     `docs/release-notes/${receipt.version}.json`,
     `docs/release-notes/${receipt.version}.md`,
   ];
@@ -318,7 +328,7 @@ export function prepareProductRelease(repo, input, notes, output, tools) {
     if (
       proof.contexts === "NOT_CHECKED" ||
       !receipt.contextProof.equal ||
-      Object.keys(receipt.metadataSha256).length !== 7
+      Object.keys(receipt.metadataSha256).length !== 8
     )
       throw Error("Incomplete preparation proof");
     validatePreparationReceipt(receipt);

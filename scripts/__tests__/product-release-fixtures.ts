@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach } from "vitest";
+import { COMPOSE_FILE, COMPOSE_SERVICES, renderComposeFile } from "../lib/compose-file.mjs";
 import { commit, fixture, put, root } from "./docker-context-fixtures.js";
 
 const owned: string[] = [];
@@ -25,6 +26,7 @@ export function setupRelease(fullSource = false) {
     ...["ingest", "ingest-heavy", "contributions-api", "federation"].map(
       (x) => `services/${x}/service.json`,
     ),
+    COMPOSE_FILE,
   ])
     put(f.repo, p, readFileSync(join(root, p)));
   const a = commit(f.repo),
@@ -72,6 +74,11 @@ export function setupRelease(fullSource = false) {
     d.container.digest = image.digest;
     put(f.repo, p, JSON.stringify(d));
   }
+  const manifests = COMPOSE_SERVICES.map((x) => [
+    x,
+    JSON.parse(readFileSync(join(f.repo, `services/${x}/service.json`), "utf8")),
+  ]);
+  put(f.repo, COMPOSE_FILE, renderComposeFile(Object.fromEntries(manifests)));
   const receipt = join(f.repo, ".git/producer.json");
   put(f.repo, ".git/producer.json", JSON.stringify(candidate));
   const check = (contexts = false) => {
