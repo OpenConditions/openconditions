@@ -21,6 +21,7 @@ import {
 } from "@openconditions/contrib-core";
 import { type GeoJsonGeometry, reliabilityLowerBound } from "@openconditions/core";
 import {
+  isTrustedProxy,
   resolveInstanceId,
   secretsKeyFromEnv,
   verifyInstanceId,
@@ -79,6 +80,7 @@ import {
 import { flagOntoOpenFlagged } from "./reviewer/streetcomplete.js";
 import { castObservationVote } from "./subclaim/observationVote.js";
 import { castSubClaimVote } from "./subclaim/vote.js";
+import { resolveTrustedProxies, TRUSTED_PROXIES_VARIABLE } from "./trusted-proxies.js";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -240,9 +242,16 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   const instanceId = resolveInstanceId(env);
   const crowd = resolveCrowdCredit(env, instanceId);
 
+  // `req.ip`, which the address limits count by, believes X-Forwarded-For only
+  // from these proxies. A malformed list fails boot.
+  const proxies = resolveTrustedProxies(env);
+
   const app = Fastify({
     logger: options.logger ?? true,
     routerOptions: { maxParamLength: RECORD_ID_MAX_BYTES },
+    ...(proxies !== undefined
+      ? { trustProxy: (address: string) => isTrustedProxy(proxies, address) }
+      : {}),
   });
 
   const attesterLog = app.log.child({ component: "attester" });
@@ -286,6 +295,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   // address, for all its users together; say so, at most every ten minutes,
   // naming neither token nor address.
   let lastRelayMismatchWarning = Number.NEGATIVE_INFINITY;
+  let warnedUntrustedProxy = false;
 
   app.get("/status", async (_req, reply) => {
     return reply.send({ status: "ok", service: "openconditions-contributions-api" });
@@ -301,6 +311,19 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       lastRelayMismatchWarning = nowMs;
       attesterLog.warn(
         "an enrollment carried a bearer token other than OPENCONDITIONS_RELAY_TOKEN and was limited by its address: check that the relay's OPENCONDITIONS_RELAY_TOKEN equals this service's",
+      );
+    }
+    // Behind a proxy that is not named, all clients share one address's limit.
+    // Said once, since the operator has to fix it.
+    if (
+      relayed !== "relayed" &&
+      proxies === undefined &&
+      !warnedUntrustedProxy &&
+      req.headers["x-forwarded-for"] !== undefined
+    ) {
+      warnedUntrustedProxy = true;
+      attesterLog.warn(
+        `an enrollment arrived through a proxy that ${TRUSTED_PROXIES_VARIABLE} does not name: all clients behind it share one address's limit`,
       );
     }
     const allowed =
