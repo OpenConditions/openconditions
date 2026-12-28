@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   drainSkipped,
   type FeedPayloads,
@@ -14,10 +15,12 @@ import { inspectSnapshotCompleteness, type SnapshotInspection } from "./snapshot
  */
 const RECORDS_PER_MESSAGE = 2000;
 
-const post = (message: ChildMessage) => {
-  if (process.send === undefined) throw new Error("parse-child: missing IPC channel");
-  process.send(message);
-};
+/** Sends a message; resolves once it is written, which waits for the service to read. */
+const post = (message: ChildMessage) =>
+  new Promise<void>((resolve, reject) => {
+    if (process.send === undefined) throw new Error("parse-child: missing IPC channel");
+    process.send(message, undefined, undefined, (err) => (err ? reject(err) : resolve()));
+  });
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 process.on("message", (task: ParseTask) => {
@@ -48,9 +51,12 @@ async function parse(task: ParseTask): Promise<void> {
   let inspection: SnapshotInspection;
   try {
     payloads = await payloadsOf(task);
+    // zlib holds its output chunks, a second copy of the bodies, until the
+    // turn that ends the gunzip is over; the parse would run inside it.
+    await nextTurn();
     inspection = inspectSnapshotCompleteness(feed, payloads["main"] ?? []);
   } catch (err) {
-    post({ type: "failed", stage: "payloads", message: messageOf(err) });
+    await post({ type: "failed", stage: "payloads", message: messageOf(err) });
     return;
   }
   let output: ParseOutput;
@@ -58,20 +64,23 @@ async function parse(task: ParseTask): Promise<void> {
     output = formatOf(feed).parse(feed, payloads, task.ctx);
   } catch (err) {
     drainSkipped(feed.id);
-    post({ type: "failed", stage: "parse", message: messageOf(err) });
+    await post({ type: "failed", stage: "parse", message: messageOf(err) });
     return;
   }
+  // The bodies are read: the messages below take their room.
+  payloads = {};
   for (const cls of RECORD_CLASSES) {
     const records = output[cls];
-    // A slice is serialized as it is sent: dropping it here frees its drafts
-    // while the service still reads, so the two never hold them all at once.
+    // A slice is serialized as it is sent, and the next one waits until it is
+    // written: the drafts go as the service reads them, and never stand
+    // serialized beside themselves.
     output[cls] = [];
     for (let i = 0; i < records.length; i += RECORDS_PER_MESSAGE) {
-      post({ type: "records", cls, records: records.slice(i, i + RECORDS_PER_MESSAGE) });
+      await post({ type: "records", cls, records: records.slice(i, i + RECORDS_PER_MESSAGE) });
       records.fill(undefined as never, i, i + RECORDS_PER_MESSAGE);
     }
   }
   const rest: Partial<ParseOutput> = { ...output };
   for (const cls of RECORD_CLASSES) delete rest[cls];
-  post({ type: "done", rest, inspection, skipped: drainSkipped(feed.id) });
+  await post({ type: "done", rest, inspection, skipped: drainSkipped(feed.id) });
 }

@@ -470,6 +470,7 @@ describe("service manifests on OpenMapX's config model", () => {
       OPENCONDITIONS_INSTANCE_ID: "",
       OPENCONDITIONS_RELAY_ENROLL_LIMIT_PER_MINUTE: "",
       OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS: "",
+      OPENCONDITIONS_DB_WRITE_BATCH_SIZE: "",
       OPENCONDITIONS_ISSUER_NAME: "",
       OPENCONDITIONS_CROSS_VALIDATE_SWEEP: "",
       OPENCONDITIONS_CROWD_LICENSE: "",
@@ -494,6 +495,7 @@ describe("service manifests on OpenMapX's config model", () => {
     ]);
     expect(properties(m)["OPENCONDITIONS_FEDERATION_ENABLED"]?.default).toBe("");
     expect(properties(m)["OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS"]?.default).toBe("");
+    expect(properties(m)["OPENCONDITIONS_DB_WRITE_BATCH_SIZE"]?.default).toBe("");
   });
 
   test("all services are optional and only ingest and contributions start by default", () => {

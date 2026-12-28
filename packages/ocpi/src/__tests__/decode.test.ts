@@ -7,8 +7,10 @@ import {
   normaliseEmi3,
   normaliseLocation,
   normaliseTariff,
+  OcpiDecodeError,
   type OcpiLocation,
   type OcpiTariff,
+  ocpiListEntries,
 } from "../index.js";
 
 const fixture = (name: string): Buffer =>
@@ -46,6 +48,125 @@ describe("decodeOcpiList", () => {
     ).toThrow(/2001/);
     expect(() => decodeOcpiList(Buffer.from(JSON.stringify({ data: { id: 1 } })))).toThrow(/list/);
     expect(() => decodeOcpiList(Buffer.from("<html>"))).toThrow();
+  });
+
+  test.each([
+    "[]",
+    " [ ] \n",
+    '[1, -2.5e3 ,true,null,"a"]',
+    '[{"a":"]},[{\\"\\\\"},[[],{}] , {"é":"\\u00e9 ☃ 😀"}]',
+    '{"data":[]}',
+    '{ "data" : [ {"id":1} , {"id":2} ] , "status_code" : 1000 }',
+    '{"d\\u0061ta":[1]}',
+    '{"data":[1],"data":[2]}',
+    '{"data":null,"items":[3]}',
+    '{"items":[3],"data":[4]}',
+    '{"meta":{"data":[9]},"data":[5]}',
+  ])("%s decodes to the records JSON.parse reads", (body) => {
+    const parsed = JSON.parse(body);
+    const expected = Array.isArray(parsed) ? parsed : (parsed.data ?? parsed.items);
+    const entries = [...ocpiListEntries<unknown>(Buffer.from(body))];
+    expect(entries.map((e) => e.value)).toEqual(expected);
+    expect(entries.map((e) => JSON.parse(e.bytes.toString("utf8")))).toEqual(expected);
+  });
+
+  test.each([
+    "",
+    " ",
+    "[",
+    "[1",
+    "[1,",
+    "[1,]",
+    "[,1]",
+    "[1 2]",
+    "[1]]",
+    "[1] x",
+    "[}",
+    "[{]}]",
+    '["a',
+    '["a\\"]',
+    "[tru]",
+    "[1}",
+    '{"data":[1]',
+    '{"data":[1],}',
+    '{"data":[1]} x',
+    '{"data" [1]}',
+    "{data:[1]}",
+    '{"data":[1,]}',
+    '{"data":[1],"meta":}',
+    '{"data":,"data":[1]}',
+    '{"data":[1],"meta":nul}',
+    '{"data":[1],"items":[1,,2]}',
+    "\uFEFF[]",
+  ])("%j, which JSON.parse refuses, is refused", (body) => {
+    expect(() => JSON.parse(body)).toThrow();
+    expect(() => decodeOcpiList(Buffer.from(body))).toThrow(OcpiDecodeError);
+  });
+
+  /** What reading the whole body with one `JSON.parse` gives, undefined when it is refused. */
+  function parsedWhole(body: Buffer): unknown[] | undefined {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body.toString("utf8"));
+    } catch {
+      return undefined;
+    }
+    if (Array.isArray(parsed)) return parsed;
+    if (typeof parsed !== "object" || parsed === null) return undefined;
+    const { status_code: status, data, items } = parsed as Record<string, unknown>;
+    if (typeof status === "number" && (status < 1000 || status >= 2000)) return undefined;
+    return [data, items].find((list) => Array.isArray(list));
+  }
+
+  test.each([
+    '[{"id":1,"a":[1,"x\\"]"]}, {"b":{}} ,null,-1.5e3]',
+    '{"data":[{"a":"\\\\"},2],"status_code":1000,"m":"é"}',
+    '{"items":[1,[2]],"data":null,"status_code":1000}',
+  ])("%s damaged at any byte is read or refused as JSON.parse does", (seed) => {
+    const bytes = Buffer.from(seed);
+    const damage = [
+      ...['"', "\\", ",", ":", "[", "]", "{", "}", " ", "\n", "\0", "1", "a", "null", '"data":'],
+      ...['"items":[3],', "\uFEFF"],
+    ].map((text) => Buffer.from(text));
+    // Bytes that are no UTF-8: a stray one, and the head of a cut sequence.
+    damage.push(Buffer.alloc(0), Buffer.from([0xff]), Buffer.from([0xe2, 0x98]));
+    const wrong: string[] = [];
+    let read = 0;
+    for (let at = 0; at <= bytes.length; at++) {
+      const cut = [bytes.subarray(0, at)];
+      for (const piece of damage) {
+        for (const removed of [0, 1, 2])
+          cut.push(Buffer.concat([bytes.subarray(0, at), piece, bytes.subarray(at + removed)]));
+      }
+      for (const body of cut) {
+        const expected = parsedWhole(body);
+        let records: unknown[] | undefined;
+        try {
+          records = decodeOcpiList<unknown>(body);
+        } catch (error) {
+          if (!(error instanceof OcpiDecodeError)) throw error;
+        }
+        if (records !== undefined) read++;
+        if (JSON.stringify(records) !== JSON.stringify(expected)) wrong.push(body.toString("utf8"));
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(read).toBeGreaterThan(100);
+  });
+
+  test("a body nested or left open past any real depth is read or refused, not a crash", () => {
+    const deep = "[".repeat(100_000);
+    expect(() => decodeOcpiList(Buffer.from(deep))).toThrow(OcpiDecodeError);
+    expect(() => decodeOcpiList(Buffer.from(`{"data":${deep}`))).toThrow(OcpiDecodeError);
+    expect(decodeOcpiList(Buffer.from(`[${deep}${"]".repeat(100_000)}]`))).toHaveLength(1);
+  });
+
+  test("records are read one at a time, and a failure status before the first", () => {
+    const cut = ocpiListEntries<unknown>(Buffer.from("[1,2,oops]"));
+    expect([cut.next().value, cut.next().value]).toMatchObject([{ value: 1 }, { value: 2 }]);
+    expect(() => cut.next()).toThrow(/not JSON/);
+    const failed = ocpiListEntries(Buffer.from('{"data":[1],"status_code":2001}'));
+    expect(() => failed.next()).toThrow(/2001/);
   });
 });
 

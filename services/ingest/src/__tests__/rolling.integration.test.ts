@@ -202,6 +202,7 @@ it("keeps the active primary when a replacement fails validation, times out or i
   const owners = await claims();
   for (const change of [
     { OPENCONDITIONS_INGEST_HANDOVER_MS: "10s" },
+    { OPENCONDITIONS_DB_WRITE_BATCH_SIZE: "0" },
     { OPENCONDITIONS_INGEST_HANDOVER_MS: "" },
     { OPENCONDITIONS_INGEST_FEEDS: `${feed},nl-ndw-flow` },
     { OPENCONDITIONS_SECRETS_KEY: "ab".repeat(32) },

@@ -2,7 +2,7 @@ import type { ObservationRevision } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { BATCH } from "../bulk.js";
+import { DEFAULT_WRITE_BATCH_SIZE } from "../bulk.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
 import { writeSnapshot } from "../write-records.js";
 import { FETCHED_AT, observationDraft } from "./drafts.js";
@@ -48,7 +48,7 @@ function revision(featureId: string, rank = "01"): ObservationRevision {
 it("batches distinct keys and rolls back earlier batches on a late equal-rank conflict", async () => {
   const write = (observationRevisions: ObservationRevision[]) =>
     writeSnapshot(db.sql, "batch", {}, { ...ctx, observationRevisions });
-  const rows = Array.from({ length: BATCH + 1 }, (_, i) => revision(String(i)));
+  const rows = Array.from({ length: DEFAULT_WRITE_BATCH_SIZE + 1 }, (_, i) => revision(String(i)));
   await write(rows);
   statements = 0;
   await write(rows.toReversed());
@@ -56,11 +56,11 @@ it("batches distinct keys and rolls back earlier batches on a late equal-rank co
 
   const correction = rows.map((r) => revision(r.featureId, "02"));
   // Only the write in the first batch makes this an equal-rank conflict.
-  correction[BATCH] = { ...correction[0]!, signature: "ambiguous" };
+  correction[DEFAULT_WRITE_BATCH_SIZE] = { ...correction[0]!, signature: "ambiguous" };
   await expect(write(correction)).rejects.toThrow("ambiguous equal-time");
   const held = await db.sql`SELECT rank, count(*)::int AS n FROM conditions.observation_revision
     WHERE source_id='batch' GROUP BY rank`;
-  expect(held).toEqual([{ rank: "01", n: BATCH + 1 }]);
+  expect(held).toEqual([{ rank: "01", n: DEFAULT_WRITE_BATCH_SIZE + 1 }]);
 });
 
 it("checks repeated keys against preceding writes and keeps an accepted suppression in force for the poll", async () => {

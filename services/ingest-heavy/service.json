@@ -336,6 +336,13 @@
         "default": "",
         "x-openmapx-secret": false
       },
+      "OPENCONDITIONS_DB_WRITE_BATCH_SIZE": {
+        "type": "string",
+        "title": "Database write batch",
+        "description": "Rows one bulk statement storing records, canonical features or readings sends at most, from 1 to 1000. A smaller batch lowers the memory PostgreSQL needs for one statement and can lengthen a large feed's writes. Any other value stops the start. Empty: 1000.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
       "OPENCONDITIONS_LATEST_CACHE_MB": {
         "type": "string",
         "title": "Latest-reading cache",

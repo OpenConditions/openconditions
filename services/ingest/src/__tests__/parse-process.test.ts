@@ -198,9 +198,14 @@ describe("the parse process", { timeout: 60_000 }, () => {
   it("ends alone when a parse outgrows its heap, and the next parse starts a new one", async () => {
     const small = createParseProcess({ heapMb: 128 });
     try {
-      // A JSON list whose parsed objects alone outgrow the child's heap.
+      // A list whose sites' drafts alone outgrow the child's heap.
       const huge = Buffer.from(
-        JSON.stringify(Array.from({ length: 2_000_000 }, (_, i) => ({ id: `location-${i}` }))),
+        JSON.stringify(
+          Array.from({ length: 300_000 }, (_, i) => ({
+            id: `location-${i}`,
+            coordinates: { latitude: 52, longitude: 5 },
+          })),
+        ),
       );
       await expect(
         small.parse({
