@@ -1,8 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 💬 Question or discussion
-    url: https://github.com/openconditions/openconditions/discussions
-    about: Use Discussions for usage questions and open-ended design discussion. Request a specific feed through the Feed request form.
-  - name: 🔒 Security vulnerability
-    url: https://github.com/openconditions/openconditions/security/advisories/new
-    about: Use GitHub private vulnerability reporting (sign-in required). Do not file a public issue; see SECURITY.md for the email fallback.
+  - name: Documentation
+    url: https://github.com/OpenConditions/openconditions/blob/main/README.md
+    about: Find setup instructions, a guide to the feed catalogue and help using OpenConditions with OpenMapX.
+  - name: Question or discussion
+    url: https://github.com/OpenConditions/openconditions/discussions
+    about: Ask about setup or usage and discuss open-ended ideas. Use the feed request form for a specific source.
+  - name: Security vulnerability
+    url: https://github.com/OpenConditions/openconditions/security/advisories/new
+    about: Sign in to report a vulnerability privately. See SECURITY.md for the reporting process and email fallback.

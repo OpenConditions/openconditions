@@ -82,7 +82,7 @@ and hourly rollups).
 Three layers:
 
 ```
-packages/            reusable libraries (Apache-2.0 unless noted)
+packages/            libraries and support packages (see LICENSING.md)
   model/             kernel types, taxonomy registry, validation, JSON Schema and docs generation
   model-registry/    the assembled production registry and its published JSON Schemas
   model-*/           one registry module per domain: roads, parking, fuel, charging, hazards, border,
@@ -97,17 +97,17 @@ packages/            reusable libraries (Apache-2.0 unless noted)
   ocpi/              OCPI wire types, decoders and dialects
   openlr/            OpenLR binary decode + resolver client
   publishers/        outbound emitters (GeoJSON, JSON-LD, TraFF, CIFS, DATEX II, SSE, Valhalla)
-  storage/           the source catalogue and the record writer (AGPL-3.0)
+  storage/           the source catalogue and the record writer (AGPL-3.0-or-later)
   contrib-core/      the signed, portable crowd report and sub-claim format
   federation/        instance identity: Ed25519 keys, the actor document, the pinned peers registry
-  probe-spike/       non-production feasibility spike for private probe submission (AGPL-3.0)
+  probe-spike/       non-production feasibility spike for private probe submission (AGPL-3.0-or-later)
 
-services/            deployable services (AGPL-3.0)
+services/            deployable services (AGPL-3.0-or-later except the OpenLR resolver)
   ingest/            Fastify: fetch → parse → write records, bind + public record API and routing outputs; ships
                      the OpenMapX service.json so `repos add` can install it
   contributions-api/ crowd report intake and evidence-state recompute
   federation/        the instance actor document and peer discovery
-  openlr-resolver/   Python/FastAPI OpenLR → geometry map-matcher (dormant)
+  openlr-resolver/   Python/FastAPI OpenLR → geometry map-matcher (Apache-2.0, dormant)
 ```
 
 The ingest service owns and migrates the `conditions` schema itself, idempotently, on boot. The contributions and federation services apply no migrations: they wait at boot until the schema reaches their version (see [database migrations](docs/database-migrations.md#who-migrates)).
@@ -277,15 +277,11 @@ The old tag publisher is retired. [Product qualification](docs/releases.md) is r
 
 ## License
 
-A two-license split — see [LICENSING.md](LICENSING.md):
+The [root license](LICENSE) is **AGPL-3.0-or-later**. It covers the ingest, contributions and federation services, the OpenMapX extension and integrations, and some internal packages. The [code inventory](LICENSING.md#code-inventory) lists the reusable libraries and standalone OpenLR resolver licensed under **Apache-2.0**.
 
-- **AGPL-3.0-or-later** — the ingest service (the deployable network commons server).
-- **Apache-2.0** — the reusable `@openconditions/*` libraries and the
-  standalone OpenLR resolver.
-- **Source data** keeps each feed's upstream license (CC0 / CC-BY / dl-de/by / OGL / …); OSM-derived data is
-  ODbL. Every record carries its licence; public exports (the public API, federation, the archive and the
-  emitters) carry only records whose licence grants redistribution and is not share-alike, and never a record
-  of a source whose terms restrict it.
+[Source data](LICENSING.md#source-data-licensing) keeps each provider's license and attribution requirements. The ODbL applies to OpenStreetMap-derived data. Public exports through the API, federation, archive and emitters exclude restricted sources and require the record's own and upstream licenses to permit redistribution without share-alike terms.
+
+The [Trademark Policy](https://openconditions.org/trademark) covers the OpenConditions name and logo.
 
 ## Contributing
 

@@ -1,4 +1,6 @@
 version: 2
+# Let routine releases settle for a week. Security updates bypass the cooldown.
+# Avoid restarting CI on every lockfile change. Request `@dependabot rebase` on a conflicting PR.
 updates:
   - package-ecosystem: npm
     directory: "/"
@@ -7,6 +9,9 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Berlin
+    rebase-strategy: disabled
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 10
     versioning-strategy: increase-if-necessary
     labels: [dependencies]
@@ -14,20 +19,28 @@ updates:
       prefix: chore
       include: scope
     groups:
+      minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
       lint-and-format:
+        update-types: [major]
         patterns:
           - "@biomejs/*"
           - "prettier*"
       typescript-toolchain:
+        update-types: [major]
         patterns:
           - "typescript"
           - "@types/*"
           - "tsx"
           - "tsup"
       turbo:
+        update-types: [major]
         patterns:
           - "turbo"
       test-toolchain:
+        update-types: [major]
         patterns:
           - "vitest"
           - "@vitest/*"
@@ -56,6 +69,9 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Berlin
+    rebase-strategy: disabled
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     versioning-strategy: increase-if-necessary
     labels: [dependencies]
@@ -63,12 +79,18 @@ updates:
       prefix: chore
       include: scope
     groups:
+      integrations-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
       typescript-toolchain:
+        update-types: [major]
         patterns:
           - "typescript"
           - "@types/*"
           - "esbuild"
       test-toolchain:
+        update-types: [major]
         patterns:
           - "vitest"
           - "@vitest/*"
@@ -87,6 +109,9 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Berlin
+    rebase-strategy: disabled
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels: [dependencies, ci]
     commit-message:
@@ -109,16 +134,19 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Berlin
+    rebase-strategy: disabled
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels: [dependencies]
     commit-message:
       prefix: chore
       include: scope
     groups:
-      # Group resolver dependencies into one PR.
       python-deps:
-        patterns:
-          - "*"
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
 
   # The Python openlr library the OpenLR encoder is cross-checked against in CI.
   - package-ecosystem: pip
@@ -128,11 +156,19 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Berlin
+    rebase-strategy: disabled
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels: [dependencies]
     commit-message:
       prefix: chore
       include: scope
+    groups:
+      openlr-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
 
   - package-ecosystem: docker
     # Cover every Dockerfile so the digest-pinned base images get bumped (a
@@ -147,11 +183,18 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Berlin
+    rebase-strategy: disabled
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels: [dependencies, docker]
     commit-message:
       prefix: chore
       include: scope
+    groups:
+      docker-images:
+        applies-to: version-updates
+        patterns: ["*"]
     ignore:
       # Stay on the pinned runtime lines (Node 26 LTS / Python 3.15 == CI); bump a
       # base-image major deliberately, not via Dependabot.
@@ -169,8 +212,16 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Berlin
+    rebase-strategy: disabled
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels: [dependencies]
     commit-message:
       prefix: chore
       include: scope
+    groups:
+      tuf-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
