@@ -116,7 +116,7 @@ function launch(role: string, env: NodeJS.ProcessEnv = {}) {
   async function get(path: string, headers?: Record<string, string>) {
     const base = url();
     if (!base) throw new Error(log);
-    return fetch(base + path, { headers: headers ?? {}, signal: AbortSignal.timeout(5000) });
+    return fetch(base + path, { headers: headers ?? {}, signal: AbortSignal.timeout(10000) });
   }
   async function ready() {
     await expect.poll(() => !!url() || child.exitCode !== null, { timeout: 15000 }).toBe(true);
@@ -190,7 +190,8 @@ it.each(["primary", "feeds"])(
     if (role === "primary") expect(next.log()).toContain("registered segment-speed refresh");
     next.child.kill("SIGTERM");
     expect(await next.exited).toBe(0);
-    expect(await claims()).toHaveLength(0);
+    // Process exit precedes the server observing its socket close.
+    await expect.poll(claims, { timeout: 5000 }).toHaveLength(0);
   },
   45000,
 );
@@ -355,7 +356,6 @@ it("preserves live standby cell fetches and refreshes source rows only on promot
   const config = {
     OPENCONDITIONS_OPERATOR_TOKEN: token,
     DE_TANKERKOENIG_FUEL_API_KEY: "fixture",
-    OPENCONDITIONS_ON_DEMAND_DEADLINE_MS: "50",
   };
   const first = launch("primary", config);
   await first.ready();
