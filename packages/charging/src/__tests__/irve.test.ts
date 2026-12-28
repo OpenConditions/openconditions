@@ -501,4 +501,43 @@ describe("irve", () => {
       FRBFCEVDIUF1: ["available", FETCHED],
     });
   });
+
+  test("IRVE: what each aggregator contributed is counted, where the rows name it", () => {
+    const { full, status } = fullAndStatus(
+      "irve",
+      catalogFeed(FEED_ID),
+      {
+        main: [fixture("irve-static.csv")],
+        status: [
+          Buffer.from(
+            [
+              DYNAMIC,
+              free("2026-10-05T12:00:00Z", "gireve"),
+              busy("2026-10-05T11:00:00Z", "qualicharge"),
+              // Neither an unknown status nor an undated one contradicts another.
+              lost("2026-10-05T12:30:00Z", "eco-movement"),
+              busy("", "eco-movement"),
+              "FRXXXE1,en_service,libre,2026-10-05T13:00:00Z,,,,,gireve",
+              "",
+            ].join("\n"),
+          ),
+        ],
+      },
+      parseContext(FETCHED),
+    );
+    expect(full.aggregators).toEqual({
+      gireve: { records: 2, unplaced: 1, contradicted: 1, newestAt: "2026-10-05T13:00:00Z" },
+      qualicharge: { records: 1, unplaced: 0, contradicted: 1, newestAt: "2026-10-05T11:00:00Z" },
+      "eco-movement": {
+        records: 2,
+        unplaced: 0,
+        contradicted: 0,
+        newestAt: "2026-10-05T12:30:00Z",
+      },
+    });
+    expect(status.aggregators).toEqual(full.aggregators);
+    expect(
+      parse({ main: [fixture("irve-static.csv")], status: [fixture("irve-dynamic.csv")] }),
+    ).not.toHaveProperty("aggregators");
+  });
 });

@@ -1,4 +1,5 @@
 import {
+  type AggregatorReport,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -460,11 +461,14 @@ interface PointReport {
  */
 function settled(stated: readonly { status: EvseStatus; changedAt: string }[]): EvseStatus {
   const newest = stated[0]?.changedAt;
-  const known = stated.filter((s) => s.status !== "unknown");
-  const first = known[0];
-  if (first === undefined || first.changedAt !== newest) return "unknown";
-  return known.every((s) => s.status === first.status) ? first.status : "unknown";
+  const first = stated.find((s) => s.status !== "unknown");
+  if (first === undefined || first.changedAt !== newest || contradicted(stated)) return "unknown";
+  return first.status;
 }
+
+/** Whether the reports state more than one known status. */
+const contradicted = (stated: readonly { status: EvseStatus }[]): boolean =>
+  new Set(stated.flatMap((s) => (s.status === "unknown" ? [] : [s.status]))).size > 1;
 
 /** Who gathers and publishes the tariffs of the `tariffs` role. */
 const TARIFF_UPSTREAM: Upstream = [{ publisher: "QualiCharge", license: "etalab-2.0" }];
@@ -569,7 +573,9 @@ export function parseIrve(
   }
   out.statusIndex = pdcs;
   colocateSites(out);
-  out.observations = parseIrveStatus(feed, payloads, ctx, pdcs).observations;
+  const { observations, aggregators } = parseIrveStatus(feed, payloads, ctx, pdcs);
+  out.observations = observations;
+  if (aggregators !== undefined) out.aggregators = aggregators;
   return out;
 }
 
@@ -590,6 +596,9 @@ const CLOCK_SKEW_MS = 5 * 60_000;
  * without an offset is Paris time, as the one aggregator that writes it so
  * (`gireve`) means it; were it UTC, the status would only read as older than
  * it is. A row of a PDC the index does not hold is rejected.
+ *
+ * Where the rows name their aggregator, what each one contributed is reported
+ * beside the readings.
  */
 export function parseIrveStatus(
   feed: ChargingCatalogFeed,
@@ -600,20 +609,37 @@ export function parseIrveStatus(
   const reader = statusReader(feed, ctx);
   const latest = Date.parse(ctx.fetchedAt) + CLOCK_SKEW_MS;
   const reports = new Map<string, PointReport[]>();
+  const aggregators = new Map<string, AggregatorReport>();
+  const aggregatorOf = (origin: string): AggregatorReport | undefined => {
+    if (origin === "") return undefined;
+    const known = aggregators.get(origin) ?? { records: 0, unplaced: 0, contradicted: 0 };
+    aggregators.set(origin, known);
+    return known;
+  };
   for (const body of payloads["status"] ?? []) {
     readDelimited(body, { delimiter: ",", columns: STATUS_COLUMNS }, (row) => {
       const id = text(row["id_pdc_itinerance"]);
       const changedAt = instantIn(ZONE, row["horodatage"]);
+      const origin = row["origin"] ?? "";
+      const aggregator = aggregatorOf(origin);
+      if (aggregator !== undefined) aggregator.records++;
       if (id === undefined || changedAt === undefined || Date.parse(changedAt) > latest) {
         recordSkipped(feed.id, "malformed");
         return;
       }
+      if (
+        aggregator !== undefined &&
+        !(Date.parse(aggregator.newestAt ?? "") >= Date.parse(changedAt))
+      ) {
+        aggregator.newestAt = changedAt;
+      }
       if (!index.has(id)) {
+        if (aggregator !== undefined) aggregator.unplaced++;
         reader.reject();
         return;
       }
       if (!statusIsLive(changedAt, ctx.fetchedAt)) return;
-      const report = { origin: row["origin"] ?? "", changedAt, row };
+      const report = { origin, changedAt, row };
       const age = (r: PointReport) => Date.parse(changedAt) - Date.parse(r.changedAt);
       const held = reports.get(id) ?? [];
       const own = held.filter((r) => r.origin === report.origin);
@@ -625,7 +651,15 @@ export function parseIrveStatus(
   for (const [id, held] of reports) {
     held.sort((a, b) => Date.parse(b.changedAt) - Date.parse(a.changedAt));
     const changedAt = held[0]?.changedAt;
-    const point = settled(held.map((r) => ({ ...r, status: statusOf(feed.id, r.row) })));
+    const states = held.map((r) => ({ ...r, status: statusOf(feed.id, r.row) }));
+    const point = settled(states);
+    if (contradicted(states)) {
+      const origins = new Set(states.flatMap((s) => (s.status === "unknown" ? [] : [s.origin])));
+      for (const origin of origins) {
+        const aggregator = aggregatorOf(origin);
+        if (aggregator !== undefined) aggregator.contradicted++;
+      }
+    }
     const plugs = new Map<string, EvseStatus>();
     for (const plug of PLUG_STATES) {
       const stated = held.flatMap((r) => {
@@ -639,5 +673,8 @@ export function parseIrveStatus(
       if (status !== undefined) reader.read(subject, status, changedAt);
     }
   }
-  return reader.output();
+  return {
+    ...reader.output(),
+    ...(aggregators.size === 0 ? {} : { aggregators: Object.fromEntries(aggregators) }),
+  };
 }

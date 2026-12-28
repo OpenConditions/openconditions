@@ -26,6 +26,7 @@
         "scripts/gen-meteoalarm-aliases.ts",
         "scripts/gen-tmc-table.ts",
         "scripts/gen-vild-table.ts",
+        "scripts/qualify-irve.ts",
         "scripts/smoke-road-restrictions.ts",
         "scripts/validate-tmc-table.ts"
       ],
