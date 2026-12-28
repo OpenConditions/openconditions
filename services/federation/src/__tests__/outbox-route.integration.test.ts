@@ -656,4 +656,30 @@ describe("GET /peer/outbox — rate limits", () => {
     expect(await readers(undefined)).toEqual([200, 200, 429]);
     expect(await readers("10.0.0.2")).toEqual([200, 200, 429]);
   }, 30_000);
+
+  it("resolves the client through two named proxies, and stops at the first address not named", async () => {
+    const env = {
+      ...ENABLED_ENV,
+      OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES: "10.0.0.2, 198.51.100.0/24",
+    };
+    const app = await build({ sql, env, logger: false, now: () => NOW, rateLimiter: tight() });
+    const read = async (chain: string, peer = "10.0.0.2") =>
+      (await anonymous(app, peer, { "x-forwarded-for": chain })).statusCode;
+    try {
+      // The client varies the entry it sends itself, and still has one budget.
+      expect(await read("192.0.2.91, 203.0.113.1, 198.51.100.7")).toBe(200);
+      expect(await read("192.0.2.92, 203.0.113.1, 198.51.100.8")).toBe(200);
+      expect(await read("192.0.2.93, 203.0.113.1, 198.51.100.7")).toBe(429);
+      expect(await read("203.0.113.2, 198.51.100.7")).toBe(200);
+      expect(await read("203.0.113.5, unknown, 198.51.100.7")).toBe(200);
+      expect(await read("192.0.2.1:50001, 198.51.100.8")).toBe(200);
+      expect(await read("192.0.2.1:50002, 198.51.100.7")).toBe(429);
+      // A connection that skips the proxies is its own address, whatever it claims.
+      expect(await read("203.0.113.3", "192.0.2.50")).toBe(200);
+      expect(await read("203.0.113.4", "192.0.2.50")).toBe(200);
+      expect(await read("203.0.113.5", "192.0.2.50")).toBe(429);
+    } finally {
+      await app.close();
+    }
+  }, 30_000);
 });

@@ -5,8 +5,9 @@
  * instance's CONFIGURED baseUrl (not the request Host), so a peer signs the
  * logical actor URL and the check is independent of proxies/loopback sockets.
  */
-import { type BlockList, isIP, isIPv4 } from "node:net";
+import type { BlockList } from "node:net";
 import type { TLSSocket } from "node:tls";
+import { isTrustedProxy } from "@openconditions/core/server";
 import {
   authenticatePeerRequest,
   checkMtls,
@@ -77,13 +78,6 @@ function socketMtlsContext(req: FastifyRequest): MtlsContext | undefined {
     authorized: socket.authorized === true,
     ...(fingerprint ? { fingerprint } : {}),
   };
-}
-
-/** Whether `address` (an IPv4-mapped IPv6 address counting as its IPv4 address) is one of `proxies`. */
-export function isTrustedProxy(proxies: BlockList, address: string | undefined): boolean {
-  const plain = (address ?? "").replace(/^::ffff:(?=\d+\.)/i, "");
-  if (plain === "" || isIP(plain) === 0) return false;
-  return proxies.check(plain, isIPv4(plain) ? "ipv4" : "ipv6");
 }
 
 /**

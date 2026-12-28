@@ -73,7 +73,9 @@ If you self-host the OpenConditions ingest service, a few recommendations:
   `STREAM_MAX_CONNECTIONS` (default 100); tune them for your traffic. `TRUST_PROXY_CIDRS`
   controls which immediate reverse-proxy address ranges may supply the client
   IP. The default accepts local and container networks and only one proxy hop;
-  use explicit CIDRs if your proxy is elsewhere.
+  use explicit CIDRs if your proxy is elsewhere. Behind a CDN or a second proxy, name
+  the outer proxies in `TRUST_PROXY_CHAIN_CIDRS`; see
+  [running behind reverse proxies](docs/reverse-proxies.md).
 - Terminate TLS at your reverse proxy.
 - Subscribe to the repository's "Releases only" notifications so security
   releases reach you.
