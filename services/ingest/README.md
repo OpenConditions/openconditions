@@ -253,7 +253,7 @@ the primary has. To undo:
 
    The command refuses to run in a feeds process and skips feeds that another live process still polls.
 
-Outside OpenMapX, run a second container of the image beside the first, with
+Outside OpenMapX, use the `heavy` profile of the [Compose deployment](../../deploy/compose/README.md#optional-services), or run a second container of the image beside the first, with
 its own volume:
 
 ```yaml

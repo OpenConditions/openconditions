@@ -6,9 +6,9 @@
       // `integrations/` is a standalone pnpm workspace with its own lockfile
       // and pinned OpenMapX SDK tarballs checked by its own CI job.
       "ignore": ["integrations/**"],
-      // `scripts/*.d.mts` are declaration sidecars for sibling `.mjs` scripts
+      // `scripts/**/*.d.mts` are declaration sidecars for sibling `.mjs` scripts
       // used by `tsc -p scripts/tsconfig.json`.
-      "ignoreFiles": ["scripts/*.d.mts"],
+      "ignoreFiles": ["scripts/*.d.mts", "scripts/lib/*.d.mts"],
       "entry": [
         // Release and qualification scripts invoked from Python release tooling and tests.
         "scripts/check-release-inputs.mjs",

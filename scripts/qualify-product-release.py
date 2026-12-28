@@ -329,15 +329,6 @@ def qualify(
     )
     require(stable_a == native["producer"], "A authority changed")
     policy(repo, tool_source, image_source)
-    paths = [
-        "extension.json",
-        *[
-            f"services/{name}/service.json"
-            for name in ["ingest", "ingest-heavy", "contributions-api", "federation"]
-        ],
-        f"docs/release-notes/{version}.json",
-        f"docs/release-notes/{version}.md",
-    ]
     receipt = {
         "schemaVersion": 1,
         "kind": "OpenConditions product qualification only",
@@ -349,7 +340,7 @@ def qualify(
         "manifestEvidence": b,
         "manifestSha256": {
             path: N.Q.sha(git(repo, "show", f"{manifest_source}:{path}"))
-            for path in paths
+            for path in metadata_paths(version)
         },
         "contextProof": proof["contexts"],
         "historySha256": N.Q.sha(N.canonical(versions)),
@@ -359,6 +350,20 @@ def qualify(
 
     validate_receipt(receipt)
     return receipt
+
+
+def metadata_paths(version):
+    return [
+        "extension.json",
+        "deploy/compose/compose.yaml",
+        "deploy/compose/compose.bundled.yaml",
+        *[
+            f"services/{name}/service.json"
+            for name in ["ingest", "ingest-heavy", "contributions-api", "federation"]
+        ],
+        f"docs/release-notes/{version}.json",
+        f"docs/release-notes/{version}.md",
+    ]
 
 
 def validate_receipt(value):
@@ -372,6 +377,13 @@ def validate_receipt(value):
             ).split()
         ),
         "unknown/missing receipt fields",
+    )
+    hashes = value["manifestSha256"]
+    require(
+        isinstance(hashes, dict)
+        and set(hashes) == set(metadata_paths(value["version"]))
+        and all(isinstance(d, str) and re.fullmatch(r"[a-f0-9]{64}", d) for d in hashes.values()),
+        "invalid or missing manifest hashes",
     )
     require(
         value["schemaVersion"] == 1

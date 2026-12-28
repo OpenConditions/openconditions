@@ -75,7 +75,7 @@ def pr_body(version, source, identity):
     return (
         f"Prepare product {version} from image source `{source}`.\n\n"
         f"Identity: `release-preparation:{identity}`\n\n"
-        "Review the seven metadata/notes files and their original A image evidence. "
+        "Review the nine metadata/notes files and their original A image evidence. "
         "No runtime, configuration, dependency or service-membership change is proposed. "
         "This is not release/readiness approval.\n\n"
         "GitHub may not start required checks for a GITHUB_TOKEN-created PR. "
@@ -142,23 +142,10 @@ def create(
             versions = [m[1] for m in candidates if m]
             N.require(len(versions) == 1, "Unexpected candidate path")
             version = versions[0]
-            paths = [
-                "extension.json",
-                *[
-                    f"services/{s}/service.json"
-                    for s in [
-                        "ingest",
-                        "ingest-heavy",
-                        "contributions-api",
-                        "federation",
-                    ]
-                ],
-                f"docs/release-notes/{version}.json",
-                f"docs/release-notes/{version}.md",
-            ]
+            paths = P.metadata_paths(version)
             N.require(
                 set(names) == {receipt_name, *["product-review/" + p for p in paths]}
-                and len(names) == 8,
+                and len(names) == len(paths) + 1,
                 "Missing/duplicate/unexpected prepared paths",
             )
             # Fixed members read into memory; never extract archive-controlled paths.

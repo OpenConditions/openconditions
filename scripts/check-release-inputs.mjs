@@ -7,6 +7,12 @@ import { isDeepStrictEqual } from "node:util";
 import { parseDocument } from "yaml";
 import { compareDockerContexts, images } from "./check-docker-contexts.mjs";
 import {
+  BUNDLED_FILE,
+  COMPOSE_FILE,
+  COMPOSE_SERVICES,
+  renderComposeFiles,
+} from "./lib/compose-file.mjs";
+import {
   INTEGRATION_IDS,
   integrationArtifactUrl,
   releaseDownloadBase,
@@ -14,7 +20,7 @@ import {
 
 // Reuse the installed, lock-pinned Changesets SemVer implementation, not a second engine.
 const semver = createRequire(import.meta.resolve("@changesets/cli/package.json"))("semver");
-const services = ["ingest", "ingest-heavy", "contributions-api", "federation"];
+const services = COMPOSE_SERVICES;
 const fail = (message) => {
   throw new Error(message);
 };
@@ -102,6 +108,8 @@ export function checkReleaseMetadata({
   const allowed = new Set([
     "extension.json",
     ...services.map((x) => `services/${x}/service.json`),
+    COMPOSE_FILE,
+    BUNDLED_FILE,
     candidatePath,
     `${note}.md`,
   ]);
@@ -217,6 +225,22 @@ export function checkReleaseMetadata({
       without(next, ["/version", "/container/tag", "/container/digest"]),
       "frozen service field changed",
     );
+  }
+  // Check the bytes exercised by image-source CI as well as the new pins.
+  // git() trims output, which would mask changes at the end of the file.
+  for (const sha of [imageSource, releaseSource]) {
+    const manifests = Object.fromEntries(
+      services.map((name) => [name, read(repo, sha, `services/${name}/service.json`)]),
+    );
+    const release =
+      sha === releaseSource ? c : read(repo, sha, `docs/release-notes/${old.version}.json`);
+    for (const [path, expected] of Object.entries(renderComposeFiles(manifests, release))) {
+      const actual = execFileSync("git", ["--no-replace-objects", "show", `${sha}:${path}`], {
+        cwd: repo,
+      });
+      if (!actual.equals(Buffer.from(expected)))
+        fail(`Compose file differs from its inputs: ${path}`);
+    }
   }
   return c;
 }

@@ -116,6 +116,8 @@ Instances federate their records with each other: the [federation onboarding gui
 
 ## Quick start
 
+The [standalone Docker Compose deployment](deploy/compose/README.md) needs a release that includes database preparation. The 0.12.0 image lacks that command. To run from source, follow the steps below.
+
 Requires Node 24+ and pnpm 11+ (and a reachable PostGIS).
 
 ```bash
