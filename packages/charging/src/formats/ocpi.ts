@@ -796,11 +796,11 @@ function statusesOf(feedId: string, bodies: readonly Buffer[]): Map<string, Evse
  * reads them, without which nothing says what a connector named.
  */
 export const tariffsLeftOut = (
-  feed: Pick<ChargingCatalogFeed, "endpoints">,
+  feed: Partial<Pick<ChargingCatalogFeed, "endpoints">>,
   payloads: FeedPayloads,
 ): boolean =>
   (payloads["tariffs"] ?? []).length === 0 &&
-  feed.endpoints["tariffs"] !== undefined &&
+  feed.endpoints?.["tariffs"] !== undefined &&
   (feed.endpoints["associations"] === undefined || (payloads["associations"] ?? []).length > 0);
 
 /** The tariff ids of each EVSE across the pages of the associations endpoint. */
