@@ -36,7 +36,7 @@ import {
   type OwnershipConflict,
   setAsideOwnershipConflicts,
 } from "./geofa-ownership.js";
-import { keepStoredOffers } from "./kept-offers.js";
+import { dropUnheldRefs, keepStoredOffers } from "./kept-offers.js";
 import { checkNswRfsOrdering } from "./nsw-rfs-ordering.js";
 import { checkSmnWindow, type SmnWindow, storeSmnMessages } from "./smn-messages.js";
 import { type SourcePollOutcome, upsertSourceStatus } from "./source-status.js";
@@ -577,7 +577,12 @@ export async function publishFeatures(
   input: PublicationInput & {
     output: Pick<
       ParseOutput,
-      "features" | "observations" | "offers" | "publication" | "featuresComplete"
+      | "features"
+      | "observations"
+      | "offers"
+      | "offersNamedOnly"
+      | "publication"
+      | "featuresComplete"
     >;
     /** Current DWD metadata, checked against retained readings under the publication lock. */
     dwdStationPayloads?: FeedPayloads;
@@ -658,10 +663,12 @@ export async function publishFeatures(
           src.id,
           context.instanceId,
           input.now,
-          { features, offers: output.offers },
+          { features, offers: output.offers, offersNamedOnly: output.offersNamedOnly },
           featuresComplete,
         )
       : undefined;
+    if (output.offersNamedOnly && kept === undefined)
+      features = dropUnheldRefs(features, output.offers);
     const summary = await writeSnapshotIn(
       tx,
       src.id,

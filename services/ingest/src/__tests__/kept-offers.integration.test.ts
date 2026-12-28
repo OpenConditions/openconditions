@@ -38,6 +38,9 @@ const PRICES = [
   tariff("ending", "FR073ERJ5G5279", "2026-12-29 00:00:00+00:00"),
 ].join("\n");
 
+/** NDW's OCPI feed, whose locations name each connector's tariffs. */
+const ocpi: CatalogFeed = { ...repoFeed("nl-ndw-charging"), disabled: undefined };
+
 let db: TestDatabase;
 beforeAll(async () => {
   db = await createTestDatabase();
@@ -46,22 +49,22 @@ afterAll(() => db?.close());
 beforeEach(async () => {
   await db.sql`TRUNCATE conditions.feature, conditions.offer, conditions.source CASCADE`;
   await db.sql`TRUNCATE conditions.feature_revision, conditions.offer_revision`;
-  await syncSources(db.sql, [feed]);
+  await syncSources(db.sql, [feed, ocpi]);
 });
 
 /** One poll of a process just started, unless `roles` carries a running one's payloads. */
 function poll(
   at: string,
   tariffs: string | undefined,
-  { main = STATIC, roles = createRoleState() } = {},
+  { main = STATIC, roles = createRoleState(), src = feed } = {},
 ) {
-  return runSource(feed, {
+  return runSource(src, {
     sql: db.sql,
     roles,
     now: () => at,
     lookup: async () => [{ address: "93.184.216.34", family: 4 }],
     fetch: (async (input: RequestInfo | URL) => {
-      if (String(input) === feed.endpoints["main"]!.url) return new Response(main);
+      if (String(input) === src.endpoints["main"]!.url) return new Response(main);
       return tariffs === undefined
         ? new Response("unavailable", { status: 500 })
         : new Response(tariffs);
@@ -167,4 +170,121 @@ test("a first poll without the tariffs publishes the sites, and the prices follo
   await poll("2026-12-28T10:10:00Z", PRICES, { roles });
   expect(await offers()).toHaveLength(2);
   expect(await dangling()).toEqual([]);
+});
+
+/** The French base without the rows of `pdc`. */
+const without = (pdc: string) =>
+  STATIC.split("\n")
+    .filter((line) => !line.includes(pdc))
+    .join("\n");
+
+test("the price of a charge point its site lost during the outage is withdrawn, the site staying", async () => {
+  await poll("2026-12-28T10:00:00Z", PRICES);
+  await poll("2026-12-28T11:00:00Z", undefined, { main: without("FRBFCEVDIUF1") });
+  const [site] = await db.sql`
+    SELECT id FROM conditions.feature WHERE id LIKE ${`%:${SEMUR}`} AND tombstoned_at IS NULL`;
+  expect(site).toBeDefined();
+  expect(await offers()).toEqual([[LYON, 1, ENDS]]);
+  expect(await dangling()).toEqual([]);
+});
+
+test("a price another charge point of the site still names stays", async () => {
+  // One row names both points, as the export does.
+  const both = tariff("open", "FRBFCEVDIUF1").replace(
+    '[""FRBFCEVDIUF1""]',
+    '[""FRBFCEVDIUF1"",""FRBFCEVDIUF2""]',
+  );
+  await poll("2026-12-28T10:00:00Z", [HEADER, both].join("\n"));
+  await poll("2026-12-28T11:00:00Z", undefined, { main: without("FRBFCEVDIUF1") });
+  expect(await offers()).toEqual([[SEMUR, 1, null]]);
+  expect(await dangling()).toEqual([]);
+});
+
+/** One OCPI location with a connector per entry, each naming those tariffs. */
+const locations = (connectors: Record<string, string[] | undefined>) =>
+  JSON.stringify([
+    {
+      country_code: "NL",
+      party_id: "ABC",
+      id: "L1",
+      publish: true,
+      address: "Dam 1",
+      city: "Amsterdam",
+      country: "NLD",
+      coordinates: { latitude: "52.373", longitude: "4.893" },
+      time_zone: "Europe/Amsterdam",
+      last_updated: "2026-12-01T00:00:00Z",
+      evses: Object.entries(connectors).map(([uid, tariffIds]) => ({
+        uid,
+        status: "AVAILABLE",
+        last_updated: "2026-12-28T09:00:00Z",
+        connectors: [
+          {
+            id: "1",
+            standard: "IEC_62196_T2",
+            format: "SOCKET",
+            power_type: "AC_3_PHASE",
+            max_voltage: 230,
+            max_amperage: 16,
+            ...(tariffIds === undefined ? {} : { tariff_ids: tariffIds }),
+            last_updated: "2026-12-01T00:00:00Z",
+          },
+        ],
+      })),
+    },
+  ]);
+const ocpiTariffs = (...ids: string[]) =>
+  JSON.stringify(
+    ids.map((id) => ({
+      country_code: "NL",
+      party_id: "ABC",
+      id,
+      currency: "EUR",
+      elements: [{ price_components: [{ type: "ENERGY", price: 0.4, vat: 21, step_size: 1 }] }],
+      last_updated: "2026-12-01T00:00:00Z",
+    })),
+  );
+
+/** The tariff ids each charge point's connector names in the stored site. */
+const namedBy = async () =>
+  Object.fromEntries(
+    (
+      await db.sql<{ evse: string; refs: string[] | null }[]>`
+        SELECT c->>'parentKey' AS evse, c->'details'->'tariffRefs' AS refs
+          FROM conditions.feature f, jsonb_array_elements(f.record->'components') c
+         WHERE f.source_id = ${ocpi.id} AND f.tombstoned_at IS NULL AND c->>'kind' = 'connector'`
+    ).map(({ evse, refs }) => [evse, (refs ?? []).map((ref) => ref.split(":").at(-1))]),
+  );
+
+test("a connector that names another tariff goes unpriced until it is read; an unchanged one keeps its price", async () => {
+  const src = ocpi;
+  const tariffs = ocpiTariffs("old", "moved", "same");
+  const before = { a: ["old"], b: ["same"], c: ["same"], d: ["moved"] };
+  await poll("2026-12-28T10:00:00Z", tariffs, { src, main: locations(before) });
+  expect(await namedBy()).toEqual(before);
+  const written = await revisions();
+
+  // Nothing changed but the outage.
+  await poll("2026-12-28T10:30:00Z", undefined, { src, main: locations(before) });
+  expect(await namedBy()).toEqual(before);
+  expect(await revisions()).toBe(written);
+
+  // `a` moves to a tariff not read yet, `c` to one that stands, `d` to none.
+  const after = { a: ["new-rate"], b: ["same"], c: ["moved"], d: undefined };
+  await poll("2026-12-28T11:00:00Z", undefined, { src, main: locations(after) });
+  expect(await namedBy()).toEqual({ a: [], b: ["same"], c: ["moved"], d: [] });
+  expect(await offers()).toHaveLength(2);
+  expect(await dangling()).toEqual([]);
+
+  await poll("2026-12-28T12:00:00Z", ocpiTariffs("new-rate", "moved", "same"), {
+    src,
+    main: locations(after),
+  });
+  expect(await namedBy()).toEqual({ a: ["new-rate"], b: ["same"], c: ["moved"], d: [] });
+  expect(await dangling()).toEqual([]);
+});
+
+test("a first poll without the tariffs stores no reference to one it has not read", async () => {
+  await poll("2026-12-28T10:00:00Z", undefined, { src: ocpi, main: locations({ a: ["old"] }) });
+  expect(await namedBy()).toEqual({ a: [] });
 });
