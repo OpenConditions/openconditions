@@ -12,8 +12,11 @@
       // large pages. Without `srsName` the coordinates come in Lambert 2008.
       // A row's id is the charge point's EVSE id, missing on a few, and names
       // no location (until December 2026 it was `<location>__<charge point>`):
-      // one operator's rows at one position form one site. The few rows
-      // without an operator are left out.
+      // one operator's rows at one position form one site. The EVSE id cannot
+      // name the site: about a hundred rows have none, and a few ids stand at
+      // two places. A corrected position or a renamed operator gives a site a
+      // new id; its charge points keep theirs. The few rows without an
+      // operator are left out.
       "endpoints": {
         "main": {
           "url": "https://geoserver.gis.cloud.mow.vlaanderen.be/geoserver/beleid/wfs?service=WFS&version=2.0.0&request=GetFeature&typeName=laadpunten_public&outputFormat=application/json&srsName=EPSG:4326&count=20000",

@@ -122,6 +122,22 @@ describe("geojson", () => {
     expect(evses(site(out, "51.299029,4.778831,Alfen")).map((e) => e.key)).toEqual(["row-1"]);
   });
 
+  test("Flanders: one EVSE id published at two places stays two sites", () => {
+    const doc = JSON.parse(fixture("be-vlg-mow.json").toString("utf8")) as {
+      features: { properties: Record<string, unknown> }[];
+    };
+    const id = doc.features[0]!.properties["uniek_identificatienummer"];
+    doc.features[2]!.properties["uniek_identificatienummer"] = id;
+    const out = parseLayout(
+      flandersFeed(),
+      { main: [Buffer.from(JSON.stringify(doc))] },
+      parseContext(FETCHED),
+    );
+    expect(out.features).toHaveLength(5);
+    expect(evses(site(out, HEIST)).map((e) => e.key)).toContain(id);
+    expect(evses(site(out, "50.913749,4.398263,50five")).map((e) => e.key)).toEqual([id]);
+  });
+
   test("Flanders: a second plug after a semicolon does not hide the first", () => {
     const doc = JSON.parse(fixture("be-vlg-mow.json").toString("utf8")) as {
       features: { properties: Record<string, unknown> }[];

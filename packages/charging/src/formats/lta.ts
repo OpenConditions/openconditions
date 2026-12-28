@@ -11,6 +11,7 @@ import {
   type ConnectorInput,
   type EvseInput,
   type EvseStatus,
+  evseKey,
   evseStatusDraft,
   instantIn,
   parsePowerKw,
@@ -234,6 +235,7 @@ export function parseLta(
     const tariffs = new Map<string, OcpiTariff>();
     const evses: EvseInput[] = [];
     const states: { key: string; status: EvseStatus }[] = [];
+    const seen = new Set<string>();
     const connectorOf = (plug: Raw): Omit<ConnectorInput, "id"> => {
       const tariff = tariffOf(plug);
       if (tariff !== undefined) tariffs.set(tariff.id, tariff);
@@ -256,6 +258,10 @@ export function parseLta(
       );
       const position = text(charger["position"]);
       for (const { key, row, plugs } of pointsOf(charger, `${stationId}-${c + 1}`)) {
+        // A point listed again, under another charger or in another part of
+        // the location, is the first one: its site and its status say one thing.
+        if (seen.has(evseKey(key))) continue;
+        seen.add(evseKey(key));
         evses.push({
           key,
           ...(position === undefined ? {} : { physicalReference: position }),

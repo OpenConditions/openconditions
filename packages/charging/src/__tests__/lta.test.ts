@@ -219,6 +219,19 @@ describe("lta", () => {
       ).toEqual(["R123456A-001", "R654321B-001", "R654321B-002"]);
     });
 
+    test("LTA: a charge point listed in both parts of a location is read once", () => {
+      const doc = live();
+      const [first] = doc.evLocationsData;
+      const again = structuredClone(first!) as {
+        chargingPoints: { plugTypes: { evIds: { status: string }[] }[] }[];
+      };
+      again.chargingPoints[0]!.plugTypes[0]!.evIds[0]!.status = "0";
+      doc.evLocationsData = [first!, again];
+      const out = read(doc);
+      expect(out.features).toHaveLength(1);
+      expect(states(out)).toEqual([["R123456A-001", "available", UPDATED]]);
+    });
+
     test("LTA: a location with neither an id nor a postal code is malformed", () => {
       const doc = live();
       doc.evLocationsData[0]!["postalCode"] = "";
