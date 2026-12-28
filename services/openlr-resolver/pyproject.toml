@@ -15,7 +15,7 @@ dependencies = [
     "openlr-dereferencer==1.2.0",
     "shapely==2.2.0",
     "geographiclib==2.1",
-    "psycopg[binary]==3.3.10",
+    "psycopg[binary]==3.3.11",
     "psycopg-pool==3.3.4",
     "osmium==4.4.0",
 ]
@@ -27,8 +27,8 @@ build = [
 ]
 dev = [
     "pytest==9.2.0",
-    "httpx2==2.18.1",
-    "testcontainers==4.15.0",
+    "httpx2==2.18.2",
+    "testcontainers==4.16.0",
     "ruff==0.17.8",
     "mypy==2.5.0",
     "pip-audit==2.10.1",
