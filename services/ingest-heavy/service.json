@@ -16,6 +16,7 @@
       "PORT": "4100",
       "HOST": "0.0.0.0",
       "OPENCONDITIONS_INGEST_ROLE": "feeds",
+      "OPENCONDITIONS_INGEST_HANDOVER_MS": "0",
       "OPENCONDITIONS_RAW_DIR": "/data/raw",
       "OPENCONDITIONS_STATE_DIR": "/data"
     },
@@ -196,6 +197,26 @@
         "description": "Server-sent-event streams the service holds open at once.",
         "default": "100",
         "x-openmapx-secret": false
+      },
+      "OPENCONDITIONS_METRICS_PORT": {
+        "type": "string",
+        "title": "Metrics port",
+        "description": "Port that serves Prometheus metrics of the feeds this process polls at /metrics. Must differ from the API's port. Empty: metrics are off.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
+      "OPENCONDITIONS_METRICS_HOST": {
+        "type": "string",
+        "title": "Metrics address",
+        "description": "Address the metrics port listens on. Any but a loopback address needs the metrics token, or the service fails boot. Empty: 127.0.0.1, which only the container itself reaches; set 0.0.0.0 for a Prometheus in another container.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
+      "OPENCONDITIONS_METRICS_TOKEN": {
+        "type": "string",
+        "title": "Metrics token",
+        "description": "Bearer token Prometheus presents to read /metrics, and nothing else; at least 32 characters, or the service fails boot. Required unless the metrics listen on a loopback address.",
+        "x-openmapx-secret": true
       },
       "TRUST_PROXY_CIDRS": {
         "type": "string",

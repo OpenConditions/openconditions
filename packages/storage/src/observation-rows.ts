@@ -18,6 +18,11 @@ export interface ObservationCounts {
   /** Readings written to the history partitions. */
   history: number;
   /**
+   * Readings the write stored, each once: those that moved a series' latest
+   * row and those written to the history alone.
+   */
+  kept: number;
+  /**
    * Readings their series already holds: identical, or for a polled feed's
    * change-only series a restated result or a state older than the one in effect.
    */
@@ -247,6 +252,12 @@ export const withoutValidity = ({ validUntil: _validUntil, ...rest }: Rec): Rec 
 export const instantKey = (t: unknown) => {
   const ms = Date.parse(t as string);
   return Number.isNaN(ms) ? t : ms;
+};
+
+/** Names a history row of a series, as built or as the database returns it. */
+export const historyRowKey = (seriesId: number, row: Rec) => {
+  const ms = (t: unknown) => (t instanceof Date ? t.getTime() : Date.parse(t as string));
+  return `${seriesId}/${ms(row["phenomenon_start"])}/${ms(row["issued_at"])}`;
 };
 
 /**

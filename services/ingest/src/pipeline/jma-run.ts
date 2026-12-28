@@ -135,7 +135,11 @@ export async function runJma(
     );
     attempt.closed = true;
     const c = summary.counts.situation;
-    return { count: c.created + c.restored + c.updated, durationMs: Date.now() - start };
+    return {
+      count: c.created + c.restored + c.updated,
+      durationMs: Date.now() - start,
+      outcome: "partial",
+    };
   } finally {
     await acquisition.close();
   }

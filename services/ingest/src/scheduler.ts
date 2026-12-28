@@ -15,6 +15,7 @@ import { Cron } from "croner";
 import type postgres from "postgres";
 import { fetch as undiciFetch } from "undici";
 import { feedErrorMessage } from "./feed-error.js";
+import type { FeedMetrics } from "./feed-metrics.js";
 import type { FeedStatusStore } from "./feed-status.js";
 import { createOAuthGrants } from "./oauth-grants.js";
 import { loadAcquisitionCache, saveAcquisitionCache } from "./pipeline/acquisition-cache.js";
@@ -55,6 +56,8 @@ export interface RunFeedOnceDeps {
   runSource?: typeof defaultRunSource;
   /** Where a poll asks for the binding queue to be drained. */
   bindingDrain?: Pick<BindingDrain, "request">;
+  /** Where the poll is measured. */
+  metrics?: FeedMetrics;
   now?: () => string;
 }
 
@@ -117,8 +120,10 @@ export async function runFeedOnce(
 ): Promise<void> {
   const run = o.runSource ?? defaultRunSource;
   const now = o.now ?? (() => new Date().toISOString());
+  const finishPoll = o.metrics?.startPoll(src);
   try {
     const result = await run(src, deps);
+    finishPoll?.(result);
     // No endpoint was due: the tick did no poll work, so there is nothing to
     // record; the shared binding queue is drained by the ticks that poll.
     if (result.notDue) return;
@@ -136,6 +141,7 @@ export async function runFeedOnce(
     o.bindingDrain?.request();
   } catch (err) {
     const message = feedErrorMessage(src, err, deps.env);
+    finishPoll?.({ error: message });
     coreLog.error(`[scheduler] ${src.id}: ${message}`);
     statusStore.recordError(src.id, now(), message);
   }
@@ -333,6 +339,25 @@ function pickCronExpression(env: NodeJS.ProcessEnv, key: string, fallback: strin
   return raw;
 }
 
+function primarySchedules() {
+  return {
+    archiveCron: pickCronExpression(process.env, "ARCHIVE_CRON", ARCHIVE_CRON),
+    segmentProfileCron: pickCronExpression(
+      process.env,
+      "SEGMENT_PROFILE_CRON",
+      SEGMENT_PROFILE_CRON,
+    ),
+    segmentCron: pickCronExpression(process.env, "SEGMENT_REBUILD_CRON", SEGMENT_CRON),
+  };
+}
+
+/** A standby must reject a bad schedule before the platform stops the primary. */
+export function validatePrimarySchedules(): void {
+  for (const expression of Object.values(primarySchedules())) {
+    if (expression) new Cron(expression).stop();
+  }
+}
+
 function schedulerJob(expression: string, name: string, run: () => Promise<void>): Cron {
   return new Cron(expression, { catch: true }, singleFlight(`[scheduler] ${name}`, run));
 }
@@ -349,6 +374,8 @@ export interface FeedJobContext {
   inFlight?: Pick<InFlight, "track">;
   /** Where each poll asks for the binding queue to be drained. */
   bindingDrain?: Pick<BindingDrain, "request">;
+  /** Where the feed's polls are measured. */
+  metrics?: FeedMetrics;
   /** Overridable poll runner for unit tests. */
   runSource?: typeof defaultRunSource;
 }
@@ -390,9 +417,10 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
       : undefined;
   let loaded = false;
   let running = false;
-  const job = new Cron(cronExpr, { catch: true }, async () => {
+  const run = async () => {
     if (running) {
       coreLog.debug(`[scheduler] ${feed.id}: skipping (previous run still active)`);
+      ctx.metrics?.skipOverlap(feed);
       void upsertSourceStatus(sql, feed.id, {
         freshnessWindowSec: feed.freshnessWindowSec,
         outcome: "skipped_overlap",
@@ -414,11 +442,11 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
         });
         loaded = true;
       }
-      const poll = runFeedOnce(feed, deps, statusStore, {
+      await runFeedOnce(feed, deps, statusStore, {
         ...(ctx.bindingDrain ? { bindingDrain: ctx.bindingDrain } : {}),
+        ...(ctx.metrics ? { metrics: ctx.metrics } : {}),
         ...(ctx.runSource ? { runSource: ctx.runSource } : {}),
       });
-      await (ctx.inFlight?.track(poll) ?? poll);
     } finally {
       if (cachePath && deps.roles && deps.fetchState) {
         await saveAcquisitionCache(cachePath, cacheConfig, deps.roles, deps.fetchState).catch(
@@ -427,7 +455,12 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
       }
       running = false;
     }
+  };
+  const job = new Cron(cronExpr, { catch: true }, () => {
+    const work = run();
+    return ctx.inFlight?.track(work) ?? work;
   });
+  ctx.metrics?.schedule(feed);
   coreLog.info(
     `[scheduler] registered ${feed.domain}/${feed.id} every ${feed.cadenceSec}s (${cronExpr})`,
   );
@@ -448,6 +481,8 @@ export interface SchedulerOptions {
   secretsKey: SecretsKey;
   /** Tracks the feed polls and the binding queue's drain, so shutdown waits for them. */
   inFlight?: Pick<InFlight, "track">;
+  /** Where the feed polls are measured; absent, they are not. */
+  metrics?: FeedMetrics;
   /** Overridable durable status reader for startup catch-up; defaults to `readSourceOperationalStatus(sql)`. */
   readStatus?: SourceStatusReader;
   /** Overridable poll runner for unit tests. */
@@ -519,6 +554,7 @@ export function startScheduler(
       },
       ...(inFlight ? { inFlight } : {}),
       ...(bindingDrain ? { bindingDrain } : {}),
+      ...(opts.metrics ? { metrics: opts.metrics } : {}),
       ...(opts.runSource ? { runSource: opts.runSource } : {}),
     });
     if (job) {
@@ -611,7 +647,7 @@ export function startScheduler(
   coreLog.info(`[scheduler] registered nightly baseline derivation (${BASELINE_CRON})`);
   jobs.push(baselineJob);
 
-  const archiveCron = pickCronExpression(process.env, "ARCHIVE_CRON", ARCHIVE_CRON);
+  const { archiveCron, segmentProfileCron, segmentCron } = primarySchedules();
   if (archiveCron) {
     const archiveJob = schedulerJob(archiveCron, "archive build", async () => {
       // buildDailyArchive is itself best-effort (swallows an unwritable dir);
@@ -624,11 +660,6 @@ export function startScheduler(
     coreLog.info("[scheduler] nightly static-archive build disabled (ARCHIVE_CRON=off)");
   }
 
-  const segmentProfileCron = pickCronExpression(
-    process.env,
-    "SEGMENT_PROFILE_CRON",
-    SEGMENT_PROFILE_CRON,
-  );
   if (segmentProfileCron) {
     const segmentProfileJob = schedulerJob(
       segmentProfileCron,
@@ -650,7 +681,6 @@ export function startScheduler(
     );
   }
 
-  const segmentCron = pickCronExpression(process.env, "SEGMENT_REBUILD_CRON", SEGMENT_CRON);
   if (segmentCron) {
     const segmentJob = schedulerJob(segmentCron, "segment rebuild", async () => {
       const counts = await runSegmentRebuild(maintenanceSql, {

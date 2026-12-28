@@ -123,6 +123,7 @@ export async function writeTransient(
     );
   }
   counts.latest += written.length;
+  counts.kept += written.length;
   counts.unchanged += seriesRows.length - written.length;
   // Only a reading that wrote its series is new: one its series already
   // held has its history row.

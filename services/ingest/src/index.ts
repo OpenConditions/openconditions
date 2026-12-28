@@ -4,6 +4,7 @@ import {
   resolveInstanceId,
   runMigrations,
   sealInstanceId,
+  verifyInstanceId,
 } from "@openconditions/core/server";
 import { resolveCrowdCredit } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
@@ -18,19 +19,35 @@ import { fetch as undiciFetch } from "undici";
 import { recordRouterOptions, registerApiRoutes } from "./api/routes.js";
 import { operatorTokenFromEnv, registerScope } from "./api/scope.js";
 import { claimIngestWork } from "./claims.js";
-import { apiSql, claimsSql, DATABASE_URL, maintenanceSql, sql } from "./db.js";
+import { DATABASE_URL, openIngestDatabase } from "./db.js";
 import { loadIngestCatalog } from "./domains.js";
 import { startFederationReconcile } from "./federation-reconcile.js";
+import { FeedMetrics } from "./feed-metrics.js";
 import { FeedStatusStore } from "./feed-status.js";
 import { startFusedRefresh } from "./fused-refresh.js";
+import {
+  beginHandover,
+  handoverTimeoutMs,
+  rollingSession,
+  verifyRollingSession,
+} from "./handover.js";
 import { ingestRoleFromEnv, planIngest } from "./ingest-role.js";
 import { startMemTelemetry } from "./mem.js";
+import {
+  createMetricsServer,
+  metricsListenerFromEnv,
+  startStatusRefresh,
+} from "./metrics-server.js";
+import { activeCellAttempts } from "./on-demand/fetch-cell.js";
 import { onDemandDeadlineMsFromEnv } from "./on-demand/read-through.js";
-import { closeAbandonedPollAttempts } from "./pipeline/source-status.js";
+import {
+  closeAbandonedPollAttempts,
+  readSourceOperationalStatus,
+} from "./pipeline/source-status.js";
 import { registerPublishRoutes } from "./publish-routes.js";
 import { RateLimiter, registerRateLimit } from "./rate-limit.js";
 import { maintainPartitionsAtBoot, startRecordJobs } from "./record-jobs.js";
-import { startScheduler } from "./scheduler.js";
+import { startScheduler, validatePrimarySchedules } from "./scheduler.js";
 import { checkIngestSecrets, readIngestSecretsKey } from "./secrets-boot.js";
 import { type BackgroundJob, InFlight, onceShutdown } from "./shutdown.js";
 import { catalogueSources } from "./sources.js";
@@ -47,8 +64,10 @@ const TRUST_PROXY_CIDRS = process.env["TRUST_PROXY_CIDRS"];
 
 async function boot() {
   const role = ingestRoleFromEnv();
+  const timeoutMs = handoverTimeoutMs();
   // A malformed operator token fails boot before anything else runs.
   const operatorToken = role === "primary" ? operatorTokenFromEnv() : undefined;
+  const metricsListener = metricsListenerFromEnv(PORT);
   // The OAuth2 grants' tokens are sealed with it: a missing or malformed key
   // fails boot, and so, after the migrations, does one that is not the key
   // the check row, the stored grants and the stored private keys were sealed
@@ -64,22 +83,41 @@ async function boot() {
   coreLog.info(
     `[ingest] instance id ${instanceId}, role ${role}, ${writeBatchSize} rows per write batch`,
   );
-  coreLog.info("[ingest] applying database migrations…");
-  await runMigrations(DATABASE_URL);
-  coreLog.info("[ingest] migrations applied");
-  await checkIngestSecrets(sql, secretsKey);
-  await sealInstanceId(sql, instanceId);
   const model = productionRegistry();
   const catalog = await loadIngestCatalog();
   const plan = planIngest(catalog);
-  await claimIngestWork(claimsSql, plan);
   const primary = plan.role === "primary";
-  if (primary) {
+  const session = timeoutMs ? rollingSession(plan) : undefined;
+  const { sql, apiSql, maintenanceSql, claimsSql } = openIngestDatabase(session);
+  const handover = session
+    ? await beginHandover(claimsSql, plan, catalog, timeoutMs, session)
+    : undefined;
+  if (!handover) {
+    // A conflicting process must fail before it changes the running service's schema.
+    await claimIngestWork(claimsSql, plan);
+    coreLog.info("[ingest] applying database migrations…");
+    await runMigrations(DATABASE_URL);
+    coreLog.info("[ingest] migrations applied");
+  }
+  if (session) await verifyRollingSession(sql, session);
+  let standby = handover?.standby ?? false;
+  await checkIngestSecrets(sql, secretsKey, standby ? "verify" : "seal");
+  if (standby) {
+    if ((await verifyInstanceId(sql, instanceId)) !== "match") {
+      throw new Error("no sealed instance id to verify for ingest handover");
+    }
+    if (primary) validatePrimarySchedules();
+  } else {
+    await sealInstanceId(sql, instanceId);
+  }
+  async function syncCatalogue() {
     // The catalogue is synced first: a source this release dropped, with its
     // format, is marked inactive before the check reads the loaded formats.
-    await syncSources(sql, catalogueSources(catalog));
+    if (primary) await syncSources(sql, catalogueSources(catalog));
+    await assertStoredCodesRegistered(sql, model);
   }
-  await assertStoredCodesRegistered(sql, model);
+  if (standby) await assertStoredCodesRegistered(sql, model);
+  else await syncCatalogue();
 
   // A feeds process serves its health only: the primary serves the API.
   const app = Fastify(
@@ -99,13 +137,14 @@ async function boot() {
   }
 
   app.get("/status", async (_req, reply) => {
-    return reply.send({ status: "ok", service: "openconditions-ingest" });
+    return reply.send({
+      status: "ok",
+      service: "openconditions-ingest",
+      ...(handover && { work: standby ? "standby" : "active" }),
+    });
   });
 
   const statusStore = new FeedStatusStore();
-  if (primary) await maintainPartitionsAtBoot(maintenanceSql, model, () => new Date());
-  const abandoned = await closeAbandonedPollAttempts(sql, plan.scope);
-  if (abandoned > 0) coreLog.warn(`[ingest] closed ${abandoned} poll attempt(s) left running`);
   // The on-demand cell fetches and feed polls shutdown waits for.
   const inFlight = new InFlight();
   if (primary && apiSql) {
@@ -125,52 +164,110 @@ async function boot() {
     });
   }
 
-  const stopScheduler = startScheduler(sql, maintenanceSql, statusStore, catalog, {
-    feeds: plan.feeds,
-    primary,
-    secretsKey,
-    inFlight,
-  });
-  const stopRecordJobs = startRecordJobs(sql, maintenanceSql, {
-    registry: model,
-    instanceId,
-    feeds: catalog.feeds,
-    primary,
-  });
-  const stopMemTelemetry = startMemTelemetry();
+  // A standby can serve scrapes but reports no feeds until it owns their polls.
+  const metrics = metricsListener && new FeedMetrics();
+  const metricsApp = metrics && createMetricsServer(metrics, metricsListener?.token);
+  const controller = new AbortController();
+  const { signal } = controller;
+  const stop = [() => controller.abort(), () => limiter.destroy(), startMemTelemetry()];
   const background: BackgroundJob[] = [inFlight];
-  if (primary) {
-    // The fusions a catalogue change (or an unfinished refresh) left outdated,
-    // in the background; until a feature's batch commits, the read-time check
-    // on `fused_sources` withholds a public fused reading a now-restricted source
-    // contributed to.
-    const fusedRefresh = startFusedRefresh((opts) =>
-      refreshOutdatedFusions(sql, {
-        registry: model,
-        instanceId,
-        now: () => new Date().toISOString(),
-        ...opts,
-      }),
-    );
-    // The outbox entries a catalogue flip of `restricted` (or an unfinished
-    // reconcile) left owed, in the background: deletes for a source turned
-    // restricted, creates for one turned public. Until then the outbox
-    // withholds a now-restricted source's earlier changes.
-    const federationReconcile = startFederationReconcile((opts) => reconcileFederation(sql, opts));
-    background.unshift(fusedRefresh, federationReconcile);
-  }
-  const close = onceShutdown({
-    stop: [stopScheduler, stopRecordJobs, stopMemTelemetry, () => limiter.destroy()],
-    background,
-    app,
-    // The claims end last, once nothing of this process polls.
-    databases: apiSql ? [sql, apiSql, maintenanceSql, claimsSql] : [sql, maintenanceSql, claimsSql],
-  });
-  process.on("SIGTERM", close);
-  process.on("SIGINT", close);
 
+  async function startWork() {
+    if (primary) await maintainPartitionsAtBoot(maintenanceSql, model, () => new Date());
+    const abandoned = await closeAbandonedPollAttempts(
+      sql,
+      plan.scope,
+      primary && standby ? activeCellAttempts : undefined,
+    );
+    if (abandoned > 0) coreLog.warn(`[ingest] closed ${abandoned} poll attempt(s) left running`);
+    if (signal.aborted) return;
+    const stopScheduler = startScheduler(sql, maintenanceSql, statusStore, catalog, {
+      feeds: plan.feeds,
+      primary,
+      secretsKey,
+      inFlight,
+      ...(metrics ? { metrics } : {}),
+    });
+    const stopRecordJobs = startRecordJobs(sql, maintenanceSql, {
+      registry: model,
+      instanceId,
+      feeds: catalog.feeds,
+      primary,
+    });
+    stop.push(stopScheduler, stopRecordJobs);
+    if (metrics) stop.push(startStatusRefresh(metrics, () => readSourceOperationalStatus(sql)));
+    if (primary) {
+      // The fusions a catalogue change (or an unfinished refresh) left outdated,
+      // in the background; until a feature's batch commits, the read-time check
+      // on `fused_sources` withholds a public fused reading a now-restricted source
+      // contributed to.
+      const fusedRefresh = startFusedRefresh((opts) =>
+        refreshOutdatedFusions(sql, {
+          registry: model,
+          instanceId,
+          now: () => new Date().toISOString(),
+          ...opts,
+        }),
+      );
+      // The outbox entries a catalogue flip of `restricted` (or an unfinished
+      // reconcile) left owed, in the background: deletes for a source turned
+      // restricted, creates for one turned public. Until then the outbox
+      // withholds a now-restricted source's earlier changes.
+      const federationReconcile = startFederationReconcile((opts) =>
+        reconcileFederation(sql, opts),
+      );
+      background.unshift(fusedRefresh, federationReconcile);
+    }
+  }
+
+  if (!standby) await startWork();
+  const close = onceShutdown({
+    stop,
+    background,
+    app: { close: () => Promise.all([app.close(), metricsApp?.close()]) },
+    databases: apiSql ? [sql, apiSql, maintenanceSql] : [sql, maintenanceSql],
+  });
+  // Keep the claims session until process exit. A fetch that outlives the
+  // drain budget must not resume after the replacement starts polling.
+  const stopProcess = async () => {
+    await close();
+    process.exit(0);
+  };
+  process.on("SIGTERM", stopProcess);
+  process.on("SIGINT", stopProcess);
+
+  if (metricsApp && metricsListener) {
+    const { host, port } = metricsListener;
+    await metricsApp.listen({ host, port });
+    if (signal.aborted) return;
+    coreLog.info(`[ingest] serving metrics on ${host}:${port}`);
+  }
   await app.listen({ port: PORT, host: HOST });
   coreLog.info(`[ingest] listening on ${HOST}:${PORT}`);
+  if (handover && !signal.aborted) {
+    // Drain promotion like a poll. A stop during the wait must never arm timers.
+    const promote = async () => {
+      if (standby) {
+        coreLog.info("[ingest] standby, waiting for the previous process to stop");
+        await handover.wait(signal);
+        if (signal.aborted) return;
+        await syncCatalogue();
+        if (signal.aborted) return;
+        await startWork();
+        if (signal.aborted) return;
+        standby = false;
+      }
+      await handover.ready();
+      coreLog.info("[ingest] active");
+    };
+    try {
+      await inFlight.track(promote());
+    } catch (err) {
+      if (signal.aborted) return;
+      await close();
+      throw err;
+    }
+  }
 }
 
 boot().catch((err) => {

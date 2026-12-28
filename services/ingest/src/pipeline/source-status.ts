@@ -66,18 +66,30 @@ export async function openPollAttempt(
 }
 
 /**
- * Closes, as failed, every attempt still marked running of the sources
- * `scope` gives the booting process. Called at boot, before the scheduler
- * starts: no poll of this process can be running then, so such an attempt
- * belongs to a poll the stopped process never finished; another ingest
- * process's polls are left running. Returns how many it closed.
+ * Recover this assignment's unfinished attempts before scheduling. A
+ * promoted primary can already have live on-demand requests. Snapshot the
+ * candidates before reading their live IDs so later inserts are safe too.
  */
-export async function closeAbandonedPollAttempts(sql: Sql, scope?: SourceScope): Promise<number> {
+export async function closeAbandonedPollAttempts(
+  sql: Sql,
+  scope?: SourceScope,
+  activeAttempts?: () => Promise<Set<number>>,
+): Promise<number> {
+  let condition = inScope(sql, "source", scope);
+  if (activeAttempts) {
+    const candidates = await sql<{ id: string }[]>`
+      SELECT id FROM conditions.source_poll_attempt WHERE outcome = 'running' AND ${condition}`;
+    if (!candidates.length) return 0;
+    const active = await activeAttempts();
+    const ids = candidates.map(({ id }) => id).filter((id) => !active.has(Number(id)));
+    if (!ids.length) return 0;
+    condition = sql`id = ANY(${ids}::bigint[])`;
+  }
   const rows = await sql`
     UPDATE conditions.source_poll_attempt
        SET outcome = 'failed', finished_at = now(),
            error = 'abandoned: the ingest service stopped during the poll'
-     WHERE outcome = 'running' AND ${inScope(sql, "source", scope)}
+     WHERE outcome = 'running' AND ${condition}
     RETURNING id`;
   return rows.length;
 }
