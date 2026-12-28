@@ -27,9 +27,10 @@ import {
   fanoutResult,
   type KeptItem,
   type KeptItems,
+  type ReceivedResponse,
 } from "./fetch-types.js";
 import { guardedImpersonatingFetch } from "./impersonate.js";
-import { acquirePun, PUN_ROOT, punHostFetch } from "./pun.js";
+import { acquirePun, PUN_ROOT, punElapsedMs, punHostFetch } from "./pun.js";
 import { feedSecretValues, redactSecrets } from "./redact.js";
 import { unzipEntries } from "./zip.js";
 
@@ -41,6 +42,7 @@ export {
   fetchOverpass,
   type KeptItem,
   type KeptItems,
+  type ReceivedResponse,
   withChangesSince,
 };
 
@@ -137,7 +139,11 @@ export async function fetchEndpoint(
   if (feed.format === "pun") {
     if (role !== "main" || feedEndpoint(feed, role).url !== `${PUN_ROOT}manifest.json`)
       throw new Error("PUN requires the public mirror manifest");
-    return acquirePun(baseFetch, none ? undefined : state, opts.signal);
+    return acquirePun(baseFetch, none ? undefined : state, {
+      signal: opts.signal,
+      onHeldOver: opts.onHeldOver,
+      elapsedMs: punElapsedMs(opts.env ?? process.env),
+    });
   }
   const unzip = feedEndpoint(feed, role).unzip;
   const cms =

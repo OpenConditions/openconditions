@@ -39,6 +39,15 @@ export interface FetchState {
   refusedUntil: Map<string, number>;
   /** One failed reviewed GeoFA generation per source; process-local daily backoff. */
   geofaRetry?: Map<string, { sha256: string; at: number }>;
+  /**
+   * The PUN shards passes that failed had verified, by URL, with the digest
+   * their manifest listed. Kept apart from `conditional`, which holds only
+   * published generations; emptied once a generation is published.
+   */
+  punProgress?: Map<
+    string,
+    { md5: string; held: { etag?: string; lastModified?: string; body: HeldPayload } }
+  >;
 }
 
 export function createFetchState(): FetchState {
@@ -128,10 +137,22 @@ export type FetchResult =
       validatedAtNetwork: false;
     };
 
+/** One response as received, with its digest. */
+export interface ReceivedResponse {
+  payload: PayloadDigest;
+  body: Buffer;
+}
+
 export interface FetchOptions {
   state?: FetchState;
   /** Cancels acquisition, including queue and body waits. */
   signal?: AbortSignal;
+  /**
+   * Awaited before a PUN acquisition fails, with the responses it received and
+   * keeps for a later poll. That poll reports none of them as its own, so this
+   * is where the poll that received them records and archives them.
+   */
+  onHeldOver?: (responses: readonly ReceivedResponse[]) => Promise<void>;
   /** The resolvers a catalogue parent may name: its domain's. */
   resolvers?: readonly CatalogResolver[];
   /** Where credentials are read; defaults to `process.env`. */
