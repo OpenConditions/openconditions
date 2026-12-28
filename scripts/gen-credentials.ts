@@ -172,6 +172,9 @@ OPENCONDITIONS_INGEST_FEEDS=
 # Comma-separated feed ids this process leaves to another one: on the primary,
 # the list the feeds process polls (e.g. nl-ndw-flow,nl-ndw-charging).
 OPENCONDITIONS_INGEST_FEEDS_EXCLUDE=
+# Standalone rolling deployments only. A positive handover timeout (ms)
+# skips migrations. See "Rolling deployments" in services/ingest/README.md.
+OPENCONDITIONS_INGEST_HANDOVER_MS=
 
 ${ENV_MARKER}`;
 

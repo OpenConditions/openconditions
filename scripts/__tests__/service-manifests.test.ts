@@ -395,6 +395,7 @@ describe("service manifests on OpenMapX's config model", () => {
       PORT: "4100",
       HOST: "0.0.0.0",
       OPENCONDITIONS_INGEST_ROLE: "primary",
+      OPENCONDITIONS_INGEST_HANDOVER_MS: "0",
       OPENCONDITIONS_RAW_DIR: "/data/raw",
       OPENCONDITIONS_ARCHIVE_DIR: "/data/archive",
       OPENCONDITIONS_STATE_DIR: "/data",
@@ -413,6 +414,7 @@ describe("service manifests on OpenMapX's config model", () => {
       PORT: "4100",
       HOST: "0.0.0.0",
       OPENCONDITIONS_INGEST_ROLE: "feeds",
+      OPENCONDITIONS_INGEST_HANDOVER_MS: "0",
       OPENCONDITIONS_RAW_DIR: "/data/raw",
       OPENCONDITIONS_STATE_DIR: "/data",
     });

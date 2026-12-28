@@ -333,6 +333,25 @@ function pickCronExpression(env: NodeJS.ProcessEnv, key: string, fallback: strin
   return raw;
 }
 
+function primarySchedules() {
+  return {
+    archiveCron: pickCronExpression(process.env, "ARCHIVE_CRON", ARCHIVE_CRON),
+    segmentProfileCron: pickCronExpression(
+      process.env,
+      "SEGMENT_PROFILE_CRON",
+      SEGMENT_PROFILE_CRON,
+    ),
+    segmentCron: pickCronExpression(process.env, "SEGMENT_REBUILD_CRON", SEGMENT_CRON),
+  };
+}
+
+/** A standby must reject a bad schedule before the platform stops the primary. */
+export function validatePrimarySchedules(): void {
+  for (const expression of Object.values(primarySchedules())) {
+    if (expression) new Cron(expression).stop();
+  }
+}
+
 function schedulerJob(expression: string, name: string, run: () => Promise<void>): Cron {
   return new Cron(expression, { catch: true }, singleFlight(`[scheduler] ${name}`, run));
 }
@@ -390,7 +409,7 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
       : undefined;
   let loaded = false;
   let running = false;
-  const job = new Cron(cronExpr, { catch: true }, async () => {
+  const run = async () => {
     if (running) {
       coreLog.debug(`[scheduler] ${feed.id}: skipping (previous run still active)`);
       void upsertSourceStatus(sql, feed.id, {
@@ -414,11 +433,10 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
         });
         loaded = true;
       }
-      const poll = runFeedOnce(feed, deps, statusStore, {
+      await runFeedOnce(feed, deps, statusStore, {
         ...(ctx.bindingDrain ? { bindingDrain: ctx.bindingDrain } : {}),
         ...(ctx.runSource ? { runSource: ctx.runSource } : {}),
       });
-      await (ctx.inFlight?.track(poll) ?? poll);
     } finally {
       if (cachePath && deps.roles && deps.fetchState) {
         await saveAcquisitionCache(cachePath, cacheConfig, deps.roles, deps.fetchState).catch(
@@ -427,6 +445,10 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
       }
       running = false;
     }
+  };
+  const job = new Cron(cronExpr, { catch: true }, () => {
+    const work = run();
+    return ctx.inFlight?.track(work) ?? work;
   });
   coreLog.info(
     `[scheduler] registered ${feed.domain}/${feed.id} every ${feed.cadenceSec}s (${cronExpr})`,
@@ -611,7 +633,7 @@ export function startScheduler(
   coreLog.info(`[scheduler] registered nightly baseline derivation (${BASELINE_CRON})`);
   jobs.push(baselineJob);
 
-  const archiveCron = pickCronExpression(process.env, "ARCHIVE_CRON", ARCHIVE_CRON);
+  const { archiveCron, segmentProfileCron, segmentCron } = primarySchedules();
   if (archiveCron) {
     const archiveJob = schedulerJob(archiveCron, "archive build", async () => {
       // buildDailyArchive is itself best-effort (swallows an unwritable dir);
@@ -624,11 +646,6 @@ export function startScheduler(
     coreLog.info("[scheduler] nightly static-archive build disabled (ARCHIVE_CRON=off)");
   }
 
-  const segmentProfileCron = pickCronExpression(
-    process.env,
-    "SEGMENT_PROFILE_CRON",
-    SEGMENT_PROFILE_CRON,
-  );
   if (segmentProfileCron) {
     const segmentProfileJob = schedulerJob(
       segmentProfileCron,
@@ -650,7 +667,6 @@ export function startScheduler(
     );
   }
 
-  const segmentCron = pickCronExpression(process.env, "SEGMENT_REBUILD_CRON", SEGMENT_CRON);
   if (segmentCron) {
     const segmentJob = schedulerJob(segmentCron, "segment rebuild", async () => {
       const counts = await runSegmentRebuild(maintenanceSql, {
