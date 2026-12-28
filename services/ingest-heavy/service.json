@@ -232,6 +232,13 @@
         "default": "loopback,linklocal,uniquelocal",
         "x-openmapx-secret": false
       },
+      "TRUST_PROXY_CHAIN_CIDRS": {
+        "type": "string",
+        "title": "Trusted proxies beyond the first",
+        "description": "The comma-separated addresses or subnets (198.51.100.0/24, 2001:db8::/32) of the proxies in front of the trusted reverse proxy, such as a CDN. Only they are believed beyond the first hop; anything else, or a range covering every address, fails boot. Empty: one proxy hop only.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
       "OPENCONDITIONS_RAW_MAX_BYTES": {
         "type": "string",
         "title": "Raw archive cap (bytes)",

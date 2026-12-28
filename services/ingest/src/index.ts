@@ -61,6 +61,7 @@ const HOST = process.env["HOST"] || "0.0.0.0";
 const RATE_LIMIT_MAX = parseInt(process.env["RATE_LIMIT_MAX"] || "120", 10);
 const RATE_LIMIT_WINDOW_MS = parseInt(process.env["RATE_LIMIT_WINDOW_MS"] || "60000", 10);
 const TRUST_PROXY_CIDRS = process.env["TRUST_PROXY_CIDRS"];
+const TRUST_PROXY_CHAIN_CIDRS = process.env["TRUST_PROXY_CHAIN_CIDRS"];
 
 async function boot() {
   const role = ingestRoleFromEnv();
@@ -125,7 +126,7 @@ async function boot() {
       ? {
           logger: true,
           routerOptions: recordRouterOptions,
-          trustProxy: createTrustProxy(TRUST_PROXY_CIDRS),
+          trustProxy: createTrustProxy(TRUST_PROXY_CIDRS, TRUST_PROXY_CHAIN_CIDRS),
         }
       : { logger: true },
   );

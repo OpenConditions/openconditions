@@ -1,3 +1,4 @@
+import { isTrustedProxy } from "@openconditions/core/server";
 import {
   ACTOR_WELL_KNOWN_PATH,
   createInMemoryRateLimiter,
@@ -9,7 +10,6 @@ import { resolveFederationSettings } from "../config.js";
 import { federationPoolOptions } from "../db.js";
 import { OutboxQueryError, parseOutboxQuery, parseStateQuery } from "../outbox-query.js";
 import { PeerBook } from "../peer-book.js";
-import { isTrustedProxy } from "../peer-request.js";
 import { build } from "../server.js";
 import { peerSettingsEnv } from "./actor-fixtures.js";
 import { signed } from "./signed-requests.js";

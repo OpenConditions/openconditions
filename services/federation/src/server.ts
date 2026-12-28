@@ -10,7 +10,11 @@
  * Exported as build() so tests can fastify.inject; only main.ts listens.
  */
 
-import { verifyInstanceId, verifySecretsKeyCheck } from "@openconditions/core/server";
+import {
+  isTrustedProxy,
+  verifyInstanceId,
+  verifySecretsKeyCheck,
+} from "@openconditions/core/server";
 import {
   ACTOR_WELL_KNOWN_PATH,
   anonymousRateKey,
@@ -52,13 +56,7 @@ import { type FederationSettings, resolveFederationSettings } from "./config.js"
 import { registerInboxRoutes } from "./inbox-routes.js";
 import { OutboxQueryError, parseOutboxQuery } from "./outbox-query.js";
 import { PeerBook } from "./peer-book.js";
-import {
-  headerStrings,
-  isTrustedProxy,
-  optionalPeer,
-  proxyMtlsContext,
-  respondIfBlocked,
-} from "./peer-request.js";
+import { headerStrings, optionalPeer, proxyMtlsContext, respondIfBlocked } from "./peer-request.js";
 import { RECORDS_PATH, registerStateRoutes, STATE_PATH } from "./state-routes.js";
 import { registerSubscriptionRoutes } from "./subscription-routes.js";
 import { warnWithheld } from "./withheld.js";

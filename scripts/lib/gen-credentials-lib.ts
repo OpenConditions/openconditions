@@ -306,6 +306,12 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
       "Immediate reverse-proxy address ranges to trust for client IPs; only one proxy hop is accepted.",
     default: "loopback,linklocal,uniquelocal",
   },
+  TRUST_PROXY_CHAIN_CIDRS: {
+    title: "Trusted proxies beyond the first",
+    description:
+      "The comma-separated addresses or subnets (198.51.100.0/24, 2001:db8::/32) of the proxies in front of the trusted reverse proxy, such as a CDN. Only they are believed beyond the first hop; anything else, or a range covering every address, fails boot. Empty: one proxy hop only.",
+    default: "",
+  },
   OPENCONDITIONS_RAW_MAX_BYTES: {
     title: "Raw archive cap (bytes)",
     description: "Cap on the raw payload archive's stored bytes; 0 = no cap. Empty: 10 GiB.",
