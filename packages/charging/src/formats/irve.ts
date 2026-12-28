@@ -65,6 +65,7 @@ const STATIC_COLUMNS = [
   "cable_t2_attache",
   "consolidated_longitude",
   "consolidated_latitude",
+  // Of data.gouv.fr's retired base only: the national access point's has neither.
   "consolidated_code_postal",
   "consolidated_commune",
 ] as const;
@@ -215,6 +216,32 @@ const ACCESSIBILITY: Readonly<Record<string, { accessible?: boolean; reserved?: 
 const SIREN = /^\d{9}$/;
 const INSEE = /^([013-9]\d|2[AB1-9])\d{3}$/;
 
+/**
+ * The postcode and commune an `adresse_station` ends with: the schema has it
+ * written `[numéro] [rue] [code postal] [ville]`, and some publishers write
+ * `…, [ville] [code postal]`, either with `France` after it. Neither is read
+ * from an address of another form, or whose code lies in another département
+ * than the row's INSEE commune. A publisher that writes the INSEE code itself
+ * in the postcode's place gives the commune only.
+ */
+function localityOf(
+  address: string | undefined,
+  insee: string | undefined,
+): { postalCode?: string; city?: string } {
+  const written = (address ?? "").replace(/[\s,]+France$/i, "");
+  const schema = written.match(/[\s,](\d{5})\s+([^\d,]+)$/);
+  const swapped = schema === null ? written.match(/,\s*([^\d,]+)\s(\d{5})$/) : null;
+  const code = schema?.[1] ?? swapped?.[2];
+  const city = text(schema?.[2] ?? swapped?.[1]);
+  if (code === undefined || city === undefined) return {};
+  if (insee !== undefined && INSEE.test(insee)) {
+    if (code === insee) return { city };
+    // Corsica's communes are 2A and 2B, its postcodes 20.
+    if (code.slice(0, 2) !== insee.slice(0, 2).replace(/^2[AB]$/, "20")) return {};
+  }
+  return { postalCode: code, city };
+}
+
 /** A mapped value of an enumerated column; a value the schema does not list is counted. */
 function enumerated<T>(
   feedId: string,
@@ -301,6 +328,7 @@ function stationOf(
   const owner = text(row["nom_amenageur"]);
   const siren = text(row["siren_amenageur"]);
   const insee = text(row["code_insee_commune"]);
+  const locality = localityOf(row["adresse_station"], insee);
   const hoursText = text(row["horaires"]);
   const osm = hoursOf(hoursText);
   const payment: (typeof PAYMENT_METHODS)[number][] = [
@@ -339,8 +367,8 @@ function stationOf(
     brand: row["nom_enseigne"],
     address: {
       text: row["adresse_station"],
-      postalCode: row["consolidated_code_postal"],
-      city: row["consolidated_commune"],
+      postalCode: text(row["consolidated_code_postal"]) ?? locality.postalCode,
+      city: text(row["consolidated_commune"]) ?? locality.city,
     },
     ...(insee === undefined || !INSEE.test(insee)
       ? {}
