@@ -49,6 +49,8 @@
       // their associations also page by at most 1,000. OCPDB sends no OCPI
       // paging headers; each page names the next in `next_path` (none on the
       // last) and the total in `total_count`.
+      // A page of a bulk request takes seconds, and at times more than 60 s
+      // (December 2026), so every paged role has 180 s, like the ParkAPI feed.
       "endpoints": {
         "main": {
           "url": "https://api.mobidata-bw.de/ocpdb/api/public/ocpi/2.2/locations?exclude_source_uid=opendata_swiss&limit=5000",
@@ -59,6 +61,7 @@
             "totalPath": "total_count",
           },
           "cadenceSec": 86400,
+          "timeoutSec": 180,
         },
         "status": {
           "url": "https://api.mobidata-bw.de/ocpdb/api/public/ocpi/2.2/evses?exclude_source_uid=opendata_swiss&statuses=AVAILABLE,BLOCKED,CHARGING,INOPERATIVE,OUTOFORDER,PLANNED,RESERVED,REMOVED,UNKNOWN&limit=1000",
@@ -70,6 +73,7 @@
             "maxPages": 300,
           },
           "cadenceSec": 3600,
+          "timeoutSec": 180,
         },
         "changes": {
           "url": "https://api.mobidata-bw.de/ocpdb/api/public/ocpi/2.2/evses?exclude_source_uid=opendata_swiss&statuses=AVAILABLE,BLOCKED,CHARGING,INOPERATIVE,OUTOFORDER,PLANNED,RESERVED,REMOVED,UNKNOWN&limit=1000",
@@ -82,6 +86,7 @@
             "maxPages": 300,
           },
           "cadenceSec": 300,
+          "timeoutSec": 180,
         },
         "tariffs": {
           "url": "https://api.mobidata-bw.de/ocpdb/api/public/ocpi/2.2/tariffs?limit=1000",
@@ -92,6 +97,7 @@
             "totalPath": "total_count",
           },
           "cadenceSec": 86400,
+          "timeoutSec": 180,
         },
         "associations": {
           "url": "https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/tariff-associations?limit=1000",
@@ -102,6 +108,7 @@
             "totalPath": "total_count",
           },
           "cadenceSec": 86400,
+          "timeoutSec": 180,
         },
         "sources": {
           "url": "https://api.mobidata-bw.de/ocpdb/api/public/v1/sources?limit=100",
@@ -110,6 +117,11 @@
       },
       "coverage": { "countries": ["DE"] },
       "freshnessWindowSec": 3600,
+      // A request with `limit` >= 500 or an `offset` is a bulk request: 60 a
+      // minute and 3 at once per IP, else 429; over 24 at once from all
+      // clients together is refused too, so a page can be refused below 60.
+      // https://github.com/mobidata-bw/ipl-orchestration/blob/main/CHANGELOG.md#2026-11-17
+      "requestLimits": { "perMinute": 60 },
       "license": "DL-DE-BY-2.0",
       "licenseUrl": "https://www.govdata.de/dl-de/by-2-0",
       "attribution": "MobiData BW (NVBW), Datenlizenz Deutschland – Namensnennung – Version 2.0",

@@ -15,6 +15,7 @@ import {
   fetchOverpass,
   MAX_DECOMPRESSED_BYTES,
   pacedFetch,
+  patientFetch,
   requestInit,
   withChangesSince,
 } from "./fetch-transport.js";
@@ -281,7 +282,8 @@ async function fetchRole(
       buildInit,
       state,
       at,
-      fetchFn,
+      // A cell read has a reader waiting: it fails at once instead.
+      endpoint.pagination.mode === "link" && !cell ? patientFetch(fetchFn, opts.signal) : fetchFn,
       redact,
     );
   }

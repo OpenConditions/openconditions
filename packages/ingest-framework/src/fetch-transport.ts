@@ -17,6 +17,11 @@ export const FANOUT_CONCURRENCY = 8;
 
 const MINUTE_MS = 60_000;
 
+/** Waits before asking a refused page again when the publisher names no time; one retry each. */
+const REFUSED_WAITS_MS = [30_000, 60_000, 120_000, 240_000];
+/** A publisher asking for a longer wait than this ends the fetch instead. */
+const MAX_REFUSED_WAIT_MS = 300_000;
+
 /** Ceiling on a single feed's decompressed bytes; matches the guard's byte cap. */
 export const MAX_DECOMPRESSED_BYTES = maxFeedBytes();
 
@@ -115,6 +120,49 @@ export function pacedFetch(
     pacer.turn = mine.catch(() => {});
     await abortable(mine, signal);
     signal?.throwIfAborted();
+    return fetchFn(...args);
+  }) as FetchFn;
+}
+
+/** The wait a response's `Retry-After` (seconds or an HTTP date) asks for. */
+function retryAfterMs(res: Response): number | undefined {
+  const header = res.headers.get("retry-after")?.trim();
+  if (!header) return undefined;
+  if (/^\d+$/.test(header)) return Number(header) * 1000;
+  const until = Date.parse(header);
+  return Number.isNaN(until) ? undefined : Math.max(0, until - Date.now());
+}
+
+/**
+ * Wraps the fetch of a page sequence so a refused page (429, or 503 with a
+ * `Retry-After`) is asked again after a delay: failing on it would drop every
+ * page already read and start over at the first, spending the publisher's
+ * budget without ever reaching the last. The last refusal is returned as is,
+ * and so is one asking for a longer wait than a poll should hold.
+ */
+export function patientFetch(fetchFn: FetchFn, outerSignal?: AbortSignal): FetchFn {
+  return (async (...args: Parameters<FetchFn>) => {
+    const signal = outerSignal ?? args[1]?.signal;
+    for (const fallback of REFUSED_WAITS_MS) {
+      const res = await fetchFn(...args);
+      const asked = retryAfterMs(res);
+      if (res.status !== 429 && !(res.status === 503 && asked !== undefined)) return res;
+      // "Retry-After: 0" still waits: the publisher has just refused.
+      const delay = asked === undefined ? fallback : Math.max(1000, asked);
+      if (delay > MAX_REFUSED_WAIT_MS) return res;
+      void res.body?.cancel().catch(() => {});
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await abortable(
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, delay).unref();
+          }),
+          signal,
+        );
+      } finally {
+        clearTimeout(timer);
+      }
+    }
     return fetchFn(...args);
   }) as FetchFn;
 }
