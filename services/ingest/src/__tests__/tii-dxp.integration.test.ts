@@ -281,6 +281,22 @@ describe("Ireland's national feed in storage", () => {
     expect(await live("feature", "IE*ESB")).toEqual([]);
   });
 
+  it("an unidentified location cannot preserve a readable site's superseded price", async () => {
+    const { answers, poll } = harness();
+    await poll(0);
+    const esb = answers.static.cpo.find((cpo) => cpo.idro_id === "IE-ESB")!;
+    esb.locations![1] = {};
+    for (const evse of esb.locations![0]!.evses!)
+      for (const connector of evse.connectors!) connector.tariff_ids = ["new-rate"];
+    const tariffs = answers.tariffs.cpo.find((cpo) => cpo.idro_id === "IE-ESB")!;
+    tariffs.tariffs = [{ ...tariffs.tariffs![0]!, id: "new-rate" }];
+    await poll(DAY);
+    const refs = await named("IE*ESB");
+    expect(refs).toHaveLength(2);
+    expect(refs.some((ref) => ref.endsWith(":new-rate"))).toBe(true);
+    expect(await live("offer", "IE*ESB")).toEqual(refs);
+  });
+
   it("an unidentified location does not start the grace period for a readable site's prices", async () => {
     const { answers, poll, restart, down } = harness();
     await poll(0);

@@ -49,9 +49,9 @@ export async function retainUnstated(
     const unstated = stored
       .filter(({ id, site }) => {
         if (ids.has(id)) return false;
-        // Without prices, only offers of sites already in grace share their deadline.
-        // An unreadable sibling can leave the whole party out of idPrefixes.
-        if (cls === "offer" && output.offersLeftOut) return retained.has(site);
+        // An unidentified sibling can leave the whole party out of idPrefixes.
+        // A readable site still speaks for its own connectors and prices.
+        if (cls === "offer") return retained.has(site);
         return unread.has(site) || !stated.idPrefixes.some((prefix) => id.startsWith(prefix));
       })
       .map((r) => r.id);

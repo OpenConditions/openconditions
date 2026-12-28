@@ -85,12 +85,11 @@ export interface ParseOutput {
     statesComplete: boolean;
     sourcePublishedAt?: string;
     /**
-     * Of a source that gathers several publishers' records, the ids the output
-     * speaks for: a stored site or offer under none of these prefixes is not
-     * withdrawn for being absent, but expires `graceSec` after the first poll
-     * that lacked it. So do the sites `unread` names, which the source lists in
-     * a row the parse could not read, and their offers, whatever their prefix.
-     * Omitted, the output speaks for the whole source.
+     * For a source with several publishers, a missing site outside these
+     * prefixes or listed in `unread` expires `graceSec` after the first poll
+     * that lacked it. Its offers share that deadline. A site the poll does
+     * report still determines which offers belong to it, even if another
+     * row made its publisher's list incomplete. Omit for a complete source.
      */
     stated?: { idPrefixes: string[]; unread: string[]; graceSec: number };
   };
