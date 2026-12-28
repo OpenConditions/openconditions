@@ -15,7 +15,7 @@ export interface ColumnSpec {
 }
 
 /**
- * The rows one bulk statement sends at most, unless an operator sets a smaller
+ * The rows one {@link writeBatches} statement sends at most, unless an operator sets a smaller
  * size. Also the ceiling: a larger statement only brings back the memory peak
  * the batches are there to avoid.
  */
@@ -24,8 +24,10 @@ export const DEFAULT_WRITE_BATCH_SIZE = 1000;
 const WRITE_BATCH_SIZE = "OPENCONDITIONS_DB_WRITE_BATCH_SIZE";
 
 /**
- * The rows one bulk statement sends at most, `OPENCONDITIONS_DB_WRITE_BATCH_SIZE`
- * (default {@link DEFAULT_WRITE_BATCH_SIZE}). PostgreSQL holds a statement's
+ * The rows one {@link writeBatches} statement sends at most,
+ * `OPENCONDITIONS_DB_WRITE_BATCH_SIZE` (default {@link DEFAULT_WRITE_BATCH_SIZE}).
+ * Statements that send only ids and small values, such as the binding queue's,
+ * may still send all their rows at once. PostgreSQL holds a statement's
  * whole record set in memory, so a smaller batch lowers what one statement
  * needs at the cost of more round trips. The batches of one write share its
  * transaction whatever their size. A malformed value, or one above the
