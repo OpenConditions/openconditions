@@ -32,6 +32,18 @@ it("uses the documented default, external mode and per-service secret override",
     condition: "service_completed_successfully",
     required: true,
   });
+  // A second directory still shares the fixed project name. The documented
+  // restore setting must select an entirely separate set of volumes.
+  const guide = readFileSync(new URL("README.md", source), "utf8");
+  const project = guide.match(/`COMPOSE_PROJECT_NAME=([a-z0-9-]+)`/)?.[1];
+  expect(project).toBeDefined();
+  const recovery = config(`${example}\nCOMPOSE_PROJECT_NAME=${project}\n`);
+  expect(recovery.name).toBe(project);
+  expect(recovery.volumes["postgis-data"].name).toBe(`${project}_postgis-data`);
+  for (const [key, volume] of Object.entries(bundled.volumes)) {
+    expect(recovery.volumes[key].name).not.toBe((volume as { name: string }).name);
+  }
+
   const external = example
     .replace("COMPOSE_FILE=compose.yaml:compose.bundled.yaml", "COMPOSE_FILE=compose.yaml")
     .replace(/^(OPENCONDITIONS_ADMIN_DATABASE_URL|POSTGRES_PASSWORD)=.*$/gm, "");
@@ -39,9 +51,7 @@ it("uses the documented default, external mode and per-service secret override",
   expect(Object.keys(runtime.services)).toEqual(["ingest"]);
   expect(JSON.stringify(runtime)).not.toMatch(/postgres-password|admin-database-url/);
 
-  const override = readFileSync(new URL("README.md", source), "utf8").match(
-    /```yaml\n([\s\S]+?)\n```/,
-  )?.[1];
+  const override = guide.match(/```yaml\n([\s\S]+?)\n```/)?.[1];
   expect(override).toBeDefined();
   writeFileSync(join(cwd, "compose.secrets.yaml"), override!);
   const optional = config(

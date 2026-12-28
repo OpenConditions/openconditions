@@ -128,7 +128,21 @@ ingest_db rmdir "$work"
 
 Check the counts and record the PostGIS schema as described in the guide. Move the backup off the host. If a command failed, discard partial files and check for a leftover temporary directory in the container.
 
-For a logical restore, use an isolated Compose project with a new database volume. Keep the original project intact. Bring over the `backup` directory and configure the original instance id, secrets key and all database roles the dump needs. Start only the database with `docker compose up --detach --wait postgis`. Follow the guide’s [database preparation steps](../../docs/backup-restore-upgrade.md#1-prepare-an-empty-database), using `docker compose run --rm --no-deps bootstrap` for the service roles. Leave ingest stopped.
+### Restoring to a separate project
+
+**Copying the directory alone reuses the original volumes.** The Compose file sets a fixed project name. Prepare a separate directory and, before running any Compose command there, give the new project an unused name in its own `.env`, for example `COMPOSE_PROJECT_NAME=oc-restore-test`. Clear any exported `COMPOSE_PROJECT_NAME` and avoid `-p`, which would override the file. On a shared host, also choose unused loopback ports for `OPENCONDITIONS_INGEST_LISTEN`, `OPENCONDITIONS_CONTRIBUTIONS_LISTEN` and `OPENCONDITIONS_FEDERATION_LISTEN`.
+
+Bring over the `backup` directory and configure the original instance id, secrets key and all database roles the dump needs. Keep the target isolated from clients, peers and live feeds. Check the resolved project and database volume before starting anything. These commands use Python 3 to show only those names.
+
+```bash
+docker compose config --format json | python3 -c 'import json, sys; c = json.load(sys.stdin); print(c["name"], c["volumes"]["postgis-data"]["name"])'
+docker compose ls --all
+docker volume ls
+```
+
+For the example, expect `oc-restore-test` and `oc-restore-test_postgis-data`. If either name differs from what you chose or the project or any of its volumes already exists, stop and pick a fresh name. Do not remove any existing volumes.
+
+Start only the database with `docker compose up --detach --wait postgis`. Follow the guide’s [database preparation steps](../../docs/backup-restore-upgrade.md#1-prepare-an-empty-database), using `docker compose run --rm --no-deps bootstrap` for the service roles. Leave ingest stopped.
 
 Define `ingest_db` as above in the new project’s shell. Check the target with `docker compose ps` and `ingest_db psql -X -c '\conninfo'`. Confirm that `conditions` is empty before restoring.
 
@@ -144,7 +158,9 @@ If the counts differ, stop and investigate. Continue with [reconciliation while 
 
 ## Updates
 
-[Back up the database](#backing-up-and-restoring-bundled-postgis), retain the separate key copy and read the release notes. A new PostgreSQL major version needs a dump and restore. For a compatible update, run `docker compose down` with the old files and profiles. Replace both YAML files from the same release, review the new example settings, then run `docker compose up --detach --wait`. This stops all writers before migrations. See [rolling deployments](../../services/ingest/README.md#rolling-deployments) for the narrower conditions where handover is safe.
+Read the release notes and keep a separate copy of the secrets key. With the old files and profiles, stop the optional services first, then primary ingest. Leave PostGIS running. Check `docker compose ps` to confirm that all writers have stopped before you [back up the database](#backing-up-and-restoring-bundled-postgis) and copy the service volumes.
+
+A new PostgreSQL major version needs a dump and restore. For a compatible update, run `docker compose down` with the old files and profiles after the backup succeeds. Replace both YAML files from the same release, review the new example settings, then run `docker compose up --detach --wait`. See [rolling deployments](../../services/ingest/README.md#rolling-deployments) for the narrower conditions where handover is safe.
 
 ## Coolify
 
