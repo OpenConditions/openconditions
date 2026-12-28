@@ -225,7 +225,7 @@ function stationsOf(feed: ChargingCatalogFeed, bodies: readonly Buffer[]): Stati
       charger["position"],
       charger["name"],
       charger["operatingHours"] ?? charger["operationHours"],
-      pointsOf(charger, "")
+      pointsOf(charger)
         .map(({ key }) => key)
         .sort()
         .join(),
@@ -247,7 +247,7 @@ interface Point {
  * lists them beside the plug types, so each point has them all. A charger
  * without evIds is the charge point itself.
  */
-function pointsOf(charger: Raw, fallbackKey: string): Point[] {
+function pointsOf(charger: Raw): Point[] {
   const plugs = listOf(charger["plugTypes"]);
   const points = new Map<string, Point>();
   const add = (evIds: unknown, own: readonly Raw[]) => {
@@ -265,7 +265,7 @@ function pointsOf(charger: Raw, fallbackKey: string): Point[] {
   add(charger["evIds"], plugs);
   for (const plug of plugs) add(plug["evIds"], [plug]);
   if (points.size > 0) return [...points.values()];
-  return [{ key: text(charger["id"]) ?? fallbackKey, rows: [charger], plugs }];
+  return [{ key: text(charger["id"]) ?? "", rows: [charger], plugs }];
 }
 
 /** One operator's chargers at a location. */
@@ -277,12 +277,6 @@ interface Site {
 
 const operatorOf = (charger: Raw) => text(charger["operator"])?.replace(/\s+/g, " ");
 
-/** The id of the site a charger belongs to, from its own operator alone. */
-function siteIdOf(station: Station, charger: Raw): string {
-  const operator = operatorOf(charger);
-  return operator === undefined ? station.id : `${station.id},${operator}`;
-}
-
 /**
  * A location's sites, one per operator, as a site has one operator:
  * `<location id>,<operator>`, and the location id for chargers that name none.
@@ -293,7 +287,7 @@ function sitesOf(station: Station): Site[] {
   const sites = new Map<string, Site>();
   for (const charger of station.chargers) {
     const operator = operatorOf(charger);
-    const id = siteIdOf(station, charger);
+    const id = operator === undefined ? station.id : `${station.id},${operator}`;
     const known = sites.get(id);
     if (known !== undefined) known.chargers.push(charger);
     else {
@@ -374,28 +368,54 @@ function readPlug(feed: ChargingCatalogFeed, plug: Raw): PlugReading {
   };
 }
 
-/** A charge point as all of a location's chargers list it. */
+/** A charge point as all of one operator's chargers list it. */
 interface ListedPoint {
   key: string;
-  /** The site of the first charger that lists it. */
-  siteId: string;
   position?: string;
   statuses: Set<EvseStatus>;
   /** By connector id, what each listing says of it. */
   plugs: Map<string, PlugReading[]>;
 }
 
-/** The charge points the chargers list, by component key, each with every listing of it. */
-function listedPoints(feed: ChargingCatalogFeed, station: Station): Map<string, ListedPoint> {
+/** An explicit point id claimed by two operators has no reliable owner. */
+function disputedPoints(feed: ChargingCatalogFeed, sites: Site[]): Set<string> {
+  const owners = new Map<string, Site>();
+  const disputed = new Set<string>();
+  if (sites.length < 2) return disputed;
+  for (const site of sites) {
+    for (const charger of site.chargers) {
+      for (const { key } of pointsOf(charger)) {
+        if (!key) continue;
+        const id = evseKey(key);
+        const owner = owners.get(id);
+        if (owner && owner !== site) disputed.add(id);
+        owners.set(id, site);
+      }
+    }
+  }
+  if (disputed.size) recordSkipped(feed.id, "malformed", disputed.size);
+  return disputed;
+}
+
+function listedPoints(
+  feed: ChargingCatalogFeed,
+  locationId: string,
+  chargers: Raw[],
+  disputed: Set<string>,
+): Map<string, ListedPoint> {
   const points = new Map<string, ListedPoint>();
-  for (const [c, charger] of station.chargers.entries()) {
+  const groups = chargers.map((charger) => ({ charger, listings: pointsOf(charger) }));
+  // Reserve explicit keys first. Number unnamed chargers within this operator only.
+  const taken = new Set(groups.flatMap(({ listings }) => listings.map(({ key }) => evseKey(key))));
+  for (const [c, { charger, listings }] of groups.entries()) {
     // The guide's points share their charger's plugs: each is read once.
     const readings = new Map<Raw, PlugReading>();
     const position = text(charger["position"]);
-    for (const { key, rows, plugs } of pointsOf(charger, `${station.id}-${c + 1}`)) {
+    for (const { key: stated, rows, plugs } of listings) {
+      if (stated && disputed.has(evseKey(stated))) continue;
+      const key = stated || reserveKey(taken, evseKey(`${locationId}-${c + 1}`));
       const point = points.get(evseKey(key)) ?? {
         key,
-        siteId: siteIdOf(station, charger),
         ...(position === undefined ? {} : { position }),
         statuses: new Set(),
         plugs: new Map(),
@@ -475,9 +495,11 @@ export function parseLta(
   for (const station of stationsOf(feed, payloads["main"] ?? [])) {
     const { point, postalCode, record, updatedAt } = station;
     const live = statusIsLive(updatedAt, ctx.fetchedAt);
-    const points = listedPoints(feed, station);
-    for (const { id: stationId, operator, chargers } of sitesOf(station)) {
-      const own = [...points].filter(([, { siteId }]) => siteId === stationId);
+    const sites = sitesOf(station);
+    const disputed = disputedPoints(feed, sites);
+    for (const { id: stationId, operator, chargers } of sites) {
+      const own = listedPoints(feed, station.id, chargers, disputed);
+      if (own.size === 0) continue;
       const tariffs = new Map<string, OcpiTariff>();
       const evses: EvseInput[] = [];
       for (const [, { key, position, statuses, plugs }] of own) {

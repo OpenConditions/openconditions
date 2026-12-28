@@ -194,7 +194,7 @@ describe("lta", () => {
   test("LTA: a location listed twice reads alike in either order", () => {
     const rows = statedTwice((again) => {
       Object.assign(again, { name: "Another name", address: "9 Road B Singapore 123456" });
-      Object.assign(point(again), { position: "L9", operator: "EVCO Z" });
+      Object.assign(point(again), { position: "L9" });
       Object.assign(point(again).plugTypes[0]!, { price: "0.9", chargingSpeed: "99" });
     });
     const [listed, reversed] = ORDERS.map(([, order]) =>
@@ -456,23 +456,67 @@ describe("lta", () => {
       expect(sites([chargers[0]!, unnamed])).toMatchObject(a!);
     });
 
-    test.each(ORDERS)(
-      "LTA: a charge point under two operators is on one site, without a status they dispute, %s",
-      (_, order) => {
-        const { location, chargers } = listedTwice("0", "0.7");
-        const rival = { ...chargers[1]!, operator: "EVCO B" };
-        const out = read({
-          ...live(),
-          evLocationsData: [{ ...location, chargingPoints: order([chargers[0]!, rival]) }],
-        });
-        expect(out.observations).toEqual([]);
-        expect(
-          components(site(out, "123456123456,EVCO A")).filter((c) => c.kind === "evse"),
-        ).toHaveLength(1);
-        expect(components(site(out, "123456123456,EVCO B"))).toEqual([]);
-        expect(drainSkipped("sg-lta-charging")).toEqual({ malformed: 1 });
-      },
-    );
+    test.each(ORDERS)("LTA: conflicting owners cannot share prices or status, %s", (_, order) => {
+      const { location, chargers } = sharedLocation("EVCO B");
+      const plug = (plugType: string, extra: object, observation: object) => ({
+        plugType,
+        ...extra,
+        evIds: [{ evCpId: "shared", ...observation }],
+      });
+      const a = { operator: "EVCO A", plugTypes: [plug("Type 2", {}, {})] };
+      const b = {
+        operator: "EVCO B",
+        plugTypes: [plug("CCS2", { price: "0.7", priceType: "kWh" }, { status: "1" })],
+      };
+      const out = read({
+        ...live(),
+        evLocationsData: [{ ...location, chargingPoints: order([a, b, chargers[1]!]) }],
+      });
+      const alone = read({
+        ...live(),
+        evLocationsData: [{ ...location, chargingPoints: [chargers[1]!] }],
+      });
+      expect(out.features).toEqual(alone.features);
+      expect(out.observations).toEqual(alone.observations);
+      expect(out.offers).toEqual(alone.offers);
+      expect(drainSkipped("sg-lta-charging")).toEqual({ malformed: 1 });
+    });
+
+    test.each(ORDERS)("LTA: disputed ownership leaves no empty sites, %s", (_, order) => {
+      const { location, chargers } = listedTwice("0", "0.7");
+      const rival = { ...chargers[1]!, operator: "EVCO B" };
+      const out = read({
+        ...live(),
+        evLocationsData: [{ ...location, chargingPoints: order([chargers[0]!, rival]) }],
+      });
+      expect(out.features).toEqual([]);
+      expect(out.offers).toEqual([]);
+      expect(out.observations).toEqual([]);
+      expect(drainSkipped("sg-lta-charging")).toEqual({ malformed: 1 });
+    });
+
+    test("LTA: anonymous charge point keys stay local to their site", () => {
+      const { location } = sharedLocation("EVCO B");
+      const anon = (operator: string) => ({
+        operator,
+        status: "1",
+        plugTypes: [{ plugType: "Type 2" }],
+      });
+      const parseSites = (...chargingPoints: object[]) =>
+        read({ ...live(), evLocationsData: [{ ...location, chargingPoints }] });
+      const a = anon("EVCO A");
+      const b = anon("EVCO B");
+      const together = parseSites(a, b);
+      const onlyB = parseSites(b);
+      expect(site(together, "123456123456,EVCO B")).toEqual(site(onlyB, "123456123456,EVCO B"));
+      expect(together.observations).toEqual([...parseSites(a).observations, ...onlyB.observations]);
+      expect(together.observations).toHaveLength(2);
+      const named = { ...a, id: "123456123456-1" };
+      const collision = parseSites(a, named);
+      expect(
+        components(site(collision, "123456123456,EVCO A")).filter((c) => c.kind === "evse"),
+      ).toHaveLength(2);
+    });
 
     test("LTA: the order of a point's plugs changes no connector", () => {
       const [first] = live().evLocationsData as { chargingPoints: Record<string, unknown>[] }[];
