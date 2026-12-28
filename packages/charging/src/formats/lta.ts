@@ -5,7 +5,9 @@ import {
   type ParseOutput,
   recordSkipped,
 } from "@openconditions/ingest-framework";
+import { haversineMetres } from "@openconditions/model";
 import type { OcpiTariff } from "@openconditions/ocpi";
+import { SAME_SITE_METRES } from "../colocate.js";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import {
   type ConnectorInput,
@@ -116,19 +118,35 @@ function derivedId(lon: number, postalCode: string | undefined): string | undefi
   return postalCode === undefined ? undefined : `${lon.toFixed(6).split(".")[1]}${postalCode}`;
 }
 
-/** One station's record, with the chargers of every record of the same derived id. */
-interface Station {
+/** One record of a station, placed and identified. */
+interface Part {
   id: string;
+  /** Whether the record writes its id, rather than having it made from its position. */
+  stated: boolean;
   point: [number, number];
   postalCode?: string;
   record: Raw;
-  chargers: Raw[];
   updatedAt?: string;
 }
 
-/** The placed stations of the batch files, by id; what cannot be kept is counted. */
+/** One station: its first record, with the chargers of every part. */
+interface Station extends Part {
+  chargers: Raw[];
+}
+
+/** Whether every part stands where the others do. */
+const oneSite = (parts: readonly Part[]) =>
+  parts.every((a) => parts.every((b) => haversineMetres(a.point, b.point) <= SAME_SITE_METRES));
+
+/**
+ * The placed stations of the batch files; what cannot be kept is counted.
+ * Records that share a derived id are one location listed in parts when they
+ * stand at one place. The id leaves the latitude out, so records elsewhere
+ * can share it too: one of their positions is then wrong, and since nothing
+ * tells which, none is kept.
+ */
 function stationsOf(feed: ChargingCatalogFeed, bodies: readonly Buffer[]): Station[] {
-  const byId = new Map<string, Station>();
+  const byId = new Map<string, Part[]>();
   for (const { stations, updatedAt } of bodies.map(batchOf)) {
     for (const record of stations) {
       if (!isRecord(record)) {
@@ -142,39 +160,43 @@ function stationsOf(feed: ChargingCatalogFeed, bodies: readonly Buffer[]): Stati
         recordSkipped(feed.id, unplacedReason(lat, lon));
         continue;
       }
-      const stated = text(record["locationId"]);
+      const statedId = text(record["locationId"]);
+      const stated = statedId !== undefined;
       // The location id ends in the six-digit postal code.
-      const postalCode = postalCodeOf(record) ?? stated?.match(/(\d{6})$/)?.[1];
-      const id = stated ?? derivedId(point[0], postalCode);
+      const postalCode = postalCodeOf(record) ?? statedId?.match(/(\d{6})$/)?.[1];
+      const id = statedId ?? derivedId(point[0], postalCode);
       const known = id === undefined ? undefined : byId.get(id);
-      if (id === undefined || (known !== undefined && stated !== undefined)) {
+      if (id === undefined || (stated && known?.some((part) => part.stated))) {
         recordSkipped(feed.id, "malformed");
         continue;
       }
-      const chargers = listOf(record["chargingPoints"]);
-      if (known !== undefined) {
-        // Two records that share a derived id stand at one longitude and
-        // postal code: one location, listed in parts.
-        known.chargers.push(...chargers);
-        continue;
-      }
-      byId.set(id, {
+      const part: Part = {
         id,
+        stated,
         point,
         ...(postalCode === undefined ? {} : { postalCode }),
         record,
-        chargers,
         ...(updatedAt === undefined ? {} : { updatedAt }),
-      });
+      };
+      if (known === undefined) byId.set(id, [part]);
+      else known.push(part);
     }
   }
-  return [...byId.values()];
+  return [...byId.values()].flatMap((parts) => {
+    const [first] = parts;
+    if (first === undefined) return [];
+    if (!oneSite(parts)) {
+      recordSkipped(feed.id, "malformed", parts.length);
+      return [];
+    }
+    return [{ ...first, chargers: parts.flatMap((p) => listOf(p.record["chargingPoints"])) }];
+  });
 }
 
-/** A charge point as its evId row names it, with the plugs it has. */
+/** A charge point, with every row that names it and the plugs it has. */
 interface Point {
   key: string;
-  row: Raw;
+  rows: Raw[];
   plugs: Raw[];
 }
 
@@ -192,14 +214,17 @@ function pointsOf(charger: Raw, fallbackKey: string): Point[] {
       const key = text(row["evCpId"]) ?? text(row["id"]);
       if (key === undefined) continue;
       const known = points.get(key);
-      if (known === undefined) points.set(key, { key, row, plugs: [...own] });
-      else known.plugs.push(...own.filter((plug) => !known.plugs.includes(plug)));
+      if (known === undefined) points.set(key, { key, rows: [row], plugs: [...own] });
+      else {
+        known.rows.push(row);
+        known.plugs.push(...own.filter((plug) => !known.plugs.includes(plug)));
+      }
     }
   };
   add(charger["evIds"], plugs);
   for (const plug of plugs) add(plug["evIds"], [plug]);
   if (points.size > 0) return [...points.values()];
-  return [{ key: text(charger["id"]) ?? fallbackKey, row: charger, plugs }];
+  return [{ key: text(charger["id"]) ?? fallbackKey, rows: [charger], plugs }];
 }
 
 /** `AC` or `DC`: a plug's `current` in the live file, its `powerRating` in the guide. */
@@ -221,7 +246,10 @@ function currentOf(plug: Raw): "ac" | "dc" | undefined {
  * names, and both are read. A location that has no id and no postal code to
  * make one from, or is listed again under its stated id, is malformed; one
  * without a position, or with one that places nothing, is counted as such. A
- * plug type or a status the guide does not list is left unread and counted.
+ * point listed again under another charger keeps the plugs and prices of the
+ * first; one whose listings give different statuses has none, and is counted
+ * as malformed. A plug type or a status the guide does not list is left
+ * unread and counted.
  */
 export function parseLta(
   feed: ChargingCatalogFeed,
@@ -234,8 +262,8 @@ export function parseLta(
     const live = statusIsLive(updatedAt, ctx.fetchedAt);
     const tariffs = new Map<string, OcpiTariff>();
     const evses: EvseInput[] = [];
-    const states: { key: string; status: EvseStatus }[] = [];
-    const seen = new Set<string>();
+    /** Every status the file gives each charge point, by component key. */
+    const states = new Map<string, Set<EvseStatus>>();
     const connectorOf = (plug: Raw): Omit<ConnectorInput, "id"> => {
       const tariff = tariffOf(plug);
       if (tariff !== undefined) tariffs.set(tariff.id, tariff);
@@ -253,29 +281,31 @@ export function parseLta(
       };
     };
     for (const [c, charger] of chargers.entries()) {
-      const connectors = new Map(
-        listOf(charger["plugTypes"]).map((plug) => [plug, connectorOf(plug)] as const),
-      );
+      // Read for a point that is kept, so a dropped one leaves no price.
+      const connectors = new Map<Raw, Omit<ConnectorInput, "id">>();
       const position = text(charger["position"]);
-      for (const { key, row, plugs } of pointsOf(charger, `${stationId}-${c + 1}`)) {
-        // A point listed again, under another charger or in another part of
-        // the location, is the first one: its site and its status say one thing.
-        if (seen.has(evseKey(key))) continue;
-        seen.add(evseKey(key));
+      for (const { key, rows, plugs } of pointsOf(charger, `${stationId}-${c + 1}`)) {
+        const known = states.get(evseKey(key));
+        const statuses = known ?? new Set<EvseStatus>();
+        for (const row of rows) {
+          const state =
+            typeof row["status"] === "string" ? row["status"].trim() : text(row["status"]);
+          if (state === undefined) continue;
+          const status = Object.hasOwn(STATES, state) ? STATES[state] : undefined;
+          if (status === undefined) recordSkipped(feed.id, "unknown_value");
+          else statuses.add(status);
+        }
+        if (known !== undefined) continue;
+        states.set(evseKey(key), statuses);
         evses.push({
           key,
           ...(position === undefined ? {} : { physicalReference: position }),
-          connectors: plugs.flatMap((plug, i) => {
-            const connector = connectors.get(plug);
-            return connector === undefined ? [] : [{ id: String(i + 1), ...connector }];
+          connectors: plugs.map((plug, i) => {
+            const connector = connectors.get(plug) ?? connectorOf(plug);
+            connectors.set(plug, connector);
+            return { id: String(i + 1), ...connector };
           }),
         });
-        const state =
-          typeof row["status"] === "string" ? row["status"].trim() : text(row["status"]);
-        if (state === undefined) continue;
-        const status = Object.hasOwn(STATES, state) ? STATES[state] : undefined;
-        if (status === undefined) recordSkipped(feed.id, "unknown_value");
-        else if (live) states.push({ key, status });
       }
     }
 
@@ -309,7 +339,12 @@ export function parseLta(
       const offer = tariffDraft(feed, stationId, tariff, { fetchedAt: ctx.fetchedAt, point });
       if (offer !== undefined) out.offers.push(offer);
     }
-    for (const { key, status } of states) {
+    for (const [key, [status, ...others]] of states) {
+      if (status === undefined || !live) continue;
+      if (others.length > 0) {
+        recordSkipped(feed.id, "malformed");
+        continue;
+      }
       out.observations.push(
         evseStatusDraft(
           feed,

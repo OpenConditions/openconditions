@@ -205,31 +205,96 @@ describe("lta", () => {
       expect(read({ value: live() })).toEqual(read(live()));
     });
 
-    test("LTA: records that share a derived id are one location with the chargers of both", () => {
-      const doc = live();
-      const [first, second] = doc.evLocationsData;
-      const at = { longtitude: first!["longtitude"], postalCode: first!["postalCode"] };
-      doc.evLocationsData = [first!, { ...second!, ...at }];
-      const out = read(doc);
+    const ORDERS = [
+      ["as listed", <T>(list: T[]) => list],
+      ["reversed", <T>(list: T[]) => [...list].reverse()],
+    ] as const;
+
+    /** The file's two locations under the first one's longitude and postal code. */
+    const sharingAnId = (latitude?: unknown) => {
+      const [first, second] = live().evLocationsData as [
+        Record<string, unknown>,
+        Record<string, unknown>,
+      ];
+      const { longtitude, postalCode } = first;
+      return [
+        first,
+        { ...second, longtitude, postalCode, ...(latitude === undefined ? {} : { latitude }) },
+      ];
+    };
+
+    test.each(ORDERS)("LTA: records at one place are one location, %s", (_, order) => {
+      // The second part's latitude is some 5 m off the first's.
+      const out = read({ ...live(), evLocationsData: order(sharingAnId(1.1235)) });
       expect(out.features).toHaveLength(1);
       expect(
         components(site(out, "123456123456"))
           .filter((c) => c.kind === "evse")
           .map((c) => c.key),
       ).toEqual(["R123456A-001", "R654321B-001", "R654321B-002"]);
+      expect(drainSkipped("sg-lta-charging")).toEqual({});
     });
 
-    test("LTA: a charge point listed in both parts of a location is read once", () => {
-      const doc = live();
-      const [first] = doc.evLocationsData;
-      const again = structuredClone(first!) as {
-        chargingPoints: { plugTypes: { evIds: { status: string }[] }[] }[];
+    test.each(ORDERS)("LTA: one id at two distant latitudes is neither place, %s", (_, order) => {
+      const out = read({ ...live(), evLocationsData: order(sharingAnId()) });
+      expect(out.features).toEqual([]);
+      expect(out.observations).toEqual([]);
+      expect(out.offers).toEqual([]);
+      expect(drainSkipped("sg-lta-charging")).toEqual({ malformed: 2 });
+    });
+
+    /** The first location with its one charge point listed again, under another charger. */
+    const listedTwice = (status: string, price: string) => {
+      const location = live().evLocationsData[0] as {
+        chargingPoints: { plugTypes: { price: string; evIds: { status: string }[] }[] }[];
       };
-      again.chargingPoints[0]!.plugTypes[0]!.evIds[0]!.status = "0";
-      doc.evLocationsData = [first!, again];
-      const out = read(doc);
-      expect(out.features).toHaveLength(1);
+      const again = structuredClone(location.chargingPoints[0]!);
+      again.plugTypes[0]!.price = price;
+      again.plugTypes[0]!.evIds[0]!.status = status;
+      return { location, chargers: [location.chargingPoints[0]!, again] };
+    };
+
+    test.each(ORDERS)("LTA: a charge point listed twice alike is read once, %s", (_, order) => {
+      const { location, chargers } = listedTwice("1", "0.7");
+      const out = read({
+        ...live(),
+        evLocationsData: [{ ...location, chargingPoints: order(chargers) }],
+      });
       expect(states(out)).toEqual([["R123456A-001", "available", UPDATED]]);
+      expect(out.offers).toHaveLength(1);
+      expect(drainSkipped("sg-lta-charging")).toEqual({});
+    });
+
+    test.each(ORDERS)(
+      "LTA: chargers that disagree on a point give no status, and no price without a plug, %s",
+      (_, order) => {
+        const { location, chargers } = listedTwice("0", "0.9");
+        const out = read({
+          ...live(),
+          evLocationsData: [{ ...location, chargingPoints: order(chargers) }],
+        });
+        expect(out.observations).toEqual([]);
+        const plugs = components(site(out, "123456123456")).filter((c) => c.kind === "connector");
+        expect(plugs).toHaveLength(1);
+        expect(plugs[0]!.details["tariffRefs"]).toEqual(out.offers.map((o) => o["id"]));
+        expect(drainSkipped("sg-lta-charging")).toEqual({ malformed: 1 });
+      },
+    );
+
+    test.each(ORDERS)("LTA: plugs that disagree on their point give no status, %s", (_, order) => {
+      const location = live().evLocationsData[1] as {
+        chargingPoints: { plugTypes: { evIds: { evCpId: string; status: string }[] }[] }[];
+      };
+      const charger = location.chargingPoints[0]!;
+      charger.plugTypes[0]!.evIds = [{ evCpId: "R654321B-001", status: "0" }];
+      charger.plugTypes[1]!.evIds = [{ evCpId: "R654321B-001", status: "1" }];
+      charger.plugTypes = order(charger.plugTypes);
+      const out = read({ ...live(), evLocationsData: [location] });
+      expect(components(site(out, "654321054321")).filter((c) => c.kind === "evse")).toHaveLength(
+        1,
+      );
+      expect(out.observations).toEqual([]);
+      expect(drainSkipped("sg-lta-charging")).toEqual({ malformed: 1 });
     });
 
     test("LTA: a location with neither an id nor a postal code is malformed", () => {
