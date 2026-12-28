@@ -103,9 +103,16 @@ export interface OcpiInput {
    * for; `parseOcpi` records each under its reason and passes none.
    */
   rejected: number;
-  /** Live states by EVSE uid, overriding the locations' own. */
+  /** Live states by EVSE uid (or `statusKey`), overriding the locations' own. */
   statuses: ReadonlyMap<string, EvseState>;
+  /** What `statuses` and the status index name an EVSE by, where its uid alone is not unique. */
+  statusKey?: (loc: OcpiLocation, evse: OcpiEvse) => string;
   tariffs: Iterable<TariffSource>;
+  /**
+   * A tariff id resolves only among its location's own party's tariffs, even
+   * when one other party alone publishes it: the feed names every tariff's party.
+   */
+  ownTariffsOnly?: boolean;
   /** OCPDB: the tariff ids of each EVSE uid, which its connectors' own ids do not resolve to. */
   associations?: ReadonlyMap<string, string[]>;
   /** OCPDB: the upstream sources a location's `source` names. */
@@ -264,14 +271,20 @@ function upstreamOf(
   ];
 }
 
+/** What a location's party qualifies its id with (`NL*CKE*`); undefined when it names none. */
+export const partyPrefix = (
+  loc: Pick<OcpiLocation, "country_code" | "party_id">,
+): string | undefined =>
+  loc.country_code !== undefined && loc.party_id !== undefined
+    ? `${loc.country_code}*${loc.party_id}*`
+    : undefined;
+
 /**
  * A location's id within the feed: party-qualified (`NL*CKE*238`) where the
  * location names its party, since two parties may use one id.
  */
-const stationIdOf = (loc: OcpiLocation) =>
-  loc.country_code !== undefined && loc.party_id !== undefined
-    ? `${loc.country_code}*${loc.party_id}*${loc.id}`
-    : loc.id;
+export const stationIdOf = (loc: Pick<OcpiLocation, "id" | "country_code" | "party_id">) =>
+  `${partyPrefix(loc) ?? ""}${loc.id}`;
 
 function hoursOf(times: OcpiOpeningTimes | undefined): string | undefined {
   if (times === undefined) return undefined;
@@ -288,12 +301,22 @@ function hoursOf(times: OcpiOpeningTimes | undefined): string | undefined {
 /**
  * The tariff a connector of `loc` names by `id`: the only one with that id,
  * else the one of the location's own party (two parties may publish one id).
+ * With `ownOnly`, only ever one of the location's own country and party.
  */
-function tariffResolver(tariffs: Iterable<TariffSource>) {
+function tariffResolver(tariffs: Iterable<TariffSource>, ownOnly = false) {
   const byId = new Map<string, TariffSource[]>();
   for (const tariff of tariffs) byId.set(tariff.id, [...(byId.get(tariff.id) ?? []), tariff]);
   return (id: string, loc: OcpiLocation): TariffSource | undefined => {
     const candidates = byId.get(id) ?? [];
+    if (ownOnly) {
+      return candidates.find(
+        (t) =>
+          t.party_id !== undefined &&
+          t.party_id === loc.party_id &&
+          t.country_code !== undefined &&
+          t.country_code === loc.country_code,
+      );
+    }
     if (candidates.length === 1) return candidates[0];
     return candidates.find(
       (t) =>
@@ -392,7 +415,8 @@ function pointKeys(evses: readonly OcpiEvse[], parking: OcpiLocation["parking_pl
  * last changed more than 30 days back is no reading either. Aggregated rows
  * (OCPDB) credit the upstream source they name, which also qualifies their
  * provider id. One operator's locations within 15 m are one site. The status
- * index names every EVSE that is neither removed nor planned by its uid. A
+ * index names every EVSE that is neither removed nor planned by its uid, or
+ * by the input's `statusKey`. A
  * tariff with restrictions that cannot be read is no offer and no connector's
  * tariff, and is skipped once as `malformed`. An enumerated value OCPI does
  * not define, or the model has no place for, is left out and skipped as
@@ -406,7 +430,7 @@ export function mapOcpi(
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
-  const resolve = tariffResolver(input.tariffs);
+  const resolve = tariffResolver(input.tariffs, input.ownTariffsOnly);
   const index: StatusIndexDraft = new Map();
   const seen = new Set<string>();
   const unreadable = new Set<TariffSource>();
@@ -432,13 +456,14 @@ export function mapOcpi(
     for (const evse of loc.evses) {
       const own = ownState(evse);
       if (own !== undefined && !knownState(own.status)) unread();
-      const state = input.statuses.get(evse.uid) ?? own;
+      const statusKey = input.statusKey?.(loc, evse) ?? evse.uid;
+      const state = input.statuses.get(statusKey) ?? own;
       if (state?.status.toUpperCase() === "REMOVED") continue;
       evses.push(state === undefined ? evse : { ...evse, state });
       // A point being built takes its live state from the next full parse.
       if (state?.status.toUpperCase() === "PLANNED") continue;
       const read = own !== undefined && readable(own, zone, ctx.fetchedAt) ? own : undefined;
-      indexStatus(index, evse.uid, {
+      indexStatus(index, statusKey, {
         stationId,
         evseKey: keys.get(evse.uid) ?? evse.uid,
         point,
@@ -644,25 +669,34 @@ const ownState = (evse: OcpiEvse): EvseState | undefined =>
     ? undefined
     : { status: evse.status, at: evse.status_last_updated ?? evse.last_updated };
 
-/** The reading's status of a live state still read at `fetchedAt`; undefined for none. */
+/**
+ * The reading's status of a state still read at `fetchedAt`; undefined for
+ * none. A point planned or removed reads as such, not as nothing, so that a
+ * status-only poll replaces the live state it had.
+ */
 function liveStatus(state: EvseState, zone: string, fetchedAt: string): EvseStatus | undefined {
   const code = state.status.toUpperCase();
-  if (NOT_LIVE.has(code)) return undefined;
+  if (code === "STATIC") return undefined;
   const status = own(OCPI_EVSE_STATUSES, code);
-  if (typeof status !== "string" || status === "removed") return undefined;
+  if (typeof status !== "string") return undefined;
   if (!statusIsLive(instantIn(zone, state.at), fetchedAt)) return undefined;
   return status as EvseStatus;
 }
 
-const readable = (state: EvseState, zone: string, fetchedAt: string) =>
-  liveStatus(state, zone, fetchedAt) !== undefined;
+/** Whether a location's own state is a live one, to read where the status role gives none. */
+const readable = (state: EvseState, zone: string, fetchedAt: string) => {
+  const status = liveStatus(state, zone, fetchedAt);
+  return status !== undefined && status !== "planned" && status !== "removed";
+};
 
 /**
  * A status reading per indexed EVSE whose live state is read: the status
  * role's by uid, else the state its location gave it, as of the time the
  * state carries (the fetch without one). A
- * register's `STATIC` row, a `PLANNED` or `REMOVED` point and a status last
- * changed more than 30 days back are no reading; a status of a uid the index
+ * register's `STATIC` row and a status last changed more than 30 days back
+ * are no reading. The index holds no point its full parse found `PLANNED` or
+ * `REMOVED`, so one read as such here became so since: its reading says it is
+ * no longer live, until the next full parse. A status of a uid the index
  * does not hold is rejected, and one OCPI does not define is skipped as
  * `unknown_value`.
  */

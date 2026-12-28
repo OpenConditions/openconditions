@@ -990,6 +990,43 @@
         }
       ]
     },
+    "charging/ie": {
+      "$schema": "../schema/charging.schema.json",
+      "feeds": [
+        {
+          "operator": "tii",
+          "product": "charging",
+          "name": "Transport Infrastructure Ireland Data Exchange Platform (DXP) charging points",
+          "format": "tii-dxp",
+          "tier": "authoritative",
+          "endpoints": {
+            "main": {
+              "url": "https://dxp.tii.ie/ocpi/static",
+              "cadenceSec": 86400
+            },
+            "status": {
+              "url": "https://dxp.tii.ie/ocpi/dynamic",
+              "cadenceSec": 300
+            },
+            "tariffs": {
+              "url": "https://dxp.tii.ie/ocpi/tariffs",
+              "cadenceSec": 86400
+            }
+          },
+          "freshnessWindowSec": 3600,
+          "license": "CC-BY-4.0",
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "attribution": "Transport Infrastructure Ireland (TII), Data Exchange Platform, CC BY 4.0",
+          "terms": {
+            "url": "https://www.zevi.ie/data-exchange-platform-dxp-api-service",
+            "reviewedAt": "2026-12-28",
+            "note": "Licence review 2026-12-28: CC BY 4.0. \"Data is licensed to such data users on the basis of the Creative Commons Attribution 4.0 International (CC BY 4.0) licence.\""
+          },
+          "privacyUrl": "https://www.zevi.ie/privacy",
+          "homepage": "https://www.zevi.ie/data-exchange-platform-dxp-api-service"
+        }
+      ]
+    },
     "charging/it": {
       "$schema": "../schema/charging.schema.json",
       "feeds": [
@@ -3105,6 +3142,72 @@
       },
       "cadenceSec": 86400,
       "country": "HK"
+    },
+    {
+      "operator": "tii",
+      "product": "charging",
+      "name": "Transport Infrastructure Ireland Data Exchange Platform (DXP) charging points",
+      "format": "tii-dxp",
+      "tier": "authoritative",
+      "endpoints": {
+        "main": {
+          "url": "https://dxp.tii.ie/ocpi/static",
+          "cadenceSec": 86400
+        },
+        "status": {
+          "url": "https://dxp.tii.ie/ocpi/dynamic",
+          "cadenceSec": 300
+        },
+        "tariffs": {
+          "url": "https://dxp.tii.ie/ocpi/tariffs",
+          "cadenceSec": 86400
+        }
+      },
+      "freshnessWindowSec": 3600,
+      "license": "CC-BY-4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "Transport Infrastructure Ireland (TII), Data Exchange Platform, CC BY 4.0",
+      "terms": {
+        "url": "https://www.zevi.ie/data-exchange-platform-dxp-api-service",
+        "reviewedAt": "2026-12-28",
+        "note": "Licence review 2026-12-28: CC BY 4.0. \"Data is licensed to such data users on the basis of the Creative Commons Attribution 4.0 International (CC BY 4.0) licence.\""
+      },
+      "privacyUrl": "https://www.zevi.ie/privacy",
+      "homepage": "https://www.zevi.ie/data-exchange-platform-dxp-api-service",
+      "id": "ie-tii-charging",
+      "domain": "charging",
+      "region": "ie",
+      "file": "feeds/charging/ie.jsonc",
+      "maintainers": [],
+      "rights": {
+        "display": true,
+        "redistribution": true,
+        "derivedRedistribution": true,
+        "commercialUse": true,
+        "attributionRequired": true,
+        "changeNotice": true,
+        "retention": true,
+        "shareAlike": false
+      },
+      "evidence": {
+        "url": "https://www.zevi.ie/data-exchange-platform-dxp-api-service",
+        "reviewedAt": "2026-12-28"
+      },
+      "permissions": {
+        "display": "yes",
+        "redistribute": "yes",
+        "derive": "yes",
+        "retain": "yes",
+        "commercial": "yes"
+      },
+      "restricted": false,
+      "coverage": {
+        "countries": [
+          "IE"
+        ]
+      },
+      "cadenceSec": 300,
+      "country": "IE"
     },
     {
       "operator": "agid",

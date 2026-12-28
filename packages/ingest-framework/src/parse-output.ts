@@ -84,6 +84,14 @@ export interface ParseOutput {
     offersComplete: boolean;
     statesComplete: boolean;
     sourcePublishedAt?: string;
+    /**
+     * For a source with several publishers, a missing site outside these
+     * prefixes or listed in `unread` expires `graceSec` after the first poll
+     * that lacked it. Its offers share that deadline. A site the poll does
+     * report still determines which offers belong to it, even if another
+     * row made its publisher's list incomplete. Omit for a complete source.
+     */
+    stated?: { idPrefixes: string[]; unread: string[]; graceSec: number };
   };
   /** Explicit false preserves absent features and display series until provider qualification. */
   featuresComplete?: boolean;

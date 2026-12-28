@@ -40,6 +40,7 @@ import { dropUnheldRefs, keepStoredOffers } from "./kept-offers.js";
 import { checkNswRfsOrdering } from "./nsw-rfs-ordering.js";
 import { checkSmnWindow, type SmnWindow, storeSmnMessages } from "./smn-messages.js";
 import { type SourcePollOutcome, upsertSourceStatus } from "./source-status.js";
+import { retainUnstated } from "./unstated-records.js";
 
 type Sql = postgres.Sql;
 
@@ -632,6 +633,18 @@ export async function publishFeatures(
           new Date(previous.source_published_at).getTime()
       )
         throw new Error("source publication did not advance beyond the last accepted publication");
+    }
+
+    const stated = output.publication?.stated;
+    if (stated) {
+      context.retained = await retainUnstated(
+        tx,
+        src.id,
+        context.instanceId,
+        input.now,
+        { features, offers: output.offers, offersLeftOut: input.offersLeftOut === true },
+        stated,
+      );
     }
 
     if (input.atomicCoherence) {

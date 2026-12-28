@@ -95,6 +95,11 @@ test("chargingDomain registers its formats with their roles and what they produc
       status: { ...live, accumulatesSince: "main", changesWindowSec: 600 },
     },
     lta: main,
+    "tii-dxp": {
+      main: { required: true },
+      status: live,
+      tariffs: { required: false, offers: true },
+    },
     tdx: {
       sites: { required: true },
       tariffs: { required: false, offers: true },
@@ -112,7 +117,7 @@ test("chargingDomain registers its formats with their roles and what they produc
     Object.entries(chargingDomain.formats)
       .filter(([, f]) => f.parseStatus !== undefined)
       .map(([id]) => id),
-  ).toEqual(["ocpi", "oicp", "datex2", "digitraffic", "irve", "eipa", "keco", "tdx"]);
+  ).toEqual(["ocpi", "oicp", "datex2", "digitraffic", "tii-dxp", "irve", "eipa", "keco", "tdx"]);
   for (const [code, format] of Object.entries(chargingDomain.formats)) {
     expect(format.id).toBe(code);
     expect(format.kind).toBe("features");

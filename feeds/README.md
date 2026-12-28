@@ -252,8 +252,8 @@ table is written in the generic layout of that name with a `layout` block and a
 locations, EVSE status, tariffs, and OCPDB's tariff associations and sources),
 `oicp` (OICP EVSE data and status files), `datex2` (DATEX II v3 energy
 infrastructure table and status) and `overpass` (OpenStreetMap, on demand). A
-publisher's own API or file has a format of its own: `digitraffic`, `bnetza`,
-`irve`, `afdc`, `nobil`, `eipa`, `cynap`, `chargy`, `evroam`, `keco`, `lta`,
+publisher's own API or file has a format of its own: `digitraffic`, `tii-dxp`
+(OCPI in the envelope of Ireland's access point), `bnetza`, `irve`, `afdc`, `nobil`, `eipa`, `cynap`, `chargy`, `evroam`, `keco`, `lta`,
 `tdx` and `ocm` (Open Charge Map, on demand). The formats are in
 `packages/charging/src/domain.ts`.
 

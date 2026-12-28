@@ -1,0 +1,35 @@
+{
+  "$schema": "../schema/charging.schema.json",
+  "feeds": [
+    {
+      "operator": "tii",
+      "product": "charging",
+      "name": "Transport Infrastructure Ireland Data Exchange Platform (DXP) charging points",
+      "tier": "authoritative",
+      "format": "tii-dxp",
+      // The national access point's OCPI 2.2.1, every operator's records in
+      // one anonymous answer per file: the locations without a status, each
+      // EVSE's status, and the tariffs the connectors name. The gateway
+      // answers 403 to any query string, so the URLs carry none. TII leaves
+      // out a location without a valid tariff in euros. It asks operators to
+      // send a status change within a minute and a static one within a day,
+      // and publishes no polling limit, only that it limits rates.
+      "endpoints": {
+        "main": { "url": "https://dxp.tii.ie/ocpi/static", "cadenceSec": 86400 },
+        "status": { "url": "https://dxp.tii.ie/ocpi/dynamic", "cadenceSec": 300 },
+        "tariffs": { "url": "https://dxp.tii.ie/ocpi/tariffs", "cadenceSec": 86400 },
+      },
+      "freshnessWindowSec": 3600,
+      "license": "CC-BY-4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "Transport Infrastructure Ireland (TII), Data Exchange Platform, CC BY 4.0",
+      "homepage": "https://www.zevi.ie/data-exchange-platform-dxp-api-service",
+      "privacyUrl": "https://www.zevi.ie/privacy",
+      "terms": {
+        "url": "https://www.zevi.ie/data-exchange-platform-dxp-api-service",
+        "reviewedAt": "2026-12-28",
+        "note": "Licence review 2026-12-28: CC BY 4.0. \"Data is licensed to such data users on the basis of the Creative Commons Attribution 4.0 International (CC BY 4.0) licence.\"",
+      },
+    },
+  ],
+}
