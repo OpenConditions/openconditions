@@ -19,41 +19,43 @@ function claims(record: Record<string, unknown>): string[] {
 /**
  * Sets aside the incoming facilities that claim an EVSE of a stored record
  * this poll does not replace. A facility set aside keeps its own stored
- * record, whose claims then hold against the rest of the poll too, so the
- * check repeats until no accepted facility conflicts.
+ * record, whose claims then hold against the rest of the poll too.
  */
 export function setAsideOwnershipConflicts(
   incoming: readonly RecordDraft[],
   retained: readonly Record<string, unknown>[],
 ): { accepted: RecordDraft[]; conflicts: OwnershipConflict[] } {
   const stored = new Map(retained.map((record) => [String(record["id"]), record]));
-  const owners = new Map<string, string>();
-  const hold = (id: string): void => {
-    const record = stored.get(id);
-    if (!record) return;
-    for (const evseId of claims(record)) if (!owners.has(evseId)) owners.set(evseId, id);
-  };
-  const incomingIds = new Set(incoming.map((f) => String(f["id"])));
-  for (const id of stored.keys()) if (!incomingIds.has(id)) hold(id);
+  const claimants = new Map<string, string[]>();
+  const incomingIds = new Set<string>();
+  for (const feature of incoming) {
+    const id = String(feature["id"]);
+    incomingIds.add(id);
+    for (const evseId of claims(feature)) {
+      const ids = claimants.get(evseId);
+      if (ids) ids.push(id);
+      else claimants.set(evseId, [id]);
+    }
+  }
 
-  const conflicts: OwnershipConflict[] = [];
-  let accepted = [...incoming];
-  let before: number;
-  do {
-    before = accepted.length;
-    accepted = accepted.filter((f) => {
-      const id = String(f["id"]);
-      for (const evseId of claims(f)) {
-        const owner = owners.get(evseId);
-        if (owner === undefined) continue;
-        conflicts.push({ id, evseId, owner });
-        hold(id);
-        return false;
+  const conflicts = new Map<string, OwnershipConflict>();
+  // Stored records that outlive the poll; the loop also visits those it adds.
+  const holders = [...stored.keys()].filter((id) => !incomingIds.has(id));
+  for (const owner of holders) {
+    const record = stored.get(owner);
+    if (!record) continue;
+    for (const evseId of claims(record)) {
+      for (const id of claimants.get(evseId) ?? []) {
+        if (id === owner || conflicts.has(id)) continue;
+        conflicts.set(id, { id, evseId, owner });
+        holders.push(id);
       }
-      return true;
-    });
-  } while (accepted.length < before);
-  return { accepted, conflicts };
+    }
+  }
+  return {
+    accepted: incoming.filter((f) => !conflicts.has(String(f["id"]))),
+    conflicts: [...conflicts.values()],
+  };
 }
 
 /** One conflict, naming the EVSE and both facilities. */

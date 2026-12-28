@@ -39,6 +39,18 @@ test("the stored record of a facility set aside keeps its own EVSEs, whatever th
   }
 });
 
+test("a long chain of moves is settled without rescanning the poll", () => {
+  const length = 20_000;
+  const retained = Array.from({ length }, (_, i) => facility(`f${i}`, `DK*${i}`));
+  const incoming = Array.from({ length: length - 1 }, (_, i) => facility(`f${i}`, `DK*${i + 1}`));
+  const { accepted, conflicts } = setAsideOwnershipConflicts(
+    [...incoming, facility("free", "DK*free")],
+    retained,
+  );
+  expect(ids(accepted)).toEqual(["free"]);
+  expect(conflicts).toHaveLength(length - 1);
+});
+
 test("the status text names five conflicts and counts the rest", () => {
   const conflicts = Array.from({ length: 7 }, (_, i) => ({
     id: `new${i}`,
