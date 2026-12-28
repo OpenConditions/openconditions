@@ -142,6 +142,8 @@ curl -s -o /dev/null -H 'X-Forwarded-For: 192.0.2.1' 'https://maps.example.org/s
 
 The `remoteAddress` of the `incoming request` line must be your own public address. If it is the CDN's or the proxy's, a hop is missing from the settings. If it is `192.0.2.1`, a proxy or a setting trusts too much.
 
+The contributions API also logs a warning, at most every ten minutes, when it ignores the header of an enrollment. That means either a proxy its setting does not name or a client that sent the header itself. The service cannot tell the two apart, so compare the connection with your proxies.
+
 To check the stream, the first records or a ping must arrive at once, and pings must follow:
 
 ```bash

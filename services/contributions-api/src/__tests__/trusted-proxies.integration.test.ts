@@ -4,7 +4,7 @@ import {
   type TestDatabase,
 } from "@openconditions/test-database";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ATTESTER_POLICY } from "../attester/policy.js";
 import { build } from "../server.js";
 import { INSTANCE } from "./crowd-fixtures.integration.js";
@@ -42,6 +42,16 @@ async function app(
   return built;
 }
 
+/** A logger that keeps the warnings about the forwarded header in `lines`. */
+const proxyWarnings = (lines: string[]) => ({
+  level: "warn",
+  stream: {
+    write: (line: string) => {
+      if (line.includes("X-Forwarded-For")) lines.push(line);
+    },
+  },
+});
+
 /** One empty enrollment: 400 when admitted, 429 when limited. */
 async function enroll(server: FastifyInstance, forwarded: string, remoteAddress = PROXY) {
   const res = await server.inject({
@@ -75,19 +85,45 @@ describe("the enrollment limit behind reverse proxies", () => {
     expect(await enroll(server, "203.0.113.2", "192.0.2.50")).toBe(429);
   });
 
-  it("trusts no proxy by default, and warns once without the address", async () => {
-    const lines: string[] = [];
-    const server = await app(undefined, {
-      level: "warn",
-      stream: { write: (line: string) => lines.push(line) },
-    });
+  it("trusts no proxy by default", async () => {
+    const server = await app(undefined);
     await exhaust(server, "203.0.113.1");
     expect(await enroll(server, "203.0.113.2")).toBe(429);
-    const warnings = lines.filter((line) =>
-      line.includes("OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES"),
-    );
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).not.toContain("203.0.113");
+  });
+
+  it.each([
+    ["no proxy is named", undefined, PROXY],
+    ["another proxy is named", "172.18.0.9", PROXY],
+    ["a client sends the header itself", CHAIN, "192.0.2.50"],
+  ])(
+    "says the header was ignored when %s, at most every ten minutes",
+    async (_case, proxies, peer) => {
+      const lines: string[] = [];
+      const server = await app(proxies, proxyWarnings(lines));
+      const start = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+      try {
+        await enroll(server, "203.0.113.1", peer);
+        await enroll(server, "203.0.113.2", peer);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain("X-Forwarded-For was ignored");
+        expect(lines[0]).toContain("OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES");
+        expect(lines[0]).not.toContain("203.0.113");
+        expect(lines[0]).not.toContain(peer);
+        clock.mockReturnValue(start + 10 * 60_000);
+        await enroll(server, "203.0.113.1", peer);
+        expect(lines).toHaveLength(2);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+
+  it("does not warn when a named proxy sends the header", async () => {
+    const lines: string[] = [];
+    const server = await app(CHAIN, proxyWarnings(lines));
+    expect(await enroll(server, "203.0.113.1, 198.51.100.7")).toBe(400);
+    expect(lines).toEqual([]);
   });
 
   it.each(["1", "uniquelocal", "0.0.0.0/0"])("refuses to start with %s", async (proxies) => {

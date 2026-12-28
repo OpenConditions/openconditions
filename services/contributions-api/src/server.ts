@@ -80,7 +80,11 @@ import {
 import { flagOntoOpenFlagged } from "./reviewer/streetcomplete.js";
 import { castObservationVote } from "./subclaim/observationVote.js";
 import { castSubClaimVote } from "./subclaim/vote.js";
-import { resolveTrustedProxies, TRUSTED_PROXIES_VARIABLE } from "./trusted-proxies.js";
+import {
+  IGNORED_FORWARDED_WARNING_INTERVAL_MS,
+  resolveTrustedProxies,
+  TRUSTED_PROXIES_VARIABLE,
+} from "./trusted-proxies.js";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -295,7 +299,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   // address, for all its users together; say so, at most every ten minutes,
   // naming neither token nor address.
   let lastRelayMismatchWarning = Number.NEGATIVE_INFINITY;
-  let warnedUntrustedProxy = false;
+  let lastIgnoredForwardedWarning = Number.NEGATIVE_INFINITY;
 
   app.get("/status", async (_req, reply) => {
     return reply.send({ status: "ok", service: "openconditions-contributions-api" });
@@ -313,17 +317,18 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
         "an enrollment carried a bearer token other than OPENCONDITIONS_RELAY_TOKEN and was limited by its address: check that the relay's OPENCONDITIONS_RELAY_TOKEN equals this service's",
       );
     }
-    // Behind a proxy that is not named, all clients share one address's limit.
-    // Said once, since the operator has to fix it.
+    // The header alone does not prove a proxy, since a client can send it too:
+    // say what was ignored, and repeat it, so that a forged header can neither
+    // pass for a proxy nor use up the only warning about a real one.
     if (
       relayed !== "relayed" &&
-      proxies === undefined &&
-      !warnedUntrustedProxy &&
-      req.headers["x-forwarded-for"] !== undefined
+      req.headers["x-forwarded-for"] !== undefined &&
+      (proxies === undefined || !isTrustedProxy(proxies, req.socket.remoteAddress)) &&
+      nowMs - lastIgnoredForwardedWarning >= IGNORED_FORWARDED_WARNING_INTERVAL_MS
     ) {
-      warnedUntrustedProxy = true;
+      lastIgnoredForwardedWarning = nowMs;
       attesterLog.warn(
-        `an enrollment arrived through a proxy that ${TRUSTED_PROXIES_VARIABLE} does not name: all clients behind it share one address's limit`,
+        `an enrollment's X-Forwarded-For was ignored, because ${TRUSTED_PROXIES_VARIABLE} does not name the address that sent it: if that is your reverse proxy, name it, or all clients behind it share one address's limit; a client can also send this header itself`,
       );
     }
     const allowed =
