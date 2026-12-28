@@ -19,6 +19,7 @@
         "num",
         "ocpdbAssociations",
         "ocpdbSources",
+        "ocpiListEntries",
         "text"
       ],
       "typeExports": [
@@ -36,6 +37,7 @@
         "OcpiExceptionalPeriod",
         "OcpiGeoPoint",
         "OcpiImage",
+        "OcpiListEntry",
         "OcpiLocation",
         "OcpiOpeningTimes",
         "OcpiParking",

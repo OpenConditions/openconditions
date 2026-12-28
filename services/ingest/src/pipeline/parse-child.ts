@@ -61,6 +61,8 @@ async function parse(task: ParseTask): Promise<void> {
     post({ type: "failed", stage: "parse", message: messageOf(err) });
     return;
   }
+  // The bodies are read: their memory goes to the messages queued below.
+  payloads = {};
   for (const cls of RECORD_CLASSES) {
     const records = output[cls];
     // A slice is serialized as it is sent: dropping it here frees its drafts

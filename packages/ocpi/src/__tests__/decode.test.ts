@@ -7,8 +7,10 @@ import {
   normaliseEmi3,
   normaliseLocation,
   normaliseTariff,
+  OcpiDecodeError,
   type OcpiLocation,
   type OcpiTariff,
+  ocpiListEntries,
 } from "../index.js";
 
 const fixture = (name: string): Buffer =>
@@ -46,6 +48,67 @@ describe("decodeOcpiList", () => {
     ).toThrow(/2001/);
     expect(() => decodeOcpiList(Buffer.from(JSON.stringify({ data: { id: 1 } })))).toThrow(/list/);
     expect(() => decodeOcpiList(Buffer.from("<html>"))).toThrow();
+  });
+
+  test.each([
+    "[]",
+    " [ ] \n",
+    '[1, -2.5e3 ,true,null,"a"]',
+    '[{"a":"]},[{\\"\\\\"},[[],{}] , {"é":"\\u00e9 ☃ 😀"}]',
+    '{"data":[]}',
+    '{ "data" : [ {"id":1} , {"id":2} ] , "status_code" : 1000 }',
+    '{"d\\u0061ta":[1]}',
+    '{"data":[1],"data":[2]}',
+    '{"data":null,"items":[3]}',
+    '{"items":[3],"data":[4]}',
+    '{"meta":{"data":[9]},"data":[5]}',
+  ])("%s decodes to the records JSON.parse reads", (body) => {
+    const parsed = JSON.parse(body);
+    const expected = Array.isArray(parsed) ? parsed : (parsed.data ?? parsed.items);
+    const entries = [...ocpiListEntries<unknown>(Buffer.from(body))];
+    expect(entries.map((e) => e.value)).toEqual(expected);
+    expect(entries.map((e) => JSON.parse(e.bytes.toString("utf8")))).toEqual(expected);
+  });
+
+  test.each([
+    "",
+    " ",
+    "[",
+    "[1",
+    "[1,",
+    "[1,]",
+    "[,1]",
+    "[1 2]",
+    "[1]]",
+    "[1] x",
+    "[}",
+    "[{]}]",
+    '["a',
+    '["a\\"]',
+    "[tru]",
+    "[1}",
+    '{"data":[1]',
+    '{"data":[1],}',
+    '{"data":[1]} x',
+    '{"data" [1]}',
+    "{data:[1]}",
+    '{"data":[1,]}',
+    '{"data":[1],"meta":}',
+    '{"data":,"data":[1]}',
+    '{"data":[1],"meta":nul}',
+    '{"data":[1],"items":[1,,2]}',
+    "\uFEFF[]",
+  ])("%j, which JSON.parse refuses, is refused", (body) => {
+    expect(() => JSON.parse(body)).toThrow();
+    expect(() => decodeOcpiList(Buffer.from(body))).toThrow(OcpiDecodeError);
+  });
+
+  test("records are read one at a time, and a failure status before the first", () => {
+    const cut = ocpiListEntries<unknown>(Buffer.from("[1,2,oops]"));
+    expect([cut.next().value, cut.next().value]).toMatchObject([{ value: 1 }, { value: 2 }]);
+    expect(() => cut.next()).toThrow(/not JSON/);
+    const failed = ocpiListEntries(Buffer.from('{"data":[1],"status_code":2001}'));
+    expect(() => failed.next()).toThrow(/2001/);
   });
 });
 

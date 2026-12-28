@@ -125,7 +125,7 @@ Such a payload is parsed in a child process, which sends the drafts back in
 slices: its seconds of synchronous parsing no longer stall the other polls
 or the API, and a parse that outgrows the child's heap fails that poll
 alone. The child's heap is capped at 30% of the container's memory
-(`--max-old-space-size-percentage=30`; NDW's register needs about 1.8 GB),
+(`--max-old-space-size-percentage=30`; NDW's register, 288 MB of JSON, needs less than 800 MB),
 or at `OPENCONDITIONS_PARSE_HEAP_MB`; it inherits none of the service's
 `NODE_OPTIONS`. It stops a minute after its last parse, so the heap a register
 took is not held between polls. A parse that reads reference data (a site
@@ -139,7 +139,8 @@ computed when read), so such a poll writes the one to few thousand states that
 changed (IRVE, OCPDB), not every charge point.
 With these four feeds alone the heap holds up to about 2.7 GB of live data
 and the container peaked at 4.2 GB under a `4g` limit. `6g` is the floor for
-them: below it the child's 30% no longer holds NDW's parse. The default `8g`
+them, though NDW's parse alone now fits the child's 30% of `3584m`: the four
+have not been measured together again in a smaller container. The default `8g`
 leaves room for the rest of the catalogue and a segment region.
 
 ### Database connections
