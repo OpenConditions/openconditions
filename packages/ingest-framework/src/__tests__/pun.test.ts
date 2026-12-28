@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { createFetchState, fetchEndpoint } from "../fetch.js";
+import type { FetchOptions } from "../fetch-types.js";
 import { PUN_BUDGET, PUN_ROOT, punElapsedMs, punHostFetch } from "../pun.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
 
@@ -235,7 +236,7 @@ describe("a pass after one that hit the deadline", () => {
   const files = [1, 2, 3].map((i) => ({ ...entry, key: `pun/00000${i}.json` }));
   const path = (input: RequestInfo | URL) => String(input).slice(PUN_ROOT.length);
   /** One pass that verifies two shards, then stalls on the third until its deadline. */
-  async function interrupted() {
+  async function interrupted(onHeldOver?: FetchOptions["onHeldOver"]) {
     const state = createFetchState();
     await expect(
       fetchEndpoint(
@@ -247,17 +248,25 @@ describe("a pass after one that hit the deadline", () => {
             ? new Response(new ReadableStream())
             : new Response(shard, { headers: { etag: '"v1"' } });
         },
-        { state, env },
+        { state, env, onHeldOver },
       ),
     ).rejects.toThrow(/elapsed deadline/);
     expect(state.conditional.size).toBe(0);
     return state;
   }
 
-  it("requests only the shards still missing and archives the whole generation", async () => {
+  it("requests only the shards still missing and reports only what it received", async () => {
     await clock(async () => {
-      const state = await interrupted();
+      const heldOver: string[] = [];
+      const state = await interrupted(async (responses) => {
+        for (const { payload, body } of responses) {
+          expect(body).toEqual(shard);
+          heldOver.push(payload.url.slice(PUN_ROOT.length));
+        }
+      });
+      expect(heldOver).toEqual([files[0]!.key, files[1]!.key]);
       const asked: string[] = [];
+      const onHeldOver = vi.fn(async () => {});
       const result = await fetchEndpoint(
         feed,
         "main",
@@ -265,18 +274,45 @@ describe("a pass after one that hit the deadline", () => {
           asked.push(path(input));
           return new Response(path(input) === "manifest.json" ? manifest(files) : shard);
         },
-        { state, env },
+        { state, env, onHeldOver },
       );
+      expect(onHeldOver).not.toHaveBeenCalled();
       expect(asked).toEqual(["manifest.json", files[2]!.key, "manifest.json"]);
       if (result.status !== "fetched") throw Error(result.status);
       expect(result.bodyFreshness).toBe("held");
       expect(result.buffers).toHaveLength(5);
-      expect(result.responses).toEqual(result.buffers);
-      expect(result.payloads.map((p) => p.url)).toEqual(result.urls);
+      expect(result.payloads.map((p) => p.url.slice(PUN_ROOT.length))).toEqual(asked);
+      expect(result.responses).toEqual([
+        Buffer.from(manifest(files)),
+        shard,
+        Buffer.from(manifest(files)),
+      ]);
       expect(state.conditional.size).toBe(0);
       result.accept();
       expect(state.conditional.size).toBe(3);
       expect(state.conditional.get(`pun\0${PUN_ROOT}${files[0]!.key}`)?.etag).toBe('"v1"');
+      expect(state.punProgress?.size).toBe(0);
+    });
+  });
+
+  it("keeps nothing a cancelled pass received, since it is not archived", async () => {
+    await clock(async () => {
+      const state = createFetchState();
+      const controller = new AbortController();
+      const onHeldOver = vi.fn(async () => {});
+      await expect(
+        fetchEndpoint(
+          feed,
+          "main",
+          async (input) => {
+            if (path(input) === "manifest.json") return new Response(manifest(files));
+            if (path(input) === files[2]!.key) controller.abort(Error("shutdown"));
+            return new Response(shard);
+          },
+          { state, env, onHeldOver, signal: controller.signal },
+        ),
+      ).rejects.toThrow(/shutdown/);
+      expect(onHeldOver).not.toHaveBeenCalled();
       expect(state.punProgress?.size).toBe(0);
     });
   });

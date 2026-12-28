@@ -126,10 +126,22 @@ export type FetchResult =
       validatedAtNetwork: false;
     };
 
+/** One response as received, with its digest. */
+export interface ReceivedResponse {
+  payload: PayloadDigest;
+  body: Buffer;
+}
+
 export interface FetchOptions {
   state?: FetchState;
   /** Cancels acquisition, including queue and body waits. */
   signal?: AbortSignal;
+  /**
+   * Awaited before a PUN acquisition fails, with the responses it received and
+   * keeps for a later poll. That poll reports none of them as its own, so this
+   * is where the poll that received them archives them.
+   */
+  onHeldOver?: (responses: readonly ReceivedResponse[]) => Promise<void>;
   /** The resolvers a catalogue parent may name: its domain's. */
   resolvers?: readonly CatalogResolver[];
   /** Where credentials are read; defaults to `process.env`. */

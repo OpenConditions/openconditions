@@ -1,8 +1,13 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync, zstdDecompressSync } from "node:zlib";
-import type { CatalogFeed, LookupFn } from "@openconditions/ingest-framework";
+import {
+  type CatalogFeed,
+  createFetchState,
+  type LookupFn,
+} from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
 import { clearReferenceCaches } from "../pipeline/reference.js";
@@ -208,4 +213,98 @@ describe("raw payload capture", () => {
     expect((await poll(feed("nl-ndw-events"), () => NDW, broken)).error).toBeUndefined();
     expect(await payloads()).toEqual([]);
   });
+});
+
+describe("PUN shards reused after a failed poll", () => {
+  const pun = feed("it-agid-pun-charging");
+  const capture = JSON.parse(
+    readFileSync(
+      path.resolve(
+        import.meta.dirname,
+        "../../../../packages/charging/src/__tests__/fixtures/pun-uta.json",
+      ),
+      "utf8",
+    ),
+  );
+  const shard = (punti: unknown[]) => Buffer.from(JSON.stringify({ ...capture, punti }));
+  const first = shard(capture.punti.slice(0, 9));
+  const second = shard(capture.punti.slice(9));
+
+  /** Polls a two-shard mirror; without a served second shard, its request fails. */
+  async function pollPun(
+    fetchState: ReturnType<typeof createFetchState>,
+    listed: Buffer,
+    served?: Buffer,
+  ) {
+    const asked: string[] = [];
+    const files = [first, listed].map((body, i) => ({
+      key: `pun/09209${i}.json`,
+      size: body.length,
+      md5: createHash("md5").update(body).digest("hex"),
+    }));
+    const manifest = JSON.stringify({
+      sources: { pun: { status: "ok", last_run: "2026-11-06T07:08:53Z", files } },
+    });
+    const result = await runSource(pun, {
+      sql,
+      fetchState,
+      env: {},
+      fetch: (async (input: string | URL | Request) => {
+        const name = new URL(String(input)).pathname.split("/").at(-1)!;
+        asked.push(name);
+        if (name === "manifest.json") return new Response(manifest);
+        const body = name === "092090.json" ? first : served;
+        return new Response(body ? new Uint8Array(body) : null, { status: body ? 200 : 404 });
+      }) as typeof fetch,
+      now: () => new Date().toISOString(),
+      lookup: fakeLookup,
+      raw,
+    });
+    return { result, asked };
+  }
+
+  const archived = (body: Buffer) => sql<
+    { fetch_id: string; seen_count: number; first: Date; last: Date }[]
+  >`
+    SELECT fetch_id, seen_count, first_fetched_at AS first, last_seen_at AS last
+      FROM conditions.raw_payload
+     WHERE hash = ${createHash("sha256").update(body).digest("hex")}`;
+
+  it.each([
+    ["an interrupted download", second, undefined],
+    [
+      "a failure after capture",
+      shard([{ ...capture.punti[9], id_evse: null }]),
+      shard([{ ...capture.punti[9], id_evse: null }]),
+    ],
+  ])(
+    "archives the reused shard once, under the poll that received it: %s",
+    async (_, listed, served) => {
+      const state = createFetchState();
+      const failed = await pollPun(state, listed, served);
+      expect(failed.asked).toContain("092090.json");
+      expect(failed.result.outcome).not.toBe("changed");
+      const before = await archived(first);
+      const retry = await pollPun(state, second, second);
+      expect(retry.asked).toEqual(["manifest.json", "092091.json", "manifest.json"]);
+      expect(retry.result.outcome).toBe("changed");
+      const [live] = await sql<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM conditions.feature
+         WHERE source_id = ${pun.id} AND tombstoned_at IS NULL`;
+      expect(live?.n).toBe(18);
+
+      const attempts = await sql<{ id: string; at: Date; payload_hashes: string[] | null }[]>`
+      SELECT id, attempted_at AS at, payload_hashes FROM conditions.source_poll_attempt ORDER BY id`;
+      expect(attempts).toHaveLength(2);
+      expect(before).toEqual([
+        { fetch_id: attempts[0]!.id, seen_count: 1, first: attempts[0]!.at, last: attempts[0]!.at },
+      ]);
+      expect(await archived(first)).toEqual(before);
+      expect(attempts[1]!.payload_hashes).not.toContain(
+        createHash("sha256").update(first).digest("hex"),
+      );
+      expect(await archived(second)).toMatchObject([{ fetch_id: attempts[1]!.id, seen_count: 1 }]);
+    },
+    60_000,
+  );
 });
