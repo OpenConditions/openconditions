@@ -1,7 +1,6 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import type { Scope } from "@openconditions/core";
-import { strictCredential } from "@openconditions/ingest-framework";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { bearerOf, tokenFromEnv, tokenVerifier } from "./bearer.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -10,31 +9,14 @@ declare module "fastify" {
   }
 }
 
-/** The shortest operator token boot accepts. */
-const MIN_OPERATOR_TOKEN_LENGTH = 32;
-
 /**
- * The operator token, `OPENCONDITIONS_OPERATOR_TOKEN` (else the file
- * `OPENCONDITIONS_OPERATOR_TOKEN_FILE` names) trimmed; undefined when neither
- * is set. A token file that is set but unreadable or empty fails boot rather
- * than dropping the instance to public scope unnoticed, and a token shorter
- * than `MIN_OPERATOR_TOKEN_LENGTH` fails boot rather than guarding restricted
- * sources with a guessable secret.
+ * The operator token, `OPENCONDITIONS_OPERATOR_TOKEN`; undefined when it is
+ * unset. A bad one fails boot (`tokenFromEnv`) rather than dropping the
+ * instance to public scope unnoticed.
  */
 export function operatorTokenFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const token = strictCredential(env, "OPENCONDITIONS_OPERATOR_TOKEN");
-  if (!token) return undefined;
-  if (token.length < MIN_OPERATOR_TOKEN_LENGTH) {
-    throw new Error(
-      `OPENCONDITIONS_OPERATOR_TOKEN must be at least ${MIN_OPERATOR_TOKEN_LENGTH} characters`,
-    );
-  }
-  return token;
+  return tokenFromEnv(env, "OPENCONDITIONS_OPERATOR_TOKEN");
 }
-
-const digest = (value: string) => createHash("sha256").update(value, "utf8").digest();
-
-const BEARER = /^Bearer(?:\s+(.*))?$/i;
 
 /** `vary` with `field` added, unless it already names it or `*`. */
 function varyWith(vary: unknown, field: string): string {
@@ -68,21 +50,18 @@ function varyWith(vary: unknown, field: string): string {
  * to anyone else.
  */
 export function registerScope(app: FastifyInstance, token: string | undefined): void {
-  const expected = token === undefined ? undefined : digest(token);
-  if (expected === undefined) {
+  const isOperator = token === undefined ? undefined : tokenVerifier(token);
+  if (isOperator === undefined) {
     app.log.warn("operator scope disabled: restricted sources are not served");
   }
   const rejected = new WeakSet<FastifyRequest>();
   app.decorateRequest("scope", "public");
   app.addHook("onRequest", async (req) => {
     req.scope = "public";
-    if (expected === undefined) return;
-    const header = req.headers.authorization;
-    if (header === undefined) return;
-    const bearer = BEARER.exec(header.trim());
-    if (bearer === null) return;
-    const presented = (bearer[1] ?? "").trim();
-    if (!timingSafeEqual(digest(presented), expected)) {
+    if (isOperator === undefined) return;
+    const presented = bearerOf(req.headers.authorization);
+    if (presented === undefined) return;
+    if (!isOperator(presented)) {
       rejected.add(req);
       return;
     }

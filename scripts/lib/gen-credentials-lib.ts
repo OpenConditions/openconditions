@@ -279,8 +279,20 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
   OPENCONDITIONS_METRICS_PORT: {
     title: "Metrics port",
     description:
-      "Port that serves Prometheus metrics of the feeds this process polls at /metrics, unauthenticated: keep it off public networks and proxies. Must differ from the API's port. Empty: metrics are off.",
+      "Port that serves Prometheus metrics of the feeds this process polls at /metrics. Must differ from the API's port. Empty: metrics are off.",
     default: "",
+  },
+  OPENCONDITIONS_METRICS_HOST: {
+    title: "Metrics address",
+    description:
+      "Address the metrics port listens on. Any but a loopback address needs the metrics token, or the service fails boot. Empty: 127.0.0.1, which only the container itself reaches; set 0.0.0.0 for a Prometheus in another container.",
+    default: "",
+  },
+  OPENCONDITIONS_METRICS_TOKEN: {
+    title: "Metrics token",
+    description:
+      "Bearer token Prometheus presents to read /metrics, and nothing else; at least 32 characters, or the service fails boot. Required unless the metrics listen on a loopback address.",
+    secret: true,
   },
   TRUST_PROXY_CIDRS: {
     title: "Trusted proxy ranges",

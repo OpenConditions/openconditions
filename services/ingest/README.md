@@ -171,7 +171,7 @@ without a statement or lock timeout.
 
 ### Metrics
 
-`OPENCONDITIONS_METRICS_PORT` (default unset, metrics off) serves Prometheus metrics of the feeds this process polls at `GET /metrics`, on a port of its own. That port has no authentication, so keep it off public networks and proxies. See [monitoring](../../docs/monitoring.md) for the metrics, a scrape configuration and alerting rules.
+`OPENCONDITIONS_METRICS_PORT` (default unset, metrics off) serves Prometheus metrics of the feeds this process polls at `GET /metrics`, on a port of its own. It listens on `OPENCONDITIONS_METRICS_HOST` (default `127.0.0.1`, whatever `HOST` is); any address but a loopback one needs `OPENCONDITIONS_METRICS_TOKEN`, a bearer token of at least 32 characters that reads the metrics alone. See [monitoring](../../docs/monitoring.md) for the metrics, a scrape configuration and alerting rules.
 
 ### Startup catch-up
 

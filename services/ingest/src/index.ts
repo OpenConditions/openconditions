@@ -21,7 +21,11 @@ import { FeedStatusStore } from "./feed-status.js";
 import { startFusedRefresh } from "./fused-refresh.js";
 import { ingestRoleFromEnv, planIngest } from "./ingest-role.js";
 import { startMemTelemetry } from "./mem.js";
-import { createMetricsServer, metricsPortFromEnv, startStatusRefresh } from "./metrics-server.js";
+import {
+  createMetricsServer,
+  metricsListenerFromEnv,
+  startStatusRefresh,
+} from "./metrics-server.js";
 import { onDemandDeadlineMsFromEnv } from "./on-demand/read-through.js";
 import {
   closeAbandonedPollAttempts,
@@ -49,7 +53,7 @@ async function boot() {
   const role = ingestRoleFromEnv();
   // A malformed operator token fails boot before anything else runs.
   const operatorToken = role === "primary" ? operatorTokenFromEnv() : undefined;
-  const metricsPort = metricsPortFromEnv(PORT);
+  const metricsListener = metricsListenerFromEnv(PORT);
   // The OAuth2 grants' tokens are sealed with it: a missing or malformed key
   // fails boot, and so, after the migrations, does one that is not the key
   // the check row, the stored grants and the stored private keys were sealed
@@ -122,7 +126,7 @@ async function boot() {
     });
   }
 
-  const metrics = metricsPort === undefined ? undefined : new FeedMetrics();
+  const metrics = metricsListener && new FeedMetrics();
   const stopScheduler = startScheduler(sql, maintenanceSql, statusStore, catalog, {
     feeds: plan.feeds,
     primary,
@@ -130,7 +134,7 @@ async function boot() {
     inFlight,
     ...(metrics ? { metrics } : {}),
   });
-  const metricsApp = metrics && createMetricsServer(metrics);
+  const metricsApp = metrics && createMetricsServer(metrics, metricsListener?.token);
   const stopStatusRefresh = metrics
     ? startStatusRefresh(metrics, () => readSourceOperationalStatus(sql))
     : () => {};
@@ -180,9 +184,10 @@ async function boot() {
 
   await app.listen({ port: PORT, host: HOST });
   coreLog.info(`[ingest] listening on ${HOST}:${PORT}`);
-  if (metricsApp && metricsPort !== undefined) {
-    await metricsApp.listen({ port: metricsPort, host: HOST });
-    coreLog.info(`[ingest] serving metrics, unauthenticated, on ${HOST}:${metricsPort}`);
+  if (metricsApp && metricsListener) {
+    const { host, port } = metricsListener;
+    await metricsApp.listen({ host, port });
+    coreLog.info(`[ingest] serving metrics on ${host}:${port}`);
   }
 }
 

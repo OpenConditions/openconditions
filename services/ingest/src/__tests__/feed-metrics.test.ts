@@ -2,7 +2,11 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FeedMetrics } from "../feed-metrics.js";
 import { FeedStatusStore } from "../feed-status.js";
-import { createMetricsServer, metricsPortFromEnv, startStatusRefresh } from "../metrics-server.js";
+import {
+  createMetricsServer,
+  metricsListenerFromEnv,
+  startStatusRefresh,
+} from "../metrics-server.js";
 import type { RunResult } from "../pipeline/run.js";
 import type { SourceOperationalStatus } from "../pipeline/source-status.js";
 import { runFeedOnce, scheduleFeed } from "../scheduler.js";
@@ -13,6 +17,7 @@ vi.mock("../pipeline/source-status.js", async (importOriginal) => ({
   upsertSourceStatus: vi.fn(async () => {}),
 }));
 
+const TOKEN = "t".repeat(32);
 const feed = testFeed({ id: "demo" });
 const labels = 'feed="demo",domain="roads"';
 const deps = { sql: {} as never, fetch: vi.fn(), now: () => "2026-12-28T00:00:00.000Z", env: {} };
@@ -200,15 +205,64 @@ describe("the metrics server", () => {
     }
   });
 
-  it("is off without a port, and refuses a bad one or the API's own", () => {
-    const port = (value?: string) =>
-      metricsPortFromEnv(4100, value === undefined ? {} : { OPENCONDITIONS_METRICS_PORT: value });
-    expect(port()).toBeUndefined();
-    expect(port("")).toBeUndefined();
-    expect(port("9464")).toBe(9464);
-    for (const bad of ["0", "65536", "9464x", "-1", "1e3"]) {
-      expect(() => port(bad), bad).toThrow("is not a port");
+  it("answers only the bearer of its token, when it has one", async () => {
+    const app = createMetricsServer(scheduled(), TOKEN);
+    const get = (authorization?: string) =>
+      app.inject({ url: "/metrics", headers: authorization ? { authorization } : {} });
+    try {
+      for (const refused of [undefined, "Bearer", `Bearer ${TOKEN}x`, `Basic ${TOKEN}`]) {
+        const res = await get(refused);
+        expect(res.statusCode, refused).toBe(401);
+        expect(res.body).not.toContain("openconditions_feed");
+      }
+      const res = await get(`Bearer ${TOKEN}`);
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toContain("openconditions_feed_poll_total");
+    } finally {
+      await app.close();
     }
-    expect(() => port("4100")).toThrow("the API's port");
+  });
+});
+
+describe("where metrics listen", () => {
+  const listener = (env: Record<string, string>) => metricsListenerFromEnv(4100, env);
+  const PORT = { OPENCONDITIONS_METRICS_PORT: "9464" };
+
+  it("is nowhere without a port, and refuses a bad one or the API's own", () => {
+    expect(listener({})).toBeUndefined();
+    expect(listener({ OPENCONDITIONS_METRICS_PORT: "" })).toBeUndefined();
+    for (const bad of ["0", "65536", "9464x", "-1", "1e3"]) {
+      expect(() => listener({ OPENCONDITIONS_METRICS_PORT: bad }), bad).toThrow("is not a port");
+    }
+    expect(() => listener({ OPENCONDITIONS_METRICS_PORT: "4100" })).toThrow("the API's port");
+  });
+
+  it("is the loopback address by default, whatever address the API listens on", () => {
+    expect(listener({ ...PORT, HOST: "0.0.0.0" })).toEqual({ host: "127.0.0.1", port: 9464 });
+    expect(listener({ ...PORT, OPENCONDITIONS_METRICS_HOST: "" })?.host).toBe("127.0.0.1");
+  });
+
+  it("is another address only with a token", () => {
+    for (const host of ["0.0.0.0", "::", "10.0.0.5", "127.example.test", "metrics.internal"]) {
+      const env = { ...PORT, OPENCONDITIONS_METRICS_HOST: host };
+      expect(() => listener(env), host).toThrow("set OPENCONDITIONS_METRICS_TOKEN");
+      expect(listener({ ...env, OPENCONDITIONS_METRICS_TOKEN: TOKEN })).toEqual({
+        host,
+        port: 9464,
+        token: TOKEN,
+      });
+    }
+    for (const host of ["localhost", "::1", "127.0.0.2"]) {
+      expect(listener({ ...PORT, OPENCONDITIONS_METRICS_HOST: host })).toEqual({
+        host,
+        port: 9464,
+      });
+    }
+  });
+
+  it("refuses a token short enough to guess", () => {
+    expect(() => listener({ ...PORT, OPENCONDITIONS_METRICS_TOKEN: "short" })).toThrow(
+      "at least 32 characters",
+    );
   });
 });

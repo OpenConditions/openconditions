@@ -1,12 +1,19 @@
 # Monitoring with Prometheus
 
-The ingest service can report the health of its feeds as Prometheus metrics. They are off by default. Set `OPENCONDITIONS_METRICS_PORT`, for example to `9464`, and the service answers `GET /metrics` on that port, on the address `HOST` names.
+The ingest service can report the health of its feeds as Prometheus metrics. They are off by default. Set `OPENCONDITIONS_METRICS_PORT`, for example to `9464`, and the service answers `GET /metrics` on that port, to its own host only until you [open it](#who-can-read-the-metrics).
 
 The JSON endpoints stay as they are: `GET /status` for health checks and `GET /feeds/status` for the full state of each feed, its last error included.
 
 ## Who can read the metrics
 
-The metrics port has no authentication and no rate limit, so who can reach it is decided by the network. It is always separate from the API port (the service refuses to start if both are the same), so a proxy that publishes the API does not publish the metrics. Keep the port on the private network that Prometheus shares with the service: do not publish it with Docker's `ports`, and do not route it through a public proxy.
+The metrics port listens on `127.0.0.1`, whatever address the API's `HOST` names, so only processes on the same host (in a container, the same container) can read it.
+
+For a Prometheus anywhere else, set two more variables:
+
+- `OPENCONDITIONS_METRICS_HOST`: the address to listen on, for example `0.0.0.0` in a container, or one private interface's address.
+- `OPENCONDITIONS_METRICS_TOKEN` (or the file `OPENCONDITIONS_METRICS_TOKEN_FILE` names): a token of at least 32 characters, for example from `openssl rand -hex 32`. A request without `Authorization: Bearer <token>` gets a 401. This token reads the metrics and nothing else: do not reuse the operator token, which also reads restricted sources.
+
+The service refuses to start if the address is not a loopback one and no token is set, or if the metrics port is also the API's. The port speaks plain HTTP, so keep it on a private network even with a token: do not publish it with Docker's `ports`, and do not route it through a public proxy.
 
 The metrics name feeds, their domains and their poll outcomes, all of which the public `/feeds/status` also shows. They never carry a record id, a URL, an error message or a credential.
 
@@ -34,11 +41,15 @@ Only the feeds a process polls are reported. A feed that is disabled, on demand,
 ```yaml
 scrape_configs:
   - job_name: openconditions-ingest
+    authorization:
+      credentials_file: /run/secrets/openconditions-metrics-token
     static_configs:
       - targets:
           - openconditions-ingest:9464
           # - openconditions-ingest-heavy:9464
 ```
+
+Leave `authorization` out when Prometheus runs on the same host and no token is set.
 
 ## Alerting rules
 

@@ -1,23 +1,41 @@
+import { isIPv4 } from "node:net";
 import { createManagedScheduler } from "@openconditions/core/server";
 import Fastify, { type FastifyInstance } from "fastify";
+import { bearerOf, tokenFromEnv, tokenVerifier } from "./api/bearer.js";
 import type { FeedMetrics } from "./feed-metrics.js";
 import type { SourceStatusReader } from "./pipeline/source-status.js";
 import { singleFlight } from "./single-flight.js";
 
 const METRICS_PORT = "OPENCONDITIONS_METRICS_PORT";
+const METRICS_HOST = "OPENCONDITIONS_METRICS_HOST";
+const METRICS_TOKEN = "OPENCONDITIONS_METRICS_TOKEN";
 
 /** How often the feed health gauges are read from the database. */
 const STATUS_REFRESH_MS = 15_000;
 
+export interface MetricsListener {
+  host: string;
+  port: number;
+  /** The bearer token a scrape must present; absent on a loopback address only. */
+  token?: string;
+}
+
+const isLoopback = (host: string) =>
+  host === "localhost" || host === "::1" || (isIPv4(host) && host.startsWith("127."));
+
 /**
- * The port `OPENCONDITIONS_METRICS_PORT` serves metrics on; undefined, metrics
- * off, while it is unset or empty. Throws on anything but a port, and on the
- * API's own: a proxy that publishes the API must not publish the metrics too.
+ * Where metrics are served; undefined, metrics off, while
+ * `OPENCONDITIONS_METRICS_PORT` is unset or empty. They listen on
+ * `OPENCONDITIONS_METRICS_HOST`, the loopback address unless set and never
+ * the API's `HOST` by default. Any other address needs
+ * `OPENCONDITIONS_METRICS_TOKEN`, so no other machine reads them without it.
+ * Throws on such an address without a token, on anything but a port, and on
+ * the API's own: a proxy that publishes the API must not publish the metrics.
  */
-export function metricsPortFromEnv(
+export function metricsListenerFromEnv(
   apiPort: number,
   env: NodeJS.ProcessEnv = process.env,
-): number | undefined {
+): MetricsListener | undefined {
   const raw = env[METRICS_PORT]?.trim() ?? "";
   if (raw === "") return undefined;
   const port = Number(raw);
@@ -27,15 +45,25 @@ export function metricsPortFromEnv(
   if (port === apiPort) {
     throw new Error(`${METRICS_PORT}: ${port} is the API's port; metrics need one of their own`);
   }
-  return port;
+  const host = env[METRICS_HOST]?.trim() || "127.0.0.1";
+  const token = tokenFromEnv(env, METRICS_TOKEN);
+  if (token === undefined && !isLoopback(host)) {
+    throw new Error(`${METRICS_HOST}: "${host}" is not a loopback address; set ${METRICS_TOKEN}`);
+  }
+  return { host, port, ...(token === undefined ? {} : { token }) };
 }
 
-/** A server of `GET /metrics` alone, which answers from memory. */
-export function createMetricsServer(metrics: FeedMetrics): FastifyInstance {
+/** A server of `GET /metrics` alone, which answers from memory, to `token`'s bearers only if set. */
+export function createMetricsServer(metrics: FeedMetrics, token?: string): FastifyInstance {
   const app = Fastify();
-  app.get("/metrics", async (_req, reply) => {
-    reply.header("Content-Type", metrics.registry.contentType);
+  const isScraper = token === undefined ? undefined : tokenVerifier(token);
+  app.get("/metrics", async (req, reply) => {
     reply.header("Cache-Control", "no-store");
+    if (isScraper && !isScraper(bearerOf(req.headers.authorization) ?? "")) {
+      reply.header("WWW-Authenticate", "Bearer");
+      return reply.status(401).send({ error: "invalid metrics token" });
+    }
+    reply.header("Content-Type", metrics.registry.contentType);
     return reply.send(await metrics.registry.metrics());
   });
   return app;
