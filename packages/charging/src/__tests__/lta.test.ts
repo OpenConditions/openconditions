@@ -1,5 +1,5 @@
-import type { ParseOutput } from "@openconditions/ingest-framework";
-import { describe, expect, test } from "vitest";
+import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/ingest-framework";
+import { beforeEach, describe, expect, test } from "vitest";
 import { fixture } from "./helpers/charging-feed.js";
 import { chargingParser } from "./helpers/charging-parser.js";
 import { components, siteFor } from "./helpers/components.js";
@@ -18,6 +18,8 @@ const states = (out: ParseOutput) =>
     (o["result"] as { value: string }).value,
     (o["phenomenonTime"] as { instant: string }).instant,
   ]);
+
+beforeEach(() => __resetSkips());
 
 describe("lta", () => {
   test("LTA: per-kWh prices become an SGD energy offer including VAT", () => {
@@ -143,5 +145,86 @@ describe("lta", () => {
       "oc:feature:sg-lta-charging:123456123456",
       "oc:feature:sg-lta-charging:654321654321",
     ]);
+  });
+
+  describe("the live file", () => {
+    type Doc = { LastUpdatedTime?: string; evLocationsData: Record<string, unknown>[] };
+    const live = () => JSON.parse(fixture("lta-batch-live.json").toString("utf8")) as Doc;
+    const read = (doc: unknown) => parse(Buffer.from(JSON.stringify(doc)));
+    const UPDATED = "2026-10-06T02:55:00Z";
+
+    test("LTA: evLocationsData without location ids gives the ids the guide describes", () => {
+      const out = read(live());
+      expect(out.features.map((f) => f["id"])).toEqual([
+        "oc:feature:sg-lta-charging:123456123456",
+        "oc:feature:sg-lta-charging:654321054321",
+      ]);
+      expect(site(out, "654321054321")).toMatchObject({
+        operator: { name: [{ lang: "en", text: "EVCO B" }] },
+        location: { address: { postalCode: "054321", country: "SG" } },
+        openingHours: { osm: "24/7", twentyFourSeven: true },
+      });
+    });
+
+    test("LTA: evIds under a plug type have that plug, its current and its powerRating in kW", () => {
+      const out = read(live());
+      expect(
+        components(site(out, "654321054321")).map((c) => [
+          c.key,
+          c.details["standard"],
+          c.details["current"],
+          c.details["maxPowerKw"],
+          c.details["tariffRefs"],
+        ]),
+      ).toEqual([
+        ["R654321B-001", undefined, undefined, undefined, undefined],
+        [
+          "R654321B-001/1",
+          "IEC_62196_T2_COMBO",
+          "dc",
+          50,
+          ["oc:offer:sg-lta-charging:654321054321:kWh-0.65"],
+        ],
+        ["R654321B-002", undefined, undefined, undefined, undefined],
+        ["R654321B-002/1", "IEC_62196_T2", "ac", 22, undefined],
+      ]);
+    });
+
+    test("LTA: statuses are as of LastUpdatedTime, Singapore time, or the fetch without it", () => {
+      const expected = (at: string) => [
+        ["R123456A-001", "available", at],
+        ["R654321B-001", "occupied", at],
+        ["R654321B-002", "unknown", at],
+      ];
+      expect(states(read(live()))).toEqual(expected(UPDATED));
+      const { LastUpdatedTime: _, ...undated } = live();
+      expect(states(read(undated))).toEqual(expected(FETCHED));
+    });
+
+    test("LTA: the list may be wrapped in value", () => {
+      expect(read({ value: live() })).toEqual(read(live()));
+    });
+
+    test("LTA: records that share a derived id are one location with the chargers of both", () => {
+      const doc = live();
+      const [first, second] = doc.evLocationsData;
+      const at = { longtitude: first!["longtitude"], postalCode: first!["postalCode"] };
+      doc.evLocationsData = [first!, { ...second!, ...at }];
+      const out = read(doc);
+      expect(out.features).toHaveLength(1);
+      expect(
+        components(site(out, "123456123456"))
+          .filter((c) => c.kind === "evse")
+          .map((c) => c.key),
+      ).toEqual(["R123456A-001", "R654321B-001", "R654321B-002"]);
+    });
+
+    test("LTA: a location with neither an id nor a postal code is malformed", () => {
+      const doc = live();
+      doc.evLocationsData[0]!["postalCode"] = "";
+      doc.evLocationsData[0]!["address"] = "123 Road A";
+      expect(read(doc).features).toHaveLength(1);
+      expect(drainSkipped("sg-lta-charging")).toEqual({ malformed: 1 });
+    });
   });
 });

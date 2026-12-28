@@ -12,11 +12,15 @@ import {
   type EvseInput,
   type EvseStatus,
   evseStatusDraft,
+  instantIn,
   parsePowerKw,
   siteDraft,
+  statusIsLive,
 } from "../site.js";
 import { tariffDraft } from "../tariff.js";
 import { isRecord, placeFromText, type Raw, text, unplacedReason } from "./raw.js";
+
+const ZONE = "Asia/Singapore";
 
 /** A plug type as DataMall names it. */
 function standardOf(name: string | undefined): string {
@@ -68,27 +72,155 @@ function tariffOf(plug: Raw): OcpiTariff | undefined {
   };
 }
 
-/** The stations of a batch file: `{ value: [...] }`, or the list itself. */
-function stationsOf(body: Buffer): unknown[] {
-  const doc = JSON.parse(body.toString("utf8")) as unknown;
-  const list = isRecord(doc) ? doc["value"] : doc;
-  return Array.isArray(list) ? list : [];
+const listOf = (value: unknown): Raw[] => (Array.isArray(value) ? value.filter(isRecord) : []);
+
+/** A batch file's stations, and when it was written where it says so. */
+interface Batch {
+  stations: unknown[];
+  updatedAt?: string;
 }
 
-const listOf = (value: unknown): Raw[] => (Array.isArray(value) ? value.filter(isRecord) : []);
+/**
+ * The stations of a batch file: under `evLocationsData`, as the live file
+ * writes them beside its `LastUpdatedTime` (Singapore wall-clock time), under
+ * DataMall's usual `value` (the list, or an object holding `evLocationsData`),
+ * or the list itself.
+ */
+function batchOf(body: Buffer): Batch {
+  const doc = JSON.parse(body.toString("utf8")) as unknown;
+  if (Array.isArray(doc)) return { stations: doc };
+  if (!isRecord(doc)) return { stations: [] };
+  const inner = isRecord(doc["value"]) ? doc["value"] : doc;
+  const list = inner["evLocationsData"] ?? inner["value"];
+  const updatedAt = instantIn(ZONE, inner["LastUpdatedTime"] ?? doc["LastUpdatedTime"]);
+  return {
+    stations: Array.isArray(list) ? list : [],
+    ...(updatedAt === undefined ? {} : { updatedAt }),
+  };
+}
+
+/** The station's six-digit postal code: its own field, else the end of its address. */
+function postalCodeOf(station: Raw): string | undefined {
+  // A code written as a number has lost its leading zero.
+  const code = text(station["postalCode"])?.padStart(6, "0");
+  if (code !== undefined && /^\d{6}$/.test(code)) return code;
+  return text(station["address"])?.match(/\b(\d{6})$/)?.[1];
+}
+
+/**
+ * The guide's `locationId`, made as the guide says it is: the longitude's six
+ * decimals, then the postal code. The live batch file leaves the id out.
+ */
+function derivedId(lon: number, postalCode: string | undefined): string | undefined {
+  return postalCode === undefined ? undefined : `${lon.toFixed(6).split(".")[1]}${postalCode}`;
+}
+
+/** One station's record, with the chargers of every record of the same derived id. */
+interface Station {
+  id: string;
+  point: [number, number];
+  postalCode?: string;
+  record: Raw;
+  chargers: Raw[];
+  updatedAt?: string;
+}
+
+/** The placed stations of the batch files, by id; what cannot be kept is counted. */
+function stationsOf(feed: ChargingCatalogFeed, bodies: readonly Buffer[]): Station[] {
+  const byId = new Map<string, Station>();
+  for (const { stations, updatedAt } of bodies.map(batchOf)) {
+    for (const record of stations) {
+      if (!isRecord(record)) {
+        recordSkipped(feed.id, "malformed");
+        continue;
+      }
+      // `longtitude` is the guide's own spelling.
+      const [lat, lon] = [record["latitude"], record["longtitude"] ?? record["longitude"]];
+      const point = placeFromText(lat, lon);
+      if (point === undefined) {
+        recordSkipped(feed.id, unplacedReason(lat, lon));
+        continue;
+      }
+      const stated = text(record["locationId"]);
+      // The location id ends in the six-digit postal code.
+      const postalCode = postalCodeOf(record) ?? stated?.match(/(\d{6})$/)?.[1];
+      const id = stated ?? derivedId(point[0], postalCode);
+      const known = id === undefined ? undefined : byId.get(id);
+      if (id === undefined || (known !== undefined && stated !== undefined)) {
+        recordSkipped(feed.id, "malformed");
+        continue;
+      }
+      const chargers = listOf(record["chargingPoints"]);
+      if (known !== undefined) {
+        // Two records that share a derived id stand at one longitude and
+        // postal code: one location, listed in parts.
+        known.chargers.push(...chargers);
+        continue;
+      }
+      byId.set(id, {
+        id,
+        point,
+        ...(postalCode === undefined ? {} : { postalCode }),
+        record,
+        chargers,
+        ...(updatedAt === undefined ? {} : { updatedAt }),
+      });
+    }
+  }
+  return [...byId.values()];
+}
+
+/** A charge point as its evId row names it, with the plugs it has. */
+interface Point {
+  key: string;
+  row: Raw;
+  plugs: Raw[];
+}
+
+/**
+ * A charger's charge points, one per evId. The live file lists the evIds
+ * under each plug type, so a point has the plugs that name it; the guide
+ * lists them beside the plug types, so each point has them all. A charger
+ * without evIds is the charge point itself.
+ */
+function pointsOf(charger: Raw, fallbackKey: string): Point[] {
+  const plugs = listOf(charger["plugTypes"]);
+  const points = new Map<string, Point>();
+  const add = (evIds: unknown, own: readonly Raw[]) => {
+    for (const row of listOf(evIds)) {
+      const key = text(row["evCpId"]) ?? text(row["id"]);
+      if (key === undefined) continue;
+      const known = points.get(key);
+      if (known === undefined) points.set(key, { key, row, plugs: [...own] });
+      else known.plugs.push(...own.filter((plug) => !known.plugs.includes(plug)));
+    }
+  };
+  add(charger["evIds"], plugs);
+  for (const plug of plugs) add(plug["evIds"], [plug]);
+  if (points.size > 0) return [...points.values()];
+  return [{ key: text(charger["id"]) ?? fallbackKey, row: charger, plugs }];
+}
+
+/** `AC` or `DC`: a plug's `current` in the live file, its `powerRating` in the guide. */
+function currentOf(plug: Raw): "ac" | "dc" | undefined {
+  const rating = (text(plug["current"]) ?? text(plug["powerRating"]))?.toLowerCase();
+  return rating === "ac" || rating === "dc" ? rating : undefined;
+}
 
 /**
  * LTA DataMall's EV charging points batch, the file its `EVCBatch` link
  * names: a location per site (`locationId`, the longitude's decimals and the
- * postal code), each evId of its chargers (the guide's "individual charging
- * points") one charge point with the charger's plug types as connectors and
- * position as its reference, read by its own status; a charger without evIds
- * is one charge point read by the charger's status. "24 hours" is round the
- * clock. Statuses are read as of the fetch, the file holding no time. Prices
- * include GST. A location without its id, or listed again under one, is
- * malformed; one without a position, or with one that places nothing, is
- * counted as such. A plug type or a status the guide does not list is left
- * unread and counted.
+ * postal code, made from the two where the file leaves it out), each evId of
+ * its chargers (the guide's "individual charging points") one charge point
+ * with its plug types as connectors and the charger's position as its
+ * reference, read by its own status; a charger without evIds is one charge
+ * point read by the charger's status. "24 hours" is round the clock. Statuses
+ * are read as of the file's `LastUpdatedTime`, or of the fetch without one.
+ * Prices include GST. The live file departs from the guide's record in its
+ * names, and both are read. A location that has no id and no postal code to
+ * make one from, or is listed again under its stated id, is malformed; one
+ * without a position, or with one that places nothing, is counted as such. A
+ * plug type or a status the guide does not list is left unread and counted.
  */
 export function parseLta(
   feed: ChargingCatalogFeed,
@@ -96,72 +228,56 @@ export function parseLta(
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
-  const seen = new Set<string>();
-  for (const station of (payloads["main"] ?? []).flatMap(stationsOf)) {
-    const stationId = isRecord(station) ? text(station["locationId"]) : undefined;
-    if (!isRecord(station) || stationId === undefined || seen.has(stationId)) {
-      recordSkipped(feed.id, "malformed");
-      continue;
-    }
-    // `longtitude` is the guide's own spelling.
-    const [lat, lon] = [station["latitude"], station["longtitude"] ?? station["longitude"]];
-    const point = placeFromText(lat, lon);
-    if (point === undefined) {
-      recordSkipped(feed.id, unplacedReason(lat, lon));
-      continue;
-    }
-    seen.add(stationId);
-
+  for (const station of stationsOf(feed, payloads["main"] ?? [])) {
+    const { id: stationId, point, postalCode, record, chargers, updatedAt } = station;
+    const live = statusIsLive(updatedAt, ctx.fetchedAt);
     const tariffs = new Map<string, OcpiTariff>();
     const evses: EvseInput[] = [];
     const states: { key: string; status: EvseStatus }[] = [];
-    const chargers = listOf(station["chargingPoints"]);
+    const connectorOf = (plug: Raw): Omit<ConnectorInput, "id"> => {
+      const tariff = tariffOf(plug);
+      if (tariff !== undefined) tariffs.set(tariff.id, tariff);
+      const current = currentOf(plug);
+      // The live file writes the kW as `powerRating`, the guide as `chargingSpeed`.
+      const kw = parsePowerKw(plug["chargingSpeed"]) ?? parsePowerKw(plug["powerRating"]);
+      const name = text(plug["plugType"]);
+      const standard = standardOf(name);
+      if (name !== undefined && standard === "UNKNOWN") recordSkipped(feed.id, "unknown_value");
+      return {
+        standard,
+        ...(current === undefined ? {} : { current }),
+        ...(kw === undefined ? {} : { maxPowerKw: kw }),
+        ...(tariff === undefined ? {} : { tariffIds: [tariff.id] }),
+      };
+    };
     for (const [c, charger] of chargers.entries()) {
-      const connectors: ConnectorInput[] = listOf(charger["plugTypes"]).map((plug, i) => {
-        const tariff = tariffOf(plug);
-        if (tariff !== undefined) tariffs.set(tariff.id, tariff);
-        const rating = text(plug["powerRating"])?.toLowerCase();
-        const kw = parsePowerKw(plug["chargingSpeed"]);
-        const name = text(plug["plugType"]);
-        const standard = standardOf(name);
-        if (name !== undefined && standard === "UNKNOWN") recordSkipped(feed.id, "unknown_value");
-        return {
-          id: String(i + 1),
-          standard,
-          ...(rating === "ac" || rating === "dc" ? { current: rating } : {}),
-          ...(kw === undefined ? {} : { maxPowerKw: kw }),
-          ...(tariff === undefined ? {} : { tariffIds: [tariff.id] }),
-        };
-      });
+      const connectors = new Map(
+        listOf(charger["plugTypes"]).map((plug) => [plug, connectorOf(plug)] as const),
+      );
       const position = text(charger["position"]);
-      // Each evId is a charge point with the charger's plugs and its own
-      // status; a charger without evIds is the charge point itself.
-      const points = listOf(charger["evIds"]).flatMap((ev) => {
-        const id = text(ev["evCpId"]) ?? text(ev["id"]);
-        return id === undefined ? [] : [{ key: id, row: ev }];
-      });
-      const own =
-        points.length > 0
-          ? points
-          : [{ key: text(charger["id"]) ?? `${stationId}-${c + 1}`, row: charger }];
-      for (const { key, row } of own) {
+      for (const { key, row, plugs } of pointsOf(charger, `${stationId}-${c + 1}`)) {
         evses.push({
           key,
           ...(position === undefined ? {} : { physicalReference: position }),
-          connectors: connectors.map((connector) => ({ ...connector })),
+          connectors: plugs.flatMap((plug, i) => {
+            const connector = connectors.get(plug);
+            return connector === undefined ? [] : [{ id: String(i + 1), ...connector }];
+          }),
         });
         const state =
           typeof row["status"] === "string" ? row["status"].trim() : text(row["status"]);
         if (state === undefined) continue;
         const status = Object.hasOwn(STATES, state) ? STATES[state] : undefined;
-        if (status !== undefined) states.push({ key, status });
-        else recordSkipped(feed.id, "unknown_value");
+        if (status === undefined) recordSkipped(feed.id, "unknown_value");
+        else if (live) states.push({ key, status });
       }
     }
 
-    const address = text(station["address"]);
+    const address = text(record["address"]);
     const operator = chargers.map((c) => text(c["operator"])).find((o) => o !== undefined);
-    const hours = chargers.map((c) => text(c["operationHours"])).find((h) => h !== undefined);
+    const hours = chargers
+      .map((c) => text(c["operatingHours"]) ?? text(c["operationHours"]))
+      .find((h) => h !== undefined);
     const allDay = hours !== undefined && /^24\s*hours?$/i.test(hours);
     out.features.push(
       siteDraft(
@@ -169,11 +285,10 @@ export function parseLta(
         {
           stationId,
           point,
-          name: text(station["name"]),
+          name: text(record["name"]),
           lang: "en",
           ...(operator === undefined ? {} : { operator: { name: operator } }),
-          // The location id ends in the six-digit postal code.
-          address: { text: address, postalCode: stationId.match(/(\d{6})$/)?.[1] },
+          address: { text: address, postalCode },
           ...(allDay
             ? { twentyFourSeven: true }
             : hours === undefined
@@ -188,9 +303,19 @@ export function parseLta(
       const offer = tariffDraft(feed, stationId, tariff, { fetchedAt: ctx.fetchedAt, point });
       if (offer !== undefined) out.offers.push(offer);
     }
-    for (const s of states) {
+    for (const { key, status } of states) {
       out.observations.push(
-        evseStatusDraft(feed, { stationId, evseKey: s.key, status: s.status, point }, ctx),
+        evseStatusDraft(
+          feed,
+          {
+            stationId,
+            evseKey: key,
+            status,
+            point,
+            ...(updatedAt === undefined ? {} : { at: updatedAt }),
+          },
+          ctx,
+        ),
       );
     }
   }

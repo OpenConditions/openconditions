@@ -191,6 +191,13 @@ Wartung`, no EVSE ids), 1085129 (`Kostenlos`, a cable plug), 1142486 and
   occupied and one available (the charger's own status 1), and a charger
   with one evId not available. The file's envelope is undocumented; it is written as
   DataMall's `{ "value": [...] }`, and the parser also takes a bare list.
+- `lta-batch-live.json`: the same kind of sample in the live batch file's
+  shape, written for the tests and not a capture. The shape is the one public
+  readers of the file describe (December 2026: `motormetrics/motormetrics`
+  `parse-batch.ts`, `hndrwn-dk/dailylah` `sources.py`): locations under
+  `evLocationsData` beside `LastUpdatedTime`, `postalCode` without
+  `locationId`, `operatingHours`, no charger `id`, AC/DC in `current`, the kW
+  in `powerRating`, and the evIds under each plug type.
 - `ocm.json`: full objects as the API returns them with `compact=false`,
   built from the public export `openchargemap/ocm-export` (commit
   `8e3bedca`, 2026-04-22): the records `data/LU/OCM-32021.json` (provider 26,
