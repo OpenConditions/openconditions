@@ -709,16 +709,20 @@
             "status": {
               "url": "https://transport.data.gouv.fr/resources/84098/download",
               "cadenceSec": 600
+            },
+            "tariffs": {
+              "url": "https://www.data.gouv.fr/api/1/datasets/r/95b787a1-3c50-4bad-a51c-fa90ccc6661c",
+              "cadenceSec": 86400
             }
           },
           "freshnessWindowSec": 3600,
           "license": "etalab-2.0",
           "licenseUrl": "https://www.etalab.gouv.fr/licence-ouverte-open-licence",
-          "attribution": "transport.data.gouv.fr, Base nationale des IRVE, Licence Ouverte 2.0",
+          "attribution": "transport.data.gouv.fr, Base nationale des IRVE; QualiCharge (tariffs), Licence Ouverte 2.0",
           "terms": {
             "url": "https://www.data.gouv.fr/api/1/datasets/685965d0ab901919e14a4a1b/",
             "reviewedAt": "2026-12-28",
-            "note": "Licence review 2026-12-28: Licence Ouverte v2.0 (Etalab), for the static and the dynamic consolidation, both resources of this dataset. \"license\": \"lov2\" (data.gouv.fr licence list: \"lov2 | Licence Ouverte / Open Licence version 2.0 | https://www.etalab.gouv.fr/licence-ouverte-open-licence\")"
+            "note": "Licence review 2026-12-28: Licence Ouverte v2.0 (Etalab), for the static and the dynamic consolidation, both resources of this dataset, and for the QualiCharge tariffs (https://www.data.gouv.fr/api/1/datasets/6818bce2d9af175f6e01a1b2/, \"license\": \"lov2\"). \"license\": \"lov2\" (data.gouv.fr licence list: \"lov2 | Licence Ouverte / Open Licence version 2.0 | https://www.etalab.gouv.fr/licence-ouverte-open-licence\")"
           },
           "privacyUrl": "https://www.data.gouv.fr/pages/legal/cgu",
           "homepage": "https://transport.data.gouv.fr/datasets?type=charging-stations"
@@ -2704,16 +2708,20 @@
         "status": {
           "url": "https://transport.data.gouv.fr/resources/84098/download",
           "cadenceSec": 600
+        },
+        "tariffs": {
+          "url": "https://www.data.gouv.fr/api/1/datasets/r/95b787a1-3c50-4bad-a51c-fa90ccc6661c",
+          "cadenceSec": 86400
         }
       },
       "freshnessWindowSec": 3600,
       "license": "etalab-2.0",
       "licenseUrl": "https://www.etalab.gouv.fr/licence-ouverte-open-licence",
-      "attribution": "transport.data.gouv.fr, Base nationale des IRVE, Licence Ouverte 2.0",
+      "attribution": "transport.data.gouv.fr, Base nationale des IRVE; QualiCharge (tariffs), Licence Ouverte 2.0",
       "terms": {
         "url": "https://www.data.gouv.fr/api/1/datasets/685965d0ab901919e14a4a1b/",
         "reviewedAt": "2026-12-28",
-        "note": "Licence review 2026-12-28: Licence Ouverte v2.0 (Etalab), for the static and the dynamic consolidation, both resources of this dataset. \"license\": \"lov2\" (data.gouv.fr licence list: \"lov2 | Licence Ouverte / Open Licence version 2.0 | https://www.etalab.gouv.fr/licence-ouverte-open-licence\")"
+        "note": "Licence review 2026-12-28: Licence Ouverte v2.0 (Etalab), for the static and the dynamic consolidation, both resources of this dataset, and for the QualiCharge tariffs (https://www.data.gouv.fr/api/1/datasets/6818bce2d9af175f6e01a1b2/, \"license\": \"lov2\"). \"license\": \"lov2\" (data.gouv.fr licence list: \"lov2 | Licence Ouverte / Open Licence version 2.0 | https://www.etalab.gouv.fr/licence-ouverte-open-licence\")"
       },
       "privacyUrl": "https://www.data.gouv.fr/pages/legal/cgu",
       "homepage": "https://transport.data.gouv.fr/datasets?type=charging-stations",

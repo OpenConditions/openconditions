@@ -75,7 +75,7 @@ test("chargingDomain registers its formats with their roles and what they produc
     },
     overpass: main,
     bnetza: main,
-    irve: { main: { required: true }, status: live },
+    irve: { main: { required: true }, status: live, tariffs: { required: false } },
     afdc: { ...main, networks: { required: false } },
     nobil: main,
     eipa: {

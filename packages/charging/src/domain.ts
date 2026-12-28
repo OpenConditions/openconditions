@@ -97,8 +97,14 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
     ...sites("geofa", parseGeofa),
     produces: { kinds: ["charging_site", "evse", "connector"], properties: [] },
   },
-  // The static consolidation, and the dynamic one's status per charge point.
-  sites("irve", parseIrve, { main: { required: true }, status: liveStatus }, parseIrveStatus),
+  // The static consolidation, the dynamic one's status per charge point, and
+  // QualiCharge's tariffs.
+  sites(
+    "irve",
+    parseIrve,
+    { main: { required: true }, status: liveStatus, tariffs: optional },
+    parseIrveStatus,
+  ),
   // The stations, and the electric networks list that names their networks.
   sites("afdc", parseAfdc, { main: { required: true }, networks: optional }),
   sites("nobil", parseNobil),
