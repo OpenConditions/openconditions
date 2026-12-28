@@ -364,7 +364,7 @@ describe("trusted main reconciliation command adapter", () => {
       attempt: 1,
     });
   });
-  it.each(["schedule", "pull_request"])(
+  it.each(["schedule", "pull_request", "merge_group"])(
     "does not mistake a successful %s run for full main qualification",
     async (event) => {
       const f = await fixture({ runs: [run({ event })] });

@@ -1,14 +1,14 @@
 name: Feed request
-description: Request a feed or propose a catalogue addition.
+description: Suggest a feed for the catalogue.
 type: Feature
 labels: [needs-triage, feed]
 body:
   - type: markdown
     attributes:
       value: |
-        OpenConditions uses a [multi-domain feed catalogue](https://github.com/openconditions/openconditions/tree/main/feeds). A supported format may need only a regional JSONC entry; other formats need parser work. You do not need to decide which before reporting a source.
+        Suggest one source per request and link any [related issues](https://github.com/OpenConditions/openconditions/issues?q=is%3Aissue). A supported format may need only a regional entry in the [feed catalogue](https://github.com/OpenConditions/openconditions/tree/main/feeds). Other formats need parser work. You can leave that decision to maintainers.
 
-        Unknown details are welcome for triage. Feed activation still requires confirmed reuse rights and access conditions. Never include key values, passwords, tokens or credential-bearing URLs.
+        Enter Unknown for missing details. Before activation, maintainers check reuse rights, attribution, rate limits and access conditions. Never include secret values or links containing credentials.
   - type: input
     id: name
     attributes:
@@ -41,7 +41,7 @@ body:
     id: endpoint
     attributes:
       label: Endpoint or source page
-      description: Link the public endpoint, data portal or documentation. Say unknown if it is not yet available; omit credential values and private URLs.
+      description: Link the public endpoint, data portal or documentation. Enter Unknown if unavailable. Leave out credential values and private URLs.
     validations:
       required: true
   - type: dropdown

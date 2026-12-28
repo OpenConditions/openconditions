@@ -449,7 +449,10 @@ path in its body. A next page must be on the first page's origin and not one
 already fetched. The records, at `recordsPath` (`data`, OCPI's, by default),
 must reach the total the last page reports in `X-Total-Count`, or with
 `totalPath` at that path in its body, or the poll fails; a server that caps the
-page size is followed to the end),
+page size is followed to the end; a `GET` page refused with a 429, or a 503 naming a
+`Retry-After`, is asked again after that wait or a growing one, at most four
+times and for ten minutes in all per page sequence, so the pages before it are
+not lost; the feed's other roles and later polls hold off until then too),
 `follow`, `each`, `unzip`, `impersonate`, `expand` (see credentials) and `fanout`, for an
 endpoint of several URLs (`urls` or `expand`): `"all"`, the default, needs every
 URL to answer, so one failure fails the poll; with `"tolerant"` a failing URL

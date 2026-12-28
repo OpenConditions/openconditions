@@ -1,19 +1,21 @@
-<!-- Use a Conventional Commit title. Follow CONTRIBUTING.md for relevant checks and CLA.md for contribution terms. Remove sections that do not apply. -->
+<!-- Use a Conventional Commit title. See CONTRIBUTING.md, CLA.md and LICENSING.md. For security fixes, follow SECURITY.md before opening a public PR. Combine or omit sections that do not apply. -->
 
 ## What changed and why
 
-<!-- Describe the problem and the resulting behavior. -->
+<!-- Explain the problem and what someone can observe after this change. Update affected instructions and remove obsolete steps. -->
+
+<!-- For visible changes to the OpenMapX application, put inspected screenshots here. Label comparable before and after views, or show a new screen in context. Cover affected states and viewports. Documentation and configuration changes with no visible UI effect need no screenshots. -->
 
 ## Related work
 
-<!-- Link issues or PRs when useful. Use closing keywords only for issues this PR resolves. -->
+<!-- Link relevant issues, discussions or designs. Use a closing keyword such as "Fixes #123" only if this PR completes the issue. -->
 
-## Verification and limits
+## Verification
 
-<!-- Record the checks you ran, results and important limits. Distinguish local, hosted and runtime evidence. Docs, backend and catalogue changes need no screenshots; include visual evidence only when it helps assess a visible change. -->
+<!-- Give the checks, setup and results so a reviewer can repeat them. Distinguish local checks from hosted CI and runtime observations. Note important gaps. -->
 
 ## Release and upgrade impact
 
-<!-- Describe known migration, configuration, compatibility or operator impact, including unresolved questions. -->
+<!-- Describe any breaking changes, migrations, configuration or operator action and what users need to do. -->
 
-<!-- Authors and reviewers decide when a public package change deserves a Changeset or optional product notes. Ordinary PR prose is enough. See docs/release-information.md. -->
+<!-- Ordinary PR prose is enough. Authors and reviewers decide when a public package change deserves a Changeset or a product note would help. See docs/release-information.md. -->

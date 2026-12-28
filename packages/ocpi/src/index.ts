@@ -7,6 +7,8 @@ export {
   normaliseTariff,
   num,
   OcpiDecodeError,
+  type OcpiListEntry,
+  ocpiListEntries,
   type RawRecord,
   text,
 } from "./decode.js";

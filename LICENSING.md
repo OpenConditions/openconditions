@@ -1,62 +1,43 @@
 # Licensing
 
-OpenConditions uses a deliberate two-license split: the **network service** is
-strong copyleft, and the **reusable libraries** are permissive so that other
-projects can adopt them freely.
+The [root license](LICENSE) is **AGPL-3.0-or-later**. If you modify an AGPL service, you must prominently offer everyone who uses it over a network free access to the corresponding source of your version. See section 13 of the AGPL.
 
-| What                                                                                                                                                                                                                                                                                                                                                                                                                     | License               | Why                                                                                                                                                                                                                                                 |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The ingest service — the deployable network commons server (`services/ingest`)                                                                                                                                                                                                                                                                                                                                           | **AGPL-3.0-or-later** | Keeps OpenConditions and any hosted derivative open. Anyone who runs a modified version as a network service must offer its source.                                                                                                                 |
-| The contributions service — crowd report intake and evidence-state recompute (`services/contributions-api`)                                                                                                                                                                                                                                                                                                              | **AGPL-3.0-or-later** | Same rationale as the ingest service: a deployable network server whose hosted derivatives must stay open.                                                                                                                                          |
-| The federation service — instance actor document and peers discovery (`services/federation`)                                                                                                                                                                                                                                                                                                                             | **AGPL-3.0-or-later** | Same rationale as the ingest service: a deployable network server whose hosted derivatives must stay open.                                                                                                                                          |
-| Shared persistence projection (`packages/storage`), test support (`packages/conformance`, `packages/test-database`) and isolated experimental probe (`packages/probe-spike`)                                                                                                                                                                                                                                             | **AGPL-3.0-or-later** | The persistence projection retains its original ingest-service license; the probe remains an isolated AGPL experiment.                                                                                                                              |
-| OpenMapX integrations (`integrations/openconditions`, `integrations/crowd-reports`)                                                                                                                                                                                                                                                                                                                                      | **AGPL-3.0-or-later** | Ships as part of the OpenConditions OpenMapX extension alongside the AGPL services.                                                                                                                                                                 |
-| Reusable libraries ( `@openconditions/core`, `model`, `model-roads`, `model-weather`, `model-vehicles`, `model-parking`, `model-charging`, `model-fuel`, `model-facilities`, `model-border`, `model-maritime`, `model-hazards`, `model-registry`, `roads`, `fuel`, `publishers`, `openlr`, `federation`, `contrib-core`, `contrib-client`, `normalize`), and the standalone OpenLR resolver (`services/openlr-resolver`) | **Apache-2.0**        | These have value outside OpenConditions — the canonical model, the parsers/emitters, the write-normalization seam, and a generic OpenLR map-matcher. A permissive license (with an explicit patent grant) lets any project depend on or embed them. |
-| Vendored third-party code                                                                                                                                                                                                                                                                                                                                                                                                | Its upstream license  | Not ours to relicense.                                                                                                                                                                                                                              |
+The reusable libraries listed below and the standalone OpenLR resolver use **Apache-2.0**, which includes a patent grant. Each has its own `LICENSE` and a matching `license` declaration in `package.json` or `pyproject.toml`. That license takes precedence within the package. The AGPL services can use the Apache libraries. Keep AGPL code out of the Apache libraries so others can reuse them under Apache-2.0.
 
-The root [`LICENSE`](LICENSE) file is the AGPL-3.0 and governs the repository by
-default. Packages that carry a different license have their own `LICENSE` file
-and a matching `license` field in their `package.json` (or `pyproject.toml`);
-that per-package license takes precedence for that package.
+## Code inventory
 
-The OpenMapX extension bundle (`extension.json`) registers four optional services (ingest, contributions API, heavy ingest and federation) and two integrations (`openconditions` and `crowd-reports`), all under AGPL-3.0-or-later, so it declares AGPL-3.0-or-later, and every service and integration manifest declares its own licence.
+Each name identifies a directory under the given path. For example, `packages/federation` is the Apache-licensed library and `services/federation` is the AGPL service.
 
-The third-party Docker images OpenConditions runs alongside (PostGIS, and — when
-self-hosting OpenMapX — Valhalla, Redis, …) run as **separate containers
-communicating over the network**. They are not linked into OpenConditions' code
-and keep their own upstream licenses; they impose no obligation on the license of
-OpenConditions' own source.
+<!-- license-inventory -->
 
-Apache-2.0 is one-directionally compatible with the AGPL: the AGPL service may
-include the Apache-2.0 libraries, but not the other way around. That is why the
-shared libraries — the parts we want others to reuse — are the permissive ones,
-and the service that ties them together into a hosted commons is copyleft.
+- **Apache-2.0** under `packages/` — `border`, `cameras`, `charging`, `contrib-client`, `contrib-core`, `core`, `datex2`, `federation`, `fuel`, `hazards`, `ingest-framework`, `model`, `model-border`, `model-charging`, `model-facilities`, `model-fuel`, `model-hazards`, `model-maritime`, `model-parking`, `model-registry`, `model-roads`, `model-vehicles`, `model-weather`, `ocpi`, `openlr`, `parking`, `publishers`, `roads`, `vehicles`, `weather`
+- **AGPL-3.0-or-later** under `packages/` — `conformance`, `probe-spike`, `storage`, `test-database`
+- **Apache-2.0** under `services/` — `openlr-resolver`
+- **AGPL-3.0-or-later** under `services/` — `contributions-api`, `federation`, `ingest`, `ingest-heavy`
+- **AGPL-3.0-or-later** under `integrations/` — `acceptance`, `crowd-reports`, `openconditions`
+
+<!-- /license-inventory -->
+
+The [OpenMapX extension](extension.json) bundles the four optional AGPL services and two AGPL integrations, `openconditions` and `crowd-reports`. Heavy ingest runs a second copy of the ingest service. The extension, service and integration manifests each declare AGPL-3.0-or-later. The `integrations/acceptance` directory contains test and build tooling.
+
+Run `pnpm check:license-metadata` after adding, removing or renaming a component. It checks the manifests and license files and prints the expected inventory if this list is out of date.
+
+Vendored third-party code keeps its upstream license. Third-party images such as PostGIS and, with OpenMapX, Valhalla and Redis run in separate containers. They communicate with OpenConditions over the network and retain their own licenses.
+
+## Trademarks
+
+The [Trademark Policy](https://openconditions.org/trademark) covers the OpenConditions name and logo separately from the code licenses. You can say that your instance runs OpenConditions. You need written permission to brand your own service or fork as OpenConditions.
 
 ## Source-data licensing
 
-OpenConditions aggregates road-condition data from public feeds, each under its
-own license — for example NDW (CC0-1.0), Die Autobahn GmbH (DL-DE-BY-2.0),
-Fintraffic / Digitraffic (CC-BY-4.0), DriveBC (LicenseRef-OGL-BC), and the WZDx feeds
-(mixed, per publishing agency). **This data is not ours and is not relicensed**:
-every observation carries its `source` and `source_license`, and consumers must
-honour the originating license and attribution.
+OpenConditions does not relicense feed data. Each observation identifies its source in `provenance.sourceId` and its license in `provenance.attribution.license`. Follow the original license and attribution requirements, including those of upstream publishers.
 
-Where data is derived from OpenStreetMap (e.g. the OSM road graph the OpenLR
-resolver builds), the **ODbL** governs that derived data, including its
-share-alike obligation. Every public egress (the publishing emitters in
-[`@openconditions/publishers`](packages/publishers), the API, federation, the
-archive) and the public fusion of linked features apply one per-record license
-filter (`isPublicLicense`, `isPublicRecord`, `publicRecords` in
-[`@openconditions/ingest-framework`](packages/ingest-framework)): a public export
-carries only records whose own and upstream licences grant redistribution and are
-not share-alike, and no record of a restricted source — produced feeds must not
-silently launder a stricter source license into a looser one.
+The [road feed catalog](feeds/roads) lists NDW (CC0-1.0), [Die Autobahn GmbH and MobiData BW roadworks](feeds/roads/de.jsonc) (LicenseRef-GeoNutzV and DL-DE-BY-2.0 respectively), Fintraffic / Digitraffic (CC-BY-4.0) and DriveBC (LicenseRef-OGL-BC). WZDx licenses vary by publishing agency.
+
+The **ODbL** governs data derived from OpenStreetMap, including the road graph the OpenLR resolver builds. Its share-alike obligation applies to that derived data.
+
+The [publishing emitters](packages/publishers), public API, federation, archive and public fusion of linked features use the same [per-record license checks](packages/ingest-framework/src/public-license.ts) (`isPublicLicense`, `isPublicRecord`, `publicRecords`). Public exports exclude restricted sources. The record's own license and all stated upstream licenses must permit redistribution without a share-alike obligation. Publishing a new feed does not relax the terms of its sources.
 
 ## Contributing and relicensing
 
-Contributions are accepted under a Contributor License Agreement
-([`CLA.md`](CLA.md)). The CLA lets You keep ownership of Your contributions
-while granting the maintainer the right to license the combined work under other
-terms — for example, a commercial license alongside the AGPL. This preserves the
-Project's ability to sustain itself without changing the open-source promise to
-the community. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for how signing works.
+Under the [individual CLA](CLA.md), you retain ownership. The steward may sublicense and relicense your contributions, including on commercial terms. Recipients rely on the applicable distribution license for copyright permissions. The CLA grants a separate, limited patent license. It does not change rights already granted or cover third-party material. See [how to sign](CONTRIBUTING.md#licensing-and-the-cla).

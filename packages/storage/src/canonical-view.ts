@@ -20,7 +20,7 @@ import {
   sealRecord,
   survivorRank,
 } from "@openconditions/model";
-import type { Sql } from "./bulk.js";
+import { type Sql, writeBatches } from "./bulk.js";
 import { clustersHolding, inHeld } from "./canonical-holding.js";
 import { isLockTimeout } from "./db-timeouts.js";
 import {
@@ -194,11 +194,11 @@ export async function relinkFeatures(
       confidence: l.confidence,
       status: l.status,
     }));
-  if (upserts.length > 0) {
+  for (const batch of writeBatches(upserts)) {
     await tx`
       INSERT INTO conditions.feature_link (a_id, b_id, method, confidence, status, decided_at)
       SELECT a_id, b_id, method, confidence, status, ${opts.now}::timestamptz
-        FROM jsonb_to_recordset(${JSON.stringify(upserts)}::text::jsonb)
+        FROM jsonb_to_recordset(${JSON.stringify(batch)}::text::jsonb)
           AS r(a_id text, b_id text, method text, confidence double precision, status text)
       ON CONFLICT (a_id, b_id) DO UPDATE SET
         method = excluded.method, confidence = excluded.confidence, status = excluded.status,
@@ -208,10 +208,10 @@ export async function relinkFeatures(
   }
   // An automatic link no proposal backs any more (a feature moved, changed or ended) goes.
   const stale = stored.filter((l) => !decided(l) && !proposals.has(pairKey(l.a_id, l.b_id)));
-  if (stale.length > 0) {
+  for (const batch of writeBatches(stale)) {
     await tx`
       DELETE FROM conditions.feature_link l
-       USING jsonb_to_recordset(${JSON.stringify(stale.map((l) => ({ a: l.a_id, b: l.b_id })))}::text::jsonb)
+       USING jsonb_to_recordset(${JSON.stringify(batch.map((l) => ({ a: l.a_id, b: l.b_id })))}::text::jsonb)
          AS r(a text, b text)
        WHERE l.a_id = r.a AND l.b_id = r.b`;
   }
@@ -252,14 +252,16 @@ export async function relinkFeatures(
     WITH held AS MATERIALIZED (${clustersHolding(tx, [...seeds, ...members.map((m) => m.id)])})
     DELETE FROM conditions.feature_canonical c WHERE ${inHeld(tx)}
     RETURNING c.canonical_feature_id, c.survivor_id, c.member_ids, c.components`;
-  if (rows.length > 0) {
+  // A register's first poll writes its every cluster, each with its components:
+  // in one statement, the server would hold them all at once.
+  for (const batch of writeBatches(rows)) {
     await tx`
       INSERT INTO conditions.feature_canonical
         (canonical_feature_id, survivor_id, member_ids, merged_sources, components, computed_at)
       SELECT canonical_feature_id, survivor_id, member_ids, merged_sources, components,
              ${opts.now}::timestamptz
         FROM jsonb_to_recordset(${JSON.stringify(
-          rows.map(({ cluster, components }) => ({
+          batch.map(({ cluster, components }) => ({
             canonical_feature_id: cluster.canonicalFeatureId,
             survivor_id: cluster.survivorId,
             member_ids: cluster.memberIds,

@@ -16,7 +16,7 @@ import {
   text,
 } from "@openconditions/ocpi";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
-import { type EvseState, mapOcpi, ocpiStatusReadings } from "./ocpi.js";
+import { type EvseState, heldTariff, mapOcpi, ocpiStatusReadings } from "./ocpi.js";
 
 /** One operator's share of a DXP answer; without `records`, its list is missing. */
 interface OperatorShare {
@@ -161,7 +161,7 @@ export function parseTiiDxp(
       rejected: 0,
       statuses: statesOf(feed.id, payloads["status"] ?? []),
       statusKey: (loc, evse) => partyUid(loc.country_code, loc.party_id, evse.uid),
-      tariffs: readAll(feed.id, tariffs, normaliseTariff),
+      tariffs: readAll(feed.id, tariffs, normaliseTariff).map(heldTariff),
       ownTariffsOnly: true,
     },
     ctx,
