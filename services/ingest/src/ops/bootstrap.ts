@@ -176,6 +176,8 @@ async function readDatabaseState(
       || ARRAY(
         SELECT 'membership in ' || quote_ident(g.rolname) FROM pg_roles g
         WHERE g.oid <> r.oid AND NOT r.rolsuper
+          -- PostgreSQL infers this from database ownership. There is no grant to revoke.
+          AND g.rolname <> 'pg_database_owner'
           AND (g.rolsuper OR g.rolcreatedb OR g.rolcreaterole OR g.rolreplication
             OR g.rolbypassrls OR starts_with(g.rolname, 'pg_')
             OR g.rolname = ANY(${ROLE_URLS.map(({ role }) => role)}))
@@ -208,7 +210,10 @@ async function readDatabaseState(
   const existing = new Map(states);
   const automatic = existing.has(INGEST_ROLE)
     ? []
-    : (base.self_grant ?? "").toLowerCase().split(/,\s*/);
+    : (base.self_grant ?? "")
+        .toLowerCase()
+        .split(",")
+        .map((option) => option.trim());
   return {
     database: base.database,
     serverVersion: base.server_version,

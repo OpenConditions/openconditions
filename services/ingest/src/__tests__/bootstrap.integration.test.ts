@@ -208,6 +208,21 @@ describe("bootstrap", () => {
     },
   );
 
+  it("supports an existing database owned by the ingest login", async () => {
+    await admin.unsafe(
+      `CREATE ROLE openconditions_ingest LOGIN PASSWORD '${scramVerifier(PASSWORDS.openconditions_ingest)}'`,
+    );
+    await admin.unsafe(`ALTER DATABASE ${database} OWNER TO openconditions_ingest`);
+    const first = await bootstrap(env());
+    expect(first.code, first.output).toBe(0);
+    await runMigrations(url("openconditions_ingest", PASSWORDS.openconditions_ingest));
+    const before = await snapshot();
+    const standalone = { ...env(), OPENCONDITIONS_ADMIN_DATABASE_URL: undefined };
+    expect(await bootstrap(standalone, "--check")).toMatchObject({ code: 0 });
+    expect(await bootstrap(env())).toMatchObject({ code: 0 });
+    expect(await snapshot()).toEqual(before);
+  });
+
   it("allows unrelated group membership", async () => {
     await bootstrap(env());
     await admin`CREATE ROLE provider_admin`;
@@ -354,6 +369,7 @@ describe("bootstrap", () => {
 
     it.each([
       ["set, inherit", true, true],
+      ["set , inherit", true, true],
       ["inherit", false, true],
       ["set", true, false],
     ] as const)(
