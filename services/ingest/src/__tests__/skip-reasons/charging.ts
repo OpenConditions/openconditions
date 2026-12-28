@@ -34,6 +34,13 @@ export const SAMPLES: SkipSamples = {
       }),
     },
   },
+  // An operator's location without coordinates.
+  "charging/tii-dxp": {
+    reason: "no_geometry",
+    payloads: {
+      main: json({ cpo: [{ idro_id: "IE-ABC", locations: [{ id: "L1", evses: [] }] }] }),
+    },
+  },
   // A register row without coordinates.
   "charging/bnetza": {
     reason: "no_geometry",

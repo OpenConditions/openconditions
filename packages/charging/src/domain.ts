@@ -29,6 +29,7 @@ import { parseOicp, parseOicpStatus } from "./formats/oicp.js";
 import { parseOverpassCharging } from "./formats/overpass.js";
 import { parsePun } from "./formats/pun.js";
 import { parseTdx, parseTdxStatus } from "./formats/tdx.js";
+import { parseTiiDxp, parseTiiDxpStatus } from "./formats/tii-dxp.js";
 
 /** What a charging feed publishes: charging sites, their charge points' status and tariffs. */
 export const CHARGING_PRODUCTS = ["charging"] as const;
@@ -90,6 +91,13 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
     parseDigitraffic,
     { main: { required: true }, status: liveStatus, tariffs: optional },
     parseDigitrafficStatus,
+  ),
+  // Every operator's OCPI in one envelope, the statuses in a file of their own.
+  sites(
+    "tii-dxp",
+    parseTiiDxp,
+    { main: { required: true }, status: liveStatus, tariffs: optional },
+    parseTiiDxpStatus,
   ),
   sites("overpass", parseOverpassCharging),
   sites("bnetza", parseBnetza),

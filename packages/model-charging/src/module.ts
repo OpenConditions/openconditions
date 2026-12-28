@@ -60,6 +60,7 @@ export const CHARGING_SOURCE_FORMATS = [
   "tdx",
   "ocm",
   "pun",
+  "tii-dxp",
 ] as const;
 
 /**

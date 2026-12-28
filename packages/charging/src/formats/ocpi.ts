@@ -83,8 +83,10 @@ export interface OcpiInput {
    * for; `parseOcpi` records each under its reason and passes none.
    */
   rejected: number;
-  /** Live states by EVSE uid, overriding the locations' own. */
+  /** Live states by EVSE uid (or `statusKey`), overriding the locations' own. */
   statuses: ReadonlyMap<string, EvseState>;
+  /** What `statuses` and the status index name an EVSE by, where its uid alone is not unique. */
+  statusKey?: (loc: OcpiLocation, evse: OcpiEvse) => string;
   tariffs: readonly OcpiTariff[];
   /** OCPDB: the tariff ids of each EVSE uid, which its connectors' own ids do not resolve to. */
   associations?: ReadonlyMap<string, string[]>;
@@ -367,7 +369,8 @@ function pointKeys(evses: readonly OcpiEvse[], parking: OcpiLocation["parking_pl
  * last changed more than 30 days back is no reading either. Aggregated rows
  * (OCPDB) credit the upstream source they name, which also qualifies their
  * provider id. One operator's locations within 15 m are one site. The status
- * index names every EVSE that is neither removed nor planned by its uid. A
+ * index names every EVSE that is neither removed nor planned by its uid, or
+ * by the input's `statusKey`. A
  * tariff with restrictions that cannot be read is no offer and no connector's
  * tariff, and is skipped once as `malformed`. An enumerated value OCPI does
  * not define, or the model has no place for, is left out and skipped as
@@ -404,13 +407,14 @@ export function mapOcpi(
     for (const evse of loc.evses) {
       const own = ownState(evse);
       if (own !== undefined && !knownState(own.status)) unread();
-      const state = input.statuses.get(evse.uid) ?? own;
+      const statusKey = input.statusKey?.(loc, evse) ?? evse.uid;
+      const state = input.statuses.get(statusKey) ?? own;
       if (state?.status.toUpperCase() === "REMOVED") continue;
       evses.push(state === undefined ? evse : { ...evse, state });
       // A point being built takes its live state from the next full parse.
       if (state?.status.toUpperCase() === "PLANNED") continue;
       const read = own !== undefined && readable(own, zone, ctx.fetchedAt) ? own : undefined;
-      indexStatus(index, evse.uid, {
+      indexStatus(index, statusKey, {
         stationId,
         evseKey: keys.get(evse.uid) ?? evse.uid,
         point,
