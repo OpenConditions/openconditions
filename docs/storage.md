@@ -303,7 +303,7 @@ A poll's rows go to PostgreSQL in bulk statements of at most 1000 rows each, all
 
 Measured on the first poll of 55 000 synthetic charging sites (one to six charge points each, PostgreSQL 16), the writing connection's own memory peaked at 85 MiB with batches of 1000 and 90 MiB with batches of 100, against 1111 MiB when the canonical features went in one statement. At that record size the default is already low enough that a smaller batch saves nothing; it helps when single records are much larger.
 
-The size changes only how the rows are sent. A poll still commits or rolls back whole, and the rows it stores are the same at any size. The size counts rows, not bytes, and it does not bound what PostgreSQL uses for its shared buffers, index maintenance or the reads of a poll. Unset or empty keeps 1000; a value that is not a positive whole number stops the ingest and contributions services at start. Each process reads its own value, so a second ingest process needs it too.
+The size changes only how the rows are sent. A poll still commits or rolls back whole, and the rows it stores are the same at any size. The size counts rows, not bytes, and it does not bound what PostgreSQL uses for its shared buffers, index maintenance or the reads of a poll. Unset or empty keeps 1000, which is also the maximum, so the setting cannot bring back the peak of one large statement. A value that is not a whole number from 1 to 1000 stops the ingest and contributions services at start. Each process reads its own value, so a second ingest process needs it too.
 
 ### History budget
 

@@ -7,11 +7,11 @@ import { registry } from "./facility-fixtures.js";
 
 type Rec = Record<string, unknown>;
 
-/** Above the default batch, so the tables take several statements at every size but `UNBATCHED`. */
-const SITES = 1_250;
+/** Under the largest batch, so that size writes each table in one statement: the reference. */
+const SITES = 900;
+/** Above the largest batch, so even that size takes several statements. */
+const MANY = 1_250;
 const LATER = "2026-10-01T10:05:00.000Z";
-/** All rows in one statement: what the smaller batches must be equivalent to. */
-const UNBATCHED = "1000000";
 
 /**
  * A charging site with two charge points. The same site of two sources has the
@@ -55,8 +55,8 @@ function site(source: string, n: number, over: Rec = {}): Rec {
   };
 }
 
-const sites = (source: string, over: (n: number) => Rec = () => ({})) =>
-  Array.from({ length: SITES }, (_, i) => site(source, i + 1, over(i + 1)));
+const sites = (source: string, count: number, over: (n: number) => Rec = () => ({})) =>
+  Array.from({ length: count }, (_, i) => site(source, i + 1, over(i + 1)));
 
 let databases: TestDatabase[] = [];
 
@@ -70,14 +70,14 @@ const write = (sql: postgres.Sql, source: string, drafts: SnapshotDrafts, now = 
   writeSnapshot(sql, source, drafts, { registry, instanceId: "local", now, complete: true });
 
 /** The second poll: a third unchanged but for its expiry, a third losing a charge point, some gone. */
-const secondPoll = () =>
-  sites("reg", (n) =>
+const secondPoll = (count: number) =>
+  sites("reg", count, (n) =>
     n % 3 === 0
       ? { freshness: { fetchedAt: LATER, expiresAt: "2026-10-03T10:00:00.000Z" } }
       : n % 3 === 1
         ? { components: (site("reg", n)["components"] as Rec[]).slice(0, 1) }
         : {},
-  ).slice(0, SITES - 5);
+  ).slice(0, count - 5);
 
 const TABLES = [
   "feature",
@@ -88,7 +88,7 @@ const TABLES = [
 ];
 
 /** What two sources' polls store at one batch size, and the most rows each statement held. */
-async function run(size: string) {
+async function run(size: string, count: number) {
   vi.stubEnv("OPENCONDITIONS_DB_WRITE_BATCH_SIZE", size);
   const db = await createTestDatabase();
   databases.push(db);
@@ -107,9 +107,9 @@ async function run(size: string) {
   });
   try {
     const summaries = [
-      await write(traced, "osm", { features: sites("osm") }),
-      await write(traced, "reg", { features: sites("reg") }),
-      await write(traced, "reg", { features: secondPoll() }, LATER),
+      await write(traced, "osm", { features: sites("osm", count) }),
+      await write(traced, "reg", { features: sites("reg", count) }),
+      await write(traced, "reg", { features: secondPoll(count) }, LATER),
     ].map(({ counts, rejected, changed }) => ({ counts, rejected, changed }));
     const stored: Record<string, unknown> = {};
     for (const table of TABLES) {
@@ -129,10 +129,10 @@ async function run(size: string) {
 describe("a large write at different batch sizes", () => {
   let whole: Awaited<ReturnType<typeof run>>;
   beforeAll(async () => {
-    whole = await run(UNBATCHED);
+    whole = await run("", SITES);
   }, 120_000);
 
-  it("covers every batched table with more rows than the default batch", () => {
+  it("writes every table in one statement when its rows fit a batch", () => {
     expect(whole.summaries.every((s) => s.rejected.length === 0)).toBe(true);
     expect(whole.summaries[2]!.counts.feature).toMatchObject({ withdrawn: 5 });
     for (const table of ["feature", "feature_revision", "feature_link", "feature_canonical"]) {
@@ -140,20 +140,30 @@ describe("a large write at different batch sizes", () => {
     }
   });
 
-  it.each(["", "100", "7"])(
+  it.each(["100", "7"])(
     'stores the same rows with batches of "%s", none larger',
     async (size) => {
-      const batched = await run(size);
+      const batched = await run(size, SITES);
       expect(batched.summaries).toEqual(whole.summaries);
       expect(batched.stored).toEqual(whole.stored);
-      const most = size === "" ? 1000 : Number(size);
       expect(Object.keys(batched.largest).sort()).toEqual(Object.keys(whole.largest).sort());
       for (const [table, rows] of Object.entries(batched.largest)) {
-        expect(rows, table).toBeLessThanOrEqual(most);
+        expect(rows, table).toBeLessThanOrEqual(Number(size));
       }
     },
     120_000,
   );
+
+  it("sends at most 1000 rows per statement by default, storing what smaller batches do", async () => {
+    const byDefault = await run("", MANY);
+    const smaller = await run("100", MANY);
+    expect(byDefault.summaries).toEqual(smaller.summaries);
+    expect(byDefault.stored).toEqual(smaller.stored);
+    for (const table of ["feature", "feature_revision", "feature_link", "feature_canonical"]) {
+      expect(byDefault.largest[table], table).toBe(1000);
+    }
+    expect(Math.max(...Object.values(byDefault.largest))).toBe(1000);
+  }, 120_000);
 
   it("rolls every batch back when a late one fails, leaving the last publication", async () => {
     vi.stubEnv("OPENCONDITIONS_DB_WRITE_BATCH_SIZE", "10");

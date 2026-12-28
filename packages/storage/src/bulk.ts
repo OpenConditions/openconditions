@@ -14,7 +14,11 @@ export interface ColumnSpec {
   geometry?: true;
 }
 
-/** The rows one bulk statement sends at most, unless an operator sets another size. */
+/**
+ * The rows one bulk statement sends at most, unless an operator sets a smaller
+ * size. Also the ceiling: a larger statement only brings back the memory peak
+ * the batches are there to avoid.
+ */
 export const DEFAULT_WRITE_BATCH_SIZE = 1000;
 
 const WRITE_BATCH_SIZE = "OPENCONDITIONS_DB_WRITE_BATCH_SIZE";
@@ -24,15 +28,17 @@ const WRITE_BATCH_SIZE = "OPENCONDITIONS_DB_WRITE_BATCH_SIZE";
  * (default {@link DEFAULT_WRITE_BATCH_SIZE}). PostgreSQL holds a statement's
  * whole record set in memory, so a smaller batch lowers what one statement
  * needs at the cost of more round trips. The batches of one write share its
- * transaction whatever their size. A malformed value throws: the services
- * read it at boot.
+ * transaction whatever their size. A malformed value, or one above the
+ * default, throws: the services read it at boot.
  */
 export function writeBatchSizeFromEnv(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env[WRITE_BATCH_SIZE]?.trim() ?? "";
   if (raw === "") return DEFAULT_WRITE_BATCH_SIZE;
   const size = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-  if (!Number.isSafeInteger(size) || size === 0) {
-    throw new Error(`${WRITE_BATCH_SIZE}: "${raw}" is not a positive whole number of rows`);
+  if (!(size >= 1 && size <= DEFAULT_WRITE_BATCH_SIZE)) {
+    throw new Error(
+      `${WRITE_BATCH_SIZE}: "${raw}" is not a whole number of rows from 1 to ${DEFAULT_WRITE_BATCH_SIZE}`,
+    );
   }
   return size;
 }

@@ -11,13 +11,13 @@ describe("writeBatchSizeFromEnv", () => {
     expect(sizeOf("  ")).toBe(1000);
   });
 
-  it("takes a positive whole number", () => {
+  it("takes a whole number up to the default", () => {
     expect(sizeOf("1")).toBe(1);
     expect(sizeOf(" 250 ")).toBe(250);
-    expect(sizeOf("100000")).toBe(100_000);
+    expect(sizeOf("1000")).toBe(1000);
   });
 
-  it.each(["0", "-3", "1.5", "1e3", "0x10", "lots", "250 rows", "9007199254740993"])(
+  it.each(["0", "-3", "1.5", "1e3", "0x10", "lots", "250 rows", "1001", "9007199254740993"])(
     "refuses %s, naming the variable",
     (raw) => {
       expect(() => sizeOf(raw)).toThrow(`OPENCONDITIONS_DB_WRITE_BATCH_SIZE: "${raw}"`);

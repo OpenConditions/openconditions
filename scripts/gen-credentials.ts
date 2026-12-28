@@ -127,8 +127,8 @@ OPENCONDITIONS_MAX_FEED_BYTES=268435456
 OPENCONDITIONS_FETCH_TIMEOUT_MS=60000
 OPENCONDITIONS_MAX_REDIRECTS=5
 
-# Rows one bulk write statement sends to PostgreSQL at most (optional; default
-# 1000). Lower it when the database runs short of memory on a feed of large
+# Rows one bulk write statement sends to PostgreSQL at most (optional; 1 to
+# 1000, default 1000). Lower it when the database runs short of memory on a feed of large
 # records; its writes can take longer. See docs/storage.md, "Write batches".
 OPENCONDITIONS_DB_WRITE_BATCH_SIZE=
 

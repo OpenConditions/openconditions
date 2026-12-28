@@ -343,7 +343,7 @@
       "OPENCONDITIONS_DB_WRITE_BATCH_SIZE": {
         "type": "string",
         "title": "Database write batch",
-        "description": "Rows one bulk write statement sends at most. A smaller batch lowers the memory PostgreSQL needs for one statement and can lengthen a large feed's writes. A value that is not a positive whole number stops the start. Empty: 1000.",
+        "description": "Rows one bulk write statement sends at most, from 1 to 1000. A smaller batch lowers the memory PostgreSQL needs for one statement and can lengthen a large feed's writes. Any other value stops the start. Empty: 1000.",
         "default": "",
         "x-openmapx-secret": false
       },

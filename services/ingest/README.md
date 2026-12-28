@@ -392,7 +392,7 @@ every poll.
 
 ## Database write batches
 
-`OPENCONDITIONS_DB_WRITE_BATCH_SIZE` (default 1000) is the most rows one bulk write statement sends. A smaller batch lowers the memory PostgreSQL needs for one statement of large records, and can lengthen the write; the poll stays one transaction. A malformed value stops the start. See [write batches](../../docs/storage.md#write-batches).
+`OPENCONDITIONS_DB_WRITE_BATCH_SIZE` (1 to 1000, default 1000) is the most rows one bulk write statement sends. A smaller batch lowers the memory PostgreSQL needs for one statement of large records, and can lengthen the write; the poll stays one transaction. Any other value stops the start. See [write batches](../../docs/storage.md#write-batches).
 
 ## Credentials
 
