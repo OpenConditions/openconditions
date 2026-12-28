@@ -1,24 +1,23 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { COMPOSE_FILE, COMPOSE_SERVICES, renderComposeFile } from "./lib/compose-file.mjs";
+import { COMPOSE_SERVICES, renderComposeFiles } from "./lib/compose-file.mjs";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), "utf8");
-const next = renderComposeFile(
-  Object.fromEntries(
-    COMPOSE_SERVICES.map((service) => [
-      service,
-      JSON.parse(read(`services/${service}/service.json`)),
-    ]),
-  ),
+const manifests = Object.fromEntries(
+  COMPOSE_SERVICES.map((service) => [
+    service,
+    JSON.parse(read(`services/${service}/service.json`)),
+  ]),
 );
-
-if (process.argv.includes("--write")) {
-  writeFileSync(fileURLToPath(new URL(COMPOSE_FILE, root)), next);
-  console.log(`✓ wrote ${COMPOSE_FILE}`);
-} else if (read(COMPOSE_FILE) === next) {
-  console.log(`✓ ${COMPOSE_FILE} matches the service manifests`);
-} else {
-  console.error(`✗ ${COMPOSE_FILE} differs from the service manifests: run pnpm gen:compose`);
-  process.exitCode = 1;
+const release = JSON.parse(read(`docs/release-notes/${manifests.ingest.version}.json`));
+for (const [path, next] of Object.entries(renderComposeFiles(manifests, release))) {
+  if (process.argv.includes("--write")) {
+    writeFileSync(new URL(path, root), next);
+    console.log(`✓ wrote ${path}`);
+  } else if (read(path) === next) {
+    console.log(`✓ ${path} matches the service manifests and release pins`);
+  } else {
+    console.error(`✗ ${path} differs from its inputs: run pnpm gen:compose`);
+    process.exitCode = 1;
+  }
 }

@@ -59,7 +59,10 @@ class ProductTests(F.CandidateTests):
             "origin",
             "https://github.com/OpenConditions/openconditions.git",
         )
+        previous = json.loads((P.TOOLS / "extension.json").read_bytes())["version"]
         paths = [
+            f"docs/release-notes/{previous}.json",
+            "deploy/compose/compose.bundled.yaml",
             *[
                 "scripts/publish-product-release.py",
                 "scripts/rehearse-product-release.py",
@@ -292,6 +295,16 @@ class ProductTests(F.CandidateTests):
         receipt = self.qualify()
         self.assertFalse(receipt["releaseAuthority"])
         self.assertEqual(receipt["tagTargetSha"], self.b)
+        for path in ["deploy/compose/compose.yaml", "deploy/compose/compose.bundled.yaml"]:
+            self.assertIn(path, receipt["manifestSha256"])
+            self.assertEqual(
+                receipt["manifestSha256"][path],
+                hashlib.sha256((self.repo / path).read_bytes()).hexdigest(),
+            )
+            partial = copy.deepcopy(receipt)
+            del partial["manifestSha256"][path]
+            with self.assertRaisesRegex(ValueError, "manifest hashes"):
+                P.validate_receipt(partial)
         self.assertEqual(len(receipt["imageEvidence"]["imageArtifacts"]), 4)
         self.assertEqual(
             receipt["imageEvidence"]["integrationArtifact"]["name"],

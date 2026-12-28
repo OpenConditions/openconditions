@@ -1,66 +1,100 @@
 # Standalone deployment with Docker Compose
 
-Runs OpenConditions without OpenMapX: the ingest service and, by default, a PostGIS database beside it. Under OpenMapX, use [its own installation](../../README.md#using-openconditions-with-openmapx) instead.
+Run OpenConditions without OpenMapX on a Linux amd64 host with Docker Compose 2.24 or later. The example starts ingest and a bundled PostGIS database. You can also [use an external database](#a-database-of-your-own). Under OpenMapX, follow [its installation guide](../../README.md#using-openconditions-with-openmapx).
 
-You need Docker Compose 2.24 or later and a Linux amd64 host, the platform the service images are published for. Use the files of a release, not of `main`: the images are pinned by tag and digest to that release. Release 0.12.0 is the exception. Its image does not have the command that prepares the database, so this deployment starts with the release after it.
+Use the files from a release tag that includes the database preparation command. **The current 0.12.0 ingest image lacks that command.** The files on `main` still pin the last release between releases. Check the first compatible release with [the published-image smoke test](#checking-the-deployment) before relying on it.
 
 ## First start
 
-1. Copy `compose.yaml` and `.env.example` into a directory of their own, then make the settings file:
+Copy `compose.yaml`, `compose.bundled.yaml` and `.env.example` from the same release into a private directory. Run the following commands there.
 
-   ```bash
-   cp .env.example .env && chmod 600 .env
-   ```
+```bash
+umask 077
+cp .env.example .env
+chmod 600 .env
+```
 
-2. Fill in `OPENCONDITIONS_INSTANCE_ID`, `OPENCONDITIONS_SECRETS_KEY`, both passwords and the [feeds](../../feeds/README.md) to poll. Choose the instance id with care: the first start seals it in the database ([why](../../README.md#the-instance-id)). Store the secrets key with your backups.
+Before you start, edit `.env` and clear any conflicting shell exports. Compose gives exported variables precedence over the file.
 
-3. Start it and wait for the health check:
+- Choose a lower-case DNS name you control for `OPENCONDITIONS_INSTANCE_ID`. Ingest [seals it in the database](../../README.md#the-instance-id) on first start. Keep the same id when restoring.
+- Generate `OPENCONDITIONS_SECRETS_KEY` once with `openssl rand -hex 32`. Put a protected recovery copy somewhere separate from the database backup. A new key cannot decrypt the [stored grants and private keys](../../README.md#secrets-encrypted-at-rest).
+- Run `openssl rand -hex 24` twice. Use different results for `POSTGRES_PASSWORD` and `OPENCONDITIONS_INGEST_PASSWORD`. The example builds both URLs from those passwords. Leave the optional service URLs present and empty until you need them.
+- Set `OPENCONDITIONS_INGEST_FEEDS` to the [feed ids](../../feeds/README.md) to poll, separated by commas. The example selects one feed. Compose rejects a missing or empty value because ingest otherwise defaults to every feed. Use `*` only if you intend to poll them all.
 
-   ```bash
-   docker compose up --detach --wait
-   curl http://127.0.0.1:4100/status
-   ```
+Keep `COMPOSE_FILE=compose.yaml:compose.bundled.yaml` for the bundled database. Check that the services listed are `postgis`, `bootstrap` and `ingest`, then start them.
 
-The database starts first. The one-shot `bootstrap` service then [prepares it](../../docs/database-migrations.md#preparing-a-standalone-database), and ingest applies the migrations and starts polling. `bootstrap` runs again whenever you run `docker compose up` and changes nothing that is already right. If it stops, `docker compose logs bootstrap` says what to correct.
+```bash
+docker compose config --services
+docker compose up --detach --wait
+curl -fsS http://127.0.0.1:4100/status
+```
+
+Compose waits for PostGIS to accept connections over TCP. The one-shot `bootstrap` service then [prepares the database](../../docs/database-migrations.md#preparing-a-standalone-database) with the administrator login. If it fails, ingest cannot start. Read `docker compose logs bootstrap`, correct the settings and retry. A successful bootstrap means ingest can apply migrations and grant access to the other services. Wait for ingest's health check before sending traffic.
 
 ## A database of your own
 
-The server needs PostgreSQL 16 or later with PostGIS available, and the database must exist.
+Use an existing PostgreSQL 16 or later database with PostGIS available. Check the [administrator permissions and connection requirements](../../docs/database-migrations.md#preparing-a-standalone-database). A database on the Docker host is outside the container's `localhost`.
 
-1. In `.env`, remove `postgis` from `COMPOSE_PROFILES` and put your server's address in the two database URLs. `POSTGRES_PASSWORD` is then only a part of the administrator's URL.
-2. Prepare the database, once and again when you add a service:
+1. Set `COMPOSE_FILE=compose.yaml` in `.env`. Remove `POSTGRES_PASSWORD` and replace the example URLs with full URLs for the same database. Use `openconditions_ingest` for `OPENCONDITIONS_INGEST_DATABASE_URL` and a separate administrator for `OPENCONDITIONS_ADMIN_DATABASE_URL`. Percent-encode special characters in passwords.
+2. Run setup once, including any optional service URLs. This command loads the override just for `bootstrap`. The `--no-deps` flag keeps the bundled database stopped.
 
    ```bash
-   docker compose run --rm --no-deps bootstrap
+   docker compose -f compose.yaml -f compose.bundled.yaml run --rm --no-deps bootstrap
    ```
 
-3. Remove the value of `OPENCONDITIONS_ADMIN_DATABASE_URL`, which nothing else uses, and start with `docker compose up --detach --wait`.
+3. Remove `OPENCONDITIONS_ADMIN_DATABASE_URL` from `.env` and the shell. Run `docker compose config --services` and check that neither `bootstrap` nor `postgis` appears. Start with `docker compose up --detach --wait`. The base file has no administrator secret or setup dependency.
 
-A server on the Docker host itself is not at `localhost` from inside a container.
+Repeat manual setup when adding a database role. Restart ingest afterwards to refresh grants.
 
 ## Optional services
 
-Add the profile to `COMPOSE_PROFILES`, fill in its settings in `.env` and run `docker compose up --detach --wait`. With a database of your own, run `bootstrap` first.
+Add the profiles you need to `COMPOSE_PROFILES`, separated by commas. Stop the old stack before changing profiles or reassigning feeds, then start with `docker compose up --detach --wait`. These services wait for healthy primary ingest.
 
-| Profile         | Service                                                                            | Settings                                                                                                    |
-| --------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `heavy`         | [A second ingest process](../../services/ingest/README.md#a-second-ingest-process) | `OPENCONDITIONS_HEAVY_FEEDS`, which the first process then leaves alone                                     |
-| `contributions` | [Crowd reports](../../services/contributions-api/README.md)                        | `OPENCONDITIONS_CONTRIBUTIONS_DATABASE_URL`, `OPENCONDITIONS_GRANT_SECRET`, `OPENCONDITIONS_REVIEWER_TOKEN` |
-| `federation`    | [Exchange with peers](../../docs/federation-onboarding.md)                         | `OPENCONDITIONS_FEDERATION_DATABASE_URL`, and the service's own settings in `federation.env`                |
+| Profile         | Service                                                                            | Settings                                                                                                             |
+| --------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `heavy`         | [A second ingest process](../../services/ingest/README.md#a-second-ingest-process) | `OPENCONDITIONS_HEAVY_FEEDS`, which primary ingest excludes even when the profile is off                             |
+| `contributions` | [Crowd reports](../../services/contributions-api/README.md)                        | `OPENCONDITIONS_CONTRIBUTIONS_DATABASE_URL`, `OPENCONDITIONS_GRANT_SECRET`, `OPENCONDITIONS_REVIEWER_TOKEN`          |
+| `federation`    | [Exchange with peers](../../docs/federation-onboarding.md)                         | `OPENCONDITIONS_FEDERATION_DATABASE_URL` and the exchange settings in `federation.env`                               |
+| `openlr`        | [OpenLR resolver](../../services/openlr-resolver/README.md)                        | `OPENCONDITIONS_OPENLR_DATABASE_URL` in `.env` and `OPENLR_RESOLVER_URL=http://openlr-resolver:4200` in `ingest.env` |
 
-The OpenLR resolver is not included: it needs a road graph you build yourself. Set `OPENLR_RESOLVER_URL` in `ingest.env` if you [run one](../../services/openlr-resolver/README.md).
+Before enabling OpenLR, [build the graph](../../services/openlr-resolver/README.md#building-the-graph) as its own owner and grant the [reader role](../../services/openlr-resolver/README.md#database-roles) access. Bootstrap manages neither role. Give only the reader URL to the resolver. It reads the secret file into its own process environment. Its image checks HTTP health without querying the graph, so try a known reference against your graph before enabling a feed that needs it.
 
 ## Other settings and feed credentials
 
-Every other setting of a service, [feed credentials](../../docs/feed-credentials.md) included, goes in an optional file next to `compose.yaml`: `ingest.env` (both ingest processes), `contributions-api.env` or `federation.env`. Protect these files like `.env`.
+Put non-secret service settings in optional files next to `compose.yaml`. Use `ingest.env` for both ingest processes, `contributions-api.env` for contributions and `federation.env` for federation. The generated settings take precedence.
 
-The database URLs, the secrets key and the contributions secrets reach the containers as files under `/run/secrets`, not as environment variables. `docker compose config` does not print them, but anyone who can use Docker on the host can read them.
+Compose mounts secrets from `.env` under `/run/secrets` only in the containers that need them. Only bootstrap receives the administrator URL. Only PostGIS receives its password file. Do not pass `POSTGRES_PASSWORD` directly to the container alongside `POSTGRES_PASSWORD_FILE`. Keep the project directory and Docker access private. Avoid sharing `docker compose config --environment` output, which includes secret values.
 
-Compose does not notice a secret whose value changed in `.env`. After correcting a password or replacing a token, run `docker compose up --detach --wait --force-recreate`. The secrets key is not one to replace this way: [what it encrypted](../../README.md#secrets-encrypted-at-rest) can then no longer be read.
+For optional tokens, keys and [feed credentials](../../docs/feed-credentials.md), create `compose.secrets.yaml` and append `:compose.secrets.yaml` to `COMPOSE_FILE`. Keep just the entries you need in this example. Put the matching values in the protected `.env`. Give a feed credential to the process that polls that feed.
+
+```yaml
+services:
+  ingest:
+    environment:
+      OPENCONDITIONS_OPERATOR_TOKEN_FILE: /run/secrets/operator-token
+      AU_NSW_TFNSW_API_KEY_FILE: /run/secrets/nsw-key
+    secrets: [operator-token, nsw-key]
+  federation:
+    environment:
+      OPENCONDITIONS_FEDERATION_CLIENT_CERT_FILE: /run/secrets/client-cert
+      OPENCONDITIONS_FEDERATION_CLIENT_KEY_FILE: /run/secrets/client-key
+    secrets: [client-cert, client-key]
+secrets:
+  operator-token:
+    environment: OPENCONDITIONS_OPERATOR_TOKEN
+  nsw-key:
+    environment: AU_NSW_TFNSW_API_KEY
+  client-cert:
+    environment: OPENCONDITIONS_FEDERATION_CLIENT_CERT
+  client-key:
+    environment: OPENCONDITIONS_FEDERATION_CLIENT_KEY
+```
+
+A secret source can also use `file: /absolute/path/to/key.pem` in place of `environment`. Check that the container's uid 1001 can read the file. Do not also put the raw value in a service's env file. After changing a secret, recreate the affected containers. Compose may reuse a container when only the secret contents change. Changing an existing database password also requires [updating the login](../../docs/database-migrations.md#preparing-a-standalone-database).
 
 ## Ports and data
 
-Each service listens on the host's loopback address only: 4100 for ingest, 4200 for contributions, 4300 for federation. Put a reverse proxy that ends TLS in front of what you publish, and set `TRUST_PROXY_CIDRS` in `ingest.env` so rate limits apply to the real clients. The database has no port on the host.
+The published host ports bind to loopback by default. Ingest uses 4100, contributions 4200 and federation 4300. The database, heavy process and OpenLR resolver have no host ports. Put a TLS reverse proxy in front of public routes and restrict trusted proxy settings to the actual proxy addresses.
 
 | Volume              | Content                                                | Owner    |
 | ------------------- | ------------------------------------------------------ | -------- |
@@ -69,20 +103,18 @@ Each service listens on the host's loopback address only: 4100 for ingest, 4200 
 | `ingest-heavy-data` | The raw archive of the second ingest process           | uid 1001 |
 | `federation-data`   | The registry cache                                     | uid 1001 |
 
-`docker compose down` keeps the volumes. `docker compose down --volumes` deletes them, database included.
+`docker compose down` keeps named volumes. **`docker compose down --volumes` deletes them, including the bundled database.**
 
 ## Updates
 
-Back up the database, read the release notes, replace `compose.yaml` with the new release's and run `docker compose up --detach --wait`. The old process stops before the new one starts. The ingest README describes [rolling deployments](../../services/ingest/README.md#rolling-deployments), which this file does not use. A new major version of the bundled PostgreSQL needs a dump and restore, which the release notes will say.
+Back up the database, retain the separate key copy and read the release notes. A new PostgreSQL major version needs a dump and restore. For a compatible update, run `docker compose down` with the old files and profiles. Replace both YAML files from the same release, review the new example settings, then run `docker compose up --detach --wait`. This stops all writers before migrations. See [rolling deployments](../../services/ingest/README.md#rolling-deployments) for the narrower conditions where handover is safe.
 
 ## Coolify
 
-The file does not depend on Coolify, and nobody has tested this deployment there yet, including whether Coolify applies `COMPOSE_PROFILES`. According to [its documentation](https://coolify.io/docs/applications/builds/docker-compose), create a Git-based Docker Compose application on a release tag with `/deploy/compose` as the base directory and `/compose.yaml` as the Compose location, then:
+Coolify has not been tested here. Use only `compose.yaml` with an external database prepared outside Coolify. Never enter administrator credentials or `POSTGRES_PASSWORD` in the resource. Check that your installation preserves profile selection, per-service secrets, persistent volumes and health dependencies. If it injects resource variables into every container, use service-specific secret mounts or run plain Compose instead. Check the resulting mounts and environment names before supplying real credentials.
 
-- enter the variables of `.env.example` as environment variables of the resource, with complete database URLs, and keep the empty ones;
-- add feed credentials and other settings there too, since `ingest.env` is not in the repository;
-- expect Coolify to give every container all of these variables, the administrator's URL included. With a database of your own, prepare it from another machine and leave that value empty.
+## Checking the deployment
 
-## Changing `compose.yaml`
+`pnpm gen:compose` generates both files from the service manifests and the release's OpenLR image pin. CI checks them with `pnpm check:compose` and runs `scripts/smoke-compose.py` with the ingest archive it just qualified.
 
-The file is generated from the `service.json` manifests. Change the manifests or `scripts/lib/compose-file.mjs`, then run `pnpm gen:compose`. CI runs `pnpm check:compose`, and `scripts/smoke-compose.py` starts the deployment with both kinds of database.
+From a compatible release checkout, run `python3 scripts/smoke-compose.py --published` to test the published pins. It uses synthetic credentials, no published ports and an internal Docker network. It checks refusal, health, identity and stored data after replacing both containers in each database mode. The test removes its own volumes. It leaves optional profiles off.

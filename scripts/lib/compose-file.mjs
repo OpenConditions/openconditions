@@ -1,5 +1,6 @@
-/** Where the generated file lives, relative to the repository root. */
+/** Both files ship with the release. Only the override contains administrator settings. */
 export const COMPOSE_FILE = "deploy/compose/compose.yaml";
+export const BUNDLED_FILE = "deploy/compose/compose.bundled.yaml";
 
 /** The services the file runs, by directory: each has a manifest it follows. */
 export const COMPOSE_SERVICES = ["ingest", "ingest-heavy", "contributions-api", "federation"];
@@ -67,6 +68,7 @@ const secretName = (variable) => variable.toLowerCase().replaceAll("_", "-");
  * the definition, so that the next `up` recreates the container.
  */
 const secretFile = (variable) => `\${${variable}:+/run/secrets/${secretName(variable)}}`;
+const DIGEST = /^sha256:[a-f0-9]{64}$/;
 const image = ({ container }) => `${container.image}:${container.tag}@${container.digest}`;
 const memoryVariable = (service) =>
   `OPENCONDITIONS_${service.toUpperCase().replaceAll("-", "_")}_MEMORY`;
@@ -75,6 +77,32 @@ function renderService(service, manifest) {
   const { container, volumes = [] } = manifest;
   const { profile, environment, secrets, publish, envFile = service } = STANDALONE[service];
   const { path, port, interval, timeout, retries, startPeriod } = container.healthcheck;
+  if (
+    !container.tag ||
+    container.tag === "latest" ||
+    container.tag !== manifest.version ||
+    !DIGEST.test(container.digest)
+  ) {
+    throw new Error(`${service}: pin the release tag and image digest`);
+  }
+  const exposed = container.expose ?? [];
+  if (
+    exposed.length !== (publish ? 1 : 0) ||
+    (publish && exposed[0] !== port) ||
+    String(port) !== container.environment.PORT ||
+    container.healthcheck.type !== "http"
+  ) {
+    throw new Error(`${service}: expose, PORT and the HTTP health check must agree`);
+  }
+  if (
+    volumes.length > 1 ||
+    volumes.some(
+      (v) =>
+        v.name !== `openmapx-openconditions-${service}-data` || typeof v.readOnly !== "boolean",
+    )
+  ) {
+    throw new Error(`${service}: expected at most one volume with explicit permissions`);
+  }
   const required = manifest.configSchema.required ?? [];
   for (const name of required) {
     if (name !== "OPENCONDITIONS_INSTANCE_ID" && !(name in environment) && !(name in secrets)) {
@@ -90,17 +118,20 @@ function renderService(service, manifest) {
       Object.entries(secrets).map(([name, variable]) => [`${name}_FILE`, secretFile(variable)]),
     ),
   };
-  const dependsOn = container.dependsOn.map(({ service: name, condition }) =>
-    name === "postgis"
-      ? { name, condition, optional: true }
-      : { name: name.replace(/^openconditions-/, ""), condition },
-  );
-  if (service === "ingest") {
-    dependsOn.push({
-      name: "bootstrap",
-      condition: "service_completed_successfully",
-      optional: true,
-    });
+  // The bundled override supplies the database dependency. External
+  // deployments bring their own prepared database and no setup credentials.
+  const dependsOn = container.dependsOn.filter(({ service }) => service !== "postgis");
+  const database = container.dependsOn.filter(({ service }) => service === "postgis");
+  if (database.length !== 1 || database[0].condition !== "service_healthy") {
+    throw new Error(`${service}: expected a healthy PostGIS dependency`);
+  }
+  if (
+    service !== "ingest" &&
+    !dependsOn.some(
+      (dep) => dep.service === "openconditions-ingest" && dep.condition === "service_healthy",
+    )
+  ) {
+    throw new Error(`${service}: wait for ingest to migrate and grant access`);
   }
   return [
     `  ${service}:`,
@@ -115,15 +146,19 @@ function renderService(service, manifest) {
     ...Object.entries(variables).map(([name, value]) => `      ${name}: ${JSON.stringify(value)}`),
     "    secrets:",
     ...Object.values(secrets).map((variable) => `      - ${secretName(variable)}`),
-    ...(publish ? ["    ports:", `      - "${publish}:${port}"`] : []),
+    ...(publish ? ["    ports:", `      - "${publish}:${exposed[0]}"`] : []),
     ...(volumes.length > 0
-      ? ["    volumes:", ...volumes.map(({ mountAt }) => `      - ${service}-data:${mountAt}`)]
+      ? [
+          "    volumes:",
+          ...volumes.map(
+            ({ mountAt, readOnly }) => `      - ${service}-data:${mountAt}${readOnly ? ":ro" : ""}`,
+          ),
+        ]
       : []),
-    "    depends_on:",
-    ...dependsOn.flatMap(({ name, condition, optional }) => [
-      `      ${name}:`,
+    ...(dependsOn.length ? ["    depends_on:"] : []),
+    ...dependsOn.flatMap(({ service: name, condition }) => [
+      `      ${name.replace(/^openconditions-/, "")}:`,
       `        condition: ${condition}`,
-      ...(optional ? ["        required: false"] : []),
     ]),
     "    healthcheck:",
     `      test: [CMD, curl, -fsS, -o, /dev/null, "http://localhost:${port}${path}"]`,
@@ -134,28 +169,74 @@ function renderService(service, manifest) {
   ].join("\n");
 }
 
-/**
- * The Compose file for the given manifests (`service.json` contents by
- * directory). Product preparation calls it too, so a release's file pins the
- * images of that release.
- */
-export function renderComposeFile(manifests) {
+const header = `# Generated by \`pnpm gen:compose\`. See README.md for the settings in .env.
+# Use the files from a release that includes the bootstrap command.`;
+
+function renderSecrets(variables) {
+  return [...new Set(variables)]
+    .map((name) => `  ${secretName(name)}:\n    environment: ${name}`)
+    .join("\n");
+}
+
+/** Release preparation and the repository check use the same inputs and renderer. */
+export function renderComposeFiles(manifests, release) {
+  // The Python resolver has no OpenMapX service.json. Its image is already
+  // qualified and pinned in the same release as the other three images.
+  const resolver = release.images["openlr-resolver"];
+  if (
+    release.version !== manifests.ingest.version ||
+    resolver?.repository !== "ghcr.io/openconditions/openlr-resolver" ||
+    !DIGEST.test(resolver.digest)
+  ) {
+    throw new Error("Missing or invalid OpenLR resolver pin for this release");
+  }
   const withData = COMPOSE_SERVICES.filter((service) => manifests[service].volumes?.length > 0);
-  const variables = new Set([
-    "POSTGRES_PASSWORD",
-    "OPENCONDITIONS_ADMIN_DATABASE_URL",
+  const variables = [
     ...COMPOSE_SERVICES.flatMap((service) => Object.values(STANDALONE[service].secrets)),
-  ]);
-  return `# Generated from the service.json manifests by \`pnpm gen:compose\`; do not edit.
-# Settings go in .env, next to this file: see README.md.
-# Take this file from a release tag. Between releases, the one on main still pins the
-# images of the last release, which can lack what this file needs.
+    "OPENCONDITIONS_OPENLR_DATABASE_URL",
+  ];
+  return {
+    [COMPOSE_FILE]: `${header}
 name: openconditions
 
 services:
+${COMPOSE_SERVICES.map((service) => renderService(service, manifests[service])).join("\n\n")}
+
+  openlr-resolver:
+    image: ${resolver.repository}:${release.version}@${resolver.digest}
+    profiles: [openlr]
+    restart: unless-stopped
+    # The resolver only accepts DATABASE_URL. Read it inside the container.
+    command:
+      - sh
+      - -ec
+      - |
+        DATABASE_URL="$$(cat /run/secrets/openconditions-openlr-database-url)"
+        : "$\${DATABASE_URL:?set OPENCONDITIONS_OPENLR_DATABASE_URL}"
+        export DATABASE_URL
+        exec python -m app
+    secrets:
+      - openconditions-openlr-database-url
+    depends_on:
+      ingest:
+        condition: service_healthy
+
+volumes:
+${withData.map((service) => `  ${service}-data:`).join("\n")}
+
+secrets:
+${renderSecrets(variables)}
+`,
+    [BUNDLED_FILE]: `${header}
+# Include after compose.yaml for the bundled database.
+services:
+  ingest:
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+
   postgis:
     image: ${POSTGIS_IMAGE}
-    profiles: [postgis]
     restart: unless-stopped
     shm_size: 256m
     environment:
@@ -175,7 +256,6 @@ services:
 
   bootstrap:
     image: ${image(manifests.ingest)}
-    profiles: [postgis]
     restart: "no"
     command: [node, dist/bootstrap.js]
     environment:
@@ -192,15 +272,12 @@ services:
     depends_on:
       postgis:
         condition: service_healthy
-        required: false
-
-${COMPOSE_SERVICES.map((service) => renderService(service, manifests[service])).join("\n\n")}
 
 volumes:
   postgis-data:
-${withData.map((service) => `  ${service}-data:`).join("\n")}
 
 secrets:
-${[...variables].map((name) => `  ${secretName(name)}:\n    environment: ${name}`).join("\n")}
-`;
+${renderSecrets(["POSTGRES_PASSWORD", "OPENCONDITIONS_ADMIN_DATABASE_URL"])}
+`,
+  };
 }

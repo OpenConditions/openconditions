@@ -85,7 +85,7 @@ def main():
         paths = sorted(
             str(p.relative_to(output)) for p in output.rglob("*") if p.is_file()
         )
-        assert len(paths) == 8
+        assert paths == sorted(T.P.metadata_paths(case.version))
         assert (
             receipt["releaseAuthority"] is False
             and receipt["nativeBQualified"] is False

@@ -6,7 +6,12 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { parseDocument } from "yaml";
 import { compareDockerContexts, images } from "./check-docker-contexts.mjs";
-import { COMPOSE_FILE, COMPOSE_SERVICES, renderComposeFile } from "./lib/compose-file.mjs";
+import {
+  BUNDLED_FILE,
+  COMPOSE_FILE,
+  COMPOSE_SERVICES,
+  renderComposeFiles,
+} from "./lib/compose-file.mjs";
 import {
   INTEGRATION_IDS,
   integrationArtifactUrl,
@@ -15,7 +20,7 @@ import {
 
 // Reuse the installed, lock-pinned Changesets SemVer implementation, not a second engine.
 const semver = createRequire(import.meta.resolve("@changesets/cli/package.json"))("semver");
-const services = ["ingest", "ingest-heavy", "contributions-api", "federation"];
+const services = COMPOSE_SERVICES;
 const fail = (message) => {
   throw new Error(message);
 };
@@ -104,6 +109,7 @@ export function checkReleaseMetadata({
     "extension.json",
     ...services.map((x) => `services/${x}/service.json`),
     COMPOSE_FILE,
+    BUNDLED_FILE,
     candidatePath,
     `${note}.md`,
   ]);
@@ -220,18 +226,22 @@ export function checkReleaseMetadata({
       "frozen service field changed",
     );
   }
-  equal(
-    git(repo, ["show", `${releaseSource}:${COMPOSE_FILE}`]),
-    renderComposeFile(
-      Object.fromEntries(
-        COMPOSE_SERVICES.map((name) => [
-          name,
-          read(repo, releaseSource, `services/${name}/service.json`),
-        ]),
-      ),
-    ).trimEnd(),
-    "Compose file differs from the service manifests",
-  );
+  // Check the bytes exercised by image-source CI as well as the new pins.
+  // git() trims output, which would mask changes at the end of the file.
+  for (const sha of [imageSource, releaseSource]) {
+    const manifests = Object.fromEntries(
+      services.map((name) => [name, read(repo, sha, `services/${name}/service.json`)]),
+    );
+    const release =
+      sha === releaseSource ? c : read(repo, sha, `docs/release-notes/${old.version}.json`);
+    for (const [path, expected] of Object.entries(renderComposeFiles(manifests, release))) {
+      const actual = execFileSync("git", ["--no-replace-objects", "show", `${sha}:${path}`], {
+        cwd: repo,
+      });
+      if (!actual.equals(Buffer.from(expected)))
+        fail(`Compose file differs from its inputs: ${path}`);
+    }
+  }
   return c;
 }
 export function checkReleaseInputs(options) {

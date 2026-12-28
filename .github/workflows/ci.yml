@@ -375,6 +375,11 @@ jobs:
       # Starts the Compose file on the image just qualified, never a second build.
       - name: Start the standalone Compose deployment on this image
         if: matrix.image == 'ingest'
+        # Shell settings normally win over .env. The fixture must ignore all three.
+        env:
+          COMPOSE_PROFILES: heavy
+          OPENCONDITIONS_INGEST_FEEDS: ambient-feed
+          OPENCONDITIONS_ADMIN_DATABASE_URL: postgres://ambient@invalid.example/ambient
         run: >-
           python scripts/smoke-compose.py
           --archive "$RUNNER_TEMP/qualified-image/image.oci.tar"

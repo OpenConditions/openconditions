@@ -2,7 +2,12 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { POSTGIS_IMAGES } from "../../packages/test-database/src/profile.js";
-import { COMPOSE_FILE, COMPOSE_SERVICES, renderComposeFile } from "../lib/compose-file.mjs";
+import {
+  BUNDLED_FILE,
+  COMPOSE_FILE,
+  COMPOSE_SERVICES,
+  renderComposeFiles,
+} from "../lib/compose-file.mjs";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const manifests = () =>
@@ -10,20 +15,28 @@ const manifests = () =>
     COMPOSE_SERVICES.map((name) => [name, JSON.parse(read(`services/${name}/service.json`))]),
   );
 
-describe("the standalone Compose file", () => {
-  it("is the one the manifests give", () => {
-    expect(read(COMPOSE_FILE)).toBe(renderComposeFile(manifests()));
+const release = JSON.parse(read(`docs/release-notes/${manifests().ingest.version}.json`));
+const render = (values = manifests()) => renderComposeFiles(values, release);
+
+describe("the standalone Compose files", () => {
+  it("matches the committed deployment byte for byte", () => {
+    for (const [path, bytes] of Object.entries(render())) expect(read(path)).toBe(bytes);
   });
 
   it("follows a manifest's image, limits, ports, volumes, health check and environment", () => {
     const changed = manifests();
     const { container, volumes } = changed["ingest"];
-    Object.assign(container, { tag: "9.9.9", digest: "sha256:new", memory: "3g" });
+    const digest = `sha256:${"f".repeat(64)}`;
+    Object.assign(container, { digest, memory: "3g" });
     Object.assign(container.healthcheck, { path: "/ready", port: 4999, retries: 9 });
+    container.expose[0] = 4999;
+    container.environment.PORT = "4999";
     container.environment["OPENCONDITIONS_ADDED"] = "yes";
     volumes[0].mountAt = "/elsewhere";
-    const { bootstrap, ingest } = parse(renderComposeFile(changed)).services;
-    expect(bootstrap.image).toBe("ghcr.io/openconditions/ingest:9.9.9@sha256:new");
+    const rendered = render(changed);
+    const { ingest } = parse(rendered[COMPOSE_FILE]).services;
+    const { bootstrap } = parse(rendered[BUNDLED_FILE]).services;
+    expect(bootstrap.image).toBe(`ghcr.io/openconditions/ingest:${release.version}@${digest}`);
     expect(ingest).toMatchObject({
       image: bootstrap.image,
       mem_limit: "${OPENCONDITIONS_INGEST_MEMORY:-3g}",
@@ -38,7 +51,7 @@ describe("the standalone Compose file", () => {
   it("refuses a newly required setting it does not know", () => {
     const changed = manifests();
     changed["federation"].configSchema.required.push("OPENCONDITIONS_NEW");
-    expect(() => renderComposeFile(changed)).toThrow(
+    expect(() => render(changed)[COMPOSE_FILE]).toThrow(
       "federation requires OPENCONDITIONS_NEW, which the Compose file does not set",
     );
   });
@@ -50,21 +63,88 @@ describe("the standalone Compose file", () => {
       service.profiles?.[0],
     ]);
     expect(profiles).toEqual([
-      ["postgis", "postgis"],
-      ["bootstrap", "postgis"],
       ["ingest", undefined],
       ["ingest-heavy", "heavy"],
       ["contributions-api", "contributions"],
       ["federation", "federation"],
+      ["openlr-resolver", "openlr"],
     ]);
-    expect(services.postgis.image).toBe(POSTGIS_IMAGES.pg19);
+    expect(services.ingest.depends_on).toBeUndefined();
+    const bundled = parse(read(BUNDLED_FILE)).services;
+    expect(bundled.postgis.image).toBe(POSTGIS_IMAGES.pg19);
+    expect(bundled.bootstrap.depends_on).toEqual({ postgis: { condition: "service_healthy" } });
+    expect(Object.keys(bundled.postgis.environment).sort()).toEqual([
+      "POSTGRES_DB",
+      "POSTGRES_PASSWORD_FILE",
+    ]);
+    expect(read(COMPOSE_FILE)).not.toMatch(/OPENCONDITIONS_ADMIN_DATABASE_URL|POSTGRES_PASSWORD/);
   });
 
   it("has every secret in the example settings, none with a value", () => {
     const example = read("deploy/compose/.env.example");
-    const { secrets } = parse(read(COMPOSE_FILE));
+    const secrets = { ...parse(read(COMPOSE_FILE)).secrets, ...parse(read(BUNDLED_FILE)).secrets };
     for (const { environment } of Object.values<{ environment: string }>(secrets)) {
       expect(example).toMatch(new RegExp(`^#?${environment}=(postgres://.*:\\$\\{.*)?$`, "m"));
     }
   });
+});
+
+it("refuses a published port that disagrees with the listener and health check", () => {
+  const changed = manifests();
+  changed.ingest.container.expose[0] = 4998;
+  expect(() => render(changed)[COMPOSE_FILE]).toThrow(/ingest.*expose/);
+});
+
+it("catches newly exposed ports even on an internal worker", () => {
+  const changed = manifests();
+  changed["ingest-heavy"].container.expose = [4100];
+  expect(() => render(changed)[COMPOSE_FILE]).toThrow(/ingest-heavy.*expose/);
+});
+
+it("honors read-only mounts independently of the mount path", () => {
+  const changed = manifests();
+  changed.federation.volumes[0].readOnly = true;
+  expect(parse(render(changed)[COMPOSE_FILE]).services.federation.volumes).toEqual([
+    "federation-data:/data:ro",
+  ]);
+});
+
+it("blocks bundled ingest until bootstrap succeeds", () => {
+  expect(parse(read(BUNDLED_FILE)).services.ingest.depends_on.bootstrap).toEqual({
+    condition: "service_completed_successfully",
+  });
+});
+
+it("pins the opt-in graph reader to the producer's release digest and scopes its login", () => {
+  const resolver = parse(read(COMPOSE_FILE)).services["openlr-resolver"];
+  const { version, images } = release;
+  expect(resolver).toMatchObject({
+    profiles: ["openlr"],
+    image: `ghcr.io/openconditions/openlr-resolver:${version}@${images["openlr-resolver"].digest}`,
+    secrets: ["openconditions-openlr-database-url"],
+  });
+  expect(resolver.ports).toBeUndefined();
+});
+
+it("rejects moving tags, incomplete digests and renamed volumes", () => {
+  const values = manifests();
+  const ingest = values.ingest;
+  ingest.container.tag = "latest";
+  expect(() => render(values)).toThrow(/ingest.*pin/);
+  ingest.container.tag = ingest.version;
+  const digest = ingest.container.digest;
+  ingest.container.digest = "sha256:abc";
+  expect(() => render(values)).toThrow(/ingest.*pin/);
+  ingest.container.digest = digest;
+  ingest.volumes[0].name += "-replacement";
+  expect(() => render(values)).toThrow(/ingest.*volume/);
+});
+
+it("refuses an unpinned resolver or one from a different release", () => {
+  const bad = structuredClone(release);
+  bad.images["openlr-resolver"].digest = "";
+  expect(() => renderComposeFiles(manifests(), bad)).toThrow(/resolver pin/);
+  expect(() => renderComposeFiles(manifests(), { ...release, version: "latest" })).toThrow(
+    /resolver pin/,
+  );
 });

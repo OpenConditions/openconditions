@@ -2,7 +2,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach } from "vitest";
-import { COMPOSE_FILE, COMPOSE_SERVICES, renderComposeFile } from "../lib/compose-file.mjs";
+import {
+  BUNDLED_FILE,
+  COMPOSE_FILE,
+  COMPOSE_SERVICES,
+  renderComposeFiles,
+} from "../lib/compose-file.mjs";
 import { commit, fixture, put, root } from "./docker-context-fixtures.js";
 
 const owned: string[] = [];
@@ -23,10 +28,12 @@ export function setupRelease(fullSource = false) {
   }
   for (const p of [
     "extension.json",
+    `docs/release-notes/${JSON.parse(readFileSync(join(root, "extension.json"), "utf8")).version}.json`,
     ...["ingest", "ingest-heavy", "contributions-api", "federation"].map(
       (x) => `services/${x}/service.json`,
     ),
     COMPOSE_FILE,
+    BUNDLED_FILE,
   ])
     put(f.repo, p, readFileSync(join(root, p)));
   const a = commit(f.repo),
@@ -78,7 +85,11 @@ export function setupRelease(fullSource = false) {
     x,
     JSON.parse(readFileSync(join(f.repo, `services/${x}/service.json`), "utf8")),
   ]);
-  put(f.repo, COMPOSE_FILE, renderComposeFile(Object.fromEntries(manifests)));
+  for (const [path, contents] of Object.entries(
+    renderComposeFiles(Object.fromEntries(manifests), candidate),
+  )) {
+    put(f.repo, path, contents);
+  }
   const receipt = join(f.repo, ".git/producer.json");
   put(f.repo, ".git/producer.json", JSON.stringify(candidate));
   const check = (contexts = false) => {

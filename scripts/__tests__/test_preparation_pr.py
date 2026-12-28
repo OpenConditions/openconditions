@@ -64,6 +64,7 @@ class PreparationTests(T.ProductTests):
                     ]
                 ],
                 "deploy/compose/compose.yaml",
+                "deploy/compose/compose.bundled.yaml",
                 f"docs/release-notes/{self.version}.json",
                 f"docs/release-notes/{self.version}.md",
             ]
