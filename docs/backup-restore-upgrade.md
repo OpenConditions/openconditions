@@ -99,6 +99,8 @@ Create a fresh database and keep the original intact. Check the host, database a
 
 **Dropping the schema with `CASCADE` can delete dependent objects in other schemas**, including views owned by other users. Do not reset a shared database in place. If you have to plan an in-place replacement, first inventory all dependencies, agree on downtime and reconstruction with their owners, and verify a restorable backup of the entire affected database. A dump of `conditions` alone cannot undo that deletion.
 
+If your release includes `node dist/bootstrap.js`, you can use the [database preparation command](database-migrations.md) instead of the SQL below. On the fresh target, install PostGIS first if the source used a schema other than `public`. Supply URLs for every service role in the dump and arrange any additional grantees separately. Stop after bootstrap prepares the empty schema. **Do not start ingest before restoring the dump.** It would create the tables the restore needs to create.
+
 As administrator, install PostGIS in the same schema as on the source (here `extensions`). Use `psql -X -v ON_ERROR_STOP=1` on the new target. Roles belong to the whole cluster. Every grantee in the dump must exist, including `openmapx_tiles_owner` if present. Skip `CREATE ROLE` for existing, verified service accounts. Omit a role and its settings only if neither your deployment nor the dump needs it. Stop if an account belongs to someone else. The [role settings](database-migrations.md#database-roles-and-grants) below apply only to this database.
 
 ```sql
@@ -215,7 +217,7 @@ Migrations only go forward. Check the migration journal before going back. A sta
 
 The last row applies unless the release notes say that the old version can use the new schema. What you lose there includes crowd reports, readings and erasures, so go through the [checks before startup](#3-reconcile-the-restored-data-while-stopped) as well. Peers keep what they received in the meantime until [their comparison with this instance](federation-onboarding.md#restoring-or-moving-the-database) has run. If you may need the newer data, back up the upgraded database before you replace it. Only the new version can use that second backup.
 
-**Nothing stops you from starting an old image on a newer schema.** It finds no migration of its own to apply, starts and reports healthy, but it can misread or miswrite data in a format it does not know. A healthy status is therefore no proof that going back was safe.
+**A healthy old image does not prove a downgrade is safe.** Bootstrap refuses a migration journal newer than the one in its image. Starting ingest directly can skip that check. The old code may start successfully and still read or write the new format incorrectly.
 
 ## Rehearsing a restore
 
