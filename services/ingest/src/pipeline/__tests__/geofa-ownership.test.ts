@@ -25,6 +25,19 @@ test("only the facility claiming a retained EVSE is set aside, in any spelling o
   expect(conflicts).toEqual([{ id: "b", evseId: "DK3", owner: "gone" }]);
 });
 
+test.each([
+  ["DK*SPA*E123", "DK SPA E123"],
+  ["DK SPA E123", "DK*SPA*E123"],
+  ["DK*SPA*E123", "dk\tspa*e 123"],
+])("a stored %s holds an incoming %s, as the parser reads both", (stored, claimed) => {
+  const { accepted, conflicts } = setAsideOwnershipConflicts(
+    [facility("new", claimed), facility("other", "DK*SPA*E456")],
+    [facility("gone", stored), facility("other", "DK*SPA*E456")],
+  );
+  expect(ids(accepted)).toEqual(["other"]);
+  expect(conflicts).toEqual([{ id: "new", evseId: "DKSPAE123", owner: "gone" }]);
+});
+
 test("the stored record of a facility set aside keeps its own EVSEs, whatever the poll's order", () => {
   const incoming = [facility("d", "DK*3"), facility("c", "DK*2"), facility("b", "DK*1")];
   const retained = [facility("gone", "DK*1"), facility("b", "DK*2"), facility("c", "DK*3")];

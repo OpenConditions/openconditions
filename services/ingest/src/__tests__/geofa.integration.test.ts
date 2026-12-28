@@ -264,7 +264,7 @@ test("a retained EVSE conflict sets aside only the claiming facility", async () 
   const src = { ...base, disabled: undefined };
   await syncSources(db.sql, [src]);
   const moved = { ...row("new"), properties: { ...row("new").properties } };
-  moved.properties.internationalt_id = "dkspaeold";
+  moved.properties.internationalt_id = "DK SPA Eold";
   const ids = async () =>
     (
       await db.sql<{ id: string }[]>`

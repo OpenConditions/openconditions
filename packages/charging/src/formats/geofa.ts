@@ -31,6 +31,22 @@ const ALLOW = [
   ...Array.from({ length: 6 }, (_, i) => `internationalt_id${i || ""}`),
 ];
 
+function rawEvseIds(p: Record<string, unknown>): string[] {
+  return Array.from({ length: 6 }, (_, i) => text(p[`internationalt_id${i || ""}`])).filter(
+    (x): x is string => x !== undefined,
+  );
+}
+
+/**
+ * The EVSEs a facility's properties, or the extras its record keeps of them,
+ * claim, in the form the parser compares owners in.
+ */
+export function geofaEvseClaims(p: Record<string, unknown>): string[] {
+  return rawEvseIds(p)
+    .map(normaliseEmi3)
+    .filter((id) => id !== "");
+}
+
 function day(value: unknown, next = false): number | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
@@ -132,10 +148,6 @@ export function parseGeofa(
     ["off_kode", "statuskode", "ladefacilitet_type_kode", "tilgaengelighed_type_kode"].every(
       (k, i) => p[k] === [1, 3, 1, 1][i],
     );
-  const idsFor = (p: Record<string, unknown>) =>
-    Array.from({ length: 6 }, (_, i) => text(p[`internationalt_id${i || ""}`])).filter(
-      (x): x is string => x !== undefined,
-    );
   // Validate/coalesce all versions before making any ownership assertion. The digest
   // compares every projected field except the explicitly retained version evidence.
   for (const feature of features) {
@@ -178,7 +190,7 @@ export function parseGeofa(
       throw new Error("GeoFA: reversed validity");
     if ((from !== undefined && fetchedAt < from) || (until !== undefined && fetchedAt >= until))
       continue;
-    const ids = idsFor(p).sort();
+    const ids = rawEvseIds(p).sort();
     active.set(feature, { id, ids, until });
     for (const raw of ids) {
       const key = normaliseEmi3(raw);

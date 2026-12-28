@@ -1,3 +1,4 @@
+import { geofaEvseClaims } from "@openconditions/charging";
 import type { RecordDraft } from "@openconditions/ingest-framework";
 
 /** An incoming facility left out of a publication, and the claim that keeps it out. */
@@ -10,10 +11,7 @@ export interface OwnershipConflict {
 
 /** Raw identity claims, so they count even when unresolved counts made the parser withhold components. */
 function claims(record: Record<string, unknown>): string[] {
-  const extras = record["extras"] as Record<string, unknown> | undefined;
-  return Array.from({ length: 6 }, (_, i) => extras?.[`internationalt_id${i || ""}`])
-    .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
-    .map((v) => v.trim().replaceAll("*", "").toUpperCase());
+  return geofaEvseClaims((record["extras"] ?? {}) as Record<string, unknown>);
 }
 
 /**
