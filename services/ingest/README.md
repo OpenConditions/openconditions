@@ -390,6 +390,10 @@ row instead of read back; `OPENCONDITIONS_LATEST_CACHE_MB` bounds that memory
 all: one that does not fit the remaining budget is logged once and read back
 every poll.
 
+## Database write batches
+
+`OPENCONDITIONS_DB_WRITE_BATCH_SIZE` (default 1000) is the most rows one bulk write statement sends. A smaller batch lowers the memory PostgreSQL needs for one statement of large records, and can lengthen the write; the poll stays one transaction. A malformed value stops the start. See [write batches](../../docs/storage.md#write-batches).
+
 ## Credentials
 
 Most feeds are credential-gated: the scheduler skips a feed until all of its

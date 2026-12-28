@@ -297,6 +297,14 @@ most 1 000 000 readings (`OPENCONDITIONS_MAX_OBSERVATIONS_PER_POLL`): a national
 flow feed sends a speed and a volume per site plus a reading per lane or vehicle
 class. A larger poll is refused whole, keeping the last good publication.
 
+### Write batches
+
+A poll's rows go to PostgreSQL in bulk statements of at most 1000 rows each, all in the poll's one transaction. PostgreSQL holds a statement's rows in memory while it runs, so a national register whose records are large (a charging site with all its connectors) sets the server's peak. `OPENCONDITIONS_DB_WRITE_BATCH_SIZE` changes the number of rows per statement: a smaller batch lowers what one statement holds and can lengthen the write, since each statement is one more round trip. Lower it (to 250 or 100, for instance) when the database's memory limit is tight and a feed's records are large, and prefer a value that keeps the largest feed's poll within its cadence.
+
+Measured on the first poll of 55 000 synthetic charging sites (one to six charge points each, PostgreSQL 16), the writing connection's own memory peaked at 85 MiB with batches of 1000 and 90 MiB with batches of 100, against 1111 MiB when the canonical features went in one statement. At that record size the default is already low enough that a smaller batch saves nothing; it helps when single records are much larger.
+
+The size changes only how the rows are sent. A poll still commits or rolls back whole, and the rows it stores are the same at any size. The size counts rows, not bytes, and it does not bound what PostgreSQL uses for its shared buffers, index maintenance or the reads of a poll. Unset or empty keeps 1000; a value that is not a positive whole number stops the ingest and contributions services at start. Each process reads its own value, so a second ingest process needs it too.
+
 ### History budget
 
 Measured on NDW's own payloads (19 000 sites, a poll a minute): a poll writes

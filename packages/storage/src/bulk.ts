@@ -14,8 +14,34 @@ export interface ColumnSpec {
   geometry?: true;
 }
 
-/** The rows one bulk statement sends at most. */
-export const BATCH = 1000;
+/** The rows one bulk statement sends at most, unless an operator sets another size. */
+export const DEFAULT_WRITE_BATCH_SIZE = 1000;
+
+const WRITE_BATCH_SIZE = "OPENCONDITIONS_DB_WRITE_BATCH_SIZE";
+
+/**
+ * The rows one bulk statement sends at most, `OPENCONDITIONS_DB_WRITE_BATCH_SIZE`
+ * (default {@link DEFAULT_WRITE_BATCH_SIZE}). PostgreSQL holds a statement's
+ * whole record set in memory, so a smaller batch lowers what one statement
+ * needs at the cost of more round trips. The batches of one write share its
+ * transaction whatever their size. A malformed value throws: the services
+ * read it at boot.
+ */
+export function writeBatchSizeFromEnv(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env[WRITE_BATCH_SIZE]?.trim() ?? "";
+  if (raw === "") return DEFAULT_WRITE_BATCH_SIZE;
+  const size = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isSafeInteger(size) || size === 0) {
+    throw new Error(`${WRITE_BATCH_SIZE}: "${raw}" is not a positive whole number of rows`);
+  }
+  return size;
+}
+
+/** The rows in slices of one bulk statement each (see {@link writeBatchSizeFromEnv}). */
+export function* writeBatches<T>(rows: readonly T[]): Generator<T[]> {
+  const size = writeBatchSizeFromEnv();
+  for (let i = 0; i < rows.length; i += size) yield rows.slice(i, i + size);
+}
 
 function selectExpr(c: ColumnSpec): string {
   return c.geometry
@@ -42,8 +68,7 @@ export async function insertRows<R extends Record<string, unknown> = Record<stri
   const exprs = columns.map(selectExpr).join(", ");
   const defs = columns.map((c) => `${c.name} ${c.geometry ? "jsonb" : c.type}`).join(", ");
   const out: R[] = [];
-  for (let i = 0; i < rows.length; i += BATCH) {
-    const batch = rows.slice(i, i + BATCH);
+  for (const batch of writeBatches(rows)) {
     const result = await sql.unsafe<R[]>(
       `INSERT INTO conditions.${table} (${names})
        SELECT ${exprs} FROM jsonb_to_recordset($1::text::jsonb) AS r(${defs}) ${conflict}
@@ -78,13 +103,13 @@ export async function updateRows<R extends Record<string, unknown> = Record<stri
     .join(", ");
   const defs = all.map((c) => `${c.name} ${c.geometry ? "jsonb" : c.type}`).join(", ");
   const out: R[] = [];
-  for (let i = 0; i < rows.length; i += BATCH) {
+  for (const batch of writeBatches(rows)) {
     const result = await sql.unsafe<R[]>(
       `UPDATE conditions.${table} t SET ${set}
          FROM jsonb_to_recordset($1::text::jsonb) AS r(${defs})
         WHERE t.${key.name} = r.${key.name}
        ${back ? `RETURNING ${back}` : ""}`,
-      [JSON.stringify(rows.slice(i, i + BATCH))],
+      [JSON.stringify(batch)],
     );
     out.push(...result);
   }

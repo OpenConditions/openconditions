@@ -292,7 +292,8 @@ describe("service manifests on OpenMapX's config model", () => {
   /**
    * What a shared package reads on a path the service never takes. The
    * contributions API fetches nothing through the egress guard or the
-   * downloader, writes single records rather than a feed's poll, and runs no
+   * downloader, writes single records rather than a feed's poll (it only
+   * checks a standalone deployment's write batch size at boot), and runs no
    * rollups. The federation service bundles the contributions API for its
    * inbox only: it issues no grants, serves no reviewer, trusts no relay, lands no crowd
    * report of its own and runs no sweep, and downloads no feed.
@@ -320,6 +321,7 @@ describe("service manifests on OpenMapX's config model", () => {
     "contributions-api": [
       "OPENCONDITIONS_STATE_DIR",
       "PUN_COORDINATION_DIR",
+      "OPENCONDITIONS_DB_WRITE_BATCH_SIZE",
       "OPENCONDITIONS_DOWNLOAD_MAX_BYTES",
       "OPENCONDITIONS_DOWNLOAD_TIMEOUT_MS",
       "OPENCONDITIONS_EGRESS_ALLOWED_HOSTS",
@@ -338,6 +340,7 @@ describe("service manifests on OpenMapX's config model", () => {
       "OPENCONDITIONS_CROSS_VALIDATE_SWEEP",
       "OPENCONDITIONS_CROWD_LICENSE",
       "OPENCONDITIONS_CROWD_SOURCE_URI",
+      "OPENCONDITIONS_DB_WRITE_BATCH_SIZE",
       "OPENCONDITIONS_DOWNLOAD_MAX_BYTES",
       "OPENCONDITIONS_DOWNLOAD_TIMEOUT_MS",
       "OPENCONDITIONS_GRANT_SECRET",
