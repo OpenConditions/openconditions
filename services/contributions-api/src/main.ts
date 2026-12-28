@@ -18,6 +18,7 @@ import {
 } from "@openconditions/core/server";
 import { requireCredential } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
+import { writeBatchSizeFromEnv } from "@openconditions/storage";
 import postgres from "postgres";
 import {
   isCrossValidateSweepEnabled,
@@ -42,9 +43,10 @@ const CROSS_VALIDATE_SWEEP_MS = 3 * 60_000;
 
 async function boot() {
   const url = requireCredential(process.env, "DATABASE_URL");
-  // A malformed timeout or a missing or malformed key fails boot before the
-  // database is read.
+  // A malformed timeout or write batch size, or a missing or malformed key,
+  // fails boot before the database is read.
   const schemaWaitMs = schemaWaitTimeoutMs(process.env, "OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS");
+  writeBatchSizeFromEnv(process.env);
   const secretsKey = secretsKeyFromEnv(process.env);
   const instanceId = resolveInstanceId(process.env);
   resolveRelayTrust(process.env);

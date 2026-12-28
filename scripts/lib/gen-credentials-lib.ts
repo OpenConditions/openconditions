@@ -388,6 +388,12 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
     description: "Cap on the readings one poll may hold; a poll above it fails. Empty: 1000000.",
     default: "",
   },
+  OPENCONDITIONS_DB_WRITE_BATCH_SIZE: {
+    title: "Database write batch",
+    description:
+      "Rows one bulk statement storing records, canonical features or readings sends at most, from 1 to 1000. A smaller batch lowers the memory PostgreSQL needs for one statement and can lengthen a large feed's writes. Any other value stops the start. Empty: 1000.",
+    default: "",
+  },
   OPENCONDITIONS_LATEST_CACHE_MB: {
     title: "Latest-reading cache",
     description:

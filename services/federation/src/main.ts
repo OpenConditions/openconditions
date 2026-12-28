@@ -42,7 +42,11 @@ import {
   requireCredential,
 } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
-import { maintainObservationPartitions, seedFederation } from "@openconditions/storage";
+import {
+  maintainObservationPartitions,
+  seedFederation,
+  writeBatchSizeFromEnv,
+} from "@openconditions/storage";
 import postgres from "postgres";
 import { ARCHIVE_FILE_MAX_BYTES, ARCHIVE_FILE_TIMEOUT_MS } from "./archive-import.js";
 import { backfillFloorIso } from "./backfill.js";
@@ -101,9 +105,12 @@ function hasPull(peer: PeerRecord): peer is PeerRecord & { pull: NonNullable<Pee
 
 async function boot() {
   const url = requireCredential(process.env, "DATABASE_URL");
-  // A malformed timeout, and with federation enabled a missing or malformed
+  // A malformed timeout or write batch size, and with federation enabled a missing or malformed
   // secrets key or actor, fails boot before the database is read.
   const schemaWaitMs = schemaWaitTimeoutMs(process.env, "OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS");
+  // The inbox and the pulls store records in batches: read here, or a malformed
+  // size would first fail on a peer's record.
+  writeBatchSizeFromEnv(process.env);
   // Required whether or not federation is enabled: the journal and the
   // archives it keeps hold this instance's record ids.
   const instanceId = resolveInstanceId(process.env);
