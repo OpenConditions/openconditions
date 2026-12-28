@@ -477,10 +477,13 @@ async function finishFeaturePoll(
     !(src.format === "geofa" && parse.qualifiedFeatureSnapshot) &&
     parse.featuresComplete !== true
   ) {
-    const error =
-      "features feed produced zero features from a non-empty payload — skipping the write to keep the last good publication";
+    // Records read and refused point at a changed field; none refused, at a
+    // changed envelope whose records the parser never found.
+    const why = skipNote(skipped) || " (no record recognised or skipped)";
+    const error = `features feed produced zero features from a non-empty payload${why} — skipping the write to keep the last good publication`;
     coreLog.warn(`[ingest] ${src.id}: ${error}`);
-    return fail(poll, "failed", error);
+    const refused = await fail(poll, "failed", error);
+    return { ...refused, rejected: skippedRecords(skipped), ...skipsOf(skipped) };
   }
   if (parse.publication?.sourcePublishedAt !== undefined) {
     if (!poll.statesComplete || poll.warning)

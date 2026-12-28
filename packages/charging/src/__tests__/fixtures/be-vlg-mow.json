@@ -3,143 +3,217 @@
   "features": [
     {
       "type": "Feature",
-      "id": "laadpunten_public.9",
-      "geometry": { "type": "Point", "coordinates": [4.668648, 50.90203604] },
-      "geometry_name": "geom",
-      "properties": {
-        "laadpunt_teller": 1,
-        "uniek_identificatienummer": "a4d397a0-54ad-11ec-80be-42010a840003__3054155",
-        "uitbater": "Mobiflow",
-        "toegankelijkheid": "semi-publiek",
-        "maximaal_vermogen_kw": 22,
-        "snelheid": "normaal",
-        "stroomtype": "ac_3_phase",
-        "connector": "IEC_62196_T2",
-        "adres": "Kouterstraat 17",
-        "postcode": 3020,
-        "gemeente": "Herent",
-        "provincie": "PROVINCIE VLAAMS-BRABANT",
-        "latitude": 50.902036,
-        "longitude": 4.668648,
-        "vervoerregio": "LEUVEN",
-        "evse": 98597135,
-        "toegankelijk_vrachtvervoer": "Nee",
-        "voorbehouden": "Nee"
+      "id": "laadpunten_public.1",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [4.702364, 51.05618604]
       },
-      "bbox": [4.668648, 50.90203604, 4.668648, 50.90203604]
-    },
-    {
-      "type": "Feature",
-      "id": "laadpunten_public.10",
-      "geometry": { "type": "Point", "coordinates": [4.668648, 50.90203604] },
       "geometry_name": "geom",
       "properties": {
-        "laadpunt_teller": 2,
-        "uniek_identificatienummer": "a4d397a0-54ad-11ec-80be-42010a840003__3054185",
-        "uitbater": "Mobiflow",
-        "toegankelijkheid": "semi-publiek",
-        "maximaal_vermogen_kw": 22,
-        "snelheid": "normaal",
-        "stroomtype": "ac_3_phase",
-        "connector": "IEC_62196_T2",
-        "adres": "Kouterstraat 17",
-        "postcode": 3020,
-        "gemeente": "Herent",
-        "provincie": "PROVINCIE VLAAMS-BRABANT",
-        "latitude": 50.902036,
-        "longitude": 4.668648,
-        "vervoerregio": "LEUVEN",
-        "evse": 98597136,
-        "toegankelijk_vrachtvervoer": "Nee",
-        "voorbehouden": "Nee"
-      },
-      "bbox": [4.668648, 50.90203604, 4.668648, 50.90203604]
-    },
-    {
-      "type": "Feature",
-      "id": "laadpunten_public.11",
-      "geometry": { "type": "Point", "coordinates": [4.050102, 50.97789804] },
-      "geometry_name": "geom",
-      "properties": {
-        "laadpunt_teller": 1,
-        "uniek_identificatienummer": "ff248c18-84d3-11f1-967e-42010aa400b8__evs_256e185ba89540c384b5982fa9c51bc2",
-        "uitbater": "Tap Electric",
+        "laadpunt_teller": 4,
+        "uniek_identificatienummer": "NLLMSE1000065444*1",
+        "uitbater": "50five",
         "toegankelijkheid": "publiek",
-        "maximaal_vermogen_kw": 7,
+        "maximaal_vermogen_kw": 22,
+        "snelheid": "normaal",
+        "stroomtype": "ac_3_phase",
+        "connector": "IEC_62196_T2",
+        "adres": "Schaliehoevestraat 12",
+        "postcode": 2220,
+        "gemeente": "Heist-op-den-Berg",
+        "provincie": "PROVINCIE ANTWERPEN",
+        "latitude": 51.056186,
+        "longitude": 4.702364,
+        "vervoerregio": "MECHELEN",
+        "toegankelijk_vrachtvervoer": "Nee",
+        "voorbehouden": "Nee"
+      },
+      "bbox": [4.702364, 51.05618604, 4.702364, 51.05618604]
+    },
+    {
+      "type": "Feature",
+      "id": "laadpunten_public.2",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [4.702364, 51.05618604]
+      },
+      "geometry_name": "geom",
+      "properties": {
+        "laadpunt_teller": 5,
+        "uniek_identificatienummer": "NLLMSE1000065444*2",
+        "uitbater": "50five",
+        "toegankelijkheid": "publiek",
+        "maximaal_vermogen_kw": 22,
+        "snelheid": "normaal",
+        "stroomtype": "ac_3_phase",
+        "connector": "IEC_62196_T2",
+        "adres": "Schaliehoevestraat 12",
+        "postcode": 2220,
+        "gemeente": "Heist-op-den-Berg",
+        "provincie": "PROVINCIE ANTWERPEN",
+        "latitude": 51.056186,
+        "longitude": 4.702364,
+        "vervoerregio": "MECHELEN",
+        "toegankelijk_vrachtvervoer": "Nee",
+        "voorbehouden": "Nee"
+      },
+      "bbox": [4.702364, 51.05618604, 4.702364, 51.05618604]
+    },
+    {
+      "type": "Feature",
+      "id": "laadpunten_public.20",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [4.398263, 50.91374904]
+      },
+      "geometry_name": "geom",
+      "properties": {
+        "laadpunt_teller": 1,
+        "uniek_identificatienummer": "NLLMSE1234720755*1",
+        "uitbater": "50five",
+        "toegankelijkheid": "semi-publiek",
+        "maximaal_vermogen_kw": 11,
+        "snelheid": "normaal",
+        "stroomtype": "ac_3_phase",
+        "connector": "IEC_62196_T2",
+        "adres": "Medialaan 1",
+        "postcode": 1800,
+        "gemeente": "Vilvoorde",
+        "provincie": "PROVINCIE VLAAMS-BRABANT",
+        "latitude": 50.913749,
+        "longitude": 4.398263,
+        "vervoerregio": "VLAAMSE RAND",
+        "toegankelijk_vrachtvervoer": "Nee",
+        "voorbehouden": "Nee"
+      },
+      "bbox": [4.398263, 50.91374904, 4.398263, 50.91374904]
+    },
+    {
+      "type": "Feature",
+      "id": "laadpunten_public.55",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [4.917557, 51.14466704]
+      },
+      "geometry_name": "geom",
+      "properties": {
+        "laadpunt_teller": 1,
+        "uniek_identificatienummer": "NLLMSE1234961601*1",
+        "uitbater": "50five",
+        "toegankelijkheid": "publiek",
+        "maximaal_vermogen_kw": 2,
         "snelheid": "normaal",
         "stroomtype": "ac_1_phase",
         "connector": "IEC_62196_T2",
-        "adres": "Mannaertweg",
-        "postcode": 9300,
-        "gemeente": "Aalst",
-        "provincie": "PROVINCIE OOST-VLAANDEREN",
-        "latitude": 50.977898,
-        "longitude": 4.050102,
-        "vervoerregio": "DENDER",
-        "evse": 112919510,
+        "adres": "Hagelberg 14",
+        "postcode": 2440,
+        "gemeente": "Geel",
+        "provincie": "PROVINCIE ANTWERPEN",
+        "latitude": 51.144667,
+        "longitude": 4.917557,
+        "vervoerregio": "KEMPEN",
         "toegankelijk_vrachtvervoer": "Nee",
         "voorbehouden": "Nee"
       },
-      "bbox": [4.050102, 50.97789804, 4.050102, 50.97789804]
+      "bbox": [4.917557, 51.14466704, 4.917557, 51.14466704]
     },
     {
       "type": "Feature",
-      "id": "laadpunten_public.132",
-      "geometry": { "type": "Point", "coordinates": [3.618474, 51.00323904] },
+      "id": "laadpunten_public.709",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [4.488353, 50.87549304]
+      },
       "geometry_name": "geom",
       "properties": {
         "laadpunt_teller": 1,
-        "uniek_identificatienummer": "8c7d64a2-7496-11f1-9d05-42010aa400b8__1234606460*1",
+        "uniek_identificatienummer": "NLLMSE1234739685*2",
         "uitbater": "50five",
         "toegankelijkheid": "publiek",
-        "maximaal_vermogen_kw": 40,
-        "snelheid": "normaal",
+        "maximaal_vermogen_kw": 75,
+        "snelheid": "snel",
         "stroomtype": "dc",
         "connector": "IEC_62196_T2_COMBO",
-        "adres": "Xavier De Cocklaan 78",
-        "postcode": 9830,
-        "gemeente": "Sint-Martens-Latem",
-        "provincie": "PROVINCIE OOST-VLAANDEREN",
-        "latitude": 51.003239,
-        "longitude": 3.618474,
-        "vervoerregio": "GENT",
-        "evse": 112402428,
+        "adres": "Leuvensesteenweg 573",
+        "postcode": 1930,
+        "gemeente": "Zaventem",
+        "provincie": "PROVINCIE VLAAMS-BRABANT",
+        "latitude": 50.875493,
+        "longitude": 4.488353,
+        "vervoerregio": "VLAAMSE RAND",
         "toegankelijk_vrachtvervoer": "Nee",
         "voorbehouden": "Nee"
       },
-      "bbox": [3.618474, 51.00323904, 3.618474, 51.00323904]
+      "bbox": [4.488353, 50.87549304, 4.488353, 50.87549304]
     },
     {
       "type": "Feature",
-      "id": "laadpunten_public.133",
-      "geometry": { "type": "Point", "coordinates": [3.618474, 51.00323904] },
+      "id": "laadpunten_public.710",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [4.488353, 50.87549304]
+      },
       "geometry_name": "geom",
       "properties": {
         "laadpunt_teller": 2,
-        "uniek_identificatienummer": "8c7d64a2-7496-11f1-9d05-42010aa400b8__1234606460*2",
+        "uniek_identificatienummer": "NLLMSE1234739685*1",
         "uitbater": "50five",
         "toegankelijkheid": "publiek",
-        "maximaal_vermogen_kw": 40,
-        "snelheid": "normaal",
+        "maximaal_vermogen_kw": 75,
+        "snelheid": "snel",
         "stroomtype": "dc",
         "connector": "IEC_62196_T2_COMBO",
-        "adres": "Xavier De Cocklaan 78",
-        "postcode": 9830,
-        "gemeente": "Sint-Martens-Latem",
-        "provincie": "PROVINCIE OOST-VLAANDEREN",
-        "latitude": 51.003239,
-        "longitude": 3.618474,
-        "vervoerregio": "GENT",
-        "evse": 112402427,
+        "adres": "Leuvensesteenweg 573",
+        "postcode": 1930,
+        "gemeente": "Zaventem",
+        "provincie": "PROVINCIE VLAAMS-BRABANT",
+        "latitude": 50.875493,
+        "longitude": 4.488353,
+        "vervoerregio": "VLAAMSE RAND",
         "toegankelijk_vrachtvervoer": "Nee",
         "voorbehouden": "Nee"
       },
-      "bbox": [3.618474, 51.00323904, 3.618474, 51.00323904]
+      "bbox": [4.488353, 50.87549304, 4.488353, 50.87549304]
+    },
+    {
+      "type": "Feature",
+      "id": "laadpunten_public.1855",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [4.778831, 51.29902904]
+      },
+      "geometry_name": "geom",
+      "properties": {
+        "laadpunt_teller": 1,
+        "uniek_identificatienummer": null,
+        "uitbater": "Alfen",
+        "toegankelijkheid": "semi-publiek",
+        "maximaal_vermogen_kw": 23,
+        "snelheid": "normaal",
+        "stroomtype": "ac_3_phase",
+        "connector": "IEC_62196_T2",
+        "adres": "Heidijk 38",
+        "postcode": 2340,
+        "gemeente": "Beerse",
+        "provincie": "PROVINCIE ANTWERPEN",
+        "latitude": 51.299029,
+        "longitude": 4.778831,
+        "vervoerregio": "KEMPEN",
+        "toegankelijk_vrachtvervoer": "Nee",
+        "voorbehouden": "Nee"
+      },
+      "bbox": [4.778831, 51.29902904, 4.778831, 51.29902904]
     }
   ],
-  "totalFeatures": 87381,
-  "numberMatched": 87381,
-  "numberReturned": 5,
-  "timeStamp": "2026-10-06T02:11:57.752Z",
-  "crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:EPSG::4326" } }
+  "totalFeatures": 93834,
+  "numberMatched": 93834,
+  "numberReturned": 300,
+  "timeStamp": "2026-12-28T10:09:16.205Z",
+  "crs": {
+    "type": "name",
+    "properties": {
+      "name": "urn:ogc:def:crs:EPSG::4326"
+    }
+  },
+  "bbox": [2.66590819, 50.74017404, 5.661113, 51.31457804]
 }
