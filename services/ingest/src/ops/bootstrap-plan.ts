@@ -27,8 +27,6 @@ export interface RoleState extends RoleAccess {
   excessive: string[];
   /** The search path set for the role itself, in this database or everywhere. */
   searchPath: string | undefined;
-  /** Whether it has the grants the ingest service gives after migrating. */
-  hasServiceGrants: boolean;
 }
 
 export interface DatabaseState {
@@ -48,8 +46,10 @@ export interface DatabaseState {
   schemaOwner: string | undefined;
   /** Relations in `conditions` that another role than the schema's owner owns. */
   foreignRelations: number;
-  /** Whether the ingest service has migrated the schema. */
-  migrated: boolean;
+  /** Whether the administrator may already assume the ingest role. */
+  canSetIngest: boolean;
+  /** A direct grant by this administrator must survive temporary SET access. */
+  ownsMembership: boolean;
 }
 
 /** A requested role with the SCRAM verifier of its password. */
@@ -71,8 +71,6 @@ export interface Plan {
   /** What must be settled by hand first; nothing is changed while there is any. */
   problems: string[];
   steps: Step[];
-  /** Whether a consumer role lacks grants that only the schema's owner can give. */
-  refreshGrants: boolean;
 }
 
 const quoteIdent = (name: string) => `"${name.replaceAll('"', '""')}"`;
@@ -97,11 +95,15 @@ export function scramVerifier(password: string, salt: Buffer = randomBytes(16)):
 
 /** Whether a stored `search_path` finds `conditions` first, then PostGIS. */
 export function findsConditions(searchPath: string, postgisSchema: string): boolean {
-  const schemas = searchPath
-    .split(",")
-    .map((entry) => entry.trim().replace(/^"(.*)"$/, "$1"))
-    .filter((entry) => entry !== "$user");
-  return schemas[0] === "conditions" && schemas.includes(postgisSchema);
+  // The path can name schemas that do not exist yet. Recognise only the
+  // explicit pair we provision, including commas and quotes in provider names.
+  const [first, ...rest] = searchPath.split(",");
+  if (first?.trim() !== "conditions" && first?.trim() !== '"conditions"') return false;
+  const second = rest.join(",").trim();
+  return (
+    second === quoteIdent(postgisSchema) ||
+    (/^[a-z_][a-z0-9_$]*$/.test(postgisSchema) && second === postgisSchema)
+  );
 }
 
 /** What the database still needs for `roles`, and what stands in the way. */
@@ -121,18 +123,28 @@ export function planBootstrap(state: DatabaseState, roles: readonly RequestedRol
     });
   }
 
+  if (state.postgisVersion !== undefined && !(Number.parseInt(state.postgisVersion, 10) >= 3)) {
+    problems.push("PostGIS 3 or later is required");
+  }
+
   for (const role of roles) planRole(state, role, problems, steps);
 
   const ingest = quoteIdent(INGEST_ROLE);
   if (state.schemaOwner === undefined) {
     // CREATE SCHEMA … AUTHORIZATION needs SET on the role, which its creator
     // only has as a superuser. The membership ends in the same transaction.
-    const [before, after] = state.isSuperuser
-      ? [[], []]
-      : [
-          [`GRANT ${ingest} TO CURRENT_USER WITH SET TRUE, INHERIT FALSE`],
-          [`REVOKE ${ingest} FROM CURRENT_USER`],
-        ];
+    const [before, after] =
+      state.isSuperuser || state.canSetIngest
+        ? [[], []]
+        : state.ownsMembership
+          ? [
+              [`GRANT ${ingest} TO CURRENT_USER WITH SET TRUE`],
+              [`GRANT ${ingest} TO CURRENT_USER WITH SET FALSE`],
+            ]
+          : [
+              [`GRANT ${ingest} TO CURRENT_USER WITH SET TRUE, INHERIT FALSE`],
+              [`REVOKE ${ingest} FROM CURRENT_USER`],
+            ];
     steps.push({
       summary: `create the schema conditions, owned by ${INGEST_ROLE}`,
       needs: "CREATE on the database and administration of the role",
@@ -148,10 +160,7 @@ export function planBootstrap(state: DatabaseState, roles: readonly RequestedRol
     );
   }
 
-  const refreshGrants =
-    state.migrated &&
-    roles.some(({ name }) => name !== INGEST_ROLE && !state.roles.get(name)?.hasServiceGrants);
-  return { problems, steps, refreshGrants };
+  return { problems, steps };
 }
 
 function planRole(

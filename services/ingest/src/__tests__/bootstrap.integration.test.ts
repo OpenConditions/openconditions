@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { runMigrations, waitForSchemaVersion } from "@openconditions/core/server";
 import {
   assertPostgisProfile,
@@ -8,9 +12,11 @@ import postgres from "postgres";
 import { GenericContainer, type StartedTestContainer, Wait } from "testcontainers";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { runBootstrap } from "../ops/bootstrap.js";
+import { scramVerifier } from "../ops/bootstrap-plan.js";
 
 // Roles belong to the whole server and these have fixed names, so the suite
 // keeps a server of its own.
+const ADMIN_PASSWORD = "admin-test-file-4";
 const PASSWORDS = {
   openconditions_ingest: "ingest-secret-1",
   openconditions_contributions: "contributions secret/2",
@@ -34,7 +40,7 @@ function url(user: string, password: string, db = database): string {
   return parsed.toString();
 }
 
-function env(roles: readonly Role[] = ROLES, adminUrl = url("oc", "oc")) {
+function env(roles: readonly Role[] = ROLES, adminUrl = url("oc", ADMIN_PASSWORD)) {
   const variables: Record<Role, string> = {
     openconditions_ingest: "DATABASE_URL",
     openconditions_contributions: "OPENCONDITIONS_CONTRIBUTIONS_DATABASE_URL",
@@ -55,6 +61,9 @@ async function bootstrap(settings: Record<string, string | undefined>, ...args: 
 /** Roles with their password hashes, settings, owners and grants. */
 async function snapshot() {
   return {
+    memberships: await admin`SELECT roleid,member,grantor,admin_option,inherit_option,set_option
+      FROM pg_auth_members ORDER BY roleid,member,grantor`,
+    extensions: await admin`SELECT extname, extversion FROM pg_extension ORDER BY extname`,
     roles: await admin`SELECT rolname, rolsuper, rolcreaterole, rolcreatedb, rolpassword
       FROM pg_authid WHERE rolname LIKE 'openconditions_%' ORDER BY rolname`,
     settings: await admin`SELECT setrole::regrole::text AS role, setconfig FROM pg_db_role_setting
@@ -83,12 +92,16 @@ async function as<T>(role: Role, run: (sql: postgres.Sql) => Promise<T>): Promis
 beforeAll(async () => {
   const profile = postgisProfile();
   container = await new GenericContainer(POSTGIS_IMAGES[profile])
-    .withEnvironment({ POSTGRES_DB: "maintenance", POSTGRES_USER: "oc", POSTGRES_PASSWORD: "oc" })
+    .withEnvironment({
+      POSTGRES_DB: "maintenance",
+      POSTGRES_USER: "oc",
+      POSTGRES_PASSWORD: ADMIN_PASSWORD,
+    })
     .withCommand(["postgres", "-c", "log_statement=all"])
     .withExposedPorts(5432)
     .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
     .start();
-  server = postgres(url("oc", "oc", "maintenance"), { max: 1, onnotice: () => {} });
+  server = postgres(url("oc", ADMIN_PASSWORD, "maintenance"), { max: 1, onnotice: () => {} });
   await assertPostgisProfile(server, profile, {
     fixture: "bootstrap",
     containerId: container.getId(),
@@ -103,7 +116,7 @@ afterAll(async () => {
 beforeEach(async () => {
   database = `b_${++count}`;
   await server.unsafe(`CREATE DATABASE ${database} TEMPLATE template0`);
-  admin = postgres(url("oc", "oc"), { max: 1, onnotice: () => {} });
+  admin = postgres(url("oc", ADMIN_PASSWORD), { max: 1, onnotice: () => {} });
 });
 
 afterEach(async () => {
@@ -120,7 +133,7 @@ describe("bootstrap", () => {
     expect((await snapshot()).roles).toEqual([]);
 
     const first = await bootstrap(env());
-    expect(first.output).toContain(`${database} is ready`);
+    expect(first.output).toContain("start ingest");
     expect(first.code).toBe(0);
     expect(
       await admin`SELECT rolname FROM pg_roles WHERE rolname LIKE 'openconditions_%'
@@ -158,25 +171,84 @@ describe("bootstrap", () => {
     ]);
   }, 120_000);
 
-  it("gives a role added later its grants without a restart of ingest", async () => {
+  it("leaves new consumer grants to the next ingest start", async () => {
     await bootstrap(env(["openconditions_ingest"]));
-    await runMigrations(url("openconditions_ingest", PASSWORDS.openconditions_ingest));
-
+    const ingest = url("openconditions_ingest", PASSWORDS.openconditions_ingest);
+    await runMigrations(ingest);
     const { code, output } = await bootstrap(env());
     expect(code).toBe(0);
-    expect(output).toContain("done: give the services their grants");
-    await as("openconditions_federation", (sql) => waitForSchemaVersion(sql, { timeoutMs: 1000 }));
+    expect(output).toContain("start ingest");
+    expect((await bootstrap(env(), "--check")).code).toBe(1);
+    await runMigrations(ingest);
+    expect((await bootstrap(env(), "--check")).code).toBe(0);
   }, 120_000);
+
+  it("refuses a wrong consumer password before changing any access", async () => {
+    await bootstrap(env(["openconditions_ingest"]));
+    await runMigrations(url("openconditions_ingest", PASSWORDS.openconditions_ingest));
+    await admin`CREATE ROLE openconditions_federation LOGIN PASSWORD 'unrelated'`;
+    const before = await snapshot();
+    const result = await bootstrap(env());
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("--reset-password openconditions_federation");
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("allows ingest to retry an interrupted first migration", async () => {
+    await bootstrap(env());
+    await as(
+      "openconditions_ingest",
+      (sql) =>
+        sql`CREATE TABLE conditions.__drizzle_migrations(id serial PRIMARY KEY,hash text NOT NULL,created_at bigint)`,
+    );
+    expect((await bootstrap(env())).code).toBe(0);
+    expect((await bootstrap(env(), "--check")).code).toBe(1);
+    await runMigrations(url("openconditions_ingest", PASSWORDS.openconditions_ingest));
+    expect((await bootstrap(env(), "--check")).code).toBe(0);
+  });
+
+  it("detects partial grants without changing them", async () => {
+    await bootstrap(env());
+    await runMigrations(url("openconditions_ingest", PASSWORDS.openconditions_ingest));
+    await admin`REVOKE SELECT ON conditions.secrets_key_check FROM openconditions_contributions`;
+    await admin`REVOKE UPDATE (subject_id) ON conditions.sub_claim FROM openconditions_federation`;
+    const before = await snapshot();
+    const check = await bootstrap(env(), "--check");
+    expect(check.code).toBe(1);
+    expect(check.output).toContain("secrets_key_check");
+    expect(check.output).toContain("sub_claim.subject_id");
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("rejects a service targeting another database before making changes", async () => {
+    const before = await snapshot();
+    const settings = {
+      ...env(),
+      DATABASE_URL: url("openconditions_ingest", PASSWORDS.openconditions_ingest, "maintenance"),
+    };
+    await expect(bootstrap(settings)).rejects.toThrow(/same database/);
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it.each(["user", "host", "dbname", "password", "options"])(
+    "rejects URL override %s before making changes",
+    async (key) => {
+      const settings = env();
+      settings["DATABASE_URL"] += `?${key}=fixture`;
+      await expect(bootstrap(settings)).rejects.toThrow(/DATABASE_URL/);
+      expect((await snapshot()).roles).toEqual([]);
+    },
+  );
 
   it("keeps an existing password that differs unless asked to replace it", async () => {
     await admin`CREATE ROLE openconditions_ingest LOGIN PASSWORD 'another'`;
-    const { roles } = await snapshot();
+    const before = await snapshot();
     const settings = env(["openconditions_ingest"]);
 
     const refused = await bootstrap(settings);
     expect(refused.code).toBe(1);
     expect(refused.output).toContain("--reset-password openconditions_ingest");
-    expect((await snapshot()).roles).toEqual(roles);
+    expect(await snapshot()).toEqual(before);
 
     const reset = await bootstrap(settings, "--reset-password", "openconditions_ingest");
     expect(reset).toMatchObject({ code: 0 });
@@ -193,6 +265,7 @@ describe("bootstrap", () => {
   ])("judges the search path that applies: $inDatabase / $everywhere / $forAll", async (paths) => {
     const settings = env(["openconditions_ingest"]);
     await bootstrap(settings);
+    await runMigrations(url("openconditions_ingest", PASSWORDS.openconditions_ingest));
     const role = "openconditions_ingest";
     await admin.unsafe(`ALTER ROLE ${role} SET search_path = ${paths.everywhere}`);
     await admin.unsafe(`ALTER DATABASE ${database} SET search_path = ${paths.forAll}`);
@@ -231,13 +304,32 @@ describe("bootstrap", () => {
       await admin`CREATE SCHEMA extensions AUTHORIZATION provider_admin`;
       await admin`CREATE EXTENSION postgis WITH SCHEMA extensions`;
       const { code, output } = await bootstrap(env(ROLES, url("provider_admin", "provider")));
-      expect(output).toContain("is ready");
+      expect(output).toContain("start ingest");
       expect(code).toBe(0);
       expect(
         await admin`SELECT pg_has_role('provider_admin', 'openconditions_ingest', 'SET') AS may`,
       ).toEqual([{ may: false }]);
       await runMigrations(url("openconditions_ingest", PASSWORDS.openconditions_ingest));
     }, 120_000);
+
+    it("preserves the administrator's existing SET membership", async () => {
+      await admin`CREATE EXTENSION postgis`;
+      const provider = postgres(url("provider_admin", "provider"), { max: 1, onnotice: () => {} });
+      try {
+        await provider.unsafe(
+          `CREATE ROLE openconditions_ingest LOGIN PASSWORD '${scramVerifier(PASSWORDS.openconditions_ingest)}'`,
+        );
+        await provider`GRANT openconditions_ingest TO CURRENT_USER WITH SET TRUE, INHERIT FALSE`;
+        const before = await snapshot();
+        const result = await bootstrap(
+          env(["openconditions_ingest"], url("provider_admin", "provider")),
+        );
+        expect(result.code).toBe(0);
+        expect((await snapshot()).memberships).toEqual(before.memberships);
+      } finally {
+        await provider.end();
+      }
+    });
 
     it("names the missing right and leaves nothing half done", async () => {
       const before = await snapshot();
@@ -262,7 +354,7 @@ describe("bootstrap", () => {
         "sh",
         "-c",
         `pg_dump -U oc -Fc -n conditions -f /tmp/d ${source} &&
-         pg_restore -U oc --exit-on-error --clean --if-exists -d ${target} /tmp/d`,
+         pg_restore -U openconditions_ingest --schema=conditions --exit-on-error --single-transaction -d ${target} /tmp/d`,
       ]);
       expect(restored).toMatchObject({ exitCode: 0 });
       expect(await bootstrap(env())).toMatchObject({ code: 0 });
@@ -278,6 +370,56 @@ describe("bootstrap", () => {
     }
   }, 120_000);
 
+  it("runs the built CLI with file credentials and safe errors", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "oc-bootstrap-"));
+    const cli = resolve(import.meta.dirname, "../../dist/bootstrap.js");
+    const wrong = "invalid-fixture-password";
+    try {
+      const files: NodeJS.ProcessEnv = {};
+      for (const [name, value] of Object.entries(env())) {
+        if (!value) throw new Error("missing fixture URL");
+        const file = join(directory, name);
+        writeFileSync(file, `${value}\n`, { mode: 0o600 });
+        files[`${name}_FILE`] = file;
+      }
+      const run = (expected: number, ...options: string[]) => {
+        const args = [cli, ...options];
+        const child = spawnSync(process.execPath, args, {
+          env: files,
+          encoding: "utf8",
+          timeout: 20000,
+        });
+        const text = [...args, child.stdout, child.stderr].join("\n");
+        for (const secret of [ADMIN_PASSWORD, ...Object.values(PASSWORDS), wrong]) {
+          expect(text).not.toContain(secret);
+          expect(text).not.toContain(encodeURIComponent(secret));
+        }
+        expect(child.status, text).toBe(expected);
+      };
+      run(0);
+      await runMigrations(url("openconditions_ingest", PASSWORDS.openconditions_ingest));
+      run(0, "--check");
+      writeFileSync(join(directory, "OPENCONDITIONS_ADMIN_DATABASE_URL"), url("oc", wrong));
+      run(1, "--check");
+      writeFileSync(
+        join(directory, "OPENCONDITIONS_ADMIN_DATABASE_URL"),
+        `postgres://oc:${wrong}/invalid@localhost/example`,
+      );
+      run(1, "--check");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  it("does not provision new roles on a newer schema", async () => {
+    await bootstrap(env(["openconditions_ingest"]));
+    await runMigrations(url("openconditions_ingest", PASSWORDS.openconditions_ingest));
+    await admin`INSERT INTO conditions.__drizzle_migrations(hash, created_at) VALUES ('future',9999999999999)`;
+    const before = await snapshot();
+    await expect(bootstrap(env())).rejects.toThrow(/newer ingest/);
+    expect(await snapshot()).toEqual(before);
+  });
+
   it("never writes a password to its output, an error or the server's log", async () => {
     const outputs = [(await bootstrap(env())).output];
     outputs.push((await bootstrap(env(), "--reset-password", "openconditions_ingest")).output);
@@ -285,8 +427,8 @@ describe("bootstrap", () => {
     outputs.push((await bootstrap(env())).output);
     await admin`CREATE ROLE provider_admin LOGIN PASSWORD 'provider'`;
     await admin`DROP SCHEMA conditions`;
-    await bootstrap(env(ROLES, url("provider_admin", "provider"))).catch((error) =>
-      outputs.push(String(error)),
+    await bootstrap(env(["openconditions_ingest"], url("provider_admin", "provider"))).catch(
+      (error) => outputs.push(String(error)),
     );
     await bootstrap({ ...env(), DATABASE_URL: "postgres://openconditions_ingest:p@ss@:x" }).catch(
       (error) => outputs.push(String(error)),
@@ -303,7 +445,7 @@ describe("bootstrap", () => {
     }
     expect(log).toContain('CREATE ROLE "openconditions_ingest"');
     for (const text of [...outputs, log]) {
-      for (const password of [...Object.values(PASSWORDS), "p@ss"]) {
+      for (const password of [...Object.values(PASSWORDS), ADMIN_PASSWORD, "p@ss"]) {
         expect(text).not.toContain(password);
         expect(text).not.toContain(encodeURIComponent(password));
       }
