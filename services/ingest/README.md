@@ -279,7 +279,7 @@ and give the primary `OPENCONDITIONS_INGEST_FEEDS_EXCLUDE: nl-ndw-flow,nl-ndw-ch
 
 ## Rolling deployments
 
-By default, stop the old process, wait for it to exit and start its replacement. This briefly interrupts service and works with all supported upgrades. Use this order for the first deployment, to enable or disable handover, and whenever the schema, catalogue, feed assignments or stored data formats change. Stop all ingest processes before a [database upgrade](../../docs/database-migrations.md). Leave `OPENCONDITIONS_INGEST_HANDOVER_MS` unset or set it to `0` so ingest runs migrations and refreshes grants.
+By default, stop the old process, wait for it to exit and start its replacement. This briefly interrupts service and works with all supported upgrades. Use this order for the first deployment, to enable or disable handover, and whenever the schema, catalogue, feed assignments or stored data formats change. Stop all ingest processes before a [database upgrade](../../docs/backup-restore-upgrade.md#upgrading). Leave `OPENCONDITIONS_INGEST_HANDOVER_MS` unset or set it to `0` so ingest runs migrations and refreshes grants.
 
 OpenMapX sets the timeout to `0` for both managed ingest services. Their shared database role has a [20-connection limit](../../docs/database-migrations.md#connection-budget).
 

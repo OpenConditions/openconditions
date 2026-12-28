@@ -410,6 +410,8 @@ naming the one held, which the peer patches.
 
 ### Restoring or moving the database
 
+A standalone operator follows the [backup and restore guide](./backup-restore-upgrade.md), which says when each step below applies.
+
 If you use a registry, preserve its cache volume separately. The managed service marks it `backup: false`. A database dump omits the trusted root and rollback history in `/data/registry`. Before restarting federation after a database-only restore, mount the latest trusted cache. If you lost it, deliberately re-establish trust by verifying the current root and metadata versions out of band before bootstrapping a fresh cache. A fresh cache cannot detect a rollback against your lost history.
 
 A journal cursor is a pair of a Postgres transaction id and a sequence number, so it only means something within one history of the database. The journal's epoch (`conditions.federation_journal`, one row) names that history, and every page of the outbox and backfill states it. When the epoch changes, the journal is emptied of everything but its delete entries, every push cursor goes back to the start, and the journal seed journals the current records again for the subscriptions that exist. The deletes are kept, erasures included, because nothing would journal them again and a subscriber may not have read them yet. A subscriber that sees the new epoch reads the journal again from the start: the deletes first, then what is live, landing what it already holds as stale.
