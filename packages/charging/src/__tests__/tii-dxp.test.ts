@@ -177,6 +177,29 @@ describe("tii-dxp", () => {
       expect(prefixes(whole).some((prefix) => String(id).startsWith(prefix))).toBe(true);
   });
 
+  test("the answer does not speak for a location it lists and that cannot be read", () => {
+    const unreadable = (change: (location: Record<string, unknown>) => void) =>
+      parse({
+        ...dxpPayloads(),
+        main: changed("tii-dxp-static.json", (answer) => {
+          change(operator(answer, "IE-ESB").locations![1] as unknown as Record<string, unknown>);
+        }),
+      }).publication!.stated!;
+    const esb = `${SITE}IE*ESB*`;
+    const named = unreadable((location) => {
+      delete location["coordinates"];
+    });
+    expect(named.unread).toEqual([`${esb}3c502a3a-6802-11e9-b724-42010a840003`]);
+    expect(named.idPrefixes).toContain(esb);
+    // Without its id, it may be any of the operator's.
+    const unnamed = unreadable((location) => {
+      delete location["id"];
+    });
+    expect(unnamed.unread).toEqual([]);
+    expect(unnamed.idPrefixes).not.toContain(esb);
+    expect(unnamed.idPrefixes).toContain(`${SITE}IE*EPO*`);
+  });
+
   test.each([
     ["REMOVED", "removed"],
     ["PLANNED", "planned"],

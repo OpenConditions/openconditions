@@ -189,6 +189,34 @@ describe("Ireland's national feed in storage", () => {
     expect(await live("feature", "IE*EPO")).toHaveLength(2);
   });
 
+  it("a location listed but unreadable keeps its site and price, and holds back no other's withdrawal", async () => {
+    const { answers, poll } = harness();
+    await poll(0);
+    const sites = await live("feature", "IE*ESB");
+    const offers = await live("offer", "IE*ESB");
+    const [tralee, tramore] = answers.static.cpo.find((c) => c.idro_id === "IE-ESB")!.locations!;
+    const answer = (esb: object[]) => ({
+      cpo: whole.cpo.map((cpo) => {
+        if (cpo.idro_id === "IE-ESB") return { ...cpo, locations: esb };
+        return cpo.idro_id === "IE-EPO" ? { ...cpo, locations: cpo.locations!.slice(1) } : cpo;
+      }),
+    });
+    const whole = answers.static;
+
+    answers.static = answer([tralee!, { ...tramore, coordinates: undefined }]);
+    await poll(DAY);
+    expect(await live("feature", "IE*ESB")).toEqual(sites);
+    expect(await live("offer", "IE*ESB")).toEqual(offers);
+    expect(await named("IE*ESB")).toEqual(offers);
+    expect(await live("feature", "IE*EPO")).toHaveLength(1);
+
+    // No longer listed at all: withdrawn.
+    answers.static = answer([tralee!]);
+    await poll(2 * DAY);
+    expect(await live("feature", "IE*ESB")).toHaveLength(1);
+    expect(await live("offer", "IE*ESB")).toEqual(await named("IE*ESB"));
+  });
+
   it("an absent operator does not hold back what another one withdraws", async () => {
     const { answers, poll } = harness();
     await poll(0);

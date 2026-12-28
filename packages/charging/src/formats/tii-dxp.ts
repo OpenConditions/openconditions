@@ -17,14 +17,22 @@ import {
   text,
 } from "@openconditions/ocpi";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
-import { type EvseState, heldTariff, mapOcpi, ocpiStatusReadings, partyPrefix } from "./ocpi.js";
+import { siteId } from "../records.js";
+import {
+  type EvseState,
+  heldTariff,
+  mapOcpi,
+  ocpiStatusReadings,
+  partyPrefix,
+  stationIdOf,
+} from "./ocpi.js";
 
 /**
  * How long the sites and offers of an operator stay once the answer lists
- * none of its locations: an outage between the operator and TII is not told
+ * none of its locations, or of a location once it cannot be read: an outage between the operator and TII is not told
  * apart from its leaving, and the locations are read once a day.
  */
-const ABSENT_OPERATOR_GRACE_SEC = 7 * 86_400;
+const ABSENT_GRACE_SEC = 7 * 86_400;
 
 /**
  * Each operator's records of a DXP answer, `{"cpo": [{idro_id, <list>:
@@ -106,37 +114,73 @@ function statesOf(feedId: string, bodies: readonly Buffer[]): Map<string, EvseSt
   return states;
 }
 
-/** The readable locations of the `main` role; an operator without a list is malformed. */
-function locationsOf(feedId: string, payloads: FeedPayloads): OcpiLocation[] {
-  const operators = (payloads["main"] ?? []).flatMap((body) => operatorsOf(body, "locations"));
-  recordSkipped(feedId, "malformed", operators.filter((records) => records === undefined).length);
-  return readAll(
-    feedId,
-    operators.flatMap((records) => records ?? []),
-    normaliseLocation,
-  );
+/** What the `main` role lists: the locations read, and what it speaks for. */
+interface Listed {
+  locations: OcpiLocation[];
+  /** The id prefixes of the operators whose locations are all accounted for. */
+  idPrefixes: string[];
+  /** The sites of the locations that could not be read, by their ids. */
+  unread: string[];
 }
 
 /**
- * The ids the answer speaks for: those of the operators with a location in it.
- * One that is missing, or whose list is missing, empty or unreadable to its
- * last record, is an operator the answer may have lost.
+ * The locations of the `main` role. The answer speaks for an operator with a
+ * readable location in it, but not for the site of a location it lists and
+ * that cannot be read; where such a location does not even say which one it
+ * is, any of its operator's may be meant, and the answer does not speak for
+ * the operator. One that is missing, or whose list is missing, empty or
+ * unreadable to its last record, is an operator the answer may have lost.
  */
-function statedPrefixes(feed: ChargingCatalogFeed, locations: readonly OcpiLocation[]): string[] {
-  const parties = new Set(
-    locations.map(partyPrefix).filter((prefix): prefix is string => prefix !== undefined),
-  );
-  return [...parties].flatMap((party) => [
-    sourceRecordId("feature", feed.id, party),
-    sourceRecordId("offer", feed.id, party),
-  ]);
+function locationsOf(feed: ChargingCatalogFeed, payloads: FeedPayloads): Listed {
+  const locations: OcpiLocation[] = [];
+  const parties = new Set<string>();
+  const doubtful = new Set<string>();
+  const unread: string[] = [];
+  for (const records of (payloads["main"] ?? []).flatMap((b) => operatorsOf(b, "locations"))) {
+    if (records === undefined) {
+      recordSkipped(feed.id, "malformed");
+      continue;
+    }
+    const own = new Set<string>();
+    let unnamed = false;
+    for (const raw of records) {
+      const [location] = readAll(feed.id, [raw], normaliseLocation);
+      if (location !== undefined) {
+        locations.push(location);
+        const party = partyPrefix(location);
+        if (party !== undefined) own.add(party);
+        continue;
+      }
+      const stationId = unreadStationId(raw);
+      if (stationId === undefined) unnamed = true;
+      else unread.push(siteId(feed, stationId));
+    }
+    for (const party of own) (unnamed ? doubtful : parties).add(party);
+  }
+  const idPrefixes = [...parties]
+    .filter((party) => !doubtful.has(party))
+    .flatMap((party) => [
+      sourceRecordId("feature", feed.id, party),
+      sourceRecordId("offer", feed.id, party),
+    ]);
+  return { locations, idPrefixes, unread };
+}
+
+/** The station id of a location that cannot be read, when it still names its party and id. */
+function unreadStationId(raw: unknown): string | undefined {
+  if (!isRecord(raw)) return undefined;
+  const id = text(raw["id"]);
+  const country_code = text(raw["country_code"])?.toUpperCase();
+  const party_id = text(raw["party_id"])?.toUpperCase();
+  if (id === undefined || country_code === undefined || party_id === undefined) return undefined;
+  return stationIdOf({ id, country_code, party_id });
 }
 
 /**
  * Transport Infrastructure Ireland's Data Exchange Platform: OCPI 2.2.1 in an
  * envelope of its own, the locations in `main`, the EVSE states in `status`
  * and the tariffs in `tariffs`; then the OCPI mapping. The parse speaks only
- * for the operators whose locations it holds.
+ * for the operators and locations it can read.
  */
 export function parseTiiDxp(
   feed: ChargingCatalogFeed,
@@ -144,7 +188,7 @@ export function parseTiiDxp(
   ctx: ParseContext,
 ): ParseOutput {
   if ((payloads["main"] ?? []).length === 0) return emptyParseOutput();
-  const locations = locationsOf(feed.id, payloads);
+  const { locations, idPrefixes, unread } = locationsOf(feed, payloads);
   const tariffs = (payloads["tariffs"] ?? []).flatMap((body) => recordsOf(body, "tariffs"));
   const out = mapOcpi(
     feed,
@@ -163,10 +207,7 @@ export function parseTiiDxp(
     featuresComplete: true,
     offersComplete: true,
     statesComplete: true,
-    stated: {
-      idPrefixes: statedPrefixes(feed, locations),
-      graceSec: ABSENT_OPERATOR_GRACE_SEC,
-    },
+    stated: { idPrefixes, unread, graceSec: ABSENT_GRACE_SEC },
   };
   return out;
 }
