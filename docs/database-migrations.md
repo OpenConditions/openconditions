@@ -30,7 +30,46 @@ Only the primary and heavy ingest processes use `openconditions_ingest`. Both ru
 
 `services/ingest/src/__tests__/grants.integration.test.ts` checks that each role holds exactly its grants and renders the traffic tile as a role holding only the tile grants. `services/contributions-api/src/__tests__/role-grants.integration.test.ts` runs the contributions service's flows as a role holding only its grants, so a query that needs a privilege the function does not grant fails there.
 
-In standalone deployments, run `CREATE EXTENSION postgis` as a superuser and create the roles needed by your services before the ingest service first starts, so contributions and federation find their grants as soon as the first migration is done. A role created later, or dropped and created again, gets its grants once the ingest service restarts (or its migrate runs again).
+In standalone deployments, prepare the database before the ingest service first starts, so contributions and federation find their grants as soon as the first migration is done. The next section has a command for it. A role you create by hand later, or drop and create again, gets its grants once the ingest service restarts (or its migrate runs again).
+
+## Preparing a standalone database
+
+The ingest image has a command that prepares an existing database, on your own server or a provider's. It needs PostgreSQL 16 or later and does only what an administrator must do before the first migration:
+
+- creates the PostGIS extension in `public` when the database does not have it yet, or uses it where it is;
+- creates a login role for each service you give it a connection for, with no other attribute;
+- lets the role connect and use the schema PostGIS is in, where `PUBLIC` may not, and sets its search path in this database;
+- creates the empty schema `conditions`, owned by `openconditions_ingest`, so that role needs no `CREATE` on the database.
+
+Tables, functions and grants stay with the migrations. OpenMapX does all of this itself, so do not run the command there.
+
+Write each connection to a file of its own, readable by the image's user (uid 1001). Each service later reads the same file through its own `DATABASE_URL_FILE`. Percent-encode special characters in the passwords, which must be printable ASCII.
+
+| Setting (or `<NAME>_FILE`)                  | Connection                                                                     |
+| ------------------------------------------- | ------------------------------------------------------------------------------ |
+| `OPENCONDITIONS_ADMIN_DATABASE_URL`         | An administrator's, to the database to prepare. No service ever needs it.      |
+| `DATABASE_URL`                              | The ingest service's, as `openconditions_ingest`. Required.                    |
+| `OPENCONDITIONS_CONTRIBUTIONS_DATABASE_URL` | The contributions service's, as `openconditions_contributions`, if you run it. |
+| `OPENCONDITIONS_FEDERATION_DATABASE_URL`    | The federation service's, as `openconditions_federation`, if you run it.       |
+
+```bash
+docker run --rm --network <database network> -v "$PWD/secrets:/run/secrets:ro" \
+  -e OPENCONDITIONS_ADMIN_DATABASE_URL_FILE=/run/secrets/admin-database-url \
+  -e DATABASE_URL_FILE=/run/secrets/ingest-database-url \
+  ghcr.io/openconditions/ingest:<version> node dist/bootstrap.js
+```
+
+In a checkout, the command is `pnpm --filter @openconditions/ingest bootstrap`. It makes its changes in one transaction, then logs in as each service and checks that it finds PostGIS. It exits with 0 only when the database is ready.
+
+You can run it again at any time, for example to add the federation role to a running instance, which also gives that role its grants. What is already right stays as it is. When it finds something it did not expect, such as a `conditions` schema with another owner, a service role that is a superuser or a different search path, it says what to correct and changes nothing. It never drops anything, and it keeps the password of an existing role: when the URL holds another one, it says so, and `--reset-password <role>` replaces it.
+
+`--check` reports what is missing and changes nothing. It needs no administrator connection when the ingest role exists, which helps with a provider that creates extensions and roles through its own console.
+
+The administrator needs to be a superuser only where the server requires one to create PostGIS. Otherwise `CREATEROLE` and ownership of the database are enough. When PostgreSQL refuses a step, the command names the right it needs.
+
+The command never prints a password. It sends PostgreSQL only the SCRAM-SHA-256 verifier of a new password, so the password does not reach the server's log either.
+
+To restore a dump of the `conditions` schema into a new database, prepare that database first. Then restore as a superuser with `pg_restore --exit-on-error --clean --if-exists`, which replaces the empty schema and keeps the owners and grants of the dump.
 
 ## Connection budget
 

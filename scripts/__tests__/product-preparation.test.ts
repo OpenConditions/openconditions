@@ -41,7 +41,7 @@ function generateReleaseMetadata(...args: unknown[]) {
   if (r.status !== 0) throw Error(r.stderr);
   return JSON.parse(r.stdout);
 }
-it("generates exactly seven data paths without touching index/worktree and keeps default/optional identity", () => {
+it("generates exactly eight data paths without touching index/worktree and keeps default/optional identity", () => {
   const f = setupRelease(),
     index = readFileSync(join(f.repo, ".git/index")),
     before = readFileSync(join(f.repo, "extension.json"));
@@ -50,7 +50,7 @@ it("generates exactly seven data paths without touching index/worktree and keeps
     { imageSource: f.a, version: f.version, producerInputs: f.candidate, history: ["v0.7.0"] },
     "Owned reviewed fixture notes.\n",
   );
-  expect(Object.keys(files)).toHaveLength(7);
+  expect(Object.keys(files)).toHaveLength(8);
   const extension = JSON.parse(files["extension.json"]);
   expect(
     extension.services.map((s: { service: string; optional?: boolean; default?: string }) => [
@@ -108,6 +108,7 @@ it("binds the preparation receipt to the integration archives of the image sourc
     metadataSha256: Object.fromEntries(
       [
         ...manifests,
+        "deploy/compose/compose.yaml",
         `docs/release-notes/${f.version}.json`,
         `docs/release-notes/${f.version}.md`,
       ].map((p) => [p, "0".repeat(64)]),

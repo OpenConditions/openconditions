@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { parseDocument } from "yaml";
 import { compareDockerContexts, images } from "./check-docker-contexts.mjs";
+import { COMPOSE_FILE, COMPOSE_SERVICES, renderComposeFile } from "./lib/compose-file.mjs";
 import {
   INTEGRATION_IDS,
   integrationArtifactUrl,
@@ -102,6 +103,7 @@ export function checkReleaseMetadata({
   const allowed = new Set([
     "extension.json",
     ...services.map((x) => `services/${x}/service.json`),
+    COMPOSE_FILE,
     candidatePath,
     `${note}.md`,
   ]);
@@ -218,6 +220,18 @@ export function checkReleaseMetadata({
       "frozen service field changed",
     );
   }
+  equal(
+    git(repo, ["show", `${releaseSource}:${COMPOSE_FILE}`]),
+    renderComposeFile(
+      Object.fromEntries(
+        COMPOSE_SERVICES.map((name) => [
+          name,
+          read(repo, releaseSource, `services/${name}/service.json`),
+        ]),
+      ),
+    ).trimEnd(),
+    "Compose file differs from the service manifests",
+  );
   return c;
 }
 export function checkReleaseInputs(options) {

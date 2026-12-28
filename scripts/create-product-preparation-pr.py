@@ -75,7 +75,7 @@ def pr_body(version, source, identity):
     return (
         f"Prepare product {version} from image source `{source}`.\n\n"
         f"Identity: `release-preparation:{identity}`\n\n"
-        "Review the seven metadata/notes files and their original A image evidence. "
+        "Review the eight metadata/notes files and their original A image evidence. "
         "No runtime, configuration, dependency or service-membership change is proposed. "
         "This is not release/readiness approval.\n\n"
         "GitHub may not start required checks for a GITHUB_TOKEN-created PR. "
@@ -153,12 +153,13 @@ def create(
                         "federation",
                     ]
                 ],
+                "deploy/compose/compose.yaml",
                 f"docs/release-notes/{version}.json",
                 f"docs/release-notes/{version}.md",
             ]
             N.require(
                 set(names) == {receipt_name, *["product-review/" + p for p in paths]}
-                and len(names) == 8,
+                and len(names) == 9,
                 "Missing/duplicate/unexpected prepared paths",
             )
             # Fixed members read into memory; never extract archive-controlled paths.

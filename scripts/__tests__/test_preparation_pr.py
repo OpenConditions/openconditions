@@ -63,6 +63,7 @@ class PreparationTests(T.ProductTests):
                         "federation",
                     ]
                 ],
+                "deploy/compose/compose.yaml",
                 f"docs/release-notes/{self.version}.json",
                 f"docs/release-notes/{self.version}.md",
             ]

@@ -1,5 +1,10 @@
 export { bindingQueue, recordBinding, recordSegment } from "./binding-schema.js";
-export { MIGRATION_POOL_MAX, POSTGIS_MISSING, runMigrations } from "./migrate.js";
+export {
+  grantConsumerRoles,
+  MIGRATION_POOL_MAX,
+  POSTGIS_MISSING,
+  runMigrations,
+} from "./migrate.js";
 export {
   observationLatest,
   observationRollupDaily,
