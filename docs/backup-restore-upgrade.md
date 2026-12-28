@@ -27,6 +27,13 @@ The OpenLR resolver's road graph is in its own `openlr` schema, which the dump b
 
 ## Backing up
 
+### What a backup guarantees
+
+- **The dump is one consistent state of the `conditions` schema**, even while the services write. Everything committed after its snapshot is missing, so you can lose as much as the time between two backups.
+- **It covers nothing else.** Roles and passwords, PostGIS, the volumes and your configuration, with the secrets key, need their own copies.
+- **It is not consistent with the volumes.** The steps after a restore reconcile the two.
+- **Matching row counts show that no table is missing or cut short.** They do not compare the content of the rows. Only a [rehearsed restore](#rehearsing-a-restore) shows that you can recover the instance.
+
 ### The database
 
 Dump the `conditions` schema as `openconditions_ingest`, the role that owns it. The services can keep running, as the dump reads one snapshot. Save these two files side by side. The first writes the dump and counts the rows in the same snapshot, so the counts describe exactly what the dump holds.
@@ -178,11 +185,17 @@ psql -XAt -c 'SELECT count(*) FROM conditions.__drizzle_migrations'
 
 ### Going back
 
-Migrations only go forward. Once a new version has applied one, going back to the old image means [restoring](#restoring) the backup made before the upgrade, and losing what was written since, unless the release notes say otherwise.
+Migrations only go forward: there is no command that undoes one. What going back takes depends on how far the upgrade got.
+
+| Situation                                                | How to go back                                                                                                                              | What you lose                        |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| A migration failed                                       | Start the old image again. The transaction left the schema and the migration history as they were.                                          | Nothing                              |
+| The new version added no migration                       | Check its release notes for changes to stored data. If there are none, stop the services and start the old image.                           | Nothing                              |
+| The new version applied a migration, or you are not sure | Stop every service, [restore](#restoring) the backup made before the upgrade in place, then start the old image with the original settings. | Everything written since that backup |
+
+The last row applies unless the release notes say that the old version can use the new schema. What you lose there includes crowd reports, readings and erasures, so go through the steps [after the restore](#after-the-restore) as well. Peers keep what they received in the meantime until [their comparison with this instance](federation-onboarding.md#restoring-or-moving-the-database) has run. If you may need the newer data, back up the upgraded database before you replace it. Only the new version can use that second backup.
 
 **Nothing stops you from starting an old image on a newer schema.** It finds no migration of its own to apply, starts and reports healthy, but it can misread or miswrite data in a format it does not know. A healthy status is therefore no proof that going back was safe.
-
-If the new version added no migration, check its release notes for changes to stored data before you put the old image back.
 
 ## Rehearsing a restore
 
