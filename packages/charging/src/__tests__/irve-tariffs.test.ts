@@ -184,6 +184,26 @@ describe("irve tariffs", () => {
     }
   });
 
+  test("a start that cannot be read withholds the tariff, whatever the order of the rows, and no other", () => {
+    const current: Version = { raw: { elements: [priced(0.31)] } };
+    const later = { elements: [priced(0.99)], last_updated: "2026-12-27T00:00:00Z" };
+    const other: Version = { raw: { id: "T2", elements: [priced(0.5)] } };
+    const undated: Version[] = [
+      { raw: later, start: "soon" },
+      { raw: later, start: "" },
+      { raw: { ...later, start_date_time: "soon" }, start: "2026-11-01 00:00:00+00:00" },
+    ];
+    for (const version of undated) {
+      for (const rows of [
+        [current, version, other],
+        [other, version, current],
+      ]) {
+        expect(prices(withTariffs(...rows)), JSON.stringify(rows)).toEqual(["0.5"]);
+        expect(drainSkipped(FEED_ID)).toEqual({ malformed: 1 });
+      }
+    }
+  });
+
   test("a body that is not the export fails the parse; the export without a row prices nothing", () => {
     const read = (body: string) =>
       parse({ main: [fixture("irve-static.csv")], tariffs: [Buffer.from(body)] });

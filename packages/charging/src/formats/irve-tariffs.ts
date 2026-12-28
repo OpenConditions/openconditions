@@ -13,7 +13,7 @@ interface TariffVersion {
   start: number;
   /** Decides between versions of one `start`, whatever the order of the rows. */
   rank: string;
-  /** Undefined for a version open to the end, null for one whose dates cannot all be read. */
+  /** Undefined for a version open to the end, null for one whose end cannot be read. */
   end: string | undefined | null;
   /** The JSON list of the charge points it prices, as written. */
   pdcs: string;
@@ -30,23 +30,24 @@ const ms = (at: string) => Date.parse(at);
 /**
  * When a version applies, as both the row (`start`, `end`) and its OCPI tariff
  * (`start_date_time`, `end_date_time`) allow: from the later start to the
- * earlier end. The end is null when a date other than the row's `start` cannot
- * be read, since the version may have ended. Undefined without a readable `start`.
+ * earlier end. A date that cannot be read is null: the version may not have
+ * started, or may have ended.
  */
 function windowOf(
   row: Record<string, string>,
   raw: Record<string, unknown>,
-): Pick<TariffVersion, "start" | "end"> | undefined {
+): { start: number | null; end: TariffVersion["end"] } {
   const start = instant(row["start"]);
-  if (start === undefined) return undefined;
   const tariffStart = optionalInstant(raw["start_date_time"]);
   const ends = [optionalInstant(row["end"]), optionalInstant(raw["end_date_time"])];
   return {
-    start: Math.max(ms(start), ms(tariffStart ?? start)),
-    end:
-      tariffStart === null || ends.includes(null)
+    start:
+      start === undefined || tariffStart === null
         ? null
-        : ends.filter((e) => typeof e === "string").sort((a, b) => ms(a) - ms(b))[0],
+        : Math.max(ms(start), ms(tariffStart ?? start)),
+    end: ends.includes(null)
+      ? null
+      : ends.filter((e) => typeof e === "string").sort((a, b) => ms(a) - ms(b))[0],
   };
 }
 
@@ -88,7 +89,8 @@ const statesTax = (tariff: OcpiTariff) =>
  * The version of each tariff in force at `now`: of those that have started,
  * the latest, by the tariff's party-qualified id. Versions that start in the
  * same millisecond go by the exact `start`, then `last_updated`; two that tie
- * on both by their text, so that every poll reads the same one.
+ * on both by their text, so that every poll reads the same one. A tariff with
+ * a version whose start cannot be read has none: any of them may be the latest.
  */
 function versionsInForce(
   feedId: string,
@@ -96,20 +98,25 @@ function versionsInForce(
   now: number,
 ): Map<string, TariffVersion> {
   const versions = new Map<string, TariffVersion>();
+  const undecided = new Set<string>();
   for (const body of bodies) {
     // An error page read as an empty export would withdraw every price.
     if (!isExport(body)) throw new Error("the tariffs are not QualiCharge's export");
     readDelimited(body, { delimiter: ",", columns: TARIFF_COLUMNS }, (row) => {
       const raw = json(row["raw"]);
       const id = isRecord(raw) ? text(raw["id"]) : undefined;
-      const window = isRecord(raw) ? windowOf(row, raw) : undefined;
-      if (!isRecord(raw) || id === undefined || window === undefined) {
+      if (!isRecord(raw) || id === undefined) {
         recordSkipped(feedId, "malformed");
         return;
       }
-      const { start, end } = window;
-      if (start > now) return;
       const key = tariffKey(raw, id);
+      const { start, end } = windowOf(row, raw);
+      if (start === null) {
+        recordSkipped(feedId, "malformed");
+        undecided.add(key);
+        return;
+      }
+      if (start > now) return;
       const held = versions.get(key);
       const pdcs = row["id_pdc_itinerance"] ?? "";
       const rank = JSON.stringify([row["start"], text(raw["last_updated"]), row["raw"], pdcs]);
@@ -128,6 +135,7 @@ function versionsInForce(
       });
     });
   }
+  for (const key of undecided) versions.delete(key);
   return versions;
 }
 
