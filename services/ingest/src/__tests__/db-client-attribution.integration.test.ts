@@ -91,6 +91,7 @@ const maintenance = (max: number) => ({
   },
 });
 const claims = {
+  onclose: expect.any(Function),
   max: 1,
   idle_timeout: 0,
   max_lifetime: 0,
@@ -100,7 +101,9 @@ const claims = {
 
 describe("database client attribution", () => {
   it("keeps separate writer, HTTP, maintenance and claims pools with bounded static startup names on primary", async () => {
-    const { sql, apiSql, maintenanceSql, claimsSql } = await import("../db.js");
+    const { sql, apiSql, maintenanceSql, claimsSql } = (
+      await import("../db.js")
+    ).openIngestDatabase();
     expect(new Set([sql, apiSql, maintenanceSql, claimsSql]).size).toBe(4);
     expect(postgres).toHaveBeenCalledTimes(4);
     expect(postgres.mock.calls.map((call) => call[1])).toEqual([
@@ -122,7 +125,9 @@ describe("database client attribution", () => {
 
   it("omits the API pool and tightens writer/maintenance caps in the feeds role", async () => {
     vi.stubEnv("OPENCONDITIONS_INGEST_ROLE", "feeds");
-    const { sql, apiSql, maintenanceSql, claimsSql } = await import("../db.js");
+    const { sql, apiSql, maintenanceSql, claimsSql } = (
+      await import("../db.js")
+    ).openIngestDatabase();
     expect(apiSql).toBeUndefined();
     expect(new Set([sql, maintenanceSql, claimsSql]).size).toBe(3);
     expect(postgres).toHaveBeenCalledTimes(3);
@@ -172,7 +177,7 @@ describe("database client attribution", () => {
         .start();
       const clients: ReturnType<typeof actual.default>[] = [];
       try {
-        await import("../db.js");
+        (await import("../db.js")).openIngestDatabase();
         const { federationPoolOptions, federationLockPoolOptions } = await federationPools();
         const options = [
           ...postgres.mock.calls.map((call) => call[1]),
@@ -184,7 +189,8 @@ describe("database client attribution", () => {
         for (const option of options) {
           const client = actual.default(
             `postgres://fixture:fixture-only@${container.getHost()}:${container.getMappedPort(5432)}/attribution_test`,
-            option as Parameters<typeof actual.default>[1],
+            // These standalone clients are closed directly, outside ingest shutdown.
+            { ...(option as Parameters<typeof actual.default>[1]), onclose: () => {} },
           );
           clients.push(client);
           const [row] =

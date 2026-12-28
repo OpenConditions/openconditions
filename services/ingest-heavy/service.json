@@ -16,6 +16,7 @@
       "PORT": "4100",
       "HOST": "0.0.0.0",
       "OPENCONDITIONS_INGEST_ROLE": "feeds",
+      "OPENCONDITIONS_INGEST_HANDOVER_MS": "0",
       "OPENCONDITIONS_RAW_DIR": "/data/raw",
       "OPENCONDITIONS_STATE_DIR": "/data"
     },
