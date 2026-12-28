@@ -23,7 +23,7 @@ interface RoleAccess {
 /** What the catalogs say about one role. */
 export interface RoleState extends RoleAccess {
   canLogin: boolean;
-  /** Attributes a service role must not have, as `CREATE ROLE` spells them. */
+  /** Excessive attributes and direct or indirect memberships. */
   excessive: string[];
   /** The search path set for the role itself, in this database or everywhere. */
   searchPath: string | undefined;
@@ -131,8 +131,8 @@ export function planBootstrap(state: DatabaseState, roles: readonly RequestedRol
 
   const ingest = quoteIdent(INGEST_ROLE);
   if (state.schemaOwner === undefined) {
-    // CREATE SCHEMA … AUTHORIZATION needs SET on the role, which its creator
-    // only has as a superuser. The membership ends in the same transaction.
+    // CREATE SCHEMA … AUTHORIZATION needs SET on the owner. Restore any
+    // temporary change to the administrator's access in this transaction.
     const [before, after] =
       state.isSuperuser || state.canSetIngest
         ? [[], []]
@@ -215,7 +215,7 @@ function planRole(
   const ownPath = found?.searchPath;
   if (ownPath !== undefined && !findsConditions(ownPath, postgisSchema)) {
     problems.push(
-      `the search path of ${name} is "${ownPath}": it must start with conditions and include ${postgisSchema}, where PostGIS is`,
+      `the search path of ${name} is "${ownPath}": it must contain exactly conditions followed by ${postgisSchema}, where PostGIS is`,
     );
   } else if (
     ownPath === undefined &&

@@ -65,10 +65,16 @@ function parseUrl(url: string, variable: string) {
       !parsed.password ||
       !parsed.pathname.slice(1) ||
       parsed.hash ||
-      parsed.hostname.includes(",") ||
-      [...parsed.searchParams.keys()].some((key) => !["sslmode", "application_name"].includes(key))
+      parsed.hostname.includes(",")
     ) {
       throw new Error();
+    }
+    for (const key of parsed.searchParams.keys()) {
+      if (key === "sslmode" || key === "application_name") continue;
+      // Do not echo arbitrary text from a credential, even a malformed key.
+      const option =
+        key === "channel_binding" ? "parameter channel_binding" : "this query parameter";
+      throw new BootstrapError(`${variable} does not support ${option}`);
     }
     return {
       target: JSON.stringify([parsed.hostname, parsed.port || "5432", parsed.pathname]),
@@ -76,7 +82,8 @@ function parseUrl(url: string, variable: string) {
       user: decodeURIComponent(parsed.username),
       password: decodeURIComponent(parsed.password),
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof BootstrapError) throw error;
     throw new BootstrapError(`${variable} is not a valid postgres:// URL`);
   }
 }
@@ -111,6 +118,7 @@ async function readDatabaseState(
       foreign_relations: number;
       can_set: boolean;
       owns_membership: boolean;
+      self_grant: string | null;
       public_connects: boolean;
       public_uses_postgis: boolean | null;
       default_path: string | null;
@@ -124,6 +132,7 @@ async function readDatabaseState(
     )
     SELECT current_database() AS database,
       current_setting('server_version_num')::int AS server_version,
+      current_setting('createrole_self_grant', true) AS self_grant,
       (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS is_superuser,
       (SELECT extversion FROM ext) AS postgis_version,
       target.postgis_schema,
@@ -163,7 +172,16 @@ async function readDatabaseState(
         CASE WHEN r.rolcreatedb THEN 'CREATEDB' END,
         CASE WHEN r.rolcreaterole THEN 'CREATEROLE' END,
         CASE WHEN r.rolreplication THEN 'REPLICATION' END,
-        CASE WHEN r.rolbypassrls THEN 'BYPASSRLS' END], NULL) AS excessive,
+        CASE WHEN r.rolbypassrls THEN 'BYPASSRLS' END], NULL)
+      || ARRAY(
+        SELECT 'membership in ' || quote_ident(g.rolname) FROM pg_roles g
+        WHERE g.oid <> r.oid AND NOT r.rolsuper
+          AND (g.rolsuper OR g.rolcreatedb OR g.rolcreaterole OR g.rolreplication
+            OR g.rolbypassrls OR starts_with(g.rolname, 'pg_')
+            OR g.rolname = ANY(${ROLE_URLS.map(({ role }) => role)}))
+          AND pg_has_role(r.oid, g.oid, 'MEMBER')
+        ORDER BY g.rolname
+      ) AS excessive,
       (SELECT substr(entry, length('search_path=') + 1)
         FROM pg_db_role_setting s LEFT JOIN pg_database d ON d.oid = s.setdatabase,
           unnest(s.setconfig) AS entry
@@ -185,6 +203,12 @@ async function readDatabaseState(
       usesPostgisSchema: row.uses_postgis === true,
     },
   ]);
+  // A non-superuser may receive a direct grant as soon as CREATE ROLE runs.
+  // Borrow only the SET option the provider will not already have.
+  const existing = new Map(states);
+  const automatic = existing.has(INGEST_ROLE)
+    ? []
+    : (base.self_grant ?? "").toLowerCase().split(/,\s*/);
   return {
     database: base.database,
     serverVersion: base.server_version,
@@ -196,11 +220,11 @@ async function readDatabaseState(
       usesPostgisSchema: base.public_uses_postgis === true,
       inheritedSearchPath: defaultPath,
     },
-    roles: new Map(states),
+    roles: existing,
     schemaOwner: base.schema_owner ?? undefined,
     foreignRelations: base.foreign_relations,
-    canSetIngest: base.can_set,
-    ownsMembership: base.owns_membership,
+    canSetIngest: base.can_set || automatic.includes("set"),
+    ownsMembership: base.owns_membership || automatic.includes("inherit"),
   };
 }
 
@@ -214,10 +238,11 @@ async function applySteps(
     for (const step of plan.steps) {
       try {
         for (const statement of step.statements) await tx.unsafe(statement);
-      } catch {
-        throw new BootstrapError(
-          `could not ${step.summary} (this needs ${step.needs}); nothing was changed`,
-        );
+      } catch (error) {
+        const code = error instanceof postgres.PostgresError ? error.code : undefined;
+        const state = code && /^[0-9A-Z]{5}$/.test(code) ? ` (SQLSTATE ${code})` : "";
+        const hint = code === "42501" ? ` (this needs ${step.needs})` : "";
+        throw new BootstrapError(`could not ${step.summary}${state}${hint}; nothing was changed`);
       }
     }
     const after = await readDatabaseState(

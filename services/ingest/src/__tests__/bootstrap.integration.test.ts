@@ -183,6 +183,38 @@ describe("bootstrap", () => {
     expect((await bootstrap(env(), "--check")).code).toBe(0);
   }, 120_000);
 
+  it.each([
+    ["openconditions_ingest", "oc"],
+    ["openconditions_federation", "openconditions_ingest"],
+    ["openconditions_contributions", "pg_read_all_data"],
+  ])(
+    "rejects indirect membership of %s in %s without changing access",
+    async (login, privileged) => {
+      await bootstrap(env());
+      await admin`CREATE ROLE provider_admin`;
+      await admin.unsafe(`GRANT ${privileged} TO provider_admin`);
+      await admin.unsafe(`GRANT provider_admin TO ${login}`);
+      const before = await snapshot();
+      const checked = await bootstrap(
+        { ...env(), OPENCONDITIONS_ADMIN_DATABASE_URL: undefined },
+        "--check",
+      );
+      expect(checked.code).toBe(1);
+      expect(checked.output).toContain(`the role ${login} has membership in ${privileged}`);
+      const result = await bootstrap(env(), "--reset-password", "openconditions_ingest");
+      expect(result.code).toBe(1);
+      expect(result.output).toContain(`membership in ${privileged}`);
+      expect(await snapshot()).toEqual(before);
+    },
+  );
+
+  it("allows unrelated group membership", async () => {
+    await bootstrap(env());
+    await admin`CREATE ROLE provider_admin`;
+    await admin`GRANT provider_admin TO openconditions_ingest`;
+    expect((await bootstrap(env())).code).toBe(0);
+  });
+
   it("refuses a wrong consumer password before changing any access", async () => {
     await bootstrap(env(["openconditions_ingest"]));
     await runMigrations(url("openconditions_ingest", PASSWORDS.openconditions_ingest));
@@ -239,6 +271,14 @@ describe("bootstrap", () => {
       expect((await snapshot()).roles).toEqual([]);
     },
   );
+
+  it("explains unsupported URL parameters without echoing their values", async () => {
+    const settings = env();
+    settings["DATABASE_URL"] += "?channel_binding=secret-option-value";
+    await expect(bootstrap(settings)).rejects.toThrow(
+      /^DATABASE_URL does not support parameter channel_binding$/,
+    );
+  });
 
   it("keeps an existing password that differs unless asked to replace it", async () => {
     await admin`CREATE ROLE openconditions_ingest LOGIN PASSWORD 'another'`;
@@ -312,6 +352,28 @@ describe("bootstrap", () => {
       await runMigrations(url("openconditions_ingest", PASSWORDS.openconditions_ingest));
     }, 120_000);
 
+    it.each([
+      ["set, inherit", true, true],
+      ["inherit", false, true],
+      ["set", true, false],
+    ] as const)(
+      "preserves the provider's automatic %s grant",
+      async (setting, canSet, inherits) => {
+        await admin`CREATE EXTENSION postgis`;
+        await admin.unsafe(`ALTER ROLE provider_admin SET createrole_self_grant = '${setting}'`);
+        const result = await bootstrap(
+          env(["openconditions_ingest"], url("provider_admin", "provider")),
+        );
+        expect(result.code).toBe(0);
+        expect(
+          await admin`
+        SELECT pg_has_role('provider_admin', 'openconditions_ingest', 'SET') AS can_set,
+          pg_has_role('provider_admin', 'openconditions_ingest', 'USAGE') AS inherits
+      `,
+        ).toEqual([{ can_set: canSet, inherits }]);
+      },
+    );
+
     it("preserves the administrator's existing SET membership", async () => {
       await admin`CREATE EXTENSION postgis`;
       const provider = postgres(url("provider_admin", "provider"), { max: 1, onnotice: () => {} });
@@ -334,7 +396,7 @@ describe("bootstrap", () => {
     it("names the missing right and leaves nothing half done", async () => {
       const before = await snapshot();
       await expect(bootstrap(env(ROLES, url("provider_admin", "provider")))).rejects.toThrow(
-        /could not create the postgis extension.*this needs a superuser/,
+        /could not create the postgis extension.*SQLSTATE 42501.*needs a superuser/,
       );
       expect(await snapshot()).toEqual(before);
     });
