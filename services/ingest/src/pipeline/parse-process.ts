@@ -89,8 +89,8 @@ function parseHeapMbFromEnv(env: NodeJS.ProcessEnv = process.env): number | unde
 
 /**
  * The child's heap option. 30% of the memory V8 sees (the container's limit,
- * else the machine's) holds a national register's parse, about 1.8 GB for
- * NDW's, under the smallest container the service supports, 6 GB; with the
+ * else the machine's) holds a national register's parse, under 0.8 GB for
+ * NDW's, in the smallest container the service supports, 6 GB; with the
  * service's own 55% both heaps fit the limit.
  */
 function heapOption(heapMb: number | undefined): string {

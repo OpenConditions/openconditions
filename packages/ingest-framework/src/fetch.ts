@@ -15,6 +15,7 @@ import {
   fetchOverpass,
   MAX_DECOMPRESSED_BYTES,
   pacedFetch,
+  patientFetch,
   requestInit,
   withChangesSince,
 } from "./fetch-transport.js";
@@ -208,6 +209,14 @@ async function fetchRole(
     }
     fetchFn = pacedFetch(pacer, perMinute, authorized, opts.signal);
   }
+  // Every role of a feed with linked pages holds off after a refused page.
+  // A cell read has a reader waiting: it fails at once instead.
+  if (!cell && Object.values(feed.endpoints).some((e) => e.pagination?.mode === "link")) {
+    fetchFn = patientFetch(fetchFn, feed.id, state.refusedUntil, {
+      replay: endpoint.pagination?.mode === "link",
+      signal: opts.signal,
+    });
+  }
 
   if (endpoint.smnRss) {
     return fetchSmnRss(feed, role, endpoint.smnRss, state, at, fetchFn, redact, opts.signal);
@@ -374,6 +383,7 @@ async function fetchRole(
     ),
     sourceConfig: state.sourceConfig,
     pacers: state.pacers,
+    refusedUntil: state.refusedUntil,
   };
   const results = await fetchAllBounded(
     urls,

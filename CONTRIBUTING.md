@@ -209,7 +209,9 @@ You can use AI tools and coding agents for authorized work. You are responsible 
 
 All changes to `main`, including maintainer changes, go through a PR. Independent approval is optional. Required checks must pass and every review conversation must be resolved. Address the finding, explain a disagreement or agree on a follow-up before resolving a thread. Approval to run a fork workflow is separate from code review.
 
-Use squash merge with the PR title and body. Branches need no update after every merge to `main`. Merge queue support is staged until the checks have been verified on GitHub and maintainers enable the queue. Check the [repository guardrails](docs/repository-guardrails.md) for the active rules, required workflows and maintainer emergency process. Agents have no standing authority to bypass checks or push directly to `main`.
+Before adding a PR to the merge queue, check the title and body. They become the squash commit message. GitHub tests the change on top of `main` and any PRs ahead of it, then merges it automatically if the checks pass. You don't need to update the branch every time `main` changes. If GitHub removes the PR from the queue, check the reason, fix the problem and queue it again when ready.
+
+Check the [repository guardrails](docs/repository-guardrails.md) for the active rules, required workflows and maintainer emergency process. Agents have no standing authority to bypass checks or push directly to `main`.
 
 ## Licensing and the CLA
 

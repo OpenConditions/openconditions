@@ -9,6 +9,7 @@ import {
 import { describe, expect, test } from "vitest";
 import { chargingDomain } from "../domain.js";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
+import { expectBoundedParse } from "./helpers/bounded-dist.js";
 import { catalogFeed, ocpiFixture, parseContext } from "./helpers/charging-feed.js";
 import { components } from "./helpers/components.js";
 import { sealFailures } from "./helpers/seal.js";
@@ -459,6 +460,75 @@ describe("ocpi", () => {
     expect(out.rejected).toBe(0);
     expect(drainSkipped("nl-ndw-charging")).toEqual({ malformed: 1 });
   });
+
+  test("a register larger than the heap is read one record at a time", () => {
+    const { base, qwc } = ndwTariffAndLocation();
+    qwc.evses[0]!.connectors[0]!.tariff_ids = ["t-7"];
+    // Unpublished locations and tariffs no site names, 3,000 of each with a 20 kB name: either outgrows 96 MB.
+    expectBoundedParse(
+      `
+        import assert from "node:assert/strict";
+        const { chargingDomain } = await import(process.argv[1]);
+        const { base, qwc } = JSON.parse(process.argv[2]);
+        const feed = { id: "nl-ndw-charging", format: "ocpi", region: "nl", attribution: "NDW", license: "CC0-1.0" };
+        const name = "n".repeat(20_000);
+        const list = (count, of) => {
+          const chunks = [];
+          for (let i = 0; i < count; i++) chunks.push(Buffer.from((i ? "," : "[") + JSON.stringify(of(i))));
+          return Buffer.concat([...chunks, Buffer.from("]")]);
+        };
+        const sites = (count, tariffs) => {
+          const main = list(count, (i) => ({ ...qwc, id: "l-" + i, publish: i === 0, name }));
+          const priced = list(tariffs, (i) => ({ ...base, party_id: "QWC", id: "t-" + i, name }));
+          const out = chargingDomain.formats.ocpi.parse(
+            feed, { main: [main], tariffs: [priced] }, { fetchedAt: "2026-10-06T03:00:00Z" },
+          );
+          assert.equal(out.features.length, 1);
+          assert.equal(out.offers.length, 1);
+        };
+        sites(1, 8);
+        console.log("control passed");
+        sites(3_000, 3_000);
+        console.log("decoded");
+      `,
+      JSON.stringify({ base, qwc }),
+      15_000,
+    );
+  }, 20_000);
+
+  test("the offers of many sites that name one large tariff share its texts", () => {
+    const { base, qwc } = ndwTariffAndLocation();
+    qwc.evses[0]!.connectors[0]!.tariff_ids = ["shared"];
+    // A copy of the 64 kB text per site would hold 128 MB in a 96 MB heap.
+    expectBoundedParse(
+      `
+        import assert from "node:assert/strict";
+        const { chargingDomain } = await import(process.argv[1]);
+        const { base, qwc } = JSON.parse(process.argv[2]);
+        const feed = { id: "nl-ndw-charging", format: "ocpi", region: "nl", attribution: "NDW", license: "CC0-1.0" };
+        const text = "t".repeat(64_000);
+        const tariff = { ...base, party_id: "QWC", id: "shared", tariff_alt_text: [{ language: "en", text }] };
+        const tariffs = [Buffer.from(JSON.stringify([tariff]))];
+        const sites = (count) => {
+          const main = Array.from({ length: count }, (_, i) => ({
+            ...qwc, id: "l-" + i, coordinates: { latitude: 51 + i / 1000, longitude: 5 },
+          }));
+          const out = chargingDomain.formats.ocpi.parse(
+            feed, { main: [Buffer.from(JSON.stringify(main))], tariffs }, { fetchedAt: "2026-10-06T03:00:00Z" },
+          );
+          assert.equal(out.features.length, count);
+          assert.equal(out.offers.length, count);
+          assert.ok(out.offers.every((offer) => offer.altText[0].text === text));
+        };
+        sites(3);
+        console.log("control passed");
+        sites(2_000);
+        console.log("decoded");
+      `,
+      JSON.stringify({ base, qwc }),
+      15_000,
+    );
+  }, 20_000);
 
   test("two tariff ids of one site that reduce to the same offer key stay two offers", () => {
     const { base, qwc } = ndwTariffAndLocation();

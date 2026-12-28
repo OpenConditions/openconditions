@@ -17,6 +17,15 @@ export const FANOUT_CONCURRENCY = 8;
 
 const MINUTE_MS = 60_000;
 
+/** Waits before asking a refused page again when the publisher names no time; one retry each. */
+const REFUSED_WAITS_MS = [30_000, 60_000, 120_000, 240_000];
+/** A publisher asking for a longer wait than this ends the fetch instead. */
+const MAX_REFUSED_WAIT_MS = 300_000;
+/** The longest one page sequence waits on refusals, over all its pages. */
+const REFUSED_WAIT_BUDGET_MS = 600_000;
+/** No `Retry-After` holds a feed off for longer: a mistaken date must not end it. */
+const MAX_HOLD_MS = 24 * 60 * MINUTE_MS;
+
 /** Ceiling on a single feed's decompressed bytes; matches the guard's byte cap. */
 export const MAX_DECOMPRESSED_BYTES = maxFeedBytes();
 
@@ -116,6 +125,89 @@ export function pacedFetch(
     await abortable(mine, signal);
     signal?.throwIfAborted();
     return fetchFn(...args);
+  }) as FetchFn;
+}
+
+/** The wait a response's `Retry-After` (seconds or an HTTP date) asks for. */
+function retryAfterMs(res: Response): number | undefined {
+  const header = res.headers.get("retry-after")?.trim();
+  if (!header) return undefined;
+  if (/^\d+$/.test(header)) return Number(header) * 1000;
+  const until = Date.parse(header);
+  return Number.isNaN(until) ? undefined : Math.max(0, until - Date.now());
+}
+
+/**
+ * Wraps one role's fetch so a publisher that refused a request is left alone
+ * until the time it named, or a growing delay when it named none. That time is
+ * kept in `refusedUntil`, so the feed's next role and next poll hold off too.
+ * A request waits for it, or fails unsent when the wait is longer than a poll
+ * should hold.
+ *
+ * With `replay`, for a page sequence, a refused GET (429, or 503 with a
+ * `Retry-After`) is then asked again: failing on it would drop every page
+ * already read and start over at the first, spending the publisher's budget
+ * without ever reaching the last. Any other method is never sent twice. The
+ * last refusal is returned as is. The role's requests share one waiting
+ * budget, so a publisher refusing page after page cannot hold the poll for
+ * hours. Without `replay`, answers pass through and record nothing.
+ */
+export function patientFetch(
+  fetchFn: FetchFn,
+  feedId: string,
+  refusedUntil: Map<string, number>,
+  { replay, signal: outerSignal }: { replay: boolean; signal?: AbortSignal | undefined },
+): FetchFn {
+  let budget = REFUSED_WAIT_BUDGET_MS;
+  const waitable = (ms: number) => ms <= Math.min(MAX_REFUSED_WAIT_MS, budget);
+
+  /** Waits until the publisher may be asked again. */
+  async function holdOff(key: string, signal?: AbortSignal | null): Promise<void> {
+    let until = refusedUntil.get(key);
+    while (until !== undefined && until > Date.now()) {
+      const delay = until - Date.now();
+      if (!waitable(delay)) {
+        throw new Error(
+          `not asked: the publisher refused an earlier request until ${new Date(until).toISOString()}`,
+        );
+      }
+      budget -= delay;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await abortable(
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, delay).unref();
+          }),
+          signal,
+        );
+      } finally {
+        clearTimeout(timer);
+      }
+      until = refusedUntil.get(key);
+    }
+    refusedUntil.delete(key);
+  }
+
+  return (async (...args: Parameters<FetchFn>) => {
+    const [input, init] = args;
+    const request = input instanceof Request ? input : undefined;
+    const signal = outerSignal ?? init?.signal ?? request?.signal;
+    const key = `${feedId}\0${new URL(request?.url ?? String(input)).origin}`;
+    const isGet = (init?.method ?? request?.method ?? "GET").toUpperCase() === "GET";
+    for (let attempt = 0; ; attempt++) {
+      await holdOff(key, signal);
+      const res = await fetchFn(...args);
+      const asked = retryAfterMs(res);
+      if (!replay || (res.status !== 429 && !(res.status === 503 && asked !== undefined))) {
+        return res;
+      }
+      const fallback = REFUSED_WAITS_MS[attempt] ?? MAX_REFUSED_WAIT_MS;
+      // "Retry-After: 0" still waits: the publisher has just refused.
+      const delay = Math.min(MAX_HOLD_MS, Math.max(1000, asked ?? fallback));
+      refusedUntil.set(key, Math.max(refusedUntil.get(key) ?? 0, Date.now() + delay));
+      if (!isGet || attempt >= REFUSED_WAITS_MS.length || !waitable(delay)) return res;
+      void res.body?.cancel().catch(() => {});
+    }
   }) as FetchFn;
 }
 
