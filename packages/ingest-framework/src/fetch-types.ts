@@ -33,6 +33,15 @@ export interface FetchState {
   pacers: Map<string, Pacer>;
   /** One failed reviewed GeoFA generation per source; process-local daily backoff. */
   geofaRetry?: Map<string, { sha256: string; at: number }>;
+  /**
+   * The PUN shards passes that failed had verified, by URL, with the digest
+   * their manifest listed. Kept apart from `conditional`, which holds only
+   * published generations; emptied once a generation is published.
+   */
+  punProgress?: Map<
+    string,
+    { md5: string; held: { etag?: string; lastModified?: string; body: HeldPayload } }
+  >;
 }
 
 export function createFetchState(): FetchState {

@@ -181,6 +181,13 @@
         "default": "",
         "x-openmapx-secret": false
       },
+      "OPENCONDITIONS_PUN_TIMEOUT_MS": {
+        "type": "string",
+        "title": "PUN acquisition timeout (ms)",
+        "description": "How long one pass over the Italian PUN mirror's shards may take, at most 24 hours. A pass that reaches it fails, and the next one continues from the shards it verified. Empty: 4 hours.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
       "RATE_LIMIT_MAX": {
         "type": "string",
         "title": "Rate limit: requests per window",

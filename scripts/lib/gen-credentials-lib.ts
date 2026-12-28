@@ -261,6 +261,12 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
     description: "Overall timeout of an artifact download. Empty: 30 minutes.",
     default: "",
   },
+  OPENCONDITIONS_PUN_TIMEOUT_MS: {
+    title: "PUN acquisition timeout (ms)",
+    description:
+      "How long one pass over the Italian PUN mirror's shards may take, at most 24 hours. A pass that reaches it fails, and the next one continues from the shards it verified. Empty: 4 hours.",
+    default: "",
+  },
   RATE_LIMIT_MAX: {
     title: "Rate limit: requests per window",
     description: "Requests one client may make per rate-limit window.",

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { createFetchState, fetchEndpoint } from "../fetch.js";
-import { PUN_BUDGET, PUN_ROOT, punHostFetch } from "../pun.js";
+import { PUN_BUDGET, PUN_ROOT, punElapsedMs, punHostFetch } from "../pun.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
 
 vi.mock("../pun-coordination.js", () => ({
@@ -205,6 +205,105 @@ it("bounds a stalled response body by total elapsed acquisition time", async () 
     await expect(run(fn)).rejects.toThrow(/elapsed deadline/);
     expect(Date.now() - start).toBeLessThanOrEqual(PUN_BUDGET.elapsedMs);
     expect(cancel).toHaveBeenCalled();
+  });
+});
+it("takes the elapsed limit from the environment", async () => {
+  await clock(async () => {
+    const fn = vi.fn(async () => new Response(new ReadableStream()));
+    const start = Date.now();
+    await expect(
+      fetchEndpoint(feed, "main", fn, {
+        state: createFetchState(),
+        env: { OPENCONDITIONS_PUN_TIMEOUT_MS: "21600000" },
+      }),
+    ).rejects.toThrow(/elapsed deadline/);
+    expect(Date.now() - start).toBe(21_600_000);
+  });
+});
+it.each([
+  [undefined, PUN_BUDGET.elapsedMs],
+  ["", PUN_BUDGET.elapsedMs],
+  ["0", PUN_BUDGET.elapsedMs],
+  ["-1", PUN_BUDGET.elapsedMs],
+  ["six hours", PUN_BUDGET.elapsedMs],
+  ["21600000", 21_600_000],
+  ["999999999999", 86_400_000],
+])("reads OPENCONDITIONS_PUN_TIMEOUT_MS=%s as %i ms", (value, expected) => {
+  expect(punElapsedMs({ OPENCONDITIONS_PUN_TIMEOUT_MS: value })).toBe(expected);
+});
+describe("a pass after one that hit the deadline", () => {
+  const files = [1, 2, 3].map((i) => ({ ...entry, key: `pun/00000${i}.json` }));
+  const path = (input: RequestInfo | URL) => String(input).slice(PUN_ROOT.length);
+  /** One pass that verifies two shards, then stalls on the third until its deadline. */
+  async function interrupted() {
+    const state = createFetchState();
+    await expect(
+      fetchEndpoint(
+        feed,
+        "main",
+        async (input) => {
+          if (path(input) === "manifest.json") return new Response(manifest(files));
+          return path(input) === files[2]!.key
+            ? new Response(new ReadableStream())
+            : new Response(shard, { headers: { etag: '"v1"' } });
+        },
+        { state, env },
+      ),
+    ).rejects.toThrow(/elapsed deadline/);
+    expect(state.conditional.size).toBe(0);
+    return state;
+  }
+
+  it("requests only the shards still missing and archives the whole generation", async () => {
+    await clock(async () => {
+      const state = await interrupted();
+      const asked: string[] = [];
+      const result = await fetchEndpoint(
+        feed,
+        "main",
+        async (input) => {
+          asked.push(path(input));
+          return new Response(path(input) === "manifest.json" ? manifest(files) : shard);
+        },
+        { state, env },
+      );
+      expect(asked).toEqual(["manifest.json", files[2]!.key, "manifest.json"]);
+      if (result.status !== "fetched") throw Error(result.status);
+      expect(result.bodyFreshness).toBe("held");
+      expect(result.buffers).toHaveLength(5);
+      expect(result.responses).toEqual(result.buffers);
+      expect(result.payloads.map((p) => p.url)).toEqual(result.urls);
+      expect(state.conditional.size).toBe(0);
+      result.accept();
+      expect(state.conditional.size).toBe(3);
+      expect(state.conditional.get(`pun\0${PUN_ROOT}${files[0]!.key}`)?.etag).toBe('"v1"');
+      expect(state.punProgress?.size).toBe(0);
+    });
+  });
+
+  it("requests every shard of a new generation", async () => {
+    await clock(async () => {
+      const state = await interrupted();
+      const renewed = Buffer.from(shard.toString().replaceAll("2026-11-06", "2026-11-07"));
+      const next = files.map((f) => ({
+        ...f,
+        size: renewed.length,
+        md5: createHash("md5").update(renewed).digest("hex"),
+      }));
+      const asked: string[] = [];
+      const result = await fetchEndpoint(
+        feed,
+        "main",
+        async (input) => {
+          asked.push(path(input));
+          return new Response(path(input) === "manifest.json" ? manifest(next) : renewed);
+        },
+        { state, env },
+      );
+      expect(asked).toEqual(["manifest.json", ...next.map((f) => f.key), "manifest.json"]);
+      if (result.status !== "fetched") throw Error(result.status);
+      expect(result.bodyFreshness).toBe("acquired");
+    });
   });
 });
 it("cancels queued work without a provider call and releases the queue after active cancellation", async () => {

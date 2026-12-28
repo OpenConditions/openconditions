@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import type { Env } from "./catalog/credentials.js";
 import type { FetchFn } from "./catalog/types.js";
+import { envInt } from "./env-number.js";
 import type { FetchResult, FetchState } from "./fetch-types.js";
 import { heldBuffer, holdPayload } from "./held.js";
 import { digestPayload } from "./payload.js";
@@ -54,6 +56,16 @@ export const PUN_BUDGET = {
   requests: 30006,
   bytes: 384 * 1024 * 1024,
 } as const;
+const MAX_ELAPSED_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How long one acquisition may take: `OPENCONDITIONS_PUN_TIMEOUT_MS`, at most
+ * the feed's daily cadence. Unset or not positive is the four-hour default.
+ */
+export function punElapsedMs(env: Env): number {
+  const ms = envInt(env, "OPENCONDITIONS_PUN_TIMEOUT_MS", PUN_BUDGET.elapsedMs);
+  return ms > 0 ? Math.min(ms, MAX_ELAPSED_MS) : PUN_BUDGET.elapsedMs;
+}
 
 function abortable<T>(work: Promise<T>, signal?: AbortSignal | null): Promise<T> {
   if (!signal) return work;
@@ -200,19 +212,24 @@ export function punHostFetch(base: FetchFn, deadline = Date.now() + PUN_BUDGET.e
   }) as FetchFn;
 }
 
-/** An atomic acquisition: no validators or body cache are committed before publication. */
+/**
+ * An atomic acquisition: no validators or body cache are committed before
+ * publication. The shards a failed pass verified are kept apart, for the next
+ * pass to reuse where they match its manifest.
+ */
 export async function acquirePun(
   base: FetchFn,
   state: FetchState | undefined,
   signal?: AbortSignal,
+  elapsedMs: number = PUN_BUDGET.elapsedMs,
 ): Promise<FetchResult> {
   const controller = new AbortController();
   const timer = setTimeout(
     () => controller.abort(Error("PUN acquisition elapsed deadline exceeded")),
-    PUN_BUDGET.elapsedMs,
+    elapsedMs,
   );
   const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-  const deadline = Date.now() + PUN_BUDGET.elapsedMs;
+  const deadline = Date.now() + elapsedMs;
   const host = punHostFetch(base, deadline);
   try {
     return await abortable(acquirePunGeneration(host, state, combined), combined);
@@ -229,6 +246,11 @@ async function acquirePunGeneration(
   const staged: FetchState["conditional"] = new Map();
   const responses: Buffer[] = [];
   const payloads: ReturnType<typeof digestPayload>[] = [];
+  let bodyFreshness: "acquired" | "held" = "acquired";
+  const receive = (url: string, body: Buffer) => {
+    responses.push(body);
+    payloads.push(digestPayload(url, body));
+  };
   const get = async (url: string, conditional: boolean) => {
     const key = `pun\0${url}`;
     const cached = state?.conditional.get(key);
@@ -238,12 +260,12 @@ async function acquirePunGeneration(
     const response = await base(url, { headers, signal });
     if (response.status === 304) {
       if (!conditional || !cached?.body) throw Error("PUN 304 without cached body");
+      bodyFreshness = "held";
       return heldBuffer(cached.body);
     }
     if (!response.ok) throw Error(`PUN HTTP ${response.status}: ${url}`);
     const body = Buffer.from(await response.arrayBuffer());
-    responses.push(body);
-    payloads.push(digestPayload(url, body));
+    receive(url, body);
     if (conditional && state)
       staged.set(key, {
         body: await holdPayload(body),
@@ -256,6 +278,13 @@ async function acquirePunGeneration(
   const manifest = punManifest(first);
   const buffers = [first];
   const urls = [`${PUN_ROOT}manifest.json`];
+  if (state) state.punProgress ??= new Map();
+  const progress = state?.punProgress;
+  if (progress) {
+    // An earlier generation's shards can never complete this one.
+    const listed = new Map(manifest.files.map((f) => [PUN_ROOT + f.key, f.md5]));
+    for (const [url, kept] of progress) if (listed.get(url) !== kept.md5) progress.delete(url);
+  }
   for (const file of manifest.files) {
     const url = PUN_ROOT + file.key;
     const cached = state?.conditional.get(`pun\0${url}`)?.body;
@@ -268,8 +297,21 @@ async function acquirePunGeneration(
       )
         body = candidate;
     }
-    body ??= await get(url, true);
-    checkPunShard(body, file);
+    const kept = progress?.get(url);
+    if (body) bodyFreshness = "held";
+    else if (kept) {
+      body = await heldBuffer(kept.held.body);
+      checkPunShard(body, file);
+      staged.set(`pun\0${url}`, kept.held);
+      bodyFreshness = "held";
+      // The pass that received it failed before its responses were archived.
+      receive(url, body);
+    } else {
+      body = await get(url, true);
+      checkPunShard(body, file);
+      const held = staged.get(`pun\0${url}`);
+      if (held?.body) progress?.set(url, { md5: file.md5, held: { ...held, body: held.body } });
+    }
     buffers.push(body);
     urls.push(url);
   }
@@ -280,7 +322,7 @@ async function acquirePunGeneration(
   urls.push(`${PUN_ROOT}manifest.json`);
   return {
     status: "fetched",
-    bodyFreshness: responses.length === buffers.length ? "acquired" : "held",
+    bodyFreshness,
     validatedAtNetwork: true,
     partitions: { succeeded: manifest.files.length, failed: 0, total: manifest.files.length },
     buffers,
@@ -294,6 +336,7 @@ async function acquirePunGeneration(
         if (key.startsWith("pun\0") && !staged.has(key) && !retainedUrls.has(key.slice(4)))
           state.conditional.delete(key);
       for (const [key, value] of staged) state.conditional.set(key, value);
+      progress?.clear();
     },
   };
 }
