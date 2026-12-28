@@ -144,6 +144,8 @@ describe("irve tariffs", () => {
     const cases: [Version, Version, string[] | undefined][] = [
       // Microseconds apart, within one millisecond.
       [at(0.5, `${day}.000900+00:00`, early), at(0.6, `${day}.000100+00:00`, early), ["0.5"]],
+      // Local times on opposite sides of a millisecond boundary.
+      [at(0.5, day, `${day}.001000`), at(0.6, day, `${day}.000900`), ["0.5"]],
       [at(0.5, `${day}+00:00`, "2026-12-21T00:00:00Z"), at(0.6, `${day}+00:00`, early), ["0.5"]],
       // Nothing says which is the later: either, but always the same.
       [at(0.5, `${day}+00:00`, early), at(0.6, `${day}+00:00`, early), undefined],

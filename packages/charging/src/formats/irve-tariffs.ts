@@ -19,7 +19,10 @@ interface TariffVersion {
   pdcs: string;
 }
 
-const instant = (value: unknown) => instantIn("UTC", value);
+// Truncate uniformly whether or not a zone was supplied. timestampRank compares
+// the remaining digits separately, so rounding here could reverse two updates.
+const instant = (value: unknown) =>
+  instantIn("UTC", typeof value === "string" ? value.replace(/(\.\d{3})\d+/, "$1") : value);
 
 /** A date the source may leave out: undefined where it does, null where it writes one that cannot be read. */
 const optionalInstant = (value: unknown) =>
