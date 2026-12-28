@@ -236,6 +236,67 @@ describe("fetchEndpoint link pagination refused by the publisher", () => {
     expect(Date.now() - begun).toBe(480_000);
   });
 
+  /** Two paged roles and an unpaged one on one origin; `answer` decides each response. */
+  function rolesApi(answer: (n: number) => Response | undefined, method?: "POST") {
+    const pagination = { mode: "link" as const, recordsPath: "items", nextPath: "next" };
+    const shared = { cadenceSec: 300, pagination, ...(method ? { method, body: "{}" } : {}) };
+    const roles = catalogFeed({
+      endpoints: {
+        status: { url: "https://api.test/evses?role=status", ...shared },
+        changes: { url: "https://api.test/evses?role=changes", ...shared },
+        sources: { url: "https://api.test/sources", cadenceSec: 300 },
+      },
+    });
+    const state = createFetchState();
+    const starts: number[] = [];
+    const fn = (async () => {
+      starts.push(Date.now());
+      return answer(starts.length) ?? new Response(JSON.stringify({ items: [1] }));
+    }) as unknown as typeof fetch;
+    const run = async (role: string) => {
+      const pending = fetchEndpoint(roles, role, fn, { state }).then(
+        (r) => r.status as string,
+        (error: unknown) => String(error),
+      );
+      await vi.runAllTimersAsync();
+      return pending;
+    };
+    return { run, starts };
+  }
+
+  it("holds the next role and the next poll off until a long Retry-After has passed", async () => {
+    const { run, starts } = rolesApi((n) => (n === 1 ? refused(429, "3600")() : undefined));
+    const begun = Date.now();
+    expect(await run("status")).toContain("HTTP 429");
+    // The poll's other roles, paged or not, then the poll five minutes later.
+    expect(await run("changes")).toContain("not asked");
+    expect(await run("sources")).toContain("not asked");
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(await run("status")).toContain("not asked");
+    expect(starts).toEqual([begun]);
+    // Near its end the wait is short enough to sit out.
+    await vi.advanceTimersByTimeAsync(3_200_000);
+    expect(await run("status")).toBe("fetched");
+    expect(await run("changes")).toBe("fetched");
+    expect(starts).toEqual([begun, begun + 3_600_000, begun + 3_600_000]);
+  });
+
+  it("holds the next role off after the last retry is refused", async () => {
+    const { run, starts } = rolesApi((n) => (n <= 5 ? refused(429, "20")() : undefined));
+    expect(await run("status")).toContain("HTTP 429");
+    expect(starts).toHaveLength(5);
+    expect(await run("changes")).toBe("fetched");
+    expect(starts[5]! - starts[4]!).toBe(20_000);
+  });
+
+  it("never replays a refused POST, but holds the next request off", async () => {
+    const { run, starts } = rolesApi((n) => (n === 1 ? refused(429, "20")() : undefined), "POST");
+    expect(await run("status")).toContain("HTTP 429");
+    expect(starts).toHaveLength(1);
+    expect(await run("status")).toBe("fetched");
+    expect(starts[1]! - starts[0]!).toBe(20_000);
+  });
+
   it("stops waiting when the poll is cancelled", async () => {
     const { fn, calls } = refusingApi([refused(429)]);
     const controller = new AbortController();
