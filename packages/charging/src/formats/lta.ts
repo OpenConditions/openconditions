@@ -55,24 +55,39 @@ const STATES: Readonly<Record<string, EvseStatus>> = {
 
 const trimmed = (n: number) => String(Math.round(n * 1e6) / 1e6);
 
-/**
- * A plug type's price as a tariff: per kWh an energy price, per hour a time
- * price, in Singapore dollars including GST as the guide states. Undefined
- * for a price or unit it cannot read.
- */
-function tariffOf(plug: Raw): OcpiTariff | undefined {
-  const price = Number(text(plug["price"]));
-  const unit = text(plug["priceType"])
+/** The price types the live file and the guide use, in lower case. */
+const PRICE_TYPES: Readonly<Record<string, { id: string; type: string }>> = {
+  kwh: { id: "kWh", type: "ENERGY" },
+  h: { id: "h", type: "TIME" },
+  // Free charging is a flat price of zero.
+  free: { id: "free", type: "FLAT" },
+};
+
+/** What a plug's price is for, in lower case and without its currency sign. */
+const priceTypeOf = (plug: Raw): string | undefined =>
+  text(plug["priceType"])
     ?.replace(/^\$\s*\/\s*/, "")
     .toLowerCase();
-  if (!Number.isFinite(price) || price < 0) return undefined;
-  const type = unit === "kwh" ? "ENERGY" : unit === "h" ? "TIME" : undefined;
-  if (type === undefined) return undefined;
+
+/**
+ * A plug type's price as a tariff: per kWh an energy price, per hour a time
+ * price, free a flat price of zero, in Singapore dollars including GST as the
+ * guide states. Undefined for a price or unit it cannot read, and for a free
+ * plug with a price.
+ */
+function tariffOf(plug: Raw): OcpiTariff | undefined {
+  const unit = priceTypeOf(plug);
+  const known = unit !== undefined && Object.hasOwn(PRICE_TYPES, unit) ? PRICE_TYPES[unit] : null;
+  if (!known) return undefined;
+  const free = known.type === "FLAT";
+  const written = text(plug["price"]);
+  const price = written === undefined && free ? 0 : Number(written);
+  if (!Number.isFinite(price) || price < 0 || (free && price !== 0)) return undefined;
   return {
-    id: `${unit === "kwh" ? "kWh" : "h"}-${trimmed(price)}`,
+    id: free ? known.id : `${known.id}-${trimmed(price)}`,
     currency: "SGD",
     tax_included: "YES",
-    elements: [{ price_components: [{ type, price }] }],
+    elements: [{ price_components: [{ type: known.type, price }] }],
   };
 }
 
@@ -253,6 +268,41 @@ function pointsOf(charger: Raw, fallbackKey: string): Point[] {
   return [{ key: text(charger["id"]) ?? fallbackKey, rows: [charger], plugs }];
 }
 
+/** One operator's chargers at a location. */
+interface Site {
+  id: string;
+  operator?: string;
+  chargers: Raw[];
+}
+
+const operatorOf = (charger: Raw) => text(charger["operator"])?.replace(/\s+/g, " ");
+
+/** The id of the site a charger belongs to, from its own operator alone. */
+function siteIdOf(station: Station, charger: Raw): string {
+  const operator = operatorOf(charger);
+  return operator === undefined ? station.id : `${station.id},${operator}`;
+}
+
+/**
+ * A location's sites, one per operator, as a site has one operator:
+ * `<location id>,<operator>`, and the location id for chargers that name none.
+ * A charger's site follows from its own operator alone, also where that is the
+ * only one, so an operator that comes or goes changes no other's site.
+ */
+function sitesOf(station: Station): Site[] {
+  const sites = new Map<string, Site>();
+  for (const charger of station.chargers) {
+    const operator = operatorOf(charger);
+    const id = siteIdOf(station, charger);
+    const known = sites.get(id);
+    if (known !== undefined) known.chargers.push(charger);
+    else {
+      sites.set(id, { id, ...(operator === undefined ? {} : { operator }), chargers: [charger] });
+    }
+  }
+  return [...sites.values()].sort((a, b) => compareIds(a.id, b.id));
+}
+
 /** `AC` or `DC`: a plug's `current` in the live file, its `powerRating` in the guide. */
 function currentOf(plug: Raw): "ac" | "dc" | undefined {
   const rating = (text(plug["current"]) ?? text(plug["powerRating"]))?.toLowerCase();
@@ -311,6 +361,10 @@ function readPlug(feed: ChargingCatalogFeed, plug: Raw): PlugReading {
   const name = text(plug["plugType"]);
   const standard = standardOf(name);
   if (name !== undefined && standard === "UNKNOWN") recordSkipped(feed.id, "unknown_value");
+  const priceType = priceTypeOf(plug);
+  if (priceType !== undefined && !Object.hasOwn(PRICE_TYPES, priceType)) {
+    recordSkipped(feed.id, "unknown_value");
+  }
   return {
     standard,
     ...(current === undefined ? {} : { current }),
@@ -323,6 +377,8 @@ function readPlug(feed: ChargingCatalogFeed, plug: Raw): PlugReading {
 /** A charge point as all of a location's chargers list it. */
 interface ListedPoint {
   key: string;
+  /** The site of the first charger that lists it. */
+  siteId: string;
   position?: string;
   statuses: Set<EvseStatus>;
   /** By connector id, what each listing says of it. */
@@ -330,19 +386,16 @@ interface ListedPoint {
 }
 
 /** The charge points the chargers list, by component key, each with every listing of it. */
-function listedPoints(
-  feed: ChargingCatalogFeed,
-  stationId: string,
-  chargers: readonly Raw[],
-): Map<string, ListedPoint> {
+function listedPoints(feed: ChargingCatalogFeed, station: Station): Map<string, ListedPoint> {
   const points = new Map<string, ListedPoint>();
-  for (const [c, charger] of chargers.entries()) {
+  for (const [c, charger] of station.chargers.entries()) {
     // The guide's points share their charger's plugs: each is read once.
     const readings = new Map<Raw, PlugReading>();
     const position = text(charger["position"]);
-    for (const { key, rows, plugs } of pointsOf(charger, `${stationId}-${c + 1}`)) {
+    for (const { key, rows, plugs } of pointsOf(charger, `${station.id}-${c + 1}`)) {
       const point = points.get(evseKey(key)) ?? {
         key,
+        siteId: siteIdOf(station, charger),
         ...(position === undefined ? {} : { position }),
         statuses: new Set(),
         plugs: new Map(),
@@ -405,7 +458,7 @@ function agreedConnector(id: string, readings: readonly PlugReading[]) {
  * reference, read by its own status; a charger without evIds is one charge
  * point read by the charger's status. "24 hours" is round the clock. Statuses
  * are read as of the file's `LastUpdatedTime`, or of the fetch without one.
- * Prices include GST. The live file departs from the guide's record in its
+ * Prices include GST. Each operator at a location has its own site. The live file departs from the guide's record in its
  * names, and both are read. A location that has no id and no postal code to
  * make one from is malformed; one without a position, or with one that places
  * nothing, is counted as such. A location or a point listed again is one: what
@@ -420,70 +473,72 @@ export function parseLta(
 ): ParseOutput {
   const out = emptyParseOutput();
   for (const station of stationsOf(feed, payloads["main"] ?? [])) {
-    const { id: stationId, point, postalCode, record, chargers, updatedAt } = station;
+    const { point, postalCode, record, updatedAt } = station;
     const live = statusIsLive(updatedAt, ctx.fetchedAt);
-    const tariffs = new Map<string, OcpiTariff>();
-    const evses: EvseInput[] = [];
-    const points = listedPoints(feed, stationId, chargers);
-    for (const { key, position, statuses, plugs } of points.values()) {
-      const agreed = [...plugs].map(([id, readings]) => agreedConnector(id, readings));
-      for (const { tariff } of agreed) if (tariff !== undefined) tariffs.set(tariff.id, tariff);
-      if (statuses.size > 1 || agreed.some(({ disputed }) => disputed)) {
-        recordSkipped(feed.id, "malformed");
+    const points = listedPoints(feed, station);
+    for (const { id: stationId, operator, chargers } of sitesOf(station)) {
+      const own = [...points].filter(([, { siteId }]) => siteId === stationId);
+      const tariffs = new Map<string, OcpiTariff>();
+      const evses: EvseInput[] = [];
+      for (const [, { key, position, statuses, plugs }] of own) {
+        const agreed = [...plugs].map(([id, readings]) => agreedConnector(id, readings));
+        for (const { tariff } of agreed) if (tariff !== undefined) tariffs.set(tariff.id, tariff);
+        if (statuses.size > 1 || agreed.some(({ disputed }) => disputed)) {
+          recordSkipped(feed.id, "malformed");
+        }
+        evses.push({
+          key,
+          ...(position === undefined ? {} : { physicalReference: position }),
+          connectors: agreed.map(({ connector }) => connector),
+        });
       }
-      evses.push({
-        key,
-        ...(position === undefined ? {} : { physicalReference: position }),
-        connectors: agreed.map(({ connector }) => connector),
-      });
-    }
 
-    const address = text(record["address"]);
-    const operator = chargers.map((c) => text(c["operator"])).find((o) => o !== undefined);
-    const hours = chargers
-      .map((c) => text(c["operatingHours"]) ?? text(c["operationHours"]))
-      .find((h) => h !== undefined);
-    const allDay = hours !== undefined && /^24\s*hours?$/i.test(hours);
-    out.features.push(
-      siteDraft(
-        feed,
-        {
-          stationId,
-          point,
-          name: text(record["name"]),
-          lang: "en",
-          ...(operator === undefined ? {} : { operator: { name: operator } }),
-          address: { text: address, postalCode },
-          ...(allDay
-            ? { twentyFourSeven: true }
-            : hours === undefined
-              ? {}
-              : { openingHoursText: hours }),
-          evses,
-        },
-        ctx.fetchedAt,
-      ),
-    );
-    for (const tariff of tariffs.values()) {
-      const offer = tariffDraft(feed, stationId, tariff, { fetchedAt: ctx.fetchedAt, point });
-      if (offer !== undefined) out.offers.push(offer);
-    }
-    for (const [key, { statuses }] of points) {
-      const [status] = statuses;
-      if (status === undefined || statuses.size > 1 || !live) continue;
-      out.observations.push(
-        evseStatusDraft(
+      const address = text(record["address"]);
+      const hours = chargers
+        .map((c) => text(c["operatingHours"]) ?? text(c["operationHours"]))
+        .find((h) => h !== undefined);
+      const allDay = hours !== undefined && /^24\s*hours?$/i.test(hours);
+      out.features.push(
+        siteDraft(
           feed,
           {
             stationId,
-            evseKey: key,
-            status,
             point,
-            ...(updatedAt === undefined ? {} : { at: updatedAt }),
+            name: text(record["name"]),
+            lang: "en",
+            ...(operator === undefined ? {} : { operator: { name: operator } }),
+            address: { text: address, postalCode },
+            ...(allDay
+              ? { twentyFourSeven: true }
+              : hours === undefined
+                ? {}
+                : { openingHoursText: hours }),
+            evses,
           },
-          ctx,
+          ctx.fetchedAt,
         ),
       );
+      for (const tariff of tariffs.values()) {
+        const offer = tariffDraft(feed, stationId, tariff, { fetchedAt: ctx.fetchedAt, point });
+        if (offer !== undefined) out.offers.push(offer);
+      }
+      for (const [key, { statuses }] of own) {
+        const [status] = statuses;
+        if (status === undefined || statuses.size > 1 || !live) continue;
+        out.observations.push(
+          evseStatusDraft(
+            feed,
+            {
+              stationId,
+              evseKey: key,
+              status,
+              point,
+              ...(updatedAt === undefined ? {} : { at: updatedAt }),
+            },
+            ctx,
+          ),
+        );
+      }
     }
   }
   return out;

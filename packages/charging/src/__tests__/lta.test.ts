@@ -24,7 +24,7 @@ beforeEach(() => __resetSkips());
 describe("lta", () => {
   test("LTA: per-kWh prices become an SGD energy offer including VAT", () => {
     const out = parse();
-    const road = site(out, "123456123456");
+    const road = site(out, "123456123456,EVCO A");
     expect(road).toMatchObject({
       name: [{ lang: "en", text: "123 Road A" }],
       operator: { name: [{ lang: "en", text: "EVCO A" }] },
@@ -33,10 +33,10 @@ describe("lta", () => {
         address: { text: "123 Road A Singapore 123456", postalCode: "123456", country: "SG" },
       },
     });
-    const energy = offer(out, "123456123456", "kWh-0.7");
+    const energy = offer(out, "123456123456,EVCO A", "kWh-0.7");
     expect(energy).toMatchObject({
       kind: "energy_tariff",
-      subject: { class: "feature", id: "oc:feature:sg-lta-charging:123456123456" },
+      subject: { class: "feature", id: "oc:feature:sg-lta-charging:123456123456,EVCO A" },
       currency: "SGD",
       priceIncludesVat: true,
       elements: [
@@ -70,8 +70,8 @@ describe("lta", () => {
 
   test("LTA: per-hour prices are a time offer; each evId is a charge point read by its own status", () => {
     const out = parse();
-    const avenue = site(out, "654321654321");
-    expect(offer(out, "654321654321", "h-3")).toMatchObject({
+    const avenue = site(out, "654321654321,EVCO B");
+    expect(offer(out, "654321654321,EVCO B", "h-3")).toMatchObject({
       currency: "SGD",
       priceIncludesVat: true,
       elements: [
@@ -79,8 +79,8 @@ describe("lta", () => {
       ],
     });
     // A charger's evIds, "individual charging points", are each a charge point with its plugs.
-    const kwh = ["oc:offer:sg-lta-charging:654321654321:kWh-0.65"];
-    const hour = ["oc:offer:sg-lta-charging:654321654321:h-3"];
+    const kwh = ["oc:offer:sg-lta-charging:654321654321,EVCO B:kWh-0.65"];
+    const hour = ["oc:offer:sg-lta-charging:654321654321,EVCO B:h-3"];
     expect(
       components(avenue).map((c) => [
         c.key,
@@ -142,8 +142,8 @@ describe("lta", () => {
     const doc = JSON.parse(fixture("lta-batch.json").toString("utf8")) as { value: unknown[] };
     const out = parse(Buffer.from(JSON.stringify(doc.value)));
     expect(out.features.map((f) => f["id"])).toEqual([
-      "oc:feature:sg-lta-charging:123456123456",
-      "oc:feature:sg-lta-charging:654321654321",
+      "oc:feature:sg-lta-charging:123456123456,EVCO A",
+      "oc:feature:sg-lta-charging:654321654321,EVCO B",
     ]);
   });
 
@@ -172,7 +172,7 @@ describe("lta", () => {
   test.each(ORDERS)("LTA: a stated id listed twice alike is one location, %s", (_, order) => {
     const out = parse(Buffer.from(JSON.stringify(order(statedTwice(() => {})))));
     const once = parse();
-    expect(site(out, "123456123456")).toEqual(site(once, "123456123456"));
+    expect(site(out, "123456123456,EVCO A")).toEqual(site(once, "123456123456,EVCO A"));
     expect(out.offers).toHaveLength(once.offers.length);
     expect(states(out).sort()).toEqual(states(once).sort());
     expect(drainSkipped("sg-lta-charging")).toEqual({});
@@ -185,8 +185,8 @@ describe("lta", () => {
     const out = parse(Buffer.from(JSON.stringify(order(rows))));
     expect(states(out).map(([key]) => key)).not.toContain("R123456A-001");
     // What the two agree on stays, and so does the other location.
-    expect(site(out, "123456123456")).toEqual(site(parse(), "123456123456"));
-    expect(offer(out, "123456123456", "kWh-0.7")).toBeDefined();
+    expect(site(out, "123456123456,EVCO A")).toEqual(site(parse(), "123456123456,EVCO A"));
+    expect(offer(out, "123456123456,EVCO A", "kWh-0.7")).toBeDefined();
     expect(out.observations).toHaveLength(3);
     expect(drainSkipped("sg-lta-charging")).toEqual({ malformed: 1 });
   });
@@ -205,7 +205,9 @@ describe("lta", () => {
     expect(byId(reversed!.features)).toEqual(byId(listed!.features));
     expect(byId(reversed!.offers)).toEqual(byId(listed!.offers));
     expect(states(reversed!).sort()).toEqual(states(listed!).sort());
-    const plug = components(site(listed!, "123456123456")).find((c) => c.kind === "connector");
+    const plug = components(site(listed!, "123456123456,EVCO A")).find(
+      (c) => c.kind === "connector",
+    );
     expect(plug!.details).not.toHaveProperty("maxPowerKw");
     expect(plug!.details).not.toHaveProperty("tariffRefs");
   });
@@ -219,10 +221,10 @@ describe("lta", () => {
     test("LTA: evLocationsData without location ids gives the ids the guide describes", () => {
       const out = read(live());
       expect(out.features.map((f) => f["id"])).toEqual([
-        "oc:feature:sg-lta-charging:123456123456",
-        "oc:feature:sg-lta-charging:654321054321",
+        "oc:feature:sg-lta-charging:123456123456,EVCO A",
+        "oc:feature:sg-lta-charging:654321054321,EVCO B",
       ]);
-      expect(site(out, "654321054321")).toMatchObject({
+      expect(site(out, "654321054321,EVCO B")).toMatchObject({
         operator: { name: [{ lang: "en", text: "EVCO B" }] },
         location: { address: { postalCode: "054321", country: "SG" } },
         openingHours: { osm: "24/7", twentyFourSeven: true },
@@ -232,7 +234,7 @@ describe("lta", () => {
     test("LTA: evIds under a plug type have that plug, its current and its powerRating in kW", () => {
       const out = read(live());
       expect(
-        components(site(out, "654321054321")).map((c) => [
+        components(site(out, "654321054321,EVCO B")).map((c) => [
           c.key,
           c.details["standard"],
           c.details["current"],
@@ -246,7 +248,7 @@ describe("lta", () => {
           "IEC_62196_T2_COMBO",
           "dc",
           50,
-          ["oc:offer:sg-lta-charging:654321054321:kWh-0.65"],
+          ["oc:offer:sg-lta-charging:654321054321,EVCO B:kWh-0.65"],
         ],
         ["R654321B-002", undefined, undefined, undefined, undefined],
         ["R654321B-002/type-2", "IEC_62196_T2", "ac", 22, undefined],
@@ -283,10 +285,16 @@ describe("lta", () => {
 
     test.each(ORDERS)("LTA: records at one place are one location, %s", (_, order) => {
       // The second part's latitude is some 5 m off the first's.
-      const out = read({ ...live(), evLocationsData: order(sharingAnId(1.1235)) });
+      const parts = sharingAnId(1.1235);
+      for (const part of parts) {
+        for (const charger of part["chargingPoints"] as { operator: string }[]) {
+          charger.operator = "EVCO A";
+        }
+      }
+      const out = read({ ...live(), evLocationsData: order(parts) });
       expect(out.features).toHaveLength(1);
       expect(
-        components(site(out, "123456123456"))
+        components(site(out, "123456123456,EVCO A"))
           .filter((c) => c.kind === "evse")
           .map((c) => c.key),
       ).toEqual(["R123456A-001", "R654321B-001", "R654321B-002"]);
@@ -332,7 +340,9 @@ describe("lta", () => {
           evLocationsData: [{ ...location, chargingPoints: order(chargers) }],
         });
         expect(out.observations).toEqual([]);
-        const plugs = components(site(out, "123456123456")).filter((c) => c.kind === "connector");
+        const plugs = components(site(out, "123456123456,EVCO A")).filter(
+          (c) => c.kind === "connector",
+        );
         expect(plugs).toHaveLength(1);
         expect(plugs[0]!.details).not.toHaveProperty("tariffRefs");
         expect(out.offers).toEqual([]);
@@ -349,12 +359,120 @@ describe("lta", () => {
       charger.plugTypes[1]!.evIds = [{ evCpId: "R654321B-001", status: "1" }];
       charger.plugTypes = order(charger.plugTypes);
       const out = read({ ...live(), evLocationsData: [location] });
-      expect(components(site(out, "654321054321")).filter((c) => c.kind === "evse")).toHaveLength(
-        1,
-      );
+      expect(
+        components(site(out, "654321054321,EVCO B")).filter((c) => c.kind === "evse"),
+      ).toHaveLength(1);
       expect(out.observations).toEqual([]);
       expect(drainSkipped("sg-lta-charging")).toEqual({ malformed: 1 });
     });
+
+    test("LTA: a free plug is a flat price of zero, whether or not it writes the 0", () => {
+      for (const price of ["0", ""]) {
+        const doc = live();
+        const location = doc.evLocationsData[0] as {
+          chargingPoints: { plugTypes: { price: string; priceType: string }[] }[];
+        };
+        Object.assign(location.chargingPoints[0]!.plugTypes[0]!, { price, priceType: "free" });
+        const out = read(doc);
+        const free = offer(out, "123456123456,EVCO A", "free");
+        expect(free).toMatchObject({
+          currency: "SGD",
+          elements: [{ components: [{ type: "flat", price: { amount: "0", currency: "SGD" } }] }],
+        });
+        const plug = components(site(out, "123456123456,EVCO A")).find(
+          (c) => c.kind === "connector",
+        );
+        expect(plug!.details["tariffRefs"]).toEqual([free!["id"]]);
+        expect(drainSkipped("sg-lta-charging")).toEqual({});
+      }
+    });
+
+    test("LTA: a free plug with a price has no tariff, and an unknown price type is counted", () => {
+      const doc = live();
+      const [first, second] = doc.evLocationsData as {
+        chargingPoints: { plugTypes: { priceType: string }[] }[];
+      }[];
+      first!.chargingPoints[0]!.plugTypes[0]!.priceType = "free";
+      second!.chargingPoints[0]!.plugTypes[0]!.priceType = "session";
+      expect(read(doc).offers).toEqual([]);
+      expect(drainSkipped("sg-lta-charging")).toEqual({ unknown_value: 1 });
+    });
+
+    /** The first location with a second charger, run by `operator`. */
+    const sharedLocation = (operator: string) => {
+      const [first, second] = live().evLocationsData as { chargingPoints: object[] }[];
+      const other = { ...second!.chargingPoints[0]!, operator };
+      return { location: first!, chargers: [first!.chargingPoints[0]!, other] };
+    };
+
+    test.each(ORDERS)("LTA: two operators at one location have a site each, %s", (_, order) => {
+      const { location, chargers } = sharedLocation("EVCO B");
+      const out = read({
+        ...live(),
+        evLocationsData: [{ ...location, chargingPoints: order(chargers) }],
+      });
+      const of = (id: string) => ({
+        operator: (site(out, id) as { operator?: { name: { text: string }[] } }).operator?.name[0]
+          ?.text,
+        evses: components(site(out, id))
+          .filter((c) => c.kind === "evse")
+          .map((c) => c.key),
+      });
+      expect(out.features).toHaveLength(2);
+      expect(of("123456123456,EVCO A")).toEqual({ operator: "EVCO A", evses: ["R123456A-001"] });
+      expect(of("123456123456,EVCO B")).toEqual({
+        operator: "EVCO B",
+        evses: ["R654321B-001", "R654321B-002"],
+      });
+      // Each status and each price is on its own operator's site.
+      for (const o of out.observations) {
+        const { featureId, componentKey } = o["subject"] as Record<string, string>;
+        const home = out.features.find((f) => f["id"] === featureId)!;
+        expect(components(home).map((c) => c.key)).toContain(componentKey);
+      }
+      for (const o of out.offers) {
+        const home = out.features.find((f) => f["id"] === (o["subject"] as { id: string }).id)!;
+        expect(components(home).flatMap((c) => c.details["tariffRefs"] ?? [])).toContain(o["id"]);
+      }
+      expect(out.observations).toHaveLength(3);
+      expect(out.offers).toHaveLength(2);
+    });
+
+    test("LTA: an operator that comes or goes changes no other operator's site", () => {
+      const { location, chargers } = sharedLocation("EVCO B");
+      const unnamed = { ...chargers[1]!, operator: "", plugTypes: [] };
+      const sites = (list: object[]) => {
+        const out = read({ ...live(), evLocationsData: [{ ...location, chargingPoints: list }] });
+        return Object.fromEntries(out.features.map((f) => [f["id"], components(f)]));
+      };
+      const [a, b, none] = [chargers[0]!, chargers[1]!, unnamed].map((c) => sites([c]));
+      expect(Object.keys({ ...a, ...b, ...none })).toEqual([
+        "oc:feature:sg-lta-charging:123456123456,EVCO A",
+        "oc:feature:sg-lta-charging:123456123456,EVCO B",
+        "oc:feature:sg-lta-charging:123456123456",
+      ]);
+      expect(sites([...chargers, unnamed])).toMatchObject({ ...a, ...b });
+      expect(Object.keys(sites([...chargers, unnamed]))).toHaveLength(3);
+      expect(sites([chargers[0]!, unnamed])).toMatchObject(a!);
+    });
+
+    test.each(ORDERS)(
+      "LTA: a charge point under two operators is on one site, without a status they dispute, %s",
+      (_, order) => {
+        const { location, chargers } = listedTwice("0", "0.7");
+        const rival = { ...chargers[1]!, operator: "EVCO B" };
+        const out = read({
+          ...live(),
+          evLocationsData: [{ ...location, chargingPoints: order([chargers[0]!, rival]) }],
+        });
+        expect(out.observations).toEqual([]);
+        expect(
+          components(site(out, "123456123456,EVCO A")).filter((c) => c.kind === "evse"),
+        ).toHaveLength(1);
+        expect(components(site(out, "123456123456,EVCO B"))).toEqual([]);
+        expect(drainSkipped("sg-lta-charging")).toEqual({ malformed: 1 });
+      },
+    );
 
     test("LTA: the order of a point's plugs changes no connector", () => {
       const [first] = live().evLocationsData as { chargingPoints: Record<string, unknown>[] }[];
@@ -364,7 +482,7 @@ describe("lta", () => {
         const chargingPoints = [{ ...first!.chargingPoints[0]!, plugTypes }];
         const out = read({ ...live(), evLocationsData: [{ ...first!, chargingPoints }] });
         return Object.fromEntries(
-          components(site(out, "123456123456"))
+          components(site(out, "123456123456,EVCO A"))
             .filter((c) => c.kind === "connector")
             .map((c) => [c.key, c.details["maxPowerKw"]]),
         );
