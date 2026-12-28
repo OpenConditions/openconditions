@@ -305,6 +305,72 @@ describe("a pass after one that hit the deadline", () => {
       expect(result.bodyFreshness).toBe("acquired");
     });
   });
+
+  it("keeps no more than the listed generation over repeated failures", async () => {
+    await clock(async () => {
+      const state = createFetchState();
+      const kept = () => [...(state.punProgress ?? [])];
+      for (let day = 1; day <= 5; day++) {
+        const body = Buffer.from(shard.toString().replaceAll("2026-11-06", `2026-11-0${day}`));
+        const md5 = createHash("md5").update(body).digest("hex");
+        // Each generation lists other municipalities, so their URLs would add up.
+        const listed = [1, 2, 3].map((i) => ({
+          key: `pun/0000${day}${i}.json`,
+          size: body.length,
+          md5,
+        }));
+        for (let attempt = 0; attempt < 2; attempt++) {
+          let calls = 0;
+          await expect(
+            fetchEndpoint(
+              feed,
+              "main",
+              async (input) => {
+                calls++;
+                if (path(input) === "manifest.json") return new Response(manifest(listed));
+                return path(input) === listed[2]!.key
+                  ? new Response(null, { status: 404 })
+                  : new Response(body);
+              },
+              { state, env },
+            ),
+          ).rejects.toThrow(/HTTP 404/);
+          expect(calls).toBe(attempt === 0 ? 4 : 2);
+          expect(kept().map(([url]) => url)).toEqual(
+            listed.slice(0, 2).map((f) => PUN_ROOT + f.key),
+          );
+          expect(kept().reduce((sum, [, k]) => sum + k.held.body.data.length, 0)).toBe(
+            2 * body.length,
+          );
+        }
+      }
+      expect(state.conditional.size).toBe(0);
+    });
+  });
+
+  it("requests a shard kept under another digest after the pass started", async () => {
+    await clock(async () => {
+      const state = createFetchState();
+      const stale = Buffer.alloc(shard.length);
+      const result = await fetchEndpoint(
+        feed,
+        "main",
+        async (input) => {
+          if (path(input) === "manifest.json") return new Response(manifest(files));
+          // An overlapping pass of an earlier generation adds its shard late.
+          if (path(input) === files[0]!.key)
+            state.punProgress!.set(PUN_ROOT + files[1]!.key, {
+              md5: "0".repeat(32),
+              held: { body: { data: stale, bytes: stale.length, gzipped: false } },
+            });
+          return new Response(shard);
+        },
+        { state, env },
+      );
+      if (result.status !== "fetched") throw Error(result.status);
+      expect(result.buffers[2]).toEqual(shard);
+    });
+  });
 });
 it("cancels queued work without a provider call and releases the queue after active cancellation", async () => {
   await clock(async () => {

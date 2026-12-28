@@ -299,7 +299,7 @@ async function acquirePunGeneration(
     }
     const kept = progress?.get(url);
     if (body) bodyFreshness = "held";
-    else if (kept) {
+    else if (kept?.md5 === file.md5) {
       body = await heldBuffer(kept.held.body);
       checkPunShard(body, file);
       staged.set(`pun\0${url}`, kept.held);
