@@ -169,6 +169,10 @@ run tries again an hour later, as partitions exist 16 days ahead. At boot the
 partitions are tried a few times before the service gives up. Migrations run
 without a statement or lock timeout.
 
+### Metrics
+
+`OPENCONDITIONS_METRICS_PORT` (default unset, metrics off) serves Prometheus metrics of the feeds this process polls at `GET /metrics`, on a port of its own. That port has no authentication, so keep it off public networks and proxies. See [monitoring](../../docs/monitoring.md) for the metrics, a scrape configuration and alerting rules.
+
 ### Startup catch-up
 
 On boot, each ingest process reads `conditions.source_status` once for the feeds

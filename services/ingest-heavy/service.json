@@ -197,6 +197,13 @@
         "default": "100",
         "x-openmapx-secret": false
       },
+      "OPENCONDITIONS_METRICS_PORT": {
+        "type": "string",
+        "title": "Metrics port",
+        "description": "Port that serves Prometheus metrics of the feeds this process polls at /metrics, unauthenticated: keep it off public networks and proxies. Must differ from the API's port. Empty: metrics are off.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
       "TRUST_PROXY_CIDRS": {
         "type": "string",
         "title": "Trusted proxy ranges",

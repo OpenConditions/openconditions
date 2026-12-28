@@ -16,12 +16,17 @@ import { claimIngestWork } from "./claims.js";
 import { apiSql, claimsSql, DATABASE_URL, maintenanceSql, sql } from "./db.js";
 import { loadIngestCatalog } from "./domains.js";
 import { startFederationReconcile } from "./federation-reconcile.js";
+import { FeedMetrics } from "./feed-metrics.js";
 import { FeedStatusStore } from "./feed-status.js";
 import { startFusedRefresh } from "./fused-refresh.js";
 import { ingestRoleFromEnv, planIngest } from "./ingest-role.js";
 import { startMemTelemetry } from "./mem.js";
+import { createMetricsServer, metricsPortFromEnv, startStatusRefresh } from "./metrics-server.js";
 import { onDemandDeadlineMsFromEnv } from "./on-demand/read-through.js";
-import { closeAbandonedPollAttempts } from "./pipeline/source-status.js";
+import {
+  closeAbandonedPollAttempts,
+  readSourceOperationalStatus,
+} from "./pipeline/source-status.js";
 import { registerPublishRoutes } from "./publish-routes.js";
 import { RateLimiter, registerRateLimit } from "./rate-limit.js";
 import { maintainPartitionsAtBoot, startRecordJobs } from "./record-jobs.js";
@@ -44,6 +49,7 @@ async function boot() {
   const role = ingestRoleFromEnv();
   // A malformed operator token fails boot before anything else runs.
   const operatorToken = role === "primary" ? operatorTokenFromEnv() : undefined;
+  const metricsPort = metricsPortFromEnv(PORT);
   // The OAuth2 grants' tokens are sealed with it: a missing or malformed key
   // fails boot, and so, after the migrations, does one that is not the key
   // the check row, the stored grants and the stored private keys were sealed
@@ -116,12 +122,18 @@ async function boot() {
     });
   }
 
+  const metrics = metricsPort === undefined ? undefined : new FeedMetrics();
   const stopScheduler = startScheduler(sql, maintenanceSql, statusStore, catalog, {
     feeds: plan.feeds,
     primary,
     secretsKey,
     inFlight,
+    ...(metrics ? { metrics } : {}),
   });
+  const metricsApp = metrics && createMetricsServer(metrics);
+  const stopStatusRefresh = metrics
+    ? startStatusRefresh(metrics, () => readSourceOperationalStatus(sql))
+    : () => {};
   const stopRecordJobs = startRecordJobs(sql, maintenanceSql, {
     registry: model,
     instanceId,
@@ -151,9 +163,15 @@ async function boot() {
     background.unshift(fusedRefresh, federationReconcile);
   }
   const close = onceShutdown({
-    stop: [stopScheduler, stopRecordJobs, stopMemTelemetry, () => limiter.destroy()],
+    stop: [
+      stopScheduler,
+      stopRecordJobs,
+      stopMemTelemetry,
+      stopStatusRefresh,
+      () => limiter.destroy(),
+    ],
     background,
-    app,
+    app: { close: () => Promise.all([app.close(), metricsApp?.close()]) },
     // The claims end last, once nothing of this process polls.
     databases: apiSql ? [sql, apiSql, maintenanceSql, claimsSql] : [sql, maintenanceSql, claimsSql],
   });
@@ -162,6 +180,10 @@ async function boot() {
 
   await app.listen({ port: PORT, host: HOST });
   coreLog.info(`[ingest] listening on ${HOST}:${PORT}`);
+  if (metricsApp && metricsPort !== undefined) {
+    await metricsApp.listen({ port: metricsPort, host: HOST });
+    coreLog.info(`[ingest] serving metrics, unauthenticated, on ${HOST}:${metricsPort}`);
+  }
 }
 
 boot().catch((err) => {

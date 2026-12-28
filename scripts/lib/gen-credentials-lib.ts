@@ -276,6 +276,12 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
     description: "Server-sent-event streams the service holds open at once.",
     default: "100",
   },
+  OPENCONDITIONS_METRICS_PORT: {
+    title: "Metrics port",
+    description:
+      "Port that serves Prometheus metrics of the feeds this process polls at /metrics, unauthenticated: keep it off public networks and proxies. Must differ from the API's port. Empty: metrics are off.",
+    default: "",
+  },
   TRUST_PROXY_CIDRS: {
     title: "Trusted proxy ranges",
     description:

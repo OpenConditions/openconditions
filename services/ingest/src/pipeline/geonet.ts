@@ -18,6 +18,7 @@ import { rawTierFor } from "../raw/tiers.js";
 import { payloadBytes } from "./parse-gate.js";
 import type { ParseProcess } from "./parse-process.js";
 import type { WriteModel } from "./publish.js";
+import type { RunResult } from "./run-types.js";
 
 type Rec = Record<string, unknown>;
 const properties = (f: Rec) => f["properties"] as Rec;
@@ -244,7 +245,7 @@ export async function runGeonet(
     raw?: RawArchive;
     parseProcess?: ParseProcess;
   },
-): Promise<{ count: number; durationMs: number; error?: string }> {
+): Promise<RunResult> {
   // Acquisition is also used by the domain-only checker, which has no storage build.
   const { tombstoneRecords, writeSnapshotIn } = await import("@openconditions/storage");
   const { stampAttribution } = await import("./publish.js");
@@ -358,7 +359,7 @@ export async function runGeonet(
           rejected: 0,
         },
       });
-      return result;
+      return { counts: result.counts, active: n };
     });
     return {
       count:
@@ -366,6 +367,7 @@ export async function runGeonet(
         summary.counts.situation.restored +
         summary.counts.situation.updated,
       durationMs: Date.now() - started,
+      outcome: summary.active > 0 ? "changed" : "complete_empty",
     };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);

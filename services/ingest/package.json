@@ -34,6 +34,7 @@
     "@openconditions/storage": "workspace:*",
     "@openconditions/vehicles": "workspace:*",
     "@openconditions/weather": "workspace:*",
+    "@prometheus-io/client": "^0.16.1",
     "croner": "^11.2.0",
     "fastify": "^5.12.10",
     "hyparquet-writer": "0.18.12",
