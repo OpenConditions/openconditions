@@ -123,23 +123,20 @@ beforeEach(() => {
 });
 
 /**
- * The columns data.gouv.fr's consolidation adds after the schema's own: its
- * provenance and the position and commune it checked. The schema's fields
+ * The columns the national access point's consolidation adds after the schema's
+ * own: the position it checked, its provenance and why it kept the row. The schema's fields
  * precede them in the schema's order.
  */
 const CONSOLIDATION_COLUMNS = [
-  "last_modified",
-  "datagouv_dataset_id",
-  "datagouv_resource_id",
-  "datagouv_organization_or_owner",
-  "created_at",
   "consolidated_longitude",
   "consolidated_latitude",
-  "consolidated_code_postal",
-  "consolidated_commune",
   "consolidated_is_lon_lat_correct",
-  "consolidated_is_code_insee_verified",
-  "consolidated_is_code_insee_modified",
+  "datagouv_dataset_id",
+  "datagouv_resource_id",
+  "dataset_title",
+  "datagouv_organization_or_owner",
+  "datagouv_last_modified",
+  "deduplication_status",
 ];
 
 /**
@@ -161,7 +158,7 @@ describe("IRVE fixtures against the IRVE 2.3.1 Table Schemas", () => {
   it("the static capture holds every schema field in order, valid row by row", ({ skip }) => {
     if (unavailable) skip(unavailable);
     const report = validateTable(statique, fixture("irve-static.csv").toString("utf8"));
-    expect(report.rows).toBe(7);
+    expect(report.rows).toBe(9);
     expect(report.extraColumns).toEqual(CONSOLIDATION_COLUMNS);
     expect(report.errors).toEqual([]);
   });

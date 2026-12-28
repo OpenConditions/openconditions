@@ -31,12 +31,23 @@ export interface FetchState {
   sourceConfig: Map<string, string>;
   /** Per feed id, the pacing of a feed that declares `requestLimits.perMinute`. */
   pacers: Map<string, Pacer>;
+  /**
+   * Epoch ms before which a publisher that refused a linked page is not asked
+   * again, by feed id and origin: every role and later poll of the feed
+   * holds off until then.
+   */
+  refusedUntil: Map<string, number>;
   /** One failed reviewed GeoFA generation per source; process-local daily backoff. */
   geofaRetry?: Map<string, { sha256: string; at: number }>;
 }
 
 export function createFetchState(): FetchState {
-  return { conditional: new Map(), sourceConfig: new Map(), pacers: new Map() };
+  return {
+    conditional: new Map(),
+    sourceConfig: new Map(),
+    pacers: new Map(),
+    refusedUntil: new Map(),
+  };
 }
 
 /** A per-item role's latest response for one item, kept between polls. */

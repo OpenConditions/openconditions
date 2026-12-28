@@ -7,7 +7,12 @@ import {
 } from "@openconditions/core/server";
 import { resolveCrowdCredit } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
-import { reconcileFederation, refreshOutdatedFusions, syncSources } from "@openconditions/storage";
+import {
+  reconcileFederation,
+  refreshOutdatedFusions,
+  syncSources,
+  writeBatchSizeFromEnv,
+} from "@openconditions/storage";
 import Fastify from "fastify";
 import { fetch as undiciFetch } from "undici";
 import { recordRouterOptions, registerApiRoutes } from "./api/routes.js";
@@ -64,7 +69,11 @@ async function boot() {
   // first ingest process sealed.
   const instanceId = resolveInstanceId();
   const crowd = resolveCrowdCredit(process.env, instanceId);
-  coreLog.info(`[ingest] instance id ${instanceId}, role ${role}`);
+  // So does a malformed batch size, before a write would throw on it.
+  const writeBatchSize = writeBatchSizeFromEnv();
+  coreLog.info(
+    `[ingest] instance id ${instanceId}, role ${role}, ${writeBatchSize} rows per write batch`,
+  );
   coreLog.info("[ingest] applying database migrations…");
   await runMigrations(DATABASE_URL);
   coreLog.info("[ingest] migrations applied");

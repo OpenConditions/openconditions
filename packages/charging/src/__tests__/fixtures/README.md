@@ -77,18 +77,21 @@ Wartung`, no EVSE ids), 1085129 (`Kostenlos`, a cable plug), 1142486 and
   plugs), 1010374, 1148160 (a free-text EVSE-ID), 1137340 (`AC CEE
 5-polig`), 1125796 (`Eingeschränkt` with weekday and time lists) and
   1033006 (no payment systems).
-- `irve-static.csv` and `irve-dynamic.csv`: captured at 05:40 UTC on 2026-10-06
-  from https://www.data.gouv.fr/api/1/datasets/r/eb76d20a-8501-400e-b336-d85724de5435
-  (157,943,828 bytes by the dataset page, 158,188,323 received) and
+- `irve-static.csv`: captured at 10:00 UTC on 2026-12-28 from
+  https://www.data.gouv.fr/api/1/datasets/r/4ca78c71-4ea4-475d-bd3a-d4aef88f7bf8
+  (the national access point's deduplicated consolidation, 132,939,184 bytes,
+  184,553 rows), Licence Ouverte 2.0. The header and nine whole rows: the two
+  PDCs of the station `FRBFCPVDIUF` (a tariff text); `FR073ERJ5G5279` and
+  `FR073ESWBG5941` (`Mo-Fr 08:00-19:00`); `FR073E0HKH51125`
+  (`Mo-Su 08:00-08:00`); `ATHTBE1012062` and `ATHTBE1012063` (one place, a station id
+  each); `FRGFXED2240A001A01` and `FRGFXED2240A001A02` (`Non concerné` as the
+  station id).
+- `irve-dynamic.csv`: captured at 05:40 UTC on 2026-10-06 from
   https://transport.data.gouv.fr/resources/84098/download, Licence Ouverte 2.0.
-  The header and seven whole rows of the static file: the two PDCs of the
-  station `FRBFCPVDIUF` (one out of service, one occupied, a tariff text);
-  `FR073ERJ5G5279` and `FR073ESWBG5941` (`Mo-Fr 08:00-19:00`);
-  `FR073E0HKH51125` (`Mo-Su 08:00-08:00`); `ATHTBE1012062` and
-  `ATHTBE1012063` (`Non concerné` as the station id). The matching rows of the
-  dynamic file, four of 124,424: both PDCs of `FRBFCPVDIUF` (`+00:00` with
-  microseconds) and the two `ATHTBE` PDCs (`Z`). The file holds 224,488 rows
-  of which 57,155 repeat a PDC id; the parser keeps the first.
+  Four rows of 124,424: both PDCs of `FRBFCPVDIUF` (one out of service, one
+  occupied; `+00:00` with microseconds) and the two `ATHTBE` PDCs (`Z`). The
+  file holds 224,488 rows of which 57,155 repeat a PDC id; the parser keeps the
+  newest.
 - `afdc.json`: captured at 05:44 UTC on 2026-10-06 with the documented demo key
   (`DEMO_KEY`, NREL's public demo key) from
   `https://developer.nlr.gov/api/alt-fuel-stations/v1.json?fuel_type=ELEC&country=all&status=E&access=public&limit=3&api_key=DEMO_KEY`:

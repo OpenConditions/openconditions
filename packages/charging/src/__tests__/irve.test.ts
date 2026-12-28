@@ -30,9 +30,9 @@ function nearbyStations() {
   // The second PDC under a station of its own, 4 m east: one station per charger.
   const second = lines[2]!
     .replace(",FRBFCPVDIUF,", ",FRBFCPVDIUG,")
-    .replace('"[4.335454, 47.490227]"', '"[4.335507, 47.490227]"');
+    .replace('"[4.33545, 47.49023]"', '"[4.3355, 47.49023]"');
   expect(second).toContain(",FRBFCPVDIUG,");
-  expect(second).toContain('"[4.335507, 47.490227]"');
+  expect(second).toContain('"[4.3355, 47.49023]"');
   expect(second).toContain(",FRBFCEVDIUF2,");
   lines[2] = second;
   return Buffer.from(lines.join("\n"));
@@ -58,7 +58,7 @@ describe("irve", () => {
     expect(station).toMatchObject({
       name: [{ lang: "fr", text: "SICECO - SEMUR-EN-AUXOIS - Park. Rue Jean Jacques Collenot" }],
       operator: { name: [{ lang: "fr", text: "Citeos Mobilité Electrique Paris - Cogelum IDF" }] },
-      location: { geometry: { type: "Point", coordinates: [4.335454, 47.490227] } },
+      location: { geometry: { type: "Point", coordinates: [4.33545, 47.49023] } },
       openingHours: { osm: "24/7" },
       access: { audience: "public" },
     });
@@ -106,9 +106,14 @@ describe("irve", () => {
 
   test("IRVE: stations without an id are grouped by position; the other statuses map as written", () => {
     const out = both();
-    const grouped = out.features.find((f) => components(f).some((c) => c.key === "ATHTBE1012062"));
-    expect(grouped?.["id"]).toBe("oc:feature:fr-irve-charging:49.87625,2.36735");
-    expect(evsesOf(grouped).map((e) => e.key)).toEqual(["ATHTBE1012062", "ATHTBE1012063"]);
+    const grouped = out.features.find((f) =>
+      components(f).some((c) => c.key === "FRGFXED2240A001A01"),
+    );
+    expect(grouped?.["id"]).toBe("oc:feature:fr-irve-charging:44.72637,4.59740");
+    expect(evsesOf(grouped).map((e) => e.key)).toEqual([
+      "FRGFXED2240A001A01",
+      "FRGFXED2240A001A02",
+    ]);
     expect(readings(out).filter((r) => r.key.startsWith("ATHTBE"))).toEqual([
       { key: "ATHTBE1012062", value: "out_of_order", at: "2026-10-05T13:09:46Z" },
       { key: "ATHTBE1012063", value: "available", at: "2026-10-05T13:09:46Z" },
@@ -251,6 +256,48 @@ describe("irve", () => {
     expect(site(out, "FRBFCPVDIUF")?.["details"]).toMatchObject({ parkingType: "on_street" });
   });
 
+  test("IRVE: the postcode and commune are read from the end of the address", () => {
+    const [header, , , acelec] = fixture("irve-static.csv").toString("utf8").split("\n");
+    const addressOf = (written: string, insee = "") => {
+      const row = acelec!.replace(
+        '"3 avenue irene joliot curie, 77700 Bailly-romainvilliers",77018,',
+        `"${written}",${insee},`,
+      );
+      expect(row).toContain(`"${written}",${insee},`);
+      const out = parse({ main: [Buffer.from([header, row].join("\n"))] });
+      const location = site(out, "FR073P777022")?.["location"] as { address: object };
+      return location.address;
+    };
+    const read = (text: string, parts: object) => ({ text, country: "FR", ...parts });
+
+    const schema = "3 avenue irene joliot curie, 77700 Bailly-romainvilliers";
+    expect(addressOf(schema, "77018")).toEqual(
+      read(schema, { postalCode: "77700", city: "Bailly-romainvilliers" }),
+    );
+    const france = "287 Avenue Bel Air 06270 Villeneuve-Loubet, France";
+    expect(addressOf(france)).toEqual(
+      read(france, { postalCode: "06270", city: "Villeneuve-Loubet" }),
+    );
+    const swapped = "276 Rue Centrale, Mesquer 44420 France";
+    expect(addressOf(swapped)).toEqual(read(swapped, { postalCode: "44420", city: "Mesquer" }));
+    const corsica = "1 Cours Napoléon 20000 Ajaccio";
+    expect(addressOf(corsica, "2A004")).toEqual(
+      read(corsica, { postalCode: "20000", city: "Ajaccio" }),
+    );
+    // The INSEE code in the postcode's place is no postcode.
+    const code = "16 Rue Jean Jacques Collenot 21603 SEMUR-EN-AUXOIS";
+    expect(addressOf(code, "21603")).toEqual(read(code, { city: "SEMUR-EN-AUXOIS" }));
+    // Another département than the row's commune, no commune, a house number, no code.
+    for (const [text, insee] of [
+      ["28 Rue des Mourettes, 26000 Valence", "83119"],
+      ["12 Rue Denis Papin 37300", ""],
+      ["10350 Route de Lyon", ""],
+      ["250, Rte de Rives", ""],
+    ] as const) {
+      expect(addressOf(text, insee)).toEqual(read(text, {}));
+    }
+  });
+
   test("IRVE: the captured files leave nothing unread", () => {
     both();
     expect(drainSkipped(FEED_ID)).toEqual({});
@@ -277,12 +324,12 @@ describe("irve", () => {
       header,
       semur1,
       // No position: neither coordonneesXY nor the consolidated columns.
-      semur2.replace('"[4.335454, 47.490227]"', "").replace(",4.335454,47.490227,", ",,,"),
+      semur2.replace('"[4.33545, 47.49023]"', "").replace(",4.33545,47.49023,", ",,,"),
       // The first Semur point again, under another station: a conflict.
       semur1.replace(",FRBFCPVDIUF,", ",FRBFCPVDIUG,"),
       // A plug flag that is no Table Schema boolean, and a location the schema does not list.
       acelec1
-        .replace(",22,false,true,", ",22,false,oui,")
+        .replace(",22.0,false,true,", ",22.0,false,oui,")
         .replace(",Parking privé à usage public,", ",Parking souterrain,"),
     ];
     const status = [

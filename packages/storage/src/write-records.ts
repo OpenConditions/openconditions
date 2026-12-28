@@ -8,7 +8,7 @@ import {
   type ValidationIssue,
 } from "@openconditions/model";
 import type postgres from "postgres";
-import { type ColumnSpec, insertRows, type Sql, upsertClause } from "./bulk.js";
+import { type ColumnSpec, insertRows, type Sql, upsertClause, writeBatches } from "./bulk.js";
 import { updateCanonicalView } from "./canonical-view.js";
 import { capRows, maxObservationsPerPollFromEnv } from "./caps.js";
 import type { LatestCacheWrite } from "./latest-cache.js";
@@ -391,13 +391,13 @@ export function unchangedOwn(
  * the next poll, over and over.
  */
 export async function refreshExpiries(tx: Sql, cls: RevisionedClass, drafts: readonly Rec[]) {
-  if (drafts.length === 0) return;
-  const rows = drafts.map((d) => ({
-    id: d["id"],
-    expires_at: (d["freshness"] as Rec | undefined)?.["expiresAt"] ?? null,
-  }));
-  await tx.unsafe(
-    `UPDATE conditions.${cls} r
+  for (const batch of writeBatches(drafts)) {
+    const rows = batch.map((d) => ({
+      id: d["id"],
+      expires_at: (d["freshness"] as Rec | undefined)?.["expiresAt"] ?? null,
+    }));
+    await tx.unsafe(
+      `UPDATE conditions.${cls} r
         SET expires_at = n.expires_at,
             record = CASE WHEN n.expires_at IS NULL
               THEN r.record #- '{freshness,expiresAt}'
@@ -405,8 +405,9 @@ export async function refreshExpiries(tx: Sql, cls: RevisionedClass, drafts: rea
        FROM (SELECT id, expires_at::timestamptz AS expires_at, expires_at AS expires_text
                FROM jsonb_to_recordset($1::text::jsonb) AS x(id text, expires_at text)) n
       WHERE r.id = n.id`,
-    [JSON.stringify(rows)],
-  );
+      [JSON.stringify(rows)],
+    );
+  }
 }
 
 // Cap the list even for partial polls. Sending and planning 1,000 IDs cost
@@ -603,13 +604,10 @@ export async function storeRecords(
   );
 }
 
-const COMPONENT_BATCH = 1000;
-
 /** Synchronises keyed components without writing rows whose full content hash is unchanged. */
 async function syncFeatureComponents(tx: Sql, records: readonly Rec[]): Promise<void> {
   const keyOf = (featureId: unknown, key: unknown) => JSON.stringify([featureId, key]);
-  for (let offset = 0; offset < records.length; offset += COMPONENT_BATCH) {
-    const batch = records.slice(offset, offset + COMPONENT_BATCH);
+  for (const batch of writeBatches(records)) {
     const ids = batch.map((record) => record["id"] as string);
     const desired = batch.flatMap(componentRows);
     const held = await tx<{ feature_id: string; key: string; content_hash: string }[]>`
@@ -619,10 +617,10 @@ async function syncFeatureComponents(tx: Sql, records: readonly Rec[]): Promise<
     const missing = held
       .filter((row) => !desiredKeys.has(keyOf(row.feature_id, row.key)))
       .map(({ feature_id, key }) => ({ feature_id, key }));
-    for (let start = 0; start < missing.length; start += COMPONENT_BATCH) {
+    for (const gone of writeBatches(missing)) {
       await tx`
         DELETE FROM conditions.feature_component c
-         USING jsonb_to_recordset(${tx.json(missing.slice(start, start + COMPONENT_BATCH))})
+         USING jsonb_to_recordset(${tx.json(gone)})
                AS gone(feature_id text, key text)
          WHERE c.feature_id = gone.feature_id AND c.key = gone.key`;
     }

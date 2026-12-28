@@ -121,6 +121,13 @@
         "default": "",
         "x-openmapx-secret": false
       },
+      "OPENCONDITIONS_DB_WRITE_BATCH_SIZE": {
+        "type": "string",
+        "title": "Database write batch",
+        "description": "Rows one bulk statement storing records sends at most, from 1 to 1000. A smaller batch lowers the memory PostgreSQL needs for one statement. Any other value stops the start. Empty: 1000.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
       "OPENCONDITIONS_ISSUER_NAME": {
         "type": "string",
         "title": "Issuer name",

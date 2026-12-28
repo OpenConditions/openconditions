@@ -2,6 +2,9 @@ name: CI
 
 on:
   pull_request:
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
   push:
     branches: [main]
   schedule:
@@ -18,6 +21,8 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.expected_main_s
 
 env:
   EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha || '' }}
+  CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+  CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -39,7 +44,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-      - name: Reject stale main recovery before dependency execution
+      - name: Verify the queue candidate or main recovery before installing dependencies
         run: node scripts/check-ci-results.ts source
 
   ci:
@@ -68,12 +73,9 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Check package notes and version changes on exact PR source
-        if: github.event_name == 'pull_request'
-        env:
-          RELEASE_BASE: ${{ github.event.pull_request.base.sha }}
-          RELEASE_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: pnpm check:release-information --base "$RELEASE_BASE" --head "$RELEASE_HEAD"
+      - name: Check package notes and version changes for the PR or merge group
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        run: pnpm check:release-information --base "$CI_BASE_SHA" --head "$CI_HEAD_SHA"
 
       - name: Restore Turbo cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

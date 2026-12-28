@@ -1,6 +1,6 @@
 import type { ObservationRevision } from "@openconditions/ingest-framework";
 import { contentHash, jcs } from "@openconditions/model";
-import { BATCH, insertRows, type Sql, updateRows, upsertClause } from "./bulk.js";
+import { insertRows, type Sql, updateRows, upsertClause, writeBatches } from "./bulk.js";
 import type { SnapshotDrafts, WriteContext } from "./write-records.js";
 
 type Rec = Record<string, unknown>;
@@ -130,8 +130,7 @@ export async function applyObservationRevisions(
   }
 
   const revisions = ctx.observationRevisions ?? [];
-  for (let i = 0; i < revisions.length; i += BATCH) {
-    const batch = revisions.slice(i, i + BATCH);
+  for (const batch of writeBatches(revisions)) {
     const priors = await loadDistinctRevisions(tx, source, batch);
     const accepted: ObservationRevision[] = [];
     for (const revision of batch) {

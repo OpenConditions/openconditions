@@ -134,6 +134,12 @@ OPENCONDITIONS_MAX_FEED_BYTES=268435456
 OPENCONDITIONS_FETCH_TIMEOUT_MS=60000
 OPENCONDITIONS_MAX_REDIRECTS=5
 
+# Rows one bulk statement storing records, canonical features or readings sends
+# to PostgreSQL at most (optional; 1 to 1000, default 1000). Lower it when the
+# database runs short of memory on a feed of large records; its writes can take
+# longer. See docs/storage.md, "Write batches".
+OPENCONDITIONS_DB_WRITE_BATCH_SIZE=
+
 # Static archive (nightly GeoParquet published-view snapshot). The build writes a
 # dated \`archive-<class>-YYYY-MM-DD.parquet\` per record class of the
 # redistributable published view and points \`archive-<class>.parquet\` at it (see

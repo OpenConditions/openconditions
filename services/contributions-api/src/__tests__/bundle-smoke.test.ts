@@ -41,4 +41,22 @@ describe("contributions-api ESM bundle smoke", () => {
     expect(result.stderr).not.toContain("ERR_MODULE_NOT_FOUND");
     expect(result.stderr).not.toContain("SyntaxError");
   });
+
+  it.each(["0", "1001", "lots"])(
+    "refuses to start with a write batch size of %s, before it reads the database",
+    (size) => {
+      const result = spawnSync(process.execPath, [resolve(serviceDir, "dist/main.js")], {
+        cwd: serviceDir,
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH ?? "",
+          DATABASE_URL: "postgres://nobody@127.0.0.1:1/none",
+          OPENCONDITIONS_DB_WRITE_BATCH_SIZE: size,
+        },
+      });
+      expect(result.status, result.stderr || result.stdout).toBe(1);
+      expect(result.stderr).toContain(`OPENCONDITIONS_DB_WRITE_BATCH_SIZE: "${size}"`);
+      expect(result.stderr).not.toContain("ECONNREFUSED");
+    },
+  );
 });

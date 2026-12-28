@@ -1,13 +1,17 @@
 name: Task
-description: Propose a bounded piece of repository work.
+description: Propose maintenance, an investigation or other technical work.
 type: Task
 labels: [needs-triage]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for maintenance or an investigation. Link any [related issues](https://github.com/OpenConditions/openconditions/issues?q=is%3Aissue) and describe what you know. Maintainers can refine the scope, acceptance criteria and estimates during triage. Leave out credentials and personal data.
   - type: textarea
     id: outcome
     attributes:
-      label: Desired outcome
-      description: Describe the work and how completion could be checked.
+      label: What needs to be done, and why?
+      description: Describe the work and how to check the result. For an investigation, list the questions to answer.
     validations:
       required: true
   - type: textarea
@@ -19,4 +23,4 @@ body:
     id: context
     attributes:
       label: Context and attempts
-      description: Link related work and record relevant evidence or what you have already tried. Omit credentials and personal data.
+      description: Link related work and record relevant evidence or what you have already tried.

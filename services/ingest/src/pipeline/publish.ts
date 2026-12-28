@@ -30,6 +30,12 @@ import {
 } from "@openconditions/storage";
 import type postgres from "postgres";
 import { checkDwdRetained } from "./dwd-retained.js";
+import {
+  describeConflict,
+  describeConflicts,
+  type OwnershipConflict,
+  setAsideOwnershipConflicts,
+} from "./geofa-ownership.js";
 import { checkNswRfsOrdering } from "./nsw-rfs-ordering.js";
 import { checkSmnWindow, type SmnWindow, storeSmnMessages } from "./smn-messages.js";
 import { type SourcePollOutcome, upsertSourceStatus } from "./source-status.js";
@@ -590,29 +596,20 @@ export async function publishFeatures(
     if (input.dwdStationPayloads) {
       await checkDwdRetained(tx, src.id, input.dwdStationPayloads, output, input.now);
     }
+    let features = output.features;
+    let conflicts: OwnershipConflict[] = [];
     if (src.id === "dk-geofa-charging" && input.featuresComplete === false) {
-      // Serialize with every publication for this source. Raw identity claims also
-      // count when the parser withheld components because counts were unresolved.
-      const incoming = new Set(output.features.map((f) => String(f["id"])));
-      const claims = (record: Record<string, unknown>): string[] => {
-        const extras = record["extras"] as Record<string, unknown> | undefined;
-        return Array.from({ length: 6 }, (_, i) => extras?.[`internationalt_id${i || ""}`])
-          .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
-          .map((v) => v.trim().replaceAll("*", "").toUpperCase());
-      };
+      // Read under the source's lock, so racing publications see each other's owners.
       const retained = await tx<{ record: Record<string, unknown> }[]>`
         SELECT record FROM conditions.feature WHERE source_id=${src.id}
           AND tombstoned_at IS NULL
           AND (record->'freshness'->>'expiresAt')::timestamptz > ${input.now}::timestamptz`;
-      const owners = new Set(
-        retained
-          .filter(({ record }) => !incoming.has(String(record["id"])))
-          .flatMap(({ record }) => claims(record)),
-      );
-      if (output.features.some((f) => claims(f).some((id) => owners.has(id))))
-        throw new Error(
-          "GeoFA: retained EVSE ownership conflict; preserving last-good publication",
-        );
+      ({ accepted: features, conflicts } = setAsideOwnershipConflicts(
+        output.features,
+        retained.map(({ record }) => record),
+      ));
+      if (conflicts.length > 0 && features.length === 0)
+        throw new Error(`${describeConflicts(conflicts)}; preserving last-good publication`);
     }
     if (output.publication?.sourcePublishedAt !== undefined) {
       const [previous] = await tx<
@@ -647,7 +644,7 @@ export async function publishFeatures(
     const summary = await writeSnapshotIn(
       tx,
       src.id,
-      { features: output.features, observations: output.observations, offers: output.offers },
+      { features, observations: output.observations, offers: output.offers },
       {
         ...writeContext(input),
         atomicCandidate: input.atomicCandidate === true,
@@ -671,6 +668,14 @@ export async function publishFeatures(
     );
     if (src.id === "dk-geofa-charging" && summary.rejected.length > 0)
       throw new Error("GeoFA: rejected publication; preserving last-good");
+    for (const conflict of conflicts)
+      summary.rejected.push({
+        class: "feature",
+        id: conflict.id,
+        issues: [
+          { path: ["extras"], code: "ownership_conflict", message: describeConflict(conflict) },
+        ],
+      });
     if (input.atomicCoherence) {
       if (summary.rejected.length > 0 || summary.observations.withheld !== undefined)
         throw new Error(
@@ -693,7 +698,14 @@ export async function publishFeatures(
       rejected: input.rejected + summary.rejected.length,
     };
     const outcome = output.features.length === 0 ? "complete_empty" : "changed";
-    await recordPublication(tx, src, input, counts, outcome, input.warning);
+    await recordPublication(
+      tx,
+      src,
+      input,
+      counts,
+      outcome,
+      conflicts.length > 0 ? describeConflicts(conflicts) : input.warning,
+    );
     if (output.publication?.sourcePublishedAt !== undefined) {
       await tx`UPDATE conditions.source_status
         SET source_published_at = ${output.publication.sourcePublishedAt}::timestamptz
