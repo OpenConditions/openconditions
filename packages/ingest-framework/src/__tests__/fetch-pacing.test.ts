@@ -220,6 +220,22 @@ describe("fetchEndpoint link pagination refused by the publisher", () => {
     expect(calls.filter((c) => c.page === 1)).toHaveLength(asked);
   });
 
+  it("shares one waiting budget of ten minutes between the pages", async () => {
+    // Every page is refused once for 4 min and would answer the second time.
+    const asked = new Set<string>();
+    const answers = refusingApi([]);
+    const fn = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (asked.has(url)) return answers.fn(input);
+      asked.add(url);
+      return refused(429, "240")();
+    }) as unknown as typeof fetch;
+    const begun = Date.now();
+    expect(String(await settle(fn))).toContain("HTTP 429");
+    expect(answers.calls.map((c) => c.page)).toEqual([0, 1]);
+    expect(Date.now() - begun).toBe(480_000);
+  });
+
   it("stops waiting when the poll is cancelled", async () => {
     const { fn, calls } = refusingApi([refused(429)]);
     const controller = new AbortController();

@@ -21,6 +21,8 @@ const MINUTE_MS = 60_000;
 const REFUSED_WAITS_MS = [30_000, 60_000, 120_000, 240_000];
 /** A publisher asking for a longer wait than this ends the fetch instead. */
 const MAX_REFUSED_WAIT_MS = 300_000;
+/** The longest one page sequence waits on refusals, over all its pages. */
+const REFUSED_WAIT_BUDGET_MS = 600_000;
 
 /** Ceiling on a single feed's decompressed bytes; matches the guard's byte cap. */
 export const MAX_DECOMPRESSED_BYTES = maxFeedBytes();
@@ -138,9 +140,12 @@ function retryAfterMs(res: Response): number | undefined {
  * `Retry-After`) is asked again after a delay: failing on it would drop every
  * page already read and start over at the first, spending the publisher's
  * budget without ever reaching the last. The last refusal is returned as is,
- * and so is one asking for a longer wait than a poll should hold.
+ * and so is one asking for a longer wait than a poll should hold. One wrapped
+ * fetch serves one page sequence, whose pages share a waiting budget: a
+ * publisher refusing page after page cannot hold the poll for hours.
  */
 export function patientFetch(fetchFn: FetchFn, outerSignal?: AbortSignal): FetchFn {
+  let budget = REFUSED_WAIT_BUDGET_MS;
   return (async (...args: Parameters<FetchFn>) => {
     const signal = outerSignal ?? args[1]?.signal;
     for (const fallback of REFUSED_WAITS_MS) {
@@ -149,7 +154,8 @@ export function patientFetch(fetchFn: FetchFn, outerSignal?: AbortSignal): Fetch
       if (res.status !== 429 && !(res.status === 503 && asked !== undefined)) return res;
       // "Retry-After: 0" still waits: the publisher has just refused.
       const delay = asked === undefined ? fallback : Math.max(1000, asked);
-      if (delay > MAX_REFUSED_WAIT_MS) return res;
+      if (delay > Math.min(MAX_REFUSED_WAIT_MS, budget)) return res;
+      budget -= delay;
       void res.body?.cancel().catch(() => {});
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {

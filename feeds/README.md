@@ -451,7 +451,8 @@ must reach the total the last page reports in `X-Total-Count`, or with
 `totalPath` at that path in its body, or the poll fails; a server that caps the
 page size is followed to the end; a page refused with a 429, or a 503 naming a
 `Retry-After`, is asked again after that wait or a growing one, at most four
-times, so the pages before it are not lost),
+times and for ten minutes in all per page sequence, so the pages before it are
+not lost),
 `follow`, `each`, `unzip`, `impersonate`, `expand` (see credentials) and `fanout`, for an
 endpoint of several URLs (`urls` or `expand`): `"all"`, the default, needs every
 URL to answer, so one failure fails the poll; with `"tolerant"` a failing URL
