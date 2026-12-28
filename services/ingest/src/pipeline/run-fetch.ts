@@ -205,8 +205,12 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     }
   };
 
-  /** Archives responses as this poll's, until the scheduler shuts down. */
-  const archiveHeldOver = async (responses: readonly ReceivedResponse[]) => {
+  /** Records responses as this poll's, and archives them until the scheduler shuts down. */
+  const recordHeldOver = async (responses: readonly ReceivedResponse[]) => {
+    statusState.payloadHashes = [
+      ...(statusState.payloadHashes ?? []),
+      ...responses.map(({ payload }) => payload.sha256),
+    ];
     if (!feedCapture) return;
     for (const { payload, body } of responses) {
       if (deps.signal?.aborted) return;
@@ -256,7 +260,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
             state: deps.fetchState,
             resolvers: domainOf(src).resolvers,
             ...(deps.signal ? { signal: deps.signal } : {}),
-            onHeldOver: archiveHeldOver,
+            onHeldOver: recordHeldOver,
             env,
             ...(deps.grants ? { grants: deps.grants } : {}),
             at: polledAt,

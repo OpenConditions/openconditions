@@ -235,6 +235,7 @@ describe("PUN shards reused after a failed poll", () => {
     fetchState: ReturnType<typeof createFetchState>,
     listed: Buffer,
     served?: Buffer,
+    archive: RawArchive | null = raw,
   ) {
     const asked: string[] = [];
     const files = [first, listed].map((body, i) => ({
@@ -258,9 +259,18 @@ describe("PUN shards reused after a failed poll", () => {
       }) as typeof fetch,
       now: () => new Date().toISOString(),
       lookup: fakeLookup,
-      raw,
+      ...(archive ? { raw: archive } : {}),
     });
     return { result, asked };
+  }
+
+  const sha256 = (body: Buffer) => createHash("sha256").update(body).digest("hex");
+
+  /** How many times each poll's history lists a response, oldest poll first. */
+  async function listings(body: Buffer) {
+    const polls = await sql<{ payload_hashes: string[] | null }[]>`
+      SELECT payload_hashes FROM conditions.source_poll_attempt ORDER BY id`;
+    return polls.map((p) => (p.payload_hashes ?? []).filter((h) => h === sha256(body)).length);
   }
 
   const archived = (body: Buffer) => sql<
@@ -268,7 +278,7 @@ describe("PUN shards reused after a failed poll", () => {
   >`
     SELECT fetch_id, seen_count, first_fetched_at AS first, last_seen_at AS last
       FROM conditions.raw_payload
-     WHERE hash = ${createHash("sha256").update(body).digest("hex")}`;
+     WHERE hash = ${sha256(body)}`;
 
   it.each([
     ["an interrupted download", second, undefined],
@@ -293,18 +303,26 @@ describe("PUN shards reused after a failed poll", () => {
          WHERE source_id = ${pun.id} AND tombstoned_at IS NULL`;
       expect(live?.n).toBe(18);
 
-      const attempts = await sql<{ id: string; at: Date; payload_hashes: string[] | null }[]>`
-      SELECT id, attempted_at AS at, payload_hashes FROM conditions.source_poll_attempt ORDER BY id`;
+      const attempts = await sql<{ id: string; at: Date }[]>`
+        SELECT id, attempted_at AS at FROM conditions.source_poll_attempt ORDER BY id`;
       expect(attempts).toHaveLength(2);
       expect(before).toEqual([
         { fetch_id: attempts[0]!.id, seen_count: 1, first: attempts[0]!.at, last: attempts[0]!.at },
       ]);
       expect(await archived(first)).toEqual(before);
-      expect(attempts[1]!.payload_hashes).not.toContain(
-        createHash("sha256").update(first).digest("hex"),
-      );
+      expect(await listings(first)).toEqual([1, 0]);
       expect(await archived(second)).toMatchObject([{ fetch_id: attempts[1]!.id, seen_count: 1 }]);
     },
     60_000,
   );
+
+  it("lists the reused shard under the poll that received it with raw capture off", async () => {
+    const state = createFetchState();
+    expect((await pollPun(state, second, undefined, null)).result.outcome).not.toBe("changed");
+    const retry = await pollPun(state, second, second, null);
+    expect(retry.asked).toEqual(["manifest.json", "092091.json", "manifest.json"]);
+    expect(await listings(first)).toEqual([1, 0]);
+    expect(await listings(second)).toEqual([0, 1]);
+    expect(await payloads()).toEqual([]);
+  }, 60_000);
 });

@@ -139,7 +139,7 @@ export interface FetchOptions {
   /**
    * Awaited before a PUN acquisition fails, with the responses it received and
    * keeps for a later poll. That poll reports none of them as its own, so this
-   * is where the poll that received them archives them.
+   * is where the poll that received them records and archives them.
    */
   onHeldOver?: (responses: readonly ReceivedResponse[]) => Promise<void>;
   /** The resolvers a catalogue parent may name: its domain's. */
