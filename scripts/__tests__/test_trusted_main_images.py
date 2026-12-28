@@ -583,6 +583,7 @@ class CandidateTests(unittest.TestCase):
     def test_wrong_authority(self):
         for key, value in [
             ("event", "pull_request"),
+            ("event", "merge_group"),
             ("event", "schedule"),
             ("head_branch", "feature"),
             ("head_sha", "b" * 40),
@@ -626,6 +627,7 @@ class CandidateTests(unittest.TestCase):
     def test_forged_environment_rejected_before_api(self):
         for key, value in [
             ("GITHUB_EVENT_NAME", "pull_request"),
+            ("GITHUB_EVENT_NAME", "merge_group"),
             ("GITHUB_REF", "refs/pull/1/merge"),
             ("GITHUB_REPOSITORY", "fork/openconditions"),
             ("GITHUB_REPOSITORY_ID", "999"),
@@ -901,6 +903,7 @@ class CandidateTests(unittest.TestCase):
             ("conclusion", "failure"),
             ("run_attempt", 3),
             ("event", "pull_request"),
+            ("event", "merge_group"),
         ]:
             with self.subTest(key=key):
                 original = self.workflow_run[key]
