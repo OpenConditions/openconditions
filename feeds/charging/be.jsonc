@@ -8,10 +8,12 @@
       "name": "Departement MOW public charge points (Flanders)",
       "tier": "authoritative",
       "format": "geojson",
-      // One row per charge point, about 87 000 in all; the server honours
+      // One row per charge point, about 94 000 in all; the server honours
       // large pages. Without `srsName` the coordinates come in Lambert 2008.
-      // A row's id is `<location>__<charge point>`; the rows of one location
-      // form one site.
+      // A row's id is the charge point's EVSE id, missing on a few, and names
+      // no location (until December 2026 it was `<location>__<charge point>`):
+      // one operator's rows at one position form one site. The few rows
+      // without an operator are left out.
       "endpoints": {
         "main": {
           "url": "https://geoserver.gis.cloud.mow.vlaanderen.be/geoserver/beleid/wfs?service=WFS&version=2.0.0&request=GetFeature&typeName=laadpunten_public&outputFormat=application/json&srsName=EPSG:4326&count=20000",
@@ -26,7 +28,7 @@
       "privacyUrl": "https://www.vlaanderen.be/departement-mobiliteit-en-openbare-werken/privacyverklaring",
       "layout": {},
       "charging": {
-        "id": { "field": "uniek_identificatienummer", "pattern": "^(.+?)__" },
+        "id": ["latitude", "longitude", "uitbater"],
         "lang": "nl",
         "operator": "uitbater",
         "address": {
@@ -48,11 +50,12 @@
           },
         },
         "twentyFourSeven": { "field": "toegankelijkheid", "values": ["publiek"] },
-        "evse": { "key": "evse" },
+        "evse": { "key": "uniek_identificatienummer", "evseId": "uniek_identificatienummer" },
         // `connector` and `stroomtype` hold OCPI's ConnectorType and PowerType.
         "connectors": {
           "row": {
-            "standard": { "field": "connector" },
+            // A few rows name a second plug after a semicolon, left unread.
+            "standard": { "field": { "field": "connector", "pattern": "^([^;]+)" } },
             "powerType": {
               "field": "stroomtype",
               "map": { "ac_1_phase": "AC_1_PHASE", "ac_3_phase": "AC_3_PHASE", "dc": "DC" },
