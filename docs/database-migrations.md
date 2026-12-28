@@ -12,7 +12,7 @@ The contributions and federation services apply no migrations. At start they cal
 
 ## Upgrading observation keys and public fusion
 
-Stop the old writers before starting the upgraded ingest service. Back up the database and keep the old service versions available until you have checked the migration. Start the new primary first, then the other ingest processes, contributions and federation. Coordinate with peers that validate observation IDs for features containing `#`. Older readers can reject those new IDs.
+Stop the old writers before starting the upgraded ingest service. [Back up the database](backup-restore-upgrade.md#backing-up) and keep the old service versions available until you have checked the migration. Start the new primary first, then the other ingest processes, contributions and federation. Coordinate with peers that validate observation IDs for features containing `#`. Older readers can reject those new IDs.
 
 For example, the old key for feature `A#B` also identified component `B` of feature `A`. The migration uses the stored feature and component fields to distinguish them. Existing series keep their numeric IDs. The migration cannot separate readings that have already been combined in one history. Check those series against the original provider records before relying on them. A public fused reading stays hidden until a refresh identifies the source of its location and that source is eligible for publication.
 
