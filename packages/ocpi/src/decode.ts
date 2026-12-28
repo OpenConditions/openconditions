@@ -76,25 +76,172 @@ function drop<T extends object>(value: T): T {
   return value;
 }
 
-/** Decodes a list body: a bare array, an OCPI `{data: [...]}` envelope or an OCPDB `{items: [...]}` page. */
-export function decodeOcpiList<T>(payload: Buffer): T[] {
-  let body: unknown;
+const QUOTE = 0x22;
+const BACKSLASH = 0x5c;
+const COMMA = 0x2c;
+const COLON = 0x3a;
+const OPEN_LIST = 0x5b;
+const CLOSE_LIST = 0x5d;
+const OPEN_OBJECT = 0x7b;
+const CLOSE_OBJECT = 0x7d;
+
+const isSpace = (byte: number | undefined) =>
+  byte === 0x20 || byte === 0x0a || byte === 0x0d || byte === 0x09;
+
+const notJson = (detail: string) => new OcpiDecodeError(`not JSON: ${detail}`);
+
+function skipSpace(bytes: Buffer, from: number): number {
+  let at = from;
+  while (isSpace(bytes[at])) at++;
+  return at;
+}
+
+/** The end of the string that opens at `from`, its closing quote included. */
+function stringEnd(bytes: Buffer, from: number): number {
+  for (let at = from + 1; at < bytes.length; at++) {
+    const byte = bytes[at];
+    if (byte === BACKSLASH) at++;
+    else if (byte === QUOTE) return at + 1;
+  }
+  throw notJson("unterminated string");
+}
+
+/**
+ * The end of the value that starts at `from`. It only balances brackets
+ * outside strings: `JSON.parse` of the span then says whether it is JSON.
+ */
+function valueEnd(bytes: Buffer, from: number): number {
+  let depth = 0;
+  for (let at = from; at < bytes.length; at++) {
+    const byte = bytes[at];
+    if (byte === QUOTE) {
+      at = stringEnd(bytes, at) - 1;
+      if (depth === 0) return at + 1;
+    } else if (byte === OPEN_LIST || byte === OPEN_OBJECT) {
+      depth++;
+    } else if (byte === CLOSE_LIST || byte === CLOSE_OBJECT) {
+      if (depth === 0) return at;
+      if (--depth === 0) return at + 1;
+    } else if (depth === 0 && (byte === COMMA || isSpace(byte))) {
+      return at;
+    }
+  }
+  if (depth > 0) throw notJson("unterminated list or object");
+  return bytes.length;
+}
+
+function parseSpan(bytes: Buffer, start: number, end: number): unknown {
   try {
-    body = JSON.parse(payload.toString("utf8"));
+    return JSON.parse(bytes.toString("utf8", start, end));
   } catch (error) {
-    throw new OcpiDecodeError(`not JSON: ${(error as Error).message}`);
+    throw notJson((error as Error).message);
   }
-  if (Array.isArray(body)) return body as T[];
-  if (!isRecord(body)) throw new OcpiDecodeError("the body is neither a list nor an envelope");
-  const status = body.status_code;
+}
+
+/**
+ * Where the next entry of the list or object at `at` starts, or -1 past its
+ * end; `first` before its first entry, which no comma precedes.
+ */
+function nextEntry(bytes: Buffer, from: number, close: number, first: boolean): number {
+  const at = skipSpace(bytes, from);
+  if (bytes[at] === close) return -1;
+  if (first) return at;
+  if (bytes[at] !== COMMA) throw notJson(`expected a comma at byte ${at}`);
+  return skipSpace(bytes, at + 1);
+}
+
+function expectEnd(bytes: Buffer, from: number): void {
+  const at = skipSpace(bytes, from);
+  if (at < bytes.length) throw notJson(`unexpected content at byte ${at}`);
+}
+
+/** The spans of an envelope's members by name; as in `JSON.parse`, a repeated name's last one stands. */
+function envelopeMembers(bytes: Buffer, open: number): Map<string, [start: number, end: number]> {
+  const members = new Map<string, [start: number, end: number]>();
+  let end = open + 1;
+  for (
+    let at = nextEntry(bytes, end, CLOSE_OBJECT, true);
+    at !== -1;
+    at = nextEntry(bytes, end, CLOSE_OBJECT, false)
+  ) {
+    if (bytes[at] !== QUOTE) throw notJson(`expected a member name at byte ${at}`);
+    const nameEnd = stringEnd(bytes, at);
+    const colon = skipSpace(bytes, nameEnd);
+    if (bytes[colon] !== COLON) throw notJson(`expected a colon at byte ${colon}`);
+    const start = skipSpace(bytes, colon + 1);
+    end = valueEnd(bytes, start);
+    const name = String(parseSpan(bytes, at, nameEnd));
+    const repeated = members.get(name);
+    if (repeated !== undefined) parseSpan(bytes, ...repeated);
+    members.set(name, [start, end]);
+  }
+  expectEnd(bytes, skipSpace(bytes, end) + 1);
+  return members;
+}
+
+/** One record of a list body, with the bytes of its JSON to read it from again. */
+export interface OcpiListEntry<T> {
+  value: T;
+  /** A view of the payload, which it keeps alive. */
+  bytes: Buffer;
+}
+
+/** Parses the entries of the list that opens at `open` one by one, and returns the list's end. */
+function* listEntries<T>(bytes: Buffer, open: number): Generator<OcpiListEntry<T>, number> {
+  let end = open + 1;
+  for (
+    let at = nextEntry(bytes, end, CLOSE_LIST, true);
+    at !== -1;
+    at = nextEntry(bytes, end, CLOSE_LIST, false)
+  ) {
+    end = valueEnd(bytes, at);
+    yield { value: parseSpan(bytes, at, end) as T, bytes: bytes.subarray(at, end) };
+  }
+  return skipSpace(bytes, end) + 1;
+}
+
+/**
+ * The records of a list body, parsed one at a time so a national register
+ * is never on the heap whole: a bare array, an OCPI `{data: [...]}` envelope
+ * or an OCPDB `{items: [...]}` page. An envelope's failure status throws
+ * before its first record; a body that is not JSON throws where it breaks,
+ * which can be after some records, so a caller keeps none until the end.
+ */
+export function* ocpiListEntries<T>(payload: Buffer): Generator<OcpiListEntry<T>, void> {
+  const open = skipSpace(payload, 0);
+  if (payload[open] === OPEN_LIST) {
+    expectEnd(payload, yield* listEntries<T>(payload, open));
+    return;
+  }
+  if (payload[open] !== OPEN_OBJECT) {
+    parseSpan(payload, 0, payload.length);
+    throw new OcpiDecodeError("the body is neither a list nor an envelope");
+  }
+  const members = envelopeMembers(payload, open);
+  const list = ["data", "items"].find((name) => {
+    const span = members.get(name);
+    return span !== undefined && payload[span[0]] === OPEN_LIST;
+  });
+  const rest = new Map<string, unknown>();
+  for (const [name, span] of members) {
+    if (name !== list) rest.set(name, parseSpan(payload, ...span));
+  }
+  const status = rest.get("status_code");
   if (typeof status === "number" && (status < 1000 || status >= 2000)) {
-    throw new OcpiDecodeError(`OCPI status ${status}: ${text(body.status_message) ?? "failure"}`);
+    throw new OcpiDecodeError(
+      `OCPI status ${status}: ${text(rest.get("status_message")) ?? "failure"}`,
+    );
   }
-  for (const key of ["data", "items"]) {
-    const list = body[key];
-    if (Array.isArray(list)) return list as T[];
+  const span = list === undefined ? undefined : members.get(list);
+  if (span === undefined) {
+    throw new OcpiDecodeError("the envelope carries no list in data or items");
   }
-  throw new OcpiDecodeError("the envelope carries no list in data or items");
+  yield* listEntries<T>(payload, span[0]);
+}
+
+/** Decodes a list body whole; {@link ocpiListEntries} reads a large one record by record. */
+export function decodeOcpiList<T>(payload: Buffer): T[] {
+  return Array.from(ocpiListEntries<T>(payload), (entry) => entry.value);
 }
 
 /** The eMI3 id in its separator-free upper-case form. */

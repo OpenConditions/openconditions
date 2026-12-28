@@ -21,7 +21,6 @@ import {
 } from "@openconditions/model-charging";
 import {
   connectorPowerKw,
-  decodeOcpiList,
   isRecord,
   normaliseLocation,
   normaliseTariff,
@@ -29,12 +28,14 @@ import {
   OcpiDecodeError,
   type OcpiEvse,
   type OcpiImage,
+  type OcpiListEntry,
   type OcpiLocation,
   type OcpiOpeningTimes,
   type OcpiParking,
   type OcpiTariff,
   ocpdbAssociations,
   ocpdbSources,
+  ocpiListEntries,
   text,
 } from "@openconditions/ocpi";
 import { colocateSites } from "../colocate.js";
@@ -75,9 +76,28 @@ export interface EvseState {
   at?: string;
 }
 
+/**
+ * A tariff by what a connector finds it by, read when a site needs it: NDW
+ * publishes over 100,000, more on the heap at once than all its sites.
+ */
+export interface TariffSource extends Pick<OcpiTariff, "id" | "party_id" | "country_code"> {
+  read(): OcpiTariff;
+}
+
+const tariffSource = (tariff: OcpiTariff, read: () => OcpiTariff): TariffSource => ({
+  id: tariff.id,
+  ...(tariff.party_id === undefined ? {} : { party_id: tariff.party_id }),
+  ...(tariff.country_code === undefined ? {} : { country_code: tariff.country_code }),
+  read,
+});
+
+/** A tariff already read, as {@link OcpiInput} takes it. */
+export const heldTariff = (tariff: OcpiTariff): TariffSource => tariffSource(tariff, () => tariff);
+
 /** What the OCPI mapping reads: the locations and what the other roles add to them. */
 export interface OcpiInput {
-  locations: OcpiLocation[];
+  /** Read once, one at a time: a register's locations need not be on the heap together. */
+  locations: Iterable<OcpiLocation>;
   /**
    * Locations the decoder could not read and did not record a skip reason
    * for; `parseOcpi` records each under its reason and passes none.
@@ -85,7 +105,7 @@ export interface OcpiInput {
   rejected: number;
   /** Live states by EVSE uid, overriding the locations' own. */
   statuses: ReadonlyMap<string, EvseState>;
-  tariffs: readonly OcpiTariff[];
+  tariffs: Iterable<TariffSource>;
   /** OCPDB: the tariff ids of each EVSE uid, which its connectors' own ids do not resolve to. */
   associations?: ReadonlyMap<string, string[]>;
   /** OCPDB: the upstream sources a location's `source` names. */
@@ -264,10 +284,10 @@ function hoursOf(times: OcpiOpeningTimes | undefined): string | undefined {
  * The tariff a connector of `loc` names by `id`: the only one with that id,
  * else the one of the location's own party (two parties may publish one id).
  */
-function tariffResolver(tariffs: readonly OcpiTariff[]) {
-  const byId = new Map<string, OcpiTariff[]>();
+function tariffResolver(tariffs: Iterable<TariffSource>) {
+  const byId = new Map<string, TariffSource[]>();
   for (const tariff of tariffs) byId.set(tariff.id, [...(byId.get(tariff.id) ?? []), tariff]);
-  return (id: string, loc: OcpiLocation): OcpiTariff | undefined => {
+  return (id: string, loc: OcpiLocation): TariffSource | undefined => {
     const candidates = byId.get(id) ?? [];
     if (candidates.length === 1) return candidates[0];
     return candidates.find(
@@ -382,8 +402,8 @@ export function mapOcpi(
   const resolve = tariffResolver(input.tariffs);
   const index: StatusIndexDraft = new Map();
   const seen = new Set<string>();
-  const unreadable = new Set<OcpiTariff>();
-  const inspected = new Set<OcpiTariff>();
+  const unreadable = new Set<TariffSource>();
+  const inspected = new Set<TariffSource>();
   let unknown = 0;
   const unread = () => {
     unknown++;
@@ -428,7 +448,7 @@ export function mapOcpi(
     if (loc.evses.length > 0 && evses.length === 0) continue;
 
     // The site's tariffs, and per EVSE the ids its connectors name.
-    const tariffs = new Map<string, OcpiTariff>();
+    const tariffs = new Map<string, TariffSource>();
     const named = (evse: OcpiEvse, connector: OcpiEvse["connectors"][number]) => {
       const ids = input.associations
         ? (input.associations.get(evse.uid) ?? [])
@@ -493,13 +513,14 @@ export function mapOcpi(
     for (const capability of connectorCapabilities) if (!PLUG_AND_CHARGE.has(capability)) unread();
 
     const offered = new Set<string>();
-    for (const tariff of tariffs.values()) {
-      if (!inspected.has(tariff)) {
-        inspected.add(tariff);
+    for (const source of tariffs.values()) {
+      const tariff = source.read();
+      if (!inspected.has(source)) {
+        inspected.add(source);
         unknown += tariffUnreadValues(tariff);
       }
       if (unreadableTariff(tariff)) {
-        unreadable.add(tariff);
+        unreadable.add(source);
         continue;
       }
       const offer = tariffDraft(feed, stationId, zonedTariff(tariff, zone), {
@@ -678,20 +699,56 @@ export function parseOcpiStatus(
   return ocpiStatusReadings(feed, liveStatesOf(feed.id, payloads), index, ctx);
 }
 
-/** Reads every record of the list bodies, skipping those `read` refuses under the decoder's reason. */
-function readAll<T>(feedId: string, bodies: readonly Buffer[], read: (raw: unknown) => T): T[] {
-  const records: T[] = [];
+/**
+ * The records of the list bodies, read as they are consumed and each with
+ * its bytes; one `normalise` refuses is skipped under the decoder's reason.
+ */
+function* recordsOf<T>(
+  feedId: string,
+  bodies: readonly Buffer[],
+  normalise: (raw: unknown) => T,
+): Generator<OcpiListEntry<T>, void> {
   for (const body of bodies) {
-    for (const raw of decodeOcpiList<unknown>(body)) {
+    for (const { value, bytes } of ocpiListEntries<unknown>(body)) {
+      let record: T;
       try {
-        records.push(read(raw));
+        record = normalise(value);
       } catch (error) {
         if (!(error instanceof OcpiDecodeError)) throw error;
         recordSkipped(feedId, error.reason);
+        continue;
       }
+      yield { value: record, bytes };
     }
   }
-  return records;
+}
+
+function* locationsOf(feedId: string, bodies: readonly Buffer[]): Generator<OcpiLocation, void> {
+  for (const { value } of recordsOf(feedId, bodies, normaliseLocation)) yield value;
+}
+
+/**
+ * Reads a tariff from its bytes, and keeps it from the second read on: the
+ * offers of every site that names it then share one decoded copy of its
+ * texts, and one that a single site names is not held beside its offer.
+ */
+function rereadTariff(bytes: Buffer): () => OcpiTariff {
+  let read = false;
+  let shared: OcpiTariff | undefined;
+  return () => {
+    if (shared !== undefined) return shared;
+    const tariff = normaliseTariff(JSON.parse(bytes.toString("utf8")));
+    if (read) shared = tariff;
+    read = true;
+    return tariff;
+  };
+}
+
+/** Every tariff is read once here, so an unreadable one is skipped, and again where sites name it. */
+function* tariffsOf(feedId: string, bodies: readonly Buffer[]): Generator<TariffSource, void> {
+  for (const { value, bytes } of recordsOf(feedId, bodies, normaliseTariff)) {
+    yield tariffSource(value, rereadTariff(bytes));
+  }
 }
 
 /**
@@ -709,7 +766,7 @@ function liveStatesOf(feedId: string, payloads: FeedPayloads): Map<string, EvseS
 function statusesOf(feedId: string, bodies: readonly Buffer[]): Map<string, EvseState> {
   const states = new Map<string, EvseState>();
   for (const body of bodies) {
-    for (const raw of decodeOcpiList<unknown>(body)) {
+    for (const { value: raw } of ocpiListEntries<unknown>(body)) {
       const uid = isRecord(raw) ? (text(raw["uid"]) ?? text(raw["evse_id"])) : undefined;
       const status = isRecord(raw) ? text(raw["status"])?.toUpperCase() : undefined;
       if (!isRecord(raw) || uid === undefined || status === undefined) {
@@ -753,10 +810,10 @@ export function parseOcpi(
   return mapOcpi(
     feed,
     {
-      locations: readAll(feed.id, main, normaliseLocation),
+      locations: locationsOf(feed.id, main),
       rejected: 0,
       statuses: liveStatesOf(feed.id, payloads),
-      tariffs: readAll(feed.id, payloads["tariffs"] ?? [], normaliseTariff),
+      tariffs: tariffsOf(feed.id, payloads["tariffs"] ?? []),
       ...(associations === undefined || associations.length === 0
         ? {}
         : { associations: associationsOf(associations) }),
