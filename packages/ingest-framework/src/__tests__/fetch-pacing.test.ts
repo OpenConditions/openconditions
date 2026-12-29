@@ -198,6 +198,34 @@ describe("fetchEndpoint link pagination refused by the publisher", () => {
     expect(calls[3]!.at - calls[2]!.at).toBe(60_000);
   });
 
+  it("asks a refused page of a walk by time again too", async () => {
+    vi.setSystemTime(new Date("2026-12-29T10:00:00Z"));
+    const walked = catalogFeed({
+      endpoints: {
+        main: {
+          url: "https://api.test/status?from=2020-01-01T00:00:00Z",
+          cadenceSec: 300,
+          pagination: { mode: "since", param: "from", timePath: "at", pageSize: 2 },
+        },
+      },
+    });
+    const record = (minute: string) => ({ at: `2026-12-29T09:${minute}:00Z` });
+    const answers = [
+      () => new Response(JSON.stringify({ data: [record("10"), record("20")] })),
+      refused(429),
+      () => new Response(JSON.stringify({ data: [record("20")] })),
+    ];
+    const asked: (string | null)[] = [];
+    const fn = (async (input: string | URL | Request) => {
+      asked.push(new URL(String(input)).searchParams.get("from"));
+      return answers[asked.length - 1]!();
+    }) as unknown as typeof fetch;
+    const pending = fetchEndpoint(walked, "main", fn, { state: createFetchState() });
+    await vi.runAllTimersAsync();
+    expect(await pending).toMatchObject({ status: "fetched", buffers: { length: 2 } });
+    expect(asked).toEqual(["2020-01-01T00:00:00Z", "2026-12-29T09:20:00Z", "2026-12-29T09:20:00Z"]);
+  });
+
   it("waits the Retry-After of a 429 or 503, in seconds or as a date", async () => {
     vi.setSystemTime(new Date("2026-12-28T10:00:00Z"));
     const { fn, calls } = refusingApi([

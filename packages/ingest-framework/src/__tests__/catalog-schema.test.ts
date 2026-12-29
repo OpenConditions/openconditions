@@ -112,6 +112,22 @@ describe("catalogue schema", () => {
     }
   });
 
+  test("pagination by time needs a url that says from when", () => {
+    const parse = (url: string, pagination: object = {}) =>
+      endpointSchema.safeParse({
+        url,
+        cadenceSec: 60,
+        pagination: { mode: "since", param: "from", timePath: "at", pageSize: 5, ...pagination },
+      }).success;
+    expect(parse("https://a/?from=2020-01-01T00:00:00Z")).toBe(true);
+    expect(parse("https://a/?from={utcMinute-60}&limit=5", { maxPages: 9 })).toBe(true);
+    expect(parse("https://a/?limit=5")).toBe(false);
+    expect(parse("https://a/?from=")).toBe(false);
+    expect(parse("https://a/?from=2020-01-01T00:00:00Z", { timePath: "" })).toBe(false);
+    expect(parse("https://a/?from=2020-01-01T00:00:00Z", { pageSize: 0 })).toBe(false);
+    expect(parse("https://a/?from=2020-01-01T00:00:00Z", { skipParam: "o" })).toBe(false);
+  });
+
   test("unzip takes an entry pattern and an entry bound, and goes with a plain url", () => {
     const parse = (over: object) =>
       endpointSchema.safeParse({ url: "https://a/x.zip", cadenceSec: 60, ...over }).success;

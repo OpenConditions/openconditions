@@ -13,6 +13,7 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { OICP_FEED_ID } from "./helpers/charging-feed.js";
 import { chargingParser } from "./helpers/charging-parser.js";
 
 /**
@@ -25,7 +26,7 @@ import { chargingParser } from "./helpers/charging-parser.js";
 
 type Json = Record<string, unknown>;
 
-const FEED_ID = "ch-bfe-charging";
+const FEED_ID = OICP_FEED_ID;
 const FETCHED = "2026-10-17T08:00:00Z";
 const SCHEMAS = "#/components/schemas";
 

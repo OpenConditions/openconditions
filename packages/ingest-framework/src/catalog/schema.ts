@@ -250,6 +250,23 @@ export const endpointSchema = z
             totalPath: z.string().min(1).optional(),
           })
           .strict(),
+        /**
+         * The server answers the records it received since the time in the
+         * query parameter `param`, oldest first and at most `pageSize`, and
+         * does not say when it left some out. A full page is followed by one
+         * asked for since the latest time at `timePath` among its records,
+         * when each happened; a page that is not full is the last.
+         */
+        z
+          .object({
+            mode: z.literal("since"),
+            param: z.string().min(1),
+            timePath: z.string().min(1),
+            pageSize: z.number().int().positive(),
+            recordsPath: z.string().optional(),
+            maxPages: z.number().int().positive().optional(),
+          })
+          .strict(),
       ])
       .optional(),
     follow: z
@@ -384,6 +401,17 @@ export const endpointSchema = z
     }
     if (e.unzip && e.pagination) {
       ctx.addIssue({ code: "custom", path: ["unzip"], message: "unzip cannot be paginated" });
+    }
+    if (e.pagination?.mode === "since") {
+      const { param } = e.pagination;
+      const from = (url: string) => URL.parse(url)?.searchParams.get(param);
+      if (![e.url, ...(e.urls ?? [])].every((url) => url === undefined || from(url))) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["pagination", "param"],
+          message: `since pagination needs a url with the time to start from in ${param}`,
+        });
+      }
     }
     for (const url of [e.url, ...(e.urls ?? [])]) {
       if (url !== undefined && !utcDatePlaceholdersValid(url)) {

@@ -1,6 +1,7 @@
 import type { FeedEndpoint, FetchFn } from "./catalog/types.js";
-import { fetchOne } from "./fetch-transport.js";
+import { askedSince, fetchOne } from "./fetch-transport.js";
 import type { FetchResult, FetchState } from "./fetch-types.js";
+import { epochOf, utcInstant } from "./instants.js";
 import { getPath } from "./layouts/row.js";
 import { nextLinkTarget } from "./link-header.js";
 import type { PayloadDigest } from "./payload.js";
@@ -12,8 +13,14 @@ const DEFAULT_MAX_PAGES = 100;
 type Pagination = NonNullable<FeedEndpoint["pagination"]>;
 /** Paging by a link each page gives to the next. */
 type LinkPagination = Extract<Pagination, { mode: "link" }>;
+/** Paging by the latest time of the records received. */
+type SincePagination = Extract<Pagination, { mode: "since" }>;
 /** Paging by an offset or page number the client counts. */
-type CountedPagination = Exclude<Pagination, { mode: "link" }>;
+type CountedPagination = Exclude<Pagination, LinkPagination | SincePagination>;
+
+/** Whether each page is asked for by what the one before it says, so a refused page loses them all. */
+export const pagesInSequence = (pagination: Pagination | undefined): boolean =>
+  pagination?.mode === "link" || pagination?.mode === "since";
 
 const arcgisCycles = new WeakMap<
   FetchState,
@@ -282,7 +289,90 @@ async function fetchLinked(
 }
 
 /**
- * Fetches a paginated endpoint (offset/page or link mode), enforcing ArcGIS
+ * Pages through a list that answers the records its server received since the
+ * time in `param`, in the order it received them and at most `pageSize`, with
+ * no sign that it left out the rest: the newest. When an answer is full, the
+ * next one is asked for since the latest time at `timePath` among its records,
+ * rounded down to a second. The server's own time of receipt is not in the
+ * answer, but a record is not received before it happened, so that time is no
+ * later than the receipt of the answer's last record and nothing is skipped.
+ * An answer that is not full is the last.
+ *
+ * Where a publisher's clock runs ahead, that does not hold. A time still to
+ * come is not used, and an answer after the first must repeat a record of the
+ * one before it, as one asked for from a receipt they share does: else what
+ * was received between the two is unknown. That, a full answer whose records
+ * give no time or none later than the one asked for, and a full answer after
+ * `maxPages` fail the fetch, all-or-nothing like the other modes. The answers
+ * stay in request order, so a repeated record's latest state comes last.
+ */
+async function fetchSince(
+  baseUrls: string[],
+  feedId: string,
+  pg: SincePagination,
+  init: RequestInit | undefined,
+  fetchFn: FetchFn,
+  redact: (s: string) => string,
+): Promise<{ buffers: Buffer[]; urls: string[]; payloads: PayloadDigest[] }> {
+  const recordsPath = pg.recordsPath ?? "data";
+  const maxPages = pg.maxPages ?? DEFAULT_MAX_PAGES;
+  const out: Buffer[] = [];
+  const urls: string[] = [];
+  const payloads: PayloadDigest[] = [];
+  for (const baseUrl of baseUrls) {
+    let since = epochOf(new URL(baseUrl).searchParams.get(pg.param));
+    if (since === undefined) throw new Error(`pagination: ${feedId} has no time in ${pg.param}`);
+    let url = baseUrl;
+    let before: ReadonlySet<string> | undefined;
+    for (let page = 0; ; page++) {
+      if (page === maxPages) {
+        throw new Error(
+          `pagination: ${feedId} reached maxPages=${maxPages} without a terminal page`,
+        );
+      }
+      const { buffer, payload } = await fetchOne(url, fetchFn, init, undefined, false, redact);
+      const doc = parsePage(buffer);
+      const count = countRecords(doc, recordsPath, { xml: false, firstPage: true });
+      const records = getPath(doc, recordsPath) as unknown[];
+      const asked = utcInstant(new Date(since));
+      if (before !== undefined && !records.some((r) => before?.has(JSON.stringify(r)))) {
+        throw new Error(
+          `pagination: ${feedId} repeats no record of the page before since ${asked}, so some may be missing`,
+        );
+      }
+      if (count > 0) {
+        out.push(buffer);
+        urls.push(url);
+        payloads.push(payload);
+      }
+      if (count < pg.pageSize) break;
+      const now = Date.now();
+      let latest: number | undefined;
+      for (const record of records) {
+        const at = epochOf(getPath(record, pg.timePath));
+        if (at !== undefined && at <= now && at > (latest ?? -Infinity)) latest = at;
+      }
+      if (latest === undefined) {
+        throw new Error(
+          `pagination: ${feedId} has a full page and no record with a time at ${pg.timePath} that has come`,
+        );
+      }
+      const next = Math.floor(latest / 1000) * 1000;
+      if (next <= since) {
+        throw new Error(
+          `pagination: ${feedId} has a full page that does not advance past ${asked}`,
+        );
+      }
+      since = next;
+      url = askedSince(baseUrl, pg.param, since);
+      before = new Set(records.map((r) => JSON.stringify(r)));
+    }
+  }
+  return { buffers: out, urls, payloads };
+}
+
+/**
+ * Fetches a paginated endpoint (offset/page, link or since mode), enforcing ArcGIS
  * per-endpoint cycle backoff and `Retry-After` tracking where configured.
  */
 export async function fetchEndpointPagination(
@@ -308,7 +398,7 @@ export async function fetchEndpointPagination(
   }
   const cycleKey = `${feedId}#${role}`;
   const cycle =
-    pagination.mode !== "link" && pagination.arcgis
+    pagination.mode !== "link" && pagination.mode !== "since" && pagination.arcgis
       ? (cycles.get(cycleKey) ?? { active: false, next: 0, failures: 0 })
       : undefined;
   if (cycle && (cycle.active || at < cycle.next))
@@ -337,7 +427,9 @@ export async function fetchEndpointPagination(
     pages =
       pagination.mode === "link"
         ? await fetchLinked(baseUrls, feedId, pagination, init, cycleFetch, redact)
-        : await fetchPaginated(baseUrls, feedId, pagination, init, cycleFetch, redact);
+        : pagination.mode === "since"
+          ? await fetchSince(baseUrls, feedId, pagination, init, cycleFetch, redact)
+          : await fetchPaginated(baseUrls, feedId, pagination, init, cycleFetch, redact);
     if (cycle) cycle.failures = 0;
   } catch (error) {
     if (cycle) cycle.failures = Math.min(cycle.failures + 1, 6);
