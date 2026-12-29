@@ -1,96 +1,147 @@
+import type { SpineSegment } from "@openconditions/roads";
 import type postgres from "postgres";
-
-type Sql = postgres.Sql;
+import {
+  MAX_CANDIDATES,
+  matchSite,
+  type SensorLocation,
+  type SensorMatch,
+} from "./sensor-candidates.js";
 
 export interface MatchSensorsOptions {
-  /** Max perpendicular sensor→segment offset in meters a snap may accept. */
+  /** Maximum separation in metres anywhere along the measured extent. */
   maxOffsetM?: number;
 }
 
 export interface MatchSensorsResult {
-  /** Rows inserted or updated in `sensor_segment` this run. */
+  /** Number of distinct sites matched, including sites covering several segments. */
   matched: number;
 }
 
+interface Site {
+  subject_key: string;
+  location: SensorLocation;
+  location_hash: string;
+  segments: SpineSegment[];
+}
+
 /**
- * Snaps every measurement site of a flow source onto its nearest
- * `road_segment` within `maxOffsetM` (default 35 m) and upserts the binding
- * into `sensor_segment`, keyed by the subject key of the site's `traffic.speed`
- * or `traffic.los` series (`feature:<featureId>`): a site that only states a
- * level of service feeds segment speeds too. Only site-level series count: a
- * site's lane and vehicle-class channels share its location.
- *
- * Two subtleties baked into the SQL:
- * - **`sp` lateral — non-point geometries must be reduced to a snap point
- *   first.** `ST_LineLocatePoint(line, geom)` *errors* unless `geom` is a
- *   POINT. A LineString site (NYC DOT) snaps at its midpoint; a site whose
- *   readings span several lines (a MultiLineString) at the midpoint of its
- *   first line.
- * - **`c.segment_id` tie-break — the nearest-distance tie on bidirectional
- *   ways is exact.** A two-way way yields `:f`/`:b` segments with identical
- *   (reversed) geometry, so ordering by distance alone picks one at random
- *   and can flap between runs. The trailing `ORDER BY ..., c.segment_id`
- *   makes the pick deterministic — which side wins is arbitrary but stable;
- *   the (documented, not-yet-built) bearing/carriageway refinement is the
- *   real fix when it matters.
- *
- * The KNN lateral (`c`) shortlists 6 nearby segments via the `<->` index
- * operator on a small bbox around the snap point; the WHERE clause then
- * applies the real geography-based offset gate, and a road check: a site
- * whose feature location names road refs snaps only to a segment carrying one
- * of them (refs compared without spaces or case, an OSM `a;b` ref split), so
- * it never takes a parallel road within the gate. A site naming no ref, or a
- * segment without one, is not disqualified: only a stated mismatch is.
+ * Stream one snapshot of site-level readings and the nearby directed graph.
+ * The index box is only a prefilter. Keep every candidate within the metric
+ * gate or decline the site if the neighbourhood exceeds the search budget.
  */
+async function stageMatches(
+  tx: postgres.TransactionSql,
+  radius: number,
+  now: string,
+): Promise<number> {
+  await tx`CREATE TEMP TABLE sensor_matches (LIKE conditions.sensor_segment INCLUDING INDEXES) ON COMMIT DROP`;
+  await tx`DECLARE flow_sites NO SCROLL CURSOR FOR
+    WITH sites AS (
+      SELECT l.subject_key, (array_agg(l.geom))[1] AS geom,
+        (array_agg(l.template->'location'))[1] AS loc,
+        (array_agg(f.record->'location'))[1] AS feature
+      FROM conditions.observation_latest l
+      JOIN conditions.source s ON s.id=l.source_id AND s.domain='roads' AND s.product='flow'
+      LEFT JOIN conditions.feature f ON f.id=l.feature_id
+      WHERE l.property IN ('traffic.speed','traffic.los') AND l.subject_kind='feature'
+        AND l.component_key IS NULL AND f.tombstoned_at IS NULL
+      GROUP BY l.subject_key
+      HAVING count(DISTINCT l.template->'location')=1 AND bool_and(l.geom IS NOT NULL)
+    )
+    SELECT subject_key, md5(loc::text) AS location_hash,
+      jsonb_strip_nulls(jsonb_build_object(
+        'geometry', ST_AsGeoJSON(geom,15)::jsonb,
+        'direction', COALESCE(loc->'direction',feature->'direction'),
+        'roads', COALESCE(loc->'roads',feature->'roads')
+      )) AS location, nearby.segments
+    FROM sites
+    CROSS JOIN LATERAL (
+      SELECT jsonb_agg(jsonb_build_object(
+        'segmentId', r.segment_id, 'wayId', r.way_id, 'dir', r.dir,
+        'coords', ST_AsGeoJSON(r.geom,15)::jsonb->'coordinates', 'lengthM', r.length_m,
+        'highway', r.highway, 'ref', r.ref
+      )) AS segments
+      FROM (
+        SELECT rs.* FROM conditions.road_segment rs
+        WHERE rs.geom && ST_Expand(sites.geom,
+          ${radius}/(110000.0 * greatest(0.001, cos(radians(greatest(abs(ST_YMax(sites.geom)),abs(ST_YMin(sites.geom))))))),
+          ${radius}/110000.0)
+          AND ST_DWithin(rs.geom::geography,sites.geom::geography,${radius})
+        LIMIT ${MAX_CANDIDATES + 1}
+      ) r
+    ) nearby
+    WHERE nearby.segments IS NOT NULL
+      AND (feature->'direction' IS NULL OR loc->'direction' IS NULL OR feature->'direction'=loc->'direction')
+      AND (feature->'roads' IS NULL OR loc->'roads' IS NULL OR feature->'roads'=loc->'roads')`;
+  let matched = 0;
+  while (true) {
+    const sites = await tx<Site[]>`FETCH FORWARD 64 FROM flow_sites`;
+    if (!sites.length) break;
+    const rows: (SensorMatch & {
+      subject_key: string;
+      location_hash: string;
+      matched_at: string;
+    })[] = [];
+    for (const site of sites) {
+      const bindings = matchSite(site.location, site.segments, radius);
+      if (bindings.length) matched++;
+      for (const binding of bindings)
+        rows.push({
+          ...binding,
+          subject_key: site.subject_key,
+          location_hash: site.location_hash,
+          matched_at: now,
+        });
+    }
+    if (rows.length) await tx`INSERT INTO sensor_matches ${tx(rows)}`;
+  }
+  await tx`CLOSE flow_sites`;
+  return matched;
+}
+
+/** Replace the complete set atomically. A missing or ambiguous site must
+ * stop contributing even if its old segment still exists in the graph. */
 export async function matchSensors(
-  sql: Sql,
+  sql: postgres.Sql,
   now: () => string,
   opts?: MatchSensorsOptions,
 ): Promise<MatchSensorsResult> {
-  const maxOffsetM = opts?.maxOffsetM ?? 35;
-
-  const rows = await sql`
-    INSERT INTO conditions.sensor_segment (subject_key, segment_id, fraction, offset_m, bearing_deg, matched_at)
-    SELECT DISTINCT ON (l.subject_key)
-      l.subject_key, c.segment_id,
-      ST_LineLocatePoint(c.geom, sp.pt),
-      ST_Distance(c.geom::geography, sp.pt::geography),
-      degrees(ST_Azimuth(
-        ST_LineInterpolatePoint(c.geom, GREATEST(ST_LineLocatePoint(c.geom, sp.pt) - 0.001, 0)),
-        ST_LineInterpolatePoint(c.geom, LEAST(ST_LineLocatePoint(c.geom, sp.pt) + 0.001, 1)))),
-      ${now()}
-    FROM conditions.observation_latest l
-    JOIN conditions.source s ON s.id = l.source_id AND s.domain = 'roads' AND s.product = 'flow'
-    CROSS JOIN LATERAL (
-      SELECT CASE GeometryType(l.geom)
-               WHEN 'POINT' THEN l.geom
-               WHEN 'MULTILINESTRING' THEN ST_LineInterpolatePoint(ST_GeometryN(l.geom, 1), 0.5)
-               ELSE ST_LineInterpolatePoint(l.geom, 0.5) END AS pt
-    ) sp
-    CROSS JOIN LATERAL (
-      SELECT array_agg(DISTINCT upper(regexp_replace(r ->> 'ref', '\\s', '', 'g'))) AS refs
-        FROM conditions.feature f,
-             jsonb_array_elements(CASE WHEN jsonb_typeof(f.record #> '{location,roads}') = 'array'
-                                       THEN f.record #> '{location,roads}'
-                                       ELSE '[]'::jsonb END) r
-       WHERE f.id = l.feature_id AND f.tombstoned_at IS NULL AND r ->> 'ref' IS NOT NULL
-    ) site
-    CROSS JOIN LATERAL (
-      SELECT rs.segment_id, rs.geom, rs.ref FROM conditions.road_segment rs
-      WHERE rs.geom && ST_Expand(sp.pt, 0.003)
-      ORDER BY rs.geom <-> sp.pt LIMIT 6
-    ) c
-    WHERE l.property IN ('traffic.speed', 'traffic.los') AND l.subject_kind = 'feature'
-      AND l.component_key IS NULL AND l.geom IS NOT NULL
-      AND ST_Distance(c.geom::geography, sp.pt::geography) <= ${maxOffsetM}
-      AND (site.refs IS NULL OR c.ref IS NULL OR EXISTS (
-            SELECT 1 FROM unnest(string_to_array(c.ref, ';')) AS seg(ref)
-             WHERE upper(regexp_replace(seg.ref, '\\s', '', 'g')) = ANY(site.refs)))
-    ORDER BY l.subject_key, ST_Distance(c.geom::geography, sp.pt::geography), c.segment_id
-    ON CONFLICT (subject_key) DO UPDATE SET
-      segment_id = EXCLUDED.segment_id, fraction = EXCLUDED.fraction,
-      offset_m = EXCLUDED.offset_m, bearing_deg = EXCLUDED.bearing_deg, matched_at = EXCLUDED.matched_at
-    RETURNING subject_key`;
-
-  return { matched: rows.length };
+  const radius = opts?.maxOffsetM ?? 35;
+  if (!Number.isFinite(radius) || radius < 0) throw new RangeError("Invalid sensor offset");
+  return sql.begin(async (tx) => {
+    await tx`LOCK TABLE conditions.sensor_segment IN SHARE ROW EXCLUSIVE MODE`;
+    const matched = await stageMatches(tx, radius, now());
+    // Let in-flight rollups finish before swapping the bindings. Otherwise a
+    // refresh using the old snapshot could put the retired speeds back.
+    await tx`LOCK TABLE conditions.sensor_segment IN ACCESS EXCLUSIVE MODE`;
+    // A vanished subject may no longer have a source to look up. In that case
+    // invalidate all sensor contributions on the affected segment.
+    await tx`WITH retired AS (
+      DELETE FROM conditions.sensor_segment old
+      WHERE NOT EXISTS (SELECT FROM sensor_matches m WHERE m.subject_key=old.subject_key
+        AND m.segment_id=old.segment_id AND m.location_hash=old.location_hash)
+      RETURNING old.segment_id, old.subject_key
+    ), stale AS (
+      SELECT DISTINCT r.segment_id, l.source_id FROM retired r
+      LEFT JOIN conditions.observation_latest l ON l.subject_key=r.subject_key
+    ),
+    observations AS (
+      DELETE FROM conditions.segment_observation o USING stale s
+      WHERE o.segment_id=s.segment_id AND o.source_tier='sensor'
+        AND (s.source_id IS NULL OR s.source_id=o.source)
+    ), profiles AS (
+      DELETE FROM conditions.segment_profile p USING stale s WHERE p.segment_id=s.segment_id
+    )
+    DELETE FROM conditions.segment_speed v
+    WHERE v.segment_id IN (SELECT segment_id FROM stale)
+       OR (v.is_estimated AND EXISTS (SELECT FROM stale) AND (
+         v.contributing IS NULL OR EXISTS (SELECT FROM stale WHERE source_id IS NULL)
+         OR v.contributing && ARRAY(SELECT DISTINCT source_id FROM stale)
+       ))`;
+    await tx`INSERT INTO conditions.sensor_segment SELECT * FROM sensor_matches
+      ON CONFLICT (subject_key,segment_id) DO UPDATE SET
+        fraction=EXCLUDED.fraction,offset_m=EXCLUDED.offset_m,
+        bearing_deg=EXCLUDED.bearing_deg,matched_at=EXCLUDED.matched_at`;
+    return { matched };
+  });
 }

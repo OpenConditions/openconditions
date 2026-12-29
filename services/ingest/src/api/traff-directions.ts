@@ -8,37 +8,9 @@ import {
   refScore,
 } from "@openconditions/roads";
 import type postgres from "postgres";
+import { pathOffsetM } from "../path-offset.js";
 
 type Rec = Record<string, unknown>;
-
-/** Compare the two walks at every vertex, in order. Interpolating by distance
- * keeps this linear in the number of vertices even on long motorway works. */
-function follows(a: LngLat[], b: LngLat[], scale: number): boolean {
-  let distance = 0;
-  let start = 0;
-  let j = 1;
-  for (const [i, vertex] of a.entries()) {
-    const previous = a[i - 1];
-    if (previous) distance += haversineMeters(previous, vertex) * scale;
-    while (j < b.length) {
-      const p = b[j - 1];
-      const q = b[j];
-      if (!p || !q) return false;
-      const length = haversineMeters(p, q);
-      if (!(length > 0)) return false;
-      if (distance > start + length && j < b.length - 1) {
-        start += length;
-        j++;
-        continue;
-      }
-      const t = Math.min(1, (distance - start) / length);
-      const point: LngLat = [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])];
-      if (haversineMeters(vertex, point) > BIND_DEFAULTS.maxOffsetM) return false;
-      break;
-    }
-  }
-  return true;
-}
 
 type Span = {
   record_id: string;
@@ -77,8 +49,7 @@ function matchesPath(record: Rec, spans: Span[]): boolean {
     a > 0 &&
     b > 0 &&
     Math.abs(a - b) <= BIND_DEFAULTS.maxOffsetM + a * 0.01 &&
-    follows(line, path, b / a) &&
-    follows(path, line, a / b)
+    pathOffsetM(line, path, a, b) <= BIND_DEFAULTS.maxOffsetM
   );
 }
 
