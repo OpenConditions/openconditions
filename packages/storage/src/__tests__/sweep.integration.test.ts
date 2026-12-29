@@ -84,7 +84,7 @@ describe("sweepRecords", () => {
     expect(revision).toEqual({ change_kinds: ["tombstoned"] });
   });
 
-  it("expires a peer's copy at the peer's revision, writing it no history", async () => {
+  it("expires local and peer records together, advancing only the local revision", async () => {
     const draft = situationDraft("peer-exp", {
       freshness: { fetchedAt: FETCHED_AT, expiresAt: "2026-10-01T11:00:00Z" },
     });
@@ -104,7 +104,13 @@ describe("sweepRecords", () => {
       },
     };
     expect((await writeRecord(sql, { stored: copy }, write)).status).toBe("created");
-    expect(await sweep(LATER)).toMatchObject({ expired: 1 });
+    const local = situationDraft("local-exp", { freshness: draft["freshness"] });
+    expect((await writeRecord(sql, { draft: local }, write)).status).toBe("created");
+    expect(await sweep(LATER)).toMatchObject({ expired: 2 });
+    expect(await state(local["id"] as string)).toEqual({
+      tombstone_reason: "expired",
+      revision: 2,
+    });
     const [row] = await sql`
       SELECT tombstone_reason, revision, recorded_at, record ->> 'revision' AS stated
         FROM conditions.situation WHERE id = ${draft["id"] as string}`;
