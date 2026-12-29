@@ -269,6 +269,7 @@
                 "tokens": {
                   "sourcePath": "announcements[0].roadWorkPhases[0].restrictions[0]",
                   "type": "vehicle width limit",
+                  "rejectedOpenLr": "IzXFrAEMPQ==",
                   "name": "Ajoneuvon maksimileveys",
                   "quantity": 5,
                   "unit": "m",
@@ -287,8 +288,7 @@
                     "road": 40,
                     "roadSection": 5,
                     "primaryDistance": 2499,
-                    "secondaryDistance": 2000,
-                    "openlr": "IzXFrAEMPQ=="
+                    "secondaryDistance": 2000
                   }
                 }
               },
@@ -310,7 +310,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "86ee80bc7ea5869780f8cd404346c98aa4e522ce05d9ccb98f19b76f062b90ea"
+    "contentHash": "92732ea077f9204f175d00234813145a3a4058c0620ea447a845dd2e59e09354"
   },
   {
     "id": "oc:situation:fi-digitraffic-events:GUID50468844",
@@ -466,6 +466,7 @@
                 "tokens": {
                   "sourcePath": "announcements[0].roadWorkPhases[0].restrictions[0]",
                   "type": "vehicle height limit",
+                  "rejectedOpenLr": "IzeAtAF6CQ==",
                   "name": "Ajoneuvon maksimikorkeus",
                   "quantity": 5.5,
                   "unit": "m",
@@ -484,8 +485,7 @@
                     "road": 7840,
                     "roadSection": 3,
                     "primaryDistance": 5060,
-                    "secondaryDistance": 5060,
-                    "openlr": "IzeAtAF6CQ=="
+                    "secondaryDistance": 5060
                   }
                 }
               },
@@ -507,7 +507,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "b3e88ea9286df195d01dfea62f2fd74ece4462ecd03a0dc8cea00b92d0c7187a"
+    "contentHash": "3f00f21922977c4a60491392e4bf0fbf445049cdb3a70df3b4fab91863a3d49f"
   },
   {
     "id": "oc:situation:fi-digitraffic-events:GUID50466626",
@@ -995,6 +995,7 @@
                 "tokens": {
                   "sourcePath": "announcements[0].roadWorkPhases[1].restrictions[2]",
                   "type": "vehicle gross weight limit",
+                  "rejectedOpenLr": "IzWZ1wFPPg==",
                   "name": "Painorajoitus",
                   "quantity": 26,
                   "unit": "t",
@@ -1013,8 +1014,7 @@
                     "road": 104,
                     "roadSection": 1,
                     "primaryDistance": 1971,
-                    "secondaryDistance": 2160,
-                    "openlr": "IzWZ1wFPPg=="
+                    "secondaryDistance": 2160
                   }
                 }
               },
@@ -1036,7 +1036,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "1195670f47fd83b7f1f6edb844a3995a6f59101b63519b3a8c0a78ad3c22cbd8"
+    "contentHash": "205a5acfd36fdaa7f7cd23f0c940086d3ee52ba63a9bf23e6f07b3f287c14360"
   },
   {
     "id": "oc:situation:fi-digitraffic-events:GUID50461965",

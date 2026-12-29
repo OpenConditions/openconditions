@@ -67,7 +67,9 @@ function work(situationId: string, length: number, extra: unknown[] = []) {
     timeAndDuration,
     locationDetails,
     restrictionsLiftable: true,
-    locationOpenLr: { binary: "cGhhc2U=" },
+    // Out-of-country geographic point. The matching road addresses and
+    // GeoJSON alone must determine the exported stretch.
+    locationOpenLr: { binary: "IzgkOAGMRw==" },
     restrictions: [
       { type: "speed limit", restriction: { quantity: 50, unit: "km/h" } },
       { type: "speed limit length", restriction: { quantity: length, unit: "m" } },
@@ -80,12 +82,12 @@ function work(situationId: string, length: number, extra: unknown[] = []) {
       type: "MultiLineString",
       coordinates: [
         [
-          [24, 60],
-          [24.004, 60],
-        ],
-        [
           [24.004, 60],
           [24.009, 60],
+        ],
+        [
+          [24, 60],
+          [24.004, 60],
         ],
       ],
     },

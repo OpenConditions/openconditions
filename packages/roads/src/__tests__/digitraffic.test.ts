@@ -649,12 +649,18 @@ describe("Digitraffic phase speed limits", () => {
     restrictionsLiftable: false,
     restrictions: [limit, length, { type: "slow moving maintenance vehicle" }],
   };
+  const a = [24, 60],
+    b = [24.003, 60],
+    c = [24.006, 60],
+    d = [24.009, 60];
+  const foreignPoint = { binary: "IzgkOAGMRw==" };
   function parse(
     phases: unknown[],
     direction = "both",
     summarySpeed = 50,
     features: unknown[] = [],
     locationOpenLr?: unknown,
+    coordinates = [[a, d]],
   ) {
     const events = parseDigitraffic(
       {
@@ -662,15 +668,7 @@ describe("Digitraffic phase speed limits", () => {
         features: [
           {
             type: "Feature",
-            geometry: {
-              type: "MultiLineString",
-              coordinates: [
-                [
-                  [24, 60],
-                  [24.009, 60],
-                ],
-              ],
-            },
+            geometry: { type: "MultiLineString", coordinates },
             properties: {
               situationId: "speed",
               situationType: "road work",
@@ -699,7 +697,11 @@ describe("Digitraffic phase speed limits", () => {
     );
     expect(events).toHaveLength(1);
     const [draft] = situationDrafts(events, { source: DIGITRAFFIC_SOURCE });
-    return { raw: events[0]!.restrictions, effects: draft!["effects"] as { kind: string }[] };
+    return {
+      raw: events[0]!.restrictions,
+      location: draft!["location"],
+      effects: draft!["effects"] as { kind: string }[],
+    };
   }
   it("consumes a whole-phase limit once and keeps the original evidence", () => {
     for (const p of [
@@ -707,7 +709,7 @@ describe("Digitraffic phase speed limits", () => {
       { ...phase, restrictions: [{ ...limit, type: "SPEED_LIMIT" }] },
       { ...phase, restrictionsLiftable: true },
       { ...phase, restrictionsLiftable: undefined },
-      { ...phase, locationOpenLr: { binary: "phase" } },
+      { ...phase, locationOpenLr: foreignPoint },
     ]) {
       const { raw, effects } = parse([p]);
       expect(raw).toHaveLength(p.restrictions.length);
@@ -716,6 +718,77 @@ describe("Digitraffic phase speed limits", () => {
       ]);
     }
   });
+  it("reorders a unique chain without changing the source vertices or missing part of its length", () => {
+    const parts = [
+      [b, c],
+      [c, d],
+      [a, b],
+    ];
+    const short = { ...length, restriction: { quantity: 300, unit: "m" } };
+    const work = { ...phase, restrictions: [limit, short], locationOpenLr: foreignPoint };
+    const { effects, location } = parse([work], "both", 50, [], undefined, parts);
+    expect(location).toMatchObject({
+      geometry: {
+        type: "MultiLineString",
+        coordinates: [
+          [a, b],
+          [b, c],
+          [c, d],
+        ],
+      },
+    });
+    expect(location).not.toHaveProperty("openlr");
+    expect(effects).toMatchObject([
+      { kind: "speed_limit", normalization: "partial", partialLength: { value: 300, unit: "m" } },
+    ]);
+    expect(parts[0]).toEqual([b, c]);
+  });
+
+  it("refuses gaps, forks, merges, reversals, cycles and repeated interior vertices", () => {
+    for (const parts of [
+      [
+        [b, c],
+        [a, [24.003001, 60]],
+      ],
+      [
+        [a, b],
+        [b, c],
+        [b, d],
+      ],
+      [
+        [a, b],
+        [c, b],
+        [b, d],
+      ],
+      [
+        [a, b],
+        [c, b],
+      ],
+      [
+        [a, b],
+        [b, a],
+      ],
+      [
+        [a, b],
+        [c, d],
+        [d, c],
+      ],
+      [
+        [c, b, d],
+        [a, b, c],
+      ],
+      [
+        [a, b],
+        [b, b],
+        [b, c],
+      ],
+    ]) {
+      const { effects, location } = parse([phase], "both", 50, [], undefined, parts);
+      expect(effects).not.toContainEqual(expect.objectContaining({ kind: "speed_limit" }));
+      expect(location).toMatchObject({ geometry: { coordinates: parts } });
+    }
+  });
+
   it("preserves a shorter limit without giving it a position or a routing cap", () => {
     const short = { ...length, restriction: { quantity: 100, unit: "m" } };
     expect(parse([{ ...phase, restrictions: [limit, short] }]).effects).toMatchObject([
@@ -763,11 +836,15 @@ describe("Digitraffic phase speed limits", () => {
   });
 
   it("requires compatible OpenLR references and matching summary qualifications", () => {
-    const ref = { binary: "phase" };
+    const ref = { binary: "Iw9oSyylnA==" };
     const withRef = { ...phase, locationOpenLr: ref };
     expect(parse([withRef], "both", 50, [], ref).effects).toMatchObject([{ kind: "speed_limit" }]);
     for (const { effects } of [
       parse([withRef], "both", 50, [], { binary: "other" }),
+      parse([withRef]),
+      parse([{ ...phase, locationOpenLr: { binary: "CxBO3ir5lQEW1akI/TcBZgYP" } }]),
+      parse([{ ...phase, locationOpenLr: { binary: "malformed" } }]),
+      parse([{ ...phase, locationOpenLr: { ...foreignPoint, secondaryBinary: ref.binary } }]),
       parse([phase], "both", 50, [{ name: "Ajokaistoja on kavennettu" }]),
       parse([phase], "both", 50, [{ name: "Tie on suljettu liikenteeltä" }]),
       parse([{ ...phase, restrictions: [limit, { type: "traffic lights" }] }], "both", 50, [
@@ -811,7 +888,7 @@ describe("Digitraffic phase speed limits", () => {
       [
         {
           ...phase,
-          locationOpenLr: { binary: "phase" },
+          locationOpenLr: foreignPoint,
           locationDetails: {
             roadAddressLocation: {
               ...locationDetails.roadAddressLocation,

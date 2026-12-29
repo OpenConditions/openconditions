@@ -8,6 +8,7 @@ import {
   toRestrictionInstant,
 } from "@openconditions/model-roads";
 import { polylineLengthM } from "./bind/geo.js";
+import { orderWorkSections, outsideFinlandPoint } from "./digitraffic-location.js";
 import { digitrafficRestrictionDetails } from "./digitraffic-restrictions.js";
 import { normalizeDtToken } from "./digitraffic-token.js";
 import { feedOrigin } from "./feed-origin.js";
@@ -178,24 +179,45 @@ interface PhaseRoadAddress {
   secondaryPoint?: DigitrafficPrimaryPoint;
 }
 
-function hasRoadAddress(point?: DigitrafficPrimaryPoint): boolean {
+function roadAddress(point?: DigitrafficPrimaryPoint) {
   const address = point?.roadAddress;
-  return (
-    Number.isSafeInteger(address?.road) &&
-    Number.isSafeInteger(address?.roadSection) &&
-    Number.isFinite(address?.distance)
-  );
+  if (!address) return undefined;
+  const { road, roadSection, distance } = address;
+  if (
+    typeof road !== "number" ||
+    !Number.isSafeInteger(road) ||
+    road <= 0 ||
+    typeof roadSection !== "number" ||
+    !Number.isSafeInteger(roadSection) ||
+    roadSection <= 0 ||
+    typeof distance !== "number" ||
+    !Number.isFinite(distance) ||
+    distance < 0
+  )
+    return undefined;
+  return { road, roadSection, distance };
 }
 
 function compatibleOpenLr(parent: unknown, phase: unknown, road: PhaseRoadAddress): boolean {
   if (phase === undefined) return parent === undefined;
   if (!phase || typeof phase !== "object" || !("binary" in phase)) return false;
-  if (parent !== undefined) {
-    if (canonicalSnapshotValue(parent) !== canonicalSnapshotValue(phase)) return false;
-  } else if (!hasRoadAddress(road.primaryPoint) || !hasRoadAddress(road.secondaryPoint)) {
-    // A phase-only reference supplements two matching road addresses.
-    // Agreement on direction alone would not establish the same stretch.
+  if (parent !== undefined && canonicalSnapshotValue(parent) !== canonicalSnapshotValue(phase))
     return false;
+  const misplaced = outsideFinlandPoint(phase.binary);
+  if (parent === undefined || misplaced) {
+    // A phase-only line or plausible point could narrow the scope. Ignore
+    // only a demonstrably misplaced point when the two matching addresses
+    // independently identify a stretch of the same road.
+    const a = roadAddress(road.primaryPoint);
+    const b = roadAddress(road.secondaryPoint);
+    return (
+      Object.keys(phase).length === 1 &&
+      misplaced &&
+      !!a &&
+      !!b &&
+      a.road === b.road &&
+      (a.roadSection !== b.roadSection || a.distance !== b.distance)
+    );
   }
   return Object.entries(phase).every(
     ([key, value]) =>
@@ -650,7 +672,9 @@ function buildDigitrafficEvent(
   // does not establish that a speed applies everywhere in the work zone.
   let phaseSpeed: SituationHints["phaseSpeed"];
   if (ann && phaseLimit !== undefined) {
-    phaseSpeed = phaseSpeedScope(ann, geometry);
+    const ordered = orderWorkSections(geometry);
+    phaseSpeed = phaseSpeedScope(ann, ordered);
+    if (typeof phaseSpeed === "object") geometry = ordered;
     if (restrictionDetails && phaseSpeed === "unresolved") {
       // Retain a consistent numeric speed as evidence only. A minimum
       // across different limits has no such meaning.
