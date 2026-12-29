@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { buildVildSnapshot, verifyVildArchive } from "../vild-import.js";
+import vild613a from "../snapshots/vild-nl-6.13.A.json" with { type: "json" };
+import vild614a from "../snapshots/vild-nl-6.14.A.json" with { type: "json" };
+import {
+  buildVildSnapshot,
+  VILD_RELEASES,
+  type VildRelease,
+  verifyVildArchive,
+  vildRelease,
+} from "../vild-import.js";
 
 /** Minimal dBASE III and point shapefile, written independently of the reader. */
 function dbf(fields: string[], rows: string[][]): Buffer {
@@ -42,11 +50,11 @@ function shp(coordinates: [number, number][]): Buffer {
   });
   return out;
 }
-const files = (over = {}) => ({
+const files = ({ edition }: VildRelease, over = {}) => ({
   mainDbf: dbf(
     ["LOC_NR", "LOC_TYPE", "FIRST_NAME", "ROADNUMBER"],
     [
-      ["0", "V1.0", "6.13.A", ""],
+      ["0", "V1.0", edition, ""],
       ["10", "P1.0", "", "N2"],
       ["20", "P1.0", "", "A2"],
     ],
@@ -60,50 +68,60 @@ const files = (over = {}) => ({
   ...over,
 });
 
-describe("reproducible official VILD import", () => {
+describe.each(VILD_RELEASES)("reproducible official VILD $edition import", (release) => {
+  const build = (over = {}) => buildVildSnapshot(files(release, over), release);
+
   it("joins by LOC_NR rather than main-file order and keeps official identity without synthetic TABCDs", () => {
-    const snapshot = buildVildSnapshot(files());
-    expect(snapshot.edition).toBe("6.13.A");
-    expect(snapshot.reference).toEqual({ country: "8", table: "6.13", version: "A" });
-    expect(snapshot.points).toEqual([
-      [10, 5.1, 52.1, "N2"],
-      [20, 5.2, 52.2, "A2"],
-    ]);
-    expect(snapshot.source.sha256).toMatch(/^[a-f0-9]{64}$/);
-    expect(snapshot.license).toBe("CC0-1.0");
+    expect(build()).toEqual({
+      edition: release.edition,
+      reference: release.reference,
+      attribution: `Rijkswaterstaat / Nationaal Dataportaal Wegverkeer — VILD ${release.edition}`,
+      license: "CC0-1.0",
+      source: release.source,
+      points: [
+        [10, 5.1, 52.1, "N2"],
+        [20, 5.2, 52.2, "A2"],
+      ],
+    });
   });
-  it("refuses duplicate IDs, missing joins, wrong editions, projected coordinates and invalid coordinates", () => {
-    expect(() => buildVildSnapshot(files({ pointDbf: dbf(["LOC_NR"], [["10"], ["10"]]) }))).toThrow(
-      /duplicate/i,
-    );
-    expect(() => buildVildSnapshot(files({ pointDbf: dbf(["LOC_NR"], [["20"], ["30"]]) }))).toThrow(
-      /join/i,
-    );
-    expect(() =>
-      buildVildSnapshot(
-        files({
-          mainDbf: dbf(
-            ["LOC_NR", "LOC_TYPE", "FIRST_NAME", "ROADNUMBER"],
-            [["0", "V1.0", "6.14.A", ""]],
-          ),
-        }),
-      ),
-    ).toThrow(/edition/i);
-    expect(() => buildVildSnapshot(files({ projection: 'PROJCS["RD"]' }))).toThrow(/WGS84/i);
+  it("refuses duplicate IDs, missing joins, projected coordinates and invalid coordinates", () => {
+    expect(() => build({ pointDbf: dbf(["LOC_NR"], [["10"], ["10"]]) })).toThrow(/duplicate/i);
+    expect(() => build({ pointDbf: dbf(["LOC_NR"], [["20"], ["30"]]) })).toThrow(/join/i);
+    expect(() => build({ projection: 'PROJCS["RD"]' })).toThrow(/WGS84/i);
     for (const lon of [Number.NaN, 190]) {
       expect(() =>
-        buildVildSnapshot(
-          files({
-            pointShp: shp([
-              [lon, 52],
-              [5, 52],
-            ]),
-          }),
-        ),
+        build({
+          pointShp: shp([
+            [lon, 52],
+            [5, 52],
+          ]),
+        }),
       ).toThrow(/coordinate/i);
     }
   });
+  it("refuses the files of any other edition", () => {
+    for (const other of VILD_RELEASES.filter((r) => r !== release))
+      expect(() => buildVildSnapshot(files(other), release)).toThrow(/edition/i);
+  });
   it("refuses changed archive bytes before extraction", () => {
-    expect(() => verifyVildArchive(Buffer.from("not the pinned distribution"))).toThrow(/SHA-256/i);
+    expect(() => verifyVildArchive(Buffer.from("not the pinned distribution"), release)).toThrow(
+      /SHA-256/i,
+    );
+  });
+});
+
+describe("reviewed VILD releases", () => {
+  it("are the bundled snapshots, each with its own identity, source and point count", () => {
+    expect(
+      [vild613a, vild614a].map(({ edition, reference, source, points }) => ({
+        edition,
+        reference,
+        source,
+        pointCount: points.length,
+      })),
+    ).toEqual(VILD_RELEASES);
+  });
+  it.each([undefined, "", "6.14", "6.15.A", "latest"])("do not include edition %j", (edition) => {
+    expect(() => vildRelease(edition)).toThrow(/must be one of 6\.13\.A, 6\.14\.A/);
   });
 });

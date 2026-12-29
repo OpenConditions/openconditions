@@ -939,47 +939,54 @@ describe("DATEX II round-trip through the ingest parser", () => {
     });
   });
 
-  it("states a place a location table gave as its Alert-C point, which the reader looks up again", () => {
-    const tmc = { country: "8", table: 6, version: "6.13.A", code: 22370, direction: 0, method: 2 };
-    const vild = {
-      geometry: { type: "Point", coordinates: [5.717227, 50.8408564] },
-      extent: "point",
-      geometryOrigin: "tmc_table",
-      fuzziness: "low_res",
-      direction: { value: "positive", basis: "alert_c" },
-      tmc,
-      locationTable: {
-        ref: "VILD",
-        version: "6.13.A",
-        attribution: "Rijkswaterstaat / Nationaal Dataportaal Wegverkeer — VILD 6.13.A",
-        license: "CC0-1.0",
-      },
-    };
-    const placed = closure({ location: vild });
-    const [record] = datexRecordsOf(placed, AT);
-    expect(record!["sit:locationReference"]).toEqual({
-      "@_xsi:type": "loc:PointLocation",
-      "loc:alertCPoint": {
-        "@_xsi:type": "loc:AlertCMethod2Point",
-        "loc:alertCLocationCountryCode": "8",
-        "loc:alertCLocationTableNumber": "6.13",
-        "loc:alertCLocationTableVersion": "A",
-        "loc:alertCDirection": {
-          "loc:alertCDirectionCoded": "positive",
-          "loc:alertCAffectedDirection": "unknown",
+  it.each([
+    ["6.13", [4.8382002, 52.3878913]],
+    ["6.14", [4.8294632, 52.3774634]],
+  ])(
+    "states a place VILD table %s gave as its Alert-C point, which the reader looks up again",
+    (table, coordinates) => {
+      const version = `${table}.A`;
+      const tmc = { country: "8", table: 6, version, code: 1507, direction: 0, method: 2 };
+      const vild = {
+        geometry: { type: "Point", coordinates },
+        extent: "point",
+        geometryOrigin: "tmc_table",
+        fuzziness: "low_res",
+        direction: { value: "positive", basis: "alert_c" },
+        tmc,
+        locationTable: {
+          ref: "VILD",
+          version,
+          attribution: `Rijkswaterstaat / Nationaal Dataportaal Wegverkeer — VILD ${version}`,
+          license: "CC0-1.0",
         },
-        "loc:alertCMethod2PrimaryPointLocation": {
-          "loc:alertCLocation": { "loc:specificLocation": 22370 },
+      };
+      const placed = closure({ location: vild });
+      const [record] = datexRecordsOf(placed, AT);
+      expect(record!["sit:locationReference"]).toEqual({
+        "@_xsi:type": "loc:PointLocation",
+        "loc:alertCPoint": {
+          "@_xsi:type": "loc:AlertCMethod2Point",
+          "loc:alertCLocationCountryCode": "8",
+          "loc:alertCLocationTableNumber": table,
+          "loc:alertCLocationTableVersion": "A",
+          "loc:alertCDirection": {
+            "loc:alertCDirectionCoded": "positive",
+            "loc:alertCAffectedDirection": "unknown",
+          },
+          "loc:alertCMethod2PrimaryPointLocation": {
+            "loc:alertCLocation": { "loc:specificLocation": 1507 },
+          },
         },
-      },
-    });
-    const { admin: _, ...read } = reread([placed])[0]!["location"] as Rec;
-    expect(read).toEqual(vild);
-    // A coarse place DATEX cannot state by its reference is still withheld.
-    const { direction: _bit, ...undirected } = tmc;
-    const coarse = closure({ location: { ...vild, direction: undefined, tmc: undirected } });
-    expect(datexRecordsOf(coarse, AT)).toEqual([]);
-  });
+      });
+      const { admin: _, ...read } = reread([placed])[0]!["location"] as Rec;
+      expect(read).toEqual(vild);
+      // A coarse place DATEX cannot state by its reference is still withheld.
+      const { direction: _bit, ...undirected } = tmc;
+      const coarse = closure({ location: { ...vild, direction: undefined, tmc: undirected } });
+      expect(datexRecordsOf(coarse, AT)).toEqual([]);
+    },
+  );
 
   it("re-ingests a closure for lorries as one for trucks, and a ban on them as a closure for them", () => {
     const lorries = { kind: "classes", include: [{ class: "truck" }] };

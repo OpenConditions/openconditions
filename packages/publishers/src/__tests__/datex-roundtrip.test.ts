@@ -36,6 +36,7 @@ const CASES: [name: string, feed: string, fixture: string][] = [
   ["ndw-restrictions", "nl-ndw-events", "ndw/restrictions-v3.xml"],
   ["ndw", "nl-ndw-events", "ndw/actueel_beeld.xml"],
   ["vild", "nl-ndw-events", "vild/ndw-method2-points.xml"],
+  ["vild-mixed", "nl-ndw-events", "vild/ndw-mixed-editions.xml"],
 ];
 
 /**
@@ -433,6 +434,12 @@ describe("DATEX II round trip of the real situation fixtures", () => {
           "exported": 5,
           "situations": 5,
           "sourceRecords": 9,
+        },
+        "vild-mixed": {
+          "accepted": 5,
+          "exported": 2,
+          "situations": 2,
+          "sourceRecords": 5,
         },
       }
     `);

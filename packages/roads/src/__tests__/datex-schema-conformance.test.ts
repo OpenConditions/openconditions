@@ -207,6 +207,7 @@ const CASES: readonly FixtureCase[] = [
   { path: "ndw/actueel_beeld.xml", set: "v3", errors: [] },
   { path: "ndw/restrictions-v3.xml", set: "v3", errors: [] },
   { path: "vild/ndw-method2-points.xml", set: "v3", errors: [] },
+  { path: "vild/ndw-mixed-editions.xml", set: "v3", errors: [] },
   { path: "ndw-flow-v3/measurements.xml", set: "v3", errors: [] },
   { path: "ndw-flow-v3/sites.xml", set: "v3", errors: [] },
   { path: "dgt-es/situations.xml", set: "dgt", errors: [] },

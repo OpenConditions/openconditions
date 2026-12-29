@@ -146,6 +146,7 @@ describe("DATEX situation fixtures lose nothing they do not count", () => {
     ["ndw/actueel_beeld.xml", 853],
     ["ndw/restrictions-v3.xml", 6],
     ["vild/ndw-method2-points.xml", 9],
+    ["vild/ndw-mixed-editions.xml", 5],
   ])("%s: %i events, nothing skipped", (path, count) => {
     drainSkipped(SOURCE.id);
     expect(parseDatexSituations(read(path), SOURCE)).toHaveLength(count);
