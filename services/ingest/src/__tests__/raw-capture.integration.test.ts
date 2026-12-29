@@ -124,13 +124,14 @@ describe("raw payload capture", () => {
 
   it("keeps nothing of a stream that breaks off mid-download", async () => {
     const flow = feed("nl-ndw-flow", { rights: affirmed });
-    let written = 0;
-    let disconnect: () => void;
+    // The download must finish before the archive opens. Fail on the read
+    // after the first packet, independently of the archive writer.
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new Uint8Array(gzipSync(FLOW).subarray(0, 200)));
-        // A non-transient error after the archive accepts decoded bytes, before EOF.
-        disconnect = () => controller.error(new Error("upstream reset the stream"));
+      },
+      pull(controller) {
+        controller.error(new Error("upstream reset the stream"));
       },
     });
     const result = await runSource(flow, {
@@ -143,24 +144,8 @@ describe("raw payload capture", () => {
       }) as typeof fetch,
       now: () => new Date().toISOString(),
       lookup: fakeLookup,
-      raw: {
-        ...raw,
-        async writer(meta) {
-          const writer = await raw.writer(meta);
-          if (!writer || meta.tier !== "observation") return writer;
-          return {
-            ...writer,
-            write(chunk) {
-              writer.write(chunk);
-              written += chunk.length;
-              disconnect();
-            },
-          };
-        },
-      },
+      raw,
     });
-    expect(written).toBeGreaterThan(0);
-    expect(written).toBeLessThan(FLOW.length);
     expect(result.error).toContain("upstream reset the stream");
     expect((await payloads()).map((p) => p.tier)).toEqual(["reference"]);
     const leftovers = readdirSync(path.join(dir, "nl-ndw-flow")).filter((f) =>
@@ -172,6 +157,37 @@ describe("raw payload capture", () => {
     expect(attempts).toHaveLength(1);
     expect(attempts[0]!.outcome).toBe("failed");
     expect(attempts[0]!.finished_at).not.toBeNull();
+  });
+
+  it("discards a partial archive when the parser stops reading before EOF", async () => {
+    const times = feed("nl-ndw-traveltimes", { rights: affirmed });
+    const routes = readFileSync(path.join(FIXTURES, "ndw-travel-times/routes.xml"));
+    // A wrong publication fails in the first decoded chunk, with more still to come.
+    const invalid = Buffer.from(`<payload>${" ".repeat(128 * 1024)}</payload>`);
+    let written = 0;
+    const result = await poll(
+      times,
+      (url) => gzipSync(url === times.endpoints["sites"]?.url ? routes : invalid),
+      {
+        ...raw,
+        async writer(meta) {
+          const writer = await raw.writer(meta);
+          if (!writer || meta.tier !== "observation") return writer;
+          return {
+            ...writer,
+            write(chunk) {
+              writer.write(chunk);
+              written += chunk.length;
+            },
+          };
+        },
+      },
+    );
+    expect(result.error).toContain("payload without a type");
+    expect(written).toBeGreaterThan(0);
+    expect(written).toBeLessThan(invalid.length);
+    expect((await payloads()).map((p) => p.tier)).toEqual(["reference"]);
+    expect(readdirSync(path.join(dir, times.id)).filter((f) => f.startsWith(".tmp-"))).toEqual([]);
   });
 
   it("closes the attempt as failed when a poll throws", async () => {
