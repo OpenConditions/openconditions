@@ -10,7 +10,7 @@
  * enrolled key and a token issuance/redemption stay unlinkable in the logs.
  */
 
-import rateLimit from "@fastify/rate-limit";
+import rateLimit, { normalizeIP } from "@fastify/rate-limit";
 import {
   CLAIM_VERSION,
   checkGeometryPlausibility,
@@ -21,6 +21,8 @@ import {
 } from "@openconditions/contrib-core";
 import { type GeoJsonGeometry, reliabilityLowerBound } from "@openconditions/core";
 import {
+  clientAddressKey,
+  isTrustedProxy,
   resolveInstanceId,
   secretsKeyFromEnv,
   verifyInstanceId,
@@ -79,6 +81,11 @@ import {
 import { flagOntoOpenFlagged } from "./reviewer/streetcomplete.js";
 import { castObservationVote } from "./subclaim/observationVote.js";
 import { castSubClaimVote } from "./subclaim/vote.js";
+import {
+  IGNORED_FORWARDED_WARNING_INTERVAL_MS,
+  resolveTrustedProxies,
+  TRUSTED_PROXIES_VARIABLE,
+} from "./trusted-proxies.js";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -240,9 +247,16 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   const instanceId = resolveInstanceId(env);
   const crowd = resolveCrowdCredit(env, instanceId);
 
+  // `req.ip`, which the address limits count by, believes X-Forwarded-For only
+  // from these proxies. A malformed list fails boot.
+  const proxies = resolveTrustedProxies(env);
+
   const app = Fastify({
     logger: options.logger ?? true,
     routerOptions: { maxParamLength: RECORD_ID_MAX_BYTES },
+    ...(proxies !== undefined
+      ? { trustProxy: (address: string) => isTrustedProxy(proxies, address) }
+      : {}),
   });
 
   const attesterLog = app.log.child({ component: "attester" });
@@ -275,7 +289,11 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   const verifier = new TokenVerifier({ issuerName, log: originLog });
   app.decorate("tokenVerifier", verifier);
 
-  await app.register(rateLimit, { global: false });
+  await app.register(rateLimit, {
+    global: false,
+    // Retain the reporter route's IPv6 /64 grouping after handling malformed input.
+    keyGenerator: (req) => normalizeIP(clientAddressKey(req.ip)),
+  });
 
   // A relayed enrollment is counted in the relay's
   // bucket, since the relay forwards no client address (see relay.ts).
@@ -286,6 +304,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   // address, for all its users together; say so, at most every ten minutes,
   // naming neither token nor address.
   let lastRelayMismatchWarning = Number.NEGATIVE_INFINITY;
+  let lastIgnoredForwardedWarning = Number.NEGATIVE_INFINITY;
 
   app.get("/status", async (_req, reply) => {
     return reply.send({ status: "ok", service: "openconditions-contributions-api" });
@@ -303,10 +322,24 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
         "an enrollment carried a bearer token other than OPENCONDITIONS_RELAY_TOKEN and was limited by its address: check that the relay's OPENCONDITIONS_RELAY_TOKEN equals this service's",
       );
     }
+    // The header alone does not prove a proxy, since a client can send it too:
+    // say what was ignored, and repeat it, so that a forged header can neither
+    // pass for a proxy nor use up the only warning about a real one.
+    if (
+      relayed !== "relayed" &&
+      req.headers["x-forwarded-for"] !== undefined &&
+      (proxies === undefined || !isTrustedProxy(proxies, req.socket.remoteAddress)) &&
+      nowMs - lastIgnoredForwardedWarning >= IGNORED_FORWARDED_WARNING_INTERVAL_MS
+    ) {
+      lastIgnoredForwardedWarning = nowMs;
+      attesterLog.warn(
+        `an enrollment's X-Forwarded-For was ignored, because ${TRUSTED_PROXIES_VARIABLE} does not name the address that sent it: if that is your reverse proxy, name it, or all clients behind it share one address's limit; a client can also send this header itself`,
+      );
+    }
     const allowed =
       relayEnrollLimiter !== undefined && relayed === "relayed"
         ? relayEnrollLimiter.allow(RELAY_BUCKET, nowMs)
-        : enrollLimiter.allow(req.ip, nowMs);
+        : enrollLimiter.allow(clientAddressKey(req.ip), nowMs);
     if (!allowed) {
       return reply.status(429).send({ error: "Too many enrollment attempts" });
     }

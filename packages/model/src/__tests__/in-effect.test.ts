@@ -331,9 +331,11 @@ describe("nextScheduleTransition", () => {
 
   it("includes the exact week boundary even when a zone skipped a calendar day", () => {
     const apia = { scheduleTimezone: "Pacific/Apia", startDate: "2011-12-31", duration: "PT1H" };
-    expect(nextScheduleTransition([apia], new Date("2011-12-23T10:00Z"))).toBe(
-      "2011-12-30T10:00:00.000Z",
-    );
+    const at = new Date("2011-12-23T10:00Z");
+    const boundary = "2011-12-30T10:00:00.000Z";
+    expect(nextScheduleTransition([apia], at)).toBe(boundary);
+    expect(nextScheduleTransition([apia], at, Date.parse(boundary) - 1)).toBeNull();
+    expect(nextScheduleTransition([apia], at, Date.parse(boundary))).toBe(boundary);
   });
 
   it("orders the first unscanned local date before a later candidate across the date line", () => {

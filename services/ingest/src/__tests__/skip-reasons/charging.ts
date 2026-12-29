@@ -41,6 +41,11 @@ export const SAMPLES: SkipSamples = {
       main: json({ cpo: [{ idro_id: "IE-ABC", locations: [{ id: "L1", evses: [] }] }] }),
     },
   },
+  // A location without coordinates.
+  "charging/ich-tanke-strom": {
+    reason: "no_geometry",
+    payloads: { main: json({ data: [{ id: "L1", evses: [] }], status_code: 1000 }) },
+  },
   // A register row without coordinates.
   "charging/bnetza": {
     reason: "no_geometry",

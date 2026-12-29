@@ -1,5 +1,5 @@
 /**
- * OpenConditions adapter integration: reads the OpenConditions HTTP API at a public
+ * OpenConditions adapter integration: reads the OpenConditions HTTP API at a host-approved
  * HTTPS endpoint or the resolved local ingest service and registers its
  * road-conditions, fuel-stations, parking-sites, charging-sites, cameras,
  * message-signs, road-weather, service-vehicles, border-crossings and hazards
@@ -15,8 +15,8 @@
  * empty answer would say there are no conditions; other domains answer
  * unavailable); after it, they serve only the records of the sources the host
  * accepted.
- * A list served in the public scope leaves out the restricted sources, whose
- * records that scope never serves.
+ * The public catalogue can list restricted sources. The adapter excludes
+ * them from remote results even if the server advertises operator scope.
  *
  * Only local ingest receives the operator token. With neither endpoint,
  * report an unconfigured integration without starting the source poller.

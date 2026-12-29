@@ -10,6 +10,7 @@ import {
   ensureJournalEpoch,
   InMemoryNonceStore,
   type RecordFilter,
+  signMessage,
 } from "@openconditions/federation";
 import { schemaVersions, sealRecord } from "@openconditions/model";
 import type { ArchivableRecord } from "@openconditions/publishers";
@@ -22,7 +23,7 @@ import { type ReconcileContext, reconcileAfter, reconcilePeer } from "../reconci
 import { A, type ArchiveFixture, createArchiveFixture, D } from "./archive-fixtures.integration.js";
 import { suiteResources } from "./dedicated-database.integration.js";
 import { SOURCE, situationDraft, syncNdwSource } from "./ndw-fixtures.js";
-import { registry, situationId } from "./record-fixtures.js";
+import { registry, situationId, tombstoneSituation } from "./record-fixtures.js";
 
 const DAY = 86_400_000;
 const resources = suiteResources();
@@ -88,7 +89,7 @@ async function buildArchive(builtAt: string): Promise<void> {
   );
 }
 
-const peerA = () => ({ ...fixture.peersD.find(A)!, pull: { filter: FILTER } });
+const peerA = (filter = FILTER) => ({ ...fixture.peersD.find(A)!, pull: { filter } });
 
 const pull = () =>
   pullPeer(sqlD, peerA(), {
@@ -101,8 +102,8 @@ const pull = () =>
     now: () => new Date().toISOString(),
   });
 
-const reconcile = (over: Partial<ReconcileContext> = {}) =>
-  reconcilePeer(sqlD, peerA(), {
+const reconcile = (over: Partial<ReconcileContext> = {}, filter = FILTER) =>
+  reconcilePeer(sqlD, peerA(filter), {
     registry,
     localInstanceId: D,
     signingKey: fixture.keyD,
@@ -462,5 +463,140 @@ describe("when a comparison runs", () => {
     } finally {
       await sqlD`UPDATE conditions.federation_peer_capabilities SET protocol_version = '0.3'`;
     }
+  }, 60_000);
+});
+
+describe("reconciling after a narrower subscription", () => {
+  const features: RecordFilter = { classes: ["feature"] };
+
+  async function resumeAfter(local: string) {
+    const [row] = await sqlD<{ journal_epoch: string }[]>`
+      UPDATE conditions.federation_peer_cursor
+         SET reconcile_due_since = now(), reconcile_class = 'situation',
+             reconcile_after = ${situationId(local)}
+       WHERE peer_instance_id = ${A} RETURNING journal_epoch`;
+    return row!.journal_epoch;
+  }
+
+  async function listing(url: URL, init: RequestInit | undefined, page: Record<string, unknown>) {
+    const body = Buffer.from(
+      JSON.stringify({ type: "RecordStatePage", class: "situation", items: [], ...page }),
+    );
+    const request = {
+      method: "GET",
+      url: url.href,
+      headers: init?.headers as Record<string, string>,
+    };
+    const { headers } = await signMessage({
+      ...request,
+      headers: { "content-type": "application/json" },
+      body,
+      keyId: fixture.keyA.keyId,
+      privateKey: fixture.keyA.privateKey,
+      isResponse: true,
+      status: 200,
+      request,
+    });
+    return new Response(new Uint8Array(body), { headers });
+  }
+
+  it("counts live and ended copies only after a slow empty page, then resumes past it after a drop", async () => {
+    await writeAtA(["zz-0", "zz-1", "zz-2", "zz-3"].map((id) => situationDraft(id)));
+    expect((await pull()).error).toBeUndefined();
+    await endAtA(["zz-2"], "withdrawn");
+    expect((await pull()).error).toBeUndefined();
+    const epoch = await resumeAfter("zz-0");
+    const through = situationId("zz-2");
+    let clock = Date.now();
+    const events: string[] = [];
+    const slow = watching(async (url, init) => {
+      clock += 10_000;
+      const response = await listing(url, init, { epoch, through, next: "/peer/state?next" });
+      events.push("page");
+      return response;
+    });
+    const debug = sqlD.options.debug;
+    sqlD.options.debug = (_, query) => {
+      if (/FROM conditions\.situation\b/i.test(query)) events.push(query.trim());
+    };
+    try {
+      const first = await reconcile(
+        {
+          fetchImpl: slow.fetchWatched,
+          now: () => new Date(clock).toISOString(),
+          sliceMs: 5_000,
+        },
+        features,
+      );
+      expect(first).toMatchObject({ status: "more", progressed: true, counts: { compared: 2 } });
+    } finally {
+      sqlD.options.debug = debug;
+    }
+    expect(events).toEqual(["page", expect.stringMatching(/^SELECT count\(/i)]);
+    const saved = await due();
+    expect(saved).toMatchObject({ reconcile_class: "situation", reconcile_after: through });
+    const dropped = watching(async () => {
+      throw new TypeError("connection dropped");
+    });
+    expect(await reconcile({ fetchImpl: dropped.fetchWatched }, features)).toMatchObject({
+      status: "stopped",
+      counts: { compared: 0 },
+    });
+    expect(await due()).toEqual(saved);
+
+    const rest = watching();
+    expect(await reconcile({ fetchImpl: rest.fetchWatched }, features)).toMatchObject({
+      status: "finished",
+      counts: { compared: 1, retired: 0, ended: 0 },
+    });
+    expect(rest.asked[0]?.url.href).toBe(dropped.asked[0]?.url.href);
+    expect(rest.asked[0]?.url.searchParams.get("after")).toBe(through);
+    expect(rest.asked.map(({ url }) => url.searchParams.get("class"))).toEqual([
+      "situation",
+      "offer",
+    ]);
+    expect((await due())?.reconcile_due_since).toBeNull();
+    expect((await copyAt(sqlD, "zz-2"))?.tombstone_reason).toBe("withdrawn");
+    expect((await copyAt(sqlD, "zz-3"))?.tombstone_reason).toBeNull();
+  }, 60_000);
+
+  it("checks unexpected listed versions but leaves a locally rejected copy ended", async () => {
+    await writeAtA([situationDraft("zz-listed-rejected")]);
+    expect((await pull()).error).toBeUndefined();
+    const rejected = situationId("zz-listed-rejected");
+    await tombstoneSituation(sqlD, rejected, "rejected");
+    await writeAtA([situationDraft("zz-listed")]);
+    const epoch = await resumeAfter("zz-l");
+    const id = situationId("zz-listed");
+    const items = await sqlA`
+      SELECT id, revision, recorded_at AS "recordedAt" FROM conditions.situation
+       WHERE id IN (${id}, ${rejected}) ORDER BY id COLLATE "C"`;
+    const peer = watching(async (url, init) =>
+      url.searchParams.get("class") === "situation"
+        ? listing(url, init, { epoch, items })
+        : undefined,
+    );
+    expect(await reconcile({ fetchImpl: peer.fetchWatched }, features)).toMatchObject({
+      status: "finished",
+      counts: { compared: 2, updated: 1, restored: 0 },
+    });
+    expect(JSON.parse(peer.asked[1]!.body!)).toEqual({ class: "situation", ids: [id] });
+    expect(await copyAt(sqlD, "zz-listed")).toEqual(await copyAt(sqlA, "zz-listed"));
+    expect((await copyAt(sqlD, "zz-listed-rejected"))?.tombstone_reason).toBe("rejected");
+  }, 60_000);
+
+  it("still asks about an unlisted live copy when its class and kind match", async () => {
+    await writeAtA([situationDraft("zz-missing")]);
+    expect((await pull()).error).toBeUndefined();
+    const id = situationId("zz-missing");
+    await sqlA`DELETE FROM conditions.situation WHERE id = ${id}`;
+    await resumeAfter("zz-m");
+    const peer = watching();
+    expect(await reconcile({ fetchImpl: peer.fetchWatched })).toMatchObject({
+      status: "finished",
+      counts: { compared: 1, retired: 1 },
+    });
+    expect(JSON.parse(peer.asked[1]!.body!)).toEqual({ class: "situation", ids: [id] });
+    expect((await copyAt(sqlD, "zz-missing"))?.tombstone_reason).toBe("withdrawn");
   }, 60_000);
 });

@@ -209,29 +209,15 @@ export interface EvictionResult extends EvictionPlan {
   purged: number;
 }
 
-/**
- * Applies the eviction plan to the archive: deletes each evicted blob and
- * marks its index row `evicted_at` (the row stays, so a record's raw
- * reference still names what it was read from), warns on the sources that
- * lost hot-window payloads, and removes the index rows of payloads evicted
- * more than `historyDays` ago. A payload fetched again since the plan was
- * made is kept; `evict` lists what was evicted. `dryRun` only plans.
- *
- * Only the blobs in `dir` are evicted, and only their bytes count against
- * the cap, whichever source they are of: where a second ingest process
- * archives its feeds' payloads in its own directory, each evicts what lies
- * in its own, so a feed moved from one to the other has the payloads it left
- * behind evicted by the process that holds them. Every source's payloads are
- * planned together wherever they lie, so its newest stay its newest and the
- * windows fall where they would in one archive. A row is evicted only while
- * its blob, under the row's lock, is in `dir`: two processes never evict one
- * payload, nor one whose blob is another's.
- */
-export async function evictRawPayloads(
+async function heldForEviction(
   sql: postgres.Sql,
-  opts: { dir: string; policy: EvictionPolicy; historyDays: number; dryRun?: boolean },
-): Promise<EvictionResult> {
-  const here = await heldBlobs(opts.dir);
+  dir: string,
+  policy: EvictionPolicy,
+): Promise<HeldPayload[]> {
+  const here = await heldBlobs(dir);
+  // Only local blobs can be evicted or count against the cap. History is shared.
+  if (here.size === 0) return [];
+
   const rows = await sql<
     {
       source_id: string;
@@ -278,16 +264,16 @@ export async function evictRawPayloads(
     if (!newest || r.last_seen_at > newest.last_seen_at) newestOfUrl.set(key, r);
   }
   for (const r of newestOfUrl.values()) {
-    const age = opts.policy.now - r.last_seen_at.getTime();
+    const age = policy.now - r.last_seen_at.getTime();
     if (
       r.tier === "reference" ||
       ((r.tier === "situation" || r.tier === "observation") &&
-        age <= opts.policy.thinDays[r.tier] * DAY_MS)
+        age <= policy.thinDays[r.tier] * DAY_MS)
     ) {
       live.add(`${r.source_id}\n${r.hash}`);
     }
   }
-  const held = rows.map((r) => ({
+  return rows.map((r) => ({
     sourceId: r.source_id,
     hash: r.hash,
     tier: r.tier,
@@ -296,6 +282,31 @@ export async function evictRawPayloads(
     protected: r.pinned || r.is_base || live.has(`${r.source_id}\n${r.hash}`),
     local: here.has(r.storage_key),
   }));
+}
+
+/**
+ * Applies the eviction plan to the archive: deletes each evicted blob and
+ * marks its index row `evicted_at` (the row stays, so a record's raw
+ * reference still names what it was read from), warns on the sources that
+ * lost hot-window payloads, and removes the index rows of payloads evicted
+ * more than `historyDays` ago. A payload fetched again since the plan was
+ * made is kept; `evict` lists what was evicted. `dryRun` only plans.
+ *
+ * Only the blobs in `dir` are evicted, and only their bytes count against
+ * the cap, whichever source they are of: where a second ingest process
+ * archives its feeds' payloads in its own directory, each evicts what lies
+ * in its own, so a feed moved from one to the other has the payloads it left
+ * behind evicted by the process that holds them. Every source's payloads are
+ * planned together wherever they lie, so its newest stay its newest and the
+ * windows fall where they would in one archive. A row is evicted only while
+ * its blob, under the row's lock, is in `dir`: two processes never evict one
+ * payload, nor one whose blob is another's.
+ */
+export async function evictRawPayloads(
+  sql: postgres.Sql,
+  opts: { dir: string; policy: EvictionPolicy; historyDays: number; dryRun?: boolean },
+): Promise<EvictionResult> {
+  const held = await heldForEviction(sql, opts.dir, opts.policy);
   const plan = planEviction(held, opts.policy);
   if (opts.dryRun) return { ...plan, purged: 0 };
 

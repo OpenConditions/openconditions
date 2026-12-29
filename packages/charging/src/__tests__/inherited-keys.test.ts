@@ -6,7 +6,7 @@ import {
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
 import { chargingDomain } from "../domain.js";
-import { catalogFeed, parseContext } from "./helpers/charging-feed.js";
+import { catalogFeed, OICP_FEED_ID, parseContext } from "./helpers/charging-feed.js";
 import { components } from "./helpers/components.js";
 import { sealFailures } from "./helpers/seal.js";
 
@@ -56,7 +56,7 @@ describe("inherited property names are unknown values", () => {
       IsOpen24Hours: false,
       OpeningTimes: [{ Period: [{ begin: "08:00", end: "18:00" }], on: "constructor" }],
     };
-    const { out, skipped } = parse("oicp", "ch-bfe-charging", {
+    const { out, skipped } = parse("oicp", OICP_FEED_ID, {
       main: [json({ content: [record] })],
       status: [
         json({

@@ -1,5 +1,6 @@
 import { updateReliability } from "@openconditions/core";
 import type { EvidenceState, Registry } from "@openconditions/model";
+import { updateRows } from "@openconditions/storage";
 import type postgres from "postgres";
 import { lockCrowd } from "../crowd.js";
 import { recomputeEvidence, recomputeObservationEvidence } from "../evidence/recompute.js";
@@ -191,16 +192,37 @@ async function resolveWithin(
       ORDER BY key_id
       FOR UPDATE
     `;
-    for (const reporter of reporters) {
+    // The ordered read locks every reporter before the first batch is written.
+    const updates = reporters.map((reporter) => {
       const posterior = updateReliability(
         { alpha: reporter.reputation_alpha, beta: reporter.reputation_beta },
         resolution.outcome,
       );
+      return {
+        key_id: reporter.key_id,
+        reputation_alpha: posterior.alpha,
+        reputation_beta: posterior.beta,
+      };
+    });
+    // A lone reporter already takes one statement. Avoid the JSON round trip.
+    const single = updates.length === 1 ? updates[0] : undefined;
+    if (single !== undefined) {
       await tx`
         UPDATE conditions.reporter
-        SET reputation_alpha = ${posterior.alpha}, reputation_beta = ${posterior.beta}
-        WHERE key_id = ${reporter.key_id}
+        SET reputation_alpha = ${single.reputation_alpha}, reputation_beta = ${single.reputation_beta}
+        WHERE key_id = ${single.key_id}
       `;
+    } else {
+      await updateRows(
+        tx,
+        "reporter",
+        { name: "key_id", type: "text" },
+        [
+          { name: "reputation_alpha", type: "double precision" },
+          { name: "reputation_beta", type: "double precision" },
+        ],
+        updates,
+      );
     }
   }
   if (resolution.outcome === "confirmed" && confirmerKeys.length > 0) {

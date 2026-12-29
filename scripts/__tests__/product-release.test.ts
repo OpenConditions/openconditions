@@ -229,3 +229,25 @@ it("rejects a structurally valid environment edit before context checks", () => 
   expect(r.status, r.stdout + r.stderr).toBe(1);
   expect(r.stderr).toContain("frozen service field changed");
 });
+
+it("refuses even a trailing byte of ungenerated Compose data", () => {
+  const f = setupRelease(),
+    path = "deploy/compose/compose.yaml";
+  put(f.repo, path, `${readFileSync(join(f.repo, path), "utf8")}\n`);
+  const result = f.check();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("Compose file differs");
+});
+
+it("refuses a stale bootstrap image even when all service manifests are current", () => {
+  const f = setupRelease(),
+    path = "deploy/compose/compose.bundled.yaml";
+  put(
+    f.repo,
+    path,
+    readFileSync(join(f.repo, path), "utf8").replace("1".repeat(64), "a".repeat(64)),
+  );
+  const result = f.check();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(`Compose file differs from its inputs: ${path}`);
+});

@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import { describe, expect, it } from "vitest";
 
 const serviceDir = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -40,6 +41,25 @@ describe("contributions-api ESM bundle smoke", () => {
     expect(result.stderr).not.toContain("Dynamic require");
     expect(result.stderr).not.toContain("ERR_MODULE_NOT_FOUND");
     expect(result.stderr).not.toContain("SyntaxError");
+  });
+
+  it("refuses a universal proxy list before it reads the database", () => {
+    const result = spawnSync(process.execPath, [resolve(serviceDir, "dist/main.js")], {
+      cwd: serviceDir,
+      encoding: "utf8",
+      timeout: 10_000,
+      env: {
+        DATABASE_URL: "postgres://nobody@127.0.0.1:1/none",
+        OPENCONDITIONS_INSTANCE_ID: "proxy.example.org",
+        OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
+        OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES: "::/1,8000::/1",
+      },
+    });
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toMatch(
+      /OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES: .*trust every address/,
+    );
+    expect(result.stderr).not.toContain("ECONNREFUSED");
   });
 
   it.each(["0", "1001", "lots"])(

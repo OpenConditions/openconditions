@@ -13,7 +13,8 @@
     "start": "node dist/index.js",
     "raw": "tsx src/ops/raw.ts",
     "inspect-feed": "tsx src/ops/feed-inspect-command.ts",
-    "feed-auth": "tsx src/ops/feed-auth.ts"
+    "feed-auth": "tsx src/ops/feed-auth.ts",
+    "bootstrap": "tsx src/ops/bootstrap.ts"
   },
   "dependencies": {
     "@fastify/proxy-addr": "^6.0.0",

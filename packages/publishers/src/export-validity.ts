@@ -1,7 +1,7 @@
 import {
   actionInPlace,
   type Effect,
-  effectStateAt,
+  effectStateOnlyAt,
   effectValidity,
   type Issue,
   type Validity,
@@ -87,10 +87,10 @@ export function projectionStateAt(
   const declared = validity.status === "planned" || validity.status === "suspended";
   if (carriesStatus && declared) {
     const issues = (effect.issues ?? []).filter((i) => !restatesLifecycle(i, validity));
-    const { state } = effectStateAt({ ...effect, issues }, validity, at);
+    const state = effectStateOnlyAt({ ...effect, issues }, validity, at);
     return state === "unknown" ? { state, cause: "issues" } : { state };
   }
-  const { state } = effectStateAt(effect, validity, at);
+  const state = effectStateOnlyAt(effect, validity, at);
   if (state === "unknown") {
     return {
       state,

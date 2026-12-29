@@ -289,6 +289,12 @@ describe("service manifests on OpenMapX's config model", () => {
     },
   );
 
+  const STANDALONE_BOOTSTRAP_CONNECTIONS = [
+    "OPENCONDITIONS_ADMIN_DATABASE_URL",
+    "OPENCONDITIONS_CONTRIBUTIONS_DATABASE_URL",
+    "OPENCONDITIONS_FEDERATION_DATABASE_URL",
+  ];
+
   /**
    * What a shared package reads on a path the service never takes. The
    * contributions API fetches nothing through the egress guard or the
@@ -336,6 +342,7 @@ describe("service manifests on OpenMapX's config model", () => {
       "OPENCONDITIONS_STATE_DIR",
       "PUN_COORDINATION_DIR",
       "OPENCONDITIONS_ALLOW_POLICE_CATEGORY",
+      "OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES",
       "OPENCONDITIONS_CROSS_VALIDATE_SWEEP",
       "OPENCONDITIONS_CROWD_LICENSE",
       "OPENCONDITIONS_CROWD_SOURCE_URI",
@@ -372,6 +379,8 @@ describe("service manifests on OpenMapX's config model", () => {
       // marker itself, so elsewhere they stay unset.
       read.delete("OPENMAPX_OSM_QUERY_ENGINE");
       if (dir !== "ingest") for (const name of ["OVERPASS_URL", "OVERPASS_URLS"]) read.delete(name);
+      // The bootstrap command's connections: OpenMapX prepares the database itself.
+      for (const name of STANDALONE_BOOTSTRAP_CONNECTIONS) read.delete(name);
       // Pool sizes for a standalone deployment's own role. Under OpenMapX the
       // roles have a fixed connection limit, so an operator
       // gets no setting that could push their pools past it.
@@ -449,6 +458,7 @@ describe("service manifests on OpenMapX's config model", () => {
       OPENCONDITIONS_METRICS_PORT: "",
       OPENCONDITIONS_METRICS_HOST: "",
       TRUST_PROXY_CIDRS: "loopback,linklocal,uniquelocal",
+      TRUST_PROXY_CHAIN_CIDRS: "",
       OPENCONDITIONS_RAW_MAX_BYTES: "",
       OPENCONDITIONS_HISTORY_DAYS: "",
       OPENCONDITIONS_ON_DEMAND_DEADLINE_MS: "",
@@ -474,6 +484,7 @@ describe("service manifests on OpenMapX's config model", () => {
     const expected = {
       OPENCONDITIONS_INSTANCE_ID: "",
       OPENCONDITIONS_RELAY_ENROLL_LIMIT_PER_MINUTE: "",
+      OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES: "",
       OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS: "",
       OPENCONDITIONS_DB_WRITE_BATCH_SIZE: "",
       OPENCONDITIONS_ISSUER_NAME: "",
@@ -720,6 +731,7 @@ describe("ingest and federation database connection budgets", () => {
     expect([...ingestDb.matchAll(/\bpostgres\(DATABASE_URL, poolOptions\.\w+\)/g)]).toHaveLength(4);
     const opsCliFiles = [
       "services/federation/src/ops/admin.ts",
+      "services/ingest/src/ops/bootstrap.ts",
       "services/ingest/src/ops/feed-auth.ts",
       "services/ingest/src/ops/raw.ts",
       "services/ingest/src/ops/road-conditions-readiness.ts",
@@ -735,6 +747,7 @@ describe("ingest and federation database connection budgets", () => {
       "services/federation/src/ops/admin.ts": 1,
       "services/federation/src/process-lock.ts": 1,
       "services/ingest/src/db.ts": 4,
+      "services/ingest/src/ops/bootstrap.ts": 1,
       "services/ingest/src/ops/feed-auth.ts": 1,
       "services/ingest/src/ops/raw.ts": 1,
       "services/ingest/src/ops/road-conditions-readiness.ts": 1,

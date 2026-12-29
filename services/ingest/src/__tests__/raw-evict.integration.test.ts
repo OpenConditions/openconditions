@@ -165,6 +165,41 @@ describe("evictRawPayloads", () => {
       expect(await flowBlobs()).toEqual({ "held:primary": 60 });
     });
 
+    it("only purges expired history when the local archive is empty", async () => {
+      await archive("nl-ndw-flow", "hot", 4, 60);
+      await evictRawPayloads(sql, { dir, policy: policy(), historyDays: 90 });
+      const opts = {
+        dir: heavyDir,
+        policy: { ...policy({ maxBytes: 1 }), now: NOW + 91 * 24 * HOUR },
+        historyDays: 90,
+      };
+      let statements = 0;
+      const counted = new Proxy(sql, {
+        apply(target, self, args) {
+          statements++;
+          return Reflect.apply(target, self, args);
+        },
+      });
+
+      const dry = await evictRawPayloads(counted, { ...opts, dryRun: true });
+      expect(dry).toEqual({ evict: [], rung: 0, hotEvicted: [], purged: 0 });
+      expect(await flowBlobs()).toEqual({ "held:primary": 3, "evicted:gone": 1 });
+      expect(statements).toBe(0);
+
+      const result = await evictRawPayloads(counted, opts);
+      expect(result).toEqual({ evict: [], rung: 0, hotEvicted: [], purged: 1 });
+      expect(await flowBlobs()).toEqual({ "held:primary": 3 });
+      expect(statements).toBe(1);
+    });
+
+    it("still counts remote payloads when just one local blob remains", async () => {
+      const [old] = await archive("nl-ndw-flow", "hot", 1, 60);
+      await archive("nl-ndw-flow", "hot", 3, 0, "/feed", heavyDir);
+      const result = await evictRawPayloads(sql, { dir, policy: policy(), historyDays: 90 });
+      expect(result.evict.map((r) => r.hash)).toEqual([old]);
+      expect(await flowBlobs()).toEqual({ "held:heavy": 3, "evicted:gone": 1 });
+    });
+
     it("caps the bytes in its own directory only", async () => {
       await archive("nl-ndw-flow", "hot", 10, 0, "/feed", heavyDir);
       await archive("nl-ndw-events", "hot", 10);

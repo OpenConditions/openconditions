@@ -60,6 +60,7 @@ pnpm lint        # Biome, Prettier and the import-boundary gate
 pnpm check:policy # egress HTTP, code hygiene, declared imports, integration strings, license metadata, dead files & Knip
 pnpm typecheck   # TypeScript 7 across the workspace (turbo)
 pnpm check-credentials
+pnpm check:compose # the standalone Compose file matches the service manifests
 pnpm check:migrations # migrations match the schema code (on a committed tree)
 pnpm check:model
 pnpm check:feed-schemas

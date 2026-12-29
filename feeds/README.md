@@ -253,7 +253,8 @@ locations, EVSE status, tariffs, and OCPDB's tariff associations and sources),
 `oicp` (OICP EVSE data and status files), `datex2` (DATEX II v3 energy
 infrastructure table and status) and `overpass` (OpenStreetMap, on demand). A
 publisher's own API or file has a format of its own: `digitraffic`, `tii-dxp`
-(OCPI in the envelope of Ireland's access point), `bnetza`, `irve`, `afdc`, `nobil`, `eipa`, `cynap`, `chargy`, `evroam`, `keco`, `lta`,
+(OCPI in the envelope of Ireland's access point), `ich-tanke-strom` (Switzerland's
+OCPI, whose statuses name their location), `bnetza`, `irve`, `afdc`, `nobil`, `eipa`, `cynap`, `chargy`, `evroam`, `keco`, `lta`,
 `tdx` and `ocm` (Open Charge Map, on demand). The formats are in
 `packages/charging/src/domain.ts`.
 
@@ -442,7 +443,7 @@ nothing. The optional request fields are `method`, `body`, `headers`,
 `recordsPath`, `maxPages`; `mode`, `"offset"` by default, or `"page"` where
 `skipParam` carries a page number counted from `firstPage`, 1 by default;
 `xmlLists: true` for JSON converted from XML, where a list of one is the item
-itself and an empty last page has no list; or `mode: "link"`, where each page
+itself and an empty last page has no list; `mode: "since"`, described below; or `mode: "link"`, where each page
 names the next and a page that names none is the last: the `rel="next"` link
 of its `Link` header as OCPI prescribes, or with `nextPath` the URL at that
 path in its body. A next page must be on the first page's origin and not one
@@ -466,6 +467,8 @@ role's held payload. A tolerant `expand` role's set is incomplete, so a bulk fee
 complete publication (or the role's held payload). Either way the failing URLs
 are asked again at the next poll, and an on-demand cell is written without
 withdrawing anything. `"tolerant"` sends no conditional requests.
+
+`pagination` with `mode: "since"` is for a server that answers the records it received since the time in a query parameter, oldest first and at most so many, without a sign that it left out the newest: `{ "mode": "since", "param": "date_from", "timePath": "last_updated", "pageSize": 5000 }`, with `recordsPath` (`data` by default) and `maxPages` as in the other modes. The URL carries `param` with the time to start from, which `changesSince` naming the same parameter replaces, and the limit that `pageSize` repeats. An answer of fewer records than `pageSize` is the last. After a full one the server is asked again since a minute before the latest time at `timePath` among the answer's records, or since that time itself where the minute would lead nowhere: a record is not received before it happened, so none is skipped, and one that comes twice counts as the later answer has it. A record's time still to come is not used. The poll fails rather than publish part of the list when the time to start from is still to come, when a full answer has no time to go on from or none later than the one asked for, when an answer repeats no record of the one before it (a publisher's fast clock may then have skipped some), and when `maxPages` answers were all full. A refused page is asked again as in `link` mode.
 
 A URL may name the poll's UTC date as `{utcDate}` (`YYYYMMDD`) and an earlier
 day as `{utcDate-1}` to `{utcDate-7}`, for a publisher that files its data
