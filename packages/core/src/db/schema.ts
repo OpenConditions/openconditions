@@ -227,21 +227,22 @@ export const roadSegment = conditionsSchema.table(
   ],
 );
 
-/**
- * A measurement site -> segment binding (KNN snap), by the subject key of the
- * site's `traffic.speed` series.
- */
+/** One binding per directed segment covered by a flow site. */
 export const sensorSegment = conditionsSchema.table(
   "sensor_segment",
   {
-    subjectKey: text("subject_key").primaryKey(),
+    subjectKey: text("subject_key").notNull(),
     segmentId: text("segment_id").notNull(),
+    locationHash: text("location_hash"),
     fraction: doublePrecision("fraction").notNull(),
     offsetM: doublePrecision("offset_m").notNull(),
     bearingDeg: doublePrecision("bearing_deg"),
     matchedAt: timestamp("matched_at", { withTimezone: true }).notNull(),
   },
-  (t) => [index("sensor_segment_segment_id_idx").on(t.segmentId)],
+  (t) => [
+    primaryKey({ name: "sensor_segment_pkey", columns: [t.subjectKey, t.segmentId] }),
+    index("sensor_segment_segment_id_idx").on(t.segmentId),
+  ],
 );
 
 /** Singleton identity and provenance of the segment spine currently active. */

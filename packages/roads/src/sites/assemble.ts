@@ -287,6 +287,7 @@ export function flowOutput(
       geometryOrigin: format.geometryOrigin,
       fuzziness: "exact",
       ...(direction !== undefined ? { direction } : {}),
+      ...(first.road && { roads: [first.road] }),
     };
     locations.set(site.id, location);
     features.push({

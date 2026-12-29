@@ -57,8 +57,13 @@ export async function writeSensorObservations(
   // reached when there is a real mean speed, so an all-declared group never
   // misfuses free_flow to stationary.
   const rows = await sql`
-    WITH raw AS (
+    WITH locations AS (
+      -- A link can span many segments. Read each site once before expanding
+      -- its aggregate to the segments in bound.
+      SELECT DISTINCT subject_key, location_hash FROM conditions.sensor_segment
+    ), raw AS (
       SELECT l.subject_key, l.source_id, l.property, l.value_num, l.value_text,
+        (ss.location_hash IS NULL OR ss.location_hash IS NOT DISTINCT FROM md5((l.template->'location')::text)) AS same_location,
         (l.reading #>> '{baseline,freeFlow,value}')::double precision AS free_flow,
         l.reading #>> '{baseline,source}' AS baseline_source,
         receipt.contributors AS credit, receipt.id IS NOT NULL AS receipt_complete,
@@ -71,16 +76,17 @@ export async function writeSensorObservations(
           THEN GREATEST(COALESCE(l.effective_until, l.effective_from), l.los_confirmed_at,
             CASE WHEN l.los_confirmed_at = st.last_publication_at THEN st.last_success_at END)
           ELSE COALESCE(l.effective_until, l.effective_from) END AS at
-      FROM conditions.sensor_segment ss
+      FROM locations ss
       JOIN conditions.observation_latest l ON l.subject_key = ss.subject_key
       JOIN conditions.source s
         ON s.id = l.source_id AND s.domain = 'roads' AND s.product = 'flow'
       LEFT JOIN conditions.contributor_receipt receipt ON receipt.id = l.contributor_receipt_id AND receipt.version = ${CONTRIBUTOR_RECEIPT_VERSION}
       LEFT JOIN conditions.source_status st ON st.source = l.source_id
       WHERE l.property IN ('traffic.speed', 'traffic.los')
+        AND l.subject_kind='feature' AND l.component_key IS NULL
     ), fresh AS (
       SELECT * FROM raw
-       WHERE at >= ${now()}::timestamptz - make_interval(mins => ${READING_LIFETIME_MIN})
+       WHERE same_location AND at >= ${now()}::timestamptz - make_interval(mins => ${READING_LIFETIME_MIN})
     ), selected AS (
       SELECT fresh.*,
         max(free_flow) FILTER (WHERE property = 'traffic.speed') OVER (PARTITION BY subject_key, source_id) AS selected_free_flow,
@@ -114,10 +120,14 @@ export async function writeSensorObservations(
       JOIN conditions.sensor_segment ss ON ss.subject_key = site.subject_key
       JOIN conditions.road_segment rs ON rs.segment_id = ss.segment_id
       WHERE site.speed IS NOT NULL OR site.los <> 'unknown'
+    ), withdrawn AS (
+      SELECT subject_key, source FROM site WHERE los = 'unknown'
+      UNION ALL
+      SELECT subject_key, source_id FROM raw WHERE NOT same_location
     ), outages AS (
       DELETE FROM conditions.segment_observation o
-      USING site down, conditions.sensor_segment ss
-      WHERE down.los = 'unknown' AND ss.subject_key = down.subject_key
+      USING withdrawn down, conditions.sensor_segment ss
+      WHERE ss.subject_key = down.subject_key
         AND o.segment_id = ss.segment_id AND o.source = down.source AND o.source_tier = 'sensor'
         AND NOT EXISTS (SELECT FROM bound b WHERE b.segment_id = o.segment_id AND b.source = o.source)
     )

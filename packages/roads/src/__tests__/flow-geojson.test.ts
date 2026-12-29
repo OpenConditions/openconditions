@@ -17,6 +17,33 @@ const collection = (...features: unknown[]) =>
   JSON.stringify({ type: "FeatureCollection", features });
 
 describe("GeoJSON flow", () => {
+  it("keeps every line of a measured link for extent matching", () => {
+    const geometry = {
+      type: "MultiLineString",
+      coordinates: [
+        [
+          [-1.68, 48.11],
+          [-1.67, 48.12],
+        ],
+        [
+          [-1.67, 48.12],
+          [-1.66, 48.13],
+        ],
+      ],
+    };
+    const out = flows(
+      rennes,
+      collection({
+        type: "Feature",
+        geometry,
+        properties: { predefinedlocationreference: "link", averagevehiclespeed: 55 },
+      }),
+    );
+    expect(readings(out, RENNES, "link", "traffic.speed")[0]).toMatchObject({
+      location: { geometry },
+    });
+  });
+
   it("keeps the measured speed with the native free-flow speed (Rennes shape)", () => {
     const out = flows(
       rennes,

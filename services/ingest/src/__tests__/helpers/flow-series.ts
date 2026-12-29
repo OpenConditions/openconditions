@@ -41,6 +41,8 @@ export async function seedFlowSource(
 export interface SiteReading {
   site: string;
   geometry: Geometry;
+  direction?: import("@openconditions/model").DirectionRef;
+  roads?: { ref?: string; carriageway?: string }[];
   /** The reading's instant, or its period's start when `until` is given. */
   at: string;
   /** The end of a reading over a period (a 15-minute mean, say). */
@@ -73,6 +75,8 @@ export function draft(source: string, r: SiteReading, property: string, result: 
     aggregation: property === "traffic.speed" ? "mean" : "instantaneous",
     location: {
       geometry: r.geometry,
+      ...(r.direction && { direction: r.direction }),
+      ...(r.roads && { roads: r.roads }),
       extent: r.geometry.type === "Point" ? "point" : "linear",
       geometryOrigin: "site_table",
       fuzziness: "exact",

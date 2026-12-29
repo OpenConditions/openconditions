@@ -6,7 +6,7 @@
  */
 import { type DirectionRef, datexLaneToIndex } from "@openconditions/model";
 import type { LineString, MultiLineString, Point } from "geojson";
-import type { FlowContext, FlowSites } from "./flow-output.js";
+import type { FlowContext, FlowSite, FlowSites } from "./flow-output.js";
 import type { BaselineMethod } from "./model.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -74,6 +74,7 @@ export interface FlowReading {
   direction?: string;
   /** The direction as a model reference, when the parser knows it exactly. */
   directionRef?: DirectionRef;
+  road?: FlowSite["road"];
   /** Values of the site's channels. */
   channels?: ChannelReading[];
   /** Channels the site declares whether or not they report this poll. */
