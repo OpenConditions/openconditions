@@ -131,7 +131,11 @@ export async function matchSensors(
     const matched = await stageMatches(tx, radius, now());
     // Let in-flight rollups finish before swapping the bindings. Otherwise a
     // refresh using the old snapshot could put the retired speeds back.
+    // A speed refresh can hold its read lock longer than the maintenance
+    // pool's five seconds. Extend the wait only for this final lock upgrade.
+    await tx`SET LOCAL lock_timeout = '2min'`;
     await tx`LOCK TABLE conditions.sensor_segment IN ACCESS EXCLUSIVE MODE`;
+    await tx`SET LOCAL lock_timeout TO DEFAULT`;
     // A vanished subject may no longer have a source to look up. In that case
     // invalidate all sensor contributions on the affected segment.
     await tx`WITH retired AS (

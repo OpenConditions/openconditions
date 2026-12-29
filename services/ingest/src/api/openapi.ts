@@ -280,7 +280,7 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
     path: "/feeds/status",
     operationId: "getFeedStatus",
     summary:
-      "The feeds of the catalogue with their operational status: `{ schemaVersion, instanceId, collectedAt, graph, feeds }`. `graph` is the road graph's `{ generation, status, regions }` (`status` one of `ready`, `partial`, `missing`, `unknown`). Each feed has its id, name, domain, credential flags (`hasCredentials`, `missingEnv`), `selectionState`, cadence, freshness window and rights, its durable poll status, and `binding` metrics where its events bind to the road graph; discovered catalogue children and disabled feeds (`state: disabled`, `disabledReason`) are listed too. For operators, `speedCoverage` reports distinct flow stations at the last speed refresh, including match failures, selected speeds and public and operator routing eligibility.",
+      "The feeds of the catalogue with their operational status: `{ schemaVersion, instanceId, collectedAt, graph, feeds }`. `graph` is the road graph's `{ generation, status, regions }` (`status` one of `ready`, `partial`, `missing`, `unknown`). Each feed has its id, name, domain, credential flags (`hasCredentials`, `missingEnv`), `selectionState`, cadence, freshness window and rights, its durable poll status, and `binding` metrics where its events bind to the road graph; discovered catalogue children and disabled feeds (`state: disabled`, `disabledReason`) are listed too. For operators, `speedCoverage` reports distinct flow stations at the last speed refresh, including reasons for unusable speeds (`notFresh`) and match failures (`unmatched`), selected speeds and public and operator routing eligibility.",
     produces: ["application/json"],
   },
   {

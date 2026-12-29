@@ -545,12 +545,8 @@ export function registerPublishRoutes(
         rows.length > 0,
       ),
     );
-    const csv = flowToSegmentSpeedCsv(rows, includeSites);
-    // The diagnostic column must never turn a valid routing feed into an
-    // oversize response for a reader with the 32 MiB road-feed limit.
-    return reply.send(
-      includeSites && Buffer.byteLength(csv) > 32 * 1024 * 1024 ? flowToSegmentSpeedCsv(rows) : csv,
-    );
+    // Keep station attribution within the routing reader's 32 MiB limit.
+    return reply.send(flowToSegmentSpeedCsv(rows, includeSites ? 32 * 1024 * 1024 : undefined));
   });
 
   // Weekly speed-profile export for the OpenMapX predicted-traffic baker,

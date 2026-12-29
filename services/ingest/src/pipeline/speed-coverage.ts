@@ -17,6 +17,7 @@ export function speedScopeClause(scope: Scope, alias = "sp"): string {
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 export const READING_LIFETIME_MIN = 15;
+const CLOCK_SKEW_SECONDS = 30;
 
 // effective_until can also be a validity deadline for an instantaneous
 // reading. Only the end of a measurement period dates a mean speed.
@@ -24,14 +25,16 @@ export function speedTime(sql: Sql) {
   return sql`CASE WHEN l.reading->'phenomenonTime' ? 'end' THEN l.effective_until ELSE l.effective_from END`;
 }
 
-/** Shared by the rollup and the diagnostic denominator, including unmatched sites. */
-export function usableSpeed(sql: Sql, now: string) {
-  return sql`l.property='traffic.speed' AND l.component_key IS NULL
-    AND l.value_num >= 0 AND l.value_num < 'Infinity'::float8
-    AND (l.expires_at IS NULL OR l.expires_at > ${now}::timestamptz)
-    AND (NOT (l.reading ? 'validUntil') OR (l.reading->>'validUntil')::timestamptz > ${now}::timestamptz)
-    AND ${speedTime(sql)} > ${now}::timestamptz - make_interval(mins => ${READING_LIFETIME_MIN})
-    AND ${speedTime(sql)} <= ${now}::timestamptz`;
+/** One decision for both publication and diagnostics. NULL means no site speed. */
+export function speedState(sql: Sql, now: string) {
+  return sql`CASE
+    WHEN l.property <> 'traffic.speed' OR l.component_key IS NOT NULL THEN NULL
+    WHEN l.value_num IS NULL OR l.value_num < 0 OR l.value_num >= 'Infinity'::float8
+      OR ${speedTime(sql)} IS NULL THEN 'invalid'
+    WHEN l.expires_at <= ${now}::timestamptz OR (l.reading->>'validUntil')::timestamptz <= ${now}::timestamptz THEN 'expired'
+    WHEN ${speedTime(sql)} <= ${now}::timestamptz - make_interval(mins => ${READING_LIFETIME_MIN}) THEN 'stale'
+    WHEN ${speedTime(sql)} > ${now}::timestamptz + make_interval(secs => ${CLOCK_SKEW_SECONDS}) THEN 'future'
+    ELSE 'fresh' END`;
 }
 
 export interface SpeedCoverage {
@@ -39,6 +42,7 @@ export interface SpeedCoverage {
   sites: number;
   withSpeed: number;
   fresh: number;
+  notFresh: Partial<Record<"invalid" | "expired" | "stale" | "future" | "multiple", number>>;
   matched: number;
   unmatched: Record<string, number>;
   selected: number;
@@ -61,25 +65,25 @@ export async function snapshotSpeedCoverage(sql: postgres.TransactionSql, now: s
     ), locations AS (
       SELECT DISTINCT ss.subject_key, ss.location_hash FROM conditions.sensor_segment ss
       JOIN conditions.road_segment rs USING (segment_id)
-    ), readings AS (
+    ), readings AS MATERIALIZED (
       SELECT l.source_id, l.feature_id, l.series_id,
-        l.property='traffic.speed' AND l.component_key IS NULL AS speed,
-        ${usableSpeed(sql, now)} AS fresh,
+        ${speedState(sql, now)} AS state,
         l.subject_key, md5((l.template->'location')::text) AS location_hash
       FROM conditions.observation_latest l
       JOIN feeds ON feeds.id=l.source_id
       LEFT JOIN conditions.feature f ON f.id=l.feature_id
       WHERE l.subject_kind='feature' AND f.tombstoned_at IS NULL
     ), measured AS (
-      SELECT r.source_id, r.feature_id, bool_or(r.speed) AS speed, bool_or(r.fresh) AS fresh,
-        min(r.series_id) FILTER (WHERE r.fresh AND m.location_hash=r.location_hash) AS matched_id,
+      SELECT r.source_id, r.feature_id, bool_or(r.state IS NOT NULL) AS speed, bool_or(r.state='fresh') AS fresh,
+        CASE WHEN min(r.state) <> max(r.state) THEN 'multiple' ELSE min(r.state) END AS freshness_reason,
+        min(r.series_id) FILTER (WHERE r.state='fresh' AND m.location_hash=r.location_hash) AS matched_id,
         min(CASE
           WHEN m.subject_key IS NOT NULL OR (failure.location_hash IS NOT NULL AND failure.location_hash IS DISTINCT FROM r.location_hash)
             THEN 'location_changed'
-          ELSE coalesce(failure.reason,'not_attempted') END) FILTER (WHERE r.fresh) AS reason
+          ELSE coalesce(failure.reason,'not_attempted') END) FILTER (WHERE r.state='fresh') AS reason
       FROM readings r
-      LEFT JOIN locations m ON r.fresh AND m.subject_key=r.subject_key
-      LEFT JOIN conditions.sensor_match_failure failure ON r.fresh AND failure.subject_key=r.subject_key
+      LEFT JOIN locations m ON r.state='fresh' AND m.subject_key=r.subject_key
+      LEFT JOIN conditions.sensor_match_failure failure ON r.state='fresh' AND failure.subject_key=r.subject_key
       GROUP BY r.source_id,r.feature_id
     ), inventory AS (
       SELECT source_id, feature_id FROM measured
@@ -95,6 +99,9 @@ export async function snapshotSpeedCoverage(sql: postgres.TransactionSql, now: s
         FROM conditions.segment_speed sp JOIN conditions.road_segment rs USING (segment_id)
         WHERE NOT sp.is_estimated AND sp.current_kph IS NOT NULL
       ) rows GROUP BY site
+    ), excluded AS (
+      SELECT source_id, freshness_reason AS reason, count(*) AS n FROM measured
+      WHERE speed AND NOT fresh GROUP BY source_id,freshness_reason
     ), losses AS (
       SELECT source_id, reason, count(*) AS n FROM measured
       WHERE fresh AND matched_id IS NULL GROUP BY source_id,reason
@@ -104,6 +111,7 @@ export async function snapshotSpeedCoverage(sql: postgres.TransactionSql, now: s
       'sites',count(i.feature_id),
       'withSpeed',count(*) FILTER (WHERE m.speed),
       'fresh',count(*) FILTER (WHERE m.fresh),
+      'notFresh',coalesce((SELECT jsonb_object_agg(reason,n) FROM excluded WHERE source_id=feeds.id),'{}'::jsonb),
       'matched',count(m.matched_id),
       'unmatched',coalesce((SELECT jsonb_object_agg(reason,n) FROM losses WHERE source_id=feeds.id),'{}'::jsonb),
       'selected',count(w.site),

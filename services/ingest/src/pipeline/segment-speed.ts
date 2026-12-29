@@ -3,8 +3,8 @@ import type postgres from "postgres";
 import {
   READING_LIFETIME_MIN,
   snapshotSpeedCoverage,
+  speedState,
   speedTime,
-  usableSpeed,
 } from "./speed-coverage.js";
 
 type Sql = postgres.Sql;
@@ -83,7 +83,7 @@ export async function writeSensorObservations(
       SELECT DISTINCT subject_key, location_hash FROM conditions.sensor_segment
     ), raw AS (
       SELECT l.subject_key, l.source_id, l.series_id, l.property, l.value_num, l.value_text,
-        (${usableSpeed(sql, at)} AND f.tombstoned_at IS NULL) AS usable_speed,
+        (${speedState(sql, at)} = 'fresh' AND f.tombstoned_at IS NULL) AS usable_speed,
         ss.location_hash = md5((l.template->'location')::text) AS same_location,
         (l.reading #>> '{baseline,freeFlow,value}')::double precision AS free_flow,
         l.reading #>> '{baseline,source}' AS baseline_source,
@@ -96,7 +96,7 @@ export async function writeSensorObservations(
         CASE WHEN l.property = 'traffic.los'
           THEN GREATEST(COALESCE(l.effective_until, l.effective_from), l.los_confirmed_at,
             CASE WHEN l.los_confirmed_at = st.last_publication_at THEN st.last_success_at END)
-          ELSE ${speedTime(sql)} END AS at
+          ELSE LEAST(${speedTime(sql)}, ${at}::timestamptz) END AS at
       FROM locations ss
       JOIN conditions.observation_latest l ON l.subject_key = ss.subject_key
       JOIN conditions.source s
@@ -122,7 +122,8 @@ export async function writeSensorObservations(
         max(value_num) FILTER (WHERE property = 'traffic.speed') AS speed,
         max(free_flow) FILTER (WHERE property = 'traffic.speed') AS free_flow,
         max(value_text) FILTER (WHERE property = 'traffic.los') AS los,
-        max(at) AS observed_at,
+        -- A declared traffic level must not make a measured speed look newer.
+        coalesce(max(at) FILTER (WHERE property='traffic.speed'), max(at)) AS observed_at,
         conditions.flow_permission_union(jsonb_agg(to_jsonb(permission_licenses))) AS permission_licenses,
         bool_and(receipt_complete) FILTER (WHERE property = 'traffic.speed' AND value_num = selected_speed) AS speed_complete,
         bool_and(receipt_complete) FILTER (WHERE property = 'traffic.speed' AND free_flow = selected_free_flow) AS free_flow_complete,
@@ -204,7 +205,7 @@ export async function writeSensorObservations(
         max(site.worst) AS declared_rank,
         count(*) AS sample_count,
         conditions.flow_permission_union(jsonb_agg(to_jsonb(site.permission_licenses))) AS permission_licenses,
-        max(site.observed_at) AS observed_at,
+        coalesce(max(site.observed_at) FILTER (WHERE site.speed IS NOT NULL), max(site.observed_at)) AS observed_at,
         bool_and(site.speed_complete) FILTER (WHERE site.speed IS NOT NULL) AS speed_complete,
         bool_and(CASE WHEN site.free_flow IS NULL THEN true ELSE site.free_flow_complete END)
           FILTER (WHERE site.ff_kph IS NOT NULL) AS free_flow_complete,
@@ -524,18 +525,27 @@ export async function refreshSegmentSpeed(
   now: () => string,
 ): Promise<RefreshSegmentSpeedResult> {
   try {
-    const at = now();
-    const clock = () => at;
     const { written, measured, estimated } = await sql.begin(
       "isolation level repeatable read",
       async (tx) => {
+        // LOCK must precede the first snapshot-taking statement. A refresh
+        // queued behind a binding swap must see the newly committed graph.
+        await tx`LOCK TABLE conditions.sensor_segment IN ACCESS SHARE MODE`;
+        const at = now();
+        const clock = () => at;
         const { written } = await writeSensorObservations(tx, clock);
         const { measured } = await fuseSegmentSpeed(tx, clock);
         const { estimated } = await propagateSegmentSpeed(tx, clock);
         // Diagnostic failure must never prevent publication. The previous
         // snapshot retains its own timestamp if it cannot be replaced.
         try {
-          await tx.savepoint((sp) => snapshotSpeedCoverage(sp, at));
+          await tx.savepoint(async (sp) => {
+            // Last operation before commit. Bound each diagnostic statement
+            // without relaxing a shorter timeout or changing the pool default.
+            await sp`SELECT set_config('statement_timeout','10s',true)
+              WHERE current_setting('statement_timeout')::interval NOT BETWEEN interval '1 ms' AND interval '10 seconds'`;
+            await snapshotSpeedCoverage(sp, at);
+          });
         } catch (err) {
           coreLog.warn("[ingest] speed coverage unavailable:", err);
         }

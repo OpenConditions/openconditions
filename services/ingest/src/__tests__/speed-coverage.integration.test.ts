@@ -96,6 +96,7 @@ it("counts a site once across ways, overlaps and lanes and separates selection, 
     sites: 6,
     withSpeed: 3,
     fresh: 3,
+    notFresh: {},
     matched: 3,
     unmatched: {},
     selected: 3,
@@ -226,6 +227,7 @@ it("uses the rollup clock for period means, expiry, future and stale speeds and 
   expect((await readSpeedCoverage(sql)).get(src)).toMatchObject({
     withSpeed: 6,
     fresh: 1,
+    notFresh: { stale: 1, expired: 2, invalid: 1, future: 1 },
     matched: 1,
     selected: 1,
     routing: 0,
@@ -270,4 +272,93 @@ it("publishes speeds even if the diagnostic snapshot cannot be replaced", async 
   } finally {
     await sql`ALTER TABLE conditions.speed_coverage DROP CONSTRAINT block_snapshot`;
   }
+});
+
+it("accepts small clock differences without extending the speed's lifetime", async () => {
+  await writeSiteReadings(
+    sql,
+    src,
+    [
+      { site: "ahead", at: "2026-01-01T00:00:02Z", speed: 30, geometry: point },
+      { site: "boundary", at, until: "2026-01-01T00:00:30Z", speed: 40, geometry: point },
+      { site: "future", at: "2026-01-01T00:00:31Z", speed: 60, geometry: point },
+    ],
+    at,
+  );
+  await matchSensors(sql, now);
+  await refreshSegmentSpeed(sql, now);
+  expect((await readSpeedCoverage(sql)).get(src)).toMatchObject({
+    withSpeed: 3,
+    fresh: 2,
+    notFresh: { future: 1 },
+    matched: 2,
+    selected: 2,
+  });
+  const [speed] =
+    await sql`SELECT observed_at,expires_at,current_kph FROM conditions.segment_observation`;
+  expect(speed).toMatchObject({
+    observed_at: new Date(at),
+    expires_at: new Date("2026-01-01T00:15:00Z"),
+    current_kph: 35,
+  });
+});
+
+it("reports one freshness loss per station across speed qualifiers", async () => {
+  const past = "2025-12-31T23:30:00Z";
+  const future = "2026-01-01T00:02:00Z";
+  await writeSiteReadings(
+    sql,
+    src,
+    [
+      { site: "mixed", at: past, speed: 30, geometry: point },
+      { site: "other-mixed", at: future, speed: 30, geometry: point },
+      { site: "valid", at, speed: 45, geometry: point },
+      { site: "other-valid", at: past, speed: 30, geometry: point },
+    ],
+    at,
+  );
+  // Represent each second speed as another series of the same station.
+  for (const site of ["mixed", "valid"]) {
+    await sql`UPDATE conditions.observation_latest other SET
+      subject_key=base.subject_key, feature_id=base.feature_id, qualifier_key='second'
+      FROM conditions.observation_latest base WHERE base.subject_key=${siteKey(src, site)}
+        AND other.subject_key=${siteKey(src, `other-${site}`)}`;
+  }
+  await matchSensors(sql, now);
+  await refreshSegmentSpeed(sql, now);
+  expect((await readSpeedCoverage(sql)).get(src)).toMatchObject({
+    withSpeed: 2,
+    fresh: 1,
+    notFresh: { multiple: 1 },
+    matched: 1,
+    selected: 1,
+  });
+});
+
+it("keeps a level of service from promoting an older speed over a newer observation", async () => {
+  const earlier = "2025-12-31T23:58:00Z";
+  await writeSiteReadings(
+    sql,
+    src,
+    [
+      { site: "speed", at: earlier, speed: 20, geometry: point },
+      { site: "level", at, los: "heavy", geometry: point },
+    ],
+    at,
+  );
+  await writeSiteReadings(
+    sql,
+    "other",
+    [{ site: "newer", at: "2025-12-31T23:59:00Z", speed: 35, geometry: point }],
+    at,
+  );
+  await matchSensors(sql, now);
+  await refreshSegmentSpeed(sql, now);
+  const counts = await readSpeedCoverage(sql);
+  expect(counts.get(src)?.selected).toBe(0);
+  expect(counts.get("other")?.selected).toBe(1);
+  expect(
+    (await sql`SELECT current_kph FROM conditions.segment_speed WHERE NOT is_estimated`)[0]
+      ?.current_kph,
+  ).toBe(35);
 });

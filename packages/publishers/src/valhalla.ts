@@ -228,8 +228,12 @@ export interface SegmentSpeedCsvRow {
 }
 
 /** Fractions follow travel order. A partial interval always includes its clipped path. */
-export function flowToSegmentSpeedCsv(rows: SegmentSpeedCsvRow[], coverage = false): string {
+export function flowToSegmentSpeedCsv(
+  rows: SegmentSpeedCsvRow[],
+  coverageByteLimit?: number,
+): string {
   const header = "way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_fraction,shape";
+  const coverage = coverageByteLimit !== undefined;
   const lines = [coverage ? `${header},speed_sites` : header];
   const stations = new Map<string, number>();
   const ordinal = (id: string) => {
@@ -257,5 +261,7 @@ export function flowToSegmentSpeedCsv(rows: SegmentSpeedCsvRow[], coverage = fal
     }
     lines.push(fields.join(","));
   }
-  return lines.join("\n");
+  const csv = lines.join("\n");
+  // A diagnostic must never turn a valid feed into an oversize response.
+  return coverage && Buffer.byteLength(csv) > coverageByteLimit ? flowToSegmentSpeedCsv(rows) : csv;
 }
