@@ -97,7 +97,7 @@ async function acquire(readings: { site: string; speed: number; at: string }[]) 
   );
   for (const r of readings)
     await sql`INSERT INTO conditions.sensor_segment(subject_key,segment_id,fraction,offset_m,matched_at)
-    VALUES (${siteKey("child-a", r.site)},'21:f',0.5,0,${r.at}) ON CONFLICT(subject_key) DO NOTHING`;
+    VALUES (${siteKey("child-a", r.site)},'21:f',0.5,0,${r.at}) ON CONFLICT(subject_key,segment_id) DO NOTHING`;
 }
 async function changedCatalogue() {
   await sql`UPDATE conditions.source SET credit_name='New publisher',credit_notice='New parent notice',attribution='New credit' WHERE id='parent-a'`;
