@@ -214,6 +214,19 @@ describe("adjacent travel times on a directed way", () => {
     expect(Number(served[0]!.split(",")[2])).toBeCloseTo(72 / 1.75, 4);
   });
 
+  it("joins three routes with two small overlaps and keeps the remaining parts clipped after expiry", async () => {
+    await cycle([route("a", 5, 5.003), route("b", 5.002995, 5.006), route("c", 5.005995, 5.01)]);
+    expect(await coverage()).toMatchObject({ routing: 3, withheld: {} });
+    expect(await rows()).toEqual(["1,f,72,100,heavy,0,1,"]);
+    await sql`UPDATE conditions.travel_time_speed SET expires_at = now() - interval '1 second'
+      WHERE from_fraction = 0`;
+    // The trimmed parts do not grow back into the stretch that expired.
+    expect((await rows()).map((r) => r.split(",")[7]).sort()).toEqual([
+      "5.003 52;5.006 52",
+      "5.006 52;5.01 52",
+    ]);
+  });
+
   it.each([
     ["a longer overlap", route("east", 5.00248, 5.01)],
     ["endpoints on different lines", route("east", 5.002495, 5.01, { lat: 52.00005 })],
