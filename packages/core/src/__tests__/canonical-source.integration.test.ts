@@ -48,10 +48,12 @@ afterAll(async () => {
 async function page(source: string, options: Partial<FeatureQuery> = {}) {
   return db.sql.begin(async (tx) => {
     const visits = async () => {
-      const [stats] = await tx<{ reads: number }[]>`
-        SELECT sum(seq_tup_read + idx_tup_fetch)::int AS reads FROM pg_stat_xact_user_tables
+      const [stats] = await tx<{ reads: number; clusters: number }[]>`
+        SELECT sum(seq_tup_read + idx_tup_fetch)::int AS reads,
+               (sum(seq_tup_read + idx_tup_fetch) FILTER (WHERE relname = 'feature_canonical'))::int AS clusters
+          FROM pg_stat_xact_user_tables
          WHERE relid IN ('conditions.feature'::regclass, 'conditions.feature_canonical'::regclass)`;
-      return stats!.reads;
+      return stats!;
     };
     const before = await visits();
     let calls = 0;
@@ -69,7 +71,12 @@ async function page(source: string, options: Partial<FeatureQuery> = {}) {
       ...options,
     });
     expect(calls).toBe(1);
-    return { ...result, visits: (await visits()) - before };
+    const after = await visits();
+    return {
+      ...result,
+      visits: after.reads - before.reads,
+      clusterVisits: after.clusters - before.clusters,
+    };
   });
 }
 
@@ -105,6 +112,8 @@ it("stops early for a small page of a large source", async () => {
   });
   expect(first.visits).toBeGreaterThan(0);
   expect(first.visits).toBeLessThan(100);
+  // Read two clusters and the lookahead once, in canonical order.
+  expect(first.clusterVisits).toBe(3);
 });
 
 it("requires a visible match and hydrates every visible live member", async () => {
