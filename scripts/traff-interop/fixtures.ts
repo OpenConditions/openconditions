@@ -1,6 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { sealRecord } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
+import { parseDigitraffic, situationDrafts } from "@openconditions/roads";
 import { situationsToTraff } from "../../packages/publishers/src/situation-traff.js";
 
 const output = process.argv[2];
@@ -42,8 +44,92 @@ const record = {
 };
 const registry = productionRegistry();
 const at = new Date("2026-09-06T10:00:00Z");
+// Synthetic v2 roadworks go through the Finnish parser, assembly and schema.
+// Only the unqualified speed applies across the complete work zone.
+const source = {
+  id: "fi-digitraffic-events",
+  country: "FI",
+  attribution: "Fintraffic / digitraffic.fi",
+  license: "CC-BY-4.0",
+  licenseUrl: "https://www.digitraffic.fi/en/road-traffic/#license",
+};
+const timeAndDuration = { startTime: record.validity.start, endTime: record.validity.end };
+const locationDetails = { roadAddressLocation: { direction: "both" } };
+function work(situationId: string, length: number, extra: unknown[] = []) {
+  const phase = {
+    id: situationId,
+    timeAndDuration,
+    locationDetails,
+    restrictionsLiftable: false,
+    restrictions: [
+      { type: "speed limit", restriction: { quantity: 50, unit: "km/h" } },
+      { type: "speed limit length", restriction: { quantity: length, unit: "m" } },
+      ...extra,
+    ],
+  };
+  return {
+    type: "Feature",
+    geometry: {
+      type: "MultiLineString",
+      coordinates: [
+        [
+          [24, 60],
+          [24.004, 60],
+        ],
+        [
+          [24.004, 60],
+          [24.009, 60],
+        ],
+      ],
+    },
+    properties: {
+      situationId,
+      situationType: "road work",
+      version: 1,
+      versionTime: record.provenance.sourceUpdatedAt,
+      announcements: [
+        { title: "Roadworks", timeAndDuration, locationDetails, roadWorkPhases: [phase] },
+      ],
+    },
+  };
+}
+const finnish = parseDigitraffic(
+  {
+    type: "FeatureCollection",
+    features: [
+      work("whole", 600),
+      work("short", 100),
+      work("width", 600, [
+        { type: "vehicle width limit", restriction: { quantity: 3, unit: "m" } },
+      ]),
+    ],
+  },
+  source,
+);
+if (finnish.length !== 3) throw new Error("Missing Finnish input");
+const finland = situationDrafts(finnish, { source, fetchedAt: record.freshness.fetchedAt }).map(
+  (draft) => {
+    const result = sealRecord(registry, draft, {
+      instanceId: "interop.test",
+      revision: 1,
+      recordedAt: at.toISOString(),
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result.issues));
+    return result.value;
+  },
+);
+
 const feeds = {
+  finland,
+  table: [
+    {
+      ...record,
+      location: { ...record.location, geometryOrigin: "tmc_table", fuzziness: "low_res" },
+    },
+  ],
   line: [record],
+  "open-ended": [{ ...record, validity: { status: "active", start: record.validity.start } }],
+  construction: [{ ...record, effects: [] }],
   point: [
     {
       ...record,

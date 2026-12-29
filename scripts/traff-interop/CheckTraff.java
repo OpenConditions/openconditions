@@ -17,8 +17,8 @@ import org.traffxml.traff.TraffSupplementaryInfo;
 /** Independent consumer assertions; uses upstream deserialization, never OC's XML parser. */
 public class CheckTraff {
     public static void main(String[] args) throws Exception {
-        String[] names = {"line", "point", "empty", "withheld", "bulk"};
-        int[] counts = {1, 1, 0, 0, 5001};
+        String[] names = {"line", "point", "empty", "withheld", "bulk", "finland", "table"};
+        int[] counts = {1, 1, 0, 0, 5001, 1, 1};
         for (int i = 0; i < names.length; i++) {
             try (FileInputStream input = new FileInputStream(Path.of(args[0], names[i] + ".xml").toFile())) {
                 TraffFeed feed = TraffFeed.read(input);
@@ -34,6 +34,13 @@ public class CheckTraff {
                     if (!message.updateTime.toInstant().equals(Instant.parse("2026-09-06T09:00:00Z")))
                         throw new AssertionError("update time changed");
                     if (message.events.length != 2) throw new AssertionError("events lost");
+                    if (names[i].equals("table") && message.location.fuzziness != TraffLocation.Fuzziness.LOW_RES)
+                        throw new AssertionError("table precision lost");
+                    if (names[i].equals("finland") && (!message.id.endsWith(":whole")
+                            || message.location.from == null || message.location.to == null
+                            || message.events[1].type != TraffEvent.Type.RESTRICTION_SPEED_LIMIT
+                            || message.events[1].speed != 50))
+                        throw new AssertionError("Finnish speed limit changed");
                 }
                 if (names[i].equals("line") && feed.getMessages().get(0).location.from == null)
                     throw new AssertionError("line endpoints lost");
