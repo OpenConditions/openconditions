@@ -71,8 +71,8 @@ beforeAll(async () => {
       'primary', NULL, 1000, 5, 110, ${NOW})`;
   await sql`
     INSERT INTO conditions.segment_speed
-      (segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
-    VALUES (${SEGMENT_ID}, 50, 100, 0.5, 'heavy', 'measured', 'sensor', ARRAY['test-source'], false, ${NOW}, ${NOW})`;
+      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
+    VALUES (0, 1, ${SEGMENT_ID}, 50, 100, 0.5, 'heavy', 'measured', 'sensor', ARRAY['test-source'], false, ${NOW}, ${NOW})`;
 
   await syncSources(sql, [
     {
@@ -91,8 +91,8 @@ beforeAll(async () => {
   ]);
   await sql`
     INSERT INTO conditions.segment_speed
-      (segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
-    VALUES (${RESTRICTED_SEGMENT_ID}, 30, 100, 0.3, 'queuing', 'measured', 'sensor',
+      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
+    VALUES (0, 1, ${RESTRICTED_SEGMENT_ID}, 30, 100, 0.3, 'queuing', 'measured', 'sensor',
       ARRAY['test-source', ${RESTRICTED_FLOW}], false, ${NOW}, ${NOW})`;
 
   // A profiled segment with both daytime (07-19) and nighttime buckets --
@@ -220,8 +220,10 @@ describe("GET /segments/speed.csv", () => {
       expect(res.headers["cache-control"]).toBe("public, max-age=60");
 
       const lines = res.body.split("\n");
-      expect(lines[0]).toBe("way_id,dir,current_kph,free_flow_kph,los");
-      expect(lines).toContain("500,f,50,100,heavy");
+      expect(lines[0]).toBe(
+        "way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_fraction,shape",
+      );
+      expect(lines).toContain("500,f,50,100,heavy,0,1,");
       // BASE_SEGMENT_ID (700) has no segment_speed row -- must not appear.
       expect(res.body).not.toContain("700,");
     });
@@ -266,7 +268,7 @@ describe("the speed surface's scope", () => {
       const csv = async (headers: Record<string, string>) =>
         (await app.inject({ method: "GET", url: "/segments/speed.csv", headers })).body;
       const anonymous = await csv({});
-      expect(anonymous).toContain("500,f,50,100,heavy");
+      expect(anonymous).toContain("500,f,50,100,heavy,0,1,");
       expect(anonymous).not.toContain("550,");
       expect(await csv(operator)).toContain("550,f,30,100,queuing");
     });
@@ -370,4 +372,57 @@ describe("GET /segments/profiles.json", () => {
       expect(nightOnly!.hourly[0 * 24 + 2]).toBe(60);
     });
   }, 30_000);
+});
+
+it("clips public geometry and routes partial links without promoting point counters", async () => {
+  await sql`INSERT INTO conditions.segment_speed
+    (segment_id,from_fraction,to_fraction,current_kph,los,confidence,contributing,permission_licenses,updated_at)
+    VALUES ('700:f',0.25,0.75,30,'heavy','measured',ARRAY['test-source'],ARRAY['CC0-1.0'],${NOW}),
+           ('700:f',0.5,0.5,80,'free_flow','measured',ARRAY['test-source'],ARRAY['CC0-1.0'],${NOW})`;
+  await sql`INSERT INTO conditions.segment_speed
+    (segment_id,from_fraction,to_fraction,current_kph,los,confidence,is_estimated,permission_licenses,updated_at)
+    VALUES ('600:f',0,1,25,'queuing','estimated',true,ARRAY['CC0-1.0'],${NOW})`;
+  await withApp(TOKEN, async (app) => {
+    const scoped = await app.inject({ url: "/segments/speed.csv" });
+    expect(scoped.body.split("\n")).toEqual(
+      expect.arrayContaining([
+        "way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_fraction,shape",
+        "500,f,50,100,heavy,0,1,",
+        "700,f,30,,heavy,0.25,0.75,5.1225 52.12;5.1275 52.12",
+      ]),
+    );
+    expect(scoped.body).not.toContain("700,f,80");
+    expect(scoped.body).not.toContain("550,f");
+    expect(scoped.body).not.toContain("600,f");
+    // The box touches the way but ends before the first measurement.
+    const outside = await app.inject({ url: "/segments.geojson?bbox=5.1201,52.119,5.121,52.121" });
+    expect(outside.json().features).toEqual([]);
+    const geo = await app.inject({ url: `/segments.geojson?bbox=${BBOX}` });
+    expect(geo.json().features).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [5.1225, 52.12],
+              [5.1275, 52.12],
+            ],
+          },
+          properties: expect.objectContaining({
+            current_kph: 30,
+            from_fraction: 0.25,
+            to_fraction: 0.75,
+          }),
+        }),
+        expect.objectContaining({
+          geometry: { type: "Point", coordinates: [5.125, 52.12] },
+          properties: expect.objectContaining({
+            current_kph: 80,
+            from_fraction: 0.5,
+            to_fraction: 0.5,
+          }),
+        }),
+      ]),
+    );
+  });
 });

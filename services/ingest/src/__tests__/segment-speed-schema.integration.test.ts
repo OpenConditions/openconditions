@@ -12,7 +12,7 @@ useTestSql(
 );
 
 describe("segment_observation + segment_speed schema", () => {
-  it("creates segment_observation with a composite (segment_id, source) PK and fusion columns", async () => {
+  it("creates segment_observation with a primary key per segment, source and extent and fusion columns", async () => {
     const cols = await sql`SELECT column_name FROM information_schema.columns
       WHERE table_schema='conditions' AND table_name='segment_observation'`;
     expect(cols.map((c) => c.column_name)).toEqual(
@@ -36,7 +36,12 @@ describe("segment_observation + segment_speed schema", () => {
         AND tc.table_name = 'segment_observation'
         AND tc.constraint_type = 'PRIMARY KEY'
       ORDER BY kcu.ordinal_position`;
-    expect(pk.map((r) => r.column_name)).toEqual(["segment_id", "source"]);
+    expect(pk.map((r) => r.column_name)).toEqual([
+      "segment_id",
+      "source",
+      "from_fraction",
+      "to_fraction",
+    ]);
 
     const idx =
       await sql`SELECT indexname FROM pg_indexes WHERE schemaname='conditions' AND tablename='segment_observation'`;
@@ -79,8 +84,8 @@ describe("segment_observation + segment_speed schema", () => {
 
     await sql`
       INSERT INTO conditions.segment_observation
-        (segment_id, source, source_tier, current_kph, free_flow_kph, speed_ratio, los, confidence_score, sample_count, observed_at, expires_at)
-      VALUES ('999:f', 'fi', 'sensor', 80.0, 100.0, 0.8, 'heavy', 0.9, NULL, now(), now() + interval '10 minutes')`;
+        (from_fraction, to_fraction, segment_id, source, source_tier, current_kph, free_flow_kph, speed_ratio, los, confidence_score, sample_count, observed_at, expires_at)
+      VALUES (0, 1, '999:f', 'fi', 'sensor', 80.0, 100.0, 0.8, 'heavy', 0.9, NULL, now(), now() + interval '10 minutes')`;
 
     const obs = await sql<{ segment_id: string; source: string }[]>`
       SELECT segment_id, source FROM conditions.segment_observation WHERE segment_id = '999:f'`;
@@ -88,11 +93,27 @@ describe("segment_observation + segment_speed schema", () => {
 
     await sql`
       INSERT INTO conditions.segment_speed
-        (segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
-      VALUES ('999:f', 80.0, 100.0, 0.8, 'heavy', 'measured', 'sensor', ARRAY['fi'], false, now(), now())`;
+        (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
+      VALUES (0, 1, '999:f', 80.0, 100.0, 0.8, 'heavy', 'measured', 'sensor', ARRAY['fi'], false, now(), now())`;
 
     const speed = await sql<{ segment_id: string; contributing: string[] }[]>`
       SELECT segment_id, contributing FROM conditions.segment_speed WHERE segment_id = '999:f'`;
     expect(speed[0]!.contributing).toEqual(["fi"]);
   }, 30_000);
+});
+
+it("requires explicit directed bounds and rejects reversed or out-of-range intervals", async () => {
+  const bounds = await sql`SELECT column_default,is_nullable FROM information_schema.columns
+    WHERE table_schema='conditions' AND table_name IN ('sensor_segment','segment_observation','segment_speed')
+    AND column_name IN ('from_fraction','to_fraction')`;
+  expect(bounds).toEqual(Array(6).fill({ column_default: null, is_nullable: "NO" }));
+  for (const [from, to] of [
+    [-0.1, 0.2],
+    [0.8, 0.7],
+    [0.8, 1.1],
+  ] as const) {
+    await expect(sql`INSERT INTO conditions.sensor_segment
+      (subject_key,segment_id,location_hash,offset_m,matched_at,from_fraction,to_fraction)
+      VALUES ('site','1:f','hash',0,now(),${from},${to})`).rejects.toMatchObject({ code: "23514" });
+  }
 });

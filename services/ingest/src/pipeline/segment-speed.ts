@@ -19,15 +19,31 @@ export interface WriteSensorObservationsResult {
 const READING_LIFETIME_MIN = 15;
 
 /**
- * Writes one `segment_observation` row per (segment, feed source), tier
- * `'sensor'` — the multi-source/crowd/federation fusion seam (see the
- * `segmentObservation` schema doc comment). A segment routinely carries
- * several sites from the same source (NDW spacing is ~500 m, so a segment
- * typically sees 2-4 stations); freshest-only would arbitrarily discard the
- * rest, so this averages `current_kph`/`free_flow_kph` across every site of
- * that source bound to the segment via `sensor_segment` and feeds the count
- * into `sample_count`.
- *
+ * Partition links at each measured boundary. Keep point evidence in its own
+ * zero-length group so it neither splits nor changes a surrounding link.
+ * Both stages supply "inputs": raw sites before averaging within a source,
+ * then observations (including non-sensor tiers) before selecting winners.
+ */
+function coveredIntervals(sql: FuseSql) {
+  return sql`
+    cuts AS (
+      SELECT segment_id, from_fraction AS pos FROM inputs WHERE from_fraction < to_fraction
+      UNION
+      SELECT segment_id, to_fraction FROM inputs WHERE from_fraction < to_fraction
+    ), intervals AS (
+      SELECT segment_id, pos AS lo, lead(pos) OVER (PARTITION BY segment_id ORDER BY pos) AS hi
+      FROM cuts
+    ), covered AS (
+      SELECT i.*, r.lo, r.hi
+      FROM inputs i JOIN intervals r USING (segment_id)
+      WHERE i.from_fraction <= r.lo AND i.to_fraction >= r.hi
+      UNION ALL
+      SELECT i.*, i.from_fraction, i.to_fraction FROM inputs i WHERE from_fraction = to_fraction
+    )`;
+}
+
+/**
+ * Average each source's readings over just the intervals they cover.
  * A site contributes its `traffic.speed` and `traffic.los` readings younger
  * than 15 minutes (`observation_latest`, site level), aged from the end of a
  * reading's period, so a 15-minute mean still counts when it is published.
@@ -63,7 +79,7 @@ export async function writeSensorObservations(
       SELECT DISTINCT subject_key, location_hash FROM conditions.sensor_segment
     ), raw AS (
       SELECT l.subject_key, l.source_id, l.property, l.value_num, l.value_text,
-        (ss.location_hash IS NULL OR ss.location_hash IS NOT DISTINCT FROM md5((l.template->'location')::text)) AS same_location,
+        ss.location_hash = md5((l.template->'location')::text) AS same_location,
         (l.reading #>> '{baseline,freeFlow,value}')::double precision AS free_flow,
         l.reading #>> '{baseline,source}' AS baseline_source,
         receipt.contributors AS credit, receipt.id IS NOT NULL AS receipt_complete,
@@ -109,31 +125,34 @@ export async function writeSensorObservations(
         bool_or(baseline_source = 'osm_maxspeed' AND receipt_complete) FILTER (WHERE free_flow = selected_free_flow) AS baseline_osm,
         bool_or(baseline_source <> 'osm_maxspeed') FILTER (WHERE free_flow = selected_free_flow) AS baseline_native
       FROM selected GROUP BY subject_key, source_id
-    ), bound AS (
-      SELECT site.*, ss.segment_id, rs.free_flow_kph AS graph_free_flow,
-        COALESCE(site.free_flow, rs.free_flow_kph) AS ff_kph,
-        max(CASE WHEN site.speed IS NULL THEN CASE site.los
-          WHEN 'blocked' THEN 4 WHEN 'stationary' THEN 3 WHEN 'queuing' THEN 2
-          WHEN 'heavy' THEN 1 WHEN 'free_flow' THEN 0 ELSE -1 END ELSE -1 END)
-          OVER (PARTITION BY ss.segment_id, site.source) AS worst
+    ), inputs AS (
+      SELECT site.*, ss.segment_id, ss.from_fraction, ss.to_fraction, rs.free_flow_kph AS graph_free_flow,
+        COALESCE(site.free_flow, rs.free_flow_kph) AS ff_kph
       FROM site
       JOIN conditions.sensor_segment ss ON ss.subject_key = site.subject_key
       JOIN conditions.road_segment rs ON rs.segment_id = ss.segment_id
       WHERE site.speed IS NOT NULL OR site.los <> 'unknown'
-    ), withdrawn AS (
-      SELECT subject_key, source FROM site WHERE los = 'unknown'
-      UNION ALL
-      SELECT subject_key, source_id FROM raw WHERE NOT same_location
-    ), outages AS (
+    ), ${coveredIntervals(sql)}, bound AS (
+      SELECT covered.*,
+        max(CASE WHEN speed IS NULL THEN CASE los
+          WHEN 'blocked' THEN 4 WHEN 'stationary' THEN 3 WHEN 'queuing' THEN 2
+          WHEN 'heavy' THEN 1 WHEN 'free_flow' THEN 0 ELSE -1 END ELSE -1 END)
+          OVER (PARTITION BY segment_id, source, lo, hi) AS worst
+      FROM covered
+    ), retired AS (
+      -- A disappearing reading can merge two neighbouring intervals back
+      -- together. Remove obsolete keys in the same statement as the upsert.
       DELETE FROM conditions.segment_observation o
-      USING withdrawn down, conditions.sensor_segment ss
-      WHERE ss.subject_key = down.subject_key
-        AND o.segment_id = ss.segment_id AND o.source = down.source AND o.source_tier = 'sensor'
-        AND NOT EXISTS (SELECT FROM bound b WHERE b.segment_id = o.segment_id AND b.source = o.source)
+      WHERE o.source_tier = 'sensor' AND EXISTS (
+        SELECT FROM raw l JOIN conditions.sensor_segment m USING (subject_key)
+        WHERE m.segment_id=o.segment_id AND l.source_id=o.source)
+      AND NOT EXISTS (
+        SELECT FROM bound b WHERE b.segment_id=o.segment_id AND b.source=o.source
+          AND b.lo=o.from_fraction AND b.hi=o.to_fraction)
     )
     INSERT INTO conditions.segment_observation
-      (segment_id, source, source_tier, current_kph, free_flow_kph, speed_ratio, los, confidence_score, sample_count, observed_at, expires_at, native_field_sources, field_sources, field_contributors, field_lineage_complete, permission_licenses)
-    SELECT agg.segment_id, agg.source, 'sensor',
+      (segment_id, from_fraction, to_fraction, source, source_tier, current_kph, free_flow_kph, speed_ratio, los, confidence_score, sample_count, observed_at, expires_at, native_field_sources, field_sources, field_contributors, field_lineage_complete, permission_licenses)
+    SELECT agg.segment_id, agg.lo, agg.hi, agg.source, 'sensor',
       agg.current_kph, agg.free_flow_kph, agg.speed_ratio,
       CASE
         WHEN agg.declared_rank = 4 THEN 'blocked'
@@ -166,7 +185,7 @@ export async function writeSensorObservations(
                     WHEN speed_ratio IS NOT NULL THEN conditions.flow_credit_union(speed_credit || free_flow_credit) ELSE '[]'::jsonb END,
         'geometry', conditions.flow_osm_credit())) AS field_contributors
       FROM (
-      SELECT site.segment_id, site.source,
+      SELECT site.segment_id, site.lo, site.hi, site.source,
         avg(site.speed) AS current_kph,
         avg(site.ff_kph) AS free_flow_kph,
         CASE WHEN avg(site.ff_kph) > 0 AND avg(site.speed) IS NOT NULL
@@ -192,10 +211,10 @@ export async function writeSensorObservations(
              THEN site.native_free_flow_credit ELSE '[]'::jsonb END)
         )) AS free_flow_credit
       FROM bound site
-      GROUP BY site.segment_id, site.source
+      GROUP BY site.segment_id, site.lo, site.hi, site.source
     ) base
     ) agg
-    ON CONFLICT (segment_id, source) DO UPDATE SET
+    ON CONFLICT (segment_id, source, from_fraction, to_fraction) DO UPDATE SET
       current_kph=EXCLUDED.current_kph, free_flow_kph=EXCLUDED.free_flow_kph, speed_ratio=EXCLUDED.speed_ratio,
       los=EXCLUDED.los, confidence_score=EXCLUDED.confidence_score, sample_count=EXCLUDED.sample_count,
       observed_at=EXCLUDED.observed_at, expires_at=EXCLUDED.expires_at,
@@ -212,18 +231,10 @@ export interface FuseSegmentSpeedResult {
 }
 
 /**
- * Reduces every unexpired `segment_observation` row per segment to a single
- * measured `segment_speed` row — the multi-source fusion seam: a second
- * source (TomTom/HERE), a crowd aggregate, or a federation peer is a new
- * `segment_observation` row with its own tier, not a rearchitect of this
- * step. v1 reducer = **highest tier, then freshest** (tier order
- * `authoritative > sensor > peer > crowd`); the weighted/Kalman-per-segment
- * upgrade is a later drop-in replacement for this one query only. Estimated
- * rows (written by the propagation step) are left untouched —
- * only `is_estimated = false` rows are cleared and rewritten here, so measured
- * always wins over estimated by construction. `contributing` lists every
- * still-live source id on the segment (not just the winning tier's), so a
- * fused estimate stays auditable and re-fusable by a peer.
+ * Choose the highest tier and then the freshest speed for each interval.
+ * A declared level of service can override the colour on that interval.
+ * Keep permission checks segment-wide: a restricted source can affect
+ * the boundaries even when another source supplies the speed.
  */
 export async function fuseSegmentSpeed(
   sql: FuseSql,
@@ -258,52 +269,52 @@ export async function fuseSegmentSpeed(
   // operator's authoritative los wins over an inferred speed. Revisit only if a
   // declared-los + propagated-speed hybrid is ever wanted.
   const rows = await sql`
-    WITH live AS (
+    WITH inputs AS (
       SELECT * FROM conditions.segment_observation o
       WHERE o.expires_at IS NULL OR o.expires_at > ${nowIso}::timestamptz
-    ),
+    ), ${coveredIntervals(sql)},
     permissions AS (
       SELECT segment_id, conditions.flow_permission_union(jsonb_agg(to_jsonb(permission_licenses))) AS licenses
-      FROM live GROUP BY segment_id
+      FROM inputs GROUP BY segment_id
     ),
     speed AS (
-      SELECT DISTINCT ON (segment_id)
-        segment_id, source, current_kph, free_flow_kph, speed_ratio, los AS speed_los, source_tier, observed_at,
+      SELECT DISTINCT ON (segment_id, lo, hi)
+        segment_id, lo, hi, source, current_kph, free_flow_kph, speed_ratio, los AS speed_los, source_tier, observed_at,
         field_contributors, native_field_sources, field_lineage_complete
-      FROM live
+      FROM covered
       WHERE current_kph IS NOT NULL
-      ORDER BY segment_id,
+      ORDER BY segment_id, lo, hi,
         CASE source_tier WHEN 'authoritative' THEN 0 WHEN 'sensor' THEN 1 WHEN 'peer' THEN 2 WHEN 'crowd' THEN 3 ELSE 4 END,
         observed_at DESC, source
     ),
     declared AS (
-      SELECT segment_id,
+      SELECT segment_id, lo, hi,
         max(CASE los WHEN 'blocked' THEN 4 WHEN 'stationary' THEN 3 WHEN 'queuing' THEN 2
                      WHEN 'heavy' THEN 1 WHEN 'free_flow' THEN 0 ELSE -1 END) AS los_rank,
         max(observed_at) AS observed_at,
         (array_agg(source_tier ORDER BY observed_at DESC))[1] AS source_tier
-      FROM live
+      FROM covered
       WHERE current_kph IS NULL AND los <> 'unknown'
-      GROUP BY segment_id
+      GROUP BY segment_id, lo, hi
     ),
     declared_lineage AS (
-      SELECT l.segment_id, conditions.flow_credit_union(jsonb_agg(l.field_contributors->'los')) AS credits,
+      SELECT l.segment_id, l.lo, l.hi, conditions.flow_credit_union(jsonb_agg(l.field_contributors->'los')) AS credits,
         jsonb_agg(DISTINCT l.source ORDER BY l.source) AS native_ids,
         bool_and(COALESCE((l.field_lineage_complete->>'los')::boolean, l.field_contributors ? 'los', false)) AS complete
-      FROM live l JOIN declared d ON d.segment_id = l.segment_id
+      FROM covered l JOIN declared d USING (segment_id, lo, hi)
       WHERE l.current_kph IS NULL AND CASE l.los WHEN 'blocked' THEN 4 WHEN 'stationary' THEN 3
         WHEN 'queuing' THEN 2 WHEN 'heavy' THEN 1 WHEN 'free_flow' THEN 0 ELSE -1 END = d.los_rank
-      GROUP BY l.segment_id
+      GROUP BY l.segment_id, l.lo, l.hi
     ),
     segs AS (
-      SELECT segment_id FROM speed
+      SELECT segment_id, lo, hi FROM speed
       UNION
-      SELECT segment_id FROM declared
+      SELECT segment_id, lo, hi FROM declared
     )
     INSERT INTO conditions.segment_speed
-      (segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at, native_field_sources, field_sources, field_contributors, field_lineage_complete, permission_licenses)
+      (segment_id, from_fraction, to_fraction, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at, native_field_sources, field_sources, field_contributors, field_lineage_complete, permission_licenses)
     SELECT
-      segs.segment_id, sp.current_kph, sp.free_flow_kph, sp.speed_ratio,
+      segs.segment_id, segs.lo, segs.hi, sp.current_kph, sp.free_flow_kph, sp.speed_ratio,
       COALESCE(
         CASE d.los_rank WHEN 4 THEN 'blocked' WHEN 3 THEN 'stationary' WHEN 2 THEN 'queuing'
                         WHEN 1 THEN 'heavy' WHEN 0 THEN 'free_flow' ELSE NULL END,
@@ -317,9 +328,9 @@ export async function fuseSegmentSpeed(
       permissions.licenses
     FROM segs
     JOIN permissions ON permissions.segment_id = segs.segment_id
-    LEFT JOIN speed sp ON sp.segment_id = segs.segment_id
-    LEFT JOIN declared d ON d.segment_id = segs.segment_id
-    LEFT JOIN declared_lineage ON declared_lineage.segment_id = segs.segment_id
+    LEFT JOIN speed sp ON (sp.segment_id, sp.lo, sp.hi) = (segs.segment_id, segs.lo, segs.hi)
+    LEFT JOIN declared d ON (d.segment_id, d.lo, d.hi) = (segs.segment_id, segs.lo, segs.hi)
+    LEFT JOIN declared_lineage ON (declared_lineage.segment_id, declared_lineage.lo, declared_lineage.hi) = (segs.segment_id, segs.lo, segs.hi)
     CROSS JOIN LATERAL (
       SELECT (CASE WHEN d.los_rank IS NOT NULL THEN COALESCE(sp.field_contributors, '{}'::jsonb) - 'los'
         ELSE COALESCE(sp.field_contributors, '{}'::jsonb) END) || jsonb_build_object(
@@ -349,7 +360,7 @@ export async function fuseSegmentSpeed(
         CASE WHEN sp.current_kph IS NOT NULL THEN jsonb_build_object('confidence', jsonb_build_array(sp.source))
           ELSE jsonb_build_object('confidence', declared_lineage.native_ids) END AS native_fields
     ) lineage
-    ON CONFLICT (segment_id) DO UPDATE SET
+    ON CONFLICT (segment_id, from_fraction, to_fraction) DO UPDATE SET
       current_kph=EXCLUDED.current_kph, free_flow_kph=EXCLUDED.free_flow_kph, speed_ratio=EXCLUDED.speed_ratio,
       los=EXCLUDED.los, confidence='measured', source_tier=EXCLUDED.source_tier, contributing=EXCLUDED.contributing,
       is_estimated=false, observed_at=EXCLUDED.observed_at, updated_at=EXCLUDED.updated_at,
@@ -418,9 +429,9 @@ export async function propagateSegmentSpeed(
 
   const rows = await sql`
     INSERT INTO conditions.segment_speed
-      (segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at, native_field_sources, field_sources, field_contributors, field_lineage_complete, permission_licenses)
+      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at, native_field_sources, field_sources, field_contributors, field_lineage_complete, permission_licenses)
     SELECT DISTINCT ON (nb.segment_id)
-      nb.segment_id, m.current_kph, nb.free_flow_kph,
+      0,1,nb.segment_id, m.current_kph, nb.free_flow_kph,
       CASE WHEN nb.free_flow_kph > 0 THEN m.current_kph / nb.free_flow_kph END,
       CASE WHEN nb.free_flow_kph IS NULL OR nb.free_flow_kph <= 0 THEN 'unknown'
            WHEN m.current_kph / nb.free_flow_kph >= 0.85 THEN 'free_flow'
@@ -465,10 +476,11 @@ export async function propagateSegmentSpeed(
         ELSE '{}'::jsonb END AS native_fields
     ) lineage
     LEFT JOIN conditions.segment_speed ex ON ex.segment_id = nb.segment_id
-    WHERE m.is_estimated = false AND ex.segment_id IS NULL AND m.current_kph IS NOT NULL
+    WHERE m.is_estimated = false AND m.from_fraction=0 AND m.to_fraction=1
+      AND ex.segment_id IS NULL AND m.current_kph IS NOT NULL
       AND least(bearing.d, 360 - bearing.d) <= 60
     ORDER BY nb.segment_id, ST_Distance(nb.geom::geography, ms.geom::geography)
-    ON CONFLICT (segment_id) DO NOTHING
+    ON CONFLICT (segment_id, from_fraction, to_fraction) DO NOTHING
     RETURNING segment_id`;
 
   return { estimated: rows.length };

@@ -296,7 +296,7 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
     path: "/segments.geojson",
     operationId: "listSegmentsGeoJson",
     summary:
-      "The directed road segments inside `bbox` (at most 20,000) as a GeoJSON FeatureCollection, each with its current fused speed, level of service and confidence where it has one, and per field the sources and contributors behind it. In the public scope a speed any restricted source contributed to is withheld: the segment keeps its geometry without speed properties." +
+      "The directed road segments inside `bbox` (at most 20,000) as a GeoJSON FeatureCollection, with a feature per measured interval or counter, clipped to from_fraction and to_fraction in travel order. Each carries its current fused speed, level of service and confidence where available, and per field the sources and contributors behind it. In the public scope a speed any restricted source contributed to is withheld: the segment keeps its geometry without speed properties." +
       LICENSE_HEADER,
     query: z.object({ bbox: PublishBbox }),
     produces: ["application/geo+json"],
@@ -305,7 +305,7 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
     path: "/segments/speed.csv",
     operationId: "getSegmentSpeedCsv",
     summary:
-      "One CSV row per directed segment that has a current fused speed: OSM way id, direction, current and free-flow speed and level of service, for routing. A segment without a speed is left out, and in the public scope so is a speed any restricted source contributed to." +
+      "Measured speeds per directed interval. Every row includes from_fraction, to_fraction and shape (longitude latitude pairs separated by semicolons, empty for whole ways). Point readings, estimates and, in public scope, restricted speeds are omitted." +
       LICENSE_HEADER,
     produces: ["text/csv"],
   },

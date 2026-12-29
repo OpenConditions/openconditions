@@ -13,7 +13,7 @@ import {
 } from "../pipeline/segment-speed.js";
 import { registerPublishRoutes } from "../publish-routes.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
-import { type SiteReading, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
+import { bindSite, type SiteReading, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
 import { mvtProperties } from "./helpers/mvt-properties.js";
 
 let db: TestDatabase;
@@ -64,7 +64,7 @@ async function seedSpeed(site: string, upstream: SiteReading["upstream"]) {
     ],
     NOW,
   );
-  await sql`INSERT INTO conditions.sensor_segment(subject_key,segment_id,fraction,offset_m,matched_at) VALUES (${siteKey("native", site)},'1:f',0.5,0,${NOW})`;
+  await bindSite(sql, siteKey("native", site), "1:f", NOW, 0, 1);
 }
 
 async function expectPublicSpeedWithheld(app: ReturnType<typeof Fastify>) {
@@ -72,7 +72,7 @@ async function expectPublicSpeedWithheld(app: ReturnType<typeof Fastify>) {
   expect(geo.statusCode).toBe(200);
   const csv = await app.inject("/segments/speed.csv?bbox=5,52,5.2,52.2");
   expect(csv.statusCode).toBe(200);
-  expect(csv.body).toBe("way_id,dir,current_kph,free_flow_kph,los");
+  expect(csv.body).toBe("way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_fraction,shape");
   const [tile] = await sql`SELECT conditions.segment_flow(8,131,84,'{}'::json) AS mvt`;
   const { features } = geo.json() as { features: { properties: Record<string, unknown> }[] };
   for (const properties of [features.map((f) => f.properties), mvtProperties(tile!.mvt)]) {

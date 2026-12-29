@@ -20,6 +20,22 @@ curl -fsS "$base/segments.geojson?bbox=4.40,51.90,4.52,51.98" |
 
 An empty collection can mean there are no imported roads in the box. If roads have no measurements, check that sensors matched those roads, that the readings are fresh and that all contributing publishers permit public use. A sensor can have a [current reading](api.md#find-facilities-and-readings) without a matching road segment.
 
+Look at the feature geometry as well as the speed. A counter produces a point on the matched road. A measured link follows the part of the road it covers. Several features can share a `segment_id`. Use `from_fraction` and `to_fraction` to distinguish them. They run from 0 to 1 in the direction of travel along the graph line in longitude and latitude. Equal values identify a point.
+
+Where links overlap, the service splits the line at their endpoints and averages readings from the same source only where they overlap. A nearby counter keeps its own reading. Only measurements covering a whole directed way can supply a weekly profile or an estimate for a neighbouring way.
+
+### Read speeds for routing
+
+```bash
+curl -fsS "$base/segments/speed.csv" | sed -n '1,5p'
+```
+
+Check for the header `way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_fraction,shape`. A row with bounds 0 and 1 covers the whole way in the given direction and has an empty `shape`. For a partial link, `shape` contains longitude and latitude pairs in travel order, separated by semicolons. For example, `5.1225 52.12;5.1275 52.12` gives the endpoints of a straight link.
+
+Match the line to your routing graph and verify the way ID and direction. Apply the speed only to edges entirely inside the line. Leave an edge unchanged if the match is uncertain or the measurement ends partway along it.
+
+The routing feed omits point readings and estimated speeds.
+
 ### Why a site can have a speed but no segment
 
 The graph rebuild looks for a road within 35 metres of the sensor. If the site names a road number, the graph must carry a matching reference. A main carriageway and a slip road can share that number, so the matcher also checks the carriageway type when the publisher supplies it.

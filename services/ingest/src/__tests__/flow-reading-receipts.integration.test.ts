@@ -9,6 +9,7 @@ import {
   writeSensorObservations,
 } from "../pipeline/segment-speed.js";
 import {
+  bindSite,
   captureFlowAttribution,
   type SiteReading,
   siteKey,
@@ -95,9 +96,7 @@ async function acquire(readings: { site: string; speed: number; at: string }[]) 
     })),
     readings.at(-1)!.at,
   );
-  for (const r of readings)
-    await sql`INSERT INTO conditions.sensor_segment(subject_key,segment_id,fraction,offset_m,matched_at)
-    VALUES (${siteKey("child-a", r.site)},'21:f',0.5,0,${r.at}) ON CONFLICT(subject_key,segment_id) DO NOTHING`;
+  for (const r of readings) await bindSite(sql, siteKey("child-a", r.site), "21:f", r.at, 0, 1);
 }
 async function changedCatalogue() {
   await sql`UPDATE conditions.source SET credit_name='New publisher',credit_notice='New parent notice',attribution='New credit' WHERE id='parent-a'`;
@@ -148,7 +147,7 @@ it("keeps numeric upstream receipts through flow selection and propagation after
     ],
     NOW,
   );
-  await sql`INSERT INTO conditions.sensor_segment(subject_key,segment_id,fraction,offset_m,matched_at) VALUES (${siteKey("child-a", "a")},'21:f',0.5,0,${NOW})`;
+  await bindSite(sql, siteKey("child-a", "a"), "21:f", NOW, 0, 1);
   await changedCatalogue();
   await writeSensorObservations(sql, () => LATER);
   await fuseSegmentSpeed(sql, () => LATER);
@@ -428,8 +427,7 @@ it("retains known worst-LOS tie receipts and confidence when another selected LO
     ],
     NOW,
   );
-  for (const site of ["a", "b"])
-    await sql`INSERT INTO conditions.sensor_segment(subject_key,segment_id,fraction,offset_m,matched_at) VALUES (${siteKey("child-a", site)},'21:f',0.5,0,${NOW})`;
+  for (const site of ["a", "b"]) await bindSite(sql, siteKey("child-a", site), "21:f", NOW, 0, 1);
   await sql`UPDATE conditions.observation_latest SET contributor_receipt_id=NULL WHERE subject_key=${siteKey("child-a", "a")}`;
   await writeSensorObservations(sql, () => NOW);
   await fuseSegmentSpeed(sql, () => NOW);

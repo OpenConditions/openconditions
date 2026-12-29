@@ -188,8 +188,8 @@ describe("runMigrations preconditions", () => {
         (subject_key, source, dow_bucket, tod_bucket, free_flow_kph, method, sample_count, computed_at)
         VALUES ('feature:oc:feature:demo:ü#b', 'demo', -1, -1, 60, 'derived', 8, now())`;
       await sql`INSERT INTO conditions.sensor_segment
-        (subject_key, segment_id, fraction, offset_m, matched_at)
-        VALUES ('feature:oc:feature:demo:ü#b', 'segment', 0.5, 1, now())`;
+        (location_hash, subject_key, segment_id, from_fraction, to_fraction, offset_m, matched_at)
+        VALUES ('hash', 'feature:oc:feature:demo:ü#b', 'segment', 0.5, 0.5, 1, now())`;
       await runMigrations(db.url);
 
       const site = "feature-v2:20:oc:feature:demo:ü#b";
@@ -212,8 +212,9 @@ describe("runMigrations preconditions", () => {
         JOIN conditions.observation_rollup_daily r USING (series_id)
         JOIN conditions.sensor_baseline b USING (subject_key)`,
       ).toEqual([{ subject_key: site, mean: 50, free_flow_kph: 60 }]);
-      // A pre-directional snap cannot be reused, even with its corrected site key.
-      expect(await sql`SELECT subject_key FROM conditions.sensor_segment`).toEqual([]);
+      expect(await sql`SELECT subject_key FROM conditions.sensor_segment`).toEqual([
+        { subject_key: site },
+      ]);
       expect(
         await sql`SELECT fusion_licenses, fusion_restricted, fusion_tier FROM conditions.source WHERE id = 'demo'`,
       ).toEqual([

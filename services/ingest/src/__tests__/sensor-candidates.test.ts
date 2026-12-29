@@ -101,7 +101,7 @@ describe("sensor candidate evidence", () => {
     const bent = edge(3, [a, b, [0.002, 0.003]]);
     const link = { ...site, geometry: { type: "LineString", coordinates: path } };
     expect(matchSite(link, [bent], 10)).toMatchObject([
-      { segment_id: "3", fraction: expect.closeTo(0.5) },
+      { segment_id: "3", from_fraction: expect.closeTo(0.2), to_fraction: expect.closeTo(0.8) },
     ]);
     expect(
       matchSite(
@@ -111,4 +111,54 @@ describe("sensor candidate evidence", () => {
       ),
     ).toEqual([]);
   });
+});
+
+it("distinguishes a 200 m link, a 4 km link and a counter at their common midpoint", () => {
+  const way = edge(123, [a, [0.036, 0]]);
+  const link = (start: number, end: number) =>
+    matchSite(
+      {
+        ...site,
+        geometry: {
+          type: "LineString",
+          coordinates: [
+            [start, 0],
+            [end, 0],
+          ],
+        },
+      },
+      [way],
+      35,
+    );
+  expect(link(0.0171, 0.0189)).toMatchObject([
+    { from_fraction: expect.closeTo(0.475, 8), to_fraction: expect.closeTo(0.525, 8) },
+  ]);
+  expect(link(0, 0.036)).toMatchObject([{ from_fraction: 0, to_fraction: 1 }]);
+  expect(
+    matchSite({ geometry: { type: "Point", coordinates: [0.018, 0] } }, [way], 35),
+  ).toMatchObject([{ from_fraction: expect.closeTo(0.5), to_fraction: expect.closeTo(0.5) }]);
+});
+
+it("uses the same line measure as PostGIS when clipping a high-latitude bend", () => {
+  const way = edge(42, [
+    [5, 60],
+    [5.01, 60],
+    [5.01, 60.01],
+  ]);
+  expect(
+    matchSite(
+      {
+        ...site,
+        geometry: {
+          type: "LineString",
+          coordinates: [
+            [5.01, 60],
+            [5.01, 60.01],
+          ],
+        },
+      },
+      [way],
+      35,
+    ),
+  ).toMatchObject([{ from_fraction: expect.closeTo(0.5, 8), to_fraction: 1 }]);
 });

@@ -119,7 +119,8 @@ export async function matchSensors(
     await tx`WITH retired AS (
       DELETE FROM conditions.sensor_segment old
       WHERE NOT EXISTS (SELECT FROM sensor_matches m WHERE m.subject_key=old.subject_key
-        AND m.segment_id=old.segment_id AND m.location_hash=old.location_hash)
+        AND m.segment_id=old.segment_id AND m.location_hash=old.location_hash
+        AND m.from_fraction=old.from_fraction AND m.to_fraction=old.to_fraction)
       RETURNING old.segment_id, old.subject_key
     ), stale AS (
       SELECT DISTINCT r.segment_id, l.source_id FROM retired r
@@ -140,7 +141,8 @@ export async function matchSensors(
        ))`;
     await tx`INSERT INTO conditions.sensor_segment SELECT * FROM sensor_matches
       ON CONFLICT (subject_key,segment_id) DO UPDATE SET
-        fraction=EXCLUDED.fraction,offset_m=EXCLUDED.offset_m,
+        from_fraction=EXCLUDED.from_fraction,to_fraction=EXCLUDED.to_fraction,
+        offset_m=EXCLUDED.offset_m,
         bearing_deg=EXCLUDED.bearing_deg,matched_at=EXCLUDED.matched_at`;
     return { matched };
   });
