@@ -100,7 +100,11 @@ A travel time becomes a routing speed only if
 - at least 90% of the route has data, the coverage score is 50 or more and the timeliness score is 90 or more
 - the time is less than 15 minutes old and gives a speed of at most 160 km/h.
 
-Measured speeds always win. A travel time gives way if any measured link or declared traffic level lies on the same directed way, even beside the route. If two routes share a stretch, both are left out. No speed from a travel time reaches a map, a weekly profile, an average or a neighbouring road.
+Measured speeds always win. A travel time gives way if any measured link or declared traffic level lies on the same directed way, even beside the route. Travel times never affect the map, weekly profiles, historical averages or neighbouring roads.
+
+For a directed way up to 1,000 m long, the router can use one speed even when a measurement ends partway along it. The readings must come from one feed for the same minute and cover the way from end to end. OpenConditions divides the distance by the sum of the travel times on the parts. With `?coverage=1`, the row lists the number of each contributing route. If a reading disappears or leaves a gap, the remaining parts keep their own speeds and shapes.
+
+When two routes overlap, the feed leaves both out. A small overlap is allowed where exactly two neighbouring routes from the same feed and minute meet. Their endpoints must be within 1 m of each other and the overlap on the road must be at most 1 m. In that case the feed trims the second route to start where the first ends. The feed never extends a route to fill a gap.
 
 With the [operator token](configuration.md#http-access), check what became of each route.
 
