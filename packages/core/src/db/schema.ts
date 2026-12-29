@@ -227,6 +227,20 @@ export const roadSegment = conditionsSchema.table(
   ],
 );
 
+/** Most recent rejected snap. Replaced with the bindings at each graph rebuild. */
+export const sensorMatchFailure = conditionsSchema.table("sensor_match_failure", {
+  subjectKey: text("subject_key").primaryKey(),
+  locationHash: text("location_hash"),
+  reason: text("reason").notNull(),
+});
+
+/** Operator counts from the last speed refresh, one snapshot per native feed. */
+export const speedCoverage = conditionsSchema.table("speed_coverage", {
+  source: text("source").primaryKey(),
+  asOf: timestamp("as_of", { withTimezone: true }).notNull(),
+  counts: jsonb("counts").notNull(),
+});
+
 /** One binding per directed segment covered by a flow site. */
 export const sensorSegment = conditionsSchema.table(
   "sensor_segment",
@@ -287,6 +301,8 @@ export const segmentObservation = conditionsSchema.table(
     toFraction: doublePrecision("to_fraction").notNull(),
     source: text("source").notNull(),
     sourceTier: text("source_tier").notNull(),
+    /** One internal series number per station behind the measured speed. */
+    speedSites: bigint("speed_sites", { mode: "bigint" }).array(),
     currentKph: doublePrecision("current_kph"),
     freeFlowKph: doublePrecision("free_flow_kph"),
     speedRatio: doublePrecision("speed_ratio"),
@@ -353,6 +369,8 @@ export const segmentSpeed = conditionsSchema.table(
     segmentId: text("segment_id").notNull(),
     fromFraction: doublePrecision("from_fraction").notNull(),
     toFraction: doublePrecision("to_fraction").notNull(),
+    /** One internal series number per station behind the measured speed. */
+    speedSites: bigint("speed_sites", { mode: "bigint" }).array(),
     currentKph: doublePrecision("current_kph"),
     freeFlowKph: doublePrecision("free_flow_kph"),
     speedRatio: doublePrecision("speed_ratio"),

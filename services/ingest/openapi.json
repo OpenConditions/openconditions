@@ -3001,7 +3001,7 @@
     "/feeds/status": {
       "get": {
         "operationId": "getFeedStatus",
-        "summary": "The feeds of the catalogue with their operational status: `{ schemaVersion, instanceId, collectedAt, graph, feeds }`. `graph` is the road graph's `{ generation, status, regions }` (`status` one of `ready`, `partial`, `missing`, `unknown`). Each feed has its id, name, domain, credential flags (`hasCredentials`, `missingEnv`), `selectionState`, cadence, freshness window and rights, its durable poll status, and `binding` metrics where its events bind to the road graph; discovered catalogue children and disabled feeds (`state: disabled`, `disabledReason`) are listed too.",
+        "summary": "The feeds of the catalogue with their operational status: `{ schemaVersion, instanceId, collectedAt, graph, feeds }`. `graph` is the road graph's `{ generation, status, regions }` (`status` one of `ready`, `partial`, `missing`, `unknown`). Each feed has its id, name, domain, credential flags (`hasCredentials`, `missingEnv`), `selectionState`, cadence, freshness window and rights, its durable poll status, and `binding` metrics where its events bind to the road graph; discovered catalogue children and disabled feeds (`state: disabled`, `disabledReason`) are listed too. For operators, `speedCoverage` reports distinct flow stations at the last speed refresh, including reasons for unusable speeds (`notFresh`) and match failures (`unmatched`), selected speeds and public and operator routing eligibility.",
         "parameters": [],
         "security": [
           {},
@@ -3139,7 +3139,19 @@
       "get": {
         "operationId": "getSegmentSpeedCsv",
         "summary": "Measured speeds per directed interval. Every row includes from_fraction, to_fraction and shape (longitude latitude pairs separated by semicolons, empty for whole ways). Point readings, estimates and, in public scope, restricted speeds are omitted. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "coverage",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Request an extra speed_sites column with the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence. The column is omitted if it would take the feed above 32 MiB.",
+              "type": "string",
+              "const": "1"
+            },
+            "description": "Request an extra speed_sites column with the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence. The column is omitted if it would take the feed above 32 MiB."
+          }
+        ],
         "security": [
           {},
           {
@@ -3152,6 +3164,9 @@
             "content": {
               "text/csv": {}
             }
+          },
+          "400": {
+            "description": "Invalid request"
           },
           "401": {
             "description": "A bearer token other than the configured operator token (with none configured, a bearer token reads in public scope)",
