@@ -12,10 +12,13 @@ The script checks the files, not a deployed instance and not OpenMapX. `pnpm int
 
 ## Running it
 
-Run it on the version before the change and keep the report, then on the version after it, against the first report:
+Run it on the version before the change and keep the report, then on the version after it, against the first report. The script uses the built packages, so build them again on each version:
 
 ```sh
+pnpm build:domains
 pnpm exec tsx scripts/qualify-irve.ts --full-files --out before.json
+# Switch to the version after the change.
+pnpm build:domains
 pnpm exec tsx scripts/qualify-irve.ts --full-files --baseline before.json --out after.json
 ```
 
@@ -30,7 +33,7 @@ Site ids come from the publisher's station ids. When the publisher renames a sta
 The dynamic consolidation merges several aggregators, so it can answer normally while one of them is down. The report tells them apart:
 
 - `health` is the publisher's own state, from [`?status=1`](https://proxy.transport.data.gouv.fr/resource/consolidation-nationale-irve-dynamique?status=1): whether it could read each aggregator, its rows, and when it last did. An aggregator that is not `OK` is a problem, and so is one that is `OK` with rows but absent from the file. The answer does not say since when one is down.
-- `aggregators` holds, for each one, its `rows` in the file, those that are `unplaced`, because the static base does not hold their charge point and their status cannot be shown, and `newestAt`, the newest status of a point the base holds. `gireve` publishes once an hour, so its newest status may be almost two hours old.
+- `aggregators` holds, for each one, its `rows` in the file, those that are `unplaced`, because the static base does not hold their charge point, or holds it without a usable position, so their status cannot be shown, and `newestAt`, the newest status of a point the base holds. `gireve` publishes once an hour, so its newest status may be almost two hours old.
 - `rejected` is the sum of `unplaced`.
 - `contradicted` counts the charge points published as unknown because two aggregators state different statuses of them within two hours of each other. An older status that differs is not counted: the newest one stands.
 

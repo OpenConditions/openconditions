@@ -159,7 +159,7 @@ export function healthProblems(
 /** What one aggregator's rows of the dynamic file say, read without the others'. */
 interface AggregatorCounts {
   rows: number;
-  /** Of `rows`, those of a charge point the static base does not hold. */
+  /** Of `rows`, those of a charge point the static base does not hold, or not with a position. */
   unplaced: number;
   /** Its newest status of a charge point the base holds; absent without a live one. */
   newestAt?: string;
@@ -170,10 +170,11 @@ function filesByAggregator(bodies: readonly Buffer[]): Map<string, string[]> {
   const files = new Map<string, string[]>();
   for (const body of bodies) {
     const [header = ""] = new TextDecoder().decode(body.subarray(0, 4096)).split(/\r?\n/, 1);
-    const columns = header.split(",");
+    // The names may be quoted; none holds a comma.
+    const columns = header.split(",").map((name) => name.trim().replace(/^"(.*)"$/, "$1"));
     readDelimited(body, { delimiter: ",", columns }, (row) => {
       const name = row["origin"] || "unnamed";
-      const lines = files.get(name) ?? [header];
+      const lines = files.get(name) ?? [columns.join(",")];
       files.set(name, lines);
       lines.push(columns.map((c) => `"${(row[c] ?? "").replaceAll('"', '""')}"`).join(","));
     });
@@ -229,7 +230,7 @@ export interface IrveReport {
   byStatus: Record<string, number>;
   /** Of `byStatus.unknown`, the charge points two aggregators state differently. */
   contradicted: number;
-  /** Rows of the dynamic file whose charge point the static base does not hold. */
+  /** Rows of the dynamic file whose charge point is not on a site read from the static base. */
   rejected: number;
   /** Records and values left unread, by reason. */
   skipped: SkipCounts;

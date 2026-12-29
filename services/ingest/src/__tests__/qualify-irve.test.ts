@@ -127,11 +127,11 @@ describe("a qualification", () => {
     "",
   ].join("\n");
   const answers =
-    (health: unknown): FetchFn =>
+    (health: unknown, status = dynamic): FetchFn =>
     async (input) => {
       const url = String(input);
       if (url.includes("status=1")) return Response.json(health);
-      if (url.includes("include_origin=1")) return new Response(dynamic);
+      if (url.includes("include_origin=1")) return new Response(status);
       if (url.includes("95b787a1")) return new Response(fixture("irve-tariffs.csv"));
       return new Response(fixture("irve-static.csv"));
     };
@@ -152,6 +152,13 @@ describe("a qualification", () => {
       },
     });
     expect(JSON.stringify(report)).not.toContain("FRBFCEVDIUF1");
+  });
+
+  it("reads a header of quoted names as the parser does", async () => {
+    const health = { feeds: [ok("qualicharge"), ok("gireve")] };
+    const quoted = dynamic.replace(/^.*/, (header) => header.replace(/\w+/g, '"$&"'));
+    const report = await qualifyIrve(answers(health, quoted));
+    expect(report).toMatchObject({ problems: [], contradicted: 1, rejected: 1 });
   });
 
   it("fails on an aggregator that is down and on a loss since the baseline", async () => {
