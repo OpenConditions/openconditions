@@ -1,12 +1,14 @@
 # OpenMapX integrations
 
+To [install the extension](../docs/openmapx.md) or [configure crowd reports](../docs/contributions.md), follow the operator guides. The commands here build the integration archives from source.
+
 This directory is a separate pnpm workspace for the OpenMapX integrations that OpenConditions ships alongside its services. Keeping it outside the root workspace and outside every container build context keeps the service images and root lockfile independent of the OpenMapX SDK and CLI packages.
 
 ## Packages
 
-- [`openconditions`](openconditions/) — Backend adapter integration for the ten OpenConditions record domains (road conditions, fuel stations, parking sites, EV charging sites, cameras, message signs, road weather, service vehicles, border crossings, and hazards). Licensed under `AGPL-3.0-or-later`.
-- [`crowd-reports`](crowd-reports/) — Backend relay and browser UI integration for reporting live road conditions from the map and confirm-on-approach voting while navigating. Licensed under `AGPL-3.0-or-later`.
-- [`acceptance`](acceptance/) — The acceptance program released beside the archives. Run against an OpenMapX instance after installing the extension, it checks that the integrations, services, domains, crowd reports, live traffic and network isolation work (`--phase install|reinstall|removed`); `--settings` prints the extension settings its checks need.
+- [`openconditions`](openconditions/) connects OpenMapX to the OpenConditions API and implements the providers. It uses AGPL-3.0-or-later.
+- [`crowd-reports`](crowd-reports/) handles reporting from the map and confirmation during navigation. It uses AGPL-3.0-or-later.
+- [`acceptance`](acceptance/) checks an OpenMapX installation. Use `--settings` to see the required extension settings and `--phase install`, `--phase reinstall` or `--phase removed` to select the checks.
 
 ## Diagnosing an empty border search in check 4
 

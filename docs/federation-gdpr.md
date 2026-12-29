@@ -1,101 +1,97 @@
-# Federation, tombstones, and GDPR — an honest framing
+---
+title: Erase a record and notify peers
+sidebar_label: Erasure and peer agreements
+description: Handle erasure requests, check retained copies and agree on responsibilities before exchanging data.
+---
 
-This page states plainly what OpenConditions' federation deletion machinery
-(lifetimes, signed tombstones, recipient notification) does and — just as
-importantly — what it does **not** do under data-protection law. It is written so
-an operator does not mistake a technical measure for a legal guarantee.
+# Erase a record and notify peers
 
-## What the machinery is
+When a verified request concerns a situation, feature or offer, use the federation admin command to remove the content from your instance. A record's normal expiry can leave it in history and backups. Sending a deletion to peers doesn't tell you whether they removed every copy.
 
-- **A lifetime (`freshness.expiresAt`) is data _minimisation_.** A crowd report
-  lives as long as its evidence keeps it alive; once it expires, the sweep
-  tombstones the record `expired`, which propagates as a federation delete, and
-  purges it with its history after the history window
-  (`OPENCONDITIONS_HISTORY_DAYS`). Minimisation reduces how long and how widely
-  data is exposed. It is a good-practice control under the storage-limitation
-  and data-minimisation principles.
-- **A tombstone is a signed, reasoned retraction _event_.** A deletion is not a
-  silent row removal but a new revision of the record carrying a tombstone
-  reason (`expired`, `withdrawn`, `superseded`, `cancelled`, `rights_revoked`,
-  `rejected`), journalled as a `delete` entry of the outbox and applied on a
-  recipient's inbox. Because it is RFC 9421-signed like every federated message,
-  an erasure carries a durable audit proof.
-- **A tombstone is applied only against a copy the sending peer owns.** A peer
-  sends only its own records, and its retraction tombstones only a local copy
-  that peer wrote; it can never erase another instance's record or a locally
-  originated one. This prevents a peer from weaponising "deletion" to censor
-  data it did not produce.
+## Before you erase anything
 
-## What the machinery is _not_
+1. Confirm the request and identify the full record ID, class and originating instance. Check provenance and `originChain` for upstream contacts. If a feed still supplies the content, arrange a correction at the source.
+2. Identify other copies, including archives, mirrors, derived outputs and backups. If you hold another instance's record, contact its operator. Erasing your local copy won't erase the original.
+3. For a reporter key, use [reporter deletion](crowd-reporting-limitations.md#retention-and-deletion) separately. The command below doesn't accept observations or remove reporter keys. Investigate readings, logs and other retained data on their own terms.
 
-- **A lifetime is not a legal window.** An `expiresAt` value is an operational
-  retention choice, not a statutory deadline. Do not describe a lifetime as
-  "the legal window" — expiry does not, by itself, discharge any access,
-  rectification, or erasure obligation, and a request can arrive for data that
-  has already expired (it may persist in backups, logs, or a peer's store).
-- **A tombstone is not a guaranteed erasure.** Propagation and recipient
-  notification are **best-effort technical measures**. A peer may be offline,
-  may have further re-shared the data, or may retain it under its own lawful
-  basis. "We sent a tombstone" is evidence of a good-faith technical step, not
-  proof that every copy is gone.
-- **The provenance/origin chain routes a request; it does not decide the legal
-  role.** The `provenance` and its `originChain` tell you _where a record came
-  from_ so an erasure request can be forwarded to the right upstream. They do
-  **not** determine who is the data controller versus processor for a given
-  record — that is a legal allocation, not a routing fact. In particular, do not
-  promise "origin-only controllership": the originating instance is not
-  automatically the sole controller, and a downstream mirror is not automatically
-  a mere processor.
+## Erase and verify
 
-## Erasure: the fact and the journal
+Run `node dist/admin.js erase <class> <recordId>` with the [federation role and instance ID](federation-onboarding.md#operator-commands). Replace `<class>` with `situation`, `feature` or `offer`. Use the complete ID, including its namespace.
 
-The erasure reason is `rights_revoked`. Two concrete mechanisms back the
-"an erased record can't come back" property:
+The command returns `erased` or `already erased`. A `not found` response exits nonzero. Check the class, instance, ID and any copies outside the database before closing the request.
 
-- **An erasure fact.** For 30 days, `conditions.federation_tombstone` holds a digest of the full record ID and the erasing peer. A local erasure blocks that ID from every peer. A peer's erasure blocks only its own deliveries, including late pages and backfills. The sweep removes expired facts.
-- **A journal removal.** The `federation_outbox` journal is otherwise
-  append-only, but a `rights_revoked` tombstone removes the record's earlier
-  create and update entries, so a peer replaying an old cursor can no longer
-  read the erased content. Only the `delete` entry remains, so the erasure itself
-  still propagates. This targeted removal is a deliberate, narrowly-scoped
-  exception to the append-only rule — justified precisely because an erasure
-  request is the one case the rule must yield to.
+- **Current record and revisions.** The operation removes the content and revision history. Until the [history sweep](storage.md) purges it, a lookup by ID can still show a stub with class, kind, identifiers, source, terms and a `rights_revoked` tombstone. An erased feature also leaves the combined feature view.
+- **Journal and peers.** Erasure removes prior create and update entries from the outbox. For records you publish, the journal retains the delete so subscribers can apply it. A peer can retract only a copy it supplied. Signed delivery authenticates the exchange, without establishing what the recipient did afterwards.
+- **Repeat deliveries.** For 30 days, `conditions.federation_tombstone` retains a digest of the full record ID and the erasing peer's identity, if any. A local erasure blocks delivery of that ID from every peer. A peer erasure blocks redelivery from that peer. The sweep removes expired entries.
+- **Published files.** The next successful [archive build](archive.md) rewrites affected dated files. Verify the result and replace any cached copies. With `ARCHIVE_CRON=off`, remove affected files from circulation and correct them yourself. Keep them offline if the rewrite fails.
 
-- **History and archive removal.** An erasure removes the record's revision
-  history at once, here and on a recipient. The nightly archive build rewrites
-  every dated archive file (`archive-<class>-YYYY-MM-DD.parquet`) that holds an
-  erased record without it, so the erased content leaves the kept nights by the
-  next build ([static archive](archive.md)).
+Notify recipients through the channels agreed with each operator. Record whom you contacted, their replies and any remaining copies. Keep a protected log of decisions separate from the backup. **Repeat erasures after restoring an older database, before serving traffic.** A restore can bring back the record and lose the fact that blocked it. Follow the [restore procedure](backup-restore-upgrade.md).
 
-- **Content removal.** The erased record's row keeps only what it was — its
-  ids, class, kind, source and terms — and its tombstone; its text, location,
-  geometry, effects, components and details go at once. That stub is what says
-  the record is erased: a read by id (`/situations/:id`, `/features/:id`,
-  `/offers/:id`) serves it, marked tombstoned, until the history window
-  (`OPENCONDITIONS_HISTORY_DAYS`) purges the row.
+## Sample peering agreement
 
-Copies outside the instance (backups, mirrors of the archive, a peer's store)
-are beyond its reach.
+Agree on the data categories, rights contacts, legal roles, retention, notice periods and incident response before enabling exchange. The provenance chain helps find the parties involved. It cannot determine their legal roles. A report's expiry time is an operational limit, independent of any deadline for handling a request.
 
-## Where the legal roles actually live
+This sample covers road and traffic events. Review it for both jurisdictions and the actual data you plan to exchange, including any public archive or journal access. Agree separately on any required data processing arrangements. Subscription filters alone don't restrict who can read a public record.
 
-Controller/processor allocation, notice obligations, retention terms, and
-incident handling between two federating instances are fixed by a **bilateral
-agreement** (an MoU / Data Processing Agreement) that the operators review and
-sign — not by a hard-coded constant in this codebase. That agreement, not the
-software, is what allocates responsibility and sets any binding timelines. The
-tombstone / lifetime / journal-removal mechanisms described above are the
-_technical_ measures only; they do not, and cannot, allocate the legal roles.
-
-## Operator checklist
-
-1. Keep lifetimes short to minimise exposure, but never treat expiry as
-   fulfilling a rights request.
-2. On a verified erasure request, call `eraseRecord` (contributions-api) so the
-   record is tombstoned `rights_revoked`, its journal entries are removed, its
-   erasure fact is recorded, and a signed retraction propagates to peers.
-3. Track the request and its propagation out-of-band; a sent tombstone is a step,
-   not a closure.
-4. Ensure a signed MoU/DPA with each peer defines controller/processor roles,
-   notice windows, and retention — do not rely on the provenance chain to imply
-   them.
+> ### Memorandum of Understanding for OpenConditions federation peering
+>
+> Between **[Operator A, legal name, address, jurisdiction]** ("A") and
+> **[Operator B, legal name, address, jurisdiction]** ("B"), together "the
+> parties".
+>
+> 1. **Purpose.** The parties operate OpenConditions instances
+>    (`[instance-id-a]`, `[instance-id-b]`) and agree to exchange road- and
+>    traffic-condition events (including signed tombstones and metadata
+>    events) to improve coverage for their users. No other data categories are
+>    exchanged under this MoU.
+> 2. **Data categories and lawful basis.** Exchanged events describe road
+>    conditions, not persons. Where an event or its provenance chain could
+>    contain personal data (e.g. a crowd report), each
+>    party documents its lawful basis for onward sharing before enabling the
+>    relevant event types.
+> 3. **GDPR controller-role assessment.** The parties assess and record, per
+>    Art. 26/28 GDPR, whether they act as independent controllers (the default
+>    assumption for federated instances, each determining its own purposes),
+>    joint controllers for any jointly determined processing, or in a
+>    controller-processor relationship for any specific service. If any
+>    exchanged category contains personal data, the parties conclude the
+>    corresponding agreement (joint-controller arrangement or DPA) **before**
+>    live exchange.
+> 4. **Retention.** Each party applies its own documented retention schedule
+>    to received events; federated TTL (`expiresAt`) and tombstone
+>    propagation are technical minimisation measures, not the legal retention
+>    decision (see federation-gdpr.md).
+> 5. **Privacy and rights handling.** Each party names a contact
+>    (`[privacy@…]`) for data-subject requests. A rights request affecting
+>    federated data is routed along the provenance chain to the originating
+>    instance; the receiving party honours signed `rights_revoked` tombstones
+>    from its peer without undue delay and confirms application. Both parties
+>    acknowledge tombstone propagation is best-effort evidence of a
+>    good-faith technical step, not proof that every copy is gone.
+> 6. **Security and key exchange.** The parties exchange their instances'
+>    Ed25519 `publicKeyMultibase` fingerprints in Annex 1 over an
+>    authenticated channel and pin them bilaterally. Each instance rotates its
+>    key every six months, the old key endorsing the new one, which the other
+>    party's instance follows without a new pin; a suspected key compromise is
+>    reported to the other party within [24] hours and the affected pins
+>    removed immediately.
+> 7. **Service expectations.** Exchange is best-effort; neither party
+>    guarantees availability. Rate limits and capability negotiation follow
+>    the federation protocol. Abuse-resistance actions (rate downgrades,
+>    blocklisting) taken in good faith are not a breach of this MoU.
+> 8. **Attribution and licensing.** Exchanged data carries source attribution;
+>    each party preserves upstream attributions and licence obligations when
+>    re-publishing.
+> 9. **Termination.** Either party may terminate with [30] days written
+>    notice, or immediately on material breach or key compromise. On
+>    termination the parties remove each other's pins, disable subscriptions,
+>    and each applies its documented retention/deletion schedule to already
+>    received data.
+> 10. **Review.** The parties review this MoU on peering changes (new event
+>     categories, tier changes) and at least every [12] months.
+>
+> **Annex 1. Key exchange.**
+> Instance `[instance-id-a]`, actor URL `[…]`, pinned keys: `z6Mk…`, `z6Mk…`.
+> Instance `[instance-id-b]`, actor URL `[…]`, pinned keys: `z6Mk…`.
+>
+> Signed: [name, role, date] / [name, role, date]

@@ -25,7 +25,7 @@ frozen OSM spine extract for its area, and what the resolver must produce.
    Fractions are optional per segment (±0.05 tolerance when given).
 5. Run `pnpm --filter @openconditions/roads bind:inspect <case-id>` and read
    the candidate table. If the resolver is wrong and you are right, keep your
-   expectation — that is the point of the corpus.
+   expectation.
 
 ## Required coverage (≥ 25 cases)
 
@@ -41,7 +41,7 @@ frozen OSM spine extract for its area, and what the resolver must produce.
 ## Known resolver bugs
 
 Where the resolver contradicts a hand-verified case, the expectation stays as it
-is — it is ground truth — and `expected.json` carries one extra field:
+is and `expected.json` carries one extra field:
 
 ```json
 "knownResolverBug": "one sentence saying what the resolver does instead"

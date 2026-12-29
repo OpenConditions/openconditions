@@ -83,9 +83,9 @@ export { datexStatesTiming } from "./situation-datex-timing.js";
  * any other geometry is reduced to a representative point; the publication
  * creator carries one feed-level country.
  *
- * DATEX output cannot carry an effect's vehicle conditions faithfully, so a
- * situation with any vehicle-specific effect, or one that is restriction
- * evidence, is left out rather than exported with a changed meaning.
+ * An effect may specify vehicles when vehicleCharacteristicsOf can express
+ * the complete condition. Omit unsupported restrictions so a narrower
+ * measure never appears to apply to every vehicle.
  */
 
 /** The DATEX records of a situation at `at`; none when DATEX cannot tell it truthfully. */

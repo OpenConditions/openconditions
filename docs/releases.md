@@ -56,7 +56,7 @@ The review artifact contains the exact descriptors, candidate, notes, integratio
 
 ## Tested scope
 
-The ingest image job exercises both [standalone Compose database modes](../deploy/compose/README.md#checking-the-deployment) on the candidate archive. After publication, run `python3 scripts/smoke-compose.py --published` from the release tag to check the registry pins. Record that result separately. The 0.12.0 ingest image predates the bootstrap command.
+The ingest image job exercises both [standalone Compose database modes](compose.md#checking-the-deployment) on the candidate archive. After publication, run `python3 scripts/smoke-compose.py --published` from the release tag to check the registry pins. Record that result separately. The 0.12.0 ingest image predates the bootstrap command.
 
 The local-service rehearsal starts the original ingest and contributions-api images on an owned internal network with synthetic configuration and remote feeds disabled. It checks migrations and health, writes a synthetic marker, stops the service, dumps the migrated schema, drops and restores it, verifies the marker, then restarts and checks health. Owned resources are cleaned up, and failed cleanup fails the operation. Separate integration fixtures exercise representative rights/privacy behavior against disposable databases.
 

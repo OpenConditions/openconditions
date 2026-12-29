@@ -4,8 +4,8 @@
 
 If you find a security vulnerability in OpenConditions, please report it privately. **Do not open a public issue.**
 
-1. **GitHub private vulnerability reporting (preferred)** — use [Report a vulnerability](https://github.com/OpenConditions/openconditions/security/advisories/new), also available from the repository's [Security page](https://github.com/OpenConditions/openconditions/security). Sign in to GitHub to submit a private report. Maintainers with advisory permissions use the same route to create a draft advisory.
-2. **Email fallback** — write to **security@openconditions.org** if you cannot use GitHub. Mailbox monitoring and delivery have not been independently verified; GitHub reporting is preferred. If you wish to encrypt your report, ask for our PGP key in your first message.
+1. **GitHub private vulnerability reporting (preferred)**. Use [Report a vulnerability](https://github.com/OpenConditions/openconditions/security/advisories/new), also available from the repository's [Security page](https://github.com/OpenConditions/openconditions/security). Sign in to GitHub to submit a private report. Maintainers with advisory permissions use the same route to create a draft advisory.
+2. **Email fallback**. Write to **security@openconditions.org** if you cannot use GitHub. Mailbox monitoring and delivery have not been independently verified; GitHub reporting is preferred. If you wish to encrypt your report, ask for our PGP key in your first message.
 
 When reporting, please include:
 
@@ -29,10 +29,10 @@ tagged release receive security fixes. Older releases are not patched.
 
 In scope:
 
-- `services/ingest` and `services/ingest-heavy` — feed ingestion, scheduling, record APIs, streaming and public emitter projections.
-- `services/contributions-api` — community submissions, moderation, contributor receipts and authentication/authorization boundaries.
-- `services/federation` — peer exchange, registry trust and federation APIs.
-- `services/openlr-resolver` — the Python OpenLR map-matcher and its service API.
+- `services/ingest` and `services/ingest-heavy` handle feed ingestion, scheduling, record APIs, streaming and public exports.
+- `services/contributions-api` handles community submissions, moderation, contributor receipts and authentication/authorization boundaries.
+- `services/federation` handles peer exchange, registry trust and federation APIs.
+- `services/openlr-resolver` runs the Python OpenLR map-matcher and its service API.
 - The `@openconditions/*` workspace packages, including parsers, publishers, model modules, persistence, cryptography and integrations. Inclusion here does not imply that a package has been publicly published.
 - Service manifests, Dockerfiles and default deployment configuration maintained in this repository, including interactions with a host platform.
 
@@ -42,7 +42,7 @@ Out of scope (report upstream instead):
   when self-hosting OpenMapX, Valhalla / Redis / …).
 - The source-data feed providers and their APIs (NDW, Die Autobahn, Digitraffic,
   DriveBC, WZDx, …).
-- The OpenMapX host platform itself — report those to OpenMapX. A vulnerability
+- The OpenMapX host platform itself. Report those issues to OpenMapX. A vulnerability
   in how the OpenConditions integration or service interacts with the host _is_
   in scope here.
 - Findings that require a misconfigured or out-of-date self-hosted deployment,
@@ -67,7 +67,7 @@ above.
 If you self-host the OpenConditions ingest service, a few recommendations:
 
 - Use a strong, unique database password; do not expose PostGIS to the public
-  internet — the ingest service should reach it over a private network.
+  internet. The ingest service should reach it over a private network.
 - The public emitter feeds are rate-limited (`RATE_LIMIT_MAX` /
   `RATE_LIMIT_WINDOW_MS`), and `/stream` refuses connections past
   `STREAM_MAX_CONNECTIONS` (default 100); tune them for your traffic. `TRUST_PROXY_CIDRS`

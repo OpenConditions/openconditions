@@ -1,85 +1,56 @@
-# TraFF export and consumer compatibility
+---
+title: Read a TraFF feed
+sidebar_label: TraFF
+description: Download one public TraFF 0.8 XML feed and check which directions, restrictions and delay values it can represent.
+---
 
-`GET /traff.xml` returns one **complete public TraFF 0.8 feed**. Consumers such
-as TraFF Viewer read one XML response without following HTTP pagination. A
-successful response therefore has no continuation Link and no partial-feed
-marker: all matching situations that the emitter can faithfully represent are
-included.
+# Read a TraFF feed
 
-Use `bbox=west,south,east,north`, `source`, `kind`, `type`, `subtype`, `domain`,
-`origin`, `minSeverity`, `at`, `horizonDays`, `from`/`to`, `simplify` and `dedupe`
-like the situation API. The same window validation applies. `dedupe=1` folds
-across this complete selection, subject to the conservative
-[compatibility rules](situation-deduplication.md). Reports remain unfolded when
-`simplify` is requested. Neither `limit` nor `cursor` is accepted (400).
-Clients previously following TraFF Link headers must remove their page controls.
-The JSON, GeoJSON, JSON-LD and DATEX II endpoints retain their paged contracts.
+Use `GET /traff.xml` for a reader that expects the whole area in one response. This example requests situations around Helsinki from [a local instance](getting-started.md).
 
-Only clients that honour a shorter event length should request [`includePartialSpeedLimits=1`](#partial-speed-limits). Leave it off for CoMaps.
+```bash
+base=http://127.0.0.1:4100
+curl -fsS -D traff.headers -o traff.xml "$base/traff.xml?bbox=24,60,25,61"
+```
+
+Expect a `<feed>` document with zero or more `<message>` elements. There is no next page. Keep the header and [matching JSON credits](licensing.md#traffic-exports) with the file. TraFF has no attribution block in this export. A valid operator token still returns only public data.
+
+For CoMaps, keep the default URL. Only use [partial speed limits](#partial-speed-limits) if your reader respects the length of an event.
 
 ## Completeness, bounds and rights
 
-The service reads internal 5,000-record pages inside one read-only
-repeatable-read transaction, evaluating all pages at one instant. It accepts
-at most **20,000 candidate situations** and **32 MiB of UTF-8 XML**. Candidates
-count before licence/projection omissions; effects with their own locations
-may produce more than one message per situation.
+Use the [situation filters](api.md#get-road-events) to narrow the feed by area, source, classification, severity or time. `dedupe=1` [combines compatible reports](situation-deduplication.md) across the entire selection. Asking for `simplify` disables that step.
 
-If either bound is exceeded, the response is **413 JSON**, `Cache-Control:
-no-store`, with guidance to narrow the bbox, source or time filters. No XML
-bytes have been sent. A full world feed is not guaranteed to fit; use a bounded
-area or selected sources. Empty matching selections return an ordinary empty
-feed. Database errors fail the request instead of returning a partial document.
+- **400** means the query is invalid. Remove `limit` and `cursor`. Use either `at` with optional `horizonDays` or a window starting with `from`.
+- **413** means the selection exceeded 20,000 candidate situations or the serialized XML exceeded 32 MiB. Candidates count before the final licence and format checks. Reduce `bbox` or add a `source` or time filter. The error is JSON with `Cache-Control: no-store`.
 
-This endpoint always uses public scope, including requests carrying an operator
-token. Source restrictions, per-record/upstream licence eligibility and reporter
-redaction still apply. `X-Data-License` names the licences of the public
-selection; `/sources` provides attribution and source terms. Keep that metadata
-when distributing a downloaded XML file: TraFF has no feed-level attribution
-block in this projection.
+One request reads a consistent snapshot. A database error fails the request. Keep the last successful file separate from failed downloads, and respect its expiry times. An empty successful feed means no messages qualified. Check [the original situations](api.md#get-road-events) with the same filters if you expected a report.
 
 ## Direction and wire precision
 
-TraFF 0.8 supports `ONE_DIRECTION` and `BOTH_DIRECTIONS`; omitting the attribute
-means both directions. The exporter explicitly emits `BOTH_DIRECTIONS` for a
-location declaring `direction.value=both`, and for locations with no directional
-metadata. It never writes compass/text `direction` on a bidirectional location.
+Locations use latitude then longitude. A line contributes its first and last coordinates as `from` and `to`. For a `MultiLineString`, each part must start where the previous one ends. A gap, a repeated vertex or a part with no length prevents export. Other exact shapes contribute their first coordinate. A message without a usable coordinate is withheld.
 
-An ordered GeoJSON line does **not** prove travel direction. OC's positive and
-negative directions refer to the source's road-kilometre, Alert-C or OpenLR
-axis. Explicit unknown, compass/bearing or source-axis directions are withheld
-until a resolver can establish valid travel-ordered reference points. Raw prose
-is not exported as a compass code. The same rule applies to an effect's explicit
-direction; a situation with such an unsupported effect is withheld rather than
-widening its restriction. Read canonical `/situations` records for that richer
-information. Vehicle-specific restrictions and exceptions always block export. The default feed also withholds incomplete restrictions.
+TraFF marks a point or continuous line from a junction or waypoint table with `fuzziness="LOW_RES"`. An effect with its own geometry must give its own precision if the parent is coarse. Other approximate locations prevent export. This exception for [table locations](tmc-location-tables.md) does not make them safe for routing. Use [routing outputs](routing.md) if you need road segments.
 
-Effects with their own geometry get separate messages. A `LineString` or `MultiLineString` becomes a `from`/`to` pair when it describes one continuous, open path. Each part must start where the previous part ends. The exporter withholds a message if the path has a gap, returns to an earlier vertex or contains a part with no length. Other exact shapes still use their first coordinate.
+The exporter writes `BOTH_DIRECTIONS` for a location with no direction or an explicit `both`. It never writes `ONE_DIRECTION`. It cannot infer travel order from line coordinates, a compass heading, a bearing or a source's reference axis. An explicit direction other than `both`, including `unknown`, prevents export at that location. An unsupported direction on an effect or its location withholds the entire situation.
 
-TraFF's `LOW_RES` means the location comes from a table of junctions or waypoints. The exporter writes `fuzziness="LOW_RES"` for a table-derived point or continuous line marked `low_res`. An effect with its own geometry must declare its own precision if the parent is coarse. Other approximate coordinates remain ineligible. This leaves routing eligibility unchanged.
+Times are UTC to whole seconds. The exporter truncates fractional seconds and keeps years within four digits. Text and attributes replace characters forbidden by XML 1.0 with U+FFFD. Use the original JSON for full precision.
 
-The Java `libtraff` reader uses a second-resolution ISO timestamp parser.
-Receive/update/expiration/start/end times are normalized to UTC with fractional
-seconds truncated on this wire projection. Stored canonical timestamps keep
-their original precision. XML escaping remains the XML builder's responsibility.
-Characters XML 1.0 cannot carry at all (C0 controls other than tab, line feed and
-carriage return, unpaired surrogates, U+FFFE and U+FFFF) are replaced with
-U+FFFD in every element text and attribute value, so source text cannot make the
-feed malformed.
+## Restriction timing
 
-## Finnish roadworks
+A message has one start and end. A restriction uses its own validity, then its phase's, then the situation's. Effects with a different interval form separate messages grouped by start and end instant. An effect with its own geometry gets its own message. A split ID joins the escaped situation ID and the group's first effect ID in sorted order with `#`. Treat it as a message ID.
 
-One work phase can repeat a speed in its restrictions and in the announcement summary. OpenConditions checks that the phase and announcement agree on the road, both directions, the time window and any repeated values. The [Digitraffic schema](https://tie.digitraffic.fi/swagger/openapi.json) says `restrictionsLiftable` allows exceptions for abnormal transports. The ordinary speed limit still applies.
+The exporter withholds a situation with recurring periods, exceptions, suspended timing, an unknown or terminal overall status, unrepresentable location, incomplete restriction evidence other than an explicitly requested [partial speed limit](#partial-speed-limits) or vehicle-specific conditions, including exceptions. These checks can apply even to an effect that has ended. Otherwise, ended effects and effects with unknown timing drop out individually. The parent classification cannot extend an effect's interval.
 
-Some Finnish road sections arrive out of order. For a verified bidirectional phase, the importer can reorder them when exact endpoints form one open path through every section. It never reverses a section, bridges a gap or chooses between branches.
+### Repeated restrictions
 
-An OpenLR reference supplied only by the phase could identify a different stretch of road. The importer withholds the speed unless the extra reference is a single [OpenLR geographic point](https://download.tomtom.com/open/banners/openlr-whitepaper_v1.5.pdf#page=55) clearly outside Finland and both records give the same two distinct addresses on one road. In that case the GeoJSON line supplies the endpoints. Vehicle restriction evidence keeps the misplaced point in `source.tokens.rejectedOpenLr` and excludes it from `locationRefs`.
+Equivalent restrictions of the same event type share one event. Different limits, compliance or lane scope within a group withhold the conflicting message, even if the numeric values round to the same number. Other messages from the situation can remain. The [offline inspector](feed-inspection.md) reports `conflicting_effects`.
 
-A narrowed lane, a closed lane, temporary lights and alternating traffic have distinct TraFF events. They can accompany a speed limit. Unknown qualifications and conflicting references still block the message. Vehicle dimensions retain their own applicability checks.
+### Event types
 
-If a work zone has a 50 km/h limit all day and intermittent stops from 06:00 to 09:00 UTC, the speed keeps its full window. TraFF carries the stops in a separate `RESTRICTION_INTERMITTENT_CLOSURES` message for those three hours. The importer requires one stop marker and one matching interval wholly inside the phase. The interval describes when short stops may occur. These stops alone never trigger a Valhalla exclusion. The pinned CoMaps reader skips the stop message and reads the speed.
+The exporter uses released [TraFF 0.8 events](https://gitlab.com/traffxml/traff/-/tree/3478924d974563e6318e1e9680413c233692d360). A subtype without a released code can fall back to its type. An unmapped situation with no exportable events produces no message.
 
-The importer uses [GeoJSON](https://tie.digitraffic.fi/api/traffic-message/v2/roadworks) for the road line, phase references and restriction lengths. In a paired sample from 29 December 2026, [DATEX II 3.7](https://tie.digitraffic.fi/api/traffic-message/v2/roadworks/datex2-3.7.xml) agreed on speeds and time windows but lacked structured speed restriction lengths. Some records with unknown direction had two opposite Alert-C references in XML. The importer leaves the direction unknown.
+Bridge and tunnel closures use `RESTRICTION_CLOSED`. Lane controls without a specific mapping use `RESTRICTION_RESTRICTIONS`. Only a stated lane closure produces `RESTRICTION_LANE_CLOSED`. Only a signed diversion can produce `S_DIVERSION_FOLLOW_DIVERSION_SIGNS`. Forecast messages carry `forecast="true"`.
 
 ## Partial speed limits
 
@@ -91,104 +62,38 @@ A reader that handles [TraFF 0.8 section 2.9](https://gitlab.com/traffxml/traff/
 <event class="RESTRICTION" type="RESTRICTION_SPEED_LIMIT" speed="50" length="800"/>
 ```
 
-The option accepts only mandatory limits for all traffic on an exact bidirectional line. The length must be a whole number of metres from 1 to 65,535 and shorter than the distance between the exported endpoints. A reader could otherwise discard the start and extend the restriction beyond the work zone. Other incomplete restrictions still block export.
+The option accepts only mandatory limits for all traffic on an exact bidirectional line. The speed must be a whole number from 1 to 254 km/h. The length must be a whole number of metres from 1 to 65,535 and shorter than the distance between the exported endpoints. A reader could otherwise discard the start and extend the restriction beyond the work zone. Other incomplete restrictions still block export.
 
 Keep `includePartialSpeedLimits` unset or set it to `0` for CoMaps. The pinned reader parses `length`, but [the traffic impact calculation](https://codeberg.org/comaps/comaps/src/commit/86d1614f408456c5120a448dc26455dbeadbc8c7/libs/traffxml/traff_model.cpp#L127-L192) drops it before [the decoder applies the speed to matched segments](https://codeberg.org/comaps/comaps/src/commit/86d1614f408456c5120a448dc26455dbeadbc8c7/libs/traffxml/traff_decoder.cpp#L204-L246).
 
-## Repeated restrictions
+## Finnish roadworks
 
-Equivalent same-type restrictions share one event. Equivalence compares canonical
-fields (including effective validity, compliance and lane scope), excluding IDs
-and source provenance; object key order does not matter. Different values that
-round to the same wire value are still different restrictions. When same-type
-restrictions within one interval differ, the containing message is withheld with `conflicting_effects`
-for each implicated effect. The exporter never chooses the first, minimum or
-maximum speed limit. This is a conservative OC projection policy: TraFF allows
-multiple events, but cannot associate each one with its own lane scope or window.
-Read the canonical JSON for the full statements.
+A work phase in [Digitraffic GeoJSON](https://tie.digitraffic.fi/api/traffic-message/v2/roadworks) can repeat a speed in its restrictions and in the announcement summary. OpenConditions checks that the phase and announcement agree on the road, both directions, the time window and any repeated values. The [Digitraffic schema](https://tie.digitraffic.fi/swagger/openapi.json) says `restrictionsLiftable` allows exceptions for abnormal transports. The ordinary speed limit still applies.
 
-Effects with their own geometry continue as separate messages, including when a
-conflict withholds the parent message. Delay observations remain the separate
-case described below. Existing single-effect field reductions are unchanged.
+Some Finnish road sections arrive out of order. For a verified bidirectional phase, the importer can reorder them when exact endpoints form one open path through every section. It never reverses a section, bridges a gap or chooses between branches.
 
-## Restriction timing
+An OpenLR reference supplied only by the phase could identify a different stretch of road. The importer withholds the speed unless the extra reference is a single [OpenLR geographic point](https://download.tomtom.com/open/banners/openlr-whitepaper_v1.5.pdf#page=55) clearly outside Finland and both records give the same two distinct addresses on one road. In that case the GeoJSON line supplies the endpoints. Vehicle restriction evidence keeps the misplaced point in `source.tokens.rejectedOpenLr` and excludes it from `locationRefs`.
 
-Each message has one start/end interval. Effects at the root location whose
-interval differs from the situation are grouped by interval into separate
-messages; same-type conflict checks apply within each group. Group IDs are
-`<situation id>#<lexicographically first effect id>`, stable against input order.
-Effects with their own geometry keep their existing separate messages and IDs.
-Equivalent timestamp offsets describe the same interval. Effective validity is
-an effect's override, otherwise its phase's validity, otherwise the situation's.
-A classification event already represented by an effect does not create a second
-restriction with the parent's broader interval or resurrect an ended effect.
+A narrowed lane, a closed lane, temporary lights and alternating traffic have distinct TraFF events. They can accompany a speed limit. Unknown qualifications and conflicting references still block the message. Vehicle dimensions retain their own applicability checks.
 
-The current XML emitters do not serialize recurring `periods` or `exceptions`.
-They withhold the whole situation with `unsupported_timing`, pointing to the
-actual root/effect/phase rule. This includes overnight and DST-dependent rules;
-no finite expansion or continuous approximation is made. TraFF also withholds
-suspended timing, since the current mapping cannot express suspension. Unknown
-or terminal root lifecycle is withheld; ended/cancelled or unknown individual
-effects are omitted with effect diagnostics. Canonical JSON retains these rules.
+If a work zone has a 50 km/h limit all day and intermittent stops from 06:00 to 09:00 UTC, the speed keeps its full window. TraFF carries the stops in a separate `RESTRICTION_INTERMITTENT_CLOSURES` message for those three hours. The importer requires one stop marker and one matching interval wholly inside the phase. The interval describes when short stops may occur. These stops alone never trigger a Valhalla exclusion. The pinned CoMaps reader skips the stop message and reads the speed.
 
 ## Delay durations
 
-Delay effects export `q_duration="hours:minutes"` alongside any queue `length`
-in metres. Canonical delay seconds are rounded to the nearest whole minute
-(30 seconds rounds upward); the inspector reports `field_precision_reduced`
-when that changes the value. A positive delay below 30 seconds is omitted rather
-than exported as zero. Invalid, negative or unrepresentably large durations are
-also omitted with `field_not_exported`; queue length can still travel. An exact
-zero is representable as `0:00`. Canonical records retain their original seconds.
+`q_duration` uses `hours:minutes`. For example, 90 seconds becomes `0:02`. Zero becomes `0:00`. Positive delays below 30 seconds, invalid values and durations outside the supported range lose the duration field. Queue `length` in metres can still appear. Distinct delay and queue pairs stay separate. Do not sum them.
 
-A delay without an exportable duration is told by its description where it has
-one: `DELAY_UNCERTAIN_DURATION`, `DELAY_LONG_DELAY` or `DELAY_VERY_LONG_DELAY`.
-A duration keeps `DELAY_DELAY`, and a description beside it is reported as
-`field_not_exported`, as is a delay band, for which TraFF has no event or
-quantifier. Lane controls without a more specific mapping use `RESTRICTION_RESTRICTIONS`. Only a stated closure produces `RESTRICTION_LANE_CLOSED`.
-
-Distinct duration/queue pairs remain separate events within their message;
-they are neither summed nor combined across effects. Exact duplicate pairs are
-collapsed. Each effect's location, effective validity and applicability govern export as
-described above.
-
-The pinned Java reader **accepts but discards `q_duration`**: its deserializing
-constructor leaves duration parsing unimplemented. The independent check verifies
-the emitted duration attributes with the JDK XML parser, then verifies reader
-acceptance and preservation of event count and queue length. It does not claim
-that this reader can display the delay duration.
-
-## Event types
-
-Only event types released in TraFF 0.8 are written: the event list entries
-whose "Since" column names a version. The list also holds unreleased and
-reserved types (bridge and tunnel closures, avalanche risk, several equipment
-faults, the carpool-lane and low-emission-zone restrictions); the reference
-reader takes those as `INVALID`. Bridge and tunnel closures are therefore
-`RESTRICTION_CLOSED`, an HOV restriction is `CARPOOL_LANE_OPERATIONAL`, and a
-subtype without a released event takes its type's event (or none). Each event
-is written in its class, including the compound `EQUIPMENT_STATUS` class. A
-detour is noted only when it is stated to be signed, as
-`S_DIVERSION_FOLLOW_DIVERSION_SIGNS`; TraFF 0.8 has no note that a diversion is
-merely in operation, so an unsigned detour is reported as `field_not_exported`.
-A forecast message carries `forecast="true"`.
+A duration uses `DELAY_DELAY`. Without one, the event can be `DELAY_UNCERTAIN_DURATION`, `DELAY_LONG_DELAY` or `DELAY_VERY_LONG_DELAY`. The export omits delay bands. The inspector reports `field_precision_reduced` for rounding and `field_not_exported` for omitted values.
 
 ## Independent reader checks
 
-The CI `interop` job runs the same XML through Java `libtraff` and the [CoMaps C++ reader](https://codeberg.org/comaps/comaps/src/commit/86d1614f408456c5120a448dc26455dbeadbc8c7/libs/traffxml/traff_model_xml.cpp). The Finnish fixture includes out-of-order sections and a misplaced OpenLR point. The checks cover the speed and endpoints, a separate stop interval, the 100 m length that appears only on request, the exclusion of a vehicle-specific restriction and the precision of a `LOW_RES` line.
+The pinned [Java libtraff reader](https://gitlab.com/traffxml/libtraff/-/tree/ae6e2ae72c6950949864306d64dabd8091bd0f15) accepts `q_duration` but discards it. If delay length matters to your application, read the attribute directly or use the JSON API.
 
-CoMaps requires an expiration time, at least two of `from`, `to` and `at`, and an event type it recognizes. It can read a speed limit while skipping the accompanying construction event. Java accepts a single point. CoMaps skips it. The exporter never invents a second point or an expiration time for this reader.
+The [CoMaps reader](https://codeberg.org/comaps/comaps/src/commit/86d1614f408456c5120a448dc26455dbeadbc8c7/libs/traffxml/traff_model_xml.cpp) needs an expiration time, at least two of `from`, `to` and `at`, and a recognized event. It can show a speed limit while skipping a construction event. Java accepts a single point. CoMaps skips it.
 
-To run the checks locally, install Git, curl, `shasum`, JDK 17+, a C++20 compiler and Boost.Regex (`libboost-regex-dev` on Ubuntu or `brew install boost` on macOS). Set `JAVA_HOME` if Java is outside your path.
+To run the [interoperability checks](https://github.com/OpenConditions/openconditions/tree/main/scripts/traff-interop) from a [built checkout](getting-started.md#build-the-service), install Git, curl, `shasum`, JDK 17 or later, a C++20 compiler and Boost.Regex (`libboost-regex-dev` on Ubuntu or `brew install boost` on macOS). Set `JAVA_HOME` if Java is outside your path.
 
 ```bash
-pnpm install --frozen-lockfile
-pnpm build
 bash scripts/traff-interop/check.sh
 ```
 
-The script verifies the downloaded CoMaps sources and its pinned pugixml submodule by SHA-256. It compiles the upstream XML and timestamp parsers unchanged. A small header supplies the platform types they need. The test reads external feeds with the offline map cache disabled. It does not exercise map matching, routing, Android transport or the app UI.
-
-The [Java reader](https://gitlab.com/traffxml/libtraff/-/tree/ae6e2ae72c6950949864306d64dabd8091bd0f15) also checks 5,001 distinct messages, empty and withheld feeds, fractional and offset timestamps, future effect intervals, every event type in the crosswalk, effect quantifiers, diversion notes, forecast flags, urgency and escaped road attributes. The script verifies the hashes of Simple XML 2.7.1 and SLF4J API 1.7.12. Upstream Java deprecation warnings and SLF4J's missing binding notice are expected.
-
-The checks use a disposable directory. The regular Node and PostGIS suites need neither reader. See the [TraFF 0.8 specification](https://gitlab.com/traffxml/traff/-/tree/3478924d974563e6318e1e9680413c233692d360) and [TraFF Viewer's single-response URL reader](https://gitlab.com/traffxml/traff-viewer/-/blob/8037388a280f18c5a3dc48ec39a9e2821e70ee09/src/main/java/org/traffxml/viewer/input/StaticSource.java).
+The script downloads pinned reader sources and dependencies, verifies checksums and runs generated XML through both parsers. It checks duration attributes separately. Check map matching, updates and display in your own reader.
