@@ -19,6 +19,44 @@ const parse = (xml = measurements, sites = parseDatexSiteTable(table)) =>
   parseDatexMeasuredData(xml, source, sites, CTX);
 
 describe("NDW DATEX II v3 flow migration", () => {
+  it("carries the published carriageway onto the site and its readings", () => {
+    const out = flows(feed, measurements, parseDatexSiteTable(table), {
+      ...CTX,
+      now: "2026-10-16T09:56:00Z",
+    });
+    expect(out.features).toMatchObject([
+      { location: { roads: [{ carriageway: "main" }] } },
+      { location: { roads: [{ carriageway: "exit" }] } },
+    ]);
+    expect(out.observations).toContainEqual(
+      expect.objectContaining({
+        property: "traffic.speed",
+        subject: { kind: "feature", featureId: `oc:feature:${feed.id}:${RWS}` },
+        location: expect.objectContaining({ roads: [{ carriageway: "exit" }] }),
+      }),
+    );
+  });
+
+  it("uses only the bearing and road number of the measured location", () => {
+    const xml = table
+      .replace("<loc:pointCoordinates>", "<loc:bearing>0</loc:bearing><loc:pointCoordinates>")
+      .replace(
+        "<loc:carriageway>",
+        "<loc:roadInformation><loc:roadNumber>A 12</loc:roadNumber></loc:roadInformation><loc:carriageway>",
+      );
+    const out = flows(feed, measurements, parseDatexSiteTable(xml), {
+      ...CTX,
+      now: "2026-10-16T09:56:00Z",
+    });
+    expect(out.features[0]).toMatchObject({
+      location: {
+        direction: { basis: "bearing", value: "unknown", bearingDeg: 0 },
+        roads: [{ ref: "A 12", carriageway: "main" }],
+      },
+    });
+    expect(out.features[1]?.["location"]).not.toHaveProperty("direction");
+  });
+
   it("joins captured v3 site ids to geometry and indexed metadata", () => {
     const sites = parseDatexSiteTable(table);
     expect([...sites.keys()]).toEqual([GAD, RWS]);

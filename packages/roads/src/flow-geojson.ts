@@ -1,8 +1,8 @@
 import { coreLog } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework";
-import type { LineString, Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import {
+  type FlowGeometry,
   type FlowParse,
   type FlowReading,
   measuredReading,
@@ -12,8 +12,6 @@ import {
 import { jsonValue, num } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
-type FlowGeometry = Point | LineString;
-
 /** The geometry types {@link toFlowGeometry} reads a position from. */
 const READ_GEOMETRY_TYPES = new Set([
   "Point",
@@ -22,7 +20,7 @@ const READ_GEOMETRY_TYPES = new Set([
   "GeometryCollection",
 ]);
 
-/** First usable [lon,lat] LineString or Point from a GeoJSON geometry, else null. */
+/** First usable linear or point location from a GeoJSON geometry, else null. */
 function toFlowGeometry(geom: unknown): FlowGeometry | null {
   if (!geom || typeof geom !== "object") return null;
   const g = geom as { type?: unknown; coordinates?: unknown; geometries?: unknown };
@@ -30,23 +28,18 @@ function toFlowGeometry(geom: unknown): FlowGeometry | null {
     return {
       type: "Point",
       coordinates: [Number(g.coordinates[0]), Number(g.coordinates[1])],
-    } as Point;
+    };
   }
   if (g.type === "LineString" && Array.isArray(g.coordinates) && g.coordinates.length >= 2) {
-    return { type: "LineString", coordinates: g.coordinates as [number, number][] } as LineString;
+    return { type: "LineString", coordinates: g.coordinates as [number, number][] };
   }
-  // Some segment feeds publish MultiLineString; use the first member line so each
-  // observation carries a plain LineString (the model constraint).
   if (
     g.type === "MultiLineString" &&
     Array.isArray(g.coordinates) &&
-    Array.isArray(g.coordinates[0]) &&
-    (g.coordinates[0] as unknown[]).length >= 2
+    g.coordinates.length > 0 &&
+    g.coordinates.every((part) => Array.isArray(part) && part.length >= 2)
   ) {
-    return {
-      type: "LineString",
-      coordinates: g.coordinates[0] as [number, number][],
-    } as LineString;
+    return { type: "MultiLineString", coordinates: g.coordinates as [number, number][][] };
   }
   // A GeometryCollection (some government GeoJSON, e.g. an older Victoria layout)
   // wraps member geometries; recurse into the first usable one.

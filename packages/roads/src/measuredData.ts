@@ -564,6 +564,11 @@ function siteReading(
     ...(occupancy !== undefined ? { occupancy } : {}),
     ...(keepChannels && channels.length > 0 ? { channels } : {}),
     ...(declaredChannels.length > 0 ? { declaredChannels } : {}),
+    ...(meta?.road && { road: meta.road }),
+    ...(meta?.bearingDeg !== undefined &&
+      geometry?.type === "Point" && {
+        directionRef: { basis: "bearing", value: "unknown", bearingDeg: meta.bearingDeg },
+      }),
     ...(meta?.name !== undefined ? { name: meta.name } : {}),
     ...(meta?.nameLang !== undefined ? { nameLang: meta.nameLang } : {}),
     ...(meta?.laneCount !== undefined ? { laneCount: meta.laneCount } : {}),
