@@ -40,19 +40,9 @@ block in this projection.
 
 ## Direction and wire precision
 
-TraFF 0.8 supports `ONE_DIRECTION` and `BOTH_DIRECTIONS`; omitting the attribute
-means both directions. The exporter explicitly emits `BOTH_DIRECTIONS` for a
-location declaring `direction.value=both`, and for locations with no directional
-metadata. It never writes compass/text `direction` on a bidirectional location.
+In TraFF 0.8, `ONE_DIRECTION` means traffic travels from `from` to `to`. OpenConditions uses it for [Finnish roadworks](#finnish-roadworks) when the source and the current road graph agree on the route and direction. A location that explicitly applies both ways or has no direction metadata gets `BOTH_DIRECTIONS`, the TraFF default.
 
-An ordered GeoJSON line does **not** prove travel direction. OC's positive and
-negative directions refer to the source's road-kilometre, Alert-C or OpenLR
-axis. Explicit unknown, compass/bearing or source-axis directions are withheld
-until a resolver can establish valid travel-ordered reference points. Raw prose
-is not exported as a compass code. The same rule applies to an effect's explicit
-direction; a situation with such an unsupported effect is withheld rather than
-widening its restriction. Read canonical `/situations` records for that richer
-information. Vehicle-specific restrictions and exceptions always block export. The default feed also withholds incomplete restrictions.
+The order of coordinates alone cannot establish travel direction. A positive or negative sign can refer to road addresses, Alert-C or OpenLR. An unresolved direction on the situation or any effect withholds the message, as do vehicle-specific restrictions and exceptions. Read `/situations` for the source details.
 
 Effects with their own geometry get separate messages. A `LineString` or `MultiLineString` becomes a `from`/`to` pair when it describes one continuous, open path. Each part must start where the previous part ends. The exporter withholds a message if the path has a gap, returns to an earlier vertex or contains a part with no length. Other exact shapes still use their first coordinate.
 
@@ -69,11 +59,15 @@ feed malformed.
 
 ## Finnish roadworks
 
-One work phase can repeat a speed in its restrictions and in the announcement summary. OpenConditions checks that the phase and announcement agree on the road, both directions, the time window and any repeated values. The [Digitraffic schema](https://tie.digitraffic.fi/swagger/openapi.json) says `restrictionsLiftable` allows exceptions for abnormal transports. The ordinary speed limit still applies.
+One work phase can repeat a speed in its restrictions and in the announcement summary. OpenConditions checks that the phase and announcement agree on the road, direction, time window and any repeated values. The [Digitraffic schema](https://tie.digitraffic.fi/swagger/openapi.json) says `restrictionsLiftable` allows exceptions for abnormal transports. The ordinary speed limit still applies.
 
-Some Finnish road sections arrive out of order. For a verified bidirectional phase, the importer can reorder them when exact endpoints form one open path through every section. It never reverses a section, bridges a gap or chooses between branches.
+Some Finnish road sections arrive out of order. The importer can reorder them when exact endpoints form one open path through every section. It never bridges a gap or chooses between branches.
 
-An OpenLR reference supplied only by the phase could identify a different stretch of road. The importer withholds the speed unless the extra reference is a single [OpenLR geographic point](https://download.tomtom.com/open/banners/openlr-whitepaper_v1.5.pdf#page=55) clearly outside Finland and both records give the same two distinct addresses on one road. In that case the GeoJSON line supplies the endpoints. Vehicle restriction evidence keeps the misplaced point in `source.tokens.rejectedOpenLr` and excludes it from `locationRefs`.
+For a one-way limit, `pos` means increasing road addresses and `neg` means decreasing addresses. Either can require reversing the whole line. The phase and announcement must supply the same single OpenLR line. Its positions, offsets, distances and bearings must agree with the resulting travel order. A point reference cannot establish direction.
+
+The exporter then checks the [graph binding](graph-binding.md) for the current record revision, resolver and graph generation. It needs one exact, continuous path on the stated road, with no competing match. Missing graph coverage, a stale binding or a request with `simplify` leaves the directional message out. The canonical speed remains `partial` and cannot become a routing cap. This check applies only to TraFF.
+
+For bidirectional limits, an OpenLR reference supplied only by the phase could identify a different stretch of road. The importer withholds the speed unless the extra reference is a single [OpenLR geographic point](https://download.tomtom.com/open/banners/openlr-whitepaper_v1.5.pdf#page=55) clearly outside Finland and both records give the same two distinct addresses on one road. In that case the GeoJSON line supplies the endpoints. Vehicle restriction evidence keeps the misplaced point in `source.tokens.rejectedOpenLr` and excludes it from `locationRefs`.
 
 A narrowed lane, a closed lane, temporary lights and alternating traffic have distinct TraFF events. They can accompany a speed limit. Unknown qualifications and conflicting references still block the message. Vehicle dimensions retain their own applicability checks.
 
@@ -91,7 +85,7 @@ A reader that handles [TraFF 0.8 section 2.9](https://gitlab.com/traffxml/traff/
 <event class="RESTRICTION" type="RESTRICTION_SPEED_LIMIT" speed="50" length="800"/>
 ```
 
-The option accepts only mandatory limits for all traffic on an exact bidirectional line. The length must be a whole number of metres from 1 to 65,535 and shorter than the distance between the exported endpoints. A reader could otherwise discard the start and extend the restriction beyond the work zone. Other incomplete restrictions still block export.
+The option accepts only mandatory limits for all traffic in the stated direction or directions on an exact line. One-way limits still require a graph match. The length must be a whole number of metres from 1 to 65,535 and shorter than the distance between the exported endpoints. A reader could otherwise discard the start and extend the restriction beyond the work zone. Other incomplete restrictions still block export.
 
 Keep `includePartialSpeedLimits` unset or set it to `0` for CoMaps. The pinned reader parses `length`, but [the traffic impact calculation](https://codeberg.org/comaps/comaps/src/commit/86d1614f408456c5120a448dc26455dbeadbc8c7/libs/traffxml/traff_model.cpp#L127-L192) drops it before [the decoder applies the speed to matched segments](https://codeberg.org/comaps/comaps/src/commit/86d1614f408456c5120a448dc26455dbeadbc8c7/libs/traffxml/traff_decoder.cpp#L204-L246).
 
@@ -175,7 +169,7 @@ A forecast message carries `forecast="true"`.
 
 ## Independent reader checks
 
-The CI `interop` job runs the same XML through Java `libtraff` and the [CoMaps C++ reader](https://codeberg.org/comaps/comaps/src/commit/86d1614f408456c5120a448dc26455dbeadbc8c7/libs/traffxml/traff_model_xml.cpp). The Finnish fixture includes out-of-order sections and a misplaced OpenLR point. The checks cover the speed and endpoints, a separate stop interval, the 100 m length that appears only on request, the exclusion of a vehicle-specific restriction and the precision of a `LOW_RES` line.
+The CI `interop` job runs the same XML through Java `libtraff` and the [CoMaps C++ reader](https://codeberg.org/comaps/comaps/src/commit/86d1614f408456c5120a448dc26455dbeadbc8c7/libs/traffxml/traff_model_xml.cpp). Both readers must preserve the direction and endpoint order of a westbound Finnish speed limit. Other fixtures cover out-of-order sections, a misplaced OpenLR point, a separate stop interval, the 100 m length that appears only on request, the exclusion of a vehicle-specific restriction and the precision of a `LOW_RES` line.
 
 CoMaps requires an expiration time, at least two of `from`, `to` and `at`, and an event type it recognizes. It can read a speed limit while skipping the accompanying construction event. Java accepts a single point. CoMaps skips it. The exporter never invents a second point or an expiration time for this reader.
 
