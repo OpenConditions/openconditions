@@ -1,6 +1,6 @@
 import { productionRegistry } from "@openconditions/model-registry";
 import { XMLParser } from "fast-xml-parser";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ExportDiagnostic } from "../export-diagnostics.js";
 import { datexRecordsOf, situationsToDatex } from "../situation-datex.js";
 import { effectStatesAt, nextEffectTransition } from "../situation-geojson.js";
@@ -73,6 +73,29 @@ it("chooses the earliest transition by instant and retains its offset", () => {
   expect(nextEffectTransition([situation({ effects: [] })], at)).toBeNull();
 });
 
+it("limits cache lookups without truncating later GeoJSON transitions", () => {
+  const start = "2026-11-02T12:00:00+02:00";
+  const s = situation({
+    validity: {
+      status: "active",
+      exceptions: [{ scheduleTimezone: "UTC", startDate: "2026-11-03" }],
+    },
+    effects: [
+      effect(),
+      effect({ id: "future", validity: { status: "active", start } }),
+      effect({ id: "ending", validity: { status: "active", end: "2026-11-04T00:00:00Z" } }),
+    ],
+  });
+  expect(nextEffectTransition([s], at, Date.parse(start) - 1)).toBeNull();
+  expect(nextEffectTransition([s], at, Date.parse(start))).toBe(start);
+  expect(nextEffectTransition([s], at)).toBe(start);
+  expect(effectStatesAt(s, at)).toEqual({
+    closure: { state: "active", nextTransitionAt: "2026-11-03T00:00:00.000Z" },
+    future: { state: "scheduled", nextTransitionAt: start },
+    ending: { state: "active", nextTransitionAt: "2026-11-04T00:00:00.000Z" },
+  });
+});
+
 it("gives a future same-place closure its own exact interval without a broad nature closure", () => {
   const out = messages(situation({ effects: [effect({ validity: window })] }));
   expect(out).toHaveLength(1);
@@ -129,6 +152,28 @@ it.each(["traff", "datex"] as const)(
 );
 
 const berlin = { geometry: { type: "Point", coordinates: [13.4, 52.5] } };
+it.each(["active", "suspended"])(
+  "exports an open %s period without searching for its end",
+  (status) => {
+    const period = {
+      startDate: "2026-10-01",
+      startTime: "08:00",
+      scheduleTimezone: "Europe/Berlin",
+      repeatFrequency: "P1D",
+      duration: "PT25H",
+    };
+    const validity = { status, start: "2026-10-01T06:00:00Z", periods: [period] };
+    const conversions = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
+    try {
+      const xml = situationsToDatex([situation({ location: berlin, validity })], at);
+      expect(xml).toContain("<com:startOfPeriod>2026-10-01T06:00:00.000Z</com:startOfPeriod>");
+      expect(conversions.mock.calls.length).toBeLessThan(32);
+    } finally {
+      conversions.mockRestore();
+    }
+  },
+);
+
 const weekly = { repeatFrequency: "P1W", byDay: ["MO"], scheduleTimezone: "Europe/Berlin" };
 const timed = { ...weekly, startTime: "08:00", endTime: "12:00", duration: "PT4H" };
 
