@@ -95,6 +95,8 @@ Locations and tariffs refresh every three hours. A connector can reference a tar
 
 Several aggregators can report the same point, each with its own delay. The newest status counts. If a different one is no more than two hours older, the point reads `unknown`. The time usually marks the last change, so a status can be days old and still correct. Older than 30 days, it gives no reading. A plug can have an older time than its charge point. When one aggregator is down, the others keep the feed looking healthy. [Compare the files](feed-liveness.md#compare-the-french-charging-files) to see each one.
 
+Some operators mark a point as reserved for both disabled drivers and two-wheelers. That cannot be right, so OpenConditions leaves out both restrictions and the wheelchair access. A restriction to customers stays.
+
 A point can have several tariffs, and the file does not say which applies. Most points have none. Congestion fees are missing. Keep the credit in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/fr.jsonc) with the [Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence).
 
 ## GeoNet earthquakes

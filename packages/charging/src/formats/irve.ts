@@ -305,18 +305,32 @@ function enumerated<T>(
   return table[value];
 }
 
-/** The bays a point's row restricts to: the car park's customers, disabled drivers, two-wheelers. */
-function restrictionsOf(
+/**
+ * Who may use a point's bay: the restrictions its row states (the car park's
+ * customers, disabled drivers, two-wheelers) and its wheelchair accessibility.
+ * No bay is reserved for disabled drivers and for two-wheelers at once, yet
+ * one operator writes both on nearly all its points, fast car chargers among
+ * them. Neither column of such a row is believed.
+ */
+function bayOf(
   feedId: string,
   row: DelimitedRow,
-  access: { reserved?: true } | undefined,
-): string[] {
+): Pick<EvseInput, "parkingRestrictions" | "wheelchairAccessible"> {
+  const access = enumerated(feedId, ACCESSIBILITY, row["accessibilite_pmr"]);
+  const twoWheelers = booleanOf(feedId, row["station_deux_roues"]) === true;
+  const contradictory = access?.reserved === true && twoWheelers;
   const implantation = (row["implantation_station"] ?? "").toLowerCase();
-  return [
+  const restrictions = [
     ...(implantation === CUSTOMERS_ONLY ? ["customers"] : []),
-    ...(access?.reserved === true ? ["disabled"] : []),
-    ...(booleanOf(feedId, row["station_deux_roues"]) === true ? ["motorcycles"] : []),
+    ...(access?.reserved === true && !contradictory ? ["disabled"] : []),
+    ...(twoWheelers && !contradictory ? ["motorcycles"] : []),
   ];
+  return {
+    ...(restrictions.length === 0 ? {} : { parkingRestrictions: restrictions }),
+    ...(access?.accessible === undefined || contradictory
+      ? {}
+      : { wheelchairAccessible: access.accessible }),
+  };
 }
 
 function connectorsOf(feedId: string, row: DelimitedRow): ConnectorInput[] {
@@ -708,8 +722,6 @@ export function parseIrve(
         return;
       }
       const evseId = emi3Of(pdc);
-      const access = enumerated(feed.id, ACCESSIBILITY, row["accessibilite_pmr"]);
-      const restrictions = restrictionsOf(feed.id, row, access);
       const updated = row["date_maj"] ?? "";
       const written = JSON.stringify(row, STATION_COLUMNS);
       const station = texts.get(written) ?? written;
@@ -727,8 +739,7 @@ export function parseIrve(
           ...(booleanOf(feed.id, row["reservation"]) === true
             ? { capabilities: ["RESERVABLE"] }
             : {}),
-          ...(restrictions.length === 0 ? {} : { parkingRestrictions: restrictions }),
-          ...(access?.accessible === undefined ? {} : { wheelchairAccessible: access.accessible }),
+          ...bayOf(feed.id, row),
           connectors: connectorsOf(feed.id, row),
         },
       };
