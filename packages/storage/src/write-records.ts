@@ -8,7 +8,14 @@ import {
   type ValidationIssue,
 } from "@openconditions/model";
 import type postgres from "postgres";
-import { type ColumnSpec, insertRows, type Sql, upsertClause, writeBatches } from "./bulk.js";
+import {
+  type ColumnSpec,
+  insertRows,
+  type Sql,
+  updateRows,
+  upsertClause,
+  writeBatches,
+} from "./bulk.js";
 import { updateCanonicalView } from "./canonical-view.js";
 import { capRows, maxObservationsPerPollFromEnv } from "./caps.js";
 import type { LatestCacheWrite } from "./latest-cache.js";
@@ -760,33 +767,64 @@ export async function tombstoneRecords(
   const previous = await loadRecords(tx, cls, ids);
   const revisions: Rec[] = [];
   const bindings: { id: string; revision: number }[] = [];
-  for (const id of ids) {
-    const prev = previous.get(id);
-    if (prev === undefined) continue;
-    const prevRevision = prev["revision"] as number;
-    const keepRevision = ctx.byOwner !== true && isPeerCopy(prev);
-    const revision =
-      ctx.byOwner === true && ctx.ownerRevision !== undefined
-        ? ctx.ownerRevision
-        : prevRevision + (keepRevision ? 0 : 1);
-    const recordedAt = keepRevision ? (prev["recordedAt"] as string) : ctx.now;
-    const kept = reason === ERASURE_REASON ? erasedStub(prev) : prev;
-    const next = { ...kept, tombstone: { reason, at: ctx.now }, revision, recordedAt };
-    if (
-      revision !== prevRevision &&
-      historyEligible(prev as unknown as Parameters<typeof historyEligible>[0])
-    ) {
-      revisions.push(revisionRow(cls, next, computeChangeKinds(ctx.registry, prev, next)));
+  for (const batch of ids.length === 1 ? [ids] : writeBatches(ids)) {
+    // UPDATE ... FROM updates each target once. Keep point updates for repeated IDs and singletons.
+    const updates: Rec[] | undefined =
+      batch.length === 1 || new Set(batch).size !== batch.length ? undefined : [];
+    for (const id of batch) {
+      const prev = previous.get(id);
+      if (prev === undefined) continue;
+      const prevRevision = prev["revision"] as number;
+      const keepRevision = ctx.byOwner !== true && isPeerCopy(prev);
+      const revision =
+        ctx.byOwner === true && ctx.ownerRevision !== undefined
+          ? ctx.ownerRevision
+          : prevRevision + (keepRevision ? 0 : 1);
+      const recordedAt = keepRevision ? (prev["recordedAt"] as string) : ctx.now;
+      const kept = reason === ERASURE_REASON ? erasedStub(prev) : prev;
+      const next = { ...kept, tombstone: { reason, at: ctx.now }, revision, recordedAt };
+      if (
+        revision !== prevRevision &&
+        historyEligible(prev as unknown as Parameters<typeof historyEligible>[0])
+      ) {
+        revisions.push(revisionRow(cls, next, computeChangeKinds(ctx.registry, prev, next)));
+      }
+      summary?.changed.push({ class: cls, id, revision });
+      bindings.push({ id, revision });
+      if (updates) {
+        updates.push({
+          id,
+          record: next,
+          revision,
+          recorded_at: recordedAt,
+          tombstone_reason: reason,
+          tombstoned_at: ctx.now,
+        });
+        continue;
+      }
+      await tx.unsafe(
+        `UPDATE conditions.${cls}
+            SET record = $2::text::jsonb, revision = $3, recorded_at = $4,
+                tombstone_reason = $5, tombstoned_at = $6
+          WHERE id = $1`,
+        [id, JSON.stringify(next), revision, recordedAt, reason, ctx.now],
+      );
     }
-    summary?.changed.push({ class: cls, id, revision });
-    bindings.push({ id, revision });
-    await tx.unsafe(
-      `UPDATE conditions.${cls}
-          SET record = $2::text::jsonb, revision = $3, recorded_at = $4,
-              tombstone_reason = $5, tombstoned_at = $6
-        WHERE id = $1`,
-      [id, JSON.stringify(next), revision, recordedAt, reason, ctx.now],
-    );
+    if (updates?.length) {
+      await updateRows(
+        tx,
+        cls,
+        { name: "id", type: "text" },
+        [
+          { name: "record", type: "jsonb" },
+          { name: "revision", type: "integer" },
+          { name: "recorded_at", type: "timestamptz" },
+          { name: "tombstone_reason", type: "text" },
+          { name: "tombstoned_at", type: "timestamptz" },
+        ],
+        updates,
+      );
+    }
   }
   if (reason === ERASURE_REASON) {
     await tx.unsafe(`DELETE FROM conditions.${cls}_revision WHERE ${cls}_id = ANY($1::text[])`, [

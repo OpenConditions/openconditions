@@ -1,7 +1,7 @@
 import { contentHash, sealRecord } from "@openconditions/model";
 import { createTestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
 import { componentRows } from "../record-rows.js";
 import { tombstoneRecords, type WriteContext, writeSnapshot } from "../write-records.js";
@@ -856,6 +856,72 @@ describe("writeSnapshot", () => {
     ]);
     const [row] = await sql`SELECT severity, revision, recorded_at FROM conditions.situation`;
     expect(row).toEqual({ severity: "critical", revision: 2, recorded_at: new Date(T2) });
+  });
+
+  it("withdraws situations in bounded updates with history and binding work for every revision", async () => {
+    const situations = ["a", "b", "c", "d", "e"].map((id) => situationDraft(id));
+    await writeSnapshot(sql, "nl-ndw-events", { situations }, ctx(T1));
+    const updates: (number | "point")[] = [];
+    const debug = sql.options.debug;
+    vi.stubEnv("OPENCONDITIONS_DB_WRITE_BATCH_SIZE", "2");
+    sql.options.debug = (_connection, query, parameters) => {
+      if (!/^UPDATE conditions\.situation\b/.test(query)) return;
+      const payload = parameters[0];
+      updates.push(
+        typeof payload === "string" && payload.startsWith("[")
+          ? JSON.parse(payload).length
+          : "point",
+      );
+    };
+    try {
+      const result = await writeSnapshot(
+        sql,
+        "nl-ndw-events",
+        {},
+        { ...ctx(T2), complete: { situation: true } },
+      );
+      expect(result.counts.situation.withdrawn).toBe(5);
+      expect(result.changed).toHaveLength(5);
+    } finally {
+      sql.options.debug = debug;
+      vi.unstubAllEnvs();
+    }
+    const withdrawn = await sql`
+      SELECT s.id FROM conditions.situation s
+      JOIN conditions.situation_revision r ON r.situation_id = s.id AND r.revision = s.revision
+      JOIN conditions.binding_queue q ON q.record_class = 'situation' AND q.record_id = s.id
+        AND q.record_revision = s.revision AND q.effect_id = ''
+      WHERE s.revision = 2 AND s.recorded_at = ${T2} AND s.tombstoned_at = ${T2}
+        AND s.tombstone_reason = 'withdrawn' AND r.snapshot = s.record
+        AND r.change_kinds = ARRAY['tombstoned']
+      ORDER BY s.id`;
+    expect(withdrawn).toEqual(situations.map(({ id }) => ({ id })));
+    expect(await sql`SELECT 1 FROM conditions.situation_effect`).toEqual([]);
+    expect(updates).toEqual([2, 2, "point"]);
+  });
+
+  it("updates a repeated ID twice from the same previous revision and skips missing IDs", async () => {
+    await seedComponents();
+    const id = featureId("s1");
+    await sql.begin(async (tx) => {
+      await tombstoneRecords(
+        tx,
+        "feature",
+        [id, featureId("missing"), id],
+        "rights_revoked",
+        ctx(T2),
+      );
+      // Two tombstones fire row triggers, then erasure clears the geometry once.
+      const stats = await tx`
+        SELECT n_tup_upd::int AS updates FROM pg_stat_xact_user_tables
+        WHERE relid = 'conditions.feature'::regclass`;
+      expect(stats).toEqual([{ updates: 3 }]);
+    });
+    expect(await sql`SELECT revision, geom FROM conditions.feature`).toEqual([
+      { revision: 2, geom: null },
+    ]);
+    expect(await revisions("feature", id)).toEqual([]);
+    expect(await storedComponents()).toEqual([]);
   });
 
   it("tombstones what a complete snapshot no longer holds, and restores it when it returns", async () => {
