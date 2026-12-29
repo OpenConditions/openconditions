@@ -282,7 +282,9 @@ describe("tariffDraft", () => {
     ["a bound that is no number", { max_power: "fast" }],
     ["a property OCPI does not define", { min_soc: 80 }],
     ["a battery level above 100%", { min_vehicle_soc: 101 }],
+    ["a highest battery level above 100%", { max_vehicle_soc: 101 }],
     ["a negative congestion threshold", { min_congestion_threshold: -1 }],
+    ["a highest congestion threshold that is no number", { max_congestion_threshold: "full" }],
     ["restrictions that are no object", "weekends"],
   ])(
     "a restricted element with %s is never applied more widely: the tariff is no offer",
@@ -328,6 +330,36 @@ describe("tariffDraft", () => {
       elements: [
         { components: [{ price: { amount: "0.29" } }], restrictions: { days: ["SA", "SU"] } },
         { components: [{ price: { amount: "0.59" } }] },
+      ],
+    });
+  });
+
+  test("a congestion fee keeps the battery levels and site use it applies between", () => {
+    const draft = offer({
+      id: "BOUNDS",
+      elements: [
+        {
+          price_components: [{ type: "CONGESTION_TIME", price: 30 }],
+          restrictions: {
+            min_vehicle_soc: 80,
+            max_vehicle_soc: 95,
+            min_congestion_threshold: 50,
+            max_congestion_threshold: 90,
+          },
+        },
+      ],
+    });
+    expect(draft).toMatchObject({
+      elements: [
+        {
+          components: [{ type: "congestion_time", unit: "h" }],
+          restrictions: {
+            minVehicleSocPct: 80,
+            maxVehicleSocPct: 95,
+            minCongestionPct: 50,
+            maxCongestionPct: 90,
+          },
+        },
       ],
     });
   });

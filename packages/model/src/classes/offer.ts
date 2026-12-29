@@ -88,10 +88,12 @@ export function offerSchema(k: Kernel, entry: KindEntry, stage: Stage) {
     maxPowerKw: z.number().nonnegative().optional(),
     minDuration: Quantity.optional(),
     maxDuration: Quantity.optional(),
-    /** The element applies once the vehicle's battery holds this share of its capacity. */
+    /** The battery levels the element applies between, as shares of the vehicle's capacity. */
     minVehicleSocPct: z.number().min(0).max(100).optional(),
-    /** The element applies once this share of the site is in use, as its operator counts it. */
+    maxVehicleSocPct: z.number().min(0).max(100).optional(),
+    /** The shares of the site in use the element applies between, as its operator counts them. */
     minCongestionPct: z.number().min(0).max(100).optional(),
+    maxCongestionPct: z.number().min(0).max(100).optional(),
     reservation: z.enum(["reservation", "reservation_expires"]).optional(),
     /** The element prices a booking made ahead of arrival, never a session without one. */
     booking: z.enum(BOOKING_RESTRICTIONS).optional(),

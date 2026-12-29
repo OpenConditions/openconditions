@@ -290,7 +290,17 @@
                 "minimum": 0,
                 "maximum": 100
               },
+              "maxVehicleSocPct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
               "minCongestionPct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "maxCongestionPct": {
                 "type": "number",
                 "minimum": 0,
                 "maximum": 100

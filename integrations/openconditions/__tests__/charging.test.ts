@@ -608,21 +608,29 @@ describe("charging-sites-openconditions", () => {
     });
   });
 
-  test.each(["minVehicleSocPct", "minCongestionPct"])(
-    "a tariff that prices energy under %s is left out, never shown without it",
-    (condition) => {
-      const answer = body();
-      const tariff = nth(offersOf(answer, SITE_ID), 0);
-      const energy = { type: "energy", price: { amount: "0.40", currency: "EUR" } };
-      tariff.elements = [
-        { components: [energy], restrictions: { [condition]: 80 } },
-        { components: [energy] },
-      ];
-      expect(mappedSite(answer).tariffs.map((t) => t.id)).not.toContain(TARIFF);
-    },
-  );
+  test.each([
+    ["minVehicleSocPct", 80],
+    ["maxVehicleSocPct", 95],
+    ["minCongestionPct", 85],
+    ["maxCongestionPct", 90],
+    // A value that cannot be read is still a condition.
+    ["minVehicleSocPct", "80"],
+    ["minCongestionPct", null],
+    ["aConditionAddedLater", true],
+  ])("a tariff that prices energy under %s (%j) is left out", (condition, value) => {
+    const answer = body();
+    const tariff = nth(offersOf(answer, SITE_ID), 0);
+    const energy = { type: "energy", price: { amount: "0.40", currency: "EUR" } };
+    tariff.elements = [
+      { components: [energy], restrictions: { [condition]: value } },
+      { components: [energy] },
+    ];
+    const site = mappedSite(answer);
+    expect(site.tariffs.map((t) => t.id)).toEqual([OSM_TARIFF]);
+    expect(site.evses[0]?.connectors[0]?.tariffIds).toEqual([]);
+  });
 
-  test("a congestion fee, which the SDK has no type for, leaves the energy price", () => {
+  test("a tariff with a congestion fee, which the SDK has no type for, is left out", () => {
     const answer = body();
     const tariff = nth(offersOf(answer, SITE_ID), 0);
     tariff.elements = [
@@ -632,9 +640,7 @@ describe("charging-sites-openconditions", () => {
       },
       { components: [{ type: "energy", price: { amount: "0.40", currency: "EUR" } }] },
     ];
-    expect(mappedSite(answer).tariffs.find((t) => t.id === TARIFF)?.elements).toEqual([
-      { components: [{ type: "energy", price: 0.4 }] },
-    ]);
+    expect(mappedSite(answer).tariffs.map((t) => t.id)).toEqual([OSM_TARIFF]);
   });
 
   test("each EVSE carries its parking restrictions", () => {

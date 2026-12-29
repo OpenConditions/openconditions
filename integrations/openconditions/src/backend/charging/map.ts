@@ -181,13 +181,31 @@ function restrictionsOf(raw: unknown): EnergyTariffRestrictions | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-/** Conditions the SDK's restrictions have no field for. */
-const UNSTATED_RESTRICTIONS = ["minVehicleSocPct", "minCongestionPct"] as const;
+/** The conditions of a price the SDK's restrictions can state. */
+const STATED_RESTRICTIONS: ReadonlySet<string> = new Set([
+  "startTime",
+  "endTime",
+  "startDate",
+  "endDate",
+  "days",
+  "minKwh",
+  "maxKwh",
+  "minCurrentA",
+  "maxCurrentA",
+  "minPowerKw",
+  "maxPowerKw",
+  "minDuration",
+  "maxDuration",
+  "reservation",
+  "booking",
+]);
 
 /**
  * An `energy_tariff` offer as a tariff; undefined for another offer, one
- * without a priced row, or one that prices a row under a condition the SDK
- * cannot state: without it, the row would seem to apply to every session.
+ * without a priced row, or one the SDK cannot state in full. A tariff shown
+ * without its congestion fee would seem complete, and a price shown without
+ * one of its conditions would seem to apply to every session. A condition
+ * counts by its presence, whether or not its value can be read.
  */
 function tariffOf(offer: Rec): EnergyTariff | undefined {
   const id = str(offer["id"]);
@@ -203,7 +221,8 @@ function tariffOf(offer: Rec): EnergyTariff | undefined {
         component["type"],
       );
       const price = amountOf(component["price"]);
-      if (!type || price === undefined) continue;
+      if (!type) return undefined;
+      if (price === undefined) continue;
       const vatPct = number(component["vatPct"]);
       const stepSize = number(component["stepSize"]);
       components.push({
@@ -215,8 +234,7 @@ function tariffOf(offer: Rec): EnergyTariff | undefined {
     }
     if (components.length === 0) continue;
     const conditions = rec(element["restrictions"]);
-    if (UNSTATED_RESTRICTIONS.some((key) => number(conditions[key]) !== undefined))
-      return undefined;
+    if (Object.keys(conditions).some((key) => !STATED_RESTRICTIONS.has(key))) return undefined;
     const restrictions = restrictionsOf(conditions);
     elements.push({ components, ...(restrictions ? { restrictions } : {}) });
   }

@@ -520,8 +520,11 @@ describe("normaliseTariff", () => {
       unreadable: ["day_of_week"],
     });
     expect(read("weekends")).toEqual({ unreadable: ["restrictions"] });
-    expect(read({ min_vehicle_soc: 80, min_congestion_threshold: "full" })).toEqual({
+    expect(
+      read({ min_vehicle_soc: 80, max_vehicle_soc: 95, min_congestion_threshold: "full" }),
+    ).toEqual({
       min_vehicle_soc: 80,
+      max_vehicle_soc: 95,
       unreadable: ["min_congestion_threshold"],
     });
     expect(read(null)).toBeUndefined();
