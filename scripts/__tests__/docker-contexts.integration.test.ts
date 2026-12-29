@@ -26,6 +26,8 @@ describe("real BuildKit effective contexts (Docker required)", () => {
         (i) => `services/${i}/service.json`,
       ),
       "docs/release-notes/fixture.json",
+      "docs/package.json",
+      "docs/docusaurus.config.ts",
       "advisor-plans/private.txt",
       "plans/private.txt",
     ])
@@ -43,9 +45,7 @@ describe("real BuildKit effective contexts (Docker required)", () => {
       expect(image.a.files).toBeGreaterThan(5);
       const paths = image.a.inventory.map((entry: { path: string }) => entry.path);
       expect(paths).not.toEqual(expect.arrayContaining(["extension.json"]));
-      expect(
-        paths.some((p: string) => /^(advisor-plans|plans|docs\/release-notes)\//.test(p)),
-      ).toBe(false);
+      expect(paths.some((p: string) => /^(advisor-plans|plans|docs)\//.test(p))).toBe(false);
       expect(
         paths.some(
           (p: string) =>

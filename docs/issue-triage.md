@@ -8,7 +8,7 @@ Use Bug for observed unexpected behavior, Feature for a desired capability and T
 
 When possible, identify the running image by repository and digest, or give the package version, release asset or deployment identifier. A local Git commit identifies only that checkout. Preserve reproduction attempts, intermittent behavior, actual results, timestamps and useful measurements. Keep logs, tables, links and attribution intact. Redact secrets and personal data before posting.
 
-Feed requests can cover roads, fuel, parking, charging, cameras, hazards, weather, vehicles or border. Reporters can leave format, access or license details unknown. Confirm [reuse rights and attribution](../feeds/README.md#licences-and-terms), rate limits and access conditions before activating a feed. Supported formats can use regional JSONC entries in the [catalogue](../feeds/README.md). New formats may need a parser and domain adapter. Check the [ingest domain registry](../services/ingest/src/domains.ts) for current support.
+Feed requests can cover roads, fuel, parking, charging, cameras, hazards, weather, vehicles or border. Reporters can leave format, access or license details unknown. Confirm [reuse rights and attribution](adding-feeds.md#licences-and-terms), rate limits and access conditions before activating a feed. Supported formats can use regional JSONC entries in the [catalogue](../feeds/README.md). New formats may need a parser and domain adapter. Check the [ingest domain registry](../services/ingest/src/domains.ts) for current support.
 
 ## Target labels
 

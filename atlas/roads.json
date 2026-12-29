@@ -18,7 +18,7 @@
           },
           "credentials": {
             "client_id": {
-              "title": "Buenos Aires transport — client_id",
+              "title": "Buenos Aires transport client_id",
               "setup": {
                 "url": "https://api-transporte.buenosaires.gob.ar/registro",
                 "urlLabel": "BA transport API registration",
@@ -29,7 +29,7 @@
               }
             },
             "client_secret": {
-              "title": "Buenos Aires transport — client_secret"
+              "title": "Buenos Aires transport client_secret"
             }
           },
           "freshnessWindowSec": 900,
@@ -85,7 +85,7 @@
           },
           "credentials": {
             "user": {
-              "title": "ASFINAG (Austria) — username",
+              "title": "ASFINAG (Austria) username",
               "setup": {
                 "url": "https://contentportal.asfinag.at/",
                 "urlLabel": "ASFINAG content portal",
@@ -98,7 +98,7 @@
               }
             },
             "password": {
-              "title": "ASFINAG (Austria) — password"
+              "title": "ASFINAG (Austria) password"
             }
           },
           "auth": {
@@ -349,12 +349,12 @@
           },
           "credentials": {
             "api_key": {
-              "title": "QLDTraffic API key (Australia) — optional",
+              "title": "Optional QLDTraffic API key (Australia)",
               "description": "Optional. A public key is bundled by default; set this only to use your own quota.",
               "setup": {
                 "url": "https://www.qldtraffic.qld.gov.au/",
                 "urlLabel": "QLDTraffic",
-                "notes": "Optional — the bundled public key is shared + rate-limited (100 req/min). Set your own to avoid 429s.",
+                "notes": "The bundled public key shares a limit of 100 requests per minute. Set your own key if you get HTTP 429.",
                 "email": {
                   "to": "QLDTraffic@tmr.qld.gov.au",
                   "subject": "QLDTraffic API key request",
@@ -970,7 +970,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "NRW (LVZ.NRW) Mobilithek — subscription id(s)",
+              "title": "NRW (LVZ.NRW) Mobilithek subscription IDs",
               "description": "Numeric subscription id(s) from mobilithek.info/organisation/subscriptions (one per subscribed offer, e.g. roadworks 648508602333433856 + incidents 648512079906336768). List multiple comma-separated; the feed fans out one HTTPS client-pull per id. DL-DE-ZERO-2.0."
             }
           },
@@ -1010,7 +1010,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Düsseldorf Mobilithek — subscription id",
+              "title": "Düsseldorf Mobilithek subscription ID",
               "description": "Subscription id for the Düsseldorf/dmotion offer (110000000002056000). Uses the shared MOBILITHEK_CERT/KEY. DL-DE-ZERO-2.0."
             }
           },
@@ -1049,7 +1049,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Köln Mobilithek — subscription id(s)",
+              "title": "Köln Mobilithek subscription IDs",
               "description": "Subscription id(s) for the Köln offers (110000000002900004, 110000000002899004, 110000000003011002). Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. DL-DE-ZERO-2.0."
             }
           },
@@ -1089,7 +1089,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Kreis Unna Mobilithek — subscription id",
+              "title": "Kreis Unna Mobilithek subscription ID",
               "description": "Subscription id for the Kreis Unna offer (930448553981730816). Uses the shared MOBILITHEK_CERT/KEY. DL-DE-ZERO-2.0."
             }
           },
@@ -2504,8 +2504,8 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "NRW.Mobidrom Mobilithek — subscription id(s)",
-              "description": "Subscription id for the NRW.Mobidrom bundled roadworks offer 884461110418108416. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. CC-BY-SA-4.0 — ShareAlike; kept in its own feed so it never folds into a more permissive source."
+              "title": "NRW.Mobidrom Mobilithek subscription IDs",
+              "description": "Subscription id for the NRW.Mobidrom bundled roadworks offer 884461110418108416. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. CC BY-SA 4.0 requires ShareAlike. A separate feed keeps these reports apart from more permissive sources."
             }
           },
           "auth": {
@@ -2544,7 +2544,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Bayern Mobilithek — subscription id(s)",
+              "title": "Bayern Mobilithek subscription IDs",
               "description": "Subscription id(s) for the Bayerische Straßenbauverwaltung offers (110000000002506000, 110000000002507001). Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV (attribution required)."
             }
           },
@@ -2584,7 +2584,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Baden-Württemberg Mobilithek — subscription id(s)",
+              "title": "Baden-Württemberg Mobilithek subscription IDs",
               "description": "Subscription id(s) for the BW Landesmeldestelle offer 857127500689977344. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. DL-DE-BY-2.0 (attribution required)."
             }
           },
@@ -2624,7 +2624,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Berlin Mobilithek — subscription id(s)",
+              "title": "Berlin Mobilithek subscription IDs",
               "description": "Subscription id(s) for the Berlin SenMVKU offer 801096621061234688. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. DL-DE-BY-2.0 (attribution required)."
             }
           },
@@ -2664,7 +2664,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Brandenburg Mobilithek — subscription id(s)",
+              "title": "Brandenburg Mobilithek subscription IDs",
               "description": "Subscription id(s) for the Landesbetrieb Straßenwesen Brandenburg offer 636547428851101696. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. DL-DE-BY-2.0 (attribution required)."
             }
           },
@@ -2702,7 +2702,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Bremen Mobilithek — subscription id(s)",
+              "title": "Bremen Mobilithek subscription IDs",
               "description": "Subscription id(s) for the Verkehrsmanagementzentrale Bremen offer 608390979298140160. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. DL-DE-BY-2.0 (attribution required)."
             }
           },
@@ -2742,7 +2742,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Hamburg Mobilithek — subscription id(s)",
+              "title": "Hamburg Mobilithek subscription IDs",
               "description": "Subscription id(s) for the LSBG Hamburg offer 110000000003540000. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. DL-DE-BY-2.0 (attribution required)."
             }
           },
@@ -2827,7 +2827,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Hessen Mobilithek — subscription id(s)",
+              "title": "Hessen Mobilithek subscription IDs",
               "description": "Subscription id(s) for the Hessen Mobil offers (841292914668498944, 862010418143330304). Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV (attribution required)."
             }
           },
@@ -2867,7 +2867,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Mecklenburg-Vorpommern Mobilithek — subscription id(s)",
+              "title": "Mecklenburg-Vorpommern Mobilithek subscription IDs",
               "description": "Subscription id(s) for the LSBV M-V offers (110000000002802000, 818137060259840000). Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV (attribution required)."
             }
           },
@@ -2909,7 +2909,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "NLStBV (Niedersachsen) Mobilithek — subscription id(s)",
+              "title": "NLStBV (Niedersachsen) Mobilithek subscription IDs",
               "description": "Subscription id(s) for the NLStBV offers (110000000002749000, 951153778962972672, 656880550985773056). Comma-separated. Hannover is a separate feed with its own id. Uses the shared MOBILITHEK_CERT/KEY. DL-DE-ZERO-2.0."
             }
           },
@@ -2949,7 +2949,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Hannover Mobilithek — subscription id",
+              "title": "Hannover Mobilithek subscription ID",
               "description": "Subscription id for the Landeshauptstadt Hannover offer (633691473746571264). Uses the shared MOBILITHEK_CERT/KEY. DL-DE-ZERO-2.0."
             }
           },
@@ -2987,7 +2987,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Sachsen Mobilithek — subscription id(s)",
+              "title": "Sachsen Mobilithek subscription IDs",
               "description": "Subscription id(s) for the LASuV Sachsen offer 608439575154401280 (+ Leipzig 952541268382826496). Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. CC-BY-4.0 (attribution required)."
             }
           },
@@ -3027,7 +3027,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Sachsen-Anhalt Mobilithek — subscription id(s)",
+              "title": "Sachsen-Anhalt Mobilithek subscription IDs",
               "description": "Subscription id(s) for the Landesstraßenbaubehörde Sachsen-Anhalt offer 110000000003150000. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. DL-DE-BY-2.0 (attribution required)."
             }
           },
@@ -3065,7 +3065,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Schleswig-Holstein Mobilithek — subscription id(s)",
+              "title": "Schleswig-Holstein Mobilithek subscription IDs",
               "description": "Subscription id(s) for the LBV.SH offers (110000000003237002, 110000000003387000). Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. CC-BY-4.0 (attribution required)."
             }
           },
@@ -3103,7 +3103,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Thüringen Mobilithek — subscription id(s)",
+              "title": "Thüringen Mobilithek subscription IDs",
               "description": "Subscription id(s) for the TLBV offer 110000000003051000. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV (attribution required)."
             }
           },
@@ -3173,11 +3173,11 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Autobahn NL Nord (HH/SH) — Fahrstreifendaten (q/v) Mobilithek subscription id",
+              "title": "Autobahn NL Nord (HH/SH) Fahrstreifendaten (q/v) Mobilithek subscription ID",
               "description": "Numeric subscription id for Mobilithek offer 781571665935880192 (Fahrstreifendaten q und v, NL Nord). Uses the shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
             },
             "sites_subscription_id": {
-              "title": "Autobahn NL Nord (HH/SH) — Verortung (geometry) Mobilithek subscription id",
+              "title": "Autobahn NL Nord (HH/SH) Verortung (geometry) Mobilithek subscription ID",
               "description": "Numeric subscription id for Mobilithek offer 781573761405784064 (Verortung of the NL-Nord Fahrstreifendaten). Supplies the measurement-site geometry the q/v feed joins against. Shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
             }
           },
@@ -3222,11 +3222,11 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Autobahn NRW — Fahrstreifendaten (q/v) Mobilithek subscription id",
+              "title": "Autobahn NRW Fahrstreifendaten (q/v) Mobilithek subscription ID",
               "description": "Numeric subscription id for Mobilithek offer 110000000003476000 (Fahrstreifendaten Q und v, NRW). Shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
             },
             "sites_subscription_id": {
-              "title": "Autobahn NRW — Verortung (geometry) Mobilithek subscription id",
+              "title": "Autobahn NRW Verortung (geometry) Mobilithek subscription ID",
               "description": "Numeric subscription id for Mobilithek offer 110000000003477000 (Verortung der Fahrstreifendaten NRW). Shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
             }
           },
@@ -3271,11 +3271,11 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Autobahn VZD (Hessen) — Fahrstreifendaten (q/v) Mobilithek subscription id",
+              "title": "Autobahn VZD (Hessen) Fahrstreifendaten (q/v) Mobilithek subscription ID",
               "description": "Numeric subscription id for Mobilithek offer 619101149275615232. Shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
             },
             "sites_subscription_id": {
-              "title": "Autobahn VZD (Hessen) — Verortung (geometry) Mobilithek subscription id",
+              "title": "Autobahn VZD (Hessen) Verortung (geometry) Mobilithek subscription ID",
               "description": "Numeric subscription id for Mobilithek offer 110000000003126003. Shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
             }
           },
@@ -3320,11 +3320,11 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Autobahn NL Südwest (BW) — Verkehrsmessquerschnitte (Q,V) Mobilithek subscription id",
-              "description": "Numeric subscription id for Mobilithek offer 110000000003216000. Shared MOBILITHEK_CERT/KEY. License provisionally LicenseRef-GeoNutzV — confirm the offer Einlegeblatt."
+              "title": "Autobahn NL Südwest (BW) Verkehrsmessquerschnitte (Q,V) Mobilithek subscription ID",
+              "description": "Numeric subscription id for Mobilithek offer 110000000003216000. Shared MOBILITHEK_CERT/KEY. The provisional licence is LicenseRef-GeoNutzV. Check the offer's Einlegeblatt."
             },
             "sites_subscription_id": {
-              "title": "Autobahn NL Südwest (BW) — Verortung (geometry) Mobilithek subscription id",
+              "title": "Autobahn NL Südwest (BW) Verortung (geometry) Mobilithek subscription ID",
               "description": "Numeric subscription id for Mobilithek offer 110000000003217000. Shared MOBILITHEK_CERT/KEY."
             }
           },
@@ -3371,7 +3371,7 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Autobahn Bayern — Dynamische Messdaten (q/v) Mobilithek subscription id",
+              "title": "Autobahn Bayern Dynamische Messdaten (q/v) Mobilithek subscription ID",
               "description": "Numeric subscription id for Mobilithek offer 748580849261105152 (Dynamische Messdaten BAB Bayern fahrstreifenfein). Shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
             }
           },
@@ -3417,11 +3417,11 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Autobahn NRW — fahrstreifenfeine Verkehrslage (LoS) Mobilithek subscription id",
+              "title": "Autobahn NRW fahrstreifenfeine Verkehrslage (LoS) Mobilithek subscription ID",
               "description": "Numeric subscription id for Mobilithek offer 110000000003478000. Shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
             },
             "sites_subscription_id": {
-              "title": "Autobahn NRW — fahrstreifenfeine Verkehrslage Verortung Mobilithek subscription id",
+              "title": "Autobahn NRW fahrstreifenfeine Verkehrslage Verortung Mobilithek subscription ID",
               "description": "Numeric subscription id for Mobilithek offer 110000000003479000. Shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
             }
           },
@@ -3467,11 +3467,11 @@
           },
           "credentials": {
             "subscription_id": {
-              "title": "Autobahn NL Südwest (BW) — Verkehrslage (LoS) Mobilithek subscription id",
+              "title": "Autobahn NL Südwest (BW) Verkehrslage (LoS) Mobilithek subscription ID",
               "description": "Numeric subscription id for Mobilithek offer 110000000003216001. Shared MOBILITHEK_CERT/KEY. Confirm license via Einlegeblatt."
             },
             "sites_subscription_id": {
-              "title": "Autobahn NL Südwest (BW) — Verkehrslage Verortung Mobilithek subscription id",
+              "title": "Autobahn NL Südwest (BW) Verkehrslage Verortung Mobilithek subscription ID",
               "description": "Numeric subscription id for Mobilithek offer 110000000003218001. Shared MOBILITHEK_CERT/KEY."
             }
           },
@@ -3512,13 +3512,13 @@
               "title": "Vejdirektoratet key (Denmark)",
               "setup": {
                 "url": "https://du-portal-ui.dataudveksler.app.vd.dk/data/416/overview",
-                "urlLabel": "Danish data exchanger — dataset 416",
+                "urlLabel": "Danish data exchanger dataset 416",
                 "steps": [
-                  "Register on the data exchanger (Dataudveksleren) using an eID — choose 'International' for an eID from another European country. Leave the 'Dataowner consent' checkbox unchecked (it's the publisher agreement).",
+                  "Register on the data exchanger (Dataudveksleren) using an eID. Choose 'International' for an eID from another European country. Leave the 'Dataowner consent' checkbox unchecked (it's the publisher agreement).",
                   "Create a service account at du-portal-ui.dataudveksler.app.vd.dk/profile/service-accounts.",
-                  "Associate the service account with dataset 416 (Traffic Events and Road Works snapshot — NOT 415, which is AMQP-only). The dataset page then shows the data-access URL and the credential the service account presents."
+                  "Associate the service account with dataset 416 (Traffic Events and Road Works snapshot). Dataset 415 only supports AMQP. The dataset page then shows the data-access URL and the credential the service account presents."
                 ],
-                "notes": "CC-BY-4.0; attribution \"Vejdirektoratet.\" Access is via a service account, not a plain API key — confirm from the dataset page whether its credential is a header/query token or an OAuth2 client-credentials pair."
+                "notes": "CC-BY-4.0; attribution \"Vejdirektoratet.\" Use a service account. Confirm from the dataset page whether its credential is a header/query token or an OAuth2 client-credentials pair."
               }
             }
           },
@@ -4655,7 +4655,7 @@
           },
           "credentials": {
             "user": {
-              "title": "NAP Slovenia (promet.si) — username",
+              "title": "NAP Slovenia (promet.si) username",
               "setup": {
                 "url": "https://www.nap.si/en/registration",
                 "urlLabel": "Register at NAP Slovenia",
@@ -4664,11 +4664,11 @@
                   "Request access and tick exactly the two DATEX II v3.3 datasets (under 'Other contents', XML, english): 'Traffic events (DATEX II v3.3)' and 'Roadworks (DATEX II v3.3)'. Leave everything else unticked.",
                   "Fill the Purpose/Description (min. 100 chars), set a Time period, agree to the terms, and submit. Ready-to-paste purpose: OpenMapX (https://openmapx.com) is a free, open-source maps and navigation app; we ingest the Traffic events and Roadworks DATEX II v3.3 datasets to display live road conditions and route around closures and roadworks in Slovenia, with CC-BY-SA attribution shown to users."
                 ],
-                "notes": "CC-BY-SA (ShareAlike). The B2B host (b2b.ncup.si) is credential-gated; the NAP account is sent as HTTP Basic — confirm the exact scheme when granted."
+                "notes": "CC-BY-SA (ShareAlike). The B2B host (b2b.ncup.si) is credential-gated; the NAP account is sent as HTTP Basic. Confirm the exact scheme when granted."
               }
             },
             "password": {
-              "title": "NAP Slovenia (promet.si) — password"
+              "title": "NAP Slovenia (promet.si) password"
             }
           },
           "auth": {
@@ -5445,8 +5445,8 @@
       "credentials": {
         "mobilithek": {
           "cert": {
-            "title": "Mobilithek — client certificate (PEM)",
-            "description": "PEM contents of the machine-account client certificate (mutual TLS). ONE certificate authenticates every Mobilithek feed — set it once, then just add each feed's subscription id. Recommended: generate your own keypair with `openssl req -x509 -newkey rsa:4096 -nodes -days 825 -keyout mobilithek.key.pem -out mobilithek.cert.pem -subj \"/CN=openmapx-mobilithek\"`, upload mobilithek.cert.pem under the machine account's 'Zertifikat hochladen' tab (no SMS needed), then paste mobilithek.cert.pem here and mobilithek.key.pem in the key field. Alternative: convert an issued .p12 with `openssl pkcs12 -in m.p12 -clcerts -nokeys | openssl x509` (cert) and `openssl pkcs12 -in m.p12 -nocerts -nodes | openssl rsa` (key).",
+            "title": "Mobilithek client certificate (PEM)",
+            "description": "PEM contents of the machine-account client certificate (mutual TLS). Set the certificate once for all Mobilithek feeds, then add each feed's subscription ID. Recommended: generate your own keypair with `openssl req -x509 -newkey rsa:4096 -nodes -days 825 -keyout mobilithek.key.pem -out mobilithek.cert.pem -subj \"/CN=openmapx-mobilithek\"`, upload mobilithek.cert.pem under the machine account's 'Zertifikat hochladen' tab (no SMS needed), then paste mobilithek.cert.pem here and mobilithek.key.pem in the key field. Alternative: convert an issued .p12 with `openssl pkcs12 -in m.p12 -clcerts -nokeys | openssl x509` (cert) and `openssl pkcs12 -in m.p12 -nocerts -nodes | openssl rsa` (key).",
             "setup": {
               "url": "https://mobilithek.info/registration-request",
               "urlLabel": "Mobilithek registration",
@@ -5455,12 +5455,12 @@
                 "Subscribe to the offer(s) you want (each feed's offer IDs are listed in its subscription-id field).",
                 "Create a machine account at mobilithek.info/organisation/machine-accounts and upload your own certificate (generate it with the openssl command shown in this field's description, no SMS needed). Paste the certificate PEM here and its private key in the key field."
               ],
-              "notes": "This ONE certificate authenticates every Mobilithek feed — set it once, then add each feed's subscription id. (The NRW state network is published under 'LVZ.NRW', not 'Straßen.NRW'.)"
+              "notes": "Set the certificate once for all Mobilithek feeds, then add each feed's subscription ID. (The NRW state network is published under 'LVZ.NRW', not 'Straßen.NRW'.)"
             }
           },
           "key": {
-            "title": "Mobilithek — client private key (PEM)",
-            "description": "PEM contents of the certificate's private key, with no passphrase (generate with openssl -nodes, or strip an issued .p12 key with openssl rsa). Stays with us — never uploaded to Mobilithek. Shared by every Mobilithek feed."
+            "title": "Mobilithek client private key (PEM)",
+            "description": "PEM contents of the certificate's private key, with no passphrase (generate with openssl -nodes, or strip an issued .p12 key with openssl rsa). Keep the private key on your instance. Only upload the certificate to Mobilithek. Shared by every Mobilithek feed."
           }
         },
         "au-vic-transportvic": {
@@ -5476,7 +5476,7 @@
                 "Copy the key and set it as the Ocp-Apim-Subscription-Key value."
               ],
               "cost": "Free",
-              "notes": "CC-BY-4.0 (Freeway Travel Time — NOT the CC-BY-NC Bluetooth feed); attribution \"Department of Transport and Planning (Victoria)\". Rate limit 5 req/min."
+              "notes": "Freeway Travel Time uses CC BY 4.0. The separate Bluetooth feed uses CC BY-NC. Credit \"Department of Transport and Planning (Victoria)\". Rate limit 5 req/min."
             }
           }
         },
@@ -5517,28 +5517,28 @@
         },
         "hr-hc": {
           "user": {
-            "title": "Hrvatske ceste (Croatia) — B2B username",
+            "title": "Hrvatske ceste (Croatia) B2B username",
             "description": "HTTP Basic username for the promet-info B2B feeds (Croatia).",
             "setup": {
               "url": "https://www.hrvatske-ceste.hr/",
               "urlLabel": "Hrvatske ceste",
               "steps": [
-                "There is no self-service portal — request B2B account credentials from Hrvatske ceste (the promet-info operator), via hrvatske-ceste.hr or the data.gov.hr dataset page.",
-                "Ask for the events publication (\"HC Prometni događaji DatexII v3\") to be enabled on the account as well as roadworks — the two are authorised separately."
+                "Request B2B account credentials from Hrvatske ceste (the promet-info operator), via hrvatske-ceste.hr or the data.gov.hr dataset page.",
+                "Ask for the events publication (\"HC Prometni događaji DatexII v3\") to be enabled on the account as well as roadworks. Each requires separate approval."
               ],
               "notes": "Open licence (commercial OK); access is gated on the B2B account."
             }
           },
           "password": {
-            "title": "Hrvatske ceste (Croatia) — B2B password"
+            "title": "Hrvatske ceste (Croatia) B2B password"
           }
         },
         "no-vegvesen": {
           "user": {
-            "title": "Statens vegvesen (Norway) — username",
+            "title": "Statens vegvesen (Norway) username",
             "setup": {
               "url": "https://www.vegvesen.no/en/fag/technology/open-data/a-selection-of-open-data/what-is-datex/get-access/",
-              "urlLabel": "Statens vegvesen — get DATEX access",
+              "urlLabel": "Get DATEX access from Statens vegvesen",
               "steps": [
                 "Request a free account for the DATEX II server via the 'Get access' page (Open data → What is DATEX → Get access)."
               ],
@@ -5547,7 +5547,7 @@
             }
           },
           "password": {
-            "title": "Statens vegvesen (Norway) — password"
+            "title": "Statens vegvesen (Norway) password"
           }
         },
         "se-trafikverket": {
@@ -5562,7 +5562,7 @@
                 "Create an authentication key under data.trafikverket.se/mypage/systems (My systems)."
               ],
               "cost": "Free",
-              "notes": "CC0 — no restrictions. API endpoint: api.trafikinfo.trafikverket.se/v2/data.json (the bare host has no web page)."
+              "notes": "CC0. Use the API at api.trafikinfo.trafikverket.se/v2/data.json (the bare host has no web page)."
             }
           }
         },
@@ -5645,7 +5645,7 @@
       },
       "credentials": {
         "client_id": {
-          "title": "Buenos Aires transport — client_id",
+          "title": "Buenos Aires transport client_id",
           "setup": {
             "url": "https://api-transporte.buenosaires.gob.ar/registro",
             "urlLabel": "BA transport API registration",
@@ -5656,7 +5656,7 @@
           }
         },
         "client_secret": {
-          "title": "Buenos Aires transport — client_secret"
+          "title": "Buenos Aires transport client_secret"
         }
       },
       "freshnessWindowSec": 900,
@@ -5742,7 +5742,7 @@
       },
       "credentials": {
         "user": {
-          "title": "ASFINAG (Austria) — username",
+          "title": "ASFINAG (Austria) username",
           "setup": {
             "url": "https://contentportal.asfinag.at/",
             "urlLabel": "ASFINAG content portal",
@@ -5755,7 +5755,7 @@
           }
         },
         "password": {
-          "title": "ASFINAG (Austria) — password"
+          "title": "ASFINAG (Austria) password"
         }
       },
       "auth": {
@@ -6176,12 +6176,12 @@
       },
       "credentials": {
         "api_key": {
-          "title": "QLDTraffic API key (Australia) — optional",
+          "title": "Optional QLDTraffic API key (Australia)",
           "description": "Optional. A public key is bundled by default; set this only to use your own quota.",
           "setup": {
             "url": "https://www.qldtraffic.qld.gov.au/",
             "urlLabel": "QLDTraffic",
-            "notes": "Optional — the bundled public key is shared + rate-limited (100 req/min). Set your own to avoid 429s.",
+            "notes": "The bundled public key shares a limit of 100 requests per minute. Set your own key if you get HTTP 429.",
             "email": {
               "to": "QLDTraffic@tmr.qld.gov.au",
               "subject": "QLDTraffic API key request",
@@ -29181,7 +29181,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "NRW (LVZ.NRW) Mobilithek — subscription id(s)",
+          "title": "NRW (LVZ.NRW) Mobilithek subscription IDs",
           "description": "Numeric subscription id(s) from mobilithek.info/organisation/subscriptions (one per subscribed offer, e.g. roadworks 648508602333433856 + incidents 648512079906336768). List multiple comma-separated; the feed fans out one HTTPS client-pull per id. DL-DE-ZERO-2.0."
         }
       },
@@ -29255,7 +29255,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Düsseldorf Mobilithek — subscription id",
+          "title": "Düsseldorf Mobilithek subscription ID",
           "description": "Subscription id for the Düsseldorf/dmotion offer (110000000002056000). Uses the shared MOBILITHEK_CERT/KEY. DL-DE-ZERO-2.0."
         }
       },
@@ -29325,7 +29325,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Köln Mobilithek — subscription id(s)",
+          "title": "Köln Mobilithek subscription IDs",
           "description": "Subscription id(s) for the Köln offers (110000000002900004, 110000000002899004, 110000000003011002). Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. DL-DE-ZERO-2.0."
         }
       },
@@ -29399,7 +29399,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Kreis Unna Mobilithek — subscription id",
+          "title": "Kreis Unna Mobilithek subscription ID",
           "description": "Subscription id for the Kreis Unna offer (930448553981730816). Uses the shared MOBILITHEK_CERT/KEY. DL-DE-ZERO-2.0."
         }
       },
@@ -31596,8 +31596,8 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "NRW.Mobidrom Mobilithek — subscription id(s)",
-          "description": "Subscription id for the NRW.Mobidrom bundled roadworks offer 884461110418108416. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. CC-BY-SA-4.0 — ShareAlike; kept in its own feed so it never folds into a more permissive source."
+          "title": "NRW.Mobidrom Mobilithek subscription IDs",
+          "description": "Subscription id for the NRW.Mobidrom bundled roadworks offer 884461110418108416. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. CC BY-SA 4.0 requires ShareAlike. A separate feed keeps these reports apart from more permissive sources."
         }
       },
       "auth": {
@@ -31670,7 +31670,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Bayern Mobilithek — subscription id(s)",
+          "title": "Bayern Mobilithek subscription IDs",
           "description": "Subscription id(s) for the Bayerische Straßenbauverwaltung offers (110000000002506000, 110000000002507001). Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV (attribution required)."
         }
       },
@@ -31744,7 +31744,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Baden-Württemberg Mobilithek — subscription id(s)",
+          "title": "Baden-Württemberg Mobilithek subscription IDs",
           "description": "Subscription id(s) for the BW Landesmeldestelle offer 857127500689977344. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. DL-DE-BY-2.0 (attribution required)."
         }
       },
@@ -31818,7 +31818,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Berlin Mobilithek — subscription id(s)",
+          "title": "Berlin Mobilithek subscription IDs",
           "description": "Subscription id(s) for the Berlin SenMVKU offer 801096621061234688. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. DL-DE-BY-2.0 (attribution required)."
         }
       },
@@ -31892,7 +31892,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Brandenburg Mobilithek — subscription id(s)",
+          "title": "Brandenburg Mobilithek subscription IDs",
           "description": "Subscription id(s) for the Landesbetrieb Straßenwesen Brandenburg offer 636547428851101696. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. DL-DE-BY-2.0 (attribution required)."
         }
       },
@@ -31961,7 +31961,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Bremen Mobilithek — subscription id(s)",
+          "title": "Bremen Mobilithek subscription IDs",
           "description": "Subscription id(s) for the Verkehrsmanagementzentrale Bremen offer 608390979298140160. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. DL-DE-BY-2.0 (attribution required)."
         }
       },
@@ -32035,7 +32035,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Hamburg Mobilithek — subscription id(s)",
+          "title": "Hamburg Mobilithek subscription IDs",
           "description": "Subscription id(s) for the LSBG Hamburg offer 110000000003540000. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. DL-DE-BY-2.0 (attribution required)."
         }
       },
@@ -32189,7 +32189,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Hessen Mobilithek — subscription id(s)",
+          "title": "Hessen Mobilithek subscription IDs",
           "description": "Subscription id(s) for the Hessen Mobil offers (841292914668498944, 862010418143330304). Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV (attribution required)."
         }
       },
@@ -32263,7 +32263,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Mecklenburg-Vorpommern Mobilithek — subscription id(s)",
+          "title": "Mecklenburg-Vorpommern Mobilithek subscription IDs",
           "description": "Subscription id(s) for the LSBV M-V offers (110000000002802000, 818137060259840000). Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV (attribution required)."
         }
       },
@@ -32339,7 +32339,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "NLStBV (Niedersachsen) Mobilithek — subscription id(s)",
+          "title": "NLStBV (Niedersachsen) Mobilithek subscription IDs",
           "description": "Subscription id(s) for the NLStBV offers (110000000002749000, 951153778962972672, 656880550985773056). Comma-separated. Hannover is a separate feed with its own id. Uses the shared MOBILITHEK_CERT/KEY. DL-DE-ZERO-2.0."
         }
       },
@@ -32413,7 +32413,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Hannover Mobilithek — subscription id",
+          "title": "Hannover Mobilithek subscription ID",
           "description": "Subscription id for the Landeshauptstadt Hannover offer (633691473746571264). Uses the shared MOBILITHEK_CERT/KEY. DL-DE-ZERO-2.0."
         }
       },
@@ -32482,7 +32482,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Sachsen Mobilithek — subscription id(s)",
+          "title": "Sachsen Mobilithek subscription IDs",
           "description": "Subscription id(s) for the LASuV Sachsen offer 608439575154401280 (+ Leipzig 952541268382826496). Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. CC-BY-4.0 (attribution required)."
         }
       },
@@ -32556,7 +32556,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Sachsen-Anhalt Mobilithek — subscription id(s)",
+          "title": "Sachsen-Anhalt Mobilithek subscription IDs",
           "description": "Subscription id(s) for the Landesstraßenbaubehörde Sachsen-Anhalt offer 110000000003150000. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. DL-DE-BY-2.0 (attribution required)."
         }
       },
@@ -32625,7 +32625,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Schleswig-Holstein Mobilithek — subscription id(s)",
+          "title": "Schleswig-Holstein Mobilithek subscription IDs",
           "description": "Subscription id(s) for the LBV.SH offers (110000000003237002, 110000000003387000). Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. CC-BY-4.0 (attribution required)."
         }
       },
@@ -32694,7 +32694,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Thüringen Mobilithek — subscription id(s)",
+          "title": "Thüringen Mobilithek subscription IDs",
           "description": "Subscription id(s) for the TLBV offer 110000000003051000. Comma-separated. Uses the shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV (attribution required)."
         }
       },
@@ -32830,11 +32830,11 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Autobahn NL Nord (HH/SH) — Fahrstreifendaten (q/v) Mobilithek subscription id",
+          "title": "Autobahn NL Nord (HH/SH) Fahrstreifendaten (q/v) Mobilithek subscription ID",
           "description": "Numeric subscription id for Mobilithek offer 781571665935880192 (Fahrstreifendaten q und v, NL Nord). Uses the shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
         },
         "sites_subscription_id": {
-          "title": "Autobahn NL Nord (HH/SH) — Verortung (geometry) Mobilithek subscription id",
+          "title": "Autobahn NL Nord (HH/SH) Verortung (geometry) Mobilithek subscription ID",
           "description": "Numeric subscription id for Mobilithek offer 781573761405784064 (Verortung of the NL-Nord Fahrstreifendaten). Supplies the measurement-site geometry the q/v feed joins against. Shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
         }
       },
@@ -32913,11 +32913,11 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Autobahn NRW — Fahrstreifendaten (q/v) Mobilithek subscription id",
+          "title": "Autobahn NRW Fahrstreifendaten (q/v) Mobilithek subscription ID",
           "description": "Numeric subscription id for Mobilithek offer 110000000003476000 (Fahrstreifendaten Q und v, NRW). Shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
         },
         "sites_subscription_id": {
-          "title": "Autobahn NRW — Verortung (geometry) Mobilithek subscription id",
+          "title": "Autobahn NRW Verortung (geometry) Mobilithek subscription ID",
           "description": "Numeric subscription id for Mobilithek offer 110000000003477000 (Verortung der Fahrstreifendaten NRW). Shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
         }
       },
@@ -32996,11 +32996,11 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Autobahn VZD (Hessen) — Fahrstreifendaten (q/v) Mobilithek subscription id",
+          "title": "Autobahn VZD (Hessen) Fahrstreifendaten (q/v) Mobilithek subscription ID",
           "description": "Numeric subscription id for Mobilithek offer 619101149275615232. Shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
         },
         "sites_subscription_id": {
-          "title": "Autobahn VZD (Hessen) — Verortung (geometry) Mobilithek subscription id",
+          "title": "Autobahn VZD (Hessen) Verortung (geometry) Mobilithek subscription ID",
           "description": "Numeric subscription id for Mobilithek offer 110000000003126003. Shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
         }
       },
@@ -33079,11 +33079,11 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Autobahn NL Südwest (BW) — Verkehrsmessquerschnitte (Q,V) Mobilithek subscription id",
-          "description": "Numeric subscription id for Mobilithek offer 110000000003216000. Shared MOBILITHEK_CERT/KEY. License provisionally LicenseRef-GeoNutzV — confirm the offer Einlegeblatt."
+          "title": "Autobahn NL Südwest (BW) Verkehrsmessquerschnitte (Q,V) Mobilithek subscription ID",
+          "description": "Numeric subscription id for Mobilithek offer 110000000003216000. Shared MOBILITHEK_CERT/KEY. The provisional licence is LicenseRef-GeoNutzV. Check the offer's Einlegeblatt."
         },
         "sites_subscription_id": {
-          "title": "Autobahn NL Südwest (BW) — Verortung (geometry) Mobilithek subscription id",
+          "title": "Autobahn NL Südwest (BW) Verortung (geometry) Mobilithek subscription ID",
           "description": "Numeric subscription id for Mobilithek offer 110000000003217000. Shared MOBILITHEK_CERT/KEY."
         }
       },
@@ -33161,7 +33161,7 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Autobahn Bayern — Dynamische Messdaten (q/v) Mobilithek subscription id",
+          "title": "Autobahn Bayern Dynamische Messdaten (q/v) Mobilithek subscription ID",
           "description": "Numeric subscription id for Mobilithek offer 748580849261105152 (Dynamische Messdaten BAB Bayern fahrstreifenfein). Shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
         }
       },
@@ -33241,11 +33241,11 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Autobahn NRW — fahrstreifenfeine Verkehrslage (LoS) Mobilithek subscription id",
+          "title": "Autobahn NRW fahrstreifenfeine Verkehrslage (LoS) Mobilithek subscription ID",
           "description": "Numeric subscription id for Mobilithek offer 110000000003478000. Shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
         },
         "sites_subscription_id": {
-          "title": "Autobahn NRW — fahrstreifenfeine Verkehrslage Verortung Mobilithek subscription id",
+          "title": "Autobahn NRW fahrstreifenfeine Verkehrslage Verortung Mobilithek subscription ID",
           "description": "Numeric subscription id for Mobilithek offer 110000000003479000. Shared MOBILITHEK_CERT/KEY. LicenseRef-GeoNutzV."
         }
       },
@@ -33325,11 +33325,11 @@
       },
       "credentials": {
         "subscription_id": {
-          "title": "Autobahn NL Südwest (BW) — Verkehrslage (LoS) Mobilithek subscription id",
+          "title": "Autobahn NL Südwest (BW) Verkehrslage (LoS) Mobilithek subscription ID",
           "description": "Numeric subscription id for Mobilithek offer 110000000003216001. Shared MOBILITHEK_CERT/KEY. Confirm license via Einlegeblatt."
         },
         "sites_subscription_id": {
-          "title": "Autobahn NL Südwest (BW) — Verkehrslage Verortung Mobilithek subscription id",
+          "title": "Autobahn NL Südwest (BW) Verkehrslage Verortung Mobilithek subscription ID",
           "description": "Numeric subscription id for Mobilithek offer 110000000003218001. Shared MOBILITHEK_CERT/KEY."
         }
       },
@@ -33396,13 +33396,13 @@
           "title": "Vejdirektoratet key (Denmark)",
           "setup": {
             "url": "https://du-portal-ui.dataudveksler.app.vd.dk/data/416/overview",
-            "urlLabel": "Danish data exchanger — dataset 416",
+            "urlLabel": "Danish data exchanger dataset 416",
             "steps": [
-              "Register on the data exchanger (Dataudveksleren) using an eID — choose 'International' for an eID from another European country. Leave the 'Dataowner consent' checkbox unchecked (it's the publisher agreement).",
+              "Register on the data exchanger (Dataudveksleren) using an eID. Choose 'International' for an eID from another European country. Leave the 'Dataowner consent' checkbox unchecked (it's the publisher agreement).",
               "Create a service account at du-portal-ui.dataudveksler.app.vd.dk/profile/service-accounts.",
-              "Associate the service account with dataset 416 (Traffic Events and Road Works snapshot — NOT 415, which is AMQP-only). The dataset page then shows the data-access URL and the credential the service account presents."
+              "Associate the service account with dataset 416 (Traffic Events and Road Works snapshot). Dataset 415 only supports AMQP. The dataset page then shows the data-access URL and the credential the service account presents."
             ],
-            "notes": "CC-BY-4.0; attribution \"Vejdirektoratet.\" Access is via a service account, not a plain API key — confirm from the dataset page whether its credential is a header/query token or an OAuth2 client-credentials pair."
+            "notes": "CC-BY-4.0; attribution \"Vejdirektoratet.\" Use a service account. Confirm from the dataset page whether its credential is a header/query token or an OAuth2 client-credentials pair."
           }
         }
       },
@@ -35501,7 +35501,7 @@
       },
       "credentials": {
         "user": {
-          "title": "NAP Slovenia (promet.si) — username",
+          "title": "NAP Slovenia (promet.si) username",
           "setup": {
             "url": "https://www.nap.si/en/registration",
             "urlLabel": "Register at NAP Slovenia",
@@ -35510,11 +35510,11 @@
               "Request access and tick exactly the two DATEX II v3.3 datasets (under 'Other contents', XML, english): 'Traffic events (DATEX II v3.3)' and 'Roadworks (DATEX II v3.3)'. Leave everything else unticked.",
               "Fill the Purpose/Description (min. 100 chars), set a Time period, agree to the terms, and submit. Ready-to-paste purpose: OpenMapX (https://openmapx.com) is a free, open-source maps and navigation app; we ingest the Traffic events and Roadworks DATEX II v3.3 datasets to display live road conditions and route around closures and roadworks in Slovenia, with CC-BY-SA attribution shown to users."
             ],
-            "notes": "CC-BY-SA (ShareAlike). The B2B host (b2b.ncup.si) is credential-gated; the NAP account is sent as HTTP Basic — confirm the exact scheme when granted."
+            "notes": "CC-BY-SA (ShareAlike). The B2B host (b2b.ncup.si) is credential-gated; the NAP account is sent as HTTP Basic. Confirm the exact scheme when granted."
           }
         },
         "password": {
-          "title": "NAP Slovenia (promet.si) — password"
+          "title": "NAP Slovenia (promet.si) password"
         }
       },
       "auth": {

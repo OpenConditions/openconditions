@@ -1,138 +1,62 @@
-# Crowd reporting: what it is, and what we do NOT promise
+---
+title: How much can you trust a crowd report?
+sidebar_label: Evidence and privacy
+description: Understand when a crowd report can affect routing, what a device signature proves and how long OpenConditions keeps reporter data.
+---
 
-This page is binding and public. Crowd reporting lets pseudonymous contributors
-add road-condition observations that augment the official feeds. It is a useful
-signal, not a source of truth, and the honest limits below are part of the
-feature — not a footnote to it. If you operate or rely on an OpenConditions
-instance, read the "What we do NOT promise" section as a contract: those are
-guarantees we deliberately do not make.
+# How much can you trust a crowd report?
 
-## What crowd reporting IS
+A driver can report a crash before it appears in an official feed. The map may show the report immediately. Before using a crowd situation for routing, check that **`evidence.routingEligible` is true** on the current record. Agreement alone never makes a crowd situation eligible for routing.
 
-- **An augmentation of official feeds, never a replacement.** Crowd reports sit
-  beside the authoritative DATEX II / WZDx / GTFS-RT records the instance already
-  ingests. They surface conditions no official feed covers yet; they do not
-  overrule one.
-- **Pseudonymous, signed claims.** Every report is signed by a device-held
-  P-256 keypair and addressed by the RFC 7638 thumbprint of its public key. There
-  is no account, phone number, or real name. A key is a pseudonym, nothing more.
-- **Decay-first trust.** The primary trust mechanism is expiry, not moderation. A
-  fresh report has a short lifetime and ends on its own unless corroboration or an
-  external resolution extends it. Stale crowd data removes itself. Each
-  situation kind (and type) the crowd may report declares its lifetime, the
-  ceiling confirmations extend it to, its quorums and its match distance in the
-  registry (`crowd` rules, `crowdRulesFor`); the evidence math is in
-  [`packages/core/src/evidence.ts`](../packages/core/src/evidence.ts).
-- **Readings as well as situations.** A contributor can also report a
-  reading of something an instance already knows: a charge point out of order,
-  the price on a station's pole, how full a car park is. The reading sits
-  beside the operators' own readings of the same thing and never replaces a
-  fresh one: the value an instance shows (its fused row) prefers a fresh feed,
-  and shows a crowd reading only while the feed is stale or silent. A reading
-  is accepted only from someone standing within the property's reach of the
-  subject, and only about a subject the instance holds; where the reporter
-  stood is checked and then dropped. Crowd readings stay on the instance that
-  took them: they are not federated.
-- **Corroboration plus an external-resolution ladder.** Independent reports can
-  corroborate one another, and only an external resolution (an official match, a
-  reviewer decision, or an objective measurement) promotes a phenomenon to
-  routing-eligible. Peer agreement alone never routes.
+## What changes a report's status?
 
-## What we do NOT promise (the binding list)
+| Evidence               | What a client can infer                                                                                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `self_reported`        | A key signed a claim. A new report has a short lifetime.                                                                                                        |
+| `corroborated`         | Enough distinct keys agree under the applicable [model rules](model.md). Confirmation can extend the lifetime up to a limit.                                    |
+| `externally_resolved`  | Independent evidence, such as a match from the instance's own feed or a reviewer's confirmation, supports the report. A confirmed situation can affect routing. |
+| `negated` or `expired` | Stop showing the condition as current.                                                                                                                          |
 
-- **We do NOT prevent coordinated false reports.** A group that cooperates to
-  file matching reports can manufacture apparent corroboration. Corroboration is
-  a weak signal by design; it is never treated as proof.
-- **We do NOT prove one-report-one-human.** Nothing here establishes that a key,
-  or a cluster of keys, maps to a distinct real person.
-- **We do NOT offer Sybil-resistant anonymous reputation.** An adversary who can
-  mint keys can mint reputation-bearing identities. Collusion remains an unsolved
-  problem in the literature — the "Ghost Riders" analysis of crowd-traffic
-  spoofing is still the state of the art, with no meaningful advance since 2018.
-- **We do NOT keep two different readings of one moment.** Two contributors
-  reporting the same subject at the same instant with different values cannot
-  both be right; the second is refused, and the first stands until evidence or
-  a feed settles it.
-- **Attestation is a soft advisory signal, never a gate.** Optional device
-  attestation nudges a score at most. Privacy-OS, de-Googled, and F-Droid users
-  fail attestation _by design_, so it can never be load-bearing: a report is
-  never accepted or rejected because attestation passed or failed.
+The registry sets lifetimes, agreement thresholds and matching distances by situation kind and type or observed property. Votes that a condition has gone can shorten its lifetime. Enough distinct negative votes can end a report if they outnumber confirmations. Matching crowd situations can merge. A crowd report never overrides a feed record.
 
-## The trust model, honestly
+For readings, a feature's combined result prefers a fresh feed. A crowd reading can fill a gap when the feed is silent or stale. Place readings stay separate. If two people submit different values for the same subject and series at the same instant, the second submission fails. The first reading stands until superseded, resolved or expired. Crowd readings stay on the receiving instance.
 
-Evidence moves through explicit states:
+## What a signature proves
 
-`self_reported → corroborated → externally_resolved` (or `negated` / `expired`).
+A signature identifies the key that signed the claim. One person can create several keys, and people can coordinate false reports. OpenConditions cannot prove that keys belong to different people or prevent those attacks. Rate limits slow submissions. Blind tokens don't prove anyone's identity.
 
-| Stage                        | Map-visible    | Routes? | Trains reputation? |
-| ---------------------------- | -------------- | ------- | ------------------ |
-| First report                 | Yes, short-TTL | No      | No                 |
-| ≥2 distinct keys corroborate | Yes            | No      | No                 |
-| Externally resolved          | Yes            | Yes     | Yes                |
-| Negated / expired            | Removed        | No      | No                 |
+Reporter reputation changes only on external outcomes, including rejections. An outcome can also affect people who confirmed the report before the decision. The number a reporter or reviewer sees is a one-sided 90% lower credible bound on that key's reliability. It doesn't estimate the probability that a particular claim is true. Neither reputation nor device attestation controls publication.
 
-The rules this table encodes are strict on purpose: the first report is
-map-visible but short-lived and **non-routing**; two or more _distinct_ keys can
-corroborate but corroboration alone still **never routes and never trains
-reputation**; only an external resolution both routes the phenomenon and trains
-the originating (and pre-resolution confirming) reporters' reputation. Reputation
-itself is **advisory** — see below.
+Enrollment uses the key's history on this instance. It ignores client claims about account age. The default service gives no extra credit for sending an attestation or OpenStreetMap token. Only a configured verifier that confirms the signal can add weight. People without device attestation can still contribute.
 
-## Reputation is advisory
-
-Each reporter carries a Beta reliability posterior trained _only_ by external
-resolutions. The `GET /contrib/reporter/me` route exposes a contributor's own
-one-sided lower credible bound. It is framed exactly as what it is: an advisory
-number, **not a probability that any given report is true and not a
-Sybil-resistance guarantee**. It informs display and ranking; it never gates
-publication.
+Implausible travel between reports can flag a situation for [review](contributions.md#review-a-flagged-situation). The service logs such a warning for readings. It doesn't block a report on that basis. Repeated agreement between two keys can also reflect two real witnesses on the same road. The co-reporting analysis is for monitoring only. OpenConditions doesn't build a graph of nearby devices or require continuous tracking to report an incident.
 
 ## Privacy posture
 
-- **Device-keypair pseudonymity.** No phone number, no real name, no account.
-- **Per-record privacy class.** Every crowd record carries the
-  `crowd_pseudonym` privacy class; the reporter's key rests in its provenance
-  and is stripped at every egress (API, emitters, federation, archive).
-- **Retention.** A reporter row holds the public key, the reputation, the entitlement window and when the reporter last enrolled. It holds no OSM account id and no e-mail address. The ingest service's records sweep deletes a reporter once both its last enrollment and the end of its entitlement lie more than 12 months back. The deletion takes its votes, refusals and token quotas with it and removes its key from the evidence it gave, which stays keyless until [the records sweep](storage.md) removes it. Token quotas are deleted once their UTC day has ended, and spent tokens a day after their issuer key's validity has ended. The key also rests in the provenance of what the reporter reported: its latest crowd readings, its crowd situations and their revisions, and the federation journal's entries of those situations (peers never receive it; it is removed when an entry is served). The delete removes the key from the readings, situations and revisions, and from the journal entries of every situation still stored, in the same transaction, through a trigger on `conditions.reporter`, so a delete by hand (`DELETE FROM conditions.reporter WHERE key_id = …`) erases the reporter as the sweep does. A hand delete within about 37 days of a situation purge can leave outbox journal entries holding the key until the daily journal prune; the sweep never hits this case, and peers never receive the key. A hand delete should take the crowd's lock first (`SELECT pg_advisory_xact_lock(hashtext('crowd'))` in the same transaction), as the sweep does, so that a report landing at that moment cannot write the key back; a vote or report the reporter was submitting at that moment fails instead of landing. After the delete, one place still holds the key on purpose: the block list keeps a blocked key for as long as the block stands, so a blocked key that enrolls again stays blocked. Crowd readings keep no history, so the history tables never hold a key.
-- **Probe/speed data is a separate, later, gated layer.** Continuous
-  speed/flow contribution (with distributed aggregation and differential privacy)
-  is out of scope here and is not covered by this page.
-- **Police presence is OFF by default.** The crowd cannot report police
-  presence at all under the production registry: the `authority` kind
-  (`authority.operation`, with the `police_checkpoint` and `police_activity`
-  subtypes) declares no crowd rules, so such a claim fails validation. As
-  defense in depth, an instance whose registry lets the crowd report it still
-  lands a police-presence report only when an operator explicitly sets
-  `OPENCONDITIONS_ALLOW_POLICE_CATEGORY=true`. Other authority activity (customs,
-  enforcement, weighing, …) is not gated. See
-  [`services/contributions-api/src/policy/police.ts`](../services/contributions-api/src/policy/police.ts).
+Reports are **pseudonymous**. You don't need an account, phone number or real name. OpenMapX keeps a non-exportable signing key in the browser's IndexedDB and a temporary reporting grant in local storage. Clearing site data removes access to that identity. It doesn't delete previous submissions.
 
-## Anti-abuse
+The operator can link submissions by key, and authorized reviewers may see the key ID, reasons for flags and reputation. The `crowd_pseudonym` record's reporter key is stripped from ingest reads in both scopes, published formats, archive exports and data sent to peers. Take care with the content itself.
 
-- **Rate limits per key and per area.** A key is capped both overall and per
-  ~1 km cell within a short window. Refused reports count as well as landed
-  ones, so a key cannot retry refused reports faster than it may report.
-- **Kinematic plausibility is a post-hoc flag, not a pre-publish block.** A
-  physically impossible reporter transition flags the new report for review;
-  it does not censor it, because a truthful fast mover must not be silenced.
-- **Post-hoc reviewer revert, no pre-publish moderation queue.** Nothing gates
-  before publication. Reviewers act after the fact — accept, reject, or block.
-- **Operator block lists are local and never auto-federated.** An instance's
-  block decisions stay on that instance; they are never automatically propagated
-  across the federation.
+- A situation includes the reported geometry and any text. Leave names, licence plates and other identifying details out of the report. Version 1 accepts no photos, media attachments or other undeclared fields.
+- A reading includes the reporter's position so the server can check the distance to the subject. It drops the exact reporter point after checking. The record uses the subject's location or a coarse fallback. Evidence can include the roughly 1 km cell used for rate limits.
+- A vote can include a reason and a position. The service stores both when supplied. Omit them if they aren't necessary.
 
-## Media
+The production registry has no crowd rules for the `authority` kind. Setting `OPENCONDITIONS_ALLOW_POLICE_CATEGORY=true` alone can't enable police reports. Even with a custom registry allowing them, `police_checkpoint` and `police_activity` require this explicit setting. That additional check applies only to police presence.
 
-v1 accepts **no media**. There is no upload path, no server-side image storage,
-and no redaction pipeline. A claim is a strict model claim: a field the model
-does not define (a `media` or `photo` key included) is refused at verification.
-Media is deferred pending a separate retention and redaction review.
+### Retention and deletion
 
-## Cross-references
+The reporter row holds the public key, reputation, entitlement window and last enrollment time. It holds no email address or OpenStreetMap account ID. The [ingest sweep](storage.md) deletes the row when **both** the last enrollment and the end of entitlement are more than 12 months old. It also removes token quotas after their UTC day and spent tokens a day after the issuing key expires.
 
-- The commons substrate (identity, evidence, privacy columns) is documented in
-  [`commons-substrate.md`](commons-substrate.md), including the evidence policy
-  and the evidence/reputation functions this page relies on.
-- The evidence-state machine and the reliability posterior math live in
-  [`packages/core/src/evidence.ts`](../packages/core/src/evidence.ts); the crowd
-  lifetimes and quorums are the registry's crowd rules (see `docs/model.md`).
+Deleting a reporter removes their votes, refusals and quotas. A database trigger removes the key from retained evidence, crowd readings, situations, revisions and journal entries for situations still in storage. The reports and keyless evidence have their own retention periods. Crowd readings have no revision history.
+
+For a verified request to delete a reporter sooner, use an authorized database login. In `psql`, set `reporter_id` to the verified key ID. Take the crowd lock in the same transaction so a concurrent submission can't write the key back.
+
+```sql
+BEGIN;
+SELECT pg_advisory_xact_lock(hashtext('crowd'));
+DELETE FROM conditions.reporter WHERE key_id = :'reporter_id';
+```
+
+Check for `DELETE 1` before issuing `COMMIT;`. On an unexpected result, use `ROLLBACK;` and investigate. Record the decision securely outside the database so you can [reapply it after a restore](backup-restore-upgrade.md).
+
+A manual deletion within about 37 days of a situation purge can leave a key in earlier outbox entries until the federation service prunes them. Peers don't receive the key. A local block keeps its key ID as long as the block stands. Check backups and logs separately. If the **content** itself must go, follow [record erasure and peer notification](federation-gdpr.md) too.

@@ -9,7 +9,7 @@
       "format": "datex2",
       "credentials": {
         "user": {
-          "title": "ASFINAG (Austria) — username",
+          "title": "ASFINAG (Austria) username",
           "setup": {
             "url": "https://contentportal.asfinag.at/",
             "urlLabel": "ASFINAG content portal",
@@ -22,7 +22,7 @@
           },
         },
         "password": {
-          "title": "ASFINAG (Austria) — password",
+          "title": "ASFINAG (Austria) password",
         },
       },
       "auth": { "kind": "basic", "user": "user", "password": "password" },

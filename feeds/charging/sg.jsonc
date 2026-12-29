@@ -20,7 +20,7 @@
               "Open datamall.lta.gov.sg and go to 'Request for API Access'.",
               "Register with your name, email, and organisation, and accept the Singapore Open Data Licence.",
               "Confirm your email; the AccountKey is issued to your registered email.",
-              "Copy the AccountKey — it is sent in the 'AccountKey' request header.",
+              "Copy the AccountKey. Ingest sends it in the 'AccountKey' request header.",
             ],
             "cost": "Free",
             "notes": "Covers the EV Charging Points APIs (station location, connector types, real-time availability by postal code). Sent via the 'AccountKey' header, never as a query parameter.",

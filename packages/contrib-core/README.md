@@ -1,99 +1,27 @@
 # @openconditions/contrib-core
 
-The signed, portable crowd report and sub-claim format for OpenConditions:
-detached ES256 signatures over RFC 8785 (JCS) canonical bytes, with reporter
-identities named by RFC 7638 JWK thumbprints. The claims are the model's
-(`@openconditions/model`): a reporter signs a situation it sees or a reading it
-takes, and reacts to any stored record.
-
-The package is pure and isomorphic: platform WebCrypto
-(`globalThis.crypto.subtle`) plus the pinned `canonicalize` JCS reference
-implementation, no I/O, no `node:` imports — the same code runs in browsers
-and Node 24+.
+Sign and verify crowd claims in a browser or Node with WebCrypto. For a smaller signing client, use [contrib-client](../contrib-client). The [working example](../../docs/contributions.md#sign-a-report) signs with that client and verifies with this package and the production registry.
 
 ## Wire contract
 
-- `ReportClaim` — the signable report content, a `SituationClaim`
-  (`v: 1`, `claimClass: "situation"`, `kind`, `type`, `subtype?`, `geometry`,
-  `fuzziness`, `severityLevel?`, `effects?`, `details?`, `text?`, `reportedAt`,
-  `nonce`) or an `ObservationClaim` (`v: 1`, `claimClass: "observation"`, the
-  subject, `property`, `qualifiers?`, `result`, the reporter's position,
-  `reportedAt`, `nonce`). The ES256 signature covers exactly
-  `canonicalize(claim)` (RFC 8785) encoded as UTF-8.
-- `SignedReport` — claim + detached envelope (`alg: "ES256"`, `keyId`,
-  optional `pubJwk`, `signature` as base64url raw 64-byte `r||s`). `pubJwk`
-  is embedded on first submission; servers cache it and verify subsequent
-  envelopes against the cached key (`knownJwk` takes precedence and must
-  match any embedded key).
-- `SubClaimBody` / `SignedSubClaim` — confirm/negate/flag reactions to a
-  stored record (`v: 1`, `subject`, `claimType`, `reason?`, `geometry?`,
-  `reportedAt`, `nonce`), named by its `RecordRef`
-  (`{class, id, componentKey?}`). The signature covers only the body, never
-  the envelope fields; the `keyId` is bound instead by the RFC 7638
-  thumbprint check at verification.
+- `SignedReport` wraps a `claim` with `alg: "ES256"`, `keyId`, optional `pubJwk` and `signature`. Sign just the claim. A situation describes a condition and its geometry. An observation names an existing subject, a property and a result, and includes the reporter's position.
+- `SignedSubClaim` puts the same envelope fields **alongside** the signed fields. Sign just `SubClaimBody`, which carries `v`, `claimType`, `subject`, `reportedAt`, `nonce` and optional `reason` and `geometry`. The [API](../../services/contributions-api/openapi.json) limits which actions each record class accepts.
+- Encode the signed body as UTF-8 after RFC 8785 canonicalization. Use finite numbers, well-formed Unicode and no more than 64 levels of nesting. The canonical body limit is 64 KiB.
+- `keyId` is the base64url RFC 7638 SHA-256 thumbprint of the P-256 public JWK. Verification prefers the caller's `knownJwk` and requires any embedded key to match. The server checks the enrolled key.
+- Encode the raw 64-byte `r || s` signature as base64url. Use low-S form. Verification requires `0 < r < n` and `0 < s ≤ n/2` for the curve order `n`. Re-signing the same body can produce a different signature.
 
 ### Claim version
 
-Every signed body, a report claim and a sub-claim body alike, carries the
-top-level member `v`, the claim format version (`CLAIM_VERSION`, now `1`).
-It is part of the signed bytes, so it cannot be changed without invalidating
-the signature. Signing and verification refuse a body without `v` or with
-any other value; the contributions API answers such a request with `400` and
-`code: "CLAIM_VERSION_UNSUPPORTED"` before it checks the signature. A change
-to what a claim's members mean, or to which members it has, takes a new
-version; clients then sign the new one and servers state which versions they
-verify.
+Both signed bodies require `v: 1` (`CLAIM_VERSION`). A missing or unsupported version returns `400 CLAIM_VERSION_UNSUPPORTED` before signature verification. Change the version when changing the fields or their meaning.
 
-### No instance binding
+`signReport(registry, claim, key)` and `verifyReport(registry, report, knownJwk?)` validate the claim against the supplied registry, including crowd eligibility and kind-specific details. A browser client can sign without the full registry, so a valid signature alone cannot guarantee acceptance. Signing and verifying votes requires no registry.
 
-A claim names no target instance or audience, deliberately. A claim is the
-reporter's statement about the world, and the instance that lands it adds
-its own id to the record it creates (`oc:<class>:<instanceId>:<localId>`,
-the local id derived from the reporter's key and the claim's nonce). A claim
-copied to another instance verifies there too; it lands there as that
-instance's record of the same statement, and replays on any one instance land
-the same record. Each instance admits only reporters it enrolled (a report or
-vote needs that instance's reporting grant for the key), so a copied claim
-reaches an instance only through a reporter enrolled there.
+### Identity and replay
 
-`signReport(registry, claim, key)` and `verifyReport(registry, report,
-knownJwk?)` validate the claim against the registry the caller runs
-(`validateClaim`): a kind the crowd may report, a registered type and subtype,
-the kernel's effects and the kind's details. Sub-claims need no registry. On
-top of the schema, hard rules enforced at signing and verification: I-JSON
-claims only (finite numbers, well-formed Unicode, nesting capped at 64 levels)
-and a 64 KiB cap on canonical bytes.
+A claim names no target instance. Each server requires its own enrollment and reporting grant. A situation's local ID derives from the signing key ID and nonce, and the receiving instance supplies the namespace. For readings the server checks the key and nonce in evidence and stores the result against the subject's series. Never deduplicate by signature.
 
-The package also carries the crowd evidence policy (`EVIDENCE_POLICY_DEFAULTS`,
-`crowdEvidencePolicy(rules)`: presentation scores and the asymmetric
-peer-confirmation constants, with lifetimes and quorums from the registry's
-crowd rules), the evidence ledger projection (`evidenceRowsToLedger`), the
-geometry screen (`checkGeometryPlausibility`) and the kinematic check
-(`isKinematicallyPlausible`).
+`generateReporterKey()` makes a non-extractable private key. The optional `{extractable: true}` changes key creation only. This package provides no backup or recovery flow. See [retention after key loss](../../docs/crowd-reporting-limitations.md#privacy-posture).
 
-## Signature canonicality (low-S)
+## Evidence
 
-ECDSA is malleable: for any valid signature `(r, s)`, the twin `(r, n − s)`
-verifies too, so an observer could mint a second, equally valid signature for
-the same claim. This package therefore enforces the canonical low-S form
-(COSE/BIP-62 style): signing normalizes `s` to `min(s, n − s)`, and
-verification rejects any signature with `s = 0`, `s > n/2`, `r = 0`, or
-`r ≥ n` with a "non-canonical signature" error — third-party variant-minting
-is impossible. ECDSA signing is still randomized: RE-SIGNING the same claim
-with the same key yields a different (equally valid) signature, so record
-identity keys on the claim (the hash of the key and the nonce), never on the
-signature.
-
-## Key loss is by design
-
-`generateReporterKey()` creates the P-256 private key **non-extractable**:
-it can be used to sign but can never be exported, backed up, or synced. A
-reporter identity therefore lives and dies with the device keystore that
-holds it — losing the device (or clearing browser storage) loses the
-identity, and there is deliberately no recovery path. This is the privacy
-posture for pseudonymous crowd reporting: nothing exists that could link or
-restore a reporter identity after the key is gone.
-
-`generateReporterKey({ extractable: true })` is the opt-in seam for a future
-encrypted-backup/export flow; the backup implementation itself is not part of
-this package yet.
+`crowdEvidencePolicy` combines registry lifetimes and thresholds with `EVIDENCE_POLICY_DEFAULTS` for scoring. `evidenceRowsToLedger` prepares stored evidence for [evaluateEvidence](../core/src/evidence.ts). Keep geometry validation (`checkGeometryPlausibility`) separate from the advisory travel check (`isKinematicallyPlausible`). The [reporting limits](../../docs/crowd-reporting-limitations.md) describe what the results mean for clients.

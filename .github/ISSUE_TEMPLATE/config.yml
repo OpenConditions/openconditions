@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: Documentation
-    url: https://github.com/OpenConditions/openconditions/blob/main/README.md
+    url: https://github.com/OpenConditions/openconditions/blob/main/docs/README.md
     about: Find setup instructions, a guide to the feed catalogue and help using OpenConditions with OpenMapX.
   - name: Question or discussion
     url: https://github.com/OpenConditions/openconditions/discussions

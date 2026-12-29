@@ -1,100 +1,37 @@
-# Conservative situation deduplication
+---
+title: Combine duplicate reports for display
+sidebar_label: Duplicate reports
+description: Choose when to use dedupe=1 and understand why nearby reports can remain separate.
+---
 
-`dedupe=1` optionally folds compatible reports from different sources for display.
-It does not establish authoritative event identity or combine traffic effects.
-A report folds when it has the same traffic meaning as another (below), or when
-two publishers describe one measure (see [One measure from two
-publishers](#one-measure-from-two-publishers)). The first report in read order
-survives with its original ID, geometry, effects and validity, except that a
-report covering the other one measure survives in its place. The other reports' source IDs, record IDs, attribution and upstream
-publisher credits are listed in `provenance.mergedSources`. Stored records and
-individual-record reads remain separate.
+# Combine duplicate reports for display
+
+Two authorities can report the same roadworks. Add `dedupe=1` to [a situation request](api.md#get-road-events) to show a single report when the evidence agrees. Omit it or use `dedupe=0` to inspect each source, track withdrawals or compare restrictions.
+
+The result keeps one report's ID, geometry, effects and validity. `provenance.mergedSources` carries the other reports' source IDs, record IDs, attribution and upstream credits. The [stored records](storage.md) and individual lookups stay separate.
 
 ## Conditions for folding
 
-Every pair in a folded group must come from different sources and lie within
-75 metres, or within 250 metres while naming the same road reference. Whitespace
-and case in road reference codes are normalized. Two reports with one source ID
-cannot disappear through an intervening report from another provider. A chain of
-nearby reports cannot bridge two members outside the matching distance.
+Every pair in a group must come from different sources and be within 75 metres, or 250 metres with the same road reference after normalising case and whitespace. An intermediate report cannot connect two distant reports or two from the same source.
 
-Spatial proximity is only a candidate gate. The reports must also agree on
-canonical traffic meaning: kind/type/subtype, certainty, severity, planned state,
-validity and recurring periods/exceptions, affected features, effects, vehicle
-applicability, lanes, action status, numeric limits, phase-specific restrictions,
-other detail fields, and expiry/staleness declarations. Missing versus explicit
-values can prevent folding. This favors retaining extra reports over silently
-losing a restriction; it does not attempt fuzzy equivalence or unit conversion.
+For a match on traffic effects, the reports must agree on classification, severity, certainty, plans, expiry and validity, including recurring periods and exceptions. They need at least one complete typed effect. Vehicle applicability, phases, lanes, actions, limits and affected features must agree. Missing details, unknown compliance or partially understood restrictions can keep reports separate.
 
-Locations must have explicit `fuzziness: exact` and compatible location context,
-including road/carriageway, lanes, reference system, direction and level. Root
-points may differ within the distance gate; altitude still has to agree. Lines,
-areas and explicit effect geometries must agree exactly. A shared centroid or
-endpoints alone is not enough. Positive/negative directions require an anchored
-road reference, an editioned Alert-C reference, or the same OpenLR reference.
-Unknown direction, coarse/missing precision and unresolved reference axes prevent
-folding.
+Locations need `fuzziness: exact` and compatible directions, levels, carriageways and reference systems. Point coordinates can differ within the distance limit if altitude agrees. Lines, areas and effect geometries must match exactly. A positive or negative direction needs an identifiable axis, such as a road reference, an editioned Alert-C reference or the same OpenLR reference.
 
-For the traffic-meaning match, at least one complete typed effect must be
-present, on the situation or in its phases. Any unknown vehicle applicability,
-partial/unsupported effect, normalization issue, unknown compliance or unknown
-validity prevents folding. Already aggregated reports remain separate so their
-nested source credits are preserved.
-
-Object key order, effect collection order, phase collection order and provider
-local effect/phase IDs do not establish different traffic meaning. Effect source
-paths, acquisition timestamps, record identity/revision stamps, headline and
-description translations are also excluded from comparison. Their source records
-remain accessible by ID. Other canonical semantic fields are compared
-conservatively, including fields introduced by future model extensions.
+The first report in read order survives this match. Differences in translations, acquisition times, local effect IDs or the order of effects and phases don't decide it. Already combined reports stay separate to preserve nested credits.
 
 ## One measure from two publishers
 
-A city's roadworks and the state's or the motorway operator's record of the
-same works agree on their dates and lie one on top of the other, but share
-neither the publisher's own type nor, often, the exact validity or wording, so
-their traffic meanings never match. Distance is no signal here: a street
-crossing a motorway lies at 0 m. Two reports of different sources are one
-measure when:
+A city and a motorway operator may describe the same works with different wording or validity. A second comparison looks for matching dates and overlapping extents. A street crossing a motorway can be zero metres away without following any part of it.
 
-- their kinds agree, `roadworks` and `closure` counting as one;
-- they state no effects, or the same kinds of effect (a closure for a closure);
-- both state a start and an end, both within 25 hours of the other's, or one
-  within 25 hours and the other within 31 days when their headlines also agree
-  (half their words in common, in a language both use). The 25 hours are at
-  most half the shorter report: a night closure a day later is the next night's;
-- one lies along the other: at least 80 % of its length (60 % under the second
-  date rule) within 15 m of the other, and, unless one is a point, the smaller
-  covers at least 30 % of the larger. A ramp or a short section inside a long
-  corridor record of the same works is another element of it and stays;
-- a point, which covers nothing, also has an agreeing headline and names no
-  other road than the other report.
+- The kinds must agree, treating roadworks and closure as one group. Compare the kinds of effect where present.
+- Both reports must state a start and end. Normally each date must agree within 25 hours, capped at half the shorter duration. With at least half the headline words in common in a shared language, one date can differ by up to 31 days.
+- At least 80% of one line must lie within 15 metres of the other, or 60% under the wider date rule. The shorter line must cover at least 30% of the longer. A point needs a matching headline and no conflicting road name.
 
-The report covering the other survives, so a section folds into the whole. A
-report carrying restriction evidence (an effect not completely read, or with
-unknown vehicles) is never dropped, and two such reports never fold.
-
-The rules come from 1,442 candidate pairs of 34 live feeds labelled by hand on
-2026-10-28 (Sachsen's SPERRINFOSYS against Dresden, Leipzig, Chemnitz and the
-Autobahn GmbH; the Autobahn GmbH against Berlin, München, Frankfurt and NRW
-cities; MobiData BW against Stuttgart, Freiburg and Karlsruhe). They find 96 of
-the 140 duplicates and 84 of the 192 reports covering part of another, against
-3 of the 1,109 pairs describing different measures at one site: Dresden half
-closures on a segment the state file lists as fully closed.
+The report covering the other survives. The service never drops a report with incompletely understood restrictions or unknown vehicle applicability. Two such reports stay separate.
 
 ## Queries, projections and limits
 
-JSON, GeoJSON, JSON-LD and DATEX situation reads fold within the selected page.
-The complete TraFF selection folds across its internal pages. Page boundaries
-and the original keyset cursor remain unchanged; folding can return fewer records
-than the requested page size. Public rights filtering and reporter redaction run
-before folding.
+JSON, GeoJSON, JSON-LD and DATEX II compare records within a page, after public filtering and reporter redaction. Always follow the original cursor. A short page can have a successor, and another page may repeat a report. [TraFF](traff.md) and [CIFS](cifs.md) compare across their complete selections.
 
-When `simplify` is requested, reports remain unfolded even with `dedupe=1`:
-simplification has already discarded the original geometry needed to establish
-extent compatibility. The requested simplified geometry is still returned.
-
-This is an intentionally conservative display heuristic. It is not a replacement
-for source lifecycle handling, road binding, canonical feature identity or
-restriction evidence. Consumers needing all source reports should omit `dedupe`
-or use `dedupe=0`.
+When you request `simplify`, the service returns simplified geometry and skips the comparison. The original extent is necessary to distinguish a short ramp from works along a corridor.
