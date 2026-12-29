@@ -77,7 +77,9 @@ The build populates `capabilities` from its protocol implementation and registry
 | `subscriptionFilters` | [Filter keys](#query-parameters) accepted on reads and subscriptions             |
 | `convergenceBound`    | Journal lag warning threshold in seconds                                         |
 
-Fetch the actor at startup and hourly. After verifying the pin, choose the highest common version in `protocolVersion` and `protocolVersions`. Compare dot-separated segments numerically when both are numbers. Require a common wire format and the same `kernel` major version. Exchange only schemas both actors advertise at the same major.
+Fetch the actor at startup and hourly. After verifying the pin, check each actor's `protocolVersion` and any versions listed in `protocolVersions`. Choose the highest version both advertise. Match version strings exactly and compare numeric segments as numbers. Require a common wire format and the same `kernel` major version. Exchange only schemas both actors advertise at the same major.
+
+Keep the wire formats and delivery modes both peers support. Without a common delivery mode, negotiation can succeed but the peers can't set up a subscription. Use the larger `convergenceBound` for the pair. Each operator sets the local lag warning threshold.
 
 If negotiation fails, the reference receiver doesn't store the new capabilities. Without previously verified schema versions it suspends pulls and returns `503` for pushes. Request only delivery modes in the freshly verified actor. The receiver chooses rate limits and client certificate requirements locally.
 
@@ -496,22 +498,44 @@ Blocked peers receive `403` with `{"error":"peer is blocked","reason":"blocked"}
 
 ## 10. Versioning
 
-The reference build advertises only `0.3` and refuses conflicting configuration. Other peers can advertise multiple versions. Use the negotiated version for [record comparisons](#the-publishers-record-state), available from 0.3.
+The reference build advertises only `0.3` and refuses conflicting configuration. For example, if a future peer advertises both `0.4` and `0.3`, the peers [negotiate](#capabilities) `0.3`. If it advertises only `0.4`, negotiation fails. Use the negotiated version for [record comparisons](#the-publishers-record-state), available from 0.3.
 
-Negotiate record schemas separately as `<key>@<major>.<minor>`. Exchange records only for matching majors. Different `kernel` majors prevent all exchange. For a newer minor drop unknown record fields. Otherwise validate the complete record. Ignore unknown page and entry fields.
+Keep additions compatible with older peers where possible. Receivers ignore unknown page and entry fields, so you can add optional metadata there. An unknown query parameter returns `400`, so send a new filter only when the publisher lists it in `subscriptionFilters`.
+
+Breaking changes require a new protocol version. Examples include making an optional field mandatory, removing a required field or changing its meaning. [Discuss the change](https://github.com/OpenConditions/openconditions/blob/main/CONTRIBUTING.md#interoperability-and-independent-projects) before implementation. Announce migration steps and any planned end of support before release. Give operators and independent implementers time to upgrade. Support both versions during the transition where practical.
+
+Version record schemas separately as `<key>@<major>.<minor>`. Use a new minor for compatible additions and a new major for incompatible changes. A `kernel` major mismatch prevents all exchange. If only one record kind differs in major version, skip that kind. If the sender uses a newer minor, drop unknown fields and validate the rest of the record. Otherwise validate the whole record. Never discard an unknown effect kind or `affects` selector to make a record pass.
 
 ## 11. Test vectors
 
-The [vector tests](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/protocol-vectors.test.ts) check these files against the reference implementation. The signing fixture uses the public RFC 9421 Appendix B.1.4 test key. Never deploy that key.
+Use these JSON files to check a peer in any language. Start with [cursors.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/cursors.json). Decode `1000.14` to transaction ID `1000` and sequence `14`. Reject `01.2` because the transaction ID has a leading zero.
 
-| Vector                                                                                                                                          | What to check                                                             |
-| ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| [actor.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/actor.json)                   | Actor config, pin and discovery under a path prefix                       |
-| [signing.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/signing.json)               | Exact signature bases and headers for a fixed outbox request and response |
-| [content-digest.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/content-digest.json) | Digest values for the supplied bytes                                      |
-| [multibase.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/multibase.json)           | Encoded Ed25519 public key                                                |
-| [cursors.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/cursors.json)               | Valid forms, malformed cursors and ordering                               |
-| [page.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/page.json)                     | Epoch, change, retraction, erasure and liveness                           |
-| [state.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/state.json)                   | Scanned IDs, `through` and `next`                                         |
-| [records.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/records.json)               | Live, ended and unknown IDs                                               |
-| [entries.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/entries.json)               | Accepted and rejected entries and reasons                                 |
+The [reference tests](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/protocol-vectors.test.ts) use these files. Check the reason for each refusal. The wording can differ. Never deploy the public test key from RFC 9421 Appendix B.1.4.
+
+| File                                                                                                                                            | What to check                                                                                                                                                                                                        |
+| ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [actor.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/actor.json)                   | Build `actor` from `config`, the key in `signing.json` and `kernel@1.0`. Accept it with the supplied `pin`. Reject it if `pin.instanceId` is `publisher.example`.                                                    |
+| [negotiation.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/negotiation.json)       | For `local` and `peer`, match `expected` or the refusal `reason`. Sort schema majors. List shared formats and modes once in local order. Versions above `0.3` and the alternative format are hypothetical.           |
+| [signing.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/signing.json)               | Reproduce both `signatureBase` values and signed `headers` using `key` and the exact UTF-8 bytes of `response.body`. Verify at `created + 1`. Reject the response with a different request URL or at `expires + 31`. |
+| [content-digest.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/content-digest.json) | Match `contentDigest` against the UTF-8 bytes of each `body`. An extra space must invalidate the digest.                                                                                                             |
+| [multibase.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/multibase.json)           | Convert `publicKeyRawHex` to `publicKeyMultibase` and back.                                                                                                                                                          |
+| [cursors.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/cursors.json)               | Decode each `valid` string in `wire` to `txid` and `seq`, then encode it again. Reject `invalid` strings. Sort by transaction ID and sequence numerically to reproduce `ascending`.                                  |
+| [page.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/page.json)                     | Read every entry in `page.orderedItems`. Accept changes from `publisherInstanceId` and refuse the same records from another instance.                                                                                |
+| [state.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/state.json)                   | Accept `page` for `request`. Check that `through` names the last ID scanned, even when the filter excluded it. Reject this page for each request in `refused`.                                                       |
+| [records.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/records.json)               | Check that `page` accounts for each requested ID once as live, ended or unknown. Reject that page for each request in `refused` because an ID is extra or missing.                                                   |
+| [entries.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/entries.json)               | Read each `wire` value. Match `entry` for accepted inputs and `result.reason` for refusals.                                                                                                                          |
+
+### Download the full set
+
+To save the examples, specification and licence notices from the same commit, run these commands with Git in an empty directory. You don't need Node.js or a running peer.
+
+```bash
+git clone --depth 1 --filter=blob:none --no-checkout \
+  https://github.com/OpenConditions/openconditions.git oc-vectors
+git -C oc-vectors archive --format=zip --output=../openconditions-vectors.zip HEAD \
+  docs/federation-protocol.md LICENSING.md packages/federation/LICENSE \
+  packages/federation/src/__tests__/vectors
+git -C oc-vectors rev-parse HEAD
+```
+
+Open `packages/federation/src/__tests__/vectors/` in `openconditions-vectors.zip`. Record the printed commit ID with your results. Keep the [licence and third-party notices](https://github.com/OpenConditions/openconditions/blob/main/LICENSING.md#reusing-the-federation-protocol) with any copies.
