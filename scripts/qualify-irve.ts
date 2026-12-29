@@ -3,27 +3,24 @@ import { parseArgs } from "node:util";
 import { guardedFetch } from "@openconditions/ingest-framework";
 import { type IrveReport, qualifyIrve } from "../services/ingest/src/ops/qualify-irve.js";
 
-/** Checks the French charging feed's files, and an instance that serves them: docs/irve-qualification.md. */
+/** Checks the French charging feed's files before a change of them: docs/irve-qualification.md. */
 const USAGE =
-  "usage: qualify-irve.ts --full-files [--baseline <report.json>] [--instance <url>] [--out <report.json>]";
+  "usage: qualify-irve.ts --full-files [--baseline <report.json>] [--out <report.json>]";
 
 const { values } = parseArgs({
   options: {
     "full-files": { type: "boolean", default: false },
     baseline: { type: "string" },
-    instance: { type: "string" },
     out: { type: "string" },
   },
 });
 // Some 165 MB from public servers: never by accident.
 if (!values["full-files"]) throw Error(USAGE);
-const report = await qualifyIrve({
-  fetch: guardedFetch(),
-  ...(values.baseline === undefined
-    ? {}
-    : { baseline: JSON.parse(readFileSync(values.baseline, "utf8")) as IrveReport }),
-  ...(values.instance === undefined ? {} : { instance: values.instance }),
-});
+const baseline =
+  values.baseline === undefined
+    ? undefined
+    : (JSON.parse(readFileSync(values.baseline, "utf8")) as IrveReport);
+const report = await qualifyIrve(guardedFetch(), baseline);
 const text = `${JSON.stringify(report, null, 2)}\n`;
 if (values.out !== undefined) writeFileSync(values.out, text);
 process.stdout.write(text);

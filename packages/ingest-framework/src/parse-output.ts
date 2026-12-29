@@ -74,24 +74,6 @@ export interface NswRfsOrdering {
 }
 
 /** What one poll of a feed parsed into, per record class. */
-/**
- * What one aggregator contributed to a feed that relays several, over the
- * records of one payload. Counts only, so an operator can see one of them fall
- * silent or disagree behind a feed that still answers.
- */
-export interface AggregatorReport {
-  records: number;
-  /** Of `records`, those of a subject the feed's own base does not hold. */
-  unplaced: number;
-  /** Subjects it states otherwise than another aggregator does, published as unknown. */
-  contradicted: number;
-  /** The newest time it gives a record, a UTC instant; absent when none reads. */
-  newestAt?: string;
-}
-
-/** Aggregator reports by the name the source gives each. */
-export type AggregatorReports = Readonly<Record<string, AggregatorReport>>;
-
 export interface ParseOutput {
   /** False when the provider's current-snapshot contract is not qualified; the worker must retain last-good publication. */
   snapshotQualified?: boolean;
@@ -134,8 +116,6 @@ export interface ParseOutput {
   rejected?: number;
   /** A format that reads status alone: where its status records' readings belong. */
   statusIndex?: StatusIndex;
-  /** A source that relays several aggregators and names each record's: what each contributed. */
-  aggregators?: AggregatorReports;
   /** The publisher cut its answer at a result cap: records past it are missing. */
   truncated?: boolean;
   /** SMN rolling bulletin: explicit decisions, never absence authority. */
@@ -163,8 +143,6 @@ export interface StatusOutput {
   rejected: number;
   /** Of `rejected`, those the index does not place, where the format tells the two apart. */
   unplaced?: number;
-  /** As `ParseOutput.aggregators`. */
-  aggregators?: AggregatorReports;
 }
 
 /** An empty parse output, to fill per class. */

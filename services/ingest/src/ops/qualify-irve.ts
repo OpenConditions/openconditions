@@ -1,12 +1,16 @@
+import { readDelimited } from "@openconditions/charging";
 import {
-  type AggregatorReports,
+  type CatalogFeed,
   createFetchState,
   drainSkipped,
   type FetchFn,
   fetchEndpoint,
+  type ParseContext,
   type ParseOutput,
+  type RecordDraft,
   type SkipCounts,
 } from "@openconditions/ingest-framework";
+import { z } from "zod";
 import { formatOf, loadIngestCatalog } from "../domains.js";
 
 const IRVE_FEED = "fr-irve-charging";
@@ -15,15 +19,6 @@ const HEALTH_URL =
   "https://proxy.transport.data.gouv.fr/resource/consolidation-nationale-irve-dynamique?status=1";
 /** A count this much below the baseline's is a loss to explain before going on. */
 const MAX_LOSS = 0.1;
-/** Boxes of an instance's answer to read, dense and overseas alike: `[west, south, east, north]`. */
-const SAMPLE_BOXES: readonly (readonly [number, number, number, number])[] = [
-  [4.83, 45.74, 4.87, 45.77],
-  [2.33, 48.85, 2.36, 48.87],
-  [55.44, -20.9, 55.47, -20.87],
-];
-/** Pages of one box to read at most; the boxes hold far fewer sites. */
-const MAX_PAGES = 20;
-const PAGE = 400;
 
 type Rec = Record<string, unknown>;
 
@@ -31,38 +26,28 @@ const rec = (value: unknown): Rec =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Rec) : {};
 const list = (value: unknown): Rec[] => (Array.isArray(value) ? value.map(rec) : []);
 
-/** The statuses OpenMapX's charging provider reads; it ignores any other. */
-const STATUSES = new Set([
-  "available",
-  "charging",
-  "occupied",
-  "reserved",
-  "blocked",
-  "out_of_order",
-  "inoperative",
-  "planned",
-  "removed",
-  "unknown",
-]);
-
-export interface Reading {
-  featureId: string;
-  componentKey: string;
-  property: string;
-  value: unknown;
-}
+const subjectKey = (o: RecordDraft): string => {
+  const { featureId, componentKey } = rec(o["subject"]);
+  return `${String(featureId)} ${String(componentKey)}`;
+};
+const pointStatuses = (observations: readonly RecordDraft[]) =>
+  observations
+    .filter((o) => o["property"] === "charging.evse_status")
+    .map((o) => ({
+      key: subjectKey(o),
+      value: String(rec(o["result"])["value"]),
+      at: String(rec(o["phenomenonTime"])["instant"]),
+    }));
 
 /**
  * What a consumer of charging sites relies on, OpenMapX's provider first,
  * broken by these records: one site per id and per EVSE id, a position, each
  * connector under a charge point of its site, each reading on a component of
- * its site with a status it knows, and each tariff a connector names among the
- * site's offers. One line per kind of breach, with its count and an example.
+ * its site, and each tariff a connector names among the site's offers. One
+ * line per kind of breach, with its count and an example.
  */
 export function breaches(
-  sites: readonly Rec[],
-  readings: readonly Reading[],
-  offers: readonly { id: unknown; featureId: unknown }[],
+  output: Pick<ParseOutput, "features" | "observations" | "offers">,
 ): string[] {
   const found = new Map<string, { count: number; example: string }>();
   const breach = (what: string, example: string) => {
@@ -70,259 +55,244 @@ export function breaches(
     if (held === undefined) found.set(what, { count: 1, example });
     else held.count++;
   };
-  const components = new Map<string, Map<string, unknown>>();
+  /** The kind of each component, by its site's id and its key. */
+  const components = new Map<string, unknown>();
+  const sites = new Set<string>();
   const evseSite = new Map<string, string>();
-  const offerIds = new Set(offers.map((o) => JSON.stringify([o.featureId, o.id])));
-  for (const site of sites) {
+  const offers = new Set(output.offers.map((o) => `${rec(o["subject"])["id"]} ${o["id"]}`));
+  for (const site of output.features) {
     const id = String(site["id"]);
-    if (components.has(id)) breach("two sites of one id", id);
+    if (sites.has(id)) breach("two sites of one id", id);
+    sites.add(id);
     const point = rec(rec(site["location"])["geometry"])["coordinates"];
-    const [lon, lat] = Array.isArray(point) ? (point as unknown[]) : [];
-    if (
-      typeof lon !== "number" ||
-      typeof lat !== "number" ||
-      Math.abs(lon) > 180 ||
-      Math.abs(lat) > 90 ||
-      lon === lat
-    ) {
+    const [lon, lat] = (Array.isArray(point) ? point : []).map(Number);
+    // A longitude equal to the latitude is one of them written twice.
+    if (!(Math.abs(lon ?? 181) <= 180 && Math.abs(lat ?? 91) <= 90) || lon === lat) {
       breach("a site without a usable position", id);
     }
-    const keys = new Map<string, unknown>();
-    components.set(id, keys);
     const parts = list(site["components"]);
     if (!parts.some((c) => c["kind"] === "evse")) breach("a site without a charge point", id);
     for (const c of parts) {
-      const key = String(c["key"]);
-      if (keys.has(key)) breach("two components of one key", `${id} ${key}`);
-      keys.set(key, c["kind"]);
+      const at = `${id} ${c["key"]}`;
+      if (components.has(at)) breach("two components of one key", at);
+      components.set(at, c["kind"]);
       const evseId = rec(c["details"])["evseId"];
-      if (c["kind"] !== "evse" || typeof evseId !== "string") continue;
+      if (typeof evseId !== "string") continue;
       const other = evseSite.get(evseId);
-      if (other !== undefined)
-        breach("an EVSE id on two charge points", `${evseId} ${other} ${id}`);
+      if (other !== undefined) breach("an EVSE id on two charge points", `${evseId} ${other}`);
       evseSite.set(evseId, id);
     }
     for (const c of parts) {
       if (c["kind"] !== "connector") continue;
-      if (keys.get(String(c["parentKey"])) !== "evse") {
-        breach("a connector without its charge point", `${id} ${String(c["key"])}`);
+      if (components.get(`${id} ${c["parentKey"]}`) !== "evse") {
+        breach("a connector without its charge point", `${id} ${c["key"]}`);
       }
-      const refs = rec(c["details"])["tariffRefs"];
-      for (const ref of Array.isArray(refs) ? refs : []) {
-        if (!offerIds.has(JSON.stringify([id, ref]))) {
-          breach("a connector naming a tariff its site does not offer", `${id} ${String(ref)}`);
+      for (const ref of (rec(c["details"])["tariffRefs"] ?? []) as string[]) {
+        if (!offers.has(`${id} ${ref}`)) {
+          breach("a connector naming a tariff its site does not offer", `${id} ${ref}`);
         }
       }
     }
   }
   const seen = new Set<string>();
-  for (const r of readings) {
-    const at = `${r.featureId} ${r.componentKey}`;
-    const kind = r.property === "charging.evse_status" ? "evse" : "connector";
-    if (components.get(r.featureId)?.get(r.componentKey) !== kind) {
-      breach("a status without its component", at);
-    }
-    if (!STATUSES.has(String(r.value))) breach("a status OpenMapX does not know", String(r.value));
-    const series = `${r.property} ${at}`;
-    if (seen.has(series)) breach("two statuses of one component", at);
-    seen.add(series);
+  for (const o of output.observations) {
+    const at = subjectKey(o);
+    const kind = o["property"] === "charging.evse_status" ? "evse" : "connector";
+    if (components.get(at) !== kind) breach("a status without its component", at);
+    if (seen.has(`${kind} ${at}`)) breach("two statuses of one component", at);
+    seen.add(`${kind} ${at}`);
   }
   return [...found].map(([what, { count, example }]) => `${what}: ${count}, e.g. ${example}`);
 }
 
 /** The counts of one qualification, compared with a later one's. */
-export interface IrveCounts {
+interface IrveCounts {
   sites: number;
   evses: number;
   /** Charge points with a live status, unknown included. */
   statuses: number;
-  /** Of `statuses`, by value. */
-  byStatus: Record<string, number>;
   offers: number;
-}
-
-function countsOf(output: ParseOutput): IrveCounts {
-  const byStatus: Record<string, number> = {};
-  let statuses = 0;
-  for (const o of output.observations) {
-    if (o["property"] !== "charging.evse_status") continue;
-    const value = String(rec(o["result"])["value"]);
-    byStatus[value] = (byStatus[value] ?? 0) + 1;
-    statuses++;
-  }
-  return {
-    sites: output.features.length,
-    evses: output.features.reduce(
-      (sum, f) => sum + list(f["components"]).filter((c) => c["kind"] === "evse").length,
-      0,
-    ),
-    statuses,
-    byStatus,
-    offers: output.offers.length,
-  };
 }
 
 /** The counts that fell by more than a tenth since the baseline. */
 export function losses(counts: IrveCounts, baseline: IrveCounts): string[] {
   return (["sites", "evses", "statuses", "offers"] as const).flatMap((name) => {
     const [now, before] = [counts[name], baseline[name]];
+    if (!Number.isFinite(before)) throw Error(`the baseline does not count its ${name}`);
     return now < before * (1 - MAX_LOSS) ? [`${name} fell from ${before} to ${now}`] : [];
   });
 }
 
-export interface AggregatorHealth {
-  slug: string;
-  ok: boolean;
-  lastUpdatedAt?: string;
-  rows?: number;
-}
+const HEALTH = z.object({
+  feeds: z
+    .array(
+      z.object({
+        slug: z.string().min(1),
+        status: z.string(),
+        row_count: z.int().nonnegative(),
+        last_updated_at: z.string().nullish(),
+      }),
+    )
+    .min(1),
+});
 
 /** The aggregators of the proxy's `?status=1` answer; throws on another shape. */
-export function healthOf(body: unknown): AggregatorHealth[] {
-  const feeds = rec(body)["feeds"];
-  if (!Array.isArray(feeds) || feeds.length === 0) throw Error("aggregator health: no feeds");
-  return feeds.map(rec).map((f) => ({
-    slug: String(f["slug"]),
-    ok: f["status"] === "OK",
-    ...(typeof f["last_updated_at"] === "string" ? { lastUpdatedAt: f["last_updated_at"] } : {}),
-    ...(typeof f["row_count"] === "number" ? { rows: f["row_count"] } : {}),
-  }));
-}
+export const healthOf = (body: unknown) => HEALTH.parse(body).feeds;
 
-/** What is wrong with the aggregators: one reported down, or healthy and absent from the file. */
+/** What is wrong with the aggregators: one not reported `OK`, or `OK` with rows and absent from the file. */
 export function healthProblems(
-  health: readonly AggregatorHealth[],
-  reports: AggregatorReports,
+  health: ReturnType<typeof healthOf>,
+  aggregators: Readonly<Record<string, unknown>>,
 ): string[] {
-  return health.flatMap(({ slug, ok, lastUpdatedAt, rows }) => {
-    if (!ok) return [`aggregator ${slug} is down since ${lastUpdatedAt ?? "an unknown time"}`];
-    const read = Object.hasOwn(reports, slug) ? (reports[slug]?.records ?? 0) : 0;
-    return read === 0 && rows !== 0 ? [`aggregator ${slug} has no row in the file`] : [];
+  return health.flatMap(({ slug, status, row_count, last_updated_at }) => {
+    if (status !== "OK") {
+      return [
+        `the publisher reports aggregator ${slug} as ${status}, last read ${last_updated_at ?? "at no stated time"}`,
+      ];
+    }
+    return row_count > 0 && !Object.hasOwn(aggregators, slug)
+      ? [`aggregator ${slug} has no row in the file`]
+      : [];
   });
 }
 
-/** Reads an instance's public answer as OpenMapX's charging provider asks for it, and checks it. */
-export async function checkInstance(
-  instance: string,
-  fetchFn: FetchFn,
-  boxes: readonly (readonly [number, number, number, number])[] = SAMPLE_BOXES,
-): Promise<{ sites: number; problems: string[] }> {
-  const base = instance.replace(/\/+$/, "");
-  const get = async (path: string): Promise<Rec> => {
-    const res = await fetchFn(`${base}${path}`);
-    if (!res.ok) throw Error(`${path.split("?")[0]} answered ${res.status}`);
-    return rec(await res.json());
-  };
-  const records = new Map<string, Rec>();
-  const readings: Reading[] = [];
-  const offers: { id: unknown; featureId: unknown }[] = [];
-  const problems: string[] = [];
-  for (const box of boxes) {
-    let found = 0;
-    let cursor: string | undefined;
-    for (let page = 0; page < MAX_PAGES; page++) {
-      const query = new URLSearchParams({
-        kind: "charging_site",
-        bbox: box.join(","),
-        source: IRVE_FEED,
-        expand: "components,latest,offers",
-        limit: String(PAGE),
-        ...(cursor === undefined ? {} : { cursor }),
-      });
-      const answer = await get(`/features?${query}`);
-      for (const site of list(answer["records"])) {
-        const id = String(site["id"]);
-        if (records.has(id)) continue;
-        records.set(id, site);
-        found++;
-        for (const r of list(rec(answer["latest"])[id])) {
-          const property = String(r["property"]);
-          // A fused reading restates a source's own.
-          if (r["source"] !== IRVE_FEED || !property.startsWith("charging.")) continue;
-          readings.push({
-            featureId: id,
-            componentKey: String(r["componentKey"]),
-            property,
-            value: rec(r["result"])["value"],
-          });
-        }
-        for (const o of list(rec(answer["offers"])[id]))
-          offers.push({ id: o["id"], featureId: id });
-      }
-      cursor = typeof answer["next"] === "string" ? answer["next"] : undefined;
-      if (cursor === undefined) break;
-    }
-    if (found === 0) problems.push(`no site of ${IRVE_FEED} in ${box.join(",")}`);
+/** What one aggregator's rows of the dynamic file say, read without the others'. */
+interface AggregatorCounts {
+  rows: number;
+  /** Of `rows`, those of a charge point the static base does not hold. */
+  unplaced: number;
+  /** Its newest status of a charge point the base holds; absent without a live one. */
+  newestAt?: string;
+}
+
+/** The rows of the dynamic file as a file per aggregator; a row that names none is `unnamed`'s. */
+function filesByAggregator(bodies: readonly Buffer[]): Map<string, string[]> {
+  const files = new Map<string, string[]>();
+  for (const body of bodies) {
+    const [header = ""] = new TextDecoder().decode(body.subarray(0, 4096)).split(/\r?\n/, 1);
+    const columns = header.split(",");
+    readDelimited(body, { delimiter: ",", columns }, (row) => {
+      const name = row["origin"] || "unnamed";
+      const lines = files.get(name) ?? [header];
+      files.set(name, lines);
+      lines.push(columns.map((c) => `"${(row[c] ?? "").replaceAll('"', '""')}"`).join(","));
+    });
   }
-  if (records.size > 0 && readings.length === 0) problems.push("no site has a live status");
-  return {
-    sites: records.size,
-    problems: [...problems, ...breaches([...records.values()], readings, offers)],
-  };
+  return files;
+}
+
+/**
+ * What each aggregator states, read alone by the service's own parser, and
+ * the charge points it publishes as unknown because two of them differ: those
+ * whose newest status is known, yet not the one published.
+ */
+function aggregatorsOf(
+  feed: CatalogFeed,
+  bodies: readonly Buffer[],
+  ctx: ParseContext,
+  output: ParseOutput,
+): { aggregators: Record<string, AggregatorCounts>; contradicted: number } {
+  const { parseStatus } = formatOf(feed);
+  const { statusIndex } = output;
+  if (parseStatus === undefined || statusIndex === undefined) throw Error("no status index");
+  const unknown = new Map(
+    pointStatuses(output.observations).flatMap(({ key, value, at }) =>
+      value === "unknown" ? [[key, at] as const] : [],
+    ),
+  );
+  const contradicted = new Set<string>();
+  const aggregators: [string, AggregatorCounts][] = [];
+  for (const [name, lines] of filesByAggregator(bodies)) {
+    const file = Buffer.from(lines.join("\n"));
+    const alone = parseStatus(feed, { status: [file] }, ctx, statusIndex);
+    let newest = Number.NEGATIVE_INFINITY;
+    for (const { key, value, at } of pointStatuses(alone.observations)) {
+      newest = Math.max(newest, Date.parse(at));
+      if (value !== "unknown" && unknown.get(key) === at) contradicted.add(key);
+    }
+    aggregators.push([
+      name,
+      {
+        rows: lines.length - 1,
+        unplaced: alone.rejected,
+        ...(Number.isFinite(newest) ? { newestAt: new Date(newest).toISOString() } : {}),
+      },
+    ]);
+  }
+  return { aggregators: Object.fromEntries(aggregators), contradicted: contradicted.size };
 }
 
 export interface IrveReport {
   at: string;
   counts: IrveCounts;
+  /** Of `counts.statuses`, by value. */
+  byStatus: Record<string, number>;
+  /** Of `byStatus.unknown`, the charge points two aggregators state differently. */
+  contradicted: number;
+  /** Rows of the dynamic file whose charge point the static base does not hold. */
+  rejected: number;
+  /** Records and values left unread, by reason. */
   skipped: SkipCounts;
-  aggregators: AggregatorReports;
-  health: AggregatorHealth[];
+  aggregators: Record<string, AggregatorCounts>;
+  health: ReturnType<typeof healthOf>;
   problems: string[];
-}
-
-export interface QualifyOptions {
-  fetch: FetchFn;
-  /** An earlier report to compare the counts with. */
-  baseline?: Pick<IrveReport, "counts">;
-  /** The base URL of an instance whose public answer to check too. */
-  instance?: string;
 }
 
 /**
  * Downloads the French feed's files and its aggregators' health, parses the
- * files as the service does and checks the result. Publishes nothing.
+ * files as the service does, checks the result and compares its counts with
+ * an earlier report's. Publishes nothing.
  */
-export async function qualifyIrve(options: QualifyOptions): Promise<IrveReport> {
+export async function qualifyIrve(
+  fetchFn: FetchFn,
+  baseline?: Pick<IrveReport, "counts">,
+): Promise<IrveReport> {
   const catalog = await loadIngestCatalog({});
   const feed = [...catalog.feeds, ...catalog.disabled].find((f) => f.id === IRVE_FEED);
   if (feed === undefined) throw Error(`${IRVE_FEED} is not in the catalogue`);
+  const answer = await fetchFn(HEALTH_URL);
+  if (!answer.ok) throw Error(`aggregator health answered ${answer.status}`);
+  const health = healthOf(await answer.json());
   const state = createFetchState();
   const payloads: Record<string, readonly Buffer[]> = {};
   for (const role of Object.keys(feed.endpoints)) {
-    const answer = await fetchEndpoint(feed, role, options.fetch, { state, env: {} });
-    if (answer.status !== "fetched") throw Error(`${role} was not downloaded: ${answer.status}`);
-    payloads[role] = answer.buffers;
+    const file = await fetchEndpoint(feed, role, fetchFn, { state, env: {} });
+    if (file.status !== "fetched") throw Error(`${role} was not downloaded: ${file.status}`);
+    payloads[role] = file.buffers;
   }
-  const answer = await options.fetch(HEALTH_URL);
-  if (!answer.ok) throw Error(`aggregator health answered ${answer.status}`);
-  const health = healthOf(await answer.json());
   const at = new Date().toISOString();
+  const ctx = { fetchedAt: at, cadenceSec: feed.cadenceSec, reference: {} };
   drainSkipped(feed.id);
-  const output = formatOf(feed).parse(feed, payloads, {
-    fetchedAt: at,
-    cadenceSec: feed.cadenceSec,
-    reference: {},
-  });
+  const output = formatOf(feed).parse(feed, payloads, ctx);
   const skipped = drainSkipped(feed.id);
-  const counts = countsOf(output);
-  const aggregators = output.aggregators ?? {};
-  const readings = output.observations.map((o) => ({
-    featureId: String(rec(o["subject"])["featureId"]),
-    componentKey: String(rec(o["subject"])["componentKey"]),
-    property: String(o["property"]),
-    value: rec(o["result"])["value"],
-  }));
-  const offers = output.offers.map((o) => ({ id: o["id"], featureId: rec(o["subject"])["id"] }));
-  const problems = [
-    ...(counts.sites === 0 ? ["no site"] : []),
-    ...(counts.statuses === 0 ? ["no live status"] : []),
-    ...breaches(output.features, readings, offers),
-    ...healthProblems(health, aggregators),
-    ...(options.baseline === undefined ? [] : losses(counts, options.baseline.counts)),
-  ];
-  if (options.instance !== undefined) {
-    const served = await checkInstance(options.instance, options.fetch);
-    problems.push(...served.problems.map((p) => `instance: ${p}`));
-  }
-  return { at, counts, skipped, aggregators, health, problems };
+  const { aggregators, contradicted } = aggregatorsOf(feed, payloads["status"] ?? [], ctx, output);
+  // The aggregators' rows were read twice, and are counted once.
+  drainSkipped(feed.id);
+  const byStatus: Record<string, number> = {};
+  const statuses = pointStatuses(output.observations);
+  for (const { value } of statuses) byStatus[value] = (byStatus[value] ?? 0) + 1;
+  const counts: IrveCounts = {
+    sites: output.features.length,
+    evses: output.features.flatMap((f) => list(f["components"])).filter((c) => c["kind"] === "evse")
+      .length,
+    statuses: statuses.length,
+    offers: output.offers.length,
+  };
+  return {
+    at,
+    counts,
+    byStatus,
+    contradicted,
+    rejected: Object.values(aggregators).reduce((sum, a) => sum + a.unplaced, 0),
+    skipped,
+    aggregators,
+    health,
+    problems: [
+      ...(counts.sites === 0 ? ["no site"] : []),
+      ...(counts.statuses === 0 ? ["no live status"] : []),
+      ...breaches(output),
+      ...healthProblems(health, aggregators),
+      ...(baseline === undefined ? [] : losses(counts, baseline.counts)),
+    ],
+  };
 }

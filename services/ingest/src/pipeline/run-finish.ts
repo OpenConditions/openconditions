@@ -553,7 +553,6 @@ async function finishFeaturePoll(
     deleted: counts.deleted,
     rejected: counts.rejected,
     ...skipsOf(skipped),
-    ...(parse.aggregators ? { aggregators: parse.aggregators } : {}),
   };
 }
 
@@ -612,7 +611,6 @@ export async function finishStatusPoll(
     deleted: 0,
     rejected: counts.rejected,
     ...skipsOf(skipped),
-    ...(output.aggregators ? { aggregators: output.aggregators } : {}),
   };
 }
 

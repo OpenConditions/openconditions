@@ -21,92 +21,109 @@ const plug = (evseKey: string, tariffRefs?: string[]) => ({
   kind: "connector",
   details: { ...(tariffRefs ? { tariffRefs } : {}) },
 });
-const status = (featureId: string, componentKey: string, value = "available") => ({
-  featureId,
-  componentKey,
+const status = (featureId: string, componentKey: string) => ({
+  subject: { kind: "feature", featureId, componentKey },
   property: componentKey.includes("/") ? "charging.connector_status" : "charging.evse_status",
-  value,
+});
+const offer = (id: string, featureId: string) => ({
+  id,
+  subject: { kind: "feature", id: featureId },
 });
 const kinds = (found: string[]) => found.map((line) => line.split(":")[0]);
 
 describe("what a consumer of charging sites relies on", () => {
   const sound = site("a", [evse("E1"), plug("E1", ["t"])]);
-  const offers = [{ id: "t", featureId: "a" }];
+  const offers = [offer("t", "a")];
+  const found = (features: object[], observations: object[] = [], stated: object[] = offers) =>
+    breaches({ features, observations, offers: stated } as Parameters<typeof breaches>[0]);
 
   it("holds for sound records", () => {
-    expect(breaches([sound], [status("a", "E1"), status("a", "E1/2")], offers)).toEqual([]);
+    expect(found([sound], [status("a", "E1"), status("a", "E1/2")])).toEqual([]);
   });
 
   it("names each kind of breach once, with its count and an example", () => {
-    expect(breaches([sound, sound], [], offers)).toContain("two sites of one id: 1, e.g. a");
-    expect(kinds(breaches([sound, site("b", [evse("E1")])], [], offers))).toEqual([
+    expect(found([sound, sound])).toContain("two sites of one id: 1, e.g. a");
+    expect(kinds(found([sound, site("b", [evse("E1")])]))).toEqual([
       "an EVSE id on two charge points",
     ]);
-    for (const at of [undefined, [200, 48], [47.99, 47.99]]) {
-      expect(kinds(breaches([site("b", [evse("E2")], at ?? null)], [], []))).toEqual([
+    for (const at of [null, [200, 48], [47.99, 47.99], ["x", "y"]]) {
+      expect(kinds(found([site("b", [evse("E2")], at)]))).toEqual([
         "a site without a usable position",
       ]);
     }
-    expect(kinds(breaches([site("b", [])], [], []))).toEqual(["a site without a charge point"]);
-    expect(kinds(breaches([site("b", [evse("E2"), plug("E3")])], [], []))).toEqual([
+    expect(kinds(found([site("b", [])]))).toEqual(["a site without a charge point"]);
+    expect(kinds(found([site("b", [evse("E2"), plug("E3")])]))).toEqual([
       "a connector without its charge point",
     ]);
-    expect(kinds(breaches([sound], [], [{ id: "t", featureId: "b" }]))).toEqual([
+    expect(kinds(found([sound], [], [offer("t", "b")]))).toEqual([
       "a connector naming a tariff its site does not offer",
     ]);
-    expect(breaches([sound], [status("a", "E9"), status("z", "E1")], offers)).toEqual([
+    expect(found([sound], [status("a", "E9"), status("z", "E1")])).toEqual([
       "a status without its component: 2, e.g. a E9",
     ]);
-    expect(kinds(breaches([sound], [status("a", "E1", "libre")], offers))).toEqual([
-      "a status OpenMapX does not know",
-    ]);
-    expect(kinds(breaches([sound], [status("a", "E1"), status("a", "E1")], offers))).toEqual([
+    expect(kinds(found([sound], [status("a", "E1"), status("a", "E1")]))).toEqual([
       "two statuses of one component",
     ]);
   });
 });
 
 describe("counts against a baseline", () => {
-  const before = { sites: 100, evses: 200, statuses: 50, offers: 10, byStatus: {} };
+  const before = { sites: 100, evses: 200, statuses: 50, offers: 10 };
 
   it("reports a loss of more than a tenth only", () => {
     expect(losses({ ...before, sites: 90, evses: 400 }, before)).toEqual([]);
     expect(losses({ ...before, sites: 89 }, before)).toEqual(["sites fell from 100 to 89"]);
   });
+
+  it("refuses a baseline without a count", () => {
+    const { sites: _sites, ...rest } = before;
+    expect(() => losses(before, rest as typeof before)).toThrow("does not count its sites");
+  });
 });
 
 describe("aggregator health", () => {
-  const feed = (slug: string, status: string, row_count = 5) => ({
+  const feed = (slug: string, state: string, row_count = 5) => ({
     slug,
-    status,
+    status: state,
     row_count,
     last_updated_at: "2026-12-28T20:06:53Z",
   });
-  const report = { records: 5, unplaced: 0, contradicted: 0 };
 
-  it("reports one that is down, or healthy with rows the file does not hold", () => {
+  it("reports one that is not OK, or OK with rows the file does not hold", () => {
     const health = healthOf({
       feeds: [feed("gireve", "KO"), feed("qualicharge", "OK"), feed("ze-watt", "OK")],
     });
-    expect(healthProblems(health, { qualicharge: report })).toEqual([
-      "aggregator gireve is down since 2026-12-28T20:06:53Z",
+    expect(healthProblems(health, { qualicharge: {} })).toEqual([
+      "the publisher reports aggregator gireve as KO, last read 2026-12-28T20:06:53Z",
       "aggregator ze-watt has no row in the file",
     ]);
     expect(healthProblems(healthOf({ feeds: [feed("empty", "OK", 0)] }), {})).toEqual([]);
   });
 
-  it("refuses an answer that lists none", () => {
-    for (const body of [{}, { feeds: [] }, "OK"]) expect(() => healthOf(body)).toThrow("no feeds");
+  it("refuses an answer that lists none, or one without its name or row count", () => {
+    const { slug: _slug, ...unnamed } = feed("gireve", "OK");
+    const { row_count: _rows, ...uncounted } = feed("gireve", "OK");
+    for (const body of [{}, { feeds: [] }, "OK", { feeds: [unnamed] }, { feeds: [uncounted] }]) {
+      expect(() => healthOf(body)).toThrow();
+    }
   });
 });
 
 describe("a qualification", () => {
-  const now = new Date().toISOString();
+  const now = Date.now();
+  const ago = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
   const dynamic = [
     "id_pdc_itinerance,etat_pdc,occupation_pdc,horodatage,origin",
-    `FRBFCEVDIUF1,en_service,libre,${now},qualicharge`,
-    `FRBFCEVDIUF1,en_service,occupe,${now},gireve`,
-    `ATHTBE1012063,en_service,libre,${now},gireve`,
+    `FRBFCEVDIUF1,en_service,libre,${ago(0)},qualicharge`,
+    `FRBFCEVDIUF1,en_service,occupe,${ago(1)},gireve`,
+    // Too old to contradict, and an unknown status nobody contradicts.
+    `FRBFCEVDIUF2,en_service,libre,${ago(0)},qualicharge`,
+    `FRBFCEVDIUF2,en_service,occupe,${ago(5)},gireve`,
+    `ATHTBE1012062,inconnu,inconnu,${ago(0)},gireve`,
+    // One aggregator that states two things at once is not two that differ.
+    `ATHTBE1012063,en_service,libre,${ago(0)},gireve`,
+    `ATHTBE1012063,en_service,occupe,${ago(0)},gireve`,
+    `UNLISTED,en_service,libre,${ago(0)},gireve`,
     "",
   ].join("\n");
   const answers =
@@ -121,25 +138,28 @@ describe("a qualification", () => {
   const ok = (slug: string) => ({ slug, status: "OK", row_count: 1 });
 
   it("reads the publisher's files as the service does and reports counts alone", async () => {
-    const report = await qualifyIrve({
-      fetch: answers({ feeds: [ok("qualicharge"), ok("gireve")] }),
-    });
+    const report = await qualifyIrve(answers({ feeds: [ok("qualicharge"), ok("gireve")] }));
     expect(report.problems).toEqual([]);
-    expect(report.counts).toMatchObject({ statuses: 2, byStatus: { unknown: 1, available: 1 } });
-    expect(report.aggregators).toMatchObject({
-      qualicharge: { records: 1, contradicted: 1 },
-      gireve: { records: 2, contradicted: 1 },
+    expect(report).toMatchObject({
+      counts: { statuses: 4 },
+      byStatus: { unknown: 3, available: 1 },
+      contradicted: 1,
+      rejected: 1,
+      skipped: {},
+      aggregators: {
+        qualicharge: { rows: 2, unplaced: 0, newestAt: ago(0) },
+        gireve: { rows: 6, unplaced: 1, newestAt: ago(0) },
+      },
     });
     expect(JSON.stringify(report)).not.toContain("FRBFCEVDIUF1");
   });
 
   it("fails on an aggregator that is down and on a loss since the baseline", async () => {
-    const report = await qualifyIrve({
-      fetch: answers({ feeds: [{ ...ok("gireve"), status: "KO" }] }),
-      baseline: { counts: { sites: 100, evses: 1, statuses: 1, offers: 0, byStatus: {} } },
+    const report = await qualifyIrve(answers({ feeds: [{ ...ok("gireve"), status: "KO" }] }), {
+      counts: { sites: 100, evses: 1, statuses: 1, offers: 0 },
     });
     expect(report.problems).toEqual([
-      "aggregator gireve is down since an unknown time",
+      "the publisher reports aggregator gireve as KO, last read at no stated time",
       expect.stringMatching(/^sites fell from 100 to \d$/),
     ]);
   });

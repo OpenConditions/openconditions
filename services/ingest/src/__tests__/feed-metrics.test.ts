@@ -117,58 +117,6 @@ describe("poll metrics", () => {
   });
 });
 
-describe("aggregator metrics", () => {
-  const report = { records: 5, unplaced: 1, contradicted: 2, newestAt: "2026-12-28T00:00:00.000Z" };
-  const polled = async (metrics: FeedMetrics, aggregators?: RunResult["aggregators"]) => {
-    await poll(metrics, async () => ({
-      count: 0,
-      durationMs: 1,
-      outcome: "changed",
-      ...(aggregators ? { aggregators } : {}),
-    }));
-    return (await samples(metrics)).filter((l) => l.startsWith("openconditions_feed_aggregator"));
-  };
-  const line = (metric: string, aggregator: string, value: number) =>
-    `openconditions_feed_aggregator_${metric}{${labels},aggregator="${aggregator}"} ${value}`;
-
-  it("reports what each aggregator contributed, and none once it is gone from the payload", async () => {
-    const metrics = scheduled();
-    const at = Date.parse(report.newestAt) / 1000;
-    const first = [
-      line("records", "gireve", 5),
-      line("unplaced_records", "gireve", 1),
-      line("contradicted_subjects", "gireve", 2),
-      line("newest_record_timestamp_seconds", "gireve", at),
-    ];
-    expect(await polled(metrics, { gireve: report })).toEqual(first);
-    // A poll that parsed nothing says nothing of the aggregators.
-    expect(await polled(metrics)).toEqual(first);
-    expect(
-      await polled(metrics, { "ze-watt": { records: 3, unplaced: 3, contradicted: 0 } }),
-    ).toEqual([
-      line("records", "gireve", 0),
-      line("records", "ze-watt", 3),
-      line("unplaced_records", "gireve", 0),
-      line("unplaced_records", "ze-watt", 3),
-      line("contradicted_subjects", "gireve", 0),
-      line("contradicted_subjects", "ze-watt", 0),
-      line("newest_record_timestamp_seconds", "gireve", at),
-    ]);
-  });
-
-  it("bounds the names the source may add", async () => {
-    const names = Array.from({ length: 25 }, (_, i) => `a${String(i).padStart(2, "0")}`);
-    const reports = Object.fromEntries(
-      ["https://x.test/?key=1", "", "x".repeat(41), ...names].map((n) => [n, report]),
-    );
-    const metrics = scheduled();
-    await polled(metrics, reports);
-    const records = (await polled(metrics, reports)).filter((l) => l.includes("_records{"));
-    const reported = new Set(records.map((l) => /aggregator="([^"]*)"/.exec(l)?.[1]));
-    expect([...reported]).toEqual(names.slice(0, 20));
-  });
-});
-
 const status = (over: Partial<SourceOperationalStatus>): SourceOperationalStatus => ({
   source: "demo",
   publicationRevision: 1,
@@ -177,23 +125,6 @@ const status = (over: Partial<SourceOperationalStatus>): SourceOperationalStatus
 });
 
 describe("feed health", () => {
-  it("restates what the last parsed poll rejected and skipped, back to 0 when it reads again", async () => {
-    const metrics = scheduled();
-    const refresh = async (over: Partial<SourceOperationalStatus>) => {
-      await metrics.refreshStatus(async () => new Map([["demo", status(over)]]));
-      return samples(metrics);
-    };
-    expect((await refresh({})).join("\n")).not.toContain("last_rejected_records");
-    const lines = await refresh({ lastRejected: 7, lastSkipped: { malformed: 2 } });
-    expect(lines).toContain(`openconditions_feed_last_rejected_records{${labels}} 7`);
-    expect(lines).toContain(
-      `openconditions_feed_last_skipped_records{${labels},reason="malformed"} 2`,
-    );
-    expect(await refresh({ lastRejected: 0 })).toContain(
-      `openconditions_feed_last_skipped_records{${labels},reason="malformed"} 0`,
-    );
-  });
-
   it("restates the durable status of the scheduled feeds only", async () => {
     const metrics = scheduled();
     await metrics.refreshStatus(

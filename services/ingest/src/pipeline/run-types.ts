@@ -1,6 +1,5 @@
 import { coreLog, type RawTier } from "@openconditions/core/server";
 import type {
-  AggregatorReports,
   CatalogFeed,
   Env,
   FetchState,
@@ -53,8 +52,6 @@ export interface RunResult {
    * losing its records is visible rather than looking like a healthy, quiet feed.
    */
   skipped?: SkipCounts;
-  /** What each aggregator a feed relays contributed to this cycle's payload, where it names them. */
-  aggregators?: AggregatorReports;
   /**
    * Set when the run swallowed a genuine failure (site-table cold failure,
    * streaming-flow error, or fetch error) rather than throwing. Absent for a

@@ -5,6 +5,7 @@ export * from "./formats/bnetza.js";
 export * from "./formats/chargy.js";
 export * from "./formats/cynap.js";
 export * from "./formats/datex2.js";
+export { readDelimited } from "./formats/delimited.js";
 export * from "./formats/digitraffic.js";
 export * from "./formats/eipa.js";
 export * from "./formats/evroam.js";
