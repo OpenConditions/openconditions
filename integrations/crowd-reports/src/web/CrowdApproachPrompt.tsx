@@ -14,7 +14,7 @@ import {
   useNavigationProgress,
   useTranslations,
 } from "@openmapx/web-sdk";
-import { useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { selectCrowdApproach } from "./approach.js";
 import { useVote } from "./useCrowdReports.js";
 
@@ -33,7 +33,7 @@ export function CrowdApproachPrompt() {
   const alongMeters = progress?.alongMeters ?? 0;
   const speedMps = progress?.speedMps ?? 0;
   const { incidents } = useNavIncidents();
-  const vote = useVote();
+  const { mutate, isPending } = useVote();
   // Track every dismissed/voted id in a Set so a report that becomes "nearest"
   // again after another is passed stays suppressed (not just the last one).
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
@@ -43,15 +43,54 @@ export function CrowdApproachPrompt() {
     [incidents, alongMeters, speedMps, dismissed],
   );
 
+  const respond = useCallback(
+    (id: string, action: PromptAction) => {
+      if (action !== "dismiss") mutate({ subject: { class: "situation", id }, action });
+      setDismissed((prev) => new Set(prev).add(id));
+    },
+    [mutate],
+  );
+
   if (!navigating || !nearest) return null;
 
-  const dismiss = (id: string) => setDismissed((prev) => new Set(prev).add(id));
+  return (
+    <ApproachCard
+      reportId={nearest.id}
+      headline={localizedTextFor(nearest.headline, locale) || t("approachStillThere")}
+      prompt={t("approachPrompt")}
+      confirmLabel={t("confirm")}
+      negateLabel={t("negate")}
+      dismissLabel={t("dismiss")}
+      isPending={isPending}
+      onAction={respond}
+    />
+  );
+}
 
-  const castVote = (action: "confirm" | "negate") => {
-    vote.mutate({ subject: { class: "situation", id: nearest.id }, action });
-    dismiss(nearest.id);
-  };
+type PromptAction = "confirm" | "negate" | "dismiss";
 
+interface ApproachCardProps {
+  reportId: string;
+  headline: string;
+  prompt: string;
+  confirmLabel: string;
+  negateLabel: string;
+  dismissLabel: string;
+  isPending: boolean;
+  onAction: (id: string, action: PromptAction) => void;
+}
+
+// Progress and refreshed incident objects can change without changing the displayed report.
+const ApproachCard = memo(function ApproachCard({
+  reportId,
+  headline,
+  prompt,
+  confirmLabel,
+  negateLabel,
+  dismissLabel,
+  isPending,
+  onAction,
+}: ApproachCardProps) {
   return (
     <Paper
       elevation={4}
@@ -70,32 +109,36 @@ export function CrowdApproachPrompt() {
       <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography variant="body2" noWrap>
-            {localizedTextFor(nearest.headline, locale) || t("approachStillThere")}
+            {headline}
           </Typography>
           <Typography variant="caption" sx={{ color: "text.secondary" }}>
-            {t("approachPrompt")}
+            {prompt}
           </Typography>
         </Box>
         <IconButton
           size="small"
-          onClick={() => castVote("confirm")}
-          aria-label={t("confirm")}
-          disabled={vote.isPending}
+          onClick={() => onAction(reportId, "confirm")}
+          aria-label={confirmLabel}
+          disabled={isPending}
         >
           <ThumbUpOffAltIcon fontSize="small" color="success" />
         </IconButton>
         <IconButton
           size="small"
-          onClick={() => castVote("negate")}
-          aria-label={t("negate")}
-          disabled={vote.isPending}
+          onClick={() => onAction(reportId, "negate")}
+          aria-label={negateLabel}
+          disabled={isPending}
         >
           <ThumbDownOffAltIcon fontSize="small" color="error" />
         </IconButton>
-        <IconButton size="small" onClick={() => dismiss(nearest.id)} aria-label={t("dismiss")}>
+        <IconButton
+          size="small"
+          onClick={() => onAction(reportId, "dismiss")}
+          aria-label={dismissLabel}
+        >
           <CloseIcon fontSize="small" />
         </IconButton>
       </Stack>
     </Paper>
   );
-}
+});
