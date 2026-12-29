@@ -39,7 +39,7 @@ public class CheckTraff {
                     if (names[i].equals("finland") && (!message.id.endsWith(":whole")
                             || message.location.from == null || message.location.to == null
                             || message.events[1].type != TraffEvent.Type.RESTRICTION_SPEED_LIMIT
-                            || message.events[1].speed != 50))
+                            || message.events[1].speed != 50 || message.events[1].length != null))
                         throw new AssertionError("Finnish speed limit changed");
                 }
                 if (names[i].equals("line") && feed.getMessages().get(0).location.from == null)
@@ -48,6 +48,20 @@ public class CheckTraff {
                     throw new AssertionError("point lost");
                 System.out.println(names[i] + ": " + counts[i] + " messages accepted");
             }
+        }
+        try (FileInputStream input = new FileInputStream(Path.of(args[0], "finland-lengths.xml").toFile())) {
+            var messages = TraffFeed.read(input).getMessages();
+            if (messages.size() != 2 || messages.stream().noneMatch(m -> m.id.endsWith(":whole")))
+                throw new AssertionError("unexpected length-aware feed");
+            TraffMessage work = messages.stream().filter(m -> m.id.endsWith(":short")).findFirst().orElseThrow();
+            if (work.location.from == null || work.location.to == null
+                    || work.events.length != 5
+                    || work.events[1].type != TraffEvent.Type.RESTRICTION_NARROW_LANES
+                    || work.events[2].type != TraffEvent.Type.RESTRICTION_SINGLE_ALTERNATE_LINE_TRAFFIC
+                    || work.events[3].type != TraffEvent.Type.CONSTRUCTION_TEMP_TRAFFIC_LIGHT
+                    || work.events[4].type != TraffEvent.Type.RESTRICTION_SPEED_LIMIT
+                    || work.events[4].speed != 50 || work.events[4].length != 100)
+                throw new AssertionError("partial speed or companion controls changed");
         }
         try (FileInputStream input = new FileInputStream(Path.of(args[0], "timing.xml").toFile())) {
             TraffFeed feed = TraffFeed.read(input);

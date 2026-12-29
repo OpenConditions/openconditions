@@ -15,6 +15,8 @@ across this complete selection, subject to the conservative
 Clients previously following TraFF Link headers must remove their page controls.
 The JSON, GeoJSON, JSON-LD and DATEX II endpoints retain their paged contracts.
 
+Only clients that honour a shorter event length should request [`includePartialSpeedLimits=1`](#partial-speed-limits). Leave it off for CoMaps.
+
 ## Completeness, bounds and rights
 
 The service reads internal 5,000-record pages inside one read-only
@@ -50,8 +52,7 @@ until a resolver can establish valid travel-ordered reference points. Raw prose
 is not exported as a compass code. The same rule applies to an effect's explicit
 direction; a situation with such an unsupported effect is withheld rather than
 widening its restriction. Read canonical `/situations` records for that richer
-information. Vehicle-specific and incomplete restrictions remain withheld, as
-does a measure for every vehicle but some (an exception TraFF cannot state).
+information. Vehicle-specific restrictions and exceptions always block export. The default feed also withholds incomplete restrictions.
 
 Effects with their own geometry get separate messages. A `LineString` or `MultiLineString` becomes a `from`/`to` pair when it describes one continuous, open path. Each part must start where the previous part ends. The exporter withholds a message if the path has a gap, returns to an earlier vertex or contains a part with no length. Other exact shapes still use their first coordinate.
 
@@ -68,9 +69,25 @@ feed malformed.
 
 ## Finnish roadworks
 
-Digitraffic can describe one speed limit in several fields. For a single bidirectional work phase, OpenConditions checks the location and time window against the announcement, checks the speed in km/h and verifies that any stated length covers the line. A matching summary, a length in metres and the presence of slow maintenance vehicles do not add vehicle restrictions.
+One work phase can repeat a speed in its restrictions and in the announcement summary. OpenConditions checks that the phase and announcement agree on the road, both directions, the time window and any repeated values. A phase can supply an extra OpenLR reference when both road addresses match. The [Digitraffic schema](https://tie.digitraffic.fi/swagger/openapi.json) says `restrictionsLiftable` allows exceptions for abnormal transports. The ordinary speed limit still applies.
 
-A shorter length gives no starting offset. For example, an 800 m limit on a 1.6 km work zone cannot be assigned to either end. Such a limit, a liftable restriction, a separate restriction window or an unknown qualification keeps the message out of TraFF. Vehicle dimensions still go through the separate vehicle restriction checks.
+A narrowed lane, a closed lane, temporary lights and alternating traffic have distinct TraFF events. They can accompany a speed limit. Unknown qualifications, conflicting references and separate restriction windows still block the message. Vehicle dimensions retain their own applicability checks.
+
+The importer uses [GeoJSON](https://tie.digitraffic.fi/api/traffic-message/v2/roadworks) for the road line, phase references and restriction lengths. In a paired sample from 29 December 2026, [DATEX II 3.7](https://tie.digitraffic.fi/api/traffic-message/v2/roadworks/datex2-3.7.xml) agreed on speeds and time windows but lacked structured speed restriction lengths. Some records with unknown direction had two opposite Alert-C references in XML. The importer leaves the direction unknown.
+
+## Partial speed limits
+
+An 800 m restriction on a 1.6 km work zone can lie anywhere between the endpoints. The canonical `speed_limit` effect carries `partialLength: { value: 800, unit: "m" }` and `normalization: "partial"`. Shared routing cannot use it as a cap. The default TraFF feed withholds the situation.
+
+A reader that handles [TraFF 0.8 section 2.9](https://gitlab.com/traffxml/traff/-/raw/master/TraFF%20Specification.pdf) can request `GET /traff.xml?includePartialSpeedLimits=1`. For example, a 50 km/h limit over those 800 m keeps the work zone endpoints and adds this event.
+
+```xml
+<event class="RESTRICTION" type="RESTRICTION_SPEED_LIMIT" speed="50" length="800"/>
+```
+
+The option accepts only mandatory limits for all traffic on an exact bidirectional line. The length must be a whole number of metres from 1 to 65,535 and shorter than the distance between the exported endpoints. A reader could otherwise discard the start and extend the restriction beyond the work zone. Other incomplete restrictions still block export.
+
+Keep `includePartialSpeedLimits` unset or set it to `0` for CoMaps. The pinned reader parses `length`, but [the traffic impact calculation](https://codeberg.org/comaps/comaps/src/commit/86d1614f408456c5120a448dc26455dbeadbc8c7/libs/traffxml/traff_model.cpp#L127-L192) drops it before [the decoder applies the speed to matched segments](https://codeberg.org/comaps/comaps/src/commit/86d1614f408456c5120a448dc26455dbeadbc8c7/libs/traffxml/traff_decoder.cpp#L204-L246).
 
 ## Repeated restrictions
 
@@ -122,8 +139,7 @@ A delay without an exportable duration is told by its description where it has
 one: `DELAY_UNCERTAIN_DURATION`, `DELAY_LONG_DELAY` or `DELAY_VERY_LONG_DELAY`.
 A duration keeps `DELAY_DELAY`, and a description beside it is reported as
 `field_not_exported`, as is a delay band, for which TraFF has no event or
-quantifier. A lane restriction whose lanes are restricted without any known
-closed is `RESTRICTION_RESTRICTIONS`, not `RESTRICTION_LANE_CLOSED`.
+quantifier. Lane controls without a more specific mapping use `RESTRICTION_RESTRICTIONS`. Only a stated closure produces `RESTRICTION_LANE_CLOSED`.
 
 Distinct duration/queue pairs remain separate events within their message;
 they are neither summed nor combined across effects. Exact duplicate pairs are
@@ -153,7 +169,7 @@ A forecast message carries `forecast="true"`.
 
 ## Independent reader checks
 
-The CI `interop` job runs the same XML through Java `libtraff` and the [CoMaps C++ reader](https://codeberg.org/comaps/comaps/src/commit/86d1614f408456c5120a448dc26455dbeadbc8c7/libs/traffxml/traff_model_xml.cpp). Both checks verify the speed and endpoints of a synthetic Finnish roadwork, the absence of a shorter limit and a vehicle-specific restriction, and the precision of a `LOW_RES` line.
+The CI `interop` job runs the same XML through Java `libtraff` and the [CoMaps C++ reader](https://codeberg.org/comaps/comaps/src/commit/86d1614f408456c5120a448dc26455dbeadbc8c7/libs/traffxml/traff_model_xml.cpp). Both checks verify the speed and endpoints of a synthetic Finnish roadwork, the 100 m length that appears only on request, the exclusion of a vehicle-specific restriction and the precision of a `LOW_RES` line.
 
 CoMaps requires an expiration time, at least two of `from`, `to` and `at`, and an event type it recognizes. It can read a speed limit while skipping the accompanying construction event. Java accepts a single point. CoMaps skips it. The exporter never invents a second point or an expiration time for this reader.
 

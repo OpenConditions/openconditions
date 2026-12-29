@@ -38,6 +38,22 @@ int main(int argc, char ** argv) {
   assert(from.m_lat == 60 && from.m_lon == 24);
   assert(to.m_lat == 60 && to.m_lon == 24.009);
 
+  assert(!limit.m_length);
+  // This checks the XML reader only. The routing decoder ignores m_length.
+  auto const lengths = read(dir + "finland-lengths.xml");
+  assert(lengths.size() == 2);
+  auto const wholeFirst = lengths.front().m_id == message.m_id;
+  assert((wholeFirst ? lengths.front() : lengths.back()).m_id == message.m_id);
+  auto const & partial = wholeFirst ? lengths.back() : lengths.front();
+  assert(partial.m_id == "oc:situation:fi-digitraffic-events:short");
+  assert(partial.m_events.size() == 1);
+  auto const & event = partial.m_events.front();
+  assert(event.m_type == EventType::RestrictionSpeedLimit && event.m_speed == 50);
+  assert(event.m_length == 100);
+  auto const & zone = partial.m_location.value();
+  assert(zone.m_from.value().m_coordinates.m_lon == 24);
+  assert(zone.m_to.value().m_coordinates.m_lon == 24.009);
+
   auto const table = read(dir + "table.xml");
   assert(table.size() == 1);
   assert(table.front().m_location.value().m_fuzziness == Fuzziness::LowRes);
@@ -47,5 +63,5 @@ int main(int argc, char ** argv) {
   assert(read(dir + "point.xml", false).empty());
   assert(read(dir + "open-ended.xml", false).empty());
   assert(read(dir + "construction.xml", false).empty());
-  std::cout << "CoMaps accepted the Finnish speed and LOW_RES closure, skipped the isolated point.\n";
+  std::cout << "CoMaps read the default speed, optional length and LOW_RES closure, skipped the isolated point.\n";
 }

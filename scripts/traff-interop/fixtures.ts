@@ -54,13 +54,20 @@ const source = {
   licenseUrl: "https://www.digitraffic.fi/en/road-traffic/#license",
 };
 const timeAndDuration = { startTime: record.validity.start, endTime: record.validity.end };
-const locationDetails = { roadAddressLocation: { direction: "both" } };
+const locationDetails = {
+  roadAddressLocation: {
+    direction: "both",
+    primaryPoint: { roadAddress: { road: 9, roadSection: 2, distance: 0 } },
+    secondaryPoint: { roadAddress: { road: 9, roadSection: 2, distance: 500 } },
+  },
+};
 function work(situationId: string, length: number, extra: unknown[] = []) {
   const phase = {
     id: situationId,
     timeAndDuration,
     locationDetails,
-    restrictionsLiftable: false,
+    restrictionsLiftable: true,
+    locationOpenLr: { binary: "cGhhc2U=" },
     restrictions: [
       { type: "speed limit", restriction: { quantity: 50, unit: "km/h" } },
       { type: "speed limit length", restriction: { quantity: length, unit: "m" } },
@@ -98,7 +105,11 @@ const finnish = parseDigitraffic(
     type: "FeatureCollection",
     features: [
       work("whole", 600),
-      work("short", 100),
+      work("short", 100, [
+        { type: "narrow lanes" },
+        { type: "single alternate line traffic" },
+        { type: "traffic lights" },
+      ]),
       work("width", 600, [
         { type: "vehicle width limit", restriction: { quantity: 3, unit: "m" } },
       ]),
@@ -117,6 +128,11 @@ const finland = situationDrafts(finnish, { source, fetchedAt: record.freshness.f
     if (!result.ok) throw new Error(JSON.stringify(result.issues));
     return result.value;
   },
+);
+
+await writeFile(
+  join(output, "finland-lengths.xml"),
+  situationsToTraff(registry, finland, at, undefined, { includePartialSpeedLimits: true }),
 );
 
 const feeds = {
