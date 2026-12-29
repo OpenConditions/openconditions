@@ -2,7 +2,9 @@
 #include <pugixml.hpp>
 
 #include <cassert>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 
 #ifdef NDEBUG
 #error "CoMaps compatibility checks require assertions"
@@ -19,9 +21,40 @@ TraffFeed read(std::string const & file, bool expected = true) {
   return feed;
 }
 
+void checkSubscription(std::string const & dir) {
+  auto response = [&](char const * name) {
+    std::ifstream input(dir + name + ".xml");
+    assert(input);
+    return ParseResponse(std::string(std::istreambuf_iterator<char>(input), {}));
+  };
+  auto const first = response("subscribe");
+  assert(first.m_status == ResponseStatus::Ok && !first.m_subscriptionId.empty());
+  assert(first.m_timeout == 3600 && first.m_feed && first.m_feed->size() == 1);
+  auto const & original = first.m_feed->front();
+  assert(original.m_id == "oc:situation:interop:line" && !original.m_cancellation);
+  auto const poll = response("unchanged");
+  assert(poll.m_status == ResponseStatus::Ok && poll.m_subscriptionId == first.m_subscriptionId);
+  assert(poll.m_feed && poll.m_feed->empty());
+  auto const change = response("change");
+  assert(change.m_status == ResponseStatus::Ok && change.m_subscriptionId == first.m_subscriptionId);
+  assert(change.m_feed && change.m_feed->size() == 1);
+  assert(change.m_feed->front().m_id == "oc:situation:interop:east");
+  auto const withdrawn = response("withdrawn");
+  assert(withdrawn.m_status == ResponseStatus::Ok && withdrawn.m_feed && withdrawn.m_feed->size() == 1);
+  auto const & cancellation = withdrawn.m_feed->front();
+  assert(cancellation.m_id == original.m_id && cancellation.m_cancellation);
+  assert(!cancellation.m_location && cancellation.m_events.empty());
+  assert(response("expired").m_status == ResponseStatus::SubscriptionUnknown);
+}
+
 int main(int argc, char ** argv) {
   assert(argc == 2);
+  if (std::string(argv[1]) == "--filter") {
+    std::cout << FiltersToXml({{6, 51, 7, 52}});
+    return 0;
+  }
   std::string const dir = std::string(argv[1]) + "/";
+  checkSubscription(dir);
   auto const speed = read(dir + "finland.xml");
   // The reader skips the separate intermittent stop. The speed must
   // retain both work-zone endpoints and its original, longer interval.

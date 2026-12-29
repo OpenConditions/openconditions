@@ -64,13 +64,25 @@ export function diffRecords(
   prev: ReadonlyMap<string, string>,
   records: readonly Rec[],
 ): RecordDelta {
-  const next = new Map<string, string>();
-  const changed: Rec[] = [];
+  return diffById(prev, records, (record) => String(record["id"]), recordSignature);
+}
+
+/** Compare in the consumer's identity space. A record can project to several independent messages. */
+export function diffById<T, S>(
+  prev: ReadonlyMap<string, S>,
+  records: Iterable<T>,
+  idOf: (record: T) => string,
+  stateOf: (record: T) => S,
+  equal: (before: S, after: S) => boolean = Object.is,
+) {
+  const next = new Map<string, S>();
+  const changed: T[] = [];
   for (const record of records) {
-    const id = String(record["id"]);
-    const signature = recordSignature(record);
-    next.set(id, signature);
-    if (prev.get(id) !== signature) changed.push(record);
+    const id = idOf(record);
+    const state = stateOf(record);
+    next.set(id, state);
+    const previous = prev.get(id);
+    if (previous === undefined || !equal(previous, state)) changed.push(record);
   }
   const removed = [...prev.keys()].filter((id) => !next.has(id));
   return { changed, removed, next };

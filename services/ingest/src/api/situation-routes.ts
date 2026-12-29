@@ -40,6 +40,7 @@ import {
   MAX_COMPLETE_FEED_BYTES,
   readCompletePublicSnapshot,
 } from "./traff.js";
+import { registerTraffSubscriptions } from "./traff-subscriptions.js";
 
 /** Live streams open at once, `STREAM_MAX_CONNECTIONS` (default 100). */
 function streamMaxConnectionsFromEnv(env: NodeJS.ProcessEnv = process.env): number {
@@ -147,6 +148,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
     });
   }
 
+  registerTraffSubscriptions(app, ctx);
   app.get("/traff.xml", async (req, reply) => {
     const q = parse(TraffQuery, req.query, reply);
     if (!q) return reply;

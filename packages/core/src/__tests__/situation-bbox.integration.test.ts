@@ -48,7 +48,7 @@ async function page(sql: postgres.ISql, options: Partial<SituationQuery> = {}) {
     {
       scope: "public",
       at: new Date("2026-01-01T00:00:00Z"),
-      bbox: [10, 49.95, 10.125, 50.05],
+      bbox: options.spatialCandidates ? undefined : [10, 49.95, 10.125, 50.05],
       limit: 500,
       ...options,
     },
@@ -109,5 +109,35 @@ it.each([
   expect(await page(db.sql, { bbox, cursor: "4997", scope: "operator" })).toEqual({
     ids: ["4998", "5000"],
     next: null,
+  });
+});
+
+it("pages disjoint envelope hits, effect places and previous IDs under the same public and expiry checks", async () => {
+  const spatialCandidates: SituationQuery["spatialCandidates"] = {
+    boxes: [
+      [10.0099, 49, 10.0101, 51],
+      [10, 49, 10.0001, 51],
+    ],
+    previousIds: ["0002", "4800", "4998", "4999"],
+  };
+  expect(await page(db.sql, { spatialCandidates, limit: 2 })).toEqual({
+    ids: ["0002", "4800"],
+    next: "4800",
+  });
+  expect(await page(db.sql, { spatialCandidates, cursor: "4800" })).toEqual({
+    ids: ["4875", "4990", "5000"],
+    next: null,
+  });
+});
+
+it("matches the envelope of a bend even off the line and keeps a small subscription local", async () => {
+  await db.sql.begin(async (tx) => {
+    await tx`UPDATE conditions.situation SET geom=ST_GeomFromText('LINESTRING(6 50, 6 51, 7 51)',4326) WHERE id='0001'`;
+    const box: [number, number, number, number] = [6.5, 50.2, 6.6, 50.3];
+    expect((await page(tx, { bbox: box })).ids).toEqual([]);
+    const before = await visits(tx);
+    const spatialCandidates = { boxes: [box, box], previousIds: [] };
+    expect((await page(tx, { spatialCandidates })).ids).toEqual(["0001"]);
+    expect((await visits(tx)) - before).toBeLessThan(500);
   });
 });

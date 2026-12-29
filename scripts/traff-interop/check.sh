@@ -34,8 +34,6 @@ find "$interop_tmp/libtraff/src" -name '*.java' -exec printf '"%s"\n' {} \; > "$
 java_bin="${JAVA_HOME:+$JAVA_HOME/bin/}"
 "${java_bin}javac" -cp "$interop_tmp/jars/*" -d "$interop_tmp/classes" \
   @"$interop_tmp/sources.txt" scripts/traff-interop/CheckTraff.java
-pnpm exec tsx scripts/traff-interop/fixtures.ts "$interop_tmp/feeds"
-"${java_bin}java" -cp "$interop_tmp/classes:$interop_tmp/jars/*" CheckTraff "$interop_tmp/feeds"
 
 # CoMaps traffic branch and its exact pugixml submodule. Keep the upstream
 # reader and timestamp parser unmodified, including their rejection paths.
@@ -67,4 +65,10 @@ fi
   "$native/traffxml/traff_model_xml.cpp" "$native/traffic/iso_time.cpp" \
   "$native/pugi/pugixml.cpp" scripts/traff-interop/CheckCoMaps.cpp \
   -lboost_regex -o "$native/check"
+
+# Post client-generated XML to the Fastify route, then read the responses in both clients.
+"$native/check" --filter > "$interop_tmp/feeds/comaps-filter.xml"
+"${java_bin}java" -cp "$interop_tmp/classes:$interop_tmp/jars/*" CheckTraff "$interop_tmp/feeds" --requests
+pnpm exec tsx scripts/traff-interop/fixtures.ts "$interop_tmp/feeds"
+"${java_bin}java" -cp "$interop_tmp/classes:$interop_tmp/jars/*" CheckTraff "$interop_tmp/feeds"
 "$native/check" "$interop_tmp/feeds"

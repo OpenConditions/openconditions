@@ -49,6 +49,14 @@ describe("the OpenAPI document", () => {
     const app = Fastify();
     registerApiRoutes(app, {} as postgres.Sql, { registry: productionRegistry() });
     await app.ready();
+    expect(app.hasRoute({ method: "POST", url: "/traff.xml" })).toBe(true);
+    expect(openApiDocument().paths["/traff.xml"]).toMatchObject({
+      post: {
+        security: [{}],
+        requestBody: { required: true, content: { "application/xml": {} } },
+        responses: { 200: { content: { "application/xml": {} } }, 413: {}, 415: {} },
+      },
+    });
     for (const route of API_ROUTES) {
       const url = route.path.replace("{path}", "*").replace(/\{(\w+)\}/g, ":$1");
       expect(app.hasRoute({ method: "GET", url }), route.path).toBe(true);
