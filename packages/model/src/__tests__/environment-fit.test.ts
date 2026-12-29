@@ -18,7 +18,7 @@ import {
  * Feature, Component and Observation with a test-only `environment` module —
  * nothing here is registered in production. Records captured
  * 2026-09-18 from PEGELONLINE (water gauge), Sensor.Community (citizen sensor)
- * and ECCC (authoritative AQHI). Findings: docs/model.md "Environment fit check".
+ * and ECCC (authoritative AQHI).
  */
 const fixture = (name: string) =>
   JSON.parse(readFileSync(new URL(`./fixtures/environment/${name}`, import.meta.url), "utf8"));

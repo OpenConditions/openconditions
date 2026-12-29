@@ -1229,13 +1229,13 @@
                 "steps": [
                   "Go to the UTMC Open Data Service (NE Travel Data) at netraveldata.co.uk and register a free account via the 'Register' link.",
                   "Confirm your registration email and set a password.",
-                  "Use the username you signed up with as this value — the same site account credentials authenticate the API feeds."
+                  "Enter the username you registered on the website. The API uses the same account."
                 ],
                 "cost": "Free",
-                "notes": "This is the Newcastle / Tyne & Wear (UTMC) feed at netraveldata.co.uk — not a Glasgow contact. The website login you create is the API credential.",
+                "notes": "For Newcastle / Tyne & Wear (UTMC), use your netraveldata.co.uk login for the API.",
                 "email": {
                   "to": "info@netraveldata.co.uk",
-                  "subject": "API access request — UTMC Open Data Service (car park feed)",
+                  "subject": "API access request for the UTMC Open Data Service (car park feed)",
                   "body": "Hello,\n\nI would like to access the UTMC / NE Travel Data open-data API, in particular the car park occupancy feeds for Tyne & Wear / Newcastle.\n\nI have registered an account on netraveldata.co.uk; could you please confirm that my account credentials are enabled for API access, or advise if any additional registration step is required?\n\nIntended use: integrating live car-park availability into an open-source mapping application.\n\nThank you,\n[Your name]"
                 }
               }
@@ -1252,7 +1252,7 @@
                   "The username + password pair is sent as HTTP credentials when fetching the UTMC car-park feed."
                 ],
                 "cost": "Free",
-                "notes": "Same netraveldata.co.uk account as the UTMC username — there is no separate API password; the website login doubles as the API credential."
+                "notes": "Enter the password for the same netraveldata.co.uk account as the UTMC username."
               }
             }
           },
@@ -3513,13 +3513,13 @@
             "steps": [
               "Go to the UTMC Open Data Service (NE Travel Data) at netraveldata.co.uk and register a free account via the 'Register' link.",
               "Confirm your registration email and set a password.",
-              "Use the username you signed up with as this value — the same site account credentials authenticate the API feeds."
+              "Enter the username you registered on the website. The API uses the same account."
             ],
             "cost": "Free",
-            "notes": "This is the Newcastle / Tyne & Wear (UTMC) feed at netraveldata.co.uk — not a Glasgow contact. The website login you create is the API credential.",
+            "notes": "For Newcastle / Tyne & Wear (UTMC), use your netraveldata.co.uk login for the API.",
             "email": {
               "to": "info@netraveldata.co.uk",
-              "subject": "API access request — UTMC Open Data Service (car park feed)",
+              "subject": "API access request for the UTMC Open Data Service (car park feed)",
               "body": "Hello,\n\nI would like to access the UTMC / NE Travel Data open-data API, in particular the car park occupancy feeds for Tyne & Wear / Newcastle.\n\nI have registered an account on netraveldata.co.uk; could you please confirm that my account credentials are enabled for API access, or advise if any additional registration step is required?\n\nIntended use: integrating live car-park availability into an open-source mapping application.\n\nThank you,\n[Your name]"
             }
           }
@@ -3536,7 +3536,7 @@
               "The username + password pair is sent as HTTP credentials when fetching the UTMC car-park feed."
             ],
             "cost": "Free",
-            "notes": "Same netraveldata.co.uk account as the UTMC username — there is no separate API password; the website login doubles as the API credential."
+            "notes": "Enter the password for the same netraveldata.co.uk account as the UTMC username."
           }
         }
       },

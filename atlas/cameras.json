@@ -1581,7 +1581,7 @@
                 "Create an authentication key under data.trafikverket.se/mypage/systems (My systems)."
               ],
               "cost": "Free",
-              "notes": "CC0 — no restrictions. API endpoint: api.trafikinfo.trafikverket.se/v2/data.json (the bare host has no web page)."
+              "notes": "CC0. Use the API at api.trafikinfo.trafikverket.se/v2/data.json (the bare host has no web page)."
             }
           }
         },
@@ -1595,7 +1595,7 @@
                 "Go to tdx.transportdata.tw/register and create a free platform member account.",
                 "Sign in, open Member Center → 資料服務 → 服務金鑰 (API Key).",
                 "Create a Client Id / Client Secret pair (up to 3 per account).",
-                "Copy both values — the Client Secret is only shown once."
+                "Copy both values now. The portal shows the Client Secret only once."
               ],
               "cost": "Free",
               "notes": "Used to obtain an OAuth2 client-credentials bearer token from tdx.transportdata.tw for the EV charging Station, ChargingRate and ConnectorLiveStatus APIs and the road CCTV lists. The free tier's quota (about 4,500 calls a month at 5 a minute) is the account's, shared by both feeds."

@@ -13,18 +13,9 @@ A `<recipe>.dockerignore`, if present, overrides the context-root ignore file. T
 adjacent `.dockerignore` does **not** control its repository-root build. Docker applies the actual
 ignore patterns; the context checker does not implement another ignore parser.
 
-The root ignore excludes `extension.json`, `services/*/service.json`, `docs/release-notes/`,
-`advisor-plans/` and `plans/`. The descriptors configure the external host. Runtime code and bundle
-builders do not read them. Credential descriptor generation is a separate repository check, not an
-image build step. The Node recipes build bundles and copy production dependencies, bundles and
-package manifests into their runners; migrations and ingest feeds travel inside those bundles.
-The resolver copies its application/scripts and installed dependencies from its service-local context,
-which is outside the release metadata paths.
+The root ignore excludes `extension.json`, `services/*/service.json`, `docs/`, `integrations/`, `advisor-plans/` and `plans/`. The descriptors configure the host. The site has its [own Docker build](documentation.md#build-and-preview) with `docs/` as its entire context. Neither site dependencies nor release notes belong in a service image.
 
-These exclusions do not remove package manifests, lockfiles, source, migrations or feeds. Existing
-license/notice handling is unchanged: the root ignore already excludes root `LICENSE`/`LICENSES`;
-nested package licenses and notices and resolver-local licenses/notices remain context inputs. This
-change does not establish complete image license/notice delivery; image qualification must verify it.
+The Node recipes copy service bundles, production dependencies and package manifests into their runners. Migrations and feeds travel inside the bundles. The resolver uses its service directory. The root ignore excludes root `LICENSE` and `LICENSES`. Nested package and resolver licences and notices remain inputs. Verify delivery in the built images separately.
 
 ## Compare two committed sources
 

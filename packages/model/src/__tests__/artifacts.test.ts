@@ -90,7 +90,7 @@ describe("registryMarkdown", () => {
       "| `incident` | roads | 1.2 | `accident` (multi_vehicle, overturned); `breakdown` |",
     );
     expect(md).toContain(
-      "| `traffic.speed` | roads | 1.0 | quantity (km/h) | feature (component sensor_channel); segments | — |",
+      "| `traffic.speed` | roads | 1.0 | quantity (km/h) | feature (component sensor_channel); segments | default |",
     );
     expect(md).toContain("| `closure` | 1.0 |");
   });

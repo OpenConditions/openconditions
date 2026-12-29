@@ -1,0 +1,105 @@
+---
+title: Define endpoints and field mappings
+description: Choose roles for a feed, set request limits, handle incomplete downloads and map tabular data to records.
+---
+
+# Define endpoints and field mappings
+
+When [adding a feed](adding-feeds.md), check the format in the domain's `src/domain.ts` first. The format decides which roles to request, which are required and which decoders it accepts for reference data. Some formats use `sites` and `status` in place of `main`.
+
+For example, [Fintraffic](https://github.com/OpenConditions/openconditions/blob/main/feeds/roads/fi.jsonc) publishes readings every few minutes. The station table that places them can refresh less often.
+
+```jsonc
+"endpoints": {
+  "main": {
+    "url": "https://tie.digitraffic.fi/api/tms/v1/stations/data",
+    "headers": { "Digitraffic-User": "OpenConditions/1.0" },
+    "cadenceSec": 300
+  },
+  "sites": {
+    "url": "https://tie.digitraffic.fi/api/tms/v1/stations",
+    "headers": { "Digitraffic-User": "OpenConditions/1.0" },
+    "decoder": "fintraffic-stations",
+    "cadenceSec": 21600
+  }
+}
+```
+
+## Requests and limits
+
+Give each role a `cadenceSec` and one of `url`, `urls` or `reference`. A Mobilithek `reference` selects a file by `offerId` and `fileNamePrefix` and requires a `decoder`. For ordinary HTTP requests, set `method`, `body`, `headers` or `gzip` as needed. Keep [credential values](adding-feeds.md#credentials) outside the definition.
+
+Use `{utcDate}` for the poll's start date in `YYYYMMDD` or `{utcMinute}` for the minute in `YYYY-MM-DDTHH:MM:00Z`. The URL can look back up to seven days (`{utcDate-7}`) or 1,440 minutes (`{utcMinute-1440}`). For a changes role with `changesSince.param`, the query starts one minute before the last answer's poll or its snapshot. A failed request leaves the starting point in place.
+
+| Setting               | Scope                                                                                                                                                                                                                                                                                                        |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `requestLimits`       | Record the publisher's `perMinute`, `perDay`, `maxRadiusKm` and `keyScope` (`instance` or `consumer`) as applicable. Standard bulk requests share the minute limit across roles, pages and URLs in the feed. A followed download falls outside this count. Check daily and shared-account totals separately. |
+| `acquisitionLimits`   | Bound `requests`, `bytes` and `deadlineSec` across a poll. Count lookups and retries when sizing a poll.                                                                                                                                                                                                     |
+| Endpoint `timeoutSec` | Extend the normal fetch timeout for a slow response, including the body. The maximum setting is 900 seconds.                                                                                                                                                                                                 |
+| Endpoint `budget`     | Set a response limit with `maxBytes` and `deadlineSec`. A tighter limit can cut off a request before the fetch timeout.                                                                                                                                                                                      |
+
+## Several responses for one role
+
+Use `urls` for a fixed set of resources or `expand` for a comma-separated [credential or setting](adding-feeds.md#credentials). The default `fanout: "all"` requires every response. A failed role can still use an earlier payload in memory. Set `maxPayloadAgeSec` to disallow older copies. Without this limit a held payload can be reused indefinitely. If a required role has no usable copy, the previous publication stands.
+
+Choose `fanout: "tolerant"` only if the publisher's sources can fail independently. Conditional requests are off in this mode.
+
+- For bulk `urls`, each URL contributes its latest usable answer. **When a copy ages out, that URL's records can be withdrawn**, even if every request failed.
+- For bulk `expand`, missing responses leave the set incomplete. Ingest can use a held payload or keep the last complete publication.
+- For an on-demand cell, a partial write leaves missing records alone.
+
+Charging formats can lose a price file and still update sites and availability. A price can survive only while it belongs to its site. A successful empty price file withdraws the previous prices. A role with `maxPayloadAgeSec` can also lose prices on failure once it has no usable copy. EIPA's `status` supplies availability too, so a failed download can leave both readings unchanged.
+
+### Pagination and downloads
+
+Choose the option that matches the publisher's response. Check the [endpoint schema](https://github.com/OpenConditions/openconditions/blob/main/packages/ingest-framework/src/catalog/schema.ts) for permitted combinations.
+
+- `pagination` in `offset` mode advances `skipParam` by record count. Set `pageSize`, `recordsPath` and `maxPages`. In `page` mode the parameter carries a page number starting at `firstPage` (default 1). For XML converted to JSON, `xmlLists: true` accepts a singleton and an absent final list.
+- `pagination.mode: "link"` follows `rel="next"` in the HTTP `Link` header or a body `nextPath`. Use `recordsPath` (default `data`) and `totalPath` if the total is in the body instead of `X-Total-Count`. A repeated URL, a different origin or a short final count fails the poll. Allow time for retries on throttled GET requests.
+- `pagination.mode: "since"` handles oldest-first updates with a hard page size and no next link. Set the initial time in the URL, then use `param`, `timePath` and `pageSize` as in [Swiss charging status](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/ch.jsonc). A full page starts another request from one minute before its latest usable timestamp, or from the timestamp itself to advance. A short page ends the sequence. A future starting point, lack of progress, missing overlap or full final page at `maxPages` fails the poll. Ingest ignores future timestamps when advancing. `changesSince` can replace the initial time on later polls.
+- `follow` extracts one download URL from a dotted JSON `path` such as `value.0.Link` or the first capture of a `pattern`. The second GET omits feed authentication and headers that interpolate credentials. The target must pass the same outbound request checks. Pagination is unavailable.
+- `unzip` selects entries by regular expression, such as `"entries": "\\.xml$"`. Stored and deflated entries arrive in name order after CRC checks. The default `maxEntries` is 10,000. The inflated byte cap applies per archive. Encrypted entries and ZIP64 fail. The raw store keeps the archive when retention permits. Use this without `each` or pagination.
+
+### Request a detail file for each item
+
+With `"each": { "role": "sites", "records": "features", "field": "id" }`, ingest reads the ID from each feature in another data role and fills in `{item}` in the detail URL. An optional `pattern` captures part of a value. Duplicate items cost one request. Use `keepSec` to reuse responses across polls in the same process.
+
+For directory listings, set `url` to `{item}` and supply `each.links`, one pattern per level. Each first capture must resolve below that directory on the same host. A second capture tracks the version. An unversioned file can stay in memory while listed. Check `revalidateSec` and `maxItems` for long-lived lists. A listing with no matches counts as a failure. A cached copy can cover a failed request. With tolerant fan-out, test how the format handles the shortfall.
+
+The source role cannot itself use `each`. Keep `urls`, `expand`, `follow`, `pagination` and `unzip` off the detail endpoint.
+
+## On-demand cells
+
+Use `accessMode: "on_demand"` for a feature format that declares what it `produces`. [Tankerkönig](https://github.com/OpenConditions/openconditions/blob/main/feeds/fuel/de.jsonc) uses the following limits.
+
+```jsonc
+"onDemand": { "cellDeg": 0.25, "ttlSec": 900, "maxCellsPerRead": 4, "probe": [13.4, 52.52] },
+"requestLimits": { "perMinute": 1, "maxRadiusKm": 25, "keyScope": "instance" },
+"coverage": { "bbox": [5.8, 47.2, 15.1, 55.1] }
+```
+
+The grid starts at 0° longitude and latitude. Size cells in degrees so `maxRadiusKm` reaches the farthest corner from the centre. Set the cache lifetime in seconds and a probe point in longitude, latitude order inside the coverage box. The limit per read counts fresh and stale cells. [Wider reads](feeds.md#on-demand-feeds) fetch none.
+
+The URL, body or headers can use the edges `{west}`, `{south}`, `{east}`, `{north}`, centre `{lat}` and `{lon}`, or `{radiusKm}`. Reserve `${field}` for credentials.
+
+## Map a table to records
+
+For generic CSV, JSON or GeoJSON, pair `layout` with the domain mapping. Use the [generated schemas](https://github.com/OpenConditions/openconditions/tree/main/feeds/schema) for supported fields and values. For example, this fragment reads the location and name of a [Madrid car park](https://github.com/OpenConditions/openconditions/blob/main/feeds/parking/es.jsonc).
+
+```jsonc
+"format": "csv",
+"layout": { "delimiter": ";", "encoding": "latin1", "lon": "LONGITUD", "lat": "LATITUD" },
+"parking": { "id": "PK", "name": ["NOMBRE"], "lang": "es", "defaultType": "off_street" }
+```
+
+Set `records` to the array path. It defaults to `features` for GeoJSON and the root for JSON. Field references use dotted paths like `addresses.0.zip_code` within the record or GeoJSON `properties`. To extract text, use a `field` and a `pattern` with a capture group. For CSV, check the delimiter, encoding and `decimalComma`.
+
+For positions choose `lon` and `lat`, a `point` with explicit order, GeoJSON geometry, a JSON `geometryPath` or a `wkt` point. Set `crs` for projected coordinates. Check a known address on a map before accepting a new mapping.
+
+**Parking.** Map `capacity`, `available` and `occupied` separately. Impossible counts give no reading. Use `liveWhen` to isolate live records. If you map `updated`, specify the time zone. Without a source clock the parser can use the poll time. A reserved area can exist without a known capacity.
+
+**Charging.** Group by site `id`. The first row supplies site information. Distinguish a charge point from its plugs. Use `connectors.row` for [one connector per row](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/be.jsonc), `columns` for counts by type or `list` for text with named groups. For power, check the unit and leave ranges without a single rating unset.
+
+**Cameras.** Use `id` or [group views by camera](https://github.com/OpenConditions/openconditions/blob/main/feeds/cameras/no.jsonc) with `groupBy` and `viewKey`. Keep travel direction separate from camera bearing. Set `imageHosts` for stills and thumbnails. Verify `imageRedistribution` separately from the rights to the inventory. Use `allowed`, `link_only` or `unknown`. Video streams go directly to the viewer's browser.
+
+**Roads.** Road GeoJSON uses its own `geojson` mapping. Set the feed's IANA `timezone` for local timestamps without offsets. Otherwise these parse as UTC. Date-only bounds include the entire local day. Use `geojson.validityDaysAtMidnight` when midnight represents a date. Set `localTimesMarkedUtc` only with evidence that the publisher put a UTC designator on local times, such as a works notice naming a different start hour.

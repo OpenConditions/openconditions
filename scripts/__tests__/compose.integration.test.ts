@@ -34,7 +34,7 @@ it("uses the documented default, external mode and per-service secret override",
   });
   // A second directory still shares the fixed project name. The documented
   // restore setting must select an entirely separate set of volumes.
-  const guide = readFileSync(new URL("README.md", source), "utf8");
+  const guide = readFileSync(new URL("../../docs/compose.md", import.meta.url), "utf8");
   const project = guide.match(/`COMPOSE_PROJECT_NAME=([a-z0-9-]+)`/)?.[1];
   expect(project).toBeDefined();
   const recovery = config(`${example}\nCOMPOSE_PROJECT_NAME=${project}\n`);

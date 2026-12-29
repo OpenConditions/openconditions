@@ -1,0 +1,78 @@
+---
+title: Use OpenConditions with OpenMapX
+description: Choose local services or a remote API, limit polling, install the extension and verify the source used on the map.
+---
+
+# Use OpenConditions with OpenMapX
+
+OpenMapX can route without OpenConditions. Install the extension if you want observations such as road closures, charger status or weather warnings. Both modes install code in the OpenMapX API and browser.
+
+| You need                                                           | Choose                                     |
+| ------------------------------------------------------------------ | ------------------------------------------ |
+| Your own feeds, reports, traffic-flow tiles or federation          | [Local services](#run-local-services)      |
+| Public observations from a trusted operator without running ingest | [Remote reads](#read-another-servers-data) |
+
+Run the commands as the instance owner in the OpenMapX instance directory with its API running. Check `openmapx ext preview --help` for `--skip-service`. If it's missing, see [older hosts](#older-hosts).
+
+## Run local services
+
+Choose a [permanent instance ID](identity.md). Keep `remoteEndpoint` empty. **An empty feed list selects all eligible bulk feeds**, including sources outside your OpenMapX region. Set explicit IDs to avoid contacting [Canadian Datamart alerts](provider-coverage.md#canadian-alerts-and-weather) without separate permission. The example selects one [Finnish road feed](feeds.md).
+
+```bash
+openmapx ext preview openconditions
+```
+
+Read the requested grants, database roles, shared secrets and **Optional services to start**. Set `FINGERPRINT` to the confirmation value you reviewed and replace `maps.example.org` with your own name.
+
+```bash
+openmapx ext install openconditions \
+  --confirmation "${FINGERPRINT:?Set the reviewed fingerprint}" \
+  --set instanceId=maps.example.org \
+  --set ingestFeeds=fi-digitraffic-events
+```
+
+In **Admin → System → Services**, check that `openconditions-ingest` and `openconditions-contributions-api` are healthy. Heavy ingest and federation start only if you enable them. OpenMapX supplies database roles, the [secrets key](identity.md) and service tokens. Local reads use operator access. [Check permissions](licensing.md) before showing or routing with the data.
+
+For a keyed source, find the [credential](feed-credentials.md) under the service's **Credentials**. Set the displayed variable in the host's private `infra/docker/.env` (mode `0600`) and run `openmapx services update openconditions-ingest`. [Check the service settings](configuration.md#configuration-under-openmapx) for overrides.
+
+```bash
+openmapx services logs openconditions-ingest --tail 100
+```
+
+Look for a successful poll and compare a known event in the coverage area with the map. A traffic-flow layer also needs a flow provider and Martin. For routing, [configure road coverage](routing.md) and wait for Data Manager to finish its work.
+
+## Read another server's data
+
+Choose a trusted HTTPS API base URL without embedded credentials, a query or a fragment. Preserve any path prefix. Check that it serves `/status` and `/sources`. Its operator can see requested areas, filters and record IDs. The local operator token stays on your server.
+
+To skip local services, use the same flags in the preview and installation. Review the preview again and set `FINGERPRINT` to its confirmation. Substitute the API base URL.
+
+```bash
+openmapx ext preview openconditions \
+  --skip-service openconditions-ingest \
+  --skip-service openconditions-contributions-api
+```
+
+```bash
+openmapx ext install openconditions \
+  --confirmation "${FINGERPRINT:?Set the reviewed fingerprint}" \
+  --skip-service openconditions-ingest \
+  --skip-service openconditions-contributions-api \
+  --set remoteEndpoint=https://conditions.example.org/api
+```
+
+1. Turn off `crowd-reports` in **Admin → Integrations** if you skipped contributions. Reports always need a local contributions API.
+2. Follow [OpenMapX's remote operation setup](https://github.com/OpenMapX/openmapx/blob/main/docs/docs/guides/openconditions.md#declare-the-remote-operations) in **Admin → Settings → Data use**. Use the installed extension version. Approve discovery, review sources, then approve queries and health checks separately.
+3. Check a known observation against the remote server. [Proxy authentication](reverse-proxies.md#protect-remote-reads-from-openmapx) requires a host that supports authenticated remote operations.
+
+Remote reads don't supply local traffic feeds to Data Manager, Martin tiles or federation.
+
+## Switch or update
+
+Change `remoteEndpoint` under **Admin → Extensions → Installed → OpenConditions → Settings**. A configured endpoint takes precedence even during an outage and leaves local services running. Clear it to return to local reads. With no ingest and no usable endpoint, the integration remains unconfigured.
+
+Updates preserve service choices, including an older installation's selection, instance ID and secrets. A fresh install applies defaults, so repeat both skip flags when reinstalling for remote use. Before updating, read the [release notes](https://github.com/OpenConditions/openconditions/releases) and [back up the host](https://github.com/OpenMapX/openmapx/blob/main/docs/docs/administration/backup-and-restore.md).
+
+## Older hosts
+
+Hosts without `--skip-service` can advertise platform `1.0` but leave all optional services off. Omit the skip flags there. For local data, set `instanceId` at installation. Enable and start ingest with `openmapx services enable openconditions-ingest` and `openmapx services start openconditions-ingest`. Wait for health and repeat for `openconditions-contributions-api`. After manual selection changes run `openmapx services start api`, `openmapx services start data-manager` and `openmapx system converge`.

@@ -200,7 +200,10 @@ describe("merge queue checks", () => {
 describe("Dependabot updates", () => {
   it("groups routine updates per workspace without delaying security updates", () => {
     const { updates } = parse(readFileSync(".github/dependabot.yml", "utf8"));
-    expect(updates).toHaveLength(7);
+    expect(updates).toHaveLength(8);
+    expect(updates).toContainEqual(
+      expect.objectContaining({ "package-ecosystem": "npm", directory: "/docs" }),
+    );
     for (const update of updates) {
       expect(update.cooldown).toEqual({ "default-days": 7 });
       expect(update["rebase-strategy"]).toBe("disabled");
@@ -233,6 +236,17 @@ describe("split test jobs", () => {
   const commands: string[] = Object.values<{ steps: { run?: string }[] }>(workflow)
     .flatMap((job) => job.steps.map((step) => step.run ?? ""))
     .filter((command) => command.startsWith("pnpm test"));
+
+  it("builds the site with the documentation lockfile in the required job", () => {
+    const step = workflow.ci.steps.find((s: { run?: string }) =>
+      s.run?.includes("pnpm -C docs build"),
+    );
+    expect(step.run.trim().split("\n")).toEqual([
+      "pnpm -C docs install --frozen-lockfile",
+      "pnpm -C docs typecheck",
+      "pnpm -C docs build",
+    ]);
+  });
 
   it("runs every Vitest project in exactly one job", () => {
     const projects = (config.test?.projects ?? []).map(

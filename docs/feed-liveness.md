@@ -1,34 +1,43 @@
-# Feed liveness reporting
+---
+title: Check a live feed
+description: Probe a region file, interpret skipped feeds and warnings, and investigate a scheduled feed report.
+---
 
-The protected-main scheduled/manual workflow installs the frozen dependencies, builds the existing domain prerequisites, checks the whole catalogue in explicit keyless mode and verifies the completion receipt before reporting. A missing `found` output is never evidence of success. Checkout and setup failures remain failed workflow steps; the always-run summary records their outcomes and leaves coverage unknown when no validated receipt exists.
+# Check a live feed
 
-| Result                                                        | Workflow result               | Evidence/report behavior                                                |
-| ------------------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------- |
-| Complete healthy applicable keyless check                     | Success                       | Artifact and summary; maintainer recovery review only                   |
-| Complete provider/reference/empty-result warnings             | Success if reporting succeeds | Bot-owned failing-feed report with redacted diagnostics                 |
-| Complete parse/format errors                                  | Failure                       | Same bound diagnostics are reported before the failing exit             |
-| Install, build, catalogue or checker execution failure        | Failure                       | Incomplete receipt/logs; no canonical report update                     |
-| Partial, stale, inconsistent or substituted evidence          | Failure                       | Retained for diagnosis; no canonical report update                      |
-| Report generation, API, readback, summary or artifact failure | Failure                       | The failing stage stays visible; writes are never retried automatically |
+For an installed instance, start with [feed status](feeds.md#check-the-result). Use the repository checker to find out whether a publisher still answers and the parser can read its response.
 
-## Scope and evidence
+**This command contacts providers.** Check the terms and remaining quota first. Exclude [Canadian Datamart alerts](provider-coverage.md#canadian-alerts-and-weather) unless you have separate permission. For a parser change, try [a captured sample](feed-inspection.md) before requesting fresh data.
 
-`pnpm feeds:check` keeps its existing manual behavior. `--keyless` excludes authentication and referenced secret fields before resolving any credential or credential file, even if a value is present. Public instance settings with defaults remain eligible. Missing configuration is partial applicable coverage. The checker counts intentionally unprobed formats such as PUN separately. An unprobed result cannot establish recovery for that source. Disabled and keyed feeds are counted separately; on-demand feeds use their configured probe cell only. Provider/network warnings and parse failures retain their existing exit semantics.
+Run from the repository root with dependencies installed. Select a region file explicitly. Omitting all paths checks the whole catalogue.
 
-The checker writes `--result <path>` JSON and `--report <path>` Markdown with source SHA, repository, run/attempt, start/check/finish times, selection, completion, checked/skipped coverage and outcomes. Local runs without Actions identity record unavailable context and cannot become protected workflow reporting authority. The wrapper independently binds the fixed repository/main workflow, immutable clean Git checkout, source/run/attempt, fresh times, complete unique outcome inventory, exit code and report hash. It reads only fresh owned output, using opened regular files rather than a pathname stat/read pair. Build and provider children receive no GitHub reporting token.
+```bash
+out=$(mktemp -d)
+pnpm feeds:check --keyless feeds/roads/lu.jsonc \
+  --result "$out/check.json" --report "$out/report.md"
+```
 
-`liveness/execution.json` separates checker validation from reporting completion. Raw incomplete checker output is diagnostic data, not authority. A complete healthy run recommends review against the checked IDs and scope; it never asserts that keyed, disabled, removed or untested feeds recovered. It writes no issue, comment, close or reopen operation. Whole-job acceptance still requires the actual workflow outcome, including artifact upload.
+The result lists the feeds checked, skipped or unavailable. You can pass several region files or a domain directory. The output files are optional.
 
-## Report ownership and failures
+`--keyless` skips feeds that declare authentication or reference secret fields, even if credentials are present. Settings with public defaults remain eligible. Drop the flag only if you intend to use configured [credentials](feeds.md#credentials). The checker cannot use an OAuth grant held by the service.
 
-Complete unhealthy applicable evidence may create a report with the target `feed` label, which must already exist and be active. The source does not create labels. Existing reports require the fixed title and GitHub Actions bot identity; a matching human issue or ambiguous inventory blocks reporting. Updates patch only the body, never issue state, labels, native type, fields or comments. There is no automatic closure, reopening or stale-issue policy.
+## Read the result
 
-On the first refresh of a recognized legacy bot report, the previous diagnostic body is retained byte for byte below the new managed section. Later refreshes preserve text outside that section and refuse edits to its checksummed diagnostics. The checksum detects content changes; it is not a signature or attestation. Current API identity/body readback provides the reporting check. A preflight read and body update are not an atomic GitHub transaction, so concurrent edits remain a residual risk. Detected drift or an unknown write outcome fails visibly without retry or rollback; maintainers inspect the current report and retained evidence before repair. Oversized bodies fail instead of truncating diagnostic history.
+| Outcome   | Next step                                                                                                                                                                            |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ok`      | Check record counts against the expected product and area. An on-demand probe covers one cell. Verify publication separately on the running instance.                                |
+| `warning` | Inspect the endpoint, reference data and parser counts. A connection error or an empty result often produces a warning and a successful exit. Some providers have nothing to report. |
+| `error`   | Check the response format and any rejected records. A parse error or a failed GeoNet acquisition fails the check.                                                                    |
+| `skipped` | Check the reason. Disabled feeds, missing configuration, keyed feeds in keyless mode and deliberately unprobed formats have different remedies.                                      |
 
-Artifacts retain receipts, reports and process logs for three days. API pagination and requests are bounded. Provider scheduling remains serial with the existing endpoint/cadence behavior. The explicit 360-minute job bound preserves the former Actions default: the observed 42m56 run does not justify a 15-minute cutoff or a universal runtime claim. No new provider fanout, credentials or live keyed-feed tests are introduced.
+[Italy's PUN](pun-qualification.md) needs a coordinated national download, so the checker skips it. [Japan's JMA](jma-ingestion.md) requires persistent request accounting. The checker warns without downloading its reports. Use the actual worker's status for both.
 
-## Integration and acceptance
+## Investigate a scheduled report
 
-This independent source batch overlaps PR259's single feed-liveness label hunk. The ignored execution receipts contain an exact patch from that workflow to this one; retain this completion pipeline and its `feed` producer when reconciling the merge. Do not restore the old action's `feed-issue` label. PR251's TUF updater label reconciliation is a separate gate.
+The [Feed liveness workflow](https://github.com/OpenConditions/openconditions/actions/workflows/feed-liveness.yml) runs on `main` on Mondays at 06:45 UTC and can also run manually. It checks the whole catalogue in keyless mode. The issue report can contain warnings even when the job succeeds.
 
-Live taxonomy, legitimate scheduled/manual producer execution, API/notification behavior and native recovery review remain unqualified until coordinated merged-source acceptance. This batch performs no live issue/history/label writes or workflow dispatches. Links monitoring is separate work.
+1. Open the run summary and download the `feed-liveness` artifact within three days. Check the commit, attempt and coverage in `check.json`. A missing or incomplete result leaves coverage unknown.
+2. Read `out.md` for the affected IDs and `execution.json` for reporting failures. Installation, build, validation or upload failures can fail the job independently of any provider.
+3. Before closing a past report, compare its IDs with the feeds checked successfully. Removed, disabled, keyed and unprobed sources still need separate review.
+
+Only a complete validated check with warnings or errors can create or refresh the bot's `feed` issue. The workflow leaves issue state to maintainers. Keep manual notes outside the managed section. An ambiguous issue match, changes inside that section, a missing label or a failed readback can stop reporting. Inspect the current issue and run evidence before retrying. An interrupted update may already have reached GitHub.

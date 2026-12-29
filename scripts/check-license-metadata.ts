@@ -98,7 +98,7 @@ export function checkLicenseMetadata(root: string): string[] {
     for (const license of [APACHE, AGPL] as const) {
       if (names[license].length === 0) continue;
       inventory.push(
-        `- **${license}** under \`${group}/\` — ${names[license]
+        `- **${license}** under \`${group}/\` covers ${names[license]
           .sort()
           .map((name) => `\`${name}\``)
           .join(", ")}`,
