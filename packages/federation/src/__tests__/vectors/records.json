@@ -10,6 +10,30 @@
       "oc:situation:nl-ndw-events:NDW04_999999"
     ]
   },
+  "refused": [
+    {
+      "name": "The page includes an ID the subscriber did not request",
+      "request": {
+        "class": "situation",
+        "ids": [
+          "oc:situation:nl-ndw-events:NDW04_654321",
+          "oc:situation:nl-ndw-events:NDW04_999999"
+        ]
+      }
+    },
+    {
+      "name": "The page omits an ID the subscriber requested",
+      "request": {
+        "class": "situation",
+        "ids": [
+          "oc:situation:nl-ndw-events:NDW04_123456",
+          "oc:situation:nl-ndw-events:NDW04_654321",
+          "oc:situation:nl-ndw-events:NDW04_999999",
+          "oc:situation:nl-ndw-events:NDW04_888888"
+        ]
+      }
+    }
+  ],
   "page": {
     "type": "RecordsPage",
     "epoch": "3f0c2a5e-8b1d-4c7e-9a64-5d2f1b0e7c93",

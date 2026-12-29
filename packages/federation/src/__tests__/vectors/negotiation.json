@@ -1,0 +1,137 @@
+{
+  "description": "Compare the shared capabilities of local and peer with expected, or refuse negotiation for the stated reason. Versions above 0.3 and the alternative wire format are hypothetical.",
+  "protocolVersion": "0.3",
+  "accepted": [
+    {
+      "name": "An upgraded peer still supports 0.3 but uses a different major for closures",
+      "local": {
+        "protocolVersion": "0.3",
+        "schemaVersions": ["kernel@1.0", "situation/incident@1.0", "situation/closure@1.0"],
+        "wireFormats": ["application/json"],
+        "deliveryModes": ["pull", "webhook", "sse"],
+        "convergenceBound": 300
+      },
+      "peer": {
+        "protocolVersion": "0.4",
+        "protocolVersions": ["0.3"],
+        "schemaVersions": ["kernel@1.0", "situation/incident@1.2", "situation/closure@2.0"],
+        "wireFormats": ["application/json"],
+        "deliveryModes": ["sse", "pull"],
+        "convergenceBound": 600
+      },
+      "expected": {
+        "protocolVersion": "0.3",
+        "schemaVersions": ["kernel@1", "situation/incident@1"],
+        "wireFormats": ["application/json"],
+        "deliveryModes": ["pull", "sse"],
+        "convergenceBound": 600
+      }
+    },
+    {
+      "name": "Both peers support 0.9 and 0.10, so compare the segments as numbers",
+      "local": {
+        "protocolVersion": "0.10",
+        "protocolVersions": ["0.9"],
+        "schemaVersions": ["kernel@1.0"],
+        "wireFormats": ["application/json"],
+        "deliveryModes": ["pull"],
+        "convergenceBound": 300
+      },
+      "peer": {
+        "protocolVersion": "0.9",
+        "protocolVersions": ["0.10"],
+        "schemaVersions": ["kernel@1.0"],
+        "wireFormats": ["application/json"],
+        "deliveryModes": ["pull"],
+        "convergenceBound": 300
+      },
+      "expected": {
+        "protocolVersion": "0.10",
+        "schemaVersions": ["kernel@1"],
+        "wireFormats": ["application/json"],
+        "deliveryModes": ["pull"],
+        "convergenceBound": 300
+      }
+    },
+    {
+      "name": "Negotiation succeeds without a shared delivery mode",
+      "local": {
+        "protocolVersion": "0.3",
+        "schemaVersions": ["kernel@1.0"],
+        "wireFormats": ["application/json"],
+        "deliveryModes": ["pull"],
+        "convergenceBound": 300
+      },
+      "peer": {
+        "protocolVersion": "0.3",
+        "schemaVersions": ["kernel@1.0"],
+        "wireFormats": ["application/json"],
+        "deliveryModes": ["webhook"],
+        "convergenceBound": 300
+      },
+      "expected": {
+        "protocolVersion": "0.3",
+        "schemaVersions": ["kernel@1"],
+        "wireFormats": ["application/json"],
+        "deliveryModes": [],
+        "convergenceBound": 300
+      }
+    }
+  ],
+  "refused": [
+    {
+      "name": "The newer peer no longer supports 0.3",
+      "local": {
+        "protocolVersion": "0.3",
+        "schemaVersions": ["kernel@1.0"],
+        "wireFormats": ["application/json"],
+        "deliveryModes": ["pull"],
+        "convergenceBound": 300
+      },
+      "peer": {
+        "protocolVersion": "0.4",
+        "schemaVersions": ["kernel@1.0"],
+        "wireFormats": ["application/json"],
+        "deliveryModes": ["pull"],
+        "convergenceBound": 300
+      },
+      "reason": "protocol"
+    },
+    {
+      "name": "The kernel majors differ",
+      "local": {
+        "protocolVersion": "0.3",
+        "schemaVersions": ["kernel@1.0"],
+        "wireFormats": ["application/json"],
+        "deliveryModes": ["pull"],
+        "convergenceBound": 300
+      },
+      "peer": {
+        "protocolVersion": "0.3",
+        "schemaVersions": ["kernel@2.0"],
+        "wireFormats": ["application/json"],
+        "deliveryModes": ["pull"],
+        "convergenceBound": 300
+      },
+      "reason": "kernel"
+    },
+    {
+      "name": "Neither peer can read the other peer's format",
+      "local": {
+        "protocolVersion": "0.3",
+        "schemaVersions": ["kernel@1.0"],
+        "wireFormats": ["application/json"],
+        "deliveryModes": ["pull"],
+        "convergenceBound": 300
+      },
+      "peer": {
+        "protocolVersion": "0.3",
+        "schemaVersions": ["kernel@1.0"],
+        "wireFormats": ["application/cbor"],
+        "deliveryModes": ["pull"],
+        "convergenceBound": 300
+      },
+      "reason": "wireFormat"
+    }
+  ]
+}
