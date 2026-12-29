@@ -22,6 +22,7 @@ import {
   type SiteInput,
   siteDraft,
   statusIsLive,
+  utcInstant,
 } from "../site.js";
 import { indexStatus, type StatusIndexDraft, statusReader, subjectsOf } from "../status.js";
 import { tariffDraft } from "../tariff.js";
@@ -82,6 +83,7 @@ const STATUS_COLUMNS = [
   "horodatage",
   ...PLUG_STATES.map((plug) => `etat_prise_type_${plug}`),
   // The aggregator a row comes from, which the consolidation adds on request (`include_origin=1`).
+  // Without the column every row reads as one aggregator's, whose newest row alone counts.
   "origin",
 ] as const;
 
@@ -180,6 +182,12 @@ function hoursOf(raw: string | undefined): string | undefined {
   }
   if (range || !close()) return undefined;
   return osmOpeningHours(periods);
+}
+
+/** Whether `day` (`YYYY-MM-DD`) is a day of the calendar: `Date` reads 30 February as 2 March. */
+function isCalendarDay(day: string): boolean {
+  const at = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(day) : Number.NaN;
+  return !Number.isNaN(at) && new Date(at).toISOString().startsWith(day);
 }
 
 const AUDIENCE: Readonly<Record<string, (typeof AUDIENCES)[number]>> = {
@@ -443,27 +451,66 @@ function plugStatusOf(plug: EvseStatus, point: EvseStatus): EvseStatus {
   return plug;
 }
 
-/** One aggregator's last word on a charge point. */
+const PARIS_CLOCK = new Intl.DateTimeFormat("fr", { timeZone: ZONE, timeStyle: "medium" });
+
+/**
+ * When a row's status held, in epoch milliseconds, from its `horodatage`;
+ * undefined when unreadable. One without an offset is Paris time, as the one
+ * aggregator that writes it so (`gireve`) means it. In the hour the clocks
+ * repeat in autumn it is the first pass: the second would read as fresher than
+ * the status may be, or as still to come. In the hour they skip in spring it
+ * is the time of a clock not yet put forward.
+ */
+function statedAt(horodatage = ""): number | undefined {
+  const instant = isCalendarDay(horodatage.slice(0, 10)) ? instantIn(ZONE, horodatage) : undefined;
+  if (instant === undefined) return undefined;
+  const at = Date.parse(instant);
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(horodatage)) return at;
+  const hourBefore = at - 3_600_000;
+  return PARIS_CLOCK.format(hourBefore) === PARIS_CLOCK.format(at) ? hourBefore : at;
+}
+
+/** One row on a charge point. */
 interface PointReport {
   origin: string;
-  /** Its `horodatage`, a UTC instant. */
-  changedAt: string;
+  /** Epoch milliseconds. */
+  at: number;
   row: DelimitedRow;
 }
 
+/** A status and when it held, in epoch milliseconds. */
+interface Stated {
+  status: EvseStatus;
+  at: number;
+}
+
 /**
- * The status several reports give of one thing, `stated` newest first. The
- * newest one's stands unless another report states something else: neither is
- * then known to be right, since one aggregator may lag behind another and no
- * row says whose word the operator's is. An unknown status contradicts none,
- * and gives way to a known one of the same time.
+ * How much older than the newest status a differing one may be and still
+ * contradict it. `gireve` writes its file once an hour and the publisher
+ * caches it for up to another, so within about two hours the two may be one
+ * change seen on two delays, and which came last is not known. Over a refresh
+ * of `gireve` on 2026-12-29, of the older statuses that differed and were then
+ * settled, most took the newer one's state: 154 against 12 within two hours,
+ * 581 against 72 beyond.
  */
-function settled(stated: readonly { status: EvseStatus; changedAt: string }[]): EvseStatus {
-  const newest = stated[0]?.changedAt;
-  const known = stated.filter((s) => s.status !== "unknown");
-  const first = known[0];
-  if (first === undefined || first.changedAt !== newest) return "unknown";
-  return known.every((s) => s.status === first.status) ? first.status : "unknown";
+const CONTRADICTION_MS = 2 * 3_600_000;
+
+/**
+ * The status several reports give of one thing, `stated` newest first and not
+ * empty. The newest stands, unless one that differs lies within
+ * `CONTRADICTION_MS` of it: it is then unknown. An unknown status contradicts
+ * none and gives way to a known one of the same time, but hides an older one:
+ * else a point whose aggregator lost sight of it would go back to what another
+ * said before.
+ */
+function settled(stated: readonly [Stated, ...Stated[]]): Stated {
+  const { at } = stated[0];
+  const known = stated.filter((s) => s.status !== "unknown" && at - s.at <= CONTRADICTION_MS);
+  const [first] = known;
+  if (first?.at !== at || known.some((s) => s.status !== first.status)) {
+    return { status: "unknown", at };
+  }
+  return first;
 }
 
 /** Who gathers and publishes the tariffs of the `tariffs` role. */
@@ -579,17 +626,19 @@ const CLOCK_SKEW_MS = 5 * 60_000;
 /**
  * The dynamic consolidation: one reading per indexed PDC, and beside it one
  * per plug a row gives a state of. Several aggregators report the same PDC,
- * each on its own delay. An aggregator's newest row replaces its older ones;
- * between aggregators, statuses that differ make the point unknown (`settled`).
- * The reading is as of the newest `horodatage`, so that a later poll never
- * takes the point back in time. A row more than 30 days old is no live status
- * and contradicts none.
+ * each on its own delay: an aggregator's newest rows replace its older ones,
+ * and between aggregators the newest status stands unless a recent one differs
+ * (`settled`). A row more than 30 days old is no live status and contradicts
+ * none.
+ *
+ * A point's reading is as of its newest row. A plug's state is settled the
+ * same way among the rows that give one, which may be older than the point's
+ * newest: its reading joins the two, and is as of the older, so a plug last
+ * checked days ago never reads as checked now.
  *
  * A row without a PDC id, without a readable `horodatage` or with one still to
- * come is malformed: it cannot say when its status held. A `horodatage`
- * without an offset is Paris time, as the one aggregator that writes it so
- * (`gireve`) means it; were it UTC, the status would only read as older than
- * it is. A row of a PDC the index does not hold is rejected.
+ * come is malformed: it cannot say when its status held. A row of a PDC the
+ * index does not hold is rejected.
  */
 export function parseIrveStatus(
   feed: ChargingCatalogFeed,
@@ -603,8 +652,8 @@ export function parseIrveStatus(
   for (const body of payloads["status"] ?? []) {
     readDelimited(body, { delimiter: ",", columns: STATUS_COLUMNS }, (row) => {
       const id = text(row["id_pdc_itinerance"]);
-      const changedAt = instantIn(ZONE, row["horodatage"]);
-      if (id === undefined || changedAt === undefined || Date.parse(changedAt) > latest) {
+      const at = statedAt(row["horodatage"]);
+      if (id === undefined || at === undefined || at > latest) {
         recordSkipped(feed.id, "malformed");
         return;
       }
@@ -612,31 +661,42 @@ export function parseIrveStatus(
         reader.reject();
         return;
       }
-      if (!statusIsLive(changedAt, ctx.fetchedAt)) return;
-      const report = { origin: row["origin"] ?? "", changedAt, row };
-      const age = (r: PointReport) => Date.parse(changedAt) - Date.parse(r.changedAt);
-      const held = reports.get(id) ?? [];
-      const own = held.filter((r) => r.origin === report.origin);
-      if (own.some((r) => age(r) < 0)) return;
-      // Two rows of one aggregator and one time are both its word.
-      reports.set(id, [...held.filter((r) => r.origin !== report.origin || age(r) === 0), report]);
+      if (!statusIsLive(utcInstant(new Date(at)), ctx.fetchedAt)) return;
+      const report = { origin: row["origin"] ?? "", at, row };
+      const held = reports.get(id);
+      if (held === undefined) reports.set(id, [report]);
+      else held.push(report);
     });
   }
   for (const [id, held] of reports) {
-    held.sort((a, b) => Date.parse(b.changedAt) - Date.parse(a.changedAt));
-    const changedAt = held[0]?.changedAt;
-    const point = settled(held.map((r) => ({ ...r, status: statusOf(feed.id, r.row) })));
-    const plugs = new Map<string, EvseStatus>();
-    for (const plug of PLUG_STATES) {
-      const stated = held.flatMap((r) => {
-        const status = plugOf(feed.id, r.row[`etat_prise_type_${plug}`]);
-        return status === undefined ? [] : [{ status, changedAt: r.changedAt }];
+    held.sort((a, b) => b.at - a.at);
+    // An aggregator's newest rows; two of one time are both its word.
+    const newest = new Map<string, number>();
+    for (const { origin, at } of held) if (!newest.has(origin)) newest.set(origin, at);
+    const last = held.filter(({ origin, at }) => at === newest.get(origin));
+    /** What the reports state of one thing, settled; undefined where none does. */
+    const settle = (of: (row: DelimitedRow) => EvseStatus | undefined): Stated | undefined => {
+      const [first, ...others] = last.flatMap(({ row, at }) => {
+        const status = of(row);
+        return status === undefined ? [] : [{ status, at }];
       });
-      if (stated.length > 0) plugs.set(plug, plugStatusOf(settled(stated), point));
+      return first === undefined ? undefined : settled([first, ...others]);
+    };
+    const point = settle((row) => statusOf(feed.id, row));
+    if (point === undefined) continue;
+    const plugs = new Map<string | undefined, Stated>([[undefined, point]]);
+    for (const plug of PLUG_STATES) {
+      const state = settle((row) => plugOf(feed.id, row[`etat_prise_type_${plug}`]));
+      if (state === undefined) continue;
+      plugs.set(plug, {
+        status: plugStatusOf(state.status, point.status),
+        at: Math.min(state.at, point.at),
+      });
     }
     for (const subject of subjectsOf(index, id)) {
-      const status = subject.connectorId === undefined ? point : plugs.get(subject.connectorId);
-      if (status !== undefined) reader.read(subject, status, changedAt);
+      const stated = plugs.get(subject.connectorId);
+      if (stated !== undefined)
+        reader.read(subject, stated.status, utcInstant(new Date(stated.at)));
     }
   }
   return reader.output();
