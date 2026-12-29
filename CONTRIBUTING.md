@@ -90,10 +90,10 @@ OPENLR_POSTGIS_TESTS=required python -m pytest
 
 This matches CI and requires Docker plus the resolver's locked development dependencies. PostGIS tests use their own disposable PostgreSQL 19 server, never an operator database. Local `python -m pytest` defaults to optional database availability. Missing Docker or Testcontainers skips the database cases. Required mode fails if those cases are skipped or omitted. Use optional mode for focused non-database tests. Unknown mode values fail.
 
-For independent interoperability checks, return to the repository root and run `pnpm build`. CI's `interop` job uses JDK 17, Python 3.15 and network access.
+For independent interoperability checks, return to the repository root and run `pnpm build`. CI's `interop` job uses JDK 17, a C++20 compiler, Boost.Regex, Python 3.15 and network access. See the [TraFF reader prerequisites](docs/traff.md#independent-reader-checks).
 
 ```bash
-bash scripts/traff-interop/check.sh # TraFF feeds through the pinned libtraff reader
+bash scripts/traff-interop/check.sh # TraFF feeds through libtraff and CoMaps
 bash scripts/tuf-interop/check.sh   # registry TUF repositories through python-tuf, both ways
 ```
 

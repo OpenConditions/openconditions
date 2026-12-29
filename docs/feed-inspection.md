@@ -136,13 +136,14 @@ public-eligible preview. It includes:
 
 | Code                                       | What it explains                                                                                                                                                                                                                      |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `coarse_location`                          | A root or effect location has non-exact precision. Both XML exporters withhold the whole situation, except that DATEX writes a place a location table gave (VILD) as its Alert-C point; GeoJSON can retain it.                        |
+| `coarse_location`                          | The exporter cannot preserve the uncertainty of a root or effect location. TraFF can carry a table-derived point or line as `LOW_RES`. DATEX can carry the original Alert-C reference for a VILD point.                               |
 | `vehicle_specific_effect`                  | Vehicle applicability (including every vehicle but some) or an intrinsically vehicle-specific effect kind cannot be represented faithfully; the whole situation is withheld. DATEX states one exact group of vehicle characteristics. |
 | `restriction_evidence`                     | Incomplete normalization or unknown applicability blocks the whole situation. Multiple applicable blockers are reported.                                                                                                              |
 | `unrepresentable_direction`                | TraFF cannot infer travel order from an explicit direction. An effect direction blocks the situation; a root/inherited location direction blocks that message.                                                                        |
 | `direction_not_exported`                   | This DATEX emitter omits a direction it cannot state (a point's bearing and an Alert-C direction travel) while still emitting records.                                                                                                |
 | `geometry_to_point`                        | An emitted geometry that is neither a point nor a line becomes its first coordinate.                                                                                                                                                  |
 | `geometry_to_endpoints`                    | TraFF emits only the endpoints of a line with intermediate coordinates.                                                                                                                                                               |
+| `unrepresentable_geometry`                 | TraFF withheld a message because its line has a gap, repeats a vertex or contains a part with no length.                                                                                                                              |
 | `missing_geometry`                         | A TraFF message has no usable coordinate and is withheld.                                                                                                                                                                             |
 | `effect_ended`, `effect_time_unknown`      | The XML effect projection was skipped at the fixed evaluation instant. Scheduled effects remain eligible.                                                                                                                             |
 | `unsupported_nature`, `unsupported_effect` | The current registry/emitter has no event/management-record mapping for this classification or effect. Other messages/records can survive.                                                                                            |
@@ -203,11 +204,7 @@ pnpm exec vitest run --project unit \
   services/ingest/src/__tests__/feed-inspect-command.test.ts
 ```
 
-For a reader check, extract the XML above and load it in the intended external
-consumer. Preserve its version and observed result alongside the report; a
-publisher unit test alone does not verify a consumer. If that checkout includes
-the optional `scripts/traff-interop/check.sh` harness, it provides the pinned Java
-reader baseline described in `docs/traff.md`.
+To check a captured feed, extract the XML above and load it in the intended consumer. Record the reader version and result alongside the report. The [independent reader checks](traff.md#independent-reader-checks) run generated fixtures through pinned Java and CoMaps readers.
 
 ## Continue into actual ingestion and consumer state
 

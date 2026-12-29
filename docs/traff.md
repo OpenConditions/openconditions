@@ -53,10 +53,9 @@ widening its restriction. Read canonical `/situations` records for that richer
 information. Vehicle-specific and incomplete restrictions remain withheld, as
 does a measure for every vehicle but some (an exception TraFF cannot state).
 
-Locations of effects with their own geometry are still emitted as separate
-messages. This change does not provide full geometry fidelity: lines use
-endpoints, and the existing projection reduces other geometries to a point.
-It does not establish a road-matched geometry or routing eligibility.
+Effects with their own geometry get separate messages. A `LineString` or `MultiLineString` becomes a `from`/`to` pair when it describes one continuous, open path. Each part must start where the previous part ends. The exporter withholds a message if the path has a gap, returns to an earlier vertex or contains a part with no length. Other exact shapes still use their first coordinate.
+
+TraFF's `LOW_RES` means the location comes from a table of junctions or waypoints. The exporter writes `fuzziness="LOW_RES"` for a table-derived point or continuous line marked `low_res`. An effect with its own geometry must declare its own precision if the parent is coarse. Other approximate coordinates remain ineligible. This leaves routing eligibility unchanged.
 
 The Java `libtraff` reader uses a second-resolution ISO timestamp parser.
 Receive/update/expiration/start/end times are normalized to UTC with fractional
@@ -66,6 +65,12 @@ Characters XML 1.0 cannot carry at all (C0 controls other than tab, line feed an
 carriage return, unpaired surrogates, U+FFFE and U+FFFF) are replaced with
 U+FFFD in every element text and attribute value, so source text cannot make the
 feed malformed.
+
+## Finnish roadworks
+
+Digitraffic can describe one speed limit in several fields. For a single bidirectional work phase, OpenConditions checks the location and time window against the announcement, checks the speed in km/h and verifies that any stated length covers the line. A matching summary, a length in metres and the presence of slow maintenance vehicles do not add vehicle restrictions.
+
+A shorter length gives no starting offset. For example, an 800 m limit on a 1.6 km work zone cannot be assigned to either end. Such a limit, a liftable restriction, a separate restriction window or an unknown qualification keeps the message out of TraFF. Vehicle dimensions still go through the separate vehicle restriction checks.
 
 ## Repeated restrictions
 
@@ -146,32 +151,22 @@ detour is noted only when it is stated to be signed, as
 merely in operation, so an unsigned detour is reported as `field_not_exported`.
 A forecast message carries `forecast="true"`.
 
-## Independent reader check
+## Independent reader checks
 
-CI runs this check in the `interop` job. It exercises the actual upstream
-`TraffFeed.read` with emitted bidirectional points/lines, canonical
-fractional/offset timestamps, empty and withheld feeds, future effect intervals,
-5,001 distinct messages, one message per event type the registry crosswalk can
-name (each read back as its own type and class, never `INVALID`), and every
-effect event with its quantifiers, diversion note, forecast flag, urgency and
-escaped road attributes:
+The CI `interop` job runs the same XML through Java `libtraff` and the [CoMaps C++ reader](https://codeberg.org/comaps/comaps/src/commit/86d1614f408456c5120a448dc26455dbeadbc8c7/libs/traffxml/traff_model_xml.cpp). Both checks verify the speed and endpoints of a synthetic Finnish roadwork, the absence of a shorter limit and a vehicle-specific restriction, and the precision of a `LOW_RES` line.
+
+CoMaps requires an expiration time, at least two of `from`, `to` and `at`, and an event type it recognizes. It can read a speed limit while skipping the accompanying construction event. Java accepts a single point. CoMaps skips it. The exporter never invents a second point or an expiration time for this reader.
+
+To run the checks locally, install Git, curl, `shasum`, JDK 17+, a C++20 compiler and Boost.Regex (`libboost-regex-dev` on Ubuntu or `brew install boost` on macOS). Set `JAVA_HOME` if Java is outside your path.
 
 ```bash
 pnpm install --frozen-lockfile
 pnpm build
-# Requires git, curl and JDK 17+; set JAVA_HOME if Java is not on PATH.
 bash scripts/traff-interop/check.sh
 ```
 
-It clones [`libtraff` at ae6e2ae](https://gitlab.com/traffxml/libtraff/-/tree/ae6e2ae72c6950949864306d64dabd8091bd0f15)
-into a disposable temporary directory, verifies SHA-256 digests for its declared
-Simple XML 2.7.1 and SLF4J API 1.7.12 runtime jars from Maven Central, compiles the
-reader and the independent Java assertions, generates XML through OC's actual
-emitter, and deserializes it. It leaves no Java dependency in OC packages.
-Upstream compiler deprecation warnings and SLF4J's absent-binding notice are
-expected. Normal Node/PostGIS regression suites do not require Java or network.
+The script verifies the downloaded CoMaps sources and its pinned pugixml submodule by SHA-256. It compiles the upstream XML and timestamp parsers unchanged. A small header supplies the platform types they need. The test reads external feeds with the offline map cache disabled. It does not exercise map matching, routing, Android transport or the app UI.
 
-This qualifies that pinned reader, not every navigation application's current
-TraFF support, Android transport or graphical viewer behavior. The protocol
-references are the [TraFF 0.8 specification](https://gitlab.com/traffxml/traff/-/tree/3478924d974563e6318e1e9680413c233692d360)
-and [TraFF Viewer's single-response URL reader](https://gitlab.com/traffxml/traff-viewer/-/blob/8037388a280f18c5a3dc48ec39a9e2821e70ee09/src/main/java/org/traffxml/viewer/input/StaticSource.java).
+The [Java reader](https://gitlab.com/traffxml/libtraff/-/tree/ae6e2ae72c6950949864306d64dabd8091bd0f15) also checks 5,001 distinct messages, empty and withheld feeds, fractional and offset timestamps, future effect intervals, every event type in the crosswalk, effect quantifiers, diversion notes, forecast flags, urgency and escaped road attributes. The script verifies the hashes of Simple XML 2.7.1 and SLF4J API 1.7.12. Upstream Java deprecation warnings and SLF4J's missing binding notice are expected.
+
+The checks use a disposable directory. The regular Node and PostGIS suites need neither reader. See the [TraFF 0.8 specification](https://gitlab.com/traffxml/traff/-/tree/3478924d974563e6318e1e9680413c233692d360) and [TraFF Viewer's single-response URL reader](https://gitlab.com/traffxml/traff-viewer/-/blob/8037388a280f18c5a3dc48ec39a9e2821e70ee09/src/main/java/org/traffxml/viewer/input/StaticSource.java).
