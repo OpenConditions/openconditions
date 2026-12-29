@@ -1,9 +1,10 @@
 import { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
 import { gzipSync } from "node:zlib";
 import { digestPayload } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
 import { formatOf } from "../domains.js";
-import { streamFeed } from "../pipeline/measured-data.js";
+import { fetchStreamedBody, streamFeed } from "../pipeline/measured-data.js";
 import { clearReferenceCaches, loadReference } from "../pipeline/reference.js";
 import { isTransientSocketError, withStreamRetry } from "../pipeline/stream-retry.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
@@ -75,10 +76,22 @@ describe("streaming feed error handling", () => {
     expect(map).toBeUndefined();
   });
 
-  it("streamFeed rejects (does not crash) on a mid-stream source error", async () => {
+  it("rejects (does not crash) on a mid-stream source error, after fetching it again", async () => {
+    let requests = 0;
     await expect(
-      streamFeed(NDW_FLOW, formatOf(NDW_FLOW).stream!, async () => erroringStream(), CTX),
-    ).rejects.toThrow();
+      fetchStreamedBody(NDW_FLOW, async () => {
+        requests++;
+        return erroringStream();
+      }),
+    ).rejects.toThrow("other side closed");
+    expect(requests).toBe(3);
+  });
+
+  it("rejects a download that broke off without a socket error", async () => {
+    const whole = gzipSync(Buffer.alloc(100_000, "<site/>"));
+    await expect(
+      fetchStreamedBody(NDW_FLOW, async () => Readable.from([whole.subarray(0, -20)])),
+    ).rejects.toThrow(/unexpected end of file/);
   });
 });
 
@@ -94,7 +107,7 @@ describe("streamed payload digest", () => {
     const { output, payload } = await streamFeed(
       NDW_FLOW,
       formatOf(NDW_FLOW).stream!,
-      async () => Readable.from([body]),
+      await fetchStreamedBody(NDW_FLOW, async () => Readable.from([body])),
       CTX,
     );
     const { features, observations, situations } = output;
@@ -104,6 +117,25 @@ describe("streamed payload digest", () => {
     expect(payload.sha256).toBe(digestPayload("", xml).sha256);
     expect(payload.bytes).toBe(xml.length);
   });
+
+  it.each([true, false])(
+    "holds a body small and knows its decoded size and fetch time (gzip: %s)",
+    async (gzip) => {
+      const xml = Buffer.alloc(5_000_000, "<siteMeasurements/>");
+      const feed = { ...NDW_FLOW, endpoints: { main: { ...NDW_FLOW.endpoints["main"]!, gzip } } };
+      const times = ["2026-12-29T19:00:00.000Z", "2026-12-29T19:00:09.000Z"];
+      let requests = 0;
+      const body = await fetchStreamedBody(
+        feed,
+        // The first connection drops half-way: the document is of the second request.
+        async () =>
+          requests++ === 0 ? erroringStream() : Readable.from([gzip ? gzipSync(xml) : xml]),
+        () => times[requests]!,
+      );
+      expect(body).toMatchObject({ bytes: xml.length, fetchedAt: times[1] });
+      expect(await buffer(body.open())).toEqual(xml);
+    },
+  );
 });
 
 describe("withStreamRetry", () => {
