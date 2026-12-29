@@ -106,6 +106,12 @@ jobs:
       - name: Compose file up to date
         run: pnpm check:compose
 
+      - name: Build the documentation and check internal links
+        run: |
+          pnpm -C docs install --frozen-lockfile
+          pnpm -C docs typecheck
+          pnpm -C docs build
+
       - name: Migrations match the schema code
         run: pnpm check:migrations
 
