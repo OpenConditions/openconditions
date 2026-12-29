@@ -61,6 +61,12 @@ export * from "./stations-france.js";
 export * from "./stations-webtris.js";
 export * from "./tmc/index.js";
 export * from "./trafikverket.js";
+export {
+  createTravelTimeRoutesParser,
+  parseTravelTimeRoutes,
+  type TravelTimeRoute,
+  type TravelTimeRoutes,
+} from "./travel-times/routes.js";
 export * from "./types.js";
 export * from "./wa-webeoc.js";
 export * from "./wzdx.js";

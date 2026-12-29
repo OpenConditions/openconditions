@@ -87,6 +87,8 @@ export const ROADS_SOURCE_FORMATS = [
   "cifs",
   "datex2-elaborated",
   "datex2-locations",
+  "datex2-travel-times",
+  "datex2-travel-time-routes",
   "datex2-measured",
   "datex2-sites",
   "digitraffic",

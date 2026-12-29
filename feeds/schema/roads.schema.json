@@ -50,6 +50,7 @@
               "events",
               "conditions",
               "flow",
+              "traveltimes",
               "signs"
             ]
           },
@@ -71,6 +72,7 @@
               "datex2",
               "datex2-elaborated",
               "datex2-measured",
+              "datex2-travel-times",
               "digitraffic",
               "digitraffic-traffic-measurement",
               "fdt",
@@ -436,6 +438,7 @@
                     "bcn-trams-csv",
                     "datex2-locations",
                     "datex2-sites",
+                    "datex2-travel-time-routes",
                     "fintraffic-stations",
                     "france-comptage-csv",
                     "hk-detector-csv",

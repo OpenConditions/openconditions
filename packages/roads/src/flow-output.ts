@@ -56,6 +56,8 @@ export interface FlowOutput {
   observations: Record<string, unknown>[];
   /** Congestion situation drafts derived from the readings' levels of service. */
   situations: Record<string, unknown>[];
+  /** The features are all the source has: a stored one that is not among them has been withdrawn. */
+  featuresComplete?: boolean;
 }
 
 /** A stored free-flow speed of a site, and how it was obtained. */

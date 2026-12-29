@@ -55,6 +55,12 @@ export interface ParseContext {
   cadenceSec: number;
   /** Decoded reference data by role. */
   reference: Readonly<Record<string, unknown>>;
+  /**
+   * Reports that the payload names something the reference data of `role` does
+   * not hold, such as a newer revision of a site. The data is then loaded
+   * again before its cadence is up, though not on every poll.
+   */
+  referenceOutdated?(role: string): void;
   /** Acquisition URL and decoded-byte identity, by role; never source document metadata. */
   payloadEvidence?: Readonly<Record<string, readonly PayloadDigest[]>>;
   /**
