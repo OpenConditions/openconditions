@@ -14,6 +14,8 @@ import type { SnapshotInspection } from "./snapshot-inspection.js";
 interface ChildPayload {
   data: Uint8Array;
   gzipped: boolean;
+  /** Decoded size of a held payload, used to size its inflate buffer. */
+  bytes?: number;
 }
 
 /** One parse handed to the child. */

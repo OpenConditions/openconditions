@@ -6,6 +6,7 @@ import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
 import { boundedGunzip, maxFeedBytes } from "./egress.js";
 import type { FetchState, ItemsFetch, Pacer } from "./fetch-types.js";
 import { decodedFromGzip, heldBuffer, holdPayload } from "./held.js";
+import { utcInstant } from "./instants.js";
 import { digestPayload, type PayloadDigest } from "./payload.js";
 import { redactUrl } from "./redact.js";
 
@@ -222,12 +223,14 @@ export function withChangesSince(
 ): string[] {
   const param = endpoint.changesSince?.param;
   if (param === undefined || since === undefined) return [...urls];
-  const instant = new Date(Math.floor(since / 1000) * 1000).toISOString().replace(".000Z", "Z");
-  return urls.map((url) => {
-    const asked = new URL(url);
-    asked.searchParams.set(param, instant);
-    return asked.toString();
-  });
+  return urls.map((url) => askedSince(url, param, since));
+}
+
+/** `url` with `param` set to the instant `since` (epoch ms), in whole seconds rounded down. */
+export function askedSince(url: string, param: string, since: number): string {
+  const asked = new URL(url);
+  asked.searchParams.set(param, utcInstant(new Date(Math.floor(since / 1000) * 1000)));
+  return asked.toString();
 }
 
 /** Diagnostic coercion must not turn a tolerated fetch failure into a failed batch. */

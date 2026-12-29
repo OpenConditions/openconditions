@@ -36,6 +36,7 @@ import {
   ocpdbAssociations,
   ocpdbSources,
   ocpiListEntries,
+  type RawRecord,
   text,
 } from "@openconditions/ocpi";
 import { colocateSites } from "../colocate.js";
@@ -767,7 +768,11 @@ function* recordsOf<T>(
   }
 }
 
-function* locationsOf(feedId: string, bodies: readonly Buffer[]): Generator<OcpiLocation, void> {
+/** The locations of the list bodies, one at a time; one the decoder refuses is skipped. */
+export function* locationsOf(
+  feedId: string,
+  bodies: readonly Buffer[],
+): Generator<OcpiLocation, void> {
   for (const { value } of recordsOf(feedId, bodies, normaliseLocation)) yield value;
 }
 
@@ -789,36 +794,50 @@ function rereadTariff(bytes: Buffer): () => OcpiTariff {
 }
 
 /** Every tariff is read once here, so an unreadable one is skipped, and again where sites name it. */
-function* tariffsOf(feedId: string, bodies: readonly Buffer[]): Generator<TariffSource, void> {
+export function* tariffsOf(
+  feedId: string,
+  bodies: readonly Buffer[],
+): Generator<TariffSource, void> {
   for (const { value, bytes } of recordsOf(feedId, bodies, normaliseTariff)) {
     yield tariffSource(value, rereadTariff(bytes));
   }
 }
 
+const uidOf = (raw: RawRecord) => text(raw["uid"]) ?? text(raw["evse_id"]);
+
 /**
- * The live states of a poll by uid: the `status` list, then each answer of
- * `changes` since it, oldest first, so an EVSE's latest change stands.
+ * The live states of a poll by uid, or by what `keyOf` reads from a record:
+ * the `status` list, then each answer of `changes` since it, oldest first, so
+ * an EVSE's latest change stands.
  */
-function liveStatesOf(feedId: string, payloads: FeedPayloads): Map<string, EvseState> {
-  return statusesOf(feedId, [...(payloads["status"] ?? []), ...(payloads["changes"] ?? [])]);
+export function liveStatesOf(
+  feedId: string,
+  payloads: FeedPayloads,
+  keyOf: (raw: RawRecord) => string | undefined = uidOf,
+): Map<string, EvseState> {
+  return statusesOf(feedId, [...(payloads["status"] ?? []), ...(payloads["changes"] ?? [])], keyOf);
 }
 
 /**
  * The bare EVSEs of a status endpoint (OCPDB's `evses`) as live states by
- * uid; an entry without a uid or status is skipped as `malformed`.
+ * `keyOf`; an entry without a key or status is skipped as `malformed`.
  */
-function statusesOf(feedId: string, bodies: readonly Buffer[]): Map<string, EvseState> {
+function statusesOf(
+  feedId: string,
+  bodies: readonly Buffer[],
+  keyOf: (raw: RawRecord) => string | undefined,
+): Map<string, EvseState> {
   const states = new Map<string, EvseState>();
   for (const body of bodies) {
     for (const { value: raw } of ocpiListEntries<unknown>(body)) {
-      const uid = isRecord(raw) ? (text(raw["uid"]) ?? text(raw["evse_id"])) : undefined;
+      const key = isRecord(raw) ? keyOf(raw) : undefined;
       const status = isRecord(raw) ? text(raw["status"])?.toUpperCase() : undefined;
-      if (!isRecord(raw) || uid === undefined || status === undefined) {
+      if (!isRecord(raw) || key === undefined || status === undefined) {
         recordSkipped(feedId, "malformed");
         continue;
       }
       const at = text(raw["status_last_updated"]) ?? text(raw["last_updated"]);
-      states.set(uid, at === undefined ? { status } : { status, at });
+      states.set(key, at === undefined ? { status } : { status, at });
     }
   }
   return states;

@@ -1,5 +1,5 @@
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
-import type postgres from "postgres";
+import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { bindRecords, drainBindingQueue } from "../pipeline/bind-records.js";
 import { rebindOnBoot } from "../pipeline/rebind.js";
@@ -65,6 +65,106 @@ function failingResolver(client: postgres.Sql): postgres.Sql {
     },
   });
 }
+
+test.each(["missing", "rebuilding"])(
+  "probes at most one candidate while the graph is %s and binds on the next drain",
+  async (state) => {
+    await writeSituations(
+      sql,
+      source,
+      ["line", "a", "b", "c"].map((key) => situationDraft(key)),
+    );
+    const reader = postgres(db.url, { max: 1 });
+    try {
+      await reader`BEGIN`;
+      if (state === "missing") await reader`DELETE FROM conditions.road_graph_state`;
+      else await reader`UPDATE conditions.road_graph_state SET status = 'rebuilding'`;
+      expect((await drainBindingQueue(reader, deps)).attempted).toBe(0);
+      expect(await rebindOnBoot(reader, deps)).toEqual({ rebound: 0 });
+      // One candidate is enough to tell whether region settings need validation.
+      const visits = await reader<{ relname: string; fetched: number }[]>`
+        SELECT relname, (seq_tup_read + idx_tup_fetch)::int AS fetched
+          FROM pg_stat_xact_user_tables WHERE schemaname = 'conditions'
+           AND relname IN ('binding_queue', 'situation')`;
+      expect(visits).toHaveLength(2);
+      for (const row of visits) expect(row.fetched, row.relname).toBeLessThanOrEqual(1);
+      expect(await reader`SELECT attempts FROM conditions.binding_queue`).toEqual(
+        Array(4).fill({ attempts: 0 }),
+      );
+    } finally {
+      await reader`ROLLBACK`;
+      await reader.end();
+    }
+    expect((await drainBindingQueue(sql, deps)).bound).toBe(4);
+    expect(await sql`SELECT 1 FROM conditions.binding_queue`).toHaveLength(0);
+  },
+);
+
+test("validates regions only for work that would reach the binder without a graph", async () => {
+  const invalid = { now, env: { SEGMENT_REGIONS: "[" } };
+  await sql`UPDATE conditions.road_graph_state SET status = 'rebuilding'`;
+  try {
+    await expect(drainBindingQueue(sql, invalid)).rejects.toThrow(
+      "SEGMENT_REGIONS is invalid JSON",
+    );
+    await expect(rebindOnBoot(sql, invalid)).rejects.toThrow("SEGMENT_REGIONS is invalid JSON");
+    await sql`UPDATE conditions.binding_queue SET next_attempt_at = now() + interval '1 hour'`;
+    expect((await drainBindingQueue(sql, invalid)).attempted).toBe(0);
+    await sql`TRUNCATE conditions.situation CASCADE`;
+    expect(await rebindOnBoot(sql, invalid)).toEqual({ rebound: 0 });
+  } finally {
+    await sql`UPDATE conditions.road_graph_state SET status = 'ready'`;
+  }
+});
+
+test("an upgrade still retires old bindings during a graph rebuild", async () => {
+  await bindRecords(sql, [id], deps);
+  await sql`UPDATE conditions.record_binding SET resolver_version='old'`;
+  await sql`UPDATE conditions.road_graph_state SET status='rebuilding'`;
+  try {
+    expect(await rebindOnBoot(sql, deps)).toEqual({ rebound: 0 });
+    expect(await sql`SELECT status FROM conditions.record_binding`).toEqual([
+      { status: "obsolete" },
+    ]);
+  } finally {
+    await sql`UPDATE conditions.road_graph_state SET status='ready'`;
+  }
+  expect((await rebindOnBoot(sql, deps)).rebound).toBe(1);
+});
+
+test("a rebuild starting during a drain leaves the work queued for the new graph", async () => {
+  const client = interleave("before", async () => {
+    await sql`UPDATE conditions.road_graph_state SET status = 'rebuilding'`;
+  });
+  try {
+    expect(await drainBindingQueue(client, deps)).toMatchObject({ bound: 0, writeErrors: 1 });
+    expect(await queue()).toMatchObject([{ attempts: 0, delayed: false }]);
+    await sql`UPDATE conditions.road_graph_state SET status = 'ready', generation = 'g2'`;
+    expect((await drainBindingQueue(sql, deps)).bound).toBe(1);
+    expect(await sql`SELECT graph_generation FROM conditions.record_binding`).toEqual([
+      { graph_generation: "g2" },
+    ]);
+  } finally {
+    await sql`UPDATE conditions.road_graph_state SET status = 'ready', generation = 'g1'`;
+  }
+});
+
+test("a ready graph takes the oldest due records first, breaking ties by id", async () => {
+  await writeSituations(
+    sql,
+    source,
+    ["line", "a", "b", "c"].map((key) => situationDraft(key)),
+  );
+  await sql`UPDATE conditions.binding_queue SET next_attempt_at = CASE
+    WHEN record_id = ${id} THEN now() - interval '1 hour'
+    WHEN record_id LIKE '%:c' THEN now() + interval '1 hour' ELSE now() END`;
+  expect((await drainBindingQueue(sql, { ...deps, limit: 2 })).bound).toBe(2);
+  expect(await sql`SELECT record_id FROM conditions.binding_queue ORDER BY record_id`).toEqual([
+    { record_id: `oc:situation:${source}:b` },
+    { record_id: `oc:situation:${source}:c` },
+  ]);
+});
+
 test("a resolver upgrade failure requeues acknowledged work and retries identical inputs", async () => {
   await bindRecords(sql, [id], deps);
   expect(await queue()).toHaveLength(0);

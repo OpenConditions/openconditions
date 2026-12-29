@@ -1,5 +1,6 @@
 import { drainSkipped, type FeedPayloads } from "@openconditions/ingest-framework";
 import { expect, test } from "vitest";
+import { OICP_FEED_ID } from "./helpers/charging-feed.js";
 import { chargingParser } from "./helpers/charging-parser.js";
 
 const json = (value: unknown) => [Buffer.from(JSON.stringify(value))];
@@ -51,7 +52,7 @@ test("TDX requires both ordinates and accepts a zero latitude", () => {
   expect(skipped).toEqual({ no_geometry: 1 });
 });
 
-const oicp = (...records: unknown[]) => parse("oicp", "ch-bfe-charging", { main: json(records) });
+const oicp = (...records: unknown[]) => parse("oicp", OICP_FEED_ID, { main: json(records) });
 const charger = { EvseID: "DE*ABC*E1", GeoCoordinates: { Google: "52.1 13" } };
 test("OICP checks both decimal and Google coordinates, including the entrance", () => {
   const { sites, skipped } = oicp(
@@ -100,7 +101,7 @@ test("OICP position groups publish only an operator common to every EVSE", () =>
     const { sites } = oicp(...rows);
     expect(sites).toMatchObject([
       {
-        id: "oc:feature:ch-bfe-charging:52.10000,13.00000",
+        id: `oc:feature:${OICP_FEED_ID}:52.10000,13.00000`,
         components: [{ key: a.EvseID }, { key: b.EvseID }],
       },
     ]);

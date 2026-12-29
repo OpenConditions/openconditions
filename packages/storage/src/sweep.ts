@@ -502,8 +502,16 @@ async function perSource(
   act: (tx: postgres.TransactionSql, ids: string[], sourceId: string) => Promise<unknown>,
   batch?: number,
 ): Promise<number> {
+  // Both tombstone states qualify. Naming the two partial index predicates lets
+  // PostgreSQL combine their bitmaps or scan once on mass expiry. The explicit
+  // non-null check lets generic plans account for rows without an expiry.
+  const discoveryWhere =
+    where === ON_DEMAND_EXPIRED && (table === "feature" || table === "offer")
+      ? `${where} AND r.expires_at IS NOT NULL
+         AND (r.tombstoned_at IS NULL OR r.tombstoned_at IS NOT NULL)`
+      : where;
   const sources = await sql.unsafe<{ source_id: string }[]>(
-    `SELECT DISTINCT r.source_id FROM conditions.${table} r WHERE ${where}`,
+    `SELECT DISTINCT r.source_id FROM conditions.${table} r WHERE ${discoveryWhere}`,
     [...params],
   );
   const limit = batch === undefined ? "" : `LIMIT ${batch}`;

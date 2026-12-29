@@ -36,7 +36,7 @@ async function payloadsOf(task: ParseTask): Promise<FeedPayloads> {
       const held = list.map((p) => ({
         data: Buffer.from(p.data.buffer, p.data.byteOffset, p.data.byteLength),
         gzipped: p.gzipped,
-        bytes: p.data.byteLength,
+        bytes: p.bytes ?? p.data.byteLength,
       }));
       return [role, await heldBuffers(held)] as const;
     }),

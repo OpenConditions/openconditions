@@ -552,15 +552,20 @@ export async function readSeries(
     const rawDays = entry.retention?.rawDays ?? 0;
     const retainedFrom = rawDays > 0 ? now.getTime() - rawDays * DAY_MS : -Infinity;
     const rawFrom = retainedFrom > q.from.getTime() ? new Date(retainedFrom).toISOString() : from;
+    // validWhilePolled uses the property from the stored template. Skip the
+    // per-reading lookup only when that property matches the registry entry.
+    const supersededAt =
+      entry.retention?.changeOnly !== true && series.template["property"] === entry.code
+        ? "NULL::timestamptz"
+        : `(SELECT min(n.phenomenon_start) FROM conditions.observation n
+             WHERE n.series_id = o.series_id AND n.phenomenon_start > o.phenomenon_start)`;
     // The cursor binds as text: a client serialising a timestamptz parameter
     // through a Date cannot carry the `-infinity` of a reading that is no forecast.
     const rows = await db.execute<
       (Rec & { payload_hashes: string[] | null; superseded_at: Date | string | null })[]
     >(
       `SELECT o.*, a.payload_hashes, receipt.provenance AS captured_provenance,
-              (SELECT min(n.phenomenon_start) FROM conditions.observation n
-                WHERE n.series_id = o.series_id AND n.phenomenon_start > o.phenomenon_start)
-                AS superseded_at
+              ${supersededAt} AS superseded_at
          FROM conditions.observation o
          LEFT JOIN conditions.source_poll_attempt a ON a.id = o.fetch_id
          LEFT JOIN conditions.contributor_receipt receipt

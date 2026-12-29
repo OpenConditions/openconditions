@@ -6,21 +6,61 @@
       "product": "charging",
       "name": "BFE charging points for electric cars (ich-tanke-strom.ch)",
       "tier": "authoritative",
-      "format": "oicp",
-      // The OICP files of every operator reporting to the federal office:
-      // the EVSE data, and their status rewritten every minute. No tariffs.
-      // BFE announces a public OCPI API with tariffs from November 2026.
+      "format": "ich-tanke-strom",
+      // The public OCPI 2.3.0 of the federal office, every operator reporting
+      // to it: about 10,300 locations with 18,600 EVSEs and 4,300 tariffs
+      // (December 2026), 1,000 to a page, refreshed several times a day. A
+      // connector's tariff ids are its own operator's; one in eight names a
+      // tariff the API does not hold. The states in the location list are as
+      // old as its last refresh, so they come from the status role.
+      // `/status` answers the last state of every EVSE received since
+      // `date_from`, oldest first and at most 5,000: in the daytime about two
+      // hours of them, with no sign that newer ones were left out. All of them
+      // (16,200) take four requests, hourly, which starts the held changes
+      // over; it does not end the state of an EVSE whose status is gone.
+      // Between them the changes role asks for those received since its last
+      // answer, a few hundred; `changesSince` replaces its `date_from`. Which
+      // EVSEs there are the location list says: one it calls REMOVED stays out
+      // whatever `/status` holds of it, until the list's next refresh.
       "endpoints": {
         "main": {
-          "url": "https://data.geo.admin.ch/ch.bfe.ladestellen-elektromobilitaet/data/oicp/ch.bfe.ladestellen-elektromobilitaet.json",
-          "cadenceSec": 3600,
+          "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/locations?limit=1000",
+          "pagination": { "mode": "link" },
+          "cadenceSec": 10800,
         },
         "status": {
-          "url": "https://data.geo.admin.ch/ch.bfe.ladestellen-elektromobilitaet/status/oicp/ch.bfe.ladestellen-elektromobilitaet.json",
+          "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/status?date_from=2020-01-01T00:00:00Z&limit=5000",
+          "pagination": {
+            "mode": "since",
+            "param": "date_from",
+            "timePath": "last_updated",
+            "pageSize": 5000,
+            "maxPages": 20,
+          },
+          "cadenceSec": 3600,
+        },
+        "changes": {
+          "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/status?date_from=2020-01-01T00:00:00Z&limit=5000",
+          "changesSince": { "param": "date_from" },
+          "pagination": {
+            "mode": "since",
+            "param": "date_from",
+            "timePath": "last_updated",
+            "pageSize": 5000,
+            "maxPages": 20,
+          },
           "cadenceSec": 300,
+        },
+        "tariffs": {
+          "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/tariffs?limit=1000",
+          "pagination": { "mode": "link" },
+          "cadenceSec": 10800,
         },
       },
       "freshnessWindowSec": 3600,
+      // 2,000 requests in five minutes per IP; above that the firewall answers
+      // a bare 403. A poll of every role takes about 21.
+      "requestLimits": { "perMinute": 400 },
       "license": "LicenseRef-opendata-swiss-terms-by-ask",
       "licenseUrl": "https://opendata.swiss/en/terms-of-use",
       "attribution": "Bundesamt für Energie BFE / ich-tanke-strom.ch",
@@ -30,18 +70,18 @@
         "placement": "visible",
         "surfaces": ["map", "content", "image"],
         "basis": "unresolved",
-        "reviewedAt": "2026-10-14",
+        "reviewedAt": "2026-12-29",
         "evidenceUrls": [
           "https://opendata.swiss/en/terms-of-use",
           "https://opendata.swiss/en/dataset/ladestationen-fuer-elektroautos",
-          "https://github.com/SFOE/ichtankestrom_Documentation",
+          "https://github.com/SFOE/ichtankestrom_Documentation/blob/main/How%20to%20access%20the%20data.md",
         ],
         "reason": "Exact source rights/placement remain unresolved; generic licence label is not collapse permission",
       },
       "terms": {
-        "url": "https://ckan.opendata.swiss/api/3/action/package_show?id=ladestationen-fuer-elektroautos",
-        "reviewedAt": "2026-10-29",
-        "note": "Licence review 2026-10-29: opendata.swiss terms_by_ask. \"\"rights\": \"https://opendata.swiss/terms-of-use#terms_by_ask\"\"",
+        "url": "https://github.com/SFOE/ichtankestrom_Documentation/blob/main/How%20to%20access%20the%20data.md",
+        "reviewedAt": "2026-12-29",
+        "note": "Licence review 2026-12-29: opendata.swiss terms_by_ask, for the GeoJSON files and the API alike. \"Terms of use: Open use. Must provide the source. Use for commercial purposes requires permission of the data owner.\" The dataset's opendata.swiss record still lists the OICP files only, under the same terms.",
       },
     },
   ],

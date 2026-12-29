@@ -29,6 +29,7 @@ import {
 } from "./evidence/crossValidateSweep.js";
 import { resolveRelayTrust } from "./relay.js";
 import { build } from "./server.js";
+import { resolveTrustedProxies } from "./trusted-proxies.js";
 
 const PORT = parseInt(process.env["PORT"] || "4200", 10);
 const HOST = process.env["HOST"] || "0.0.0.0";
@@ -43,13 +44,14 @@ const CROSS_VALIDATE_SWEEP_MS = 3 * 60_000;
 
 async function boot() {
   const url = requireCredential(process.env, "DATABASE_URL");
-  // A malformed timeout or write batch size, or a missing or malformed key,
-  // fails boot before the database is read.
+  // A malformed timeout, write batch size or proxy list, or a missing or
+  // malformed key, fails boot before the database is read.
   const schemaWaitMs = schemaWaitTimeoutMs(process.env, "OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS");
   writeBatchSizeFromEnv(process.env);
   const secretsKey = secretsKeyFromEnv(process.env);
   const instanceId = resolveInstanceId(process.env);
   resolveRelayTrust(process.env);
+  resolveTrustedProxies(process.env);
 
   // Requests and short sweeps only: a statement past 30 s or a lock wait past
   // 10 s fails rather than holding one of the five connections. Startup

@@ -1,0 +1,150 @@
+{
+  "data": [
+    {
+      "country_code": "CH",
+      "party_id": "SIN",
+      "id": "555a2132-9072-4960-a235-88329152e842",
+      "currency": "CHF",
+      "type": "REGULAR",
+      "elements": [
+        {
+          "price_components": [
+            {
+              "type": "ENERGY",
+              "price": 0.45,
+              "vat": 8.1,
+              "step_size": 1
+            }
+          ],
+          "restrictions": {
+            "start_date": "2026-08-12",
+            "end_date": "2100-01-01"
+          }
+        }
+      ],
+      "tax_included": "NO",
+      "start_date_time": "2026-08-12T00:00:00Z",
+      "end_date_time": "2099-12-31T23:59:59Z",
+      "last_updated": "2026-11-17T09:54:43Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "SHE",
+      "id": "d16718004e374efa3d0e2416ece33f53",
+      "currency": "CHF",
+      "type": "REGULAR",
+      "elements": [
+        {
+          "price_components": [
+            {
+              "type": "ENERGY",
+              "price": 0.8141,
+              "vat": 8.1,
+              "step_size": 1
+            }
+          ],
+          "restrictions": {
+            "start_time": "00:00",
+            "end_time": "23:59",
+            "min_duration": 0,
+            "max_duration": 86400,
+            "day_of_week": [
+              "MONDAY",
+              "TUESDAY",
+              "WEDNESDAY",
+              "THURSDAY",
+              "FRIDAY",
+              "SATURDAY",
+              "SUNDAY"
+            ]
+          }
+        }
+      ],
+      "tax_included": "N/A",
+      "last_updated": "2026-11-17T14:10:19Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "IOY",
+      "id": "CH*ONHW*HPC*ADHOC*002",
+      "currency": "CHF",
+      "type": "AD_HOC_PAYMENT",
+      "elements": [
+        {
+          "price_components": [
+            {
+              "type": "ENERGY",
+              "price": 0.8028,
+              "vat": 8.1,
+              "step_size": 1
+            }
+          ]
+        },
+        {
+          "price_components": [
+            {
+              "type": "TIME",
+              "price": 5.16,
+              "vat": 8.1,
+              "step_size": 60
+            }
+          ],
+          "restrictions": {
+            "start_time": "06:00",
+            "end_time": "22:00",
+            "min_duration": 3600,
+            "max_duration": 33600
+          }
+        }
+      ],
+      "tax_included": "NO",
+      "last_updated": "2026-12-11T09:09:20Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "IOY",
+      "id": "CH*ONHW*HPC*PT*002",
+      "currency": "CHF",
+      "type": "REGULAR",
+      "elements": [
+        {
+          "price_components": [
+            {
+              "type": "ENERGY",
+              "price": 0.8028,
+              "vat": 8.1,
+              "step_size": 1
+            },
+            {
+              "type": "TIME",
+              "price": 0,
+              "vat": 8.1,
+              "step_size": 60
+            }
+          ]
+        },
+        {
+          "price_components": [
+            {
+              "type": "TIME",
+              "price": 5.16,
+              "vat": 8.1,
+              "step_size": 60
+            }
+          ],
+          "restrictions": {
+            "start_time": "06:00",
+            "end_time": "22:00",
+            "min_duration": 3600,
+            "max_duration": 33600
+          }
+        }
+      ],
+      "tax_included": "NO",
+      "last_updated": "2026-07-17T13:59:13Z"
+    }
+  ],
+  "status_code": 1000,
+  "status_message": "Success",
+  "timestamp": "2026-12-29T10:32:39.642Z"
+}
