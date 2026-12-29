@@ -65,7 +65,8 @@ export interface WriteContext extends PollRef {
   observationRevisions?: readonly import("@openconditions/ingest-framework").ObservationRevision[];
   /**
    * The snapshot states every change-only reading its source publishes now
-   * (a full parse with every role answered): a polled change-only series it
+   * (a full parse with every role answered, or a poll of a whole list of
+   * states): a polled change-only series it
    * does not state has ended, and its reading stops holding.
    */
   statesComplete?: boolean;
