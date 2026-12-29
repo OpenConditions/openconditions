@@ -5704,6 +5704,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "speed_sites": {
+          "name": "speed_sites",
+          "type": "bigint[]",
+          "primaryKey": false,
+          "notNull": false
+        },
         "current_kph": {
           "name": "current_kph",
           "type": "double precision",
@@ -5915,6 +5921,12 @@
           "type": "double precision",
           "primaryKey": false,
           "notNull": true
+        },
+        "speed_sites": {
+          "name": "speed_sites",
+          "type": "bigint[]",
+          "primaryKey": false,
+          "notNull": false
         },
         "current_kph": {
           "name": "current_kph",
@@ -7169,6 +7181,68 @@
           "value": "\"tier\" IN ('authoritative', 'operator', 'aggregator', 'community')"
         }
       },
+      "isRLSEnabled": false
+    },
+    "conditions.sensor_match_failure": {
+      "name": "sensor_match_failure",
+      "schema": "conditions",
+      "columns": {
+        "subject_key": {
+          "name": "subject_key",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "location_hash": {
+          "name": "location_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "conditions.speed_coverage": {
+      "name": "speed_coverage",
+      "schema": "conditions",
+      "columns": {
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "as_of": {
+          "name": "as_of",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "counts": {
+          "name": "counts",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     }
   },

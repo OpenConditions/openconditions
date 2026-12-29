@@ -1,5 +1,11 @@
 import { CONTRIBUTOR_RECEIPT_VERSION, coreLog } from "@openconditions/core";
 import type postgres from "postgres";
+import {
+  READING_LIFETIME_MIN,
+  snapshotSpeedCoverage,
+  speedTime,
+  usableSpeed,
+} from "./speed-coverage.js";
 
 type Sql = postgres.Sql;
 // fuseSegmentSpeed and propagateSegmentSpeed both need to run against either
@@ -14,9 +20,6 @@ export interface WriteSensorObservationsResult {
   /** Rows inserted or updated in `segment_observation` this run. */
   written: number;
 }
-
-/** How long a site's reading stands for its segment. */
-const READING_LIFETIME_MIN = 15;
 
 /**
  * Partition links at each measured boundary. Keep point evidence in its own
@@ -60,7 +63,7 @@ function coveredIntervals(sql: FuseSql) {
  * source that has gone stale.
  */
 export async function writeSensorObservations(
-  sql: Sql,
+  sql: FuseSql,
   now: () => string,
 ): Promise<WriteSensorObservationsResult> {
   // A site contributes either a measured speed or, for a declared-LoS feed
@@ -72,13 +75,15 @@ export async function writeSensorObservations(
   // over the ratio ladder — and the ladder's ELSE 'stationary' arm is only
   // reached when there is a real mean speed, so an all-declared group never
   // misfuses free_flow to stationary.
+  const at = now();
   const rows = await sql`
     WITH locations AS (
       -- A link can span many segments. Read each site once before expanding
       -- its aggregate to the segments in bound.
       SELECT DISTINCT subject_key, location_hash FROM conditions.sensor_segment
     ), raw AS (
-      SELECT l.subject_key, l.source_id, l.property, l.value_num, l.value_text,
+      SELECT l.subject_key, l.source_id, l.series_id, l.property, l.value_num, l.value_text,
+        (${usableSpeed(sql, at)} AND f.tombstoned_at IS NULL) AS usable_speed,
         ss.location_hash = md5((l.template->'location')::text) AS same_location,
         (l.reading #>> '{baseline,freeFlow,value}')::double precision AS free_flow,
         l.reading #>> '{baseline,source}' AS baseline_source,
@@ -91,18 +96,20 @@ export async function writeSensorObservations(
         CASE WHEN l.property = 'traffic.los'
           THEN GREATEST(COALESCE(l.effective_until, l.effective_from), l.los_confirmed_at,
             CASE WHEN l.los_confirmed_at = st.last_publication_at THEN st.last_success_at END)
-          ELSE COALESCE(l.effective_until, l.effective_from) END AS at
+          ELSE ${speedTime(sql)} END AS at
       FROM locations ss
       JOIN conditions.observation_latest l ON l.subject_key = ss.subject_key
       JOIN conditions.source s
         ON s.id = l.source_id AND s.domain = 'roads' AND s.product = 'flow'
+      LEFT JOIN conditions.feature f ON f.id=l.feature_id
       LEFT JOIN conditions.contributor_receipt receipt ON receipt.id = l.contributor_receipt_id AND receipt.version = ${CONTRIBUTOR_RECEIPT_VERSION}
       LEFT JOIN conditions.source_status st ON st.source = l.source_id
       WHERE l.property IN ('traffic.speed', 'traffic.los')
         AND l.subject_kind='feature' AND l.component_key IS NULL
     ), fresh AS (
       SELECT * FROM raw
-       WHERE same_location AND at >= ${now()}::timestamptz - make_interval(mins => ${READING_LIFETIME_MIN})
+       WHERE same_location AND (usable_speed OR (property='traffic.los'
+         AND at >= ${at}::timestamptz - make_interval(mins => ${READING_LIFETIME_MIN})))
     ), selected AS (
       SELECT fresh.*,
         max(free_flow) FILTER (WHERE property = 'traffic.speed') OVER (PARTITION BY subject_key, source_id) AS selected_free_flow,
@@ -111,6 +118,7 @@ export async function writeSensorObservations(
       FROM fresh
     ), site AS (
       SELECT subject_key, source_id AS source,
+        min(series_id) FILTER (WHERE property='traffic.speed') AS speed_site,
         max(value_num) FILTER (WHERE property = 'traffic.speed') AS speed,
         max(free_flow) FILTER (WHERE property = 'traffic.speed') AS free_flow,
         max(value_text) FILTER (WHERE property = 'traffic.los') AS los,
@@ -143,16 +151,18 @@ export async function writeSensorObservations(
       -- A disappearing reading can merge two neighbouring intervals back
       -- together. Remove obsolete keys in the same statement as the upsert.
       DELETE FROM conditions.segment_observation o
-      WHERE o.source_tier = 'sensor' AND EXISTS (
+      -- A swept station can lose its final latest row before its old
+      -- aggregate expires. Retire our tracked speeds even without a raw row.
+      WHERE o.source_tier = 'sensor' AND (o.speed_sites IS NOT NULL OR EXISTS (
         SELECT FROM raw l JOIN conditions.sensor_segment m USING (subject_key)
-        WHERE m.segment_id=o.segment_id AND l.source_id=o.source)
+        WHERE m.segment_id=o.segment_id AND l.source_id=o.source))
       AND NOT EXISTS (
         SELECT FROM bound b WHERE b.segment_id=o.segment_id AND b.source=o.source
           AND b.lo=o.from_fraction AND b.hi=o.to_fraction)
     )
     INSERT INTO conditions.segment_observation
-      (segment_id, from_fraction, to_fraction, source, source_tier, current_kph, free_flow_kph, speed_ratio, los, confidence_score, sample_count, observed_at, expires_at, native_field_sources, field_sources, field_contributors, field_lineage_complete, permission_licenses)
-    SELECT agg.segment_id, agg.lo, agg.hi, agg.source, 'sensor',
+      (segment_id, from_fraction, to_fraction, source, source_tier, speed_sites, current_kph, free_flow_kph, speed_ratio, los, confidence_score, sample_count, observed_at, expires_at, native_field_sources, field_sources, field_contributors, field_lineage_complete, permission_licenses)
+    SELECT agg.segment_id, agg.lo, agg.hi, agg.source, 'sensor', agg.speed_sites,
       agg.current_kph, agg.free_flow_kph, agg.speed_ratio,
       CASE
         WHEN agg.declared_rank = 4 THEN 'blocked'
@@ -186,6 +196,7 @@ export async function writeSensorObservations(
         'geometry', conditions.flow_osm_credit())) AS field_contributors
       FROM (
       SELECT site.segment_id, site.lo, site.hi, site.source,
+        array_agg(site.speed_site) FILTER (WHERE site.speed IS NOT NULL) AS speed_sites,
         avg(site.speed) AS current_kph,
         avg(site.ff_kph) AS free_flow_kph,
         CASE WHEN avg(site.ff_kph) > 0 AND avg(site.speed) IS NOT NULL
@@ -215,7 +226,7 @@ export async function writeSensorObservations(
     ) base
     ) agg
     ON CONFLICT (segment_id, source, from_fraction, to_fraction) DO UPDATE SET
-      current_kph=EXCLUDED.current_kph, free_flow_kph=EXCLUDED.free_flow_kph, speed_ratio=EXCLUDED.speed_ratio,
+      speed_sites=EXCLUDED.speed_sites, current_kph=EXCLUDED.current_kph, free_flow_kph=EXCLUDED.free_flow_kph, speed_ratio=EXCLUDED.speed_ratio,
       los=EXCLUDED.los, confidence_score=EXCLUDED.confidence_score, sample_count=EXCLUDED.sample_count,
       observed_at=EXCLUDED.observed_at, expires_at=EXCLUDED.expires_at,
       native_field_sources=EXCLUDED.native_field_sources, field_lineage_complete=EXCLUDED.field_lineage_complete,
@@ -279,7 +290,7 @@ export async function fuseSegmentSpeed(
     ),
     speed AS (
       SELECT DISTINCT ON (segment_id, lo, hi)
-        segment_id, lo, hi, source, current_kph, free_flow_kph, speed_ratio, los AS speed_los, source_tier, observed_at,
+        segment_id, lo, hi, source, speed_sites, current_kph, free_flow_kph, speed_ratio, los AS speed_los, source_tier, observed_at,
         field_contributors, native_field_sources, field_lineage_complete
       FROM covered
       WHERE current_kph IS NOT NULL
@@ -312,9 +323,9 @@ export async function fuseSegmentSpeed(
       SELECT segment_id, lo, hi FROM declared
     )
     INSERT INTO conditions.segment_speed
-      (segment_id, from_fraction, to_fraction, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at, native_field_sources, field_sources, field_contributors, field_lineage_complete, permission_licenses)
+      (segment_id, from_fraction, to_fraction, speed_sites, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at, native_field_sources, field_sources, field_contributors, field_lineage_complete, permission_licenses)
     SELECT
-      segs.segment_id, segs.lo, segs.hi, sp.current_kph, sp.free_flow_kph, sp.speed_ratio,
+      segs.segment_id, segs.lo, segs.hi, sp.speed_sites, sp.current_kph, sp.free_flow_kph, sp.speed_ratio,
       COALESCE(
         CASE d.los_rank WHEN 4 THEN 'blocked' WHEN 3 THEN 'stationary' WHEN 2 THEN 'queuing'
                         WHEN 1 THEN 'heavy' WHEN 0 THEN 'free_flow' ELSE NULL END,
@@ -361,7 +372,7 @@ export async function fuseSegmentSpeed(
           ELSE jsonb_build_object('confidence', declared_lineage.native_ids) END AS native_fields
     ) lineage
     ON CONFLICT (segment_id, from_fraction, to_fraction) DO UPDATE SET
-      current_kph=EXCLUDED.current_kph, free_flow_kph=EXCLUDED.free_flow_kph, speed_ratio=EXCLUDED.speed_ratio,
+      speed_sites=EXCLUDED.speed_sites, current_kph=EXCLUDED.current_kph, free_flow_kph=EXCLUDED.free_flow_kph, speed_ratio=EXCLUDED.speed_ratio,
       los=EXCLUDED.los, confidence='measured', source_tier=EXCLUDED.source_tier, contributing=EXCLUDED.contributing,
       is_estimated=false, observed_at=EXCLUDED.observed_at, updated_at=EXCLUDED.updated_at,
       native_field_sources=EXCLUDED.native_field_sources, field_sources=EXCLUDED.field_sources,
@@ -513,12 +524,24 @@ export async function refreshSegmentSpeed(
   now: () => string,
 ): Promise<RefreshSegmentSpeedResult> {
   try {
-    const { written } = await writeSensorObservations(sql, now);
-    const { measured, estimated } = await sql.begin(async (tx) => {
-      const fused = await fuseSegmentSpeed(tx, now);
-      const propagated = await propagateSegmentSpeed(tx, now);
-      return { measured: fused.measured, estimated: propagated.estimated };
-    });
+    const at = now();
+    const clock = () => at;
+    const { written, measured, estimated } = await sql.begin(
+      "isolation level repeatable read",
+      async (tx) => {
+        const { written } = await writeSensorObservations(tx, clock);
+        const { measured } = await fuseSegmentSpeed(tx, clock);
+        const { estimated } = await propagateSegmentSpeed(tx, clock);
+        // Diagnostic failure must never prevent publication. The previous
+        // snapshot retains its own timestamp if it cannot be replaced.
+        try {
+          await tx.savepoint((sp) => snapshotSpeedCoverage(sp, at));
+        } catch (err) {
+          coreLog.warn("[ingest] speed coverage unavailable:", err);
+        }
+        return { written, measured, estimated };
+      },
+    );
     coreLog.info(
       `[ingest] segment-speed refresh: written ${written}, measured ${measured}, estimated ${estimated}`,
     );

@@ -44,6 +44,32 @@ A compass direction or bearing can distinguish opposite directions on the same r
 
 For a measured link, the graph must follow the whole line in one direction. A gap or a crossing at the midpoint isn't enough. Each segment on the matched path gets one contribution from the site. If the publisher changes the site's location or direction, the next speed refresh stops using the changed reading until the [graph rebuild](routing.md#import-a-road-graph) matches it again.
 
+## Find where a feed loses speed coverage
+
+Use the [operator token](configuration.md#http-access) on the ingest host. Keep it out of command arguments and logs. With `OPENCONDITIONS_OPERATOR_TOKEN` set in a private shell, run
+
+```bash
+printf 'Authorization: Bearer %s\n' "$OPENCONDITIONS_OPERATOR_TOKEN" |
+  curl -fsS -H @- http://127.0.0.1:4100/feeds/status |
+  jq '.feeds[] | select(.speedCoverage) | {id, speedCoverage}'
+```
+
+Look for one `speedCoverage` object per configured road flow feed. Check `asOf` first. The primary ingest process refreshes speeds every five minutes. A failed count leaves the previous timestamp in place. If no counts appear, check operator access and the ingest log. Without an operator token, the database owner can read the same snapshot with `SELECT source, as_of, counts FROM conditions.speed_coverage ORDER BY source`.
+
+Each station counts once per feed, even if its measurement spans several roads.
+
+| Counts                     | What to check                                                                                                                                                                                                                                                                                                                                               |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sites`, `withSpeed`       | Compare known stations with those carrying a site speed. Lane readings and declared congestion alone don't supply one.                                                                                                                                                                                                                                      |
+| `fresh`                    | The speed is finite, nonnegative, unexpired and less than 15 minutes old. A mean ages from the end of its measurement period. Future readings wait.                                                                                                                                                                                                         |
+| `matched`, `unmatched`     | Every fresh station either matches a road or has one failure reason. Check `no_nearby_road` against graph coverage. For `ambiguous`, `direction`, `road_reference` or `carriageway`, compare the [site and road](#why-a-site-can-have-a-speed-but-no-segment). New or moved stations can show `not_attempted` or `location_changed` until the next rebuild. |
+| `selected`, `published`    | A selected speed won at least one interval or point. Another source can win on freshness or priority. A drop from selected to published means [public use was withheld](#why-public-values-can-be-missing).                                                                                                                                                 |
+| `routing`, `publicRouting` | Stations supplying measured links in the operator and public routing feeds respectively. Point counters can supply a map speed but never a routing link.                                                                                                                                                                                                    |
+
+For a router that requests `/segments/speed.csv?coverage=1`, the optional last column `speed_sites` identifies the source, refresh time in Unix milliseconds and station numbers. For example, `nl-ndw-flow:1767225600000:1;2` means two stations supplied this speed. Count each number once within that response only. The field stays empty without station evidence. The server omits the column if adding it would take the feed above 32 MiB.
+
+Compare the same refresh and scope with the router's own counts. A short link may cover no complete routing edge.
+
 ## How congestion is derived
 
 A speed of 40 km/h might be normal for a city street and a queue on a motorway. The service compares the current speed with a free-flow speed for the same site. It uses a publisher's reference speed first, then an estimate from the site's own history, then a nearby OpenStreetMap speed limit if [fallback lookups](configuration.md#roads-and-crowd-reports) are enabled.

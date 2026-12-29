@@ -68,10 +68,28 @@ function compatible(roads: SensorLocation["roads"], segment: SpineSegment): bool
   });
 }
 
-function unique(candidates: Candidate[]): SensorMatch[] {
+type Failure =
+  | "no_nearby_road"
+  | "search_limit"
+  | "direction"
+  | "road_reference"
+  | "carriageway"
+  | "geometry"
+  | "no_continuous_path"
+  | "ambiguous";
+
+type MatchResult = { matches: SensorMatch[]; reason: null } | { matches: []; reason: Failure };
+
+function rejected(reason: Failure): MatchResult {
+  return { matches: [], reason };
+}
+
+function unique(candidates: Candidate[], empty: Failure): MatchResult {
   candidates.sort((a, b) => a.distance - b.distance);
   const [best, other] = candidates;
-  return best && (!other || other.distance - best.distance > MARGIN_M) ? best.matches : [];
+  if (!best) return rejected(empty);
+  if (other && other.distance - best.distance <= MARGIN_M) return rejected("ambiguous");
+  return { matches: best.matches, reason: null };
 }
 
 // Projection.fraction is weighted in metres. PostGIS clips a 4326 geometry
@@ -242,27 +260,43 @@ export function matchSite(
   site: SensorLocation,
   nearby: SpineSegment[],
   radius: number,
-): SensorMatch[] {
-  if (nearby.length > MAX_CANDIDATES || site.direction?.value === "both") return [];
+): MatchResult {
+  if (!nearby.length) return rejected("no_nearby_road");
+  if (nearby.length > MAX_CANDIDATES) return rejected("search_limit");
+  if (site.direction?.value === "both") return rejected("direction");
   const travel = travelDirectionOf(site.direction);
   // A positive chainage or an Alert-C sign has no relationship to OSM way order.
   if ((site.direction && !travel) || travel?.kind === "one" || travel?.kind === "unplaced")
-    return [];
+    return rejected("direction");
   const segments = nearby.filter(
     (s) => compatible(site.roads, s) && s.coords.length >= 2 && s.lengthM > 0,
   );
-  if (!segments.length) return [];
+  if (!segments.length) {
+    const valid = nearby.filter((s) => s.coords.length >= 2 && s.lengthM > 0);
+    if (!valid.length) return rejected("geometry");
+    const refs = site.roads?.map(({ ref }) => ({ ref }));
+    return rejected(valid.some((s) => compatible(refs, s)) ? "carriageway" : "road_reference");
+  }
   const heading = travel?.kind === "heading" ? travel.bearingDeg : undefined;
   if (site.geometry.type === "Point") {
-    if (travel && heading === undefined) return [];
-    return unique(pointCandidates(site.geometry.coordinates as LngLat, segments, heading, radius));
+    if (travel && heading === undefined) return rejected("direction");
+    const point = site.geometry.coordinates as LngLat;
+    const candidates = pointCandidates(point, segments, heading, radius);
+    if (
+      !candidates.length &&
+      heading !== undefined &&
+      pointCandidates(point, segments, undefined, radius).length
+    )
+      return rejected("direction");
+    return unique(candidates, "geometry");
   }
   const line = orderedLine(site.geometry);
   const first = line?.[0],
     last = line?.at(-1);
   if (!line || !first || !last || haversineMeters(first, last) < BIND_DEFAULTS.minBearingLengthM)
-    return [];
+    return rejected("geometry");
   const candidates: Candidate[] = [];
+  let searched = false;
   // Digitisation order is evidence of travel only for an explicit geometry axis.
   for (const reverse of [false, true]) {
     if (reverse ? travel?.kind === "along" : travel?.kind === "against") continue;
@@ -273,9 +307,10 @@ export function matchSite(
         MAX_TURN_DEG
     )
       continue;
+    searched = true;
     const paths = lineCandidates(oriented, segments, radius);
-    if (!paths) return [];
+    if (!paths) return rejected("search_limit");
     candidates.push(...paths);
   }
-  return unique(candidates);
+  return unique(candidates, searched ? "no_continuous_path" : "direction");
 }

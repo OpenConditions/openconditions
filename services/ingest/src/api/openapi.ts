@@ -280,7 +280,7 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
     path: "/feeds/status",
     operationId: "getFeedStatus",
     summary:
-      "The feeds of the catalogue with their operational status: `{ schemaVersion, instanceId, collectedAt, graph, feeds }`. `graph` is the road graph's `{ generation, status, regions }` (`status` one of `ready`, `partial`, `missing`, `unknown`). Each feed has its id, name, domain, credential flags (`hasCredentials`, `missingEnv`), `selectionState`, cadence, freshness window and rights, its durable poll status, and `binding` metrics where its events bind to the road graph; discovered catalogue children and disabled feeds (`state: disabled`, `disabledReason`) are listed too.",
+      "The feeds of the catalogue with their operational status: `{ schemaVersion, instanceId, collectedAt, graph, feeds }`. `graph` is the road graph's `{ generation, status, regions }` (`status` one of `ready`, `partial`, `missing`, `unknown`). Each feed has its id, name, domain, credential flags (`hasCredentials`, `missingEnv`), `selectionState`, cadence, freshness window and rights, its durable poll status, and `binding` metrics where its events bind to the road graph; discovered catalogue children and disabled feeds (`state: disabled`, `disabledReason`) are listed too. For operators, `speedCoverage` reports distinct flow stations at the last speed refresh, including match failures, selected speeds and public and operator routing eligibility.",
     produces: ["application/json"],
   },
   {
@@ -307,6 +307,14 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
     summary:
       "Measured speeds per directed interval. Every row includes from_fraction, to_fraction and shape (longitude latitude pairs separated by semicolons, empty for whole ways). Point readings, estimates and, in public scope, restricted speeds are omitted." +
       LICENSE_HEADER,
+    query: z.object({
+      coverage: z
+        .literal("1")
+        .optional()
+        .describe(
+          "Request an extra speed_sites column with the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence. The column is omitted if it would take the feed above 32 MiB.",
+        ),
+    }),
     produces: ["text/csv"],
   },
   {

@@ -215,6 +215,10 @@ export function segmentConditionsToExclusions(
 export interface SegmentSpeedCsvRow {
   fromFraction: number;
   toFraction: number;
+  /** Internal numbers are replaced with response-local ordinals before serialization. */
+  speedSites?: string[] | null;
+  speedSource?: string | null;
+  refreshedAt?: Date;
   shape: [number, number][] | null;
   wayId: string | number;
   dir: string;
@@ -224,17 +228,34 @@ export interface SegmentSpeedCsvRow {
 }
 
 /** Fractions follow travel order. A partial interval always includes its clipped path. */
-export function flowToSegmentSpeedCsv(rows: SegmentSpeedCsvRow[]): string {
-  const lines = ["way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_fraction,shape"];
+export function flowToSegmentSpeedCsv(rows: SegmentSpeedCsvRow[], coverage = false): string {
+  const header = "way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_fraction,shape";
+  const lines = [coverage ? `${header},speed_sites` : header];
+  const stations = new Map<string, number>();
+  const ordinal = (id: string) => {
+    const number = stations.get(id) ?? stations.size + 1;
+    stations.set(id, number);
+    return number;
+  };
   for (const row of rows) {
     const { fromFraction: from, toFraction: to } = row;
     if (!(0 <= from && from < to && to <= 1)) continue;
     const whole = from === 0 && to === 1;
     if (!whole && (!row.shape || row.shape.length < 2)) continue;
     const shape = whole ? "" : row.shape?.map(([lon, lat]) => `${lon} ${lat}`).join(";");
-    lines.push(
-      [row.wayId, row.dir, row.currentKph, row.freeFlowKph, row.los, from, to, shape].join(","),
-    );
+    const fields = [row.wayId, row.dir, row.currentKph, row.freeFlowKph, row.los, from, to, shape];
+    if (coverage) {
+      const { speedSource, speedSites, refreshedAt } = row;
+      fields.push(
+        speedSource &&
+          /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(speedSource) &&
+          speedSites?.length &&
+          refreshedAt
+          ? `${speedSource}:${refreshedAt.getTime()}:${speedSites.map(ordinal).join(";")}`
+          : "",
+      );
+    }
+    lines.push(fields.join(","));
   }
   return lines.join("\n");
 }

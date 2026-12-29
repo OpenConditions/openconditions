@@ -735,6 +735,7 @@ CREATE TABLE "conditions"."segment_observation" (
 	"to_fraction" double precision NOT NULL,
 	"source" text NOT NULL,
 	"source_tier" text NOT NULL,
+	"speed_sites" bigint[],
 	"current_kph" double precision,
 	"free_flow_kph" double precision,
 	"speed_ratio" double precision,
@@ -771,6 +772,7 @@ CREATE TABLE "conditions"."segment_speed" (
 	"segment_id" text NOT NULL,
 	"from_fraction" double precision NOT NULL,
 	"to_fraction" double precision NOT NULL,
+	"speed_sites" bigint[],
 	"current_kph" double precision,
 	"free_flow_kph" double precision,
 	"speed_ratio" double precision,
@@ -806,6 +808,18 @@ CREATE TABLE "conditions"."sensor_baseline" (
 	"sample_count" integer NOT NULL,
 	"computed_at" timestamp with time zone NOT NULL,
 	CONSTRAINT "sensor_baseline_pkey" PRIMARY KEY("subject_key","dow_bucket","tod_bucket","method")
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."sensor_match_failure" (
+	"subject_key" text PRIMARY KEY NOT NULL,
+	"location_hash" text,
+	"reason" text NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."speed_coverage" (
+	"source" text PRIMARY KEY NOT NULL,
+	"as_of" timestamp with time zone NOT NULL,
+	"counts" jsonb NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."sensor_segment" (

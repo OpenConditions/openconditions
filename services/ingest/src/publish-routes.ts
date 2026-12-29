@@ -41,6 +41,11 @@ import {
   type SourceOperationalStatus,
   type SourceStatusReader,
 } from "./pipeline/source-status.js";
+import {
+  readSpeedCoverage,
+  type SpeedCoverage,
+  speedScopeClause,
+} from "./pipeline/speed-coverage.js";
 import { runner } from "./query-runner.js";
 
 type Sql = postgres.Sql;
@@ -159,20 +164,6 @@ async function storedRestrictedOf(
 }
 
 /**
- * The SQL condition, over a table with a `contributing` source-id array
- * (`segment_speed` aliased `sp`, or whichever `alias` names), under which
- * `scope` may read a derived value: the operator any, the public none a
- * restricted source contributed to, and all captured measurement licences are public.
- */
-function speedScopeClause(scope: Scope, alias = "sp"): string {
-  return scope === "operator"
-    ? "true"
-    : `conditions.flow_public_licenses(${alias}.permission_licenses)
-       AND NOT EXISTS (SELECT 1 FROM conditions.source scope_source
-                    WHERE scope_source.id = ANY(${alias}.contributing) AND scope_source.restricted)`;
-}
-
-/**
  * The SQL condition, over `segment_profile` aliased `sp`, under which `scope`
  * may read a segment's weekly profile: the operator any, the public none with
  * a bucket that names a restricted source or no source at all (provenance
@@ -280,6 +271,7 @@ type FeedStatusRow = {
   disabledReason?: string;
   /** Binding outcomes of this feed's events; absent while it has no bindings. */
   binding?: BindingMetrics;
+  speedCoverage?: SpeedCoverage;
 } & FeedRunStatus;
 
 function legacyStatus(status: SourceOperationalStatus): FeedRunStatus {
@@ -308,10 +300,11 @@ export function registerFeedStatusRoute(
   bindingMetrics: BindingMetricsReader,
   sourceStatus?: SourceStatusReader,
   graphStatus?: FeedGraphStatusReader,
+  coverage?: () => Promise<Map<string, SpeedCoverage>>,
 ): void {
   // The service validated it at boot, before any route was registered.
   const instanceId = resolveInstanceId();
-  app.get("/feeds/status", async () => {
+  app.get("/feeds/status", async (req) => {
     const collectedAt = new Date().toISOString();
     let durable = new Map<string, SourceOperationalStatus>();
     let graph: FeedGraphStatus = { generation: null, status: "unknown", regions: [] };
@@ -335,6 +328,14 @@ export function registerFeedStatusRoute(
     } catch (err) {
       app.log.error({ err }, "binding metrics unavailable for /feeds/status");
     }
+    let speeds: Map<string, SpeedCoverage> | undefined;
+    if (coverage && scopeOf(req) === "operator") {
+      try {
+        speeds = await coverage();
+      } catch (err) {
+        app.log.error({ err }, "speed coverage unavailable for /feeds/status");
+      }
+    }
     const metadata = (feed: CatalogFeed) => ({
       id: feed.id,
       name: feed.name,
@@ -356,6 +357,7 @@ export function registerFeedStatusRoute(
     for (const feed of catalog.feeds) {
       const binding = metrics.get(feed.id);
       const persisted = durable.get(feed.id);
+      const speedCoverage = speeds?.get(feed.id);
       feeds.push({
         ...configured(feed),
         parentSourceId: feed.parentSourceId,
@@ -363,6 +365,7 @@ export function registerFeedStatusRoute(
           ? { ...legacyStatus(persisted), ...persisted }
           : (statusStore.get(feed.id) ?? {})),
         ...(binding ? { binding } : {}),
+        ...(speedCoverage ? { speedCoverage } : {}),
       });
     }
     for (const feed of catalog.discovered) {
@@ -510,10 +513,20 @@ export function registerPublishRoutes(
 
   // Neither a counter nor an estimate proves a measured road interval.
   app.get("/segments/speed.csv", async (req, reply) => {
+    const { coverage } = req.query as { coverage?: string };
+    if (coverage !== undefined && coverage !== "1")
+      return reply.code(400).send({ error: "coverage must be 1" });
+    const includeSites = coverage === "1";
     const rows = await db.execute<(SegmentSpeedCsvRow & { permissionLicenses: string[] | null })[]>(
       `SELECT rs.way_id AS "wayId", rs.dir, sp.current_kph AS "currentKph",
               sp.free_flow_kph AS "freeFlowKph", sp.los,sp.permission_licenses AS "permissionLicenses",
               sp.from_fraction AS "fromFraction", sp.to_fraction AS "toFraction",
+              ${
+                includeSites
+                  ? `sp.speed_sites::text[] AS "speedSites", sp.updated_at AS "refreshedAt",
+                 sp.native_field_sources #>> '{speed,0}' AS "speedSource",`
+                  : ""
+              }
               CASE WHEN sp.from_fraction > 0 OR sp.to_fraction < 1 THEN
                 ST_AsGeoJSON(ST_LineSubstring(rs.geom,sp.from_fraction,sp.to_fraction))::jsonb->'coordinates'
               END AS shape
@@ -532,7 +545,12 @@ export function registerPublishRoutes(
         rows.length > 0,
       ),
     );
-    return reply.send(flowToSegmentSpeedCsv(rows));
+    const csv = flowToSegmentSpeedCsv(rows, includeSites);
+    // The diagnostic column must never turn a valid routing feed into an
+    // oversize response for a reader with the 32 MiB road-feed limit.
+    return reply.send(
+      includeSites && Buffer.byteLength(csv) > 32 * 1024 * 1024 ? flowToSegmentSpeedCsv(rows) : csv,
+    );
   });
 
   // Weekly speed-profile export for the OpenMapX predicted-traffic baker,
@@ -682,5 +700,6 @@ export function registerPublishRoutes(
     createBindingMetricsReader(sql),
     () => readSourceOperationalStatus(sql),
     () => readFeedGraphStatus(sql),
+    () => readSpeedCoverage(sql),
   );
 }

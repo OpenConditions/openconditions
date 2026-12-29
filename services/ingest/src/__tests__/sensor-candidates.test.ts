@@ -1,6 +1,14 @@
 import { type LngLat, polylineLengthM, type SpineSegment } from "@openconditions/roads";
 import { describe, expect, it } from "vitest";
-import { MAX_CANDIDATES, matchSite, type SensorLocation } from "../pipeline/sensor-candidates.js";
+import {
+  MAX_CANDIDATES,
+  matchSite as resolveSite,
+  type SensorLocation,
+} from "../pipeline/sensor-candidates.js";
+
+function matchSite(...args: Parameters<typeof resolveSite>) {
+  return resolveSite(...args).matches;
+}
 
 function edge(id: number, coords: LngLat[], ref: string | null = "A1"): SpineSegment {
   return {
@@ -161,4 +169,25 @@ it("uses the same line measure as PostGIS when clipping a high-latitude bend", (
       35,
     ),
   ).toMatchObject([{ from_fraction: expect.closeTo(0.5, 8), to_fraction: 1 }]);
+});
+
+it("distinguishes a tie from missing, incompatible and over-budget candidates", () => {
+  expect(resolveSite(point, [east, west], 35).reason).toBe("ambiguous");
+  expect(resolveSite(point, [], 35).reason).toBe("no_nearby_road");
+  expect(resolveSite(point, Array(MAX_CANDIDATES + 1).fill(east), 35).reason).toBe("search_limit");
+  expect(resolveSite({ ...point, roads: [{ ref: "N1" }] }, [east], 35).reason).toBe(
+    "road_reference",
+  );
+  expect(
+    resolveSite({ ...point, roads: [{ ref: "A1", carriageway: "entry" }] }, [east], 35).reason,
+  ).toBe("carriageway");
+  expect(
+    resolveSite(
+      { ...point, direction: { basis: "compass", value: "unknown", compass: "N" } },
+      [east],
+      35,
+    ).reason,
+  ).toBe("direction");
+  expect(resolveSite(site, [edge(1, [a, b])], 35).reason).toBe("no_continuous_path");
+  expect(resolveSite(site, [east], 35).reason).toBeNull();
 });

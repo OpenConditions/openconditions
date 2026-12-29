@@ -20,8 +20,9 @@ export interface MatchSensorsResult {
 interface Site {
   subject_key: string;
   location: SensorLocation;
-  location_hash: string;
-  segments: SpineSegment[];
+  location_hash: string | null;
+  rejection: "conflicting_location" | "missing_geometry" | "feature_conflict" | null;
+  segments: SpineSegment[] | null;
 }
 
 /**
@@ -35,9 +36,11 @@ async function stageMatches(
   now: string,
 ): Promise<number> {
   await tx`CREATE TEMP TABLE sensor_matches (LIKE conditions.sensor_segment INCLUDING INDEXES) ON COMMIT DROP`;
+  await tx`DELETE FROM conditions.sensor_match_failure`;
   await tx`DECLARE flow_sites NO SCROLL CURSOR FOR
     WITH sites AS (
       SELECT l.subject_key, (array_agg(l.geom))[1] AS geom,
+        count(DISTINCT l.template->'location') AS locations, bool_and(l.geom IS NOT NULL) AS located,
         (array_agg(l.template->'location'))[1] AS loc,
         (array_agg(f.record->'location'))[1] AS feature
       FROM conditions.observation_latest l
@@ -46,15 +49,21 @@ async function stageMatches(
       WHERE l.property IN ('traffic.speed','traffic.los') AND l.subject_kind='feature'
         AND l.component_key IS NULL AND f.tombstoned_at IS NULL
       GROUP BY l.subject_key
-      HAVING count(DISTINCT l.template->'location')=1 AND bool_and(l.geom IS NOT NULL)
+    ), checked AS (
+      SELECT *, CASE
+        WHEN NOT located OR loc IS NULL THEN 'missing_geometry'
+        WHEN locations <> 1 THEN 'conflicting_location'
+        WHEN feature->'direction' <> loc->'direction' OR feature->'roads' <> loc->'roads'
+          THEN 'feature_conflict' END AS rejection
+      FROM sites
     )
-    SELECT subject_key, md5(loc::text) AS location_hash,
+    SELECT subject_key, rejection, CASE WHEN locations=1 THEN md5(loc::text) END AS location_hash,
       jsonb_strip_nulls(jsonb_build_object(
         'geometry', ST_AsGeoJSON(geom,15)::jsonb,
         'direction', COALESCE(loc->'direction',feature->'direction'),
         'roads', COALESCE(loc->'roads',feature->'roads')
       )) AS location, nearby.segments
-    FROM sites
+    FROM checked sites
     CROSS JOIN LATERAL (
       SELECT jsonb_agg(jsonb_build_object(
         'segmentId', r.segment_id, 'wayId', r.way_id, 'dir', r.dir,
@@ -63,16 +72,13 @@ async function stageMatches(
       )) AS segments
       FROM (
         SELECT rs.* FROM conditions.road_segment rs
-        WHERE rs.geom && ST_Expand(sites.geom,
+        WHERE sites.rejection IS NULL AND rs.geom && ST_Expand(sites.geom,
           ${radius}/(110000.0 * greatest(0.001, cos(radians(greatest(abs(ST_YMax(sites.geom)),abs(ST_YMin(sites.geom))))))),
           ${radius}/110000.0)
           AND ST_DWithin(rs.geom::geography,sites.geom::geography,${radius})
         LIMIT ${MAX_CANDIDATES + 1}
       ) r
-    ) nearby
-    WHERE nearby.segments IS NOT NULL
-      AND (feature->'direction' IS NULL OR loc->'direction' IS NULL OR feature->'direction'=loc->'direction')
-      AND (feature->'roads' IS NULL OR loc->'roads' IS NULL OR feature->'roads'=loc->'roads')`;
+    ) nearby`;
   let matched = 0;
   while (true) {
     const sites = await tx<Site[]>`FETCH FORWARD 64 FROM flow_sites`;
@@ -82,10 +88,21 @@ async function stageMatches(
       location_hash: string;
       matched_at: string;
     })[] = [];
+    const failures: { subject_key: string; location_hash: string | null; reason: string }[] = [];
     for (const site of sites) {
-      const bindings = matchSite(site.location, site.segments, radius);
-      if (bindings.length) matched++;
-      for (const binding of bindings)
+      const result = site.rejection
+        ? { reason: site.rejection, matches: [] }
+        : matchSite(site.location, site.segments ?? [], radius);
+      if (result.reason || !site.location_hash) {
+        failures.push({
+          subject_key: site.subject_key,
+          location_hash: site.location_hash,
+          reason: result.reason ?? "missing_geometry",
+        });
+        continue;
+      }
+      matched++;
+      for (const binding of result.matches)
         rows.push({
           ...binding,
           subject_key: site.subject_key,
@@ -93,6 +110,7 @@ async function stageMatches(
           matched_at: now,
         });
     }
+    if (failures.length) await tx`INSERT INTO conditions.sensor_match_failure ${tx(failures)}`;
     if (rows.length) await tx`INSERT INTO sensor_matches ${tx(rows)}`;
   }
   await tx`CLOSE flow_sites`;

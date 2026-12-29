@@ -110,7 +110,8 @@ describe("the OpenAPI document", () => {
     expect(required("/segments.geojson")).toEqual(["bbox"]);
     expect(required("/segments/conditions.json")).toEqual([]);
     expect(names("/segments/conditions.json")).toEqual(["bbox", "at"]);
-    expect(op("/segments/speed.csv").parameters).toEqual([]);
+    expect(names("/segments/speed.csv")).toEqual(["coverage"]);
+    expect(required("/segments/speed.csv")).toEqual([]);
     expect(Object.keys(responses("/segments/speed.csv")["200"]!.content!)).toEqual(["text/csv"]);
     expect(Object.keys(responses("/segments.geojson")["200"]!.content!)).toEqual([
       "application/geo+json",
