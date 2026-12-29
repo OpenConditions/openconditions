@@ -34,7 +34,7 @@ Check for the header `way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_
 
 Match the line to your routing graph and verify the way ID and direction. Apply the speed only to edges entirely inside the line. Leave an edge unchanged if the match is uncertain or the measurement ends partway along it.
 
-The routing feed omits point readings and estimated speeds.
+The routing feed omits point readings and estimated speeds. It carries speeds from travel times only if you [opt in](#try-travel-times-for-routing).
 
 ### Why a site can have a speed but no segment
 
@@ -78,6 +78,51 @@ If `fresh` exceeds `matched`, start with the largest count in `unmatched`.
 For a router that requests `/segments/speed.csv?coverage=1`, the optional last column `speed_sites` identifies the source, refresh time in Unix milliseconds and station numbers. For example, `nl-ndw-flow:1767225600000:1;2` means two stations supplied this speed. Count each number once within that response only. The field stays empty without station evidence. The server omits the column if adding it would take the feed above 32 MiB.
 
 Compare the same refresh and scope with the router's own counts. A short link may cover no complete routing edge.
+
+## Try travel times for routing
+
+**This is experimental and off by default.** A [published travel time](provider-coverage.md#ndw-travel-times) gives the mean speed over a whole route. That can help where only point counters exist, which never reach the routing feed. Whether it improves arrival times is not established. Compare journeys with and without it before you rely on it.
+
+Set `TRAVEL_TIME_ROUTING=true` on primary ingest, select a travel time feed such as `nl-ndw-traveltimes` and restart. You need a [road graph](routing.md#import-a-road-graph) with motorways and trunk roads. New routes are matched to it every five minutes, for up to a minute at a time, so a national feed can take several rounds. The speed refresh after that uses them. Any other value of the setting leaves the feature off.
+
+Speeds from travel times follow the measured ones in `/segments/speed.csv`, in the same columns. A router needs no change. With `?coverage=1` the last column names their feed, so you can remove those rows from a saved response to get the matching baseline.
+
+```bash
+curl -fsS "$base/segments/speed.csv?coverage=1" | tee with.csv |
+  grep -v ',nl-ndw-traveltimes:' > without.csv
+```
+
+A travel time becomes a routing speed only if
+
+- the route is 100 to 1,000 m long and its line, its matched path and the stated length agree within 10%
+- it starts and ends on a main carriageway and follows motorway or trunk road throughout
+- exactly one continuous path fits the line in either direction, and that path runs the way the line is drawn
+- at least 90% of the route has data, the coverage score is 50 or more and the timeliness score is 90 or more
+- the time is less than 15 minutes old and gives a speed of at most 160 km/h.
+
+Measured speeds always win. A travel time gives way if any measured link or declared traffic level lies on the same directed way, even beside the route. If two routes share a stretch, both are left out. No speed from a travel time reaches a map, a weekly profile, an average or a neighbouring road.
+
+With the [operator token](configuration.md#http-access), check what became of each route.
+
+```bash
+printf 'Authorization: Bearer %s\n' "$OPENCONDITIONS_OPERATOR_TOKEN" |
+  curl -fsS -H @- http://127.0.0.1:4100/feeds/status |
+  jq '.feeds[] | select(.travelTimeCoverage) | {id, travelTimeCoverage}'
+```
+
+`routes` is the sum of `routing` and all counts in `withheld`. `publicRouting` counts the routes in the public feed. Each withheld route appears once, under the first reason that rules it out.
+
+| Reason                                                                                          | What it means                                                                                      |
+| ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `not_attempted`                                                                                 | Not matched yet since the route, the graph or the rules changed. Wait a few rounds.                |
+| `missing_length`, `missing_geometry`, `too_short`, `too_long`, `carriageway`, `length_mismatch` | The published definition does not qualify.                                                         |
+| `no_nearby_road`, `no_continuous_path`, `ambiguous`, `search_limit`, `geometry`, `direction`    | No single path on the graph fits. Without a graph for the area, most routes have `no_nearby_road`. |
+| `road_class`, `matched_length`                                                                  | The path uses other roads or differs in length.                                                    |
+| `no_travel_time`, `route_revision`, `method`, `stale`, `future`, `implausible_speed`            | There is no usable time at the moment.                                                             |
+| `availability`, `coverage`, `timeliness`                                                        | NDW's score is too low.                                                                            |
+| `measured_link`, `overlap`                                                                      | A measurement has priority, or two routes compete.                                                 |
+
+To stop, unset the variable and restart. The rows leave the routing feed at once.
 
 ## How congestion is derived
 

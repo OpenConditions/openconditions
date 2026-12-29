@@ -121,6 +121,8 @@ Compose and OpenMapX allow `8g` for primary ingest and `6g` for the heavy proces
 
 Configure [graph coverage and binding](routing.md#import-a-road-graph) with `SEGMENT_REGIONS`, `SEGMENT_HIGHWAY_CLASSES` and `BIND_*`. An empty region list imports no roads. Set `OPENLR_RESOLVER_URL` only with a working resolver. Set `OPENCONDITIONS_OSM_MAXSPEED_FALLBACK=false` to stop nightly Overpass lookups for sensors without a speed baseline.
 
+Set `TRAVEL_TIME_ROUTING=true` to [try published travel times for routing](speed-coverage.md#try-travel-times-for-routing). It is off by default, and any other value leaves it off.
+
 The primary derives segment profiles on `SEGMENT_PROFILE_CRON` (`30 3 * * 1`) and rebuilds road segments on `SEGMENT_REBUILD_CRON` (`0 4 * * 1`). The image uses UTC. Set either to `off` to disable that job.
 
 For [crowd reports](contributions.md), keep `OPENCONDITIONS_CROWD_LICENSE` and `OPENCONDITIONS_CROWD_SOURCE_URI` consistent across ingest and contributions. The defaults are `ODbL-1.0` and no credit URL.

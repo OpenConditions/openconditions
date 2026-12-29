@@ -46,7 +46,7 @@ type Span = Pick<SensorMatch, "segment_id" | "from_fraction" | "to_fraction">;
  * and still be the one when it is read as drawn: the publisher does not say
  * that lines follow the traffic.
  */
-export function matchRoute(
+function matchRoute(
   geometry: SensorLocation["geometry"],
   lengthM: number,
   segments: SpineSegment[],

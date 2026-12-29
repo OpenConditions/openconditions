@@ -14,7 +14,7 @@ These samples come from NDW / Rijkswaterstaat's [route table](https://opendata.n
 | `RWS01_MONIBAS_0281hrl0209ra0` | Made from loops, so it is not read. It states no travel time type.       |
 | `GRT03_MORO_3043_2`            | Made from number plates, so it is not read. Its error has a duration.    |
 
-| Decoded input                                  | SHA-256                                                            |
-| ---------------------------------------------- | ------------------------------------------------------------------ |
-| `reistijden_configuratie_meetlocaties.xml`     | `9b0f5f410d3ef114bf69068b95680f05fefab48e195455b832ef60300c64867b` |
+| Decoded input                                       | SHA-256                                                            |
+| --------------------------------------------------- | ------------------------------------------------------------------ |
+| `reistijden_configuratie_meetlocaties.xml`          | `9b0f5f410d3ef114bf69068b95680f05fefab48e195455b832ef60300c64867b` |
 | `reistijden_meetgegevens.xml` (published 19:27 UTC) | `65736b8cf648f4d9bb1a57d2c917f8eba7b7a089aa0b791ef71854dcf2131478` |
