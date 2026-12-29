@@ -70,7 +70,8 @@ export const DATEX2_TRAFFIC_STATUSES: Readonly<Record<string, string | null>> = 
  * values and annual statistics have no property yet; per-vehicle records
  * are never kept. A travel time is observed on its travel-time route: the
  * free-flow time and speed are the observation's baseline, the trend its
- * `quality.trend`, and the delay is derivable from the two.
+ * `quality.trend`, the type and the normally expected time its `measurement`,
+ * and the delay is derivable from the two.
  */
 export const DATEX2_MEASURED_TRAFFIC: Readonly<Record<string, string | null>> = {
   IndividualVehicleDataValues: null,

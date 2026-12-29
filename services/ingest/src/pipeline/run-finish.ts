@@ -201,6 +201,7 @@ export function finishPoll(
           features: parse.features,
           observations: parse.observations,
           situations: parse.situations,
+          ...(parse.featuresComplete === true ? { featuresComplete: true } : {}),
         },
         format,
         skipped,
@@ -344,6 +345,8 @@ async function finishEventPoll(
  * a poll without readings as a complete empty answer, its earlier readings
  * left to their own expiry. A format that `restatesTransient` ends, with a
  * complete poll that has readings, the transient series it no longer restates.
+ * A poll that holds every feature of its source withdraws the stored ones it
+ * lacks, unless the shrink tripwire calls their count suspect.
  */
 async function finishFlowPoll(
   poll: PollContext,
@@ -395,6 +398,10 @@ async function finishFlowPoll(
     coreLog.warn(`[ingest] ${src.id}: ${error}`);
     return fail(poll, "error", error);
   }
+  if (output.featuresComplete) {
+    const shrunk = await shrinkTripped(deps.sql, src.id, output.features.length, deps.now());
+    if (shrunk) return failShrunk(poll, "flow", "features", output.features.length, shrunk);
+  }
   const stampOne = attributionStamp(src, new Date(poll.attempt.at));
   const stamp = (drafts: readonly RecordDraft[]) => drafts.map((d) => stampOne(d));
   const stamped: FlowOutput = {
@@ -408,6 +415,7 @@ async function finishFlowPoll(
     published = await publishFlows(deps.sql, src, {
       output: stamped,
       situationsComplete: baselinesLoaded,
+      featuresComplete: output.featuresComplete === true,
       restatesTransient: format.restatesTransient === true && poll.statesComplete,
       atomic: format.atomicMeasurements === true,
       rejected: skippedRecords(skipped),

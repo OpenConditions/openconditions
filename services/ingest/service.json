@@ -133,6 +133,13 @@
         "default": "",
         "x-openmapx-secret": false
       },
+      "TRAVEL_TIME_ROUTING": {
+        "type": "string",
+        "title": "Route on travel times (experimental)",
+        "description": "\"true\" adds speeds derived from published travel times to the routing speed feed, on short, unambiguous motorway and trunk routes without a measured link. Their effect on journey estimates is unproven. Empty: off.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
       "OPENLR_RESOLVER_URL": {
         "type": "string",
         "title": "OpenLR resolver URL",

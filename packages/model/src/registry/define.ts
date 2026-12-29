@@ -296,6 +296,12 @@ export interface PropertyEntry extends EntryBase {
   subjects: readonly SubjectSpec[];
   /** Closed qualifier keys: only where neither a component nor a vector result fits. */
   qualifiers?: (k: Kernel) => z.ZodRawShape;
+  /**
+   * How the publisher made a value of this property and what it says about it,
+   * beyond the `quality` every observation has. Unlike a qualifier it is no part
+   * of the series: it may differ with every reading.
+   */
+  measurement?: (k: Kernel) => z.ZodRawShape;
   /** Cross-field rules of one property's observations (which subject needs which qualifier). */
   refine?: (observation: Record<string, unknown>, ctx: z.RefinementCtx) => void;
   freshnessWindowSec?: number;

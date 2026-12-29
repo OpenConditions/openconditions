@@ -78,13 +78,14 @@ describe("roads formats", () => {
     }
   });
 
-  test("measurement formats serve flow and name only reference decoders for their sites", () => {
+  test("measurement formats serve flow or travel times and name only reference decoders for their sites", () => {
     const measurements = Object.values(roadsDomain.formats).filter(
       (f) => f.kind === "measurements",
     );
-    expect(measurements).toHaveLength(16);
+    expect(measurements).toHaveLength(17);
     for (const f of measurements) {
-      expect(f.products).toEqual(["flow"]);
+      // Every flow feed is read as sensors and averaged into segment speeds.
+      expect(f.products).toEqual(f.id === "datex2-travel-times" ? ["traveltimes"] : ["flow"]);
       expect(f.endpoints["main"]).toEqual({ required: true });
       for (const decoder of f.endpoints["sites"]?.decoders ?? []) {
         expect(ROAD_REFERENCE_DECODERS).toContain(decoder);
@@ -97,7 +98,14 @@ describe("roads formats", () => {
       .filter((f) => f.endpoints["sites"]?.required)
       .map((f) => f.id)
       .sort();
-    expect(required).toEqual(["bcn-trams", "fintraffic-tms", "hk-td", "miv", "webtris"]);
+    expect(required).toEqual([
+      "bcn-trams",
+      "datex2-travel-times",
+      "fintraffic-tms",
+      "hk-td",
+      "miv",
+      "webtris",
+    ]);
     expect(roadsDomain.formats["datex2-measured"]!.endpoints["sites"]).toEqual({
       required: false,
       decoders: ["datex2-sites", "france-comptage-csv"],

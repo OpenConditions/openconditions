@@ -17,7 +17,7 @@ export function speedScopeClause(scope: Scope, alias = "sp"): string {
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 export const READING_LIFETIME_MIN = 15;
-const CLOCK_SKEW_SECONDS = 30;
+export const CLOCK_SKEW_SECONDS = 30;
 
 // effective_until can also be a validity deadline for an instantaneous
 // reading. Only the end of a measurement period dates a mean speed.

@@ -3,7 +3,8 @@ import type { FeedPayloads } from "@openconditions/ingest-framework";
 
 /**
  * Payloads of at least this many bytes (all roles of one poll together) are
- * parsed and written one feed at a time. A national register of this size
+ * parsed and written one feed at a time, also those read as a stream, by what
+ * they decode to. A national register of this size
  * (IRVE's 133 MB CSV, BNetzA's 55 MB CSV, NDW's and OCPDB's OCPI dumps)
  * turns into hundreds of MB of drafts and stays on the heap until its write
  * commits, so two of them at once can exceed the heap cap.

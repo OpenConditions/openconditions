@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { componentSchema, featureSchema } from "../classes/feature.js";
-import { observationSchema, qualifierSchema, resultSchemaFor } from "../classes/observation.js";
+import {
+  measurementSchema,
+  observationSchema,
+  qualifierSchema,
+  resultSchemaFor,
+} from "../classes/observation.js";
 import { offerSchema } from "../classes/offer.js";
 import { situationSchema } from "../classes/situation.js";
 import { buildKernelBase } from "../kernel/build.js";
@@ -75,8 +80,14 @@ export interface Registry {
   crosswalk: Crosswalk;
   /** A kind's `details` schema (`kind`, `v` and its own fields); offers have none. */
   detailsSchema(cls: KindClass, code: string): z.ZodType | undefined;
-  /** A property's result and qualifier schemas, exactly as its observations carry them. */
-  observationParts(code: string): { result: z.ZodType; qualifiers: z.ZodType } | undefined;
+  /** A property's result, qualifier and measurement schemas, exactly as its observations carry them. */
+  observationParts(code: string):
+    | {
+        result: z.ZodType;
+        qualifiers: z.ZodType;
+        measurement?: ReturnType<typeof measurementSchema>;
+      }
+    | undefined;
   /** The full record schema for (class, kind|property) at a stage. */
   recordSchema(cls: RecordClass, code: string, stage: Stage): z.ZodType | undefined;
   /** Hard validation of a stored/wire record, dispatched on (class, kind|property, v). */
@@ -541,6 +552,7 @@ export function buildRegistry(modules: readonly RegistryModule[]): Registry {
       {
         result: resultSchemaFor(p.result, vocabValues, resultSchemas),
         qualifiers: qualifierSchema(p, kernel),
+        measurement: measurementSchema(p, kernel),
       },
     ]),
   );

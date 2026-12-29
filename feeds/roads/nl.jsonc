@@ -79,5 +79,43 @@
         "note": "Licence review 2026-10-29: CC0 1.0. \"\"termsOfService\": {\"type\": \"LICENSE_ACCORDING_CREATIVE_COMMONS\", \"url\": \"https://creativecommons.org/publicdomain/zero/1.0/deed.nl\"}\"",
       },
     },
+    {
+      // Journey times NDW assembles from floating car data. The same files also
+      // hold times from loops, which nl-ndw-flow already reads as speeds, and
+      // from number plates, whose lengths and lines often disagree. Neither is
+      // read. The floating car data itself is restricted; the route times made
+      // from it are open.
+      "operator": "ndw",
+      "product": "traveltimes",
+      "name": "NDW travel times (Netherlands)",
+      "tier": "authoritative",
+      "format": "datex2-travel-times",
+      "endpoints": {
+        "main": {
+          "url": "https://opendata.ndw.nu/reistijden_meetgegevens.xml.gz",
+          "gzip": true,
+          // Published every minute. Segment speeds are rebuilt every five.
+          "cadenceSec": 300,
+        },
+        "sites": {
+          "url": "https://opendata.ndw.nu/reistijden_configuratie_meetlocaties.xml.gz",
+          "gzip": true,
+          "decoder": "datex2-travel-time-routes",
+          // 143 MB decoded and seldom changed. A reading that names another
+          // revision has it loaded again sooner.
+          "cadenceSec": 3600,
+        },
+      },
+      "freshnessWindowSec": 900,
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "attribution": "NDW / Rijkswaterstaat",
+      "privacyUrl": "https://www.ndw.nu/privacy",
+      "terms": {
+        "url": "https://docs.ndw.nu/algemeen/data-gebruiksvoorwaarden/",
+        "reviewedAt": "2026-12-29",
+        "note": "NDW offers its open data under CC0 1.0 unless a dataset says otherwise. The product page (https://docs.ndw.nu/producten/reistijden/) states no other terms, and the page on floating car data (https://docs.ndw.nu/producten/fcd/), which is restricted to road authorities, says that travel times are public on the open data portal.",
+      },
+    },
   ],
 }

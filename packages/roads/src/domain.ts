@@ -15,16 +15,21 @@ import { parseCaltransCms } from "./caltrans-cms.js";
 import { parseCarsSigns } from "./cars-signs.js";
 import { autobahnIndexResolver, wzdxRegistryResolver } from "./catalog/index.js";
 import { type RoadFeed, roadsFeedShape } from "./feed-schema.js";
+import { feedToSourceDescriptor } from "./feeds.js";
 import type { FlowContext, FlowOutput, FlowSites } from "./flow-output.js";
 import type { FlowFormatCode } from "./flow-parsers.js";
 import { measuredDataReader, parseEvents, parseFlows, type SituationFormatCode } from "./parse.js";
 import { parseSevasFeed } from "./sevas-feed.js";
+import { travelTimeReader } from "./travel-times/output.js";
+import type { TravelTimeRoutes } from "./travel-times/routes.js";
 
 /**
  * What a roads feed publishes: situations, conditions, measured traffic flow,
- * or the message signs along the roads and what they show.
+ * journey times along defined routes, or the message signs along the roads and
+ * what they show. Journey times are a product of their own because sensor
+ * matching and segment speeds read every `flow` feed.
  */
-export const ROAD_PRODUCTS = ["events", "conditions", "flow", "signs"] as const;
+export const ROAD_PRODUCTS = ["events", "conditions", "flow", "traveltimes", "signs"] as const;
 
 /**
  * The decoders of roads reference data: DATEX site tables and predefined
@@ -33,6 +38,7 @@ export const ROAD_PRODUCTS = ["events", "conditions", "flow", "signs"] as const;
 export const ROAD_REFERENCE_DECODERS = [
   "datex2-sites",
   "datex2-locations",
+  "datex2-travel-time-routes",
   "fintraffic-stations",
   "webtris-sites",
   "miv-config",
@@ -105,18 +111,26 @@ function measurements(
 /** Ceiling on a streamed document's decoded bytes; matches the guard's byte cap. */
 const MAX_DECODED_BYTES = maxFeedBytes();
 
+/** Reads one document chunk by chunk; `close` throws when it cannot be read whole. */
+interface DocumentReader {
+  write(chunk: Buffer): void;
+  close(): FlowOutput;
+}
+
 /**
  * Streams a DATEX II MeasuredData document (NDW's ~50 MB trafficspeed feed
- * recurs every minute) through the SAX flow parser, so the document is never
+ * recurs every minute) through a SAX parser, so the document is never
  * buffered whole nor held as a DOM: peak memory is the drafts plus a small
  * per-site accumulator. The body passes through the tee on its way, which
  * digests it (the same identity a buffered fetch gives it) and keeps it when
  * the whole document arrived, even if the parser then rejects it. Throws on a
  * truncated or unreadable document, so the last good publication stands.
  */
-const measuredDataStream: StreamingParse<RoadFeed> = {
+const streamed = (
+  readerOf: (feed: RoadFeed, ctx: ParseContext) => DocumentReader,
+): StreamingParse<RoadFeed> => ({
   async read(feed, input, ctx) {
-    const reader = measuredDataReader(feed, sitesOf(ctx), flowContext(ctx));
+    const reader = readerOf(feed, ctx);
     // The tee opens before the download starts: a stream that errors while the
     // tee is still being opened would have no listener yet.
     const { tee, finish } = await input.tee();
@@ -146,13 +160,38 @@ const measuredDataStream: StreamingParse<RoadFeed> = {
       body.destroy();
       await finish(complete);
     }
-    const { failed, ...flow } = reader.close();
-    if (failed) {
-      throw new Error(`streaming parse failed for source ${feed.id} (partial/truncated document)`);
-    }
-    return { output: flowParseOutput(flow), payload: tee.digest() };
+    return { output: flowParseOutput(reader.close()), payload: tee.digest() };
   },
-};
+});
+
+const measuredDataStream = streamed((feed, ctx) => {
+  const reader = measuredDataReader(feed, sitesOf(ctx), flowContext(ctx));
+  return {
+    write: reader.write,
+    close() {
+      const { failed, ...flow } = reader.close();
+      if (failed) {
+        throw new Error(
+          `streaming parse failed for source ${feed.id} (partial/truncated document)`,
+        );
+      }
+      return flow;
+    },
+  };
+});
+
+const TRAVEL_TIMES = "datex2-travel-times";
+
+function travelTimeDocument(feed: RoadFeed, ctx: ParseContext): DocumentReader {
+  const table = ctx.reference["sites"] as TravelTimeRoutes | undefined;
+  if (table === undefined) throw new Error(`${feed.id}: no route table to place the times by`);
+  return travelTimeReader(
+    feedToSourceDescriptor(feed, new Date(ctx.fetchedAt)),
+    TRAVEL_TIMES,
+    table,
+    { now: ctx.fetchedAt, tableOutdated: () => ctx.referenceOutdated?.("sites") },
+  );
+}
 
 const FORMATS: FeedFormat<RoadFeed>[] = [
   {
@@ -214,6 +253,23 @@ const FORMATS: FeedFormat<RoadFeed>[] = [
   measurements("geojson-flow"),
   measurements("bcn-trams", { required: true, decoders: ["bcn-trams-csv"] }),
   measurements("digitraffic-traffic-measurement"),
+  {
+    id: TRAVEL_TIMES,
+    kind: "measurements",
+    products: ["traveltimes"],
+    produces: { kinds: ["travel_time_route"], properties: ["traffic.travel_time"] },
+    endpoints: { main: MAIN, sites: { required: true, decoders: ["datex2-travel-time-routes"] } },
+    parse(feed, payloads, ctx) {
+      const [document, ...others] = payloads["main"] ?? [];
+      // A second document would withdraw what the first one states.
+      if (document === undefined || others.length > 0)
+        throw new Error(`${feed.id}: one document of travel times is expected`);
+      const reader = travelTimeDocument(feed, ctx);
+      reader.write(document);
+      return flowParseOutput(reader.close());
+    },
+    stream: streamed(travelTimeDocument),
+  },
   {
     id: "cars-signs",
     kind: "features",

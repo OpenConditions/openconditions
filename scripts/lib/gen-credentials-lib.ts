@@ -222,6 +222,12 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
     description: "Records bound in parallel. Empty: the built-in default.",
     default: "",
   },
+  TRAVEL_TIME_ROUTING: {
+    title: "Route on travel times (experimental)",
+    description:
+      '"true" adds speeds derived from published travel times to the routing speed feed, on short, unambiguous motorway and trunk routes without a measured link. Their effect on journey estimates is unproven. Empty: off.',
+    default: "",
+  },
   OPENLR_RESOLVER_URL: {
     title: "OpenLR resolver URL",
     description:

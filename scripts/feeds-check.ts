@@ -31,7 +31,7 @@ import {
   bodyStreamFrom,
 } from "../services/ingest/src/pipeline/body-stream.js";
 import { acquireGeonet } from "../services/ingest/src/pipeline/geonet.js";
-import { streamFeed } from "../services/ingest/src/pipeline/measured-data.js";
+import { fetchStreamedBody, streamFeed } from "../services/ingest/src/pipeline/measured-data.js";
 import { loadReference } from "../services/ingest/src/pipeline/reference.js";
 import { digestOnlyTee } from "../services/ingest/src/raw/stream-tee.js";
 import { FEEDS_DIR } from "./lib/catalog-paths.js";
@@ -252,7 +252,8 @@ async function checkFeed(
       return body;
     };
     try {
-      const { output } = await streamFeed(feed, format.stream, tracked, ctx, digestOnlyTee, env);
+      const body = await fetchStreamedBody(feed, tracked, undefined, env);
+      const { output } = await streamFeed(feed, format.stream, body, ctx);
       const records = recordCount(output);
       if (records === 0) warnings.push("parsed 0 records");
       return warnings.length > 0

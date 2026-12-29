@@ -11,6 +11,37 @@ export const SAMPLES: SkipSamples = {
       main: JSON.stringify({ features: [{ geometry: null, properties: { id: "1" } }] }),
     },
   },
+  "roads/datex2-travel-times": {
+    // Revision 2 cannot use the geometry of revision 1.
+    reason: "no_geometry",
+    reference: {
+      sites: {
+        tableId: "routes",
+        tableVersion: "latest",
+        routes: new Map([
+          [
+            "A",
+            { version: "1", index: "1", lengthM: 110, line: new Float64Array([5, 52, 5, 52.001]) },
+          ],
+        ]),
+        unread: new Map(),
+      },
+    },
+    payloads: {
+      main: `<payload xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="MeasuredDataPublication" modelBaseVersion="3">
+  <publicationTime>2026-07-31T12:00:00Z</publicationTime>
+  <measurementSiteTableReference id="routes" version="latest"/>
+  <siteMeasurements>
+    <measurementSiteReference id="A" version="2"/>
+    <physicalQuantity index="1"><basicData xsi:type="TravelTimeData">
+      <travelTimeType>reconstituted</travelTimeType>
+      <travelTime><duration>6</duration></travelTime>
+    </basicData></physicalQuantity>
+    <measurementTimeDefault><timeValue>2026-07-31T11:59:00Z</timeValue></measurementTimeDefault>
+  </siteMeasurements>
+</payload>`,
+    },
+  },
   "roads/datex2-elaborated": {
     reason: "no_geometry",
     payloads: {

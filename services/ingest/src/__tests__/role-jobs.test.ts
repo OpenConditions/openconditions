@@ -7,6 +7,7 @@ import { FeedStatusStore } from "../feed-status.js";
 import { rebindOnBoot } from "../pipeline/rebind.js";
 import { refreshSegmentSpeed } from "../pipeline/segment-speed.js";
 import { pruneSourcePollAttempts } from "../pipeline/source-status.js";
+import { bindTravelTimeRoutes } from "../pipeline/travel-time-match.js";
 import { evictRawPayloads } from "../raw/evict.js";
 import { startRecordJobs } from "../record-jobs.js";
 import { startScheduler } from "../scheduler.js";
@@ -26,6 +27,10 @@ vi.mock("../raw/evict.js", async (importOriginal) => ({
   evictRawPayloads: vi.fn(async () => ({ evict: [], purged: 0, rung: 0, hotEvicted: [] })),
 }));
 vi.mock("../pipeline/segment-speed.js", () => ({ refreshSegmentSpeed: vi.fn(async () => {}) }));
+vi.mock("../pipeline/travel-time-match.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../pipeline/travel-time-match.js")>()),
+  bindTravelTimeRoutes: vi.fn(async () => ({ bound: 0, matched: 0, more: false })),
+}));
 vi.mock("../pipeline/rebind.js", () => ({ rebindOnBoot: vi.fn(async () => ({ rebound: 0 })) }));
 vi.mock("../pipeline/source-status.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../pipeline/source-status.js")>()),
@@ -43,6 +48,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 /** Runs the jobs `start` starts through an hour, then stops them. */
@@ -97,6 +103,29 @@ describe("the scheduler", () => {
     expect(rebindOnBoot).toHaveBeenCalledOnce();
     expect(refreshSegmentSpeed).toHaveBeenCalled();
     expect(pruneSourcePollAttempts).toHaveBeenCalled();
+  });
+
+  it("neither matches nor routes on travel times unless the operator says so", async () => {
+    for (const value of [undefined, "", "false", "1", "ture"]) {
+      vi.stubEnv("TRAVEL_TIME_ROUTING", value);
+      await anHourOf(start(true));
+    }
+    expect(bindTravelTimeRoutes).not.toHaveBeenCalled();
+    expect(refreshSegmentSpeed).toHaveBeenCalled();
+    for (const [, , options] of vi.mocked(refreshSegmentSpeed).mock.calls)
+      expect(options).toEqual({ travelTimes: false });
+  });
+
+  it("matches travel-time routes apart from the refresh once opted in", async () => {
+    vi.stubEnv("TRAVEL_TIME_ROUTING", " True ");
+    await anHourOf(start(true));
+    expect(bindTravelTimeRoutes).toHaveBeenCalledWith(maintenanceSql, expect.any(Function));
+    expect(refreshSegmentSpeed).toHaveBeenLastCalledWith(sql, expect.any(Function), {
+      travelTimes: true,
+    });
+    vi.clearAllMocks();
+    await anHourOf(start(false));
+    expect(bindTravelTimeRoutes).not.toHaveBeenCalled();
   });
 
   it("runs none of them on a feeds process", async () => {

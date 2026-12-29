@@ -67,10 +67,10 @@ const AUTOBAHN_FLOW = [
 ];
 
 describe("the roads catalogue", () => {
-  test("the catalogue holds the 125 roads feeds under their new ids", () => {
+  test("the catalogue holds the 126 roads feeds under their new ids", () => {
     const { files, credentials } = repoCatalog();
     const ids = files.flatMap((f) => f.feeds.map((d) => deriveFeedId({ region: f.region, ...d })));
-    expect(ids).toHaveLength(125);
+    expect(ids).toHaveLength(126);
     expect(ids).toEqual(
       expect.arrayContaining([
         "nl-ndw-events",
@@ -190,6 +190,7 @@ describe("the roads catalogue", () => {
         "lu-cita-events",
         "nl-ndw-events",
         "nl-ndw-flow",
+        "nl-ndw-traveltimes",
         "no-vegvesen-events",
         "no-vegvesen-flow",
         "nz-nzta-events",
@@ -263,10 +264,11 @@ describe("the roads catalogue", () => {
   });
 
   test("reference endpoints carry a decoder and use their source refresh cadence", () => {
+    const own: Record<string, number> = { "nl-ndw-flow": 300, "nl-ndw-traveltimes": 3600 };
     for (const f of allFeeds()) {
       const ref = f.endpoints["sites"];
       if (!ref) continue;
-      expect(ref.cadenceSec, f.id).toBe(f.id === "nl-ndw-flow" ? 300 : 21600);
+      expect(ref.cadenceSec, f.id).toBe(own[f.id] ?? 21600);
       expect(ref.decoder, f.id).toBeDefined();
     }
   });
@@ -333,6 +335,33 @@ describe("NDW", () => {
       cadenceSec: 300,
     });
     expect(flow.freshnessWindowSec).toBe(900);
+  });
+
+  test("reads travel times apart from the flow feeds that are matched as sensors", () => {
+    const times = feed("nl-ndw-traveltimes");
+    expect(times).toMatchObject({
+      format: "datex2-travel-times",
+      product: "traveltimes",
+      license: "CC0-1.0",
+      attribution: "NDW / Rijkswaterstaat",
+      freshnessWindowSec: 900,
+      restricted: false,
+    });
+    expect(times.terms).toMatchObject({
+      url: "https://docs.ndw.nu/algemeen/data-gebruiksvoorwaarden/",
+      reviewedAt: "2026-12-29",
+    });
+    expect(main("nl-ndw-traveltimes")).toEqual({
+      url: "https://opendata.ndw.nu/reistijden_meetgegevens.xml.gz",
+      gzip: true,
+      cadenceSec: 300,
+    });
+    expect(sites("nl-ndw-traveltimes")).toEqual({
+      url: "https://opendata.ndw.nu/reistijden_configuratie_meetlocaties.xml.gz",
+      gzip: true,
+      decoder: "datex2-travel-time-routes",
+      cadenceSec: 3600,
+    });
   });
 
   test("no flow feed polls every minute, and each stays fresh between its polls", () => {

@@ -55,6 +55,13 @@ export interface ParseContext {
   cadenceSec: number;
   /** Decoded reference data by role. */
   reference: Readonly<Record<string, unknown>>;
+  /**
+   * Reports that the payload names something the reference data of `role` does
+   * not hold, such as a newer revision of a site. The data is then loaded
+   * again before its cadence is up, though not on every poll. Only a format
+   * that streams its payload is given it.
+   */
+  referenceOutdated?(role: string): void;
   /** Acquisition URL and decoded-byte identity, by role; never source document metadata. */
   payloadEvidence?: Readonly<Record<string, readonly PayloadDigest[]>>;
   /**
@@ -74,11 +81,11 @@ export interface StreamTee {
   finish(ok: boolean): Promise<void>;
 }
 
-/** One attempt at streaming a feed's main endpoint, as the caller opened it. */
+/** The document of a feed's main endpoint, as the caller downloaded it. */
 export interface StreamInput {
   /** The endpoint URL with credentials scrubbed: what logs and the payload digest name. */
   url: string;
-  /** Opens the response body, already gunzipped when the endpoint is `gzip`. */
+  /** Opens the document, decoded when the endpoint is `gzip`. */
   open(): Promise<Readable>;
   /** A fresh tee for the decoded body: its digest is the poll's payload identity. */
   tee(): Promise<StreamTee>;

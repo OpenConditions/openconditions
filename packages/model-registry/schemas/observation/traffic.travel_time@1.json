@@ -387,6 +387,80 @@
       ],
       "additionalProperties": false
     },
+    "measurement": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": [
+            "best",
+            "estimated",
+            "instantaneous",
+            "reconstituted"
+          ]
+        },
+        "routeLength": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "number",
+              "minimum": 0
+            },
+            "unit": {
+              "type": "string",
+              "const": "m"
+            },
+            "accuracy": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "value",
+            "unit"
+          ],
+          "additionalProperties": false
+        },
+        "expected": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "number",
+              "minimum": 0
+            },
+            "unit": {
+              "type": "string",
+              "const": "s"
+            },
+            "accuracy": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "value",
+            "unit"
+          ],
+          "additionalProperties": false
+        },
+        "availabilityPct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "coveragePct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "timelinessPct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "additionalProperties": false
+    },
     "sinceAt": {
       "type": "string",
       "format": "date-time",
@@ -1961,6 +2035,8 @@
             "cifs",
             "datex2-elaborated",
             "datex2-locations",
+            "datex2-travel-times",
+            "datex2-travel-time-routes",
             "datex2-measured",
             "datex2-sites",
             "digitraffic",

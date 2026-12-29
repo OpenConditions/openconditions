@@ -136,6 +136,17 @@ export function qualifierSchema(entry: PropertyEntry, k: Kernel): z.ZodType {
   return required ? nonEmpty : nonEmpty.optional();
 }
 
+/** What a property's readings say about how they were made; undefined when it declares nothing. */
+export function measurementSchema(entry: PropertyEntry, k: Kernel) {
+  if (entry.measurement === undefined) return undefined;
+  return z
+    .strictObject(entry.measurement(k))
+    .refine((m) => Object.keys(m).length > 0, {
+      message: "omit measurement instead of sending {}",
+    })
+    .optional();
+}
+
 /**
  * The observation schema of a property at a stage. `validated` stands in
  * for the location and provenance schemas where the caller has validated
@@ -144,7 +155,11 @@ export function qualifierSchema(entry: PropertyEntry, k: Kernel): z.ZodType {
 export function observationSchema(
   k: Kernel,
   entry: PropertyEntry,
-  parts: { result: z.ZodType; qualifiers: z.ZodType },
+  parts: {
+    result: z.ZodType;
+    qualifiers: z.ZodType;
+    measurement?: ReturnType<typeof measurementSchema>;
+  },
   stage: Stage,
   validated?: { location: z.ZodType; provenance: z.ZodType },
 ) {
@@ -159,6 +174,10 @@ export function observationSchema(
       ? firstAllowed
       : z.discriminatedUnion("kind", allowed as [(typeof allowed)[0], ...typeof allowed]);
   const { result, qualifiers } = parts;
+  // Only a property that declares it has the field at all: the schemas of the others stay as they are.
+  const measurement = (
+    parts.measurement === undefined ? {} : { measurement: parts.measurement }
+  ) as { measurement: NonNullable<typeof parts.measurement> };
   const base = recordBaseShape(k, stage);
   return z
     .strictObject({
@@ -204,6 +223,7 @@ export function observationSchema(
           los: z.enum(LOS).optional(),
         })
         .optional(),
+      ...measurement,
       /** Derived on observation_latest: when a categorical result last changed. */
       sinceAt: stage === "stored" ? Iso8601.optional() : z.never().optional(),
     })

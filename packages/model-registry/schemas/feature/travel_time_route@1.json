@@ -541,6 +541,44 @@
         },
         "toName": {
           "$ref": "#/$defs/Text"
+        },
+        "equipment": {
+          "type": "string",
+          "enum": [
+            "loop",
+            "radar",
+            "camera",
+            "bluetooth",
+            "anpr",
+            "probe",
+            "unknown"
+          ]
+        },
+        "startCarriageway": {
+          "type": "string",
+          "enum": [
+            "main",
+            "entry",
+            "exit",
+            "ramp",
+            "connector",
+            "service",
+            "collector",
+            "parallel"
+          ]
+        },
+        "endCarriageway": {
+          "type": "string",
+          "enum": [
+            "main",
+            "entry",
+            "exit",
+            "ramp",
+            "connector",
+            "service",
+            "collector",
+            "parallel"
+          ]
         }
       },
       "required": [
@@ -2141,6 +2179,8 @@
             "cifs",
             "datex2-elaborated",
             "datex2-locations",
+            "datex2-travel-times",
+            "datex2-travel-time-routes",
             "datex2-measured",
             "datex2-sites",
             "digitraffic",

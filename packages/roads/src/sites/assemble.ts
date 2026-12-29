@@ -115,7 +115,7 @@ function geometryOf(lines: readonly (Point | LineString)[]): Point | LineString 
 const featureIdOf = (source: SourceDescriptor, site: string) =>
   sourceRecordId("feature", source.id, site);
 
-function provenanceOf(source: SourceDescriptor, format: string, recordId: string) {
+export function provenanceOf(source: SourceDescriptor, format: string, recordId: string) {
   return {
     origin: "feed",
     sourceId: source.id,

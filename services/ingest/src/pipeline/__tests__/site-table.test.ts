@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
-import type { FlowSites } from "@openconditions/roads";
+import type { FlowSites, TravelTimeRoutes } from "@openconditions/roads";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testFeed } from "../../__tests__/helpers/catalog.js";
-import { clearReferenceCaches, loadReference } from "../reference.js";
+import { clearReferenceCaches, loadReference, referenceOutdated } from "../reference.js";
 
 const SITES = readFileSync(
   new URL(
@@ -62,6 +62,62 @@ describe("loadReference — DATEX site tables", () => {
 
     await loadReference(feed, "sites", fetchFn as never, () => t0 + 61_000);
     expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("loads an outdated table before its cadence is up, but not on every poll", async () => {
+    const feed = flowFeed({ url: "https://example.test/sites.xml", cadenceSec: 3600 });
+    let answer = () => new Response(new Uint8Array(SITES), { status: 200 });
+    const fetchFn = vi.fn(async () => answer());
+    const minute = 60_000;
+    const t0 = Date.parse("2026-10-03T00:00:00Z");
+    const at = (minutes: number) =>
+      loadReference(feed, "sites", fetchFn as never, () => t0 + minutes * minute);
+    const table = await at(0);
+
+    await at(30);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    referenceOutdated(feed, "sites");
+    await at(35);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+
+    // The publisher's documents still disagree: the next load waits its turn.
+    referenceOutdated(feed, "sites");
+    await at(40);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+
+    // A failed load keeps the table, and waits as well.
+    answer = () => new Response("down", { status: 503 });
+    expect(await at(50)).toEqual(table);
+    expect(await at(55)).toEqual(table);
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+
+    answer = () => new Response(new Uint8Array(SITES), { status: 200 });
+    await at(65);
+    await at(90);
+    expect(fetchFn).toHaveBeenCalledTimes(4);
+  });
+
+  it("keeps the last whole route table when a download breaks off", async () => {
+    const xml = readFileSync(
+      new URL(
+        "../../../../../packages/roads/src/__tests__/fixtures/ndw-travel-times/routes.xml",
+        import.meta.url,
+      ),
+    );
+    const feed = flowFeed({
+      url: "https://example.test/routes.xml.gz",
+      decoder: "datex2-travel-time-routes",
+      gzip: true,
+    });
+    let body = gzipSync(xml);
+    const fetchFn = async () => new Response(new Uint8Array(body));
+    const t0 = Date.parse("2026-12-29T19:00:00Z");
+    const load = (ms: number) => loadReference(feed, "sites", fetchFn as never, () => t0 + ms);
+    const routes = (await load(0)) as TravelTimeRoutes;
+    expect(routes.routes.size).toBe(5);
+    // Whole for gzip, half for XML.
+    body = gzipSync(xml.subarray(0, xml.length / 2));
+    expect(await load(61_000)).toBe(routes);
   });
 
   it("returns undefined (dormant) when the URL names an unset credential", async () => {

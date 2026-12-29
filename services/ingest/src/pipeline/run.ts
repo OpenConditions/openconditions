@@ -20,10 +20,10 @@ import { acquisitionBudget } from "./acquisition-budget.js";
 import { bodyStreamFrom } from "./body-stream.js";
 import { runGeonet } from "./geonet.js";
 import { runJma } from "./jma-run.js";
-import { streamFeed } from "./measured-data.js";
+import { fetchStreamedBody, type StreamedBody, streamFeed } from "./measured-data.js";
 import { PollSteps } from "./poll-steps.js";
 import { writeModel } from "./publish.js";
-import { loadReference } from "./reference.js";
+import { loadReference, referenceOutdated } from "./reference.js";
 import { fetchDataRoles } from "./run-fetch.js";
 import { finishPoll } from "./run-finish.js";
 import { parseAndFinishRoles } from "./run-parse.js";
@@ -331,34 +331,52 @@ async function runAttempt(
   });
 
   if (format.stream) {
-    // A payload too large to buffer (NDW's ~50 MB DATEX flow document): stream
-    // fetch → gunzip → SAX, so it is never buffered or DOM-parsed whole. An
-    // HTTP error names the URL with the feed's secrets scrubbed, path included.
+    // A payload too large to buffer decoded (NDW's 70 MB DATEX flow document):
+    // download it gzipped, then gunzip → SAX. An HTTP error names the URL with
+    // the feed's secrets scrubbed, path included.
+    const { stream } = format;
     const secrets = feedSecretValues(src, env);
     const redact = (s: string) => redactSecrets(redactUrl(s), secrets);
-    let parsed: ParseOutput;
+    const failStream = (err: unknown) =>
+      failAttemptStage("stream", src, env, start, recordStatus, err);
+    let body: StreamedBody;
     try {
-      const streamed = await streamFeed(
-        src,
-        format.stream,
-        bodyStreamFrom(fetchFor("main"), redact),
-        ctx,
-        teeFor(feedCapture),
-        env,
-      );
-      statusState.payloadHashes = [streamed.payload.sha256];
-      if (deps.roles) deps.roles.lastFetchedAt["main"] = Date.parse(attemptAt);
-      parsed = streamed.output;
-      steps.lap("stream");
+      body = await fetchStreamedBody(src, bodyStreamFrom(fetchFor("main"), redact), deps.now, env);
+      steps.lap("fetch");
     } catch (err) {
-      return failAttemptStage("stream", src, env, start, recordStatus, err);
+      return failStream(err);
     }
-    return finishPoll(
-      buildPollContext({ captureEvidence: true, statesComplete: true, offersLeftOut: false }),
-      format,
-      parsed,
-      { heldPayload: true },
-    );
+    const parseAndFinish = async (): Promise<RunResult> => {
+      steps.lap("gate");
+      let parsed: ParseOutput;
+      try {
+        const streamed = await streamFeed(
+          src,
+          stream,
+          body,
+          // Added here only: the context of a poll that is parsed in the child process is plain data.
+          { ...ctx, referenceOutdated: (role) => referenceOutdated(src, role, env) },
+          teeFor(feedCapture),
+        );
+        statusState.payloadHashes = [streamed.payload.sha256];
+        if (deps.roles) deps.roles.lastFetchedAt["main"] = Date.parse(attemptAt);
+        parsed = streamed.output;
+        steps.lap("stream");
+      } catch (err) {
+        return failStream(err);
+      }
+      return finishPoll(
+        buildPollContext({ captureEvidence: true, statesComplete: true, offersLeftOut: false }),
+        format,
+        parsed,
+        { heldPayload: true },
+      );
+    };
+    // As for a buffered payload, the drafts stay on the heap until their write
+    // commits, so the gate holds through the write, not just the parse.
+    return deps.parseGate
+      ? deps.parseGate.run(body.bytes, parseAndFinish, src.id)
+      : parseAndFinish();
   }
 
   const failFetch = (err: unknown) => failAttemptStage("fetch", src, env, start, recordStatus, err);
