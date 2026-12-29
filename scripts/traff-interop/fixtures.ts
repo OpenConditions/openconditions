@@ -150,15 +150,16 @@ const finland = situationDrafts(finnish, { source, fetchedAt: record.freshness.f
   },
 );
 
+const westboundId = "oc:situation:fi-digitraffic-events:westbound";
 await writeFile(
   join(output, "westbound.xml"),
   situationsToTraff(
     registry,
-    finland.filter((s) => s.id.endsWith(":westbound")),
+    finland.filter((s) => s.id === westboundId),
     at,
     undefined,
     {
-      matchedDirections: new Map([["oc:situation:fi-digitraffic-events:westbound", 1]]),
+      matchedDirections: new Map([[westboundId, 1]]),
     },
   ),
 );
