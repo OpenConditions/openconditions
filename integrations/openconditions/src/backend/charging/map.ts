@@ -181,7 +181,14 @@ function restrictionsOf(raw: unknown): EnergyTariffRestrictions | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-/** An `energy_tariff` offer as a tariff; undefined for another offer or one without a priced row. */
+/** Conditions the SDK's restrictions have no field for. */
+const UNSTATED_RESTRICTIONS = ["minVehicleSocPct", "minCongestionPct"] as const;
+
+/**
+ * An `energy_tariff` offer as a tariff; undefined for another offer, one
+ * without a priced row, or one that prices a row under a condition the SDK
+ * cannot state: without it, the row would seem to apply to every session.
+ */
 function tariffOf(offer: Rec): EnergyTariff | undefined {
   const id = str(offer["id"]);
   const currency = str(offer["currency"]);
@@ -207,7 +214,10 @@ function tariffOf(offer: Rec): EnergyTariff | undefined {
       });
     }
     if (components.length === 0) continue;
-    const restrictions = restrictionsOf(element["restrictions"]);
+    const conditions = rec(element["restrictions"]);
+    if (UNSTATED_RESTRICTIONS.some((key) => number(conditions[key]) !== undefined))
+      return undefined;
+    const restrictions = restrictionsOf(conditions);
     elements.push({ components, ...(restrictions ? { restrictions } : {}) });
   }
   if (elements.length === 0) return undefined;

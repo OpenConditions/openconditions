@@ -608,6 +608,35 @@ describe("charging-sites-openconditions", () => {
     });
   });
 
+  test.each(["minVehicleSocPct", "minCongestionPct"])(
+    "a tariff that prices energy under %s is left out, never shown without it",
+    (condition) => {
+      const answer = body();
+      const tariff = nth(offersOf(answer, SITE_ID), 0);
+      const energy = { type: "energy", price: { amount: "0.40", currency: "EUR" } };
+      tariff.elements = [
+        { components: [energy], restrictions: { [condition]: 80 } },
+        { components: [energy] },
+      ];
+      expect(mappedSite(answer).tariffs.map((t) => t.id)).not.toContain(TARIFF);
+    },
+  );
+
+  test("a congestion fee, which the SDK has no type for, leaves the energy price", () => {
+    const answer = body();
+    const tariff = nth(offersOf(answer, SITE_ID), 0);
+    tariff.elements = [
+      {
+        components: [{ type: "congestion_time", price: { amount: "30", currency: "EUR" } }],
+        restrictions: { minVehicleSocPct: 80, minCongestionPct: 85 },
+      },
+      { components: [{ type: "energy", price: { amount: "0.40", currency: "EUR" } }] },
+    ];
+    expect(mappedSite(answer).tariffs.find((t) => t.id === TARIFF)?.elements).toEqual([
+      { components: [{ type: "energy", price: 0.4 }] },
+    ]);
+  });
+
   test("each EVSE carries its parking restrictions", () => {
     const answer = body();
     const evse = (recordOf(answer).components as Rec[]).find((c) => c.key === "EVSE-2");

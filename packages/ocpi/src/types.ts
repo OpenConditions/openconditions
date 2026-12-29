@@ -231,6 +231,10 @@ export interface OcpiRestrictions {
   /** Seconds. */
   min_duration?: number;
   max_duration?: number;
+  /** Percent of the battery. Not OCPI's own: Tesla's congestion fees set it. */
+  min_vehicle_soc?: number;
+  /** Percent of the site in use. Not OCPI's own: Tesla's congestion fees set it. */
+  min_congestion_threshold?: number;
   /** `MONDAY` to `SUNDAY`. */
   day_of_week?: string[];
   reservation?: string;

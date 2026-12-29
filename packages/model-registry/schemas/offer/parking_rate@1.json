@@ -187,6 +187,7 @@
                     "time",
                     "flat",
                     "parking_time",
+                    "congestion_time",
                     "session",
                     "distance",
                     "idle",
@@ -283,6 +284,16 @@
               },
               "maxDuration": {
                 "$ref": "#/$defs/Quantity"
+              },
+              "minVehicleSocPct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "minCongestionPct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
               },
               "reservation": {
                 "type": "string",

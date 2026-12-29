@@ -281,6 +281,8 @@ describe("tariffDraft", () => {
     ["a negative maximum", { max_current: -16 }],
     ["a bound that is no number", { max_power: "fast" }],
     ["a property OCPI does not define", { min_soc: 80 }],
+    ["a battery level above 100%", { min_vehicle_soc: 101 }],
+    ["a negative congestion threshold", { min_congestion_threshold: -1 }],
     ["restrictions that are no object", "weekends"],
   ])(
     "a restricted element with %s is never applied more widely: the tariff is no offer",
@@ -311,7 +313,7 @@ describe("tariffDraft", () => {
       currency: "EUR",
       elements: [
         {
-          price_components: [{ type: "CONGESTION_TIME", price: 30 }],
+          price_components: [{ type: "CARBON", price: 30 }],
           restrictions: { min_soc: 80 },
         },
         {

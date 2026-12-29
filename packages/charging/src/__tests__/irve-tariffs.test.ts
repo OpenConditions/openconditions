@@ -273,15 +273,33 @@ describe("irve tariffs", () => {
     expect(drainSkipped(FEED_ID)).toEqual({ malformed: 1 });
   });
 
-  test("a congestion fee, which the model has no dimension for, is counted and the energy price kept", () => {
+  test("a congestion fee is priced by the hour, with the conditions it applies under", () => {
     const congestion = {
       restrictions: { min_vehicle_soc: 80, min_congestion_threshold: 85 },
       price_components: [{ type: "CONGESTION_TIME", price: 30, step_size: 60 }],
     };
     const out = withTariffs({ raw: { tax_included: "YES", elements: [congestion, priced(0.47)] } });
-    expect(prices(out)).toEqual(["0.47"]);
+    expect(out.offers).toHaveLength(1);
     expect(out.offers[0]).toMatchObject({ priceIncludesVat: true });
-    expect(drainSkipped(FEED_ID)).toEqual({ unknown_value: 1 });
+    expect(out.offers[0]?.["elements"]).toEqual([
+      {
+        components: [
+          {
+            type: "congestion_time",
+            price: { amount: "30", currency: "EUR" },
+            stepSize: 60,
+            unit: "h",
+          },
+        ],
+        restrictions: { minVehicleSocPct: 80, minCongestionPct: 85 },
+      },
+      expect.objectContaining({
+        components: [
+          expect.objectContaining({ type: "energy", price: { amount: "0.47", currency: "EUR" } }),
+        ],
+      }),
+    ]);
+    expect(drainSkipped(FEED_ID)).toEqual({});
   });
 
   test("a tariff that says nothing of tax makes an offer that says nothing of it", () => {

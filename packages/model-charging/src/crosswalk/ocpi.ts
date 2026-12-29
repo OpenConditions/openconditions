@@ -91,8 +91,13 @@ function facilityTargets(): TargetTable {
 
 export const OCPI_FACILITIES_OUT: TargetTable = facilityTargets();
 
-/** OCPI tariff dimensions → the kernel's price component types. */
+/**
+ * OCPI tariff dimensions → the kernel's price component types.
+ * `CONGESTION_TIME` is Tesla's, which national feeds republish; OCPI itself
+ * does not define it.
+ */
 export const OCPI_TARIFF_DIMENSIONS: Readonly<Record<string, string>> = {
+  CONGESTION_TIME: "congestion_time",
   ENERGY: "energy",
   FLAT: "flat",
   PARKING_TIME: "parking_time",

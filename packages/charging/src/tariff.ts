@@ -50,6 +50,7 @@ const UNITS: Readonly<Record<string, string>> = {
   energy: "kW.h",
   time: "h",
   parking_time: "h",
+  congestion_time: "h",
 };
 
 const RESERVATIONS: Readonly<Record<string, string>> = {
@@ -87,6 +88,7 @@ function restrictionsOf(r: OcpiRestrictions | undefined): Record<string, unknown
   // OCPI bounds a maximum exclusively, so 0 would match nothing; NDW and
   // OCPDB write it for an unset one, and it is read as unset.
   const max = (n: number | undefined) => (n === 0 ? undefined : min(n));
+  const percent = (n: number | undefined) => (n !== undefined && n > 100 ? UNREADABLE : min(n));
   const seconds = (n: number | undefined | typeof UNREADABLE) =>
     typeof n === "number" ? { value: n, unit: "s" } : n;
   const days = r.day_of_week?.map(
@@ -112,6 +114,8 @@ function restrictionsOf(r: OcpiRestrictions | undefined): Record<string, unknown
     // OCPI durations are seconds, whatever a publisher's own documentation says.
     minDuration: seconds(min(r.min_duration)),
     maxDuration: seconds(max(r.max_duration)),
+    minVehicleSocPct: percent(r.min_vehicle_soc),
+    minCongestionPct: percent(r.min_congestion_threshold),
     reservation:
       r.reservation === undefined ? undefined : (own(RESERVATIONS, r.reservation) ?? UNREADABLE),
     booking: r.booking === undefined ? undefined : (own(BOOKINGS, r.booking) ?? UNREADABLE),
