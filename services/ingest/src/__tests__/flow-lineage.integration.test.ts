@@ -8,7 +8,12 @@ import {
   propagateSegmentSpeed,
   writeSensorObservations,
 } from "../pipeline/segment-speed.js";
-import { captureFlowAttribution, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
+import {
+  bindSite,
+  captureFlowAttribution,
+  siteKey,
+  writeSiteReadings,
+} from "./helpers/flow-series.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -70,11 +75,11 @@ beforeEach(async () => {
     VALUES ('1:f',1,'f',ST_GeomFromText('LINESTRING(5.1 52.1,5.11 52.1)',4326),'motorway','A',1000,5,100,${NOW}),
     ('2:f',2,'f',ST_GeomFromText('LINESTRING(5.11 52.1,5.12 52.1)',4326),'motorway','A',1000,5,120,${NOW})`;
   await sql`INSERT INTO conditions.segment_observation
-    (segment_id,source,source_tier,current_kph,free_flow_kph,speed_ratio,los,confidence_score,observed_at)
-    VALUES ('1:f','child-a','authoritative',20,100,0.2,'queuing',1,${NOW}),
-    ('1:f','sensor-b','sensor',80,100,0.8,'heavy',1,${NOW}),
-    ('1:f','los-c','authoritative',NULL,NULL,NULL,'blocked',1,${NOW}),
-    ('1:f','los-d','authoritative',NULL,NULL,NULL,'blocked',1,${NOW})`;
+    (from_fraction, to_fraction, segment_id,source,source_tier,current_kph,free_flow_kph,speed_ratio,los,confidence_score,observed_at)
+    VALUES (0, 1, '1:f','child-a','authoritative',20,100,0.2,'queuing',1,${NOW}),
+    (0, 1, '1:f','sensor-b','sensor',80,100,0.8,'heavy',1,${NOW}),
+    (0, 1, '1:f','los-c','authoritative',NULL,NULL,NULL,'blocked',1,${NOW}),
+    (0, 1, '1:f','los-d','authoritative',NULL,NULL,NULL,'blocked',1,${NOW})`;
   for (const source of ["child-a", "sensor-b", "los-c", "los-d"])
     await captureWrittenScalars("1:f", source);
 }, 120000);
@@ -130,8 +135,8 @@ it("fallback LOS follows the speed snapshot and an unknown crowd source keeps it
   expect(row!.field_sources.los).toEqual(["parent-a"]);
   expect(row!.field_sources.confidence).toEqual(["parent-a"]);
   await sql`INSERT INTO conditions.segment_observation
-    (segment_id,source,source_tier,current_kph,free_flow_kph,speed_ratio,los,confidence_score,observed_at)
-    VALUES ('2:f','crowd','crowd',60,120,0.5,'heavy',1,${NOW})`;
+    (from_fraction, to_fraction, segment_id,source,source_tier,current_kph,free_flow_kph,speed_ratio,los,confidence_score,observed_at)
+    VALUES (0, 1, '2:f','crowd','crowd',60,120,0.5,'heavy',1,${NOW})`;
   await captureWrittenScalars("2:f", "crowd");
   await fuseSegmentSpeed(sql, () => NOW);
   const [crowd] =
@@ -168,8 +173,7 @@ async function seedDenominators() {
       ],
       NOW,
     );
-    await sql`INSERT INTO conditions.sensor_segment(subject_key,segment_id,fraction,offset_m,matched_at)
-      VALUES (${siteKey(source, "s")},${`${id}:f`},0.5,0,${NOW})`;
+    await bindSite(sql, siteKey(source, "s"), `${id}:f`, NOW, 0, 1);
   }
   await writeSensorObservations(sql, () => NOW);
   await fuseSegmentSpeed(sql, () => NOW);
@@ -327,8 +331,7 @@ async function seedChildSensor() {
     ],
     NOW,
   );
-  await sql`INSERT INTO conditions.sensor_segment(subject_key,segment_id,fraction,offset_m,matched_at)
-    VALUES (${siteKey("child-a", "parent-sensor")},'7:f',0.5,0,${NOW})`;
+  await bindSite(sql, siteKey("child-a", "parent-sensor"), "7:f", NOW, 0, 1);
   await writeSensorObservations(sql, () => NOW);
 }
 
@@ -390,8 +393,8 @@ it("does not invent precise lineage for a legacy raw non-sensor observation duri
     VALUES ('9:f',9,'f',ST_GeomFromText('LINESTRING(5.2 52.1,5.21 52.1)',4326),'motorway','legacy',1000,5,100,${NOW}),
     ('10:f',10,'f',ST_GeomFromText('LINESTRING(5.21 52.1,5.22 52.1)',4326),'motorway','legacy',1000,5,120,${NOW})`;
   await sql`INSERT INTO conditions.segment_observation
-    (segment_id,source,source_tier,current_kph,free_flow_kph,speed_ratio,los,confidence_score,observed_at)
-    VALUES ('9:f','child-a','authoritative',40,100,0.4,'queuing',1,${NOW})`;
+    (from_fraction, to_fraction, segment_id,source,source_tier,current_kph,free_flow_kph,speed_ratio,los,confidence_score,observed_at)
+    VALUES (0, 1, '9:f','child-a','authoritative',40,100,0.4,'queuing',1,${NOW})`;
   await fuseSegmentSpeed(sql, () => NOW);
   const [measured] =
     await sql`SELECT current_kph,speed_ratio,contributing,field_sources FROM conditions.segment_speed WHERE segment_id='9:f'`;
@@ -477,8 +480,7 @@ it("composes a changed ratio from the preserved numerator receipt and the new de
     ],
     "2026-01-01T00:02:00Z",
   );
-  await sql`INSERT INTO conditions.sensor_segment(subject_key,segment_id,fraction,offset_m,matched_at)
-    VALUES (${siteKey("child-a", "declared-extra")},'7:f',0.5,0,${NOW})`;
+  await bindSite(sql, siteKey("child-a", "declared-extra"), "7:f", NOW, 0, 1);
   await writeSensorObservations(sql, () => "2026-01-01T00:02:00Z");
   const [after] =
     await sql`SELECT field_contributors FROM conditions.segment_observation WHERE segment_id='7:f'`;

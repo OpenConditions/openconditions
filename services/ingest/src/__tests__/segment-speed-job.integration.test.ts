@@ -1,7 +1,7 @@
 import type postgres from "postgres";
 import { describe, expect, it } from "vitest";
 import { refreshSegmentSpeed } from "../pipeline/segment-speed.js";
-import { siteKey, writeSiteReadings } from "./helpers/flow-series.js";
+import { bindSite, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 import { referenceSegmentSeeder } from "./helpers/reference-segment.js";
 
@@ -34,9 +34,7 @@ async function seedFlow(
 }
 
 async function seedSensorSegment(subjectKey: string, segmentId: string): Promise<void> {
-  await sql`
-    INSERT INTO conditions.sensor_segment (subject_key, segment_id, fraction, offset_m, matched_at)
-    VALUES (${subjectKey}, ${segmentId}, 0.5, 5.0, ${NOW})`;
+  await bindSite(sql, subjectKey, segmentId, NOW, 0, 1);
 }
 
 useTestSql(

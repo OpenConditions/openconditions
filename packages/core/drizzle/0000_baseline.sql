@@ -731,6 +731,8 @@ CREATE TABLE "conditions"."secrets_key_check" (
 --> statement-breakpoint
 CREATE TABLE "conditions"."segment_observation" (
 	"segment_id" text NOT NULL,
+	"from_fraction" double precision NOT NULL,
+	"to_fraction" double precision NOT NULL,
 	"source" text NOT NULL,
 	"source_tier" text NOT NULL,
 	"current_kph" double precision,
@@ -746,7 +748,8 @@ CREATE TABLE "conditions"."segment_observation" (
 	"permission_licenses" text[],
 	"observed_at" timestamp with time zone NOT NULL,
 	"expires_at" timestamp with time zone,
-	CONSTRAINT "segment_observation_pkey" PRIMARY KEY("segment_id","source"),
+	CONSTRAINT "segment_observation_pkey" PRIMARY KEY("segment_id","source","from_fraction","to_fraction"),
+	CONSTRAINT "segment_observation_extent_check" CHECK (0 <= "conditions"."segment_observation"."from_fraction" AND "conditions"."segment_observation"."from_fraction" <= "conditions"."segment_observation"."to_fraction" AND "conditions"."segment_observation"."to_fraction" <= 1),
 	CONSTRAINT "segment_observation_los_check" CHECK ("los" IN ('free_flow', 'heavy', 'queuing', 'stationary', 'blocked', 'unknown'))
 );
 --> statement-breakpoint
@@ -765,7 +768,9 @@ CREATE TABLE "conditions"."segment_profile" (
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."segment_speed" (
-	"segment_id" text PRIMARY KEY NOT NULL,
+	"segment_id" text NOT NULL,
+	"from_fraction" double precision NOT NULL,
+	"to_fraction" double precision NOT NULL,
 	"current_kph" double precision,
 	"free_flow_kph" double precision,
 	"speed_ratio" double precision,
@@ -781,6 +786,8 @@ CREATE TABLE "conditions"."segment_speed" (
 	"permission_licenses" text[],
 	"observed_at" timestamp with time zone,
 	"updated_at" timestamp with time zone NOT NULL,
+	CONSTRAINT "segment_speed_pkey" PRIMARY KEY("segment_id","from_fraction","to_fraction"),
+	CONSTRAINT "segment_speed_extent_check" CHECK (0 <= "conditions"."segment_speed"."from_fraction" AND "conditions"."segment_speed"."from_fraction" <= "conditions"."segment_speed"."to_fraction" AND "conditions"."segment_speed"."to_fraction" <= 1),
 	CONSTRAINT "segment_speed_los_check" CHECK ("los" IN ('free_flow', 'heavy', 'queuing', 'stationary', 'blocked', 'unknown')),
 	CONSTRAINT "segment_speed_confidence_check" CHECK ("confidence" IN ('measured', 'estimated'))
 );
@@ -802,12 +809,16 @@ CREATE TABLE "conditions"."sensor_baseline" (
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."sensor_segment" (
-	"subject_key" text PRIMARY KEY NOT NULL,
+	"subject_key" text NOT NULL,
 	"segment_id" text NOT NULL,
-	"fraction" double precision NOT NULL,
+	"from_fraction" double precision NOT NULL,
+	"to_fraction" double precision NOT NULL,
+	"location_hash" text NOT NULL,
 	"offset_m" double precision NOT NULL,
 	"bearing_deg" double precision,
-	"matched_at" timestamp with time zone NOT NULL
+	"matched_at" timestamp with time zone NOT NULL,
+	CONSTRAINT "sensor_segment_pkey" PRIMARY KEY("subject_key","segment_id"),
+	CONSTRAINT "sensor_segment_extent_check" CHECK (0 <= "conditions"."sensor_segment"."from_fraction" AND "conditions"."sensor_segment"."from_fraction" <= "conditions"."sensor_segment"."to_fraction" AND "conditions"."sensor_segment"."to_fraction" <= 1)
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."smn_cap_decision" (

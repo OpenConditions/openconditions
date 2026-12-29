@@ -54,14 +54,16 @@ describe("matchSensors", () => {
     const first = await matchSensors(sql, () => NOW);
     expect(first.matched).toBe(1);
 
-    const nearRow = await sql<{ segment_id: string; fraction: number; offset_m: number }[]>`
-      SELECT segment_id, fraction, offset_m FROM conditions.sensor_segment
+    const nearRow = await sql<
+      { segment_id: string; from_fraction: number; to_fraction: number; offset_m: number }[]
+    >`
+      SELECT segment_id, from_fraction,to_fraction, offset_m FROM conditions.sensor_segment
        WHERE subject_key = ${siteKey(SRC, "near")}`;
     expect(nearRow).toHaveLength(1);
     expect(nearRow[0]).toMatchObject({ segment_id: "111:f" });
     expect(Number(nearRow[0]!.offset_m)).toBeLessThan(35);
-    expect(Number(nearRow[0]!.fraction)).toBeGreaterThan(0);
-    expect(Number(nearRow[0]!.fraction)).toBeLessThan(1);
+    expect(Number(nearRow[0]!.from_fraction)).toBeGreaterThan(0);
+    expect(Number(nearRow[0]!.from_fraction)).toBeLessThan(1);
 
     const farRow = await sql`SELECT 1 FROM conditions.sensor_segment
       WHERE subject_key = ${siteKey(SRC, "far")}`;
@@ -92,13 +94,22 @@ describe("matchSensors", () => {
     expect(second.matched).toBe(2);
 
     const lineRows = await sql<
-      { subject_key: string; segment_id: string; fraction: number; offset_m: number }[]
+      {
+        subject_key: string;
+        segment_id: string;
+        from_fraction: number;
+        to_fraction: number;
+        offset_m: number;
+      }[]
     >`
-      SELECT subject_key, segment_id, fraction, offset_m FROM conditions.sensor_segment
+      SELECT subject_key, segment_id, from_fraction,to_fraction, offset_m FROM conditions.sensor_segment
        WHERE subject_key IN (${siteKey(SRC, "line")}, ${siteKey(SRC, "multi")})
        ORDER BY subject_key`;
     expect(lineRows).toMatchObject([{ subject_key: siteKey(SRC, "line"), segment_id: "111:f" }]);
-    for (const row of lineRows) expect(Number(row.fraction), row.subject_key).toBeCloseTo(0.5, 5);
+    expect(lineRows[0]).toMatchObject({
+      from_fraction: expect.closeTo(0.2),
+      to_fraction: expect.closeTo(0.8),
+    });
     expect(lineRows.every((r) => Number(r.offset_m) < 35)).toBe(true);
   }, 30_000);
 
@@ -223,8 +234,8 @@ describe("matchSensors", () => {
       })),
     );
     await sql`INSERT INTO conditions.segment_observation
-      (segment_id,source,source_tier,current_kph,los,confidence_score,observed_at)
-      VALUES ('500:f','other','sensor',48,'heavy',0.9,${NOW})`;
+      (from_fraction, to_fraction, segment_id,source,source_tier,current_kph,los,confidence_score,observed_at)
+      VALUES (0, 1, '500:f','other','sensor',48,'heavy',0.9,${NOW})`;
     await seedSegment("500:b", 500, "LINESTRING(9.01 52.01,9.01 52,9 52)");
     await sql`UPDATE conditions.road_segment SET dir='b' WHERE segment_id='500:b'`;
     await matchSensors(sql, () => NOW);
@@ -335,18 +346,52 @@ describe("matchSensors", () => {
     await matchSensors(sql, () => NOW);
     await matchSensors(sql, () => NOW);
     const rows =
-      await sql`SELECT subject_key,segment_id,fraction FROM conditions.sensor_segment WHERE segment_id LIKE '70_:%' ORDER BY subject_key,segment_id`;
+      await sql`SELECT subject_key,segment_id,from_fraction,to_fraction FROM conditions.sensor_segment WHERE segment_id LIKE '70_:%' ORDER BY subject_key,segment_id`;
     expect(rows).toEqual([
-      { subject_key: siteKey(SRC, "link"), segment_id: "700:b", fraction: expect.closeTo(0.25, 4) },
-      { subject_key: siteKey(SRC, "link"), segment_id: "701:b", fraction: expect.closeTo(0.75, 4) },
-      { subject_key: siteKey(SRC, "local"), segment_id: "700:b", fraction: expect.closeTo(0.4, 4) },
+      {
+        subject_key: siteKey(SRC, "link"),
+        segment_id: "700:b",
+        from_fraction: 0,
+        to_fraction: expect.closeTo(0.5, 4),
+      },
+      {
+        subject_key: siteKey(SRC, "link"),
+        segment_id: "701:b",
+        from_fraction: expect.closeTo(0.5, 4),
+        to_fraction: 1,
+      },
+      {
+        subject_key: siteKey(SRC, "local"),
+        segment_id: "700:b",
+        from_fraction: expect.closeTo(0.4, 4),
+        to_fraction: expect.closeTo(0.4, 4),
+      },
     ]);
     await writeSensorObservations(sql, () => NOW);
     expect(
-      await sql`SELECT segment_id,current_kph,sample_count FROM conditions.segment_observation WHERE segment_id LIKE '70_:%' ORDER BY segment_id`,
+      await sql`SELECT segment_id,current_kph,sample_count,from_fraction,to_fraction FROM conditions.segment_observation WHERE segment_id LIKE '70_:%' ORDER BY segment_id,from_fraction`,
     ).toEqual([
-      { segment_id: "700:b", current_kph: 35, sample_count: 2 },
-      { segment_id: "701:b", current_kph: 25, sample_count: 1 },
+      {
+        segment_id: "700:b",
+        current_kph: 25,
+        sample_count: 1,
+        from_fraction: 0,
+        to_fraction: expect.closeTo(0.5),
+      },
+      {
+        segment_id: "700:b",
+        current_kph: 45,
+        sample_count: 1,
+        from_fraction: expect.closeTo(0.4),
+        to_fraction: expect.closeTo(0.4),
+      },
+      {
+        segment_id: "701:b",
+        current_kph: 25,
+        sample_count: 1,
+        from_fraction: expect.closeTo(0.5),
+        to_fraction: 1,
+      },
     ]);
     await sql`DELETE FROM conditions.road_segment WHERE segment_id='701:b'`;
     await matchSensors(sql, () => NOW);

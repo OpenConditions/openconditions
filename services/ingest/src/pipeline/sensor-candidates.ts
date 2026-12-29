@@ -23,7 +23,9 @@ export interface SensorLocation {
 
 export interface SensorMatch {
   segment_id: string;
-  fraction: number;
+  /** ST_LineSubstring fractions on the directed graph geometry. Equal for counters. */
+  from_fraction: number;
+  to_fraction: number;
   offset_m: number;
   bearing_deg: number;
 }
@@ -72,6 +74,23 @@ function unique(candidates: Candidate[]): SensorMatch[] {
   return best && (!other || other.distance - best.distance > MARGIN_M) ? best.matches : [];
 }
 
+// Projection.fraction is weighted in metres. PostGIS clips a 4326 geometry
+// in coordinate space, which differs on bends, especially at high latitudes.
+// Use the known leg rather than re-projecting onto a possibly looping way.
+function lineFraction(coords: LngLat[], hit: ReturnType<typeof projectOntoPolyline>): number {
+  let total = 0;
+  let along = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const a = coords[i - 1],
+      b = coords[i];
+    if (!a || !b) continue;
+    if (i - 1 === hit.segmentIndex)
+      along = total + Math.hypot(hit.point[0] - a[0], hit.point[1] - a[1]);
+    total += Math.hypot(b[0] - a[0], b[1] - a[1]);
+  }
+  return Math.min(1, along / total);
+}
+
 function pointCandidates(
   point: LngLat,
   segments: SpineSegment[],
@@ -80,16 +99,25 @@ function pointCandidates(
 ): Candidate[] {
   const result: Candidate[] = [];
   for (const segment of segments) {
-    const { fraction, offsetM, bearing } = projectOntoPolyline(point, segment.coords);
+    const hit = projectOntoPolyline(point, segment.coords);
+    const { offsetM, bearing } = hit;
     if (
       offsetM > radius ||
       (heading !== undefined && bearingDelta(heading, bearing) > MAX_TURN_DEG)
     )
       continue;
+    const position = lineFraction(segment.coords, hit);
+    if (!Number.isFinite(position)) continue;
     result.push({
       distance: offsetM,
       matches: [
-        { segment_id: segment.segmentId, fraction, offset_m: offsetM, bearing_deg: bearing },
+        {
+          segment_id: segment.segmentId,
+          from_fraction: position,
+          to_fraction: position,
+          offset_m: offsetM,
+          bearing_deg: bearing,
+        },
       ],
     });
   }
@@ -99,17 +127,17 @@ function pointCandidates(
 interface Span {
   segment: SpineSegment;
   coords: LngLat[];
-  from: number;
-  to: number;
+  start: number;
+  end: number;
 }
 
 /** Check the local tangent too. A short connecting street can fit inside
  * the distance tolerance of a long link while carrying cross traffic. */
 function representative(
-  { segment, coords, from, to }: Span,
+  { segment, coords, start, end }: Span,
   line: LngLat[],
 ): SensorMatch | undefined {
-  const fraction = (from + to) / 2;
+  if (!(start < end)) return undefined;
   let remaining = polylineLengthM(coords) / 2;
   for (let i = 1; i < coords.length; i++) {
     const a = coords[i - 1],
@@ -124,7 +152,8 @@ function representative(
       if (bearingDelta(site.bearing, bearing) > MAX_TURN_DEG) return undefined;
       return {
         segment_id: segment.segmentId,
-        fraction,
+        from_fraction: start,
+        to_fraction: end,
         offset_m: site.offsetM,
         bearing_deg: bearing,
       };
@@ -158,6 +187,7 @@ function lineCandidates(
     if (from && (from.offsetM > radius || from.fraction >= 1)) return;
     const begin = from?.point ?? first;
     const a = from?.fraction ?? 0;
+    const startFraction = from ? lineFraction(coords, from) : 0;
     const to = projectOntoPolyline(end, coords);
     if (to.offsetM <= radius && to.fraction > a) {
       const clipped = [
@@ -165,7 +195,10 @@ function lineCandidates(
         ...coords.slice((from?.segmentIndex ?? 0) + 1, to.segmentIndex + 1),
         to.point,
       ];
-      const spans = [...previous, { segment, coords: clipped, from: a, to: to.fraction }];
+      const spans = [
+        ...previous,
+        { segment, coords: clipped, start: startFraction, end: lineFraction(coords, to) },
+      ];
       const path = orderedLine({
         type: "MultiLineString",
         coordinates: spans.map((s) => s.coords),
@@ -191,8 +224,8 @@ function lineCandidates(
     const span = {
       segment,
       coords: [begin, ...coords.slice((from?.segmentIndex ?? 0) + 1)],
-      from: a,
-      to: 1,
+      start: startFraction,
+      end: 1,
     };
     const next = [...previous, span];
     for (const successor of graph.successors(segment.segmentId)) {

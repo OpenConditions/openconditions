@@ -8,7 +8,7 @@ import { FeedStatusStore } from "../feed-status.js";
 import { deriveSegmentProfiles } from "../pipeline/segment-profile.js";
 import { registerPublishRoutes } from "../publish-routes.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
-import { siteKey, writeSiteReadings } from "./helpers/flow-series.js";
+import { bindSite, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -68,7 +68,7 @@ async function acquireProfile(license: string) {
     ],
     NOW,
   );
-  await sql`INSERT INTO conditions.sensor_segment(subject_key,segment_id,fraction,offset_m,matched_at) VALUES (${siteKey("native", "a")},'1:f',0.5,0,${NOW})`;
+  await bindSite(sql, siteKey("native", "a"), "1:f", NOW, 0, 1);
   await sql`INSERT INTO conditions.observation_rollup_hourly(series_id,hour_utc,sample_count,bins,counts,min,max,mean,contributor_receipt_ids,lineage_complete)
     SELECT series_id,date_trunc('hour',now()),20,ARRAY[20]::smallint[],ARRAY[20],40,40,40,ARRAY[contributor_receipt_id],true FROM conditions.observation_latest`;
   await sql`UPDATE conditions.source SET operator='Later publisher',attribution='Later credit' WHERE id='native'`;

@@ -79,8 +79,10 @@ export async function deriveSegmentProfiles(
       FROM conditions.observation_rollup_hourly h
       JOIN conditions.observation_latest l ON l.series_id = h.series_id
         AND l.property = 'traffic.speed' AND l.component_key IS NULL
+      -- The weekly profile format represents an entire directed way only.
       JOIN conditions.sensor_segment ss ON ss.subject_key = l.subject_key
-        AND (ss.location_hash IS NULL OR ss.location_hash = md5((l.template->'location')::text))
+        AND ss.from_fraction=0 AND ss.to_fraction=1
+        AND ss.location_hash = md5((l.template->'location')::text)
       JOIN conditions.road_segment rs ON rs.segment_id = ss.segment_id
       JOIN conditions.osm_road r ON r.way_id = rs.way_id
       CROSS JOIN LATERAL (SELECT CASE r.region${tzCase} END AS tz) tzmap

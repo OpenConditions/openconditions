@@ -295,3 +295,20 @@ export async function seedSpeedHour(
   );
   return key;
 }
+
+/** Bind a seeded site with the same location identity the matcher records. */
+export async function bindSite(
+  sql: postgres.Sql,
+  subject: string,
+  segment: string,
+  at: string,
+  from: number,
+  to: number,
+) {
+  await sql`INSERT INTO conditions.sensor_segment
+    (subject_key,segment_id,location_hash,offset_m,matched_at,from_fraction,to_fraction)
+    VALUES (${subject},${segment},(SELECT md5((template->'location')::text)
+      FROM conditions.observation_latest WHERE subject_key=${subject} AND component_key IS NULL LIMIT 1),
+      0,${at},${from},${to})
+    ON CONFLICT (subject_key,segment_id) DO NOTHING`;
+}

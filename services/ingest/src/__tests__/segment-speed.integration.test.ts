@@ -7,7 +7,13 @@ import {
   writeSensorObservations,
 } from "../pipeline/segment-speed.js";
 import { openPollAttempt, upsertSourceStatus } from "../pipeline/source-status.js";
-import { draft, seedFlowSource, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
+import {
+  bindSite,
+  draft,
+  seedFlowSource,
+  siteKey,
+  writeSiteReadings,
+} from "./helpers/flow-series.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 import { referenceSegmentSeeder } from "./helpers/reference-segment.js";
 
@@ -56,9 +62,7 @@ async function seedDeclaredFlow(site: string, source: string, los: string): Prom
 }
 
 async function seedSensorSegment(site: string, segmentId: string): Promise<void> {
-  await sql`
-    INSERT INTO conditions.sensor_segment (subject_key, segment_id, fraction, offset_m, matched_at)
-    VALUES (${siteKey(sourceOf.get(site)!, site)}, ${segmentId}, 0.5, 5.0, ${NOW})`;
+  await bindSite(sql, siteKey(sourceOf.get(site)!, site), segmentId, NOW, 0, 1);
 }
 
 async function seedMeasuredSpeed(
@@ -71,8 +75,8 @@ async function seedMeasuredSpeed(
     ratio >= 0.85 ? "free_flow" : ratio >= 0.5 ? "heavy" : ratio >= 0.15 ? "queuing" : "stationary";
   await sql`
     INSERT INTO conditions.segment_speed
-      (segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
-    VALUES (${segmentId}, ${currentKph}, ${freeFlowKph}, ${ratio}, ${los},
+      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
+    VALUES (0, 1, ${segmentId}, ${currentKph}, ${freeFlowKph}, ${ratio}, ${los},
       'measured', 'sensor', ARRAY['test-source'], false, ${NOW}, ${NOW})`;
 }
 
@@ -86,8 +90,8 @@ async function seedObservation(
 ): Promise<void> {
   await sql`
     INSERT INTO conditions.segment_observation
-      (segment_id, source, source_tier, current_kph, free_flow_kph, speed_ratio, los, confidence_score, sample_count, observed_at, expires_at)
-    VALUES (${segmentId}, ${source}, ${sourceTier}, ${currentKph}, 100, ${currentKph / 100}, 'heavy', 0.9, 1,
+      (from_fraction, to_fraction, segment_id, source, source_tier, current_kph, free_flow_kph, speed_ratio, los, confidence_score, sample_count, observed_at, expires_at)
+    VALUES (0, 1, ${segmentId}, ${source}, ${sourceTier}, ${currentKph}, 100, ${currentKph / 100}, 'heavy', 0.9, 1,
       ${observedAt}, ${expiresAt})`;
 }
 
@@ -491,11 +495,6 @@ describe("declared LoS fusion (Verkehrslage)", () => {
   it("renews only restated sites, including on validation, and clears a down sensor immediately", async () => {
     const source = { id: "de-polled-los-flow", freshnessWindowSec: 300 };
     await seedFlowSource(sql, source.id);
-    for (const segment of [405, 406]) {
-      await seedSegment(`${segment}:f`, segment, 100);
-      sourceOf.set(String(segment), source.id);
-      await seedSensorSegment(String(segment), `${segment}:f`);
-    }
     const poll = async (at: string, sites: string[], value = "heavy") => {
       const observations = sites.map((site) =>
         draft(source.id, { site, at, geometry: SITE }, "traffic.los", {
@@ -515,6 +514,11 @@ describe("declared LoS fusion (Verkehrslage)", () => {
       expect(summary.rejected).toEqual([]);
     };
     await poll("2025-12-31T23:00:00.000Z", ["405", "406"]);
+    for (const segment of [405, 406]) {
+      await seedSegment(`${segment}:f`, segment, 100);
+      sourceOf.set(String(segment), source.id);
+      await seedSensorSegment(String(segment), `${segment}:f`);
+    }
     await poll("2025-12-31T23:55:00.000Z", ["405"]);
     await upsertSourceStatus(sql, source.id, {
       outcome: "validated_unchanged",
@@ -543,4 +547,63 @@ describe("declared LoS fusion (Verkehrslage)", () => {
     const row = await fuse("404:f");
     expect(row.los).toBe("blocked");
   }, 30_000);
+});
+
+it("averages only overlapping intervals, keeps points separate and retires stale splits", async () => {
+  await seedSegment("8901:f", 8901, 100);
+  for (const [site, from, to, kph] of [
+    ["left", 0, 0.5, 20],
+    ["right", 0.25, 0.75, 60],
+    ["point", 0.4, 0.4, 95],
+  ] as const) {
+    await seedFlow(site, "bounds", kph, 100);
+    await bindSite(sql, siteKey("bounds", site), "8901:f", NOW, from, to);
+  }
+  const read = async () => {
+    await writeSensorObservations(sql, () => NOW);
+    await fuseSegmentSpeed(sql, () => NOW);
+    return sql`SELECT from_fraction,to_fraction,current_kph FROM conditions.segment_speed WHERE segment_id='8901:f' ORDER BY from_fraction`;
+  };
+  expect(await read()).toEqual([
+    { from_fraction: 0, to_fraction: 0.25, current_kph: 20 },
+    { from_fraction: 0.25, to_fraction: 0.5, current_kph: 40 },
+    { from_fraction: 0.4, to_fraction: 0.4, current_kph: 95 },
+    { from_fraction: 0.5, to_fraction: 0.75, current_kph: 60 },
+  ]);
+  await sql`DELETE FROM conditions.observation_latest WHERE subject_key=${siteKey("bounds", "left")}`;
+  expect(await read()).toEqual([
+    { from_fraction: 0.25, to_fraction: 0.75, current_kph: 60 },
+    { from_fraction: 0.4, to_fraction: 0.4, current_kph: 95 },
+  ]);
+});
+
+it("does not lend a partial speed to the next road", async () => {
+  await seedRefSegment("980:f", 980, "f", "short", "LINESTRING(6.0 52.0,6.1 52.0)", 100);
+  await seedRefSegment("981:f", 981, "f", "short", "LINESTRING(6.1 52.0,6.11 52.0)", 100);
+  await seedMeasuredSpeed("980:f", 20, 100);
+  await sql`UPDATE conditions.segment_speed SET from_fraction=0.3,to_fraction=0.6 WHERE segment_id='980:f'`;
+  await propagateSegmentSpeed(sql, () => NOW);
+  expect(
+    await sql`SELECT current_kph FROM conditions.segment_speed WHERE segment_id='981:f'`,
+  ).toEqual([]);
+});
+
+it("chooses a speed tier and declared traffic state only where their ranges overlap", async () => {
+  await seedSegment("8902:f", 8902, 100);
+  await seedObservation("8902:f", "background", "peer", 70, NOW, null);
+  await seedObservation("8902:f", "local", "authoritative", 20, NOW, null);
+  await sql`UPDATE conditions.segment_observation SET from_fraction=0.25,to_fraction=0.75
+    WHERE segment_id='8902:f' AND source='local'`;
+  await sql`INSERT INTO conditions.segment_observation
+    (segment_id,source,source_tier,los,observed_at,from_fraction,to_fraction,confidence_score)
+    VALUES ('8902:f','operator','sensor','blocked',${NOW},0.5,1,1)`;
+  await fuseSegmentSpeed(sql, () => NOW);
+  const rows = await sql`SELECT from_fraction,to_fraction,current_kph,los
+    FROM conditions.segment_speed WHERE segment_id='8902:f' ORDER BY from_fraction`;
+  expect(rows.map((r) => [r.from_fraction, r.to_fraction, r.current_kph, r.los])).toEqual([
+    [0, 0.25, 70, "heavy"],
+    [0.25, 0.5, 20, "heavy"],
+    [0.5, 0.75, 20, "blocked"],
+    [0.75, 1, 70, "blocked"],
+  ]);
 });

@@ -2,7 +2,7 @@ import { SPEED_BIN_WIDTH_KPH } from "@openconditions/storage";
 import type postgres from "postgres";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deriveSegmentProfiles } from "../pipeline/segment-profile.js";
-import { seedSpeedHour, siteKey } from "./helpers/flow-series.js";
+import { bindSite, seedSpeedHour, siteKey } from "./helpers/flow-series.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 
 let sql: postgres.Sql;
@@ -26,7 +26,6 @@ async function seedChain(opts: {
   wayId: number;
   region: string;
   segmentId: string;
-  site: string;
 }): Promise<void> {
   await sql`
     INSERT INTO conditions.osm_road (way_id, geom, highway, oneway, region, imported_at)
@@ -38,14 +37,17 @@ async function seedChain(opts: {
     VALUES (${opts.segmentId}, ${opts.wayId}, 'f',
       ST_SetSRID(ST_GeomFromText('LINESTRING(5.0 52.0, 5.1 52.0)'), 4326),
       'motorway', 8000, 5, 120, ${NOW})`;
-  await sql`
-    INSERT INTO conditions.sensor_segment (subject_key, segment_id, fraction, offset_m, matched_at)
-    VALUES (${siteKey("src", opts.site)}, ${opts.segmentId}, 0.5, 5.0, ${NOW})`;
 }
 
 /** One hour of a site's rolled-up speeds; the profiles read the hourly rollup. */
-async function seedSpeedSamples(site: string, speeds: number[], base: Date): Promise<void> {
+async function seedSpeedSamples(
+  segmentId: string,
+  site: string,
+  speeds: number[],
+  base: Date,
+): Promise<void> {
   await seedSpeedHour(sql, "src", site, speeds, base, { type: "Point", coordinates: [5.05, 52.0] });
+  await bindSite(sql, siteKey("src", site), segmentId, NOW, 0, 1);
 }
 
 beforeEach(() =>
@@ -65,10 +67,10 @@ useTestSql(
 
 describe("deriveSegmentProfiles", () => {
   it("buckets by REGION-LOCAL hour, not the UTC instant (rush-hour offset regression)", async () => {
-    await seedChain({ wayId: 1, region: "nl", segmentId: "A:f", site: "a" });
+    await seedChain({ wayId: 1, region: "nl", segmentId: "A:f" });
 
     const speeds = [50, 60, 70, 80, 90]; // median 70
-    await seedSpeedSamples("a", speeds, SUMMER_UTC_HOUR6);
+    await seedSpeedSamples("A:f", "a", speeds, SUMMER_UTC_HOUR6);
 
     // The pinned instant is ~2 years before now(); widen the window so it stays
     // inside the rolling window regardless of the wall clock.
@@ -95,18 +97,16 @@ describe("deriveSegmentProfiles", () => {
   }, 60_000);
 
   it("a derived profile records the sources it was built from", async () => {
-    await seedChain({ wayId: 4, region: "nl", segmentId: "D:f", site: "d1" });
-    await sql`
-      INSERT INTO conditions.sensor_segment (subject_key, segment_id, fraction, offset_m, matched_at)
-      VALUES (${siteKey("other", "d2")}, 'D:f', 0.5, 5.0, ${NOW})`;
-    await seedSpeedSamples("d1", [50, 60, 70], SUMMER_UTC_HOUR6);
+    await seedChain({ wayId: 4, region: "nl", segmentId: "D:f" });
+    await seedSpeedSamples("D:f", "d1", [50, 60, 70], SUMMER_UTC_HOUR6);
     await seedSpeedHour(sql, "other", "d2", [60, 70], SUMMER_UTC_HOUR6, {
       type: "Point",
       coordinates: [5.05, 52.0],
     });
+    await bindSite(sql, siteKey("other", "d2"), "D:f", NOW, 0, 1);
     // A source whose readings sit in another hour contributes only to that hour.
     const otherHour = new Date(SUMMER_UTC_HOUR6.getTime() + 3_600_000);
-    await seedSpeedSamples("d1", [50, 60, 70, 80, 90], otherHour);
+    await seedSpeedSamples("D:f", "d1", [50, 60, 70, 80, 90], otherHour);
 
     await deriveSegmentProfiles(sql, () => "2026-07-08T03:30:00.000Z", {
       windowDays: 3650,
@@ -123,10 +123,10 @@ describe("deriveSegmentProfiles", () => {
   }, 60_000);
 
   it("drops samples for a region absent from the tz CASE via the tzmap.tz IS NOT NULL guard", async () => {
-    await seedChain({ wayId: 2, region: "xx-unmapped", segmentId: "B:f", site: "b" });
+    await seedChain({ wayId: 2, region: "xx-unmapped", segmentId: "B:f" });
 
     const base = utcHour6Base(6);
-    await seedSpeedSamples("b", [50, 60, 70, 80, 90], base);
+    await seedSpeedSamples("B:f", "b", [50, 60, 70, 80, 90], base);
 
     await deriveSegmentProfiles(sql, () => "2026-07-08T03:30:00.000Z", {
       windowDays: 42,
@@ -139,10 +139,10 @@ describe("deriveSegmentProfiles", () => {
   }, 30_000);
 
   it("skips an in-window bucket seeded below minSamples via the HAVING clause", async () => {
-    await seedChain({ wayId: 3, region: "nl", segmentId: "C:f", site: "c" });
+    await seedChain({ wayId: 3, region: "nl", segmentId: "C:f" });
 
     const base = utcHour6Base(5);
-    await seedSpeedSamples("c", [70, 72, 74], base); // 3 rows, below minSamples
+    await seedSpeedSamples("C:f", "c", [70, 72, 74], base); // 3 rows, below minSamples
 
     await deriveSegmentProfiles(sql, () => "2026-07-08T03:30:00.000Z", {
       windowDays: 42,
@@ -162,4 +162,20 @@ it("skips profile SQL when region coverage is not configured", async () => {
     upserted: 0,
   });
   expect(query).not.toHaveBeenCalled();
+});
+
+it("never bakes a point or a partial link into a whole-way weekly profile", async () => {
+  for (const [id, end] of [
+    [15, 0.5],
+    [16, 0.75],
+  ] as const) {
+    const segmentId = `${id}:f`;
+    await seedChain({ wayId: id, region: "nl", segmentId });
+    await seedSpeedSamples(segmentId, String(id), [10, 12, 16, 20, 22], SUMMER_UTC_HOUR6);
+    await sql`UPDATE conditions.sensor_segment SET from_fraction=0.5,to_fraction=${end} WHERE segment_id=${segmentId}`;
+  }
+  await deriveSegmentProfiles(sql, () => NOW, { windowDays: 3650, minSamples: 5 });
+  expect(
+    await sql`SELECT segment_id FROM conditions.segment_profile WHERE segment_id IN ('15:f','16:f')`,
+  ).toEqual([]);
 });

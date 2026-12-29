@@ -470,7 +470,8 @@ export function registerPublishRoutes(
       >
     >(
       `SELECT s.segment_id AS "segmentId", s.dir, s.highway, s.ref,
-              ST_AsGeoJSON(s.geom) AS geojson,
+              ST_AsGeoJSON(measurement.geom) AS geojson,
+              sp.from_fraction AS "fromFraction", sp.to_fraction AS "toFraction",
               sp.speed_ratio AS "speedRatio", sp.los, sp.confidence,
               sp.current_kph AS "currentKph", sp.free_flow_kph AS "freeFlowKph",
               sp.observed_at AS "observedAt",sp.permission_licenses AS "permissionLicenses",
@@ -480,7 +481,12 @@ export function registerPublishRoutes(
        FROM conditions.road_segment s
        LEFT JOIN conditions.segment_speed sp
          ON sp.segment_id = s.segment_id AND ${speedScopeClause(scopeOf(req))}
+       CROSS JOIN LATERAL (
+         SELECT CASE WHEN sp.segment_id IS NULL THEN s.geom
+           ELSE ST_LineSubstring(s.geom, sp.from_fraction, sp.to_fraction) END AS geom
+       ) measurement
        WHERE s.geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
+         AND measurement.geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
        LIMIT 20000`,
       [west, south, east, north],
     );
@@ -502,17 +508,20 @@ export function registerPublishRoutes(
     return reply.send(segmentsToGeoJSON(rows));
   });
 
-  // Routing feed for the OpenMapX `traffic.tar` writer: one row per directed
-  // segment that HAS a measured/fused speed (unlike `/segments.geojson`,
-  // segments with no `segment_speed` row are omitted rather than LEFT-JOINed
-  // in as nulls — a routing consumer has no use for a speed-less row).
+  // Neither a counter nor an estimate proves a measured road interval.
   app.get("/segments/speed.csv", async (req, reply) => {
     const rows = await db.execute<(SegmentSpeedCsvRow & { permissionLicenses: string[] | null })[]>(
       `SELECT rs.way_id AS "wayId", rs.dir, sp.current_kph AS "currentKph",
-              sp.free_flow_kph AS "freeFlowKph", sp.los,sp.permission_licenses AS "permissionLicenses"
+              sp.free_flow_kph AS "freeFlowKph", sp.los,sp.permission_licenses AS "permissionLicenses",
+              sp.from_fraction AS "fromFraction", sp.to_fraction AS "toFraction",
+              CASE WHEN sp.from_fraction > 0 OR sp.to_fraction < 1 THEN
+                ST_AsGeoJSON(ST_LineSubstring(rs.geom,sp.from_fraction,sp.to_fraction))::jsonb->'coordinates'
+              END AS shape
        FROM conditions.segment_speed sp
        JOIN conditions.road_segment rs USING (segment_id)
-       WHERE sp.current_kph IS NOT NULL AND ${speedScopeClause(scopeOf(req))}`,
+       WHERE sp.current_kph IS NOT NULL AND NOT sp.is_estimated
+         AND sp.from_fraction < sp.to_fraction
+         AND ${speedScopeClause(scopeOf(req))}`,
     );
     reply.header("Content-Type", "text/csv");
     reply.header("Cache-Control", "public, max-age=60");

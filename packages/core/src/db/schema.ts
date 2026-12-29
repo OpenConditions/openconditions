@@ -233,13 +233,18 @@ export const sensorSegment = conditionsSchema.table(
   {
     subjectKey: text("subject_key").notNull(),
     segmentId: text("segment_id").notNull(),
-    locationHash: text("location_hash"),
-    fraction: doublePrecision("fraction").notNull(),
+    fromFraction: doublePrecision("from_fraction").notNull(),
+    toFraction: doublePrecision("to_fraction").notNull(),
+    locationHash: text("location_hash").notNull(),
     offsetM: doublePrecision("offset_m").notNull(),
     bearingDeg: doublePrecision("bearing_deg"),
     matchedAt: timestamp("matched_at", { withTimezone: true }).notNull(),
   },
   (t) => [
+    check(
+      "sensor_segment_extent_check",
+      sql`0 <= ${t.fromFraction} AND ${t.fromFraction} <= ${t.toFraction} AND ${t.toFraction} <= 1`,
+    ),
     primaryKey({ name: "sensor_segment_pkey", columns: [t.subjectKey, t.segmentId] }),
     index("sensor_segment_segment_id_idx").on(t.segmentId),
   ],
@@ -268,16 +273,18 @@ export const publicLicensePolicy = conditionsSchema.table("public_license_policy
 
 /**
  * The multi-source/crowd/federation fusion seam: one row per (segment,
- * source), each source free to report on its own tier and cadence. A
+ * source, extent), each source free to report on its own tier and cadence. A
  * `sensor` source is the freshest flow reading bound via `sensor_segment`;
  * later a crowd aggregate, a federation peer, or an authoritative feed can
  * land its own row here with its own tier. The fusion step (09) reduces all
- * rows per segment -> segment_speed.
+ * rows per covered interval, keeping point observations separate.
  */
 export const segmentObservation = conditionsSchema.table(
   "segment_observation",
   {
     segmentId: text("segment_id").notNull(),
+    fromFraction: doublePrecision("from_fraction").notNull(),
+    toFraction: doublePrecision("to_fraction").notNull(),
     source: text("source").notNull(),
     sourceTier: text("source_tier").notNull(),
     currentKph: doublePrecision("current_kph"),
@@ -298,7 +305,14 @@ export const segmentObservation = conditionsSchema.table(
     expiresAt: timestamp("expires_at", { withTimezone: true }),
   },
   (t) => [
-    primaryKey({ name: "segment_observation_pkey", columns: [t.segmentId, t.source] }),
+    check(
+      "segment_observation_extent_check",
+      sql`0 <= ${t.fromFraction} AND ${t.fromFraction} <= ${t.toFraction} AND ${t.toFraction} <= 1`,
+    ),
+    primaryKey({
+      name: "segment_observation_pkey",
+      columns: [t.segmentId, t.source, t.fromFraction, t.toFraction],
+    }),
     check("segment_observation_los_check", sql.raw(enumCheckSql("los", SEGMENT_LOS))),
   ],
 );
@@ -328,15 +342,17 @@ export const segmentProfile = conditionsSchema.table(
 );
 
 /**
- * The fused + propagated live surface (one row per segment; the
+ * The fused + propagated live surface (one row per extent; the
  * render/routing read model). Populated by reducing `segment_observation`
- * rows per segment, then propagating one hop into adjacent gap segments
+ * rows per extent, then propagating whole-way measurements into adjacent gap segments
  * along the same ref/highway.
  */
 export const segmentSpeed = conditionsSchema.table(
   "segment_speed",
   {
-    segmentId: text("segment_id").primaryKey(),
+    segmentId: text("segment_id").notNull(),
+    fromFraction: doublePrecision("from_fraction").notNull(),
+    toFraction: doublePrecision("to_fraction").notNull(),
     currentKph: doublePrecision("current_kph"),
     freeFlowKph: doublePrecision("free_flow_kph"),
     speedRatio: doublePrecision("speed_ratio"),
@@ -355,7 +371,15 @@ export const segmentSpeed = conditionsSchema.table(
     observedAt: timestamp("observed_at", { withTimezone: true }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   },
-  () => [
+  (t) => [
+    check(
+      "segment_speed_extent_check",
+      sql`0 <= ${t.fromFraction} AND ${t.fromFraction} <= ${t.toFraction} AND ${t.toFraction} <= 1`,
+    ),
+    primaryKey({
+      name: "segment_speed_pkey",
+      columns: [t.segmentId, t.fromFraction, t.toFraction],
+    }),
     check("segment_speed_los_check", sql.raw(enumCheckSql("los", SEGMENT_LOS))),
     check(
       "segment_speed_confidence_check",

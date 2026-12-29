@@ -486,12 +486,12 @@ DECLARE bounds geometry := ST_TileEnvelope(z, x, y); mvt bytea;
 BEGIN
   SELECT ST_AsMVT(t, 'segment_flow', 4096, 'geom') INTO mvt FROM (
     SELECT s.segment_id, s.dir, s.highway,
-      sp.speed_ratio, sp.los, sp.confidence, sp.current_kph, sp.free_flow_kph,
+      sp.from_fraction, sp.to_fraction, sp.speed_ratio, sp.los, sp.confidence, sp.current_kph, sp.free_flow_kph,
       1 AS lineage_version,
       COALESCE(sp.field_sources, jsonb_build_object('geometry', jsonb_build_array('openstreetmap')))::text AS field_sources,
       COALESCE(sp.field_contributors, jsonb_build_object('geometry', conditions.flow_osm_credit()))::text AS field_contributors,
       COALESCE(sp.field_lineage_complete, jsonb_build_object('geometry',true,'speed',sp.current_kph IS NULL,'freeFlow',sp.free_flow_kph IS NULL,'ratio',sp.speed_ratio IS NULL,'los',sp.los IS NULL,'confidence',sp.confidence IS NULL))::text AS field_lineage_complete,
-      ST_AsMVTGeom(ST_Transform(s.geom, 3857), bounds, 4096, 64, true) AS geom
+      ST_AsMVTGeom(ST_Transform(CASE WHEN sp.segment_id IS NULL THEN s.geom ELSE ST_LineSubstring(s.geom, sp.from_fraction, sp.to_fraction) END, 3857), bounds, 4096, 64, true) AS geom
     FROM conditions.road_segment s
     LEFT JOIN conditions.segment_speed sp ON sp.segment_id = s.segment_id
       AND conditions.flow_public_licenses(sp.permission_licenses)

@@ -19,6 +19,8 @@ export interface SegmentSpeedRow {
   highway: string;
   ref?: string | null;
   geojson: string;
+  fromFraction?: number | null;
+  toFraction?: number | null;
   speedRatio?: number | null;
   los?: string | null;
   confidence?: string | null;
@@ -56,6 +58,10 @@ export function segmentsToGeoJSON(rows: SegmentSpeedRow[]): {
       dir: row.dir,
       highway: row.highway,
     };
+    if (row.fromFraction != null && row.toFraction != null) {
+      properties["from_fraction"] = row.fromFraction;
+      properties["to_fraction"] = row.toFraction;
+    }
     if (row.ref != null) properties["ref"] = row.ref;
     if (row.speedRatio != null) properties["speed_ratio"] = row.speedRatio;
     if (row.los != null) properties["los"] = row.los;

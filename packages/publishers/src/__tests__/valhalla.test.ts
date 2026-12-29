@@ -254,22 +254,44 @@ describe("segmentConditionsToExclusions", () => {
 
 describe("flowToSegmentSpeedCsv", () => {
   it("emits just the header for no rows", () => {
-    expect(flowToSegmentSpeedCsv([])).toBe("way_id,dir,current_kph,free_flow_kph,los");
+    expect(flowToSegmentSpeedCsv([])).toBe(
+      "way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_fraction,shape",
+    );
   });
 
   it("formats a measured row after the header", () => {
     const csv = flowToSegmentSpeedCsv([
-      { wayId: 500, dir: "f", currentKph: 50, freeFlowKph: 100, los: "heavy" },
+      {
+        fromFraction: 0,
+        toFraction: 1,
+        shape: null,
+        wayId: 500,
+        dir: "f",
+        currentKph: 50,
+        freeFlowKph: 100,
+        los: "heavy",
+      },
     ]);
     const lines = csv.split("\n");
-    expect(lines[0]).toBe("way_id,dir,current_kph,free_flow_kph,los");
-    expect(lines[1]).toBe("500,f,50,100,heavy");
+    expect(lines[0]).toBe(
+      "way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_fraction,shape",
+    );
+    expect(lines[1]).toBe("500,f,50,100,heavy,0,1,");
   });
 
   it("renders null current/free-flow as an empty field, not the string null", () => {
     const csv = flowToSegmentSpeedCsv([
-      { wayId: 501, dir: "b", currentKph: null, freeFlowKph: null, los: "unknown" },
+      {
+        fromFraction: 0,
+        toFraction: 1,
+        shape: null,
+        wayId: 501,
+        dir: "b",
+        currentKph: null,
+        freeFlowKph: null,
+        los: "unknown",
+      },
     ]);
-    expect(csv.split("\n")[1]).toBe("501,b,,,unknown");
+    expect(csv.split("\n")[1]).toBe("501,b,,,unknown,0,1,");
   });
 });

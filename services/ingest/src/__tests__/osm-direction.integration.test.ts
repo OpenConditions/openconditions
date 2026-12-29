@@ -255,10 +255,22 @@ describe("OSM one-way direction through the stored spine", () => {
         now: () => NOW,
         overpassUrl: "https://overpass.test/api/interpreter",
       });
+    const expectCounter = async (segment: string, position: number, bearing: number) => {
+      const bindings = await sql`
+        SELECT segment_id,from_fraction,to_fraction,bearing_deg FROM conditions.sensor_segment
+        WHERE subject_key=${siteKey("direction-flow", "1")}`;
+      expect(bindings).toEqual([
+        {
+          segment_id: segment,
+          from_fraction: expect.closeTo(position, 3),
+          to_fraction: expect.closeTo(position, 3),
+          bearing_deg: expect.closeTo(bearing, 1),
+        },
+      ]);
+      expect(bindings[0]?.from_fraction).toBe(bindings[0]?.to_fraction);
+    };
     await rebuild();
-    expect(
-      await sql`SELECT segment_id FROM conditions.sensor_segment WHERE subject_key=${siteKey("direction-flow", "1")}`,
-    ).toEqual([{ segment_id: "100:f" }]);
+    await expectCounter("100:f", 0.2, 90);
     const [before] = await sql<
       { generation: string }[]
     >`SELECT generation FROM conditions.road_graph_state`;
@@ -274,12 +286,7 @@ describe("OSM one-way direction through the stored spine", () => {
       SELECT s.segment_id,b.graph_generation FROM conditions.record_segment s
       JOIN conditions.record_binding b USING(record_class,record_id,effect_id)
       WHERE s.record_id='oc:situation:direction-test:direction'`;
-    const [sensor] = await sql<{ segment_id: string; fraction: number; bearing_deg: number }[]>`
-      SELECT segment_id,fraction,bearing_deg FROM conditions.sensor_segment
-      WHERE subject_key=${siteKey("direction-flow", "1")}`;
-    expect(sensor!.segment_id).toBe("100:b");
-    expect(sensor!.fraction).toBeCloseTo(0.8, 3);
-    expect(sensor!.bearing_deg).toBeCloseTo(270, 1);
+    await expectCounter("100:b", 0.8, 270);
     expect(bound.length).toBeGreaterThan(0);
     expect(
       bound.every(

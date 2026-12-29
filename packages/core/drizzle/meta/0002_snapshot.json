@@ -5680,6 +5680,18 @@
           "primaryKey": false,
           "notNull": true
         },
+        "from_fraction": {
+          "name": "from_fraction",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_fraction": {
+          "name": "to_fraction",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
         "source": {
           "name": "source",
           "type": "text",
@@ -5778,13 +5790,19 @@
           "name": "segment_observation_pkey",
           "columns": [
             "segment_id",
-            "source"
+            "source",
+            "from_fraction",
+            "to_fraction"
           ]
         }
       },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "segment_observation_extent_check": {
+          "name": "segment_observation_extent_check",
+          "value": "0 <= \"conditions\".\"segment_observation\".\"from_fraction\" AND \"conditions\".\"segment_observation\".\"from_fraction\" <= \"conditions\".\"segment_observation\".\"to_fraction\" AND \"conditions\".\"segment_observation\".\"to_fraction\" <= 1"
+        },
         "segment_observation_los_check": {
           "name": "segment_observation_los_check",
           "value": "\"los\" IN ('free_flow', 'heavy', 'queuing', 'stationary', 'blocked', 'unknown')"
@@ -5883,7 +5901,19 @@
         "segment_id": {
           "name": "segment_id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_fraction": {
+          "name": "from_fraction",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_fraction": {
+          "name": "to_fraction",
+          "type": "double precision",
+          "primaryKey": false,
           "notNull": true
         },
         "current_kph": {
@@ -5980,10 +6010,23 @@
       },
       "indexes": {},
       "foreignKeys": {},
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "segment_speed_pkey": {
+          "name": "segment_speed_pkey",
+          "columns": [
+            "segment_id",
+            "from_fraction",
+            "to_fraction"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "segment_speed_extent_check": {
+          "name": "segment_speed_extent_check",
+          "value": "0 <= \"conditions\".\"segment_speed\".\"from_fraction\" AND \"conditions\".\"segment_speed\".\"from_fraction\" <= \"conditions\".\"segment_speed\".\"to_fraction\" AND \"conditions\".\"segment_speed\".\"to_fraction\" <= 1"
+        },
         "segment_speed_los_check": {
           "name": "segment_speed_los_check",
           "value": "\"los\" IN ('free_flow', 'heavy', 'queuing', 'stationary', 'blocked', 'unknown')"
@@ -6126,7 +6169,7 @@
         "subject_key": {
           "name": "subject_key",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true
         },
         "segment_id": {
@@ -6135,9 +6178,21 @@
           "primaryKey": false,
           "notNull": true
         },
-        "fraction": {
-          "name": "fraction",
+        "from_fraction": {
+          "name": "from_fraction",
           "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_fraction": {
+          "name": "to_fraction",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "location_hash": {
+          "name": "location_hash",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
@@ -6172,16 +6227,29 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "sensor_segment_pkey": {
+          "name": "sensor_segment_pkey",
+          "columns": [
+            "subject_key",
+            "segment_id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "sensor_segment_extent_check": {
+          "name": "sensor_segment_extent_check",
+          "value": "0 <= \"conditions\".\"sensor_segment\".\"from_fraction\" AND \"conditions\".\"sensor_segment\".\"from_fraction\" <= \"conditions\".\"sensor_segment\".\"to_fraction\" AND \"conditions\".\"sensor_segment\".\"to_fraction\" <= 1"
+        }
+      },
       "isRLSEnabled": false
     },
     "conditions.smn_cap_decision": {

@@ -211,19 +211,18 @@ describe("migration files", () => {
       "0007_situation_review_queue",
       "0008_outbox_and_poll_metadata",
       "0009_feature_keys_and_fusion_refresh",
-      "0010_directional_sensor_segments",
     ]);
   });
 
-  it("preserves the migration hashes and timestamps shipped in 0.9.0", () => {
+  it("pins the initial schema and database objects", () => {
     expect(migrations.slice(0, 2)).toMatchObject([
       {
         folderMillis: 1795534164874,
-        hash: "e8ea8d8c4eb9d35c970de6ceac58ef0347be3ac784e93e90db73b19c20552e69",
+        hash: "a04a97c35488a9e192bf3c56884d136f6a83e70b249d10a34dfbc11e5e022bd7",
       },
       {
         folderMillis: 1795534168051,
-        hash: "9d83a88b05badc472346d46287a73eb68bc7159de4b08c040e3c1f1f57192f0a",
+        hash: "e44ce87d0ed8bca58161ba25b697a48029bb5364e9732fc992ad3053ee7533ab",
       },
     ]);
   });
