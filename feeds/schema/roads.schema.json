@@ -1832,9 +1832,13 @@
               "left_first"
             ]
           },
-          "measurementTimeIsStart": {
-            "type": "boolean",
-            "const": true
+          "measurementTimeMeaning": {
+            "type": "string",
+            "enum": [
+              "start",
+              "middle",
+              "end"
+            ]
           },
           "timezone": {
             "type": "string"

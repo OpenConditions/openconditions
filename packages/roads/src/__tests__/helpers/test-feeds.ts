@@ -550,7 +550,7 @@ const TEST_FEEDS: Record<string, TestFeed> = {
     license: "CC0-1.0",
     licenseUrl: "https://www.ndw.nu",
     laneNumbering: "left_first",
-    measurementTimeIsStart: true,
+    measurementTimeMeaning: "start",
   },
   "no-vegvesen-flow": {
     region: "no",

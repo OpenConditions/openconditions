@@ -104,18 +104,18 @@ describe("feedToSourceDescriptor", () => {
 
   it("hands the access mode, lane numbering, time meaning and extras allow-list to the parsers", () => {
     expect(feedToSourceDescriptor(ndw).accessMode).toBeUndefined();
-    expect(feedToSourceDescriptor(ndw)).not.toHaveProperty("measurementTimeIsStart");
+    expect(feedToSourceDescriptor(ndw)).not.toHaveProperty("measurementTimeMeaning");
     const descriptor = feedToSourceDescriptor({
       ...ndw,
       accessMode: "on_demand",
       laneNumbering: "left_first",
-      measurementTimeIsStart: true,
+      measurementTimeMeaning: "middle",
       extrasAllow: ["situationRecordExtension"],
     });
     expect(descriptor).toMatchObject({
       accessMode: "on_demand",
       laneNumbering: "left_first",
-      measurementTimeIsStart: true,
+      measurementTimeMeaning: "middle",
       extrasAllow: ["situationRecordExtension"],
     });
   });

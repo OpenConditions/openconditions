@@ -353,11 +353,12 @@ describe("NDW", () => {
     expect(leftFirst.sort()).toEqual(["nl-ndw-events", "nl-ndw-flow"]);
   });
 
-  test("only NDW flow dates a measurement by the start of its period", () => {
-    const fromStart = allFeeds().filter(
-      (f) => (f as { measurementTimeIsStart?: true }).measurementTimeIsStart,
-    );
-    expect(fromStart.map((f) => f.id)).toEqual(["nl-ndw-flow"]);
+  test("only NDW flow declares which part of its period a measurement time marks", () => {
+    const declared = allFeeds().flatMap((f) => {
+      const { measurementTimeMeaning } = f as { measurementTimeMeaning?: string };
+      return measurementTimeMeaning === undefined ? [] : [[f.id, measurementTimeMeaning]];
+    });
+    expect(declared).toEqual([["nl-ndw-flow", "start"]]);
   });
 });
 

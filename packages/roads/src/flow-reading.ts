@@ -6,6 +6,7 @@
  */
 import { type DirectionRef, datexLaneToIndex } from "@openconditions/model";
 import type { LineString, MultiLineString, Point } from "geojson";
+import type { TimeMeaning } from "./feed-schema.js";
 import type { FlowContext, FlowSite, FlowSites } from "./flow-output.js";
 import type { BaselineMethod } from "./model.js";
 import type { SourceDescriptor } from "./types.js";
@@ -48,10 +49,10 @@ export interface FlowReading {
    */
   line?: string;
   geometry: FlowGeometry;
-  /** The source's time of the reading: the end of its period, unless `atIsStart`. */
+  /** The source's time of the reading. */
   at?: string;
-  /** `at` is the start of the reading's period. */
-  atIsStart?: true;
+  /** Which part of the reading's period `at` marks; its end when absent. */
+  atMeaning?: TimeMeaning;
   periodSec?: number;
   speedKph?: number;
   /** Vehicles behind the speed, when the source counts them. */

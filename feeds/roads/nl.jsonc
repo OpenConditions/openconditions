@@ -49,7 +49,7 @@
       // NDW's DATEX II 3.6 profile defines timeValue in measurementTimeDefault as the
       // start of the measurement minute, and the payload carries no timeMeaning:
       // https://mogin.nl/publicaties/Verkeersinformatie/Verkeersdata/vigerend/index.html
-      "measurementTimeIsStart": true,
+      "measurementTimeMeaning": "start",
       "endpoints": {
         "main": {
           "url": "https://opendata.ndw.nu/snelheden_en_intensiteiten_meetgegevens.xml.gz",
