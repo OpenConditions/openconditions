@@ -138,6 +138,96 @@ describe("service-vehicles-openconditions", () => {
     await expect(provider.getVehicle(lone)).resolves.toBeNull();
   });
 
+  test("skips credits for a nonmatching position even when its malformed trail contains the place", async () => {
+    const other = observationsResponse.records[1];
+    const target = observationsResponse.records[3];
+    const at = target.location.geometry.coordinates;
+    let reads = 0;
+    const unrelated = {
+      ...other,
+      provenance: {
+        ...other.provenance,
+        get attribution() {
+          reads++;
+          return other.provenance.attribution;
+        },
+      },
+      result: {
+        ...other.result,
+        value: { ...other.result.value, trail: { type: "LineString", coordinates: [at, null] } },
+      },
+    };
+    // The target has a new record id and only its location gives its point.
+    const moved = { ...target, result: { ...target.result, value: {} } };
+    const { provider } = providerWith(() => ({ records: [unrelated, moved], next: null }));
+    const id = "earlier~24.8810375~60.164677";
+    await expect(provider.getVehicle(id)).resolves.toMatchObject({
+      id,
+      coordinates: at,
+      sources: [FEED],
+      attributions: expect.arrayContaining([expect.objectContaining({ sourceId: FEED })]),
+    });
+    expect(reads).toBe(0);
+    expect((await provider.searchVehicles(BBOX)).vehicles).toHaveLength(2);
+    expect(reads).toBeGreaterThan(0);
+  });
+
+  test("prefers a later exact id, otherwise keeps the first eligible point or trail match", async () => {
+    const first = observationsResponse.records[1];
+    const later = observationsResponse.records[3];
+    const recordId = "record~embedded";
+    const id = `${recordId}~24.881037~60.164677`;
+    const trail = {
+      type: "LineString",
+      coordinates: [later.result.value.point.coordinates, first.result.value.point.coordinates],
+    };
+    const passing = {
+      ...first,
+      result: { ...first.result, value: { ...first.result.value, trail } },
+    };
+    const exact = {
+      ...first,
+      id: recordId,
+      provenance: { ...first.provenance, sourceId: "other" },
+    };
+    const { provider } = providerWith((req) =>
+      req.options?.params?.cursor
+        ? { records: [exact], next: null }
+        : { records: [passing, later], next: "next" },
+    );
+    await expect(provider.getVehicle(id)).resolves.toMatchObject({ id, sources: ["other"] });
+    await expect(provider.getVehicle(id, { excludedSourceIds: ["other"] })).resolves.toMatchObject({
+      id,
+      trail: trail.coordinates,
+      sources: [FEED],
+    });
+  });
+
+  test("still reports a malformed later page after an exact match", async () => {
+    const record = observationsResponse.records[3];
+    const { provider } = providerWith((req) =>
+      req.options?.params?.cursor ? { records: null } : { records: [record], next: "next" },
+    );
+    await expect(provider.getVehicle(`${record.id}~24.881037~60.164677`)).rejects.toThrow(
+      "Malformed /observations/latest page",
+    );
+  });
+
+  test("an exact record id cannot bypass expiry, source admission or placed id validation", async () => {
+    const record = observationsResponse.records[3];
+    const outside = { type: "Point", coordinates: [200, 60] };
+    const records = [
+      { ...record, freshness: { expiresAt: NOW.toISOString() } },
+      { ...record, provenance: { ...record.provenance, sourceId: "unlisted" } },
+      { ...record, result: { ...record.result, value: { point: outside } } },
+    ];
+    const { provider } = providerWith(() => ({ records, next: null }), {
+      ...EVERY_SOURCE,
+      has: (sourceId) => sourceId === FEED,
+    });
+    await expect(provider.getVehicle(`${record.id}~24.881037~60.164677`)).resolves.toBeNull();
+  });
+
   test("leaves out an expired position, one of an excluded or unlisted source, and another property", async () => {
     const later = providerWith(() => body(), EVERY_SOURCE, new Date("2026-10-14T23:31:00Z"));
     expect((await later.provider.searchVehicles(BBOX)).vehicles.map((v) => v.observedAt)).toEqual([
