@@ -10,7 +10,7 @@ import {
 } from "../features/read.js";
 import { type Rec, rec, str } from "../features/record.js";
 import type { LiveSources } from "../sources.js";
-import { readingToServiceVehicle } from "./map.js";
+import { readingToServiceVehicle, type VehicleMatch } from "./map.js";
 
 const PROVIDER_ID = "service-vehicles-openconditions";
 /** Positions per page of `/observations/latest`. */
@@ -101,6 +101,7 @@ export function createServiceVehicleProvider(
   async function read(
     bbox: BBox,
     excluded: Excluded,
+    matches?: VehicleMatch,
   ): Promise<{ vehicles: ServiceVehicle[]; partArea: boolean }> {
     const vehicles: ServiceVehicle[] = [];
     const repeated = createCursorGuard();
@@ -132,7 +133,7 @@ export function createServiceVehicleProvider(
       for (const entry of page.records) {
         const record = rec(entry);
         if (!admitted(record, excluded, at)) continue;
-        const vehicle = readingToServiceVehicle(record, sources);
+        const vehicle = readingToServiceVehicle(record, sources, matches);
         if (!vehicle) continue;
         vehicles.push({ ...vehicle, id: placedId(vehicle.id, vehicle.coordinates) });
       }
@@ -152,18 +153,16 @@ export function createServiceVehicleProvider(
       const placed = placeOf(id);
       if (placed === undefined) return null;
       const { recordId, at } = placed;
+      const wasHere: VehicleMatch = (v) =>
+        samePlace(v.coordinates, at) || (v.trail?.some((p) => samePlace(p, at)) ?? false);
       const { vehicles } = await read(
         boxAround(at, FOLLOW_HALF_SIDE_M),
         excludedBy(sources, q?.excludedSourceIds),
+        (v) => v.id === recordId || wasHere(v),
       );
+      // Check the placed id after all pages. A later exact match beats an earlier fallback.
       const same = vehicles.find((v) => placeOf(v.id)?.recordId === recordId);
-      // The vehicle reported again: its next position stands where it stood, or
-      // its trail passes there. Without a trail through it, it is gone.
-      const next =
-        same ??
-        vehicles.find(
-          (v) => samePlace(v.coordinates, at) || (v.trail ?? []).some((p) => samePlace(p, at)),
-        );
+      const next = same ?? vehicles.find(wasHere);
       return next ? { ...next, id } : null;
     },
   };
