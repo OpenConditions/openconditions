@@ -241,7 +241,7 @@ describe("sweepRecords", () => {
     expect(await sweep(LATER)).toMatchObject({ dropped: 3, expired: 0 });
   });
 
-  it("uses both partial indexes to check a quiet register for expired on-demand features", async () => {
+  it("uses both partial indexes on a quiet register and scans it once on mass expiry", async () => {
     await polled("reg", LATER);
     await sql`INSERT INTO conditions.feature (id, record, canonical_id, kind, domain, temporality,
         source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
@@ -265,14 +265,23 @@ describe("sweepRecords", () => {
       (query) => query.includes("conditions.feature ") && query.includes("'on_demand'"),
     );
     if (!discovery) throw new Error("expected on-demand feature discovery");
-    const [row] = await sql.unsafe<{ "QUERY PLAN": { Plan: PlanNode }[] }[]>(
-      `EXPLAIN (FORMAT JSON) ${discovery}`,
-      [LATER],
-    );
-    const nodes = nodesOf(row!["QUERY PLAN"][0]!.Plan);
-    expect(nodes.map((node) => node["Index Name"])).toEqual(
+    const plan = async () => {
+      const [row] = await sql.unsafe<{ "QUERY PLAN": { Plan: PlanNode }[] }[]>(
+        `EXPLAIN (FORMAT JSON) ${discovery}`,
+        [LATER],
+      );
+      return nodesOf(row!["QUERY PLAN"][0]!.Plan);
+    };
+    expect((await plan()).map((node) => node["Index Name"])).toEqual(
       expect.arrayContaining(["feature_expires_at_idx", "feature_tombstoned_at_idx"]),
     );
+
+    // Alternate live rows and tombstones so separate scans would visit the same heap pages.
+    await sql`UPDATE conditions.feature SET access_mode = 'on_demand', expires_at = ${T0},
+      tombstoned_at = CASE WHEN source_record_id::int % 2 = 0 THEN ${T0}::timestamptz END,
+      tombstone_reason = CASE WHEN source_record_id::int % 2 = 0 THEN 'withdrawn' END`;
+    await sql`ANALYZE conditions.feature`;
+    expect((await plan()).filter((node) => node["Relation Name"] === "feature")).toHaveLength(1);
   });
 
   it("counts a busy source once across live and tombstoned offers and rechecks expiry after locking", async () => {
