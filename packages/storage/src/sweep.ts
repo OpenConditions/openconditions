@@ -502,10 +502,15 @@ async function perSource(
   act: (tx: postgres.TransactionSql, ids: string[], sourceId: string) => Promise<unknown>,
   batch?: number,
 ): Promise<number> {
-  const sources = await sql.unsafe<{ source_id: string }[]>(
-    `SELECT DISTINCT r.source_id FROM conditions.${table} r WHERE ${where}`,
-    [...params],
-  );
+  // The feature and offer expiry indexes cover only live rows. A separate
+  // branch can use the tombstone index. UNION keeps one lock attempt per source.
+  const discovery =
+    where === ON_DEMAND_EXPIRED && (table === "feature" || table === "offer")
+      ? `SELECT r.source_id FROM conditions.${table} r WHERE ${where} AND r.tombstoned_at IS NULL
+         UNION
+         SELECT r.source_id FROM conditions.${table} r WHERE ${where} AND r.tombstoned_at IS NOT NULL`
+      : `SELECT DISTINCT r.source_id FROM conditions.${table} r WHERE ${where}`;
+  const sources = await sql.unsafe<{ source_id: string }[]>(discovery, [...params]);
   const limit = batch === undefined ? "" : `LIMIT ${batch}`;
   let n = 0;
   for (const { source_id } of sources) {
