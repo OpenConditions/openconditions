@@ -28,7 +28,7 @@
       "remoteEndpoint": {
         "type": "string",
         "title": "Remote OpenConditions endpoint",
-        "description": "Public HTTPS API base URL without credentials, query or fragment. Overrides local ingest. Leave empty to use local ingest.",
+        "description": "HTTPS API base URL without credentials, query or fragment. For a private endpoint, approve the address and save its proxy token on a compatible OpenMapX host. Leave empty to use local ingest.",
         "format": "url",
         "oneOf": [
           { "const": "" },
