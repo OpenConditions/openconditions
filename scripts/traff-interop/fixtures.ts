@@ -106,7 +106,18 @@ const finnish = parseDigitraffic(
   {
     type: "FeatureCollection",
     features: [
-      work("whole", 600),
+      work("whole", 600, [
+        { type: "intermittent short term stops" },
+        {
+          type: "intermittent stops and closure effective",
+          restriction: {
+            timeAndDuration: {
+              startTime: "2026-09-06T11:00:00Z",
+              endTime: "2026-09-06T12:00:00Z",
+            },
+          },
+        },
+      ]),
       work("short", 100, [
         { type: "narrow lanes" },
         { type: "single alternate line traffic" },

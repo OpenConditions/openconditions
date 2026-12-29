@@ -69,9 +69,15 @@ feed malformed.
 
 ## Finnish roadworks
 
-One work phase can repeat a speed in its restrictions and in the announcement summary. OpenConditions checks that the phase and announcement agree on the road, both directions, the time window and any repeated values. A phase can supply an extra OpenLR reference when both road addresses match. The [Digitraffic schema](https://tie.digitraffic.fi/swagger/openapi.json) says `restrictionsLiftable` allows exceptions for abnormal transports. The ordinary speed limit still applies.
+One work phase can repeat a speed in its restrictions and in the announcement summary. OpenConditions checks that the phase and announcement agree on the road, both directions, the time window and any repeated values. The [Digitraffic schema](https://tie.digitraffic.fi/swagger/openapi.json) says `restrictionsLiftable` allows exceptions for abnormal transports. The ordinary speed limit still applies.
 
-A narrowed lane, a closed lane, temporary lights and alternating traffic have distinct TraFF events. They can accompany a speed limit. Unknown qualifications, conflicting references and separate restriction windows still block the message. Vehicle dimensions retain their own applicability checks.
+Some Finnish road sections arrive out of order. For a verified bidirectional phase, the importer can reorder them when exact endpoints form one open path through every section. It never reverses a section, bridges a gap or chooses between branches.
+
+An OpenLR reference supplied only by the phase could identify a different stretch of road. The importer withholds the speed unless the extra reference is a single [OpenLR geographic point](https://download.tomtom.com/open/banners/openlr-whitepaper_v1.5.pdf#page=55) clearly outside Finland and both records give the same two distinct addresses on one road. In that case the GeoJSON line supplies the endpoints. Vehicle restriction evidence keeps the misplaced point in `source.tokens.rejectedOpenLr` and excludes it from `locationRefs`.
+
+A narrowed lane, a closed lane, temporary lights and alternating traffic have distinct TraFF events. They can accompany a speed limit. Unknown qualifications and conflicting references still block the message. Vehicle dimensions retain their own applicability checks.
+
+If a work zone has a 50 km/h limit all day and intermittent stops from 06:00 to 09:00 UTC, the speed keeps its full window. TraFF carries the stops in a separate `RESTRICTION_INTERMITTENT_CLOSURES` message for those three hours. The importer requires one stop marker and one matching interval wholly inside the phase. The interval describes when short stops may occur. These stops alone never trigger a Valhalla exclusion. The pinned CoMaps reader skips the stop message and reads the speed.
 
 The importer uses [GeoJSON](https://tie.digitraffic.fi/api/traffic-message/v2/roadworks) for the road line, phase references and restriction lengths. In a paired sample from 29 December 2026, [DATEX II 3.7](https://tie.digitraffic.fi/api/traffic-message/v2/roadworks/datex2-3.7.xml) agreed on speeds and time windows but lacked structured speed restriction lengths. Some records with unknown direction had two opposite Alert-C references in XML. The importer leaves the direction unknown.
 
@@ -169,7 +175,7 @@ A forecast message carries `forecast="true"`.
 
 ## Independent reader checks
 
-The CI `interop` job runs the same XML through Java `libtraff` and the [CoMaps C++ reader](https://codeberg.org/comaps/comaps/src/commit/86d1614f408456c5120a448dc26455dbeadbc8c7/libs/traffxml/traff_model_xml.cpp). Both checks verify the speed and endpoints of a synthetic Finnish roadwork, the 100 m length that appears only on request, the exclusion of a vehicle-specific restriction and the precision of a `LOW_RES` line.
+The CI `interop` job runs the same XML through Java `libtraff` and the [CoMaps C++ reader](https://codeberg.org/comaps/comaps/src/commit/86d1614f408456c5120a448dc26455dbeadbc8c7/libs/traffxml/traff_model_xml.cpp). The Finnish fixture includes out-of-order sections and a misplaced OpenLR point. The checks cover the speed and endpoints, a separate stop interval, the 100 m length that appears only on request, the exclusion of a vehicle-specific restriction and the precision of a `LOW_RES` line.
 
 CoMaps requires an expiration time, at least two of `from`, `to` and `at`, and an event type it recognizes. It can read a speed limit while skipping the accompanying construction event. Java accepts a single point. CoMaps skips it. The exporter never invents a second point or an expiration time for this reader.
 

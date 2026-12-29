@@ -18,7 +18,7 @@ import org.traffxml.traff.TraffSupplementaryInfo;
 public class CheckTraff {
     public static void main(String[] args) throws Exception {
         String[] names = {"line", "point", "empty", "withheld", "bulk", "finland", "table"};
-        int[] counts = {1, 1, 0, 0, 5001, 1, 1};
+        int[] counts = {1, 1, 0, 0, 5001, 2, 1};
         for (int i = 0; i < names.length; i++) {
             try (FileInputStream input = new FileInputStream(Path.of(args[0], names[i] + ".xml").toFile())) {
                 TraffFeed feed = TraffFeed.read(input);
@@ -33,6 +33,14 @@ public class CheckTraff {
                         throw new AssertionError("receive time changed");
                     if (!message.updateTime.toInstant().equals(Instant.parse("2026-09-06T09:00:00Z")))
                         throw new AssertionError("update time changed");
+                    if (names[i].equals("finland") && message.id.endsWith("#whole/lane_restriction")) {
+                        if (message.events.length != 1
+                                || message.events[0].type != TraffEvent.Type.RESTRICTION_INTERMITTENT_CLOSURES
+                                || !message.startTime.toInstant().equals(Instant.parse("2026-09-06T11:00:00Z"))
+                                || !message.endTime.toInstant().equals(Instant.parse("2026-09-06T12:00:00Z")))
+                            throw new AssertionError("intermittent stops changed");
+                        continue;
+                    }
                     if (message.events.length != 2) throw new AssertionError("events lost");
                     if (names[i].equals("table") && message.location.fuzziness != TraffLocation.Fuzziness.LOW_RES)
                         throw new AssertionError("table precision lost");
@@ -51,7 +59,8 @@ public class CheckTraff {
         }
         try (FileInputStream input = new FileInputStream(Path.of(args[0], "finland-lengths.xml").toFile())) {
             var messages = TraffFeed.read(input).getMessages();
-            if (messages.size() != 2 || messages.stream().noneMatch(m -> m.id.endsWith(":whole")))
+            if (messages.size() != 3 || messages.stream().noneMatch(m -> m.id.endsWith(":whole"))
+                    || messages.stream().noneMatch(m -> m.id.endsWith("#whole/lane_restriction")))
                 throw new AssertionError("unexpected length-aware feed");
             TraffMessage work = messages.stream().filter(m -> m.id.endsWith(":short")).findFirst().orElseThrow();
             if (work.location.from == null || work.location.to == null

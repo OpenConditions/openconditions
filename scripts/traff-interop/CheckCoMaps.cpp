@@ -23,11 +23,14 @@ int main(int argc, char ** argv) {
   assert(argc == 2);
   std::string const dir = std::string(argv[1]) + "/";
   auto const speed = read(dir + "finland.xml");
+  // The reader skips the separate intermittent stop. The speed must
+  // retain both work-zone endpoints and its original, longer interval.
   assert(speed.size() == 1);
   auto const & message = speed.front();
   assert(message.m_id == "oc:situation:fi-digitraffic-events:whole");
   assert(message.m_expirationTime.ToString() == "2026-09-07T08:00:00Z");
   assert(message.m_startTime.value().ToString() == "2026-09-06T08:00:00Z");
+  assert(message.m_endTime.value().ToString() == "2026-09-07T08:00:00Z");
   assert(message.m_events.size() == 1); // CoMaps skips CONSTRUCTION_ROADWORKS.
   auto const & limit = message.m_events.front();
   assert(limit.m_type == EventType::RestrictionSpeedLimit && limit.m_speed == 50);
