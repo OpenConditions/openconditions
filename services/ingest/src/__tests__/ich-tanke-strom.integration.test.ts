@@ -11,6 +11,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { repoFeed } from "./helpers/catalog.js";
 
+interface Location {
+  evses: { uid: string; status: string; last_updated: string }[];
+}
 interface Status {
   location_id: string;
   evse_uid: string;
@@ -46,14 +49,14 @@ afterEach(async () => {
   await db?.close();
 }, 30_000);
 
-/** A poll of the feed as the service runs it, its roles kept from one to the next. */
-function harness() {
+/** A poll of `source` as the service runs it, its roles kept from one to the next. */
+function harness(source = feed) {
   const answers = {
-    locations: records<object>("ch-bfe-locations.json"),
+    locations: records<Location>("ch-bfe-locations.json"),
     tariffs: records<object>("ch-bfe-tariffs.json"),
-    /** What the walk from the beginning answers, and what an ask for changes does. */
+    /** What the walk from the beginning answers, and what an ask for changes from a time does. */
     status: records<Status>("ch-bfe-status.json"),
-    changes: [] as Status[],
+    changes: (_from: string): Status[] => [],
   };
   const down = new Set<keyof typeof answers>();
   let roles = createRoleState();
@@ -62,9 +65,10 @@ function harness() {
     roles = createRoleState();
   };
   let asked: string[] = [];
-  const poll = async (minutes: number) => {
+  /** `failing`: every role due fails, so the poll does. */
+  const poll = async (minutes: number, failing = false) => {
     asked = [];
-    const result = await runSource(feed, {
+    const result = await runSource(source, {
       sql: db.sql,
       env: {},
       roles,
@@ -75,13 +79,15 @@ function harness() {
         const role = path === "status" && from !== "2020-01-01T00:00:00Z" ? "changes" : path;
         asked.push(role === "changes" ? `changes ${from}` : role);
         if (down.has(role)) return new Response(null, { status: 403 });
-        return new Response(JSON.stringify({ data: answers[role], status_code: 1000 }));
+        const data = role === "changes" ? answers.changes(from!) : answers[role];
+        return new Response(JSON.stringify({ data, status_code: 1000 }));
       },
       lookup: async () => [{ address: "93.184.216.34", family: 4 }],
       now: () => new Date(START + minutes * MINUTES).toISOString(),
       model: { registry, instanceId: "test.local" },
     });
-    expect(result.error).toBeUndefined();
+    if (failing) expect(result.error).toContain("HTTP 403");
+    else expect(result.error).toBeUndefined();
     return asked.sort();
   };
   return { answers, down, poll, restart };
@@ -105,6 +111,13 @@ const latest = async (site: string) =>
            AND NOT (reading ? 'validUntil')`
     ).map((r) => [r.component, r.value]),
   );
+
+/** A status of an EVSE of the site as the API lists it. */
+const ionity = (uid: string, status: string, last_updated: string): Status => ({
+  ...records<Status>("ch-bfe-status.json").find((s) => s.evse_uid === uid)!,
+  status,
+  last_updated,
+});
 
 const states = {
   "CH*IOY*E213601": "charging",
@@ -170,29 +183,94 @@ describe("Switzerland's national feed in storage", () => {
     ]);
     expect(await latest(IONITY)).toEqual(states);
 
-    answers.changes = [
-      {
-        ...answers.status.find((s) => s.evse_uid === "CH*IOY*E213602")!,
-        status: "CHARGING",
-        last_updated: "2026-12-29T10:44:00Z",
-      },
-    ];
+    answers.changes = () => [ionity("CH*IOY*E213602", "CHARGING", "2026-12-29T10:44:00Z")];
     expect(await poll(5)).toEqual(["changes 2026-12-29T10:39:00Z"]);
     expect(await latest(IONITY)).toEqual({ ...states, "CH*IOY*E213602": "charging" });
     expect(await poll(10)).toEqual(["changes 2026-12-29T10:44:00Z"]);
   });
 
-  it("keeps the states while the status role fails, also after a restart", async () => {
-    const { down, poll, restart } = harness();
+  it("reads the changes of a long outage over as many answers as they take", async () => {
+    const changes = feed.endpoints["changes"]!;
+    const { answers, down, poll } = harness({
+      ...feed,
+      endpoints: {
+        ...feed.endpoints,
+        changes: { ...changes, pagination: { ...changes.pagination, pageSize: 3 } as never },
+      },
+    });
     await poll(0);
-    down.add("status").add("changes");
-    await poll(180);
+    down.add("changes");
+    for (const minutes of [5, 30, 45]) await poll(minutes, true);
     expect(await latest(IONITY)).toEqual(states);
-    restart();
-    await poll(185);
-    // The list's older states do not replace those read before.
-    expect(await latest(IONITY)).toEqual(states);
-    expect(await live("feature")).toHaveLength(5);
+
+    down.delete("changes");
+    const received = [
+      ionity("CH*IOY*E213601", "AVAILABLE", "2026-12-29T10:50:00Z"),
+      ionity("CH*IOY*E213602", "CHARGING", "2026-12-29T10:55:00Z"),
+      ionity("CH*IOY*E213603", "CHARGING", "2026-12-29T11:00:00Z"),
+      ionity("CH*IOY*E213604", "AVAILABLE", "2026-12-29T11:10:00Z"),
+      ionity("CH*IOY*E213605", "AVAILABLE", "2026-12-29T11:20:00Z"),
+    ];
+    answers.changes = (from) =>
+      received.filter((s) => Date.parse(s.last_updated) >= Date.parse(from)).slice(0, 3);
+    // From its last answer, at 10:40, on.
+    expect(await poll(50)).toEqual([
+      "changes 2026-12-29T10:39:00Z",
+      "changes 2026-12-29T10:59:00Z",
+      "changes 2026-12-29T11:19:00Z",
+    ]);
+    expect(await latest(IONITY)).toEqual({
+      "CH*IOY*E213601": "available",
+      "CH*IOY*E213602": "charging",
+      "CH*IOY*E213603": "charging",
+      "CH*IOY*E213604": "available",
+      "CH*IOY*E213605": "available",
+      "CH*IOY*E213606": "blocked",
+    });
+  });
+
+  describe("where the list dates a stale state after the status that replaced it", () => {
+    /** As three eCarUp EVSEs of 29 December: UNKNOWN minutes to hours after AVAILABLE or CHARGING. */
+    const reversed = (locations: Location[]) => {
+      for (const { evses } of locations)
+        for (const evse of evses)
+          if (evse.uid.startsWith("CH*IOY*")) {
+            evse.status = "UNKNOWN";
+            evse.last_updated = "2026-12-29T10:39:30Z";
+          }
+    };
+
+    it("a first poll without the status role reads no state, and the next one the right ones", async () => {
+      const { answers, down, poll } = harness();
+      reversed(answers.locations);
+      down.add("status").add("changes");
+      await poll(0);
+      expect(await live("feature")).toHaveLength(5);
+      expect(await latest(IONITY)).toEqual({});
+      down.clear();
+      await poll(5);
+      expect(await latest(IONITY)).toEqual(states);
+    });
+
+    it("the states stand while the status role fails, after a restart and once it is back", async () => {
+      const { answers, down, poll, restart } = harness();
+      reversed(answers.locations);
+      await poll(0);
+      const alpenland = await latest("CH*SHE*430");
+      expect(alpenland).toEqual({ "1688": "available", "1690": "unknown" });
+      down.add("status").add("changes");
+      // Each reads the location list again, and so parses in full.
+      for (const minutes of [180, 185, 365, 545]) {
+        if (minutes === 185) restart();
+        expect(await poll(minutes)).toContain("locations");
+        expect(await latest(IONITY)).toEqual(states);
+        expect(await latest("CH*SHE*430")).toEqual(alpenland);
+      }
+      expect(await live("feature")).toHaveLength(5);
+      down.clear();
+      await poll(550);
+      expect(await latest(IONITY)).toEqual(states);
+    });
   });
 
   it("keeps the prices while the tariffs fail, also after a restart", async () => {

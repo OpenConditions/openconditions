@@ -223,7 +223,7 @@ describe("fetchEndpoint link pagination refused by the publisher", () => {
     const pending = fetchEndpoint(walked, "main", fn, { state: createFetchState() });
     await vi.runAllTimersAsync();
     expect(await pending).toMatchObject({ status: "fetched", buffers: { length: 2 } });
-    expect(asked).toEqual(["2020-01-01T00:00:00Z", "2026-12-29T09:20:00Z", "2026-12-29T09:20:00Z"]);
+    expect(asked).toEqual(["2020-01-01T00:00:00Z", "2026-12-29T09:19:00Z", "2026-12-29T09:19:00Z"]);
   });
 
   it("waits the Retry-After of a 429 or 503, in seconds or as a date", async () => {

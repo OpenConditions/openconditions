@@ -10,6 +10,9 @@ import { redactUrl } from "./redact.js";
 /** Default ceiling on pages a single paginated feed fetches per cycle. */
 const DEFAULT_MAX_PAGES = 100;
 
+/** How far before the latest time received a walk by time asks on from. */
+const SINCE_OVERLAP_MS = 60_000;
+
 type Pagination = NonNullable<FeedEndpoint["pagination"]>;
 /** Paging by a link each page gives to the next. */
 type LinkPagination = Extract<Pagination, { mode: "link" }>;
@@ -291,20 +294,27 @@ async function fetchLinked(
 /**
  * Pages through a list that answers the records its server received since the
  * time in `param`, in the order it received them and at most `pageSize`, with
- * no sign that it left out the rest: the newest. When an answer is full, the
- * next one is asked for since the latest time at `timePath` among its records,
- * rounded down to a second. The server's own time of receipt is not in the
- * answer, but a record is not received before it happened, so that time is no
- * later than the receipt of the answer's last record and nothing is skipped.
- * An answer that is not full is the last.
+ * no sign that it left out the rest: the newest. The server's own time of
+ * receipt is not in the answer, but a record is not received before it
+ * happened, so the latest time at `timePath` among its records is no later
+ * than the receipt of its last one, and asking on from there skips nothing.
+ * When an answer is full, the next one is asked for since a minute before
+ * that time, so that many records come again and one that changes between the
+ * two requests does not part them; since that time itself where the minute
+ * would not lead past the time asked for. An answer that is not full is the
+ * last.
  *
- * Where a publisher's clock runs ahead, that does not hold. A time still to
- * come is not used, and an answer after the first must repeat a record of the
- * one before it, as one asked for from a receipt they share does: else what
- * was received between the two is unknown. That, a full answer whose records
- * give no time or none later than the one asked for, and a full answer after
- * `maxPages` fail the fetch, all-or-nothing like the other modes. The answers
- * stay in request order, so a repeated record's latest state comes last.
+ * Where a publisher's clock runs ahead, a record's time can lie after its
+ * receipt. A time still to come is left out, and the latest of the others is
+ * still a safe one to ask on from: an earlier time only repeats more. For one
+ * that has come, an answer after the first must repeat a record of the one
+ * before it, as one asked for from a receipt they share does: else what was
+ * received between the two is unknown. That, a time to start from that is
+ * still to come (its empty answer would look like a complete one), a full
+ * answer whose records give no time or none later than the one asked for, and
+ * a full answer after `maxPages` fail the fetch, all-or-nothing like the other
+ * modes. The answers stay in request order, so a repeated record's latest
+ * state comes last.
  */
 async function fetchSince(
   baseUrls: string[],
@@ -320,8 +330,12 @@ async function fetchSince(
   const urls: string[] = [];
   const payloads: PayloadDigest[] = [];
   for (const baseUrl of baseUrls) {
-    let since = epochOf(new URL(baseUrl).searchParams.get(pg.param));
-    if (since === undefined) throw new Error(`pagination: ${feedId} has no time in ${pg.param}`);
+    const start = epochOf(new URL(baseUrl).searchParams.get(pg.param));
+    if (start === undefined) throw new Error(`pagination: ${feedId} has no time in ${pg.param}`);
+    if (start > Date.now()) {
+      throw new Error(`pagination: ${feedId} starts at a time still to come in ${pg.param}`);
+    }
+    let since: number = start;
     let url = baseUrl;
     let before: ReadonlySet<string> | undefined;
     for (let page = 0; ; page++) {
@@ -357,7 +371,8 @@ async function fetchSince(
           `pagination: ${feedId} has a full page and no record with a time at ${pg.timePath} that has come`,
         );
       }
-      const next = Math.floor(latest / 1000) * 1000;
+      const second = Math.floor(latest / 1000) * 1000;
+      const next = second - SINCE_OVERLAP_MS > since ? second - SINCE_OVERLAP_MS : second;
       if (next <= since) {
         throw new Error(
           `pagination: ${feedId} has a full page that does not advance past ${asked}`,

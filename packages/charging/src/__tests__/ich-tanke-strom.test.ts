@@ -36,6 +36,7 @@ interface Status {
 interface Tariff {
   id: string;
   party_id: string;
+  tax_included?: string;
 }
 
 /** A role's fixture, `change` made to its records. */
@@ -97,7 +98,7 @@ describe("ich-tanke-strom", () => {
     expect(drainSkipped(FEED)).toEqual({});
   });
 
-  test("a removed charge point is gone, whatever status is left of it, and a site of none", () => {
+  test("a charge point the list calls removed stays out, even with a newer active status, until the list says otherwise", () => {
     expect(evsesOf(siteOf(parse(), LUKS_2)).map((c) => c.key)).toEqual([
       "e9e7edd6-ccfe-4797-a589-d597f311ce31",
     ]);
@@ -108,9 +109,15 @@ describe("ich-tanke-strom", () => {
         }),
       ],
     });
-    // Its status is still AVAILABLE, from before.
+    // The list is of 3 November, the status of 26 December.
     expect(siteOf(out, FONTAINES)).toBeUndefined();
     expect(states(out, FONTAINES)).toEqual({});
+    const status = { status: [role("status")] };
+    expect(states(parseStatus(out, status), FONTAINES)).toEqual({});
+    // Listed again, it is back with that status.
+    expect(states(parse(), FONTAINES)).toEqual({
+      "170787": ["available", "2026-12-26T13:24:17Z"],
+    });
   });
 
   test.each([
@@ -156,6 +163,31 @@ describe("ich-tanke-strom", () => {
       "1690": ["unknown", "2026-12-01T21:00:30Z"],
     });
     expect(states(parse({}, "2027-01-02T10:40:00Z"), ALPENLAND)).toEqual(dated);
+  });
+
+  test("without the status list no listed state is read, whatever changes came", () => {
+    const planned = (locations: Location[]) => {
+      evse(locations, "430", "1690").status = "PLANNED";
+      return locations;
+    };
+    const main = [role<Location>("locations", planned)];
+    const out = parse({ main, status: [] });
+    expect(out.features).toHaveLength(5);
+    expect(out.observations).toEqual([]);
+    // Nor does their absence end the stored ones.
+    expect(out.publication).toMatchObject({ featuresComplete: true, statesComplete: false });
+    const point = evsesOf(siteOf(out, ALPENLAND)).find((c) => c.key === "1690");
+    expect(point?.lifecycle).toBe("planned");
+
+    const changes = [
+      role<Status>("status", (records) => records.filter((s) => s.evse_uid === "CH*IOY*E213606")),
+    ];
+    const changed = parse({ status: [], changes });
+    expect(changed.observations).toHaveLength(1);
+    expect(states(changed, IONITY)).toEqual({
+      "CH*IOY*E213606": ["blocked", "2026-12-29T10:37:42Z"],
+    });
+    expect(parse().publication).toBeUndefined();
   });
 
   test("the changes since the status list stand over it, the last answer over the ones before", () => {
@@ -238,6 +270,19 @@ describe("ich-tanke-strom", () => {
     // `N/A`: Shell does not say.
     expect(offers(ALPENLAND)).toHaveLength(1);
     expect(offers(ALPENLAND)[0]).not.toHaveProperty("priceIncludesVat");
+  });
+
+  test("a tariff that does not say whether its prices include tax is not said to exclude it", () => {
+    const out = parse({
+      tariffs: [
+        role<Tariff>("tariffs", (tariffs) =>
+          tariffs.map(({ tax_included: _tax, ...tariff }) => tariff),
+        ),
+      ],
+    });
+    expect(out.offers).toHaveLength(parse().offers.length);
+    for (const offer of out.offers) expect(offer).not.toHaveProperty("priceIncludesVat");
+    expect(drainSkipped(FEED)).toEqual({});
   });
 
   test("a tariff the API does not hold is no price, nor is another party's of the same id", () => {

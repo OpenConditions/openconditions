@@ -90,9 +90,9 @@ describe("fetchEndpoint pagination by time (mode since)", () => {
     const { fn, calls } = statusServer(SEVEN);
     const pages = await walk(fn);
     expect(new Set(pages.flat().map((r) => r.id))).toEqual(new Set("abcdefg"));
-    // Whole seconds, rounded down: a record received within that second is asked for again.
+    // A minute before the latest time, in whole seconds rounded down.
     // The third answer is full too, so a fourth shows that nothing is left.
-    expect(calls).toEqual(["2020-01-01T00:00:00Z", at("08:20:00"), at("08:40:00"), at("09:00:00")]);
+    expect(calls).toEqual(["2020-01-01T00:00:00Z", at("08:19:00"), at("08:39:00"), at("08:59:00")]);
   });
 
   it("takes a full answer for one that may leave out the rest, however many records there are", async () => {
@@ -111,7 +111,7 @@ describe("fetchEndpoint pagination by time (mode since)", () => {
     ]);
     const pages = await walk(fn);
     expect(new Set(pages.flat().map((r) => r.id))).toEqual(new Set(["a", "b", "late", "d"]));
-    expect(calls[1]).toBe(at("08:20:00"));
+    expect(calls[1]).toBe(at("08:19:00"));
   });
 
   it("keeps the answers in request order, so a repeated record's latest one comes last", async () => {
@@ -133,7 +133,7 @@ describe("fetchEndpoint pagination by time (mode since)", () => {
     const changes = feed({}, { changesSince: { param: "date_from" } });
     const pages = await walk(fn, changes, { since: Date.parse(at("08:20:00.700")) });
     expect(new Set(pages.flat().map((r) => r.id))).toEqual(new Set("cdefg"));
-    expect(calls).toEqual([at("08:20:00"), at("08:40:00"), at("09:00:00")]);
+    expect(calls).toEqual([at("08:20:00"), at("08:39:00"), at("08:59:00")]);
   });
 
   it("answers no records without a failure: nothing has changed", async () => {
@@ -142,12 +142,41 @@ describe("fetchEndpoint pagination by time (mode since)", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("goes on when the last record changes between two requests: others come again too", async () => {
+    const held = [
+      status("a", "08:00:00"),
+      status("b", "08:19:30"),
+      status("c", "08:20:00"),
+      status("d", "08:30:00"),
+    ];
+    const { fn, calls } = statusServer(held, {
+      before: (request) => {
+        if (request === 1) held[2] = status("c", "11:59:00");
+      },
+    });
+    const pages = await walk(fn);
+    expect(pages[1]!.map((r) => r.id)).toEqual(["b", "d", "c"]);
+    expect(calls[1]).toBe(at("08:19:00"));
+  });
+
+  it("asks on from the latest time itself where a minute before it leads nowhere", async () => {
+    const { fn, calls } = statusServer(
+      ["10", "20", "30", "40", "50"].map((second) => status(second, `08:00:${second}`)),
+    );
+    const pages = await walk(
+      fn,
+      feed({}, { url: "https://ocpi.test/status?date_from=2026-12-29T08:00:00Z" }),
+    );
+    expect(new Set(pages.flat().map((r) => r.id))).toEqual(new Set(["10", "20", "30", "40", "50"]));
+    expect(calls).toEqual([at("08:00:00"), at("08:00:30"), at("08:00:50")]);
+  });
+
   it("fails when a full answer does not move the time on", async () => {
     const { fn, calls } = statusServer(
       ["a", "b", "c", "d"].map((id) => status(id, "08:00:00.100", "08:00:00.200")),
     );
     await expect(walk(fn)).rejects.toThrow(/does not advance past 2026-12-29T08:00:00Z/);
-    expect(calls).toHaveLength(2);
+    expect(calls).toEqual(["2020-01-01T00:00:00Z", at("07:59:00"), at("08:00:00")]);
   });
 
   it.each([
@@ -165,12 +194,19 @@ describe("fetchEndpoint pagination by time (mode since)", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("refuses to start at a time still to come: an empty answer would look complete", async () => {
+    const { fn, calls } = statusServer(SEVEN);
+    const url = "https://ocpi.test/status?date_from=2026-12-29T12:00:01Z";
+    await expect(walk(fn, feed({}, { url }))).rejects.toThrow(/starts at a time still to come/);
+    expect(calls).toEqual([]);
+  });
+
   it("does not advance by a time still to come, which would skip what came before it", async () => {
     const held = [...SEVEN];
     held[1] = status("b", "23:00:00", "08:10:01");
     const { fn, calls } = statusServer(held);
     expect(new Set((await walk(fn)).flat().map((r) => r.id))).toEqual(new Set("abcdefg"));
-    expect(calls[1]).toBe(at("08:20:00"));
+    expect(calls[1]).toBe(at("08:19:00"));
   });
 
   it("fails when a fast clock's time skipped records: no answer repeats one of the last", async () => {

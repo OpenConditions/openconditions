@@ -254,8 +254,8 @@ export const endpointSchema = z
          * The server answers the records it received since the time in the
          * query parameter `param`, oldest first and at most `pageSize`, and
          * does not say when it left some out. A full page is followed by one
-         * asked for since the latest time at `timePath` among its records,
-         * when each happened; a page that is not full is the last.
+         * asked for since a minute before the latest time at `timePath` among
+         * its records, when each happened; a page that is not full is the last.
          */
         z
           .object({
