@@ -15,6 +15,7 @@ export interface ExportDiagnostic {
     | "vehicle_specific_effect"
     | "restriction_evidence"
     | "unrepresentable_direction"
+    | "unrepresentable_geometry"
     | "direction_not_exported"
     | "geometry_to_endpoints"
     | "geometry_to_point"

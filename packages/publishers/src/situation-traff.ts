@@ -1,3 +1,4 @@
+import { orderedLine } from "@openconditions/core";
 import type { Effect, Registry, SituationClass, Validity } from "@openconditions/model";
 import { effectSemantics, hasOwnPlace } from "./effect-semantics.js";
 import { type ExportDiagnosticSink, ProjectionDiagnostics } from "./export-diagnostics.js";
@@ -235,6 +236,15 @@ function positions(geometry: unknown): [number, number][] {
 /** The first text of a localised Text. */
 const firstText = (text: unknown) => (text as { text: string }[] | undefined)?.[0]?.text;
 
+// TraFF LOW_RES specifically describes a waypoint table. Generic approximate
+// coordinates (including device positions) do not have those semantics.
+function tablePlace(location: Rec): boolean {
+  if (location["fuzziness"] !== "low_res" || location["geometryOrigin"] !== "tmc_table")
+    return false;
+  const geometry = location["geometry"] as { type?: string } | undefined;
+  return geometry?.type === "Point" || orderedLine(geometry) !== undefined;
+}
+
 function buildLocation(
   situation: Rec,
   diagnostics: ProjectionDiagnostics,
@@ -265,15 +275,38 @@ function buildLocation(
   }
   loc["@_directionality"] = "BOTH_DIRECTIONS";
   const geometry = location["geometry"] as { type?: string } | null;
-  const pts = positions(geometry);
+  const linear = geometry?.type === "LineString" || geometry?.type === "MultiLineString";
+  const pts = linear ? orderedLine(geometry) : positions(geometry);
+  if (!pts) {
+    diagnostics.emit(
+      "unrepresentable_geometry",
+      "message",
+      "withheld",
+      `${path}/geometry`,
+      "TraFF needs one continuous, open line in source order.",
+      effect,
+    );
+    return undefined;
+  }
+  if (location["fuzziness"] === "low_res") {
+    // An effect may supply just a geometry. Its coordinates cannot inherit
+    // a table reference from a different place.
+    if (effect && effect.location?.fuzziness === undefined) {
+      diagnostics.emit(
+        "coarse_location",
+        "message",
+        "withheld",
+        `${path}/fuzziness`,
+        "The effect has its own geometry without a precision for that place.",
+        effect,
+      );
+      return undefined;
+    }
+    loc["@_fuzziness"] = "LOW_RES";
+  }
   const firstPt = pts[0];
   const lastPt = pts.at(-1);
-  if (
-    geometry?.type === "LineString" &&
-    pts.length >= 2 &&
-    firstPt !== undefined &&
-    lastPt !== undefined
-  ) {
+  if (linear && firstPt !== undefined && lastPt !== undefined) {
     const from: Record<string, unknown> = { "#text": coordText(firstPt) };
     if (typeof road?.["from"] === "string") from["@_junction_name"] = road["from"];
     const to: Record<string, unknown> = { "#text": coordText(lastPt) };
@@ -409,7 +442,7 @@ export function traffEventsOf(
 ): TraffEvent[] {
   const effects = projectionEffects(situation);
   const diagnostics = new ProjectionDiagnostics(situation, report);
-  if (diagnostics.blocked("traff")) return [];
+  if (diagnostics.blocked("traff", { place: tablePlace })) return [];
   const out: TraffEvent[] = [];
   const nature = registry.crosswalk.situationTargetCode(
     "traff",
@@ -455,7 +488,7 @@ function messagesOf(
   report?: ExportDiagnosticSink,
 ): Record<string, unknown>[] {
   const diagnostics = new ProjectionDiagnostics(situation, report);
-  if (diagnostics.blocked("traff")) return [];
+  if (diagnostics.blocked("traff", { place: tablePlace })) return [];
   const events = traffEventsOf(registry, situation, at, report);
   const main =
     events.length > 0 ? buildMessage(situation, events, diagnostics, "/location") : undefined;
