@@ -42,6 +42,7 @@ describe("effects", () => {
       lanesTotal: 3,
     };
     expect(effect({ ...lanes, lanesRestricted: 2, lanesOperational: 1 }).success).toBe(true);
+    expect(effect({ ...lanes, vehicleImpact: "intermittent_stops" }).success).toBe(true);
     expect(effect({ ...lanes, lanesRestricted: 1, lanesClosed: 2 }).success).toBe(false);
     expect(effect({ ...lanes, lanesOperational: 4 }).success).toBe(false);
   });

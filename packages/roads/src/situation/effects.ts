@@ -400,6 +400,21 @@ export function effectsOf(event: RoadEvent, ctx: EffectContext): PlacedEffect[] 
     for (const vehicleImpact of verified.laneImpacts) {
       drafts.push({ kind: "lane_restriction", fields: { ...measure, vehicleImpact } });
     }
+    if (verified.intermittentStops) {
+      drafts.push({
+        kind: "lane_restriction",
+        fields: {
+          ...measure,
+          vehicleImpact: "intermittent_stops",
+          validity: verified.intermittentStops,
+        },
+      });
+    }
+  } else if (event.roadState === "intermittent_stops" && !contract) {
+    drafts.push({
+      kind: "lane_restriction",
+      fields: { ...measure, vehicleImpact: "intermittent_stops" },
+    });
   } else if (
     !closed &&
     (event.lanesAffected || event.roadState === "some_lanes_closed" || ctx.laneClosureNature)

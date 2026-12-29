@@ -110,11 +110,8 @@ interface DtRoadWorkPhase {
 }
 
 // Restriction-type groupings → canonical roadState (worst wins).
-const DT_CLOSED = new Set([
-  "ROAD_CLOSED",
-  "INTERMITTENT_SHORT_TERM_CLOSURE",
-  "SINGLE_CARRIAGEWAY_CLOSED",
-]);
+// INTERMITTENT_SHORT_TERM_CLOSURE cannot establish a full-window closure.
+const DT_CLOSED = new Set(["ROAD_CLOSED", "SINGLE_CARRIAGEWAY_CLOSED"]);
 const DT_SOME = new Set(["SINGLE_LANE_CLOSED", "MULTIPLE_LANES_CLOSED"]);
 
 function restrictionTypes(ann: DigitrafficAnnouncement | null): Set<string> {
@@ -257,6 +254,8 @@ function phaseSpeedScope(
   if (!start || !end || start >= end) return "unresolved";
   let speed: number | undefined;
   let length: number | undefined;
+  let stops = false;
+  let intermittentStops: VerifiedPhase["intermittentStops"];
   const impacts = new Set<LaneImpact>();
   const summaries = new Set<string>();
   for (const r of phase.restrictions ?? []) {
@@ -265,12 +264,31 @@ function phaseSpeedScope(
       typeof r?.type !== "string" ||
       Object.keys(r).some((key) => key !== "type" && key !== "restriction") ||
       (r.restriction !== undefined &&
-        (!r.restriction || typeof r.restriction !== "object" || Array.isArray(r.restriction))) ||
-      Object.keys(r.restriction ?? {}).some((key) => !["name", "quantity", "unit"].includes(key))
+        (!r.restriction || typeof r.restriction !== "object" || Array.isArray(r.restriction)))
     )
       return "unresolved";
-    const { quantity, unit } = r.restriction ?? {};
     const token = normalizeDtToken(r.type);
+    const detail = r.restriction ?? {};
+    if (token === "INTERMITTENT_STOPS_AND_CLOSURE_EFFECTIVE") {
+      // Only pair this separate interval with a single short-stop marker.
+      // A closure, another window or a qualifier on the speed stays unresolved.
+      const time = detail.timeAndDuration;
+      if (
+        intermittentStops ||
+        !time ||
+        Object.keys(detail).some((key) => key !== "name" && key !== "timeAndDuration") ||
+        Object.keys(time).some((key) => key !== "startTime" && key !== "endTime")
+      )
+        return "unresolved";
+      const from = toRestrictionInstant(time.startTime);
+      const to = toRestrictionInstant(time.endTime);
+      if (!from || !to || from < start || from >= to || to > end) return "unresolved";
+      intermittentStops = { status: "active", start: from, end: to };
+      continue;
+    }
+    if (Object.keys(detail).some((key) => !["name", "quantity", "unit"].includes(key)))
+      return "unresolved";
+    const { quantity, unit } = detail;
     switch (token) {
       case "SPEED_LIMIT":
         if (
@@ -295,6 +313,12 @@ function phaseSpeedScope(
           return "unresolved";
         length = quantity;
         break;
+      case "INTERMITTENT_SHORT_TERM_STOPS":
+        if (stops || quantity !== undefined || unit !== undefined) return "unresolved";
+        stops = true;
+        summaries.add("Liikenne pysäytetään ajoittain");
+        break;
+      case "ROAD_SURFACE_PAVED":
       case "SLOW_MOVING_MAINTENANCE_VEHICLE":
         if (quantity !== undefined || unit !== undefined) return "unresolved";
         break;
@@ -306,7 +330,7 @@ function phaseSpeedScope(
       }
     }
   }
-  if (speed === undefined) return "unresolved";
+  if (speed === undefined || stops !== (intermittentStops !== undefined)) return "unresolved";
   if (ann["features"] !== undefined && !Array.isArray(ann["features"])) return "unresolved";
   for (const feature of announcementFeatures(ann)) {
     const name = coerceString(feature?.name);
@@ -326,6 +350,7 @@ function phaseSpeedScope(
   if (!line) return "unresolved";
   return {
     laneImpacts: [...impacts],
+    ...(intermittentStops ? { intermittentStops } : {}),
     ...(length !== undefined && length < polylineLengthM(line) ? { partialLengthM: length } : {}),
   };
 }

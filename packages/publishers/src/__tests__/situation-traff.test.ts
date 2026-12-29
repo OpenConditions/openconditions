@@ -669,6 +669,7 @@ describe("situationsToTraff", () => {
         "unknown",
         "narrowed",
         "temporary_traffic_signal",
+        "intermittent_stops",
         "alternating_one_way",
       ].map((vehicleImpact) => effect(vehicleImpact, "lane_restriction", { vehicleImpact })),
       effect("contraflow", "contraflow"),

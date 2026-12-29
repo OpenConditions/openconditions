@@ -137,6 +137,7 @@ const VEHICLE_IMPACTS = [
   "some_lanes_closed_split",
   "flagging",
   "temporary_traffic_signal",
+  "intermittent_stops",
   "unknown",
 ] as const;
 const ACCESS_RULES = [

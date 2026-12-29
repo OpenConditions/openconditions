@@ -269,6 +269,57 @@ it.each([
   expect(messages(s)).toMatchObject([{ events: { event: [{ "@_type": traffType }] } }]);
 });
 
+it("keeps intermittent stops on their own interval in both XML formats without closing the road", () => {
+  const s = situation({
+    kind: "roadworks",
+    type: "works",
+    subtype: undefined,
+    effects: [
+      effect({ id: "speed", kind: "speed_limit", limit: { value: 50, unit: "km/h" } }),
+      effect({
+        id: "stops",
+        kind: "lane_restriction",
+        vehicleImpact: "intermittent_stops",
+        validity: window,
+      }),
+    ],
+  });
+  expect(messages(s)).toMatchObject([
+    {
+      "@_id": "timing",
+      "@_start_time": parent.start,
+      "@_end_time": parent.end,
+      events: {
+        event: [
+          { "@_type": "CONSTRUCTION_ROADWORKS" },
+          { "@_type": "RESTRICTION_SPEED_LIMIT", "@_speed": "50" },
+        ],
+      },
+    },
+    {
+      "@_id": "timing#stops",
+      "@_start_time": window.start,
+      "@_end_time": window.end,
+      events: { event: [{ "@_type": "RESTRICTION_INTERMITTENT_CLOSURES" }] },
+    },
+  ]);
+  expect(datexRecordsOf(s, at)).toContainEqual(
+    expect.objectContaining({
+      "sit:roadOrCarriagewayOrLaneManagementType": "intermittentShortTermClosures",
+      "sit:validity": expect.objectContaining({
+        "com:validityTimeSpecification": expect.objectContaining({
+          "com:overallStartTime": window.start,
+          "com:overallEndTime": window.end,
+        }),
+      }),
+    }),
+  );
+  const after = situationsToTraff(registry, [s], new Date("2026-10-25T12:00:00Z"));
+  expect(after).toContain("RESTRICTION_SPEED_LIMIT");
+  expect(after).not.toContain("CLOSED");
+  expect(after).not.toContain("INTERMITTENT");
+});
+
 it("keeps literal TraFF IDs apart from split IDs across polls and XML whitespace normalization", () => {
   const base = situation({ id: "X", effects: [effect(), effect({ id: "b", validity: window })] });
   const raw = ["X#b", "X%23b", "X\tb", "X b"].map((id) => situation({ id }));

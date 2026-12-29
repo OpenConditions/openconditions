@@ -143,6 +143,8 @@ function effectEvent(effect: Effect, diagnostics: ProjectionDiagnostics): TraffE
       if (effect.vehicleImpact === "all_lanes_closed") return event("RESTRICTION_CLOSED");
       if (effect.vehicleImpact === "all_lanes_open") return undefined;
       if (effect.vehicleImpact === "narrowed") return event("RESTRICTION_NARROW_LANES");
+      if (effect.vehicleImpact === "intermittent_stops")
+        return event("RESTRICTION_INTERMITTENT_CLOSURES");
       if (effect.vehicleImpact === "alternating_one_way")
         return event("RESTRICTION_SINGLE_ALTERNATE_LINE_TRAFFIC");
       if (effect.vehicleImpact === "temporary_traffic_signal")

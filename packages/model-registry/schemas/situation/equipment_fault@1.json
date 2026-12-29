@@ -5499,6 +5499,7 @@
                 "some_lanes_closed_split",
                 "flagging",
                 "temporary_traffic_signal",
+                "intermittent_stops",
                 "unknown"
               ]
             }

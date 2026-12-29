@@ -79,6 +79,9 @@ const variants = [
   situation("all-lanes", {
     effects: [effect("lanes", "lane_restriction", { vehicleImpact: "all_lanes_closed" })],
   }),
+  situation("stops", {
+    effects: [effect("stops", "lane_restriction", { vehicleImpact: "intermittent_stops" })],
+  }),
   situation("contraflow-detour", {
     effects: [effect("contraflow", "contraflow"), effect("detour", "detour")],
   }),
