@@ -10,7 +10,7 @@
       "format": "geojson",
       "credentials": {
         "client_id": {
-          "title": "Buenos Aires transport — client_id",
+          "title": "Buenos Aires transport client_id",
           "setup": {
             "url": "https://api-transporte.buenosaires.gob.ar/registro",
             "urlLabel": "BA transport API registration",
@@ -21,7 +21,7 @@
           },
         },
         "client_secret": {
-          "title": "Buenos Aires transport — client_secret",
+          "title": "Buenos Aires transport client_secret",
         },
       },
       "endpoints": {
