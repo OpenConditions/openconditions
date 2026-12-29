@@ -8,7 +8,7 @@ import * as prettier from "prettier";
 /**
  * Published model artifacts: the JSON Schemas under
  * packages/model-registry/schemas/ and the generated registry section of
- * docs/model.md, both rendered from the production registry. `--write`
+ * docs/registry.md, both rendered from the production registry. `--write`
  * regenerates them; without it the script lists stale files and exits 1
  * for the standalone `check:model` command. CI and `verify:full` use the
  * same check through the artifacts test after the workspace build.
@@ -16,7 +16,7 @@ import * as prettier from "prettier";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 export const SCHEMA_DIR = "packages/model-registry/schemas";
-export const DOC = "docs/model.md";
+export const DOC = "docs/registry.md";
 const START = "<!-- generated:registry:start -->";
 const END = "<!-- generated:registry:end -->";
 

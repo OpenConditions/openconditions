@@ -150,7 +150,7 @@ function subjectText(s: SubjectSpec): string {
 
 function retentionText(p: PropertyEntry): string {
   const r = p.retention;
-  if (r === undefined) return p.transient ? "transient" : "—";
+  if (r === undefined) return p.transient ? "transient" : "default";
   const parts: string[] = p.transient ? ["transient"] : [];
   if (r.changeOnly) parts.push("change-only");
   if (r.latestOnly) return [...parts, "latest only"].join(", ");
@@ -248,7 +248,7 @@ function crowdMarkdown(registry: Registry): string[] {
   return out;
 }
 
-/** The generated "Registry" section of docs/model.md. */
+/** The generated "Registry" section of docs/registry.md. */
 export function registryMarkdown(registry: Registry): string {
   const out: string[] = [];
   out.push(
@@ -265,7 +265,8 @@ export function registryMarkdown(registry: Registry): string {
   }
   out.push("### Vocabularies", "", "| vocabulary | extensible | values |", "|---|---|---|");
   for (const v of [...registry.vocabularies()].sort((a, b) => a.code.localeCompare(b.code))) {
-    const values = v.values.length === 0 ? "—" : v.values.map((x) => `\`${cell(x)}\``).join(", ");
+    const values =
+      v.values.length === 0 ? "none" : v.values.map((x) => `\`${cell(x)}\``).join(", ");
     out.push(`| \`${v.code}\` | ${v.extensible ? "yes" : "no"} | ${values} |`);
   }
   out.push("");
@@ -282,7 +283,7 @@ export function registryMarkdown(registry: Registry): string {
       const types = Object.entries(k.types ?? {})
         .map(([t, subs]) => (subs.length > 0 ? `\`${t}\` (${subs.join(", ")})` : `\`${t}\``))
         .join("; ");
-      out.push(`| \`${k.code}\` | ${k.domain ?? "—"} | ${k.version} | ${types || "—"} |`);
+      out.push(`| \`${k.code}\` | ${k.domain ?? "shared"} | ${k.version} | ${types || "none"} |`);
     }
     out.push("");
   }

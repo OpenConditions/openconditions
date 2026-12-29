@@ -1,13 +1,5 @@
 # @openconditions/model
 
-The OpenConditions data model: kernel types (location, provenance, validity,
-vehicle applicability, effects, results), the four record classes (feature,
-situation, observation, offer), and the registry that closes the taxonomy —
-`defineKind`, `defineProperty`, `defineVocabulary`, `defineEffect`,
-`defineSelector`, `defineResultSchema` — with hard validation, JSON Schema,
-CHECK-constraint and docs generation.
+This package defines [features, situations, observations and offers](../../docs/model.md). It supplies the shared record types, validation and registry functions used to generate JSON Schema, database constraints and the [registry reference](../../docs/registry.md).
 
-It depends on no other OpenConditions package. See
-[docs/model.md](../../docs/model.md) for the model and the generated registry
-reference; the assembled registry and its published JSON Schemas live in
-`@openconditions/model-registry`.
+A domain registers its codes with `defineKind`, `defineProperty`, `defineVocabulary`, `defineEffect`, `defineSelector` and `defineResultSchema`. The [assembled registry and schemas](../model-registry) live in `@openconditions/model-registry`. The model package has no dependency on another OpenConditions package.
