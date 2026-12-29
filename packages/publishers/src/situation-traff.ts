@@ -264,13 +264,15 @@ function tablePlace(location: Rec): boolean {
   return geometry?.type === "Point" || orderedLine(geometry) !== undefined;
 }
 
+type Bounds = [west: number, south: number, east: number, north: number];
+
 function buildLocation(
   situation: Rec,
   diagnostics: ProjectionDiagnostics,
   directionality: Directionality,
   path: string,
   effect?: Effect,
-): Record<string, unknown> | undefined {
+) {
   const location = situation["location"] as Rec;
   const road = (location["roads"] as Rec[] | undefined)?.[0];
   const loc: Record<string, unknown> = {};
@@ -368,7 +370,19 @@ function buildLocation(
     );
     return undefined;
   }
-  return loc;
+  // TraFF allows the detailed geometry envelope, including bends omitted
+  // from the wire location. Keep this metadata out of the XML object.
+  const bounds: Bounds = [180, 90, -180, -90];
+  for (const [lon, lat] of pts) {
+    bounds[0] = Math.min(bounds[0], lon);
+    bounds[1] = Math.min(bounds[1], lat);
+    bounds[2] = Math.max(bounds[2], lon);
+    bounds[3] = Math.max(bounds[3], lat);
+  }
+  // Snapshot XML historically omits minor roads' class. Subscriptions need
+  // to distinguish a known minor road from an unclassified message.
+  const minor = ["local", "service", "other"].includes(String(road?.["class"]));
+  return { xml: loc, bounds, roadClass: minor ? "OTHER" : roadClass };
 }
 
 /** The events of `effects` in force or scheduled at `at`, appended to `out`. */
@@ -608,14 +622,14 @@ function intervalKey({ start, end }: Validity): string | undefined {
   return `${from}/${to}`;
 }
 
-/** The main message, then separate intervals and places in first-seen order. */
-function messagesOf(
+/** Project the main message, then separate intervals and places in first-seen order. */
+export function situationTraffMessages(
   registry: Registry,
   situation: Rec,
   at: Date,
   report?: ExportDiagnosticSink,
   options?: TraffOptions,
-): Record<string, unknown>[] {
+) {
   const diagnostics = new ProjectionDiagnostics(situation, report);
   const directionality = exportDirection(diagnostics, options);
   if (!directionality) return [];
@@ -688,7 +702,7 @@ function buildMessage(
   path: string,
   effect?: Effect,
   splitId?: string,
-): Record<string, unknown> | undefined {
+) {
   const location = buildLocation(situation, diagnostics, directionality, path, effect);
   if (location === undefined) return undefined;
   const validity = situation["validity"] as Validity;
@@ -698,33 +712,38 @@ function buildMessage(
     (provenance["sourceUpdatedAt"] as string | undefined) ?? (freshness["fetchedAt"] as string);
   const expiration = (freshness["expiresAt"] as string | undefined) ?? validity.end;
   return {
-    "@_id":
-      xmlIdPart(String(situation["id"])) + (splitId === undefined ? "" : `#${xmlIdPart(splitId)}`),
-    "@_receive_time": wireTime(freshness["fetchedAt"] as string),
-    "@_update_time": wireTime(updated),
-    "@_urgency": urgencyOf(situation["severity"]),
-    ...(expiration ? { "@_expiration_time": wireTime(expiration) } : {}),
-    ...(validity.start ? { "@_start_time": wireTime(validity.start) } : {}),
-    ...(validity.end ? { "@_end_time": wireTime(validity.end) } : {}),
-    ...(situation["temporality"] === "forecast" ? { "@_forecast": "true" } : {}),
-    events: {
-      event: events.map((e) => ({
-        "@_class": e.cls,
-        "@_type": e.type,
-        ...Object.fromEntries(
-          Object.entries(e.quantifiers ?? {}).map(([key, value]) => [`@_${key}`, value]),
-        ),
-        ...(e.diversion
-          ? {
-              supplementary_info: {
-                "@_class": "DIVERSION",
-                "@_type": "S_DIVERSION_FOLLOW_DIVERSION_SIGNS",
-              },
-            }
-          : {}),
-      })),
+    bounds: location.bounds,
+    roadClass: location.roadClass,
+    xml: {
+      "@_id":
+        xmlIdPart(String(situation["id"])) +
+        (splitId === undefined ? "" : `#${xmlIdPart(splitId)}`),
+      "@_receive_time": wireTime(freshness["fetchedAt"] as string),
+      "@_update_time": wireTime(updated),
+      "@_urgency": urgencyOf(situation["severity"]),
+      ...(expiration ? { "@_expiration_time": wireTime(expiration) } : {}),
+      ...(validity.start ? { "@_start_time": wireTime(validity.start) } : {}),
+      ...(validity.end ? { "@_end_time": wireTime(validity.end) } : {}),
+      ...(situation["temporality"] === "forecast" ? { "@_forecast": "true" } : {}),
+      events: {
+        event: events.map((e) => ({
+          "@_class": e.cls,
+          "@_type": e.type,
+          ...Object.fromEntries(
+            Object.entries(e.quantifiers ?? {}).map(([key, value]) => [`@_${key}`, value]),
+          ),
+          ...(e.diversion
+            ? {
+                supplementary_info: {
+                  "@_class": "DIVERSION",
+                  "@_type": "S_DIVERSION_FOLLOW_DIVERSION_SIGNS",
+                },
+              }
+            : {}),
+        })),
+      },
+      location: location.xml,
     },
-    location,
   };
 }
 
@@ -743,7 +762,37 @@ export function situationsToTraff(
   options?: TraffOptions,
 ): string {
   const message = situations.flatMap((situation) =>
-    messagesOf(registry, situation, at, report, options),
+    situationTraffMessages(registry, situation, at, report, options).map((m) => m.xml),
   );
   return buildXmlDocument({ feed: { message } });
+}
+
+type TraffStatus =
+  | "OK"
+  | "INVALID"
+  | "SUBSCRIPTION_REJECTED"
+  | "SUBSCRIPTION_UNKNOWN"
+  | "PUSH_REJECTED"
+  | "INTERNAL_ERROR";
+
+/** An absent feed and an empty differential feed have different meanings. */
+export function traffResponse(
+  status: TraffStatus,
+  options: {
+    id?: string;
+    timeout?: number;
+    capabilities?: boolean;
+    messages?: readonly Rec[];
+  } = {},
+): string {
+  const { id, timeout, capabilities, messages } = options;
+  return buildXmlDocument({
+    response: {
+      "@_status": status,
+      ...(id ? { "@_subscription_id": id } : {}),
+      ...(timeout ? { "@_timeout": timeout } : {}),
+      ...(capabilities ? { capabilities: { "@_min_version": 8, "@_target_version": 8 } } : {}),
+      ...(messages ? { feed: { message: messages } } : {}),
+    },
+  });
 }
