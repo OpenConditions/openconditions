@@ -58,6 +58,27 @@ updates:
       # update @types/node by hand together with the runtime.
       - dependency-name: "@types/node"
 
+  - package-ecosystem: npm
+    directory: "/docs"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    rebase-strategy: disabled
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    labels: [dependencies, documentation]
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      docs-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
+
   # The OpenMapX integrations are a separate pnpm workspace with their own
   # lockfile, whose runtime dependencies are bundled into the released archives.
   # The @openmapx/* packages resolve to the pinned local tarballs and are moved
@@ -174,6 +195,7 @@ updates:
     # Cover every Dockerfile so the digest-pinned base images get bumped (a
     # frozen digest only stays secure if something keeps it current).
     directories:
+      - "/docs"
       - "/services/ingest"
       - "/services/contributions-api"
       - "/services/federation"

@@ -239,14 +239,21 @@ export function isValidityInEffectAt(validity: Validity, at: Date): boolean {
 }
 
 const NEAR_DAYS = 7;
+/** Time covered by the first transition scan, measured from the query instant. */
+export const NEAR_SCHEDULE_MS = NEAR_DAYS * DAY_MS;
 
 /**
  * Finds the next instant at which the aggregate schedule changes state. The
  * search is bounded to one leap-year horizon; a schedule with no evaluable
  * transition in that horizon returns null and therefore cannot manufacture a
- * routing lease.
+ * routing lease. An optional inclusive epoch-millisecond limit can shorten
+ * the search.
  */
-export function nextScheduleTransition(schedules: Schedule[], at: Date): string | null {
+export function nextScheduleTransition(
+  schedules: Schedule[],
+  at: Date,
+  throughMs = Infinity,
+): string | null {
   if (schedules.length === 0 || Number.isNaN(at.getTime())) return null;
   const scans: (Recurrence & { localDate: string; nextDay: number })[] = [];
   for (const schedule of schedules) {
@@ -287,14 +294,14 @@ export function nextScheduleTransition(schedules: Schedule[], at: Date): string 
     // one offset, even across a skipped date. The first omitted day (+10)
     // therefore starts after at + 7 days, and its end cannot be earlier.
     collectThrough(NEAR_DAYS + 2);
-    const cutoff = after + NEAR_DAYS * 86_400_000;
-    const near = firstTransition(scans, candidates, after, cutoff);
-    if (near !== null) return near;
+    const cutoff = after + NEAR_SCHEDULE_MS;
+    const near = firstTransition(scans, candidates, after, Math.min(cutoff, throughMs));
+    if (near !== null || throughMs <= cutoff) return near;
     after = cutoff;
   }
   // Keep later endpoints from the first pass, including ends of long windows.
   collectThrough(366);
-  return firstTransition(scans, candidates, after, Infinity);
+  return firstTransition(scans, candidates, after, throughMs);
 }
 
 function firstTransition(

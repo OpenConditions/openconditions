@@ -305,11 +305,11 @@ const ROAD_STATES: Readonly<Record<string, RoadEvent["roadState"]>> = {
   roadClosed: "closed",
   // "Carriageway closures are in operation at the specified location."
   carriagewayClosures: "closed",
-  // Closed for the duration of the winter, every night, or intermittently for
-  // short durations; a schedule the record carries narrows when.
+  // Closed for the duration of the winter or every night, subject to the schedule.
   closedPermanentlyForTheWinter: "closed",
   overnightClosures: "closed",
-  intermittentShortTermClosures: "closed",
+  // The validity bounds when short stops may occur, not a continuous closure.
+  intermittentShortTermClosures: "intermittent_stops",
   // "Traffic is being directed back down the opposite carriageway."
   turnAroundInOperation: "closed",
   laneClosures: "some_lanes_closed",

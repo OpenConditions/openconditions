@@ -1,3 +1,4 @@
+import { haversineMeters, orderedLine } from "@openconditions/core";
 import type { Effect, Registry, SituationClass, Validity } from "@openconditions/model";
 import { effectSemantics, hasOwnPlace } from "./effect-semantics.js";
 import { type ExportDiagnosticSink, ProjectionDiagnostics } from "./export-diagnostics.js";
@@ -28,6 +29,11 @@ type Rec = Record<string, unknown>;
  * be read is too. Explicit directions without representable travel order are
  * withheld; absent direction metadata uses TraFF's bidirectional default.
  */
+
+export interface TraffOptions {
+  /** Only for clients that honour a shorter event length within a longer location. */
+  includePartialSpeedLimits?: boolean;
+}
 
 export interface TraffEvent {
   cls: string;
@@ -136,6 +142,13 @@ function effectEvent(effect: Effect, diagnostics: ProjectionDiagnostics): TraffE
     case "lane_restriction":
       if (effect.vehicleImpact === "all_lanes_closed") return event("RESTRICTION_CLOSED");
       if (effect.vehicleImpact === "all_lanes_open") return undefined;
+      if (effect.vehicleImpact === "narrowed") return event("RESTRICTION_NARROW_LANES");
+      if (effect.vehicleImpact === "intermittent_stops")
+        return event("RESTRICTION_INTERMITTENT_CLOSURES");
+      if (effect.vehicleImpact === "alternating_one_way")
+        return event("RESTRICTION_SINGLE_ALTERNATE_LINE_TRAFFIC");
+      if (effect.vehicleImpact === "temporary_traffic_signal")
+        return event("CONSTRUCTION_TEMP_TRAFFIC_LIGHT");
       return event(
         isAffirmativeLaneClosure(effect) ? "RESTRICTION_LANE_CLOSED" : "RESTRICTION_RESTRICTIONS",
       );
@@ -144,7 +157,10 @@ function effectEvent(effect: Effect, diagnostics: ProjectionDiagnostics): TraffE
     case "speed_limit": {
       const path = `${diagnostics.effectPath(effect)}/limit`;
       const speed = wholeQuantifier(effect.limit.value, effect, diagnostics, path);
-      return event("RESTRICTION_SPEED_LIMIT", speed !== undefined ? { speed } : {});
+      return event("RESTRICTION_SPEED_LIMIT", {
+        ...(speed !== undefined ? { speed } : {}),
+        ...(effect.partialLength ? { length: effect.partialLength.value } : {}),
+      });
     }
     case "delay": {
       const duration = delayDuration(effect, diagnostics);
@@ -235,6 +251,15 @@ function positions(geometry: unknown): [number, number][] {
 /** The first text of a localised Text. */
 const firstText = (text: unknown) => (text as { text: string }[] | undefined)?.[0]?.text;
 
+// TraFF LOW_RES specifically describes a waypoint table. Generic approximate
+// coordinates (including device positions) do not have those semantics.
+function tablePlace(location: Rec): boolean {
+  if (location["fuzziness"] !== "low_res" || location["geometryOrigin"] !== "tmc_table")
+    return false;
+  const geometry = location["geometry"] as { type?: string } | undefined;
+  return geometry?.type === "Point" || orderedLine(geometry) !== undefined;
+}
+
 function buildLocation(
   situation: Rec,
   diagnostics: ProjectionDiagnostics,
@@ -265,15 +290,38 @@ function buildLocation(
   }
   loc["@_directionality"] = "BOTH_DIRECTIONS";
   const geometry = location["geometry"] as { type?: string } | null;
-  const pts = positions(geometry);
+  const linear = geometry?.type === "LineString" || geometry?.type === "MultiLineString";
+  const pts = linear ? orderedLine(geometry) : positions(geometry);
+  if (!pts) {
+    diagnostics.emit(
+      "unrepresentable_geometry",
+      "message",
+      "withheld",
+      `${path}/geometry`,
+      "TraFF needs one continuous, open line in source order.",
+      effect,
+    );
+    return undefined;
+  }
+  if (location["fuzziness"] === "low_res") {
+    // An effect may supply just a geometry. Its coordinates cannot inherit
+    // a table reference from a different place.
+    if (effect && effect.location?.fuzziness === undefined) {
+      diagnostics.emit(
+        "coarse_location",
+        "message",
+        "withheld",
+        `${path}/fuzziness`,
+        "The effect has its own geometry without a precision for that place.",
+        effect,
+      );
+      return undefined;
+    }
+    loc["@_fuzziness"] = "LOW_RES";
+  }
   const firstPt = pts[0];
   const lastPt = pts.at(-1);
-  if (
-    geometry?.type === "LineString" &&
-    pts.length >= 2 &&
-    firstPt !== undefined &&
-    lastPt !== undefined
-  ) {
+  if (linear && firstPt !== undefined && lastPt !== undefined) {
     const from: Record<string, unknown> = { "#text": coordText(firstPt) };
     if (typeof road?.["from"] === "string") from["@_junction_name"] = road["from"];
     const to: Record<string, unknown> = { "#text": coordText(lastPt) };
@@ -396,6 +444,54 @@ function effectEvents(
   return out;
 }
 
+// TraFF 0.8 §2.9. A shorter restriction can lie anywhere between the
+// endpoints. If the restriction is longer, the reader may discard the
+// start and extend the location. Use the distance between the two points
+// we actually send as a lower bound, even for curved work zones.
+function canStatePartialSpeed(
+  effect: Extract<Effect, { kind: "speed_limit" }>,
+  location: Rec | undefined,
+): boolean {
+  const length = effect.partialLength;
+  const direction = location?.["direction"] as Rec | undefined;
+  if (
+    length?.unit !== "m" ||
+    !Number.isSafeInteger(length.value) ||
+    length.value <= 0 ||
+    length.value > 65535 || // CoMaps reads a uint16_t.
+    effect.limit.unit !== "km/h" ||
+    !Number.isSafeInteger(effect.limit.value) ||
+    effect.limit.value <= 0 ||
+    effect.limit.value >= 255 ||
+    effect.normalization !== "partial" ||
+    effect.issues ||
+    effect.laneScope ||
+    effect.actionStatus ||
+    effect.location ||
+    effect.validity ||
+    effect.applicability.kind !== "all" ||
+    effect.compliance !== "mandatory" ||
+    effect.advisory ||
+    effect.displayed ||
+    direction?.["value"] !== "both" ||
+    location?.["fuzziness"] !== "exact"
+  )
+    return false;
+  const line = orderedLine(location["geometry"]);
+  const start = line?.[0];
+  const end = line?.at(-1);
+  return !!start && !!end && haversineMeters(start, end) > length.value;
+}
+
+function blocked(diagnostics: ProjectionDiagnostics, options?: TraffOptions): boolean {
+  return diagnostics.blocked("traff", {
+    place: tablePlace,
+    partialSpeed: (effect) =>
+      options?.includePartialSpeedLimits === true &&
+      canStatePartialSpeed(effect, diagnostics.situation["location"] as Rec),
+  });
+}
+
 /**
  * The TraFF events of a situation at `at` told at its own place: its nature,
  * then those of its effects in force or scheduled that hold there. None when
@@ -406,10 +502,19 @@ export function traffEventsOf(
   situation: Rec,
   at: Date,
   report?: ExportDiagnosticSink,
+  options?: TraffOptions,
 ): TraffEvent[] {
-  const effects = projectionEffects(situation);
   const diagnostics = new ProjectionDiagnostics(situation, report);
-  if (diagnostics.blocked("traff")) return [];
+  return blocked(diagnostics, options) ? [] : eventsHere(registry, diagnostics, at);
+}
+
+function eventsHere(
+  registry: Registry,
+  diagnostics: ProjectionDiagnostics,
+  at: Date,
+): TraffEvent[] {
+  const { situation } = diagnostics;
+  const effects = projectionEffects(situation);
   const out: TraffEvent[] = [];
   const nature = registry.crosswalk.situationTargetCode(
     "traff",
@@ -453,10 +558,11 @@ function messagesOf(
   situation: Rec,
   at: Date,
   report?: ExportDiagnosticSink,
+  options?: TraffOptions,
 ): Record<string, unknown>[] {
   const diagnostics = new ProjectionDiagnostics(situation, report);
-  if (diagnostics.blocked("traff")) return [];
-  const events = traffEventsOf(registry, situation, at, report);
+  if (blocked(diagnostics, options)) return [];
+  const events = eventsHere(registry, diagnostics, at);
   const main =
     events.length > 0 ? buildMessage(situation, events, diagnostics, "/location") : undefined;
   const out = main === undefined ? [] : [main];
@@ -573,7 +679,10 @@ export function situationsToTraff(
   situations: readonly Rec[],
   at: Date = new Date(),
   report?: ExportDiagnosticSink,
+  options?: TraffOptions,
 ): string {
-  const message = situations.flatMap((situation) => messagesOf(registry, situation, at, report));
+  const message = situations.flatMap((situation) =>
+    messagesOf(registry, situation, at, report, options),
+  );
   return buildXmlDocument({ feed: { message } });
 }

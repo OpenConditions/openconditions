@@ -11,6 +11,7 @@ import {
   fetchEndpoint,
   heldBuffer,
   heldBuffers,
+  holdPages,
   holdPayload,
 } from "@openconditions/ingest-framework";
 import { domainOf } from "../domains.js";
@@ -466,21 +467,29 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         src.endpoints[role]?.maxPayloadAgeSec === undefined,
     );
     if (keptRoles) {
+      // Finish compression before replacing a snapshot or clearing its changes.
+      // A cancelled page walk must leave both available for the next poll.
+      const prepared: RoleState["payloads"] = {};
+      for (const [role, buffers] of Object.entries(fresh)) {
+        prepared[role] = src.endpoints[role]?.pagination
+          ? await holdPages(buffers, deps.signal)
+          : await holdAll(buffers);
+      }
+      deps.signal?.throwIfAborted();
       for (const [role, spec] of Object.entries(format.endpoints)) {
         // A snapshot answered anew (or confirmed unchanged) starts its roles
         // of changes over, failed ones included.
         const since = spec.accumulatesSince;
         if (since !== undefined && renewed.has(since)) {
-          keptRoles.payloads[role] = await holdAll(fresh[role] ?? []);
+          keptRoles.payloads[role] = prepared[role] ?? [];
           keptRoles.urls[role] = freshUrls[role] ?? [];
         }
       }
-      for (const [role, buffers] of Object.entries(fresh)) {
+      for (const [role, kept] of Object.entries(prepared)) {
         // A role of changes keeps every answer since its snapshot was fetched.
         const since = format.endpoints[role]?.accumulatesSince;
         if (since !== undefined && renewed.has(since)) continue;
         const held = keptRoles.payloads[role] ?? [];
-        const kept = await holdAll(buffers);
         const urls = freshUrls[role] ?? [];
         keptRoles.payloads[role] = since === undefined ? kept : [...held, ...kept];
         keptRoles.urls[role] =

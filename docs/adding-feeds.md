@@ -1,0 +1,133 @@
+---
+title: Add or fix a feed
+description: Check a provider’s terms, choose a parser, edit a regional JSONC file and validate the catalogue.
+---
+
+# Add or fix a feed
+
+If a feed already exists, [check its status](feeds.md#check-the-result) before changing its definition. A missing key, expired reading or restriction on redistribution can explain an empty response.
+
+For a new source, find the exact product and access method. [Catalogue discovery](feed-discovery.md) can help identify duplicates. Check the [reasons for excluding similar sources](https://github.com/OpenConditions/openconditions/blob/main/feeds/README.md#sources-not-taken) before requesting access or copying sample data.
+
+## Licences and terms
+
+Read the publisher's terms for the distribution you plan to use. Check who owns the records and whether images, company information or other embedded sources carry separate terms. Record any account requirement, quota and fees. A website's public availability tells you little about permission to automate requests, keep copies or publish data.
+
+1. Set `license` to the exact ID in the [licence registry](https://github.com/OpenConditions/openconditions/blob/main/packages/ingest-framework/src/catalog/licenses.ts). Use an SPDX ID where available or an existing `LicenseRef-…`. A source without an identified licence needs `NOASSERTION` and `terms` explaining what you know.
+2. Set `terms.url` to the publisher's statement covering this dataset and `terms.reviewedAt` to the date you read it. Put review details in `terms.note`. Both appear in `/sources`, so leave private correspondence and credentials out. New enabled feeds need evidence. When you review a previously unevidenced source, remove its ID from [the pending list](https://github.com/OpenConditions/openconditions/blob/main/feeds/rights-pending-review.json).
+3. Record any differences from the licence in `terms`. The fields `display`, `redistribution`, `derivedRedistribution`, `commercialUse`, `retention`, `attributionRequired` and `changeNotice` override the corresponding defaults individually. An omitted field inherits the default. An explicit `null` means unknown.
+4. Write the required credit in `attribution`, the licence link in `licenseUrl` and any mandatory display notice verbatim in `terms.notice`. The only credit placeholder is `{year}`, the UTC year of the reading, falling back to the poll year. Catalogue listings use the current year. Set `privacyUrl` and give a public HTTPS `homepage` if the origin of the first data URL is unsuitable or cannot be derived.
+
+For example, [Tankerkönig](https://github.com/OpenConditions/openconditions/blob/main/feeds/fuel/de.jsonc) has a CC BY licence and additional conditions on who can obtain or pass on the data. Its catalogue entry sets `redistribution` to `false`. Check the resulting [permissions and attribution](licensing.md) for each intended use. The public API excludes share-alike feeds and feeds without an evidenced redistribution grant.
+
+## Region files
+
+Choose a format from the domain's `src/domain.ts`. Look for an existing feed with the same product, payload structure and update rules. If the format already fits, edit the [catalogue](https://github.com/OpenConditions/openconditions/tree/main/feeds) without changing the parser.
+
+Use `feeds/<domain>/<region>.jsonc` with a lower-case ISO 3166-1 alpha-2 country code, `eu` or `global`. Keep `$schema` relative to the region file. The optional `maintainers` list belongs to the region file. Each entry needs `name` and `github`. Comments and trailing commas are allowed. The following example shows how [Luxembourg's CITA feed](https://github.com/OpenConditions/openconditions/blob/main/feeds/roads/lu.jsonc) connects a DATEX II publication to its parser. When adding another feed to a file, append just its object to `feeds`.
+
+```jsonc
+{
+  "$schema": "../schema/roads.schema.json",
+  "feeds": [
+    {
+      "operator": "cita",
+      "product": "events",
+      "name": "CITA (Luxembourg)",
+      "tier": "authoritative",
+      "format": "datex2",
+      "endpoints": {
+        "main": { "url": "https://cita.lu/info_trafic/datex/situationrecord36", "cadenceSec": 300 },
+      },
+      "freshnessWindowSec": 900,
+      "snapshot": {
+        "completeness": "complete",
+        "rootElement": "payload",
+        "publicationElement": "payload",
+        "publicationType": "SituationPublication",
+        "recordElement": "situationRecord",
+      },
+      "license": "CC0-1.0",
+      "licenseUrl": "https://data.public.lu/en/datasets/cita-evenements-trafic-en-datex-ii-v3-6/",
+      "terms": {
+        "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "reviewedAt": "2026-09-11",
+        "note": "Reviewed against the data.public.lu CITA DATEX II v3.6 dataset.",
+      },
+      "attribution": "CITA (Luxembourg)",
+      "privacyUrl": "https://data.public.lu/en/pages/legal_notice/",
+    },
+  ],
+}
+```
+
+Use `authoritative` for a publishing authority and `aggregator` for a relay. Unless you supply `coverage`, a country file implies that country and `eu` or `global` implies no particular area. Set `coverage.countries` to upper-case codes such as `["DE-NW"]` for narrower coverage. A `bbox` uses west, south, east, north in degrees.
+
+### Feed IDs
+
+The ID joins the region, subdivision, operator, qualifier and product with hyphens, omitting `global` and unset fields. In `roads/lu.jsonc`, `cita` plus `events` gives `lu-cita-events`. Use lower-case letters and digits for each token. A subdivision can be a city slug. Use a qualifier of one or more hyphen-separated tokens to distinguish feeds such as `ca-on-511-events` and `ca-on-511-construction-events`.
+
+Keep published IDs stable. They identify records, status and credentials across upgrades. Changing the file's region can change every ID in it.
+
+### Updates and withdrawals
+
+Set `cadenceSec` per [endpoint role](feed-endpoints.md). `freshnessWindowSec` is the source freshness window. A particular record can expire sooner. For sources queried by location, configure [on-demand cells](feed-endpoints.md#on-demand-cells).
+
+**A complete snapshot can withdraw records the publisher leaves out.** Verify how the publisher reports removals, empty results and interrupted pagination. Check that the parser accounts for skipped records, unsupported values and missing locations. A successful response or a matching row count alone cannot show whether a missing record means deletion. Use the format's partial publication support where appropriate and test what happens after a failed poll or restart. The [provider examples](provider-coverage.md) illustrate different expiry and withdrawal rules.
+
+Keep only necessary source fields in `extrasAllow`. Leave `extrasFederate` off unless the rights and data justify sharing them. Set `rawRetention` to `none` to exclude raw bodies, or choose `situation`, `observation` or `reference` within the permitted retention policy. Check [raw storage](ingest.md#raw-payloads) separately from the rights to show a record.
+
+## Credentials
+
+Declare field names, never secret values. For example, the following fragment declares a key for one feed.
+
+```jsonc
+"credentials": { "api_key": { "title": "Provider API key" } },
+"auth": { "kind": "query-key", "param": "apiKey", "credential": "api_key" },
+```
+
+Describe how to get a key in `setup`, including the registration URL, steps, cost and restrictions. A field can be `optional` or have a public default. Use `auth` for the provider's authentication scheme or `${api_key}` for a field in a request template. A secret in a query or path can appear in proxy logs.
+
+Put fields used by two or more feeds in [credentials.jsonc](https://github.com/OpenConditions/openconditions/blob/main/feeds/credentials.jsonc). Refer to them as `@group.field`, for example `@sg-lta.api_key`. A group with a default on every field is treated as non-secret configuration and can serve one feed. Every feed using one OAuth authorization-code grant must declare identical `auth`. The owner of its `clientId` field names the grant.
+
+The variable name combines the feed ID or shared group with the field name, converts hyphens to underscores and uses capitals. For example, `@sg-lta.api_key` becomes `SG_LTA_API_KEY`. Catalogue children use the parent ID. Avoid collisions with other fields and their `_FILE` variants. See [setting credentials](feeds.md#credentials).
+
+## Generic layouts
+
+For parking, charging or cameras in CSV, JSON or GeoJSON, define a [layout and mapping](feed-endpoints.md#map-a-table-to-records). Road GeoJSON uses its own `geojson` block. Prefer a stable publisher key in `idField`. If the publisher renumbers rows, use `idFields` for a stable combination of values. Falling back to array position can rename all later records after one insertion.
+
+## Catalogue resolvers
+
+A `catalog` parent points `endpoints.main.url` at a registry. Each resolver belongs to one parent. Without `approvedChildren` the parent handles its own requests at poll time, as with `autobahn-index`. With that list, the scheduler uses the named children from the resolver snapshot, as with `wzdx-registry`. An empty list selects none. Other children appear as discovered.
+
+A child inherits omitted fields, except that a child specifying its own licence must supply its own terms. Approval requires the child's full ID in the list, approved status in the snapshot, a review date and grants for redistribution, derived redistribution, commercial use and retention. A missing or ineligible approved child prevents startup.
+
+## Disabled feeds
+
+To suspend a feed in the catalogue, keep its complete definition and add a reason and the actual date. The date cannot be in the future.
+
+```jsonc
+"disabled": { "reason": "Publisher withdrew the open endpoint", "since": "2026-09-30" },
+```
+
+A disabled feed still needs a supported format and must pass validation. For a private override, copy the full feed into a higher-priority [catalogue layer](configuration.md#catalogue-overrides) under the same ID. Restart all processes with matching catalogues and check `state` and `disabledReason` in `/feeds/status`. Review existing copies and downstream obligations separately if the publisher withdrew permission.
+
+## When a parser is missing
+
+Start from the [registered domains](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/domains.ts) and the [feed format interface](https://github.com/OpenConditions/openconditions/blob/main/packages/ingest-framework/src/catalog/domain.ts). Implement the parser in the owning package and register its products, format and required roles. Keep network requests in the acquisition layer. Return record drafts, preserve source identities and distinguish an unreadable response from an empty publication.
+
+Add small fixtures you have permission to keep. Record provenance, licence and any reductions alongside them. Exercise malformed and repeated input, time zones, stale data and withdrawals. Where the source can change published records, test the worker and API against disposable PostGIS as well as the parser.
+
+## Checking the catalogue
+
+Run the following from the repository root with dependencies installed.
+
+```bash
+pnpm feeds:lint
+pnpm check:feed-schemas
+pnpm check-credentials
+```
+
+Fix errors at the source. When changing fields or the feed schema, run `pnpm gen:feed-schemas`. For credential changes, run `pnpm gen:credentials` and review the example environment, both ingest manifests and [credential reference](feed-credentials.md). Use `pnpm export:atlas --offline` to review the resulting catalogue with the vendored resolver snapshots. Omitting `--offline` contacts live registries and can update those snapshots.
+
+For incidents, [inspect a captured sample](feed-inspection.md) before making a live request. When provider terms and quotas permit, [check the changed region](feed-liveness.md) and report any skipped feeds or warnings. After restarting ingest, [check the actual publication](feeds.md#check-the-result).

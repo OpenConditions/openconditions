@@ -56,8 +56,8 @@ the collection's `type` and `$schema` are as published.
 | Feature id                             | Kept for                                                                                                              |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `f35490f4-f622-4881-90d0-f4041bdeef78` | Castione-Arbedo: P+R, 24/7, disabled, charging and reservable spaces, estimated occupancy, monthly and yearly tickets |
-| `6e189b1d-1424-41f2-92f7-efc2daa960de` | Realp Bahnhof: open 07:15–02:00 every day, two price segments                                                         |
-| `ef3699d3-2e29-431d-ad4b-df64551c2caa` | 415 - Rhyhalde: `PARKING`, Monday to Saturday 08:00–18:00                                                             |
+| `6e189b1d-1424-41f2-92f7-efc2daa960de` | Realp Bahnhof: open 07:15 to 02:00 every day, two price segments                                                      |
+| `ef3699d3-2e29-431d-ad4b-df64551c2caa` | 415 - Rhyhalde: `PARKING`, Monday to Saturday 08:00 to 18:00                                                          |
 | `6935079d-baaa-4f13-a1f5-2ce83941b307` | Dietlikon: tickets with the public transport season ticket discount                                                   |
 | `0057697d-defb-4ce6-94fa-6c0a14bb5372` | Herisau: three price segments, one of them free                                                                       |
 | `6b868d5e-f242-4543-b904-0473e27f01c0` | Bahnhof Interlaken West: a `BIKE` facility, which is not a car park                                                   |

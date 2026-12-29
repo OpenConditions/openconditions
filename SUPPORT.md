@@ -1,6 +1,6 @@
 # Get help
 
-Start with the [quick start](README.md#quick-start), the [service guides](services/) or [Using OpenConditions with OpenMapX](README.md#using-openconditions-with-openmapx). For a specific source or data format, see the [feed catalogue](feeds/README.md) and [packages](packages/).
+Start with the [guides](docs/README.md). If a service is running but data is missing, [check the installation and the feed](docs/troubleshooting.md). For a blank map, check [OpenMapX settings](docs/openmapx.md).
 
 Ask setup and usage questions in [GitHub Discussions](https://github.com/OpenConditions/openconditions/discussions). Search [existing issues](https://github.com/OpenConditions/openconditions/issues) before [reporting a bug or requesting a feature, feed or task](https://github.com/OpenConditions/openconditions/issues/new/choose).
 

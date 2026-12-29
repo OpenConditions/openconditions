@@ -1,0 +1,85 @@
+import type { SidebarsConfig } from "@docusaurus/plugin-content-docs";
+
+const sidebars: SidebarsConfig = {
+  guides: [
+    "README",
+    {
+      type: "category",
+      label: "Get started",
+      collapsed: false,
+      items: ["getting-started", "compose", "openmapx", "how-it-works"],
+    },
+    {
+      type: "category",
+      label: "Use the API",
+      items: ["api", "licensing", "public-stream-reconnect", "traff", "cifs", "datex-conformance"],
+    },
+    {
+      type: "category",
+      label: "Choose feeds",
+      items: [
+        "feeds",
+        "feed-credentials",
+        "provider-coverage",
+        "jma-ingestion",
+        "pun-qualification",
+        "sevas",
+      ],
+    },
+    {
+      type: "category",
+      label: "Run an instance",
+      items: [
+        "configuration",
+        "identity",
+        "ingest",
+        "reverse-proxies",
+        "monitoring",
+        "troubleshooting",
+        "backup-restore-upgrade",
+        "database-migrations",
+        "archive",
+      ],
+    },
+    {
+      type: "category",
+      label: "Roads and routing",
+      items: [
+        "routing",
+        "speed-coverage",
+        "graph-binding",
+        "tmc-location-tables",
+        "situation-deduplication",
+      ],
+    },
+    {
+      type: "category",
+      label: "Reports and federation",
+      items: [
+        "contributions",
+        "crowd-reporting-limitations",
+        "federation-onboarding",
+        "federation-registry",
+        "federation-gdpr",
+        "federation-protocol",
+      ],
+    },
+    {
+      type: "category",
+      label: "Develop",
+      items: [
+        "development",
+        "adding-feeds",
+        "feed-endpoints",
+        "feed-discovery",
+        "feed-inspection",
+        "feed-liveness",
+        "model",
+        "registry",
+        "storage",
+        "documentation",
+      ],
+    },
+  ],
+};
+export default sidebars;

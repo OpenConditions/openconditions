@@ -1,42 +1,31 @@
-# Monitoring with Prometheus
+---
+title: Monitor feeds with Prometheus
+description: Enable a private metrics port, scrape each ingest process and alert on missed polls or stale data.
+---
 
-The ingest service can report the health of its feeds as Prometheus metrics. They are off by default. Set `OPENCONDITIONS_METRICS_PORT`, for example to `9464`, and the service answers `GET /metrics` on that port, to its own host only until you [open it](#who-can-read-the-metrics).
+# Monitor feeds with Prometheus
 
-The JSON endpoints stay as they are: `GET /status` for health checks and `GET /feeds/status` for the full state of each feed, its last error included.
+For a quick check, use `GET /status` for the HTTP service and [`GET /feeds/status`](feeds.md#check-the-result) for each feed's last poll and error. Enable Prometheus metrics to track patterns and alert on failures. Metrics are off by default.
 
 ## Who can read the metrics
 
-The metrics port listens on `127.0.0.1`, whatever address the API's `HOST` names, so only processes on the same host (in a container, the same container) can read it.
+Set `OPENCONDITIONS_METRICS_PORT=9464` in [ingest settings](configuration.md) and restart the process. Choose a free port different from the API port. The listener binds to `127.0.0.1` regardless of `HOST`. Without a token, run this from the same host, or inside the same container as ingest.
 
-For a Prometheus anywhere else, set two more variables:
+```bash
+curl -fsS http://127.0.0.1:9464/metrics
+```
 
-- `OPENCONDITIONS_METRICS_HOST`: the address to listen on, for example `0.0.0.0` in a container, or one private interface's address.
-- `OPENCONDITIONS_METRICS_TOKEN` (or the file `OPENCONDITIONS_METRICS_TOKEN_FILE` names): a token of at least 32 characters, for example from `openssl rand -hex 32`. A request without `Authorization: Bearer <token>` gets a 401. This token reads the metrics and nothing else: do not reuse the operator token, which also reads restricted sources.
+Look for `openconditions_feed_poll_in_progress` with a label for each scheduled feed. The labels include feed IDs, domains and poll outcomes. They exclude record IDs, URLs, credentials and error messages.
 
-The service refuses to start if the address is not a loopback one and no token is set, or if the metrics port is also the API's. The port speaks plain HTTP, so keep it on a private network even with a token: do not publish it with Docker's `ports`, and do not route it through a public proxy.
+For a separate scraper, set `OPENCONDITIONS_METRICS_HOST` to a private interface address, or `0.0.0.0` inside a container on an isolated network. Ingest refuses a non-loopback listener without a token.
 
-The metrics name feeds, their domains and their poll outcomes, all of which the public `/feeds/status` also shows. They never carry a record id, a URL, an error message or a credential.
-
-## Metrics
-
-| Metric                                                     | Type      | Labels                      | Meaning                                                                              |
-| ---------------------------------------------------------- | --------- | --------------------------- | ------------------------------------------------------------------------------------ |
-| `openconditions_feed_poll_total`                           | counter   | `feed`, `domain`, `outcome` | Polls finished or skipped                                                            |
-| `openconditions_feed_poll_duration_seconds`                | histogram | `feed`, `domain`            | Duration of finished polls, from fetch to publication                                |
-| `openconditions_feed_records_written_total`                | counter   | `feed`, `domain`            | New, changed and restored records as stored; one unchanged or superseded is not      |
-| `openconditions_feed_poll_in_progress`                     | gauge     | `feed`, `domain`            | 1 while a poll runs, else 0                                                          |
-| `openconditions_feed_last_success_timestamp_seconds`       | gauge     | `feed`, `domain`            | `lastNetworkSuccessAt` of `/feeds/status`; absent until the feed has succeeded       |
-| `openconditions_feed_freshness_deadline_timestamp_seconds` | gauge     | `feed`, `domain`            | `freshnessDeadline` of `/feeds/status`; absent until a poll has set one              |
-| `openconditions_feed_consecutive_failures`                 | gauge     | `feed`, `domain`            | `consecutiveFailures` of `/feeds/status`                                             |
-| `openconditions_feed_status_refresh_timestamp_seconds`     | gauge     | none                        | When the three gauges above were last read from the database; 0 until the first read |
-
-`outcome` is one of `changed`, `validated_unchanged`, `complete_empty`, `partial`, `failed`, `skipped_overlap` (the previous poll was still running) and `missing_configuration`.
-
-The counters and the histogram start from zero with the process. The gauges taken from `/feeds/status` are stored in the database and survive a restart. The service reads them with one small query every 15 seconds, whether or not anything scrapes it, so a scrape neither queries the database nor starts a poll. If the database cannot be read, they keep their last values and the refresh timestamp stops moving.
-
-Only the feeds a process polls are reported. A feed that is disabled, on demand, or waiting for a credential has no metrics. With [a second ingest process](../services/ingest/README.md#a-second-ingest-process), set the port on both and scrape both: each feed is reported by the one process that polls it.
+1. Generate a dedicated token of at least 32 characters, for example with `openssl rand -hex 32`. Keep it separate from the [operator token](configuration.md#http-access), which grants access to restricted records.
+2. Set `OPENCONDITIONS_METRICS_TOKEN_FILE` to the protected file inside each ingest container, or supply `OPENCONDITIONS_METRICS_TOKEN`. With [Compose](compose.md#other-settings-and-feed-credentials), both processes read `ingest.env`, so mount the secret on both if you enable the same listener there.
+3. Restart ingest. Expect HTTP 401 without `Authorization: Bearer <token>` and a successful scrape with it. The listener uses plain HTTP. Keep it off public proxies and published Docker ports.
 
 ## Scrape configuration
+
+For Prometheus on the same private network as the standalone Compose services, mount a copy of the token in the Prometheus container and add this job. Include `ingest-heavy` only if you run [a second ingest process](ingest.md#a-second-ingest-process).
 
 ```yaml
 scrape_configs:
@@ -45,15 +34,34 @@ scrape_configs:
       credentials_file: /run/secrets/openconditions-metrics-token
     static_configs:
       - targets:
-          - openconditions-ingest:9464
-          # - openconditions-ingest-heavy:9464
+          - ingest:9464
+          # - ingest-heavy:9464
 ```
 
-Leave `authorization` out when Prometheus runs on the same host and no token is set.
+For other deployments substitute the actual service addresses. For a scraper sharing the loopback interface without a configured token, use `127.0.0.1:9464` and omit `authorization`. Check each target with `up{job="openconditions-ingest"}`. Expect `1` for every configured process.
+
+## Metrics
+
+Each process reports only the feeds it schedules. A standby replacement can serve scrapes before it owns any polls. Disabled feeds, on-demand reads and feeds skipped at startup for missing credentials have no poll series. Check `GET /feeds/status` for `missing_configuration` if a feed is missing.
+
+| Metric                                                     | Type      | Labels                      | Meaning                                                                              |
+| ---------------------------------------------------------- | --------- | --------------------------- | ------------------------------------------------------------------------------------ |
+| `openconditions_feed_poll_total`                           | counter   | `feed`, `domain`, `outcome` | Polls finished or skipped                                                            |
+| `openconditions_feed_poll_duration_seconds`                | histogram | `feed`, `domain`            | Duration of finished polls, from fetch to publication                                |
+| `openconditions_feed_records_written_total`                | counter   | `feed`, `domain`            | New, changed and restored records, excluding unchanged or superseded records         |
+| `openconditions_feed_poll_in_progress`                     | gauge     | `feed`, `domain`            | 1 while a poll runs, else 0                                                          |
+| `openconditions_feed_last_success_timestamp_seconds`       | gauge     | `feed`, `domain`            | `lastNetworkSuccessAt` of `/feeds/status`, absent until the feed has succeeded       |
+| `openconditions_feed_freshness_deadline_timestamp_seconds` | gauge     | `feed`, `domain`            | `freshnessDeadline` of `/feeds/status`, absent until a poll has set one              |
+| `openconditions_feed_consecutive_failures`                 | gauge     | `feed`, `domain`            | `consecutiveFailures` of `/feeds/status`                                             |
+| `openconditions_feed_status_refresh_timestamp_seconds`     | gauge     | none                        | When the three gauges above were last read from the database, 0 until the first read |
+
+`outcome` includes `changed`, `validated_unchanged`, `complete_empty`, `partial`, `failed` and `skipped_overlap`. The last means the previous poll was still running. Check [memory and polling load](ingest.md#a-second-ingest-process) if this happens often.
+
+The counters and histogram reset at process start. Ingest copies the last success, freshness deadline and consecutive failure count from PostgreSQL every 15 seconds. A failed refresh leaves old values in memory. Check the refresh timestamp before relying on them. Scrapes read memory without starting a poll or querying the database.
 
 ## Alerting rules
 
-These are starting points. Adjust the durations to your feeds: some are polled every minute, others once a day.
+Adjust these examples to each feed’s polling interval. The failure count helps detect a scheduled feed that has never succeeded and therefore has no freshness deadline. The `up` alert detects failed scrapes of configured targets. It cannot catch a target omitted from the configuration.
 
 ```yaml
 groups:
@@ -99,5 +107,3 @@ groups:
         annotations:
           summary: "OpenConditions ingest {{ $labels.instance }} cannot read feed status from its database"
 ```
-
-A feed that has never succeeded has no freshness deadline, so `OpenConditionsFeedFailing` is the rule that catches it.

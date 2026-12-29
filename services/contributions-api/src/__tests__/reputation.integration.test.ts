@@ -1,7 +1,8 @@
 import type { ReporterKey } from "@openconditions/contrib-core";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { lockCrowd } from "../crowd.js";
 import { recomputeEvidence } from "../evidence/recompute.js";
 import { applyExternalResolution } from "../reputation/resolve.js";
 import {
@@ -18,9 +19,19 @@ const T_RESOLVE = "2026-07-12T08:10:00.000Z";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
+let posteriorUpdates = 0;
 
 beforeAll(async () => {
-  db = await createTestDatabase({ pool: { max: 10 } });
+  db = await createTestDatabase({
+    pool: {
+      max: 10,
+      debug: (_, query) => {
+        if (query.includes("UPDATE conditions.reporter") && query.includes("reputation_alpha")) {
+          posteriorUpdates++;
+        }
+      },
+    },
+  });
   sql = db.sql;
 });
 
@@ -67,6 +78,86 @@ async function readExternalEvidence(id: string): Promise<ExternalEvidenceRow[]> 
       AND evidence_kind IN ('official_match', 'reviewer_accept', 'reviewer_reject')
     ORDER BY id`;
 }
+
+describe("reporter batches", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    ["confirmed", "1000", 1, 1, 0],
+    ["rejected", "2", 2, 0, 1],
+  ] as const)(
+    "writes a %s outcome in batches of at most %s reporters",
+    async (outcome, size, statements, alpha, beta) => {
+      const { id, reporter } = await seedCrowdReport(sql, T_REPORT);
+      const first = await enrolledKey(sql, T_REPORT);
+      const second = await enrolledKey(sql, T_REPORT);
+      const removed = await enrolledKey(sql, T_REPORT);
+      await sql`UPDATE conditions.reporter SET reputation_alpha = 1.25, reputation_beta = 4.5
+                WHERE key_id = ${first.keyId}`;
+      for (const key of [first, second, first, reporter, removed]) {
+        await addConfirm(id, key, T_CONFIRM);
+      }
+      await sql`DELETE FROM conditions.reporter WHERE key_id = ${removed.keyId}`;
+
+      vi.stubEnv("OPENCONDITIONS_DB_WRITE_BATCH_SIZE", size);
+      posteriorUpdates = 0;
+      const resolution = { source: "reviewer", outcome } as const;
+      await applyExternalResolution(sql, registry, id, resolution, T_RESOLVE);
+      await applyExternalResolution(sql, registry, id, resolution, T_RESOLVE);
+      expect(posteriorUpdates).toBe(statements);
+      expect(await readExternalEvidence(id)).toHaveLength(1);
+      expect(await readReporter(reporter)).toEqual({
+        reputation_alpha: 2 + alpha,
+        reputation_beta: 2 + beta,
+        corroborated_count: 0,
+      });
+      expect(await readReporter(first)).toEqual({
+        reputation_alpha: 1.25 + alpha,
+        reputation_beta: 4.5 + beta,
+        corroborated_count: alpha,
+      });
+      expect(await readReporter(second)).toEqual({
+        reputation_alpha: 2 + alpha,
+        reputation_beta: 2 + beta,
+        corroborated_count: alpha,
+      });
+    },
+  );
+
+  it("rolls back all batches and the evidence before a retry with overlapping reporters", async () => {
+    const a = await seedCrowdReport(sql, T_REPORT);
+    const b = await seedCrowdReport(sql, T_REPORT);
+    await addConfirm(a.id, b.reporter, T_CONFIRM);
+    await addConfirm(b.id, a.reporter, T_CONFIRM);
+    vi.stubEnv("OPENCONDITIONS_DB_WRITE_BATCH_SIZE", "1");
+    const accept = { source: "reviewer", outcome: "confirmed" } as const;
+    const reject = { source: "reviewer", outcome: "rejected" } as const;
+    await expect(
+      sql.begin(async (tx) => {
+        await lockCrowd(tx);
+        await applyExternalResolution(sql, registry, a.id, accept, T_RESOLVE, tx);
+        throw new Error("cancel review");
+      }),
+    ).rejects.toThrow("cancel review");
+    expect(await readExternalEvidence(a.id)).toHaveLength(0);
+    expect((await evidenceOf(sql, a.id)).routing_eligible).toBe(false);
+
+    await Promise.all([
+      applyExternalResolution(sql, registry, a.id, accept, T_RESOLVE),
+      applyExternalResolution(sql, registry, b.id, reject, T_RESOLVE),
+    ]);
+    expect(await readReporter(a.reporter)).toEqual({
+      reputation_alpha: 3,
+      reputation_beta: 3,
+      corroborated_count: 0,
+    });
+    expect(await readReporter(b.reporter)).toEqual({
+      reputation_alpha: 3,
+      reputation_beta: 3,
+      corroborated_count: 1,
+    });
+  });
+});
 
 describe("applyExternalResolution — confirmed outcomes", () => {
   it("official confirmation trains the originating reporter's α and routes the report", async () => {

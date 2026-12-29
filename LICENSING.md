@@ -10,11 +10,11 @@ Each name identifies a directory under the given path. For example, `packages/fe
 
 <!-- license-inventory -->
 
-- **Apache-2.0** under `packages/` — `border`, `cameras`, `charging`, `contrib-client`, `contrib-core`, `core`, `datex2`, `federation`, `fuel`, `hazards`, `ingest-framework`, `model`, `model-border`, `model-charging`, `model-facilities`, `model-fuel`, `model-hazards`, `model-maritime`, `model-parking`, `model-registry`, `model-roads`, `model-vehicles`, `model-weather`, `ocpi`, `openlr`, `parking`, `publishers`, `roads`, `vehicles`, `weather`
-- **AGPL-3.0-or-later** under `packages/` — `conformance`, `probe-spike`, `storage`, `test-database`
-- **Apache-2.0** under `services/` — `openlr-resolver`
-- **AGPL-3.0-or-later** under `services/` — `contributions-api`, `federation`, `ingest`, `ingest-heavy`
-- **AGPL-3.0-or-later** under `integrations/` — `acceptance`, `crowd-reports`, `openconditions`
+- **Apache-2.0** under `packages/` covers `border`, `cameras`, `charging`, `contrib-client`, `contrib-core`, `core`, `datex2`, `federation`, `fuel`, `hazards`, `ingest-framework`, `model`, `model-border`, `model-charging`, `model-facilities`, `model-fuel`, `model-hazards`, `model-maritime`, `model-parking`, `model-registry`, `model-roads`, `model-vehicles`, `model-weather`, `ocpi`, `openlr`, `parking`, `publishers`, `roads`, `vehicles`, `weather`
+- **AGPL-3.0-or-later** under `packages/` covers `conformance`, `probe-spike`, `storage`, `test-database`
+- **Apache-2.0** under `services/` covers `openlr-resolver`
+- **AGPL-3.0-or-later** under `services/` covers `contributions-api`, `federation`, `ingest`, `ingest-heavy`
+- **AGPL-3.0-or-later** under `integrations/` covers `acceptance`, `crowd-reports`, `openconditions`
 
 <!-- /license-inventory -->
 

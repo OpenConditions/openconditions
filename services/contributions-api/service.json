@@ -3,11 +3,11 @@
   "name": "OpenConditions Contributions API",
   "version": "0.12.0",
   "platform": "1.0",
-  "description": "Crowd-report intake and evidence lifecycle for road conditions: verifies signed device reports, deduplicates and corroborates co-located phenomena, cross-validates against official feeds, and serves the operator reviewer surface — all over the shared PostGIS `conditions` schema. Peer confirmation never routes or trains reputation on its own; only official-feed cross-validation (and operator resolution) does.",
+  "description": "Accepts signed road reports and votes, checks them against official feeds and lets reviewers resolve disputed reports. Peer confirmation alone cannot change routing or reporter reputation.",
   "author": "OpenConditions",
   "license": "AGPL-3.0-or-later",
   "homepage": "https://openconditions.org",
-  "documentation": "https://github.com/openconditions/openconditions",
+  "documentation": "https://github.com/OpenConditions/openconditions/blob/main/docs/contributions.md",
   "quality": "community",
   "container": {
     "image": "ghcr.io/openconditions/contributions-api",
@@ -104,6 +104,13 @@
         "type": "string",
         "title": "Relay enroll limit (per minute)",
         "description": "Enrollments a minute the requests bearing the relay token may make together, a whole number above 0. Empty: 600.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
+      "OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES": {
+        "type": "string",
+        "title": "Trusted proxies",
+        "description": "Comma-separated addresses or subnets of every proxy trusted to forward client addresses for direct enrollments and reporter reads. Leave empty to use the socket address. Invalid entries and lists covering all IPv4 or all IPv6 addresses prevent startup. Enrollments with a valid relay token use a separate limit.",
         "default": "",
         "x-openmapx-secret": false
       },

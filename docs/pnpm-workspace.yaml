@@ -1,0 +1,92 @@
+# Standalone single-package workspace for the docs site.
+# Match the repository's install policy. The site has its own lockfile and
+# build dependencies so it can also build from the docs Docker context.
+packages:
+  - "."
+
+# Don't run dependency install scripts unless explicitly allowed; never
+# blanket-allow them.
+strictDepBuilds: true
+dangerouslyAllowAllBuilds: false
+
+# Build-script allowlist for docs' own dependencies. Both ship only trivial
+# install scripts the docs build doesn't need (swc's native binding comes from
+# its platform optional-dependency, not this script), so they're skipped
+# (false), which still explicitly acknowledges them so the strict check passes.
+allowBuilds:
+  "@swc/core": false
+  core-js: false
+
+# Reject git/http/file ("exotic") transitive dependencies.
+blockExoticSubdeps: true
+
+# Refuse packages published less than a day ago; don't trust missing timestamps.
+minimumReleaseAge: 1440
+minimumReleaseAgeStrict: true
+minimumReleaseAgeIgnoreMissingTime: false
+
+# Require provenance/trust evidence and never accept a downgrade in it.
+trustPolicy: no-downgrade
+# webpack-dev-middleware 7.4.6 is the only fixed 7.x release for
+# GHSA-g84c-rxfj-3j2c. Like 7.4.5, its maintainer published it from a local
+# machine; the policy counts it as a downgrade because the 8.x line published
+# before it uses trusted publishing. Its source matches the upstream v7 release
+# commit, which changes only the fix. Exclude exactly this version.
+trustPolicyExclude:
+  - "webpack-dev-middleware@7.4.6"
+
+# Pin two transitive Docusaurus deps to provenance-signed releases so the
+# no-downgrade policy is satisfied: their default ranges resolve to older
+# versions published before npm provenance existed. semver 7.x is API-compatible
+# with 6.x; detect-port is only used by `docusaurus start`, not the prod build.
+overrides:
+  "semver": "^7.8.6" # GHSA-rfgr-cjwv-66j6
+  "detect-port": "^2.1.0"
+  "serialize-javascript": "^7.0.5"
+  "uuid@8.3.2": "^11.1.1"
+  "joi": "^18.2.1"
+  # fast-uri 3.1.6 fixes the current host-confusion advisories in the
+  # Docusaurus/AJV dependency tree.
+  "fast-uri": "^3.1.6"
+  # Security-patched transitive dependencies in the Docusaurus toolchain.
+  # Docusaurus and its HTML tooling still request parse5 7, which has no
+  # release with the fix for GHSA-wp8c-jm64-5g84.
+  "parse5@7": "^8.1.1"
+  "dompurify": "^3.4.17"
+  "mermaid": "^11.16.1"
+  "nanoid@3": "^3.3.18"
+  "colord": "^2.9.4"
+  "js-yaml@4": "^4.3.2"
+  # Docusaurus and Mermaid have not yet widened these transitive ranges to the
+  # current security-fixed releases. Keep the docs graph on the latest stable
+  # versions and verify its complete production build after every lock refresh.
+  "http-cache-semantics": "^4.3.0"
+  "katex": "^0.19.0"
+  "postcss-selector-parser": "^7.1.8" # GHSA-67xj-gfww-g738
+  "source-map-js": "^1.2.2"
+  "tinypool": "^2.2.0"
+  # Docusaurus 3.10.2 still depends on webpack-dev-server 5, whose compatible
+  # middleware range stops at 7.x.
+  "webpack-dev-middleware@7": "^7.4.6" # GHSA-g84c-rxfj-3j2c
+  # Docusaurus' dev server (express 4) and its fetch stack still resolve the
+  # releases before these denial-of-service fixes.
+  "body-parser@1": "^1.20.9" # GHSA-27r3-jxmh-p828
+  "undici@7": "^7.30.4" # GHSA-xjj6-f33q-929c, GHSA-fgj4-8x8v-fqhm
+  "http-proxy-middleware@2": "^2.0.12" # GHSA-hvp5-3mrg-q5hg
+  "cross-spawn@7": "^7.1.0" # GHSA-ghv9-86vm-4v8m
+  "ws@7": "^7.5.14" # GHSA-37g9-w4hg-h9qr
+  "ws@8": "^8.23.0" # GHSA-37g9-w4hg-h9qr
+  # sockjs 0.3.24, used only by webpack-dev-server, still requests the 0.7 line,
+  # which has no fixed release. 0.8 keeps the driver API; it only disables the
+  # legacy draft-75/76 protocols by default, which sockjs clients do not use.
+  "websocket-driver": "^0.8.1" # GHSA-v36f-rjg3-3v46, GHSA-c4gv-fww2-jp3r, GHSA-9g4r-f5gq-qjrr, GHSA-7487-9gcw-9w8w, GHSA-v674-7268-hvqh
+  # GHSA-42h4-gpjh-8xhf has no fix on the 2.x or 3.x lines requested by the docs tooling.
+  "domutils@<4": "4.1.2"
+  # css-select and cheerio-select still request 6.x. Selector parsing and
+  # serialization fixes first shipped in 8.1.0.
+  "css-what@<8.1.0": "8.1.0"
+
+# css-select 4/5 and cheerio-select 2 use domutils as their selector adapter.
+# Restore its isTag export until those consumers support domutils 4.
+patchedDependencies:
+  domutils@4.1.2: patches/domutils@4.1.2.patch

@@ -255,6 +255,8 @@ describe("complete TraFF API contract", () => {
   it("offers filters without page controls and documents explicit oversized errors", () => {
     const { names, responses } = operations();
     const params = names("/traff.xml");
+    expect(params).toContain("includePartialSpeedLimits");
+    expect(names("/situations")).not.toContain("includePartialSpeedLimits");
     expect(params).toContain("bbox");
     expect(params).not.toContain("cursor");
     expect(params).not.toContain("limit");

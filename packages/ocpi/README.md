@@ -28,7 +28,7 @@ console.log(locations[0].coordinates, tariff.currency);
 
 `normaliseLocation` and `normaliseTariff` also accept individual parsed objects. CommonJS consumers can use `const { normaliseLocation } = require("@openconditions/ocpi")`. A TypeScript caller can import `OcpiLocation` and `OcpiTariff` as types. The `decodeOcpiList<T>` type argument describes the caller's expected raw shape; it performs no generic schema validation.
 
-`decodeOcpiList` accepts bare arrays, OCPI `data` envelopes and OCPDB `items` pages. A numeric OCPI status outside 1000–1999, a missing list or invalid JSON throws `OcpiDecodeError`. Normalizers reject missing identifiers, unreadable required fields and missing location coordinates. `OcpiDecodeError.reason` distinguishes `malformed` from `no_geometry`:
+`decodeOcpiList` accepts bare arrays, OCPI `data` envelopes and OCPDB `items` pages. A numeric OCPI status outside 1000 to 1999, a missing list or invalid JSON throws `OcpiDecodeError`. Normalizers reject missing identifiers, unreadable required fields and missing location coordinates. `OcpiDecodeError.reason` distinguishes `malformed` from `no_geometry`:
 
 ```js
 import { normaliseLocation, OcpiDecodeError } from "@openconditions/ocpi";

@@ -1,3 +1,16 @@
+# OpenConditions project instructions
+
+## Documentation
+
+Read [Write and check documentation](docs/documentation.md) before editing a guide or changing what a reader can do.
+
+- Find the task in the [documentation index](docs/README.md). Update the existing guide and keep the normal path and success check together. Add a page or sidebar entry only for a distinct need. Link package READMEs to the full procedure.
+- Check commands, defaults, supported formats and limitations against the current source. Distinguish a checkout from published images. Describe current behaviour in plain language. Avoid middle dot separators and em or en dashes. Write ranges with “to”. Keep implementation history and test evidence in the repository outside public guides.
+- Maintain catalogue, credential and model facts at their source. Regenerate affected references with `pnpm gen:credentials` or `pnpm gen:model` and inspect the diff. Preserve publisher terms, credit, privacy, security, identity and recovery requirements.
+- Keep incoming GitHub and site links working. Build the site and inspect the result as described in the guide. Never use live feeds for a routine documentation check.
+
+## Repository checks
+
 <!-- BEGIN:turborepo-agent-rules -->
 
 # This is NOT the Turborepo you know

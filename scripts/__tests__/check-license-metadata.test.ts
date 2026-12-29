@@ -129,8 +129,9 @@ describe("federation reuse", () => {
     const terms = read("LICENSING.md")
       .split("## Reusing the federation protocol")[1]
       ?.split("\n## ")[0];
-    expect(spec).toContain("[Apache-2.0](../packages/federation/LICENSE)");
-    expect(spec).toContain("../LICENSING.md#reusing-the-federation-protocol");
+    const main = "https://github.com/OpenConditions/openconditions/blob/main";
+    expect(spec).toContain(`[Apache-2.0](${main}/packages/federation/LICENSE)`);
+    expect(spec).toContain(`${main}/LICENSING.md#reusing-the-federation-protocol`);
     expect(terms).toContain("[Apache-2.0](packages/federation/LICENSE)");
     expect(terms).toContain("[federation service](services/federation) remains AGPL-3.0-or-later");
     for (const [file, section] of [

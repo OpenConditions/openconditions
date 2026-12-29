@@ -1,0 +1,192 @@
+/* Brand typeface: Google Sans Flex (SIL Open Font License 1.1).
+   Self-hosted latin + latin-ext subsets; see static/fonts/GoogleSansFlex/OFL.txt. */
+@font-face {
+  font-family: "Google Sans Flex";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 1 1000;
+  src: url("/fonts/GoogleSansFlex/google-sans-flex-latin-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Google Sans Flex";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 1 1000;
+  src: url("/fonts/GoogleSansFlex/google-sans-flex-latin-ext-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+
+/* Use the darker orange from the project palette for text on white. */
+:root {
+  --ifm-color-primary: #b93b0c;
+  --ifm-color-primary-dark: #9a300a;
+  --ifm-color-primary-darker: #7c2708;
+  --ifm-color-primary-darkest: #5e1d06;
+  --ifm-color-primary-light: #d9480f;
+  --ifm-color-primary-lighter: #ea6830;
+  --ifm-color-primary-lightest: #f18b57;
+  --ifm-line-height-base: 1.7;
+  --ifm-heading-line-height: 1.25;
+  --ifm-font-family-base:
+    "Google Sans Flex", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.1);
+}
+
+/* A lighter orange reads better on the dark background. */
+[data-theme="dark"] {
+  --ifm-color-primary: #f18b57;
+  --ifm-color-primary-dark: #ea6830;
+  --ifm-color-primary-darker: #d9480f;
+  --ifm-color-primary-darkest: #b93b0c;
+  --ifm-color-primary-light: #f7b08a;
+  --ifm-color-primary-lighter: #fbd3be;
+  --ifm-color-primary-lightest: #fdece3;
+  --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.3);
+}
+
+:root {
+  --ifm-heading-font-weight: 650;
+  --ifm-h1-font-size: 2.25rem;
+  --ifm-h2-font-size: 1.55rem;
+  --ifm-h3-font-size: 1.22rem;
+  --ifm-menu-color-active: var(--ifm-color-primary);
+  --ifm-code-font-size: 90%;
+  --ifm-navbar-shadow: 0 1px var(--ifm-color-emphasis-200);
+}
+
+.theme-doc-markdown h1 {
+  font-size: clamp(1.9rem, 3.2vw, 2.4rem);
+  letter-spacing: -0.02em;
+}
+
+.theme-doc-markdown h2 {
+  font-size: 1.55rem;
+  margin-top: 2.1rem;
+}
+
+.theme-doc-markdown h3 {
+  font-size: 1.22rem;
+  margin-top: 1.5rem;
+}
+
+.markdown :is(p, ul, ol) {
+  max-width: 74ch;
+}
+
+.markdown a:not(.hash-link, [class*="button"]) {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 50%, transparent);
+  text-underline-offset: 0.18em;
+}
+
+.markdown a:hover {
+  text-decoration-color: currentColor;
+}
+
+.menu__link {
+  font-size: 0.96rem;
+  line-height: 1.4;
+}
+
+.menu__link--active {
+  font-weight: 600;
+}
+
+.markdown table {
+  font-size: 0.94rem;
+  line-height: 1.5;
+}
+
+.markdown :is(td, th) {
+  text-align: left;
+  vertical-align: top;
+}
+
+.markdown :is(code, td, th, h1, h2, h3, a) {
+  overflow-wrap: anywhere;
+}
+
+.markdown pre code {
+  overflow-wrap: normal;
+}
+
+.markdown span[id]:empty {
+  scroll-margin-top: calc(var(--ifm-navbar-height) + 1rem);
+}
+
+.markdown :focus-visible {
+  outline: 2px solid var(--ifm-color-primary);
+  outline-offset: 3px;
+}
+
+.theme-doc-markdown table {
+  max-width: 100%;
+  overscroll-behavior-x: contain;
+}
+
+.theme-doc-markdown table code {
+  white-space: normal;
+}
+
+.markdown td:first-child {
+  min-width: 8rem;
+}
+
+.docs-doc-id-feed-credentials .markdown td:first-child {
+  min-width: 11rem;
+}
+.docs-doc-id-feed-credentials .markdown td:nth-child(3) {
+  min-width: 14rem;
+}
+
+.docs-doc-id-README .markdown table {
+  font-size: 1rem;
+  max-width: 74ch;
+}
+
+.docs-doc-id-README .markdown :is(td, th) {
+  border-inline: none;
+  padding: 0.8rem 0.35rem;
+}
+
+.docs-doc-id-README .markdown td:first-child {
+  font-weight: 600;
+  min-width: 12rem;
+}
+
+.docs-doc-id-README .markdown tr {
+  background: transparent;
+}
+
+@media (max-width: 700px) {
+  .markdown table tr > :is(td, th) {
+    padding: 0.55rem;
+    min-width: 7rem;
+  }
+
+  .docs-doc-id-README .markdown table :is(tbody, tr, td) {
+    display: block;
+  }
+
+  .docs-doc-id-README .markdown thead {
+    position: absolute;
+    clip-path: inset(100%);
+  }
+
+  .docs-doc-id-README .markdown td {
+    border: 0;
+    padding: 0 0 0.6rem;
+  }
+
+  .docs-doc-id-README .markdown td:first-child {
+    padding: 0.6rem 0 0.15rem;
+  }
+}

@@ -394,7 +394,28 @@ export function effectsOf(event: RoadEvent, ctx: EffectContext): PlacedEffect[] 
   // closure applies to; an all-vehicle closure next to them would contradict it.
   const contract = event.restrictionDetails !== undefined;
   if (closed && !contract) drafts.push({ kind: "closure", fields: closure });
-  if (
+  const phaseSpeed = event.situation?.phaseSpeed;
+  const verified = typeof phaseSpeed === "object" ? phaseSpeed : undefined;
+  if (verified) {
+    for (const vehicleImpact of verified.laneImpacts) {
+      drafts.push({ kind: "lane_restriction", fields: { ...measure, vehicleImpact } });
+    }
+    if (verified.intermittentStops) {
+      drafts.push({
+        kind: "lane_restriction",
+        fields: {
+          ...measure,
+          vehicleImpact: "intermittent_stops",
+          validity: verified.intermittentStops,
+        },
+      });
+    }
+  } else if (event.roadState === "intermittent_stops" && !contract) {
+    drafts.push({
+      kind: "lane_restriction",
+      fields: { ...measure, vehicleImpact: "intermittent_stops" },
+    });
+  } else if (
     !closed &&
     (event.lanesAffected || event.roadState === "some_lanes_closed" || ctx.laneClosureNature)
   ) {
@@ -434,19 +455,30 @@ export function effectsOf(event: RoadEvent, ctx: EffectContext): PlacedEffect[] 
     });
   }
   if (event.type === "contraflow") drafts.push({ kind: "contraflow", fields: { ...measure } });
-  if (event.speedLimitKph !== undefined && event.speedLimitKph > 0) {
+  if (phaseSpeed !== "unresolved" && event.speedLimitKph !== undefined && event.speedLimitKph > 0) {
     drafts.push({
       kind: "speed_limit",
       fields: {
         limit: { value: event.speedLimitKph, unit: "km/h" },
         ...(declared === "advisory" ? { advisory: true } : {}),
         ...measure,
+        ...(phaseSpeed === "partial" || verified?.partialLengthM !== undefined
+          ? { normalization: "partial" }
+          : {}),
+        ...(verified?.partialLengthM !== undefined
+          ? {
+              partialLength: { value: verified.partialLengthM, unit: "m" },
+            }
+          : {}),
       },
     });
   }
   if (event.restrictionDetails === undefined) {
     const units = event.sourceFormat === "wzdx" ? WZDX_UNITS : UNITS;
-    for (const [i, r] of (event.restrictions ?? []).entries()) {
+    // A verified phase limit already accounts for this list. Reinterpreting
+    // its quantity and length as vehicle dimensions adds spurious blockers.
+    const remaining = verified ? [] : (event.restrictions ?? []);
+    for (const [i, r] of remaining.entries()) {
       drafts.push(legacyRestriction(r, `restrictions[${i}]`, applicability, units));
     }
     // A lane's own restrictions hold on that lane only.

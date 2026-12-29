@@ -1,75 +1,142 @@
-# Database migrations
+---
+title: Prepare and migrate PostgreSQL
+description: Set up PostGIS and service logins, check migration status and grants, and size the connection pools.
+---
 
-OpenConditions keeps its database schema in the Drizzle schema code under `packages/core/src/db/*schema.ts` and its migrations in `packages/core/drizzle`. `runMigrations()` in `packages/core/src/db/migrate.ts` requires PostGIS to already be installed, creates the `conditions` schema only when it is missing, and then applies every migration the database has not seen yet, under an advisory lock and in one transaction.
+# Prepare and migrate PostgreSQL
+
+[OpenMapX](openmapx.md) provisions its own database. [Compose](compose.md) runs setup for bundled PostGIS and provides a one-off command for an external database. If you run the services yourself, prepare a database before the first start. For an existing installation, see [upgrades and rollback](backup-restore-upgrade.md#upgrading).
+
+## Preparing a standalone database
+
+Use an existing database on PostgreSQL 16 or later with PostGIS 3 or later available. Bootstrap can install PostGIS in `public` or use the existing extension schema. It sets up login roles and an empty `conditions` schema. Ingest creates the tables on startup.
+
+**For a restore, stop after preparation.** [Restore the dump](backup-restore-upgrade.md#2-restore-the-dump-and-compare-counts) before starting ingest. Use the same PostGIS schema and all grantee roles present in the backup.
+
+### Check the server and roles
+
+Use a dedicated cluster or check its existing roles. PostgreSQL shares roles and passwords across databases. Ingest grants access to every service role it recognizes, including ones you omit from bootstrap.
+
+- The administrator needs `CREATEROLE`, permission to create the schema, rights to manage any existing service roles and permission to grant access to the PostGIS schema. On a managed server, ask the provider to install PostGIS if the administrator cannot.
+- Use separate service logins. Bootstrap refuses administrative attributes and direct or indirect membership in an administrative role, a predefined `pg_*` role or another service role. It ignores implicit `pg_database_owner` membership and leaves ownership of the database alone.
+- The owner of `conditions` must be `openconditions_ingest`. It needs no database-wide `CREATE` privilege once the schema exists. Each service needs `conditions` followed by the PostGIS schema in its search path. Bootstrap configures new logins and refuses conflicting settings. Only trusted roles should be able to create objects on that path.
+
+### Supply the connections
+
+Write each URL to a separate protected file. For a container, allow the image user (UID 1001) to read it. Give the setup command all necessary files and each running service only its own connection as `DATABASE_URL_FILE`.
+
+| Bootstrap variable                               | Login                                                                |
+| ------------------------------------------------ | -------------------------------------------------------------------- |
+| `OPENCONDITIONS_ADMIN_DATABASE_URL_FILE`         | Administrator, separate from every service. Required for setup only. |
+| `DATABASE_URL_FILE`                              | `openconditions_ingest`, required.                                   |
+| `OPENCONDITIONS_CONTRIBUTIONS_DATABASE_URL_FILE` | `openconditions_contributions`, for crowd reports.                   |
+| `OPENCONDITIONS_FEDERATION_DATABASE_URL_FILE`    | `openconditions_federation`, for peer exchange.                      |
+
+Use the same host, port and database in every URL, for example `postgres://openconditions_ingest:REPLACE_ME@db.example.org:5432/openconditions`. Include username and password, percent-encode special characters and use printable ASCII service passwords. Only `sslmode` and `application_name` are accepted query parameters. Omit `application_name` for rolling deployments. Use a direct connection that preserves the PostgreSQL session for locks.
+
+### Run setup and check grants
+
+The 0.12.0 image lacks the bootstrap command. In a [built checkout](getting-started.md#build-the-service), run the following in a private setup shell. Adjust the paths, export any optional connection file variables above and clear conflicting variables without the `_FILE` suffix. Nonempty values override files.
+
+```bash
+export DATABASE_URL_FILE=/run/secrets/ingest-database-url
+OPENCONDITIONS_ADMIN_DATABASE_URL_FILE=/run/secrets/admin-database-url \
+  pnpm --filter @openconditions/ingest bootstrap
+```
+
+An image that includes the command can run `node dist/bootstrap.js` with the same settings. Expect `is prepared` and a list of pending migrations or grants, or `is ready` if the database is up to date.
+
+For a new installation, [configure ingest](configuration.md) and start the primary with `OPENCONDITIONS_INGEST_HANDOVER_MS=0`. Restart it the same way after adding or recreating a service role. Once `GET /status` succeeds, check the supplied logins and grants from the setup shell without the administrator URL.
+
+```bash
+pnpm --filter @openconditions/ingest bootstrap --check
+```
+
+Expect `is ready` before starting contributions or federation. The check changes no data. It requires the migration version in this build and the grants for each supplied login.
+
+### If setup fails
+
+Bootstrap checks existing logins before applying administrative changes in one transaction. If a password differs, correct the URL. Existing roles must already be able to connect. Use `--reset-password <role>` only to change a configured service password **everywhere that role is used**. Protect server logs, which can include SCRAM verifiers.
+
+A connection failure during the checks after commit can leave prepared roles and a schema in place. Correct the reported problem and rerun setup. Leave the schema intact. A newer migration journal needs a newer image.
 
 ## Who migrates
 
-By default the primary and the optional heavy-feeds process (`OPENCONDITIONS_INGEST_ROLE=feeds`, the `openconditions-ingest-heavy` service) each run `runMigrations()` after claiming their work. They share the same database role. For [rolling deployments](../services/ingest/README.md#rolling-deployments), a positive `OPENCONDITIONS_INGEST_HANDOVER_MS` skips migrations and grant refreshes on both roles. Startup then requires the latest applied migration timestamp to match the build exactly. To change the schema, stop all ingest processes and start the new version with handover disabled.
+In normal operation both ingest processes claim their work before migrating. Under an advisory lock, ingest checks for PostGIS, creates `conditions` if absent and applies pending migrations together in one transaction. A failure during migration rolls back that transaction. Ingest then refreshes grants separately. Check the journal even if startup failed. Migrations run without statement or lock timeouts. If startup stalls, check for blocking database sessions.
 
-`runMigrations()` never runs `CREATE EXTENSION` (it stops with the statement a superuser must run if PostGIS is absent) and creates `conditions` only when it is missing, recording each applied migration in `conditions.__drizzle_migrations` inside that schema. A role that already owns `conditions` therefore needs no `CREATE` privilege on the database, the history never mixes with another Drizzle project's in a shared database, and dropping `conditions` drops its history with it. Code sets no `search_path`: under OpenMapX the platform configures each role's search path (`conditions, extensions`, where PostGIS lives in `extensions`) from the service manifests; in standalone deployments the operator sets it.
+```sql
+SELECT max(created_at) FROM conditions.__drizzle_migrations;
+```
 
-The contributions and federation services apply no migrations. At start they call `waitForSchemaVersion()` (`packages/core/src/db/schema-version.ts`), which polls every two seconds until `max(created_at)` in `conditions.__drizzle_migrations` is at least the `when` of the last entry in the journal (`meta/_journal.json`) their build ships. A newer ingest that applied later migrations satisfies it too. A missing schema, table or read grant counts as not migrated yet. After `OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS` (default 300000) the service stops with the version it expected and what it found. Reading the version takes `USAGE` on `conditions` and `SELECT` on the history table, no DDL right. Every service image carries the migrations folder next to its entry, so the journal is the same file the ingest service migrates from. While they wait for a first migration that takes longer than about three minutes, the contributions and federation services report unhealthy, and they recover once it finishes.
+Compare the result with the last `when` in the build's `dist/drizzle/meta/_journal.json`.
 
-## Upgrading observation keys and public fusion
+- [Rolling handover](ingest.md#rolling-deployments) requires an exact match and skips both migrations and grants. To change the schema, stop all services and start the new primary with handover disabled.
+- Contributions and federation wait for at least that timestamp. They check every two seconds until `OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS` (default `300000`, five minutes). A missing schema, journal or read grant looks like a pending migration. If a service times out, check the primary's logs and the service role's `USAGE` on `conditions` and `SELECT` on the journal. Keep all services on the same release even when this version check passes.
 
-Stop the old writers before starting the upgraded ingest service. Back up the database and keep the old service versions available until you have checked the migration. Start the new primary first, then the other ingest processes, contributions and federation. Coordinate with peers that validate observation IDs for features containing `#`. Older readers can reject those new IDs.
+### Database roles and grants
 
-For example, the old key for feature `A#B` also identified component `B` of feature `A`. The migration uses the stored feature and component fields to distinguish them. Existing series keep their numeric IDs. The migration cannot separate readings that have already been combined in one history. Check those series against the original provider records before relying on them. A public fused reading stays hidden until a refresh identifies the source of its location and that source is eligible for publication.
+After migrations, the schema owner calls `conditions.grant_consumer_roles()` with its own privileges. OpenMapX provisions roles for approved services, including optional ones, and sets `search_path` to `conditions, extensions`.
 
-The outbox check requires an object snapshot and no tombstone reason for a create or update. A delete requires a SQL null snapshot and a tombstone reason. If validation fails, the migration transaction rolls back. Check the affected journal entries against the original records and resolve the discrepancy before retrying. Do not truncate the outbox or reset the migration journal.
+| Role                           | Access                                                                                                                                                                           |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openconditions_ingest`        | Both ingest processes own the schema through this login. They migrate, manage partitions and refresh grants.                                                                     |
+| `openconditions_contributions` | Works with reporters, blocks, votes, evidence, issuer keys, tokens and affected records. Capture triggers need subscriptions and the outbox. The ingest sweep deletes reporters. |
+| `openconditions_federation`    | Reads sources and the archive index, stores keys and peer state, admits records and evidence, and maintains the journal. Only the outbox can be truncated for an epoch change.   |
+| `openmapx_tiles_owner`         | OpenMapX role without login. Reads traffic tile inputs, licence policy and the functions the tile needs. No access to credentials or crowd reports.                              |
 
-## Database roles and grants
-
-OpenMapX provisions the database roles requested by all approved services at installation, including optional services. It sets their search path to `conditions, extensions` and mounts each connection through `DATABASE_URL_FILE`. After each migration run, ingest calls `conditions.grant_consumer_roles()` as the schema owner. The function grants access only to roles that exist and runs with the caller's rights. Only the owner can call it.
-
-- `openmapx_tiles_owner` is OpenMapX's role for its traffic tile. OpenMapX's PostGIS service creates it at every start; it cannot log in and owns the function in OpenMapX's `tiles` schema that the tile server calls, which calls `conditions.segment_flow`. It gets `USAGE` on `conditions`, `SELECT` on `road_segment`, `segment_speed`, `source` and `public_license_policy`, and `EXECUTE` on `segment_flow`, `flow_public_licenses` and `flow_osm_credit`: what the tile reads, so credentials, crowd data and every other table stay unreadable to it.
-- `openconditions_contributions` is the contributions service's login. It gets `USAGE` on `conditions`, `SELECT` on `conditions.__drizzle_migrations` for the schema version, on `conditions.secrets_key_check` to verify its secrets key and on `conditions.instance_identity` to verify its instance id, and the table privileges its queries use (the identity columns it inserts into need no grant on their sequences): reporters, block list, reports, votes and evidence, the issuer's keys and tokens, the situations and latest readings reports land on, the fused readings they refresh and the feed readings they are checked against. The federation capture triggers run with its rights when it writes a situation or a latest reading, so it also reads the subscriptions and journals into the outbox. It deletes no reporter: the ingest service's sweep does, as the owner, and the reporter strip trigger runs with the deleting role's rights.
-- `openconditions_federation` reads the schema version, sealed identity, secrets check, source metadata and archive index. It maintains peer keys, subscriptions, cursors and the journal. Admission writes peer records, revisions, observations and related evidence. Only the outbox can be truncated when a journal epoch changes. The schema version becomes readable in the same transaction as the other grants, so federation waits for them before serving peers.
-
-Only the primary and heavy ingest processes use `openconditions_ingest`. Both run migrations and can grant access as the owner of `conditions`. Ingest maintains the observation partitions under OpenMapX.
-
-`services/ingest/src/__tests__/grants.integration.test.ts` checks that each role holds exactly its grants and renders the traffic tile as a role holding only the tile grants. `services/contributions-api/src/__tests__/role-grants.integration.test.ts` runs the contributions service's flows as a role holding only its grants, so a query that needs a privilege the function does not grant fails there.
-
-In standalone deployments, run `CREATE EXTENSION postgis` as a superuser and create the roles needed by your services before the ingest service first starts, so contributions and federation find their grants as soon as the first migration is done. A role created later, or dropped and created again, gets its grants once the ingest service restarts (or its migrate runs again).
+Contributions and federation also read the migration journal and the [instance ID and key checks](identity.md). For individual permissions, see the [grants checked by bootstrap](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/ops/consumer-grants.ts).
 
 ## Connection budget
 
-OpenMapX creates every extension role with `CONNECTION LIMIT 20`, and the ingest primary and the heavy-feeds process connect as `openconditions_ingest`. PostgreSQL refuses a connection past the limit (`too many connections for role`), so every pool these processes open has a fixed maximum, and the maxima add up to at most 20:
+OpenMapX limits each extension role to 20 connections. The primary can use 10 and a [second ingest process](ingest.md#a-second-ingest-process) another 5. Allow one more for a migration and one per operator command. These are maximums. Run one command at a time under load and allow for extra processes during handover.
 
-| Process                                                           | Pools (maximum connections)                           |  Total |
-| ----------------------------------------------------------------- | ----------------------------------------------------- | -----: |
-| `openconditions-ingest` (primary)                                 | pipeline 4, HTTP API 3, maintenance 2, claims 1       |     10 |
-| `openconditions-ingest-heavy` (feeds)                             | pipeline 3, maintenance 1, claims 1; no HTTP API pool |      5 |
-| `runMigrations()` at an ingest process's start                    | 1                                                     |      1 |
-| One ops command (`feed-auth`, `raw`, `road-conditions-readiness`) | 1                                                     |      1 |
-| **Ingest total**                                                  |                                                       | **17** |
+| Ingest pool                         | Primary | Second process | Statement / lock / idle transaction timeout   |
+| ----------------------------------- | ------: | -------------: | --------------------------------------------- |
+| `openconditions-ingest-writer`      |       4 |              3 | 5 min / 1 min / 10 min                        |
+| `openconditions-ingest-api`         |       3 |              0 | 20 s / 5 s / 1 min                            |
+| `openconditions-ingest-maintenance` |       2 |              1 | 1 h / 5 s / 15 min                            |
+| `openconditions-ingest-claims`      |       1 |              1 | Holds a session for the life of each process. |
 
-Federation has a separate limit of 20 connections for `openconditions_federation`.
+A poll that hits a database timeout reports `db_timeout:` and retries on its next scheduled run. PostgreSQL lock contention during hourly partition maintenance defers that work until the next run. At startup, ingest retries partition creation up to five times before giving up.
 
-| Process                          | Pools (maximum connections)                   | Total |
-| -------------------------------- | --------------------------------------------- | ----: |
-| `openconditions-federation`      | requests and scheduled work 2, process lock 1 |     3 |
-| One federation admin CLI command | 1                                             |     1 |
-| **Federation total**             |                                               | **4** |
+Unused pool connections close after 30 seconds, except the claims connection. Federation has its own role with two connections for requests and scheduled work, one for its process lock and one per administrator command. Contributions uses a separate login.
 
-A connection only opens when a pool needs it, so the sum is a ceiling, not the usual load. Run one ops command at a time against an instance under load. `scripts/__tests__/service-manifests.test.ts` sums these maxima from the code and fails when they pass 20 or when a new `postgres()` call appears in these services. Contributions has its own role.
+If PostgreSQL reports `too many connections for role`, check `pg_stat_activity` by user and application name before increasing limits. Standalone deployments can set `OPENCONDITIONS_DB_WRITER_MAX`, `OPENCONDITIONS_DB_API_MAX` and `OPENCONDITIONS_DB_MAINTENANCE_MAX` to positive integers for ingest, and `OPENCONDITIONS_DB_POOL_MAX` for federation's request pool. OpenMapX does not expose these settings.
 
-A standalone deployment without these role limits may raise the pools: `OPENCONDITIONS_DB_WRITER_MAX`, `OPENCONDITIONS_DB_API_MAX` and `OPENCONDITIONS_DB_MAINTENANCE_MAX` for the ingest processes (see [the ingest README](../services/ingest/README.md)) and `OPENCONDITIONS_DB_POOL_MAX` for the federation service's request and cron pool. None of them is a setting under OpenMapX.
+## Upgrade constraints
 
-## The baseline
+### The baseline
 
-OpenConditions 0.9.0 shipped two baseline migrations. `0000_baseline.sql` is generated by drizzle-kit from the schema code and is never edited by hand. `0001_database_objects.sql` is a `--custom` migration with what drizzle-kit cannot express: the partitioned `observation` table and its index, the storage settings of `observation_latest`, the functions (among them `conditions.segment_flow`, the traffic tile OpenMapX serves), the federation capture triggers, the trigger that strips a deleted reporter's key from what it reported, the federation journal's first epoch and the original grant function for tiles and contributions. A test (`packages/core/src/__tests__/migration-files.test.ts`) refuses any other kind of statement in the custom file. Everything drizzle-kit can express, such as tables, columns, defaults, CHECKs, indexes and keys, belongs in the schema code.
+Databases from before 0.9.0 have no in-place upgrade path. Preserve the old database and start with a fresh one. For 0.9.0 and later, keep the existing schema and follow [the upgrade order](backup-restore-upgrade.md#upgrading).
 
-The baseline replaced a history of 107 migrations (`0000` to `0106`). That history is preserved in Git up to commit `09e880bd`. A database created by it is not upgraded: migrating it fails with "relation already exists", and it has to be dropped and created again.
+### Validating the federation outbox
+
+Migration 0008 requires an object snapshot and no tombstone reason for a create or update. A delete needs a SQL null snapshot and a tombstone reason. If validation fails, compare the affected entries with the original records before retrying. Do not truncate the outbox or reset the migration journal.
+
+### Upgrading observation keys and public fusion
+
+Compare the [migration journal](#who-migrates) with the `when` for `0009_feature_keys_and_fusion_refresh` in the target build. If the database is behind that entry, coordinate with peers that validate observation IDs. Older readers can reject new IDs for features containing `#`. Before upgrading, save the following list privately and [back up the database](backup-restore-upgrade.md#backing-up). Stop all old writers before running the migration.
+
+```sql
+SELECT series_id, feature_id, component_key, subject_key
+FROM conditions.observation_latest
+WHERE subject_kind = 'feature' AND feature_id LIKE '%#%';
+```
+
+The old key for feature `A#B` could also mean component `B` of feature `A`. [Migration 0009](https://github.com/OpenConditions/openconditions/blob/main/packages/core/drizzle/0009_feature_keys_and_fusion_refresh.sql) uses the stored fields to distinguish them. It keeps numeric series IDs and previously issued record IDs. It cannot separate readings already combined in one history.
+
+### Verify migration 0009
+
+1. After primary ingest starts, check the journal again and repeat the query. Affected series should keep their IDs and have keys starting with `feature-v2:`. Compare suspect [histories](storage.md#observations) with the provider's records.
+2. Check the primary log. If it reports `fusions outdated`, wait for `fusion refresh done`. This job runs in the background even after `GET /status` is healthy. If it fails or stops, fix the cause and restart the primary to resume. No message is expected when there are no features to refresh.
+3. Check a known public reading with [`GET /observations/latest?canonical=1`](api.md#find-facilities-and-readings). A [combined reading](storage.md#read-api) stays hidden until the refresh identifies an eligible public location source. It can remain absent if none qualifies.
 
 ## Changing the schema
 
-Keep shipped migrations unchanged. For example, `0002_federation_grants.sql` replaces `conditions.grant_consumer_roles()` so that both fresh installations and existing 0.9.0 databases receive the federation grants on ingest startup. Keep the existing schema when upgrading from 0.9.0.
+Keep shipped migrations unchanged. Edit the [schema code](https://github.com/OpenConditions/openconditions/tree/main/packages/core/src/db) for tables, columns, defaults, constraints, indexes and keys. Run `pnpm --filter @openconditions/core db:generate`. For objects Drizzle cannot express, such as triggers or partitioned tables, run `pnpm --filter @openconditions/core db:generate --custom --name <name>` and write SQL in the new migration.
 
-For a schema change, edit the schema code and run `pnpm --filter @openconditions/core db:generate`. For objects drizzle-kit cannot express, run `pnpm --filter @openconditions/core db:generate --custom --name <name>` and write the SQL in the new migration. Commit the migration, snapshot and journal together, then run `pnpm check:migrations`.
+Use identity columns generated by default for IDs and `CHECK` constraints for closed sets. Name constraints and indexes `<table>_pkey`, `<table>_<columns>_key`, `<table>_<column>_fkey`, `<table>_<columns>_idx` or `<table>_<what>_check`. Use explicit `foreignKey({ name })` and `primaryKey({ name })` declarations. For expression indexes, nontrivial predicates, different collations or names longer than 63 characters, describe the purpose between the table prefix and kind suffix. See [schema convention checks](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/__tests__/baseline-schema.integration.test.ts).
 
-Every constraint and index is named after its table and columns: `<table>_pkey`, `<table>_<columns>_key`, `<table>_<column>_fkey`, `<table>_<columns>_idx` and `<table>_<what>_check`. drizzle-orm's `.references()` and an unnamed composite `primaryKey()` cannot carry such a name, so foreign keys are declared with `foreignKey({ name })` and composite primary keys with `primaryKey({ name })`. A partial index that selects rows by more than whether a column is null, an index in another collation than its column's, an index on an expression and a name past PostgreSQL's 63 characters are named for their purpose instead, still with the table as prefix and the kind as suffix. Ids are identity columns generated by default, never `serial`, and a closed set of values gets a CHECK. The schema conventions test in `services/ingest/src/__tests__/baseline-schema.integration.test.ts` checks all of this against the catalog.
+### Drift gate
 
-## Drift gate
-
-`pnpm check:migrations` (`scripts/check-drizzle-drift.ts`) runs `drizzle-kit check` and `drizzle-kit generate` in `packages/core`, each with a timeout. It passes only when `check` reports "Everything's fine", `generate` reports "No schema changes, nothing to migrate", neither prints an error, and `git status` shows no change in the migrations folder. Checking the messages matters: without a terminal, drizzle-kit refuses a rename question, and fails to load broken schema code, while still exiting 0 and writing nothing. The gate therefore fails when the schema code has a change no migration carries, when drizzle-kit would have to ask, and when the folder has uncommitted changes, so run it on a committed tree. CI runs it in the typecheck and test job.
+Commit the migration, snapshot and journal together. Run `pnpm check:migrations` on a committed tree. It runs Drizzle's check and generate commands and verifies that [the migrations directory](https://github.com/OpenConditions/openconditions/tree/main/packages/core/drizzle) stays clean. If it fails, check for missing migrations, schema load errors, pending rename questions and uncommitted changes. A zero exit code from Drizzle alone can miss those failures.

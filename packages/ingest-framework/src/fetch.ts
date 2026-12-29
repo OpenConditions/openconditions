@@ -6,7 +6,7 @@ import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
 import { endpointFetch } from "./endpoint-budget.js";
 import { fetchEndpointEach, walkedRole } from "./fetch-each.js";
 import { fetchEndpointFollow } from "./fetch-follow.js";
-import { fetchEndpointPagination } from "./fetch-pagination.js";
+import { fetchEndpointPagination, pagesInSequence } from "./fetch-pagination.js";
 import { createCaltransCmsTracker, fetchEndpointGeofa, fetchSmnRss } from "./fetch-special.js";
 import {
   abortable,
@@ -215,11 +215,11 @@ async function fetchRole(
     }
     fetchFn = pacedFetch(pacer, perMinute, authorized, opts.signal);
   }
-  // Every role of a feed with linked pages holds off after a refused page.
+  // Every role of a feed with a page sequence holds off after a refused page.
   // A cell read has a reader waiting: it fails at once instead.
-  if (!cell && Object.values(feed.endpoints).some((e) => e.pagination?.mode === "link")) {
+  if (!cell && Object.values(feed.endpoints).some((e) => pagesInSequence(e.pagination))) {
     fetchFn = patientFetch(fetchFn, feed.id, state.refusedUntil, {
-      replay: endpoint.pagination?.mode === "link",
+      replay: pagesInSequence(endpoint.pagination),
       signal: opts.signal,
     });
   }
@@ -282,10 +282,11 @@ async function fetchRole(
     );
   }
 
-  // Pagination: follow `$skip` until the last (short) page, or each page's
-  // link to the next until a page names none. Skips conditional-GET/`unchanged`
-  // handling (a paged resource changes each cycle, so an ETag buys nothing) —
-  // like the fan-out paths above.
+  // Pagination: follow `$skip` until the last (short) page, each page's link
+  // to the next until a page names none, or the latest time received until a
+  // page is not full. Skips conditional-GET/`unchanged` handling (a paged
+  // resource changes each cycle, so an ETag buys nothing) — like the fan-out
+  // paths above.
   if (endpoint.pagination) {
     return fetchEndpointPagination(
       feed.id,

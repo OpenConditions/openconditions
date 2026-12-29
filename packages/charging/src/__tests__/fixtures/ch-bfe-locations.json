@@ -1,0 +1,446 @@
+{
+  "data": [
+    {
+      "country_code": "CH",
+      "party_id": "SIN",
+      "id": "68abf498-c16d-4215-bfe1-5570b1a7022c",
+      "publish": true,
+      "name": "ewl Aussenparkplatz LUKS, Kantonsspital 10, Luzern",
+      "address": "Luzerner, Kantonsspital 10, 6000 Luzern, Schw",
+      "city": "Luzern",
+      "postal_code": "6000",
+      "state": "Luzern",
+      "country": "CHE",
+      "coordinates": {
+        "latitude": "47.0577998",
+        "longitude": "8.2949933"
+      },
+      "evses": [
+        {
+          "uid": "6b6f95fd-18d3-47c8-a556-66f1e5f0d604",
+          "evse_id": "CH*SIN*E109250",
+          "status": "AVAILABLE",
+          "capabilities": ["START_SESSION_CONNECTOR_REQUIRED", "REMOTE_START_STOP_CAPABLE"],
+          "connectors": [
+            {
+              "id": "1",
+              "standard": "IEC_62196_T2",
+              "format": "SOCKET",
+              "power_type": "AC_3_PHASE",
+              "max_voltage": 400,
+              "max_amperage": 32,
+              "max_electric_power": 22000,
+              "tariff_ids": ["555a2132-9072-4960-a235-88329152e842"],
+              "last_updated": "2026-12-09T14:33:01Z"
+            }
+          ],
+          "last_updated": "2026-12-09T14:33:01Z"
+        }
+      ],
+      "operator": {
+        "name": "Sintio",
+        "website": "https://sintio.ch"
+      },
+      "time_zone": "Europe/Zurich",
+      "last_updated": "2026-12-14T15:40:55Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "SIN",
+      "id": "8bf0f256-e9d4-475a-a646-b1f8c5fd6c50",
+      "publish": true,
+      "name": "ewl Aussenparkplatz LUKS, Kantonsspital 2, Luzern",
+      "address": "Kantonsspital 2, 6004 Luzern, Schweiz",
+      "city": "Luzern",
+      "postal_code": "6004",
+      "state": "Luzern",
+      "country": "CHE",
+      "coordinates": {
+        "latitude": "47.0577005",
+        "longitude": "8.296835"
+      },
+      "evses": [
+        {
+          "uid": "6b6f95fd-18d3-47c8-a556-66f1e5f0d604",
+          "evse_id": "CH*SIN*E109250",
+          "status": "REMOVED",
+          "capabilities": ["START_SESSION_CONNECTOR_REQUIRED", "REMOTE_START_STOP_CAPABLE"],
+          "connectors": [
+            {
+              "id": "1",
+              "standard": "IEC_62196_T2",
+              "format": "SOCKET",
+              "power_type": "AC_3_PHASE",
+              "max_voltage": 400,
+              "max_amperage": 32,
+              "max_electric_power": 22000,
+              "tariff_ids": ["555a2132-9072-4960-a235-88329152e842"],
+              "last_updated": "2026-12-09T11:11:24Z"
+            }
+          ],
+          "last_updated": "2026-12-09T11:11:24Z"
+        },
+        {
+          "uid": "e9e7edd6-ccfe-4797-a589-d597f311ce31",
+          "evse_id": "CH*SIN*E109255",
+          "status": "AVAILABLE",
+          "capabilities": ["START_SESSION_CONNECTOR_REQUIRED", "REMOTE_START_STOP_CAPABLE"],
+          "connectors": [
+            {
+              "id": "1",
+              "standard": "IEC_62196_T2",
+              "format": "SOCKET",
+              "power_type": "AC_3_PHASE",
+              "max_voltage": 400,
+              "max_amperage": 32,
+              "max_electric_power": 22000,
+              "tariff_ids": ["555a2132-9072-4960-a235-88329152e842"],
+              "last_updated": "2026-12-09T12:25:41Z"
+            }
+          ],
+          "last_updated": "2026-12-09T12:25:41Z"
+        }
+      ],
+      "operator": {
+        "name": "Sintio",
+        "website": "https://sintio.ch"
+      },
+      "time_zone": "Europe/Zurich",
+      "last_updated": "2026-12-14T15:41:17Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "IOY",
+      "id": "249",
+      "publish": true,
+      "name": "IONITY Lully",
+      "address": "Rastanlage Lully, Restoroute Rose de la Broye",
+      "city": "Lully FR",
+      "postal_code": "1470",
+      "country": "CHE",
+      "coordinates": {
+        "latitude": "46.832458",
+        "longitude": "6.859379"
+      },
+      "evses": [
+        {
+          "uid": "CH*IOY*E213601",
+          "evse_id": "CH*IOY*E213601",
+          "status": "CHARGING",
+          "connectors": [
+            {
+              "id": "1",
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_voltage": 920,
+              "max_amperage": 500,
+              "max_electric_power": 350000,
+              "tariff_ids": ["CH*ONHW*HPC*ADHOC*002", "CH*ONHW*HPC*PT*002"],
+              "last_updated": "2026-12-16T21:00:42Z"
+            }
+          ],
+          "physical_reference": "01",
+          "last_updated": "2026-12-16T21:00:42Z"
+        },
+        {
+          "uid": "CH*IOY*E213602",
+          "evse_id": "CH*IOY*E213602",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "1",
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_voltage": 920,
+              "max_amperage": 500,
+              "max_electric_power": 350000,
+              "tariff_ids": ["CH*ONHW*HPC*ADHOC*002", "CH*ONHW*HPC*PT*002"],
+              "last_updated": "2026-12-16T21:00:42Z"
+            }
+          ],
+          "physical_reference": "02",
+          "last_updated": "2026-12-16T21:00:42Z"
+        },
+        {
+          "uid": "CH*IOY*E213603",
+          "evse_id": "CH*IOY*E213603",
+          "status": "CHARGING",
+          "connectors": [
+            {
+              "id": "1",
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_voltage": 920,
+              "max_amperage": 500,
+              "max_electric_power": 350000,
+              "tariff_ids": ["CH*ONHW*HPC*ADHOC*002", "CH*ONHW*HPC*PT*002"],
+              "last_updated": "2026-12-16T21:00:42Z"
+            }
+          ],
+          "physical_reference": "03",
+          "last_updated": "2026-12-16T21:00:42Z"
+        },
+        {
+          "uid": "CH*IOY*E213604",
+          "evse_id": "CH*IOY*E213604",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "1",
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_voltage": 920,
+              "max_amperage": 500,
+              "max_electric_power": 350000,
+              "tariff_ids": ["CH*ONHW*HPC*ADHOC*002", "CH*ONHW*HPC*PT*002"],
+              "last_updated": "2026-12-16T21:00:42Z"
+            }
+          ],
+          "physical_reference": "04",
+          "last_updated": "2026-12-16T21:00:42Z"
+        },
+        {
+          "uid": "CH*IOY*E213605",
+          "evse_id": "CH*IOY*E213605",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "1",
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_voltage": 920,
+              "max_amperage": 500,
+              "max_electric_power": 350000,
+              "tariff_ids": ["CH*ONHW*HPC*ADHOC*002", "CH*ONHW*HPC*PT*002"],
+              "last_updated": "2026-12-16T21:00:42Z"
+            }
+          ],
+          "physical_reference": "05",
+          "last_updated": "2026-12-16T21:17:21Z"
+        },
+        {
+          "uid": "CH*IOY*E213606",
+          "evse_id": "CH*IOY*E213606",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "1",
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_voltage": 920,
+              "max_amperage": 500,
+              "max_electric_power": 350000,
+              "tariff_ids": ["CH*ONHW*HPC*ADHOC*002", "CH*ONHW*HPC*PT*002"],
+              "last_updated": "2026-12-16T21:00:42Z"
+            }
+          ],
+          "physical_reference": "06",
+          "last_updated": "2026-12-16T21:00:42Z"
+        }
+      ],
+      "operator": {
+        "name": "IONITY GmbH"
+      },
+      "time_zone": "Europe/Zurich",
+      "opening_times": {
+        "twentyfourseven": true
+      },
+      "energy_mix": {
+        "is_green_energy": true
+      },
+      "last_updated": "2026-12-16T21:17:21Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "SHE",
+      "id": "430",
+      "publish": true,
+      "name": "evpass Hotel Alpenland AG",
+      "address": "Hotel Alpenland, Hinterseestrasse 5, 3782 Lau",
+      "city": "Lauenen",
+      "postal_code": "3782",
+      "country": "CHE",
+      "coordinates": {
+        "latitude": "46.418592",
+        "longitude": "7.324174"
+      },
+      "evses": [
+        {
+          "uid": "1688",
+          "evse_id": "CH*SHE*E820*1",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "1688",
+              "standard": "IEC_62196_T1",
+              "format": "CABLE",
+              "power_type": "AC_1_PHASE",
+              "max_voltage": 230,
+              "max_amperage": 32,
+              "max_electric_power": 7400,
+              "tariff_ids": ["d16718004e374efa3d0e2416ece33f53"],
+              "last_updated": "2026-12-01T21:00:30Z"
+            },
+            {
+              "id": "1689",
+              "standard": "IEC_62196_T2",
+              "format": "CABLE",
+              "power_type": "AC_3_PHASE",
+              "max_voltage": 230,
+              "max_amperage": 32,
+              "max_electric_power": 22000,
+              "tariff_ids": ["d16718004e374efa3d0e2416ece33f53"],
+              "last_updated": "2026-12-01T21:00:30Z"
+            }
+          ],
+          "physical_reference": "evpass Hotel Alp",
+          "last_updated": "2026-12-01T21:00:30Z"
+        },
+        {
+          "uid": "1690",
+          "evse_id": "CH*SHE*E821*1",
+          "status": "UNKNOWN",
+          "connectors": [
+            {
+              "id": "1690",
+              "standard": "IEC_62196_T2",
+              "format": "CABLE",
+              "power_type": "AC_3_PHASE",
+              "max_voltage": 230,
+              "max_amperage": 32,
+              "max_electric_power": 22000,
+              "tariff_ids": ["d16718004e374efa3d0e2416ece33f53"],
+              "last_updated": "2026-12-01T21:00:30Z"
+            },
+            {
+              "id": "1691",
+              "standard": "IEC_62196_T1",
+              "format": "CABLE",
+              "power_type": "AC_1_PHASE",
+              "max_voltage": 230,
+              "max_amperage": 32,
+              "max_electric_power": 7400,
+              "tariff_ids": ["d16718004e374efa3d0e2416ece33f53"],
+              "last_updated": "2026-12-01T21:00:30Z"
+            }
+          ],
+          "physical_reference": "evpass Hotel Alp",
+          "last_updated": "2026-12-01T21:00:30Z"
+        }
+      ],
+      "operator": {
+        "name": "Shell"
+      },
+      "time_zone": "Europe/Berlin",
+      "opening_times": {
+        "twentyfourseven": true
+      },
+      "energy_mix": {
+        "is_green_energy": false
+      },
+      "last_updated": "2026-12-01T21:00:30Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "SUI",
+      "id": "53543",
+      "publish": true,
+      "name": "Commune de Fontaines-sur-Grandson - AC (PB)",
+      "address": "Route de Mauborget 1",
+      "city": "Fontaines-sur-Grands",
+      "postal_code": "1421",
+      "country": "CHE",
+      "coordinates": {
+        "latitude": "46.835228",
+        "longitude": "6.618937"
+      },
+      "related_locations": [],
+      "evses": [
+        {
+          "uid": "170787",
+          "evse_id": "CH*SUI*E5704",
+          "status": "AVAILABLE",
+          "status_schedule": [],
+          "capabilities": ["REMOTE_START_STOP_CAPABLE", "RFID_READER"],
+          "connectors": [
+            {
+              "id": "173978",
+              "standard": "IEC_62196_T2",
+              "format": "SOCKET",
+              "power_type": "AC_1_PHASE",
+              "max_voltage": 230,
+              "max_amperage": 95,
+              "max_electric_power": 22000,
+              "tariff_ids": ["75115"],
+              "last_updated": "2026-11-03T07:03:27Z"
+            }
+          ],
+          "floor_level": "Comm",
+          "coordinates": {
+            "latitude": "46.835228",
+            "longitude": "6.618937"
+          },
+          "physical_reference": "5704",
+          "directions": [],
+          "images": [],
+          "last_updated": "2026-11-03T16:41:54Z"
+        }
+      ],
+      "directions": [],
+      "operator": {
+        "name": "JOYA (swisscharge)"
+      },
+      "suboperator": {
+        "name": "JOYA (swisscharge)"
+      },
+      "owner": {
+        "name": "Commune de Fontaines-sur-Grandson - AC (PB)"
+      },
+      "facilities": ["BUS_STOP"],
+      "time_zone": "Europe/Zurich",
+      "opening_times": {
+        "twentyfourseven": true
+      },
+      "charging_when_closed": true,
+      "images": [],
+      "energy_mix": {
+        "is_green_energy": false
+      },
+      "last_updated": "2026-11-03T16:41:54Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "AVI",
+      "id": "420719",
+      "publish": true,
+      "publish_allowed_to": [],
+      "name": "AVIA VOLT Via Principale 7746 Le Prese",
+      "address": "Via Principale",
+      "city": "Poschiavo",
+      "postal_code": "7746",
+      "country": "CHE",
+      "coordinates": {
+        "latitude": "46.290710",
+        "longitude": "10.078570"
+      },
+      "evses": [],
+      "directions": [],
+      "facilities": [],
+      "time_zone": "Europe/Zurich",
+      "opening_times": {
+        "twentyfourseven": true
+      },
+      "charging_when_closed": true,
+      "last_updated": "2026-03-23T08:06:30Z"
+    }
+  ],
+  "status_code": 1000,
+  "status_message": "Success",
+  "timestamp": "2026-12-29T10:31:48.714Z"
+}

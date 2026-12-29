@@ -4,7 +4,7 @@
   "platform": "1.0",
   "author": "OpenConditions",
   "license": "AGPL-3.0-or-later",
-  "documentation": "https://github.com/OpenConditions/openconditions/blob/main/integrations/README.md",
+  "documentation": "https://github.com/OpenConditions/openconditions/blob/main/docs/openmapx.md",
   "quality": "community",
   "domains": [
     "road-conditions",
@@ -28,7 +28,7 @@
       "remoteEndpoint": {
         "type": "string",
         "title": "Remote OpenConditions endpoint",
-        "description": "Public HTTPS API base URL without credentials, query or fragment. Overrides local ingest. Leave empty to use local ingest.",
+        "description": "HTTPS API base URL without credentials, query or fragment. For a private endpoint, approve the address and save its proxy token on a compatible OpenMapX host. Leave empty to use local ingest.",
         "format": "url",
         "oneOf": [
           { "const": "" },

@@ -249,17 +249,6 @@ export function heldCopiesStatement(
   };
 }
 
-async function heldCopies(
-  sql: postgres.Sql,
-  cls: RecordStateClass,
-  peerId: string,
-  after: string | undefined,
-  through: string | undefined,
-): Promise<HeldRow[]> {
-  const statement = heldCopiesStatement(cls, peerId, after, through);
-  return sql.unsafe<HeldRow[]>(statement.text, statement.params);
-}
-
 /** Of the live copies `ids`, those the pull filter still keeps, judged on the stored record. */
 async function keptByFilter(
   sql: postgres.Sql,
@@ -471,35 +460,22 @@ export async function reconcilePeer(
     return undefined;
   };
 
-  const filterParams = filterQuery(peer.pull.filter);
-  const resumed = RECORD_STATE_CLASSES.indexOf(due.cls as RecordStateClass);
-  let classIndex = Math.max(0, resumed);
-  let after = resumed >= 0 ? (due.after ?? undefined) : undefined;
-  for (;;) {
-    if (sliceOver()) return { status: "more", counts, progressed };
-    const cls = RECORD_STATE_CLASSES[classIndex];
-    if (cls === undefined) return { status: "more", counts, progressed };
-    const query = new URLSearchParams(filterParams);
-    query.set("class", cls);
-    if (after !== undefined) query.set("after", after);
-    query.set("limit", String(RECORD_STATE_PAGE_LIMIT));
-    const fetched = await exchange("GET", `${peerRouteUrl(peer, "/peer/state")}?${query}`);
-    if (!fetched.ok) return stopped(fetched.error, fetched.retryAfterSec);
-    const read = readRecordStatePage(fetched.body, {
-      cls,
-      ...(after !== undefined ? { after } : {}),
-      limit: RECORD_STATE_PAGE_LIMIT,
-    });
-    if (!read.ok) return refuse("schema", read.reason);
-    const page: RecordStatePage = read.value;
-    // A listing of another history: the next pull resets the cursor and
-    // makes a new comparison due.
-    if (page.epoch !== due.epoch) return stopped("the peer's journal epoch changed");
+  const comparePage = async (page: RecordStatePage, after: string | undefined) => {
+    const cls = page.class;
+    const { text, params } = heldCopiesStatement(cls, peerId, after, page.through);
+    const { classes } = peer.pull.filter;
+    if (page.items.length === 0 && classes !== undefined && !classes.includes(cls)) {
+      // No listed versions to check, and no unlisted copy can pass the class filter.
+      // Every held id still counts, including tombstones.
+      const [{ total }] = await sql.unsafe<[{ total: string }]>(
+        `SELECT count(*)::text AS total FROM (${text}) AS held`,
+        params,
+      );
+      counts.compared += Number(total);
+      return;
+    }
 
-    // Read only now, after the listing arrived (see the header).
-    const held = new Map(
-      (await heldCopies(sql, cls, peerId, after, page.through)).map((row) => [row.id, row]),
-    );
+    const held = new Map((await sql.unsafe<HeldRow[]>(text, params)).map((row) => [row.id, row]));
     const listed = new Map(page.items.map((item) => [item.id, item]));
     const asked = new Map<string, HeldVersion | null>();
     for (const item of page.items) {
@@ -527,7 +503,36 @@ export async function reconcilePeer(
     }
     counts.compared += new Set([...listed.keys(), ...held.keys()]).size;
 
-    const stop = await askAndLand(cls, asked);
+    return askAndLand(cls, asked);
+  };
+
+  const filterParams = filterQuery(peer.pull.filter);
+  const resumed = RECORD_STATE_CLASSES.indexOf(due.cls as RecordStateClass);
+  let classIndex = Math.max(0, resumed);
+  let after = resumed >= 0 ? (due.after ?? undefined) : undefined;
+  for (;;) {
+    if (sliceOver()) return { status: "more", counts, progressed };
+    const cls = RECORD_STATE_CLASSES[classIndex];
+    if (cls === undefined) return { status: "more", counts, progressed };
+    const query = new URLSearchParams(filterParams);
+    query.set("class", cls);
+    if (after !== undefined) query.set("after", after);
+    query.set("limit", String(RECORD_STATE_PAGE_LIMIT));
+    const fetched = await exchange("GET", `${peerRouteUrl(peer, "/peer/state")}?${query}`);
+    if (!fetched.ok) return stopped(fetched.error, fetched.retryAfterSec);
+    const read = readRecordStatePage(fetched.body, {
+      cls,
+      ...(after !== undefined ? { after } : {}),
+      limit: RECORD_STATE_PAGE_LIMIT,
+    });
+    if (!read.ok) return refuse("schema", read.reason);
+    const page: RecordStatePage = read.value;
+    // A listing of another history: the next pull resets the cursor and
+    // makes a new comparison due.
+    if (page.epoch !== due.epoch) return stopped("the peer's journal epoch changed");
+
+    // Read only now, after the listing arrived (see the header).
+    const stop = await comparePage(page, after);
     if (stop !== undefined) return stop;
 
     if (page.through !== undefined) {

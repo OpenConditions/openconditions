@@ -141,6 +141,12 @@ export const SituationListQuery = SituationListBase.superRefine(checkSituationWi
 /** A complete TraFF feed has the same filters, but no externally visible page. */
 export const TraffQuery = SituationListBase.omit({ cursor: true, limit: true })
   .extend({
+    includePartialSpeedLimits: z
+      .enum(["0", "1"])
+      .describe(
+        "Set to 1 only if the reader honours event length in metres. The limit applies somewhere within the line. Leave off for CoMaps and other readers that apply speeds to the entire line.",
+      )
+      .optional(),
     dedupe: z
       .enum(["0", "1"])
       .describe(

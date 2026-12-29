@@ -18,6 +18,7 @@ import { parseDigitraffic, parseDigitrafficStatus } from "./formats/digitraffic.
 import { parseEipa, parseEipaStatus } from "./formats/eipa.js";
 import { parseEvroam } from "./formats/evroam.js";
 import { parseGeofa } from "./formats/geofa.js";
+import { parseIchTankeStrom, parseIchTankeStromStatus } from "./formats/ich-tanke-strom.js";
 import { parseIrve, parseIrveStatus } from "./formats/irve.js";
 import { parseKeco, parseKecoStatus } from "./formats/keco.js";
 import { CHARGING_LAYOUT_FORMATS, parseLayout } from "./formats/layout.js";
@@ -100,6 +101,18 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
     parseTiiDxp,
     { main: { required: true }, status: liveStatus, tariffs: prices },
     parseTiiDxpStatus,
+  ),
+  // Every operator's OCPI in one list per role, each status naming its location.
+  sites(
+    "ich-tanke-strom",
+    parseIchTankeStrom,
+    {
+      main: { required: true },
+      status: liveStatus,
+      changes: { ...liveStatus, accumulatesSince: "status" },
+      tariffs: prices,
+    },
+    parseIchTankeStromStatus,
   ),
   sites("overpass", parseOverpassCharging),
   sites("bnetza", parseBnetza),

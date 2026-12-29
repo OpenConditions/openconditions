@@ -1,16 +1,18 @@
+import { siteDraft } from "@openconditions/charging";
 import {
   admitsCatalogChild,
   type CatalogFeed,
+  captureLicensing,
   createFetchState,
   effectiveRights,
   fetchEndpoint,
   isPublicLicense,
 } from "@openconditions/ingest-framework";
-import { Attribution, contentHash } from "@openconditions/model";
-import { describe, expect, it } from "vitest";
+import { Attribution, contentHash, Licensing, sealRecord } from "@openconditions/model";
+import { describe, expect, it, vi } from "vitest";
 import { attributionStamp, stampAttribution } from "../pipeline/publish.js";
 import { repoFeed } from "./helpers/catalog.js";
-import { situationDraft } from "./helpers/situations.js";
+import { registry, situationDraft } from "./helpers/situations.js";
 
 const source = {
   id: "example",
@@ -81,8 +83,128 @@ describe("acquisition captures licence definitions", () => {
   });
 });
 
+describe("upstream licensing within a poll", () => {
+  const credit = { publisher: "Grid", license: "LicenseRef-KOGL-Type-1" };
+  const upstreamOf = (stamp: ReturnType<typeof attributionStamp>, recordId: string) => {
+    const draft = stamp({ provenance: { upstream: [{ ...credit, recordId }] } });
+    return (draft.provenance as { upstream: [{ recordId: string; licensing: Licensing }] })
+      .upstream[0];
+  };
+
+  it("validates a repeated credit once per poll while two polls interleave", () => {
+    const a = attributionStamp(source);
+    const b = attributionStamp(source);
+    const parse = vi.spyOn(Licensing, "parse");
+    try {
+      const first = upstreamOf(a, "first");
+      const other = upstreamOf(b, "other");
+      const second = upstreamOf(a, "second");
+      const last = upstreamOf(b, "last");
+      // One feed and one upstream capture in each poll.
+      expect(parse).toHaveBeenCalledTimes(4);
+      expect(last.licensing).toBe(other.licensing);
+      expect(first.licensing).not.toBe(other.licensing);
+      expect(first.licensing).toBe(second.licensing);
+      first.recordId = "changed";
+      expect(second.recordId).toBe("second");
+      const binding = first.licensing.bindings[0]!;
+      expect(() => {
+        binding.subject = "changed";
+      }).toThrow(TypeError);
+      expect(() => {
+        binding.license.kind = "unknown";
+      }).toThrow(TypeError);
+      expect(first.licensing.declarations).toBeDefined();
+      expect(binding.attribution?.evidenceUrls).toBeDefined();
+      expect(() => first.licensing.declarations!.pop()).toThrow(TypeError);
+      expect(() => binding.attribution!.evidenceUrls.pop()).toThrow(TypeError);
+      expect(second.licensing).toEqual(other.licensing);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("keeps acquired evidence apart from derived terms for the same publisher", () => {
+    const stamp = attributionStamp(source);
+    const licensing = captureLicensing({ ...source, name: "Original terms" });
+    const captured = { ...credit, licensing };
+    const historic = {
+      ...credit,
+      source: { sourceId: "old", attribution: { provider: "Old", license: credit.license } },
+    };
+    const input = { provenance: { upstream: [captured, credit, historic, captured] } };
+    const before = structuredClone(input);
+    const derived = upstreamOf(stamp, "warm").licensing;
+    const { upstream } = stamp(input).provenance as { upstream: { licensing?: Licensing }[] };
+    expect(upstream).toStrictEqual([
+      captured,
+      { ...credit, licensing: derived },
+      historic,
+      captured,
+    ]);
+    expect(upstream[0]?.licensing).toBe(licensing);
+    expect(upstream[2]).toBe(historic);
+    expect(Object.isFrozen(licensing)).toBe(false);
+    expect(input).toStrictEqual(before);
+    expect(() => stamp({ provenance: { upstream: [{ ...credit, publisher: "" }] } })).toThrow();
+  });
+
+  it("bounds reuse by distinct pairs even when all licences name one publisher", () => {
+    const stamp = attributionStamp(source);
+    const upstream = Array.from({ length: 129 }, (_, i) => ({
+      publisher: "Grid",
+      license: `term-${i}`,
+    }));
+    const read = () =>
+      (
+        stamp({ provenance: { upstream } }).provenance as {
+          upstream: { licensing: Licensing }[];
+        }
+      ).upstream;
+    const first = read();
+    const second = read();
+    expect(second).toStrictEqual(first);
+    expect(second[0]!.licensing).toBe(first[0]!.licensing);
+    expect(second[128]!.licensing).not.toBe(first[128]!.licensing);
+  });
+
+  it("seals the same charging site and content hash as independently captured credits", () => {
+    const feed = repoFeed("it-agid-pun-charging");
+    const recordedAt = "2026-11-07T12:00:00Z";
+    const opts = { instanceId: "test.example.org", recordedAt, revision: 1 };
+    const stamp = attributionStamp(feed, new Date(recordedAt));
+    const upstream = [
+      { publisher: "Grid", license: "CC-BY-4.0" },
+      { publisher: "Grid", license: "CC0-1.0" },
+      { publisher: "Other", license: "CC-BY-4.0" },
+      { publisher: "Grid" },
+    ];
+    const site = { stationId: "station", point: [8.95, 39.29] as [number, number], evses: [] };
+    const expected = upstream.map(({ publisher, license }) => ({
+      publisher,
+      ...(license === undefined ? {} : { license }),
+      licensing: captureLicensing({
+        id: feed.id,
+        name: publisher,
+        license: license ?? "NOASSERTION",
+      }),
+    }));
+    const reference = stampAttribution(
+      siteDraft(feed, { ...site, upstream: expected }, recordedAt),
+      feed,
+      new Date(recordedAt),
+    );
+    const draft = siteDraft(feed, { ...site, upstream }, recordedAt);
+    stamp(draft);
+    const actual = stamp(draft);
+    expect(actual).toStrictEqual(reference);
+    const sealed = sealRecord(registry, actual, opts);
+    expect(sealed.ok).toBe(true);
+    expect(sealed).toStrictEqual(sealRecord(registry, reference, opts));
+  });
+});
+
 it("captures every configured and disabled feed's reviewed metadata without losing declarations", async () => {
-  const { captureLicensing } = await import("@openconditions/ingest-framework");
   const { REPO_CATALOG } = await import("./helpers/catalog.js");
   for (const feed of [
     ...REPO_CATALOG.feeds,

@@ -159,8 +159,7 @@ async function lastPreFloorEntry(
   const [row] = await sql<{ txid: string; seq: string }[]>`
     SELECT txid::text AS txid, seq::text AS seq
       FROM conditions.federation_outbox o
-     WHERE (txid > ${after.txid}::xid8
-            OR (txid = ${after.txid}::xid8 AND seq > ${after.seq}))
+     WHERE (o.txid, o.seq) > (${after.txid}::xid8, ${after.seq}::bigint)
        AND txid < pg_snapshot_xmin(pg_current_snapshot())
        AND created_at < ${floorIso}::timestamptz
      ORDER BY o.txid DESC, o.seq DESC

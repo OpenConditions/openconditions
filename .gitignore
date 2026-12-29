@@ -16,6 +16,8 @@ integrations/.sdk/
 .env.*
 !.env.example
 .secrets-key
+/deploy/compose/*.env
+/deploy/compose/backup/
 
 # Logs
 *.log
@@ -47,3 +49,5 @@ plans/
 __pycache__/
 *.pyc
 .pytest_cache/
+/docs/.docusaurus/
+/docs/.cache-loader/

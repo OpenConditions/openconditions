@@ -1,4 +1,8 @@
-import { createManagedScheduler, type ManagedScheduler } from "@openconditions/core/server";
+import {
+  clientAddressKey,
+  createManagedScheduler,
+  type ManagedScheduler,
+} from "@openconditions/core/server";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { scopeOf } from "./api/scope.js";
 
@@ -34,7 +38,7 @@ export interface RateLimiterOptions {
  */
 function defaultKeyFn(req: FastifyRequest): string {
   const peer = req.socket?.remoteAddress ?? "unknown";
-  return `${req.ip}|${peer}`;
+  return `${clientAddressKey(req.ip)}|${peer}`;
 }
 
 export class RateLimiter {

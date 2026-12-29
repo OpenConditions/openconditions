@@ -2,7 +2,7 @@ import { __resetSkips, drainSkipped, type FeedPayloads } from "@openconditions/i
 import { beforeEach, describe, expect, test } from "vitest";
 import { chargingDomain } from "../domain.js";
 import { unplacedReason } from "../formats/raw.js";
-import { catalogFeed, parseContext } from "./helpers/charging-feed.js";
+import { catalogFeed, OICP_FEED_ID, parseContext } from "./helpers/charging-feed.js";
 
 const FETCHED = "2026-07-31T12:00:00Z";
 const json = (value: unknown) => [Buffer.from(JSON.stringify(value))];
@@ -31,7 +31,7 @@ describe("charging skip reasons", () => {
       { EvseID: "CH*ABC*E2" },
       { EvseID: "CH*ABC*E3", Plugs: ["Type 9 Plug"], GeoCoordinates: { Google: "47.37 8.54" } },
     ];
-    const { out, skipped } = parse("oicp", "ch-bfe-charging", {
+    const { out, skipped } = parse("oicp", OICP_FEED_ID, {
       main: json({ EVSEData: [{ OperatorID: "CH*ABC", EVSEDataRecord: records }] }),
     });
     expect(out.features).toHaveLength(1);
@@ -41,7 +41,7 @@ describe("charging skip reasons", () => {
   });
 
   test("OICP: a status poll counts a status outside OICP's list as unread, an unplaced EVSE as rejected", () => {
-    const feed = catalogFeed("ch-bfe-charging");
+    const feed = catalogFeed(OICP_FEED_ID);
     const format = chargingDomain.formats["oicp"]!;
     const full = format.parse(
       feed,

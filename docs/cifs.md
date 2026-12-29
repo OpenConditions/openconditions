@@ -1,38 +1,66 @@
-# CIFS v2 ingest and export
+---
+title: Read a CIFS closure and incident feed
+sidebar_label: CIFS
+description: Download CIFS v2 as XML or JSON, check why a closure was omitted and understand how OpenConditions reads partner feeds.
+---
 
-OpenConditions implements the **Closure and Incident Feed Specification (CIFS v2)** published by Google/Waze in both directions: inbound parsing (`format: "cifs"` in `@openconditions/roads`, XML and JSON) and outbound publishing (`situationsToCifsXml` and `situationsToCifsJson` in `@openconditions/publishers`, exposed at `GET /cifs.xml` and `GET /cifs.json`).
+# Read a CIFS closure and incident feed
 
-## Schema and crosswalk
+Use `GET /cifs.json` or `GET /cifs.xml` for a public snapshot in the Closure and Incident Feed Specification (CIFS) v2 format. Both apply the same rules. This example checks the area around Helsinki on [a local instance](getting-started.md).
 
-The official XML Schema (`https://www.gstatic.com/road-incidents/cifsv2.xsd`) is pinned by SHA-256 in `packages/conformance/src/standards/cifs-v2.ts` and validated at test time with `xmllint-wasm`. Every CIFS `type` and `subtype` is declared in `packages/model-roads/src/vocabularies/cifs.ts` and mapped in `packages/model-roads/src/crosswalk/cifs.ts`.
+```bash
+base=http://127.0.0.1:4100
+curl -fsS "$base/cifs.json?bbox=24,60,25,61" |
+  jq '{timestamp, count: (.incidents | length), first: .incidents[0]}'
+curl -fsS -D cifs.headers -o cifs.xml "$base/cifs.xml?bbox=24,60,25,61"
+```
 
-Inbound parsing validates `(type, subtype)` pairs before classification so mismatched pairs (such as `HAZARD` with `ROAD_CLOSED_EVENT`) fail closed. `CHIT_CHAT` is accounted as `terminal` rather than published as a road condition. Two documented subtypes absent from `cifsv2.xsd` (`HAZARD_ON_ROAD_EMERGENCY_VEHICLE` and `POLICE_WITH_MOBILE_CAMERA`) are accepted inbound and never written outbound. Outbound export never writes deprecated top-level `CONSTRUCTION` (it emits `HAZARD` / `HAZARD_ON_ROAD_CONSTRUCTION` instead) or `CHIT_CHAT`.
+An empty `incidents` array or `<incidents>` element is valid. Each request reads its own snapshot, so the results can change between calls. A valid operator token still returns only public incidents. Retain the [matching JSON credits](licensing.md#traffic-exports) alongside `X-Data-License`.
+
+## Select a snapshot
+
+Use the [situation filters](api.md#get-road-events) for area, source, classification or severity. Set `at` to evaluate a particular instant and `horizonDays` to limit future starts. `dedupe=1` [combines compatible reports](situation-deduplication.md) across the entire selection.
+
+Each response is one feed. `cursor`, `limit`, `simplify`, `from` and `to` return HTTP 400. Above 20,000 candidate situations or 32 MiB of serialized UTF-8 output, the server returns HTTP 413 with a JSON error and `Cache-Control: no-store`. Reduce the bounding box or narrow the source or time filters. The candidate limit applies before final licence and format checks.
+
+## Why a closure can be missing
+
+An absent incident does not establish that the road is open. Compare `/situations` with the same filters. For a captured input, use the [feed inspector](feed-inspection.md) to identify omitted fields, incidents and whole situations.
+
+Check three requirements for `ROAD_CLOSED`.
+
+- A complete, mandatory closure for all vehicles across a road, carriageway, ramp, bridge or tunnel. A closure classification alone or a lane restriction, even `all_lanes_closed`, cannot produce it.
+- An explicit start and an active or scheduled effect. A requested or rejected scheduled action does not qualify. If the end is missing, OpenConditions omits `endtime`. [Waze documents a default of 14 days after the start](https://developers.google.com/waze/data-feed/cifs-specification).
+- A line with positive length up to 20 km. The exporter rounds coordinates to six decimals before checking distances and distinct vertices. It rejects lines that collapse to one point or loop back to the start.
+
+All incidents need a street name or road reference of at least two Unicode code points and an ID of at least three. The exporter cleans text for XML 1.0, supplies a fallback description when needed and keeps incident IDs unique across the feed. A qualifying `cifs:parent_event` ID appears as `parent_event`. Times use UTC to whole seconds within years 0001 to 9999.
+
+### Geometry and direction
+
+`polyline` uses latitude and longitude pairs. A line with absent direction or explicit `both` exports as `BOTH_DIRECTIONS`. A direction relative to the geometry exports as `ONE_DIRECTION`, reversing the vertices for negative direction. Compass directions, bearings, Alert-C directions and explicit unknowns cannot establish travel order here.
+
+A point can represent an accident, hazard, traffic jam or police alert only with explicit evidence for both directions. The exporter never turns a point into a closure line.
+
+### Timing and lanes
+
+The exporter separates effects by location, direction and effective validity. It withholds situations with uncertain locations, incomplete restriction evidence, vehicle-specific rules, unknown or terminal overall status or suspended timing.
+
+A recurring `schedule` needs daily or weekly windows in the location's time zone, aligned to whole minutes within one day. The duration must agree with the end time if both are present. Exceptions, month or month-day filters, occurrence counts, narrower date bounds and windows across daylight-saving transitions prevent export.
+
+Only one-way incidents with a partial closure can carry `lanes`. The list must cover consecutive general traffic lanes from 1, with both open and closed lanes, consistent totals and compatible impact. Partial counts cannot establish a roadside. Conflicting lane reports in overlapping windows at the same place and direction can withhold the affected incidents, including when one report says all lanes are open.
 
 ## Inbound parsing and snapshot authority
 
-`parseCifsSnapshot` reads both CIFS XML (`<incidents>`) and CIFS JSON (`{ "incidents": [...] }`, supporting both flat incident objects and wrapped `{ "incident": { ... } }` entries) as well as legacy nested `location` objects. Contradictory values between flat location fields and a nested `location` object fail closed.
+When [adding a source](adding-feeds.md), use `format: "cifs"` for XML with an `<incidents>` root or JSON with an `incidents` array. JSON entries may be flat or wrapped in `incident`. Legacy nested `location` fields must agree with flat fields.
 
-Because Waze partner feeds do not uniformly guarantee complete-world snapshot semantics, `format: "cifs"` always parses through the accounted snapshot path (`reconcileRoadSnapshots`) with `situationsComplete: false` by default and a bounded retrieval TTL (`freshness.expiresAt`). The format declares `reparseUnchanged: true` so conditional `304 Not Modified` responses replay the held payload and advance `freshness.expiresAt` on healthy feeds, while failed or malformed polls leave existing records untouched. Malformed records, wrong roots, explicit failure envelopes (`error`, `errors`, `success: false`, `ok: false`, HTTP error status), and conflicting duplicate IDs fail the poll rather than withdrawing valid predecessors. A catalogue source may declare `snapshot: { completeness: "complete" }` only after qualifying its withdrawal contract.
+By default, absence from a later poll does not withdraw a record. Records have a bounded expiry. A successful HTTP 304 reuses the saved payload and renews freshness. Invalid roots, error responses, conflicting duplicate IDs and invalid type and subtype combinations fail the poll without withdrawing earlier records. Declare a [complete snapshot](adding-feeds.md#updates-and-withdrawals) only after verifying how the provider withdraws incidents.
 
-Inbound semantic rules:
+- A closure keeps its cause, such as construction, and adds a closure effect. Construction alone is a works alert. A missing closure start, invalid time bounds or an ambiguous schedule leaves timing unknown. An invalid closure geometry leaves partial evidence outside [routing](routing.md).
+- On an **incoming** line, omitted direction means travel in coordinate order, as does `ONE_DIRECTION`. A one-way point has no travel axis and remains unplaced. The parser normalizes zero-based lane ordering, counts only `LANE` entries and flags contradictions with `lane_impact`. Partial evidence cannot close all lanes.
+- The reported source becomes `provenance.informationSource`. Attribution still comes from the catalogue. External IDs preserve the incident and its parent event.
 
-- `ROAD_CLOSED` and `ROAD_CLOSED_*` retain their cause classification (`roadworks.works.construction`, `public_event.event`, `road_hazard.hazard`, or `closure.closure.full`) and explicitly set `roadState: "closed"`, producing a `closure` effect. Closures without an explicit usable `starttime` set `validity.status: "unknown"`, and single-point, circular, zero-length, or >20 km `ROAD_CLOSED` geometries attach a non-temporal `invalid_value` issue so they remain `normalization: "partial"` and never enter routing.
-- Bare `CONSTRUCTION` and `HAZARD_ON_ROAD_CONSTRUCTION` remain works alerts unless backed by valid lane evidence.
-- On a `LineString`, `ONE_DIRECTION` and omitted `direction` map to `{ value: "positive", basis: "geometry" }`. On a `Point`, `ONE_DIRECTION` maps to `{ value: "positive", basis: "unknown", text: "ONE_DIRECTION" }` so graph binding treats it as `unplaced` instead of widening to both directions. Duplicate or non-scalar direction/location/timing fields fail closed rather than collapsing to absent.
-- Partial lane data (`<lanes>` and `<lane_impact>`) is validated as single-direction linear evidence only. Zero-based `order` (`0..99`) is normalized to 1-based lane indices, non-traffic lane types (anything other than `LANE`) are excluded from traffic lane counts, count and roadside conflicts between `<lanes>` and `<lane_impact>` are flagged as partial evidence, and partial lane data never synthesizes `all_lanes_closed`.
-- `<source>` / JSON `reference` maps to `provenance.informationSource` while `provenance.attribution` stays catalogue-owned. `<parent_event id="..."/>` is preserved in `externalIds` under `cifs:parent_event` alongside `cifs:incident`.
-- Inverted `starttime > endtime`, unparseable or malformed bounds, malformed or equal-endpoint schedule windows, schedules without a resolvable timezone, and recurring windows that cross a DST transition set `validity.status: "unknown"` with a matching temporal issue so the record never defaults to 24/7 active or drifts by an hour across DST.
+### Schema and crosswalk
 
-## Outbound export (`GET /cifs.xml` and `GET /cifs.json`)
+The [CIFS mapping](https://github.com/OpenConditions/openconditions/blob/main/packages/model-roads/src/crosswalk/cifs.ts) accepts `HAZARD_ON_ROAD_EMERGENCY_VEHICLE` and `POLICE_WITH_MOBILE_CAMERA` on input only. `CHIT_CHAT` produces no road condition. The exporter writes construction as `HAZARD` with `HAZARD_ON_ROAD_CONSTRUCTION`.
 
-`GET /cifs.xml` and `GET /cifs.json` return one **complete public point-in-time CIFS v2 feed** from a single repeatable-read read-only database snapshot, sharing the exact same projection. Neither endpoint accepts `cursor`, `limit`, `simplify`, `from`, or `to` (400); use `at` (and optional `horizonDays`) for point-in-time reads. Both endpoints always use the public scope even when an operator bearer token is sent, and enforce a maximum of **20,000 candidate situations** and **32 MiB of UTF-8 serialized output** (answering 413 JSON with `Cache-Control: no-store` if either bound is exceeded). `X-Data-License` names the licences of the public selection.
-
-Outbound safety and geometry policy:
-
-- **Never fabricate geometry.** Coordinates are rounded to 6 decimal places first; distinctness, non-circularity (rejecting closed rings where first and last vertices coincide for 3+ vertices), and Haversine length are validated on the serialized coordinates.
-- **`ROAD_CLOSED` requires strong evidence:** a complete, active or confirmed-scheduled (`actionStatus` not `rejected` or `requested`), mandatory, road-wide (no `laneScope`) `closure` effect with scope in `road`, `carriageway`, `ramp`, `bridge`, or `tunnel`, an explicit `validity.start` timestamp (never defaulted from mutable poll or update timestamps), and a non-circular `LineString` of length > 0 m and ≤ 20,000 m. `lane_restriction` effects (including `all_lanes_closed`) and bare `closure` classifications never synthesize `ROAD_CLOSED`.
-- **Single-point incidents:** single-point closures are always withheld. Non-closure single-point alerts (`ACCIDENT`, `HAZARD`, `JAM`, `POLICE`) are exported with `<direction>BOTH_DIRECTIONS</direction>` only when the canonical situation carries explicit bilateral evidence (`direction.value === "both"`). Single-point alerts with absent or non-bilateral direction are withheld rather than widened.
-- **Line direction:** absent direction or `direction.value === "both"` writes `BOTH_DIRECTIONS`. `basis: "geometry"` writes `ONE_DIRECTION` (reversing coordinates when `value === "negative"`). Compass, bearing, Alert-C, and unknown directions are withheld with `unrepresentable_direction`.
-- **Timing and schedules:** `unknown`, `ended`, `cancelled`, and `suspended` root lifecycles are withheld. Recurring `periods` are exported as `<schedule>` (strictly in `cifsv2.xsd` sequence order: `everyday` or `monday`..`sunday`) only when `scheduleTimezone` matches the geometry timezone, no `exceptions` / `exceptDate` / `byMonth` / `byMonthDay` / `repeatCount` or narrower date sub-bounds are present, windows are same-day minute-aligned with authoritative `duration` matching any `endTime`, and the window does not cross a DST transition. Note that Waze defaults omitted `endtime` on closures to 14 days from `starttime`.
-- **Lanes and splitting:** `<lanes>` is attached only on `ONE_DIRECTION` non-closure incidents with a complete contiguous `1..N` traffic lane list whose statuses are `open` or `closed` and whose counts reconcile with declared `lanesTotal`, `lanesClosed`, `lanesRestricted`, `lanesOperational`, and `vehicleImpact`. Partial counts never fabricate `<roadside>` for `<lane_impact>`. Effects with their own geometry, effective validity (including `periods`), or direction split into separate incidents; overlapping effective windows (intersecting recurring schedules) at the same location and direction with conflicting lane restrictions (including `all_lanes_open`) are withheld with `conflicting_effects`.
-- **Timestamps, sanitization, and identity:** `xs:dateTime` values are formatted as second-resolution UTC clamped to `0001-01-01T00:00:00Z` through `9999-12-31T23:59:59Z`. Text fields pass through XML 1.0 character sanitization before enforcing `cifsv2.xsd` minimum Unicode code-point lengths (`@id` ≥ 3, `<street>` ≥ 2, `<description>` ≥ 1). Preserved `cifs:parent_event` external IDs (≥ 3 code points) are emitted as `<parent_event id="..."/>` / `parent_event`. Feed-wide incident ID uniqueness is enforced across root and split records after sanitization.
+The [XML validation tests](https://github.com/OpenConditions/openconditions/blob/main/packages/publishers/src/__tests__/situation-cifs-schema.test.ts) use the [checksum-pinned official schema](https://github.com/OpenConditions/openconditions/blob/main/packages/conformance/src/standards/cifs-v2.ts). Test the exported incidents with the receiving application before relying on its interpretation.

@@ -37,9 +37,27 @@ const record = (fuzziness: string, effectLocation?: Record<string, unknown>) => 
   ],
 });
 
-describe("coarse locations are display-only", () => {
+describe("TraFF location precision", () => {
+  it("writes a table point without inventing a second endpoint", () => {
+    const xml = situationsToTraff(registry, [record("low_res")], at);
+    expect(xml).toContain('fuzziness="LOW_RES"');
+    expect(xml).toContain("<at>+50.8 +5.7</at>");
+    expect(xml).not.toContain("<from");
+  });
+  it("does not attribute an independent geometry to its parent's table", () => {
+    const own = { geometry: { type: "Point", coordinates: [5.8, 50.9] }, geometryOrigin: "source" };
+    const xml = situationsToTraff(registry, [record("low_res", own)], at);
+    expect(xml).not.toContain("<at>+50.9 +5.8</at>");
+    const exact = situationsToTraff(
+      registry,
+      [record("low_res", { ...own, fuzziness: "exact" })],
+      at,
+    );
+    expect(exact).toContain("<at>+50.9 +5.8</at>");
+    expect(exact).not.toContain('fuzziness="LOW_RES"');
+  });
   it.each([
-    record("low_res"),
+    { ...record("low_res"), location: { ...record("low_res").location, geometryOrigin: "source" } },
     record("extent_unknown"),
     record("exact", { fuzziness: "low_res" }),
     record("exact", {

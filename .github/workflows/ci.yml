@@ -103,6 +103,15 @@ jobs:
       - name: Credential guide up to date
         run: pnpm check-credentials
 
+      - name: Compose file up to date
+        run: pnpm check:compose
+
+      - name: Build the documentation and check internal links
+        run: |
+          pnpm -C docs install --frozen-lockfile
+          pnpm -C docs typecheck
+          pnpm -C docs build
+
       - name: Migrations match the schema code
         run: pnpm check:migrations
 
@@ -237,8 +246,8 @@ jobs:
     needs: source
     if: github.event_name != 'schedule'
     # Independent implementations read what OpenConditions writes: the pinned
-    # libtraff reader (Java), and python-tuf both ways against the registry's
-    # TUF repository tool and client. Both are hash-pinned and disposable.
+    # libtraff (Java) and CoMaps (C++) readers, plus python-tuf both ways
+    # against the registry's TUF repository tool and client.
     name: interop (libtraff, python-tuf)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -285,8 +294,12 @@ jobs:
           --filter=@openconditions/publishers...
           --filter=@openconditions/model-registry...
           --filter=@openconditions/federation...
+          --filter=@openconditions/roads...
 
-      - name: TraFF feeds through libtraff
+      - name: Install CoMaps reader build dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libboost-regex-dev
+
+      - name: TraFF feeds through libtraff and CoMaps
         run: bash scripts/traff-interop/check.sh
 
       - name: Registry TUF repositories through python-tuf
@@ -369,6 +382,17 @@ jobs:
           python scripts/qualify-container-images.py qualify
           --image "$IMAGE" --source "$GITHUB_SHA"
           --output "$RUNNER_TEMP/qualified-image"
+      # Starts the Compose file on the image just qualified, never a second build.
+      - name: Start the standalone Compose deployment on this image
+        if: matrix.image == 'ingest'
+        # Shell settings normally win over .env. The fixture must ignore all three.
+        env:
+          COMPOSE_PROFILES: heavy
+          OPENCONDITIONS_INGEST_FEEDS: ambient-feed
+          OPENCONDITIONS_ADMIN_DATABASE_URL: postgres://ambient@invalid.example/ambient
+        run: >-
+          python scripts/smoke-compose.py
+          --archive "$RUNNER_TEMP/qualified-image/image.oci.tar"
       - name: Retain qualification or failure evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

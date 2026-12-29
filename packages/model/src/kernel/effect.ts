@@ -129,6 +129,7 @@ const VEHICLE_IMPACTS = [
   "some_lanes_closed",
   "all_lanes_open",
   "alternating_one_way",
+  "narrowed",
   "some_lanes_closed_merge_left",
   "some_lanes_closed_merge_right",
   "all_lanes_open_shift_left",
@@ -136,6 +137,7 @@ const VEHICLE_IMPACTS = [
   "some_lanes_closed_split",
   "flagging",
   "temporary_traffic_signal",
+  "intermittent_stops",
   "unknown",
 ] as const;
 const ACCESS_RULES = [
@@ -190,7 +192,7 @@ export const KERNEL_EFFECTS = [
   }),
   defineEffect({
     code: "lane_restriction",
-    version: "1.1",
+    version: "1.2",
     description:
       "Lane-level impact (WZDx VehicleImpact, snake_cased). Lanes restricted are restricted fully or partially (DATEX numberOfLanesRestricted), so they are not all closed; lanes operational remain fully usable.",
     shape: () => ({
@@ -234,15 +236,30 @@ export const KERNEL_EFFECTS = [
   }),
   defineEffect({
     code: "speed_limit",
-    version: "1.0",
-    description: "A (temporary) speed limit in km/h.",
+    version: "1.1",
+    description:
+      "A speed limit in km/h. A partial length in metres covers an unspecified stretch within the location and cannot be used as a routing cap.",
     shape: () => ({
       limit: Quantity,
+      partialLength: z
+        .strictObject({ value: z.number().positive(), unit: z.literal("m") })
+        .optional(),
       advisory: z.boolean().optional(),
       /** Derived from a VMS display. */
       displayed: z.boolean().optional(),
     }),
-    refine: (e, ctx) => unitIs(e["limit"] as { unit: string }, "km/h", "limit", ctx),
+    refine: (e, ctx) => {
+      unitIs(e["limit"] as { unit: string }, "km/h", "limit", ctx);
+      // Older peers can drop the new field. They must still see evidence
+      // that cannot constrain routing over the entire location.
+      if (e["partialLength"] !== undefined && e["normalization"] !== "partial") {
+        ctx.addIssue({
+          code: "custom",
+          path: ["normalization"],
+          message: "a speed limit with no known offset must remain partial",
+        });
+      }
+    },
   }),
   defineEffect({
     code: "delay",
