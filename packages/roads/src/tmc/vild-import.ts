@@ -1,17 +1,56 @@
-/** Maintainer-only import of the pinned official VILD point distribution.
+/** Maintainer-only import of the pinned official VILD point distributions.
  * No TraFFxml code or synthetic ISO/TABCD conversion is used. */
 import { createHash } from "node:crypto";
 
-export const VILD_SOURCE = {
-  url: "https://opendata.ndw.nu/VILD6.13.A.zip",
-  sha256: "d95f14076fb7eb91822944236ba2e68d96a2f59cb533d891580bce6d140a7f95",
-  activeSince: "2025-10-22",
-  licenseEvidence: "https://data.overheid.nl/dataset/ada74229-474e-4469-adc8-1ad87ef38c36",
-};
+export interface VildRelease {
+  edition: string;
+  reference: { country: string; table: string; version: string };
+  /** Points in the reviewed distribution; the generator refuses any other count. */
+  pointCount: number;
+  source: { url: string; sha256: string; activeSince: string; licenseEvidence: string };
+}
 
-export function verifyVildArchive(bytes: Buffer): void {
-  if (createHash("sha256").update(bytes).digest("hex") !== VILD_SOURCE.sha256) {
-    throw new Error("VILD archive SHA-256 differs from the reviewed distribution");
+/** Every reviewed release. Editions stay side by side: NDW publishes references
+ * to an older table after a newer one activates. */
+export const VILD_RELEASES: readonly VildRelease[] = [
+  {
+    edition: "6.13.A",
+    reference: { country: "8", table: "6.13", version: "A" },
+    pointCount: 9844,
+    source: {
+      url: "https://opendata.ndw.nu/VILD6.13.A.zip",
+      sha256: "d95f14076fb7eb91822944236ba2e68d96a2f59cb533d891580bce6d140a7f95",
+      activeSince: "2025-10-22",
+      licenseEvidence: "https://data.overheid.nl/dataset/ada74229-474e-4469-adc8-1ad87ef38c36",
+    },
+  },
+  {
+    edition: "6.14.A",
+    reference: { country: "8", table: "6.14", version: "A" },
+    pointCount: 9862,
+    source: {
+      url: "https://opendata.ndw.nu/VILD6.14.A.zip",
+      sha256: "41e0bb9c71dc85f3e855df8976ade33a0d9619578990762240af242f78fb7f43",
+      activeSince: "2026-11-04",
+      licenseEvidence: "https://docs.ndw.nu/algemeen/data-gebruiksvoorwaarden/",
+    },
+  },
+];
+
+export function vildRelease(edition: string | undefined): VildRelease {
+  const release = VILD_RELEASES.find((r) => r.edition === edition);
+  if (!release)
+    throw new Error(
+      `VILD edition must be one of ${VILD_RELEASES.map((r) => r.edition).join(", ")}`,
+    );
+  return release;
+}
+
+export function verifyVildArchive(bytes: Buffer, release: VildRelease): void {
+  if (createHash("sha256").update(bytes).digest("hex") !== release.source.sha256) {
+    throw new Error(
+      `VILD archive SHA-256 differs from the reviewed ${release.edition} distribution`,
+    );
   }
 }
 
@@ -114,7 +153,7 @@ export interface VildFiles {
 }
 
 /** Reject incomplete/ambiguous joins instead of publishing a partial snapshot. */
-export function buildVildSnapshot(files: VildFiles) {
+export function buildVildSnapshot(files: VildFiles, release: VildRelease) {
   if (
     !files.projection.includes("GEOGCS[") ||
     !/"EPSG"\s*,\s*"4326"/.test(files.projection) ||
@@ -123,8 +162,8 @@ export function buildVildSnapshot(files: VildFiles) {
     throw new Error("expected the WGS84 geographic point distribution");
   const main = dbf(files.mainDbf).filter((r): r is Row => r !== null);
   const versions = main.filter((r) => r["LOC_NR"] === "0" && r["LOC_TYPE"] === "V1.0");
-  if (versions.length !== 1 || versions[0]?.["FIRST_NAME"] !== "6.13.A")
-    throw new Error("VILD edition differs from reviewed 6.13.A");
+  if (versions.length !== 1 || versions[0]?.["FIRST_NAME"] !== release.edition)
+    throw new Error(`VILD edition differs from reviewed ${release.edition}`);
   const codes = new Set<string>();
   for (const row of main) {
     const code = row["LOC_NR"];
@@ -155,11 +194,11 @@ export function buildVildSnapshot(files: VildFiles) {
   if (byCode.size > 0 || points.length === 0) throw new Error("unmatched/empty VILD point join");
   points.sort((a, b) => a[0] - b[0]);
   return {
-    edition: "6.13.A",
-    reference: { country: "8", table: "6.13", version: "A" },
-    attribution: "Rijkswaterstaat / Nationaal Dataportaal Wegverkeer — VILD 6.13.A",
+    edition: release.edition,
+    reference: release.reference,
+    attribution: `Rijkswaterstaat / Nationaal Dataportaal Wegverkeer — VILD ${release.edition}`,
     license: "CC0-1.0",
-    source: VILD_SOURCE,
+    source: release.source,
     points,
   };
 }
