@@ -1,5 +1,6 @@
 import { drainSkipped, type ParseOutput } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
+import { readDelimited } from "../formats/delimited.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
 import { chargingParser } from "./helpers/charging-parser.js";
 import { components, evsesOf, siteFor } from "./helpers/components.js";
@@ -11,6 +12,9 @@ const FEED_ID = "fr-irve-charging";
 beforeEach(() => {
   drainSkipped(FEED_ID);
 });
+
+const STATUS_HEADER =
+  "id_pdc_itinerance,etat_pdc,occupation_pdc,horodatage,etat_prise_type_2,etat_prise_type_combo_ccs,etat_prise_type_chademo,etat_prise_type_ef";
 
 const parse = chargingParser("irve", FEED_ID, FETCHED);
 
@@ -299,6 +303,192 @@ describe("irve", () => {
       const out = parse({ main: [Buffer.from([header, row].join("\n"))] });
       expect(placed(out)).toEqual([["FRBFCPVDIUF", [55.45, -20.88], ["FRBFCEVDIUF1"]]]);
     }
+  });
+
+  /** A static file of the first Semur row, once per entry, with its columns changed. */
+  const semurRows = (...changes: Record<string, string>[]) => {
+    const body = fixture("irve-static.csv");
+    const header = body.toString("utf8").split("\n", 1)[0]!.split(",");
+    const rows: Record<string, string>[] = [];
+    readDelimited(body, { delimiter: ",", columns: header }, (row) => rows.push(row));
+    const cell = (value: string) => `"${value.replaceAll('"', '""')}"`;
+    const lines = changes.map((change) => {
+      const row: Record<string, string> = { ...rows[0], ...change };
+      return header.map((column) => cell(row[column] ?? "")).join(",");
+    });
+    return [header.join(","), ...lines];
+  };
+  const at = (position: string) => {
+    const [lon = "", lat = ""] = position.split(", ");
+    return {
+      coordonneesXY: `[${position}]`,
+      consolidated_longitude: lon,
+      consolidated_latitude: lat,
+    };
+  };
+  /** The parse of the rows, the same whatever their order. */
+  const inAnyOrder = (changes: Record<string, string>[], status = "") => {
+    const [header, ...rows] = semurRows(...changes);
+    const [first, ...others] = [rows, rows.toReversed(), [...rows.slice(1), rows[0]]].map(
+      (order) => {
+        drainSkipped(FEED_ID);
+        const out = parse({
+          main: [Buffer.from([header, ...order].join("\n"))],
+          status: [Buffer.from(status)],
+        });
+        return { out, skipped: drainSkipped(FEED_ID) };
+      },
+    );
+    for (const other of others) expect(other).toEqual(first);
+    return first!;
+  };
+
+  test("IRVE: a row that does not stand for its point describes no site", () => {
+    const details = (name: string) => ({
+      nom_station: name,
+      nom_operateur: `Operator of ${name}`,
+      tarification: `Tariff of ${name}`,
+      paiement_cb: String(name === "B"),
+    });
+    const described = (out: ParseOutput) =>
+      out.features.map((f) => [
+        (f["name"] as { text: string }[])[0]?.text,
+        (f["operator"] as { name: { text: string }[] }).name[0]?.text,
+        (f["details"] as { tariffText: { text: string }[] }).tariffText[0]?.text,
+        ((f["access"] as { payment?: string[] }).payment ?? []).includes("credit_card"),
+      ]);
+    const of = (name: string) => [name, `Operator of ${name}`, `Tariff of ${name}`, name === "B"];
+    // Station B's claim of the first point lost, and with it what that row says.
+    const claimed = inAnyOrder([
+      { id_station_itinerance: "FRA", id_pdc_itinerance: "FRAAAE1", ...details("A") },
+      { id_station_itinerance: "FRB", id_pdc_itinerance: "FRAAAE1", ...details("A2") },
+      { id_station_itinerance: "FRB", id_pdc_itinerance: "FRAAAE2", ...details("B") },
+    ]);
+    expect(described(claimed.out)).toEqual([of("A"), of("B")]);
+    // An older row of the leading point, at the position of the other one.
+    const older = inAnyOrder([
+      { id_pdc_itinerance: "FRAAAE1", date_maj: "2020-01-01", ...details("Old") },
+      { id_pdc_itinerance: "FRAAAE1", ...at("4.336, 47.49023"), ...details("New") },
+      { id_pdc_itinerance: "FRAAAE2", ...details("B") },
+    ]);
+    expect(described(older.out)).toEqual([of("New")]);
+  });
+
+  test("IRVE: one row alone says what a point and its site are", () => {
+    // Two rows of one date and point: the site takes the name and the power of the same one.
+    const { out } = inAnyOrder([
+      { nom_station: "A", puissance_nominale: "7.4" },
+      { nom_station: "B", puissance_nominale: "22" },
+    ]);
+    const [only] = out.features;
+    const power = components(only).find((c) => c.key === "FRBFCEVDIUF1/2")?.details["maxPowerKw"];
+    expect([
+      ["A", 7.4],
+      ["B", 22],
+    ]).toContainEqual([
+      (only as { name?: { text: string }[] } | undefined)?.name?.[0]?.text,
+      power,
+    ]);
+  });
+
+  test("IRVE: a point outside roaming never takes the key of a roaming one", () => {
+    const status = `${STATUS_HEADER}\nFRAAAE1,en_service,libre,2026-10-05T10:00:00Z,,fonctionnel,,`;
+    const { out, skipped } = inAnyOrder(
+      [
+        {
+          id_pdc_itinerance: "FRAAAE1",
+          id_pdc_local: "",
+          prise_type_ef: "false",
+          prise_type_2: "false",
+          prise_type_combo_ccs: "true",
+        },
+        {
+          id_pdc_itinerance: "",
+          id_pdc_local: "FRAAAE1",
+          prise_type_ef: "false",
+          prise_type_2: "true",
+          ...at("4.336, 47.49023"),
+        },
+      ],
+      status,
+    );
+    expect(skipped).toEqual({});
+    const [only] = out.features;
+    expect(only).toMatchObject({ location: { geometry: { coordinates: [4.33545, 47.49023] } } });
+    expect(components(only).map((c) => c.key)).toEqual([
+      "FRAAAE1",
+      "FRAAAE1/combo_ccs",
+      "FRAAAE1:2",
+      "FRAAAE1:2/2",
+    ]);
+    expect(evsesOf(only).map((e) => e.externalIds?.length ?? 0)).toEqual([1, 0]);
+    expect(readings(out).map((r) => r.key)).toEqual(["FRAAAE1", "FRAAAE1/combo_ccs"]);
+    // Two ids the model writes alike are two points, each with its own status.
+    const alike = inAnyOrder(
+      [{ id_pdc_itinerance: "A/1" }, { id_pdc_itinerance: "A_1" }],
+      `${STATUS_HEADER}\nA/1,en_service,libre,2026-10-05T10:00:00Z,,,,\nA_1,en_service,occupe,2026-10-05T10:00:00Z,,,,`,
+    ).out;
+    expect(evsesOf(alike.features[0]).map((e) => e.key)).toEqual(["A_1", "A_1:2"]);
+    expect(readings(alike).map((r) => [r.key, r.value])).toEqual(
+      expect.arrayContaining([
+        ["A_1", expect.any(String)],
+        ["A_1:2", expect.any(String)],
+      ]),
+    );
+  });
+
+  test("IRVE: no two points of one place are over a kilometre apart", () => {
+    // 0.9 km either side of the first point.
+    const { out } = inAnyOrder([
+      { id_pdc_itinerance: "FRAAAE1", ...at("4.33545, 47.49023") },
+      { id_pdc_itinerance: "FRAAAE2", ...at("4.33545, 47.49823") },
+      { id_pdc_itinerance: "FRAAAE3", ...at("4.33545, 47.48223") },
+    ]);
+    expect(placed(out).map(([id, , points]) => [id, points])).toEqual([
+      ["FRBFCPVDIUF", ["FRAAAE1", "FRAAAE2"]],
+      ["FRBFCPVDIUF:FRAAAE3", ["FRAAAE3"]],
+    ]);
+  });
+
+  test("IRVE: the id of a further place is never another station's", () => {
+    const far = at("4.36, 47.49023");
+    const other = at("4.4, 47.49023");
+    const { out } = inAnyOrder([
+      { id_station_itinerance: "FRA", id_pdc_itinerance: "FRAAAE1" },
+      { id_station_itinerance: "FRA", id_pdc_itinerance: "FRAAAE2", ...far },
+      { id_station_itinerance: "FRA:FRAAAE2", id_pdc_itinerance: "FRAAAE3", ...other },
+    ]);
+    expect(new Set(placed(out).map(([id, , points]) => `${id} ${points}`))).toEqual(
+      new Set(["FRA FRAAAE1", "FRA:FRAAAE2:2 FRAAAE2", "FRA:FRAAAE2 FRAAAE3"]),
+    );
+  });
+
+  test("IRVE: a long run of digits costs no more than its length", () => {
+    const started = performance.now();
+    const { out } = inAnyOrder([{ ...at("4.33545, 47.49023"), coordonneesXY: "9".repeat(64_000) }]);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(out.features).toHaveLength(1);
+  });
+
+  test("IRVE: an update date that is none loses to one that is", () => {
+    for (const date_maj of ["inconnue", "2026-02-30", "2099", ""]) {
+      const { out } = inAnyOrder([
+        { nom_station: "Dated", date_maj: "2025-09-26" },
+        { nom_station: "Undated", date_maj },
+      ]);
+      expect(out.features[0]?.["name"]).toEqual([{ lang: "fr", text: "Dated" }]);
+    }
+  });
+
+  test("IRVE: a placeholder is no local id", () => {
+    const { out, skipped } = inAnyOrder([
+      { id_pdc_itinerance: "FRAAAE1", id_pdc_local: "N/A" },
+      { id_pdc_itinerance: "Non concerné", id_pdc_local: "N/A" },
+    ]);
+    expect(skipped).toEqual({ malformed: 1 });
+    expect(evsesOf(out.features[0]).map((e) => [e.key, e.details["uid"]])).toEqual([
+      ["FRAAAE1", undefined],
+    ]);
   });
 
   test("IRVE: a status the source last changed over thirty days ago is no live reading", () => {

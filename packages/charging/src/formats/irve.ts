@@ -11,12 +11,13 @@ import { type AUDIENCES, haversineMetres, type PAYMENT_METHODS } from "@opencond
 import { colocateSites } from "../colocate.js";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import { osmOpeningHours, type WeeklyPeriod } from "../hours.js";
-import { compareIds, own, type Upstream } from "../records.js";
+import { compareIds, own, reserveKey, type Upstream } from "../records.js";
 import {
   type ConnectorInput,
   type EvseInput,
   type EvseStatus,
   emi3Of,
+  evseKey,
   instantIn,
   type ParkingType,
   parsePowerKw,
@@ -32,7 +33,8 @@ import { placeAt, placeFromText, text, unplacedReason } from "./raw.js";
 
 const ZONE = "Europe/Paris";
 
-const STATIC_COLUMNS = [
+/** The columns that describe a site, which the points of one station mostly share. */
+const STATION_COLUMNS = [
   "nom_amenageur",
   "siren_amenageur",
   "contact_amenageur",
@@ -40,11 +42,26 @@ const STATIC_COLUMNS = [
   "contact_operateur",
   "telephone_operateur",
   "nom_enseigne",
-  "id_station_itinerance",
   "nom_station",
   "implantation_station",
   "adresse_station",
   "code_insee_commune",
+  "gratuit",
+  "paiement_acte",
+  "paiement_cb",
+  "paiement_autre",
+  "tarification",
+  "condition_acces",
+  "horaires",
+  "observations",
+  // Of data.gouv.fr's retired base only: the national access point's has neither.
+  "consolidated_code_postal",
+  "consolidated_commune",
+];
+
+const STATIC_COLUMNS = [
+  ...STATION_COLUMNS,
+  "id_station_itinerance",
   "coordonneesXY",
   "id_pdc_itinerance",
   "id_pdc_local",
@@ -54,25 +71,14 @@ const STATIC_COLUMNS = [
   "prise_type_combo_ccs",
   "prise_type_chademo",
   "prise_type_autre",
-  "gratuit",
-  "paiement_acte",
-  "paiement_cb",
-  "paiement_autre",
-  "tarification",
-  "condition_acces",
   "reservation",
-  "horaires",
   "accessibilite_pmr",
   "station_deux_roues",
-  "observations",
   "cable_t2_attache",
   "date_maj",
   "consolidated_longitude",
   "consolidated_latitude",
-  // Of data.gouv.fr's retired base only: the national access point's has neither.
-  "consolidated_code_postal",
-  "consolidated_commune",
-] as const;
+];
 
 /** The plugs the dynamic schema gives a state of, each by its `etat_prise_type_*` column. */
 const PLUG_STATES = ["2", "combo_ccs", "chademo", "ef"] as const;
@@ -101,14 +107,15 @@ function booleanOf(feedId: string, raw: string | undefined): boolean | undefined
   return undefined;
 }
 
-/** A placeholder the publishers write where a station has no itinerance id. */
+/** A placeholder the publishers write where a station or a point has no id. */
 const NO_ID = new Set(["", "non concerné", "non concerne", "n/a"]);
 const usable = (value: string | undefined): string | undefined => {
   const t = text(value);
   return t === undefined || NO_ID.has(t.toLowerCase()) ? undefined : t;
 };
 
-const WRITTEN_POINT = /(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/;
+/** Read from the start of a number only, so that a long run of digits is tried once. */
+const WRITTEN_POINT = /(?<![\d.])(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/;
 
 /** The INSEE codes of mainland France and Corsica, whose land lies within `MAINLAND`. */
 const MAINLAND_INSEE = /^(?:0[1-9]|[1-8]\d|9[0-5]|2[AB])/;
@@ -207,6 +214,12 @@ function hoursOf(raw: string | undefined): string | undefined {
   }
   if (range || !close()) return undefined;
   return osmOpeningHours(periods);
+}
+
+/** Whether `day` (`YYYY-MM-DD`) is a day of the calendar: `Date` reads 30 February as 2 March. */
+function isCalendarDay(day: string): boolean {
+  const at = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(day) : Number.NaN;
+  return !Number.isNaN(at) && new Date(at).toISOString().startsWith(day);
 }
 
 const AUDIENCE: Readonly<Record<string, (typeof AUDIENCES)[number]>> = {
@@ -479,17 +492,12 @@ interface PointRow {
   /** Its itinerance id, undefined for a point outside roaming. */
   pdc: string | undefined;
   stationId: string;
-  /** `date_maj`, an ISO date. */
+  /** `date_maj`, an ISO date; empty, the oldest, for a text that is none. */
   updated: string;
   point: [number, number] | undefined;
   evse: EvseInput;
-}
-
-/** The row a place takes its name, address, operator and the like from. */
-interface LeadRow {
-  key: string;
-  updated: string;
-  row: DelimitedRow;
+  /** Its `STATION_COLUMNS` as JSON, one string for all the rows that write them alike. */
+  station: string;
 }
 
 const textOrder = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -501,50 +509,63 @@ const textOrder = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const pointRowOrder = (a: PointRow, b: PointRow) =>
   compareIds(a.stationId, b.stationId) ||
   textOrder(b.updated, a.updated) ||
-  textOrder(JSON.stringify([a.point, a.evse]), JSON.stringify([b.point, b.evse]));
+  textOrder(
+    JSON.stringify([a.point, a.evse, a.station]),
+    JSON.stringify([b.point, b.evse, b.station]),
+  );
 
-/** The lowest charge point id leads, then the last updated row, then by content. */
-const leadRowOrder = (a: LeadRow, b: LeadRow) =>
-  compareIds(a.key, b.key) ||
-  textOrder(b.updated, a.updated) ||
-  textOrder(JSON.stringify(a.row), JSON.stringify(b.row));
+/**
+ * Gives each of a station's points a component key of its own, and sorts them
+ * by it. A point outside roaming may have another's roaming id as its local
+ * one: the roaming point keeps the key and the other's is numbered.
+ */
+function keyPoints(points: PointRow[]): void {
+  const outside = (p: PointRow) => (p.pdc === undefined ? 1 : 0);
+  points.sort((a, b) => outside(a) - outside(b) || compareIds(a.evse.key, b.evse.key));
+  const listed = new Set(points.map((p) => evseKey(p.evse.key)));
+  const given = new Set<string>();
+  for (const { evse } of points) {
+    const key = evseKey(evse.key);
+    evse.key = given.has(key) ? reserveKey(listed, key) : key;
+    given.add(key);
+  }
+  points.sort((a, b) => compareIds(a.evse.key, b.evse.key));
+}
 
 /** One place to charge: a station, or the part of one that lies apart from its rest. */
 interface Place {
-  stationId: string;
-  point: [number, number];
+  /** The placed point of the lowest id, whose row gives the place its position and description. */
+  lead: PointRow & { point: [number, number] };
   /** In id order. */
   points: PointRow[];
 }
 
 /**
- * The places of one station's charge points. Some publishers give one station
- * id to every car park of a commune, or the id of another station by mistake:
- * in id order, a point joins the first place within `SAME_STATION_METRES` of
- * the place's own first point, or opens one. The first place keeps the
- * station's id, a further one adds its first point's. A point without a usable
- * position stands with the others of its station where those are one place, and
- * is nowhere otherwise.
+ * The places of one station's charge points, given in id order. Some
+ * publishers give one station id to every car park of a commune, or the id of
+ * another station by mistake: a point joins the first place whose every point
+ * lies within `SAME_STATION_METRES` of it, or opens one. A point without a
+ * usable position stands with the others of its station where those are one
+ * place, and is nowhere otherwise.
  */
-function placesOf(stationId: string, points: PointRow[]): Place[] {
-  points.sort((a, b) => compareIds(a.evse.key, b.evse.key));
+function placesOf(points: PointRow[]): Place[] {
   const places: Place[] = [];
   for (const row of points) {
     const { point } = row;
     if (point === undefined) continue;
-    const near = places.find((p) => haversineMetres(p.point, point) <= SAME_STATION_METRES);
+    const near = places.find((place) =>
+      place.points.every(
+        (p) => p.point !== undefined && haversineMetres(p.point, point) <= SAME_STATION_METRES,
+      ),
+    );
     if (near !== undefined) near.points.push(row);
-    else {
-      const id = places.length === 0 ? stationId : `${stationId}:${row.evse.key}`;
-      places.push({ stationId: id, point, points: [row] });
-    }
+    else places.push({ lead: { ...row, point }, points: [row] });
   }
   const [only] = places;
-  if (only !== undefined && places.length === 1 && only.points.length < points.length) {
-    only.points = points;
-  }
+  if (only !== undefined && places.length === 1) only.points = points;
   return places;
 }
+
 /**
  * France's national IRVE base: the static consolidation, one row per charge
  * point (PDC), the dynamic one, a status per PDC, and QualiCharge's tariffs,
@@ -554,9 +575,12 @@ function placesOf(stationId: string, points: PointRow[]): Place[] {
  * than the rest of the catalogue and its other columns are never used. A
  * station the publisher gave no id ("Non concerné") is grouped by position,
  * a point outside roaming is keyed by its operator's own id within its
- * station, a station id written on places over a kilometre apart is a site per
- * place, and one operator's stations within 15 m are one site. The order of
- * the file's rows decides nothing.
+ * station, and one operator's stations within 15 m are one site. A station id
+ * written on places over a kilometre apart is a site per place: the one of the
+ * lowest point id keeps the station's id, a further one adds its own lowest
+ * point id. Which row stands for a point, and which point describes a site,
+ * follow from the rows' ids, dates and contents, not from their order in the
+ * file.
  *
  * A point claimed by several stations stands at the one of the lowest id, a
  * malformed record for each other, and has neither status nor tariff: both are
@@ -575,11 +599,11 @@ export function parseIrve(
   const tariffs = irveTariffs(feed.id, payloads["tariffs"] ?? [], ctx.fetchedAt);
   const offered = new Set<string>();
   /** The ids of a point's tariffs, each made an offer of its place once. */
-  const tariffIdsOf = (pdc: string, place: Place): string[] =>
+  const tariffIdsOf = (pdc: string, stationId: string, point: [number, number]): string[] =>
     (tariffs.get(pdc) ?? []).flatMap((tariff) => {
-      const offer = tariffDraft(feed, place.stationId, tariff, {
+      const offer = tariffDraft(feed, stationId, tariff, {
         fetchedAt: ctx.fetchedAt,
-        point: place.point,
+        point,
         upstream: TARIFF_UPSTREAM,
       });
       if (offer === undefined) return [];
@@ -593,16 +617,14 @@ export function parseIrve(
   const rows = new Map<string, PointRow>();
   /** The stations that claim an itinerance id, where more than one does. */
   const claims = new Map<string, Set<string>>();
-  /** The lead row at each position of a station: a place's is one of its positions'. */
-  const leads = new Map<string, LeadRow>();
-  const leadKey = (stationId: string, point: [number, number]) =>
-    JSON.stringify([stationId, point]);
+  /** Each text of the station columns once: the points of a station repeat it. */
+  const texts = new Map<string, string>();
   /** Why each row without a usable position has none. */
   const unplaced = new Map<PointRow, "no_geometry" | "malformed">();
   for (const body of payloads["main"] ?? []) {
     readDelimited(body, { delimiter: ",", columns: STATIC_COLUMNS }, (row) => {
       const pdc = usable(row["id_pdc_itinerance"]);
-      const local = text(row["id_pdc_local"]);
+      const local = usable(row["id_pdc_local"]);
       const key = pdc ?? local;
       if (key === undefined) {
         recordSkipped(feed.id, "malformed");
@@ -621,11 +643,15 @@ export function parseIrve(
       const access = enumerated(feed.id, ACCESSIBILITY, row["accessibilite_pmr"]);
       const restrictions = restrictionsOf(feed.id, row, access);
       const updated = row["date_maj"] ?? "";
+      const written = JSON.stringify(row, STATION_COLUMNS);
+      const station = texts.get(written) ?? written;
+      texts.set(station, station);
       const read: PointRow = {
         pdc,
         stationId,
-        updated,
+        updated: isCalendarDay(updated) ? updated : "",
         point,
+        station,
         evse: {
           key,
           ...(evseId === undefined ? {} : { evseId }),
@@ -639,12 +665,6 @@ export function parseIrve(
         },
       };
       if (typeof place === "string") unplaced.set(read, place);
-      else {
-        const at = leadKey(stationId, place);
-        const lead: LeadRow = { key, updated, row };
-        const held = leads.get(at);
-        if (held === undefined || leadRowOrder(lead, held) < 0) leads.set(at, lead);
-      }
       const id = pdc ?? JSON.stringify([stationId, local]);
       const held = rows.get(id);
       if (held !== undefined && held.stationId !== stationId) {
@@ -664,37 +684,37 @@ export function parseIrve(
     if (held === undefined) stations.set(row.stationId, [row]);
     else held.push(row);
   }
-  for (const [stationId, points] of stations) {
-    const places = placesOf(stationId, points);
+  const stationIds = new Set(stations.keys());
+  for (const [stationId, points] of [...stations].sort(([a], [b]) => textOrder(a, b))) {
+    keyPoints(points);
+    const places = placesOf(points);
     const placed = new Set(places.flatMap((p) => p.points));
     for (const row of points) {
       const reason = placed.has(row) ? undefined : unplaced.get(row);
       if (reason !== undefined) recordSkipped(feed.id, reason);
     }
-    for (const place of places) {
-      const lead = place.points
-        .flatMap(({ point }) => {
-          const held = point === undefined ? undefined : leads.get(leadKey(stationId, point));
-          return held === undefined ? [] : [held];
-        })
-        .reduce((a, b) => (leadRowOrder(b, a) < 0 ? b : a));
-      const station = stationOf(feed.id, lead.row, place.stationId, place.point);
-      for (const { pdc, evse } of place.points) {
+    for (const [i, { lead, points: members }] of places.entries()) {
+      const { point } = lead;
+      const id = i === 0 ? stationId : reserveKey(stationIds, `${stationId}:${lead.evse.key}`);
+      const station = stationOf(feed.id, JSON.parse(lead.station) as DelimitedRow, id, point);
+      for (const { pdc, evse } of members) {
         // The dynamic and tariff files name a point by its itinerance id alone.
         const joined = pdc === undefined || claims.has(pdc) ? undefined : pdc;
         const tariffIds =
-          joined === undefined || evse.connectors.length === 0 ? [] : tariffIdsOf(joined, place);
+          joined === undefined || evse.connectors.length === 0
+            ? []
+            : tariffIdsOf(joined, id, point);
         station.evses.push(
           tariffIds.length === 0
             ? evse
             : { ...evse, connectors: evse.connectors.map((plug) => ({ ...plug, tariffIds })) },
         );
         if (joined === undefined) continue;
-        const subject = { stationId: place.stationId, evseKey: joined, point: place.point };
+        const subject = { stationId: id, evseKey: evse.key, point };
         indexStatus(pdcs, joined, subject);
-        for (const { id } of evse.connectors) {
-          if ((PLUG_STATES as readonly string[]).includes(id)) {
-            indexStatus(pdcs, joined, { ...subject, connectorId: id });
+        for (const { id: connectorId } of evse.connectors) {
+          if ((PLUG_STATES as readonly string[]).includes(connectorId)) {
+            indexStatus(pdcs, joined, { ...subject, connectorId });
           }
         }
       }
