@@ -110,7 +110,12 @@ describe("charging formats without a schema", () => {
     async () => {
       await fuzzSites(
         read("lta-batch.json"),
-        { list: "value", runs: 100, sites: 2, firstId: "oc:feature:sg-lta-charging:123456123456" },
+        {
+          list: "value",
+          runs: 100,
+          sites: 2,
+          firstId: "oc:feature:sg-lta-charging:123456123456,EVCO A",
+        },
         (doc) => parseFeed("sg-lta-charging", { main: [json(doc)] }),
       );
       await fuzzSites(
@@ -119,7 +124,7 @@ describe("charging formats without a schema", () => {
           list: "evLocationsData",
           runs: 100,
           sites: 2,
-          firstId: "oc:feature:sg-lta-charging:123456123456",
+          firstId: "oc:feature:sg-lta-charging:123456123456,EVCO A",
         },
         (doc) => parseFeed("sg-lta-charging", { main: [json(doc)] }),
       );

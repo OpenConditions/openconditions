@@ -350,19 +350,53 @@
           "operator": "bfe",
           "product": "charging",
           "name": "BFE charging points for electric cars (ich-tanke-strom.ch)",
-          "format": "oicp",
+          "format": "ich-tanke-strom",
           "tier": "authoritative",
           "endpoints": {
             "main": {
-              "url": "https://data.geo.admin.ch/ch.bfe.ladestellen-elektromobilitaet/data/oicp/ch.bfe.ladestellen-elektromobilitaet.json",
-              "cadenceSec": 3600
+              "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/locations?limit=1000",
+              "pagination": {
+                "mode": "link"
+              },
+              "cadenceSec": 10800
             },
             "status": {
-              "url": "https://data.geo.admin.ch/ch.bfe.ladestellen-elektromobilitaet/status/oicp/ch.bfe.ladestellen-elektromobilitaet.json",
-              "cadenceSec": 300
+              "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/status?date_from=2020-01-01T00:00:00Z&limit=5000",
+              "pagination": {
+                "mode": "since",
+                "param": "date_from",
+                "timePath": "last_updated",
+                "pageSize": 5000,
+                "maxPages": 20
+              },
+              "cadenceSec": 3600
+            },
+            "changes": {
+              "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/status?date_from=2020-01-01T00:00:00Z&limit=5000",
+              "pagination": {
+                "mode": "since",
+                "param": "date_from",
+                "timePath": "last_updated",
+                "pageSize": 5000,
+                "maxPages": 20
+              },
+              "cadenceSec": 300,
+              "changesSince": {
+                "param": "date_from"
+              }
+            },
+            "tariffs": {
+              "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/tariffs?limit=1000",
+              "pagination": {
+                "mode": "link"
+              },
+              "cadenceSec": 10800
             }
           },
           "freshnessWindowSec": 3600,
+          "requestLimits": {
+            "perMinute": 400
+          },
           "license": "LicenseRef-opendata-swiss-terms-by-ask",
           "licenseUrl": "https://opendata.swiss/en/terms-of-use",
           "attribution": "Bundesamt für Energie BFE / ich-tanke-strom.ch",
@@ -374,18 +408,18 @@
               "image"
             ],
             "basis": "unresolved",
-            "reviewedAt": "2026-10-14",
+            "reviewedAt": "2026-12-29",
             "evidenceUrls": [
               "https://opendata.swiss/en/terms-of-use",
               "https://opendata.swiss/en/dataset/ladestationen-fuer-elektroautos",
-              "https://github.com/SFOE/ichtankestrom_Documentation"
+              "https://github.com/SFOE/ichtankestrom_Documentation/blob/main/How%20to%20access%20the%20data.md"
             ],
             "reason": "Exact source rights/placement remain unresolved; generic licence label is not collapse permission"
           },
           "terms": {
-            "url": "https://ckan.opendata.swiss/api/3/action/package_show?id=ladestationen-fuer-elektroautos",
-            "reviewedAt": "2026-10-29",
-            "note": "Licence review 2026-10-29: opendata.swiss terms_by_ask. \"\"rights\": \"https://opendata.swiss/terms-of-use#terms_by_ask\"\""
+            "url": "https://github.com/SFOE/ichtankestrom_Documentation/blob/main/How%20to%20access%20the%20data.md",
+            "reviewedAt": "2026-12-29",
+            "note": "Licence review 2026-12-29: opendata.swiss terms_by_ask, for the GeoJSON files and the API alike. \"Terms of use: Open use. Must provide the source. Use for commercial purposes requires permission of the data owner.\" The dataset's opendata.swiss record still lists the OICP files only, under the same terms."
           },
           "privacyUrl": "https://www.geo.admin.ch/en/legal-framework",
           "homepage": "https://opendata.swiss/en/dataset/ladestationen-fuer-elektroautos"
@@ -2188,19 +2222,53 @@
       "operator": "bfe",
       "product": "charging",
       "name": "BFE charging points for electric cars (ich-tanke-strom.ch)",
-      "format": "oicp",
+      "format": "ich-tanke-strom",
       "tier": "authoritative",
       "endpoints": {
         "main": {
-          "url": "https://data.geo.admin.ch/ch.bfe.ladestellen-elektromobilitaet/data/oicp/ch.bfe.ladestellen-elektromobilitaet.json",
-          "cadenceSec": 3600
+          "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/locations?limit=1000",
+          "pagination": {
+            "mode": "link"
+          },
+          "cadenceSec": 10800
         },
         "status": {
-          "url": "https://data.geo.admin.ch/ch.bfe.ladestellen-elektromobilitaet/status/oicp/ch.bfe.ladestellen-elektromobilitaet.json",
-          "cadenceSec": 300
+          "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/status?date_from=2020-01-01T00:00:00Z&limit=5000",
+          "pagination": {
+            "mode": "since",
+            "param": "date_from",
+            "timePath": "last_updated",
+            "pageSize": 5000,
+            "maxPages": 20
+          },
+          "cadenceSec": 3600
+        },
+        "changes": {
+          "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/status?date_from=2020-01-01T00:00:00Z&limit=5000",
+          "pagination": {
+            "mode": "since",
+            "param": "date_from",
+            "timePath": "last_updated",
+            "pageSize": 5000,
+            "maxPages": 20
+          },
+          "cadenceSec": 300,
+          "changesSince": {
+            "param": "date_from"
+          }
+        },
+        "tariffs": {
+          "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/tariffs?limit=1000",
+          "pagination": {
+            "mode": "link"
+          },
+          "cadenceSec": 10800
         }
       },
       "freshnessWindowSec": 3600,
+      "requestLimits": {
+        "perMinute": 400
+      },
       "license": "LicenseRef-opendata-swiss-terms-by-ask",
       "licenseUrl": "https://opendata.swiss/en/terms-of-use",
       "attribution": "Bundesamt für Energie BFE / ich-tanke-strom.ch",
@@ -2212,18 +2280,18 @@
           "image"
         ],
         "basis": "unresolved",
-        "reviewedAt": "2026-10-14",
+        "reviewedAt": "2026-12-29",
         "evidenceUrls": [
           "https://opendata.swiss/en/terms-of-use",
           "https://opendata.swiss/en/dataset/ladestationen-fuer-elektroautos",
-          "https://github.com/SFOE/ichtankestrom_Documentation"
+          "https://github.com/SFOE/ichtankestrom_Documentation/blob/main/How%20to%20access%20the%20data.md"
         ],
         "reason": "Exact source rights/placement remain unresolved; generic licence label is not collapse permission"
       },
       "terms": {
-        "url": "https://ckan.opendata.swiss/api/3/action/package_show?id=ladestationen-fuer-elektroautos",
-        "reviewedAt": "2026-10-29",
-        "note": "Licence review 2026-10-29: opendata.swiss terms_by_ask. \"\"rights\": \"https://opendata.swiss/terms-of-use#terms_by_ask\"\""
+        "url": "https://github.com/SFOE/ichtankestrom_Documentation/blob/main/How%20to%20access%20the%20data.md",
+        "reviewedAt": "2026-12-29",
+        "note": "Licence review 2026-12-29: opendata.swiss terms_by_ask, for the GeoJSON files and the API alike. \"Terms of use: Open use. Must provide the source. Use for commercial purposes requires permission of the data owner.\" The dataset's opendata.swiss record still lists the OICP files only, under the same terms."
       },
       "privacyUrl": "https://www.geo.admin.ch/en/legal-framework",
       "homepage": "https://opendata.swiss/en/dataset/ladestationen-fuer-elektroautos",
@@ -2243,8 +2311,8 @@
         "shareAlike": false
       },
       "evidence": {
-        "url": "https://ckan.opendata.swiss/api/3/action/package_show?id=ladestationen-fuer-elektroautos",
-        "reviewedAt": "2026-10-29"
+        "url": "https://github.com/SFOE/ichtankestrom_Documentation/blob/main/How%20to%20access%20the%20data.md",
+        "reviewedAt": "2026-12-29"
       },
       "permissions": {
         "display": "yes",

@@ -671,15 +671,20 @@ export async function drainBindingQueue(
   // rather than being re-read on every drain.
   if (!bindOptionsFromEnv(deps.env).enabled) return bindRecords(sql, [], deps);
   const limit = Math.max(1, Math.min(deps.limit ?? 500, 2_000));
-  const rows = await sql<{ record_id: string }[]>`
-    SELECT record_id FROM conditions.binding_queue
-     WHERE record_class = 'situation' AND next_attempt_at <= now()
-     GROUP BY record_id
-     ORDER BY min(next_attempt_at), record_id
-     LIMIT ${limit}`;
-  return bindRecords(
-    sql,
-    rows.map((row) => row.record_id),
-    deps,
-  );
+  // Without a ready graph, a single due row tells us whether bindRecords
+  // would validate the region settings. Leave the queue for the next drain.
+  // The binder still checks the graph after capturing the queued revisions.
+  const due = sql`record_class = 'situation' AND next_attempt_at <= now()`;
+  const [batch] = await sql<{ ids: string[] | null }[]>`
+    SELECT CASE
+      WHEN EXISTS (SELECT 1 FROM conditions.road_graph_state WHERE singleton AND status = 'ready')
+        THEN ARRAY(
+          SELECT record_id FROM conditions.binding_queue WHERE ${due}
+           GROUP BY record_id ORDER BY min(next_attempt_at), record_id
+           LIMIT ${limit})
+      WHEN EXISTS (SELECT 1 FROM conditions.binding_queue WHERE ${due}) THEN NULL
+      ELSE ARRAY[]::text[]
+    END AS ids`;
+  if (batch?.ids === null) loadOsmRegions(deps.env ?? process.env);
+  return bindRecords(sql, batch?.ids ?? [], deps);
 }

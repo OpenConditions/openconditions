@@ -544,19 +544,36 @@ describe("GET /peer/stream — resuming from a cursor", () => {
   }, 30_000);
 
   it("resumes after Last-Event-ID, and after `after` when both are sent", async () => {
-    const app = await build({ sql, env: enabledEnv, logger: false });
+    const env = {
+      ...enabledEnv,
+      OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES: "127.0.0.1,198.51.100.0/24",
+    };
+    const app = await build({ sql, env, logger: false });
     await app.listen({ port: 0, host: "127.0.0.1" });
     try {
       const { port } = app.server.address() as { port: number };
       const { path, first, second } = await setUp(app, 34.5);
       const cursor = await cursorOf(first);
 
-      const byHeader = await streamOf(port, path, { "last-event-id": cursor });
-      expect(JSON.parse(byHeader.events[0]!.data).cursor).toBe(cursor);
+      const byHeader = await streamOf(port, path, {
+        "x-forwarded-for": "203.0.113.1, 198.51.100.7",
+        "last-event-id": cursor,
+      });
+      const journal = JSON.parse(byHeader.events[0]!.data);
+      expect(journal.cursor).toBe(cursor);
       expect(records(byHeader.events)).toEqual([situationId(second)]);
 
-      const both = await streamOf(port, `${path}&after=${cursor}`, { "last-event-id": "0.0" });
-      expect(records(both.events)).toEqual([situationId(second)]);
+      // Reconnect through a different edge with a new signature and the id
+      // actually delivered on the first connection. Only the gap is new.
+      const delivered = byHeader.events.find((event) => event.event === "record")!.id!;
+      expect(delivered).toBe(await cursorOf(second));
+      await insertSituation("resume-gap", { lon: 34.7 });
+      const both = await streamOf(port, `${path}&after=${delivered}`, {
+        "x-forwarded-for": "203.0.113.1, 198.51.100.8",
+        "last-event-id": cursor,
+      });
+      expect(JSON.parse(both.events[0]!.data)).toEqual({ epoch: journal.epoch, cursor: delivered });
+      expect(records(both.events)).toEqual([situationId("resume-gap")]);
     } finally {
       await app.close();
     }

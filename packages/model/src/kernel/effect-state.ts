@@ -35,12 +35,14 @@ function earliest(instants: (string | null | undefined)[]): string | null {
  * inside `[start, end)` and a period and outside every exception. An effect
  * whose issues say its window could not be read is `unknown`: it neither
  * routes nor displays as active. `nextTransitionAt` is the next instant the
- * state changes, when one is known.
+ * state changes, when one is known through the inclusive epoch-millisecond
+ * limit (the full search by default).
  */
 export function effectStateAt(
   effect: Pick<Effect, "validity" | "issues">,
   situation: Validity,
   at: Date,
+  throughMs = Infinity,
 ): { state: EffectState; nextTransitionAt: string | null } {
   const t = at.getTime();
   if (!Number.isFinite(t) || (effect.issues ?? []).some((i) => TEMPORAL_ISSUES.has(i.code))) {
@@ -49,15 +51,28 @@ export function effectStateAt(
   const v = effectValidity(effect, situation);
   const end = v.end === undefined ? null : Date.parse(v.end);
   if (end !== null && t >= end) return { state: "ended", nextTransitionAt: null };
-  if (v.start !== undefined && t < Date.parse(v.start)) {
-    return { state: "scheduled", nextTransitionAt: v.start };
+  if (v.start !== undefined) {
+    const start = Date.parse(v.start);
+    if (t < start)
+      return { state: "scheduled", nextTransitionAt: start <= throughMs ? v.start : null };
   }
+  const state = isValidityInEffectAt(v, at) ? "active" : "scheduled";
+  if (throughMs <= t) return { state, nextTransitionAt: null };
   const next = earliest([
-    v.end,
-    nextScheduleTransition(v.periods ?? [], at),
-    nextScheduleTransition(v.exceptions ?? [], at),
+    end !== null && end <= throughMs ? v.end : null,
+    nextScheduleTransition(v.periods ?? [], at, throughMs),
+    nextScheduleTransition(v.exceptions ?? [], at, throughMs),
   ]);
-  return { state: isValidityInEffectAt(v, at) ? "active" : "scheduled", nextTransitionAt: next };
+  return { state, nextTransitionAt: next };
+}
+
+/** Evaluate the current state without searching for future changes. */
+export function effectStateOnlyAt(
+  effect: Pick<Effect, "validity" | "issues">,
+  situation: Validity,
+  at: Date,
+): EffectState {
+  return effectStateAt(effect, situation, at, at.getTime()).state;
 }
 
 /** Why an effect may not constrain shared routing. */

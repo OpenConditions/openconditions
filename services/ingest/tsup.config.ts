@@ -25,6 +25,7 @@ export default defineConfig({
     "jma-native-child": "src/pipeline/jma-native-child.ts",
     "parse-child": "src/pipeline/parse-child.ts",
     raw: "src/ops/raw.ts",
+    bootstrap: "src/ops/bootstrap.ts",
     "feed-auth": "src/ops/feed-auth.ts",
   },
   format: ["esm"],

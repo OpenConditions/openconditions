@@ -42,6 +42,10 @@ function trailOf(value: unknown): [number, number][] | undefined {
   return positions as [number, number][];
 }
 
+export type VehicleMatch = (
+  position: Pick<ServiceVehicle, "id" | "coordinates" | "trail">,
+) => boolean;
+
 /**
  * One `vehicle.position` reading as a service vehicle: placed at its
  * `vehicle_position` point (or the reading's location), with its trail, what
@@ -52,27 +56,30 @@ function trailOf(value: unknown): [number, number][] | undefined {
 export function readingToServiceVehicle(
   record: Rec,
   sources: CreditSources = NO_SOURCES,
+  matches?: VehicleMatch,
 ): ServiceVehicle | null {
   const result = rec(record.result);
   const value = rec(result.value);
   const coordinates = pointOf({ geometry: value.point }) ?? pointOf(rec(record.location));
   const observedAt = instantOf(record.phenomenonTime);
-  const kept = sourcesOf(record);
   const id = str(record.id);
   if (
     record.property !== "vehicle.position" ||
     result.type !== "structured" ||
     !id ||
     !coordinates ||
-    !observedAt ||
-    kept.length === 0
+    !observedAt
   ) {
     return null;
   }
+  const trail = trailOf(value.trail);
+  // Opening one vehicle only needs credits for positions that could match.
+  if (matches && !matches({ id, coordinates, trail })) return null;
+  const kept = sourcesOf(record);
+  if (kept.length === 0) return null;
   const bearing = value.bearingDeg;
   const activity = str(value.activity);
   const expiresAt = str(rec(record.freshness).expiresAt);
-  const trail = trailOf(value.trail);
   return {
     id,
     coordinates,

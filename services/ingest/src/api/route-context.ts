@@ -15,7 +15,12 @@ import {
   publicRecords,
   withoutReporter,
 } from "@openconditions/ingest-framework";
-import { featureSubjectKey, parseRecordId, type Registry } from "@openconditions/model";
+import {
+  featureSubjectKey,
+  NEAR_SCHEDULE_MS,
+  parseRecordId,
+  type Registry,
+} from "@openconditions/model";
 import { type FeedInfo, nextEffectTransition } from "@openconditions/publishers";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type postgres from "postgres";
@@ -75,7 +80,15 @@ export function licensesOf(records: readonly Rec[], incomplete = false): string 
  * absent for longer than that.
  */
 export function cacheFor(reply: FastifyReply, records: readonly Rec[], at: Date): void {
-  const next = nextEffectTransition(records, at);
+  const cutoff = at.getTime() + NEAR_SCHEDULE_MS;
+  const maxAgeMs = MAX_CACHE_SECONDS * 1000;
+  const nearby = Date.now() + maxAgeMs <= cutoff;
+  let next = nextEffectTransition(records, at, nearby ? cutoff : Infinity);
+  // The query instant can be historical, and the wall clock can advance during
+  // the scan. A miss only rules out changes up to the cutoff.
+  if (nearby && next === null && Date.now() + maxAgeMs > cutoff) {
+    next = nextEffectTransition(records, at);
+  }
   const seconds =
     next === null
       ? MAX_CACHE_SECONDS

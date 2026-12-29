@@ -1,13 +1,13 @@
 import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
+import { catalogFeed, fixture, OICP_FEED_ID, parseContext } from "./helpers/charging-feed.js";
 import { chargingParser } from "./helpers/charging-parser.js";
 import { components } from "./helpers/components.js";
 import { byReadingId, fullAndStatus } from "./helpers/status-only.js";
 
 const FETCHED = "2026-10-06T02:45:56Z";
 
-const parse = chargingParser("oicp", "ch-bfe-charging", FETCHED);
+const parse = chargingParser("oicp", OICP_FEED_ID, FETCHED);
 
 const statusOf = (out: ParseOutput, evse: string) =>
   out.observations.find((o) => (o["subject"] as { componentKey: string }).componentKey === evse)?.[
@@ -39,7 +39,7 @@ describe("oicp", () => {
   test("OICP: Occupied is occupied, OutOfService out_of_order, and '22.0' is 22 kW", () => {
     const out = swiss();
     // Every value the federal file writes is one of OICP's.
-    expect(drainSkipped("ch-bfe-charging")).toEqual({});
+    expect(drainSkipped(OICP_FEED_ID)).toEqual({});
     const category = (value: string) => ({ type: "category", value, vocabulary: "evse_status" });
     expect(statusOf(out, "CH*CCI*E20277")).toEqual(category("occupied"));
     expect(statusOf(out, "CH*CCI*E22459")).toEqual(category("out_of_order"));
@@ -131,9 +131,9 @@ describe("oicp", () => {
       main: [Buffer.from(JSON.stringify(data))],
       status: [Buffer.from(JSON.stringify(status))],
     });
-    expect(drainSkipped("ch-bfe-charging")).toEqual({});
+    expect(drainSkipped(OICP_FEED_ID)).toEqual({});
     const site = out.features.find(
-      (f) => f["id"] === "oc:feature:ch-bfe-charging:DE*ABC*P1234TEST*1",
+      (f) => f["id"] === `oc:feature:${OICP_FEED_ID}:DE*ABC*P1234TEST*1`,
     );
     expect(site).toMatchObject({
       location: { geometry: { type: "Point", coordinates: [13.356465, 52.480495] } },
@@ -173,7 +173,7 @@ describe("oicp", () => {
 
   test("OICP: a pool is one site of its EVSEs; EVSEs without a pool group by position", () => {
     const out = swiss();
-    const pool = out.features.find((f) => f["id"] === "oc:feature:ch-bfe-charging:CH*MIG*P*321");
+    const pool = out.features.find((f) => f["id"] === `oc:feature:${OICP_FEED_ID}:CH*MIG*P*321`);
     expect(
       components(pool)
         .filter((c) => c.kind === "evse")
@@ -188,7 +188,7 @@ describe("oicp", () => {
     });
     // Five Move EVSEs at one spot of the CERN esplanade are one site.
     const cern = out.features.find(
-      (f) => f["id"] === "oc:feature:ch-bfe-charging:46.23432,6.05560",
+      (f) => f["id"] === `oc:feature:${OICP_FEED_ID}:46.23432,6.05560`,
     );
     expect(components(cern).filter((c) => c.kind === "evse")).toHaveLength(5);
     // The station's name is written in each of the four languages the file lists.
@@ -213,7 +213,7 @@ describe("oicp", () => {
     records.find((r) => r["EvseID"] === "CH*CCI*E22896")!["Plugs"] = ["Tesla Connector"];
     const out = parse({ main: [Buffer.from(JSON.stringify(data))] });
     const cern = out.features.filter((f) => String(f["id"]).includes(":46.2343"));
-    expect(cern.map((f) => f["id"])).toEqual(["oc:feature:ch-bfe-charging:46.23432,6.05560"]);
+    expect(cern.map((f) => f["id"])).toEqual([`oc:feature:${OICP_FEED_ID}:46.23432,6.05560`]);
     expect(components(cern[0]).filter((c) => c.kind === "evse")).toHaveLength(5);
     const thun = out.features.find((f) => components(f).some((c) => c.key === "CH*CCI*E22896"));
     expect(components(thun).find((c) => c.kind === "connector")?.details["standard"]).toBe(
@@ -235,7 +235,7 @@ describe("oicp", () => {
   });
 
   test("OICP: status alone, through the full parse's index, gives the full parse's readings", () => {
-    const feed = catalogFeed("ch-bfe-charging");
+    const feed = catalogFeed(OICP_FEED_ID);
     const payloads = { main: [fixture("oicp-data.json")], status: [fixture("oicp-status.json")] };
     const { full, status } = fullAndStatus("oicp", feed, payloads, parseContext(FETCHED));
     expect(full.observations.length).toBeGreaterThan(0);
@@ -244,7 +244,7 @@ describe("oicp", () => {
   });
 
   test("OICP: a status of an EVSE the index does not name is rejected", () => {
-    const feed = catalogFeed("ch-bfe-charging");
+    const feed = catalogFeed(OICP_FEED_ID);
     const { status } = fullAndStatus(
       "oicp",
       feed,

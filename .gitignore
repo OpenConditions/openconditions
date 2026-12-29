@@ -16,6 +16,8 @@ integrations/.sdk/
 .env.*
 !.env.example
 .secrets-key
+/deploy/compose/*.env
+/deploy/compose/backup/
 
 # Logs
 *.log

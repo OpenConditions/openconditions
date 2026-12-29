@@ -15,22 +15,30 @@ export interface EffectStateAt {
   nextTransitionAt: string | null;
 }
 
-/** Every effect of a situation with its state at `at`, by effect id. */
-export function effectStatesAt(situation: Rec, at: Date): Record<string, EffectStateAt> {
+/** State by effect id at `at`, optionally limiting transitions to `throughMs` inclusive. */
+export function effectStatesAt(
+  situation: Rec,
+  at: Date,
+  throughMs = Infinity,
+): Record<string, EffectStateAt> {
   return Object.fromEntries(
     projectionEffects(situation).map(({ effect, validity }) => [
       effect.id,
-      effectStateAt(effect, validity, at),
+      effectStateAt(effect, validity, at, throughMs),
     ]),
   );
 }
 
-/** The earliest instant after `at` at which any effect of `situations` changes state. */
-export function nextEffectTransition(situations: readonly Rec[], at: Date): string | null {
+/** The earliest effect change after `at`, optionally through `throughMs` inclusive. */
+export function nextEffectTransition(
+  situations: readonly Rec[],
+  at: Date,
+  throughMs = Infinity,
+): string | null {
   let best: string | null = null;
   let earliest = Infinity;
   for (const situation of situations) {
-    for (const { nextTransitionAt } of Object.values(effectStatesAt(situation, at))) {
+    for (const { nextTransitionAt } of Object.values(effectStatesAt(situation, at, throughMs))) {
       if (nextTransitionAt === null) continue;
       const instant = Date.parse(nextTransitionAt);
       if (instant < earliest) {

@@ -12,7 +12,7 @@ The contributions and federation services apply no migrations. At start they cal
 
 ## Upgrading observation keys and public fusion
 
-Stop the old writers before starting the upgraded ingest service. Back up the database and keep the old service versions available until you have checked the migration. Start the new primary first, then the other ingest processes, contributions and federation. Coordinate with peers that validate observation IDs for features containing `#`. Older readers can reject those new IDs.
+Stop the old writers before starting the upgraded ingest service. [Back up the database](backup-restore-upgrade.md#backing-up) and keep the old service versions available until you have checked the migration. Start the new primary first, then the other ingest processes, contributions and federation. Coordinate with peers that validate observation IDs for features containing `#`. Older readers can reject those new IDs.
 
 For example, the old key for feature `A#B` also identified component `B` of feature `A`. The migration uses the stored feature and component fields to distinguish them. Existing series keep their numeric IDs. The migration cannot separate readings that have already been combined in one history. Check those series against the original provider records before relying on them. A public fused reading stays hidden until a refresh identifies the source of its location and that source is eligible for publication.
 
@@ -30,7 +30,39 @@ Only the primary and heavy ingest processes use `openconditions_ingest`. Both ru
 
 `services/ingest/src/__tests__/grants.integration.test.ts` checks that each role holds exactly its grants and renders the traffic tile as a role holding only the tile grants. `services/contributions-api/src/__tests__/role-grants.integration.test.ts` runs the contributions service's flows as a role holding only its grants, so a query that needs a privilege the function does not grant fails there.
 
-In standalone deployments, run `CREATE EXTENSION postgis` as a superuser and create the roles needed by your services before the ingest service first starts, so contributions and federation find their grants as soon as the first migration is done. A role created later, or dropped and created again, gets its grants once the ingest service restarts (or its migrate runs again).
+In standalone deployments, prepare the database before the ingest service first starts, so contributions and federation find their grants as soon as the first migration is done. The next section has a command for it. A role you create by hand later, or drop and create again, gets its grants once the ingest service restarts (or its migrate runs again).
+
+## Preparing a standalone database
+
+Run the bootstrap command once against an existing PostgreSQL database before starting ingest. OpenMapX provisions its own database, so skip this step there. Use PostgreSQL 16 or later and PostGIS 3 or later. The command creates PostGIS in `public` if needed and otherwise uses its existing schema.
+
+Bootstrap creates the login roles you specify and an empty `conditions` schema owned by `openconditions_ingest`. That role needs no database-wide `CREATE` privilege. Use a dedicated cluster or check its existing roles before you start. PostgreSQL roles and their passwords are shared across databases. Bootstrap refuses service logins with administrative attributes or membership, even indirectly, in an administrative role, a predefined `pg_*` role or another service role. The check excludes `pg_database_owner`, which PostgreSQL assigns implicitly to the database owner. Bootstrap leaves existing database ownership alone. Ingest grants access to the named consumer roles it finds at migration time, including any you left out of the bootstrap settings.
+
+Write each connection URL to its own file readable by the image user (uid 1001). Give each service only its own connection file. All URLs must name the same host, port and database, with an explicit username and password. Percent-encode special characters. Use printable ASCII for service passwords. Only `sslmode` and `application_name` are supported as query parameters. Use a direct connection that preserves the PostgreSQL session for the migration lock.
+
+| Setting (or `<NAME>_FILE`)                  | Connection                                                                     |
+| ------------------------------------------- | ------------------------------------------------------------------------------ |
+| `OPENCONDITIONS_ADMIN_DATABASE_URL`         | An administrator's, to the database to prepare. No service ever needs it.      |
+| `DATABASE_URL`                              | The ingest service's, as `openconditions_ingest`. Required.                    |
+| `OPENCONDITIONS_CONTRIBUTIONS_DATABASE_URL` | The contributions service's, as `openconditions_contributions`, if you run it. |
+| `OPENCONDITIONS_FEDERATION_DATABASE_URL`    | The federation service's, as `openconditions_federation`, if you run it.       |
+
+```bash
+docker run --rm --network <database network> -v "$PWD/secrets:/run/secrets:ro" \
+  -e OPENCONDITIONS_ADMIN_DATABASE_URL_FILE=/run/secrets/admin-database-url \
+  -e DATABASE_URL_FILE=/run/secrets/ingest-database-url \
+  ghcr.io/openconditions/ingest:<version> node dist/bootstrap.js
+```
+
+In a checkout, run `pnpm --filter @openconditions/ingest bootstrap`. Bootstrap checks existing logins before making administrative changes in one transaction. If an existing service password differs, correct its URL. Only use `--reset-password <role>` when you intend to change the password everywhere that role is used. PostgreSQL receives a SCRAM verifier for new passwords. Protect the server logs as they can contain these verifiers.
+
+A successful exit means you can start ingest. Bootstrap checks logins again after committing, so a connection failure at this stage can leave the prepared roles and schema in place. Correct the reported problem and rerun the command. Do not remove the schema. An existing service role must already be able to connect for password verification.
+
+Start or restart ingest to apply pending migrations and refresh service grants, including when you add a consumer to a running instance. Then run the same command with `--check` and the service URL files. You can omit the administrator URL for this check. It changes no data and returns success only when the expected migration and the requested roles' grants are present. Start contributions and federation after it succeeds.
+
+On a managed server, ask the provider to install PostGIS if the administrator cannot. The administrator needs `CREATEROLE`, permission to create the schema, and rights to manage any existing roles and grant access to the PostGIS schema. The command sets each new role's search path to `conditions` followed by the PostGIS schema. If an existing role has its own setting, use that explicit pair. A conflicting path or a schema owned by another role stops preparation.
+
+For a logical restore, prepare a fresh database with the original PostGIS schema and all referenced roles. Before starting any service, restore the dump as `openconditions_ingest` with `pg_restore --dbname="$PGDATABASE" --schema=conditions --exit-on-error --single-transaction openconditions.dump`. Keep the instance isolated until you have repeated any erasures made after the backup.
 
 ## Connection budget
 

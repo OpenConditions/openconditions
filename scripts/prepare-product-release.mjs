@@ -16,6 +16,12 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { parseDocument } from "yaml";
 import { checkReleaseInputs } from "./check-release-inputs.mjs";
+import {
+  BUNDLED_FILE,
+  COMPOSE_FILE,
+  COMPOSE_SERVICES,
+  renderComposeFiles,
+} from "./lib/compose-file.mjs";
 import { previousVersionForHistory } from "./qualify-product-inputs.mjs";
 import { contract, validateProductManifests } from "./validate-product-manifests.mjs";
 import {
@@ -24,7 +30,7 @@ import {
   releaseDownloadBase,
 } from "./write-archive-index.mjs";
 
-const services = ["ingest", "ingest-heavy", "contributions-api", "federation"];
+const services = COMPOSE_SERVICES;
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 function command(repo, args, env, input) {
   const r = spawnSync("git", ["--no-replace-objects", ...args], {
@@ -81,6 +87,10 @@ export function generateReleaseMetadata(repo, input, notes) {
     data.container.digest = image.digest;
     result[path] = JSON.stringify(data, null, 2) + "\n";
   }
+  const manifests = Object.fromEntries(
+    services.map((name) => [name, JSON.parse(result[`services/${name}/service.json`])]),
+  );
+  Object.assign(result, renderComposeFiles(manifests, producerInputs));
   result[`docs/release-notes/${version}.json`] = JSON.stringify(producerInputs, null, 2) + "\n";
   result[`docs/release-notes/${version}.md`] = notes;
   return result;
@@ -128,6 +138,8 @@ export function validatePreparationReceipt(receipt) {
   const paths = [
     "extension.json",
     ...services.map((x) => `services/${x}/service.json`),
+    COMPOSE_FILE,
+    BUNDLED_FILE,
     `docs/release-notes/${receipt.version}.json`,
     `docs/release-notes/${receipt.version}.md`,
   ];
@@ -315,11 +327,7 @@ export function prepareProductRelease(repo, input, notes, output, tools) {
         publication: "NOT_IMPLEMENTED",
       },
     };
-    if (
-      proof.contexts === "NOT_CHECKED" ||
-      !receipt.contextProof.equal ||
-      Object.keys(receipt.metadataSha256).length !== 7
-    )
+    if (proof.contexts === "NOT_CHECKED" || !receipt.contextProof.equal)
       throw Error("Incomplete preparation proof");
     validatePreparationReceipt(receipt);
     mkdirSync(output);

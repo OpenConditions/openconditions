@@ -6,7 +6,15 @@ import { REPORTER_RETENTION_MONTHS, type SweepOptions, sweepRecords } from "../s
 import { writeRecord } from "../write-record.js";
 import { writeSnapshot } from "../write-records.js";
 import { expectAdvisoryWait } from "./advisory-wait.integration.js";
-import { FETCHED_AT, firePixel, observationDraft, situationDraft } from "./drafts.js";
+import {
+  FETCHED_AT,
+  featureDraft,
+  firePixel,
+  observationDraft,
+  offerDraft,
+  situationDraft,
+} from "./drafts.js";
+import { nodesOf, type PlanNode } from "./explain-plan.js";
 import { useStorageDatabase } from "./storage-database.integration.js";
 
 let dbUrl: string;
@@ -24,7 +32,7 @@ useStorageDatabase(registry, T0, (db) => {
 });
 
 beforeEach(async () => {
-  await sql`TRUNCATE conditions.situation, conditions.observation_latest,
+  await sql`TRUNCATE conditions.situation, conditions.feature, conditions.offer, conditions.observation_latest,
     conditions.source_status, conditions.reporter, conditions.report_evidence,
     conditions.spent_token, conditions.federation_tombstone CASCADE`;
 });
@@ -46,6 +54,14 @@ async function state(id: string) {
   const [row] = await sql`SELECT tombstone_reason, revision FROM conditions.situation
     WHERE id = ${id}`;
   return row;
+}
+
+function onDemand(draft: Record<string, unknown>) {
+  return {
+    ...draft,
+    provenance: { ...(draft["provenance"] as object), accessMode: "on_demand" },
+    freshness: { fetchedAt: FETCHED_AT, expiresAt: "2026-10-01T10:15:00Z" },
+  };
 }
 
 describe("sweepRecords", () => {
@@ -84,7 +100,7 @@ describe("sweepRecords", () => {
     expect(revision).toEqual({ change_kinds: ["tombstoned"] });
   });
 
-  it("expires a peer's copy at the peer's revision, writing it no history", async () => {
+  it("expires local and peer records together, advancing only the local revision", async () => {
     const draft = situationDraft("peer-exp", {
       freshness: { fetchedAt: FETCHED_AT, expiresAt: "2026-10-01T11:00:00Z" },
     });
@@ -104,7 +120,13 @@ describe("sweepRecords", () => {
       },
     };
     expect((await writeRecord(sql, { stored: copy }, write)).status).toBe("created");
-    expect(await sweep(LATER)).toMatchObject({ expired: 1 });
+    const local = situationDraft("local-exp", { freshness: draft["freshness"] });
+    expect((await writeRecord(sql, { draft: local }, write)).status).toBe("created");
+    expect(await sweep(LATER)).toMatchObject({ expired: 2 });
+    expect(await state(local["id"] as string)).toEqual({
+      tombstone_reason: "expired",
+      revision: 2,
+    });
     const [row] = await sql`
       SELECT tombstone_reason, revision, recorded_at, record ->> 'revision' AS stated
         FROM conditions.situation WHERE id = ${draft["id"] as string}`;
@@ -195,11 +217,6 @@ describe("sweepRecords", () => {
   });
 
   it("deletes on-demand rows at expiry, records and series alike", async () => {
-    const onDemand = (draft: Record<string, unknown>) => ({
-      ...draft,
-      provenance: { ...(draft["provenance"] as object), accessMode: "on_demand" },
-      freshness: { fetchedAt: FETCHED_AT, expiresAt: "2026-10-01T10:15:00Z" },
-    });
     await polled("nl-ndw-events", LATER);
     await polled("nl-ndw-flow", LATER);
     await writeSnapshot(
@@ -212,6 +229,7 @@ describe("sweepRecords", () => {
       sql,
       "nl-ndw-flow",
       {
+        features: [onDemand(featureDraft("withdrawn"))],
         observations: [
           onDemand(
             observationDraft(
@@ -224,7 +242,89 @@ describe("sweepRecords", () => {
       },
       { ...write, complete: true },
     );
-    expect(await sweep(LATER)).toMatchObject({ dropped: 2, expired: 0 });
+    // The feature pass must find a source whose only expired cache row is a tombstone.
+    await sql`UPDATE conditions.feature SET tombstoned_at = ${T0}, tombstone_reason = 'withdrawn'`;
+    expect(await sweep(LATER)).toMatchObject({ dropped: 3, expired: 0 });
+  });
+
+  it("uses both partial indexes on a quiet register and scans it once on mass expiry", async () => {
+    await polled("reg", LATER);
+    await sql`INSERT INTO conditions.feature (id, record, canonical_id, kind, domain, temporality,
+        source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
+        recorded_at, content_hash, fetched_at, lifecycle)
+      SELECT 'f' || n, '{}', 'f' || n, 'parking_site', 'parking', 'static',
+             'reg', n::text, 'feed', 'bulk', 'authoritative', ${write.instanceId}, 1,
+             ${T0}, 'h', ${T0}, 'operational' FROM generate_series(1, 4096) n`;
+    await sql`ANALYZE conditions.feature`;
+    const queries: string[] = [];
+    const traced = postgres(dbUrl, {
+      max: 1,
+      onnotice: () => {},
+      debug: (_, query) => queries.push(query),
+    });
+    try {
+      await sweepRecords(traced, { ...write, now: LATER, maxAgeSec: 3600, historyDays: 90 });
+    } finally {
+      await traced.end();
+    }
+    const discovery = queries.find(
+      (query) => query.includes("conditions.feature ") && query.includes("'on_demand'"),
+    );
+    if (!discovery) throw new Error("expected on-demand feature discovery");
+    const plan = async () => {
+      const [row] = await sql.unsafe<{ "QUERY PLAN": { Plan: PlanNode }[] }[]>(
+        `EXPLAIN (FORMAT JSON) ${discovery}`,
+        [LATER],
+      );
+      return nodesOf(row!["QUERY PLAN"][0]!.Plan);
+    };
+    expect((await plan()).map((node) => node["Index Name"])).toEqual(
+      expect.arrayContaining(["feature_expires_at_idx", "feature_tombstoned_at_idx"]),
+    );
+
+    // Alternate live rows and tombstones so separate scans would visit the same heap pages.
+    await sql`UPDATE conditions.feature SET access_mode = 'on_demand', expires_at = ${T0},
+      tombstoned_at = CASE WHEN source_record_id::int % 2 = 0 THEN ${T0}::timestamptz END,
+      tombstone_reason = CASE WHEN source_record_id::int % 2 = 0 THEN 'withdrawn' END`;
+    await sql`ANALYZE conditions.feature`;
+    expect((await plan()).filter((node) => node["Relation Name"] === "feature")).toHaveLength(1);
+  });
+
+  it("counts a busy source once across live and tombstoned offers and rechecks expiry after locking", async () => {
+    await polled("de-parking", LATER);
+    const offers = [onDemand(offerDraft("live")), onDemand(offerDraft("withdrawn"))];
+    await writeSnapshot(sql, "de-parking", { offers }, { ...write, complete: true });
+    await sql`UPDATE conditions.offer SET tombstoned_at = ${T0}, tombstone_reason = 'withdrawn'
+      WHERE source_record_id = 'withdrawn'`;
+    const poll = await sql.reserve();
+    const maintenance = postgres(dbUrl, { max: 1, connection: { lock_timeout: 200 } });
+    try {
+      await poll`BEGIN`;
+      await poll`SELECT pg_advisory_xact_lock(hashtext('de-parking'))`;
+      const busy = await sweepRecords(maintenance, {
+        ...write,
+        now: LATER,
+        maxAgeSec: 3600,
+        historyDays: 90,
+      });
+      expect(busy).toMatchObject({ dropped: 0, busy: 1 });
+      const swept = sweep(LATER);
+      try {
+        await expectAdvisoryWait(poll);
+        await poll`UPDATE conditions.offer SET expires_at = ${LATER} WHERE source_record_id = 'live'`;
+      } finally {
+        await poll`COMMIT`;
+        await swept;
+      }
+      expect(await swept).toMatchObject({ dropped: 1, busy: 0 });
+      expect(await sql`SELECT source_record_id FROM conditions.offer`).toEqual([
+        { source_record_id: "live" },
+      ]);
+    } finally {
+      await poll`ROLLBACK`;
+      poll.release();
+      await maintenance.end();
+    }
   });
 
   it("deletes a bulk transient series once its reading expired, and keeps other expired series", async () => {

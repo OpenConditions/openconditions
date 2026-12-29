@@ -362,17 +362,42 @@ export function parseKecoStatus(
   index: StatusIndex,
 ): StatusOutput {
   const reader = statusReader(feed, ctx);
-  const updates = new Map<string, { stat: string | undefined; at: string | undefined }>();
-  for (const item of (payloads["status"] ?? []).flatMap(itemsOf)) {
-    const key = chargerKey(text(item["statId"]), text(item["chgerId"]));
-    if (!index.has(key)) {
-      reader.reject();
-      continue;
-    }
-    const update = { stat: text(item["stat"]), at: seoulInstant(item["statUpdDt"]) };
-    const held = updates.get(key);
-    if (held === undefined || msOf(update.at) >= msOf(held.at)) updates.set(key, update);
+  const pages = payloads["status"] ?? [];
+  // Reject a bad page before any index lookups or clock conversions. For
+  // accumulated answers, parse the JSON again to avoid retaining every row.
+  if (pages.length > 1) {
+    pages.forEach((body) => {
+      JSON.parse(body.toString("utf8"));
+    });
   }
+
+  // Overlapping polls repeat change times. Keep at most two ten-minute
+  // windows of distinct second-resolution timestamps for this parse.
+  const instants = new Map<string, string>();
+  const changedAt = (raw: unknown) => {
+    if (typeof raw !== "string" || raw.length !== 14) return seoulInstant(raw);
+    const known = instants.get(raw);
+    if (known !== undefined) return known;
+    const at = seoulInstant(raw);
+    if (at !== undefined) {
+      if (instants.size >= 1_200) instants.clear();
+      instants.set(raw, at);
+    }
+    return at;
+  };
+  const updates = new Map<string, { stat: string | undefined; at: string | undefined }>();
+  pages.forEach((body) => {
+    for (const item of itemsOf(body)) {
+      const key = chargerKey(text(item["statId"]), text(item["chgerId"]));
+      if (!index.has(key)) {
+        reader.reject();
+        continue;
+      }
+      const update = { stat: text(item["stat"]), at: changedAt(item["statUpdDt"]) };
+      const held = updates.get(key);
+      if (held === undefined || msOf(update.at) >= msOf(held.at)) updates.set(key, update);
+    }
+  });
   for (const [key, subjects] of index) {
     const update = updates.get(key);
     let unread = false;

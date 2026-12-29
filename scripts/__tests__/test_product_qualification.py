@@ -59,7 +59,10 @@ class ProductTests(F.CandidateTests):
             "origin",
             "https://github.com/OpenConditions/openconditions.git",
         )
+        previous = json.loads((P.TOOLS / "extension.json").read_bytes())["version"]
         paths = [
+            f"docs/release-notes/{previous}.json",
+            "deploy/compose/compose.bundled.yaml",
             *[
                 "scripts/publish-product-release.py",
                 "scripts/rehearse-product-release.py",
@@ -77,6 +80,8 @@ class ProductTests(F.CandidateTests):
                 "scripts/check-docker-contexts.mjs",
                 "scripts/check-release-inputs.mjs",
                 "scripts/write-archive-index.mjs",
+                "scripts/gen-compose.mjs",
+                "scripts/lib/compose-file.mjs",
                 "scripts/qualify-product-inputs.mjs",
                 "scripts/qualify-product-release.py",
                 "scripts/prepare-product-release.py",
@@ -90,6 +95,7 @@ class ProductTests(F.CandidateTests):
             ],
             ".dockerignore",
             "extension.json",
+            "deploy/compose/compose.yaml",
             "services/openlr-resolver/.dockerignore",
             "services/ingest/.dockerignore",
             "services/openlr-resolver/requirements.txt",
@@ -164,6 +170,11 @@ class ProductTests(F.CandidateTests):
                 "ingest" if role == "ingest-heavy" else role
             ]["digest"]
             self.put(path, d)
+        subprocess.run(
+            ["node", str(self.repo / "scripts/gen-compose.mjs"), "--write"],
+            check=True,
+            capture_output=True,
+        )
         self.b = self.commit()
         self.brun = copy.deepcopy(self.workflow_run)
         self.brun.update(id=456, head_sha=self.b, run_attempt=1)
@@ -284,6 +295,16 @@ class ProductTests(F.CandidateTests):
         receipt = self.qualify()
         self.assertFalse(receipt["releaseAuthority"])
         self.assertEqual(receipt["tagTargetSha"], self.b)
+        for path in ["deploy/compose/compose.yaml", "deploy/compose/compose.bundled.yaml"]:
+            self.assertIn(path, receipt["manifestSha256"])
+            self.assertEqual(
+                receipt["manifestSha256"][path],
+                hashlib.sha256((self.repo / path).read_bytes()).hexdigest(),
+            )
+            partial = copy.deepcopy(receipt)
+            del partial["manifestSha256"][path]
+            with self.assertRaisesRegex(ValueError, "manifest hashes"):
+                P.validate_receipt(partial)
         self.assertEqual(len(receipt["imageEvidence"]["imageArtifacts"]), 4)
         self.assertEqual(
             receipt["imageEvidence"]["integrationArtifact"]["name"],

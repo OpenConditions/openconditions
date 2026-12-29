@@ -107,6 +107,13 @@
         "default": "",
         "x-openmapx-secret": false
       },
+      "OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES": {
+        "type": "string",
+        "title": "Trusted proxies",
+        "description": "Comma-separated addresses or subnets of every proxy trusted to forward client addresses for direct enrollments and reporter reads. Leave empty to use the socket address. Invalid entries and lists covering all IPv4 or all IPv6 addresses prevent startup. Enrollments with a valid relay token use a separate limit.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
       "OPENCONDITIONS_INSTANCE_ID": {
         "type": "string",
         "title": "Instance id",

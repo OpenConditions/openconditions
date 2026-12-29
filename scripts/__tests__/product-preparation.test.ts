@@ -41,7 +41,7 @@ function generateReleaseMetadata(...args: unknown[]) {
   if (r.status !== 0) throw Error(r.stderr);
   return JSON.parse(r.stdout);
 }
-it("generates exactly seven data paths without touching index/worktree and keeps default/optional identity", () => {
+it("generates exactly nine data paths without touching index/worktree and keeps default/optional identity", () => {
   const f = setupRelease(),
     index = readFileSync(join(f.repo, ".git/index")),
     before = readFileSync(join(f.repo, "extension.json"));
@@ -50,7 +50,13 @@ it("generates exactly seven data paths without touching index/worktree and keeps
     { imageSource: f.a, version: f.version, producerInputs: f.candidate, history: ["v0.7.0"] },
     "Owned reviewed fixture notes.\n",
   );
-  expect(Object.keys(files)).toHaveLength(7);
+  expect(Object.keys(files)).toHaveLength(9);
+  expect(files["deploy/compose/compose.bundled.yaml"]).toContain(
+    `ghcr.io/openconditions/ingest:${f.version}@sha256:${"1".repeat(64)}`,
+  );
+  expect(files["deploy/compose/compose.yaml"]).toContain(
+    `ghcr.io/openconditions/openlr-resolver:${f.version}@sha256:${"4".repeat(64)}`,
+  );
   const extension = JSON.parse(files["extension.json"]);
   expect(
     extension.services.map((s: { service: string; optional?: boolean; default?: string }) => [
@@ -108,6 +114,8 @@ it("binds the preparation receipt to the integration archives of the image sourc
     metadataSha256: Object.fromEntries(
       [
         ...manifests,
+        "deploy/compose/compose.yaml",
+        "deploy/compose/compose.bundled.yaml",
         `docs/release-notes/${f.version}.json`,
         `docs/release-notes/${f.version}.md`,
       ].map((p) => [p, "0".repeat(64)]),
@@ -145,6 +153,9 @@ it("binds the preparation receipt to the integration archives of the image sourc
     invoke("prepare-product-release.mjs", "validatePreparationReceipt", [value]);
   const accepted = check(receipt);
   expect(accepted.status, accepted.stderr).toBe(0);
+  const incomplete = structuredClone(receipt);
+  delete incomplete.metadataSha256["deploy/compose/compose.bundled.yaml"];
+  expect(check(incomplete).stderr).toContain("Invalid prepared hash/image set");
   const { integrations: _integrations, ...missing } = receipt;
   expect(check(missing).stderr).toContain("Invalid preparation receipt authority/schema");
   const { "crowd-reports": _crowd, ...partial } = receipt.integrations;

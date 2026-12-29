@@ -1,0 +1,95 @@
+{
+  "data": [
+    {
+      "country_code": "CH",
+      "party_id": "IOY",
+      "location_id": "249",
+      "evse_uid": "CH*IOY*E213603",
+      "status": "AVAILABLE",
+      "last_updated": "2026-12-29T10:37:02Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "IOY",
+      "location_id": "249",
+      "evse_uid": "CH*IOY*E213606",
+      "status": "BLOCKED",
+      "last_updated": "2026-12-29T10:37:42Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "IOY",
+      "location_id": "249",
+      "evse_uid": "CH*IOY*E213605",
+      "status": "CHARGING",
+      "last_updated": "2026-12-29T10:08:33Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "IOY",
+      "location_id": "249",
+      "evse_uid": "CH*IOY*E213601",
+      "status": "CHARGING",
+      "last_updated": "2026-12-29T10:14:30Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "IOY",
+      "location_id": "249",
+      "evse_uid": "CH*IOY*E213604",
+      "status": "CHARGING",
+      "last_updated": "2026-12-29T10:15:01Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "IOY",
+      "location_id": "249",
+      "evse_uid": "CH*IOY*E213602",
+      "status": "AVAILABLE",
+      "last_updated": "2026-12-29T10:31:43Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "SIN",
+      "location_id": "8bf0f256-e9d4-475a-a646-b1f8c5fd6c50",
+      "evse_uid": "e9e7edd6-ccfe-4797-a589-d597f311ce31",
+      "status": "AVAILABLE",
+      "last_updated": "2026-12-28T22:36:42Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "SHE",
+      "location_id": "430",
+      "evse_uid": "1688",
+      "status": "AVAILABLE",
+      "last_updated": "2026-12-28T10:36:19Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "SIN",
+      "location_id": "68abf498-c16d-4215-bfe1-5570b1a7022c",
+      "evse_uid": "6b6f95fd-18d3-47c8-a556-66f1e5f0d604",
+      "status": "AVAILABLE",
+      "last_updated": "2026-12-28T02:29:21Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "SUI",
+      "location_id": "53543",
+      "evse_uid": "170787",
+      "status": "AVAILABLE",
+      "last_updated": "2026-12-26T13:24:17Z"
+    },
+    {
+      "country_code": "CH",
+      "party_id": "SIN",
+      "location_id": "8bf0f256-e9d4-475a-a646-b1f8c5fd6c50",
+      "evse_uid": "6b6f95fd-18d3-47c8-a556-66f1e5f0d604",
+      "status": "REMOVED",
+      "last_updated": "2026-12-09T14:33:01Z"
+    }
+  ],
+  "status_code": 1000,
+  "status_message": "Success",
+  "timestamp": "2026-12-29T10:36:01.515Z"
+}

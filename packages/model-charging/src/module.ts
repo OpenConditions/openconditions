@@ -61,6 +61,7 @@ export const CHARGING_SOURCE_FORMATS = [
   "ocm",
   "pun",
   "tii-dxp",
+  "ich-tanke-strom",
 ] as const;
 
 /**

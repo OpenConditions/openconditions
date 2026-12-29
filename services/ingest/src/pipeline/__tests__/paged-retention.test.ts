@@ -1,0 +1,92 @@
+import { createFetchState, heldBuffers, heldBytes } from "@openconditions/ingest-framework";
+import { expect, test } from "vitest";
+import { repoFeed } from "../../__tests__/helpers/catalog.js";
+import { formatOf } from "../../domains.js";
+import { fetchDataRoles } from "../run-fetch.js";
+import { createRoleState } from "../run-types.js";
+
+test("a large paged role survives a dropped or cancelled refresh", async () => {
+  const src = repoFeed("de-bw-mobidata-charging");
+  const roles = createRoleState();
+  const fetchState = createFetchState();
+  const attemptAt = "2026-10-06T03:00:00Z";
+  const pages = Array.from({ length: 16 }, (_, page) =>
+    JSON.stringify({
+      items: [{ uid: String(page), name: "Å".repeat(256 * 1024) }],
+      total_count: 16,
+      next_path: page === 15 ? null : `/evses?page=${page + 1}`,
+    }),
+  );
+  const poll = (fetch: typeof globalThis.fetch, signal?: AbortSignal) =>
+    fetchDataRoles({
+      src,
+      format: formatOf(src),
+      deps: {
+        sql: {} as never,
+        fetch,
+        signal,
+        lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+        now: () => attemptAt,
+        roles,
+        fetchState,
+      },
+      env: {},
+      due: ["status", "sources"],
+      attemptAt,
+      start: Date.now(),
+      httpDeadline: Date.now() + 120_000,
+      ctx: { fetchedAt: attemptAt, cadenceSec: 300, reference: {} },
+      payloadEvidence: {},
+      statusState: { sourceClockNetworkValidated: false },
+      recordStatus: async () => {},
+      failFetch: async (error) => {
+        throw error;
+      },
+    });
+
+  const snapshot: typeof globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/sources")) return new Response("{}", { headers: { etag: '"v1"' } });
+    return new Response(pages[Number(url.searchParams.get("page"))]);
+  };
+  const first = await poll(snapshot);
+  if (first.status !== "fetched") throw Error("expected the initial snapshot");
+  first.acceptFetch();
+  const held = roles.payloads.status!;
+  const bytes = pages.reduce((total, page) => total + Buffer.byteLength(page), 0);
+  expect(heldBytes(held)).toBe(bytes);
+  expect(held.reduce((n, p) => n + p.data.buffer.byteLength, 0)).toBeLessThan(bytes / 10);
+  expect(roles.urls.status?.map((url) => Number(new URL(url).searchParams.get("page")))).toEqual(
+    pages.map((_, i) => i),
+  );
+
+  const next = await poll(async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/sources")) {
+      expect(new Headers(init?.headers).get("If-None-Match")).toBe('"v1"');
+      return new Response(null, { status: 304 });
+    }
+    if (url.searchParams.has("page")) throw new Error("dropped page");
+    return new Response(
+      JSON.stringify({ items: [{}], next_path: "/evses?page=1", total_count: 2 }),
+    );
+  });
+  expect(next).toMatchObject({ status: "done", result: { outcome: "validated_unchanged" } });
+  expect(roles.failing.status).toBe(true);
+  expect(roles.payloads.status).toBe(held);
+  expect((await heldBuffers(held)).every((b, i) => b.equals(Buffer.from(pages[i]!)))).toBe(true);
+
+  // A new status snapshot would also discard all changes since the old one.
+  const changes = [{ data: Buffer.from("[]"), bytes: 2, gzipped: false }];
+  roles.payloads.changes = changes;
+  const controller = new AbortController();
+  const cancelled = poll(async (input, init) => {
+    if (String(input).includes("/sources")) {
+      setImmediate(() => controller.abort(new Error("stop refresh")));
+    }
+    return snapshot(input, init);
+  }, controller.signal);
+  await expect(cancelled).rejects.toThrow("stop refresh");
+  expect(roles.payloads.status).toBe(held);
+  expect(roles.payloads.changes).toBe(changes);
+});

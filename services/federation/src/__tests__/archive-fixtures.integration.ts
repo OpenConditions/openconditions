@@ -108,5 +108,15 @@ export async function createArchiveFixture(
   const appD = await build({ sql: sqlD, env: envD, logger: false, peers: peersD });
   resources.defer(() => appD.close());
   const fetchImpl = network({ [A]: () => appA, [D]: () => appD });
-  return { sqlA, sqlD, keyD, settingsD, peersD, now, fetchImpl, ...archiveFiles(sqlA, archiveDir) };
+  return {
+    sqlA,
+    sqlD,
+    keyA,
+    keyD,
+    settingsD,
+    peersD,
+    now,
+    fetchImpl,
+    ...archiveFiles(sqlA, archiveDir),
+  };
 }

@@ -19,7 +19,9 @@ it("accepts metadata-only preparation with all four actual BuildKit exports and 
     expect(
       image.a.inventory.some(
         (x: { path: string }) =>
-          x.path === "extension.json" || /^services\/[^/]+\/service.json$/.test(x.path),
+          x.path.startsWith("deploy/compose/") ||
+          x.path === "extension.json" ||
+          /^services\/[^/]+\/service.json$/.test(x.path),
       ),
     ).toBe(false);
   }

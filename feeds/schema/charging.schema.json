@@ -69,6 +69,7 @@
               "evroam",
               "geofa",
               "geojson",
+              "ich-tanke-strom",
               "irve",
               "json",
               "keco",
@@ -281,6 +282,43 @@
                       },
                       "required": [
                         "mode"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "mode": {
+                          "type": "string",
+                          "const": "since"
+                        },
+                        "param": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "timePath": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "pageSize": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "recordsPath": {
+                          "type": "string"
+                        },
+                        "maxPages": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "mode",
+                        "param",
+                        "timePath",
+                        "pageSize"
                       ],
                       "additionalProperties": false
                     }

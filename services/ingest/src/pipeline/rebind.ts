@@ -2,6 +2,7 @@ import { coreLog } from "@openconditions/core/server";
 import { RESOLVER_VERSION } from "@openconditions/roads";
 import type postgres from "postgres";
 import { bindOptionsFromEnv, bindRecords } from "./bind-records.js";
+import { loadOsmRegions } from "./osm-import.js";
 
 type Sql = postgres.Sql;
 
@@ -19,14 +20,15 @@ interface RebindDeps {
  * second branch drops bindings a tombstone or purge left behind without going
  * through the binder.
  */
-async function rebindableIds(sql: Sql): Promise<string[]> {
+async function rebindableIds(sql: Sql, probe = false): Promise<string[]> {
   const rows = await sql<{ id: string }[]>`
     SELECT id FROM conditions.situation WHERE tombstoned_at IS NULL AND domain = 'roads'
-    UNION
+    ${probe ? sql`UNION ALL` : sql`UNION`}
     SELECT b.record_id AS id FROM conditions.record_binding b
       LEFT JOIN conditions.situation s ON s.id = b.record_id
      WHERE b.record_class = 'situation'
-       AND (s.id IS NULL OR s.tombstoned_at IS NOT NULL OR s.domain <> 'roads')`;
+       AND (s.id IS NULL OR s.tombstoned_at IS NOT NULL OR s.domain <> 'roads')
+    ${probe ? sql`LIMIT 1` : sql``}`;
   return rows.map((r) => r.id);
 }
 
@@ -66,9 +68,21 @@ export async function rebindOnBoot(sql: Sql, deps: RebindDeps): Promise<{ reboun
   // Bail before touching anything: with the stage off, marking or clearing
   // bindings here would strip the store of data nothing would put back.
   if (!bindOptionsFromEnv(deps.env).enabled) return { rebound: 0 };
-  const [other] = await sql`
-    SELECT 1 FROM conditions.record_binding WHERE resolver_version <> ${RESOLVER_VERSION} LIMIT 1`;
-  if (other !== undefined) return { rebound: (await rebindAll(sql, deps)).rebound };
+  const [state] = await sql<{ changed: boolean; ready: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM conditions.record_binding
+                    WHERE resolver_version <> ${RESOLVER_VERSION}) AS changed,
+           EXISTS (SELECT 1 FROM conditions.road_graph_state
+                    WHERE singleton AND status = 'ready') AS ready`;
+  // A resolver change must still retire obsolete bindings and prune vanished spans.
+  if (state?.changed) return { rebound: (await rebindAll(sql, deps)).rebound };
+  if (!state?.ready) {
+    // Validate explicit settings only if a batch would reach the binder.
+    const env = deps.env ?? process.env;
+    if (env["SEGMENT_REGIONS"]?.trim() && (await rebindableIds(sql, true)).length > 0) {
+      loadOsmRegions(env);
+    }
+    return { rebound: 0 };
+  }
   return { rebound: await bindIds(sql, await rebindableIds(sql), deps, false) };
 }
 

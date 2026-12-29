@@ -1,30 +1,43 @@
 import { buildRegistry, kernelModule } from "@openconditions/model";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import type postgres from "postgres";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { scanLatestObservations } from "../db/records.js";
 import { readSeries } from "../observations.js";
 import type { QueryRunner } from "../query-runner.js";
 
 let db: TestDatabase;
-const registry = buildRegistry([
-  kernelModule,
-  {
-    name: "daily",
-    entries: [
-      { entry: "domain", code: "roads", description: "Roads" },
-      {
-        entry: "property",
-        domain: "roads",
-        code: "traffic.speed",
-        description: "Speed",
-        version: "1.0",
-        subjects: [{ kind: "feature" }],
-        result: { type: "quantity", unit: "km/h" },
-        retention: { rawDays: 2, rollup: { period: "daily" } },
-      },
-    ],
-  },
-]);
+const speedRegistry = (changeOnly: boolean) =>
+  buildRegistry([
+    kernelModule,
+    {
+      name: "daily",
+      entries: [
+        { entry: "domain", code: "roads", description: "Roads" },
+        {
+          entry: "property",
+          domain: "roads",
+          code: "traffic.speed",
+          description: "Speed",
+          version: "1.0",
+          subjects: [{ kind: "feature" }],
+          result: { type: "quantity", unit: "km/h" },
+          retention: { rawDays: 2, changeOnly, rollup: { period: "daily" } },
+        },
+      ],
+    },
+  ]);
+
+const selector = {
+  scope: "operator",
+  subjectKey: "feature:2",
+  property: "traffic.speed",
+} as const;
+
+const runnerFor = (sql: postgres.ISql): QueryRunner => ({
+  execute: async <T>(query: string, params?: unknown[]) =>
+    (await sql.unsafe(query, params as never)) as T,
+});
 
 beforeAll(async () => {
   db = await createTestDatabase();
@@ -35,6 +48,20 @@ beforeAll(async () => {
     SELECT n, now(), now(), 'feature:' || n, 'traffic.speed', 'demo', 'feature',
            'bulk', 'quantity', 'h', jsonb_build_object('id', 'r' || n), '{}', 2
       FROM unnest(ARRAY[2, 9, 10, 9007199254740993, 9007199254740994]::bigint[]) AS ids(n)`;
+  await db.sql`
+    UPDATE conditions.observation_latest
+       SET template = '{"namespace":"demo","class":"observation","kind":"observation","domain":"roads",
+         "property":"traffic.speed","subject":{"kind":"feature","featureId":"oc:feature:demo:2"},
+         "provenance":{"origin":"feed","accessMode":"bulk","sourceId":"demo"}}'
+     WHERE series_id = 2`;
+  // These readings predate the change to two days of raw retention.
+  await db.sql`CREATE TABLE conditions.observation_r1 PARTITION OF conditions.observation FOR VALUES IN (1)`;
+  await db.sql`
+    INSERT INTO conditions.observation
+      (series_id, phenomenon_start, fetched_at, recorded_at, retention_days, temporality, aggregation, value_num)
+    SELECT 2, t, t, t, 1, 'live', 'instant', n
+      FROM generate_series('2026-10-01 12:01Z'::timestamptz, '2026-10-01 12:21Z', '1 minute')
+           WITH ORDINALITY AS readings(t, n)`;
   await db.sql`
     INSERT INTO conditions.observation_rollup_daily (series_id, day_utc, sample_count, min, max, mean)
     SELECT 2, DATE '2026-10-01' + n, 1, n, n, n FROM generate_series(0, 3) AS days(n)`;
@@ -54,18 +81,50 @@ it("archives each series once in numeric order, even across a bigint page bounda
   expect(pages).toEqual([["r2", "r9"], ["r10", "r9007199254740993"], ["r9007199254740994"]]);
 });
 
+async function rawPage(sql: postgres.ISql, changeOnly: boolean) {
+  const to = new Date("2026-10-01T12:21Z");
+  const result = await readSeries(runnerFor(sql), speedRegistry(changeOnly), selector, {
+    from: new Date("2026-10-01T12:00Z"),
+    to,
+    now: to,
+    limit: 20,
+  });
+  if (result.status !== "found" || !result.records) throw new Error("Missing history");
+  expect(result.next).toBeNull();
+  expect(result.records).toHaveLength(20);
+  return result.records;
+}
+
+it("reads ordinary history without probing the partition again for every reading", async () => {
+  await db.sql.begin(async (tx) => {
+    const records = await rawPage(tx, false);
+    for (const record of records) expect(record).not.toHaveProperty("validUntil");
+    // Allow planning probes, but a correlated lookup adds at least one scan per reading.
+    const [stats] = await tx<{ scans: number }[]>`
+      SELECT (seq_scan + idx_scan)::int AS scans FROM pg_stat_xact_user_tables
+      WHERE relid = 'conditions.observation_r1'::regclass`;
+    expect(stats?.scans).toBeGreaterThan(0);
+    expect(stats?.scans).toBeLessThan(records.length);
+  });
+});
+
+it("uses the next change even beyond the requested window for a change-only property", async () => {
+  const records = await rawPage(db.sql, true);
+  expect(records[0]).toMatchObject({
+    result: { value: 1 },
+    validUntil: "2026-10-01T12:02:00.000Z",
+  });
+  expect(records.at(-1)).toMatchObject({
+    result: { value: 20 },
+    validUntil: "2026-10-01T12:21:00.000Z",
+  });
+});
+
 it("filters daily UTC bucket starts against unaligned bounds and resumes west of UTC", async () => {
   await db.sql.begin(async (tx) => {
     await tx`SET LOCAL TIME ZONE 'America/New_York'`;
-    const runner: QueryRunner = {
-      execute: async <T>(query: string, params?: unknown[]) =>
-        (await tx.unsafe(query, params as never)) as T,
-    };
-    const selector = {
-      scope: "operator",
-      subjectKey: "feature:2",
-      property: "traffic.speed",
-    } as const;
+    const runner = runnerFor(tx);
+    const registry = speedRegistry(false);
     const query = {
       resolution: "daily",
       from: new Date("2026-10-01T12:00Z"),
