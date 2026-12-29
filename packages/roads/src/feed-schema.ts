@@ -11,9 +11,9 @@ import { ROAD_EVENT_TYPES } from "./model.js";
 export const LANE_NUMBERINGS = ["standard", "left_first"] as const;
 export type LaneNumbering = (typeof LANE_NUMBERINGS)[number];
 
-/** Which part of its measurement period a source's time marks. */
-export const TIME_MEANINGS = ["start", "middle", "end"] as const;
-export type TimeMeaning = (typeof TIME_MEANINGS)[number];
+/** Where in its measurement period a source's time lies. */
+export const TIME_POSITIONS = ["start", "middle", "end"] as const;
+export type TimePosition = (typeof TIME_POSITIONS)[number];
 
 /** The units a publisher may write a unitless speed in. */
 export const SPEED_UNITS = ["km/h", "mph"] as const;
@@ -160,12 +160,12 @@ const roadsFeedExtension = {
   openlrResolver: z.boolean().optional(),
   laneNumbering: z.enum(LANE_NUMBERINGS).optional(),
   /**
-   * For `datex2-measured` feeds: what the publisher documents
-   * `measurementTimeDefault` to mark where the payload has no `timeMeaning`
-   * of its own, which wins. DATEX sets no default; without either, the time
-   * is read as the end of the period.
+   * For `datex2-measured` feeds: where in the measurement period the
+   * publisher documents `measurementTimeDefault` to lie. A `timeMeaning` in
+   * the payload wins. DATEX sets no default; without either, the time is read
+   * as the end of the period.
    */
-  measurementTimeMeaning: z.enum(TIME_MEANINGS).optional(),
+  measurementTimePosition: z.enum(TIME_POSITIONS).optional(),
   /**
    * The IANA zone the publisher writes its times without an offset in
    * (`2026-07-14T09:34:00`, `2026-10-11 03:53:30`). Without it such a time is

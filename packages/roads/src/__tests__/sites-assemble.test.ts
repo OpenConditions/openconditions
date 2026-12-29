@@ -159,11 +159,11 @@ describe("flowOutput", () => {
     ["end", "2026-09-18T09:57:59.000Z", "2026-09-18T09:59:00.000Z"],
     ["middle", "2026-09-18T09:58:29.500Z", "2026-09-18T09:59:30.500Z"],
     ["start", "2026-09-18T09:59:00.000Z", "2026-09-18T10:00:01.000Z"],
-  ] as const)("places a period around the %s its time marks", (atMeaning, start, end) => {
+  ] as const)("places a period whose time is at its %s", (timePosition, start, end) => {
     const jam = {
       speedKph: 5,
       los: "stationary",
-      ...(atMeaning !== undefined ? { atMeaning } : {}),
+      ...(timePosition !== undefined ? { timePosition } : {}),
     } as const;
     const out = assemble([reading({ ...jam, periodSec: 61 })]);
     expect(out.observations.map((o) => o["phenomenonTime"])).toEqual([

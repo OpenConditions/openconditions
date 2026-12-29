@@ -34,7 +34,7 @@ import { flattenString, parseLatLonList, stripXmlNamespace } from "@openconditio
 import { type RecordSkipReason, recordSkipped } from "@openconditions/ingest-framework";
 import type { LineString } from "geojson";
 import { SaxesParser } from "saxes";
-import type { TimeMeaning } from "./feed-schema.js";
+import type { TimePosition } from "./feed-schema.js";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import {
   type ChannelReading,
@@ -85,8 +85,8 @@ interface SiteState {
   siteId?: string;
   siteVersion?: string;
   timeDefault?: string;
-  /** What the document says `timeDefault` marks. */
-  timeMeaning?: TimeMeaning;
+  /** Where in its period the document says `timeDefault` lies. */
+  timePosition?: TimePosition;
   obsTime?: string;
   trafficStatus?: string;
   freeFlowKph?: number;
@@ -125,8 +125,8 @@ const READ_BASIC_DATA = new Set([
   "TrafficStatus",
 ]);
 
-/** The DATEX `TimeMeaningEnum`; `_extended` says nothing a reading can use. */
-const DATEX_TIME_MEANINGS: ReadonlyMap<string, TimeMeaning> = new Map([
+/** The DATEX `TimeMeaningEnum` as positions; `_extended` says nothing a reading can use. */
+const DATEX_TIME_POSITIONS: ReadonlyMap<string, TimePosition> = new Map([
   ["beginTime", "start"],
   ["middleTime", "middle"],
   ["endTime", "end"],
@@ -217,7 +217,7 @@ export function createMeasuredDataParser(
     }
     if (site == null) return;
     // Only a v1/v2 measurementTimeDefault is the time itself. One with
-    // children (v3) has its time in timeValue, beside a meaning and a period.
+    // children (v3) has its time in timeValue, beside a timeMeaning and a period.
     if (textTarget === "timeDefault") capture(null);
 
     const attrs = tag.attributes as Record<string, string>;
@@ -303,7 +303,7 @@ export function createMeasuredDataParser(
         break;
       case "measurementTimeDefault":
         site.timeDefault = "";
-        site.timeMeaning = undefined;
+        site.timePosition = undefined;
         capture("timeDefault");
         break;
       case "timeValue":
@@ -420,7 +420,7 @@ export function createMeasuredDataParser(
           break;
         case "timeMeaning":
           if (textTarget === "timeMeaning") {
-            site.timeMeaning = DATEX_TIME_MEANINGS.get(textBuffer.trim());
+            site.timePosition = DATEX_TIME_POSITIONS.get(textBuffer.trim());
             textTarget = null;
           }
           break;
@@ -578,8 +578,8 @@ function siteReading(
       ? ({ type: "LineString", coordinates: site.posListCoords } satisfies LineString)
       : meta?.geometry;
   const at = site.timeDefault ?? site.obsTime;
-  const atMeaning =
-    site.timeDefault !== undefined ? (site.timeMeaning ?? src.measurementTimeMeaning) : undefined;
+  const timePosition =
+    site.timeDefault !== undefined ? (site.timePosition ?? src.measurementTimePosition) : undefined;
   if (!geometry) return { skipped: "no_geometry" };
   const unreadTypes = [...site.values.values()].filter((v) => v.unreadType !== undefined).length;
   const statusUnread = unreadStatus(site.trafficStatus);
@@ -588,7 +588,7 @@ function siteReading(
     site: siteId,
     geometry,
     ...(at !== undefined ? { at } : {}),
-    ...(atMeaning !== undefined ? { atMeaning } : {}),
+    ...(timePosition !== undefined ? { timePosition } : {}),
     ...(period !== undefined ? { periodSec: period } : {}),
     ...(speed !== undefined ? { speedKph: speed.speedKph } : {}),
     ...(speed?.sampleCount !== undefined ? { sampleCount: speed.sampleCount } : {}),

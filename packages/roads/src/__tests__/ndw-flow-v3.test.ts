@@ -168,17 +168,17 @@ describe("NDW DATEX II v3 flow migration", () => {
       start: "2026-10-16T09:56:00.000Z",
       end: "2026-10-16T09:57:00.000Z",
     });
-    /** The minute 09:55:00 marks under each meaning. */
+    /** The minute 09:55:00 stands for at each position. */
     const MINUTE = {
       start: { start: "2026-10-16T09:55:00.000Z", end: "2026-10-16T09:56:00.000Z" },
       middle: { start: "2026-10-16T09:54:30.000Z", end: "2026-10-16T09:55:30.000Z" },
       end: { start: "2026-10-16T09:54:00.000Z", end: "2026-10-16T09:55:00.000Z" },
     } as const;
-    const MEANINGS = [undefined, "start", "middle", "end"] as const;
-    const configured = (measurementTimeMeaning: (typeof MEANINGS)[number]) =>
-      flowFeed("nl-ndw-flow", undefined, { measurementTimeMeaning });
+    const POSITIONS = [undefined, "start", "middle", "end"] as const;
+    const configured = (measurementTimePosition: (typeof POSITIONS)[number]) =>
+      flowFeed("nl-ndw-flow", undefined, { measurementTimePosition });
     const TIME_VALUE = "<roa:timeValue>2026-10-16T09:55:00Z</roa:timeValue>";
-    /** The first site's time as DATEX v3 can write it: its meaning before it, a period after it. */
+    /** The first site's time as DATEX v3 can write it: its `timeMeaning` before it, a period after it. */
     const stated = (meaning: string, timeValue = TIME_VALUE) =>
       measurements.replace(
         TIME_VALUE,
@@ -196,7 +196,7 @@ describe("NDW DATEX II v3 flow migration", () => {
       ["middleTime", MINUTE.middle],
       ["endTime", MINUTE.end],
     ])("takes an explicit %s whatever the feed declares", (meaning, expected) => {
-      for (const own of MEANINGS) {
+      for (const own of POSITIONS) {
         expect(times(gad(stated(meaning), table, configured(own))), String(own)).toEqual([
           JSON.stringify(expected),
         ]);
@@ -206,18 +206,21 @@ describe("NDW DATEX II v3 flow migration", () => {
     it.each([
       ["a v3 timeValue", measurements],
       ["the plain time of v1 and v2", plain],
-    ])("reads %s without a meaning as the feed declares, and as the end by default", (_n, xml) => {
-      for (const own of MEANINGS) {
-        expect(times(gad(xml, table, configured(own))), String(own)).toEqual([
-          JSON.stringify(MINUTE[own ?? "end"]),
-        ]);
-      }
-    });
+    ])(
+      "reads %s without a timeMeaning as the feed declares, and as the end by default",
+      (_n, xml) => {
+        for (const own of POSITIONS) {
+          expect(times(gad(xml, table, configured(own))), String(own)).toEqual([
+            JSON.stringify(MINUTE[own ?? "end"]),
+          ]);
+        }
+      },
+    );
 
     it.each(["_extended", "", "begintime", "constructor"])(
-      "leaves a meaning it cannot read (%j) to the feed",
+      "leaves a timeMeaning it cannot read (%j) to the feed",
       (meaning) => {
-        for (const own of MEANINGS) {
+        for (const own of POSITIONS) {
           expect(times(gad(stated(meaning), table, configured(own))), String(own)).toEqual([
             JSON.stringify(MINUTE[own ?? "end"]),
           ]);
@@ -262,12 +265,12 @@ describe("NDW DATEX II v3 flow migration", () => {
       expect(times(gad(xml))).toEqual([JSON.stringify(MINUTE.start)]);
     });
 
-    it("keeps each site's meaning its own, streamed in any chunking or buffered", () => {
+    it("keeps each site's position its own, streamed in any chunking or buffered", () => {
       const sites = parseDatexSiteTable(table);
-      const declared = { ...source, measurementTimeMeaning: "start" as const };
-      // An observationTime is not a measurementTimeDefault: the feed's meaning is not its.
+      const declared = { ...source, measurementTimePosition: "start" as const };
+      // An observationTime is not a measurementTimeDefault: the feed's position is not its.
       const observed = plain.replaceAll("roa:measurementTimeDefault>", "roa:observationTime>");
-      for (const [xml, meanings] of [
+      for (const [xml, positions] of [
         [measurements, ["start", "start"]],
         [stated("middleTime"), ["middle", "start"]],
         [stated("endTime"), ["end", "start"]],
@@ -278,7 +281,7 @@ describe("NDW DATEX II v3 flow migration", () => {
           "2026-10-16T09:55:00Z",
           "2026-10-16T09:54:00Z",
         ]);
-        expect(buffered.readings.map((r) => r.atMeaning)).toEqual(meanings);
+        expect(buffered.readings.map((r) => r.timePosition)).toEqual(positions);
         for (const size of [1, 7, 64]) {
           const reader = createMeasuredDataParser(declared, sites);
           for (let i = 0; i < xml.length; i += size) reader.write(xml.slice(i, i + size));

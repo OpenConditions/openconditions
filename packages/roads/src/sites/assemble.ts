@@ -1,7 +1,7 @@
 import { type DirectionRef, observationId, sourceRecordId } from "@openconditions/model";
 import type { LineString, MultiLineString, Point } from "geojson";
 import { feedOrigin } from "../feed-origin.js";
-import type { TimeMeaning } from "../feed-schema.js";
+import type { TimePosition } from "../feed-schema.js";
 import type { FlowContext, FlowOutput } from "../flow-output.js";
 import {
   type ChannelSpec,
@@ -74,18 +74,18 @@ function pollInstant(ctx: FlowContext): string {
   return new Date(Math.floor(Date.parse(ctx.now) / step) * step).toISOString();
 }
 
-/** How much of a period lies before the time that marks it. */
-const PERIOD_BEFORE: Record<TimeMeaning, number> = { start: 0, middle: 0.5, end: 1 };
+/** How much of a period lies before a time at each position in it. */
+const PERIOD_BEFORE: Record<TimePosition, number> = { start: 0, middle: 0.5, end: 1 };
 
-/** The period around `at`, which marks its start, middle or end; `at` alone when there is no period. */
+/** The period `at` lies in, at its start, middle or end; `at` alone when there is no period. */
 function phenomenonTime(
   at: string,
   periodSec: number | undefined,
-  meaning: TimeMeaning,
+  position: TimePosition,
 ): { instant: string } | { start: string; end: string } {
   if (periodSec === undefined || periodSec <= 0) return { instant: at };
   const shifted = (sec: number) => new Date(Date.parse(at) + sec * 1000).toISOString();
-  const before = periodSec * PERIOD_BEFORE[meaning];
+  const before = periodSec * PERIOD_BEFORE[position];
   return { start: shifted(-before), end: shifted(periodSec - before) };
 }
 
@@ -334,7 +334,7 @@ export function flowOutput(
     const stated = zonedInstant(r.at);
     const at = stated ?? polled;
     // The poll that dates an undated reading comes after its period.
-    const atMeaning = (stated !== undefined ? r.atMeaning : undefined) ?? "end";
+    const timePosition = (stated !== undefined ? r.timePosition : undefined) ?? "end";
     const location = locations.get(r.site);
     if (!location) continue;
     const featureId = featureIdOf(source, r.site);
@@ -361,7 +361,7 @@ export function flowOutput(
           featureId,
           ...(componentKey !== undefined ? { componentKey } : {}),
         },
-        phenomenonTime: phenomenonTime(at, periodSec, atMeaning),
+        phenomenonTime: phenomenonTime(at, periodSec, timePosition),
         property,
         result,
         aggregation: property === LOS ? "instantaneous" : "mean",
@@ -415,7 +415,7 @@ export function flowOutput(
       });
     }
     if (QUEUING_LOS.has(r.los)) {
-      const time = phenomenonTime(at, r.periodSec, atMeaning);
+      const time = phenomenonTime(at, r.periodSec, timePosition);
       congestion.push({
         site: r.site,
         ...(r.line !== undefined ? { line: r.line } : {}),

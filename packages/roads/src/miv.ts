@@ -134,7 +134,7 @@ export function parseMivFlow(
         site: String(id),
         geometry: site.geometry,
         // The feed's schema (miv-verkeersdata.xsd) defines it as the start of the minute.
-        ...(at !== undefined ? { at, atMeaning: "start" as const } : {}),
+        ...(at !== undefined ? { at, timePosition: "start" as const } : {}),
         periodSec: MIV_PERIOD_SEC,
         los: "unknown",
         speedKph,

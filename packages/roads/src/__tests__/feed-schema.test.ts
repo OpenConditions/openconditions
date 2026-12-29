@@ -51,9 +51,9 @@ describe("roadsFeedShape", () => {
     );
   });
 
-  it("carries what a measurement time marks: the start, middle or end of its period", () => {
-    const accepts = (measurementTimeMeaning: unknown) =>
-      roadsFeedSchema.safeParse({ ...berlin, measurementTimeMeaning }).success;
+  it("carries where a measurement time lies: at the start, middle or end of its period", () => {
+    const accepts = (measurementTimePosition: unknown) =>
+      roadsFeedSchema.safeParse({ ...berlin, measurementTimePosition }).success;
     expect(["start", "middle", "end"].map(accepts)).toEqual([true, true, true]);
     expect(["beginTime", true].map(accepts)).toEqual([false, false]);
   });

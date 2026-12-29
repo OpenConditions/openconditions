@@ -1832,7 +1832,7 @@
               "left_first"
             ]
           },
-          "measurementTimeMeaning": {
+          "measurementTimePosition": {
             "type": "string",
             "enum": [
               "start",
