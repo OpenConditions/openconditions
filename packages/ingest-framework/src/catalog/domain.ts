@@ -37,6 +37,14 @@ export interface EndpointRole {
    */
   status?: boolean;
   /**
+   * A `status` role whose every answer lists all the states its publisher
+   * holds now, so that the readings `parseStatus` gives it are every polled
+   * change-only reading of the source: one stored and not among them has
+   * ended. Unset, a poll of live states alone ends none. Never set on a role
+   * of changes (`accumulatesSince`).
+   */
+  statesComplete?: boolean;
+  /**
    * An optional role the format's offers are read from. A poll that goes on
    * without it cannot state them: the stored offers still valid stay, with
    * the components' references to them, instead of being withdrawn.

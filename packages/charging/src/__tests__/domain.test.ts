@@ -51,7 +51,8 @@ test("chargingDomain registers its formats with their roles and what they produc
   expect(chargingDomain.feedShape).toBe(chargingFeedShape);
   expect(chargingDomain.resolvers).toEqual([]);
   const main = { main: { required: true } };
-  const live = { required: false, status: true };
+  const changes = { required: false, status: true };
+  const live = { ...changes, statesComplete: true };
   expect(
     Object.fromEntries(Object.entries(chargingDomain.formats).map(([id, f]) => [id, f.endpoints])),
   ).toEqual({
@@ -61,7 +62,7 @@ test("chargingDomain registers its formats with their roles and what they produc
     ocpi: {
       main: { required: true },
       status: live,
-      changes: { ...live, accumulatesSince: "status" },
+      changes: { ...changes, accumulatesSince: "status" },
       tariffs: { required: false, offers: true },
       associations: { required: false, offers: true },
       sources: { required: false },
@@ -92,7 +93,7 @@ test("chargingDomain registers its formats with their roles and what they produc
     geofa: main,
     keco: {
       main: { required: true },
-      status: { ...live, accumulatesSince: "main", changesWindowSec: 600 },
+      status: { ...changes, accumulatesSince: "main", changesWindowSec: 600 },
     },
     lta: main,
     "tii-dxp": {
@@ -103,7 +104,7 @@ test("chargingDomain registers its formats with their roles and what they produc
     "ich-tanke-strom": {
       main: { required: true },
       status: live,
-      changes: { ...live, accumulatesSince: "status" },
+      changes: { ...changes, accumulatesSince: "status" },
       tariffs: { required: false, offers: true },
     },
     tdx: {

@@ -176,6 +176,8 @@ describe("ich-tanke-strom", () => {
     expect(out.observations).toEqual([]);
     // Nor does their absence end the stored ones.
     expect(out.publication).toMatchObject({ featuresComplete: true, statesComplete: false });
+    // Without an index, the next status list is read with the locations' own states.
+    expect(out.statusIndex).toBeUndefined();
     const point = evsesOf(siteOf(out, ALPENLAND)).find((c) => c.key === "1690");
     expect(point?.lifecycle).toBe("planned");
 
@@ -209,10 +211,19 @@ describe("ich-tanke-strom", () => {
   test("status alone reads what the full parse reads of the status role", () => {
     const full = parse();
     const status = parseStatus(full, { status: [role("status")] });
-    for (const id of [LUKS_10, LUKS_2, IONITY, FONTAINES]) {
+    for (const id of [LUKS_10, LUKS_2, IONITY, FONTAINES, ALPENLAND]) {
       expect(states(status, id)).toEqual(states(full, id));
       expect(Object.keys(states(status, id))).not.toEqual([]);
     }
+  });
+
+  test("a charge point gone from the status list falls back to the listed state, as in the full parse", () => {
+    const status = [
+      role<Status>("status", (records) => records.filter((s) => s.evse_uid !== "CH*IOY*E213603")),
+    ];
+    const listed = ["charging", "2026-12-16T21:00:42Z"];
+    expect(states(parse({ status }), IONITY)["CH*IOY*E213603"]).toEqual(listed);
+    expect(states(parseStatus(parse(), { status }), IONITY)["CH*IOY*E213603"]).toEqual(listed);
   });
 
   test("a poll of changes alone says nothing of the others, not even that the list's state is newer", () => {

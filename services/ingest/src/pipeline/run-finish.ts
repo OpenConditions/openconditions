@@ -568,11 +568,13 @@ async function finishFeaturePoll(
  * The last stages of a poll that read live states alone: stamp the
  * catalogue's rights on the readings and write them, the source's features
  * and offers untouched and nothing withdrawn; the poll is a success of the
- * source like any other.
+ * source like any other. One that lists every state (`statesComplete`) ends
+ * the readings it no longer states.
  */
 export async function finishStatusPoll(
   poll: PollContext,
   output: StatusOutput,
+  statesComplete: boolean,
   skipped: SkipCounts,
 ): Promise<RunResult> {
   const { src, deps } = poll;
@@ -583,6 +585,7 @@ export async function finishStatusPoll(
   try {
     published = await publishReadings(deps.sql, src, {
       observations,
+      statesComplete,
       atomicCandidate: poll.atomicCandidate,
       observationRevisions: output.observationRevisions,
       atomicCoherence: src.format === "smhi-metobs",
@@ -598,13 +601,14 @@ export async function finishStatusPoll(
   poll.steps.lap("write");
   poll.steps.writeMs = summary.stepsMs;
   logRejections(src.id, summary);
-  poll.acceptFetch?.();
+  // As for a full poll: an unconfirmed shrink is fetched anew, not conditionally.
+  if (summary.observations.withheld === undefined) poll.acceptFetch?.();
 
   const durationMs = Date.now() - poll.start;
   const o = summary.observations;
   coreLog.info(
     `[ingest] ${src.id}: status only, ${observations.length} readings ` +
-      `(latest ${o.latest}, history ${o.history}, unchanged ${o.unchanged}), ` +
+      `(latest ${o.latest}, history ${o.history}, unchanged ${o.unchanged}, ended ${o.ended}), ` +
       `${output.rejected} rejected` +
       `${output.unplaced === undefined ? "" : ` (${output.unplaced} unplaced)`} ` +
       `in ${durationMs}ms${skipNote(skipped)} (${poll.steps.describe()})`,

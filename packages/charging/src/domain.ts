@@ -66,7 +66,9 @@ const optional = { required: false } as const;
 /** What the offers are read from: without it, the stored ones stand while valid. */
 const prices = { required: false, offers: true } as const;
 /** The charge points' live states, polled more often than the rest. */
-const liveStatus = { required: false, status: true } as const;
+const liveChanges = { required: false, status: true } as const;
+/** As {@link liveChanges}, every charge point with a live state in each answer. */
+const liveStatus = { ...liveChanges, statesComplete: true } as const;
 
 const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
   ...CHARGING_LAYOUT_FORMATS.map((id) => sites(id, parseLayout)),
@@ -80,7 +82,7 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
     {
       main: { required: true },
       status: liveStatus,
-      changes: { ...liveStatus, accumulatesSince: "status" },
+      changes: { ...liveChanges, accumulatesSince: "status" },
       tariffs: prices,
       associations: prices,
       sources: optional,
@@ -109,7 +111,7 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
     {
       main: { required: true },
       status: liveStatus,
-      changes: { ...liveStatus, accumulatesSince: "status" },
+      changes: { ...liveChanges, accumulatesSince: "status" },
       tariffs: prices,
     },
     parseIchTankeStromStatus,
@@ -159,7 +161,7 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
     {
       main: { required: true },
       // `period=10`, the longest window the API allows.
-      status: { ...liveStatus, accumulatesSince: "main", changesWindowSec: 600 },
+      status: { ...liveChanges, accumulatesSince: "main", changesWindowSec: 600 },
     },
     parseKecoStatus,
   ),

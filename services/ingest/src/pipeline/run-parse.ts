@@ -101,6 +101,10 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
     due.every((role) => live.includes(role))
   ) {
     const parseStatus = format.parseStatus;
+    // Every whole list of states was answered in full this poll: a held one
+    // that stood in, or one with items missing, says nothing of what ended.
+    const lists = live.filter((role) => format.endpoints[role]?.statesComplete === true);
+    const listed = lists.length > 0 && lists.every((role) => fetched.includes(role));
     const statusAndFinish = async (): Promise<RunResult> => {
       steps.lap("gate");
       let output: StatusOutput;
@@ -110,7 +114,9 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
         return failParse(err);
       }
       steps.lap("parse");
-      return finishStatusPoll(buildPollContext(), output, drainSkipped(src.id));
+      const poll = buildPollContext();
+      const statesComplete = listed && poll.statesComplete && poll.warning === undefined;
+      return finishStatusPoll(poll, output, statesComplete, drainSkipped(src.id));
     };
     return deps.parseGate
       ? deps.parseGate.run(bytesOf(fetched), statusAndFinish, src.id)

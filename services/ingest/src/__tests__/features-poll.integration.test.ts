@@ -75,6 +75,10 @@ function parseSitesAndStatus(
 
 /** Sites, and a status role read alone through `parseStatus` when the sites are not due. */
 const LIVE_FORMAT = "station-sites-live";
+/** As {@link LIVE_FORMAT}, each status answer listing every state there is. */
+const LIVE_LIST_FORMAT = "station-sites-live-list";
+/** As {@link LIVE_LIST_FORMAT}, with a role of the changes since the last list. */
+const LIVE_LIST_CHANGES_FORMAT = "station-sites-live-list-changes";
 /** As {@link LIVE_FORMAT}, its status answers holding only the latest changes. */
 const LIVE_CHANGES_FORMAT = "station-sites-live-changes";
 
@@ -101,7 +105,9 @@ const parseLiveStatus = vi.fn(
   ): StatusOutput => {
     const prices = Object.assign(
       {},
-      ...(payloads["status"] ?? []).map((b) => JSON.parse(b.toString("utf8")) as object),
+      ...[...(payloads["status"] ?? []), ...(payloads["changes"] ?? [])].map(
+        (b) => JSON.parse(b.toString("utf8")) as object,
+      ),
     ) as Record<string, string>;
     const known = Object.keys(prices).filter((id) => index.has(id));
     const lonLat = new Map(
@@ -170,6 +176,29 @@ const testDomain: IngestDomain = defineIngestDomain({
       parse: parseLive,
       parseStatus: parseLiveStatus,
     },
+    [LIVE_LIST_FORMAT]: {
+      id: LIVE_LIST_FORMAT,
+      kind: "features",
+      products: ["fuel"],
+      endpoints: {
+        sites: { required: true },
+        status: { required: false, status: true, statesComplete: true },
+      },
+      parse: parseLive,
+      parseStatus: parseLiveStatus,
+    },
+    [LIVE_LIST_CHANGES_FORMAT]: {
+      id: LIVE_LIST_CHANGES_FORMAT,
+      kind: "features",
+      products: ["fuel"],
+      endpoints: {
+        sites: { required: true },
+        status: { required: false, status: true, statesComplete: true },
+        changes: { required: false, status: true, accumulatesSince: "status" },
+      },
+      parse: parseLive,
+      parseStatus: parseLiveStatus,
+    },
     [LIVE_CHANGES_FORMAT]: {
       id: LIVE_CHANGES_FORMAT,
       kind: "features",
@@ -208,6 +237,8 @@ const registry: Registry = buildRegistry([
           OPTIONAL_STATUS_FORMAT,
           CHANGES_FORMAT,
           LIVE_FORMAT,
+          LIVE_LIST_FORMAT,
+          LIVE_LIST_CHANGES_FORMAT,
           LIVE_CHANGES_FORMAT,
         ],
       }),
@@ -804,8 +835,11 @@ describe("status-only polls", () => {
   const at = (offsetMs: number) => new Date(T0 + offsetMs).toISOString();
 
   /** A live sites + status feed, its answers as the test sets them, and its stored state. */
-  function liveHarness(name: string, format = LIVE_FORMAT) {
-    const feed = sitesAndStatusFeed(name, format);
+  function liveHarness(
+    name: string,
+    format = LIVE_FORMAT,
+    feed = sitesAndStatusFeed(name, format),
+  ) {
     let roles = createRoleState();
     const answer = {
       ids: ["a", "b"],
@@ -815,6 +849,8 @@ describe("status-only polls", () => {
       pad: 0,
       /** The status endpoint does not answer. */
       statusFails: false,
+      /** The answer of a role of changes. */
+      changes: {} as Record<string, string>,
     };
     const requested: string[] = [];
     const gate: number[] = [];
@@ -829,6 +865,10 @@ describe("status-only polls", () => {
           ...(i === 0 && answer.pad > 0 ? { pad: "x".repeat(answer.pad) } : {}),
         }));
         return new Response(JSON.stringify(sites));
+      }
+      if (href.endsWith("/changes.json")) {
+        requested.push("changes");
+        return new Response(JSON.stringify(answer.changes));
       }
       requested.push("status");
       if (answer.statusFails) throw new TypeError("fetch failed");
@@ -970,10 +1010,10 @@ describe("status-only polls", () => {
       ).map((r) => [r.station, r.valid_until]),
     );
 
-  it("a full poll ends the readings of a station it no longer holds; a status tick ends none", async () => {
+  it("a full poll ends the readings of a station it no longer holds; a status tick of no whole list ends none", async () => {
     const h = liveHarness("live-ended");
     await h.tick(0);
-    // A status answer naming a alone ends nothing: status files are not the register.
+    // A status answer naming a alone ends nothing: its format does not call it a whole list.
     h.answer.status = { a: "1.700" };
     await h.tick(300_000);
     expect(await validity(h.feed.id)).toEqual({ a: null, b: null });
@@ -981,6 +1021,81 @@ describe("status-only polls", () => {
     h.answer.ids = ["a"];
     await h.tick(DAY);
     expect(await validity(h.feed.id)).toEqual({ a: null, b: at(DAY) });
+  }, 60_000);
+
+  it("a status tick listing every state ends the one gone from it, until it is listed again", async () => {
+    const h = liveHarness("live-list", LIVE_LIST_FORMAT);
+    h.answer.ids = ["a", "b", "c"];
+    await h.tick(0);
+    h.answer.status = { a: "1.700", b: "1.700" };
+    await h.tick(300_000);
+    expect(parseLive).toHaveBeenCalledTimes(1);
+    expect(await validity(h.feed.id)).toEqual({ a: null, b: null, c: at(300_000) });
+    // Its site and offer are the register's to withdraw.
+    expect(await h.records("feature")).toHaveLength(3);
+    expect(await h.records("offer")).toHaveLength(3);
+    // Still gone: it ended when it was first missing.
+    await h.tick(600_000);
+    expect(await validity(h.feed.id)).toEqual({ a: null, b: null, c: at(300_000) });
+    // Back with the state it had.
+    h.answer.status = undefined;
+    await h.tick(900_000);
+    expect(await validity(h.feed.id)).toEqual({ a: null, b: null, c: null });
+  }, 60_000);
+
+  it("most states gone from the list at once end only when later lists confirm it", async () => {
+    const h = liveHarness("live-list-shrunk", LIVE_LIST_FORMAT);
+    h.answer.ids = ["a", "b", "c"];
+    await h.tick(0);
+    const held = { a: null, b: null, c: null };
+    h.answer.status = { a: "1.700" };
+    await h.tick(300_000);
+    await h.tick(600_000);
+    expect(await validity(h.feed.id)).toEqual(held);
+    // One whole list in between starts the count over.
+    h.answer.status = undefined;
+    await h.tick(900_000);
+    h.answer.status = { a: "1.700" };
+    await h.tick(1_200_000);
+    await h.tick(1_500_000);
+    expect(await validity(h.feed.id)).toEqual(held);
+    await h.tick(1_800_000);
+    expect(parseLive).toHaveBeenCalledTimes(1);
+    expect(await validity(h.feed.id)).toEqual({ a: null, b: at(1_800_000), c: at(1_800_000) });
+  }, 60_000);
+
+  it("a tick of changes beside a whole list ends nothing, nor does a held list; a new list does", async () => {
+    const name = "live-list-changes";
+    const role = (file: string, cadenceSec: number) => ({
+      url: `https://example.test/${name}/${file}.json`,
+      cadenceSec,
+    });
+    const h = liveHarness(
+      name,
+      LIVE_LIST_CHANGES_FORMAT,
+      feedNamed(name, LIVE_LIST_CHANGES_FORMAT, {
+        sites: role("sites", 86_400),
+        status: role("status", 3600),
+        changes: role("changes", 300),
+      }),
+    );
+    await h.tick(0);
+    h.answer.changes = { a: "1.810" };
+    h.requested.length = 0;
+    await h.tick(300_000);
+    expect(h.requested).toEqual(["changes"]);
+    expect(await h.priceOf()).toEqual({ a: "1.810", b: "1.700" });
+    expect(await validity(h.feed.id)).toEqual({ a: null, b: null });
+    // The list is due and fails: its held copy stands in.
+    h.answer.statusFails = true;
+    await h.tick(3_600_000);
+    expect(await validity(h.feed.id)).toEqual({ a: null, b: null });
+    h.answer.statusFails = false;
+    h.answer.changes = {};
+    h.answer.status = { a: "1.810" };
+    await h.tick(3_900_000);
+    expect(parseLive).toHaveBeenCalledTimes(1);
+    expect(await validity(h.feed.id)).toEqual({ a: null, b: at(3_900_000) });
   }, 60_000);
 
   it("a full poll whose status role was left out ends no reading", async () => {
