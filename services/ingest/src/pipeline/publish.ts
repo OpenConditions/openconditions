@@ -15,6 +15,7 @@ import {
 import {
   AttributionPublisher,
   type GrantState,
+  type Licensing,
   type Registry,
   type RoutingRights,
 } from "@openconditions/model";
@@ -160,6 +161,16 @@ function observedAt(draft: RecordDraft): Date | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
+// Bound retention even when a feed supplies a different credit for every record.
+const MAX_UPSTREAM_CREDITS = 128;
+
+/** Only newly captured, validated licensing trees can be shared across drafts. */
+function freezeCapture(value: unknown): void {
+  if (value === null || typeof value !== "object") return;
+  for (const child of Object.values(value)) freezeCapture(child);
+  Object.freeze(value);
+}
+
 /**
  * {@link stampAttribution} for the drafts of one poll. The catalogue's
  * `{year}` is the UTC year of the draft's reading, else of the poll
@@ -187,6 +198,23 @@ export function attributionStamp(
   });
   // One per year credited: a poll spans two at most, across New Year.
   const feedAttributions = new Map<number, ReturnType<typeof attributionOf>>();
+  // Within this poll the source id is fixed. Upstream captures depend only on
+  // the exact publisher and licence strings, independent of the reading year.
+  const byPublisher = new Map<string, Map<string, Licensing>>();
+  let credits = 0;
+  function upstreamLicensing(name: string, license: string): Licensing {
+    const known = byPublisher.get(name);
+    const hit = known?.get(license);
+    if (hit !== undefined) return hit;
+    const captured = captureLicensing({ id: src.id, name, license });
+    if (credits < MAX_UPSTREAM_CREDITS) {
+      freezeCapture(captured);
+      if (known) known.set(license, captured);
+      else byPublisher.set(name, new Map([[license, captured]]));
+      credits++;
+    }
+    return captured;
+  }
   return (draft) => {
     const provenance = draft["provenance"] as Record<string, unknown> | undefined;
     if (provenance === undefined) return draft;
@@ -219,11 +247,10 @@ export function attributionStamp(
                   ...upstream,
                   licensing:
                     upstream["licensing"] ??
-                    captureLicensing({
-                      id: src.id,
-                      name: String(upstream["publisher"] ?? src.name),
-                      license: String(upstream["license"] ?? "NOASSERTION"),
-                    }),
+                    upstreamLicensing(
+                      String(upstream["publisher"] ?? src.name),
+                      String(upstream["license"] ?? "NOASSERTION"),
+                    ),
                 };
               }),
             }
