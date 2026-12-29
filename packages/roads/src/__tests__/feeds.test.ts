@@ -102,17 +102,20 @@ describe("feedToSourceDescriptor", () => {
     expect(feedToSourceDescriptor(eu)).not.toHaveProperty("country");
   });
 
-  it("hands the access mode, lane numbering and extras allow-list to the parsers", () => {
+  it("hands the access mode, lane numbering, time meaning and extras allow-list to the parsers", () => {
     expect(feedToSourceDescriptor(ndw).accessMode).toBeUndefined();
+    expect(feedToSourceDescriptor(ndw)).not.toHaveProperty("measurementTimeIsStart");
     const descriptor = feedToSourceDescriptor({
       ...ndw,
       accessMode: "on_demand",
       laneNumbering: "left_first",
+      measurementTimeIsStart: true,
       extrasAllow: ["situationRecordExtension"],
     });
     expect(descriptor).toMatchObject({
       accessMode: "on_demand",
       laneNumbering: "left_first",
+      measurementTimeIsStart: true,
       extrasAllow: ["situationRecordExtension"],
     });
   });

@@ -48,8 +48,10 @@ export interface FlowReading {
    */
   line?: string;
   geometry: FlowGeometry;
-  /** The source's time of the reading: the end of its period when it states one. */
+  /** The source's time of the reading: the end of its period, unless `atIsStart`. */
   at?: string;
+  /** `at` is the start of the reading's period. */
+  atIsStart?: true;
   periodSec?: number;
   speedKph?: number;
   /** Vehicles behind the speed, when the source counts them. */

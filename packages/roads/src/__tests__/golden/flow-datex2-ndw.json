@@ -292,7 +292,7 @@
   ],
   "observations": [
     {
-      "id": "oc:observation:nl-ndw-flow:cc047f277b13ed779c94633e30a08a0988c30fe56e5079796cc289bc6fd34d7a",
+      "id": "oc:observation:nl-ndw-flow:8181eb502585839d91f5160188b315e1c344e5e68e335f92df86ad550c99d7e5",
       "temporality": "live",
       "location": {
         "geometry": {
@@ -338,21 +338,21 @@
         "unit": "km/h"
       },
       "phenomenonTime": {
-        "start": "2026-06-24T10:08:00.000Z",
-        "end": "2026-06-24T10:09:00.000Z"
+        "start": "2026-06-24T10:09:00.000Z",
+        "end": "2026-06-24T10:10:00.000Z"
       },
       "aggregation": "mean",
       "quality": {
         "sampleCount": 18
       },
-      "canonicalId": "209c22d1e05c518685540425f2fd7a1a36bedf3f1ecc0d9a32671f98e76e598e",
+      "canonicalId": "cbf76de0604c0a13dfa98485395ce64550ad6941694db8cd39c6078a0ea5359e",
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "98b60ae8d984c08356aecd9d161f8b730581cdba7ae5793ea674d844446fb441"
+      "contentHash": "002ed8cddea5afdd1b0b7cbd9ec47e766aad6e8400d3e2255bb780c0845abcbf"
     },
     {
-      "id": "oc:observation:nl-ndw-flow:b7407ed981dd3956bdf20190ba267a1a27cdfb6b71a2ec6068a57c5cd4229fb0",
+      "id": "oc:observation:nl-ndw-flow:6b83242fb313ac1dd8a64875427d5267f480d9f8358ae181fe5b66a10a536f84",
       "temporality": "live",
       "location": {
         "geometry": {
@@ -398,18 +398,18 @@
         "unit": "1/h"
       },
       "phenomenonTime": {
-        "start": "2026-06-24T10:08:00.000Z",
-        "end": "2026-06-24T10:09:00.000Z"
+        "start": "2026-06-24T10:09:00.000Z",
+        "end": "2026-06-24T10:10:00.000Z"
       },
       "aggregation": "mean",
-      "canonicalId": "bc623e3206087f17c977561c645aa20454d5676f993944c5953e31c75557a88d",
+      "canonicalId": "7380deede72d37ac56a7bd7d3bae230a36b496e101dc2d87ea5e263d819284bd",
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "b64be7606d6d411736129cab44c57ecd226170c735b567b2099869c0169a500d"
+      "contentHash": "f5bbbc3cc15afa1040aa76972fb7d606cac8b457dce6fb7c2895697c7932558f"
     },
     {
-      "id": "oc:observation:nl-ndw-flow:131e21bef32fd14716240bb4f20ddfc7308c1e3b066d18ed9d4996fe0c4eccfa",
+      "id": "oc:observation:nl-ndw-flow:0c3b3f1931db945211b3ac048053ae9dd2e77c298ad2f5dcb55c6a158c5abf01",
       "temporality": "live",
       "location": {
         "geometry": {
@@ -456,18 +456,18 @@
         "unit": "1/h"
       },
       "phenomenonTime": {
-        "start": "2026-06-24T10:08:00.000Z",
-        "end": "2026-06-24T10:09:00.000Z"
+        "start": "2026-06-24T10:09:00.000Z",
+        "end": "2026-06-24T10:10:00.000Z"
       },
       "aggregation": "mean",
-      "canonicalId": "04067b0e3e00f0b0fc90a30dd37dec43b9a3ef002ba8f3f5c76c2138eb27811d",
+      "canonicalId": "9d5ab1959deab6b0f547002f7b488b13b1b9cfcf5f6b25ceee979b1f5448e23e",
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "e1810f156fd21aa6dad57cc05fa5dcbb80a90e057ad678d0acff425f7843b541"
+      "contentHash": "42cc5e48b6023e27fe3e9bb331ee5e57b4832f5f016352c3100758dd1c3e60b2"
     },
     {
-      "id": "oc:observation:nl-ndw-flow:3918723f49d7db67b918d866ecb276324bf0c2f86c7b61291a07a650ec986953",
+      "id": "oc:observation:nl-ndw-flow:24333a4df0543735b29da7b416c93c8245855cc65d45e1bb161fb7c166309c01",
       "temporality": "live",
       "location": {
         "geometry": {
@@ -514,18 +514,18 @@
         "unit": "1/h"
       },
       "phenomenonTime": {
-        "start": "2026-06-24T10:08:00.000Z",
-        "end": "2026-06-24T10:09:00.000Z"
+        "start": "2026-06-24T10:09:00.000Z",
+        "end": "2026-06-24T10:10:00.000Z"
       },
       "aggregation": "mean",
-      "canonicalId": "5694240863dd77db0d11bfa4071157bccfde6a0d4ff78727300608eb83280fc2",
+      "canonicalId": "362658d88a2b474bbdc25b838b4543247b51bc62d0a967b81b63819bbcc4a934",
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "3b6995d1c631b775025e22da6bc74da305db8315df689ee2d99db173b2408415"
+      "contentHash": "4d6704e4df3be58f766ce5f273d775452ae6db891804578d5507ce07ef687874"
     },
     {
-      "id": "oc:observation:nl-ndw-flow:1d74b09feb49e7fd907d32c501a4df1060fb0e1356478f7f130e252331dfb346",
+      "id": "oc:observation:nl-ndw-flow:f530fbcd2bd44f52d08cda8138e04763fd6c5e3f74fe335296f296cb72592cc9",
       "temporality": "live",
       "location": {
         "geometry": {
@@ -572,18 +572,18 @@
         "unit": "1/h"
       },
       "phenomenonTime": {
-        "start": "2026-06-24T10:08:00.000Z",
-        "end": "2026-06-24T10:09:00.000Z"
+        "start": "2026-06-24T10:09:00.000Z",
+        "end": "2026-06-24T10:10:00.000Z"
       },
       "aggregation": "mean",
-      "canonicalId": "2dd46dfb516cd937aae607d13f3ee86ec009d9cdc02a7378c8565167cc04159f",
+      "canonicalId": "4bc51d750438becdcb023fec8ad458d086e345cfb5d084b656e76473e066d085",
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "6a8d454ac352bf39f2046c0c4082446ca33231361cf47b90b88162190329f7d7"
+      "contentHash": "c4861db0ccde320b6391a515db9670fef21b2b1200c149c1f740d321bf0144db"
     },
     {
-      "id": "oc:observation:nl-ndw-flow:ab197dbe7d31f0d1acd2b005b04e29eb54df5bf8ab8492ad7957a06742642a85",
+      "id": "oc:observation:nl-ndw-flow:8de14acb2ad60497a9f992aa8624a666634689bf81dd7215dd5d84acf72b2665",
       "temporality": "live",
       "location": {
         "geometry": {
@@ -630,21 +630,21 @@
         "unit": "km/h"
       },
       "phenomenonTime": {
-        "start": "2026-06-24T10:08:00.000Z",
-        "end": "2026-06-24T10:09:00.000Z"
+        "start": "2026-06-24T10:09:00.000Z",
+        "end": "2026-06-24T10:10:00.000Z"
       },
       "aggregation": "mean",
       "quality": {
         "sampleCount": 17
       },
-      "canonicalId": "69ee255eb478f21d3d64ca4984b51d6ae94e337fe2ed0f745d542de9ade4dd48",
+      "canonicalId": "a41ac417bb44bd0e12cb14b15e4f343f1651b5e81ce047ebafd8777643ef2cf5",
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "ba746efa775308509365a9cfe72cca985b2eb7cfeb7bdd0f16153b2c7721b42c"
+      "contentHash": "89d5c9aaaaa051fffb637dca69d441fe7905ba99213bbdbcdcd547a55d7e8587"
     },
     {
-      "id": "oc:observation:nl-ndw-flow:0e639fec2aef726ad2d9378f41f493baa19b28bc904559157055262e9ebcea39",
+      "id": "oc:observation:nl-ndw-flow:07f38c537e515c71520588857675bf4c1542301b6548dc3402a0d3e8a4ab8f5f",
       "temporality": "live",
       "location": {
         "geometry": {
@@ -691,21 +691,21 @@
         "unit": "km/h"
       },
       "phenomenonTime": {
-        "start": "2026-06-24T10:08:00.000Z",
-        "end": "2026-06-24T10:09:00.000Z"
+        "start": "2026-06-24T10:09:00.000Z",
+        "end": "2026-06-24T10:10:00.000Z"
       },
       "aggregation": "mean",
       "quality": {
         "sampleCount": 1
       },
-      "canonicalId": "4f45ed85be1f8c150872fc2045786c3b68bcce52bcbcb9a55e191ace4dd07810",
+      "canonicalId": "103053202d3a9258f293416ad032faf530fe2bd56346e86e53a61969d8f546ce",
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "a9965d3f9f25acf8f8d2c11bda56c93f33c78e33583ea7fa345a651dbdf13f46"
+      "contentHash": "8f441ce458ded820fc0fdb5522f33ab95de1334df2a506ec0ef6a554ac72827e"
     },
     {
-      "id": "oc:observation:nl-ndw-flow:a53a16a67f1c534e1c4f70026bfce7d314527da042e539ab1afced42ca1e61ab",
+      "id": "oc:observation:nl-ndw-flow:762a36b8f6cf49e9b1d64844232663e8174c40225c7e7e47588f0dc5d488445d",
       "temporality": "live",
       "location": {
         "geometry": {
@@ -752,18 +752,18 @@
         "unit": "km/h"
       },
       "phenomenonTime": {
-        "start": "2026-06-24T10:08:00.000Z",
-        "end": "2026-06-24T10:09:00.000Z"
+        "start": "2026-06-24T10:09:00.000Z",
+        "end": "2026-06-24T10:10:00.000Z"
       },
       "aggregation": "mean",
       "quality": {
         "sampleCount": 4
       },
-      "canonicalId": "2afcc9fb2e000085b830c4b7f0c456315d29d33b93fcef3b4e2e041dcab7bf53",
+      "canonicalId": "987388a10f0aa3e9eba13361a8fcc139cd8283cf8190bcafca0f2a2a7fe78025",
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "656f08c717061b72bb6b3b3261342313e25d3b9c71fc53318e70808f20d66835"
+      "contentHash": "db92940f419b490bdcb19fb90415712bf64bc2cb00634d45a870ea1e1f5e5372"
     },
     {
       "id": "oc:observation:nl-ndw-flow:d11440a796a83967605ebfeffe4379b20419798648ab471342f5702af715fead",

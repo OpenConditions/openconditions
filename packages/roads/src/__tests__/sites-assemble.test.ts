@@ -154,6 +154,25 @@ describe("flowOutput", () => {
     expect(observations[0]!["phenomenonTime"]).toEqual({ instant: "2026-09-18T10:00:00.000Z" });
   });
 
+  it("runs a period back from its end, or forward from a start the source declares", () => {
+    const jam = { speedKph: 5, los: "stationary", periodSec: 60 } as const;
+    const ended = assemble([reading(jam)]);
+    expect(ended.observations[0]!["phenomenonTime"]).toEqual({
+      start: "2026-09-18T09:58:00.000Z",
+      end: "2026-09-18T09:59:00.000Z",
+    });
+    const started = assemble([reading({ ...jam, atIsStart: true })]);
+    expect(started.observations[0]!["phenomenonTime"]).toEqual({
+      start: "2026-09-18T09:59:00.000Z",
+      end: "2026-09-18T10:00:00.000Z",
+    });
+    // Congestion is dated by the end of the reading it was derived from.
+    expect([ended, started].map((o) => o.situations[0]!["validity"])).toMatchObject([
+      { start: "2026-09-18T09:59:00.000Z" },
+      { start: "2026-09-18T10:00:00.000Z" },
+    ]);
+  });
+
   it("drops a reading with nothing to say", () => {
     expect(assemble([reading({})])).toEqual({ features: [], observations: [], situations: [] });
   });

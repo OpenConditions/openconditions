@@ -522,7 +522,7 @@ describe("flow feed — e2e pipeline (NDW site-table join)", () => {
   }, 60_000);
 
   it("keeps site speeds as history and counts those the rollup has already passed", async () => {
-    // The fixture's readings are of 2026-06-24 10:08–10:09: poll as of then.
+    // The fixture's readings are of 2026-06-24 10:09–10:10: poll as of then.
     const at = "2026-06-24T10:10:00.000Z";
     await ensureObservationPartitions(sql, {
       classes: retentionClasses(registry),
@@ -612,8 +612,8 @@ describe("flow feed — NDW v3 captured snapshots", () => {
       WHERE source_id = ${feed.id} AND component_key = '8' AND property = 'traffic.speed'`;
     expect(rows).toHaveLength(1);
     expect(rows[0]?.value_num).toBe(56);
-    expect(rows[0]?.effective_from.toISOString()).toBe("2026-10-16T09:54:00.000Z");
-    expect(rows[0]?.effective_until.toISOString()).toBe("2026-10-16T09:55:00.000Z");
+    expect(rows[0]?.effective_from.toISOString()).toBe("2026-10-16T09:55:00.000Z");
+    expect(rows[0]?.effective_until.toISOString()).toBe("2026-10-16T09:56:00.000Z");
   }, 60_000);
 });
 

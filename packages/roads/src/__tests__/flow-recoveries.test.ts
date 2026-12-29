@@ -100,8 +100,8 @@ describe("DATEX measured data", () => {
   it("states the measurement period as the reading's phenomenon time", () => {
     const [speed] = readings(ndw(), NDW, SITE, "traffic.speed");
     expect(speed!["phenomenonTime"]).toEqual({
-      start: "2026-06-24T10:08:00.000Z",
-      end: "2026-06-24T10:09:00.000Z",
+      start: "2026-06-24T10:09:00.000Z",
+      end: "2026-06-24T10:10:00.000Z",
     });
   });
 

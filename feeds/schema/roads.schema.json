@@ -1832,6 +1832,10 @@
               "left_first"
             ]
           },
+          "measurementTimeIsStart": {
+            "type": "boolean",
+            "const": true
+          },
           "timezone": {
             "type": "string"
           },

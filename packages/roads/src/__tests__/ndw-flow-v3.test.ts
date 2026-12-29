@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createMeasuredDataParser, parseDatexMeasuredData } from "../measuredData.js";
 import { createSiteTableParser, parseDatexSiteTable } from "../siteTable.js";
-import { CTX, flowFeed, flows, text } from "./flow-fixtures.js";
+import { CTX, flowFeed, flows, readings, text } from "./flow-fixtures.js";
 
 const feed = flowFeed("nl-ndw-flow");
 const table = text("ndw-flow-v3/sites.xml");
@@ -103,6 +103,93 @@ describe("NDW DATEX II v3 flow migration", () => {
     expect(out.readings[0]?.declaredChannels?.find((c) => c.key === "7")).toEqual({
       key: "7",
       property: "traffic.speed",
+    });
+  });
+
+  describe("dates a reading by the minute that starts at timeValue", () => {
+    const ctx = { now: "2026-10-16T09:57:30Z", cadenceSec: 60 };
+    const gad = (xml = measurements, siteTable = table, of = feed) =>
+      flows(of, xml, parseDatexSiteTable(siteTable), ctx).observations.filter(
+        (o) => (o["subject"] as { featureId: string }).featureId === `oc:feature:${of.id}:${GAD}`,
+      );
+    const times = (observations: Record<string, unknown>[]) => [
+      ...new Set(observations.map((o) => JSON.stringify(o["phenomenonTime"]))),
+    ];
+    const time = (xml: string) => measurements.replace("2026-10-16T09:55:00Z", xml);
+
+    it("runs the site's and every channel's period forward from the start", () => {
+      const observations = gad();
+      expect(observations.length).toBeGreaterThan(2);
+      expect(times(observations)).toEqual([
+        JSON.stringify({ start: "2026-10-16T09:55:00.000Z", end: "2026-10-16T09:56:00.000Z" }),
+      ]);
+    });
+
+    it("gives each channel its own period from the shared start", () => {
+      // The first index is a volume; its period no longer matches the others.
+      const mixed = table.replace("<roa:period>60.0</roa:period>", "<roa:period>300</roa:period>");
+      const out = flows(feed, measurements, parseDatexSiteTable(mixed), ctx);
+      const at = (key?: string) =>
+        readings(out, feed.id, GAD, "traffic.volume", key)[0]!["phenomenonTime"];
+      expect(at("1")).toEqual({
+        start: "2026-10-16T09:55:00.000Z",
+        end: "2026-10-16T10:00:00.000Z",
+      });
+      expect(at("2")).toEqual({
+        start: "2026-10-16T09:55:00.000Z",
+        end: "2026-10-16T09:56:00.000Z",
+      });
+      expect(at()).toEqual({ instant: "2026-10-16T09:55:00.000Z" });
+    });
+
+    it.each([
+      ["no period", ""],
+      ["a zero period", "<roa:period>0</roa:period>"],
+      ["an unreadable period", "<roa:period>minute</roa:period>"],
+    ])("keeps the stated instant when the table has %s", (_name, period) => {
+      const xml = table.replaceAll("<roa:period>60.0</roa:period>", period);
+      expect(times(gad(measurements, xml))).toEqual([
+        JSON.stringify({ instant: "2026-10-16T09:55:00.000Z" }),
+      ]);
+    });
+
+    it.each([
+      ["missing", ""],
+      ["unreadable", "soon"],
+      ["without a zone", "2026-10-16T09:55:00"],
+    ])("ends the period at the poll when the time is %s", (_name, value) => {
+      expect(times(gad(time(value)))).toEqual([
+        JSON.stringify({ start: "2026-10-16T09:56:00.000Z", end: "2026-10-16T09:57:00.000Z" }),
+      ]);
+    });
+
+    it("leaves a feed that does not declare the start ending its period there", () => {
+      const other = flowFeed("xx-other-flow", "datex2-measured");
+      expect(times(gad(measurements, table, other))).toEqual([
+        JSON.stringify({ start: "2026-10-16T09:54:00.000Z", end: "2026-10-16T09:55:00.000Z" }),
+      ]);
+    });
+
+    it("marks only a time measurementTimeDefault gave, streamed or buffered", () => {
+      const sites = parseDatexSiteTable(table);
+      const declared = { ...source, measurementTimeIsStart: true as const };
+      const observed = measurements
+        .replaceAll("<roa:measurementTimeDefault>", "<roa:observationTime>")
+        .replaceAll("</roa:measurementTimeDefault>", "</roa:observationTime>");
+      for (const [xml, marked] of [
+        [measurements, true],
+        [observed, undefined],
+      ] as const) {
+        const buffered = parseDatexMeasuredData(xml, declared, sites, CTX);
+        expect(buffered.readings.map((r) => r.at)).toEqual([
+          "2026-10-16T09:55:00Z",
+          "2026-10-16T09:54:00Z",
+        ]);
+        expect(buffered.readings.map((r) => r.atIsStart)).toEqual([marked, marked]);
+        const reader = createMeasuredDataParser(declared, sites);
+        for (let i = 0; i < xml.length; i += 7) reader.write(xml.slice(i, i + 7));
+        expect(reader.close()).toEqual(buffered);
+      }
     });
   });
 

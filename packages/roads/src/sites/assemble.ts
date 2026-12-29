@@ -73,9 +73,17 @@ function pollInstant(ctx: FlowContext): string {
   return new Date(Math.floor(Date.parse(ctx.now) / step) * step).toISOString();
 }
 
-function phenomenonTime(end: string, periodSec: number | undefined) {
-  if (periodSec === undefined || periodSec <= 0) return { instant: end };
-  return { start: new Date(Date.parse(end) - periodSec * 1000).toISOString(), end };
+/** The period `at` ends, or starts when `atIsStart`; `at` alone when there is no period. */
+function phenomenonTime(
+  at: string,
+  periodSec: number | undefined,
+  atIsStart: boolean,
+): { instant: string } | { start: string; end: string } {
+  if (periodSec === undefined || periodSec <= 0) return { instant: at };
+  const shifted = (sec: number) => new Date(Date.parse(at) + sec * 1000).toISOString();
+  return atIsStart
+    ? { start: at, end: shifted(periodSec) }
+    : { start: shifted(-periodSec), end: at };
 }
 
 interface Site {
@@ -320,7 +328,10 @@ export function flowOutput(
   const observations = new Map<string, Draft>();
   const congestion: CongestionBasis[] = [];
   for (const r of kept) {
-    const at = zonedInstant(r.at) ?? polled;
+    const stated = zonedInstant(r.at);
+    const at = stated ?? polled;
+    // The poll that dates an undated reading comes after its period.
+    const atIsStart = stated !== undefined && r.atIsStart === true;
     const location = locations.get(r.site);
     if (!location) continue;
     const featureId = featureIdOf(source, r.site);
@@ -347,7 +358,7 @@ export function flowOutput(
           featureId,
           ...(componentKey !== undefined ? { componentKey } : {}),
         },
-        phenomenonTime: phenomenonTime(at, periodSec),
+        phenomenonTime: phenomenonTime(at, periodSec, atIsStart),
         property,
         result,
         aggregation: property === LOS ? "instantaneous" : "mean",
@@ -401,11 +412,12 @@ export function flowOutput(
       });
     }
     if (QUEUING_LOS.has(r.los)) {
+      const time = phenomenonTime(at, r.periodSec, atIsStart);
       congestion.push({
         site: r.site,
         ...(r.line !== undefined ? { line: r.line } : {}),
         geometry: r.geometry,
-        at,
+        at: "end" in time ? time.end : time.instant,
         los: r.los,
         fetchedAt,
         ...(r.freeFlowSource !== undefined ? { freeFlowSource: r.freeFlowSource } : {}),

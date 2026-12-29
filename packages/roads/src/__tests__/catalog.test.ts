@@ -352,6 +352,13 @@ describe("NDW", () => {
       .map((f) => f.id);
     expect(leftFirst.sort()).toEqual(["nl-ndw-events", "nl-ndw-flow"]);
   });
+
+  test("only NDW flow dates a measurement by the start of its period", () => {
+    const fromStart = allFeeds().filter(
+      (f) => (f as { measurementTimeIsStart?: true }).measurementTimeIsStart,
+    );
+    expect(fromStart.map((f) => f.id)).toEqual(["nl-ndw-flow"]);
+  });
 });
 
 describe("Digitraffic and Fintraffic", () => {

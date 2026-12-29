@@ -156,6 +156,12 @@ const roadsFeedExtension = {
   openlrResolver: z.boolean().optional(),
   laneNumbering: z.enum(LANE_NUMBERINGS).optional(),
   /**
+   * For `datex2-measured` feeds: `measurementTimeDefault` is the start of the
+   * measurement period, as NDW documents, and the payload does not say so.
+   * Without it that time is read as the period's end.
+   */
+  measurementTimeIsStart: z.literal(true).optional(),
+  /**
    * The IANA zone the publisher writes its times without an offset in
    * (`2026-07-14T09:34:00`, `2026-10-11 03:53:30`). Without it such a time is
    * read as UTC.

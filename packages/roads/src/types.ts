@@ -44,6 +44,8 @@ export interface SourceDescriptor {
   accessMode?: AccessMode;
   /** How the source numbers lanes, when it numbers them from the left. */
   laneNumbering?: LaneNumbering;
+  /** A DATEX `measurementTimeDefault` is the start of the measurement period, not its end. */
+  measurementTimeIsStart?: boolean;
   /** Source-native keys a record may keep in `extras`. */
   extrasAllow?: string[];
   /** Field mapping for the generic GeoJSON parser (only set for geojson feeds). */

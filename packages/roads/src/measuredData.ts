@@ -555,6 +555,7 @@ function siteReading(
     site: siteId,
     geometry,
     ...(at !== undefined ? { at } : {}),
+    ...(src.measurementTimeIsStart && site.timeDefault !== undefined ? { atIsStart: true } : {}),
     ...(period !== undefined ? { periodSec: period } : {}),
     ...(speed !== undefined ? { speedKph: speed.speedKph } : {}),
     ...(speed?.sampleCount !== undefined ? { sampleCount: speed.sampleCount } : {}),
