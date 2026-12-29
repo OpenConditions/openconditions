@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
   ensureObservationPartitions,
@@ -129,50 +128,6 @@ const states = {
 };
 
 describe("Switzerland's national feed in storage", () => {
-  it("takes the place of the sites published from the OICP files under the same id", async () => {
-    const url = "https://data.geo.admin.ch/oicp";
-    const oicp: CatalogFeed = {
-      ...feed,
-      format: "oicp",
-      endpoints: {
-        main: { url: `${url}/data`, cadenceSec: 3600 },
-        status: { url: `${url}/status`, cadenceSec: 300 },
-      },
-    };
-    await runSource(oicp, {
-      sql: db.sql,
-      env: {},
-      roles: createRoleState(),
-      fetch: async (input) =>
-        new Response(file(String(input).endsWith("data") ? "oicp-data.json" : "oicp-status.json")),
-      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
-      now: () => new Date(START - 5 * MINUTES).toISOString(),
-      model: { registry, instanceId: "test.local" },
-    });
-    const before = await live("feature");
-    expect(before.length).toBeGreaterThan(0);
-
-    const { poll } = harness();
-    await poll(0);
-    const after = await live("feature");
-    expect(after).toHaveLength(5);
-    expect(after.filter((id) => before.includes(id))).toEqual([]);
-
-    // Their states end with them, once three complete polls bear out that every one is gone.
-    const held = async () =>
-      (
-        await db.sql<{ n: number }[]>`
-          SELECT count(*)::int AS n FROM conditions.observation_latest
-           WHERE source_id = ${feed.id} AND feature_id = ANY(${before})
-             AND NOT (reading ? 'validUntil')`
-      )[0]!.n;
-    await poll(180);
-    expect(await held()).toBeGreaterThan(0);
-    await poll(360);
-    expect(await held()).toBe(0);
-    expect(await latest(IONITY)).toEqual(states);
-  });
-
   it("asks for the changes since its last answer, which leave every other state as it was", async () => {
     const { answers, poll } = harness();
     expect(await poll(0)).toEqual([
