@@ -100,8 +100,8 @@ describe("DATEX measured data", () => {
   it("states the measurement period as the reading's phenomenon time", () => {
     const [speed] = readings(ndw(), NDW, SITE, "traffic.speed");
     expect(speed!["phenomenonTime"]).toEqual({
-      start: "2026-06-24T10:08:00.000Z",
-      end: "2026-06-24T10:09:00.000Z",
+      start: "2026-06-24T10:09:00.000Z",
+      end: "2026-06-24T10:10:00.000Z",
     });
   });
 
@@ -252,8 +252,8 @@ describe("MIV Flanders", () => {
   it("states the one-minute period and the configured name", () => {
     const o = out();
     expect(readings(o, FEED, "4970", "traffic.speed")[0]!["phenomenonTime"]).toEqual({
-      start: "2026-07-10T15:20:00.000Z",
-      end: "2026-07-10T15:21:00.000Z",
+      start: "2026-07-10T15:21:00.000Z",
+      end: "2026-07-10T15:22:00.000Z",
     });
     expect(site(o, FEED, "4970")!["name"]).toEqual([{ lang: "nl", text: "Vilvoorde R0 Brussel" }]);
   });

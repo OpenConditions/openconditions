@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseMivConfig } from "../miv.js";
-import { flowFeed, flows, readings, siteIds, value } from "./flow-fixtures.js";
+import { flowFeed, flows, siteIds, value } from "./flow-fixtures.js";
 
 const FEED = "be-miv-flow";
 const feed = flowFeed(FEED);
@@ -51,9 +51,23 @@ describe("MIV traffic data", () => {
     expect(siteIds(out, FEED)).toEqual(["4970"]);
     // Class 2 has the higher intensity (120 > 30) → its 88 km/h wins.
     expect(value(out, FEED, "4970", "traffic.speed")).toBe(88);
-    expect(readings(out, FEED, "4970", "traffic.speed")[0]!["phenomenonTime"]).toMatchObject({
-      end: "2026-07-10T15:21:00.000Z",
-    });
+  });
+
+  it("dates a point by the minute its tijd_waarneming starts, or by the poll without one", () => {
+    const periods = (tijd: string) => {
+      const data = DATA.replace("2026-07-10T16:21:00+01:00", tijd);
+      const { observations } = flows(feed, data, parseMivConfig(CONFIG));
+      expect(observations.length).toBeGreaterThan(1);
+      return [...new Set(observations.map((o) => JSON.stringify(o["phenomenonTime"])))];
+    };
+    expect(periods("2026-07-10T16:21:00+01:00")).toEqual([
+      JSON.stringify({ start: "2026-07-10T15:21:00.000Z", end: "2026-07-10T15:22:00.000Z" }),
+    ]);
+    for (const undated of ["", "2026-07-10T16:21:00"]) {
+      expect(periods(undated)).toEqual([
+        JSON.stringify({ start: "2026-09-18T09:59:00.000Z", end: "2026-09-18T10:00:00.000Z" }),
+      ]);
+    }
   });
 
   it("skips points with no configured location", () => {

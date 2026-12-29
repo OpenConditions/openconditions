@@ -15,7 +15,7 @@ Use the [Feed Atlas](https://openconditions.org/feeds/) to find a source by area
 
 ## NDW traffic speed
 
-`nl-ndw-flow` reads [NDW / Rijkswaterstaat's](https://opendata.ndw.nu/) DATEX II v3.6 measurements and station table every five minutes. It uses the measurement time. A zero speed with vehicles observed can be real. A sample with no input vehicles cannot establish a stopped queue. When a site supplies a total across vehicles, counting the length bands again doubles the traffic.
+`nl-ndw-flow` reads [NDW / Rijkswaterstaat's](https://opendata.ndw.nu/) DATEX II v3.6 measurements and station table every five minutes. NDW gives the start of each measurement minute, so a reading marked 09:55 covers 09:55 to 09:56. A zero speed with vehicles observed can be real. A sample with no input vehicles cannot establish a stopped queue. When a site supplies a total across vehicles, counting the length bands again doubles the traffic.
 
 If individual stations disappear, check the next poll. The files can arrive on opposite sides of a station revision. Ingest withholds readings until the references match. A channel number cannot supply a missing lane assignment. A station point alone cannot establish a road span. See [speed coverage](speed-coverage.md) and [NDW sample provenance](https://github.com/OpenConditions/openconditions/blob/main/packages/roads/src/__tests__/fixtures/ndw-flow-v3/README.md).
 

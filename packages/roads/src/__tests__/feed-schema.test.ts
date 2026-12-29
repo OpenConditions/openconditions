@@ -51,6 +51,13 @@ describe("roadsFeedShape", () => {
     );
   });
 
+  it("carries where a measurement time lies: at the start, middle or end of its period", () => {
+    const accepts = (measurementTimePosition: unknown) =>
+      roadsFeedSchema.safeParse({ ...berlin, measurementTimePosition }).success;
+    expect(["start", "middle", "end"].map(accepts)).toEqual([true, true, true]);
+    expect(["beginTime", true].map(accepts)).toEqual([false, false]);
+  });
+
   it("identifies a geojson record by one id field or by several, not both", () => {
     const { idField: _id, ...rest } = berlin.geojson;
     const withFields = { ...berlin, geojson: { ...rest, idFields: ["street", "tstore"] } };

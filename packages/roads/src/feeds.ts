@@ -12,6 +12,7 @@ export type DescribedFeed = Pick<
   | "licenseUrl"
   | "accessMode"
   | "laneNumbering"
+  | "measurementTimePosition"
   | "extrasAllow"
   | "geojson"
   | "flowMap"
@@ -40,6 +41,9 @@ export function feedToSourceDescriptor(
     licenseUrl: feed.licenseUrl,
     ...(feed.accessMode ? { accessMode: feed.accessMode } : {}),
     ...(feed.laneNumbering ? { laneNumbering: feed.laneNumbering } : {}),
+    ...(feed.measurementTimePosition
+      ? { measurementTimePosition: feed.measurementTimePosition }
+      : {}),
     ...(feed.extrasAllow ? { extrasAllow: feed.extrasAllow } : {}),
     ...(feed.geojson ? { geojson: feed.geojson } : {}),
     ...(feed.flowMap ? { flowMap: feed.flowMap } : {}),
