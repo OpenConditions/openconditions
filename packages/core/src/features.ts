@@ -81,6 +81,65 @@ export interface CanonicalPage {
   next: string | null;
 }
 
+function boxedClusterIds(
+  q: FeatureQuery,
+  clauses: string[],
+  after: string,
+  limit: string,
+  p: (value: unknown) => string,
+) {
+  const matching = clauses.join(" AND ");
+  // Keep the member-index lookup in its own subplan. A semi-join can walk
+  // every cluster for a box that only contains a handful of features.
+  const spatial = `ARRAY(
+           SELECT h.canonical_feature_id FROM conditions.feature f
+             JOIN conditions.feature_canonical h ON h.member_ids @> ARRAY[f.id]
+            WHERE ${matching})`;
+  // Reserve the extra planning work for unfiltered, country-sized boxes
+  // up to the API's default page size.
+  if (
+    !q.bbox ||
+    q.bbox[2] - q.bbox[0] < 4 ||
+    q.bbox[3] - q.bbox[1] < 4 ||
+    q.kinds?.length ||
+    q.types?.length ||
+    q.domain ||
+    q.sources?.length ||
+    q.origins?.length ||
+    q.limit > 500
+  ) {
+    return spatial;
+  }
+
+  // Try up to three pages in key order. First check for enough overlapping
+  // envelopes, then bail out if a sample of eight clusters has fewer than
+  // two matches. Only a full page including lookahead or exhaustion of the
+  // key range can replace the spatial lookup in this snapshot.
+  // OFFSET 0 keeps each member id lookup ahead of the spatial predicate.
+  const envelope = `ST_MakeEnvelope(${q.bbox.map(p).join(", ")}, 4326)`;
+  const budget = `(3 * ${limit}::bigint)`;
+  return `(WITH probe AS MATERIALIZED (
+              SELECT c.canonical_feature_id, EXISTS (
+                SELECT 1 FROM (SELECT * FROM conditions.feature
+                                WHERE id = ANY(c.member_ids) OFFSET 0) f
+                 WHERE ${matching}) AS matched
+                FROM conditions.feature_canonical c ${after ? `WHERE ${after}` : ""}
+               ORDER BY c.canonical_feature_id LIMIT ${budget}
+            ), page AS MATERIALIZED (
+              SELECT canonical_feature_id FROM probe WHERE matched
+               ORDER BY canonical_feature_id LIMIT ${limit}
+            )
+            SELECT CASE
+              WHEN EXISTS (SELECT 1 FROM conditions.feature f WHERE f.geom && ${envelope}
+                    OFFSET ${budget} LIMIT 1)
+               AND (SELECT count(*) < 8 OR count(*) FILTER (WHERE matched) >= 2
+                      FROM (SELECT matched FROM probe LIMIT 8) sample)
+               AND ((SELECT count(*) FROM page) = ${limit} OR (SELECT count(*) FROM probe) < ${budget})
+              THEN ARRAY(SELECT canonical_feature_id FROM page)
+              ELSE ${spatial}
+            END)::text[]`;
+}
+
 /**
  * The clusters of the canonical view with a live member matching `q`, one
  * keyset page ordered by canonical feature id, each with all its live
@@ -98,23 +157,15 @@ export async function listCanonicalFeatures(
   // A member the scope withholds lends the cluster neither its record nor,
   // through it, its components or credit.
   const live = liveClauses("m", at, { scope: q.scope }, p);
-  // Without a box, walking the clusters in id order and stopping at the page
-  // limit is cheapest. A box may hold few features of many clusters: there
-  // the box picks the features (spatial index) and each one's cluster is
-  // looked up by member, rather than testing every cluster until a page fills.
-  // The lookup is its own subplan: as a semi-join the planner walks the
-  // clusters in id order and tests each one's members against the boxed
-  // features, which on a national register takes tens of seconds.
+  const after = q.cursor === undefined ? "" : `c.canonical_feature_id > ${p(q.cursor)}`;
+  const limit = p(q.limit + 1);
   const clauses = [
     q.bbox
-      ? `c.canonical_feature_id = ANY(ARRAY(
-           SELECT h.canonical_feature_id FROM conditions.feature f
-             JOIN conditions.feature_canonical h ON h.member_ids @> ARRAY[f.id]
-            WHERE ${matching.join(" AND ")}))`
+      ? `c.canonical_feature_id = ANY(${boxedClusterIds(q, matching, after, limit, p)})`
       : `EXISTS (SELECT 1 FROM conditions.feature f
                   WHERE f.id = ANY(c.member_ids) AND ${matching.join(" AND ")})`,
   ];
-  if (q.cursor !== undefined) clauses.push(`c.canonical_feature_id > ${p(q.cursor)}`);
+  if (after) clauses.push(after);
   const rows = await db.execute<
     {
       canonical_feature_id: string;
@@ -129,7 +180,7 @@ export async function listCanonicalFeatures(
               WHERE m.id = ANY(c.member_ids) AND ${live.join(" AND ")}) AS members
        FROM ${canonicalClusterRows(q, clauses, matching, p)}
       ORDER BY c.canonical_feature_id
-      LIMIT ${p(q.limit + 1)}`,
+      LIMIT ${limit}`,
     params,
   );
   const page = rows.slice(0, q.limit);
