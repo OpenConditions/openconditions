@@ -127,8 +127,7 @@ export async function listCanonicalFeatures(
     `SELECT c.canonical_feature_id, c.survivor_id, c.member_ids, c.components,
             (SELECT jsonb_agg(m.record ORDER BY m.id) FROM conditions.feature m
               WHERE m.id = ANY(c.member_ids) AND ${live.join(" AND ")}) AS members
-       FROM conditions.feature_canonical c
-      WHERE ${clauses.join(" AND ")}
+       FROM ${canonicalClusterRows(q, clauses, matching, p)}
       ORDER BY c.canonical_feature_id
       LIMIT ${p(q.limit + 1)}`,
     params,
@@ -145,6 +144,48 @@ export async function listCanonicalFeatures(
     })),
     next: rows.length > q.limit && last !== undefined ? last.canonical_feature_id : null,
   };
+}
+
+// Bound both the source probe and the size of the ordered fallback page.
+const MAX_SOURCE_LOOKUP = 1000;
+
+function canonicalClusterRows(
+  q: FeatureQuery,
+  clauses: string[],
+  matching: string[],
+  p: (v: unknown) => string,
+) {
+  const filtered = `conditions.feature_canonical c
+      WHERE ${clauses.join(" AND ")}`;
+  if (q.cursor !== undefined || !hasOnlySourceFilter(q) || q.limit > MAX_SOURCE_LOOKUP) {
+    return filtered;
+  }
+
+  // Check for a row past two pages (including lookahead) in (source_id, id).
+  // Count even expired and tombstoned rows so the probe can stop early.
+  // The two branches are exclusive. Gate the ordered page outside its LIMIT
+  // so a small source skips the scan and a large one reads its clusters once.
+  // For a small source the probe proves the GIN join's input fits under the
+  // cap. ANY collapses multiple matching members before the outer page limit.
+  const cap = p(Math.min(2 * (q.limit + 1), MAX_SOURCE_LOOKUP));
+  return `(
+    WITH large_source AS (
+      SELECT 1 FROM conditions.feature WHERE source_id = ANY(${p(q.sources)}::text[])
+       ORDER BY source_id, id OFFSET ${cap} LIMIT 1
+    ), ordered_page AS (
+      SELECT c.* FROM ${filtered}
+       ORDER BY c.canonical_feature_id LIMIT ${p(q.limit + 1)}
+    )
+    SELECT * FROM ordered_page WHERE EXISTS (SELECT 1 FROM large_source)
+    UNION ALL
+    SELECT c.* FROM conditions.feature_canonical c
+     WHERE NOT EXISTS (SELECT 1 FROM large_source)
+       AND c.canonical_feature_id = ANY(ARRAY(
+         SELECT h.canonical_feature_id
+           FROM (SELECT f.id FROM conditions.feature f WHERE ${matching.join(" AND ")}
+                  ORDER BY f.source_id, f.id LIMIT ${cap}) f
+           JOIN conditions.feature_canonical h ON h.member_ids @> ARRAY[f.id]))
+  ) c`;
 }
 
 /**
