@@ -25,6 +25,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { bytea, conditionsSchema, geometry, sealedSecretCheck, xid8 } from "./columns.js";
+import { feature } from "./record-schema.js";
 
 /** A segment's level of service, worst last but `unknown`. */
 export const SEGMENT_LOS = [
@@ -236,6 +237,80 @@ export const sensorMatchFailure = conditionsSchema.table("sensor_match_failure",
 
 /** Operator counts from the last speed refresh, one snapshot per native feed. */
 export const speedCoverage = conditionsSchema.table("speed_coverage", {
+  source: text("source").primaryKey(),
+  asOf: timestamp("as_of", { withTimezone: true }).notNull(),
+  counts: jsonb("counts").notNull(),
+});
+
+/**
+ * Where a travel-time route runs on the road graph, or why its time may not
+ * become a routing speed. It holds for one definition of the route, one graph
+ * and one version of the rules; a row of any other is matched anew.
+ */
+export const travelTimeBinding = conditionsSchema.table(
+  "travel_time_binding",
+  {
+    featureId: text("feature_id")
+      .primaryKey()
+      .references(() => feature.id, { onDelete: "cascade" }),
+    definitionHash: text("definition_hash").notNull(),
+    graphGeneration: text("graph_generation").notNull(),
+    rulesVersion: integer("rules_version").notNull(),
+    /** The publisher's revision of the route, which a reading must name. */
+    routeVersion: text("route_version"),
+    lengthM: doublePrecision("length_m"),
+    reason: text("reason"),
+    /** `{segment_id, from_fraction, to_fraction}` in travel order. No foreign key: a graph rebuild replaces every segment. */
+    spans: jsonb("spans"),
+    boundAt: timestamp("bound_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    check(
+      "travel_time_binding_result_check",
+      sql`(${t.reason} IS NULL) = (${t.spans} IS NOT NULL)`,
+    ),
+  ],
+);
+
+/**
+ * Speeds derived from travel times for the routing feed, kept apart from
+ * `segment_speed` so that no map, profile, average or neighbouring estimate
+ * takes them for measurements. Empty unless the operator opts in.
+ */
+export const travelTimeSpeed = conditionsSchema.table(
+  "travel_time_speed",
+  {
+    segmentId: text("segment_id").notNull(),
+    fromFraction: doublePrecision("from_fraction").notNull(),
+    toFraction: doublePrecision("to_fraction").notNull(),
+    /** The travel-time series behind the speed. */
+    seriesId: bigint("series_id", { mode: "bigint" }).notNull(),
+    graphGeneration: text("graph_generation").notNull(),
+    currentKph: doublePrecision("current_kph").notNull(),
+    freeFlowKph: doublePrecision("free_flow_kph"),
+    los: text("los").notNull(),
+    contributing: text("contributing").array().notNull(),
+    /** Exact captured permission IDs; null means missing evidence and is never public. */
+    permissionLicenses: text("permission_licenses").array(),
+    observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    check(
+      "travel_time_speed_extent_check",
+      sql`0 <= ${t.fromFraction} AND ${t.fromFraction} < ${t.toFraction} AND ${t.toFraction} <= 1`,
+    ),
+    primaryKey({
+      name: "travel_time_speed_pkey",
+      columns: [t.segmentId, t.fromFraction, t.toFraction],
+    }),
+    check("travel_time_speed_los_check", sql.raw(enumCheckSql("los", SEGMENT_LOS))),
+  ],
+);
+
+/** Operator counts of the last derivation of routing speeds, one snapshot per travel-time feed. */
+export const travelTimeCoverage = conditionsSchema.table("travel_time_coverage", {
   source: text("source").primaryKey(),
   asOf: timestamp("as_of", { withTimezone: true }).notNull(),
   counts: jsonb("counts").notNull(),

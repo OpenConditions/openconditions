@@ -979,6 +979,45 @@ CREATE TABLE "conditions"."source" (
 	CONSTRAINT "source_tier_check" CHECK ("tier" IN ('authoritative', 'operator', 'aggregator', 'community'))
 );
 --> statement-breakpoint
+CREATE TABLE "conditions"."travel_time_binding" (
+	"feature_id" text PRIMARY KEY NOT NULL,
+	"definition_hash" text NOT NULL,
+	"graph_generation" text NOT NULL,
+	"rules_version" integer NOT NULL,
+	"route_version" text,
+	"length_m" double precision,
+	"reason" text,
+	"spans" jsonb,
+	"bound_at" timestamp with time zone NOT NULL,
+	CONSTRAINT "travel_time_binding_result_check" CHECK (("conditions"."travel_time_binding"."reason" IS NULL) = ("conditions"."travel_time_binding"."spans" IS NOT NULL))
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."travel_time_coverage" (
+	"source" text PRIMARY KEY NOT NULL,
+	"as_of" timestamp with time zone NOT NULL,
+	"counts" jsonb NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."travel_time_speed" (
+	"segment_id" text NOT NULL,
+	"from_fraction" double precision NOT NULL,
+	"to_fraction" double precision NOT NULL,
+	"series_id" bigint NOT NULL,
+	"graph_generation" text NOT NULL,
+	"current_kph" double precision NOT NULL,
+	"free_flow_kph" double precision,
+	"los" text NOT NULL,
+	"contributing" text[] NOT NULL,
+	"permission_licenses" text[],
+	"observed_at" timestamp with time zone NOT NULL,
+	"expires_at" timestamp with time zone NOT NULL,
+	"updated_at" timestamp with time zone NOT NULL,
+	CONSTRAINT "travel_time_speed_pkey" PRIMARY KEY("segment_id","from_fraction","to_fraction"),
+	CONSTRAINT "travel_time_speed_extent_check" CHECK (0 <= "conditions"."travel_time_speed"."from_fraction" AND "conditions"."travel_time_speed"."from_fraction" < "conditions"."travel_time_speed"."to_fraction" AND "conditions"."travel_time_speed"."to_fraction" <= 1),
+	CONSTRAINT "travel_time_speed_los_check" CHECK ("los" IN ('free_flow', 'heavy', 'queuing', 'stationary', 'blocked', 'unknown'))
+);
+--> statement-breakpoint
+ALTER TABLE "conditions"."travel_time_binding" ADD CONSTRAINT "travel_time_binding_feature_id_feature_id_fk" FOREIGN KEY ("feature_id") REFERENCES "conditions"."feature"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."report_evidence" ADD CONSTRAINT "report_evidence_actor_key_id_fkey" FOREIGN KEY ("actor_key_id") REFERENCES "conditions"."reporter"("key_id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."report_refusal" ADD CONSTRAINT "report_refusal_actor_key_id_fkey" FOREIGN KEY ("actor_key_id") REFERENCES "conditions"."reporter"("key_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."sub_claim" ADD CONSTRAINT "sub_claim_key_id_fkey" FOREIGN KEY ("key_id") REFERENCES "conditions"."reporter"("key_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

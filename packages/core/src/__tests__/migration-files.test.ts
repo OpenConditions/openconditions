@@ -218,7 +218,7 @@ describe("migration files", () => {
     expect(migrations.slice(0, 2)).toMatchObject([
       {
         folderMillis: 1795534164874,
-        hash: "5fc4d7e9fb3dfb7a195adbccc6f20d6be80198acde23ff44ac75dde71567a584",
+        hash: "a78389daa666d3778eb20ec372b25a9bdc87cc04523da22e6477e894dc7b6e3c",
       },
       {
         folderMillis: 1795534168051,
