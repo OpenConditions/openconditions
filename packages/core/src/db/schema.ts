@@ -250,9 +250,7 @@ export const speedCoverage = conditionsSchema.table("speed_coverage", {
 export const travelTimeBinding = conditionsSchema.table(
   "travel_time_binding",
   {
-    featureId: text("feature_id")
-      .primaryKey()
-      .references(() => feature.id, { onDelete: "cascade" }),
+    featureId: text("feature_id").primaryKey(),
     definitionHash: text("definition_hash").notNull(),
     graphGeneration: text("graph_generation").notNull(),
     rulesVersion: integer("rules_version").notNull(),
@@ -270,6 +268,11 @@ export const travelTimeBinding = conditionsSchema.table(
     boundAt: timestamp("bound_at", { withTimezone: true }).notNull(),
   },
   (t) => [
+    foreignKey({
+      name: "travel_time_binding_feature_id_fkey",
+      columns: [t.featureId],
+      foreignColumns: [feature.id],
+    }).onDelete("cascade"),
     check(
       "travel_time_binding_result_check",
       sql`(${t.reason} IS NULL) = (${t.spans} IS NOT NULL)`,

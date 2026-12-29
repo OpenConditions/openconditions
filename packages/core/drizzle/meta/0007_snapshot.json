@@ -7340,8 +7340,8 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "travel_time_binding_feature_id_feature_id_fk": {
-          "name": "travel_time_binding_feature_id_feature_id_fk",
+        "travel_time_binding_feature_id_fkey": {
+          "name": "travel_time_binding_feature_id_fkey",
           "tableFrom": "travel_time_binding",
           "tableTo": "feature",
           "schemaTo": "conditions",
