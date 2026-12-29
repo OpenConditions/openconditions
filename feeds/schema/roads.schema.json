@@ -1835,6 +1835,14 @@
               "left_first"
             ]
           },
+          "measurementTimePosition": {
+            "type": "string",
+            "enum": [
+              "start",
+              "middle",
+              "end"
+            ]
+          },
           "timezone": {
             "type": "string"
           },

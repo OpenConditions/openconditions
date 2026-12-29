@@ -154,6 +154,40 @@ describe("flowOutput", () => {
     expect(observations[0]!["phenomenonTime"]).toEqual({ instant: "2026-09-18T10:00:00.000Z" });
   });
 
+  it.each([
+    [undefined, "2026-09-18T09:57:59.000Z", "2026-09-18T09:59:00.000Z"],
+    ["end", "2026-09-18T09:57:59.000Z", "2026-09-18T09:59:00.000Z"],
+    ["middle", "2026-09-18T09:58:29.500Z", "2026-09-18T09:59:30.500Z"],
+    ["start", "2026-09-18T09:59:00.000Z", "2026-09-18T10:00:01.000Z"],
+  ] as const)("places a period whose time is at its %s", (timePosition, start, end) => {
+    const jam = {
+      speedKph: 5,
+      los: "stationary",
+      ...(timePosition !== undefined ? { timePosition } : {}),
+    } as const;
+    const out = assemble([reading({ ...jam, periodSec: 61 })]);
+    expect(out.observations.map((o) => o["phenomenonTime"])).toEqual([
+      { start, end },
+      { start, end },
+    ]);
+    // Congestion is dated by the end of the reading it was derived from.
+    expect(out.situations[0]!["validity"]).toMatchObject({ start: end });
+
+    const instant = assemble([reading(jam)]);
+    expect(instant.observations[0]!["phenomenonTime"]).toEqual({
+      instant: "2026-09-18T09:59:00.000Z",
+    });
+    expect(instant.situations[0]!["validity"]).toMatchObject({ start: "2026-09-18T09:59:00.000Z" });
+
+    // The poll's own time always ends the period.
+    const undated = assemble([reading({ ...jam, periodSec: 61, at: "soon" })]);
+    expect(undated.observations[0]!["phenomenonTime"]).toEqual({
+      start: "2026-09-18T09:58:59.000Z",
+      end: "2026-09-18T10:00:00.000Z",
+    });
+    expect(undated.situations[0]!["validity"]).toMatchObject({ start: "2026-09-18T10:00:00.000Z" });
+  });
+
   it("drops a reading with nothing to say", () => {
     expect(assemble([reading({})])).toEqual({ features: [], observations: [], situations: [] });
   });

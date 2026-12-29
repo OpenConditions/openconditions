@@ -1,5 +1,5 @@
 import type { AccessMode } from "@openconditions/model";
-import type { LaneNumbering, SpeedUnit } from "./feed-schema.js";
+import type { LaneNumbering, SpeedUnit, TimePosition } from "./feed-schema.js";
 import type { GeoJsonMapping } from "./model.js";
 
 /**
@@ -44,6 +44,8 @@ export interface SourceDescriptor {
   accessMode?: AccessMode;
   /** How the source numbers lanes, when it numbers them from the left. */
   laneNumbering?: LaneNumbering;
+  /** Where in its period a DATEX `measurementTimeDefault` without a `timeMeaning` lies; the end when absent. */
+  measurementTimePosition?: TimePosition;
   /** Source-native keys a record may keep in `extras`. */
   extrasAllow?: string[];
   /** Field mapping for the generic GeoJSON parser (only set for geojson feeds). */

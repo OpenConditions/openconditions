@@ -63,7 +63,7 @@
   ],
   "observations": [
     {
-      "id": "oc:observation:be-miv-flow:830bbb87a29cfbe48d23e80d17231b76e19af114ab2720f040bfbb0da3c2ee5e",
+      "id": "oc:observation:be-miv-flow:4582a2603b2e4a954ca0568f7afa67e5b0cc8c797bf87d4e0b6cd19ae5204371",
       "temporality": "live",
       "location": {
         "geometry": {
@@ -109,18 +109,18 @@
         "unit": "km/h"
       },
       "phenomenonTime": {
-        "start": "2026-07-10T15:20:00.000Z",
-        "end": "2026-07-10T15:21:00.000Z"
+        "start": "2026-07-10T15:21:00.000Z",
+        "end": "2026-07-10T15:22:00.000Z"
       },
       "aggregation": "mean",
-      "canonicalId": "8cb976e271abba1b735860d6b15a3509f88d90b7789b3a14bedac45d99f20eae",
+      "canonicalId": "a8a095d55f28a0066b7d9b272b6805c26cfee0f802fad9e57db05b265b95808f",
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "4f8086d0c1a8a95c10d93e57f4e5a899f6a8c2c659a032d90a6ffc5828b2d914"
+      "contentHash": "7d06b64a11fb7852618578c813e7100eeb3a9ba91e65c90cae3183180c145176"
     },
     {
-      "id": "oc:observation:be-miv-flow:5504d60c60139433824fd5228ea8e04fbd5b9a00c4f214ddfed96b0010eb7ab1",
+      "id": "oc:observation:be-miv-flow:83d69391e46c082f9d3dd91272b9318ad55a82e59c22db6105df767c4d8237b4",
       "temporality": "live",
       "location": {
         "geometry": {
@@ -166,18 +166,18 @@
         "unit": "1/h"
       },
       "phenomenonTime": {
-        "start": "2026-07-10T15:20:00.000Z",
-        "end": "2026-07-10T15:21:00.000Z"
+        "start": "2026-07-10T15:21:00.000Z",
+        "end": "2026-07-10T15:22:00.000Z"
       },
       "aggregation": "mean",
-      "canonicalId": "0be18695c93cce7964685e1e8bd942c8a90adc6fa7ccd1f4f3a39392dd95e369",
+      "canonicalId": "e0550d4d9de6ae42b85e7354e9528b667ec54b2d85d3a12ced82d3715a5d08cc",
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "5e9e7862964539c7dab2515a763f676b215f53c7bfabed0f1f3db37fea8f749d"
+      "contentHash": "16bd77adb9041df2f53f889e5fa09e2237b5169dbe5da1fbee25e79f5d79ec8a"
     },
     {
-      "id": "oc:observation:be-miv-flow:bcb2f4d160ab6433fd831be6d4446d90344f384641a7b953425bc4f41f6d1588",
+      "id": "oc:observation:be-miv-flow:9f823096e454ec92738b845eebbee2c54a2c0d156f82cfd017cea89dbaefdc2d",
       "temporality": "live",
       "location": {
         "geometry": {
@@ -223,18 +223,18 @@
         "unit": "%"
       },
       "phenomenonTime": {
-        "start": "2026-07-10T15:20:00.000Z",
-        "end": "2026-07-10T15:21:00.000Z"
+        "start": "2026-07-10T15:21:00.000Z",
+        "end": "2026-07-10T15:22:00.000Z"
       },
       "aggregation": "mean",
-      "canonicalId": "4e3aaa9b6ae513ebb81bfec3801608f3af7ca5a0c9bcd2f597e62d3cb973f354",
+      "canonicalId": "897ebbd2b902a6502228e50f94e9e9b5640a84c6a3c8665f9fa0f05616384dcf",
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "23c22acdfeb0ba38136ec9508aeabab46270d7693952da2d3813af46129702af"
+      "contentHash": "3e16eca27ad2c104211ab29c4e24841d821add79ec14a9a06eac96c4222c8f8f"
     },
     {
-      "id": "oc:observation:be-miv-flow:715f4b3113df7c7c6524435c849440fcea4873ec7631e1f2d01cfd2696c94f45",
+      "id": "oc:observation:be-miv-flow:f04fa2d9969a240008c28ccfdfed24d77b1f74b6bd39b6d24a1ab42fc1f4701e",
       "temporality": "live",
       "location": {
         "geometry": {
@@ -283,15 +283,15 @@
         "unit": "km/h"
       },
       "phenomenonTime": {
-        "start": "2026-07-10T15:20:00.000Z",
-        "end": "2026-07-10T15:21:00.000Z"
+        "start": "2026-07-10T15:21:00.000Z",
+        "end": "2026-07-10T15:22:00.000Z"
       },
       "aggregation": "mean",
-      "canonicalId": "6f6073982d9161ecb3d101f7d3a6821f54414ae6105b574ce75de3847c4d6a6e",
+      "canonicalId": "371775e8ad50ab718a16e339a4fec5cb9481d968808350d070ff46e14378c813",
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "f31f45232332622e9d57fa3a5bebb303817e98f667e8b9d28c32d9ba1008a532"
+      "contentHash": "6af71cd33375a80ba0ae5e2124e71e624d89b115e3074bbac5f5d48b99bbd4c8"
     }
   ],
   "situations": []
