@@ -560,6 +560,9 @@ async function finishFeaturePoll(
     updated: counts.updated,
     deleted: counts.deleted,
     rejected: counts.rejected,
+    ...(summary.observations.withheld === undefined
+      ? {}
+      : { withheld: summary.observations.withheld }),
     ...skipsOf(skipped),
   };
 }
@@ -601,7 +604,8 @@ export async function finishStatusPoll(
   poll.steps.lap("write");
   poll.steps.writeMs = summary.stepsMs;
   logRejections(src.id, summary);
-  // As for a full poll: an unconfirmed shrink is fetched anew, not conditionally.
+  // As for a full poll: the validators of an unconfirmed shrink are not kept,
+  // so that the same answer is read again rather than called not modified.
   if (summary.observations.withheld === undefined) poll.acceptFetch?.();
 
   const durationMs = Date.now() - poll.start;

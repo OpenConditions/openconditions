@@ -77,6 +77,8 @@ export interface RunResult {
    * already closed: they never reach it. Absent when none.
    */
   pastRollup?: number;
+  /** Readings a features poll did not state, kept while that shrink is unconfirmed. Absent when none. */
+  withheld?: number;
   /**
    * Per-run source-record accounting for a complete-snapshot source. Bounded
    * counts only — never record ids as metric labels and never record bodies.
@@ -178,6 +180,12 @@ export interface RoleState {
    * through it, without the snapshot.
    */
   statusIndex?: StatusIndex;
+  /**
+   * For a format with whole lists of states: the parse that built the index
+   * withheld no reading as a suspected shrink, so the index places every
+   * stored one and a list read through it may end those it does not state.
+   */
+  statusIndexWhole?: boolean;
 }
 
 /** A poll's open attempt row, and whether a status update has closed it yet. */

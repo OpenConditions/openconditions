@@ -1064,13 +1064,13 @@ describe("status-only polls", () => {
     expect(await validity(h.feed.id)).toEqual({ a: null, b: at(1_800_000), c: at(1_800_000) });
   }, 60_000);
 
-  it("a tick of changes beside a whole list ends nothing, nor does a held list; a new list does", async () => {
-    const name = "live-list-changes";
+  /** A live feed with an hourly whole list of states and the changes since it. */
+  const listAndChanges = (name: string) => {
     const role = (file: string, cadenceSec: number) => ({
       url: `https://example.test/${name}/${file}.json`,
       cadenceSec,
     });
-    const h = liveHarness(
+    return liveHarness(
       name,
       LIVE_LIST_CHANGES_FORMAT,
       feedNamed(name, LIVE_LIST_CHANGES_FORMAT, {
@@ -1079,6 +1079,10 @@ describe("status-only polls", () => {
         changes: role("changes", 300),
       }),
     );
+  };
+
+  it("a tick of changes beside a whole list ends nothing, nor does a held list; a new list does", async () => {
+    const h = listAndChanges("live-list-changes");
     await h.tick(0);
     h.answer.changes = { a: "1.810" };
     h.requested.length = 0;
@@ -1096,6 +1100,55 @@ describe("status-only polls", () => {
     await h.tick(3_900_000);
     expect(parseLive).toHaveBeenCalledTimes(1);
     expect(await validity(h.feed.id)).toEqual({ a: null, b: at(3_900_000) });
+  }, 60_000);
+
+  it("one cut-off sites answer is not confirmed by the whole lists read through its index", async () => {
+    const h = liveHarness("live-list-cut-sites", LIVE_LIST_FORMAT);
+    h.answer.ids = ["a", "b", "c"];
+    h.answer.status = { a: "1.700", b: "1.700", c: "1.700" };
+    await h.tick(0);
+    const held = { a: null, b: null, c: null };
+    h.answer.ids = ["a"];
+    await h.tick(DAY);
+    for (const later of [300_000, 600_000, 900_000]) await h.tick(DAY + later);
+    expect(parseLive).toHaveBeenCalledTimes(2);
+    expect(await validity(h.feed.id)).toEqual(held);
+    // The next sites hold them all: the lists may end a reading again.
+    h.answer.ids = ["a", "b", "c"];
+    await h.tick(2 * DAY);
+    h.answer.status = { a: "1.700", b: "1.700" };
+    await h.tick(2 * DAY + 300_000);
+    expect(await validity(h.feed.id)).toEqual({ ...held, c: at(2 * DAY + 300_000) });
+  }, 60_000);
+
+  it("a parse without the whole list leaves no index: the list that comes next is parsed in full", async () => {
+    const h = liveHarness("live-list-restart", LIVE_LIST_FORMAT);
+    await h.tick(0);
+    h.restart();
+    h.answer.statusFails = true;
+    await h.tick(300_000);
+    expect(parseLive).toHaveBeenCalledTimes(2);
+    expect(h.roles().statusIndex).toBeUndefined();
+    h.answer.statusFails = false;
+    await h.tick(600_000);
+    expect(parseLive).toHaveBeenCalledTimes(3);
+    expect(h.roles().statusIndex).toBeInstanceOf(Map);
+    expect(await validity(h.feed.id)).toEqual({ a: null, b: null });
+  }, 60_000);
+
+  it("a held list parsed again and again counts once towards a shrink", async () => {
+    const h = listAndChanges("live-list-held");
+    h.answer.ids = ["a", "b", "c"];
+    await h.tick(0);
+    h.answer.ids = ["a"];
+    await h.tick(DAY);
+    // Each tick fetches the changes alone and, without an index, parses in full.
+    for (const later of [300_000, 600_000, 900_000]) {
+      delete h.roles().statusIndex;
+      await h.tick(DAY + later);
+    }
+    expect(parseLive).toHaveBeenCalledTimes(5);
+    expect(await validity(h.feed.id)).toEqual({ a: null, b: null, c: null });
   }, 60_000);
 
   it("a full poll whose status role was left out ends no reading", async () => {

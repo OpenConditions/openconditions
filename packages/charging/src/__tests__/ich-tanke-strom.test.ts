@@ -176,8 +176,6 @@ describe("ich-tanke-strom", () => {
     expect(out.observations).toEqual([]);
     // Nor does their absence end the stored ones.
     expect(out.publication).toMatchObject({ featuresComplete: true, statesComplete: false });
-    // Without an index, the next status list is read with the locations' own states.
-    expect(out.statusIndex).toBeUndefined();
     const point = evsesOf(siteOf(out, ALPENLAND)).find((c) => c.key === "1690");
     expect(point?.lifecycle).toBe("planned");
 

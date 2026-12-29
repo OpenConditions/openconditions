@@ -95,8 +95,6 @@ const withoutListedStates = (index: StatusIndex): StatusIndex =>
  * the two. So without the list (the role failed and nothing is held) it is not
  * read and the stored states stand, and a poll of the changes, which cannot
  * tell an EVSE without a status from one that did not change, leaves it out.
- * Nor is there an index then: it would lack the listed states, and the next
- * list, read through it, would end those stored.
  */
 export function parseIchTankeStrom(
   feed: ChargingCatalogFeed,
@@ -121,7 +119,6 @@ export function parseIchTankeStrom(
   );
   // That no state is read here does not say that any has ended.
   if (!statusListed) {
-    delete out.statusIndex;
     out.publication = { featuresComplete: true, offersComplete: true, statesComplete: false };
   }
   return out;

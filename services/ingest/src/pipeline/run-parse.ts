@@ -91,6 +91,10 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
 
   const live = liveRoles(src);
   const index = deps.roles?.statusIndex;
+  // The whole lists of states, and whether this poll fetched each: a held one
+  // was counted when it came, and says nothing new of what ended.
+  const lists = live.filter((role) => format.endpoints[role]?.statesComplete === true);
+  const listed = lists.every((role) => fetched.includes(role));
   // Only live states came: the snapshot the index was built from stands, so
   // its readings are written without parsing it again.
   if (
@@ -101,10 +105,6 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
     due.every((role) => live.includes(role))
   ) {
     const parseStatus = format.parseStatus;
-    // Every whole list of states was answered in full this poll: a held one
-    // that stood in, or one with items missing, says nothing of what ended.
-    const lists = live.filter((role) => format.endpoints[role]?.statesComplete === true);
-    const listed = lists.length > 0 && lists.every((role) => fetched.includes(role));
     const statusAndFinish = async (): Promise<RunResult> => {
       steps.lap("gate");
       let output: StatusOutput;
@@ -115,7 +115,13 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
       }
       steps.lap("parse");
       const poll = buildPollContext();
-      const statesComplete = listed && poll.statesComplete && poll.warning === undefined;
+      // A warning is a failed role, or a list with answers missing.
+      const statesComplete =
+        lists.length > 0 &&
+        listed &&
+        keptRoles.statusIndexWhole === true &&
+        poll.statesComplete &&
+        poll.warning === undefined;
       return finishStatusPoll(poll, output, statesComplete, drainSkipped(src.id));
     };
     return deps.parseGate
@@ -227,13 +233,24 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
       src.format === "dwd-cdc-10min"
         ? await payloadsOf(roles.filter((role) => role.endsWith("_stations")))
         : undefined;
-    const result = await finishPoll(buildPollContext(smnWindow), format, parsed, {
+    const poll = buildPollContext(smnWindow);
+    if (!listed) poll.statesComplete = false;
+    const result = await finishPoll(poll, format, parsed, {
       heldPayload,
       ...(snapshotInspection ? { snapshotInspection } : {}),
       ...(dwdStationPayloads ? { dwdStationPayloads } : {}),
     });
-    if (keptRoles && live.length > 0 && result.error === undefined && parsed.statusIndex) {
+    // Without its whole lists, the parse may have built an index that lacks
+    // what only they place or replace: the next poll parses in full instead.
+    if (
+      keptRoles &&
+      live.length > 0 &&
+      listed &&
+      result.error === undefined &&
+      parsed.statusIndex
+    ) {
       keptRoles.statusIndex = parsed.statusIndex;
+      if (lists.length > 0) keptRoles.statusIndexWhole = result.withheld === undefined;
     }
     return result;
   };

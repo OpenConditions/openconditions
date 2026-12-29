@@ -40,7 +40,9 @@ export interface EndpointRole {
    * A `status` role whose every answer lists all the states its publisher
    * holds now, so that the readings `parseStatus` gives it are every polled
    * change-only reading of the source: one stored and not among them has
-   * ended. Unset, a poll of live states alone ends none. Never set on a role
+   * ended. That takes an index placing every point the full parse published,
+   * so one built without a fresh list, or while a shrink was withheld, ends
+   * none. Unset, a poll of live states alone ends none. Never set on a role
    * of changes (`accumulatesSince`).
    */
   statesComplete?: boolean;
