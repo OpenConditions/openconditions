@@ -434,7 +434,8 @@ export function effectsOf(event: RoadEvent, ctx: EffectContext): PlacedEffect[] 
     });
   }
   if (event.type === "contraflow") drafts.push({ kind: "contraflow", fields: { ...measure } });
-  if (event.speedLimitKph !== undefined && event.speedLimitKph > 0) {
+  const phaseSpeed = event.situation?.phaseSpeed;
+  if (phaseSpeed !== "unresolved" && event.speedLimitKph !== undefined && event.speedLimitKph > 0) {
     drafts.push({
       kind: "speed_limit",
       fields: {
@@ -446,7 +447,10 @@ export function effectsOf(event: RoadEvent, ctx: EffectContext): PlacedEffect[] 
   }
   if (event.restrictionDetails === undefined) {
     const units = event.sourceFormat === "wzdx" ? WZDX_UNITS : UNITS;
-    for (const [i, r] of (event.restrictions ?? []).entries()) {
+    // A verified phase limit already accounts for this list. Reinterpreting
+    // its quantity and length as vehicle dimensions adds spurious blockers.
+    const remaining = phaseSpeed === "whole_event" ? [] : (event.restrictions ?? []);
+    for (const [i, r] of remaining.entries()) {
       drafts.push(legacyRestriction(r, `restrictions[${i}]`, applicability, units));
     }
     // A lane's own restrictions hold on that lane only.

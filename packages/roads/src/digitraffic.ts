@@ -1,5 +1,5 @@
 import type { GeoJsonGeometry, Severity } from "@openconditions/core";
-import { coreLog, deriveSeverity } from "@openconditions/core";
+import { coreLog, deriveSeverity, orderedLine } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework";
 import {
   DIGITRAFFIC_SITUATIONS,
@@ -7,6 +7,7 @@ import {
   parseRestrictionInstant,
   toRestrictionInstant,
 } from "@openconditions/model-roads";
+import { polylineLengthM } from "./bind/geo.js";
 import { digitrafficRestrictionDetails } from "./digitraffic-restrictions.js";
 import { normalizeDtToken } from "./digitraffic-token.js";
 import { feedOrigin } from "./feed-origin.js";
@@ -14,6 +15,7 @@ import type { Restriction, RoadEvent, RoadEventType, RoadRef } from "./model.js"
 import { coarseOf, coarseType } from "./situation/classes.js";
 import { usableGeometry } from "./situation/location.js";
 import {
+  canonicalSnapshotValue,
   type RoadSnapshotRecord,
   type RoadSnapshotReport,
   reconcileRoadSnapshots,
@@ -95,6 +97,11 @@ interface DtRestriction {
 }
 
 interface DtRoadWorkPhase {
+  location?: unknown;
+  timeAndDuration?: DigitrafficTimeAndDuration;
+  locationDetails?: unknown;
+  locationOpenLr?: unknown;
+  restrictionsLiftable?: unknown;
   severity?: unknown;
   workTypes?: DtWorkType[];
   restrictions?: DtRestriction[];
@@ -142,6 +149,87 @@ function speedLimitFromPhases(ann: DigitrafficAnnouncement | null): number | und
     }
   }
   return min;
+}
+
+/**
+ * Only consume the raw restriction list when it describes one limit over
+ * the entire event. A shorter length has no offset identifying which part
+ * of the work zone it covers. Crew working hours do not set validity.
+ */
+function wholePhaseSpeed(ann: DigitrafficAnnouncement, geometry: GeoJsonGeometry): boolean {
+  const phases = roadWorkPhases(ann);
+  const phase = phases[0];
+  if (!phase || phases.length !== 1 || phase.restrictionsLiftable !== false) return false;
+  const details = ann["locationDetails"] as
+    | { roadAddressLocation?: { direction?: unknown; directionDescription?: unknown } }
+    | undefined;
+  const road = details?.roadAddressLocation;
+  if (
+    coerceString(road?.direction)?.toLowerCase() !== "both" ||
+    coerceString(road?.directionDescription)
+  )
+    return false;
+  for (const key of ["timeAndDuration", "location", "locationDetails", "locationOpenLr"] as const) {
+    if (canonicalSnapshotValue(phase[key]) !== canonicalSnapshotValue(ann[key])) return false;
+  }
+  const start = toRestrictionInstant(ann.timeAndDuration?.startTime);
+  const end = toRestrictionInstant(ann.timeAndDuration?.endTime);
+  if (!start || !end || start >= end) return false;
+  let speed: number | undefined;
+  let length: number | undefined;
+  for (const r of phase.restrictions ?? []) {
+    // A new qualifier (vehicle, time or lane) must not silently disappear.
+    if (
+      typeof r?.type !== "string" ||
+      Object.keys(r).some((key) => key !== "type" && key !== "restriction") ||
+      Object.keys(r.restriction ?? {}).some((key) => !["name", "quantity", "unit"].includes(key))
+    )
+      return false;
+    const { quantity, unit } = r.restriction ?? {};
+    switch (normalizeDtToken(r.type)) {
+      case "SPEED_LIMIT":
+        if (
+          speed !== undefined ||
+          unit !== "km/h" ||
+          typeof quantity !== "number" ||
+          !Number.isSafeInteger(quantity) ||
+          quantity <= 0 ||
+          quantity >= 255 // CoMaps reserves 255 for an unknown speed.
+        )
+          return false;
+        speed = quantity;
+        break;
+      case "SPEED_LIMIT_LENGTH":
+        if (
+          length !== undefined ||
+          unit !== "m" ||
+          typeof quantity !== "number" ||
+          !Number.isFinite(quantity) ||
+          quantity <= 0
+        )
+          return false;
+        length = quantity;
+        break;
+      case "SLOW_MOVING_MAINTENANCE_VEHICLE":
+        if (quantity !== undefined || unit !== undefined) return false;
+        break;
+      default:
+        return false;
+    }
+  }
+  if (speed === undefined) return false;
+  // v2 can repeat the limit as an announcement feature. A different value
+  // or an additional restriction would contradict the single-limit reading.
+  for (const feature of announcementFeatures(ann)) {
+    if (
+      coerceString(feature?.name)?.toLowerCase() !== "nopeusrajoitus" ||
+      feature.quantity !== speed ||
+      feature.unit !== "km/h"
+    )
+      return false;
+  }
+  const line = orderedLine(geometry);
+  return line !== undefined && (length === undefined || polylineLengthM(line) <= length);
 }
 
 function locationDescription(ann: DigitrafficAnnouncement | null): string | undefined {
@@ -473,13 +561,23 @@ function buildDigitrafficEvent(
   const severity = phaseSeverity?.severity ?? deriveSeverity({});
 
   const restrictions = restrictionsFromPhases(ann) ?? restrictionsFromFeatures(ann);
-  const speedLimitKph = speedLimitFromPhases(ann) ?? speedLimitFromFeatures(ann);
+  const phaseLimit = speedLimitFromPhases(ann);
+  const speedLimitKph = phaseLimit ?? speedLimitFromFeatures(ann);
   // A record reaching here was not ended, so an early-closing value it states
   // is one the vocabulary does not hold.
   if ([props["earlyClosing"], ann?.["earlyClosing"]].some((v) => coerceString(v) !== null)) {
     recordSkipped(src.id, "unknown_value");
   }
   const restrictionDetails = digitrafficRestrictionDetails(props as Record<string, unknown>, src);
+
+  // Only the fallback restriction list needs this classification. The
+  // separate vehicle contract owns its facts, issues and applicability.
+  const phaseSpeed =
+    ann && phaseLimit !== undefined && !restrictionDetails
+      ? wholePhaseSpeed(ann, geometry)
+        ? "whole_event"
+        : "unresolved"
+      : undefined;
 
   const recordTime =
     coerceString(props.versionTime) ??
@@ -493,6 +591,7 @@ function buildDigitrafficEvent(
     domain: "roads",
     kind: "event",
     situation: {
+      ...(phaseSpeed ? { phaseSpeed } : {}),
       ...(classification !== undefined ? { classification } : {}),
       ...(recordTime !== null ? { sourceUpdatedAt: recordTime } : {}),
       ...(coerceString(ann?.title) === null ? { headlineFromSource: false as const } : {}),

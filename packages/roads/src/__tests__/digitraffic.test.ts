@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseDigitraffic } from "../digitraffic.js";
+import { situationDrafts } from "../situation/assemble.js";
 import type { SourceDescriptor } from "../types.js";
 
 const readFixture = (name = "messages.json") =>
@@ -628,5 +629,103 @@ describe("parseDigitraffic — WEIGHT_RESTRICTION / EXEMPTED_TRANSPORT families"
     };
     fc.features[0]!.geometry = null;
     expect(parseDigitraffic(JSON.stringify(fc), DIGITRAFFIC_SOURCE)).toEqual([]);
+  });
+});
+
+describe("Digitraffic phase speed limits", () => {
+  const limit = { type: "speed limit", restriction: { quantity: 50, unit: "km/h" } };
+  const length = { type: "speed limit length", restriction: { quantity: 600, unit: "m" } };
+  const timeAndDuration = { startTime: "2026-09-06T08:00:00Z", endTime: "2026-09-07T08:00:00Z" };
+  const locationDetails = { roadAddressLocation: { direction: "both" } };
+  const phase = {
+    timeAndDuration,
+    locationDetails,
+    restrictionsLiftable: false,
+    restrictions: [limit, length, { type: "slow moving maintenance vehicle" }],
+  };
+  function parse(phases: unknown[], direction = "both", summarySpeed = 50) {
+    const events = parseDigitraffic(
+      {
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            geometry: {
+              type: "MultiLineString",
+              coordinates: [
+                [
+                  [24, 60],
+                  [24.009, 60],
+                ],
+              ],
+            },
+            properties: {
+              situationId: "speed",
+              situationType: "road work",
+              version: 1,
+              versionTime: "2026-09-06T09:00:00Z",
+              announcements: [
+                {
+                  title: "Roadworks",
+                  timeAndDuration,
+                  locationDetails: { roadAddressLocation: { direction } },
+                  features: [{ name: "Nopeusrajoitus", quantity: summarySpeed, unit: "km/h" }],
+                  roadWorkPhases: phases,
+                },
+              ],
+            },
+          },
+        ],
+      },
+      DIGITRAFFIC_SOURCE,
+    );
+    expect(events).toHaveLength(1);
+    const [draft] = situationDrafts(events, { source: DIGITRAFFIC_SOURCE });
+    return { raw: events[0]!.restrictions, effects: draft!["effects"] as { kind: string }[] };
+  }
+  it("consumes a whole-phase limit once and keeps the original evidence", () => {
+    for (const p of [phase, { ...phase, restrictions: [{ ...limit, type: "SPEED_LIMIT" }] }]) {
+      const { raw, effects } = parse([p]);
+      expect(raw).toHaveLength(p.restrictions.length);
+      expect(effects).toMatchObject([
+        { kind: "speed_limit", limit: { value: 50, unit: "km/h" }, applicability: { kind: "all" } },
+      ]);
+    }
+  });
+  it("keeps unresolved speed evidence from becoming an unconditional limit", () => {
+    for (const phases of [
+      [phase, phase],
+      [{ ...phase, restrictionsLiftable: true }],
+      [{ ...phase, locationDetails: undefined }],
+      [{ ...phase, timeAndDuration: undefined }],
+      [{ ...phase, timeAndDuration: { ...timeAndDuration, startTime: "2026-09-06T09:30:00Z" } }],
+      [{ ...phase, locationDetails: { roadAddressLocation: { direction: "pos" } } }],
+      [{ ...phase, location: { description: "different section" } }],
+      [{ ...phase, locationOpenLr: { binary: "another" } }],
+      ...[
+        [limit, limit],
+        [{ ...limit, restriction: { ...limit.restriction, vehicleType: "lorry" } }],
+        [{ ...limit, timeAndDuration }],
+        [limit, { ...length, restriction: { quantity: 100, unit: "m" } }],
+        [limit, { ...length, restriction: { quantity: 600, unit: "ft" } }],
+        [{ ...limit, restriction: { ...limit.restriction, unit: "mph" } }],
+        [{ ...limit, restriction: { ...limit.restriction, quantity: 0 } }],
+        [{ ...limit, restriction: { ...limit.restriction, timeAndDuration } }],
+        [limit, { type: "intermittent short term closure" }],
+        [limit, { type: "unknown restriction" }],
+      ].map((restrictions) => [{ ...phase, restrictions }]),
+    ]) {
+      const { effects } = parse(phases);
+      expect(effects).not.toContainEqual(expect.objectContaining({ kind: "speed_limit" }));
+      expect(effects, JSON.stringify(phases)).toContainEqual(
+        expect.objectContaining({ kind: "unsupported" }),
+      );
+    }
+    expect(parse([phase], "both", 40).effects).toContainEqual(
+      expect.objectContaining({ kind: "unsupported" }),
+    );
+    expect(parse([phase], "unknown").effects).toContainEqual(
+      expect.objectContaining({ kind: "unsupported" }),
+    );
   });
 });

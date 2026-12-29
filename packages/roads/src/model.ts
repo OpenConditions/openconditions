@@ -282,6 +282,8 @@ export interface Restriction {
  * carry. The situation assembler prefers these over the legacy fields.
  */
 export interface SituationHints {
+  /** Whether a phase speed and its supporting fields can be stated once at the event scope. */
+  phaseSpeed?: "whole_event" | "unresolved";
   /** Publisher identifiers retained independently of the chosen record identity. */
   externalIds?: Array<{ scheme: string; id: string; authority?: string }>;
   /** The classification from the source's own codes, via the roads crosswalk. */
