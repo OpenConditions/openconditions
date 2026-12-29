@@ -1,5 +1,6 @@
-import type { FeedPayloads } from "@openconditions/ingest-framework";
-import { describe, expect, test } from "vitest";
+import { drainSkipped, type FeedPayloads } from "@openconditions/ingest-framework";
+import { describe, expect, test, vi } from "vitest";
+import { parseKecoStatus } from "../formats/keco.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
 import { chargingParser } from "./helpers/charging-parser.js";
 import { type Component, components, siteFor } from "./helpers/components.js";
@@ -155,6 +156,68 @@ describe("keco", () => {
     // Chargers no answer names keep the daily state, read again as of this poll.
     expect(byReadingId(status.observations)).toEqual(byReadingId(full.observations));
     expect(status.rejected).toBe(1);
+  });
+
+  test("KECO consumes each page before decoding the next and takes the last change on a tie", () => {
+    const index = parse(payloads()).statusIndex!;
+    const first = charger("28260005", "02", "3", "20261006113000");
+    const correction = buffer({ response: { body: { items: { item: { ...first, stat: "4" } } } } });
+    const lookup = vi.spyOn(index, "has");
+    const decode = vi.spyOn(correction, "toString");
+    const status = [
+      buffer({ items: { item: [null, first, {}, { ...first, statId: "absent" }] } }),
+      correction,
+      delta([
+        { ...first, statUpdDt: "invalid" },
+        { ...first, statUpdDt: "20261006112959" },
+      ]),
+    ];
+    const out = parseKecoStatus(
+      catalogFeed("kr-keco-charging"),
+      { status },
+      parseContext(FETCHED),
+      index,
+    );
+    expect(lookup).toHaveBeenCalledBefore(decode);
+    expect(decode).toHaveBeenCalledTimes(1);
+    expect(out.rejected).toBe(2);
+    expect(out.observations).toMatchObject([
+      { result: { value: "inoperative" }, phenomenonTime: { instant: "2026-10-06T02:30:00Z" } },
+    ]);
+  });
+
+  test("KECO discards partial changes and skip counts when a later page is malformed", () => {
+    const feed = catalogFeed("kr-keco-charging");
+    const index = parse(payloads()).statusIndex!;
+    const before = structuredClone(index);
+    const poll = (...status: Buffer[]) =>
+      parseKecoStatus(feed, { status }, parseContext(FETCHED), index);
+    const unknown = delta([charger("28260005", "02", "NONE", "20261006113000")]);
+    drainSkipped(feed.id);
+    expect(() => poll(unknown, Buffer.from("{"))).toThrow(SyntaxError);
+    expect(drainSkipped(feed.id)).toEqual({});
+    expect(index).toEqual(before);
+    expect(poll()).toEqual({ observations: [], rejected: 0 });
+    expect(poll(unknown)).toEqual({ observations: [], rejected: 0 });
+    expect(drainSkipped(feed.id)).toEqual({ unknown_value: 1 });
+  });
+
+  test("KECO reports a later decode failure ahead of an earlier lookup failure", () => {
+    const index = new Map();
+    const failure = new Error("status index unavailable");
+    index.has = () => {
+      throw failure;
+    };
+    const change = delta([charger("28260005", "02", "3", "20261006113000")]);
+    const poll = (last: Buffer) =>
+      parseKecoStatus(
+        catalogFeed("kr-keco-charging"),
+        { status: [change, last] },
+        parseContext(FETCHED),
+        index,
+      );
+    expect(() => poll(Buffer.from("{"))).toThrow(SyntaxError);
+    expect(() => poll(delta([]))).toThrow(failure);
   });
 
   test("KECO: the documented charger is a site with its charger, operator and hours", () => {

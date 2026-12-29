@@ -363,16 +363,28 @@ export function parseKecoStatus(
 ): StatusOutput {
   const reader = statusReader(feed, ctx);
   const updates = new Map<string, { stat: string | undefined; at: string | undefined }>();
-  for (const item of (payloads["status"] ?? []).flatMap(itemsOf)) {
-    const key = chargerKey(text(item["statId"]), text(item["chgerId"]));
-    if (!index.has(key)) {
-      reader.reject();
-      continue;
+  // Keep only one decoded page alongside the latest updates. A page decode
+  // error still takes precedence over a failure while reading an earlier row.
+  let rowFailure: { error: unknown } | undefined;
+  payloads["status"]?.forEach((body) => {
+    const items = itemsOf(body);
+    if (rowFailure) return;
+    try {
+      for (const item of items) {
+        const key = chargerKey(text(item["statId"]), text(item["chgerId"]));
+        if (!index.has(key)) {
+          reader.reject();
+          continue;
+        }
+        const update = { stat: text(item["stat"]), at: seoulInstant(item["statUpdDt"]) };
+        const held = updates.get(key);
+        if (held === undefined || msOf(update.at) >= msOf(held.at)) updates.set(key, update);
+      }
+    } catch (error) {
+      rowFailure = { error };
     }
-    const update = { stat: text(item["stat"]), at: seoulInstant(item["statUpdDt"]) };
-    const held = updates.get(key);
-    if (held === undefined || msOf(update.at) >= msOf(held.at)) updates.set(key, update);
-  }
+  });
+  if (rowFailure) throw rowFailure.error;
   for (const [key, subjects] of index) {
     const update = updates.get(key);
     let unread = false;
