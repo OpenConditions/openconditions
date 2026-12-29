@@ -23,7 +23,7 @@ import { runJma } from "./jma-run.js";
 import { streamFeed } from "./measured-data.js";
 import { PollSteps } from "./poll-steps.js";
 import { writeModel } from "./publish.js";
-import { loadReference } from "./reference.js";
+import { loadReference, referenceOutdated } from "./reference.js";
 import { fetchDataRoles } from "./run-fetch.js";
 import { finishPoll } from "./run-finish.js";
 import { parseAndFinishRoles } from "./run-parse.js";
@@ -299,6 +299,10 @@ async function runAttempt(
     fetchedAt: attemptAt,
     cadenceSec: src.cadenceSec,
     reference,
+    // Only with reference data: a payload parsed in the child process carries no function.
+    ...(Object.keys(reference).length > 0
+      ? { referenceOutdated: (role: string) => referenceOutdated(src, role, env) }
+      : {}),
     payloadEvidence,
   };
 

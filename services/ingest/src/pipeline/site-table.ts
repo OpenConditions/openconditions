@@ -1,8 +1,11 @@
 import type { Readable } from "node:stream";
 import { createGunzip } from "node:zlib";
 import { maxFeedBytes, type StreamTee } from "@openconditions/ingest-framework";
-import type { FlowSites, SiteTableParser } from "@openconditions/roads";
-import { createPredefinedLocationsParser, createSiteTableParser } from "@openconditions/roads";
+import {
+  createPredefinedLocationsParser,
+  createSiteTableParser,
+  createTravelTimeRoutesParser,
+} from "@openconditions/roads";
 import type { StreamTeeFactory } from "../raw/stream-tee.js";
 import type { BodyStreamFactory } from "./body-stream.js";
 import { withStreamRetry } from "./stream-retry.js";
@@ -10,10 +13,17 @@ import { withStreamRetry } from "./stream-retry.js";
 /** Ceiling on a single site table's decompressed bytes; matches the guard's byte cap. */
 const MAX_DECOMPRESSED_BYTES = maxFeedBytes();
 
+/** Reads one table chunk by chunk into what its format's parser joins readings against. */
+interface TableParser {
+  write(chunk: string): void;
+  close(): unknown;
+}
+
 /** The streaming parsers of the DATEX reference decoders, by decoder. */
-const SITE_TABLE_PARSERS: Readonly<Record<string, () => SiteTableParser>> = {
+const SITE_TABLE_PARSERS: Readonly<Record<string, () => TableParser>> = {
   "datex2-sites": createSiteTableParser,
   "datex2-locations": createPredefinedLocationsParser,
+  "datex2-travel-time-routes": createTravelTimeRoutesParser,
 };
 
 /** Whether `decoder` reads a DATEX site table (or predefined locations) as a stream. */
@@ -29,9 +39,9 @@ export function isSiteTableDecoder(decoder: string): boolean {
 async function streamIntoParser(
   source: Readable,
   gzip: boolean,
-  makeParser: () => SiteTableParser,
+  makeParser: () => TableParser,
   { tee, finish }: StreamTee,
-): Promise<FlowSites> {
+): Promise<unknown> {
   const parser = makeParser();
   // `.pipe()` does not forward the source's errors to the gunzip stream, so a
   // mid-stream socket drop on the (multi-hundred-MB) download would surface as an
@@ -59,6 +69,8 @@ async function streamIntoParser(
     complete = true;
   } finally {
     if (decoded !== source) source.destroy();
+    // A parser that refuses the document leaves the rest of it unread.
+    decoded.destroy();
     await finish(complete);
   }
   return parser.close();
@@ -85,7 +97,7 @@ export async function readSiteTable(
     stream: BodyStreamFactory;
     teeFor: StreamTeeFactory;
   },
-): Promise<FlowSites> {
+): Promise<unknown> {
   const makeParser = SITE_TABLE_PARSERS[opts.decoder];
   if (!makeParser) throw new Error(`no site-table parser for ${opts.decoder}`);
   return withStreamRetry(async () => {

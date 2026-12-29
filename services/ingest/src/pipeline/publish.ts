@@ -472,7 +472,7 @@ async function withOngoingOnsets(
  * false (the poll could not derive any), which keeps the stored ones. It
  * holds only the sites that reported, so a site is never withdrawn for
  * missing one poll (the sweep retires the sites of a source that stopped
- * polling). A poll that `restatesTransient` ends the transient series it no
+ * polling), unless `featuresComplete` says that it holds them all. A poll that `restatesTransient` ends the transient series it no
  * longer restates.
  *
  * The publication counts keep their meaning, records written: a new or
@@ -488,6 +488,8 @@ export async function publishFlows(
     atomic?: boolean;
     /** Whether the poll could derive congestion at all; default true. */
     situationsComplete?: boolean;
+    /** The poll holds every feature of the source; default false. */
+    featuresComplete?: boolean;
     /** The poll restates every transient reading in effect: one it does not restate has ended. */
     restatesTransient?: boolean;
   },
@@ -506,7 +508,10 @@ export async function publishFlows(
       },
       {
         ...writeContext(input),
-        complete: { situation: input.situationsComplete ?? true },
+        complete: {
+          situation: input.situationsComplete ?? true,
+          feature: input.featuresComplete ?? false,
+        },
         restatesTransient: input.restatesTransient === true,
         latestCache: cache,
       },
@@ -557,7 +562,7 @@ export async function publishFlows(
       rowCount: liveFeatures + liveSituations,
       inserted: f.created + f.restored + s.created + s.restored,
       updated: f.updated + s.updated + summary.observations.kept,
-      deleted: s.withdrawn,
+      deleted: f.withdrawn + s.withdrawn,
       rejected: input.rejected + summary.rejected.length,
     };
     const outcome = "changed";
