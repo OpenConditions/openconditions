@@ -149,7 +149,7 @@ describe("digitraffic v2 restriction extraction", () => {
     }
   });
 
-  it("preserves phase location identity and references without a graph binding", () => {
+  it("keeps an out-of-country point as raw evidence only, outside the phase location references", () => {
     const details = digitrafficRestrictionDetails(propsOf("GUID50465935"), src)!;
     const fact = details.facts[0]!;
     expect(fact.scope.sourceLocationRefs).toEqual({
@@ -158,8 +158,8 @@ describe("digitraffic v2 restriction extraction", () => {
       roadSection: 1,
       primaryDistance: 1971,
       secondaryDistance: 2160,
-      openlr: "IzWZ1wFPPg==",
     });
+    expect(fact.sourceTokens["rejectedOpenLr"]).toBe("IzWZ1wFPPg==");
     expect(fact.scope.locationDescription).toContain("Paikasta Pohja");
     expect(fact.scope.restrictionBinding).toBe("not_established");
   });

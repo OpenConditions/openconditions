@@ -98,7 +98,7 @@
                   "Receive the API key by email once approved."
                 ],
                 "cost": "Free for non-commercial use (commercial use needs a paid agreement).",
-                "notes": "Data is CC BY 4.0 (MTS-K) — attribution required. Free-tier limits: 1 request/min, 25 km radius.",
+                "notes": "Credit MTS-K under CC BY 4.0. The free tier allows one request per minute within a 25 km radius.",
                 "email": {
                   "to": "info@tankerkoenig.de",
                   "subject": "Tankerkönig API key request (non-commercial)",
@@ -393,7 +393,7 @@
               "Receive the API key by email once approved."
             ],
             "cost": "Free for non-commercial use (commercial use needs a paid agreement).",
-            "notes": "Data is CC BY 4.0 (MTS-K) — attribution required. Free-tier limits: 1 request/min, 25 km radius.",
+            "notes": "Credit MTS-K under CC BY 4.0. The free tier allows one request per minute within a 25 km radius.",
             "email": {
               "to": "info@tankerkoenig.de",
               "subject": "Tankerkönig API key request (non-commercial)",

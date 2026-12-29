@@ -1,241 +1,68 @@
+---
+title: Inspect a captured situation feed
+description: Reproduce a parse offline and trace a missing incident through validation, public filtering and export.
+---
+
 # Inspect a captured situation feed
 
-Use the offline inspector when an upstream incident looks different after
-parsing or disappears from an export. It puts the captured payload's hash,
-parser draft, canonical validation, geometry/direction/effects, and actual
-publisher output in one JSON report. It needs Node/pnpm and a source checkout;
-it needs neither a database nor feed credentials and makes no network requests.
+If an incident disappears or changes shape in an export, compare its source bytes with the parser output and the records that reach each exporter. The inspector runs locally without a database, credentials or network requests. It accepts the `main` payloads of situation feeds only.
 
 ## Reproduce a sample
 
-From the repository root:
+From the repository root, install dependencies and run `pnpm build` once. Use `jq` to read the report.
 
 ```bash
-pnpm install --frozen-lockfile
-pnpm build
+out=$(mktemp -d)
+sample="$PWD/packages/roads/src/__tests__/fixtures/lta/incidents.json"
 pnpm --silent --filter @openconditions/ingest inspect-feed sg-lta-events \
-  --at 2026-06-28T10:00:00Z \
-  --payload "$PWD/packages/roads/src/__tests__/fixtures/lta/incidents.json" \
-  > /tmp/feed-inspection.json
+  --at 2026-06-28T10:00:00Z --payload "$sample" > "$out/sample.json"
 
-jq '.inputs, .counts, .warnings' /tmp/feed-inspection.json
+jq '.inputs, .counts, .warnings' "$out/sample.json"
 jq '.records[] | {id: .draft.id, validation, location: .canonicalPreview.location,
-  effects: .canonicalPreview.effects, effectStates, projection}' /tmp/feed-inspection.json
-jq '.exports.geojson' /tmp/feed-inspection.json > /tmp/feed-inspection.geojson
-jq -r '.exports.traff' /tmp/feed-inspection.json > /tmp/feed-inspection.traff.xml
-jq -r '.exports.datex' /tmp/feed-inspection.json > /tmp/feed-inspection.datex.xml
+  effects: .canonicalPreview.effects, effectStates, projection}' "$out/sample.json"
 ```
 
-`--at` is required and must include `Z` or an explicit offset. It supplies both
-the parse's fetch time and the export's evaluation time; use the original poll's
-fetch time for a reproducible captured-poll investigation. Source timestamps
-remain source timestamps. Repeating the same command with unchanged catalogue,
-parser and input bytes produces the same report, including synthetic stamps.
-Record the checkout's `git rev-parse HEAD` beside a saved report when comparing
-parser versions. `schemaVersion` versions the report shape, not the parser. Preview reports now
-use version `2` (structured XML diagnostics and more precise summary reasons);
-the unchanged index report remains version `1`.
+The Singapore fixture produces three situations. All three pass validation and public filtering. To inspect just the first one, add `--id 'oc:situation:sg-lta-events:1id3hlp'` to the inspector command.
 
-For a real investigation, supply the already decoded payload bytes that the
-parser receives. Archive blobs are zstd-compressed decoded responses: find the
-poll's `payload_hashes` and matching `raw_payload.storage_key` in an authorized
-local database, then decompress the corresponding blob with `zstd -dc` to a
-local sample file. The archive path and retention rules are described in the
-[ingest README](../services/ingest/README.md#raw-payloads). An evicted blob cannot
-be reconstructed from its index row. Do not fetch a newer payload and label it
-as the old poll's input.
+**Keep reports private until reviewed.** Drafts, the index and canonical previews can contain restricted source material even when every public export is empty.
 
-Repeat `--payload` for main-role pages/partitions from **the same poll**, in their
-original order. Do not combine snapshots from different times. Inputs are
-reported in that order with SHA-256 and decoded byte length. The command accepts
-at most 64 regular files and 32 MiB total decoded bytes. A preview report is limited to
-100 selected situations. Use `--list` for an ID/kind/headline index of up to
-20,000 parsed situations, then select one with `--id`. Index mode does not seal
-records or produce exports; its IDs and headlines are parser output, not
-validation results. Larger previews fail with an example exact ID. Selection happens after parsing; it cannot reduce the parser's workload.
+## Use your own sample
 
-```bash
-pnpm --silent --filter @openconditions/ingest inspect-feed sg-lta-events \
-  --at 2026-06-28T10:00:00Z --payload /tmp/sample.json \
-  --id 'oc:situation:sg-lta-events:1id3hlp' > /tmp/one-record.json
-```
+Use the decoded bytes from [the original poll](ingest.md#raw-payloads). If the archive only has an index entry left, a fresh download cannot reproduce the old input. For an available compressed blob, use `zstd -dc` to decompress it into a protected file first.
 
-To discover IDs without creating canonical/export previews:
-
-```bash
-pnpm --silent --filter @openconditions/ingest inspect-feed sg-lta-events \
-  --at 2026-06-28T10:00:00Z --payload /tmp/sample.json --list \
-  | jq '.records[] | {id, kind, headline}'
-```
-
-`--list` and `--id` are mutually exclusive. Index output remains local diagnostic
-material and may contain source text subject to redistribution restrictions.
-
-The example ID belongs to the repository fixture; choose an ID from your own
-source record/report. An unknown ID fails rather than returning an empty export.
-Use `--feeds-dir /absolute/local/feeds` to layer an operator catalogue over the
-baked catalogue. The command deliberately ignores environment catalogue and
-remote settings. Scheduled, disabled and discovered local feeds can all be
-inspected without enabling them or supplying acquisition credentials.
+- Set `--at` to the original fetch time including `Z` or a UTC offset. The inspector evaluates effects and exports at this instant. Record `git rev-parse HEAD` alongside a report to compare parser versions.
+- Repeat `--payload` in the original order for pages from **one poll**. The report lists each input's SHA-256 and length. The limit is 64 regular files totalling 32 MiB decoded. These bounds do not limit parser memory or CPU.
+- Use `--feeds-dir /absolute/local/feeds` for a local [catalogue override](configuration.md#catalogue-overrides). The inspector ignores remote and environment catalogue settings. Disabled and discovered feeds can be inspected without enabling them.
+- To find an ID, add `--list` and pipe the result to `jq '.records[] | {id, kind, headline}'`. The index covers up to 20,000 drafts without validation or exports. Replace `--list` with `--id` for an exact match. A preview can contain up to 100 selected situations. Selection happens after parsing.
 
 ## Read the report
 
-- `counts.parsed` counts drafted situations before exact-ID selection;
-  `selected`, `valid` and `publicEligible` describe successive preview stages.
-  `accounting` preserves source-record accounting when the parser provides it;
-  its counts can differ because several source records form one situation.
-  `rejectedByParser` is the parser's reported count, not a count of every lost
-  upstream record. `snapshot` preserves the declared completeness inspection;
-  a violated snapshot contract fails the command. `truncatedBySource` exposes a
-  parser's truncation signal.
-- Each `draft` is what the real main-payload parser produced. `validation`
-  contains the registry's issue paths/codes/messages when sealing fails. Invalid
-  drafts remain visible locally and never reach a publisher.
-- `canonicalPreview` uses the same attribution stamping and sealing functions
-  as ingestion. `inspect.local`, revision `1`, and `recordedAt=at` are synthetic;
-  this record has **not** been stored. Inspect source `provenance.recordId`,
-  geometry origin, extent, direction and each effect's own location rather than
-  inferring travel order from coordinate order.
-- `effectStates` evaluates each effect at the fixed instant. An ended or unknown
-  effect can disappear from XML while the situation's nature is still exported.
-- `projection.public` applies source restriction and the real public licence /
-  upstream-licence filtering. The actual GeoJSON/XML use the resulting public
-  records, including reporter stripping. A source/rights refusal is separate
-  from `projection.traff` or `.datex` refusing a mapping. XML counts come from the
-  actual publisher; a situation can produce multiple messages/records.
-  `reason` is a summary: source/rights refusal first, otherwise the first
-  exporter withholding code if nothing was emitted, or `no_representable_message`
-  when no representable event remains. It is `null` if anything was emitted,
-  even when some fields or effects were lost. Read `diagnostics` in both cases.
-- `exports` holds the real emitter output for the **selected** public-eligible
-  previews. Compare it with canonical geometry, applicability and effect states.
-  DATEX reduces locations to representative points and is not an SRTI/NAP
-  publication; see [DATEX conformance](datex-conformance.md). TraFF may also omit
-  unsupported events or location detail. A successful emission is not a claim
-  of lossless conversion or acceptance by a navigation client.
+1. Compare `counts.parsed` with `selected`, `valid` and `publicEligible` under `counts`. Several source rows can form one situation. Check `accounting`, `rejectedByParser`, `snapshot` and `truncatedBySource` where available. An empty parse can indicate malformed input. Check the bytes and the snapshot contract before assuming the publisher withdrew every incident.
+2. Compare each `draft` with `validation`. Invalid drafts stay in the report. Valid ones have a `canonicalPreview` with synthetic instance, revision and recording time. Check direction, geometry origin and each effect's own location. Coordinate order alone cannot establish travel direction.
+3. Check `effectStates` at the chosen time and `projection.public` for [rights restrictions](licensing.md). A refusal here can leave exporter diagnostics empty. Only public-eligible previews reach `exports`.
 
 ### Explain XML losses
 
-Each `projection.traff.diagnostics` and `projection.datex.diagnostics` entry
-comes from the actual exporter decision path, evaluated against the
-public-eligible preview. It includes:
-
-- `code`: a stable machine-readable decision code; use this rather than matching
-  the explanatory `message` text.
-- `scope`: `situation` for an entire-situation gate, `message` for an individual
-  TraFF message, `effect` for a skipped effect, or `field` for an omitted/reduced
-  field. Withholding the parent TraFF message can still leave an own-location
-  effect message in the output.
-- `disposition`: `withheld`, `omitted` or `reduced`.
-- `path`: an RFC 6901 JSON pointer into `canonicalPreview`, including indexed
-  phase paths such as `/details/phases/0/effects/0/location/fuzziness`.
-  An inherited direction points to `/location/direction`, rather than a field
-  absent from the effect. A gate can point to a required field missing from a
-  legacy draft caller; the inspector itself projects sealed records.
-- `situationId`, plus `effectId` when the decision concerns an effect.
-
-| Code                                       | What it explains                                                                                                                                                                                                                      |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `coarse_location`                          | A root or effect location has non-exact precision. Both XML exporters withhold the whole situation, except that DATEX writes a place a location table gave (VILD) as its Alert-C point; GeoJSON can retain it.                        |
-| `vehicle_specific_effect`                  | Vehicle applicability (including every vehicle but some) or an intrinsically vehicle-specific effect kind cannot be represented faithfully; the whole situation is withheld. DATEX states one exact group of vehicle characteristics. |
-| `restriction_evidence`                     | Incomplete normalization or unknown applicability blocks the whole situation. Multiple applicable blockers are reported.                                                                                                              |
-| `unrepresentable_direction`                | TraFF cannot infer travel order from an explicit direction. An effect direction blocks the situation; a root/inherited location direction blocks that message.                                                                        |
-| `direction_not_exported`                   | This DATEX emitter omits a direction it cannot state (a point's bearing and an Alert-C direction travel) while still emitting records.                                                                                                |
-| `geometry_to_point`                        | An emitted geometry that is neither a point nor a line becomes its first coordinate.                                                                                                                                                  |
-| `geometry_to_endpoints`                    | TraFF emits only the endpoints of a line with intermediate coordinates.                                                                                                                                                               |
-| `missing_geometry`                         | A TraFF message has no usable coordinate and is withheld.                                                                                                                                                                             |
-| `effect_ended`, `effect_time_unknown`      | The XML effect projection was skipped at the fixed evaluation instant. Scheduled effects remain eligible.                                                                                                                             |
-| `unsupported_nature`, `unsupported_effect` | The current registry/emitter has no event/management-record mapping for this classification or effect. Other messages/records can survive.                                                                                            |
-| `field_not_exported`                       | A specifically instrumented field is omitted, including delay durations that cannot be represented at TraFF whole-minute precision (queue length can still travel).                                                                   |
-| `field_precision_reduced`                  | TraFF rounded delay seconds to whole minutes. See [delay durations](traff.md#delay-durations).                                                                                                                                        |
-| `conflicting_effects`                      | TraFF withheld a message containing differing same-type restrictions, or DATEX omitted conflicting delay durations from its single leading-record supplement.                                                                         |
-| `unsupported_timing`                       | The whole situation is withheld because the current XML emitter cannot preserve a recurring period, exception or lifecycle status. The pointer identifies the inherited root, phase or effect rule.                                   |
-
 ```bash
-jq '.records[] | {id: .draft.id,
-  traff: .projection.traff, datex: .projection.datex}' /tmp/feed-inspection.json
-jq '.records[].projection | .traff.diagnostics[], .datex.diagnostics[]
-  | select(.disposition == "reduced")' /tmp/feed-inspection.json
+jq '.records[].projection | .traff.diagnostics[], .datex.diagnostics[],
+  .cifs.diagnostics[] | {code, disposition, scope, path}' "$out/sample.json"
+jq '.exports.geojson' "$out/sample.json" > "$out/situations.geojson"
+jq -r '.exports.cifs' "$out/sample.json" > "$out/incidents.xml"
 ```
 
-Invalid drafts and records withheld by source/rights policy have empty XML
-diagnostic arrays; their earlier refusal is in `reason`. Export diagnostics do
-not override validation or public filtering. Geometry reductions are reported
-only for emitted locations, not every geometry stored on the situation.
+Use `.exports.traff` or `.exports.datex` to inspect the other XML formats. A null `reason` means the exporter emitted something. It can still omit an effect or reduce a field. Look up `path` as a JSON pointer into `canonicalPreview`. Use the stable `code` for comparisons.
 
-This is a **non-exhaustive explanation of instrumented exporter decisions**.
-An empty array does not certify a lossless conversion: other canonical metadata,
-quantifiers, text, validity detail or duplicated events may not travel. Inspect
-`exports` for the authoritative result. DATEX delay duration is a leading-record
-supplement, selected independently of management-effect time filtering; its
-presence is not evidence that the delay effect is active. Diagnostics deliberately
-do not label that entire effect withheld merely because its window ended.
+| Example diagnostic                                                | What to compare                                                                                       |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `vehicle_specific_effect` or `restriction_evidence`               | Check which vehicles the restriction applies to and whether the target format can express that group. |
+| `coarse_location`, `geometry_to_point` or `geometry_to_endpoints` | Compare the stored extent with the geometry each exporter kept.                                       |
+| `unrepresentable_geometry`                                        | Look for a gap, a repeated vertex or a zero-length part in a TraFF line.                              |
+| `unrepresentable_direction` or `direction_not_exported`           | Check whether the exporter withheld a message or omitted only the direction.                          |
+| `effect_ended`, `effect_time_unknown` or `unsupported_timing`     | Check the evaluation time, recurring periods, exceptions and any inherited timing.                    |
+| `field_precision_reduced` or `conflicting_effects`                | Inspect the emitted values. TraFF can round delays to whole minutes.                                  |
 
-An empty parse is **not** proof of an empty source. Some legacy parsers return
-nothing for malformed/unsupported input and do not report every rejection. The
-inspector flags an empty parse with `empty_parse_is_not_proof_of_empty_source`;
-check the raw bytes, expected format and completeness contract before concluding
-that events were withdrawn.
+For a reproducible difference, try `fi-digitraffic-events` with `digitraffic/weight-restriction.json` in the same fixtures directory. GeoJSON preserves the vehicle restriction. The three XML exporters withhold the situation with `vehicle_specific_effect`. The diagnostics cover selected losses, so compare the actual output with the preview even when the list is empty.
 
-The report is local diagnostic material. Its drafts and canonical previews can
-contain restricted source content even when `exports` is empty. Review contents,
-licensing and privacy before sharing it; public export filtering does not make
-the whole report public.
+## When the API differs
 
-## Small reproducible corpus
-
-The tests use these existing captured fixtures through the real parser, sealing
-seam and publishers; no production secrets or additional captures are needed.
-Use the same command, replacing source and payload:
-
-| Source                  | Payload under `packages/roads/src/__tests__/fixtures/` | Inspect                                                                                                     |
-| ----------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `sg-lta-events`         | `lta/incidents.json`                                   | Point incidents, stable source identity and GeoJSON/XML output                                              |
-| `lu-cita-events`        | `cita-lu/situations.xml`                               | DATEX grouped source-record accounting, effects and canonical validation                                    |
-| `fi-digitraffic-events` | `digitraffic/weight-restriction.json`                  | Curved source geometry and vehicle applicability retained in canonical/GeoJSON; XML withheld conservatively |
-
-The unit suite additionally probes invalid coordinates, restricted/non-public
-sources, exact-ID selection, malformed/empty input and report limits. Run it with:
-
-```bash
-pnpm exec vitest run --project unit \
-  services/ingest/src/__tests__/feed-inspect.test.ts \
-  services/ingest/src/__tests__/feed-inspect-command.test.ts
-```
-
-For a reader check, extract the XML above and load it in the intended external
-consumer. Preserve its version and observed result alongside the report; a
-publisher unit test alone does not verify a consumer. If that checkout includes
-the optional `scripts/traff-interop/check.sh` harness, it provides the pinned Java
-reader baseline described in `docs/traff.md`.
-
-## Continue into actual ingestion and consumer state
-
-This inspector is main-role **situation feeds only**. It does not supply reference
-roles, resolve OpenLR, bind roads, fuse records, simulate snapshot withdrawals,
-apply API validity/expiry/bbox/dedupe filters or reconstruct database history.
-Missing reference data is not proof that a source cannot be placed. It is also
-not a bounded-memory sandbox for arbitrary parsers: the input/output limits do
-not bound parser CPU or intermediate allocations.
-
-When a preview differs from actual serving, continue with the existing tools:
-
-1. Check source status and the poll attempt to establish acquisition success,
-   payload identity and the publication boundary.
-2. Run [raw replay](storage.md#replay) against authorized archived situation polls
-   to compare the current parser with the revisions actually stored. It reports
-   evicted inputs and changed/new/gone/unplaced IDs; it does not reproduce every
-   domain or an arbitrary historical database state.
-3. Read the situation and its revisions through the authenticated operator API
-   as needed; compare source ID, content hash, freshness and tombstones. A public
-   response can legitimately withhold a record available to an operator.
-4. For routing, inspect [graph binding](graph-binding.md) and run the existing
-   `road-conditions:readiness` check. Only live binding evidence can establish
-   which graph spans are eligible. This tool invents no binding confidence.
-5. Test the actual client's lifecycle separately: a bbox departure, locationless
-   cancellation, replacement ID or rights withdrawal must remove/replace the
-   old display/routing state. A one-snapshot offline export cannot demonstrate
-   reconnect, delta or withdrawal correctness.
-
-These boundaries keep a parser/export reproduction useful without presenting a
-local preview as evidence of production ingestion or navigation acceptance.
+Check [feed status](feeds.md#check-the-result) and [replay the poll](storage.md#replay) to compare with stored revisions. The inspector has no reference tables, OpenLR resolution, [road graph binding](graph-binding.md), fusion or database history. A live response also depends on expiry, withdrawals, deduplication and query bounds. Run the [TraFF reader checks](traff.md#independent-reader-checks) to compare Java and CoMaps. Test the actual client separately for replacements, cancellations and reconnects.

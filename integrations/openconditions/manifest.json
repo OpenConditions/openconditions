@@ -4,7 +4,7 @@
   "platform": "1.0",
   "author": "OpenConditions",
   "license": "AGPL-3.0-or-later",
-  "documentation": "https://github.com/OpenConditions/openconditions/blob/main/integrations/README.md",
+  "documentation": "https://github.com/OpenConditions/openconditions/blob/main/docs/openmapx.md",
   "quality": "community",
   "domains": [
     "road-conditions",

@@ -14,7 +14,7 @@ export * from "./routing-evidence.js";
 export * from "./segment-conditions.js";
 export * from "./severity.js";
 export * from "./situations.js";
-export { haversineMeters } from "./spatial.js";
+export { haversineMeters, orderedLine } from "./spatial.js";
 export * from "./time.js";
 export * from "./timezone.js";
 export * from "./types.js";

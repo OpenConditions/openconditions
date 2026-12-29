@@ -1,15 +1,50 @@
-# Captured licence metadata
+---
+title: Check permissions and credit publishers
+sidebar_label: Permissions and credits
+description: Decide what you may display, store and share, then keep the right notices with individual records, images and derived results.
+---
 
-OpenConditions keeps permission selectors and display metadata separate. A feed's
-`license` remains its reviewed policy ID; effective rights and public egress rules
-continue to decide which records may be served. Display labels never approve use.
+# Check permissions and credit publishers
 
-The source API and record provenance carry `licensing` using the shared portable
-version 1 wire contract consumed by OpenMapX. `captureLicensing` in
-`@openconditions/ingest-framework` captures curated registry definitions, exact
-notices and conditions before acquisition results enter storage. Source API
-responses expose the same structure rather than separate mutable licence-name
-and URL display fields.
+OpenConditions doesn't relicense the data it collects. Check the provider's terms for your intended use. The [software licences](https://github.com/OpenConditions/openconditions/blob/main/LICENSING.md) cover the code. OpenStreetMap-derived data has separate ODbL obligations.
+
+## Check a source before using it
+
+For example, to review Finnish road events on a [local server](getting-started.md), run:
+
+```bash
+curl -fsS http://127.0.0.1:4100/sources | jq '
+  .sources[] | select(.id == "fi-digitraffic-events") |
+  {attribution, license, licensing, terms, notice, permissions, restricted}'
+```
+
+Read the linked terms and evidence. Check each use separately, including display, retention, commercial use, redistribution and redistribution of derived results. Treat `unknown`, `NOASSERTION` and missing evidence as unresolved. A feed with no account requirement can still limit reuse. Permission to display a camera location doesn't grant permission to copy its images.
+
+Public reads, public exports, federation and the nightly archive exclude restricted sources. The record's own licence and all stated upstream licences must permit redistribution without share-alike terms. [Operator access](api.md#access-and-errors) can return additional records for private use. Recheck permissions before exposing results to other people or using data to calculate routes.
+
+## Credit what you use
+
+Keep the attribution in the returned record, including upstream publishers, `mergedSources` and required notices. The current catalogue may have changed since acquisition. `X-Data-License` alone can't identify the correct credit for an individual result.
+
+### Traffic exports
+
+Keep the licence header with the file and retain matching [JSON records](api.md#get-road-events) with their `provenance`. An export can omit records after selecting candidates for the header. The current `/sources` list omits children and disabled sources. Requests can also see different snapshots. If you can't match an exported item to its captured credit and terms, resolve that gap before redistributing it.
+
+For example, [Fintraffic's terms](https://www.digitraffic.fi/en/terms-of-service/) require credit, the licence link and an indication of changes. When you translate a report, keep the original credit and notice and identify the translation.
+
+| Result                              | Where to find its suppliers                                                                |
+| ----------------------------------- | ------------------------------------------------------------------------------------------ |
+| A feature with expanded readings    | Use the feature's own provenance and each reading's captured provenance.                   |
+| A merged or derived record          | Include the upstream chain of each contributing source.                                    |
+| A fire-density cell                 | Use [`cell_contributors`](storage.md#exact-fire-density-cell-suppliers) for that cell.     |
+| A road line coloured by speed ratio | Include the [geometry and ratio credits](speed-coverage.md#selected-display-contributors). |
+| An hourly total                     | Check [historical provenance](storage.md#historical-attribution) and its completeness.     |
+
+Two credits can share a source ID but require different notices. Deduplicate identical complete credits only. If some evidence is missing, show known credits and resolve the gap before publishing. Don't substitute a current licence or every source in the collection.
+
+## Read the licensing object
+
+`license` is the reviewed policy ID. `licensing` describes what to display and preserves the declarations behind it. A binding covers a specific subject such as data, imagery, a style, software or a service.
 
 ```json
 {
@@ -25,98 +60,10 @@ and URL display fields.
 }
 ```
 
-Each binding identifies one independently licensed subject. Scopes are `data`,
-`imagery`, `style`, `software` and `service`; an engine's code licence does not
-license its output data. Standard grants use exact SPDX identifiers or pure
-`AND`/`OR`/`WITH` expressions. A custom grant captures its `LicenseRef-...` ID,
-namespace, human name, version when supplied and terms URL. OpenConditions uses
-`openconditions:licences` for its curated custom definitions. Unknown declarations,
-per-item grants, public-domain evidence and status marks remain explicit; do not
-infer a grant from an unversioned name or public availability.
+Preserve SPDX expressions, including alternatives. A custom grant carries a `LicenseRef-` ID, namespace, label, version if supplied and terms URL. Use that captured definition. Don't choose a branch of an `OR` expression for someone else or infer rights from a name alone. An upstream `source` snapshot can carry its own attribution. Keep its original dataset and issuing publisher links.
 
-`declarations` preserve original evidence separately from presentation. Binding
-`notice` and `conditions` preserve required wording and restrictions. The model
-validates the bounded structure and rejects unsafe, credential-bearing links.
-Labels and atom links derive from standard IDs in the consumer; custom labels
-come from the captured definition, not a later registry lookup.
+### Captured attribution placement
 
-The publisher stamps the source and upstream publishers independently. Selected
-flow field receipts retain the captured structure through JSONB, GeoJSON and
-JSON-encoded MVT attributes. Deduplicate complete receipts, including custom
-namespaces and notices; a source ID alone is not a complete credit identity.
-An absent receipt does not prove a supplier, and malformed captured metadata must
-never authorize fallback to a different current licence.
+For an individual record, check `provenance.attribution.licensing.bindings[].attribution`. The catalogue calls this field `attributionPolicy`. Check each binding for the relevant surface (`map`, `content` or `image`). Follow explicit visible branding, prominence and issuer requirements. Only use approved `compactText` or a local logo where permitted. Keep notices verbatim and full credits, licence links, conditions and changes directly associated with the item. Use details only where permitted. A recording or export needs a way to carry credit without interaction.
 
-Live segment flow keeps captured permission IDs separately from those display
-receipts. Sensor aggregation reads the exact measurement receipt's own and stated
-upstream licence IDs; fusion unions every live contributor's IDs and propagation
-carries the donor's IDs. Missing evidence withholds public measurements while the
-operator can still inspect them. Public GeoJSON, routing CSV and vector tiles use
-the same SQL predicate against `public_license_policy`, synchronized atomically
-from the reviewed licence registry at catalogue boot. A changed classification
-therefore applies to held measurements without inventing new credits or waiting
-for reacquisition. Native source restrictions remain an additional gate; OSM
-geometry and baseline credits do not substitute for measurement permission.
-
-Historical weekly profiles retain each contributing hour's exact receipt IDs,
-permission IDs and completeness. Public profile JSON exposes the captured
-contributor union and native source IDs; one unsafe or unknown bucket withholds
-the whole profile. Historical p85 denominators likewise retain their evidence.
-Enrichment accepts a derived denominator only from complete currently public
-history of the same native source; its captured suppliers and original upstream
-terms accompany both the enriched reading and any derived congestion situation.
-An unavailable derived denominator can fall back to an independent native/OSM
-baseline. Internal historical numeric values remain inspectable.
-
-An upstream publisher can additionally carry `source: { sourceId, attribution }`
-when its complete original source snapshot is known. `PublicAttribution` explicitly
-whitelists credit fields, retaining the original dataset link, issuing publisher
-and link, licence link, parent/child identity, notices and scoped definitions;
-private rights evidence and future unrecognized fields are excluded. The flat
-upstream permission selector must match the captured source's selector. Public
-admission also checks the nested selector independently. SQL receipts and
-consumers project this immutable source snapshot directly; a plain upstream
-publisher with no captured source link receives no invented link to its relay's
-current dataset page.
-
-Canonical contributor credits expose licence links through `licensing`, with no
-raw `licenseUrl` alias. `creditLicensingOf` preserves existing grants and notices,
-reuses an already captured binding/declaration link, or adds the original terms
-URL as declaration evidence. It can augment a matching raw declaration without
-increasing its count. This does not create a grant or placement permission. Root
-and captured-source attribution use the same bounded, credential-free HTTP(S)
-link rules and reject a combination that could not fit the portable declaration
-limit; valid captures cannot emit a 65th declaration and invalidate a credit.
-
-## Captured attribution placement
-
-Display placement is separate from the reviewed redistribution/retention/usage
-rights above. `AttributionPolicy` in the model is bounded, declarative metadata
-on a captured licence binding. A feed can declare `attributionPolicy`; reviewed
-custom licence placement definitions live in the ingest framework's
-`reviewed-attribution-policies.ts`. `captureLicensing` copies the selected
-source/product override with the record before storage. The existing JSONB,
-GeoJSON and MVT contributor payloads retain it; no new migration or data backfill
-is necessary. Retained records keep their captured requirements during outages
-and later catalogue edits.
-
-An override requires `placement` (`visible` or `details`), explicit `surfaces`
-(`map`, `content`, `image`), `basis`, `reviewedAt`, primary `evidenceUrls` and a
-`reason`. Visible policies may certify minimal `compactText` and select an
-approved local host `logo`; unresolved policies cannot abbreviate or move credits
-into details. `prominence: "normal"` preserves ordinary-size courtesy text.
-`includePublisher: true` retains the actual issuing publisher beside the visible
-service credit. MeteoAlarm acquisition captures the national issuing service
-from the warning's actual CAP metadata, independently of the service name.
-Do not infer an issuer from a country/domain or a software licence.
-
-Consumers combine these source-specific policies with reviewed exact licence
-placement defaults. CC BY 4.0 can support conspicuous one-action full details;
-that does not override a provider's adjacent branding requirements. Unknown
-agreements stay conservative. Do not choose an `OR` branch for the consumer,
-replace actual image grants with platform metadata, or rewrite required notices
-while shortening the visible name. Full notices, authors, source/licence links,
-conditions and modifications must remain directly associated with displayed
-items. Image/player branding remains on the relevant surface; selected flow
-measurements retain only actual selected suppliers. Exports and recordings need
-separate review because interactive details are unavailable there.
+When [adding a feed](adding-feeds.md#licences-and-terms), give each placement override a basis, review date, primary evidence URLs and a reason. The [reviewed policies](https://github.com/OpenConditions/openconditions/blob/main/packages/ingest-framework/src/reviewed-attribution-policies.ts) and source-specific metadata govern capture. For example, MeteoAlarm's national issuing service comes from the actual warning. A country code alone can't identify it.

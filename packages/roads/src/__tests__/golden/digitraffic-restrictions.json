@@ -218,7 +218,7 @@
           "text": "Naantali"
         },
         "compliance": "mandatory",
-        "normalization": "complete",
+        "normalization": "partial",
         "kind": "speed_limit",
         "v": 1,
         "limit": {
@@ -269,6 +269,7 @@
                 "tokens": {
                   "sourcePath": "announcements[0].roadWorkPhases[0].restrictions[0]",
                   "type": "vehicle width limit",
+                  "rejectedOpenLr": "IzXFrAEMPQ==",
                   "name": "Ajoneuvon maksimileveys",
                   "quantity": 5,
                   "unit": "m",
@@ -287,8 +288,7 @@
                     "road": 40,
                     "roadSection": 5,
                     "primaryDistance": 2499,
-                    "secondaryDistance": 2000,
-                    "openlr": "IzXFrAEMPQ=="
+                    "secondaryDistance": 2000
                   }
                 }
               },
@@ -310,7 +310,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "c68d0c4d34a14fb0afa518ffda24237a74c4bab4e06012720c6a4a515e43f792"
+    "contentHash": "92732ea077f9204f175d00234813145a3a4058c0620ea447a845dd2e59e09354"
   },
   {
     "id": "oc:situation:fi-digitraffic-events:GUID50468844",
@@ -416,7 +416,7 @@
           "basis": "alert_c"
         },
         "compliance": "mandatory",
-        "normalization": "complete",
+        "normalization": "partial",
         "kind": "speed_limit",
         "v": 1,
         "limit": {
@@ -466,6 +466,7 @@
                 "tokens": {
                   "sourcePath": "announcements[0].roadWorkPhases[0].restrictions[0]",
                   "type": "vehicle height limit",
+                  "rejectedOpenLr": "IzeAtAF6CQ==",
                   "name": "Ajoneuvon maksimikorkeus",
                   "quantity": 5.5,
                   "unit": "m",
@@ -484,8 +485,7 @@
                     "road": 7840,
                     "roadSection": 3,
                     "primaryDistance": 5060,
-                    "secondaryDistance": 5060,
-                    "openlr": "IzeAtAF6CQ=="
+                    "secondaryDistance": 5060
                   }
                 }
               },
@@ -507,7 +507,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "b8ca6a013306684658ad6b512e5c079c83e5893374f367333e3f12981dd04b9b"
+    "contentHash": "3f00f21922977c4a60491392e4bf0fbf445049cdb3a70df3b4fab91863a3d49f"
   },
   {
     "id": "oc:situation:fi-digitraffic-events:GUID50466626",
@@ -613,7 +613,7 @@
           "basis": "alert_c"
         },
         "compliance": "mandatory",
-        "normalization": "complete",
+        "normalization": "partial",
         "kind": "speed_limit",
         "v": 1,
         "limit": {
@@ -825,7 +825,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "e4d8b61af5517da3bff47e9d81e451bb717a40f3e35b40c713959b2dd827b4a7"
+    "contentHash": "e22ac1960b02d9cb76787cb11d6ec5fd2ec66237384229a94aa9a8c78735e3a7"
   },
   {
     "id": "oc:situation:fi-digitraffic-events:GUID50465935",
@@ -945,7 +945,7 @@
           "basis": "alert_c"
         },
         "compliance": "mandatory",
-        "normalization": "complete",
+        "normalization": "partial",
         "kind": "speed_limit",
         "v": 1,
         "limit": {
@@ -995,6 +995,7 @@
                 "tokens": {
                   "sourcePath": "announcements[0].roadWorkPhases[1].restrictions[2]",
                   "type": "vehicle gross weight limit",
+                  "rejectedOpenLr": "IzWZ1wFPPg==",
                   "name": "Painorajoitus",
                   "quantity": 26,
                   "unit": "t",
@@ -1013,8 +1014,7 @@
                     "road": 104,
                     "roadSection": 1,
                     "primaryDistance": 1971,
-                    "secondaryDistance": 2160,
-                    "openlr": "IzWZ1wFPPg=="
+                    "secondaryDistance": 2160
                   }
                 }
               },
@@ -1036,7 +1036,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "8194218bc326c2ca1489c77176ee6268664a076c4d4eea4b40c070f5e311a0fc"
+    "contentHash": "205a5acfd36fdaa7f7cd23f0c940086d3ee52ba63a9bf23e6f07b3f287c14360"
   },
   {
     "id": "oc:situation:fi-digitraffic-events:GUID50461965",
@@ -1205,7 +1205,7 @@
           "basis": "alert_c"
         },
         "compliance": "mandatory",
-        "normalization": "complete",
+        "normalization": "partial",
         "kind": "speed_limit",
         "v": 1,
         "limit": {
@@ -1356,6 +1356,6 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "44c56d8e3ee67d7b8dbed08f73cc123463313fa3811d9c88c5e750046701bd97"
+    "contentHash": "765efc8bc85633ed28cd4de6fc94dd048b5fac9c7e901e9ac2029d5b3ff663b3"
   }
 ]

@@ -49,3 +49,5 @@ plans/
 __pycache__/
 *.pyc
 .pytest_cache/
+/docs/.docusaurus/
+/docs/.cache-loader/

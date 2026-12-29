@@ -36,3 +36,35 @@ java_bin="${JAVA_HOME:+$JAVA_HOME/bin/}"
   @"$interop_tmp/sources.txt" scripts/traff-interop/CheckTraff.java
 pnpm exec tsx scripts/traff-interop/fixtures.ts "$interop_tmp/feeds"
 "${java_bin}java" -cp "$interop_tmp/classes:$interop_tmp/jars/*" CheckTraff "$interop_tmp/feeds"
+
+# CoMaps traffic branch and its exact pugixml submodule. Keep the upstream
+# reader and timestamp parser unmodified, including their rejection paths.
+comaps=86d1614f408456c5120a448dc26455dbeadbc8c7
+pugi=caade5a28aad86b92a4b5337a9dc70c4ba73c5eb
+native="$interop_tmp/comaps"
+mkdir -p "$native"/{traffxml,traffic,pugi,base,geometry,indexer}
+while read -r hash path; do
+  case "$path" in
+    pugi/*) url="https://raw.githubusercontent.com/zeux/pugixml/$pugi/src/${path#pugi/}" ;;
+    *) url="https://codeberg.org/comaps/comaps/raw/commit/$comaps/libs/$path" ;;
+  esac
+  download "$url" "$native/$path"
+  (cd "$native" && printf '%s  %s\n' "$hash" "$path" | shasum -a 256 -c -)
+done < scripts/traff-interop/comaps.sha256
+
+# Stand in for app-only headers. CoMapsPlatform supplies only the platform
+# types needed to compile without linking the offline map engine or UI.
+touch "$native"/base/{logging,assert,exception,macros,string_utils}.hpp \
+  "$native"/geometry/{latlon,rect2d}.hpp "$native"/indexer/{data_source,mwm_set}.hpp \
+  "$native"/{defines.hpp,private.h,traffic/traffic_info.hpp}
+boost=()
+if [[ "$(uname)" == Darwin ]] && command -v brew >/dev/null; then
+  prefix=$(brew --prefix boost)
+  boost=(-I"$prefix/include" -L"$prefix/lib")
+fi
+"${CXX:-c++}" -std=c++20 -I"$native" -I"$native/pugi" "${boost[@]}" \
+  -include scripts/traff-interop/CoMapsPlatform.hpp \
+  "$native/traffxml/traff_model_xml.cpp" "$native/traffic/iso_time.cpp" \
+  "$native/pugi/pugixml.cpp" scripts/traff-interop/CheckCoMaps.cpp \
+  -lboost_regex -o "$native/check"
+"$native/check" "$interop_tmp/feeds"

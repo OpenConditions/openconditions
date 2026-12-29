@@ -13,10 +13,7 @@ identity, redistribution rights and precision are established.
   distribution. Resolve only the measured, unambiguous Method2 point form with
   no offsets or secondary location. Mark the result `low_res`, preserve table
   provenance, and prefer every supplied geometry over this fallback.
-- **Routing and XML:** coarse locations cannot create routing spans or enter
-  segment-condition publication. DATEX and TraFF exports withhold situations
-  containing coarse locations because those exports cannot express this
-  uncertainty. GeoJSON retains them with canonical location metadata.
+- Coarse locations cannot create routing spans or enter segment-condition publication. GeoJSON retains their canonical location metadata. For current XML support, see the [VILD point fallback](tmc-location-tables.md#dutch-vild-point-fallback).
 
 ## Poland: evidence and limits
 

@@ -5514,6 +5514,7 @@
                 "some_lanes_closed",
                 "all_lanes_open",
                 "alternating_one_way",
+                "narrowed",
                 "some_lanes_closed_merge_left",
                 "some_lanes_closed_merge_right",
                 "all_lanes_open_shift_left",
@@ -5521,6 +5522,7 @@
                 "some_lanes_closed_split",
                 "flagging",
                 "temporary_traffic_signal",
+                "intermittent_stops",
                 "unknown"
               ]
             }
@@ -5989,6 +5991,24 @@
             },
             "limit": {
               "$ref": "#/$defs/Quantity"
+            },
+            "partialLength": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "unit": {
+                  "type": "string",
+                  "const": "m"
+                }
+              },
+              "required": [
+                "value",
+                "unit"
+              ],
+              "additionalProperties": false
             },
             "advisory": {
               "type": "boolean"

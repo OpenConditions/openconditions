@@ -40,6 +40,107 @@ function situation(over: Rec = {}): Rec {
 
 const types = (s: Rec) => traffEventsOf(registry, s, AT).map((e) => e.type);
 
+describe("partial speed limits", () => {
+  const location = {
+    ...(situation()["location"] as Rec),
+    direction: { value: "both", basis: "text" },
+    fuzziness: "exact",
+  };
+  const partial = (over: Rec = {}) =>
+    effect("short", "speed_limit", {
+      limit: { value: 50, unit: "km/h" },
+      partialLength: { value: 100, unit: "m" },
+      normalization: "partial",
+      ...over,
+    });
+  const xml = (s: Rec) =>
+    situationsToTraff(registry, [s], AT, undefined, { includePartialSpeedLimits: true });
+
+  it("only states the affected length to readers that opt in, retaining both endpoints", () => {
+    const s = situation({ location, effects: [partial()] });
+    expect(situationsToTraff(registry, [s], AT)).not.toContain("<message ");
+    expect(traffEventsOf(registry, s, AT)).toEqual([]);
+    const msg = parser.parse(xml(s)).feed.message;
+    expect(msg.events.event[1]).toMatchObject({
+      "@_type": "RESTRICTION_SPEED_LIMIT",
+      "@_speed": "50",
+      "@_length": "100",
+    });
+    expect(msg.location).toMatchObject({ from: expect.anything(), to: expect.anything() });
+  });
+
+  it("withholds unrepresentable or conflicting lengths and all other qualifications", () => {
+    for (const over of [
+      { partialLength: undefined },
+      { normalization: "unsupported" },
+      { normalization: "complete" },
+      { issues: [{ code: "invalid_window", sourcePath: "window" }] },
+      { laneScope: [{ index: 1 }] },
+      { compliance: "advisory" },
+      { advisory: true },
+      { actionStatus: "requested" },
+      { applicability: { kind: "unknown" } },
+      { applicability: { kind: "all", except: [{ class: "bus" }] } },
+      { direction: { value: "positive", basis: "geometry" } },
+      { limit: { value: 255, unit: "km/h" } },
+      { partialLength: { value: 100, unit: "ft" } },
+      ...[0, 1.5, 1000, 65536].map((value) => ({ partialLength: { value, unit: "m" } })),
+    ]) {
+      expect(
+        xml(situation({ location, effects: [partial(over)] })),
+        JSON.stringify(over),
+      ).not.toContain("<message ");
+    }
+    for (const other of [
+      partial({ id: "longer", partialLength: { value: 200, unit: "m" } }),
+      effect("whole", "speed_limit", { limit: { value: 50, unit: "km/h" } }),
+      effect("other", "closure", { scope: "road", normalization: "partial" }),
+      effect("lorry", "closure", {
+        scope: "road",
+        applicability: { kind: "classes", include: [{ class: "lorry" }] },
+      }),
+    ])
+      expect(xml(situation({ location, effects: [partial(), other] }))).not.toContain("<message ");
+  });
+
+  it("needs a known bidirectional line whose exported endpoints span the length", () => {
+    for (const over of [
+      { direction: undefined },
+      { direction: { value: "unknown", basis: "text" } },
+      { fuzziness: "low_res", geometryOrigin: "tmc_table" },
+      { geometry: { type: "Point", coordinates: [24, 60] } },
+      {
+        geometry: {
+          type: "LineString",
+          coordinates: [
+            [24, 60],
+            [24.1, 60],
+            [24.0001, 60],
+          ],
+        },
+      },
+      {
+        geometry: {
+          type: "MultiLineString",
+          coordinates: [
+            [
+              [24, 60],
+              [24.1, 60],
+            ],
+            [
+              [24.2, 60],
+              [24.3, 60],
+            ],
+          ],
+        },
+      },
+    ])
+      expect(
+        xml(situation({ location: { ...location, ...over }, effects: [partial()] })),
+      ).not.toContain("<message ");
+  });
+});
+
 describe("traffEventsOf", () => {
   it("names the situation's nature through the crosswalk, then what each effect does to traffic", () => {
     expect(types(situation())).toEqual(["CONSTRUCTION_ROADWORKS", "RESTRICTION_CLOSED"]);
@@ -562,9 +663,15 @@ describe("situationsToTraff", () => {
       ...["road", "carriageway", "ramp", "bridge", "tunnel"].map((scope) =>
         effect(scope, "closure", { scope }),
       ),
-      ...["all_lanes_closed", "some_lanes_closed", "unknown"].map((vehicleImpact) =>
-        effect(vehicleImpact, "lane_restriction", { vehicleImpact }),
-      ),
+      ...[
+        "all_lanes_closed",
+        "some_lanes_closed",
+        "unknown",
+        "narrowed",
+        "temporary_traffic_signal",
+        "intermittent_stops",
+        "alternating_one_way",
+      ].map((vehicleImpact) => effect(vehicleImpact, "lane_restriction", { vehicleImpact })),
       effect("contraflow", "contraflow"),
       effect("speed", "speed_limit", { limit: { value: 60, unit: "km/h" } }),
       effect("delay", "delay", { delay: { value: 600, unit: "s" } }),

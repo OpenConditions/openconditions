@@ -4,17 +4,17 @@ Use [Discussions](https://github.com/OpenConditions/openconditions/discussions) 
 
 ## Ways to contribute
 
-| Task                                                                 | Start here                                                                                                                                  |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Add or fix a feed                                                    | [Feed catalogue](feeds/README.md) and [ingest domains](services/ingest/src/domains.ts)                                                      |
-| Research a source                                                    | [Catalogue discovery](docs/feed-discovery.md)                                                                                               |
-| Change GeoJSON, JSON-LD, TraFF, DATEX II, SSE or Valhalla exclusions | [Publishers](packages/publishers)                                                                                                           |
-| Change a record type or how it is stored                             | [Model](packages/model), [roads module](packages/model-roads), [core](packages/core) and [database migrations](docs/database-migrations.md) |
-| Work on the Python map matcher                                       | [OpenLR resolver](services/openlr-resolver)                                                                                                 |
-| Change what appears in OpenMapX                                      | [OpenMapX integrations](integrations/README.md)                                                                                             |
-| Improve instructions                                                 | [README](README.md), [service guides](services/) and [documentation](docs/)                                                                 |
+| Task                                                                       | Start here                                                                                                                                  |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Add or fix a feed                                                          | [Add a feed](docs/adding-feeds.md) and [inspect a sample](docs/feed-inspection.md)                                                          |
+| Research a source                                                          | [Catalogue discovery](docs/feed-discovery.md)                                                                                               |
+| Change GeoJSON, JSON-LD, TraFF, CIFS, DATEX II, SSE or Valhalla exclusions | [Publishers](packages/publishers)                                                                                                           |
+| Change a record type or how it is stored                                   | [Model](packages/model), [roads module](packages/model-roads), [core](packages/core) and [database migrations](docs/database-migrations.md) |
+| Work on the Python map matcher                                             | [OpenLR resolver](services/openlr-resolver)                                                                                                 |
+| Change what appears in OpenMapX                                            | [OpenMapX integrations](integrations/README.md)                                                                                             |
+| Improve instructions                                                       | [Write and check documentation](docs/documentation.md)                                                                                      |
 
-For a supported feed format, edit the regional JSONC file under `feeds/<domain>/`. A new format may need a parser and domain adapter. Before enabling a feed, check the publisher's reuse terms, attribution, access conditions and rate limits. Record the [rights evidence](feeds/README.md#licences-and-terms) and preserve restrictions on redistribution. Catalogue discovery can flag gaps and overlaps for review.
+For a supported feed format, edit the regional JSONC file under `feeds/<domain>/`. A new format may need a parser and domain adapter. Before enabling a feed, check the publisher's reuse terms, attribution, access conditions and rate limits. Record the [rights evidence](docs/adding-feeds.md#licences-and-terms) and preserve restrictions on redistribution. Catalogue discovery can flag gaps and overlaps for review.
 
 ## Issues and triage
 
@@ -26,9 +26,11 @@ Maintainers follow [issue triage](docs/issue-triage.md) to classify reports and 
 
 ## Development setup
 
+See [Development setup](docs/development.md) to trace a record from a feed to the API. For site-only changes, use the [standalone documentation build](docs/documentation.md#build-and-preview).
+
 Use Node 26 from [`.nvmrc`](.nvmrc) and the pnpm 12 version pinned in [`package.json`](package.json). From the repository root, run `pnpm install --frozen-lockfile`. Build the workspace with `pnpm build` before running a service or testing workspace exports directly. The database test suites need Docker.
 
-To run ingest, follow the [quick start](README.md#quick-start) with a disposable PostGIS database. The first start runs migrations, binds the database to the instance ID and secrets key, and starts polling enabled feeds. Keep the same ID and key on later starts.
+To run ingest, follow the [local trial](docs/getting-started.md) with a disposable PostGIS database. The first start runs migrations, binds the database to the instance ID and secrets key, and starts polling enabled feeds. Keep the same ID and key on later starts.
 
 For the OpenLR resolver, use a Python 3.12+ virtual environment. CI uses Python 3.15. Install the locked dependencies from the repository root.
 
@@ -45,10 +47,10 @@ Run the checks for your change from the repository root. CI checks every PR, inc
 
 | Change                                                                   | Local checks                                                                                                                                                                                         |
 | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Documentation                                                            | Run `pnpm exec prettier --check CONTRIBUTING.md`, substituting the files you changed. Check links and inspect the rendered result.                                                                   |
+| Documentation                                                            | Run `pnpm exec prettier --check CONTRIBUTING.md`, substituting the files you changed. For the site, [build, check links and inspect the result](docs/documentation.md#build-and-preview).            |
 | Issue forms or labels                                                    | Check formatting, validate the YAML or JSON and run `pnpm exec vitest run --project unit scripts/__tests__/issue-triage.test.ts`. Verify GitHub rendering and assignment separately on real reports. |
 | Node behavior                                                            | Run [focused tests](#testing) while editing and `pnpm verify:full` before review. The full check requires Docker and PostGIS.                                                                        |
-| Feed catalogue                                                           | Run `pnpm feeds:lint`. [Live feed checks](feeds/README.md#checking-the-catalogue) contact the provider. Report skipped sources and network failures.                                                 |
+| Feed catalogue                                                           | Run `pnpm feeds:lint`. [Live feed checks](docs/feed-liveness.md) contact the provider. Report skipped sources and network failures.                                                                  |
 | Resolver, wire formats, federation, integrations, dependencies or images | Run the applicable [additional checks](#additional-checks) below.                                                                                                                                    |
 
 ### Node checks
@@ -90,10 +92,10 @@ OPENLR_POSTGIS_TESTS=required python -m pytest
 
 This matches CI and requires Docker plus the resolver's locked development dependencies. PostGIS tests use their own disposable PostgreSQL 19 server, never an operator database. Local `python -m pytest` defaults to optional database availability. Missing Docker or Testcontainers skips the database cases. Required mode fails if those cases are skipped or omitted. Use optional mode for focused non-database tests. Unknown mode values fail.
 
-For independent interoperability checks, return to the repository root and run `pnpm build`. CI's `interop` job uses JDK 17, Python 3.15 and network access.
+For independent interoperability checks, return to the repository root and run `pnpm build`. CI's `interop` job uses JDK 17, a C++20 compiler, Boost.Regex, Python 3.15 and network access. See the [TraFF reader prerequisites](docs/traff.md#independent-reader-checks).
 
 ```bash
-bash scripts/traff-interop/check.sh # TraFF feeds through the pinned libtraff reader
+bash scripts/traff-interop/check.sh # TraFF feeds through libtraff and CoMaps
 bash scripts/tuf-interop/check.sh   # registry TUF repositories through python-tuf, both ways
 ```
 
@@ -117,9 +119,9 @@ Container images are separately built, exercised with disposable PostGIS/native 
 
 ### Git hooks
 
-- **pre-commit** — `node scripts/check-staged.mjs` checks staged TS/JS/JSON/JSONC with Biome and Markdown/YAML with Prettier, using staged configuration and existing ignore rules. Feed JSONC keeps its trailing-comma override. Python remains owned by its own tooling. Empty commits do not start pnpm or resolve formatters. Only locally installed tools run. Missing tools fail with an explicit install instruction. No hook downloads dependencies.
-- **commit-msg** — validates the message against Conventional Commits (commitlint).
-- **pre-push** — no automatic workspace checks, builds, tests or Docker. Run the checks for your change before review. CI enforces the full checks. No shared push lock is used.
+- The **pre-commit** hook runs `node scripts/check-staged.mjs`. It checks staged TS/JS/JSON/JSONC with Biome and Markdown/YAML with Prettier, using staged configuration and existing ignore rules. Feed JSONC keeps its trailing-comma override. Python remains owned by its own tooling. Empty commits do not start pnpm or resolve formatters. Only locally installed tools run. Missing tools fail with an explicit install instruction. No hook downloads dependencies.
+- The **commit-msg** hook validates the message against Conventional Commits (commitlint).
+- The **pre-push** hook runs no automatic workspace checks, builds, tests or Docker. Run the checks for your change before review. CI enforces the full checks. No shared push lock is used.
 
 The Husky pre-commit hook reads an isolated index snapshot and never formats source files or updates the index. Partially staged files are checked as they would be committed, even when the working copy is different. If a check fails, format/fix the working file, inspect the diff and stage only the intended hunks (`git add -p`). An index or HEAD change during checking fails and requires a retry. Concurrent changes are preserved. Added/renamed regular files are checked. Deleted files, symlinks and files owned by other tooling are not followed or checked. Run `pnpm check:staged` to repeat the hook manually.
 
@@ -159,7 +161,7 @@ pnpm test:coverage                         # V8 coverage report (written to cove
 ### Test conventions
 
 - **Co-locate** tests as `*.test.ts` next to the code (or a sibling `__tests__/`).
-- **Keep parsers/emitters pure** and test them table-driven against captured fixtures — most of `roads` and `publishers` is tested this way.
+- **Keep parsers/emitters pure** and test them table-driven against captured fixtures. Most of `roads` and `publishers` is tested this way.
 - **Database-backed suites** use `*.integration.test.ts` and take a fresh database cloned from the migrated template with `createTestDatabase()` from `@openconditions/test-database`. Keep them deterministic and independently seeded. Only suites that observe the server as a whole (its version and WAL, or the transaction horizon the federation outbox fence reads) start a container of their own.
 - The scripts build dependencies first because workspace exports resolve to `dist`. Direct `vitest` invocations assume an up-to-date build. Unit runs use four workers and integration runs two. Use `--maxWorkers` to adjust for the available memory.
 
@@ -171,7 +173,7 @@ pnpm test:coverage                         # V8 coverage report (written to cove
 - Architecture import boundaries live in `scripts/check-import-boundaries.ts` rather than in the linter, because Biome has no `no-restricted-syntax` equivalent. `scripts/__tests__/architecture-guards.test.ts` is their specification.
 - TypeScript everywhere on the Node side. Avoid `any`. Prefer `unknown` plus a narrowing type guard at the boundary.
 - Don't add divider comments (`// ----` or `// ====`).
-- Add a comment only when the _why_ is non-obvious. Don't narrate the _what_ — well-named identifiers cover that.
+- Add a comment only when the _why_ is non-obvious. Don't narrate the _what_. Well-named identifiers cover that.
 
 ### Commit messages
 
@@ -205,6 +207,13 @@ Write natural paragraphs without manual line wrapping. Preserve intentional Mark
 ### AI assistance and accountability
 
 You can use AI tools and coding agents for authorized work. You are responsible for understanding the change, checking its accuracy, verifying it and responding to review. The same checks and screenshot requirements apply. Report only what you observed. Preserve meaningful provenance and credit quoted AI output where relevant. No AI declaration, footer or list of tools or models is required. Answer honestly if asked.
+
+## Maintainer guides
+
+- [Issue automation](docs/issue-triage-automation.md), [security triage](docs/security-triage.md) and [link monitoring](docs/link-monitoring.md)
+- [Docker contexts](docs/docker-contexts.md), [container qualification](docs/container-qualification.md) and [image evidence](docs/trusted-main-image-evidence.md)
+- [Validate road restrictions](docs/road-restrictions-local-validation.md), [measure observation writes](docs/observation-write-load.md) and [check location references](docs/location-reference-research.md)
+- [Release information](docs/release-information.md) and [release procedure](docs/releases.md)
 
 ## Repository protection
 

@@ -225,7 +225,7 @@
       "format": "geojson",
       "credentials": {
         "api_key": {
-          "title": "QLDTraffic API key (Australia) — optional",
+          "title": "Optional QLDTraffic API key (Australia)",
           "description": "Optional. A public key is bundled by default; set this only to use your own quota.",
           "setup": {
             "url": "https://www.qldtraffic.qld.gov.au/",
@@ -235,7 +235,7 @@
               "subject": "QLDTraffic API key request",
               "body": "Organisation name, contact person, email, and application name.",
             },
-            "notes": "Optional — the bundled public key is shared + rate-limited (100 req/min). Set your own to avoid 429s.",
+            "notes": "The bundled public key shares a limit of 100 requests per minute. Set your own key if you get HTTP 429.",
           },
           "default": "3e83add325cbb69ac4d8e5bf433d770b",
         },

@@ -5,7 +5,7 @@
   "webPlatform": "1.0",
   "author": "OpenConditions",
   "license": "AGPL-3.0-or-later",
-  "documentation": "https://github.com/OpenConditions/openconditions/blob/main/integrations/README.md",
+  "documentation": "https://github.com/OpenConditions/openconditions/blob/main/docs/contributions.md#report-a-condition-in-openmapx",
   "quality": "community",
   "domains": ["crowd-reports"],
   "requires": [{ "service": "openconditions-contributions-api" }],

@@ -106,6 +106,12 @@ jobs:
       - name: Compose file up to date
         run: pnpm check:compose
 
+      - name: Build the documentation and check internal links
+        run: |
+          pnpm -C docs install --frozen-lockfile
+          pnpm -C docs typecheck
+          pnpm -C docs build
+
       - name: Migrations match the schema code
         run: pnpm check:migrations
 
@@ -240,8 +246,8 @@ jobs:
     needs: source
     if: github.event_name != 'schedule'
     # Independent implementations read what OpenConditions writes: the pinned
-    # libtraff reader (Java), and python-tuf both ways against the registry's
-    # TUF repository tool and client. Both are hash-pinned and disposable.
+    # libtraff (Java) and CoMaps (C++) readers, plus python-tuf both ways
+    # against the registry's TUF repository tool and client.
     name: interop (libtraff, python-tuf)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -288,8 +294,12 @@ jobs:
           --filter=@openconditions/publishers...
           --filter=@openconditions/model-registry...
           --filter=@openconditions/federation...
+          --filter=@openconditions/roads...
 
-      - name: TraFF feeds through libtraff
+      - name: Install CoMaps reader build dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libboost-regex-dev
+
+      - name: TraFF feeds through libtraff and CoMaps
         run: bash scripts/traff-interop/check.sh
 
       - name: Registry TUF repositories through python-tuf

@@ -1,0 +1,120 @@
+---
+title: Read the OpenConditions API
+sidebar_label: API requests
+description: Find current data, filter and page through records, interpret coverage and choose a public export.
+---
+
+# Read the OpenConditions API
+
+You need the base URL of an ingest server. Ask its operator or [run a local instance](getting-started.md). The examples use curl and jq. Replace the local URL with your server's HTTPS address, keeping any path prefix.
+
+## Check coverage
+
+```bash
+base=http://127.0.0.1:4100
+curl -fsS "$base/sources" | jq '{scope, sources: [.sources[] | {id, domain, restricted}]}'
+curl -fsS "$base/coverage" | jq '.coverage[] | select(.country == "FI" and .class == "situation")'
+```
+
+`/sources` describes the catalogue. It can name feeds with no data, protected feeds and parents whose children supply the records. The separate `crowd` entry describes local reports. `/coverage` gives an inventory by country, class and kind. For observations, filter by `property` and remember that the country comes from the source catalogue. In each group `lastSuccessAt` is the most recent success and `freshUntil` the earliest freshness deadline across sources.
+
+A positive count doesn't guarantee a usable result near you. The inventory can include events outside their validity period or records that a licence check removes from a response. [Query your area](#get-road-events) to check.
+
+Use `/openapi.json` for request parameters and response media types. For record schemas start at `/schemas/index.json`. Look up codes at `/taxonomy`. [The registry](registry.md) describes the source checkout. A server may run another version.
+
+## Get road events
+
+This request lists up to two Finnish road situations. Replace the source ID with one from your server.
+
+```bash
+page=$(curl -fsS "$base/situations?source=fi-digitraffic-events&limit=2")
+printf '%s\n' "$page" | jq '.records[] | {id, kind, validity, source: .provenance.sourceId}'
+```
+
+To select an area, use `bbox=west,south,east,north` in longitude and latitude degrees. Quote URLs containing `&`.
+
+```bash
+curl -fsS "$base/situations?source=fi-digitraffic-events&bbox=24,60,25,61&horizonDays=0&limit=2" |
+  jq '.records[] | {id, validity, geometry: .location.geometry}'
+```
+
+The second request excludes future starts. Check `validity` and `geometry` for each match. An empty last page looks like `{"records":[],"next":null}`.
+
+Use `kind`, `type`, `subtype`, `minSeverity` or `origin` to narrow situations. A classification such as roadworks doesn't tell you which lane is closed. Read the [effects and their validity](model.md#roads), or use [routing outputs](routing.md).
+
+- Use `at` with an ISO timestamp including its UTC offset to evaluate validity. `horizonDays` limits how far ahead a situation may start, from 0 to 366 days.
+- Use `from` and optionally `to` for an overlapping interval of up to 400 days. This includes ended situations but excludes cancellations. Omit `at` and `horizonDays`. Time filters evaluate retained data. To retrieve revisions, use `/history/{class}/{id}`.
+- For display, [`dedupe=1`](situation-deduplication.md) can combine reports on the same page. Geometry simplification disables it.
+
+### Read another page
+
+Send the same filters and the previous `next` as `cursor`. Treat it as opaque. Stop when `next` is null, even if an earlier page was short. Collections default to 500 records and accept limits from 1 to 5,000. Data can change between requests.
+
+```bash
+cursor=$(printf '%s\n' "$page" | jq -r '.next // empty')
+if [ -n "$cursor" ]; then
+  curl -fsSG "$base/situations" --data-urlencode source=fi-digitraffic-events \
+    --data-urlencode limit=2 --data-urlencode "cursor=$cursor"
+fi
+```
+
+A single record read uses the **full** ID as one URL-encoded path segment. A literal `#` must become `%23`. The situation response includes the record and any available binding information.
+
+```bash
+id=$(printf '%s\n' "$page" | jq -r '.records[0].id // empty | @uri')
+if [ -n "$id" ]; then curl -fsS "$base/situations/$id"; fi
+```
+
+## Find facilities and readings
+
+A [feature](model.md#records) represents a site or object. Observations measure something about it and offers describe tariffs. A measured fuel price is a `fuel.price` observation. This request includes components, the latest readings and tariffs for charging sites.
+
+```bash
+curl -fsS "$base/features?domain=charging&canonical=1&expand=components,latest,offers&limit=5"
+```
+
+The result can be empty on a road-only instance. `latest` and `offers` are separate maps keyed by feature ID. `/features/{id}` includes components and returns expansions as lists. With `canonical=1`, a cluster of [linked features](model.md#identity-linking) appears once. Omit it for individual source records.
+
+| Request                     | What to use it for                                                                                                           |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `/offers` or `/offers/{id}` | Read tariffs separately.                                                                                                     |
+| `/observations/latest`      | Filter current readings by `property`, `domain`, `source` or `since`. Use `canonical=1` for merged readings where available. |
+| `/observations`             | Read one series. Pass `subject` and `property`, with `component`, JSON `qualifiers` and `source` as needed to identify it.   |
+| `/observations/grid`        | Aggregate one numeric property. Supply `bbox`, `property`, `cellDeg` (0.05 to 5) and `since`.                                |
+| `/history/{class}/{id}`     | Inspect retained revisions of a `feature`, `situation` or `offer`.                                                           |
+
+Series reads default to the day ending now. `to` is exclusive. Depending on retention, the response contains raw `records` or aggregated `rollups`. If the series keeps only its latest value or your chosen resolution is unavailable, the server returns 400. See [retention and historical credit](storage.md#observations).
+
+For latest readings and grids, `minConfidence=nominal` excludes readings explicitly classified as low. `high` excludes nominal readings too. A reading with no confidence classification still passes.
+
+### When a read contacts a publisher
+
+For `/features`, `/offers` and `/observations/latest`, a bounding box plus a matching kind, property or domain can trigger [on-demand reads](feeds.md). A lookup of an expired feature can also refresh its area. A provider can learn the area requested. Public reads skip restricted sources.
+
+Check the response's `coverage.sources` when present. `deadline` means the request stopped waiting and a later read may see fresh data. For `too_many_cells` shrink the box. For `limited` try later. `missing_configuration` needs operator action and can appear even when `coverage.partial` is false.
+
+## Choose a format
+
+JSON records preserve the most detail. Public projections omit records or fields the target format cannot express.
+
+| Format                                           | Path and delivery                                                                                                             |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| GeoJSON or GeoJSON-LD                            | Append `.geojson` or `.jsonld` to `/situations` or `/features`. Paged, no on-demand acquisition. Use a JSON-LD 1.1 processor. |
+| [DATEX II](datex-conformance.md)                 | `/datex2/situations.xml`. Follow the `Link` header with `rel="next"`.                                                         |
+| [TraFF](traff.md)                                | `/traff.xml`. One bounded XML document.                                                                                       |
+| [CIFS](cifs.md)                                  | `/cifs.xml` or `/cifs.json`. One point-in-time feed.                                                                          |
+| [Server-sent events](public-stream-reconnect.md) | `/stream`. Current situations followed by changes.                                                                            |
+
+TraFF and CIFS reject paging parameters. On HTTP 413 narrow your filters. For a bulk copy of eligible records, ask the operator about [GeoParquet archives](archive.md).
+
+## Access and errors
+
+A normal request reads the public view. Preserve each record's [attribution and upstream terms](licensing.md) when displaying it. The list in `X-Data-License` alone doesn't contain the required notices.
+
+Only trusted server clients should send `Authorization: Bearer <operator token>`. On an instance with `OPENCONDITIONS_OPERATOR_TOKEN` set, a matching token grants access to restricted records and routing data. An invalid bearer token gets 401. With no token configured even bearer requests get the public view. Check `scope` at `/sources`. Public export formats above always keep public visibility. Neither scope exposes a crowd reporter's key.
+
+Keep operator tokens out of browsers, query strings, logs and shared caches. Honor `Vary: Authorization` and `Cache-Control: private, no-store`.
+
+- **400** usually identifies an invalid or unknown parameter. Read `issues` if present.
+- **404** can mean the record has expired, is hidden from your scope or never existed.
+- **429** means the client's request allowance ran out. Wait for `Retry-After` seconds. The default bucket holds 120 requests and refills over 60 seconds. Operator and loopback requests and `/status` bypass it. [Check proxy trust](reverse-proxies.md) if unrelated callers share a limit.

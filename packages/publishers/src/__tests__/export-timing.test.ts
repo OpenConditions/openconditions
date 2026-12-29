@@ -296,13 +296,14 @@ it.each(["sidewalk", "cycleway", "facility", "rest_area", "junction"])(
 );
 
 it.each([
-  "all_lanes_open_shift_left",
-  "all_lanes_open_shift_right",
-  "flagging",
-  "alternating_one_way",
-  "temporary_traffic_signal",
-  "unknown",
-])("reports %s lane management without claiming a lane is closed", (vehicleImpact) => {
+  ["all_lanes_open_shift_left", "RESTRICTION_RESTRICTIONS"],
+  ["all_lanes_open_shift_right", "RESTRICTION_RESTRICTIONS"],
+  ["flagging", "RESTRICTION_RESTRICTIONS"],
+  ["alternating_one_way", "RESTRICTION_SINGLE_ALTERNATE_LINE_TRAFFIC"],
+  ["temporary_traffic_signal", "CONSTRUCTION_TEMP_TRAFFIC_LIGHT"],
+  ["narrowed", "RESTRICTION_NARROW_LANES"],
+  ["unknown", "RESTRICTION_RESTRICTIONS"],
+])("reports %s lane management without claiming a lane is closed", (vehicleImpact, traffType) => {
   const s = situation({
     subtype: "lane",
     effects: [effect({ kind: "lane_restriction", vehicleImpact })],
@@ -310,9 +311,58 @@ it.each([
   expect(datexRecordsOf(s, at)).toMatchObject([
     { "sit:roadOrCarriagewayOrLaneManagementType": "other" },
   ]);
+  expect(messages(s)).toMatchObject([{ events: { event: [{ "@_type": traffType }] } }]);
+});
+
+it("keeps intermittent stops on their own interval in both XML formats without closing the road", () => {
+  const s = situation({
+    kind: "roadworks",
+    type: "works",
+    subtype: undefined,
+    effects: [
+      effect({ id: "speed", kind: "speed_limit", limit: { value: 50, unit: "km/h" } }),
+      effect({
+        id: "stops",
+        kind: "lane_restriction",
+        vehicleImpact: "intermittent_stops",
+        validity: window,
+      }),
+    ],
+  });
   expect(messages(s)).toMatchObject([
-    { events: { event: [{ "@_type": "RESTRICTION_RESTRICTIONS" }] } },
+    {
+      "@_id": "timing",
+      "@_start_time": parent.start,
+      "@_end_time": parent.end,
+      events: {
+        event: [
+          { "@_type": "CONSTRUCTION_ROADWORKS" },
+          { "@_type": "RESTRICTION_SPEED_LIMIT", "@_speed": "50" },
+        ],
+      },
+    },
+    {
+      "@_id": "timing#stops",
+      "@_start_time": window.start,
+      "@_end_time": window.end,
+      events: { event: [{ "@_type": "RESTRICTION_INTERMITTENT_CLOSURES" }] },
+    },
   ]);
+  expect(datexRecordsOf(s, at)).toContainEqual(
+    expect.objectContaining({
+      "sit:roadOrCarriagewayOrLaneManagementType": "intermittentShortTermClosures",
+      "sit:validity": expect.objectContaining({
+        "com:validityTimeSpecification": expect.objectContaining({
+          "com:overallStartTime": window.start,
+          "com:overallEndTime": window.end,
+        }),
+      }),
+    }),
+  );
+  const after = situationsToTraff(registry, [s], new Date("2026-10-25T12:00:00Z"));
+  expect(after).toContain("RESTRICTION_SPEED_LIMIT");
+  expect(after).not.toContain("CLOSED");
+  expect(after).not.toContain("INTERMITTENT");
 });
 
 it("keeps literal TraFF IDs apart from split IDs across polls and XML whitespace normalization", () => {

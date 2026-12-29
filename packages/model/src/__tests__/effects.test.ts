@@ -42,8 +42,32 @@ describe("effects", () => {
       lanesTotal: 3,
     };
     expect(effect({ ...lanes, lanesRestricted: 2, lanesOperational: 1 }).success).toBe(true);
+    expect(effect({ ...lanes, vehicleImpact: "intermittent_stops" }).success).toBe(true);
     expect(effect({ ...lanes, lanesRestricted: 1, lanesClosed: 2 }).success).toBe(false);
     expect(effect({ ...lanes, lanesOperational: 4 }).success).toBe(false);
+  });
+
+  it("only accepts a speed over an unlocated stretch as partial evidence in metres", () => {
+    const speed = {
+      id: "x/speed",
+      kind: "speed_limit",
+      v: 1,
+      compliance: "mandatory",
+      applicability: { kind: "all" },
+      normalization: "partial",
+      limit: { value: 50, unit: "km/h" },
+      partialLength: { value: 100, unit: "m" },
+    };
+    expect(effect(speed).success).toBe(true);
+    for (const override of [
+      { normalization: "complete" },
+      { normalization: "unsupported" },
+      { partialLength: { value: 1, unit: "km" } },
+      { partialLength: { value: 0, unit: "m" } },
+      { partialLength: { value: -1, unit: "m" } },
+    ]) {
+      expect(effect({ ...speed, ...override }).success).toBe(false);
+    }
   });
 
   it("keeps a delay's band and description beside or instead of its length", () => {

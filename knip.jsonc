@@ -3,9 +3,9 @@
   "include": ["files", "dependencies", "unlisted", "unresolved", "exports", "types"],
   "workspaces": {
     ".": {
-      // `integrations/` is a standalone pnpm workspace with its own lockfile
-      // and pinned OpenMapX SDK tarballs checked by its own CI job.
-      "ignore": ["integrations/**"],
+      // Docusaurus and the OpenMapX integrations each have their own lockfile
+      // and CI checks outside the service workspace.
+      "ignore": ["docs/**", "integrations/**"],
       // `scripts/**/*.d.mts` are declaration sidecars for sibling `.mjs` scripts
       // used by `tsc -p scripts/tsconfig.json`.
       "ignoreFiles": ["scripts/*.d.mts", "scripts/lib/*.d.mts"],

@@ -1,0 +1,74 @@
+---
+title: Understand provider coverage
+description: Check which signs, parking spaces, chargers, warnings and measurements a feed can represent and why records expire or go missing.
+---
+
+# Understand provider coverage
+
+Use the [Feed Atlas](https://openconditions.org/feeds/) to find a source by area, then [check the feed on your instance](feeds.md). These notes explain cases where a missing record, a zero or a recent download can be misleading. Keep the full credit and any [display notice](licensing.md) from `/sources`.
+
+## Canadian alerts and weather
+
+**Leave `ca-eccc-alerts` out of the polling list unless you have separate permission.** The [Meteorological Service of Canada's usage policy](https://eccc-msc.github.io/open-data/en/usage-policy/) requires AMQPS notifications for systematic Datamart retrieval and prohibits checking directory listings for new files. The [alerts definition](https://github.com/OpenConditions/openconditions/blob/main/feeds/hazards/ca.jsonc) polls those listings. A keyless check also contacts that service. Preserve alert text and intent in each language under the [ECCC licence](https://eccc-msc.github.io/open-data/en/licence/).
+
+`ca-eccc-weather` uses a different service, GeoMet. It includes selected MSC surface stations on network CA. Readings expire one hour after the observation. Failed quality checks can suppress a channel earlier. An unreported value or trace precipitation cannot be read as zero. See the [station and quality rules](https://github.com/OpenConditions/openconditions/blob/main/packages/weather/ECCC.md).
+
+## NDW traffic speed
+
+`nl-ndw-flow` reads [NDW / Rijkswaterstaat's](https://opendata.ndw.nu/) DATEX II v3.6 measurements and station table every five minutes. It uses the measurement time. A zero speed with vehicles observed can be real. A sample with no input vehicles cannot establish a stopped queue. When a site supplies a total across vehicles, counting the length bands again doubles the traffic.
+
+If individual stations disappear, check the next poll. The files can arrive on opposite sides of a station revision. Ingest withholds readings until the references match. A channel number cannot supply a missing lane assignment. A station point alone cannot establish a road span. See [speed coverage](speed-coverage.md) and [NDW sample provenance](https://github.com/OpenConditions/openconditions/blob/main/packages/roads/src/__tests__/fixtures/ndw-flow-v3/README.md).
+
+For truck limits on German roads, see [SEVAS restrictions](sevas.md).
+
+## Caltrans message signs
+
+Use `us-ca-caltrans-d01-signs` through `us-ca-caltrans-d12-signs` for California's [changeable message signs](https://cwwp2.dot.ca.gov/changeable-message-signs.html). District 2 polls every five minutes, the others every minute. A failure in one district leaves the others running.
+
+A display records what the poll observed. The text may have changed much earlier. Blank, out-of-service and unknown displays have no text. A sign's name and road position contribute to its ID. A corrected name can change that ID. Do not infer a road closure or an equipment fault from a missing sign.
+
+Each sign and its display expire within 15 minutes of verification. Intermediary cache age can shorten this window. A missing sign, a failed response or HTTP 304 cannot renew it. A response without reliable age information can still contain stale text. The [Caltrans terms](https://dot.ca.gov/conditions-of-use) apply here to agency-owned location and display data. Preserve Caltrans credit and check third-party restrictions separately.
+
+## Taipei off-street parking
+
+`tw-tpe-pma-parking` joins the daily inventory with five-minute availability from [Taipei's off-street register](https://data.gov.tw/dataset/128435). Some sites have no live counts. A car count covers only cars. Motorcycle and bus counts are separate. Disabled and family spaces overlap the vehicle categories, so **do not sum the five counts**. Heavy motorcycles cannot be distinguished reliably and are omitted. Zero means zero. Negative or impossible values give no reading.
+
+`UPDATETIME` describes the publication in Asia/Taipei. Individual counters may have updated earlier. Availability expires after 30 minutes at most. A repeated or older timestamp, even with a successful download, cannot renew it. Inventory must be less than two days old. Missing sites and categories retain their earlier records subject to expiry. A missing count says nothing about whether the site is open.
+
+Keep the agency, year, release names, version and release statement in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/parking/tw.jsonc) with the [Taiwan Open Government Data Licence](https://data.gov.tw/license). The register excludes curbside parking. Tariffs are source text only.
+
+## Norway's parking register
+
+`no-vegvesen-parking` provides active areas in [Statens vegvesen's conditional parking register](https://dataut.vegvesen.no/dataset/parkeringsregisteret). Registration does not guarantee public access. It provides no live occupancy, prices or opening hours. Paid and fee-free spaces form the total only when both counts are known. Accessible and charging spaces overlap it.
+
+Each daily refresh checks the full national register against its map inventory. The unique IDs must agree across both responses. Deactivated, future and ended versions drop out of a valid replacement. A qualified empty pair can withdraw inventory, subject to shrink checks. A mismatch or failed request keeps the previous publication. A second HTTP 304 after an unconditional retry fails the poll.
+
+The feed keeps selected structured fields and sets `rawRetention: "none"`. Neither full response is available for replay. The full request can use 256 MiB and 120 seconds, the map 16 MiB and 45 seconds. Avoid repeated national downloads. The feed checks the exact endpoint and acquisition settings before accepting a replacement. Preserve Statens vegvesen credit, the change notice and [NLOD 2.0](https://data.norge.no/nlod/no/2.0).
+
+## Danish GeoFA charging
+
+`dk-geofa-charging` covers current public records of car charging facilities with public access. Planning status can identify planned or operational sites. It cannot tell you whether a plug is free. Coverage can omit nonmunicipal land. The feed supplies no tariffs, media or contacts.
+
+A site can appear without individual charge points. To publish those components, the distinct charge point IDs must match the stated count and have unambiguous owners. A facility's energy use in kWh cannot supply a power rating in kW. Identical versions can coexist. Conflicting facility data rejects the download.
+
+The WFS server can change during paging. Ingest checks counts before and after the daily download but cannot detect every concurrent edit. Missing facilities retain their earlier records until the earlier of two days or the administrative validity end. If a retained site still claims a charge point ID, check `lastRejected` and `lastError`. The new claimant waits until the previous owner expires or returns in a poll. If every facility conflicts, the poll fails.
+
+Keep the linked `@geodanmark` credit, normalization notice and [CC BY 4.0 licence](https://www.geodanmark.dk/home/vejledninger/vilkaar-for-data-anvendelse/). For Italy, see [PUN charging inventory](pun-qualification.md).
+
+## Swiss BFE charging
+
+`ch-bfe-charging` reads the Swiss Federal Office of Energy's public OCPI service. [The publisher](https://github.com/SFOE/ichtankestrom_Documentation/blob/main/How%20to%20access%20the%20data.md) requires source credit and prior permission for commercial use. Keep the visible attribution “Bundesamt für Energie BFE / ich-tanke-strom.ch”.
+
+Locations and tariffs refresh every three hours. A connector can reference a tariff the API does not supply. Check the operator as well as the tariff ID. Live charge point states come from hourly status downloads with five-minute updates between them. The location list decides whether a charge point still exists. A status message cannot reinstate a removed point. If the provider returns HTTP 403, check aggregate traffic against the [per-IP limit in the feed definition](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/ch.jsonc).
+
+## GeoNet earthquakes
+
+`nz-geonet-quakes` combines the [GeoNet API](https://api.geonet.org.nz/) with overlapping earthquake catalogue queries. The recent list alone stops at 100 events. OpenConditions also scans the last 72 hours and rechecks retained IDs. A preferred origin or magnitude correction can be newer than the event header. Conflicting revisions, an incomplete request or a limit failure preserve the last accepted records. The poll allows five minutes and up to 512 event IDs.
+
+The event time is the preferred origin. The record expires 72 hours after that instant. An explicit deletion or reclassification withdraws it earlier. An event missing from one response keeps its original expiry. An empty window gives no assurance of safety. Locality intensity is an estimate, separate from a maximum measured intensity.
+
+Keep the Earth Sciences New Zealand / GeoNet [catalogue citation](https://doi.org/10.21420/0S8P-TZ38), sponsors, modification notice, [CC BY 3.0 NZ](https://creativecommons.org/licenses/by/3.0/nz/) and [disclaimer](https://www.geonet.org.nz/disclaimer). The grant covers earthquake parameters. Other products, including felt reports, basemaps and images, need separate review. For Japan, see [JMA earthquake and warning coverage](jma-ingestion.md).
+
+## New South Wales fire incidents
+
+`au-nsw-rfs-alerts` shows bush and grass fire incidents. A point may represent a local government area centre. It cannot show the fire perimeter, burnt area or warning zone. “Under control” remains active. An incident expires within an hour of publication or earlier if the source specifies. Disappearance cannot establish that a fire is out. Use [NSW Rural Fire Service](https://www.rfs.nsw.gov.au/fire-information/fires-near-me) for current information. Keep warnings dated and preserve the [required credit and notices](https://github.com/OpenConditions/openconditions/blob/main/packages/hazards/NSW-RFS.md).

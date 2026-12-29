@@ -171,7 +171,7 @@ it("does not run XML diagnostics on records blocked before projection", () => {
   }
 });
 
-it("explains coarse VILD location refusal in TraFF, writes its Alert-C point to DATEX and keeps GeoJSON", () => {
+it("preserves VILD precision without overriding TraFF direction and timing gates", () => {
   const bytes = readFileSync(
     new URL(
       "../../../../packages/roads/src/__tests__/fixtures/vild/ndw-method2-points.xml",
@@ -180,10 +180,17 @@ it("explains coarse VILD location refusal in TraFF, writes its Alert-C point to 
   );
   const report = inspectFeed(repoFeed("nl-ndw-events"), [bytes], at);
   expect(report.counts.valid).toBeGreaterThan(0);
-  const coarse = report.records.filter((r) => r.projection.traff.reason === "coarse_location");
-  expect(coarse.length).toBeGreaterThan(0);
-  for (const record of coarse) {
+  for (const record of report.records) {
+    expect(record.canonicalPreview).toMatchObject({
+      location: { fuzziness: "low_res", geometryOrigin: "tmc_table" },
+    });
     expect(record.projection.traff.messages).toBe(0);
+    expect(["unrepresentable_direction", "unsupported_timing"]).toContain(
+      record.projection.traff.reason,
+    );
+    expect(record.projection.traff.diagnostics).not.toContainEqual(
+      expect.objectContaining({ code: "coarse_location" }),
+    );
     // DATEX states the place by the Alert-C point the location table was read with.
     expect(record.projection.datex.records).toBeGreaterThan(0);
     expect(record.projection.datex.diagnostics).not.toContainEqual(
