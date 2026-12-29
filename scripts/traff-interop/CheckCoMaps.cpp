@@ -42,6 +42,13 @@ int main(int argc, char ** argv) {
   assert(to.m_lat == 60 && to.m_lon == 24.009);
 
   assert(!limit.m_length);
+  auto const west = read(dir + "westbound.xml");
+  assert(west.size() == 1 && west.front().m_events.size() == 1);
+  assert(west.front().m_events.front().m_speed == 50);
+  auto const & directed = west.front().m_location.value();
+  assert(directed.m_directionality == Directionality::OneDirection);
+  assert(directed.m_from.value().m_coordinates.m_lon == 24.009);
+  assert(directed.m_to.value().m_coordinates.m_lon == 24);
   // This checks the XML reader only. The routing decoder ignores m_length.
   auto const lengths = read(dir + "finland-lengths.xml");
   assert(lengths.size() == 2);
@@ -66,5 +73,5 @@ int main(int argc, char ** argv) {
   assert(read(dir + "point.xml", false).empty());
   assert(read(dir + "open-ended.xml", false).empty());
   assert(read(dir + "construction.xml", false).empty());
-  std::cout << "CoMaps read the default speed, optional length and LOW_RES closure, skipped the isolated point.\n";
+  std::cout << "CoMaps read both speeds, preserved westbound order, optional length and LOW_RES, skipped the isolated point.\n";
 }

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { LookupFn } from "@openconditions/ingest-framework";
-import type { SpineSubgraph } from "@openconditions/roads";
+import { encodeOpenlrLine } from "@openconditions/openlr";
+import { polylineLengthM, type SpineSubgraph } from "@openconditions/roads";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
@@ -300,6 +301,124 @@ describe("stored restriction publication through the real HTTP path", () => {
     expect(res.statusCode).toBe(200);
     return (res.json() as { conditions: Condition[] }).conditions;
   }
+
+  it("requires a current, uninterrupted directed match before exporting a Finnish speed", async () => {
+    // Synthetic work zone on three consecutive real Road 40 ways. Travel is
+    // westbound, opposite to the order in which the source drew the line.
+    const coords = [1089416142, 724030614, 1117139737]
+      .flatMap((id, i) =>
+        spine.segments.find((s) => s.segmentId === `${id}:f`)!.coords.slice(i ? 1 : 0),
+      )
+      .slice(1, -1);
+    const locationOpenLr = { binary: encodeOpenlrLine({ coords, frc: 1, fow: 2 }) };
+    const locationDetails = {
+      roadAddressLocation: {
+        direction: "neg",
+        primaryPoint: { roadAddress: { road: 40, roadSection: 1, distance: 0 } },
+        secondaryPoint: {
+          roadAddress: { road: 40, roadSection: 1, distance: Math.round(polylineLengthM(coords)) },
+        },
+      },
+    };
+    const timeAndDuration = { startTime: "2026-01-01T00:00:00Z", endTime: "2099-01-01T00:00:00Z" };
+    const scope = { locationOpenLr, locationDetails, timeAndDuration };
+    const now = new Date().toISOString();
+    const local = "directed-speed";
+    const id = situationId(local);
+    await publish(
+      [
+        {
+          geometry: { type: "LineString", coordinates: coords.toReversed() },
+          properties: {
+            situationId: local,
+            situationType: "road work",
+            version: 1,
+            versionTime: now,
+            announcements: [
+              {
+                title: "Works",
+                ...scope,
+                roadWorkPhases: [
+                  {
+                    ...scope,
+                    restrictions: [
+                      { type: "speed limit", restriction: { quantity: 50, unit: "km/h" } },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      now,
+    );
+    const instance = await app();
+    const xml = async (suffix = "") => {
+      const response = await instance.inject(`/traff.xml?bbox=${BBOX}${suffix}`);
+      expect(response.statusCode).toBe(200);
+      return response.body;
+    };
+    try {
+      expect(await xml()).not.toContain(local);
+      await bind([id]);
+      expect(await binding(id)).toMatchObject([{ status: "exact" }]);
+      expect(await spans(id)).toHaveLength(3);
+      const matched = await xml();
+      expect(matched).toContain('directionality="ONE_DIRECTION"');
+      expect(matched).toContain('speed="50"');
+      expect(matched).toContain("<from>+60.4652457 +22.4045819</from>");
+      expect(matched).toContain("<to>+60.4656917 +22.3929779</to>");
+      expect(await xml("&simplify=0.0001")).not.toContain(local);
+      const speed = (await segmentConditions(instance)).find(
+        (c) => c.record_id === id && c.effect.kind === "speed_limit",
+      );
+      expect(speed?.routing_evidence.reason_codes).toContain("not_normalized");
+      const caps = await instance.inject(`/valhalla/exclusions.json?bbox=${BBOX}`);
+      expect(caps.json().speed_caps).toEqual([]);
+      for (const url of ["/cifs.xml", "/datex2/situations.xml"]) {
+        const other = await instance.inject(`${url}?bbox=${BBOX}`);
+        expect(other.statusCode).toBe(200);
+        expect(other.body).not.toContain(local);
+      }
+      const [original] = await sql`SELECT * FROM conditions.record_binding WHERE record_id = ${id}`;
+      for (const change of [
+        { alternative_confidence: 0.8 },
+        { status: "likely" },
+        { direction_mode: "both" },
+        { graph_generation: "old" },
+        { resolver_version: "old" },
+        { record_revision: 999 },
+      ]) {
+        await sql`UPDATE conditions.record_binding SET ${sql(change)} WHERE record_id = ${id}`;
+        expect(await xml("&includePartialSpeedLimits=1"), JSON.stringify(change)).not.toContain(
+          local,
+        );
+        await sql`UPDATE conditions.record_binding SET ${sql(original!, ...Object.keys(change))} WHERE record_id = ${id}`;
+      }
+      const middle = "724030614:f";
+      const [saved] =
+        await sql`SELECT ref, ST_AsEWKT(geom) AS geom FROM conditions.road_segment WHERE segment_id = ${middle}`;
+      try {
+        await sql`UPDATE conditions.road_segment SET ref = '41' WHERE segment_id = ${middle}`;
+        expect(await xml()).not.toContain(local);
+        // The endpoints still connect, but the road now takes a different path.
+        await sql`UPDATE conditions.road_segment SET ref = '40',
+          geom = ST_SetPoint(geom, 1, ST_Translate(ST_LineInterpolatePoint(geom, 0.5), 0, 0.0005))
+          WHERE segment_id = ${middle}`;
+        expect(await xml()).not.toContain(local);
+        await sql`UPDATE conditions.road_segment SET geom = ST_Reverse(ST_GeomFromEWKT(${saved!.geom})) WHERE segment_id = ${middle}`;
+        expect(await xml()).not.toContain(local);
+      } finally {
+        await sql`UPDATE conditions.road_segment SET ref = ${saved!.ref}, geom = ST_GeomFromEWKT(${saved!.geom}) WHERE segment_id = ${middle}`;
+      }
+      expect(await xml()).toContain(local);
+      await sql`DELETE FROM conditions.record_segment WHERE record_id = ${id} AND seq = 1`;
+      expect(await xml()).not.toContain(local);
+    } finally {
+      await instance.close();
+    }
+  }, 60_000);
 
   it("publishes the situation's effects with freshness read from the database", async () => {
     await seedConditional();

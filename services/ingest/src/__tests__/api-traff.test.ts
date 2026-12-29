@@ -30,7 +30,9 @@ it("returns a partial speed only on the explicit TraFF opt-in request", async ()
       },
     ],
   };
-  const read = vi.spyOn(snapshot, "readCompletePublicSnapshot").mockResolvedValue([work]);
+  const read = vi
+    .spyOn(snapshot, "readCompletePublicSnapshot")
+    .mockResolvedValue({ records: [work] });
   const app = Fastify();
   onTestFinished(async () => {
     read.mockRestore();

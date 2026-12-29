@@ -61,15 +61,23 @@ const locationDetails = {
     secondaryPoint: { roadAddress: { road: 9, roadSection: 2, distance: 500 } },
   },
 };
-function work(situationId: string, length: number, extra: unknown[] = []) {
+function work(situationId: string, length: number, extra: unknown[] = [], westbound = false) {
+  const scope = westbound
+    ? {
+        locationDetails: {
+          roadAddressLocation: { ...locationDetails.roadAddressLocation, direction: "neg" },
+        },
+        locationOpenLr: { binary: "CxEStSqqqxNYCPx8AAATBw==" },
+      }
+    : { locationDetails };
   const phase = {
     id: situationId,
     timeAndDuration,
-    locationDetails,
     restrictionsLiftable: true,
     // Out-of-country geographic point. The matching road addresses and
     // GeoJSON alone must determine the exported stretch.
     locationOpenLr: { binary: "IzgkOAGMRw==" },
+    ...scope,
     restrictions: [
       { type: "speed limit", restriction: { quantity: 50, unit: "km/h" } },
       { type: "speed limit length", restriction: { quantity: length, unit: "m" } },
@@ -96,9 +104,7 @@ function work(situationId: string, length: number, extra: unknown[] = []) {
       situationType: "road work",
       version: 1,
       versionTime: record.provenance.sourceUpdatedAt,
-      announcements: [
-        { title: "Roadworks", timeAndDuration, locationDetails, roadWorkPhases: [phase] },
-      ],
+      announcements: [{ title: "Roadworks", timeAndDuration, ...scope, roadWorkPhases: [phase] }],
     },
   };
 }
@@ -126,11 +132,12 @@ const finnish = parseDigitraffic(
       work("width", 600, [
         { type: "vehicle width limit", restriction: { quantity: 3, unit: "m" } },
       ]),
+      work("westbound", 600, [], true),
     ],
   },
   source,
 );
-if (finnish.length !== 3) throw new Error("Missing Finnish input");
+if (finnish.length !== 4) throw new Error("Missing Finnish input");
 const finland = situationDrafts(finnish, { source, fetchedAt: record.freshness.fetchedAt }).map(
   (draft) => {
     const result = sealRecord(registry, draft, {
@@ -143,6 +150,19 @@ const finland = situationDrafts(finnish, { source, fetchedAt: record.freshness.f
   },
 );
 
+const westboundId = "oc:situation:fi-digitraffic-events:westbound";
+await writeFile(
+  join(output, "westbound.xml"),
+  situationsToTraff(
+    registry,
+    finland.filter((s) => s.id === westboundId),
+    at,
+    undefined,
+    {
+      matchedDirections: new Map([[westboundId, 1]]),
+    },
+  ),
+);
 await writeFile(
   join(output, "finland-lengths.xml"),
   situationsToTraff(registry, finland, at, undefined, { includePartialSpeedLimits: true }),

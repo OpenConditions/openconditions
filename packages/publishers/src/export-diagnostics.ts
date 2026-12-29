@@ -96,7 +96,9 @@ export class ProjectionDiagnostics {
       timing?: (validity: Validity, effect?: Effect) => boolean;
       place?: (location: Rec) => boolean;
       vehicles?: (effect: Effect) => boolean;
-      /** TraFF can state a length without an offset for length-aware clients. */
+      /** All effects share the root's verified geometry direction. */
+      travelOrder?: boolean;
+      /** TraFF can resolve a graph placement or state an explicit shorter length. */
       partialSpeed?: (effect: Extract<Effect, { kind: "speed_limit" }>) => boolean;
     } = {},
   ): boolean {
@@ -167,9 +169,9 @@ export class ProjectionDiagnostics {
       // Even if a caller skipped model validation, a partial length must
       // never silently become a speed limit for the full location.
       const partialSpeed = effect.kind === "speed_limit" && effect.partialLength !== undefined;
-      const withheld = partialSpeed
-        ? format !== "traff" || !states.partialSpeed?.(effect)
-        : isRestrictionEvidence(effect);
+      const withheld =
+        (partialSpeed || isRestrictionEvidence(effect)) &&
+        !(format === "traff" && effect.kind === "speed_limit" && states.partialSpeed?.(effect));
       if (withheld) {
         blocked = true;
         this.emit(
@@ -190,7 +192,15 @@ export class ProjectionDiagnostics {
           [effect.direction, "direction"],
           [effect.location?.direction, "location/direction"],
         ] as const) {
-          if (direction !== undefined && direction.value !== "both") {
+          if (
+            direction !== undefined &&
+            direction.value !== "both" &&
+            !(
+              states.travelOrder &&
+              direction.value === "positive" &&
+              direction.basis === "geometry"
+            )
+          ) {
             blocked = true;
             this.emit(
               "unrepresentable_direction",

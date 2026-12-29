@@ -72,6 +72,16 @@ public class CheckTraff {
                     || work.events[4].speed != 50 || work.events[4].length != 100)
                 throw new AssertionError("partial speed or companion controls changed");
         }
+        try (FileInputStream input = new FileInputStream(Path.of(args[0], "westbound.xml").toFile())) {
+            List<TraffMessage> messages = TraffFeed.read(input).getMessages();
+            if (messages.size() != 1) throw new AssertionError("missing westbound limit");
+            TraffMessage work = messages.get(0);
+            if (work.location.directionality != TraffLocation.Directionality.ONE_DIRECTION
+                    || work.location.direction != null || work.location.from.coordinates.lon != 24.009f
+                    || work.location.to.coordinates.lon != 24f || work.events.length != 2
+                    || work.events[1].type != TraffEvent.Type.RESTRICTION_SPEED_LIMIT || work.events[1].speed != 50)
+                throw new AssertionError("westbound speed or direction changed");
+        }
         try (FileInputStream input = new FileInputStream(Path.of(args[0], "timing.xml").toFile())) {
             TraffFeed feed = TraffFeed.read(input);
             if (feed.getMessages().size() != 1) throw new AssertionError("broad nature closure recreated");

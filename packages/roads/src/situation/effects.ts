@@ -7,6 +7,7 @@ import {
   WZDX_UNITS,
   WZDX_VEHICLE_IMPACTS,
 } from "@openconditions/model-roads";
+import { PHASE_RESTRICTIONS_PATH } from "../digitraffic-location.js";
 import type { Restriction, RoadEvent } from "../model.js";
 import { vehicleClassesOf } from "../routing.js";
 import { localAccessExceptionOf } from "./local-access.js";
@@ -462,8 +463,18 @@ export function effectsOf(event: RoadEvent, ctx: EffectContext): PlacedEffect[] 
         limit: { value: event.speedLimitKph, unit: "km/h" },
         ...(declared === "advisory" ? { advisory: true } : {}),
         ...measure,
-        ...(phaseSpeed === "partial" || verified?.partialLengthM !== undefined
+        // A source line in travel order is still unplaced on the graph. Keep
+        // this evidence out of routing even when the limit covers the full line.
+        ...(phaseSpeed === "partial" || verified?.travel || verified?.partialLengthM !== undefined
           ? { normalization: "partial" }
+          : {}),
+        ...(verified?.travel
+          ? {
+              source: {
+                path: PHASE_RESTRICTIONS_PATH,
+                tokens: { direction: verified.travel.direction },
+              },
+            }
           : {}),
         ...(verified?.partialLengthM !== undefined
           ? {

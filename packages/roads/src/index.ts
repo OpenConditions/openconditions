@@ -8,6 +8,7 @@ export * from "./datex.js";
 export * from "./datex-restrictions.js";
 export * from "./dedupe.js";
 export * from "./digitraffic.js";
+export { isDirectionalDigitrafficSpeed } from "./digitraffic-location.js";
 export * from "./digitraffic-restrictions.js";
 export * from "./digitraffic-token.js";
 export * from "./domain.js";

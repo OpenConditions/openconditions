@@ -713,6 +713,111 @@ describe("Digitraffic phase speed limits", () => {
       effects: draft!["effects"] as { kind: string }[],
     };
   }
+  // OpenLR v3 lines between a and d in opposite travel directions.
+  const east = { binary: "CxEREiqqqxNHCAOEAAATGA==" };
+  const west = { binary: "CxEStSqqqxNYCPx8AAATBw==" };
+  const increasing = locationDetails.roadAddressLocation;
+  const decreasing = {
+    ...increasing,
+    primaryPoint: increasing.secondaryPoint,
+    secondaryPoint: increasing.primaryPoint,
+  };
+  function directed(
+    direction: string,
+    roadAddress: typeof increasing,
+    locationOpenLr: unknown,
+    coordinates = [
+      [a, b],
+      [b, d],
+    ],
+    parent = locationOpenLr,
+  ) {
+    return parse(
+      [
+        {
+          ...phase,
+          locationDetails: { roadAddressLocation: { ...roadAddress, direction } },
+          locationOpenLr,
+        },
+      ],
+      { direction, roadAddress, locationOpenLr: parent, coordinates },
+    );
+  }
+
+  it.each([
+    ["pos", increasing, east, [a, b, d]],
+    ["neg", increasing, west, [d, b, a]],
+    ["neg", decreasing, east, [a, b, d]],
+    ["pos", decreasing, west, [d, b, a]],
+  ] as const)(
+    "orders %s travel by both addresses and the line reference",
+    (dir, road, lr, expected) => {
+      const { location, effects } = directed(dir, road, lr, [
+        [b, d],
+        [a, b],
+      ]);
+      expect(location).toMatchObject({
+        direction: { basis: "geometry", value: "positive", text: dir },
+        openlr: lr.binary,
+        geometry: { type: "LineString", coordinates: expected },
+      });
+      expect(effects).toMatchObject([
+        {
+          kind: "speed_limit",
+          normalization: "partial",
+          direction: { basis: "geometry", value: "positive" },
+        },
+      ]);
+      expect(effects[0]).not.toHaveProperty("partialLength");
+    },
+  );
+
+  it("checks both outside anchors and the interior of a longer OpenLR line", () => {
+    // Both reference points are about 100 m outside the work zone. The
+    // middle reference point lies halfway along the 500 m source line.
+    const ref = { binary: "CxEQviqqqxNIBQJ2AAATSAUCdgAAE3hJSQ==" };
+    const { effects, location } = directed("pos", increasing, ref);
+    expect(location).toMatchObject({ openlr: ref.binary, geometry: { coordinates: [a, b, d] } });
+    expect(effects).toMatchObject([{ kind: "speed_limit", normalization: "partial" }]);
+    for (const binary of [
+      "CxEQviqqqxNIBQJ2AMgTSAUCdv84E3hJSQ==", // point off the road
+      "CxEQviqqqxNIBQJ2AAATWAUCdgAAE3hJSQ==", // reversed middle bearing
+      "CxEQviqqqxNIBQJ2AAATSAUCdgAAE2hJSQ==", // last bearing points away
+      "CxEQviqqqxNIBQJ2AAATSAUCdgAAE3gBSQ==", // wrong starting offset
+    ])
+      expect(directed("pos", increasing, { binary }).location).not.toHaveProperty("openlr");
+  });
+
+  it("rejects conflicting, ambiguous, malformed and unplaced directional references", () => {
+    for (const { location, effects } of [
+      directed("neg", increasing, east),
+      directed("pos", increasing, east, [[a, d]], west),
+      directed("pos", increasing, { ...east, secondaryBinary: west.binary }),
+      directed("pos", increasing, foreignPoint),
+      directed("pos", increasing, { binary: `${east.binary}!` }),
+      directed("pos", increasing, { binary: "CxEREiqqqxNHCAOEAAATGAA=" }), // undeclared offset
+      directed("pos", increasing, { binary: "CxEREiqqqxNBFAOEAAATHQ==" }), // 1.2 km detour
+      directed("pos", increasing, east, [
+        [a, b],
+        [c, d],
+      ]),
+      directed("pos", { ...increasing, secondaryPoint: increasing.primaryPoint }, east),
+      ...[{ road: 10 }, { distance: 1500 }].map((edit) =>
+        directed(
+          "pos",
+          {
+            ...increasing,
+            secondaryPoint: { roadAddress: { ...increasing.secondaryPoint.roadAddress, ...edit } },
+          },
+          east,
+        ),
+      ),
+    ]) {
+      expect(location).not.toHaveProperty("openlr");
+      expect(effects).not.toContainEqual(expect.objectContaining({ kind: "speed_limit" }));
+    }
+  });
+
   it("consumes a whole-phase limit once and keeps the original evidence", () => {
     for (const p of [
       phase,
