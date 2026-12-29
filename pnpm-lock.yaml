@@ -1268,6 +1268,9 @@ importers:
       '@openconditions/model-roads':
         specifier: workspace:*
         version: link:../model-roads
+      '@openconditions/openlr':
+        specifier: workspace:*
+        version: link:../openlr
       saxes:
         specifier: ^6.0.0
         version: 6.0.0
@@ -1623,6 +1626,9 @@ importers:
       postgres:
         specifier: ^4.3.0
         version: 4.3.0
+      saxes:
+        specifier: ^6.0.0
+        version: 6.0.0
       undici:
         specifier: ^8.14.1
         version: 8.14.1

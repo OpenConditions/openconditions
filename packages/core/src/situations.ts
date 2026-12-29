@@ -19,6 +19,11 @@ export type SeverityLabel = (typeof SEVERITY_LABELS)[number];
 const SEVERITY_ORDER: readonly SeverityLabel[] = ["none", "minor", "moderate", "major", "critical"];
 
 export interface SituationQuery extends RecordFilters {
+  /** Candidates for a message subscription. Recheck previously delivered records even after a move. */
+  spatialCandidates?: {
+    boxes: readonly NonNullable<RecordFilters["bbox"]>[];
+    previousIds: readonly string[];
+  };
   /** Every kind but these. */
   excludeKinds?: readonly string[];
   subtypes?: readonly string[];
@@ -112,6 +117,23 @@ export async function listSituations(db: QueryRunner, q: SituationQuery): Promis
     "(s.expires_at IS NULL OR s.expires_at > $1::timestamptz)",
     ...recordFilterClauses("s", filters, p),
   ];
+  if (q.spatialCandidates) {
+    // TraFF matches envelope overlap, including a shared edge. Use the spatial
+    // indexes for disjoint areas without fetching everything between them.
+    // The outer query still applies every visibility, time and cursor check.
+    const { boxes, previousIds } = q.spatialCandidates;
+    const envelopes = boxes.map(
+      ([w, s, e, n]) => `ST_MakeEnvelope(${p(w)},${p(s)},${p(e)},${p(n)},4326)`,
+    );
+    const areas = `ARRAY[${envelopes.join(",")}]::geometry[]`;
+    clauses.push(`s.id IN (
+      SELECT r.id FROM conditions.situation r WHERE r.geom && ANY(${areas})
+      UNION ALL
+      SELECT e.situation_id FROM conditions.situation_effect e WHERE e.geom && ANY(${areas})
+      UNION ALL
+      SELECT unnest(${p([...previousIds])}::text[])
+    )`);
+  }
   if (q.from !== undefined) {
     clauses.push(
       "s.validity_status <> 'cancelled'",

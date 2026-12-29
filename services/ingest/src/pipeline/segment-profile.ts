@@ -80,6 +80,7 @@ export async function deriveSegmentProfiles(
       JOIN conditions.observation_latest l ON l.series_id = h.series_id
         AND l.property = 'traffic.speed' AND l.component_key IS NULL
       JOIN conditions.sensor_segment ss ON ss.subject_key = l.subject_key
+        AND (ss.location_hash IS NULL OR ss.location_hash = md5((l.template->'location')::text))
       JOIN conditions.road_segment rs ON rs.segment_id = ss.segment_id
       JOIN conditions.osm_road r ON r.way_id = rs.way_id
       CROSS JOIN LATERAL (SELECT CASE r.region${tzCase} END AS tz) tzmap

@@ -13,10 +13,54 @@ import org.traffxml.traff.TraffFeed;
 import org.traffxml.traff.TraffLocation;
 import org.traffxml.traff.TraffMessage;
 import org.traffxml.traff.TraffSupplementaryInfo;
+import org.traffxml.traff.subscription.FilterItem;
+import org.traffxml.traff.subscription.TraffRequest;
+import org.traffxml.traff.subscription.TraffResponse;
 
 /** Independent consumer assertions; uses upstream deserialization, never OC's XML parser. */
 public class CheckTraff {
+    private static TraffResponse response(String dir, String name) throws Exception {
+        return TraffResponse.read(Files.readString(Path.of(dir, name + ".xml")));
+    }
+
+    private static void checkSubscription(String dir) throws Exception {
+        TraffResponse capabilities = response(dir, "capabilities");
+        if (capabilities.capabilities.minVersion != 8 || capabilities.capabilities.targetVersion != 8)
+            throw new AssertionError("TraFF version");
+        TraffResponse first = response(dir, "subscribe");
+        if (first.status != TraffResponse.Status.OK || first.subscriptionId.isEmpty() || first.timeout != 3600)
+            throw new AssertionError("subscription");
+        if (first.feed.getMessages().size() != 1) throw new AssertionError("initial feed");
+        TraffMessage original = first.feed.getMessages().get(0);
+        if (!original.id.equals("oc:situation:interop:line") || original.isCancellation)
+            throw new AssertionError("initial message");
+        TraffResponse poll = response(dir, "unchanged");
+        if (!first.subscriptionId.equals(poll.subscriptionId) || !poll.feed.getMessages().isEmpty())
+            throw new AssertionError("empty poll");
+        TraffResponse change = response(dir, "change");
+        if (!first.subscriptionId.equals(change.subscriptionId) || change.feed.getMessages().size() != 1
+                || !change.feed.getMessages().get(0).id.equals("oc:situation:interop:east"))
+            throw new AssertionError("changed filter");
+        TraffResponse withdrawn = response(dir, "withdrawn");
+        if (withdrawn.feed.getMessages().size() != 1) throw new AssertionError("withdrawal count");
+        TraffMessage cancellation = withdrawn.feed.getMessages().get(0);
+        if (!cancellation.isCancellation || !original.id.equals(cancellation.id) || cancellation.location != null)
+            throw new AssertionError("cancellation");
+        if (response(dir, "expired").status != TraffResponse.Status.SUBSCRIPTION_UNKNOWN)
+            throw new AssertionError("expired subscription");
+    }
+
     public static void main(String[] args) throws Exception {
+        if (args.length == 2 && args[1].equals("--requests")) {
+            java.util.Locale.setDefault(java.util.Locale.ROOT);
+            var change = new TraffRequest(TraffRequest.Operation.SUBSCRIPTION_CHANGE, "SESSION",
+                    List.of(new FilterItem("51 6 52 7", null), new FilterItem("51 7 52 8", null)));
+            var poll = new TraffRequest(TraffRequest.Operation.POLL, "SESSION", null);
+            Files.writeString(Path.of(args[0], "java-change.xml"), change.toXml());
+            Files.writeString(Path.of(args[0], "java-poll.xml"), poll.toXml());
+            return;
+        }
+        checkSubscription(args[0]);
         String[] names = {"line", "point", "empty", "withheld", "bulk", "finland", "table"};
         int[] counts = {1, 1, 0, 0, 5001, 2, 1};
         for (int i = 0; i < names.length; i++) {
@@ -71,6 +115,16 @@ public class CheckTraff {
                     || work.events[4].type != TraffEvent.Type.RESTRICTION_SPEED_LIMIT
                     || work.events[4].speed != 50 || work.events[4].length != 100)
                 throw new AssertionError("partial speed or companion controls changed");
+        }
+        try (FileInputStream input = new FileInputStream(Path.of(args[0], "westbound.xml").toFile())) {
+            List<TraffMessage> messages = TraffFeed.read(input).getMessages();
+            if (messages.size() != 1) throw new AssertionError("missing westbound limit");
+            TraffMessage work = messages.get(0);
+            if (work.location.directionality != TraffLocation.Directionality.ONE_DIRECTION
+                    || work.location.direction != null || work.location.from.coordinates.lon != 24.009f
+                    || work.location.to.coordinates.lon != 24f || work.events.length != 2
+                    || work.events[1].type != TraffEvent.Type.RESTRICTION_SPEED_LIMIT || work.events[1].speed != 50)
+                throw new AssertionError("westbound speed or direction changed");
         }
         try (FileInputStream input = new FileInputStream(Path.of(args[0], "timing.xml").toFile())) {
             TraffFeed feed = TraffFeed.read(input);

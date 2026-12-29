@@ -207,12 +207,13 @@ describe("runMigrations preconditions", () => {
         { series: "3", subject_key: `${site}#lane#1`, id: "r3", crowd_record_id: "r3" },
       ]);
       expect(
-        await sql`SELECT l.subject_key, r.mean, b.free_flow_kph, s.segment_id
+        await sql`SELECT l.subject_key, r.mean, b.free_flow_kph
         FROM conditions.observation_latest l
         JOIN conditions.observation_rollup_daily r USING (series_id)
-        JOIN conditions.sensor_baseline b USING (subject_key)
-        JOIN conditions.sensor_segment s USING (subject_key)`,
-      ).toEqual([{ subject_key: site, mean: 50, free_flow_kph: 60, segment_id: "segment" }]);
+        JOIN conditions.sensor_baseline b USING (subject_key)`,
+      ).toEqual([{ subject_key: site, mean: 50, free_flow_kph: 60 }]);
+      // A pre-directional snap cannot be reused, even with its corrected site key.
+      expect(await sql`SELECT subject_key FROM conditions.sensor_segment`).toEqual([]);
       expect(
         await sql`SELECT fusion_licenses, fusion_restricted, fusion_tier FROM conditions.source WHERE id = 'demo'`,
       ).toEqual([

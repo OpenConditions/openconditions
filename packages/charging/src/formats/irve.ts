@@ -7,15 +7,17 @@ import {
   type StatusIndex,
   type StatusOutput,
 } from "@openconditions/ingest-framework";
-import type { AUDIENCES, PAYMENT_METHODS } from "@openconditions/model";
+import { type AUDIENCES, haversineMetres, type PAYMENT_METHODS } from "@openconditions/model";
 import { colocateSites } from "../colocate.js";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import { osmOpeningHours, type WeeklyPeriod } from "../hours.js";
-import { own, type Upstream } from "../records.js";
+import { compareIds, own, reserveKey, type Upstream } from "../records.js";
 import {
   type ConnectorInput,
+  type EvseInput,
   type EvseStatus,
   emi3Of,
+  evseKey,
   instantIn,
   type ParkingType,
   parsePowerKw,
@@ -28,11 +30,12 @@ import { indexStatus, type StatusIndexDraft, statusReader, subjectsOf } from "..
 import { tariffDraft } from "../tariff.js";
 import { type DelimitedRow, readDelimited } from "./delimited.js";
 import { irveTariffs } from "./irve-tariffs.js";
-import { placeAt, placeFromText, text } from "./raw.js";
+import { placeAt, placeFromText, text, unplacedReason } from "./raw.js";
 
 const ZONE = "Europe/Paris";
 
-const STATIC_COLUMNS = [
+/** The columns that describe a site, which the points of one station mostly share. */
+const STATION_COLUMNS = [
   "nom_amenageur",
   "siren_amenageur",
   "contact_amenageur",
@@ -40,11 +43,26 @@ const STATIC_COLUMNS = [
   "contact_operateur",
   "telephone_operateur",
   "nom_enseigne",
-  "id_station_itinerance",
   "nom_station",
   "implantation_station",
   "adresse_station",
   "code_insee_commune",
+  "gratuit",
+  "paiement_acte",
+  "paiement_cb",
+  "paiement_autre",
+  "tarification",
+  "condition_acces",
+  "horaires",
+  "observations",
+  // Of data.gouv.fr's retired base only: the national access point's has neither.
+  "consolidated_code_postal",
+  "consolidated_commune",
+];
+
+const STATIC_COLUMNS = [
+  ...STATION_COLUMNS,
+  "id_station_itinerance",
   "coordonneesXY",
   "id_pdc_itinerance",
   "id_pdc_local",
@@ -54,24 +72,14 @@ const STATIC_COLUMNS = [
   "prise_type_combo_ccs",
   "prise_type_chademo",
   "prise_type_autre",
-  "gratuit",
-  "paiement_acte",
-  "paiement_cb",
-  "paiement_autre",
-  "tarification",
-  "condition_acces",
   "reservation",
-  "horaires",
   "accessibilite_pmr",
   "station_deux_roues",
-  "observations",
   "cable_t2_attache",
+  "date_maj",
   "consolidated_longitude",
   "consolidated_latitude",
-  // Of data.gouv.fr's retired base only: the national access point's has neither.
-  "consolidated_code_postal",
-  "consolidated_commune",
-] as const;
+];
 
 /** The plugs the dynamic schema gives a state of, each by its `etat_prise_type_*` column. */
 const PLUG_STATES = ["2", "combo_ccs", "chademo", "ef"] as const;
@@ -103,19 +111,47 @@ function booleanOf(feedId: string, raw: string | undefined): boolean | undefined
   return undefined;
 }
 
-/** A placeholder the publishers write where a station has no itinerance id. */
+/** A placeholder the publishers write where a station or a point has no id. */
 const NO_ID = new Set(["", "non concerné", "non concerne", "n/a"]);
 const usable = (value: string | undefined): string | undefined => {
   const t = text(value);
   return t === undefined || NO_ID.has(t.toLowerCase()) ? undefined : t;
 };
 
-/** `[lon, lat]` from `"[2.36, 49.87]"`, else the consolidated columns. */
-function pointOf(row: DelimitedRow): [number, number] | undefined {
-  const m = (row["coordonneesXY"] ?? "").match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
-  const written =
-    m?.[1] === undefined || m[2] === undefined ? undefined : placeAt(Number(m[2]), Number(m[1]));
-  return written ?? placeFromText(row["consolidated_latitude"], row["consolidated_longitude"]);
+/** Read from the start of a number only, so that a long run of digits is tried once. */
+const WRITTEN_POINT = /(?<![\d.])(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/;
+
+/** The INSEE codes of mainland France and Corsica, whose land lies within `MAINLAND`. */
+const MAINLAND_INSEE = /^(?:0[1-9]|[1-8]\d|9[0-5]|2[AB])/;
+const MAINLAND = { west: -5.5, south: 41, east: 10, north: 51.5 } as const;
+
+/**
+ * Whether a position can be the row's: a longitude equal to the latitude is
+ * one of them written twice, and a point of a mainland commune does not lie
+ * at sea or on another continent, as one with a mistyped or swapped
+ * coordinate does.
+ */
+function plausible([lon, lat]: [number, number], insee: string | undefined): boolean {
+  if (lon === lat) return false;
+  if (insee === undefined || !INSEE.test(insee) || !MAINLAND_INSEE.test(insee)) return true;
+  return (
+    lon >= MAINLAND.west && lon <= MAINLAND.east && lat >= MAINLAND.south && lat <= MAINLAND.north
+  );
+}
+
+/**
+ * `[lon, lat]` from `"[2.36, 49.87]"`, else the consolidated columns; without
+ * a usable one, whether the row has no position or one that cannot be its own.
+ */
+function pointOf(row: DelimitedRow): [number, number] | "no_geometry" | "malformed" {
+  const m = (row["coordonneesXY"] ?? "").match(WRITTEN_POINT);
+  const [lon, lat] = [row["consolidated_longitude"], row["consolidated_latitude"]];
+  const written = m === null ? undefined : placeAt(Number(m[2]), Number(m[1]));
+  for (const point of [written, placeFromText(lat, lon)]) {
+    if (point !== undefined && plausible(point, text(row["code_insee_commune"]))) return point;
+  }
+  if (m !== null && unplacedReason(m[2], m[1]) === "malformed") return "malformed";
+  return unplacedReason(lat, lon);
 }
 
 const DAYS: Readonly<Record<string, number>> = { mo: 1, tu: 2, we: 3, th: 4, fr: 5, sa: 6, su: 7 };
@@ -516,6 +552,88 @@ function settled(stated: readonly [Stated, ...Stated[]]): Stated {
 /** Who gathers and publishes the tariffs of the `tariffs` role. */
 const TARIFF_UPSTREAM: Upstream = [{ publisher: "QualiCharge", license: "etalab-2.0" }];
 
+/** Points of one station id further apart than this are not one place to charge. */
+const SAME_STATION_METRES = 1000;
+
+/** A charge point's row, read. */
+interface PointRow {
+  /** Its itinerance id, undefined for a point outside roaming. */
+  pdc: string | undefined;
+  stationId: string;
+  /** `date_maj`, an ISO date; empty, the oldest, for a text that is none. */
+  updated: string;
+  point: [number, number] | undefined;
+  evse: EvseInput;
+  /** Its `STATION_COLUMNS` as JSON, one string for all the rows that write them alike. */
+  station: string;
+}
+
+const textOrder = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Which of two rows of one charge point stands: the lower station id's, then
+ * the last updated, then by content, so that the file's order decides nothing.
+ */
+const pointRowOrder = (a: PointRow, b: PointRow) =>
+  compareIds(a.stationId, b.stationId) ||
+  textOrder(b.updated, a.updated) ||
+  textOrder(
+    JSON.stringify([a.point, a.evse, a.station]),
+    JSON.stringify([b.point, b.evse, b.station]),
+  );
+
+/**
+ * Gives each of a station's points a component key of its own, and sorts them
+ * by it. A point outside roaming may have another's roaming id as its local
+ * one: the roaming point keeps the key and the other's is numbered.
+ */
+function keyPoints(points: PointRow[]): void {
+  const outside = (p: PointRow) => (p.pdc === undefined ? 1 : 0);
+  points.sort((a, b) => outside(a) - outside(b) || compareIds(a.evse.key, b.evse.key));
+  const listed = new Set(points.map((p) => evseKey(p.evse.key)));
+  const given = new Set<string>();
+  for (const { evse } of points) {
+    const key = evseKey(evse.key);
+    evse.key = given.has(key) ? reserveKey(listed, key) : key;
+    given.add(key);
+  }
+  points.sort((a, b) => compareIds(a.evse.key, b.evse.key));
+}
+
+/** One place to charge: a station, or the part of one that lies apart from its rest. */
+interface Place {
+  /** The placed point of the lowest id, whose row gives the place its position and description. */
+  lead: PointRow & { point: [number, number] };
+  /** In id order. */
+  points: PointRow[];
+}
+
+/**
+ * The places of one station's charge points, given in id order. Some
+ * publishers give one station id to every car park of a commune, or the id of
+ * another station by mistake: a point joins the first place whose every point
+ * lies within `SAME_STATION_METRES` of it, or opens one. A point without a
+ * usable position stands with the others of its station where those are one
+ * place, and is nowhere otherwise.
+ */
+function placesOf(points: PointRow[]): Place[] {
+  const places: Place[] = [];
+  for (const row of points) {
+    const { point } = row;
+    if (point === undefined) continue;
+    const near = places.find((place) =>
+      place.points.every(
+        (p) => p.point !== undefined && haversineMetres(p.point, point) <= SAME_STATION_METRES,
+      ),
+    );
+    if (near !== undefined) near.points.push(row);
+    else places.push({ lead: { ...row, point }, points: [row] });
+  }
+  const [only] = places;
+  if (only !== undefined && places.length === 1) only.points = points;
+  return places;
+}
+
 /**
  * France's national IRVE base: the static consolidation, one row per charge
  * point (PDC), the dynamic one, a status per PDC, and QualiCharge's tariffs,
@@ -525,9 +643,19 @@ const TARIFF_UPSTREAM: Upstream = [{ publisher: "QualiCharge", license: "etalab-
  * than the rest of the catalogue and its other columns are never used. A
  * station the publisher gave no id ("Non concerné") is grouped by position,
  * a point outside roaming is keyed by its operator's own id within its
- * station, and one operator's stations within 15 m are one site. A row with
- * neither point id, or of a point already claimed by another station, is
- * malformed, and one without a position has no geometry.
+ * station, and one operator's stations within 15 m are one site. A station id
+ * written on places over a kilometre apart is a site per place: the one of the
+ * lowest point id keeps the station's id, a further one adds its own lowest
+ * point id. Which row stands for a point, and which point describes a site,
+ * follow from the rows' ids, dates and contents, not from their order in the
+ * file.
+ *
+ * A point claimed by several stations stands at the one of the lowest id, a
+ * malformed record for each other, and has neither status nor tariff: both are
+ * joined by the point's id, which does not say whose they are. A row with
+ * neither point id, or with a position that cannot be its own and no other
+ * point of its station to stand with, is malformed; one without a position and
+ * no such point has no geometry.
  */
 export function parseIrve(
   feed: ChargingCatalogFeed,
@@ -535,16 +663,15 @@ export function parseIrve(
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
-  const stations = new Map<string, SiteInput>();
   const pdcs: StatusIndexDraft = new Map();
   const tariffs = irveTariffs(feed.id, payloads["tariffs"] ?? [], ctx.fetchedAt);
   const offered = new Set<string>();
-  /** The ids of a point's tariffs, each made an offer of its station once. */
-  const tariffIdsOf = (pdc: string, station: SiteInput): string[] =>
+  /** The ids of a point's tariffs, each made an offer of its place once. */
+  const tariffIdsOf = (pdc: string, stationId: string, point: [number, number]): string[] =>
     (tariffs.get(pdc) ?? []).flatMap((tariff) => {
-      const offer = tariffDraft(feed, station.stationId, tariff, {
+      const offer = tariffDraft(feed, stationId, tariff, {
         fetchedAt: ctx.fetchedAt,
-        point: station.point,
+        point,
         upstream: TARIFF_UPSTREAM,
       });
       if (offer === undefined) return [];
@@ -553,66 +680,114 @@ export function parseIrve(
       offered.add(id);
       return [tariff.id];
     });
+
+  /** The row that stands for each charge point: by itinerance id, else by the operator's own within its station. */
+  const rows = new Map<string, PointRow>();
+  /** The stations that claim an itinerance id, where more than one does. */
+  const claims = new Map<string, Set<string>>();
+  /** Each text of the station columns once: the points of a station repeat it. */
+  const texts = new Map<string, string>();
+  /** Why each row without a usable position has none. */
+  const unplaced = new Map<PointRow, "no_geometry" | "malformed">();
   for (const body of payloads["main"] ?? []) {
     readDelimited(body, { delimiter: ",", columns: STATIC_COLUMNS }, (row) => {
       const pdc = usable(row["id_pdc_itinerance"]);
-      const local = text(row["id_pdc_local"]);
+      const local = usable(row["id_pdc_local"]);
       const key = pdc ?? local;
       if (key === undefined) {
         recordSkipped(feed.id, "malformed");
         return;
       }
-      const point = pointOf(row);
-      if (point === undefined) {
-        recordSkipped(feed.id, "no_geometry");
-        return;
-      }
+      const place = pointOf(row);
+      const point = typeof place === "string" ? undefined : place;
       const stationId =
-        usable(row["id_station_itinerance"]) ?? `${point[1].toFixed(5)},${point[0].toFixed(5)}`;
-      const known = pdc === undefined ? undefined : pdcs.get(pdc)?.[0];
-      if (known !== undefined) {
-        // The consolidation repeats a PDC under its station; a PDC claimed by two stations is a conflict.
-        if (known.stationId !== stationId) recordSkipped(feed.id, "malformed");
+        usable(row["id_station_itinerance"]) ??
+        (point === undefined ? undefined : `${point[1].toFixed(5)},${point[0].toFixed(5)}`);
+      if (stationId === undefined) {
+        recordSkipped(feed.id, place as "no_geometry" | "malformed");
         return;
       }
-      let station = stations.get(stationId);
-      if (station === undefined) {
-        station = stationOf(feed.id, row, stationId, point);
-        stations.set(stationId, station);
-      }
-      // A point outside roaming has its operator's id only, unique within its station.
-      if (pdc === undefined && station.evses.some((e) => e.key === key)) return;
       const evseId = emi3Of(pdc);
       const access = enumerated(feed.id, ACCESSIBILITY, row["accessibilite_pmr"]);
       const restrictions = restrictionsOf(feed.id, row, access);
-      const plugs = connectorsOf(feed.id, row);
-      const tariffIds = pdc === undefined || plugs.length === 0 ? [] : tariffIdsOf(pdc, station);
-      const connectors =
-        tariffIds.length === 0 ? plugs : plugs.map((plug) => ({ ...plug, tariffIds }));
-      station.evses.push({
-        key,
-        ...(evseId === undefined ? {} : { evseId }),
-        ...(local === undefined ? {} : { uid: local }),
-        ...(booleanOf(feed.id, row["reservation"]) === true
-          ? { capabilities: ["RESERVABLE"] }
-          : {}),
-        ...(restrictions.length === 0 ? {} : { parkingRestrictions: restrictions }),
-        ...(access?.accessible === undefined ? {} : { wheelchairAccessible: access.accessible }),
-        connectors,
-      });
-      // The dynamic file names a point by its itinerance id alone.
-      if (pdc === undefined) return;
-      const subject = { stationId, evseKey: pdc, point: station.point };
-      indexStatus(pdcs, pdc, subject);
-      for (const { id } of connectors) {
-        if ((PLUG_STATES as readonly string[]).includes(id)) {
-          indexStatus(pdcs, pdc, { ...subject, connectorId: id });
-        }
+      const updated = row["date_maj"] ?? "";
+      const written = JSON.stringify(row, STATION_COLUMNS);
+      const station = texts.get(written) ?? written;
+      texts.set(station, station);
+      const read: PointRow = {
+        pdc,
+        stationId,
+        updated: isCalendarDay(updated) ? updated : "",
+        point,
+        station,
+        evse: {
+          key,
+          ...(evseId === undefined ? {} : { evseId }),
+          ...(local === undefined ? {} : { uid: local }),
+          ...(booleanOf(feed.id, row["reservation"]) === true
+            ? { capabilities: ["RESERVABLE"] }
+            : {}),
+          ...(restrictions.length === 0 ? {} : { parkingRestrictions: restrictions }),
+          ...(access?.accessible === undefined ? {} : { wheelchairAccessible: access.accessible }),
+          connectors: connectorsOf(feed.id, row),
+        },
+      };
+      if (typeof place === "string") unplaced.set(read, place);
+      const id = pdc ?? JSON.stringify([stationId, local]);
+      const held = rows.get(id);
+      if (held !== undefined && held.stationId !== stationId) {
+        const claiming = claims.get(id) ?? new Set([held.stationId]);
+        claims.set(id, claiming.add(stationId));
       }
+      if (held === undefined || pointRowOrder(read, held) < 0) rows.set(id, read);
     });
   }
-  for (const station of stations.values()) {
-    out.features.push(siteDraft(feed, station, ctx.fetchedAt));
+  for (const claiming of claims.values()) {
+    recordSkipped(feed.id, "malformed", claiming.size - 1);
+  }
+
+  const stations = new Map<string, PointRow[]>();
+  for (const row of rows.values()) {
+    const held = stations.get(row.stationId);
+    if (held === undefined) stations.set(row.stationId, [row]);
+    else held.push(row);
+  }
+  const stationIds = new Set(stations.keys());
+  for (const [stationId, points] of [...stations].sort(([a], [b]) => textOrder(a, b))) {
+    keyPoints(points);
+    const places = placesOf(points);
+    const placed = new Set(places.flatMap((p) => p.points));
+    for (const row of points) {
+      const reason = placed.has(row) ? undefined : unplaced.get(row);
+      if (reason !== undefined) recordSkipped(feed.id, reason);
+    }
+    for (const [i, { lead, points: members }] of places.entries()) {
+      const { point } = lead;
+      const id = i === 0 ? stationId : reserveKey(stationIds, `${stationId}:${lead.evse.key}`);
+      const station = stationOf(feed.id, JSON.parse(lead.station) as DelimitedRow, id, point);
+      for (const { pdc, evse } of members) {
+        // The dynamic and tariff files name a point by its itinerance id alone.
+        const joined = pdc === undefined || claims.has(pdc) ? undefined : pdc;
+        const tariffIds =
+          joined === undefined || evse.connectors.length === 0
+            ? []
+            : tariffIdsOf(joined, id, point);
+        station.evses.push(
+          tariffIds.length === 0
+            ? evse
+            : { ...evse, connectors: evse.connectors.map((plug) => ({ ...plug, tariffIds })) },
+        );
+        if (joined === undefined) continue;
+        const subject = { stationId: id, evseKey: evse.key, point };
+        indexStatus(pdcs, joined, subject);
+        for (const { id: connectorId } of evse.connectors) {
+          if ((PLUG_STATES as readonly string[]).includes(connectorId)) {
+            indexStatus(pdcs, joined, { ...subject, connectorId });
+          }
+        }
+      }
+      out.features.push(siteDraft(feed, station, ctx.fetchedAt));
+    }
   }
   out.statusIndex = pdcs;
   colocateSites(out);

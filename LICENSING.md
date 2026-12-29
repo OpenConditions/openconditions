@@ -24,6 +24,12 @@ Run `pnpm check:license-metadata` after adding, removing or renaming a component
 
 Vendored third-party code keeps its upstream license. Third-party images such as PostGIS and, with OpenMapX, Valhalla and Redis run in separate containers. They communicate with OpenConditions over the network and retain their own licenses.
 
+## Reusing the federation protocol
+
+Florian Rachmann, as project steward, licenses the project’s original [specification text and examples](docs/federation-protocol.md) and its own material in the [protocol test vectors](packages/federation/src/__tests__/vectors) under [Apache-2.0](packages/federation/LICENSE). You can use them to implement and test an independent peer. When redistributing the material, include the license, retain applicable notices and mark modified files. The [federation service](services/federation) remains AGPL-3.0-or-later.
+
+Referenced standards, third-party examples and [source data](#source-data-licensing) keep their own terms. The test key in `signing.json` and its representations in `multibase.json` and `actor.json` come from [RFC 9421 Appendix B.1.4](https://www.rfc-editor.org/rfc/rfc9421.html#appendix-B.1.4). The first case in `content-digest.json` uses the SHA-256 example from [RFC 9530 Appendix D](https://www.rfc-editor.org/rfc/rfc9530.html#appendix-D). Retain the IETF notices with those examples. The [IETF Trust provisions](https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5/) govern reuse of RFC material.
+
 ## Trademarks
 
 The [Trademark Policy](https://openconditions.org/trademark) covers the OpenConditions name and logo separately from the code licenses. You can say that your instance runs OpenConditions. You need written permission to brand your own service or fork as OpenConditions.
@@ -40,4 +46,14 @@ The [publishing emitters](packages/publishers), public API, federation, archive 
 
 ## Contributing and relicensing
 
-Under the [individual CLA](CLA.md), you retain ownership. The steward may sublicense and relicense your contributions, including on commercial terms. Recipients rely on the applicable distribution license for copyright permissions. The CLA grants a separate, limited patent license. It does not change rights already granted or cover third-party material. See [how to sign](CONTRIBUTING.md#licensing-and-the-cla).
+You own your contributions. The [individual CLA](CLA.md) lets the steward license them commercially, including through distributors and resellers. If you use the software, your copyright permissions come from the license you received it under. Section 3 describes the separate patent grant.
+
+Suppose you submit a patch to an Apache-2.0 library. The steward uses it in a hosted service without merging your PR. Under [Section 2 of v3](CLA.md#open-source-commitment), the steward must publish the parts of your patch used in that service under Apache-2.0. The steward must keep a free public copy under their control and include enough context to apply the patch to the public revision you started from. A public merge covers only the changes it contains.
+
+The license notices in effect when you submit each part determine its license. Third-party material keeps its own terms even in the same directory. The steward must keep the source available throughout the uses listed in Section 2 and for at least three years after the last non-open-source grant covering it. Section 2 also explains when a failure to publish or restore access requires the steward to suspend licensing, distribution and hosting.
+
+The promise covers your contribution. It doesn’t guarantee that future versions or private features will be open source. Obligations under other licenses still apply. Only a successor who accepts the same duties in writing can take over project licensing or gain independent authority to relicense contributions separately on proprietary terms.
+
+When you sign v3 publicly, the steward’s promises also cover your previously accepted work from that day on. Earlier grants stay in place. The steward follows the same publication, availability and succession rules for earlier contributors who haven’t signed v3, as a matter of project policy.
+
+See [how to sign](CONTRIBUTING.md#licensing-and-the-cla) and [how project decisions are made](CONTRIBUTING.md#project-governance).

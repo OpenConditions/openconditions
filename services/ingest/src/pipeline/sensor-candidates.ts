@@ -1,0 +1,248 @@
+import { haversineMeters, orderedLine } from "@openconditions/core";
+import {
+  BIND_DEFAULTS,
+  bearingDeg,
+  bearingDelta,
+  type LngLat,
+  normalizeRefs,
+  polylineLengthM,
+  projectOntoPolyline,
+  refScore,
+  SegmentGraph,
+  type SpineSegment,
+  type StatedDirection,
+  travelDirectionOf,
+} from "@openconditions/roads";
+import { pathOffsetM } from "../path-offset.js";
+
+export interface SensorLocation {
+  geometry: { type: string; coordinates: unknown };
+  direction?: StatedDirection;
+  roads?: { ref?: string; carriageway?: string }[];
+}
+
+export interface SensorMatch {
+  segment_id: string;
+  fraction: number;
+  offset_m: number;
+  bearing_deg: number;
+}
+
+interface Candidate {
+  matches: SensorMatch[];
+  distance: number;
+}
+
+// A few metres between plausible carriageways are within normal positioning
+// error. Sorting on a segment id here would give a direction to an unsigned site.
+const MARGIN_M = 5;
+const MAX_TURN_DEG = 45;
+export const MAX_CANDIDATES = 128;
+
+function compatible(roads: SensorLocation["roads"], segment: SpineSegment): boolean {
+  if (!roads?.length) return true;
+  const requireRef = roads.some((r) => r.ref);
+  const requireCarriageway = roads.some((r) => r.carriageway);
+  return roads.some(({ ref, carriageway }) => {
+    if ((requireRef && !ref) || (requireCarriageway && !carriageway)) return false;
+    const refs = normalizeRefs([ref]);
+    if (refs.length && refScore(refs, segment.ref) !== 1) return false;
+    const link = segment.highway.endsWith("_link");
+    switch (carriageway) {
+      case undefined:
+        return true;
+      case "main":
+        return !link && segment.highway !== "service";
+      case "service":
+        return segment.highway === "service";
+      case "entry":
+      case "exit":
+      case "connector":
+      case "ramp":
+        return link;
+      default:
+        return false;
+    }
+  });
+}
+
+function unique(candidates: Candidate[]): SensorMatch[] {
+  candidates.sort((a, b) => a.distance - b.distance);
+  const [best, other] = candidates;
+  return best && (!other || other.distance - best.distance > MARGIN_M) ? best.matches : [];
+}
+
+function pointCandidates(
+  point: LngLat,
+  segments: SpineSegment[],
+  heading: number | undefined,
+  radius: number,
+): Candidate[] {
+  const result: Candidate[] = [];
+  for (const segment of segments) {
+    const { fraction, offsetM, bearing } = projectOntoPolyline(point, segment.coords);
+    if (
+      offsetM > radius ||
+      (heading !== undefined && bearingDelta(heading, bearing) > MAX_TURN_DEG)
+    )
+      continue;
+    result.push({
+      distance: offsetM,
+      matches: [
+        { segment_id: segment.segmentId, fraction, offset_m: offsetM, bearing_deg: bearing },
+      ],
+    });
+  }
+  return result;
+}
+
+interface Span {
+  segment: SpineSegment;
+  coords: LngLat[];
+  from: number;
+  to: number;
+}
+
+/** Check the local tangent too. A short connecting street can fit inside
+ * the distance tolerance of a long link while carrying cross traffic. */
+function representative(
+  { segment, coords, from, to }: Span,
+  line: LngLat[],
+): SensorMatch | undefined {
+  const fraction = (from + to) / 2;
+  let remaining = polylineLengthM(coords) / 2;
+  for (let i = 1; i < coords.length; i++) {
+    const a = coords[i - 1],
+      b = coords[i];
+    if (!a || !b) continue;
+    const length = haversineMeters(a, b);
+    if (remaining <= length && length > 0) {
+      const t = remaining / length;
+      const mid: LngLat = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+      const site = projectOntoPolyline(mid, line);
+      const bearing = bearingDeg(a, b);
+      if (bearingDelta(site.bearing, bearing) > MAX_TURN_DEG) return undefined;
+      return {
+        segment_id: segment.segmentId,
+        fraction,
+        offset_m: site.offsetM,
+        bearing_deg: bearing,
+      };
+    }
+    remaining -= length;
+  }
+  return undefined;
+}
+
+/** Follow only connected edges that advance along the site. Check both the
+ * source and the clipped graph walk at every vertex before accepting any edge. */
+function lineCandidates(
+  line: LngLat[],
+  segments: SpineSegment[],
+  radius: number,
+): Candidate[] | undefined {
+  const start = line[0],
+    end = line.at(-1);
+  if (!start || !end) return [];
+  const length = polylineLengthM(line);
+  const graph = new SegmentGraph(segments);
+  const candidates: Candidate[] = [];
+  let budget = 512;
+  const visit = (segment: SpineSegment, previous: Span[], progress: number): void => {
+    if (--budget < 0) return;
+    const coords = segment.coords;
+    const first = coords[0],
+      last = coords.at(-1);
+    if (!first || !last) return;
+    const from = previous.length ? undefined : projectOntoPolyline(start, coords);
+    if (from && (from.offsetM > radius || from.fraction >= 1)) return;
+    const begin = from?.point ?? first;
+    const a = from?.fraction ?? 0;
+    const to = projectOntoPolyline(end, coords);
+    if (to.offsetM <= radius && to.fraction > a) {
+      const clipped = [
+        begin,
+        ...coords.slice((from?.segmentIndex ?? 0) + 1, to.segmentIndex + 1),
+        to.point,
+      ];
+      const spans = [...previous, { segment, coords: clipped, from: a, to: to.fraction }];
+      const path = orderedLine({
+        type: "MultiLineString",
+        coordinates: spans.map((s) => s.coords),
+      });
+      if (path) {
+        const pathLength = polylineLengthM(path);
+        const distance = pathOffsetM(line, path, length, pathLength);
+        if (
+          distance <= radius &&
+          Math.abs(length - pathLength) <= Math.min(radius, length * 0.1) + length * 0.01 &&
+          bearingDelta(
+            bearingDeg(start, end),
+            bearingDeg(spans[0]?.coords[0] ?? begin, to.point),
+          ) <= MAX_TURN_DEG
+        ) {
+          const matches = spans.map((s) => representative(s, line));
+          if (matches.every((m) => m !== undefined)) candidates.push({ distance, matches });
+        }
+      }
+    }
+    const node = projectOntoPolyline(last, line);
+    if (node.offsetM > radius || node.fraction <= progress || node.fraction >= 1) return;
+    const span = {
+      segment,
+      coords: [begin, ...coords.slice((from?.segmentIndex ?? 0) + 1)],
+      from: a,
+      to: 1,
+    };
+    const next = [...previous, span];
+    for (const successor of graph.successors(segment.segmentId)) {
+      if (!next.some((s) => s.segment.wayId === successor.wayId))
+        visit(successor, next, node.fraction);
+    }
+  };
+  for (const segment of segments) visit(segment, [], 0);
+  // Never pick a winner from a partially searched interchange.
+  return budget < 0 ? undefined : candidates;
+}
+
+export function matchSite(
+  site: SensorLocation,
+  nearby: SpineSegment[],
+  radius: number,
+): SensorMatch[] {
+  if (nearby.length > MAX_CANDIDATES || site.direction?.value === "both") return [];
+  const travel = travelDirectionOf(site.direction);
+  // A positive chainage or an Alert-C sign has no relationship to OSM way order.
+  if ((site.direction && !travel) || travel?.kind === "one" || travel?.kind === "unplaced")
+    return [];
+  const segments = nearby.filter(
+    (s) => compatible(site.roads, s) && s.coords.length >= 2 && s.lengthM > 0,
+  );
+  if (!segments.length) return [];
+  const heading = travel?.kind === "heading" ? travel.bearingDeg : undefined;
+  if (site.geometry.type === "Point") {
+    if (travel && heading === undefined) return [];
+    return unique(pointCandidates(site.geometry.coordinates as LngLat, segments, heading, radius));
+  }
+  const line = orderedLine(site.geometry);
+  const first = line?.[0],
+    last = line?.at(-1);
+  if (!line || !first || !last || haversineMeters(first, last) < BIND_DEFAULTS.minBearingLengthM)
+    return [];
+  const candidates: Candidate[] = [];
+  // Digitisation order is evidence of travel only for an explicit geometry axis.
+  for (const reverse of [false, true]) {
+    if (reverse ? travel?.kind === "along" : travel?.kind === "against") continue;
+    const oriented = reverse ? line.slice().reverse() : line;
+    if (
+      heading !== undefined &&
+      bearingDelta(heading, reverse ? bearingDeg(last, first) : bearingDeg(first, last)) >
+        MAX_TURN_DEG
+    )
+      continue;
+    const paths = lineCandidates(oriented, segments, radius);
+    if (!paths) return [];
+    candidates.push(...paths);
+  }
+  return unique(candidates);
+}

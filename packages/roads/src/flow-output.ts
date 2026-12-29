@@ -17,6 +17,8 @@ export interface FlowChannel {
 
 /** Site metadata a site table or station registry provides, by the source's site id. */
 export interface FlowSite {
+  road?: { ref?: string; carriageway?: "main" | "entry" | "exit" | "ramp" | "connector" };
+  bearingDeg?: number;
   geometry: Point | LineString | MultiLineString;
   /** DATEX v3 site revision: indexed measurements must reference this exact version. */
   version?: string;

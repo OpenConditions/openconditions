@@ -1,10 +1,7 @@
 /**
- * The test vectors docs/federation-protocol.md points a second implementation
- * at, checked against this one so the two cannot drift apart: the signed
- * request and the response bound to it (Ed25519 is deterministic, so the
- * signatures are recomputed and compared byte for byte), Content-Digest,
- * publicKeyMultibase, cursors, an example page, how entries are read, and
- * the two record state answers a subscriber compares its copies with.
+ * Check the shared JSON examples against the reference implementation.
+ * Recompute deterministic Ed25519 signatures so another implementation can
+ * compare the signed request and its response byte for byte.
  */
 import { createPrivateKey, sign as edSign } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -13,7 +10,13 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { describe, expect, it } from "vitest";
 import { type ActorDocument, buildActorDocument, parseActorConfig } from "../actor.js";
 import { admitFederatedRecord, readInboundEntry } from "../admit.js";
-import { FEDERATION_PROTOCOL_VERSION } from "../capabilities.js";
+import {
+  CapabilityNegotiationError,
+  FEDERATION_PROTOCOL_VERSION,
+  type NegotiableCapabilities,
+  type NegotiatedCapabilities,
+  negotiateCapabilities,
+} from "../capabilities.js";
 import {
   contentDigest,
   InMemoryNonceStore,
@@ -71,7 +74,13 @@ function independentSignature(key: SigningVector["key"], base: string): string {
 describe("the protocol version", () => {
   it("is the one the vectors and the specification describe", async () => {
     expect(FEDERATION_PROTOCOL_VERSION).toBe("0.3");
-    for (const name of ["signing.json", "page.json", "state.json", "records.json"]) {
+    for (const name of [
+      "negotiation.json",
+      "signing.json",
+      "page.json",
+      "state.json",
+      "records.json",
+    ]) {
       expect((await vector<{ protocolVersion: string }>(name)).protocolVersion, name).toBe(
         FEDERATION_PROTOCOL_VERSION,
       );
@@ -103,6 +112,31 @@ describe("actor.json", () => {
     );
     const { instanceId: _instance, ...legacy } = actor;
     expect(verifyActorAgainstPin(legacy, pin).ok).toBe(true);
+  });
+});
+
+describe("negotiation.json", () => {
+  it("selects only shared capabilities and refuses incompatible peers", async () => {
+    type Pair = { name: string; local: NegotiableCapabilities; peer: NegotiableCapabilities };
+    const reasons = {
+      protocol: /no mutually-supported protocol version/,
+      kernel: /no shared kernel major/,
+      wireFormat: /no common wire format/,
+    };
+    const { accepted, refused } = await vector<{
+      accepted: (Pair & { expected: NegotiatedCapabilities })[];
+      refused: (Pair & { reason: keyof typeof reasons })[];
+    }>("negotiation.json");
+    expect(accepted.length).toBeGreaterThan(0);
+    for (const { name, local, peer, expected } of accepted) {
+      expect(negotiateCapabilities(local, peer), name).toEqual(expected);
+    }
+    expect(new Set(refused.map(({ reason }) => reason))).toEqual(new Set(Object.keys(reasons)));
+    for (const { name, local, peer, reason } of refused) {
+      const negotiate = () => negotiateCapabilities(local, peer);
+      expect(negotiate, name).toThrow(CapabilityNegotiationError);
+      expect(negotiate, name).toThrow(reasons[reason]);
+    }
   });
 });
 
@@ -333,26 +367,29 @@ describe("entries.json", () => {
 
 describe("state.json", () => {
   it("is a listing a subscriber accepts as the answer to its request", async () => {
+    type Request = { class: RecordStateClass; limit: number; after?: string };
     const v = await vector<{
-      request: { class: RecordStateClass; limit: number };
+      request: Request;
+      refused: { name: string; request: Request }[];
       page: Record<string, unknown>;
     }>("state.json");
-    const read = readRecordStatePage(v.page, { cls: v.request.class, limit: v.request.limit });
-    expect(read).toEqual({ ok: true, value: v.page });
-    // Not as the answer to a request after its own last id, nor for another class.
-    const items = v.page["items"] as { id: string }[];
-    expect(
-      readRecordStatePage(v.page, { cls: v.request.class, after: items[0]!.id, limit: 2 }).ok,
-    ).toBe(false);
-    expect(readRecordStatePage(v.page, { cls: "feature", limit: 2 }).ok).toBe(false);
+    const read = ({ class: cls, after, limit }: Request) =>
+      readRecordStatePage(v.page, { cls, after, limit });
+    expect(read(v.request)).toEqual({ ok: true, value: v.page });
+    expect(v.refused.length).toBeGreaterThanOrEqual(2);
+    for (const { name, request } of v.refused) {
+      expect(read(request).ok, name).toBe(false);
+    }
   });
 });
 
 describe("records.json", () => {
   it("answers a request the publisher accepts, with entries a subscriber reads and admits", async () => {
+    type Request = { class: RecordStateClass; ids: string[] };
     const v = await vector<{
       publisherInstanceId: string;
-      request: { class: RecordStateClass; ids: string[] };
+      request: Request;
+      refused: { name: string; request: Request }[];
       page: { orderedItems: unknown[] } & Record<string, unknown>;
     }>("records.json");
     expect(readRecordsRequest(v.request)).toEqual({
@@ -384,13 +421,11 @@ describe("records.json", () => {
       }
     }
     expect(operations).toEqual(["create", "delete"]);
-    // An answer naming a record that was not asked for is refused.
-    expect(readRecordsPage(v.page, { cls: v.request.class, ids: v.request.ids.slice(1) }).ok).toBe(
-      false,
-    );
-    // So is one that leaves out a record that was asked for.
-    expect(
-      readRecordsPage(v.page, { cls: v.request.class, ids: [...v.request.ids, "oc:another"] }).ok,
-    ).toBe(false);
+    expect(v.refused.length).toBeGreaterThanOrEqual(2);
+    for (const { name, request } of v.refused) {
+      const query = { cls: request.class, ids: request.ids };
+      expect(readRecordsRequest(request), name).toEqual({ ok: true, value: query });
+      expect(readRecordsPage(v.page, query).ok, name).toBe(false);
+    }
   });
 });

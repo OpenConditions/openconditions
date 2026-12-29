@@ -1,0 +1,116 @@
+name: Build, Scan & Publish Docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - ".github/workflows/docs.yml"
+      - "scripts/publish-docs-image.sh"
+      - ".nvmrc"
+  schedule:
+    - cron: "47 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: docs-image-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/openconditions/docs
+
+jobs:
+  docs:
+    if: >-
+      github.repository == 'OpenConditions/openconditions' && github.repository_id == '1276024943' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+    steps:
+      # Queued runs and reruns build current main. Use the actual checkout
+      # commit for the image, the scan report and the tags.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: source
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        id: buildx
+        continue-on-error: true
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Retry Docker Buildx setup
+        if: steps.buildx.outcome == 'failure'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to the candidate registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build docs candidate
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: docs
+          file: docs/Dockerfile
+          platforms: linux/amd64
+          pull: true
+          no-cache: ${{ github.event_name == 'schedule' || vars.OPENCONDITIONS_FORCE_DOCS_REBUILD == 'true' }}
+          outputs: ${{ format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE) }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.source.outputs.commit }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=docs
+          cache-to: type=gha,mode=max,scope=docs
+          provenance: mode=max
+          sbom: true
+
+      - name: Audit docs candidate
+        id: audit
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          format: sarif
+          output: trivy-docs.sarif
+          scanners: vuln
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
+          ignore-unfixed: "false"
+          exit-code: "0"
+      - name: Gate docs candidate
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          format: table
+          scanners: vuln
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+          ignore-unfixed: "true"
+          exit-code: "1"
+      - name: Upload docs scan report
+        if: >-
+          !cancelled() && steps.audit.outcome == 'success' &&
+          (github.event.repository.visibility == 'public' || vars.ENABLE_CODE_SCANNING == 'true')
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-docs.sarif
+          category: trivy-docs
+          ref: refs/heads/main
+          sha: ${{ steps.source.outputs.commit }}
+
+      - name: Publish and verify docs aliases
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          RELEASE_SHA: ${{ steps.source.outputs.commit }}
+        run: bash scripts/publish-docs-image.sh

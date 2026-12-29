@@ -40,6 +40,7 @@ import {
   MAX_COMPLETE_FEED_BYTES,
   readCompletePublicSnapshot,
 } from "./traff.js";
+import { registerTraffSubscriptions } from "./traff-subscriptions.js";
 
 /** Live streams open at once, `STREAM_MAX_CONNECTIONS` (default 100). */
 function streamMaxConnectionsFromEnv(env: NodeJS.ProcessEnv = process.env): number {
@@ -147,6 +148,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
     });
   }
 
+  registerTraffSubscriptions(app, ctx);
   app.get("/traff.xml", async (req, reply) => {
     const q = parse(TraffQuery, req.query, reply);
     if (!q) return reply;
@@ -168,12 +170,13 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
         ...(q.from ? { from: new Date(q.from), to: q.to ? new Date(q.to) : at } : {}),
         ...(q.simplify !== undefined ? { simplify: q.simplify } : {}),
       });
-      const shown = egress(read, "public");
+      const shown = egress(read.records, "public");
       // The snapshot reader applies the same lossy simplification as pages.
       const records =
         q.dedupe === "1" && q.simplify === undefined ? dedupeSituations(shown) : shown;
       const xml = situationsToTraff(deps.registry, records, at, undefined, {
         includePartialSpeedLimits: q.includePartialSpeedLimits === "1",
+        matchedDirections: read.matchedDirections,
       });
       if (Buffer.byteLength(xml, "utf8") > MAX_COMPLETE_FEED_BYTES)
         throw new CompleteFeedTooLargeError("TraFF");
@@ -199,7 +202,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
         ...(q.subtype ? { subtypes: q.subtype } : {}),
         ...(q.horizonDays !== undefined ? { horizonDays: q.horizonDays } : {}),
       });
-      const shown = egress(read, "public");
+      const shown = egress(read.records, "public");
       const records = q.dedupe === "1" ? dedupeSituations(shown) : shown;
       const info = { timestamp: at.toISOString() };
       const body =

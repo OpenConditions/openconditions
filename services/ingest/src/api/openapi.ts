@@ -358,6 +358,36 @@ function parameters(route: ApiRoute): unknown[] {
   return out;
 }
 
+const traffSubscription = {
+  operationId: "traffSubscription",
+  summary: "Subscribe to public TraFF 0.8 messages and poll for changes",
+  description:
+    "POST a UTF-8 XML request without query parameters. Use GET_CAPABILITIES, SUBSCRIBE, POLL, SUBSCRIPTION_CHANGE, HEARTBEAT or UNSUBSCRIBE. Supply the returned subscription_id after subscribing. Each filter bbox uses south west north east. The first feed is complete. Apply subsequent messages by ID, removing cancellations. Resubscribe on SUBSCRIPTION_UNKNOWN.",
+  security: [{}],
+  requestBody: {
+    required: true,
+    content: {
+      "application/xml": {
+        schema: { type: "string" },
+        example:
+          '<request operation="SUBSCRIBE"><filter_list><filter bbox="60 24 61 25"/></filter_list></request>',
+      },
+      "text/xml": { schema: { type: "string" } },
+    },
+  },
+  responses: {
+    "200": {
+      description:
+        "Check the XML response status, including INVALID, SUBSCRIPTION_REJECTED, SUBSCRIPTION_UNKNOWN, PUSH_REJECTED and INTERNAL_ERROR. An OK poll can contain an empty feed.",
+      content: { "application/xml": { schema: { type: "string" } } },
+    },
+    "401": { description: "Invalid operator token" },
+    "413": { description: "Request exceeds 64 KiB" },
+    "415": { description: "Expected application/xml or text/xml" },
+    "429": { description: "Rate limit reached" },
+  },
+};
+
 /** The record API's version: it changes with the API, not with each release of the service. */
 const API_VERSION = "1.0.0";
 
@@ -401,6 +431,7 @@ export function openApiDocument() {
             : {}),
         },
       },
+      ...(route.path === "/traff.xml" ? { post: traffSubscription } : {}),
     };
   }
   return {
@@ -409,7 +440,7 @@ export function openApiDocument() {
       title: "OpenConditions",
       version: API_VERSION,
       description:
-        "Road conditions as model records, and the routing, speed and status products built from them. Collections are paginated by a keyset cursor: a walk is complete when `next` is null. TraFF is instead one complete bounded feed, or 413 when filters must be narrowed. A request without a bearer token reads in the public scope, which withholds restricted sources and licences that are not public; the operator token reads in the operator scope, which withholds nothing. The emitters always read in the public scope. Paths never break: a path keeps its meaning, and its responses gain members but never lose or change one. A breaking change gets a new path, and the old path keeps its contract.",
+        "Road conditions as model records, and the routing, speed and status products built from them. Collections are paginated by a keyset cursor: a walk is complete when `next` is null. GET /traff.xml returns one complete bounded feed or 413 when filters must be narrowed. POST /traff.xml supports subscriptions. A request without a bearer token reads in the public scope, which withholds restricted sources and licences that are not public; the operator token reads in the operator scope, which withholds nothing. The emitters always read in the public scope. Paths never break: a path keeps its meaning, and its responses gain members but never lose or change one. A breaking change gets a new path, and the old path keeps its contract.",
     },
     components: {
       securitySchemes: {

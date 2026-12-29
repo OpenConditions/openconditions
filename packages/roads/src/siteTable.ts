@@ -22,9 +22,17 @@
  */
 import { flattenString, parseLatLonList, stripXmlNamespace } from "@openconditions/datex2";
 import type { LineString, Point } from "geojson";
-import type { FlowChannel, FlowSites } from "./flow-output.js";
+import type { FlowChannel, FlowSite, FlowSites } from "./flow-output.js";
 import { datexLaneNumber, datexValueProperty, datexVehicleClass } from "./flow-reading.js";
 import { createSiteXmlReader, readSites, type SiteTableParser } from "./site-xml.js";
+
+const carriageways = new Map<string, NonNullable<FlowSite["road"]>["carriageway"]>([
+  ["mainCarriageway", "main"],
+  ["entrySlipRoad", "entry"],
+  ["exitSlipRoad", "exit"],
+  ["connectingCarriageway", "connector"],
+  ["slipRoad", "ramp"],
+] as const);
 
 /** Geometry shapes a measurement site can resolve to. */
 type SiteGeometry = Point | LineString;
@@ -70,6 +78,8 @@ function finiteOrNaN(raw: string | undefined): number {
  * subtree is discarded as it streams past.
  */
 interface RecordState {
+  road?: FlowSite["road"];
+  bearingDeg?: number | null;
   id?: string;
   version?: string;
   // Display point (lowest priority).
@@ -151,6 +161,9 @@ export function createSiteTableParser(): SiteTableParser {
   let textTarget:
     | "latitude"
     | "longitude"
+    | "roadNumber"
+    | "carriageway"
+    | "bearing"
     | "posList"
     | "name"
     | "lanes"
@@ -178,6 +191,18 @@ export function createSiteTableParser(): SiteTableParser {
         }
         if (textTarget === "equipment") record.equipment ??= equipmentOf(t);
       }
+    } else if (textTarget === "roadNumber") {
+      const ref = textBuffer.trim();
+      if (ref) record.road = { ...record.road, ref: flattenString(ref) };
+    } else if (textTarget === "carriageway") {
+      const kind = carriageways.get(textBuffer.trim());
+      if (kind) record.road = { ...record.road, carriageway: kind };
+    } else if (textTarget === "bearing") {
+      const n = finiteOrNaN(textBuffer);
+      record.bearingDeg =
+        n >= 0 && n < 360 && (record.bearingDeg === undefined || record.bearingDeg === n)
+          ? n
+          : null;
     } else if (textTarget === "lanes") {
       const n = Number(textBuffer.trim());
       if (Number.isInteger(n) && n > 0) record.laneCount = n;
@@ -276,7 +301,25 @@ export function createSiteTableParser(): SiteTableParser {
       stack.includes("specificVehicleCharacteristics")
     ) {
       capture("vehicleType");
-    } else if (local === "linearCoordinatesStartPoint") endpoint = "start";
+    } else if (
+      local === "bearing" &&
+      stack.at(-2) === "pointByCoordinates" &&
+      stack.includes("measurementSiteLocation")
+    )
+      capture("bearing");
+    else if (
+      local === "roadNumber" &&
+      stack.at(-2) === "roadInformation" &&
+      stack.includes("measurementSiteLocation")
+    )
+      capture("roadNumber");
+    else if (
+      local === "carriageway" &&
+      stack.at(-2) === "carriageway" &&
+      stack.includes("measurementSiteLocation")
+    )
+      capture("carriageway");
+    else if (local === "linearCoordinatesStartPoint") endpoint = "start";
     else if (local === "linearCoordinatesEndPoint") endpoint = "end";
     else if (local === "posList" || local === "latitude" || local === "longitude") capture(local);
   });
@@ -315,6 +358,10 @@ export function createSiteTableParser(): SiteTableParser {
       if (record.id != null && geometry != null) {
         map.set(record.id, {
           geometry,
+          ...(record.road ? { road: record.road } : {}),
+          ...(geometry.type === "Point" && record.bearingDeg != null
+            ? { bearingDeg: record.bearingDeg }
+            : {}),
           ...(record.version !== undefined ? { version: record.version } : {}),
           ...(record.name !== undefined ? { name: record.name } : {}),
           ...(record.nameLang !== undefined ? { nameLang: record.nameLang } : {}),

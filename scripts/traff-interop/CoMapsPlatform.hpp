@@ -50,13 +50,15 @@ struct TrafficInfo {
 }
 namespace m2 {
 struct RectD {
-  double minX() const { std::abort(); }
-  double minY() const { std::abort(); }
-  double maxX() const { std::abort(); }
-  double maxY() const { std::abort(); }
+  double west, south, east, north;
+  double minX() const { return west; }
+  double minY() const { return south; }
+  double maxX() const { return east; }
+  double maxY() const { return north; }
 };
 }
 namespace mercator {
-inline double XToLon(double) { std::abort(); }
-inline double YToLat(double) { std::abort(); }
+// Fixture rectangles are already in degrees. Exercise the real filter serializer.
+inline double XToLon(double lon) { return lon; }
+inline double YToLat(double lat) { return lat; }
 }

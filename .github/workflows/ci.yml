@@ -288,13 +288,13 @@ jobs:
             turbo-interop-${{ runner.os }}-
             turbo-${{ runner.os }}-
 
-      - name: Build emitters and federation
+      # The TraFF fixture imports the ingest HTTP route from source. Build its
+      # workspace dependencies without bundling the service itself.
+      - name: Build ingest dependencies and federation
         run: >-
           pnpm turbo run build --output-logs=errors-only
-          --filter=@openconditions/publishers...
-          --filter=@openconditions/model-registry...
+          --filter=@openconditions/ingest^...
           --filter=@openconditions/federation...
-          --filter=@openconditions/roads...
 
       - name: Install CoMaps reader build dependencies
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libboost-regex-dev

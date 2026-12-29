@@ -33,7 +33,11 @@ type Rec = Record<string, unknown>;
 export interface TraffOptions {
   /** Only for clients that honour a shorter event length within a longer location. */
   includePartialSpeedLimits?: boolean;
+  /** Current, unique graph matches in source travel order, by situation ID and revision. */
+  matchedDirections?: ReadonlyMap<string, number>;
 }
+
+type Directionality = "ONE_DIRECTION" | "BOTH_DIRECTIONS";
 
 export interface TraffEvent {
   cls: string;
@@ -260,12 +264,15 @@ function tablePlace(location: Rec): boolean {
   return geometry?.type === "Point" || orderedLine(geometry) !== undefined;
 }
 
+type Bounds = [west: number, south: number, east: number, north: number];
+
 function buildLocation(
   situation: Rec,
   diagnostics: ProjectionDiagnostics,
+  directionality: Directionality,
   path: string,
   effect?: Effect,
-): Record<string, unknown> | undefined {
+) {
   const location = situation["location"] as Rec;
   const road = (location["roads"] as Rec[] | undefined)?.[0];
   const loc: Record<string, unknown> = {};
@@ -277,7 +284,11 @@ function buildLocation(
   const direction = location["direction"] as Rec | undefined;
   // A source-axis direction is not GeoJSON coordinate order. TraFF has no
   // unknown direction, and omitting directionality would assert both directions.
-  if (direction !== undefined && direction["value"] !== "both") {
+  if (
+    directionality !== "ONE_DIRECTION" &&
+    direction !== undefined &&
+    direction["value"] !== "both"
+  ) {
     diagnostics.emit(
       "unrepresentable_direction",
       "message",
@@ -288,7 +299,7 @@ function buildLocation(
     );
     return undefined;
   }
-  loc["@_directionality"] = "BOTH_DIRECTIONS";
+  loc["@_directionality"] = directionality;
   const geometry = location["geometry"] as { type?: string } | null;
   const linear = geometry?.type === "LineString" || geometry?.type === "MultiLineString";
   const pts = linear ? orderedLine(geometry) : positions(geometry);
@@ -359,7 +370,19 @@ function buildLocation(
     );
     return undefined;
   }
-  return loc;
+  // TraFF allows the detailed geometry envelope, including bends omitted
+  // from the wire location. Keep this metadata out of the XML object.
+  const bounds: Bounds = [180, 90, -180, -90];
+  for (const [lon, lat] of pts) {
+    bounds[0] = Math.min(bounds[0], lon);
+    bounds[1] = Math.min(bounds[1], lat);
+    bounds[2] = Math.max(bounds[2], lon);
+    bounds[3] = Math.max(bounds[3], lat);
+  }
+  // Snapshot XML historically omits minor roads' class. Subscriptions need
+  // to distinguish a known minor road from an unclassified message.
+  const minor = ["local", "service", "other"].includes(String(road?.["class"]));
+  return { xml: loc, bounds, roadClass: minor ? "OTHER" : roadClass };
 }
 
 /** The events of `effects` in force or scheduled at `at`, appended to `out`. */
@@ -451,14 +474,12 @@ function effectEvents(
 function canStatePartialSpeed(
   effect: Extract<Effect, { kind: "speed_limit" }>,
   location: Rec | undefined,
+  travelOrder: boolean,
+  includeLength: boolean,
 ): boolean {
   const length = effect.partialLength;
   const direction = location?.["direction"] as Rec | undefined;
   if (
-    length?.unit !== "m" ||
-    !Number.isSafeInteger(length.value) ||
-    length.value <= 0 ||
-    length.value > 65535 || // CoMaps reads a uint16_t.
     effect.limit.unit !== "km/h" ||
     !Number.isSafeInteger(effect.limit.value) ||
     effect.limit.value <= 0 ||
@@ -473,8 +494,18 @@ function canStatePartialSpeed(
     effect.compliance !== "mandatory" ||
     effect.advisory ||
     effect.displayed ||
-    direction?.["value"] !== "both" ||
+    (!travelOrder && direction?.["value"] !== "both") ||
     location?.["fuzziness"] !== "exact"
+  )
+    return false;
+  if (length === undefined) return travelOrder;
+  // CoMaps reads a uint16_t, and ignores it for routing.
+  if (
+    !includeLength ||
+    length.unit !== "m" ||
+    !Number.isSafeInteger(length.value) ||
+    length.value <= 0 ||
+    length.value > 65535
   )
     return false;
   const line = orderedLine(location["geometry"]);
@@ -483,13 +514,52 @@ function canStatePartialSpeed(
   return !!start && !!end && haversineMeters(start, end) > length.value;
 }
 
-function blocked(diagnostics: ProjectionDiagnostics, options?: TraffOptions): boolean {
-  return diagnostics.blocked("traff", {
+/** A root binding cannot place an override or narrow a bidirectional effect. */
+function matchedTravelOrder(situation: Rec, matches?: ReadonlyMap<string, number>): boolean {
+  const revision = matches?.get(String(situation["id"]));
+  if (revision === undefined || revision !== situation["revision"]) return false;
+  const location = situation["location"] as Rec;
+  const direction = location["direction"] as Rec | undefined;
+  if (
+    location["geometryOrigin"] !== "source" ||
+    location["fuzziness"] !== "exact" ||
+    direction?.["value"] !== "positive" ||
+    direction["basis"] !== "geometry" ||
+    !orderedLine(location["geometry"])
+  )
+    return false;
+  const effects = projectionEffects(situation);
+  return (
+    effects.filter(({ effect }) => effect.kind === "speed_limit").length === 1 &&
+    effects.every(
+      ({ effect }) =>
+        (effect.kind === "lane_restriction" ||
+          (effect.kind === "speed_limit" && effect.normalization === "partial")) &&
+        !effect.location &&
+        effect.direction?.value === "positive" &&
+        effect.direction.basis === "geometry",
+    )
+  );
+}
+
+function exportDirection(
+  diagnostics: ProjectionDiagnostics,
+  options?: TraffOptions,
+): Directionality | undefined {
+  const travelOrder = matchedTravelOrder(diagnostics.situation, options?.matchedDirections);
+  const blocked = diagnostics.blocked("traff", {
     place: tablePlace,
+    travelOrder,
     partialSpeed: (effect) =>
-      options?.includePartialSpeedLimits === true &&
-      canStatePartialSpeed(effect, diagnostics.situation["location"] as Rec),
+      canStatePartialSpeed(
+        effect,
+        diagnostics.situation["location"] as Rec,
+        travelOrder,
+        options?.includePartialSpeedLimits === true,
+      ),
   });
+  if (blocked) return undefined;
+  return travelOrder ? "ONE_DIRECTION" : "BOTH_DIRECTIONS";
 }
 
 /**
@@ -505,7 +575,7 @@ export function traffEventsOf(
   options?: TraffOptions,
 ): TraffEvent[] {
   const diagnostics = new ProjectionDiagnostics(situation, report);
-  return blocked(diagnostics, options) ? [] : eventsHere(registry, diagnostics, at);
+  return exportDirection(diagnostics, options) ? eventsHere(registry, diagnostics, at) : [];
 }
 
 function eventsHere(
@@ -552,19 +622,22 @@ function intervalKey({ start, end }: Validity): string | undefined {
   return `${from}/${to}`;
 }
 
-/** The main message, then separate intervals and places in first-seen order. */
-function messagesOf(
+/** Project the main message, then separate intervals and places in first-seen order. */
+export function situationTraffMessages(
   registry: Registry,
   situation: Rec,
   at: Date,
   report?: ExportDiagnosticSink,
   options?: TraffOptions,
-): Record<string, unknown>[] {
+) {
   const diagnostics = new ProjectionDiagnostics(situation, report);
-  if (blocked(diagnostics, options)) return [];
+  const directionality = exportDirection(diagnostics, options);
+  if (!directionality) return [];
   const events = eventsHere(registry, diagnostics, at);
   const main =
-    events.length > 0 ? buildMessage(situation, events, diagnostics, "/location") : undefined;
+    events.length > 0
+      ? buildMessage(situation, events, diagnostics, directionality, "/location")
+      : undefined;
   const out = main === undefined ? [] : [main];
   const validity = situation["validity"] as Validity;
   const groups = new Map<string | ProjectionEffect, ProjectionEffect[]>();
@@ -597,6 +670,7 @@ function messagesOf(
       },
       own,
       diagnostics,
+      directionality,
       ownPlace ? `${diagnostics.effectPath(first.effect)}/location` : "/location",
       ownPlace ? first.effect : undefined,
       first.effect.id,
@@ -624,11 +698,12 @@ function buildMessage(
   situation: Rec,
   events: TraffEvent[],
   diagnostics: ProjectionDiagnostics,
+  directionality: Directionality,
   path: string,
   effect?: Effect,
   splitId?: string,
-): Record<string, unknown> | undefined {
-  const location = buildLocation(situation, diagnostics, path, effect);
+) {
+  const location = buildLocation(situation, diagnostics, directionality, path, effect);
   if (location === undefined) return undefined;
   const validity = situation["validity"] as Validity;
   const provenance = situation["provenance"] as Rec;
@@ -637,33 +712,38 @@ function buildMessage(
     (provenance["sourceUpdatedAt"] as string | undefined) ?? (freshness["fetchedAt"] as string);
   const expiration = (freshness["expiresAt"] as string | undefined) ?? validity.end;
   return {
-    "@_id":
-      xmlIdPart(String(situation["id"])) + (splitId === undefined ? "" : `#${xmlIdPart(splitId)}`),
-    "@_receive_time": wireTime(freshness["fetchedAt"] as string),
-    "@_update_time": wireTime(updated),
-    "@_urgency": urgencyOf(situation["severity"]),
-    ...(expiration ? { "@_expiration_time": wireTime(expiration) } : {}),
-    ...(validity.start ? { "@_start_time": wireTime(validity.start) } : {}),
-    ...(validity.end ? { "@_end_time": wireTime(validity.end) } : {}),
-    ...(situation["temporality"] === "forecast" ? { "@_forecast": "true" } : {}),
-    events: {
-      event: events.map((e) => ({
-        "@_class": e.cls,
-        "@_type": e.type,
-        ...Object.fromEntries(
-          Object.entries(e.quantifiers ?? {}).map(([key, value]) => [`@_${key}`, value]),
-        ),
-        ...(e.diversion
-          ? {
-              supplementary_info: {
-                "@_class": "DIVERSION",
-                "@_type": "S_DIVERSION_FOLLOW_DIVERSION_SIGNS",
-              },
-            }
-          : {}),
-      })),
+    bounds: location.bounds,
+    roadClass: location.roadClass,
+    xml: {
+      "@_id":
+        xmlIdPart(String(situation["id"])) +
+        (splitId === undefined ? "" : `#${xmlIdPart(splitId)}`),
+      "@_receive_time": wireTime(freshness["fetchedAt"] as string),
+      "@_update_time": wireTime(updated),
+      "@_urgency": urgencyOf(situation["severity"]),
+      ...(expiration ? { "@_expiration_time": wireTime(expiration) } : {}),
+      ...(validity.start ? { "@_start_time": wireTime(validity.start) } : {}),
+      ...(validity.end ? { "@_end_time": wireTime(validity.end) } : {}),
+      ...(situation["temporality"] === "forecast" ? { "@_forecast": "true" } : {}),
+      events: {
+        event: events.map((e) => ({
+          "@_class": e.cls,
+          "@_type": e.type,
+          ...Object.fromEntries(
+            Object.entries(e.quantifiers ?? {}).map(([key, value]) => [`@_${key}`, value]),
+          ),
+          ...(e.diversion
+            ? {
+                supplementary_info: {
+                  "@_class": "DIVERSION",
+                  "@_type": "S_DIVERSION_FOLLOW_DIVERSION_SIGNS",
+                },
+              }
+            : {}),
+        })),
+      },
+      location: location.xml,
     },
-    location,
   };
 }
 
@@ -682,7 +762,37 @@ export function situationsToTraff(
   options?: TraffOptions,
 ): string {
   const message = situations.flatMap((situation) =>
-    messagesOf(registry, situation, at, report, options),
+    situationTraffMessages(registry, situation, at, report, options).map((m) => m.xml),
   );
   return buildXmlDocument({ feed: { message } });
+}
+
+type TraffStatus =
+  | "OK"
+  | "INVALID"
+  | "SUBSCRIPTION_REJECTED"
+  | "SUBSCRIPTION_UNKNOWN"
+  | "PUSH_REJECTED"
+  | "INTERNAL_ERROR";
+
+/** An absent feed and an empty differential feed have different meanings. */
+export function traffResponse(
+  status: TraffStatus,
+  options: {
+    id?: string;
+    timeout?: number;
+    capabilities?: boolean;
+    messages?: readonly Rec[];
+  } = {},
+): string {
+  const { id, timeout, capabilities, messages } = options;
+  return buildXmlDocument({
+    response: {
+      "@_status": status,
+      ...(id ? { "@_subscription_id": id } : {}),
+      ...(timeout ? { "@_timeout": timeout } : {}),
+      ...(capabilities ? { capabilities: { "@_min_version": 8, "@_target_version": 8 } } : {}),
+      ...(messages ? { feed: { message: messages } } : {}),
+    },
+  });
 }

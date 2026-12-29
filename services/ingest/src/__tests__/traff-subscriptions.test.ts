@@ -1,0 +1,384 @@
+import Fastify from "fastify";
+import type postgres from "postgres";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { registerApiRoutes } from "../api/routes.js";
+import * as snapshot from "../api/traff.js";
+import { registry, situationDraft } from "./helpers/situations.js";
+
+const local = '<filter bbox="51 6 52 7"/>';
+const east = '<filter bbox="51 7 52 8"/>';
+const request = (operation: string, id?: string, filters?: string) =>
+  `<request operation="${operation}"${id ? ` subscription_id="${id}"` : ""}>${
+    filters === undefined ? "" : `<filter_list>${filters}</filter_list>`
+  }</request>`;
+
+function closure(name: string, lon: number, roadClass?: string) {
+  const draft = situationDraft(name);
+  return {
+    ...draft,
+    location: {
+      ...(draft["location"] as object),
+      roads: [{ ref: name, class: roadClass }],
+      geometry: {
+        type: "LineString",
+        coordinates: [
+          [lon, 51.25],
+          [lon + 0.01, 51.26],
+        ],
+      },
+    },
+  };
+}
+
+function fixture() {
+  const app = Fastify();
+  let time = Date.parse("2026-09-06T10:00:00Z");
+  const read = vi.spyOn(snapshot, "readCompletePublicSnapshot").mockResolvedValue({ records: [] });
+  registerApiRoutes(app, {} as postgres.Sql, { registry, now: () => new Date(time) });
+  onTestFinished(async () => {
+    read.mockRestore();
+    await app.close();
+  });
+  const post = (payload: string, url = "/traff.xml") =>
+    app.inject({
+      method: "POST",
+      url,
+      headers: { "content-type": "application/xml; charset=UTF-8" },
+      payload,
+    });
+  async function send(operation: string, id?: string, filters?: string) {
+    const res = await post(request(operation, id, filters));
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["cache-control"]).toContain("no-store");
+    expect(res.headers["content-type"]).toContain("application/xml");
+    return res.body;
+  }
+  return {
+    app,
+    read,
+    send,
+    post,
+    advance: (seconds: number) => {
+      time += seconds * 1000;
+    },
+  };
+}
+
+function subscription(xml: string) {
+  expect(xml).toContain('status="OK"');
+  expect(xml).toContain('timeout="3600"');
+  const id = xml.match(/subscription_id="([^"]+)"/)?.[1];
+  if (!id) throw new Error("Missing subscription ID");
+  return id;
+}
+
+it("sends a complete public feed, then only changes and one cancellation per lost wire ID", async () => {
+  const { read, send, post, advance } = fixture();
+  const a = closure("a#&", 6.8);
+  const b = closure("b", 6.85);
+  const restricted = situationDraft("private", {
+    provenance: { attribution: { license: "unknown" } },
+  });
+  read.mockResolvedValue({ records: [a, b, restricted] });
+  const response = await post(request("SUBSCRIBE", undefined, local + local));
+  expect(response.headers["x-data-license"]).toBe("DL-DE-BY-2.0");
+  const id = subscription(response.body);
+  expect(response.body.match(/<message /g)).toHaveLength(2);
+  expect(response.body).toContain('a%23&amp;"');
+  expect(response.body).toContain('expiration_time="2026-09-06T11:00:00Z"');
+  expect(response.body).not.toContain("private");
+  advance(60);
+  expect(await send("POLL", id)).toContain("<feed/>");
+  read.mockResolvedValue({ records: [closure("b", 6.87), restricted] });
+  const delta = await send("POLL", id);
+  expect(delta).toContain(`subscription_id="${id}"`);
+  expect(delta).toContain("+51.25 +6.87");
+  expect(delta).toMatch(/<message id="[^"]+a%23&amp;"[^>]+cancellation="true"[^>]*\/>/);
+  expect(delta.match(/<message /g)).toHaveLength(2);
+  expect(await send("POLL", id)).toContain("<feed/>");
+  advance(2000);
+  expect(await send("POLL", id)).toContain('expiration_time="2026-09-06T11:34:20Z"');
+});
+
+it("pairs boxes with road thresholds, includes unknown classes and changes interests without withdrawals", async () => {
+  const { send, read } = fixture();
+  const a = closure("west", 6.8, "secondary");
+  const b = closure("middle", 6.7);
+  const c = closure("east", 7.5, "primary");
+  read.mockResolvedValue({ records: [a, b, c] });
+  const xml = await send(
+    "SUBSCRIBE",
+    undefined,
+    '<filter bbox="+51 +6 +52 +7" min_road_class="PRIMARY"/><filter bbox="51 7 52 8" min_road_class="MOTORWAY"/>',
+  );
+  const id = subscription(xml);
+  expect(xml).toContain(":middle");
+  expect(xml).not.toMatch(/:west|:east/);
+  expect(await send("SUBSCRIPTION_CHANGE", id, east)).toContain(":east");
+  const expanded = await send("CHANGE", id, local + east);
+  expect(expanded).toContain(":middle");
+  expect(expanded).toContain(":west");
+  expect(expanded).not.toMatch(/:east|cancellation/);
+  expect(await send("SUBSCRIPTION_CHANGE", id, local)).toContain("<feed/>");
+  read.mockResolvedValue({ records: [a, closure("middle", 7.6), c] });
+  const moved = await send("POLL", id);
+  expect(moved).toContain("+51.25 +7.6");
+  expect(moved).not.toMatch(/:east|cancellation/);
+  expect(read.mock.lastCall?.[2]).toMatchObject({
+    spatialCandidates: {
+      boxes: [[6, 51, 7, 52]],
+      previousIds: expect.arrayContaining([expect.stringContaining(":middle")]),
+    },
+  });
+});
+
+it("splits wrapping boxes and admits a shared edge", async () => {
+  const { read, send } = fixture();
+  read.mockResolvedValue({
+    records: [closure("left", -177), closure("right", 177), closure("away", 10)],
+  });
+  const xml = await send("SUBSCRIBE", undefined, '<filter bbox="51.26 1.77e2 52 -177"/>');
+  expect(xml).toContain(":left");
+  expect(xml).toContain(":right");
+  expect(xml).not.toContain(":away");
+  expect(read.mock.lastCall?.[2]).toMatchObject({
+    spatialCandidates: {
+      boxes: [
+        [177, 51.26, 180, 52],
+        [-180, 51.26, -177, 52],
+      ],
+    },
+  });
+});
+
+it("isolates sessions and renews only successful interactions, including heartbeats", async () => {
+  const { send, read, advance } = fixture();
+  expect(await send("GET_CAPABILITIES")).toContain(
+    '<capabilities min_version="8" target_version="8"/>',
+  );
+  const id = subscription(await send("SUBSCRIBE", undefined, local));
+  const other = subscription(await send("SUBSCRIBE", undefined, "<filter/>"));
+  expect(id).not.toBe(other);
+  advance(3599);
+  expect(await send("HEARTBEAT", id)).toContain('status="OK"');
+  advance(1);
+  expect(await send("POLL", other)).toContain('status="SUBSCRIPTION_UNKNOWN"');
+  expect(await send("POLL", id)).toContain("<feed/>");
+  for (let i = 0; i < 2; i++) expect(await send("UNSUBSCRIBE", id)).toContain('status="OK"');
+  expect(await send("HEARTBEAT", id)).toContain('status="SUBSCRIPTION_UNKNOWN"');
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+it("preserves the prior filters and delta on failed changes and reads", async () => {
+  const { read, send } = fixture();
+  read.mockResolvedValueOnce({ records: [closure("west", 6.5)] });
+  const id = subscription(await send("SUBSCRIBE", undefined, local));
+  read.mockRejectedValueOnce(new snapshot.CompleteFeedTooLargeError("TraFF"));
+  expect(await send("SUBSCRIPTION_CHANGE", id, east)).toContain('status="SUBSCRIPTION_REJECTED"');
+  read.mockRejectedValueOnce(new Error("private database detail"));
+  const failure = await send("POLL", id);
+  expect(failure).toContain('status="INTERNAL_ERROR"');
+  expect(failure).not.toContain("private database");
+  read.mockResolvedValue({ records: [closure("east", 7.5)] });
+  const xml = await send("POLL", id);
+  expect(xml).toContain('cancellation="true"');
+  expect(xml).not.toContain(":east");
+});
+
+it("rejects malformed or oversized requests before reading data", async () => {
+  const { send, post, read } = fixture();
+  for (const payload of [
+    request("UNKNOWN"),
+    request("POLL"),
+    request("SUBSCRIBE", "existing", local),
+    request("SUBSCRIBE", undefined, ""),
+    request("HEARTBEAT", "id", local),
+    request("SUBSCRIBE", undefined, '<filter min_road_class="NO"/>'),
+    ...[
+      "52 6 51 7",
+      "51 6 91 7",
+      "-91 6 51 7",
+      "51 -181 52 7",
+      "0 0 1",
+      "1 2 3 NaN",
+      "1 2 3 0x4",
+    ].map((box) => request("SUBSCRIBE", undefined, `<filter bbox="${box}"/>`)),
+    '<!DOCTYPE request [<!ENTITY x "SUBSCRIBE">]><request operation="&x;"/>',
+    '<request operation="SUBSCRIBE" operation="POLL"/>',
+    '<request operation="SUBSCRIBE">',
+    request("SUBSCRIBE", undefined, '<filter bogus="x"/>'),
+    request("SUBSCRIBE", undefined, "<filter/>text"),
+    request("SUBSCRIBE", undefined, "<filter_list><filter/></filter_list>"),
+    request("GET_CAPABILITIES").repeat(2),
+  ])
+    expect((await post(payload)).body, payload).toContain('status="INVALID"');
+  expect(await send("SUBSCRIBE", undefined, "<filter/>".repeat(129))).toContain(
+    "SUBSCRIPTION_REJECTED",
+  );
+  expect((await post(request("SUBSCRIBE", undefined, local), "/traff.xml?at=2026")).body).toContain(
+    'status="INVALID"',
+  );
+  expect((await post("x".repeat(65537))).statusCode).toBe(413);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("filters split effects by their own place and cancels just the ended phase", async () => {
+  const { read, send, advance } = fixture();
+  const work = situationDraft("work", {
+    kind: "roadworks",
+    type: "works",
+    subtype: undefined,
+    details: { kind: "roadworks", v: 1 },
+    effects: [
+      {
+        id: "ramp#1",
+        kind: "closure",
+        v: 1,
+        scope: "road",
+        applicability: { kind: "all" },
+        compliance: "mandatory",
+        normalization: "complete",
+        validity: { status: "active", start: "2026-09-06T09:00:00Z", end: "2026-09-06T10:01:00Z" },
+        location: {
+          geometry: { type: "Point", coordinates: [7.2, 51.25] },
+          extent: "point",
+          geometryOrigin: "source",
+        },
+      },
+    ],
+  });
+  read.mockResolvedValue({ records: [work] });
+  const xml = await send("SUBSCRIBE", undefined, local);
+  const id = subscription(xml);
+  expect(xml).not.toContain("ramp");
+  expect(xml).toContain('work"');
+  const added = await send("SUBSCRIPTION_CHANGE", id, local + east);
+  expect(added).toContain('work#ramp%231"');
+  expect(added.match(/<message /g)).toHaveLength(1);
+  advance(61);
+  const gone = await send("POLL", id);
+  expect(gone).toContain('work#ramp%231"');
+  expect(gone).toContain('cancellation="true"');
+  expect(gone.match(/<message /g)).toHaveLength(1);
+  expect(await send("POLL", id)).toContain("<feed/>");
+});
+
+it("keeps overlapping polls from racing a filter change", async () => {
+  const { read, send } = fixture();
+  const id = subscription(await send("SUBSCRIBE", undefined, local));
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  read.mockImplementationOnce(async () => {
+    await gate;
+    return { records: [] };
+  });
+  const changing = send("SUBSCRIPTION_CHANGE", id, east);
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  try {
+    expect(await send("POLL", id)).toContain('status="INTERNAL_ERROR"');
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    release();
+  }
+  expect(await changing).toContain('status="OK"');
+  await send("POLL", id);
+  expect(read.mock.lastCall?.[2]).toMatchObject({ spatialCandidates: { boxes: [[7, 51, 8, 52]] } });
+});
+
+it("keeps the previous cursor when an HTTP write fails", async () => {
+  const { app, read, send, post } = fixture();
+  let fail = false;
+  app.addHook("onSend", async (_req, reply, payload) => {
+    if (!fail) return payload;
+    reply.code(503);
+    return "unavailable";
+  });
+  const id = subscription(await send("SUBSCRIBE", undefined, local));
+  read.mockResolvedValue({ records: [closure("new", 6.5)] });
+  fail = true;
+  expect((await post(request("POLL", id))).statusCode).toBe(503);
+  fail = false;
+  expect(await send("POLL", id)).toContain(":new");
+  expect(await send("POLL", id)).toContain("<feed/>");
+});
+
+it("accepts libtraff's empty filter_list on operations without filters", async () => {
+  const { read, send } = fixture();
+  expect(await send("GET_CAPABILITIES", undefined, "")).toContain("<capabilities ");
+  const id = subscription(await send("SUBSCRIBE", undefined, local));
+  expect(await send("POLL", id, "")).toContain("<feed/>");
+  expect(await send("POLL", id, east)).toContain('status="INVALID"');
+  expect(await send("HEARTBEAT", id, "")).toContain('status="OK"');
+  expect(await send("UNSUBSCRIBE", id, "")).toContain('status="OK"');
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("accepts UTF-8 XML only and refuses push without ingesting data", async () => {
+  const { post, app, read } = fixture();
+  const xml = '<request operation="GET_CAPABILITIES"/>';
+  expect(
+    (
+      await app.inject({
+        method: "POST",
+        url: "/traff.xml",
+        headers: { "content-type": "text/xml" },
+        payload: xml,
+      })
+    ).body,
+  ).toContain("<capabilities ");
+  expect(
+    (
+      await app.inject({
+        method: "POST",
+        url: "/traff.xml",
+        payload: { operation: "GET_CAPABILITIES" },
+      })
+    ).statusCode,
+  ).toBe(415);
+  expect((await post(`<?xml version="1.0" encoding="ISO-8859-1"?>${xml}`)).body).toContain(
+    'status="INVALID"',
+  );
+  expect((await post('<request operation="FEED"><feed/></request>')).body).toContain(
+    'status="PUSH_REJECTED"',
+  );
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("releases capacity on unsubscribe and expiry without evicting other clients", async () => {
+  const { send, advance, read } = fixture();
+  const first = subscription(await send("SUBSCRIBE", undefined, local));
+  for (let i = 1; i < 1024; i++) await send("SUBSCRIBE", undefined, local);
+  expect(await send("SUBSCRIBE", undefined, local)).toContain("SUBSCRIPTION_REJECTED");
+  expect(read).toHaveBeenCalledTimes(1024);
+  expect(await send("UNSUBSCRIBE", first)).toContain('status="OK"');
+  const held = subscription(await send("SUBSCRIBE", undefined, local));
+  advance(3599);
+  expect(await send("HEARTBEAT", held)).toContain('status="OK"');
+  advance(1);
+  subscription(await send("SUBSCRIBE", undefined, local));
+  expect(await send("POLL", held)).toContain("<feed/>");
+});
+
+it("distinguishes known minor roads from an unknown class", async () => {
+  const { read, send } = fixture();
+  read.mockResolvedValue({
+    records: [
+      closure("minor", 6.4, "local"),
+      closure("drive", 6.5, "service"),
+      closure("alley", 6.6, "other"),
+      closure("unknown", 6.7),
+    ],
+  });
+  const xml = await send("SUBSCRIBE", undefined, '<filter min_road_class="TERTIARY"/>');
+  expect(xml).toContain(":unknown");
+  expect(xml).not.toMatch(/:minor|:drive|:alley/);
+  const expanded = await send(
+    "SUBSCRIPTION_CHANGE",
+    subscription(xml),
+    '<filter min_road_class="OTHER"/>',
+  );
+  expect(expanded.match(/road_class="OTHER"/g)).toHaveLength(3);
+  expect(expanded).not.toContain(":unknown");
+});

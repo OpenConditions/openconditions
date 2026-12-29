@@ -2,7 +2,9 @@
 #include <pugixml.hpp>
 
 #include <cassert>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 
 #ifdef NDEBUG
 #error "CoMaps compatibility checks require assertions"
@@ -19,9 +21,40 @@ TraffFeed read(std::string const & file, bool expected = true) {
   return feed;
 }
 
+void checkSubscription(std::string const & dir) {
+  auto response = [&](char const * name) {
+    std::ifstream input(dir + name + ".xml");
+    assert(input);
+    return ParseResponse(std::string(std::istreambuf_iterator<char>(input), {}));
+  };
+  auto const first = response("subscribe");
+  assert(first.m_status == ResponseStatus::Ok && !first.m_subscriptionId.empty());
+  assert(first.m_timeout == 3600 && first.m_feed && first.m_feed->size() == 1);
+  auto const & original = first.m_feed->front();
+  assert(original.m_id == "oc:situation:interop:line" && !original.m_cancellation);
+  auto const poll = response("unchanged");
+  assert(poll.m_status == ResponseStatus::Ok && poll.m_subscriptionId == first.m_subscriptionId);
+  assert(poll.m_feed && poll.m_feed->empty());
+  auto const change = response("change");
+  assert(change.m_status == ResponseStatus::Ok && change.m_subscriptionId == first.m_subscriptionId);
+  assert(change.m_feed && change.m_feed->size() == 1);
+  assert(change.m_feed->front().m_id == "oc:situation:interop:east");
+  auto const withdrawn = response("withdrawn");
+  assert(withdrawn.m_status == ResponseStatus::Ok && withdrawn.m_feed && withdrawn.m_feed->size() == 1);
+  auto const & cancellation = withdrawn.m_feed->front();
+  assert(cancellation.m_id == original.m_id && cancellation.m_cancellation);
+  assert(!cancellation.m_location && cancellation.m_events.empty());
+  assert(response("expired").m_status == ResponseStatus::SubscriptionUnknown);
+}
+
 int main(int argc, char ** argv) {
   assert(argc == 2);
+  if (std::string(argv[1]) == "--filter") {
+    std::cout << FiltersToXml({{6, 51, 7, 52}});
+    return 0;
+  }
   std::string const dir = std::string(argv[1]) + "/";
+  checkSubscription(dir);
   auto const speed = read(dir + "finland.xml");
   // The reader skips the separate intermittent stop. The speed must
   // retain both work-zone endpoints and its original, longer interval.
@@ -42,6 +75,13 @@ int main(int argc, char ** argv) {
   assert(to.m_lat == 60 && to.m_lon == 24.009);
 
   assert(!limit.m_length);
+  auto const west = read(dir + "westbound.xml");
+  assert(west.size() == 1 && west.front().m_events.size() == 1);
+  assert(west.front().m_events.front().m_speed == 50);
+  auto const & directed = west.front().m_location.value();
+  assert(directed.m_directionality == Directionality::OneDirection);
+  assert(directed.m_from.value().m_coordinates.m_lon == 24.009);
+  assert(directed.m_to.value().m_coordinates.m_lon == 24);
   // This checks the XML reader only. The routing decoder ignores m_length.
   auto const lengths = read(dir + "finland-lengths.xml");
   assert(lengths.size() == 2);
@@ -66,5 +106,5 @@ int main(int argc, char ** argv) {
   assert(read(dir + "point.xml", false).empty());
   assert(read(dir + "open-ended.xml", false).empty());
   assert(read(dir + "construction.xml", false).empty());
-  std::cout << "CoMaps read the default speed, optional length and LOW_RES closure, skipped the isolated point.\n";
+  std::cout << "CoMaps read both speeds, preserved westbound order, optional length and LOW_RES, skipped the isolated point.\n";
 }

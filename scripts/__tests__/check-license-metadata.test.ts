@@ -121,3 +121,39 @@ describe("license metadata", () => {
     expect(checkLicenseMetadata(root).join("\n")).toMatch(/LICENSING.md[\s\S]*new-library/);
   });
 });
+
+describe("federation reuse", () => {
+  it("links the specification to the library license and scopes the RFC notices to the examples", () => {
+    const read = (file: string) => readFileSync(join(repo, file), "utf8");
+    const spec = read("docs/federation-protocol.md");
+    const terms = read("LICENSING.md")
+      .split("## Reusing the federation protocol")[1]
+      ?.split("\n## ")[0];
+    const main = "https://github.com/OpenConditions/openconditions/blob/main";
+    expect(spec).toContain(`[Apache-2.0](${main}/packages/federation/LICENSE)`);
+    expect(spec).toContain(`${main}/LICENSING.md#reusing-the-federation-protocol`);
+    expect(terms).toContain("[Apache-2.0](packages/federation/LICENSE)");
+    expect(terms).toContain("[federation service](services/federation) remains AGPL-3.0-or-later");
+    for (const [file, section] of [
+      ["actor.json", "RFC 9421 Appendix B.1.4"],
+      ["multibase.json", "RFC 9421 Appendix B.1.4"],
+      ["signing.json", "RFC 9421 Appendix B.1.4"],
+      ["content-digest.json", "RFC 9530 Appendix D"],
+    ] as const) {
+      expect(terms).toContain(file);
+      const { ietfNotice } = JSON.parse(read(`packages/federation/src/__tests__/vectors/${file}`));
+      expect(ietfNotice).toContain(
+        "OpenConditions material in this file is licensed under Apache-2.0",
+      );
+      expect(ietfNotice).toContain(section);
+      expect(ietfNotice).toContain("2024 IETF Trust");
+      expect(ietfNotice).toContain("Revised BSD License");
+    }
+    for (const rfc of [9421, 9530]) {
+      const suite = read(`packages/federation/src/__tests__/rfc${rfc}-vectors.test.ts`);
+      expect(suite).toContain(`examples from RFC ${rfc}`);
+      expect(suite).toContain("2024 IETF Trust");
+      expect(suite).toContain("Revised BSD License");
+    }
+  });
+});

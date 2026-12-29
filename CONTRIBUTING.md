@@ -24,6 +24,24 @@ For a feature, describe who needs it and why. Use the Feed request form for a sp
 
 Maintainers follow [issue triage](docs/issue-triage.md) to classify reports and ask for missing details. Before starting substantial work, agree on the scope, dependencies, open decisions and how to verify the result. A small, well-defined fix can go straight to a [pull request](#issues-and-pull-requests).
 
+## Project governance
+
+OpenConditions is founder-led. Florian Rachmann is the project steward and makes the final decisions on project direction, licensing and releases. The goal is to keep a fully functional, self-hostable open-source edition available alongside any commercial offerings. The [CLA](CLA.md#open-source-commitment) sets out the steward’s specific obligations to contributors.
+
+Propose major architectural or licensing changes in [Discussions](https://github.com/OpenConditions/openconditions/discussions) or a public issue before starting work. Describe who would be affected and what alternatives you considered. Maintainers invite feedback and record the decision and its reasons in the public thread. Report [security issues](SECURITY.md) privately.
+
+If you’d like to maintain a component you regularly work on, start a discussion with examples of your contributions and the responsibilities you want to take on. If the steward invites you to maintain it, agree on those responsibilities together and record them publicly.
+
+Maintaining a component doesn’t make you the project steward. Before a voluntary handover, the outgoing steward will explain the change in the repository, name the successor and give the effective date. The successor must accept the CLA obligations in writing.
+
+### Interoperability and independent projects
+
+For a [federation protocol](docs/federation-protocol.md) change that affects other peers, start or join an [Ideas discussion](https://github.com/OpenConditions/openconditions/discussions/categories/ideas) before writing code. Describe the problem, who needs the change and which alternatives you considered. Use a sample request and response to show what happens when the publisher upgrades first and when the subscriber upgrades first.
+
+Invite independent implementers to try the example and operators to flag migration problems. Maintainers explain the decision in the same discussion and link the PR. Update the specification and [test vectors](docs/federation-protocol.md#11-test-vectors) together. Clarifications and small fixes that preserve compatibility can go straight to a PR.
+
+For an independent implementation, see the [reuse terms for the specification and examples](LICENSING.md#reusing-the-federation-protocol). We welcome independently maintained libraries under compatible licenses. Link to the upstream project and its terms when proposing a dependency. Contribute upstream under its own rules. If several projects depend on a shared specification, anyone can propose joint governance in Discussions, including who would review changes and decide compatibility questions.
+
 ## Development setup
 
 See [Development setup](docs/development.md) to trace a record from a feed to the API. For site-only changes, use the [standalone documentation build](docs/documentation.md#build-and-preview).
@@ -227,17 +245,30 @@ Check the [repository guardrails](docs/repository-guardrails.md) for the active 
 
 OpenConditions uses AGPL-3.0-or-later for the ingest, contributions and federation services, the OpenMapX integrations and several internal packages. The standalone OpenLR resolver and reusable libraries such as `@openconditions/contrib-client` use Apache-2.0. Check the [code inventory](LICENSING.md#code-inventory) for your component.
 
-Read the [individual Contributor License Agreement v2](CLA.md) before signing. You keep ownership of your work. The project steward can license it under other terms, including proprietary ones. Recipients get no separate copyright license from the CLA’s Section 2.
+Read the [individual Contributor License Agreement v3](CLA.md) before signing. You keep ownership and your moral rights. You can discuss an idea, share a draft or review a PR without signing. Tell us when a draft is ready for inclusion.
 
-When CLA Assistant asks, open the [archived terms](https://github.com/OpenConditions/openconditions/blob/6d4e3d0025d5933ae06bb11cb43ff3890724c211/agreements/v2.md). If you agree and have permission to contribute, post the following sentence as a comment on the PR, on its own.
+The steward can offer proprietary licenses for your work. Under [Section 2](CLA.md#open-source-commitment), the steward must publish the source of the parts they use by the first merge, distribution, license grant or use in a service offered to others. That includes a patch used in a hosted service even if the PR never merges. Other changes can stay private where the applicable licenses allow.
+
+### Signing once
+
+When CLA Assistant asks, open the [archived terms](https://github.com/OpenConditions/openconditions/blob/5846b4e413ae7028f09c0e7f3c880f3fb05c4751/agreements/v3.md). If you agree and have permission to contribute, post the following sentence as a comment on the PR, on its own.
 
 ```text
-I have read and agree to the OpenConditions CLA v2 (1abde21cbb13).
+I have read and agree to the OpenConditions CLA v3 (79622d82fd08).
 ```
 
-Your comment and signature record are public. Sign once per repository and version. This covers your contributions in open PRs and later submissions under the same version. A v1 signature stays with v1. If your PR is still open when v2 takes effect, read and sign v2 before merge. If the check stays red, comment `recheck` or ask the maintainer for help.
+Your comment and signature record are public. Opening a PR alone doesn’t sign the CLA. You sign once per repository and version. Your signature covers the changes you’ve submitted for inclusion in your open PRs, subject to the rule for reopened PRs below. Each time you choose to submit another change, including a later commit, you accept the terms for that change. You don’t have to contribute again.
 
-List co-authors and identify third-party material, its source, license and attribution. If your employer holds rights, obtain permission first. Contact the maintainer before submitting work that needs a corporate agreement.
+If you signed an earlier version, sign v3 before your open PRs merge, even if the old check is green. If the check stays red, comment `recheck` or ask a maintainer for help.
+
+Once you sign v3 publicly, earlier versions stop applying between you and the steward to anything you submit or discuss afterwards. The steward agrees to stop relying on earlier moral-rights waivers, including for pending and previously accepted work. From then on, the steward’s promises about publishing your source, keeping it available and passing on responsibility for the project also cover your previously accepted work. You grant no new rights over that work. Earlier signatures stay with their original agreements.
+
+### Whose work is in the PR?
+
+- List co-authors and identify third-party material, its source, license, attribution and restrictions. Obtain any employer permission first. Contact the maintainer before submitting work that needs a corporate agreement.
+- Before applying a review suggestion, ask the reviewer to submit the change themselves. They can also link to the exact suggestion in a PR comment and explicitly submit it under v3. Check that they’ve signed. If the bot misses a reviewer or co-author, ask them to make a commit under their own account or open a separate PR.
+- If someone reopens a PR that closed without merging, each contributor must confirm in a comment which changes they’re resubmitting under v3. You can also submit the work in a new PR. If you’ve signed v3, you don’t need to sign again.
+- For a confidential security fix, follow [SECURITY.md](SECURITY.md). Even for an emailed patch, record your acceptance privately with the steward before use. Identify the fix, the archived agreement and the public revision you started from. Agree on any disclosure delay in writing.
 
 ## Reporting security issues
 

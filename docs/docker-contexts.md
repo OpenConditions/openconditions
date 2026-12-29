@@ -17,6 +17,18 @@ The root ignore excludes `extension.json`, `services/*/service.json`, `docs/`, `
 
 The Node recipes copy service bundles, production dependencies and package manifests into their runners. Migrations and feeds travel inside the bundles. The resolver uses its service directory. The root ignore excludes root `LICENSE` and `LICENSES`. Nested package and resolver licences and notices remain inputs. Verify delivery in the built images separately.
 
+## Publish the documentation image
+
+[Build, Scan & Publish Docs](../.github/workflows/docs.yml) publishes `ghcr.io/openconditions/docs` for Linux on AMD64. It runs on pushes to `main` that change `docs/`, the workflow, its publication script or `.nvmrc`. Pull requests check the site without publishing. This image has its own build and does not participate in product releases.
+
+The workflow checks out current `main` when the job starts, including on a rerun. To rebuild on demand, run the workflow on `main` in GitHub Actions. Monday's scheduled build skips the layer cache. Set the repository variable `OPENCONDITIONS_FORCE_DOCS_REBUILD=true` to skip it on other runs. Clear the variable afterwards.
+
+Buildx pushes the candidate by digest with provenance and a software bill of materials. Trivy reports high and critical vulnerabilities and blocks tagging if a fix is available. If a scan fails, inspect the run before retrying. Once the scans pass, the workflow tags the same digest with `<commit>-<run-id>-<attempt>`, the full commit SHA and finally `latest`. It checks each tag before moving to the next one.
+
+For a deployment, copy the `ghcr.io/openconditions/docs@sha256:…` reference from the successful run summary. Save the previous digest for rollback. A rebuild of the same commit can move both the commit tag and `latest`. Publishing an image leaves running containers alone.
+
+On first publication, check [package visibility and access](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility). GitHub creates new packages as private by default. A host needs read access unless the package is public.
+
 ## Compare two committed sources
 
 With Git, tar, Docker and Buildx installed and a local BuildKit daemon running:
@@ -56,10 +68,6 @@ candidate digest/source/run/attempt/artifact identities. Environment, resources,
 readiness, identity and dependency changes need an ordinary source change and newly qualified images,
 even when contexts compare equal.
 
-Image-source commit A needs successful trusted-main image builds, native/runtime checks, scans, SBOM
-and provenance for its supported platforms. Release-metadata commit B needs its own full protected-main
-qualification after merge and the separate release contract. Image provenance must continue to name A;
-a successful comparison does not claim the image was built from B. This unmerged context-separation
-change alone qualifies neither trusted-main images nor a release, and activates no publisher.
+Image-source commit A needs successful trusted-main image builds, native and runtime checks, scans, a software bill of materials and provenance for its supported platforms. Release-metadata commit B needs its own full protected-main qualification after merge and the separate release contract. Image provenance must continue to name A even when the contexts match.
 
 The context validator pins the reviewed qualification script bytes and checks the CI matrix and invocation. Changes to that producer require a fresh review of the context/recipe contract and an updated pin. The retired publisher is not a producer authority.

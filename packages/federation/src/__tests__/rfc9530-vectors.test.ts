@@ -1,3 +1,12 @@
+/*
+ * The following notice applies only to the examples from RFC 9530.
+ * Copyright (c) 2024 IETF Trust and the persons identified as authors of the code. All rights
+ * reserved. Redistribution and use in source and binary forms, with or without modification, is
+ * permitted pursuant to, and subject to the license terms contained in, the Revised BSD License
+ * set forth in Section 4.c of the IETF Trust’s Legal Provisions Relating to IETF Documents
+ * (https://trustee.ietf.org/license-info).
+ */
+
 import { describe, expect, it } from "vitest";
 import { contentDigest, verifyContentDigest } from "../http-signature.js";
 

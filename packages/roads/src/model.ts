@@ -290,6 +290,8 @@ export interface SituationHints {
     | "partial"
     | {
         partialLengthM?: number;
+        /** The road-address order and one OpenLR line agree. A graph match is still required. */
+        travel?: { direction: "pos" | "neg"; reverse: boolean; openlr: string };
         laneImpacts: Extract<Effect, { kind: "lane_restriction" }>["vehicleImpact"][];
         /** The period in which traffic can be stopped briefly, independently of the speed. */
         intermittentStops?: Validity;

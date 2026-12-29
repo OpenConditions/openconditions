@@ -40,6 +40,64 @@ function situation(over: Rec = {}): Rec {
 
 const types = (s: Rec) => traffEventsOf(registry, s, AT).map((e) => e.type);
 
+describe("matched directional speeds", () => {
+  const direction = { value: "positive", basis: "geometry" };
+  const location = {
+    ...(situation()["location"] as Rec),
+    direction,
+    fuzziness: "exact",
+    geometryOrigin: "source",
+  };
+  const speed = effect("speed", "speed_limit", {
+    direction,
+    limit: { value: 50, unit: "km/h" },
+    normalization: "partial",
+  });
+  const s = situation({ location, revision: 3, effects: [speed] });
+  const options = { matchedDirections: new Map([[String(s["id"]), 3]]) };
+  const xml = (over: Rec, lengths = false) =>
+    situationsToTraff(registry, [{ ...s, ...over }], AT, undefined, {
+      ...options,
+      includePartialSpeedLimits: lengths,
+    });
+
+  it("uses the supplied travel order only for the matched revision", () => {
+    expect(situationsToTraff(registry, [s], AT)).not.toContain("<message ");
+    expect(xml({ revision: 4 })).not.toContain("<message ");
+    expect(xml({ id: "other" })).not.toContain("<message ");
+    const body = xml({});
+    expect(body).toContain('directionality="ONE_DIRECTION"');
+    expect(body).toContain('speed="50"');
+    expect(body).toContain("<from>+51.2 +6.805</from>");
+    expect(body).toContain("<to>+51.2 +6.818</to>");
+    expect(traffEventsOf(registry, s, AT, undefined, options)).toContainEqual(
+      expect.objectContaining({ type: "RESTRICTION_SPEED_LIMIT" }),
+    );
+    const short = { effects: [{ ...speed, partialLength: { value: 100, unit: "m" } }] };
+    expect(xml(short)).not.toContain("<message ");
+    expect(xml(short, true)).toContain('speed="50" length="100"');
+  });
+
+  it("does not grant a match to another place, direction or unsupported restriction", () => {
+    for (const over of [
+      { location: { ...location, direction: { value: "positive", basis: "road_reference" } } },
+      { location: { ...location, geometry: { type: "Point", coordinates: [6.8, 51.2] } } },
+      { location: { ...location, fuzziness: "low_res", geometryOrigin: "tmc_table" } },
+      { effects: [speed, effect("other", "closure", { scope: "road", direction })] },
+      { effects: [speed, { ...speed, id: "another" }] },
+      ...[
+        { direction: { value: "both" } },
+        { direction: { ...direction, value: "negative" } },
+        { location },
+        { laneScope: [{ index: 1 }] },
+        { normalization: "unsupported" },
+        { issues: [{ code: "invalid_window", sourcePath: "window" }] },
+      ].map((change) => ({ effects: [{ ...speed, ...change }] })),
+    ])
+      expect(xml(over, true)).not.toContain("<message ");
+  });
+});
+
 describe("partial speed limits", () => {
   const location = {
     ...(situation()["location"] as Rec),

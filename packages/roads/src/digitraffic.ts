@@ -7,8 +7,12 @@ import {
   parseRestrictionInstant,
   toRestrictionInstant,
 } from "@openconditions/model-roads";
-import { polylineLengthM } from "./bind/geo.js";
-import { orderWorkSections, outsideFinlandPoint } from "./digitraffic-location.js";
+import { type LngLat, polylineLengthM } from "./bind/geo.js";
+import {
+  matchesTravelLine,
+  orderWorkSections,
+  outsideFinlandPoint,
+} from "./digitraffic-location.js";
 import { digitrafficRestrictionDetails } from "./digitraffic-restrictions.js";
 import { normalizeDtToken } from "./digitraffic-token.js";
 import { feedOrigin } from "./feed-origin.js";
@@ -222,11 +226,47 @@ function compatibleOpenLr(parent: unknown, phase: unknown, road: PhaseRoadAddres
   );
 }
 
-/** Match a limit to one bidirectional phase. Crew hours are not validity.
+/** Both directions need no orientation. A single direction requires the
+ * same road and an independent line reference in the expected order. */
+function phaseTravel(
+  road: PhaseRoadAddress,
+  ref: unknown,
+  line: LngLat[],
+  lengthM: number,
+): VerifiedPhase["travel"] | "unresolved" {
+  const direction = coerceString(road.direction)?.toLowerCase();
+  if (direction === "both" && !coerceString(road.directionDescription)) return undefined;
+  if (direction !== "pos" && direction !== "neg") return "unresolved";
+  const a = roadAddress(road.primaryPoint);
+  const b = roadAddress(road.secondaryPoint);
+  if (
+    !a ||
+    !b ||
+    a.road !== b.road ||
+    !ref ||
+    typeof ref !== "object" ||
+    Object.keys(ref).length !== 1 ||
+    !("binary" in ref) ||
+    typeof ref.binary !== "string"
+  )
+    return "unresolved";
+  // The address axis can run either way relative to the drawn line.
+  const delta = b.roadSection - a.roadSection || b.distance - a.distance;
+  if (
+    delta === 0 ||
+    (a.roadSection === b.roadSection && Math.abs(Math.abs(delta) - lengthM) > 40 + lengthM * 0.01)
+  )
+    return "unresolved";
+  const reverse = direction === "pos" ? delta < 0 : delta > 0;
+  if (!matchesTravelLine(ref.binary, reverse ? line.toReversed() : line)) return "unresolved";
+  return { direction, reverse, openlr: ref.binary };
+}
+
+/** Match a limit to one phase. Crew hours are not validity.
  * Digitraffic's liftable flag allows exceptions for abnormal transports. */
 function phaseSpeedScope(
   ann: DigitrafficAnnouncement,
-  geometry: GeoJsonGeometry,
+  line: LngLat[],
 ): VerifiedPhase | "unresolved" {
   const phases = roadWorkPhases(ann);
   const phase = phases[0];
@@ -238,17 +278,15 @@ function phaseSpeedScope(
     return "unresolved";
   const details = ann["locationDetails"] as { roadAddressLocation?: PhaseRoadAddress } | undefined;
   const road = details?.roadAddressLocation;
-  if (
-    !road ||
-    coerceString(road.direction)?.toLowerCase() !== "both" ||
-    coerceString(road.directionDescription)
-  )
-    return "unresolved";
+  if (!road) return "unresolved";
   for (const key of ["timeAndDuration", "location", "locationDetails"] as const) {
     if (canonicalSnapshotValue(phase[key]) !== canonicalSnapshotValue(ann[key]))
       return "unresolved";
   }
   if (!compatibleOpenLr(ann["locationOpenLr"], phase.locationOpenLr, road)) return "unresolved";
+  const lengthM = polylineLengthM(line);
+  const travel = phaseTravel(road, phase.locationOpenLr, line, lengthM);
+  if (travel === "unresolved") return "unresolved";
   const start = toRestrictionInstant(ann.timeAndDuration?.startTime);
   const end = toRestrictionInstant(ann.timeAndDuration?.endTime);
   if (!start || !end || start >= end) return "unresolved";
@@ -346,12 +384,11 @@ function phaseSpeedScope(
       return "unresolved";
     }
   }
-  const line = orderedLine(geometry);
-  if (!line) return "unresolved";
   return {
+    ...(travel ? { travel } : {}),
     laneImpacts: [...impacts],
     ...(intermittentStops ? { intermittentStops } : {}),
-    ...(length !== undefined && length < polylineLengthM(line) ? { partialLengthM: length } : {}),
+    ...(length !== undefined && length < lengthM ? { partialLengthM: length } : {}),
   };
 }
 
@@ -498,7 +535,7 @@ function directionFromAnnouncement(ann: DigitrafficAnnouncement | null): string 
 }
 
 /** Road name + number live deep under the announcement's location details. */
-function roadsFromAnnouncement(ann: DigitrafficAnnouncement | null): RoadRef[] {
+function roadsFromAnnouncement(ann: DigitrafficAnnouncement | null, reverse = false): RoadRef[] {
   const ral = (
     ann?.["locationDetails"] as
       | {
@@ -509,7 +546,7 @@ function roadsFromAnnouncement(ann: DigitrafficAnnouncement | null): RoadRef[] {
         }
       | undefined
   )?.roadAddressLocation;
-  const primary = ral?.primaryPoint;
+  const primary = reverse ? ral?.secondaryPoint : ral?.primaryPoint;
   if (!primary) return [];
   const name = coerceString(primary.roadName);
   const road = primary.roadAddress?.road;
@@ -517,8 +554,8 @@ function roadsFromAnnouncement(ann: DigitrafficAnnouncement | null): RoadRef[] {
   const displayName = name ?? ref;
   if (!displayName) return [];
   const roadRef: RoadRef = { name: displayName, ...(ref ? { ref } : {}) };
-  // secondaryPoint marks the end of the affected segment.
-  const to = coerceString(ral?.secondaryPoint?.roadName);
+  // Keep the destination label at the travel end when reversing the line.
+  const to = coerceString((reverse ? ral?.primaryPoint : ral?.secondaryPoint)?.roadName);
   if (to) roadRef.to = to;
   return [roadRef];
 }
@@ -698,8 +735,14 @@ function buildDigitrafficEvent(
   let phaseSpeed: SituationHints["phaseSpeed"];
   if (ann && phaseLimit !== undefined) {
     const ordered = orderWorkSections(geometry);
-    phaseSpeed = phaseSpeedScope(ann, ordered);
-    if (typeof phaseSpeed === "object") geometry = ordered;
+    const line = orderedLine(ordered);
+    phaseSpeed = line ? phaseSpeedScope(ann, line) : "unresolved";
+    if (typeof phaseSpeed === "object") {
+      geometry =
+        phaseSpeed.travel && line
+          ? { type: "LineString", coordinates: phaseSpeed.travel.reverse ? line.reverse() : line }
+          : ordered;
+    }
     if (restrictionDetails && phaseSpeed === "unresolved") {
       // Retain a consistent numeric speed as evidence only. A minimum
       // across different limits has no such meaning.
@@ -714,6 +757,8 @@ function buildDigitrafficEvent(
     }
   }
 
+  const travel = typeof phaseSpeed === "object" ? phaseSpeed.travel : undefined;
+  const direction = directionFromAnnouncement(ann);
   const recordTime =
     coerceString(props.versionTime) ??
     coerceString(props.dataUpdatedTime) ??
@@ -740,14 +785,22 @@ function buildDigitrafficEvent(
     severitySource: phaseSeverity ? "declared" : "derived",
     status: "active",
     geometry,
-    direction: directionFromAnnouncement(ann),
-    roads: roadsFromAnnouncement(ann),
+    direction,
+    ...(travel
+      ? {
+          directionRef: { basis: "geometry" as const, value: "positive" as const, text: direction },
+        }
+      : {}),
+    roads: roadsFromAnnouncement(ann, travel?.reverse),
     roadState: roadStateFromPhases(ann),
     speedLimitKph,
     restrictions,
     ...(restrictionDetails !== undefined ? { restrictionDetails } : {}),
     regions: regionsFromAnnouncement(ann),
-    externalRefs: externalRefsFromAnnouncement(ann),
+    // The primary Alert-C point would be the wrong start on a reversed line.
+    externalRefs: travel
+      ? { ...(!travel.reverse ? externalRefsFromAnnouncement(ann) : {}), openlr: travel.openlr }
+      : externalRefsFromAnnouncement(ann),
     // Source working hours are when a crew is on site, not when the event
     // applies. Copying them here made a roadwork look inactive overnight and a
     // phase-scoped limit look as though it switched off; they now travel only
