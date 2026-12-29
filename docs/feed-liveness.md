@@ -32,6 +32,37 @@ The result lists the feeds checked, skipped or unavailable. You can pass several
 
 [Italy's PUN](pun-qualification.md) needs a coordinated national download, so the checker skips it. [Japan's JMA](jma-ingestion.md) requires persistent request accounting. The checker warns without downloading its reports. Use the actual worker's status for both.
 
+## Compare the French charging files
+
+Before changing the parser or an endpoint of [`fr-irve-charging`](provider-coverage.md#french-irve-charging), save a report from the current version. Then compare the changed version with it. The status file changes every few minutes, so run both close together.
+
+**Each run downloads about 165 MB from public servers** and needs about 2 GB of memory. It writes nothing to a database. Rebuild after switching versions because the script uses the built packages.
+
+```bash
+out=$(mktemp -d)
+pnpm build:domains
+pnpm exec tsx scripts/qualify-irve.ts --full-files --out "$out/before.json"
+```
+
+Switch to the changed version. Run the comparison in the same shell.
+
+```bash
+pnpm build:domains
+pnpm exec tsx scripts/qualify-irve.ts --full-files \
+  --baseline "$out/before.json" --out "$out/after.json"
+jq '{counts, byStatus, rejected, skipped, problems}' "$out/after.json"
+```
+
+An empty `problems` list and exit code 0 mean that the records fit together and no total fell by more than a tenth. Compare `byStatus`, `rejected` and `skipped` with the first report yourself. A changed rule can move points between statuses without changing the totals. Explain the differences in the pull request.
+
+| Field          | What it tells you                                                                                                                                                                   |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `health`       | The publisher's own state for each aggregator. Anything except `OK` is a problem on their side. Report it on [transport.data.gouv.fr](https://transport.data.gouv.fr/) if it lasts. |
+| `aggregators`  | Rows and newest status for each aggregator. `unplaced` rows name a point that the national list lacks or gives no usable position.                                                  |
+| `contradicted` | Points that read `unknown` because two aggregators disagree.                                                                                                                        |
+
+The script checks the files. [Check the publication](feeds.md#check-the-result) separately on a running instance.
+
 ## Investigate a scheduled report
 
 The [Feed liveness workflow](https://github.com/OpenConditions/openconditions/actions/workflows/feed-liveness.yml) runs on `main` on Mondays at 06:45 UTC and can also run manually. It checks the whole catalogue in keyless mode. The issue report can contain warnings even when the job succeeds.
