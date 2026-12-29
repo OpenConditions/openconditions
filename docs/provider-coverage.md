@@ -61,6 +61,14 @@ Keep the linked `@geodanmark` credit, normalization notice and [CC BY 4.0 licenc
 
 Locations and tariffs refresh every three hours. A connector can reference a tariff the API does not supply. Check the operator as well as the tariff ID. Live charge point states come from hourly status downloads with five-minute updates between them. The location list decides whether a charge point still exists. A status message cannot reinstate a removed point. If the provider returns HTTP 403, check aggregate traffic against the [per-IP limit in the feed definition](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/ch.jsonc).
 
+## French IRVE charging
+
+`fr-irve-charging` joins the [national charge point list](https://transport.data.gouv.fr/datasets/base-nationale-des-points-de-recharge-pour-vehicules-electriques-en-france-irve) with live status and QualiCharge tariffs by charge point ID. The list and tariffs refresh daily, the status every ten minutes. A point missing from the list has no site to attach its status to. Some operators give every car park in a town the same station ID. Points more than one kilometre apart then appear as separate sites.
+
+Several aggregators can report the same point, each with its own delay. The newest status counts. If a different one is no more than two hours older, the point reads `unknown`. The time usually marks the last change, so a status can be days old and still correct. Older than 30 days, it gives no reading. A plug can have an older time than its charge point. When one aggregator is down, the others keep the feed looking healthy. [Compare the files](feed-liveness.md#compare-the-french-charging-files) to see each one.
+
+A point can have several tariffs, and the file does not say which applies. Most points have none. Congestion fees are missing. Keep the credit in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/fr.jsonc) with the [Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence).
+
 ## GeoNet earthquakes
 
 `nz-geonet-quakes` combines the [GeoNet API](https://api.geonet.org.nz/) with overlapping earthquake catalogue queries. The recent list alone stops at 100 events. OpenConditions also scans the last 72 hours and rechecks retained IDs. A preferred origin or magnitude correction can be newer than the event header. Conflicting revisions, an incomplete request or a limit failure preserve the last accepted records. The poll allows five minutes and up to 512 event IDs.

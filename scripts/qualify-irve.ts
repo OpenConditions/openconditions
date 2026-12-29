@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { guardedFetch } from "@openconditions/ingest-framework";
 import { type IrveReport, qualifyIrve } from "../services/ingest/src/ops/qualify-irve.js";
 
-/** Checks the French charging feed's files before a change of them: docs/irve-qualification.md. */
+/** Checks the French charging feed's files before a change of them: docs/feed-liveness.md. */
 const USAGE =
   "usage: qualify-irve.ts --full-files [--baseline <report.json>] [--out <report.json>]";
 
