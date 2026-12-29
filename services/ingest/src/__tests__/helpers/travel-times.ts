@@ -9,8 +9,8 @@ const registry = productionRegistry();
 
 export interface RouteReading {
   route: string;
-  /** The longitudes the route is drawn through, along latitude 52 unless given. */
-  line: number[];
+  /** Coordinates, or just longitudes along a common latitude (52 by default). */
+  line: number[] | [number, number][];
   lat?: number;
   lengthM: number;
   /** The journey time in seconds; null for a route without one. */
@@ -58,7 +58,10 @@ export async function writeRoutes(
   const observations: Rec[] = [];
   for (const r of readings) {
     const location = {
-      geometry: { type: "LineString", coordinates: r.line.map((lon) => [lon, r.lat ?? 52]) },
+      geometry: {
+        type: "LineString",
+        coordinates: r.line.map((p) => (typeof p === "number" ? [p, r.lat ?? 52] : p)),
+      },
       extent: "linear",
       geometryOrigin: "site_table",
       fuzziness: "exact",

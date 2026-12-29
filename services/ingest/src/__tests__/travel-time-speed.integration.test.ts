@@ -108,6 +108,199 @@ beforeEach(async () => {
   await activate("graph-1");
 });
 
+describe("adjacent travel times on a directed way", () => {
+  // A quarter at 18 km/h and three quarters at 90 km/h take as long as
+  // the whole way at 45 km/h. The first span alone is not the answer.
+  const west = route("west", 5, 5.0025, { seconds: 172 / 5 });
+  const east = route("east", 5.0025, 5.01, { seconds: 515 / 25 });
+
+  it("adds travel times in distance order and credits both routes in either scope", async () => {
+    await cycle([east, west]);
+    for (const headers of [{}, operator]) {
+      const plain = await rows(headers);
+      expect(plain).toHaveLength(1);
+      const fields = plain[0]!.split(",");
+      expect(Number(fields[2])).toBeCloseTo(45, 5);
+      expect(fields.slice(3)).toEqual(["100", "queuing", "0", "1", ""]);
+      const detailed = await csv(headers, "?coverage=1");
+      expect(detailed.body.split("\n")[1]).toBe(`${plain[0]},${SRC}:${Date.parse(at)}:1;2`);
+      expect(detailed.headers["x-data-license"]).toBe("CC0-1.0, ODbL-1.0");
+    }
+    expect(await coverage()).toMatchObject({ routing: 2, publicRouting: 2 });
+    expect(await sql`SELECT FROM conditions.travel_time_speed`).toHaveLength(2);
+  });
+
+  it("uses metres for both matching and timing a bend in the reverse direction", async () => {
+    // Each leg takes half the coordinate space, but one is 343 m and the other 556 m.
+    await way(3, 5.03, 5.035, { dirs: ["b"] });
+    await sql`UPDATE conditions.road_segment SET geom=g, length_m=ST_Length(g::geography)
+      FROM ST_GeomFromText('LINESTRING(5.035 52,5.03 52,5.03 52.005)',4326) g
+      WHERE segment_id='3:b'`;
+    await cycle([
+      route("westbound", 5.035, 5.03, { lengthM: 343, seconds: 343 / 10 }),
+      {
+        route: "northbound",
+        line: [
+          [5.03, 52],
+          [5.03, 52.005],
+        ],
+        lengthM: 556,
+        seconds: 556 / 20,
+        at,
+      },
+    ]);
+    expect(await coverage()).toMatchObject({ routing: 2 });
+    const served = await rows();
+    expect(served).toHaveLength(1);
+    const fields = served[0]!.split(",");
+    expect(fields.slice(0, 2)).toEqual(["3", "b"]);
+    expect(Number(fields[2])).toBeCloseTo((343.39 + 556.34) / (343.39 / 36 + 556.34 / 72), 1);
+    expect(fields.slice(5)).toEqual(["0", "1", ""]);
+  });
+
+  it("keeps a uniform speed on its exact congestion threshold", async () => {
+    await cycle([route("west", 5, 5.005), route("east", 5.005, 5.01)]);
+    // Exercise every boundary. Rounding just below one changes the level
+    // and may also cost a router one speed increment.
+    for (const [kph, los] of [
+      [15, "queuing"],
+      [50, "heavy"],
+      [85, "free_flow"],
+    ] as const) {
+      await sql`UPDATE conditions.travel_time_speed SET current_kph=${kph}`;
+      const served = await rows();
+      expect(served).toEqual([`1,f,${kph},100,${los},0,1,`]);
+    }
+  });
+
+  it("keeps every remaining span clipped when an interior route is withdrawn before refresh", async () => {
+    const a = route("a", 5.01, 5.013);
+    const b = route("b", 5.013, 5.017);
+    const c = route("c", 5.017, 5.02);
+    await cycle([c, a, b]);
+    expect(await rows()).toEqual([expect.stringMatching(/^2,f,[^,]+,,unknown,0,1,$/)]);
+    await writeRoutes(sql, SRC, [a, { ...b, seconds: null, at: minutes(1) }, c], at);
+    const remaining = await rows({});
+    expect(remaining).toHaveLength(2);
+    expect(remaining.map((r) => r.split(",")[7]).sort()).toEqual([
+      "5.01 52;5.013 52",
+      "5.017 52;5.02 52",
+    ]);
+  });
+
+  it.each([
+    ["a gap", [west, route("east", 5.002500001, 5.01)]],
+    ["an uncovered start", [route("west", 5.0001, 5.0025), east]],
+    ["an uncovered end", [west, route("east", 5.0025, 5.0099)]],
+    ["different minutes", [west, { ...east, at: minutes(-1) }]],
+    ["distinct readings within clock skew", [west, { ...east, at: minutes(0.25) }]],
+  ] as const)("keeps partial rows for %s", async (_, pair) => {
+    await cycle([...pair]);
+    const served = await rows();
+    expect(served).toHaveLength(2);
+    expect(served.every((r) => r.split(",")[7]?.includes(";"))).toBe(true);
+  });
+
+  it("counts a sub-metre endpoint overlap once without extending either reading", async () => {
+    // The eastern route starts about 34 cm inside the western one.
+    await cycle([west, route("east", 5.002495, 5.01)]);
+    const parts = await sql`SELECT from_fraction, to_fraction FROM conditions.travel_time_speed
+      ORDER BY from_fraction`;
+    expect(parts).toHaveLength(2);
+    expect(parts[0]!.to_fraction).toBeCloseTo(0.25, 9);
+    expect(parts[1]!.from_fraction).toBe(parts[0]!.to_fraction);
+    const served = await rows();
+    expect(served).toHaveLength(1);
+    expect(Number(served[0]!.split(",")[2])).toBeCloseTo(72 / 1.75, 4);
+  });
+
+  it("joins three routes with two small overlaps and keeps the remaining parts clipped after expiry", async () => {
+    await cycle([route("a", 5, 5.003), route("b", 5.002995, 5.006), route("c", 5.005995, 5.01)]);
+    expect(await coverage()).toMatchObject({ routing: 3, withheld: {} });
+    expect(await rows()).toEqual(["1,f,72,100,heavy,0,1,"]);
+    await sql`UPDATE conditions.travel_time_speed SET expires_at = now() - interval '1 second'
+      WHERE from_fraction = 0`;
+    // The trimmed parts do not grow back into the stretch that expired.
+    expect((await rows()).map((r) => r.split(",")[7]).sort()).toEqual([
+      "5.003 52;5.006 52",
+      "5.006 52;5.01 52",
+    ]);
+  });
+
+  it.each([
+    ["a longer overlap", route("east", 5.00248, 5.01)],
+    ["endpoints on different lines", route("east", 5.002495, 5.01, { lat: 52.00005 })],
+    ["a different minute", route("east", 5.002495, 5.01, { at: minutes(-1) })],
+    ["duplicate routes", { ...west, route: "duplicate" }],
+  ] as const)("still withholds both routes for %s", async (_, other) => {
+    await cycle([west, other]);
+    expect(await coverage()).toMatchObject({ routing: 0, withheld: { overlap: 2 } });
+    expect(await rows()).toEqual([]);
+  });
+
+  it("keeps an upstream route when its neighbour conflicts further down the road", async () => {
+    await cycle([
+      west,
+      route("middle", 5.0025, 5.012),
+      route("next", 5.011995, 5.018),
+      route("other", 5.014, 5.019),
+    ]);
+    expect(await coverage()).toMatchObject({ routing: 2, withheld: { overlap: 2 } });
+    const served = await rows();
+    expect(served).toHaveLength(2);
+    expect(served.some((r) => r.startsWith("1,f,") && r.endsWith(",0,1,"))).toBe(true);
+    expect(served.some((r) => r.endsWith(",5.01 52;5.012 52"))).toBe(true);
+    // The middle route contributes to the joined way and the next partial one.
+    const detailed = (await csv({}, "?coverage=1")).body.split("\n").slice(1);
+    const sites = (way: number) =>
+      detailed
+        .find((r) => r.startsWith(`${way},`))
+        ?.split(":")
+        .at(-1);
+    expect(sites(1)?.split(";")).toHaveLength(2);
+    expect(sites(2)).toBe(sites(1)?.split(";")[1]);
+  });
+
+  it("never trims away a conflict between three routes at one boundary", async () => {
+    await cycle([west, route("east", 5.002495, 5.01), route("third", 5.002498, 5.008)]);
+    expect(await coverage()).toMatchObject({ routing: 0, withheld: { overlap: 3 } });
+  });
+
+  it("does not use a hidden span to complete a public way", async () => {
+    await cycle([west, east]);
+    await sql`UPDATE conditions.travel_time_speed SET permission_licenses = NULL WHERE from_fraction > 0`;
+    const visible = await rows({});
+    expect(visible).toHaveLength(1);
+    expect(visible[0]!.split(",")[7]).toBe("5 52;5.0025 52");
+    expect(await rows()).toHaveLength(2);
+  });
+
+  it("does not combine adjacent times from different sources", async () => {
+    const other = "nl-other-traveltimes";
+    await seedTravelTimeSource(sql, other);
+    await writeRoutes(sql, other, [east], at);
+    await cycle([west]);
+    expect(await rows()).toHaveLength(2);
+  });
+
+  it("withholds even a small overlap across different sources", async () => {
+    const other = "nl-other-traveltimes";
+    await seedTravelTimeSource(sql, other);
+    await writeRoutes(sql, other, [route("east", 5.002495, 5.01)], at);
+    await cycle([west]);
+    expect(await rows()).toEqual([]);
+    for (const source of [SRC, other]) {
+      expect(await coverage(source)).toMatchObject({ routing: 0, withheld: { overlap: 1 } });
+    }
+  });
+
+  it("leaves a way longer than the pilot limit in short pieces", async () => {
+    await way(3, 5.03, 5.05);
+    await cycle([route("a", 5.03, 5.04), route("b", 5.04, 5.05)]);
+    expect(await rows()).toHaveLength(2);
+  });
+});
+
 describe("travel times as routing speeds", () => {
   it("supplies the mean speed over exactly the matched part of each way", async () => {
     const [whole] = [route("a", 5.004, 5.016)];
