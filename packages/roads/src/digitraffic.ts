@@ -11,7 +11,7 @@ import { polylineLengthM } from "./bind/geo.js";
 import { digitrafficRestrictionDetails } from "./digitraffic-restrictions.js";
 import { normalizeDtToken } from "./digitraffic-token.js";
 import { feedOrigin } from "./feed-origin.js";
-import type { Restriction, RoadEvent, RoadEventType, RoadRef } from "./model.js";
+import type { Restriction, RoadEvent, RoadEventType, RoadRef, SituationHints } from "./model.js";
 import { coarseOf, coarseType } from "./situation/classes.js";
 import { usableGeometry } from "./situation/location.js";
 import {
@@ -80,7 +80,7 @@ function firstAnnouncement(announcements: unknown): DigitrafficAnnouncement | nu
 
 interface DigitrafficPrimaryPoint {
   roadName?: unknown;
-  roadAddress?: { road?: unknown };
+  roadAddress?: { road?: unknown; roadSection?: unknown; distance?: unknown };
 }
 
 interface DtWorkType {
@@ -114,8 +114,7 @@ const DT_CLOSED = new Set([
   "INTERMITTENT_SHORT_TERM_CLOSURE",
   "SINGLE_CARRIAGEWAY_CLOSED",
 ]);
-const DT_SOME = new Set(["SINGLE_LANE_CLOSED", "MULTIPLE_LANES_CLOSED", "NARROW_LANES"]);
-const DT_ALT = new Set(["SINGLE_ALTERNATE_LINE_TRAFFIC", "TRAFFIC_LIGHTS"]);
+const DT_SOME = new Set(["SINGLE_LANE_CLOSED", "MULTIPLE_LANES_CLOSED"]);
 
 function restrictionTypes(ann: DigitrafficAnnouncement | null): Set<string> {
   const types = new Set<string>();
@@ -134,7 +133,7 @@ function roadStateFromPhases(
   const t = restrictionTypes(ann);
   if ([...t].some((x) => DT_CLOSED.has(x))) return "closed";
   if ([...t].some((x) => DT_SOME.has(x))) return "some_lanes_closed";
-  if ([...t].some((x) => DT_ALT.has(x))) return "single_lane_alternating";
+  if (t.has("SINGLE_ALTERNATE_LINE_TRAFFIC")) return "single_lane_alternating";
   return undefined;
 }
 
@@ -151,42 +150,106 @@ function speedLimitFromPhases(ann: DigitrafficAnnouncement | null): number | und
   return min;
 }
 
-/**
- * Only consume the raw restriction list when it describes one limit over
- * the entire event. A shorter length has no offset identifying which part
- * of the work zone it covers. Crew working hours do not set validity.
- */
-function wholePhaseSpeed(ann: DigitrafficAnnouncement, geometry: GeoJsonGeometry): boolean {
+type VerifiedPhase = Extract<SituationHints["phaseSpeed"], object>;
+type LaneImpact = VerifiedPhase["laneImpacts"][number];
+
+// The announcement may repeat these controls in Finnish. Accept a summary
+// only if the structured restriction in this same phase accounts for it.
+const LANE_CONTROLS = new Map<string, { impact: LaneImpact; summary: string }>([
+  ["NARROW_LANES", { impact: "narrowed", summary: "Ajokaistoja on kavennettu" }],
+  [
+    "TRAFFIC_LIGHTS",
+    { impact: "temporary_traffic_signal", summary: "Paikalla tilapäinen liikennevalo-ohjaus" },
+  ],
+  [
+    "SINGLE_ALTERNATE_LINE_TRAFFIC",
+    { impact: "alternating_one_way", summary: "Liikenne ohjataan vuorotellen tapahtumapaikan ohi" },
+  ],
+  [
+    "SINGLE_LANE_CLOSED",
+    { impact: "some_lanes_closed", summary: "Ajokaista suljettu liikenteeltä" },
+  ],
+]);
+
+interface PhaseRoadAddress {
+  direction?: unknown;
+  directionDescription?: unknown;
+  primaryPoint?: DigitrafficPrimaryPoint;
+  secondaryPoint?: DigitrafficPrimaryPoint;
+}
+
+function hasRoadAddress(point?: DigitrafficPrimaryPoint): boolean {
+  const address = point?.roadAddress;
+  return (
+    Number.isSafeInteger(address?.road) &&
+    Number.isSafeInteger(address?.roadSection) &&
+    Number.isFinite(address?.distance)
+  );
+}
+
+function compatibleOpenLr(parent: unknown, phase: unknown, road: PhaseRoadAddress): boolean {
+  if (phase === undefined) return parent === undefined;
+  if (!phase || typeof phase !== "object" || !("binary" in phase)) return false;
+  if (parent !== undefined) {
+    if (canonicalSnapshotValue(parent) !== canonicalSnapshotValue(phase)) return false;
+  } else if (!hasRoadAddress(road.primaryPoint) || !hasRoadAddress(road.secondaryPoint)) {
+    // A phase-only reference supplements two matching road addresses.
+    // Agreement on direction alone would not establish the same stretch.
+    return false;
+  }
+  return Object.entries(phase).every(
+    ([key, value]) =>
+      (key === "binary" || key === "secondaryBinary") && coerceString(value) !== null,
+  );
+}
+
+/** Match a limit to one bidirectional phase. Crew hours are not validity.
+ * Digitraffic's liftable flag allows exceptions for abnormal transports. */
+function phaseSpeedScope(
+  ann: DigitrafficAnnouncement,
+  geometry: GeoJsonGeometry,
+): VerifiedPhase | "unresolved" {
   const phases = roadWorkPhases(ann);
   const phase = phases[0];
-  if (!phase || phases.length !== 1 || phase.restrictionsLiftable !== false) return false;
-  const details = ann["locationDetails"] as
-    | { roadAddressLocation?: { direction?: unknown; directionDescription?: unknown } }
-    | undefined;
+  if (
+    !phase ||
+    phases.length !== 1 ||
+    (phase.restrictionsLiftable !== undefined && typeof phase.restrictionsLiftable !== "boolean")
+  )
+    return "unresolved";
+  const details = ann["locationDetails"] as { roadAddressLocation?: PhaseRoadAddress } | undefined;
   const road = details?.roadAddressLocation;
   if (
-    coerceString(road?.direction)?.toLowerCase() !== "both" ||
-    coerceString(road?.directionDescription)
+    !road ||
+    coerceString(road.direction)?.toLowerCase() !== "both" ||
+    coerceString(road.directionDescription)
   )
-    return false;
-  for (const key of ["timeAndDuration", "location", "locationDetails", "locationOpenLr"] as const) {
-    if (canonicalSnapshotValue(phase[key]) !== canonicalSnapshotValue(ann[key])) return false;
+    return "unresolved";
+  for (const key of ["timeAndDuration", "location", "locationDetails"] as const) {
+    if (canonicalSnapshotValue(phase[key]) !== canonicalSnapshotValue(ann[key]))
+      return "unresolved";
   }
+  if (!compatibleOpenLr(ann["locationOpenLr"], phase.locationOpenLr, road)) return "unresolved";
   const start = toRestrictionInstant(ann.timeAndDuration?.startTime);
   const end = toRestrictionInstant(ann.timeAndDuration?.endTime);
-  if (!start || !end || start >= end) return false;
+  if (!start || !end || start >= end) return "unresolved";
   let speed: number | undefined;
   let length: number | undefined;
+  const impacts = new Set<LaneImpact>();
+  const summaries = new Set<string>();
   for (const r of phase.restrictions ?? []) {
     // A new qualifier (vehicle, time or lane) must not silently disappear.
     if (
       typeof r?.type !== "string" ||
       Object.keys(r).some((key) => key !== "type" && key !== "restriction") ||
+      (r.restriction !== undefined &&
+        (!r.restriction || typeof r.restriction !== "object" || Array.isArray(r.restriction))) ||
       Object.keys(r.restriction ?? {}).some((key) => !["name", "quantity", "unit"].includes(key))
     )
-      return false;
+      return "unresolved";
     const { quantity, unit } = r.restriction ?? {};
-    switch (normalizeDtToken(r.type)) {
+    const token = normalizeDtToken(r.type);
+    switch (token) {
       case "SPEED_LIMIT":
         if (
           speed !== undefined ||
@@ -196,7 +259,7 @@ function wholePhaseSpeed(ann: DigitrafficAnnouncement, geometry: GeoJsonGeometry
           quantity <= 0 ||
           quantity >= 255 // CoMaps reserves 255 for an unknown speed.
         )
-          return false;
+          return "unresolved";
         speed = quantity;
         break;
       case "SPEED_LIMIT_LENGTH":
@@ -207,29 +270,42 @@ function wholePhaseSpeed(ann: DigitrafficAnnouncement, geometry: GeoJsonGeometry
           !Number.isFinite(quantity) ||
           quantity <= 0
         )
-          return false;
+          return "unresolved";
         length = quantity;
         break;
       case "SLOW_MOVING_MAINTENANCE_VEHICLE":
-        if (quantity !== undefined || unit !== undefined) return false;
+        if (quantity !== undefined || unit !== undefined) return "unresolved";
         break;
-      default:
-        return false;
+      default: {
+        const companion = LANE_CONTROLS.get(token);
+        if (!companion || quantity !== undefined || unit !== undefined) return "unresolved";
+        impacts.add(companion.impact);
+        summaries.add(companion.summary);
+      }
     }
   }
-  if (speed === undefined) return false;
-  // v2 can repeat the limit as an announcement feature. A different value
-  // or an additional restriction would contradict the single-limit reading.
+  if (speed === undefined) return "unresolved";
+  if (ann["features"] !== undefined && !Array.isArray(ann["features"])) return "unresolved";
   for (const feature of announcementFeatures(ann)) {
-    if (
-      coerceString(feature?.name)?.toLowerCase() !== "nopeusrajoitus" ||
-      feature.quantity !== speed ||
-      feature.unit !== "km/h"
-    )
-      return false;
+    const name = coerceString(feature?.name);
+    if (!name || Object.keys(feature).some((key) => !["name", "quantity", "unit"].includes(key)))
+      return "unresolved";
+    if (name.toLowerCase() === "nopeusrajoitus") {
+      if (feature.quantity !== speed || feature.unit !== "km/h") return "unresolved";
+    } else if (
+      !summaries.has(name) ||
+      feature.quantity !== undefined ||
+      feature.unit !== undefined
+    ) {
+      return "unresolved";
+    }
   }
   const line = orderedLine(geometry);
-  return line !== undefined && (length === undefined || polylineLengthM(line) <= length);
+  if (!line) return "unresolved";
+  return {
+    laneImpacts: [...impacts],
+    ...(length !== undefined && length < polylineLengthM(line) ? { partialLengthM: length } : {}),
+  };
 }
 
 function locationDescription(ann: DigitrafficAnnouncement | null): string | undefined {
@@ -570,14 +646,24 @@ function buildDigitrafficEvent(
   }
   const restrictionDetails = digitrafficRestrictionDetails(props as Record<string, unknown>, src);
 
-  // Only the fallback restriction list needs this classification. The
-  // separate vehicle contract owns its facts, issues and applicability.
-  const phaseSpeed =
-    ann && phaseLimit !== undefined && !restrictionDetails
-      ? wholePhaseSpeed(ann, geometry)
-        ? "whole_event"
-        : "unresolved"
-      : undefined;
+  // The vehicle contract owns dimensions and their applicability. It
+  // does not establish that a speed applies everywhere in the work zone.
+  let phaseSpeed: SituationHints["phaseSpeed"];
+  if (ann && phaseLimit !== undefined) {
+    phaseSpeed = phaseSpeedScope(ann, geometry);
+    if (restrictionDetails && phaseSpeed === "unresolved") {
+      // Retain a consistent numeric speed as evidence only. A minimum
+      // across different limits has no such meaning.
+      const limits = restrictions?.filter((r) => normalizeDtToken(r.type) === "SPEED_LIMIT");
+      if (
+        limits?.length &&
+        limits.every((r) => r.unit === "km/h" && r.value === phaseLimit) &&
+        phaseLimit > 0
+      ) {
+        phaseSpeed = "partial";
+      }
+    }
+  }
 
   const recordTime =
     coerceString(props.versionTime) ??

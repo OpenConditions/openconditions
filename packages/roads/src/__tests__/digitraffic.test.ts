@@ -636,14 +636,26 @@ describe("Digitraffic phase speed limits", () => {
   const limit = { type: "speed limit", restriction: { quantity: 50, unit: "km/h" } };
   const length = { type: "speed limit length", restriction: { quantity: 600, unit: "m" } };
   const timeAndDuration = { startTime: "2026-09-06T08:00:00Z", endTime: "2026-09-07T08:00:00Z" };
-  const locationDetails = { roadAddressLocation: { direction: "both" } };
+  const locationDetails = {
+    roadAddressLocation: {
+      direction: "both",
+      primaryPoint: { roadAddress: { road: 9, roadSection: 2, distance: 0 } },
+      secondaryPoint: { roadAddress: { road: 9, roadSection: 2, distance: 500 } },
+    },
+  };
   const phase = {
     timeAndDuration,
     locationDetails,
     restrictionsLiftable: false,
     restrictions: [limit, length, { type: "slow moving maintenance vehicle" }],
   };
-  function parse(phases: unknown[], direction = "both", summarySpeed = 50) {
+  function parse(
+    phases: unknown[],
+    direction = "both",
+    summarySpeed = 50,
+    features: unknown[] = [],
+    locationOpenLr?: unknown,
+  ) {
     const events = parseDigitraffic(
       {
         type: "FeatureCollection",
@@ -668,8 +680,14 @@ describe("Digitraffic phase speed limits", () => {
                 {
                   title: "Roadworks",
                   timeAndDuration,
-                  locationDetails: { roadAddressLocation: { direction } },
-                  features: [{ name: "Nopeusrajoitus", quantity: summarySpeed, unit: "km/h" }],
+                  locationDetails: {
+                    roadAddressLocation: { ...locationDetails.roadAddressLocation, direction },
+                  },
+                  locationOpenLr,
+                  features: [
+                    { name: "Nopeusrajoitus", quantity: summarySpeed, unit: "km/h" },
+                    ...features,
+                  ],
                   roadWorkPhases: phases,
                 },
               ],
@@ -684,7 +702,13 @@ describe("Digitraffic phase speed limits", () => {
     return { raw: events[0]!.restrictions, effects: draft!["effects"] as { kind: string }[] };
   }
   it("consumes a whole-phase limit once and keeps the original evidence", () => {
-    for (const p of [phase, { ...phase, restrictions: [{ ...limit, type: "SPEED_LIMIT" }] }]) {
+    for (const p of [
+      phase,
+      { ...phase, restrictions: [{ ...limit, type: "SPEED_LIMIT" }] },
+      { ...phase, restrictionsLiftable: true },
+      { ...phase, restrictionsLiftable: undefined },
+      { ...phase, locationOpenLr: { binary: "phase" } },
+    ]) {
       const { raw, effects } = parse([p]);
       expect(raw).toHaveLength(p.restrictions.length);
       expect(effects).toMatchObject([
@@ -692,27 +716,123 @@ describe("Digitraffic phase speed limits", () => {
       ]);
     }
   });
+  it("preserves a shorter limit without giving it a position or a routing cap", () => {
+    const short = { ...length, restriction: { quantity: 100, unit: "m" } };
+    expect(parse([{ ...phase, restrictions: [limit, short] }]).effects).toMatchObject([
+      {
+        kind: "speed_limit",
+        normalization: "partial",
+        limit: { value: 50, unit: "km/h" },
+        partialLength: { value: 100, unit: "m" },
+      },
+    ]);
+  });
+
+  it("distinguishes narrowing, temporary signals and alternate traffic from a lane closure", () => {
+    const restrictions = [
+      limit,
+      { type: "narrow lanes" },
+      { type: "traffic lights" },
+      { type: "single alternate line traffic" },
+    ];
+    const features = [
+      "Ajokaistoja on kavennettu",
+      "Paikalla tilapäinen liikennevalo-ohjaus",
+      "Liikenne ohjataan vuorotellen tapahtumapaikan ohi",
+    ].map((name) => ({ name }));
+    const { effects } = parse([{ ...phase, restrictions }], "both", 50, features);
+    expect(effects).toHaveLength(4);
+    expect(effects).toContainEqual(
+      expect.objectContaining({ kind: "speed_limit", normalization: "complete" }),
+    );
+    for (const vehicleImpact of ["narrowed", "temporary_traffic_signal", "alternating_one_way"]) {
+      expect(effects).toContainEqual(
+        expect.objectContaining({ kind: "lane_restriction", vehicleImpact }),
+      );
+    }
+    const closed = parse(
+      [{ ...phase, restrictions: [limit, { type: "single lane closed" }] }],
+      "both",
+      50,
+      [{ name: "Ajokaista suljettu liikenteeltä" }],
+    );
+    expect(closed.effects).toHaveLength(2);
+    expect(closed.effects).toContainEqual(
+      expect.objectContaining({ vehicleImpact: "some_lanes_closed" }),
+    );
+  });
+
+  it("requires compatible OpenLR references and matching summary qualifications", () => {
+    const ref = { binary: "phase" };
+    const withRef = { ...phase, locationOpenLr: ref };
+    expect(parse([withRef], "both", 50, [], ref).effects).toMatchObject([{ kind: "speed_limit" }]);
+    for (const { effects } of [
+      parse([withRef], "both", 50, [], { binary: "other" }),
+      parse([phase], "both", 50, [{ name: "Ajokaistoja on kavennettu" }]),
+      parse([phase], "both", 50, [{ name: "Tie on suljettu liikenteeltä" }]),
+      parse([{ ...phase, restrictions: [limit, { type: "traffic lights" }] }], "both", 50, [
+        { name: "Paikalla tilapäinen liikennevalo-ohjaus", lane: 2 },
+      ]),
+    ])
+      expect(effects).toContainEqual(expect.objectContaining({ kind: "unsupported" }));
+  });
+
+  it("never promotes the lowest limit to a work-zone cap alongside a vehicle restriction", () => {
+    const width = { type: "vehicle width limit", restriction: { quantity: 3, unit: "m" } };
+    const short = { ...length, restriction: { quantity: 100, unit: "m" } };
+    const mixed = { ...phase, id: "narrow", restrictions: [limit, short, width] };
+    for (const phases of [[mixed], [mixed, { ...phase, id: "next" }]]) {
+      const { raw, effects } = parse(phases);
+      expect(raw).toContainEqual({ type: "speed limit length", value: 100, unit: "m" });
+      expect(effects).toContainEqual(
+        expect.objectContaining({ kind: "speed_limit", normalization: "partial" }),
+      );
+    }
+    const next = {
+      ...phase,
+      id: "next",
+      restrictions: [{ type: "speed limit", restriction: { quantity: 30, unit: "km/h" } }],
+    };
+    expect(parse([mixed, next]).effects).not.toContainEqual(
+      expect.objectContaining({ kind: "speed_limit" }),
+    );
+  });
+
   it("keeps unresolved speed evidence from becoming an unconditional limit", () => {
     for (const phases of [
       [phase, phase],
-      [{ ...phase, restrictionsLiftable: true }],
+      [{ ...phase, restrictionsLiftable: "false" }],
       [{ ...phase, locationDetails: undefined }],
       [{ ...phase, timeAndDuration: undefined }],
       [{ ...phase, timeAndDuration: { ...timeAndDuration, startTime: "2026-09-06T09:30:00Z" } }],
       [{ ...phase, locationDetails: { roadAddressLocation: { direction: "pos" } } }],
       [{ ...phase, location: { description: "different section" } }],
-      [{ ...phase, locationOpenLr: { binary: "another" } }],
+      [{ ...phase, locationOpenLr: { binary: "" } }],
+      [
+        {
+          ...phase,
+          locationOpenLr: { binary: "phase" },
+          locationDetails: {
+            roadAddressLocation: {
+              ...locationDetails.roadAddressLocation,
+              secondaryPoint: { roadAddress: { road: 9, roadSection: 2, distance: 100 } },
+            },
+          },
+        },
+      ],
       ...[
         [limit, limit],
         [{ ...limit, restriction: { ...limit.restriction, vehicleType: "lorry" } }],
         [{ ...limit, timeAndDuration }],
-        [limit, { ...length, restriction: { quantity: 100, unit: "m" } }],
+        [limit, { ...length, restriction: { quantity: 0, unit: "m" } }],
+        [limit, { type: "narrow lanes", restriction: { quantity: 2, unit: "m" } }],
         [limit, { ...length, restriction: { quantity: 600, unit: "ft" } }],
         [{ ...limit, restriction: { ...limit.restriction, unit: "mph" } }],
         [{ ...limit, restriction: { ...limit.restriction, quantity: 0 } }],
         [{ ...limit, restriction: { ...limit.restriction, timeAndDuration } }],
         [limit, { type: "intermittent short term closure" }],
         [limit, { type: "unknown restriction" }],
+        [limit, { type: "traffic lights", restriction: false }],
       ].map((restrictions) => [{ ...phase, restrictions }]),
     ]) {
       const { effects } = parse(phases);

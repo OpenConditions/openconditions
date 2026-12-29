@@ -394,7 +394,13 @@ export function effectsOf(event: RoadEvent, ctx: EffectContext): PlacedEffect[] 
   // closure applies to; an all-vehicle closure next to them would contradict it.
   const contract = event.restrictionDetails !== undefined;
   if (closed && !contract) drafts.push({ kind: "closure", fields: closure });
-  if (
+  const phaseSpeed = event.situation?.phaseSpeed;
+  const verified = typeof phaseSpeed === "object" ? phaseSpeed : undefined;
+  if (verified) {
+    for (const vehicleImpact of verified.laneImpacts) {
+      drafts.push({ kind: "lane_restriction", fields: { ...measure, vehicleImpact } });
+    }
+  } else if (
     !closed &&
     (event.lanesAffected || event.roadState === "some_lanes_closed" || ctx.laneClosureNature)
   ) {
@@ -434,7 +440,6 @@ export function effectsOf(event: RoadEvent, ctx: EffectContext): PlacedEffect[] 
     });
   }
   if (event.type === "contraflow") drafts.push({ kind: "contraflow", fields: { ...measure } });
-  const phaseSpeed = event.situation?.phaseSpeed;
   if (phaseSpeed !== "unresolved" && event.speedLimitKph !== undefined && event.speedLimitKph > 0) {
     drafts.push({
       kind: "speed_limit",
@@ -442,6 +447,14 @@ export function effectsOf(event: RoadEvent, ctx: EffectContext): PlacedEffect[] 
         limit: { value: event.speedLimitKph, unit: "km/h" },
         ...(declared === "advisory" ? { advisory: true } : {}),
         ...measure,
+        ...(phaseSpeed === "partial" || verified?.partialLengthM !== undefined
+          ? { normalization: "partial" }
+          : {}),
+        ...(verified?.partialLengthM !== undefined
+          ? {
+              partialLength: { value: verified.partialLengthM, unit: "m" },
+            }
+          : {}),
       },
     });
   }
@@ -449,7 +462,7 @@ export function effectsOf(event: RoadEvent, ctx: EffectContext): PlacedEffect[] 
     const units = event.sourceFormat === "wzdx" ? WZDX_UNITS : UNITS;
     // A verified phase limit already accounts for this list. Reinterpreting
     // its quantity and length as vehicle dimensions adds spurious blockers.
-    const remaining = phaseSpeed === "whole_event" ? [] : (event.restrictions ?? []);
+    const remaining = verified ? [] : (event.restrictions ?? []);
     for (const [i, r] of remaining.entries()) {
       drafts.push(legacyRestriction(r, `restrictions[${i}]`, applicability, units));
     }

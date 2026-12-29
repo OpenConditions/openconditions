@@ -282,8 +282,16 @@ export interface Restriction {
  * carry. The situation assembler prefers these over the legacy fields.
  */
 export interface SituationHints {
-  /** Whether a phase speed and its supporting fields can be stated once at the event scope. */
-  phaseSpeed?: "whole_event" | "unresolved";
+  /** A verified phase may have a shorter limit without an offset. Otherwise
+   * keep a consistent but unplaced limit as partial evidence, or leave
+   * conflicting or untyped restrictions unresolved. */
+  phaseSpeed?:
+    | "unresolved"
+    | "partial"
+    | {
+        partialLengthM?: number;
+        laneImpacts: Extract<Effect, { kind: "lane_restriction" }>["vehicleImpact"][];
+      };
   /** Publisher identifiers retained independently of the chosen record identity. */
   externalIds?: Array<{ scheme: string; id: string; authority?: string }>;
   /** The classification from the source's own codes, via the roads crosswalk. */
