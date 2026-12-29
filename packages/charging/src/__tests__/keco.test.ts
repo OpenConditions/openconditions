@@ -1,6 +1,7 @@
 import { drainSkipped, type FeedPayloads } from "@openconditions/ingest-framework";
 import { describe, expect, test, vi } from "vitest";
 import { parseKecoStatus } from "../formats/keco.js";
+import * as clocks from "../site.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
 import { chargingParser } from "./helpers/charging-parser.js";
 import { type Component, components, siteFor } from "./helpers/components.js";
@@ -158,29 +159,57 @@ describe("keco", () => {
     expect(status.rejected).toBe(1);
   });
 
-  test("KECO consumes each page before decoding the next and takes the last change on a tie", () => {
-    const index = parse(payloads()).statusIndex!;
+  test("KECO reuses the change time across overlapping pages but takes the last status on a tie", () => {
+    const feed = catalogFeed("kr-keco-charging");
+    const index = parse(payloads([{ ...sample, chgerId: "03" }])).statusIndex!;
     const first = charger("28260005", "02", "3", "20261006113000");
+    const other = { ...first, chgerId: "03", stat: "2" };
     const correction = buffer({ response: { body: { items: { item: { ...first, stat: "4" } } } } });
     const lookup = vi.spyOn(index, "has");
     const decode = vi.spyOn(correction, "toString");
     const status = [
-      buffer({ items: { item: [null, first, {}, { ...first, statId: "absent" }] } }),
+      buffer({ items: { item: [null, first, other, {}, { ...first, statId: "absent" }] } }),
       correction,
       delta([
         { ...first, statUpdDt: "invalid" },
         { ...first, statUpdDt: "20261006112959" },
       ]),
     ];
+    const convert = vi.spyOn(clocks, "instantIn");
+    try {
+      const out = parseKecoStatus(feed, { status }, parseContext(FETCHED), index);
+      // The first page is consumed before the next page's final decode.
+      expect(lookup.mock.invocationCallOrder[0]).toBeLessThan(
+        decode.mock.invocationCallOrder.at(-1)!,
+      );
+      expect(out.rejected).toBe(2);
+      expect(out.observations).toMatchObject([
+        { result: { value: "inoperative" }, phenomenonTime: { instant: "2026-10-06T02:30:00Z" } },
+        { result: { value: "available" }, phenomenonTime: { instant: "2026-10-06T02:30:00Z" } },
+      ]);
+      expect(convert).toHaveBeenCalledTimes(2);
+      parseKecoStatus(feed, { status: [correction] }, parseContext(FETCHED), index);
+      expect(convert).toHaveBeenCalledTimes(3);
+    } finally {
+      convert.mockRestore();
+    }
+  });
+
+  test("KECO compares padded, numeric and missing timestamps independently", () => {
+    const index = parse(payloads()).statusIndex!;
+    const first = charger("28260005", "02", "3", " 20261006110000 ");
+    const item = [
+      first,
+      { ...first, stat: "4", statUpdDt: 20261006113000 },
+      { ...first, stat: "2", statUpdDt: undefined },
+    ];
+    const status = [buffer({ items: { item } })];
     const out = parseKecoStatus(
       catalogFeed("kr-keco-charging"),
       { status },
       parseContext(FETCHED),
       index,
     );
-    expect(lookup).toHaveBeenCalledBefore(decode);
-    expect(decode).toHaveBeenCalledTimes(1);
-    expect(out.rejected).toBe(2);
     expect(out.observations).toMatchObject([
       { result: { value: "inoperative" }, phenomenonTime: { instant: "2026-10-06T02:30:00Z" } },
     ]);
@@ -193,12 +222,20 @@ describe("keco", () => {
     const poll = (...status: Buffer[]) =>
       parseKecoStatus(feed, { status }, parseContext(FETCHED), index);
     const unknown = delta([charger("28260005", "02", "NONE", "20261006113000")]);
+    const lookup = vi.spyOn(index, "has");
+    const last = delta([]);
+    const decode = vi.spyOn(last, "toString");
     drainSkipped(feed.id);
     expect(() => poll(unknown, Buffer.from("{"))).toThrow(SyntaxError);
+    expect(() => poll(unknown, Buffer.from('{"items":}'), last)).toThrow(SyntaxError);
+    expect(decode).not.toHaveBeenCalled();
+    expect(lookup).not.toHaveBeenCalled();
     expect(drainSkipped(feed.id)).toEqual({});
     expect(index).toEqual(before);
     expect(poll()).toEqual({ observations: [], rejected: 0 });
+    const single = vi.spyOn(unknown, "toString");
     expect(poll(unknown)).toEqual({ observations: [], rejected: 0 });
+    expect(single).toHaveBeenCalledTimes(1);
     expect(drainSkipped(feed.id)).toEqual({ unknown_value: 1 });
   });
 
