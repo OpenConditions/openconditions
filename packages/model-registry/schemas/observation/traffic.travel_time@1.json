@@ -399,6 +399,28 @@
             "reconstituted"
           ]
         },
+        "routeLength": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "number",
+              "minimum": 0
+            },
+            "unit": {
+              "type": "string",
+              "const": "m"
+            },
+            "accuracy": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "value",
+            "unit"
+          ],
+          "additionalProperties": false
+        },
         "expected": {
           "type": "object",
           "properties": {

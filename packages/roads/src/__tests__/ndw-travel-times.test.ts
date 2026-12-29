@@ -85,7 +85,6 @@ describe("the route table", () => {
       version: "10",
       versionTime: "2026-12-21T15:19:29Z",
       index: "1",
-      periodSec: 60,
       lengthM: 237.707,
       name: "Heemstedestraat_Hoofddorpplein_Westlandgracht",
       nameLang: "nl",
@@ -125,6 +124,10 @@ describe("the route table", () => {
     ["another value type", (s: string) => s.replace("travelTimeInformation", "trafficSpeed")],
     ["one vehicle class only", (s: string) => s.replace("anyVehicle", "lorry")],
     ["no period", (s: string) => s.replace(/<roa:period>.*<\/roa:period>/, "")],
+    // 72 seconds of one are no 72 seconds of the other.
+    ["a period of two minutes", (s: string) => s.replace("<roa:period>60.0", "<roa:period>120.0")],
+    ["a hexadecimal length", (s: string) => s.replace("237.707", "0xed")],
+    ["a hexadecimal coordinate", (s: string) => s.replace("52.351594", "0x34")],
     ["no length", (s: string) => s.replace(/(lengthAffected>)[\d.]+/, "$10")],
     ["a line with an odd coordinate", (s: string) => s.replace("<loc:posList>", "$&52.1 ")],
     ["a line off the globe", (s: string) => s.replace("<loc:posList>", "$&95 4 ")],
@@ -134,6 +137,19 @@ describe("the route table", () => {
     expect(table.routes.has(CITY)).toBe(false);
     expect(table.unread.get(CITY)).toBe("unusable");
     expect(table.routes.has(FAST)).toBe(true);
+  });
+
+  it("refuses a table of another product or layout instead of withdrawing the routes", () => {
+    const refused = (xml: string, why: RegExp) =>
+      expect(() => parseTravelTimeRoutes(xml)).toThrow(why);
+    refused(READINGS, /MeasuredDataPublication is no MeasurementSiteTablePublication/);
+    refused(ROUTES.replaceAll('modelBaseVersion="3"', 'modelBaseVersion="4"'), /version 4/);
+    refused(ROUTES.replaceAll(">60.0<", ">120.0<"), /0 usable routes/);
+    // Most routes no longer make sense: the layout changed, they are not gone.
+    let changed = ROUTES;
+    for (const id of [CITY, FAST, EXIT])
+      changed = edited(changed, id, (s) => s.replace("lengthAffected>", "lengthAffected>about "));
+    refused(changed, /2 usable routes, 3 not understood/);
   });
 
   it("trusts neither of two definitions of one route", () => {
@@ -155,6 +171,7 @@ describe("travel times", () => {
       aggregation: "mean",
       measurement: {
         method: "reconstituted",
+        routeLength: { value: 237.707, unit: "m" },
         expected: { value: 34.17289, unit: "s" },
         availabilityPct: 100,
         coveragePct: 99,
@@ -235,6 +252,7 @@ describe("travel times", () => {
     );
     expect(readingOf(parse(xml), FAST)?.["measurement"]).toEqual({
       method: "reconstituted",
+      routeLength: { value: 770.319, unit: "m" },
       availabilityPct: 100,
       coveragePct: 100,
     });
@@ -244,6 +262,80 @@ describe("travel times", () => {
     ["another index", (s: string) => s.replace('index="1"', 'index="2"'), "malformed"],
     ["a clock without a zone", (s: string) => s.replace("19:26:00Z", "19:26:00"), "malformed"],
     ["a clock between minutes", (s: string) => s.replace("19:26:00Z", "19:26:30Z"), "malformed"],
+    ["a date the calendar lacks", (s: string) => s.replace("12-29T", "02-30T"), "malformed"],
+    [
+      "a clock that is said to be the end",
+      (s: string) => s.replace("<roa:timeValue>", "<roa:timeMeaning>endTime</roa:timeMeaning>$&"),
+      "malformed",
+    ],
+    [
+      "a period of its own",
+      (s: string) =>
+        s.replace("</roa:timeValue>", "$&<roa:period><com:startOfPeriod/></roa:period>"),
+      "malformed",
+    ],
+    [
+      "a time of its own beside the default",
+      (s: string) =>
+        s.replace(
+          "<roa:travelTimeType>",
+          "<roa:measurementOrCalculationTime><roa:timeValue>2026-12-29T19:20:00Z</roa:timeValue></roa:measurementOrCalculationTime>$&",
+        ),
+      "malformed",
+    ],
+    [
+      "two clocks",
+      (s: string) => s.replace(/<roa:timeValue>.*?<\/roa:timeValue>/, "$&$&"),
+      "malformed",
+    ],
+    [
+      "a forecast",
+      (s: string) => s.replace("<roa:basicData", "<roa:forecast>true</roa:forecast>$&"),
+      "malformed",
+    ],
+    [
+      "one vehicle class",
+      (s: string) => s.replace("<roa:travelTime ", "<roa:vehicleType>lorry</roa:vehicleType>$&"),
+      "malformed",
+    ],
+    [
+      "an error flag that is none",
+      (s: string) =>
+        s.replace("<roa:duration>", "<com:dataError>perhaps</com:dataError><roa:duration>"),
+      "malformed",
+    ],
+    [
+      "two error flags",
+      (s: string) =>
+        s.replace(
+          "<roa:duration>",
+          "<com:dataError>false</com:dataError><com:dataError>true</com:dataError>$&",
+        ),
+      "malformed",
+    ],
+    [
+      "two durations",
+      (s: string) => s.replace("<roa:duration>", "<roa:duration>20</roa:duration>$&"),
+      "malformed",
+    ],
+    ["no duration", (s: string) => s.replace(/<roa:duration>.*?<\/roa:duration>/, ""), "malformed"],
+    ["a hexadecimal duration", (s: string) => s.replace("23.347067", "0x17"), "malformed"],
+    [
+      "a hexadecimal score",
+      (s: string) => s.replace('DataQuality="99.676636"', 'DataQuality="0x64"'),
+      "malformed",
+    ],
+    ["a broken reference value", (s: string) => s.replace("24.114155", "0x18"), "malformed"],
+    [
+      "two travel times",
+      (s: string) => s.replace(/<roa:travelTime .*?<\/roa:travelTime>/, "$&$&"),
+      "malformed",
+    ],
+    [
+      "two methods",
+      (s: string) => s.replace(/<roa:travelTimeType>.*?<\/roa:travelTimeType>/, "$&$&"),
+      "malformed",
+    ],
     ["a clock in the future", (s: string) => s.replace("19:26:00Z", "19:40:00Z"), "malformed"],
     ["a duration that is no number", (s: string) => s.replace("23.347067", "fast"), "malformed"],
     ["another method", (s: string) => s.replace("reconstituted", "estimated"), "unknown_type"],
@@ -260,6 +352,17 @@ describe("travel times", () => {
     });
     expect(readingOf(out, CITY)).toMatchObject({ result: { type: "quantity" } });
     expect(drainSkipped(feed.id)).toEqual({ [reason]: 1 });
+  });
+
+  it("reads what states the profile's defaults as it reads the defaults", () => {
+    const xml = edited(READINGS, FAST, (s) =>
+      s
+        .replace("<roa:timeValue>", "<roa:timeMeaning>beginTime</roa:timeMeaning>$&")
+        .replace("<roa:basicData", "<roa:forecast>false</roa:forecast>$&")
+        .replace("<roa:travelTime ", "<roa:vehicleType>anyVehicle</roa:vehicleType>$&")
+        .replace("<roa:duration>", "<com:dataError>0</com:dataError>$&"),
+    );
+    expect(readingOf(parse(xml), FAST)).toEqual(readingOf(parse(), FAST));
   });
 
   it("withholds a time of another revision and asks for the table again", () => {
@@ -299,7 +402,7 @@ describe("travel times", () => {
   it("refuses a document that is not the whole publication of this table", () => {
     const referenceOutdated = vi.fn();
     expect(() => parse(READINGS.slice(0, READINGS.length / 2))).toThrow();
-    expect(() => parse(ROUTES)).toThrow(/holds no readings/);
+    expect(() => parse(ROUTES)).toThrow(/is no MeasuredDataPublication/);
     expect(() =>
       parse(READINGS.replaceAll('modelBaseVersion="3"', 'modelBaseVersion="2"')),
     ).toThrow(/version 2 is not read/);
@@ -312,6 +415,56 @@ describe("travel times", () => {
     expect(() => format.parse(feed, { main: [Buffer.from(READINGS)] }, context(undefined))).toThrow(
       /no route table/,
     );
+  });
+
+  const PUBLISHED = /<com:publicationTime>.*?<\/com:publicationTime>/;
+  it.each([
+    ["no publicationTime", (s: string) => s.replace(PUBLISHED, "")],
+    ["two publicationTimes", (s: string) => s.replace(PUBLISHED, "$&$&")],
+    ["a publicationTime without a zone", (s: string) => s.replace("000453934Z", "000453934")],
+    [
+      "a publicationTime the calendar lacks",
+      (s: string) => s.replace("2026-12-29T19:27", "2026-11-31T19:27"),
+    ],
+    [
+      "a publicationTime in the future",
+      (s: string) => s.replace("2026-12-29T19:27", "2026-12-29T19:47"),
+    ],
+    ["no model version", (s: string) => s.replaceAll(' modelBaseVersion="3"', "")],
+    ["no publication type", (s: string) => s.replace('xsi:type="roa:MeasuredDataPublication"', "")],
+    [
+      "no table reference",
+      (s: string) => s.replace(/<roa:measurementSiteTableReference [^>]*>/, ""),
+    ],
+  ])("refuses a document with %s, though it states every route", (_what, change) => {
+    const xml = change(READINGS);
+    expect(xml).not.toBe(READINGS);
+    expect(() => parse(xml)).toThrow(/travel times:/);
+  });
+
+  it("refuses a document that says nothing usable about most routes", () => {
+    // Only the table reference is left. Reading it as "no route has a time" would blank the country.
+    const empty = READINGS.replace(/<roa:siteMeasurements>[\s\S]*<\/roa:siteMeasurements>/, "");
+    expect(empty).toContain("measurementSiteTableReference");
+    expect(() => parse(empty)).toThrow(/about 0 of 5 routes/);
+    const only = (...ids: string[]) =>
+      READINGS.split("\n")
+        .filter(
+          (l) => !l.startsWith("<roa:siteMeasurements>") || ids.some((id) => l.includes(`"${id}"`)),
+        )
+        .join("\n");
+    expect(() => parse(only(LOOPS, PLATES))).toThrow(/about 0 of 5 routes/);
+    expect(() => parse(only(CITY, FAST))).toThrow(/about 2 of 5 routes/);
+    expect(() => parse(READINGS.replaceAll('index="1"', 'index="2"'))).toThrow(/about 0 of 5/);
+    // A stated -1 or fault is a usable statement, and a few missing routes have no time.
+    const out = parse(only(FAULTY, SPARSE, FAST));
+    expect(out.observations.map((o) => (o["result"] as Draft)["type"])).toEqual([
+      "unknown",
+      "quantity",
+      "unknown",
+      "unknown",
+      "unknown",
+    ]);
   });
 
   it("streams to the same drafts, also when a chunk splits a character", async () => {

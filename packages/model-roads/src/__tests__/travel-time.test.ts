@@ -29,6 +29,7 @@ describe("travel times", () => {
     });
     const published = {
       method: "reconstituted",
+      routeLength: { value: 2400, unit: "m" },
       expected: { value: 34.2, unit: "s" },
       availabilityPct: 98.743774,
       coveragePct: 25,

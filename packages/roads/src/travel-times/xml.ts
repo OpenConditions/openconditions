@@ -66,9 +66,48 @@ export function createXmlReader(handler: XmlHandler): XmlReader {
   };
 }
 
-/** A decimal number, or undefined when the text is anything else (an empty text is no zero). */
+/**
+ * A decimal number as XML Schema writes one, or undefined for any other text:
+ * `Number` also takes "" for 0 and "0x64" for 100.
+ */
 export function decimal(text: string | undefined): number | undefined {
-  if (text === undefined || text === "") return undefined;
+  if (text === undefined || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text))
+    return undefined;
   const value = Number(text);
   return Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * An instant that names its zone, in epoch milliseconds, or undefined. A date
+ * the calendar lacks is none: `Date.parse` reads 30 February as 2 March.
+ */
+export function zonedTime(text: string | undefined): number | undefined {
+  const m =
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/.exec(
+      text ?? "",
+    );
+  if (!text || !m) return undefined;
+  const [year, month, day, hour, minute, second, zoneHour, zoneMinute] = m.slice(1).map(Number);
+  const local = new Date(Date.UTC(year ?? 0, (month ?? 0) - 1, day, hour, minute, second));
+  if (
+    local.toISOString().slice(0, 19) !== text.slice(0, 19) ||
+    (zoneHour || 0) > 14 ||
+    (zoneMinute || 0) > 59
+  )
+    return undefined;
+  const ms = Date.parse(text);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+/**
+ * Checks that a payload is the DATEX II v3 publication its reader is written
+ * for; throws when it is another one or does not say.
+ */
+export function requirePublication(attributes: XmlAttributes, expected: string): void {
+  const type = prefixedAttribute(attributes, "type")?.split(":").at(-1);
+  if (type !== expected)
+    throw new Error(`travel times: a ${type ?? "payload without a type"} is no ${expected}`);
+  const version = attributes["modelBaseVersion"];
+  if (version !== "3")
+    throw new Error(`travel times: DATEX model version ${version ?? "(none)"} is not read`);
 }

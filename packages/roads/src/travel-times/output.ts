@@ -20,10 +20,11 @@ function lineString(line: Float64Array): LineString {
   return { type: "LineString", coordinates };
 }
 
-function measurementOf(time: NonNullable<TravelTimeReading["time"]>): Draft {
+function measurementOf(time: NonNullable<TravelTimeReading["time"]>, lengthM: number): Draft {
   const { durationSec: _duration, expectedSec, ...scores } = time;
   return {
     method: TRAVEL_TIME_METHOD,
+    routeLength: { value: lengthM, unit: "m" },
     ...(expectedSec !== undefined ? { expected: { value: expectedSec, unit: "s" } } : {}),
     ...scores,
   };
@@ -105,7 +106,7 @@ function travelTimeOutput(
           ? { type: "unknown" }
           : { type: "quantity", value: time.durationSec, unit: "s" },
       aggregation: "mean",
-      ...(time !== undefined ? { measurement: measurementOf(time) } : {}),
+      ...(time !== undefined ? { measurement: measurementOf(time, route.lengthM) } : {}),
       ...(reading.dataError ? { quality: { dataError: true } } : {}),
     };
     observations.push({ id: observationId(source.id, draft as never), ...draft });

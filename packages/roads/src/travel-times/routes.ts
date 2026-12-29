@@ -5,7 +5,7 @@
  */
 import { flattenString, parseLatLonList } from "@openconditions/datex2";
 import type { CARRIAGEWAYS } from "@openconditions/model";
-import { createXmlReader, decimal } from "./xml.js";
+import { createXmlReader, decimal, requirePublication } from "./xml.js";
 
 type Carriageway = (typeof CARRIAGEWAYS)[number];
 
@@ -15,7 +15,6 @@ export interface TravelTimeRoute {
   versionTime?: string;
   /** The `physicalQuantity` index that is the journey time. */
   index: string;
-  periodSec: number;
   /** The length the publisher states, in metres. */
   lengthM: number;
   /** Longitude and latitude in turn. A national table has over a million vertices, too many for an array each. */
@@ -57,6 +56,12 @@ const CARRIAGEWAY_OF: ReadonlyMap<string, Carriageway> = new Map([
 /** The equipment text of routes made from floating car data. */
 const FLOATING_CAR_DATA = "fcd";
 
+/**
+ * How long each reading holds for: the product is a time per minute, stated by
+ * the minute's start. A route of another period is not of this product.
+ */
+export const PERIOD_SEC = 60;
+
 interface Characteristic {
   index?: string;
   periodSec?: number;
@@ -80,8 +85,10 @@ interface OpenSite {
 
 /** The geometry of a `posList`, or undefined when a value of it is no WGS84 position. */
 function lineOf(posList: string): Float64Array | undefined {
+  const values = posList.split(/\s+/);
+  if (values.some((v) => decimal(v) === undefined)) return undefined;
   const points = parseLatLonList(posList);
-  if (points.length < 2 || 2 * points.length !== posList.split(/\s+/).length) return undefined;
+  if (points.length < 2 || 2 * points.length !== values.length) return undefined;
   if (points.some(([lon, lat]) => Math.abs(lon) > 180 || Math.abs(lat) > 90)) return undefined;
   return Float64Array.from(points.flat());
 }
@@ -97,8 +104,7 @@ function routeOf(site: OpenSite): TravelTimeRoute | undefined {
     others.length > 0 ||
     characteristic.valueType !== "travelTimeInformation" ||
     characteristic.vehicleType !== "anyVehicle" ||
-    characteristic.periodSec === undefined ||
-    !(characteristic.periodSec > 0) ||
+    characteristic.periodSec !== PERIOD_SEC ||
     site.lengths.length !== 1 ||
     site.lines.length !== 1 ||
     posList === undefined
@@ -111,7 +117,6 @@ function routeOf(site: OpenSite): TravelTimeRoute | undefined {
     version: site.version,
     ...(site.versionTime !== undefined ? { versionTime: site.versionTime } : {}),
     index: characteristic.index,
-    periodSec: characteristic.periodSec,
     lengthM,
     line,
     ...(site.name ? { name: site.name } : {}),
@@ -131,6 +136,7 @@ function routeOf(site: OpenSite): TravelTimeRoute | undefined {
 export function createTravelTimeRoutesParser(): TravelTimeRoutesParser {
   const routes = new Map<string, TravelTimeRoute>();
   const unread = new Map<string, "other_method" | "unusable">();
+  let published = false;
   let table: { id: string; version: string } | undefined;
   let site: OpenSite | undefined;
   let characteristic: Characteristic | undefined;
@@ -151,7 +157,11 @@ export function createTravelTimeRoutesParser(): TravelTimeRoutesParser {
 
   const reader = createXmlReader({
     open(name, attributes, path) {
-      if (name === "measurementSiteTable") {
+      if (name === "payload") {
+        requirePublication(attributes, "MeasurementSiteTablePublication");
+        published = true;
+      } else if (name === "measurementSiteTable") {
+        if (!published) throw new Error("travel-time site table: a table outside its publication");
         if (table !== undefined) throw new Error("travel-time site table: more than one table");
         const { id, version } = attributes;
         if (!id || !version) throw new Error("travel-time site table: no id or version");
@@ -229,7 +239,13 @@ export function createTravelTimeRoutesParser(): TravelTimeRoutesParser {
     close() {
       reader.end();
       if (table === undefined) throw new Error("travel-time site table: no measurementSiteTable");
-      if (routes.size === 0) throw new Error("travel-time site table: no usable route");
+      let unusable = 0;
+      for (const why of unread.values()) if (why === "unusable") unusable++;
+      // A changed layout, not that many mistakes: the routes it hides are not gone.
+      if (routes.size === 0 || unusable > routes.size)
+        throw new Error(
+          `travel-time site table: ${routes.size} usable routes, ${unusable} not understood`,
+        );
       return { tableId: table.id, tableVersion: table.version, routes, unread };
     },
   };

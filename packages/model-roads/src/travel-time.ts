@@ -45,8 +45,13 @@ export const ROADS_TRAVEL_TIME_PROPERTIES = [
     description: "The journey time along a route.",
     result: { type: "quantity", unit: "s" },
     measurement: () => ({
-      /** How the publisher arrived at the time; `reconstituted` is assembled from the speeds of shorter stretches. */
+      /** How the publisher arrived at the time; `reconstituted` adds up the times of shorter stretches. */
       method: z.enum(TRAVEL_TIME_METHODS).optional(),
+      /**
+       * The length of the route the time is for. The route's own `length` is
+       * its present one, which a publisher can correct after the reading.
+       */
+      routeLength: quantityIn("m").optional(),
       /** The time the publisher normally expects now. It says nothing about free flow. */
       expected: quantityIn("s").optional(),
       /** Share of the route's length the publisher had data for. */
