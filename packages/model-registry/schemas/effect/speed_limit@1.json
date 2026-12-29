@@ -453,6 +453,24 @@
     "limit": {
       "$ref": "#/$defs/Quantity"
     },
+    "partialLength": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "unit": {
+          "type": "string",
+          "const": "m"
+        }
+      },
+      "required": [
+        "value",
+        "unit"
+      ],
+      "additionalProperties": false
+    },
     "advisory": {
       "type": "boolean"
     },
