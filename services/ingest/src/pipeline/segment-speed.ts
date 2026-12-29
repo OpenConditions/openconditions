@@ -6,6 +6,7 @@ import {
   speedState,
   speedTime,
 } from "./speed-coverage.js";
+import { deriveTravelTimeSpeeds } from "./travel-time-speed.js";
 
 type Sql = postgres.Sql;
 // fuseSegmentSpeed and propagateSegmentSpeed both need to run against either
@@ -505,6 +506,17 @@ export interface RefreshSegmentSpeedResult {
   measured: number;
   /** Estimated `segment_speed` rows written by propagateSegmentSpeed. */
   estimated: number;
+  /** Routes whose travel time became a routing speed; always 0 unless opted in. */
+  travelTimes: number;
+}
+
+/**
+ * Bounds each statement of what is optional in a refresh, without relaxing a
+ * shorter timeout or changing the pool default.
+ */
+async function limitStatements(tx: postgres.TransactionSql): Promise<void> {
+  await tx`SELECT set_config('statement_timeout','10s',true)
+    WHERE current_setting('statement_timeout')::interval NOT BETWEEN interval '1 ms' AND interval '10 seconds'`;
 }
 
 /**
@@ -519,13 +531,18 @@ export interface RefreshSegmentSpeedResult {
  * rather than throwing, so one bad sweep can never take the scheduler
  * process down with it. On success the counts are logged at info level —
  * the ops signal that the surface is still alive.
+ *
+ * With `travelTimes` the same transaction then derives routing speeds from
+ * travel times, in a table of their own and against the measurements just
+ * fused. A failure there costs the travel times of one cycle, nothing else.
  */
 export async function refreshSegmentSpeed(
   sql: Sql,
   now: () => string,
+  opts: { travelTimes?: boolean } = {},
 ): Promise<RefreshSegmentSpeedResult> {
   try {
-    const { written, measured, estimated } = await sql.begin(
+    const { written, measured, estimated, travelTimes } = await sql.begin(
       "isolation level repeatable read",
       async (tx) => {
         // LOCK must precede the first snapshot-taking statement. A refresh
@@ -536,28 +553,36 @@ export async function refreshSegmentSpeed(
         const { written } = await writeSensorObservations(tx, clock);
         const { measured } = await fuseSegmentSpeed(tx, clock);
         const { estimated } = await propagateSegmentSpeed(tx, clock);
+        let travelTimes = 0;
+        try {
+          travelTimes = await tx.savepoint(async (sp) => {
+            await limitStatements(sp);
+            return deriveTravelTimeSpeeds(sp, at, opts.travelTimes === true);
+          });
+        } catch (err) {
+          coreLog.warn("[ingest] travel-time speeds unavailable:", err);
+        }
         // Diagnostic failure must never prevent publication. The previous
         // snapshot retains its own timestamp if it cannot be replaced.
         try {
           await tx.savepoint(async (sp) => {
-            // Last operation before commit. Bound each diagnostic statement
-            // without relaxing a shorter timeout or changing the pool default.
-            await sp`SELECT set_config('statement_timeout','10s',true)
-              WHERE current_setting('statement_timeout')::interval NOT BETWEEN interval '1 ms' AND interval '10 seconds'`;
+            // Last operation before commit.
+            await limitStatements(sp);
             await snapshotSpeedCoverage(sp, at);
           });
         } catch (err) {
           coreLog.warn("[ingest] speed coverage unavailable:", err);
         }
-        return { written, measured, estimated };
+        return { written, measured, estimated, travelTimes };
       },
     );
     coreLog.info(
-      `[ingest] segment-speed refresh: written ${written}, measured ${measured}, estimated ${estimated}`,
+      `[ingest] segment-speed refresh: written ${written}, measured ${measured}, estimated ${estimated}` +
+        (opts.travelTimes ? `, travel times ${travelTimes}` : ""),
     );
-    return { written, measured, estimated };
+    return { written, measured, estimated, travelTimes };
   } catch (err) {
     coreLog.error("[ingest] segment-speed refresh failed:", err);
-    return { written: 0, measured: 0, estimated: 0 };
+    return { written: 0, measured: 0, estimated: 0, travelTimes: 0 };
   }
 }

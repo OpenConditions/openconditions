@@ -3001,7 +3001,7 @@
     "/feeds/status": {
       "get": {
         "operationId": "getFeedStatus",
-        "summary": "The feeds of the catalogue with their operational status: `{ schemaVersion, instanceId, collectedAt, graph, feeds }`. `graph` is the road graph's `{ generation, status, regions }` (`status` one of `ready`, `partial`, `missing`, `unknown`). Each feed has its id, name, domain, credential flags (`hasCredentials`, `missingEnv`), `selectionState`, cadence, freshness window and rights, its durable poll status, and `binding` metrics where its events bind to the road graph; discovered catalogue children and disabled feeds (`state: disabled`, `disabledReason`) are listed too. For operators, `speedCoverage` reports distinct flow stations at the last speed refresh, including reasons for unusable speeds (`notFresh`) and match failures (`unmatched`), selected speeds and public and operator routing eligibility.",
+        "summary": "The feeds of the catalogue with their operational status: `{ schemaVersion, instanceId, collectedAt, graph, feeds }`. `graph` is the road graph's `{ generation, status, regions }` (`status` one of `ready`, `partial`, `missing`, `unknown`). Each feed has its id, name, domain, credential flags (`hasCredentials`, `missingEnv`), `selectionState`, cadence, freshness window and rights, its durable poll status, and `binding` metrics where its events bind to the road graph; discovered catalogue children and disabled feeds (`state: disabled`, `disabledReason`) are listed too. For operators, `speedCoverage` reports distinct flow stations at the last speed refresh, including reasons for unusable speeds (`notFresh`) and match failures (`unmatched`), selected speeds and public and operator routing eligibility. Where the operator opted in to routing on travel times, `travelTimeCoverage` reports what became of each route of a travel-time feed: supplying a routing speed (`routing`, `publicRouting`) or `withheld` by reason.",
         "parameters": [],
         "security": [
           {},
@@ -3138,7 +3138,7 @@
     "/segments/speed.csv": {
       "get": {
         "operationId": "getSegmentSpeedCsv",
-        "summary": "Measured speeds per directed interval. Every row includes from_fraction, to_fraction and shape (longitude latitude pairs separated by semicolons, empty for whole ways). Point readings, estimates and, in public scope, restricted speeds are omitted. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
+        "summary": "Measured speeds per directed interval. Every row includes from_fraction, to_fraction and shape (longitude latitude pairs separated by semicolons, empty for whole ways). Point readings, estimates and, in public scope, restricted speeds are omitted. Where the operator opted in, speeds derived from travel times follow the measured ones on ways without a measured link. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
         "parameters": [
           {
             "name": "coverage",

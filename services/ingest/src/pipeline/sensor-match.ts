@@ -26,9 +26,34 @@ interface Site {
 }
 
 /**
+ * The `segments` of the directed graph within `radius` metres of each row of
+ * `sites` whose `rejection` is null, as a join to add to a query over it.
+ * The index box is only a prefilter. One more than the search budget is
+ * returned, so the matcher can tell that a neighbourhood exceeds it.
+ */
+export function nearbySegments(sql: postgres.Sql | postgres.TransactionSql, radius: number) {
+  return sql`
+    CROSS JOIN LATERAL (
+      SELECT jsonb_agg(jsonb_build_object(
+        'segmentId', r.segment_id, 'wayId', r.way_id, 'dir', r.dir,
+        'coords', ST_AsGeoJSON(r.geom,15)::jsonb->'coordinates', 'lengthM', r.length_m,
+        'highway', r.highway, 'ref', r.ref
+      )) AS segments
+      FROM (
+        SELECT rs.* FROM conditions.road_segment rs
+        WHERE sites.rejection IS NULL AND rs.geom && ST_Expand(sites.geom,
+          ${radius}/(110000.0 * greatest(0.001, cos(radians(greatest(abs(ST_YMax(sites.geom)),abs(ST_YMin(sites.geom))))))),
+          ${radius}/110000.0)
+          AND ST_DWithin(rs.geom::geography,sites.geom::geography,${radius})
+        LIMIT ${MAX_CANDIDATES + 1}
+      ) r
+    ) nearby`;
+}
+
+/**
  * Stream one snapshot of site-level readings and the nearby directed graph.
- * The index box is only a prefilter. Keep every candidate within the metric
- * gate or decline the site if the neighbourhood exceeds the search budget.
+ * Keep every candidate within the metric gate or decline the site if the
+ * neighbourhood exceeds the search budget.
  */
 async function stageMatches(
   tx: postgres.TransactionSql,
@@ -63,22 +88,7 @@ async function stageMatches(
         'direction', COALESCE(loc->'direction',feature->'direction'),
         'roads', COALESCE(loc->'roads',feature->'roads')
       )) AS location, nearby.segments
-    FROM checked sites
-    CROSS JOIN LATERAL (
-      SELECT jsonb_agg(jsonb_build_object(
-        'segmentId', r.segment_id, 'wayId', r.way_id, 'dir', r.dir,
-        'coords', ST_AsGeoJSON(r.geom,15)::jsonb->'coordinates', 'lengthM', r.length_m,
-        'highway', r.highway, 'ref', r.ref
-      )) AS segments
-      FROM (
-        SELECT rs.* FROM conditions.road_segment rs
-        WHERE sites.rejection IS NULL AND rs.geom && ST_Expand(sites.geom,
-          ${radius}/(110000.0 * greatest(0.001, cos(radians(greatest(abs(ST_YMax(sites.geom)),abs(ST_YMin(sites.geom))))))),
-          ${radius}/110000.0)
-          AND ST_DWithin(rs.geom::geography,sites.geom::geography,${radius})
-        LIMIT ${MAX_CANDIDATES + 1}
-      ) r
-    ) nearby`;
+    FROM checked sites ${nearbySegments(tx, radius)}`;
   let matched = 0;
   while (true) {
     const sites = await tx<Site[]>`FETCH FORWARD 64 FROM flow_sites`;

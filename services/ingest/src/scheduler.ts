@@ -45,6 +45,7 @@ import {
   type SourceStatusReader,
   upsertSourceStatus,
 } from "./pipeline/source-status.js";
+import { bindTravelTimeRoutes, travelTimeRoutingFromEnv } from "./pipeline/travel-time-match.js";
 import { createRawArchive, rawArchiveOptionsFromEnv } from "./raw/archive.js";
 import type { InFlight } from "./shutdown.js";
 import { singleFlight } from "./single-flight.js";
@@ -149,6 +150,8 @@ export async function runFeedOnce(
 
 /** How often the segment speeds are refreshed from the latest readings. */
 const SEGMENT_SPEED_CRON = "*/5 * * * *";
+/** When new and changed travel-time routes are matched: between two speed refreshes, for the later one. */
+const TRAVEL_TIME_CRON = "2-59/5 * * * *";
 /** How often the source-poll history is pruned. */
 const POLL_HISTORY_CRON = "*/5 * * * *";
 /**
@@ -607,11 +610,31 @@ export function startScheduler(
 
   // Fuses the latest site readings onto the segment spine. Expired and
   // orphaned records are swept by the record jobs.
+  const travelTimes = travelTimeRoutingFromEnv();
   const segmentSpeedJob = schedulerJob(SEGMENT_SPEED_CRON, "segment-speed refresh", async () => {
-    await refreshSegmentSpeed(sql, () => new Date().toISOString());
+    await refreshSegmentSpeed(sql, () => new Date().toISOString(), { travelTimes });
   });
   coreLog.info(`[scheduler] registered segment-speed refresh (${SEGMENT_SPEED_CRON})`);
   jobs.push(segmentSpeedJob);
+
+  if (travelTimes) {
+    // A job of its own: matching a national table for the first time takes
+    // several runs, and the measured speeds must not wait for any of them.
+    const travelTimeJob = schedulerJob(TRAVEL_TIME_CRON, "travel-time matching", async () => {
+      const { bound, matched, more } = await bindTravelTimeRoutes(maintenanceSql, () =>
+        new Date().toISOString(),
+      );
+      if (bound > 0)
+        coreLog.info(
+          `[scheduler] travel-time matching: ${matched} of ${bound} routes matched` +
+            (more ? ", more to do" : ""),
+        );
+    });
+    coreLog.info(
+      `[scheduler] travel times supply routing speeds; registered their matching (${TRAVEL_TIME_CRON})`,
+    );
+    jobs.push(travelTimeJob);
+  }
 
   // Poll history is independent of publishing a source's records. Keep each
   // cleanup bounded and single-flight, including during a catch-up backlog.

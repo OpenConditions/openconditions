@@ -46,6 +46,8 @@ import {
   type SpeedCoverage,
   speedScopeClause,
 } from "./pipeline/speed-coverage.js";
+import { travelTimeRoutingFromEnv } from "./pipeline/travel-time-match.js";
+import { readTravelTimeCoverage, type TravelTimeCoverage } from "./pipeline/travel-time-speed.js";
 import { runner } from "./query-runner.js";
 
 type Sql = postgres.Sql;
@@ -214,6 +216,60 @@ function capturedPermissionHeader(
   return licenses.size ? [...licenses].sort().join(", ") : "unknown";
 }
 
+/** The largest speed feed a router accepts (OpenMapX's reader). */
+const SPEED_CSV_MAX_BYTES = 32 * 1024 * 1024;
+
+type RoutingSpeedRow = SegmentSpeedCsvRow & {
+  permissionLicenses: string[] | null;
+  /** Derived from a travel time rather than measured. */
+  derived?: boolean;
+};
+
+/**
+ * The speed feed of `rows` and those of them it carries: measured speeds
+ * first, as they were, then the ones derived from travel times. A router
+ * refuses a feed above `maxBytes` whole, and the station column gives way
+ * before that. Derived speeds that do not fit are left out first, so they
+ * cost the measured ones neither.
+ */
+export function routingSpeedCsv(
+  rows: RoutingSpeedRow[],
+  includeSites: boolean,
+  maxBytes = SPEED_CSV_MAX_BYTES,
+): { csv: string; served: RoutingSpeedRow[] } {
+  const render = (served: RoutingSpeedRow[], siteLimit: number) => ({
+    csv: flowToSegmentSpeedCsv(served, includeSites ? siteLimit : undefined),
+    served,
+  });
+  const derived = rows.filter((r) => r.derived);
+  if (derived.length === 0) return render(rows, maxBytes);
+  const measured = rows.filter((r) => !r.derived);
+  const all = render([...measured, ...derived], Number.POSITIVE_INFINITY);
+  return Buffer.byteLength(all.csv) > maxBytes ? render(measured, maxBytes) : all;
+}
+
+/**
+ * The routing rows derived from travel times, in the columns of the measured
+ * ones. A row counts only with the refresh that wrote the speeds now stored,
+ * on the graph now active and until its reading expires, so a refresh that
+ * failed or a graph being rebuilt never leaves old rows beside new speeds.
+ */
+function travelTimeRowsSql(scope: Scope, includeSites: boolean): string {
+  return `SELECT true, rs.way_id, rs.dir, tt.current_kph, tt.free_flow_kph, tt.los,
+      tt.permission_licenses, tt.from_fraction, tt.to_fraction,
+      ${includeSites ? "ARRAY[tt.series_id]::text[], tt.updated_at, tt.contributing[1]," : ""}
+      CASE WHEN tt.from_fraction > 0 OR tt.to_fraction < 1 THEN
+        ST_AsGeoJSON(ST_LineSubstring(rs.geom,tt.from_fraction,tt.to_fraction))::jsonb->'coordinates'
+      END
+    FROM conditions.travel_time_speed tt
+    JOIN conditions.road_segment rs USING (segment_id)
+    JOIN conditions.road_graph_state g
+      ON g.singleton AND g.status='ready' AND g.generation=tt.graph_generation
+    WHERE tt.expires_at > now()
+      AND tt.updated_at = COALESCE((SELECT max(updated_at) FROM conditions.segment_speed), tt.updated_at)
+      AND ${speedScopeClause(scope, "tt")}`;
+}
+
 const DEADLINE_FIELDS = ["fresh_until", "expires_at", "valid_to", "next_transition_at"] as const;
 type Deadlines = Pick<RoadConditionRoutingEvidence, (typeof DEADLINE_FIELDS)[number]>;
 
@@ -272,6 +328,8 @@ type FeedStatusRow = {
   /** Binding outcomes of this feed's events; absent while it has no bindings. */
   binding?: BindingMetrics;
   speedCoverage?: SpeedCoverage;
+  /** What became of a travel-time feed's routes in routing; absent unless the operator opted in. */
+  travelTimeCoverage?: TravelTimeCoverage;
 } & FeedRunStatus;
 
 function legacyStatus(status: SourceOperationalStatus): FeedRunStatus {
@@ -301,6 +359,7 @@ export function registerFeedStatusRoute(
   sourceStatus?: SourceStatusReader,
   graphStatus?: FeedGraphStatusReader,
   coverage?: () => Promise<Map<string, SpeedCoverage>>,
+  travelTimes?: () => Promise<Map<string, TravelTimeCoverage>>,
 ): void {
   // The service validated it at boot, before any route was registered.
   const instanceId = resolveInstanceId();
@@ -336,6 +395,14 @@ export function registerFeedStatusRoute(
         app.log.error({ err }, "speed coverage unavailable for /feeds/status");
       }
     }
+    let times: Map<string, TravelTimeCoverage> | undefined;
+    if (travelTimes && scopeOf(req) === "operator" && travelTimeRoutingFromEnv()) {
+      try {
+        times = await travelTimes();
+      } catch (err) {
+        app.log.error({ err }, "travel-time coverage unavailable for /feeds/status");
+      }
+    }
     const metadata = (feed: CatalogFeed) => ({
       id: feed.id,
       name: feed.name,
@@ -358,6 +425,7 @@ export function registerFeedStatusRoute(
       const binding = metrics.get(feed.id);
       const persisted = durable.get(feed.id);
       const speedCoverage = speeds?.get(feed.id);
+      const travelTimeCoverage = times?.get(feed.id);
       feeds.push({
         ...configured(feed),
         parentSourceId: feed.parentSourceId,
@@ -366,6 +434,7 @@ export function registerFeedStatusRoute(
           : (statusStore.get(feed.id) ?? {})),
         ...(binding ? { binding } : {}),
         ...(speedCoverage ? { speedCoverage } : {}),
+        ...(travelTimeCoverage ? { travelTimeCoverage } : {}),
       });
     }
     for (const feed of catalog.discovered) {
@@ -409,6 +478,8 @@ export function registerFeedStatusRoute(
  * `/segments/speed.csv` omits the row. A share-alike source is restricted, so
  * captured own/upstream permission IDs must also pass the current reviewed policy.
  * Missing permission evidence fails closed. The operator scope serves every speed.
+ * With `TRAVEL_TIME_ROUTING` the CSV, and only it, also carries speeds derived
+ * from travel times, under the same scope rules.
  *
  * `/segments/profiles.json` serves the weekly profiles, each bucket recording
  * the sources it was built from (`segment_profile.contributing`). The public
@@ -511,14 +582,18 @@ export function registerPublishRoutes(
     return reply.send(segmentsToGeoJSON(rows));
   });
 
-  // Neither a counter nor an estimate proves a measured road interval.
+  // Neither a counter nor an estimate proves a measured road interval. Speeds
+  // derived from travel times follow the measured ones, and only where the
+  // operator opted in: a router spends its limits on the rows it reads first.
   app.get("/segments/speed.csv", async (req, reply) => {
     const { coverage } = req.query as { coverage?: string };
     if (coverage !== undefined && coverage !== "1")
       return reply.code(400).send({ error: "coverage must be 1" });
     const includeSites = coverage === "1";
-    const rows = await db.execute<(SegmentSpeedCsvRow & { permissionLicenses: string[] | null })[]>(
-      `SELECT rs.way_id AS "wayId", rs.dir, sp.current_kph AS "currentKph",
+    const scope = scopeOf(req);
+    const travelTimes = travelTimeRoutingFromEnv();
+    const rows = await db.execute<RoutingSpeedRow[]>(
+      `SELECT ${travelTimes ? "false AS derived," : ""} rs.way_id AS "wayId", rs.dir, sp.current_kph AS "currentKph",
               sp.free_flow_kph AS "freeFlowKph", sp.los,sp.permission_licenses AS "permissionLicenses",
               sp.from_fraction AS "fromFraction", sp.to_fraction AS "toFraction",
               ${
@@ -534,19 +609,22 @@ export function registerPublishRoutes(
        JOIN conditions.road_segment rs USING (segment_id)
        WHERE sp.current_kph IS NOT NULL AND NOT sp.is_estimated
          AND sp.from_fraction < sp.to_fraction
-         AND ${speedScopeClause(scopeOf(req))}`,
+         AND ${speedScopeClause(scope)}
+       ${travelTimes ? `UNION ALL ${travelTimeRowsSql(scope, includeSites)}` : ""}`,
     );
+    const { csv, served } = routingSpeedCsv(rows, includeSites);
+    if (served.length < rows.length)
+      app.log.warn("speed feed too large for a router: travel times left out");
     reply.header("Content-Type", "text/csv");
     reply.header("Cache-Control", "public, max-age=60");
     reply.header(
       "X-Data-License",
       capturedPermissionHeader(
-        rows.map((r) => r.permissionLicenses),
-        rows.length > 0,
+        served.map((r) => r.permissionLicenses),
+        served.length > 0,
       ),
     );
-    // Keep station attribution within the routing reader's 32 MiB limit.
-    return reply.send(flowToSegmentSpeedCsv(rows, includeSites ? 32 * 1024 * 1024 : undefined));
+    return reply.send(csv);
   });
 
   // Weekly speed-profile export for the OpenMapX predicted-traffic baker,
@@ -697,5 +775,6 @@ export function registerPublishRoutes(
     () => readSourceOperationalStatus(sql),
     () => readFeedGraphStatus(sql),
     () => readSpeedCoverage(sql),
+    () => readTravelTimeCoverage(sql),
   );
 }
