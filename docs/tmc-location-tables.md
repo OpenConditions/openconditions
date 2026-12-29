@@ -24,7 +24,9 @@ A linear location follows the table's point chain. Adjacent codes can be kilomet
 
 ## Dutch VILD point fallback
 
-The [bundled VILD tables](https://github.com/OpenConditions/openconditions/tree/main/packages/roads/src/tmc) cover Rijkswaterstaat / NDW editions 6.13.A and 6.14.A (CC0), because the NDW feed refers to both. A reference must name country `8`, table `6.13` or `6.14`, and version `A` exactly. Its code is looked up only in the edition it names, since a code can move, appear or disappear between editions. Only Method2 points without offsets or secondary locations qualify. Dutch RDS-TMC references and other VILD editions can't use this fallback.
+NDW reports use both [VILD 6.13.A and 6.14.A](https://github.com/OpenConditions/openconditions/tree/main/packages/roads/src/tmc) from Rijkswaterstaat / NDW (CC0). Check for country `8`, table `6.13` or `6.14`, and version `A`. Only Method2 points without offsets or secondary locations qualify.
+
+The reader looks up each code in the edition the report names. For example, the two editions place code `1507` about 1.3 km apart on the A10. Other editions and Dutch RDS-TMC references cannot use this fallback.
 
 Supplied geometry takes precedence. Table points carry `fuzziness: low_res` and `location.locationTable`, whose `version` is the edition used. GeoJSON preserves them. DATEX can carry the original Alert-C reference. [TraFF](traff.md#direction-and-wire-precision) can mark the point `LOW_RES` when the other export checks pass. These points cannot establish a routing restriction.
 

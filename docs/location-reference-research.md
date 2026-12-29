@@ -1,18 +1,13 @@
 # Polish kilometre references and Dutch VILD
 
-Research and implementation decision, 15 October 2026. This follows the TraFFxml
-comparison: retain useful source evidence, and expand table coverage only where
-identity, redistribution rights and precision are established.
+The original TraFFxml comparison dates from 15 October 2026. The Dutch review was updated on 29 December 2026. Both decisions depend on the identity, redistribution rights and precision of the source data.
 
 ## Decision
 
 - **Poland:** preserve GDDKiA's road reference, starting kilometre and reported
   affected length. Geographic recovery remains unproven; do not manufacture a
   line or an ending kilometre from these fields.
-- **Netherlands:** ship the official VILD **6.13.A** and **6.14.A** point
-  distributions, each used only for references that name it. Resolve only the measured, unambiguous Method2 point form with
-  no offsets or secondary location. Mark the result `low_res`, preserve table
-  provenance, and prefer every supplied geometry over this fallback.
+- For the **Netherlands**, use the official VILD 6.13.A or 6.14.A point distribution named in each reference. Prefer supplied geometry. Only Method2 points without offsets or secondary locations qualify for the fallback. Mark them `low_res` and preserve the table provenance.
 - Coarse locations cannot create routing spans or enter segment-condition publication. GeoJSON retains their canonical location metadata. For current XML support, see the [VILD point fallback](tmc-location-tables.md#dutch-vild-point-fallback).
 
 ## Poland: evidence and limits
@@ -64,21 +59,11 @@ independent geometry, endpoint error and wrong-road/carriageway rates. Until
 then the demonstrated geographic gain is zero. Preserved metadata makes that
 future work possible without guessing now.
 
-## Netherlands: exact namespace and editions
+## Netherlands: exact namespace and active edition
 
-[NDW's VILD documentation](https://docs.ndw.nu/en/producten/vild/) identifies
-6.13.A as active since 22 October 2025 and 6.14.A as active from 4 November 2026. The importer pins each reviewed archive rather than following “latest”.
+[NDW](https://docs.ndw.nu/en/producten/vild/) activated 6.13.A on 22 October 2025 and 6.14.A on 4 November 2026. The NDW `actueel_beeld.xml` published at `2026-12-29T18:58:00.000768054Z` still contained 287 references to `8 / 6.13 / A` alongside 123 to `8 / 6.14 / A`. The importer pins both archives.
 
-Activation does not retire the older table on the wire. The NDW `actueel_beeld.xml` published at `2026-12-29T18:58:00.000768054Z` contained 287 references to `8 / 6.13 / A` and 123 to `8 / 6.14 / A`, so both snapshots are bundled.
-
-The [Dutch location-reference profile](https://mogin.nl/publicaties/Verkeersinformatie/Locatiereferentie/vigerend/index.html)
-uses country `8`, table `6.13` or `6.14`, version `A`. These tokens are matched literally
-(after whitespace trimming); VILD is separate from Dutch RDS-TMC/LCL. TraFF's
-synthetic country `39` / table `613` conversion is not an official wire identity
-and is not adopted. No cross-edition road-name fallback is enabled. Canonical
-TMC metadata retains integer table `6` and the full version, such as `6.14.A`;
-the separate `location.locationTable` explicitly identifies `VILD` and the same
-edition.
+The [Dutch location-reference profile](https://mogin.nl/publicaties/Verkeersinformatie/Locatiereferentie/vigerend/index.html) puts the release and version in the table number and the subversion in a separate field. The reader matches country `8`, table `6.13` or `6.14` and version `A` literally after trimming whitespace. It keeps VILD separate from Dutch RDS-TMC/LCL, ignores TraFF's synthetic country `39` / table `613` convention and never uses road names to match across editions. Canonical TMC metadata retains integer table `6` and the full version, such as `6.14.A`. The separate `location.locationTable` identifies `VILD` and the same edition.
 
 The [dataset-specific government catalogue entry](https://data.overheid.nl/dataset/ada74229-474e-4469-adc8-1ad87ef38c36)
 identifies Rijkswaterstaat and CC0; the
@@ -93,13 +78,7 @@ The catalogue entry still describes 6.13.A. For 6.14.A the evidence is [NDW's op
 | 6.13.A  | <https://opendata.ndw.nu/VILD6.13.A.zip> | `d95f14076fb7eb91822944236ba2e68d96a2f59cb533d891580bce6d140a7f95` |  9,844 | 1,662 |   432 |
 | 6.14.A  | <https://opendata.ndw.nu/VILD6.14.A.zip> | `41e0bb9c71dc85f3e855df8976ade33a0d9619578990762240af242f78fb7f43` |  9,862 | 1,666 |   432 |
 
-The main DBF holds these rows and one version header. It contains no coordinates. The importer joins main `LOC_NR`
-to `WGS84/vild_point.dbf`, whose ordinal rows correspond to the point SHP. It
-checks the version header, WGS84/EPSG:4326 projection, archive hash, dimensions,
-record alignment, duplicate/missing joins and coordinate ranges. The vendored
-snapshots contain every point, sorted by code; no line/area interpretation
-or interpolation is enabled. Border-road points outside the Netherlands are
-retained, rather than clipped to an administrative bounding box.
+The main DBF holds these rows and one version header. It contains no coordinates. The importer joins the main `LOC_NR` to `WGS84/vild_point.dbf`, whose rows correspond by position to the point SHP. It checks the archive hash, version header, WGS84/EPSG:4326 projection, dimensions, record alignment, duplicate or missing joins and coordinate ranges. Each snapshot contains every point sorted by code, including border roads outside the Netherlands. The resolver does not interpolate or use lines or areas.
 
 Compared with 6.13.A, edition 6.14.A drops 70 point codes, adds 88 and changes the coordinates of 56. Code 1507 on the A10 moves by about 1.3 km. This is why a code is never looked up in an edition the reference does not name.
 
@@ -110,9 +89,7 @@ pnpm exec tsx scripts/gen-vild-table.ts --edition 6.14.A --archive /path/to/VILD
 cmp /tmp/vild-nl.json packages/roads/src/tmc/snapshots/vild-nl-6.14.A.json
 ```
 
-Use `--edition 6.13.A` with its own archive for the older table. Omit `--archive` to download the pinned URL. A different archive hash fails
-before extraction. Release updates require a deliberate identity, activation,
-licensing and accuracy review, followed by regeneration and tests.
+Use `--edition 6.13.A` with its own archive for the older table. Omit `--archive` to download the pinned URL. A different archive hash fails before extraction. Review identity, activation date, licensing and accuracy for each new release before regeneration and testing.
 
 ## Measured gain and precision
 
@@ -147,7 +124,9 @@ extent or carriageway. All 453 linear references in the live capture already
 had geometry, so enabling coarse line reconstruction had no demonstrated
 incremental value.
 
-In the 29 December 2026 publication, six of 427 records had no geometry: five named 6.13.A and one, `NLRWS_0005610953_1`, named 6.14.A. All six used Method2 points without offsets and resolved in their own edition. The 6.14.A record's code 21807 on the N15 lies at longitude 4.0407425, latitude 51.9274205. Its situation and one that names 6.13.A are retained in `packages/roads/src/__tests__/fixtures/vild/ndw-mixed-editions.xml`. The full capture's SHA-256 is `8a5144b521f13b774558554cac44de47a0f0ea1e9f65fafc2b9ac94252d5820b`.
+In the 29 December 2026 publication, six of 427 records had no geometry. All six used Method2 points without offsets. Five named 6.13.A and one, `NLRWS_0005610953_1`, named 6.14.A. Its code 21807 on the N15 lies at longitude 4.0407425, latitude 51.9274205. The fixture `packages/roads/src/__tests__/fixtures/vild/ndw-mixed-editions.xml` retains its situation and one that names 6.13.A. The uncompressed publication's SHA-256 is `8a5144b521f13b774558554cac44de47a0f0ea1e9f65fafc2b9ac94252d5820b`.
+
+The reader accepted all 427 records with both tables and 422 with 6.14.A alone. One lane restriction disappeared and a second situation retained a detour but lost both closures. The five 6.13.A records use two codes whose coordinates happen to agree across the editions. Other references in the same feed include codes that moved or disappeared, but those records supply geometry. Before retiring a table, check recent publications for records that still need it and compare the resulting situations and effects.
 
 Offset-bearing references, secondary locations, Method4 forms, unknown codes,
 missing editions and other namespaces remain unresolved. Even empty or
@@ -166,9 +145,7 @@ without a precision field retain their previous exact behavior.
 
 1. Acquire and independently validate Polish calibration before enabling
    kilometre-to-geometry recovery.
-2. Review each new VILD edition around its activation date and add it beside
-   the editions still on the wire; never reinterpret a record through another
-   edition automatically.
+2. Review new VILD editions around activation and keep the editions NDW reports still need.
 3. Consider additional VILD reference forms only after measuring unlocated
    records that need them and validating offset, direction and topology rules.
 4. Keep coarse observations visible in map/debugging output while requiring
