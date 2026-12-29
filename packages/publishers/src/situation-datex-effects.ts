@@ -60,6 +60,8 @@ export function effectCode(effect: Effect): string | undefined {
       if (!ROAD_CLOSURE_SCOPES.has(effect.scope)) return undefined;
       return `RoadOrCarriagewayOrLaneManagement:${CLOSURE_BY_SCOPE[effect.scope] ?? "roadClosed"}`;
     case "lane_restriction":
+      if (effect.vehicleImpact === "intermittent_stops")
+        return "RoadOrCarriagewayOrLaneManagement:intermittentShortTermClosures";
       if (effect.vehicleImpact === "all_lanes_closed") {
         return "RoadOrCarriagewayOrLaneManagement:roadClosed";
       }

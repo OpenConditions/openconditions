@@ -11,6 +11,7 @@ import {
   type RoadRestrictionFact,
   toRestrictionInstant,
 } from "@openconditions/model-roads";
+import { outsideFinlandPoint } from "./digitraffic-location.js";
 import { normalizeDtToken } from "./digitraffic-token.js";
 import { buildLocalSchedule, isoDayToICal, withTimezone } from "./schedule.js";
 import type { SourceDescriptor } from "./types.js";
@@ -205,8 +206,6 @@ function sourceLocationRefs(phase: unknown, announcement: unknown): RestrictionT
   if (typeof secondaryAddress?.["distance"] === "number") {
     refs["secondaryDistance"] = secondaryAddress["distance"];
   }
-  const openlr = str(obj(obj(phase)?.["locationOpenLr"])?.["binary"]);
-  if (openlr !== null) refs["openlr"] = openlr;
   return refs;
 }
 
@@ -318,6 +317,9 @@ export function digitrafficRestrictionDetails(
         : null;
     const direction = directionOf(phase, announcement);
     const refs = sourceLocationRefs(phase, announcement);
+    const openlr = str(obj(phase["locationOpenLr"])?.["binary"]);
+    const misplaced = outsideFinlandPoint(openlr);
+    if (openlr !== null && !misplaced) refs["openlr"] = openlr;
     const workingHours = workingHoursOf(phase, phaseWindow);
     const comments = commentsOf(phase, announcement, language);
     const locationDescription =
@@ -440,6 +442,7 @@ export function digitrafficRestrictionDetails(
         sourceTokens: {
           sourcePath,
           type: rawType,
+          ...(misplaced ? { rejectedOpenLr: openlr } : {}),
           ...(detailName !== null ? { name: detailName } : {}),
           quantity: quantity as number,
           ...(unit !== null ? { unit } : {}),

@@ -317,9 +317,7 @@ function lifecycleOf(
   }
 }
 
-function vehicleImpactToRoadState(
-  vehicleImpact: string | undefined,
-): RoadEvent["roadState"] | undefined {
+function vehicleImpactToRoadState(vehicleImpact: string | undefined) {
   switch (vehicleImpact) {
     case "all-lanes-closed":
       return "closed";
@@ -898,10 +896,7 @@ export function parseWzdx(geojson: string | Buffer | object, src: SourceDescript
           ? (totalNumLanes as number)
           : undefined;
 
-      let derivedRoadState = roadState;
-      if (derivedRoadState === "open") {
-        derivedRoadState = undefined;
-      }
+      const derivedRoadState = roadState === "open" ? undefined : roadState;
 
       const severity = deriveSeverity({
         roadState: derivedRoadState,

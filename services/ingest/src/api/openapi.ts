@@ -77,7 +77,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     path: "/traff.xml",
     operationId: "listSituationsTraff",
     summary:
-      "A complete public TraFF 0.8 feed from one database snapshot, not paged. No cursor or limit parameters. At most 20,000 candidate situations and 32 MiB of UTF-8 XML; narrow bbox, source or time filters on 413. Vehicle-specific, incomplete and explicitly directional situations without representable travel order are withheld. Missing direction uses TraFF's bidirectional default; times have whole-second UTC precision.",
+      "A complete public TraFF 0.8 feed from one database snapshot, not paged. No cursor or limit parameters. At most 20,000 candidate situations and 32 MiB of UTF-8 XML; narrow bbox, source or time filters on 413. The feed withholds vehicle-specific effects, unresolved directions and incomplete restrictions. Readers that honour event length can opt into partial speed limits. Missing direction uses TraFF's bidirectional default. Times have whole-second UTC precision.",
     query: TraffQuery,
     tooLarge:
       "More than 20,000 candidate situations or 32 MiB of XML; narrow bbox, source or time filters",

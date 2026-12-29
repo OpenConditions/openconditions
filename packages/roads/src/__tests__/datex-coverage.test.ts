@@ -791,7 +791,7 @@ const ROAD_STATE: Readonly<Record<string, string | null>> = {
   carriagewayClosures: "closed",
   closedPermanentlyForTheWinter: "closed",
   overnightClosures: "closed",
-  intermittentShortTermClosures: "closed",
+  intermittentShortTermClosures: "intermittent_stops",
   turnAroundInOperation: "closed",
   laneClosures: "some_lanes_closed",
   doNotUseSpecifiedLanesOrCarriageways: "some_lanes_closed",

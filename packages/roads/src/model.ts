@@ -282,6 +282,18 @@ export interface Restriction {
  * carry. The situation assembler prefers these over the legacy fields.
  */
 export interface SituationHints {
+  /** A verified phase may have a shorter limit without an offset. Otherwise
+   * keep a consistent but unplaced limit as partial evidence, or leave
+   * conflicting or untyped restrictions unresolved. */
+  phaseSpeed?:
+    | "unresolved"
+    | "partial"
+    | {
+        partialLengthM?: number;
+        laneImpacts: Extract<Effect, { kind: "lane_restriction" }>["vehicleImpact"][];
+        /** The period in which traffic can be stopped briefly, independently of the speed. */
+        intermittentStops?: Validity;
+      };
   /** Publisher identifiers retained independently of the chosen record identity. */
   externalIds?: Array<{ scheme: string; id: string; authority?: string }>;
   /** The classification from the source's own codes, via the roads crosswalk. */
@@ -414,7 +426,12 @@ export interface RoadEvent {
    */
   directionRef?: DirectionRef;
   roads: RoadRef[];
-  roadState?: "open" | "some_lanes_closed" | "single_lane_alternating" | "closed";
+  roadState?:
+    | "open"
+    | "some_lanes_closed"
+    | "single_lane_alternating"
+    | "intermittent_stops"
+    | "closed";
   lanesAffected?: {
     total?: number;
     closed?: number;

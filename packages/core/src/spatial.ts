@@ -35,3 +35,40 @@ export function vertexMean(
   for (const part of geometries ?? []) walk(part.coordinates);
   return count === 0 ? undefined : [sumLon / count, sumLat / count];
 }
+
+/**
+ * Return a single open path in source order. Multipart lines must already
+ * meet end-to-start. Never join a gap, reverse a part or choose a route
+ * through a repeated vertex. Elevation does not affect the 2D endpoints.
+ */
+export function orderedLine(geometry: unknown): [number, number][] | undefined {
+  const shape = geometry as { type?: string; coordinates?: unknown } | null;
+  const parts =
+    shape?.type === "LineString"
+      ? [shape.coordinates]
+      : shape?.type === "MultiLineString"
+        ? shape.coordinates
+        : undefined;
+  if (!Array.isArray(parts) || !parts.length) return undefined;
+  const path: [number, number][] = [];
+  const seen = new Set<string>();
+  for (const part of parts) {
+    if (!Array.isArray(part) || part.length < 2) return undefined;
+    const before = path.length;
+    for (const [i, point] of part.entries()) {
+      if (!Array.isArray(point)) return undefined;
+      const [x, y] = point;
+      if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 180 || Math.abs(y) > 90)
+        return undefined;
+      const last = path.at(-1);
+      if (last && last[0] === x && last[1] === y) continue;
+      if (i === 0 && last) return undefined;
+      const key = `${x},${y}`;
+      if (seen.has(key)) return undefined;
+      seen.add(key);
+      path.push([x, y]);
+    }
+    if (path.length <= Math.max(1, before)) return undefined;
+  }
+  return path;
+}

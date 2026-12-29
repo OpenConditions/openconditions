@@ -172,7 +172,9 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
       // The snapshot reader applies the same lossy simplification as pages.
       const records =
         q.dedupe === "1" && q.simplify === undefined ? dedupeSituations(shown) : shown;
-      const xml = situationsToTraff(deps.registry, records, at);
+      const xml = situationsToTraff(deps.registry, records, at, undefined, {
+        includePartialSpeedLimits: q.includePartialSpeedLimits === "1",
+      });
       if (Buffer.byteLength(xml, "utf8") > MAX_COMPLETE_FEED_BYTES)
         throw new CompleteFeedTooLargeError("TraFF");
       cacheFor(reply, records, at);

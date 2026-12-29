@@ -422,6 +422,35 @@ describe("DATEX II round-trip through the ingest parser", () => {
     { domain: "roads", region: "de", file: "feeds/roads/de.jsonc", maintainers: [] },
   ) as RoadFeed;
 
+  it("re-ingests a stop interval beside a speed without turning it into a full closure", () => {
+    const validity = {
+      status: "active",
+      start: "2026-09-06T09:00:00Z",
+      end: "2026-09-06T11:00:00Z",
+    };
+    const work = situation({
+      effects: [
+        effect("speed", "speed_limit", { limit: { value: 50, unit: "km/h" } }),
+        effect("stops", "lane_restriction", { vehicleImpact: "intermittent_stops", validity }),
+      ],
+    });
+    const xml = situationsToDatex([work], AT);
+    const effects = parseEvents(feed, [Buffer.from(xml)]).situations.flatMap(
+      (s) => s["effects"] as Rec[],
+    );
+    expect(effects).toContainEqual(
+      expect.objectContaining({ kind: "speed_limit", limit: { value: 50, unit: "km/h" } }),
+    );
+    expect(effects).not.toContainEqual(expect.objectContaining({ kind: "closure" }));
+    expect(effects).toContainEqual(
+      expect.objectContaining({
+        kind: "lane_restriction",
+        vehicleImpact: "intermittent_stops",
+        validity: expect.objectContaining(validity),
+      }),
+    );
+  });
+
   it("re-ingests a full closure as a full closure, with its validity and place", () => {
     const xml = situationsToDatex([closure()], AT);
     expect(parser.parse(xml).messageContainer.payload["sit:situation"]).toBeDefined();

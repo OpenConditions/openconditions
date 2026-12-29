@@ -40,6 +40,27 @@ function exclusions(rows: SegmentConditionRow[]) {
 }
 
 describe("segmentConditionsToExclusions", () => {
+  it("does not exclude a road for intermittent stops", () => {
+    const stops: Effect = {
+      id: "a1/stops",
+      v: 1,
+      kind: "lane_restriction",
+      vehicleImpact: "intermittent_stops",
+      applicability: { kind: "all" },
+      compliance: "mandatory",
+      normalization: "complete",
+    };
+    const row = segmentRow({ effect: stops, effect_id: stops.id, segments: fullWay });
+    expect(
+      segmentConditionsToJson([row], at, { resolverVersion: "2.0.0" }).conditions,
+    ).toHaveLength(1);
+    expect(exclusions([row])).toEqual({
+      exclude_locations: [],
+      exclude_polygons: [],
+      speed_caps: [],
+    });
+  });
+
   it("requires both full directions on the same way, even with both labels in the evidence", () => {
     const other = fullWay.map((s) => ({ ...s, wayId: 11, segmentId: `11:${s.dir}` }));
     const mixed = segmentRow({ segments: [fullWay[0]!, other[1]!] });
@@ -214,6 +235,15 @@ describe("segmentConditionsToExclusions", () => {
     const out = exclusions([
       segmentRow({ effect_id: "a1/speed_limit", effect: limit }),
       segmentRow({ effect_id: "a1/advisory", effect: advisory }),
+      segmentRow({
+        effect_id: "a1/partial",
+        effect: {
+          ...limit,
+          id: "a1/partial",
+          normalization: "partial",
+          partialLength: { value: 100, unit: "m" },
+        } as Effect,
+      }),
     ]);
     expect(out.speed_caps).toEqual([
       { way_id: 10, dir: "f", start_fraction: 0.3, end_fraction: 1, limit_kph: 60 },

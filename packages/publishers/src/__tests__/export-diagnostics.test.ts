@@ -135,6 +135,29 @@ describe.each(["traff", "datex"] as const)("%s exporter decisions", (format) => 
       ]),
     );
   });
+  it("points to a shorter speed restriction when the export cannot preserve its extent", () => {
+    const s = situation({
+      effects: [
+        effect({
+          id: "short",
+          kind: "speed_limit",
+          limit: { value: 50, unit: "km/h" },
+          partialLength: { value: 100, unit: "m" },
+          normalization: "partial",
+        }),
+      ],
+    });
+    const { diagnostics } = project(s, format);
+    expect(diagnostics).toMatchObject([
+      {
+        code: "restriction_evidence",
+        disposition: "withheld",
+        effectId: "short",
+        path: "/effects/0/partialLength",
+      },
+    ]);
+  });
+
   it("explains ended effects while the nature is still emitted", () => {
     const { diagnostics, output } = project(
       situation({
@@ -353,3 +376,101 @@ it.each(["traff", "datex"] as const)(
     ).toBe(false);
   },
 );
+
+describe("TraFF locations", () => {
+  const [a, b, c] = location.geometry.coordinates;
+  const table = { ...location, geometryOrigin: "tmc_table", fuzziness: "low_res" };
+  const multiline = (coordinates: unknown) => ({ type: "MultiLineString", coordinates });
+
+  it.each(
+    [
+      [[a, b, c]],
+      [
+        [a, b],
+        [b, c],
+      ],
+    ].map((coordinates) => ({ coordinates })),
+  )("keeps the extent of an ordered MultiLineString", ({ coordinates }) => {
+    const { output, diagnostics } = project(
+      situation({ location: { ...location, geometry: multiline(coordinates) } }),
+      "traff",
+    );
+    expect(output).toContain("<from>+51 +6</from>");
+    expect(output).toContain("<to>+51 +6.2</to>");
+    expect(diagnostics.map((d) => d.code)).toContain("geometry_to_endpoints");
+  });
+
+  it.each(
+    [
+      [
+        [a, b],
+        [c, a],
+      ],
+      [
+        [a, b],
+        [c, b],
+      ],
+      [
+        [a, b],
+        [b, a],
+      ],
+      [[a, a]],
+      [
+        [a, b],
+        [b, c],
+        [c, b],
+      ],
+    ].map((coordinates) => ({ coordinates })),
+  )("never bridges gaps, reversals or loops", ({ coordinates }) => {
+    const { output, diagnostics } = project(
+      situation({ location: { ...location, geometry: multiline(coordinates) } }),
+      "traff",
+    );
+    expect(output).not.toContain("<message ");
+    expect(diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "unrepresentable_geometry",
+        path: "/location/geometry",
+        disposition: "withheld",
+      }),
+    );
+  });
+
+  it("preserves table precision on a line and on an independent point, without leaking it to other messages", () => {
+    const point = { ...table, geometry: { type: "Point", coordinates: a } };
+    const { output } = project(
+      situation({
+        effects: [effect({ location: table }), effect({ id: "point", location: point })],
+      }),
+      "traff",
+    );
+    expect(String(output).match(/<message /g)).toHaveLength(3);
+    expect(String(output).match(/fuzziness="LOW_RES"/g)).toHaveLength(2);
+    expect(output).toContain("<at>+51 +6</at>");
+    const root = situation({ location: table });
+    expect(project(root, "traff").output).toContain('fuzziness="LOW_RES"');
+    expect(project(root, "datex").output).toEqual([]);
+  });
+
+  it("keeps table uncertainty separate from other coarse locations and restriction gates", () => {
+    for (const override of [
+      { location: { ...table, geometryOrigin: "crowd_device" } },
+      { location: { ...table, fuzziness: "extent_unknown" } },
+      { location: { ...table, direction: { value: "positive" } } },
+      {
+        location: {
+          ...table,
+          geometry: multiline([
+            [a, b],
+            [c, a],
+          ]),
+        },
+      },
+      { effects: [effect({ applicability: { kind: "unknown" } })] },
+      { effects: [effect({ location: { fuzziness: "low_res" } })] },
+    ])
+      expect(project(situation({ location: table, ...override }), "traff").output).not.toContain(
+        "<message ",
+      );
+  });
+});

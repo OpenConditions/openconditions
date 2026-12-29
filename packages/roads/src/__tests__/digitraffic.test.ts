@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseDigitraffic } from "../digitraffic.js";
+import { situationDrafts } from "../situation/assemble.js";
 import type { SourceDescriptor } from "../types.js";
 
 const readFixture = (name = "messages.json") =>
@@ -628,5 +629,405 @@ describe("parseDigitraffic — WEIGHT_RESTRICTION / EXEMPTED_TRANSPORT families"
     };
     fc.features[0]!.geometry = null;
     expect(parseDigitraffic(JSON.stringify(fc), DIGITRAFFIC_SOURCE)).toEqual([]);
+  });
+});
+
+describe("Digitraffic phase speed limits", () => {
+  const limit = { type: "speed limit", restriction: { quantity: 50, unit: "km/h" } };
+  const length = { type: "speed limit length", restriction: { quantity: 600, unit: "m" } };
+  const timeAndDuration = { startTime: "2026-09-06T08:00:00Z", endTime: "2026-09-07T08:00:00Z" };
+  const locationDetails = {
+    roadAddressLocation: {
+      direction: "both",
+      primaryPoint: { roadAddress: { road: 9, roadSection: 2, distance: 0 } },
+      secondaryPoint: { roadAddress: { road: 9, roadSection: 2, distance: 500 } },
+    },
+  };
+  const phase = {
+    timeAndDuration,
+    locationDetails,
+    restrictionsLiftable: false,
+    restrictions: [limit, length, { type: "slow moving maintenance vehicle" }],
+  };
+  const a = [24, 60],
+    b = [24.003, 60],
+    c = [24.006, 60],
+    d = [24.009, 60];
+  const foreignPoint = { binary: "IzgkOAGMRw==" };
+  function parse(
+    phases: unknown[],
+    {
+      direction = "both",
+      summarySpeed = 50,
+      features = [],
+      locationOpenLr,
+      coordinates = [[a, d]],
+      roadAddress = locationDetails.roadAddressLocation,
+    }: {
+      direction?: string;
+      summarySpeed?: number;
+      features?: unknown[];
+      locationOpenLr?: unknown;
+      coordinates?: number[][][];
+      roadAddress?: typeof locationDetails.roadAddressLocation;
+    } = {},
+  ) {
+    const events = parseDigitraffic(
+      {
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            geometry: { type: "MultiLineString", coordinates },
+            properties: {
+              situationId: "speed",
+              situationType: "road work",
+              version: 1,
+              versionTime: "2026-09-06T09:00:00Z",
+              announcements: [
+                {
+                  title: "Roadworks",
+                  timeAndDuration,
+                  locationDetails: {
+                    roadAddressLocation: { ...roadAddress, direction },
+                  },
+                  locationOpenLr,
+                  features: [
+                    { name: "Nopeusrajoitus", quantity: summarySpeed, unit: "km/h" },
+                    ...features,
+                  ],
+                  roadWorkPhases: phases,
+                },
+              ],
+            },
+          },
+        ],
+      },
+      DIGITRAFFIC_SOURCE,
+    );
+    expect(events).toHaveLength(1);
+    const [draft] = situationDrafts(events, { source: DIGITRAFFIC_SOURCE });
+    return {
+      raw: events[0]!.restrictions,
+      location: draft!["location"],
+      effects: draft!["effects"] as { kind: string }[],
+    };
+  }
+  it("consumes a whole-phase limit once and keeps the original evidence", () => {
+    for (const p of [
+      phase,
+      { ...phase, restrictions: [{ ...limit, type: "SPEED_LIMIT" }] },
+      { ...phase, restrictionsLiftable: true },
+      { ...phase, restrictionsLiftable: undefined },
+      { ...phase, locationOpenLr: foreignPoint },
+    ]) {
+      const { raw, effects } = parse([p]);
+      expect(raw).toHaveLength(p.restrictions.length);
+      expect(effects).toMatchObject([
+        { kind: "speed_limit", limit: { value: 50, unit: "km/h" }, applicability: { kind: "all" } },
+      ]);
+    }
+  });
+  it("reorders a unique chain without changing the source vertices or missing part of its length", () => {
+    const parts = [
+      [b, c],
+      [c, d],
+      [a, b],
+    ];
+    const short = { ...length, restriction: { quantity: 300, unit: "m" } };
+    const work = { ...phase, restrictions: [limit, short], locationOpenLr: foreignPoint };
+    const { effects, location } = parse([work], { coordinates: parts });
+    expect(location).toMatchObject({
+      geometry: {
+        type: "MultiLineString",
+        coordinates: [
+          [a, b],
+          [b, c],
+          [c, d],
+        ],
+      },
+    });
+    expect(location).not.toHaveProperty("openlr");
+    expect(effects).toMatchObject([
+      { kind: "speed_limit", normalization: "partial", partialLength: { value: 300, unit: "m" } },
+    ]);
+    expect(parts[0]).toEqual([b, c]);
+  });
+
+  it("refuses gaps, forks, merges, reversals, cycles and repeated interior vertices", () => {
+    for (const parts of [
+      [
+        [b, c],
+        [a, [24.003001, 60]],
+      ],
+      [
+        [a, b],
+        [b, c],
+        [b, d],
+      ],
+      [
+        [a, b],
+        [c, b],
+        [b, d],
+      ],
+      [
+        [a, b],
+        [c, b],
+      ],
+      [
+        [a, b],
+        [b, a],
+      ],
+      [
+        [a, b],
+        [c, d],
+        [d, c],
+      ],
+      [
+        [c, b, d],
+        [a, b, c],
+      ],
+      [
+        [a, b],
+        [b, b],
+        [b, c],
+      ],
+    ]) {
+      const { effects, location } = parse([phase], { coordinates: parts });
+      expect(effects).not.toContainEqual(expect.objectContaining({ kind: "speed_limit" }));
+      expect(location).toMatchObject({ geometry: { coordinates: parts } });
+    }
+  });
+
+  it("preserves a shorter limit without giving it a position or a routing cap", () => {
+    const short = { ...length, restriction: { quantity: 100, unit: "m" } };
+    expect(parse([{ ...phase, restrictions: [limit, short] }]).effects).toMatchObject([
+      {
+        kind: "speed_limit",
+        normalization: "partial",
+        limit: { value: 50, unit: "km/h" },
+        partialLength: { value: 100, unit: "m" },
+      },
+    ]);
+  });
+
+  const stops = { type: "intermittent short term stops" };
+  const stopWindow = { startTime: "2026-09-06T14:00:00+03:00", endTime: "2026-09-06T12:00:00Z" };
+  const effective = {
+    type: "intermittent stops and closure effective",
+    restriction: { timeAndDuration: stopWindow },
+  };
+  const stopSummary = { name: "Liikenne pysäytetään ajoittain" };
+
+  it("does not turn a separate intermittent closure into a permanent closure or an unqualified speed", () => {
+    const restrictions = [limit, { type: "intermittent short term closure" }, effective];
+    const { effects } = parse([{ ...phase, restrictions }]);
+    expect(effects).toContainEqual(expect.objectContaining({ kind: "unsupported" }));
+    expect(effects.map((e) => e.kind)).not.toContain("closure");
+    expect(effects.map((e) => e.kind)).not.toContain("speed_limit");
+    const closed = parse([{ ...phase, restrictions: [{ type: "road closed" }] }]);
+    expect(closed.effects).toContainEqual(expect.objectContaining({ kind: "closure" }));
+  });
+
+  it("gives intermittent stops their own window without shortening the speed limit", () => {
+    const restrictions = [effective, limit, { type: "road surface paved" }, stops];
+    const { effects, raw } = parse([{ ...phase, restrictions }], { features: [stopSummary] });
+    expect(raw).toContainEqual({
+      type: effective.type,
+      validFrom: stopWindow.startTime,
+      validTo: stopWindow.endTime,
+    });
+    expect(effects).toHaveLength(2);
+    expect(effects).toContainEqual(
+      expect.objectContaining({
+        kind: "lane_restriction",
+        vehicleImpact: "intermittent_stops",
+        validity: {
+          status: "active",
+          start: "2026-09-06T11:00:00.000Z",
+          end: "2026-09-06T12:00:00.000Z",
+        },
+      }),
+    );
+    const speed = effects.find((e) => e.kind === "speed_limit");
+    expect(speed).toMatchObject({ normalization: "complete", limit: { value: 50, unit: "km/h" } });
+    expect(speed).not.toHaveProperty("validity");
+  });
+
+  it("rejects unpaired stops, ambiguous qualifiers and windows outside the phase", () => {
+    for (const extra of [
+      [stops],
+      [effective],
+      [stops, stops, effective],
+      [stops, effective, effective],
+      [stops, effective, { type: "intermittent short term closure" }],
+      [stops, effective, { type: "road surface paved", restriction: { quantity: 5 } }],
+      [stops, { ...effective, restriction: { ...effective.restriction, vehicleType: "car" } }],
+      [stops, { ...effective, restriction: { ...effective.restriction, unit: "m" } }],
+      [{ ...stops, restriction: { timeAndDuration: stopWindow } }, effective],
+      ...[
+        undefined,
+        {},
+        { startTime: stopWindow.startTime },
+        { ...stopWindow, startTime: "2026-09-06T07:59:59Z" },
+        { ...stopWindow, endTime: "2026-09-07T08:00:01Z" },
+        { ...stopWindow, endTime: "2026-09-06T11:00:00Z" },
+        { ...stopWindow, endTime: "2026-09-06T09:00:00Z" },
+        { ...stopWindow, endTime: "2026-09-06T12:00:00" },
+        { ...stopWindow, weekdays: ["Monday"] },
+      ].map((timeAndDuration) => [stops, { ...effective, restriction: { timeAndDuration } }]),
+    ]) {
+      const { effects } = parse([{ ...phase, restrictions: [limit, ...extra] }]);
+      expect(effects, JSON.stringify(extra)).not.toContainEqual(
+        expect.objectContaining({ kind: "speed_limit" }),
+      );
+    }
+    expect(parse([phase], { features: [stopSummary] }).effects).toContainEqual(
+      expect.objectContaining({ kind: "unsupported" }),
+    );
+  });
+
+  it("distinguishes narrowing, temporary signals and alternate traffic from a lane closure", () => {
+    const restrictions = [
+      limit,
+      { type: "narrow lanes" },
+      { type: "traffic lights" },
+      { type: "single alternate line traffic" },
+    ];
+    const features = [
+      "Ajokaistoja on kavennettu",
+      "Paikalla tilapäinen liikennevalo-ohjaus",
+      "Liikenne ohjataan vuorotellen tapahtumapaikan ohi",
+    ].map((name) => ({ name }));
+    const { effects } = parse([{ ...phase, restrictions }], { features });
+    expect(effects).toHaveLength(4);
+    expect(effects).toContainEqual(
+      expect.objectContaining({ kind: "speed_limit", normalization: "complete" }),
+    );
+    for (const vehicleImpact of ["narrowed", "temporary_traffic_signal", "alternating_one_way"]) {
+      expect(effects).toContainEqual(
+        expect.objectContaining({ kind: "lane_restriction", vehicleImpact }),
+      );
+    }
+    const closed = parse([{ ...phase, restrictions: [limit, { type: "single lane closed" }] }], {
+      features: [{ name: "Ajokaista suljettu liikenteeltä" }],
+    });
+    expect(closed.effects).toHaveLength(2);
+    expect(closed.effects).toContainEqual(
+      expect.objectContaining({ vehicleImpact: "some_lanes_closed" }),
+    );
+  });
+
+  it("requires two distinct addresses on one road before discarding a misplaced point", () => {
+    for (const secondary of [
+      { road: 9, roadSection: 2, distance: 0 },
+      { road: 8, roadSection: 2, distance: 500 },
+      { road: 9, roadSection: 2, distance: -1 },
+    ]) {
+      const roadAddressLocation = {
+        ...locationDetails.roadAddressLocation,
+        secondaryPoint: { roadAddress: secondary },
+      };
+      const work = {
+        ...phase,
+        locationDetails: { roadAddressLocation },
+        locationOpenLr: foreignPoint,
+      };
+      const { effects } = parse([work], { roadAddress: roadAddressLocation });
+      expect(effects).not.toContainEqual(expect.objectContaining({ kind: "speed_limit" }));
+    }
+  });
+
+  it("requires compatible OpenLR references and matching summary qualifications", () => {
+    const ref = { binary: "Iw9oSyylnA==" };
+    const withRef = { ...phase, locationOpenLr: ref };
+    expect(parse([withRef], { locationOpenLr: ref }).effects).toMatchObject([
+      { kind: "speed_limit" },
+    ]);
+    for (const { effects } of [
+      parse([withRef], { locationOpenLr: { binary: "other" } }),
+      parse([withRef]),
+      parse([{ ...phase, locationOpenLr: { binary: "CxBO3ir5lQEW1akI/TcBZgYP" } }]),
+      parse([{ ...phase, locationOpenLr: { binary: "malformed" } }]),
+      parse([{ ...phase, locationOpenLr: { ...foreignPoint, secondaryBinary: ref.binary } }]),
+      parse([phase], { features: [{ name: "Ajokaistoja on kavennettu" }] }),
+      parse([phase], { features: [{ name: "Tie on suljettu liikenteeltä" }] }),
+      parse([{ ...phase, restrictions: [limit, { type: "traffic lights" }] }], {
+        features: [{ name: "Paikalla tilapäinen liikennevalo-ohjaus", lane: 2 }],
+      }),
+    ])
+      expect(effects).toContainEqual(expect.objectContaining({ kind: "unsupported" }));
+  });
+
+  it("never promotes the lowest limit to a work-zone cap alongside a vehicle restriction", () => {
+    const width = { type: "vehicle width limit", restriction: { quantity: 3, unit: "m" } };
+    const short = { ...length, restriction: { quantity: 100, unit: "m" } };
+    const mixed = { ...phase, id: "narrow", restrictions: [limit, short, width] };
+    for (const phases of [[mixed], [mixed, { ...phase, id: "next" }]]) {
+      const { raw, effects } = parse(phases);
+      expect(raw).toContainEqual({ type: "speed limit length", value: 100, unit: "m" });
+      expect(effects).toContainEqual(
+        expect.objectContaining({ kind: "speed_limit", normalization: "partial" }),
+      );
+    }
+    const next = {
+      ...phase,
+      id: "next",
+      restrictions: [{ type: "speed limit", restriction: { quantity: 30, unit: "km/h" } }],
+    };
+    expect(parse([mixed, next]).effects).not.toContainEqual(
+      expect.objectContaining({ kind: "speed_limit" }),
+    );
+  });
+
+  it("keeps unresolved speed evidence from becoming an unconditional limit", () => {
+    for (const phases of [
+      [phase, phase],
+      [{ ...phase, restrictionsLiftable: "false" }],
+      [{ ...phase, locationDetails: undefined }],
+      [{ ...phase, timeAndDuration: undefined }],
+      [{ ...phase, timeAndDuration: { ...timeAndDuration, startTime: "2026-09-06T09:30:00Z" } }],
+      [{ ...phase, locationDetails: { roadAddressLocation: { direction: "pos" } } }],
+      [{ ...phase, location: { description: "different section" } }],
+      [{ ...phase, locationOpenLr: { binary: "" } }],
+      [
+        {
+          ...phase,
+          locationOpenLr: foreignPoint,
+          locationDetails: {
+            roadAddressLocation: {
+              ...locationDetails.roadAddressLocation,
+              secondaryPoint: { roadAddress: { road: 9, roadSection: 2, distance: 100 } },
+            },
+          },
+        },
+      ],
+      ...[
+        [limit, limit],
+        [{ ...limit, restriction: { ...limit.restriction, vehicleType: "lorry" } }],
+        [{ ...limit, timeAndDuration }],
+        [limit, { ...length, restriction: { quantity: 0, unit: "m" } }],
+        [limit, { type: "narrow lanes", restriction: { quantity: 2, unit: "m" } }],
+        [limit, { ...length, restriction: { quantity: 600, unit: "ft" } }],
+        [{ ...limit, restriction: { ...limit.restriction, unit: "mph" } }],
+        [{ ...limit, restriction: { ...limit.restriction, quantity: 0 } }],
+        [{ ...limit, restriction: { ...limit.restriction, timeAndDuration } }],
+        [limit, { type: "intermittent short term closure" }],
+        [limit, { type: "unknown restriction" }],
+        [limit, { type: "traffic lights", restriction: false }],
+      ].map((restrictions) => [{ ...phase, restrictions }]),
+    ]) {
+      const { effects } = parse(phases);
+      expect(effects).not.toContainEqual(expect.objectContaining({ kind: "speed_limit" }));
+      expect(effects, JSON.stringify(phases)).toContainEqual(
+        expect.objectContaining({ kind: "unsupported" }),
+      );
+    }
+    expect(parse([phase], { summarySpeed: 40 }).effects).toContainEqual(
+      expect.objectContaining({ kind: "unsupported" }),
+    );
+    expect(parse([phase], { direction: "unknown" }).effects).toContainEqual(
+      expect.objectContaining({ kind: "unsupported" }),
+    );
   });
 });

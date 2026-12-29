@@ -149,10 +149,7 @@ points, Rijkswaterstaat / NDW, CC0). It accepts only wire country `8`, table
 offsets. VILD is not Dutch RDS-TMC/LCL; synthetic TraFF country/table numbers
 and the German cross-edition road-match policy do not apply.
 
-Supplied geometry always wins. Table fallback points carry `fuzziness: low_res`
-and `location.locationTable` provenance. They remain available in GeoJSON, but
-cannot create routing restrictions or appear in DATEX/TraFF XML exports that
-cannot preserve their uncertainty. Grouped records retain member precision.
+Supplied geometry always wins. Table fallback points carry `fuzziness: low_res` and `location.locationTable` provenance. GeoJSON preserves them. DATEX can write the original Alert-C point and TraFF can mark the point `LOW_RES` when direction, timing and restriction checks pass. These points cannot create routing restrictions. Grouped records retain member precision.
 
 6.13.A became active on 22 October 2025. 6.14.A was published but does not become
 active until 4 November 2026. The importer pins the archive hash and validates
