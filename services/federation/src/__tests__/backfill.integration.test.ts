@@ -69,7 +69,8 @@ const ids = (page: OutboxPage) =>
   page.orderedItems.map((e) => (e.operation === "liveness" ? e.sourceId : e.recordId));
 
 beforeAll(async () => {
-  sql = await dedicatedDatabase(resources, "backfill.integration.test", { max: 3 });
+  // Keep reads and the flush of their per-backend statistics on one connection.
+  sql = await dedicatedDatabase(resources, "backfill.integration.test", { max: 1 });
   await subscribeAll(sql, "sub-backfill");
   // Reserve sequence numbers 9 and 10 for the digit-boundary case regardless of test order.
   await sql`ALTER TABLE conditions.federation_outbox ALTER COLUMN seq RESTART WITH 11`;
@@ -175,11 +176,12 @@ describe("readBackfill — the tier-bounded time floor", () => {
     const base = await frontier();
     await seed("bf-before-floor", 45 * DAY);
 
-    // A cursor at (or before) the pre-floor entry ⇒ the range reaches the archive.
+    // The range reaches the archive even if the subscriber excludes situations.
     const page = await readBackfill(sql, {
       after: base,
       tier: 1,
       now: NOW,
+      filter: { classes: ["feature"] },
       archive: ARCHIVE,
       limit: 500,
     });
@@ -187,7 +189,7 @@ describe("readBackfill — the tier-bounded time floor", () => {
     expect(page.beyondWindow).toBe(true);
     expect(page.archive).toEqual(ARCHIVE);
 
-    // Advancing the cursor PAST the pre-floor entry drops the redirect.
+    // A cursor exactly at the pre-floor entry drops the redirect.
     const advanced = await readBackfill(sql, {
       after: encodeOutboxCursor(await frontier()),
       tier: 1,
@@ -221,6 +223,48 @@ describe("readBackfill — the tier-bounded time floor", () => {
     });
     expect(next.beyondWindow).toBeUndefined();
     expect(next.highWaterMark).toBe(expected);
+  }, 30_000);
+
+  it("resumes inside a large pre-floor transaction without rereading it once caught up", async () => {
+    const offset = Number.MAX_SAFE_INTEGER - 5000;
+    await sql`
+      INSERT INTO conditions.federation_outbox
+        (seq, operation, record_class, record_id, kind, domain, tombstone_reason, created_at)
+      SELECT ${offset}::bigint + n, 'delete', 'situation', 'bf-old-' || n,
+             'incident', 'roads', 'withdrawn', ${NOW}::timestamptz - interval '25 hours'
+        FROM generate_series(1, 5000) AS n`;
+    await sql`ANALYZE conditions.federation_outbox`;
+    const { txid } = await frontier();
+    const page = await readBackfill(sql, {
+      after: `${txid}.${Number.MAX_SAFE_INTEGER - 1}`,
+      tier: 0,
+      now: NOW,
+      archive: ARCHIVE,
+    });
+    expect(page.orderedItems).toEqual([]);
+    expect(page.beyondWindow).toBe(true);
+    expect(page.archive).toEqual(ARCHIVE);
+    expect(page.highWaterMark).toBe(`${txid}.${Number.MAX_SAFE_INTEGER}`);
+
+    // Count heap visits across both journal reads. Allow less than 1% of the fixture.
+    const visits = async () => {
+      await sql`SELECT pg_stat_force_next_flush()`;
+      const [row] = await sql<{ visits: number }[]>`
+        SELECT (seq_tup_read + idx_tup_fetch)::int AS visits FROM pg_stat_user_tables
+        WHERE relid = 'conditions.federation_outbox'::regclass`;
+      return row!.visits;
+    };
+    // A custom plan can mask a full scan by choosing a bitmap for this cursor.
+    await sql`SET plan_cache_mode = force_generic_plan`;
+    try {
+      const before = await visits();
+      const next = await readBackfill(sql, { after: page.highWaterMark, tier: 0, now: NOW });
+      expect(next.beyondWindow).toBeUndefined();
+      expect(next.highWaterMark).toBe(page.highWaterMark);
+      expect((await visits()) - before).toBeLessThan(50);
+    } finally {
+      await sql`RESET plan_cache_mode`;
+    }
   }, 30_000);
 
   it("moves a cursor followed only by entries older than the window past them, once", async () => {
