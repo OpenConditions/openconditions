@@ -4,6 +4,7 @@ import { sealRecord } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import { parseDigitraffic, situationDrafts } from "@openconditions/roads";
 import { situationsToTraff } from "../../packages/publishers/src/situation-traff.js";
+import { writeTraffExchange } from "../../services/ingest/src/__tests__/helpers/traff-exchange.js";
 
 const output = process.argv[2];
 if (!output) throw new Error("usage: tsx scripts/traff-interop/fixtures.ts <output-directory>");
@@ -44,6 +45,7 @@ const record = {
 };
 const registry = productionRegistry();
 const at = new Date("2026-09-06T10:00:00Z");
+await writeTraffExchange(output, registry, at, record);
 // Synthetic v2 roadworks go through the Finnish parser, assembly and schema.
 // Only the unqualified speed applies across the complete work zone.
 const source = {
