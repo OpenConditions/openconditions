@@ -336,14 +336,21 @@ describe("stored restriction publication through the real HTTP path", () => {
     }
   }, 120_000);
 
-  it("emits no phase restriction into segments, Valhalla, DATEX or TraFF", async () => {
+  it("lists unplaced phase speeds as evidence and withholds them from routing and XML", async () => {
     await seedConditional();
     const instance = await app();
     try {
       // The phase restriction names no location the record places, so the
       // situation's binding never establishes where it applies.
       const conditions = await segmentConditions(instance);
-      expect(conditions.some((c) => c.record_id === CONDITIONAL_ID)).toBe(true);
+      const speed = conditions.find(
+        (c) => c.record_id === CONDITIONAL_ID && c.effect.kind === "speed_limit",
+      );
+      expect(speed?.effect).toMatchObject({
+        limit: { value: 30, unit: "km/h" },
+        normalization: "partial",
+      });
+      expect(speed?.routing_evidence.reason_codes).toContain("not_normalized");
       for (const condition of conditions.filter(
         (c) => c.id === `${CONDITIONAL_ID}#${PHASE_RESTRICTION}`,
       )) {
@@ -362,8 +369,7 @@ describe("stored restriction publication through the real HTTP path", () => {
       };
       expect(body.exclude_locations).toEqual([]);
       expect(body.exclude_polygons).toEqual([]);
-      // Only the situation's own 30 km/h limit caps speeds.
-      expect(new Set(body.speed_caps.map((c) => c.limit_kph))).toEqual(new Set([30]));
+      expect(body.speed_caps).toEqual([]);
 
       for (const url of [`/datex2/situations.xml?bbox=${BBOX}`, `/traff.xml?bbox=${BBOX}`]) {
         const res = await instance.inject({ method: "GET", url });
