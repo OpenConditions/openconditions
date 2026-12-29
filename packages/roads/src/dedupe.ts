@@ -42,13 +42,29 @@ function representativePoint(geometry: Geometry): [number, number] {
   return [0, 0];
 }
 
-function tokenize(label: string): Set<string> {
-  return new Set((label.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((t) => t.length >= 2));
+interface Candidate {
+  event: RoadEvent;
+  description: string | undefined;
+  validFrom?: string;
+  validTo?: string;
+  text?: string;
+  tokenized?: boolean;
+  tokens?: Set<string>;
+  direction?: string;
+  roads?: Set<string>;
 }
 
-function jaccardOverlap(a: string, b: string): number {
-  const ta = tokenize(a);
-  const tb = tokenize(b);
+function tokensFor(candidate: Candidate, label: string): Set<string> {
+  if (candidate.tokens) return candidate.tokens;
+  const words = label.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const tokens = new Set(words.filter((t) => t.length >= 2));
+  // Keep the set only on reuse so isolated pairs don't hold it for the whole feed.
+  if (candidate.tokenized) candidate.tokens = tokens;
+  else candidate.tokenized = true;
+  return tokens;
+}
+
+function jaccardOverlap(ta: Set<string>, tb: Set<string>): number {
   if (ta.size === 0 || tb.size === 0) return 0;
   let intersect = 0;
   for (const t of ta) if (tb.has(t)) intersect++;
@@ -60,11 +76,11 @@ function jaccardOverlap(a: string, b: string): number {
  * Road events carry their text in `headline`; comparing it keeps two
  * unrelated same-type works at one coordinate apart. A missing text is a pass.
  */
-function textsCompatible(a: RoadEvent, b: RoadEvent): boolean {
-  const la = (a.headline ?? a.label)?.trim();
-  const lb = (b.headline ?? b.label)?.trim();
-  if (!la || !lb) return true;
-  return jaccardOverlap(la, lb) >= LABEL_JACCARD_MIN;
+function textsCompatible(a: Candidate, b: Candidate): boolean {
+  a.text ??= (a.event.headline ?? a.event.label)?.trim() ?? "";
+  b.text ??= (b.event.headline ?? b.event.label)?.trim() ?? "";
+  if (!a.text || !b.text) return true;
+  return jaccardOverlap(tokensFor(a, a.text), tokensFor(b, b.text)) >= LABEL_JACCARD_MIN;
 }
 
 const norm = (s: string | undefined) => s?.trim().toLowerCase() || undefined;
@@ -96,6 +112,16 @@ const roadKeys = (e: RoadEvent) =>
       .filter((s): s is string => !!s),
   );
 
+function instant(c: Candidate, field: "validFrom" | "validTo") {
+  if (!(field in c)) c[field] = instantKey(c.event[field]);
+  return c[field];
+}
+
+function direction(c: Candidate) {
+  if (!("direction" in c)) c.direction = directionOf(c.event);
+  return c.direction;
+}
+
 const json = (v: unknown) => JSON.stringify(v);
 
 /**
@@ -112,13 +138,16 @@ const json = (v: unknown) => JSON.stringify(v);
  * feed marks its follow-ups ({@link dropSupersededRoadEvents}): a second
  * marker costs less than a dropped closure.
  */
-function distinct(a: RoadEvent, b: RoadEvent): boolean {
+function distinct(left: Candidate, right: Candidate): boolean {
   const differ = <T>(x: T | undefined, y: T | undefined) =>
     x !== undefined && y !== undefined && x !== y;
-  if (differ(descriptionKey(a.description), descriptionKey(b.description))) return true;
-  if (differ(directionOf(a), directionOf(b))) return true;
-  if (differ(instantKey(a.validFrom), instantKey(b.validFrom))) return true;
-  if (differ(instantKey(a.validTo), instantKey(b.validTo))) return true;
+  if (differ(left.description, right.description)) return true;
+  if (differ(instant(left, "validFrom"), instant(right, "validFrom"))) return true;
+  if (differ(instant(left, "validTo"), instant(right, "validTo"))) return true;
+  if (!textsCompatible(left, right)) return true;
+  if (differ(direction(left), direction(right))) return true;
+  const a = left.event;
+  const b = right.event;
   if (a.schedule?.length && b.schedule?.length && differ(json(a.schedule), json(b.schedule)))
     return true;
   if ((a.isForecast === true) !== (b.isForecast === true)) return true;
@@ -139,9 +168,11 @@ function distinct(a: RoadEvent, b: RoadEvent): boolean {
     )
   )
     return true;
-  const ra = roadKeys(a);
-  const rb = roadKeys(b);
-  return ra.size > 0 && rb.size > 0 && ![...ra].some((r) => rb.has(r));
+  left.roads ??= roadKeys(a);
+  right.roads ??= roadKeys(b);
+  if (!left.roads.size || !right.roads.size) return false;
+  for (const road of left.roads) if (right.roads.has(road)) return false;
+  return true;
 }
 
 /** The event updated last; of events updated at once, the one with the lowest id, whatever their order. */
@@ -240,6 +271,9 @@ export function dedupeRoadEvents(events: RoadEvent[]): RoadEvent[] {
     else buckets.set(key, [i]);
   }
 
+  // The all-pairs guard can compare an event many times. Prepare only nearby
+  // candidates of the same type and keep their keys local to this pass.
+  const candidates: Candidate[] = [];
   function shouldMerge(i: number, j: number): boolean {
     const ei = events[i];
     const ej = events[j];
@@ -248,7 +282,9 @@ export function dedupeRoadEvents(events: RoadEvent[]): RoadEvent[] {
     if (!ei || !ej || !pi || !pj) return false;
     if (ei.type !== ej.type) return false;
     if (haversineMeters(pi, pj) > MERGE_DISTANCE_M) return false;
-    return textsCompatible(ei, ej) && !distinct(ei, ej);
+    candidates[i] ??= { event: ei, description: descriptionKey(ei.description) };
+    candidates[j] ??= { event: ej, description: descriptionKey(ej.description) };
+    return !distinct(candidates[i], candidates[j]);
   }
 
   function neighborsOf(i: number): number[] {

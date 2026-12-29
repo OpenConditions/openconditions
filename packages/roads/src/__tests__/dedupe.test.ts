@@ -83,6 +83,38 @@ describe("dedupeRoadEvents", () => {
     expect(result).toHaveLength(1);
   });
 
+  it("reads each start once and skips headlines for distinct daily occurrences", () => {
+    let starts = 0;
+    let headlines = 0;
+    const events = Array.from({ length: 8 }, (_, i) => ({
+      ...makeRoadEvent({ lng: 4.9, lat: 52.3, type: "roadworks" }),
+      get validFrom() {
+        starts++;
+        return `2026-03-0${i + 1}T20:00:00Z`;
+      },
+      get headline() {
+        headlines++;
+        return "Lane closed";
+      },
+    }));
+
+    expect(dedupeRoadEvents(events)).toHaveLength(events.length);
+    expect(starts).toBe(events.length);
+    expect(headlines).toBe(0);
+  });
+
+  it("rechecks edited headlines and keeps a blank copy from bridging incompatible texts", () => {
+    const at = { lng: 4.9, lat: 52.3 };
+    const a = makeRoadEvent({ ...at, id: "a", headline: "North lane closed" });
+    const b = makeRoadEvent({ ...at, id: "b", headline: "  " });
+    const c = makeRoadEvent({ ...at, id: "c", headline: "South lane closed" });
+    const events = [a, b, c];
+
+    expect(dedupeRoadEvents(events)).toEqual([a]);
+    c.headline = "Bridge repair";
+    expect(dedupeRoadEvents(events)).toEqual([a, c]);
+  });
+
   it("merges two events 20 m apart, keeping the one updated last", () => {
     const older = makeRoadEvent({ lng: 4.9, lat: 52.3, dataUpdatedAt: "2026-01-01T10:00:00Z" });
     const newer = makeRoadEvent({
