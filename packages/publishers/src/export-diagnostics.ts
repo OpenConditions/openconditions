@@ -96,6 +96,8 @@ export class ProjectionDiagnostics {
       timing?: (validity: Validity, effect?: Effect) => boolean;
       place?: (location: Rec) => boolean;
       vehicles?: (effect: Effect) => boolean;
+      /** TraFF can state a length without an offset for length-aware clients. */
+      partialSpeed?: (effect: Extract<Effect, { kind: "speed_limit" }>) => boolean;
     } = {},
   ): boolean {
     let blocked = false;
@@ -162,14 +164,24 @@ export class ProjectionDiagnostics {
           effect,
         );
       }
-      if (isRestrictionEvidence(effect)) {
+      // Even if a caller skipped model validation, a partial length must
+      // never silently become a speed limit for the full location.
+      const partialSpeed = effect.kind === "speed_limit" && effect.partialLength !== undefined;
+      const withheld = partialSpeed
+        ? format !== "traff" || !states.partialSpeed?.(effect)
+        : isRestrictionEvidence(effect);
+      if (withheld) {
         blocked = true;
         this.emit(
           "restriction_evidence",
           "situation",
           "withheld",
-          `${path}/${effect.normalization !== "complete" ? "normalization" : "applicability"}`,
-          "The whole situation is withheld: normalization is incomplete or applicability is unknown.",
+          partialSpeed
+            ? `${path}/partialLength`
+            : `${path}/${effect.normalization !== "complete" ? "normalization" : "applicability"}`,
+          partialSpeed
+            ? "The speed limit covers an unspecified part of the road. This export cannot preserve its extent."
+            : "The whole situation is withheld: normalization is incomplete or applicability is unknown.",
           effect,
         );
       }

@@ -214,6 +214,15 @@ describe("segmentConditionsToExclusions", () => {
     const out = exclusions([
       segmentRow({ effect_id: "a1/speed_limit", effect: limit }),
       segmentRow({ effect_id: "a1/advisory", effect: advisory }),
+      segmentRow({
+        effect_id: "a1/partial",
+        effect: {
+          ...limit,
+          id: "a1/partial",
+          normalization: "partial",
+          partialLength: { value: 100, unit: "m" },
+        } as Effect,
+      }),
     ]);
     expect(out.speed_caps).toEqual([
       { way_id: 10, dir: "f", start_fraction: 0.3, end_fraction: 1, limit_kph: 60 },

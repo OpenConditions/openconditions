@@ -251,13 +251,14 @@ it.each(["sidewalk", "cycleway", "facility", "rest_area", "junction"])(
 );
 
 it.each([
-  "all_lanes_open_shift_left",
-  "all_lanes_open_shift_right",
-  "flagging",
-  "alternating_one_way",
-  "temporary_traffic_signal",
-  "unknown",
-])("reports %s lane management without claiming a lane is closed", (vehicleImpact) => {
+  ["all_lanes_open_shift_left", "RESTRICTION_RESTRICTIONS"],
+  ["all_lanes_open_shift_right", "RESTRICTION_RESTRICTIONS"],
+  ["flagging", "RESTRICTION_RESTRICTIONS"],
+  ["alternating_one_way", "RESTRICTION_SINGLE_ALTERNATE_LINE_TRAFFIC"],
+  ["temporary_traffic_signal", "CONSTRUCTION_TEMP_TRAFFIC_LIGHT"],
+  ["narrowed", "RESTRICTION_NARROW_LANES"],
+  ["unknown", "RESTRICTION_RESTRICTIONS"],
+])("reports %s lane management without claiming a lane is closed", (vehicleImpact, traffType) => {
   const s = situation({
     subtype: "lane",
     effects: [effect({ kind: "lane_restriction", vehicleImpact })],
@@ -265,9 +266,7 @@ it.each([
   expect(datexRecordsOf(s, at)).toMatchObject([
     { "sit:roadOrCarriagewayOrLaneManagementType": "other" },
   ]);
-  expect(messages(s)).toMatchObject([
-    { events: { event: [{ "@_type": "RESTRICTION_RESTRICTIONS" }] } },
-  ]);
+  expect(messages(s)).toMatchObject([{ events: { event: [{ "@_type": traffType }] } }]);
 });
 
 it("keeps literal TraFF IDs apart from split IDs across polls and XML whitespace normalization", () => {

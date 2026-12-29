@@ -135,6 +135,29 @@ describe.each(["traff", "datex"] as const)("%s exporter decisions", (format) => 
       ]),
     );
   });
+  it("points to a shorter speed restriction when the export cannot preserve its extent", () => {
+    const s = situation({
+      effects: [
+        effect({
+          id: "short",
+          kind: "speed_limit",
+          limit: { value: 50, unit: "km/h" },
+          partialLength: { value: 100, unit: "m" },
+          normalization: "partial",
+        }),
+      ],
+    });
+    const { diagnostics } = project(s, format);
+    expect(diagnostics).toMatchObject([
+      {
+        code: "restriction_evidence",
+        disposition: "withheld",
+        effectId: "short",
+        path: "/effects/0/partialLength",
+      },
+    ]);
+  });
+
   it("explains ended effects while the nature is still emitted", () => {
     const { diagnostics, output } = project(
       situation({
