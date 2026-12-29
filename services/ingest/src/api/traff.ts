@@ -1,6 +1,7 @@
 import { listSituations, type SituationQuery } from "@openconditions/core";
 import type postgres from "postgres";
 import { runner } from "../query-runner.js";
+import { matchedTraffDirections } from "./traff-directions.js";
 
 const PAGE_SIZE = 5000;
 const MAX_SITUATIONS = 20_000;
@@ -19,7 +20,7 @@ export async function readCompletePublicSnapshot(
   ...[feedName, query]:
     | ["TraFF", CompleteQuery]
     | ["CIFS", Omit<CompleteQuery, "simplify"> & { simplify?: never }]
-): Promise<Record<string, unknown>[]> {
+): Promise<{ records: Record<string, unknown>[]; matchedDirections?: Map<string, number> }> {
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const db = runner(tx);
     const out: Record<string, unknown>[] = [];
@@ -36,6 +37,9 @@ export async function readCompletePublicSnapshot(
       if (cursor !== null && out.length >= MAX_SITUATIONS)
         throw new CompleteFeedTooLargeError(feedName);
     } while (cursor !== null);
-    return out;
+    // Only the stored line was bound, never a simplified rendering of it.
+    if (feedName === "TraFF" && query.simplify === undefined)
+      return { records: out, matchedDirections: await matchedTraffDirections(tx, out) };
+    return { records: out };
   });
 }
