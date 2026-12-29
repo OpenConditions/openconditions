@@ -255,7 +255,7 @@ describe("IRVE enumerations through the parser", () => {
   const STATE: Record<string, string> = {
     en_service: "available",
     hors_service: "out_of_order",
-    inconnu: "available",
+    inconnu: "unknown",
   };
   const OCCUPANCY: Record<string, string> = {
     libre: "available",

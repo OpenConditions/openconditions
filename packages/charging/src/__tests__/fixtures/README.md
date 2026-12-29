@@ -96,8 +96,8 @@ Wartung`, no EVSE ids), 1085129 (`Kostenlos`, a cable plug), 1142486 and
   https://transport.data.gouv.fr/resources/84098/download, Licence Ouverte 2.0.
   Four rows of 124,424: both PDCs of `FRBFCPVDIUF` (one out of service, one
   occupied; `+00:00` with microseconds) and the two `ATHTBE` PDCs (`Z`). The
-  file holds 224,488 rows of which 57,155 repeat a PDC id; the parser keeps the
-  newest.
+  file holds 224,488 rows of which 57,155 repeat a PDC id. The feed now reads the
+  file with its `origin` column, the aggregator of each row; the tests add it.
 - `afdc.json`: captured at 05:44 UTC on 2026-10-06 with the documented demo key
   (`DEMO_KEY`, NREL's public demo key) from
   `https://developer.nlr.gov/api/alt-fuel-stations/v1.json?fuel_type=ELEC&country=all&status=E&access=public&limit=3&api_key=DEMO_KEY`:

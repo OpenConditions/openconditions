@@ -24,6 +24,7 @@ import {
   type SiteInput,
   siteDraft,
   statusIsLive,
+  utcInstant,
 } from "../site.js";
 import { indexStatus, type StatusIndexDraft, statusReader, subjectsOf } from "../status.js";
 import { tariffDraft } from "../tariff.js";
@@ -89,6 +90,9 @@ const STATUS_COLUMNS = [
   "occupation_pdc",
   "horodatage",
   ...PLUG_STATES.map((plug) => `etat_prise_type_${plug}`),
+  // The aggregator a row comes from, which the consolidation adds on request (`include_origin=1`).
+  // Without the column every row reads as one aggregator's, whose newest row alone counts.
+  "origin",
 ] as const;
 
 /** Table Schema's boolean values, which the IRVE schema keeps. */
@@ -439,8 +443,9 @@ const STATUSES: Readonly<Record<string, EvseStatus>> = {
 const STATES = new Set(["en_service", "hors_service", "inconnu"]);
 
 /**
- * A point out of service is out of order; otherwise, its working state in
- * service or unknown, its occupancy says what it is doing.
+ * A point out of service is out of order, and one whose working state is
+ * unknown is unknown even where it reads as free: nothing says it charges. One
+ * in service is what its occupancy says.
  */
 function statusOf(feedId: string, row: DelimitedRow): EvseStatus {
   const state = row["etat_pdc"] ?? "";
@@ -451,34 +456,97 @@ function statusOf(feedId: string, row: DelimitedRow): EvseStatus {
   if (occupancy !== "" && occupancy !== "inconnu" && status === undefined) {
     recordSkipped(feedId, "unknown_value");
   }
-  return status ?? "unknown";
+  return state === "en_service" ? (status ?? "unknown") : "unknown";
+}
+
+const PLUG_VALUES: Readonly<Record<string, EvseStatus>> = {
+  fonctionnel: "available",
+  hors_service: "out_of_order",
+  inconnu: "unknown",
+};
+
+/**
+ * A plug's own state from its `etat_prise_type_*`, `available` where it
+ * works. Undefined where the column is empty, which the schema reserves for a
+ * point without that plug.
+ */
+function plugOf(feedId: string, raw: string | undefined): EvseStatus | undefined {
+  const value = raw ?? "";
+  const state = own(PLUG_VALUES, value);
+  if (value !== "" && state === undefined) recordSkipped(feedId, "unknown_value");
+  return state;
 }
 
 /**
- * A plug's status from its `etat_prise_type_*`: one out of service is out of
- * order; a working one does what its point does, the point charging one
- * vehicle at a time; one whose state is unknown is unknown unless its whole
- * point is out of order. Undefined where the column is empty, which the
- * schema reserves for a point without that plug.
+ * A plug's status: one out of service is out of order; a working one does what
+ * its point does, the point charging one vehicle at a time; one whose state is
+ * unknown is unknown unless its whole point is out of order.
  */
-function plugStatusOf(
-  feedId: string,
-  raw: string | undefined,
-  point: EvseStatus,
-): EvseStatus | undefined {
-  switch (raw ?? "") {
-    case "":
-      return undefined;
-    case "hors_service":
-      return "out_of_order";
-    case "fonctionnel":
-      return point;
-    case "inconnu":
-      return point === "out_of_order" ? "out_of_order" : "unknown";
-    default:
-      recordSkipped(feedId, "unknown_value");
-      return undefined;
+function plugStatusOf(plug: EvseStatus, point: EvseStatus): EvseStatus {
+  if (plug === "available" || point === "out_of_order") return point;
+  return plug;
+}
+
+const PARIS_CLOCK = new Intl.DateTimeFormat("fr", { timeZone: ZONE, timeStyle: "medium" });
+
+/**
+ * When a row's status held, in epoch milliseconds, from its `horodatage`;
+ * undefined when unreadable. One without an offset is Paris time, as the one
+ * aggregator that writes it so (`gireve`) means it. In the hour the clocks
+ * repeat in autumn it is the first pass: the second would read as fresher than
+ * the status may be, or as still to come. In the hour they skip in spring it
+ * is the time of a clock not yet put forward.
+ */
+function statedAt(horodatage = ""): number | undefined {
+  const instant = isCalendarDay(horodatage.slice(0, 10)) ? instantIn(ZONE, horodatage) : undefined;
+  if (instant === undefined) return undefined;
+  const at = Date.parse(instant);
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(horodatage)) return at;
+  const hourBefore = at - 3_600_000;
+  return PARIS_CLOCK.format(hourBefore) === PARIS_CLOCK.format(at) ? hourBefore : at;
+}
+
+/** One row on a charge point. */
+interface PointReport {
+  origin: string;
+  /** Epoch milliseconds. */
+  at: number;
+  row: DelimitedRow;
+}
+
+/** A status and when it held, in epoch milliseconds. */
+interface Stated {
+  status: EvseStatus;
+  at: number;
+}
+
+/**
+ * How much older than the newest status a differing one may be and still
+ * contradict it. `gireve` writes its file once an hour and the publisher
+ * caches it for up to another, so within about two hours the two may be one
+ * change seen on two delays, and which came last is not known. Over a refresh
+ * of `gireve` on 2026-12-29, of the older statuses that differed and were then
+ * settled, most took the newer one's state: 154 against 12 within two hours,
+ * 581 against 72 beyond.
+ */
+const CONTRADICTION_MS = 2 * 3_600_000;
+
+/**
+ * The status several reports give of one thing, `stated` newest first and not
+ * empty. The newest stands, unless one that differs lies within
+ * `CONTRADICTION_MS` of it: it is then unknown. An unknown status contradicts
+ * none and gives way to a known one of the same time, but hides an older one:
+ * else a point whose aggregator lost sight of it would go back to what another
+ * said before.
+ */
+function settled(stated: readonly [Stated, ...Stated[]]): Stated {
+  const { at } = stated[0];
+  const known = stated.filter((s) => s.status !== "unknown" && at - s.at <= CONTRADICTION_MS);
+  const [first] = known;
+  if (first?.at !== at || known.some((s) => s.status !== first.status)) {
+    return { status: "unknown", at };
   }
+  return first;
 }
 
 /** Who gathers and publishes the tariffs of the `tariffs` role. */
@@ -727,11 +795,24 @@ export function parseIrve(
   return out;
 }
 
+/** How far after the fetch a status may be dated, for clocks that differ. */
+const CLOCK_SKEW_MS = 5 * 60_000;
+
 /**
- * The dynamic consolidation: one reading per indexed PDC, of its newest
- * status (the first where times tie or do not read), as of its `horodatage`,
- * and none when that lies more than 30 days back; beside it one per plug the
- * row gives a state of. A row without a PDC id is malformed; one of a PDC the
+ * The dynamic consolidation: one reading per indexed PDC, and beside it one
+ * per plug a row gives a state of. Several aggregators report the same PDC,
+ * each on its own delay: an aggregator's newest rows replace its older ones,
+ * and between aggregators the newest status stands unless a recent one differs
+ * (`settled`). A row more than 30 days old is no live status and contradicts
+ * none.
+ *
+ * A point's reading is as of its newest row. A plug's state is settled the
+ * same way among the rows that give one, which may be older than the point's
+ * newest: its reading joins the two, and is as of the older, so a plug last
+ * checked days ago never reads as checked now.
+ *
+ * A row without a PDC id, without a readable `horodatage` or with one still to
+ * come is malformed: it cannot say when its status held. A row of a PDC the
  * index does not hold is rejected.
  */
 export function parseIrveStatus(
@@ -741,11 +822,13 @@ export function parseIrveStatus(
   index: StatusIndex,
 ): StatusOutput {
   const reader = statusReader(feed, ctx);
-  const latest = new Map<string, { row: DelimitedRow; changedAt: string | undefined }>();
+  const latest = Date.parse(ctx.fetchedAt) + CLOCK_SKEW_MS;
+  const reports = new Map<string, PointReport[]>();
   for (const body of payloads["status"] ?? []) {
     readDelimited(body, { delimiter: ",", columns: STATUS_COLUMNS }, (row) => {
       const id = text(row["id_pdc_itinerance"]);
-      if (id === undefined) {
+      const at = statedAt(row["horodatage"]);
+      if (id === undefined || at === undefined || at > latest) {
         recordSkipped(feed.id, "malformed");
         return;
       }
@@ -753,27 +836,42 @@ export function parseIrveStatus(
         reader.reject();
         return;
       }
-      const changedAt = instantIn(ZONE, row["horodatage"]);
-      const held = latest.get(id);
-      const newer =
-        held === undefined ||
-        (changedAt !== undefined &&
-          (held.changedAt === undefined || Date.parse(changedAt) > Date.parse(held.changedAt)));
-      if (newer) latest.set(id, { row, changedAt });
+      if (!statusIsLive(utcInstant(new Date(at)), ctx.fetchedAt)) return;
+      const report = { origin: row["origin"] ?? "", at, row };
+      const held = reports.get(id);
+      if (held === undefined) reports.set(id, [report]);
+      else held.push(report);
     });
   }
-  for (const [id, { row, changedAt }] of latest) {
-    if (!statusIsLive(changedAt, ctx.fetchedAt)) continue;
-    const point = statusOf(feed.id, row);
-    const plugs = new Map(
-      PLUG_STATES.map((plug) => [
-        plug as string,
-        plugStatusOf(feed.id, row[`etat_prise_type_${plug}`], point),
-      ]),
-    );
+  for (const [id, held] of reports) {
+    held.sort((a, b) => b.at - a.at);
+    // An aggregator's newest rows; two of one time are both its word.
+    const newest = new Map<string, number>();
+    for (const { origin, at } of held) if (!newest.has(origin)) newest.set(origin, at);
+    const last = held.filter(({ origin, at }) => at === newest.get(origin));
+    /** What the reports state of one thing, settled; undefined where none does. */
+    const settle = (of: (row: DelimitedRow) => EvseStatus | undefined): Stated | undefined => {
+      const [first, ...others] = last.flatMap(({ row, at }) => {
+        const status = of(row);
+        return status === undefined ? [] : [{ status, at }];
+      });
+      return first === undefined ? undefined : settled([first, ...others]);
+    };
+    const point = settle((row) => statusOf(feed.id, row));
+    if (point === undefined) continue;
+    const plugs = new Map<string | undefined, Stated>([[undefined, point]]);
+    for (const plug of PLUG_STATES) {
+      const state = settle((row) => plugOf(feed.id, row[`etat_prise_type_${plug}`]));
+      if (state === undefined) continue;
+      plugs.set(plug, {
+        status: plugStatusOf(state.status, point.status),
+        at: Math.min(state.at, point.at),
+      });
+    }
     for (const subject of subjectsOf(index, id)) {
-      const status = subject.connectorId === undefined ? point : plugs.get(subject.connectorId);
-      if (status !== undefined) reader.read(subject, status, changedAt);
+      const stated = plugs.get(subject.connectorId);
+      if (stated !== undefined)
+        reader.read(subject, stated.status, utcInstant(new Date(stated.at)));
     }
   }
   return reader.output();

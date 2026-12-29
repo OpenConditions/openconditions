@@ -142,7 +142,8 @@ describe("irve", () => {
     ).toEqual([
       ["FRBFCEVDIUF1", "reserved"],
       ["FRBFCEVDIUF2", "unknown"],
-      ["ATHTBE1012062", "available"],
+      // Free, but of a point nobody knows to be working.
+      ["ATHTBE1012062", "unknown"],
     ]);
   });
 
@@ -665,12 +666,12 @@ describe("irve", () => {
     expect(drainSkipped(FEED_ID)).toEqual({ no_geometry: 1, malformed: 2, unknown_value: 5 });
     // The pipeline counts dropped rows among the rejected from the skips; the parse adds none.
     expect(out.rejected ?? 0).toBe(0);
-    // A plug flag that does not read is no plug; an unknown state or occupancy reads as unknown.
+    // A plug flag that does not read is no plug; an unlisted state or occupancy reads as unknown.
     const acelec = site(out, "FR073P777022");
     expect(components(acelec).filter((c) => c.parentKey === "FR073ERJ5G5279")).toEqual([]);
     expect(acelec?.["details"]).not.toHaveProperty("parkingType");
     expect(readings(out).map((r) => [r.key, r.value])).toEqual([
-      ["FRBFCEVDIUF1", "available"],
+      ["FRBFCEVDIUF1", "unknown"],
       ["FR073ERJ5G5279", "unknown"],
     ]);
   });
@@ -715,5 +716,197 @@ describe("irve", () => {
       ["charging.connector_status", "FRBFCEVDIUF2/ef", "available"],
       ["charging.connector_status", "FRBFCEVDIUF2/2", "out_of_order"],
     ]);
+  });
+
+  const DYNAMIC =
+    "id_pdc_itinerance,etat_pdc,occupation_pdc,horodatage,etat_prise_type_2,etat_prise_type_combo_ccs,etat_prise_type_chademo,etat_prise_type_ef,origin";
+  /** The readings of `rows`, the same in either order of the rows and in a poll of the statuses alone. */
+  const reported = (...rows: string[]) => {
+    const parsed = (order: readonly string[]) =>
+      fullAndStatus(
+        "irve",
+        catalogFeed(FEED_ID),
+        {
+          main: [fixture("irve-static.csv")],
+          status: [Buffer.from(`${[DYNAMIC, ...order].join("\n")}\n`)],
+        },
+        parseContext(FETCHED),
+      );
+    const { full, status } = parsed(rows);
+    const reversed = parsed(rows.toReversed()).full;
+    expect(byReadingId(status.observations)).toEqual(byReadingId(full.observations));
+    expect(byReadingId(reversed.observations)).toEqual(byReadingId(full.observations));
+    return Object.fromEntries(readings(full).map((r) => [r.key, [r.value, r.at]]));
+  };
+  const free = (at: string, origin: string) => `FRBFCEVDIUF1,en_service,libre,${at},,,,,${origin}`;
+  const busy = (at: string, origin: string) => `FRBFCEVDIUF1,en_service,occupe,${at},,,,,${origin}`;
+  const lost = (at: string, origin: string) => `FRBFCEVDIUF1,inconnu,inconnu,${at},,,,,${origin}`;
+
+  test("IRVE: aggregators that agree give one reading, as of the newest", () => {
+    expect(
+      reported(free("2026-10-05 12:00:00", "gireve"), free("2026-10-05T11:00:00Z", "qualicharge")),
+    ).toEqual({
+      // The offset-less time is Paris time, 10:00 UTC.
+      FRBFCEVDIUF1: ["available", "2026-10-05T11:00:00Z"],
+    });
+  });
+
+  test("IRVE: the newest status stands, unless another aggregator contradicts it within two hours", () => {
+    const value = (...others: string[]) =>
+      reported(free("2026-10-05T12:00:00Z", "gireve"), ...others)["FRBFCEVDIUF1"];
+    const at = "2026-10-05T12:00:00Z";
+    for (const older of [at, "2026-10-05T11:59:00Z", "2026-10-05T10:00:00Z"]) {
+      expect(value(busy(older, "qualicharge"))).toEqual(["unknown", at]);
+    }
+    for (const older of ["2026-10-05T09:59:59Z", "2026-09-20T12:00:00Z", "2026-08-20T12:00:00Z"]) {
+      expect(value(busy(older, "qualicharge"))).toEqual(["available", at]);
+    }
+    // One that agrees neither settles a contradiction nor hides it.
+    const agreeing = free("2026-10-05T11:30:00Z", "eco-movement");
+    expect(value(agreeing, busy("2026-10-05T11:00:00Z", "qualicharge"))).toEqual(["unknown", at]);
+    expect(value(agreeing, busy("2026-10-05T09:00:00Z", "qualicharge"))).toEqual(["available", at]);
+  });
+
+  test("IRVE: an aggregator's newer row replaces its own, two of one time that differ are unknown", () => {
+    expect(
+      reported(
+        busy("2026-10-05T11:00:00Z", "gireve"),
+        free("2026-10-05T12:00:00Z", "gireve"),
+        free("2026-10-05T10:00:00Z", "qualicharge"),
+      ),
+    ).toEqual({ FRBFCEVDIUF1: ["available", "2026-10-05T12:00:00Z"] });
+    expect(
+      reported(busy("2026-10-05T12:00:00Z", "gireve"), free("2026-10-05T12:00:00Z", "gireve")),
+    ).toEqual({ FRBFCEVDIUF1: ["unknown", "2026-10-05T12:00:00Z"] });
+  });
+
+  test("IRVE: an unknown status hides a known one only when it is newer", () => {
+    const known = free("2026-10-05T12:00:00Z", "qualicharge");
+    const value = (at: string) => reported(known, lost(at, "gireve"))["FRBFCEVDIUF1"];
+    expect(value("2026-10-05T11:00:00Z")).toEqual(["available", "2026-10-05T12:00:00Z"]);
+    expect(value("2026-10-05T12:00:00Z")).toEqual(["available", "2026-10-05T12:00:00Z"]);
+    expect(value("2026-10-05T13:00:00Z")).toEqual(["unknown", "2026-10-05T13:00:00Z"]);
+  });
+
+  test("IRVE: a working plug of a contradicted point is unknown, a plug they all report broken is not", () => {
+    const row = (occupancy: string, ef: string, origin: string) =>
+      `FRBFCEVDIUF2,en_service,${occupancy},2026-10-05T12:00:00Z,hors_service,,,${ef},${origin}`;
+    const at = "2026-10-05T12:00:00Z";
+    expect(
+      reported(row("libre", "fonctionnel", "gireve"), row("occupe", "", "qualicharge")),
+    ).toEqual({
+      FRBFCEVDIUF2: ["unknown", at],
+      "FRBFCEVDIUF2/2": ["out_of_order", at],
+      "FRBFCEVDIUF2/ef": ["unknown", at],
+    });
+    // The point is free, but one of them says its domestic socket is broken.
+    expect(
+      reported(row("libre", "fonctionnel", "gireve"), row("libre", "hors_service", "qualicharge")),
+    ).toEqual({
+      FRBFCEVDIUF2: ["available", at],
+      "FRBFCEVDIUF2/2": ["out_of_order", at],
+      "FRBFCEVDIUF2/ef": ["unknown", at],
+    });
+  });
+
+  test("IRVE: a plug does what its point does, as of the older of the two statements", () => {
+    const row = (occupancy: string, at: string, ef: string, origin: string) =>
+      `FRBFCEVDIUF2,en_service,${occupancy},${at},,,,${ef},${origin}`;
+    const [old, now] = ["2026-10-02T12:00:00Z", "2026-10-05T12:00:00Z"];
+    const plug = (ef: string, point = row("libre", now, "", "qualicharge")) =>
+      reported(row("occupe", old, ef, "gireve"), point);
+    // The point is free now; that its plug works was last said three days before.
+    expect(plug("fonctionnel")).toEqual({
+      FRBFCEVDIUF2: ["available", now],
+      "FRBFCEVDIUF2/ef": ["available", old],
+    });
+    expect(plug("hors_service")["FRBFCEVDIUF2/ef"]).toEqual(["out_of_order", old]);
+    // The newest word on the plug counts, not the newest row of the point.
+    const later = "2026-10-04T12:00:00Z";
+    expect(
+      reported(
+        row("occupe", old, "hors_service", "gireve"),
+        row("occupe", later, "fonctionnel", "eco-movement"),
+        row("libre", now, "", "qualicharge"),
+      ),
+    ).toEqual({
+      FRBFCEVDIUF2: ["available", now],
+      "FRBFCEVDIUF2/ef": ["available", later],
+    });
+  });
+
+  test("IRVE: a time on no day of the calendar states no status", () => {
+    const fetched = "2026-03-05T12:00:00Z";
+    const at = (time: string) => {
+      drainSkipped(FEED_ID);
+      const out = chargingParser(
+        "irve",
+        FEED_ID,
+        fetched,
+      )({
+        main: [fixture("irve-static.csv")],
+        status: [Buffer.from(`${DYNAMIC}\n${free(time, "gireve")}\n`)],
+      });
+      return [readings(out).map((r) => r.at), drainSkipped(FEED_ID)];
+    };
+    for (const time of ["2026-02-30T12:00:00Z", "2026-02-30 12:00:00", "2026-02-29T12:00:00Z"]) {
+      expect(at(time)).toEqual([[], { malformed: 1 }]);
+    }
+    expect(at("2026-02-28T12:00:00Z")).toEqual([["2026-02-28T12:00:00Z"], {}]);
+  });
+
+  test("IRVE: Paris time in the hour the clocks repeat is its first pass, in the one they skip unmoved", () => {
+    const at = (time: string, fetched: string) =>
+      readings(
+        chargingParser(
+          "irve",
+          FEED_ID,
+          fetched,
+        )({
+          main: [fixture("irve-static.csv")],
+          status: [Buffer.from(`${DYNAMIC}\n${free(time, "gireve")}\n`)],
+        }),
+      ).map((r) => r.at);
+    // During the first pass its second would be still to come; after it, it would read as too fresh.
+    for (const fetched of ["2026-10-25T00:35:00Z", "2026-10-25T03:00:00Z"]) {
+      expect(at("2026-10-25 02:30:00", fetched)).toEqual(["2026-10-25T00:30:00Z"]);
+    }
+    const after = "2026-10-25T03:00:00Z";
+    expect(at("2026-10-25 01:59:59", after)).toEqual(["2026-10-24T23:59:59Z"]);
+    expect(at("2026-10-25 03:00:00", after)).toEqual(["2026-10-25T02:00:00Z"]);
+    // An offset says which of the two it is.
+    expect(at("2026-10-25T02:30:00+01:00", after)).toEqual(["2026-10-25T01:30:00Z"]);
+    expect(at("2026-10-25T01:30:00Z", after)).toEqual(["2026-10-25T01:30:00Z"]);
+    expect(at("2026-03-29 02:30:00", "2026-03-29T03:00:00Z")).toEqual(["2026-03-29T01:30:00Z"]);
+  });
+
+  test("IRVE: many rows of one point and time cost no more than their number", () => {
+    const at = "2026-10-05T12:00:00Z";
+    const rows = Array.from({ length: 4_000 }, (_, i) =>
+      (i === 7 ? busy : free)(at, "qualicharge"),
+    );
+    const started = performance.now();
+    const out = parse({
+      main: [fixture("irve-static.csv")],
+      status: [Buffer.from([DYNAMIC, ...rows].join("\n"))],
+    });
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(readings(out)).toEqual([{ key: "FRBFCEVDIUF1", value: "unknown", at }]);
+  });
+
+  test("IRVE: a row whose time does not read, or is still to come, states no status", () => {
+    for (const at of ["", "hier", "2026-10-06T02:52:00Z"]) {
+      drainSkipped(FEED_ID);
+      const out = parse({
+        main: [fixture("irve-static.csv")],
+        status: [Buffer.from(`${DYNAMIC}\n${free(at, "gireve")}\n`)],
+      });
+      expect(out.observations).toEqual([]);
+      expect(drainSkipped(FEED_ID)).toEqual({ malformed: 1 });
+    }
+    // Clocks differ by less: the status is as of the fetch.
+    expect(reported(free("2026-10-06T02:47:00Z", "gireve"))).toEqual({
+      FRBFCEVDIUF1: ["available", FETCHED],
+    });
   });
 });
