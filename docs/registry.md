@@ -145,7 +145,7 @@ Kernel version `1.2`; modules: `kernel`, `roads`, `weather`, `vehicles`, `parkin
 | `lane_control_gantry` | roads      | 1.0     | none                                                                                                  |
 | `mountain_pass`       | roads      | 1.0     | none                                                                                                  |
 | `chain_control_zone`  | roads      | 1.0     | none                                                                                                  |
-| `travel_time_route`   | roads      | 1.0     | none                                                                                                  |
+| `travel_time_route`   | roads      | 1.1     | none                                                                                                  |
 | `toll_point`          | roads      | 1.0     | none                                                                                                  |
 | `toll_section`        | roads      | 1.0     | none                                                                                                  |
 | `weather_station`     | weather    | 1.0     | none                                                                                                  |
@@ -197,7 +197,7 @@ Kernel version `1.2`; modules: `kernel`, `roads`, `weather`, `vehicles`, `parkin
 | `vms.display`                  | roads      | 1.0     | structured (vms_display)        | feature (vms, component sign_face)                                                          | change-only, latest only          |
 | `camera.image`                 | roads      | 1.0     | structured (camera_image)       | feature (camera, component camera_view)                                                     | change-only, latest only          |
 | `device.status`                | roads      | 1.0     | category (device_status)        | feature (trait field_device)                                                                | change-only, latest only          |
-| `traffic.travel_time`          | roads      | 1.0     | quantity (s)                    | feature (travel_time_route)                                                                 | latest only                       |
+| `traffic.travel_time`          | roads      | 1.1     | quantity (s)                    | feature (travel_time_route)                                                                 | latest only                       |
 | `pass.status`                  | roads      | 1.0     | category (pass_status)          | feature (mountain_pass)                                                                     | change-only, latest only          |
 | `winter.chain_level`           | roads      | 1.0     | category (chain_level)          | feature (mountain_pass); feature (chain_control_zone)                                       | change-only, latest only          |
 | `toll.price`                   | roads      | 1.0     | money                           | feature (toll_section, toll_point, component toll_lane)                                     | change-only, latest only          |

@@ -182,7 +182,7 @@
   {
     "class": "feature",
     "code": "travel_time_route",
-    "version": "1.0",
+    "version": "1.1",
     "file": "feature/travel_time_route@1.json"
   },
   {
@@ -422,7 +422,7 @@
   {
     "class": "observation",
     "code": "traffic.travel_time",
-    "version": "1.0",
+    "version": "1.1",
     "file": "observation/traffic.travel_time@1.json"
   },
   {

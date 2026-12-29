@@ -1,3 +1,4 @@
+import { contentHash } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { expectValid, feature, m, observation, registry } from "./network-drafts.js";
 
@@ -19,6 +20,51 @@ describe("travel times", () => {
         observation(route, "traffic.travel_time", { type: "quantity", value: 2.4, unit: "min" }),
       ).ok,
     ).toBe(false);
+  });
+
+  it("keeps how the time was made apart from what identifies its series", () => {
+    const reading = (measurement?: Record<string, unknown>) => ({
+      ...observation(route, "traffic.travel_time", { type: "quantity", value: 25.5, unit: "s" }),
+      ...(measurement === undefined ? {} : { measurement }),
+    });
+    const published = {
+      method: "reconstituted",
+      expected: { value: 34.2, unit: "s" },
+      availabilityPct: 98.743774,
+      coveragePct: 25,
+      timelinessPct: 48.12018,
+    };
+    expectValid(reading());
+    expectValid(reading(published));
+    // An invalid score, an undeclared field and an empty object say nothing a reader could use.
+    for (const wrong of [{ coveragePct: 101 }, { timelinessPct: -1 }, { vehicles: 12 }, {}]) {
+      expect(registry.validateDraft(reading(wrong)).ok).toBe(false);
+    }
+    // The content hash covers it, so a correction to a score replaces the stored reading.
+    expect(contentHash(reading(published))).not.toBe(
+      contentHash(reading({ ...published, timelinessPct: 90 })),
+    );
+  });
+
+  it("refuses a measurement on a property that declares none", () => {
+    const level = observation(route, "traffic.los", {
+      type: "category",
+      value: "free_flow",
+      vocabulary: "los",
+    });
+    expect(registry.validateDraft({ ...level, measurement: { method: "best" } }).ok).toBe(false);
+  });
+
+  it("states the carriageways a route joins and what observes its traffic", () => {
+    expectValid({
+      ...route,
+      details: {
+        ...(route["details"] as object),
+        equipment: "probe",
+        startCarriageway: "main",
+        endCarriageway: "exit",
+      },
+    });
   });
 
   it("observes the level of service a publisher states per route", () => {

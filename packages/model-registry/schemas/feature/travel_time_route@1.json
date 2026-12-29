@@ -541,6 +541,44 @@
         },
         "toName": {
           "$ref": "#/$defs/Text"
+        },
+        "equipment": {
+          "type": "string",
+          "enum": [
+            "loop",
+            "radar",
+            "camera",
+            "bluetooth",
+            "anpr",
+            "probe",
+            "unknown"
+          ]
+        },
+        "startCarriageway": {
+          "type": "string",
+          "enum": [
+            "main",
+            "entry",
+            "exit",
+            "ramp",
+            "connector",
+            "service",
+            "collector",
+            "parallel"
+          ]
+        },
+        "endCarriageway": {
+          "type": "string",
+          "enum": [
+            "main",
+            "entry",
+            "exit",
+            "ramp",
+            "connector",
+            "service",
+            "collector",
+            "parallel"
+          ]
         }
       },
       "required": [

@@ -19,6 +19,16 @@ export const VMS_WORKING_STATUSES = [
   "blank",
   "unknown",
 ] as const;
+/** What observes traffic, at a measurement site or along a travel-time route. */
+export const TRAFFIC_EQUIPMENT = [
+  "loop",
+  "radar",
+  "camera",
+  "bluetooth",
+  "anpr",
+  "probe",
+  "unknown",
+] as const;
 export const DEVICE_STATUSES = ["ok", "warning", "error", "offline", "unknown"] as const;
 
 export const cameraStatusVocabulary = defineVocabulary({
@@ -169,9 +179,7 @@ export const ROADS_INFRASTRUCTURE_KINDS = [
     components: ["sensor_channel"],
     traits: ["field_device", "weather_sensing"],
     details: () => ({
-      equipment: z
-        .enum(["loop", "radar", "camera", "bluetooth", "anpr", "probe", "unknown"])
-        .optional(),
+      equipment: z.enum(TRAFFIC_EQUIPMENT).optional(),
       laneCount: z.number().int().positive().optional(),
       sideOfRoad: z.enum(["left", "right", "median"]).optional(),
       /** The properties the site reports; registered property codes. */

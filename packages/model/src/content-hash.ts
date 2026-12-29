@@ -98,6 +98,7 @@ const OBSERVATION: Record<keyof Observation, Role> = {
   forecast: "content",
   quality: "content",
   baseline: "content",
+  measurement: "content",
   sinceAt: "derived",
 };
 
