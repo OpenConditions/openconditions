@@ -7,7 +7,7 @@ import {
 } from "@openconditions/conformance";
 import { OICP_2_3 } from "@openconditions/conformance/standards/oicp";
 import { beforeAll, describe, test } from "vitest";
-import { fixture } from "./helpers/charging-feed.js";
+import { fixture, OICP_FEED_ID } from "./helpers/charging-feed.js";
 import {
   distinct,
   evseComponents,
@@ -26,7 +26,7 @@ import {
 
 type Rec = Record<string, unknown>;
 
-const FEED = "ch-bfe-charging";
+const FEED = OICP_FEED_ID;
 const DATA = JSON.parse(fixture("oicp-data.json").toString("utf8")) as Rec;
 const STATUS = JSON.parse(fixture("oicp-status.json").toString("utf8")) as Rec;
 

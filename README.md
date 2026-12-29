@@ -35,8 +35,8 @@ Road domain, v0.1:
   [feeds/README.md](feeds/README.md#generic-layouts).
 - **Charging domain:** charging sites with their charge points (EVSEs), connectors, live charge-point status and
   tariffs from 24 feeds (a 25th, Poland's EIPA, waits for its registration): access points and registers
-  covering 21 countries (OCPI from NDW, MobiData BW and Via
-  Lietuva; OICP from BFE; DATEX II from DGT and NAP Slovenija; the Bundesnetzagentur register, the French IRVE
+  covering 21 countries (OCPI from NDW, MobiData BW, Via
+  Lietuva and BFE; DATEX II from DGT and NAP Slovenija; the Bundesnetzagentur register, the French IRVE
   base, AFDC for the US and Canada, NOBIL for Norway and Sweden, and more), Open Charge Map and OpenStreetMap,
   the last two read on demand.
 - **Cameras domain:** traffic, weather and landscape cameras with their views and each view's latest still
