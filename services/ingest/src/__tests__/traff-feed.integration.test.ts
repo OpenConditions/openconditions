@@ -23,7 +23,7 @@ beforeAll(async () => {
   sql = db.sql;
   app = Fastify();
   registerScope(app, TOKEN);
-  registerApiRoutes(app, sql, { registry });
+  registerApiRoutes(app, sql, { registry, now: () => new Date("2026-09-06T10:00:00Z") });
   await app.ready();
 });
 afterAll(async () => {
@@ -128,6 +128,47 @@ describe("complete public TraFF feeds", () => {
       expect(res.statusCode).toBe(200);
       expect(messageIds(res.body)).toEqual(["oc:situation:de-autobahn-events:open"]);
       expect(res.headers["x-data-license"]).toBe("DL-DE-BY-2.0");
+      const subscription = await app.inject({
+        method: "POST",
+        url: "/traff.xml",
+        headers: { ...headers, "content-type": "application/xml" },
+        payload:
+          '<request operation="SUBSCRIBE"><filter_list><filter bbox="51 6 52 7"/></filter_list></request>',
+      });
+      expect(messageIds(subscription.body)).toEqual(messageIds(res.body));
+      expect(subscription.headers["x-data-license"]).toBe(res.headers["x-data-license"]);
     }
   });
+});
+
+it("tracks real movement, unchanged polls and source withdrawal through POST", async () => {
+  const source = "de-autobahn-events";
+  await writeSituations(sql, source, [situationDraft("open")]);
+  async function post(payload: string) {
+    const res = await app.inject({
+      method: "POST",
+      url: "/traff.xml",
+      headers: { "content-type": "application/xml" },
+      payload,
+    });
+    expect(res.body).toContain('status="OK"');
+    return res.body;
+  }
+  const xml = await post(
+    '<request operation="SUBSCRIBE"><filter_list><filter bbox="51 6 52 7"/></filter_list></request>',
+  );
+  expect(messageIds(xml)).toEqual(["oc:situation:de-autobahn-events:open"]);
+  const id = xml.match(/subscription_id="([^"]+)"/)?.[1];
+  const poll = () => post(`<request operation="POLL" subscription_id="${id}"/>`);
+  expect(await poll()).toContain("<feed/>");
+  // Move both the root and its inherited effect geometry outside the box.
+  await sql`UPDATE conditions.situation SET geom=ST_Translate(geom,2,0),
+    record=jsonb_set(record,'{location,geometry}',ST_AsGeoJSON(ST_Translate(geom,2,0))::jsonb)`;
+  await sql`UPDATE conditions.situation_effect SET geom=ST_Translate(geom,2,0)`;
+  expect(await poll()).toContain("+51.20001 +8.805");
+  await writeSituations(sql, source, [], "2026-09-06T10:01:00Z");
+  const withdrawn = await poll();
+  expect(messageIds(withdrawn)).toEqual(messageIds(xml));
+  expect(withdrawn).toContain('cancellation="true"');
+  expect(await poll()).toContain("<feed/>");
 });

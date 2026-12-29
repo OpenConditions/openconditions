@@ -41,6 +41,7 @@
     "hyparquet-writer": "0.18.12",
     "impit": "^0.14.10",
     "postgres": "^4.3.0",
+    "saxes": "^6.0.0",
     "undici": "^8.14.1",
     "zod": "^4.6.7"
   },
