@@ -2,6 +2,19 @@
 
 If everyone behind a CDN shares one rate limit, the service may be counting requests against the CDN’s address. Configure each service to trust only the proxies that handle its traffic. Anyone can send an `X-Forwarded-For` header.
 
+## Protect remote reads from OpenMapX
+
+You can give OpenMapX access to a private HTTPS endpoint while keeping the ingest port off the client network. Use a dedicated hostname with a certificate trusted by the OpenMapX API. Allow only the read paths and GET operations you intend to share. Keep operator requests, contributions, metrics and federation on separate routes.
+
+1. Generate a separate bearer token for this OpenMapX installation. Store it in the proxy’s secret store. Never use `OPENCONDITIONS_OPERATOR_TOKEN` here. That token grants access to restricted records.
+2. Require the token on each request, before any cache lookup. Return HTTP 401 or 403 for a missing or incorrect token. Disable redirects, interactive sign-in, request header logging and shared caching on this route.
+3. After successful authentication, remove the `Authorization` header before forwarding to ingest. For example, in the authenticated Nginx location use `proxy_set_header Authorization "";`. This directive only removes the header. Configure authentication separately. Keep the forwarding headers and rate limits described below.
+4. Save the same proxy token in **Admin → Settings → Remote extension operations** on a compatible OpenMapX host. Keep it out of the endpoint URL, JSON declaration and extension settings. Review the destination, addresses, paths and purposes before granting access.
+
+Check that direct access to ingest is blocked from the OpenMapX network. Requests to the proxy without a token and with an incorrect token should both fail. With the correct token, check that `/sources` reports `"scope": "public"`. It can list metadata for sources marked `restricted`. Check that their observations are absent from public reads. Forwarding a bearer token directly to ingest cannot enforce this policy. Ingest rejects an unknown bearer when an operator token is configured and serves public reads when none is configured.
+
+To rotate the token, configure the replacement at the proxy, replace it in OpenMapX, review the new approvals and remove the old token at the proxy. Revoke a compromised token at the proxy immediately.
+
 ## What each service trusts
 
 | Service           | Setting                                          | Default                                                          |

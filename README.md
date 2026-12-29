@@ -201,7 +201,7 @@ OpenMapX starts `openconditions-ingest` and `openconditions-contributions-api` b
 
 ### Read another operator’s public data
 
-Choose a trusted public OpenConditions API base URL. Use HTTPS without credentials, a query or a fragment. Check that the base serves `/status` and `/sources`. Review the operator’s privacy and data terms. OpenMapX sends that server map and route areas, filters and record IDs. It requests public data only and never sends the local operator token.
+Choose a trusted OpenConditions API base URL. Use HTTPS without credentials, a query or a fragment. Check that the base serves `/status` and `/sources`. Review the operator’s privacy and data terms. OpenMapX sends that server map and route areas, filters and record IDs. It requests public data only and never sends the local operator token.
 
 To run without local services, skip both defaults in the preview and the install. Replace the example URL with the operator’s API base URL.
 
@@ -211,6 +211,8 @@ openmapx ext install openconditions --confirmation "<fingerprint>" --skip-servic
 ```
 
 **Disable `crowd-reports` in Admin → Integrations** whenever you skip the contributions API. Otherwise the report button stays visible and submissions fail. Reports always go to the local contributions API. The remote endpoint supplies observations only. It does not provide Data Manager’s local traffic feed, Martin’s flow tiles or federation.
+
+In **Admin → Settings**, configure [remote extension operations](https://github.com/OpenMapX/openmapx/blob/main/docs/docs/administration/community-extensions.md#read-public-data-from-another-server). Approve discovery, check the source list and then approve queries. If you run the two services on separate machines and want to keep ingest private, [protect the read endpoint with a proxy](docs/reverse-proxies.md#protect-remote-reads-from-openmapx). This requires an OpenMapX host with support for authenticated remote operations. Older hosts support only public HTTPS endpoints without authentication.
 
 ### Change or update an installation
 

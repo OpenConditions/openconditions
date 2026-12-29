@@ -33,6 +33,7 @@ describe("setup", () => {
 
   test.each([
     "http://example.org",
+    "http://10.2.3.4:4100",
     "https://user:password@example.org",
     "https://user@example.org/path",
     "https://@example.org",
@@ -63,11 +64,15 @@ describe("setup", () => {
     });
   });
 
-  test.each([false, true])(
-    "uses only the public endpoint with local ingest resolved = %s",
-    async (local) => {
+  test.each([
+    { local: false, base: "https://conditions.example.org/api" },
+    { local: true, base: "https://conditions.example.org/api" },
+    { local: true, base: "https://10.2.3.4:8443/api" },
+    { local: false, base: "https://conditions.internal:8443/api" },
+  ])(
+    "leaves authentication to the host and reads public data from $base with local ingest = $local",
+    async ({ local, base }) => {
       const get = vi.fn(async () => OPERATOR_TOKEN);
-      const base = "https://conditions.example.org/api";
       const source = sourcesAnswer.sources.find((s) => s.id === "nl-ndw-events");
       assert.isDefined(source);
       const event = {
