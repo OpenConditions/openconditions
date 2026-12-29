@@ -20,6 +20,14 @@ curl -fsS "$base/segments.geojson?bbox=4.40,51.90,4.52,51.98" |
 
 An empty collection can mean there are no imported roads in the box. If roads have no measurements, check that sensors matched those roads, that the readings are fresh and that all contributing publishers permit public use. A sensor can have a [current reading](api.md#find-facilities-and-readings) without a matching road segment.
 
+### Why a site can have a speed but no segment
+
+The graph rebuild looks for a road within 35 metres of the sensor. If the site names a road number, the graph must carry a matching reference. A main carriageway and a slip road can share that number, so the matcher also checks the carriageway type when the publisher supplies it.
+
+A compass direction or bearing can distinguish opposite directions on the same road. A station's positive or negative direction along a numbered road doesn't tell you which way OpenStreetMap drew the road. If the direction can't be resolved or two matches are within 5 metres of each other in offset, the site stays off the segment map.
+
+For a measured link, the graph must follow the whole line in one direction. A gap or a crossing at the midpoint isn't enough. Each segment on the matched path gets one contribution from the site. If the publisher changes the site's location or direction, the next speed refresh stops using the changed reading until the [graph rebuild](routing.md#import-a-road-graph) matches it again.
+
 ## How congestion is derived
 
 A speed of 40 km/h might be normal for a city street and a queue on a motorway. The service compares the current speed with a free-flow speed for the same site. It uses a publisher's reference speed first, then an estimate from the site's own history, then a nearby OpenStreetMap speed limit if [fallback lookups](configuration.md#roads-and-crowd-reports) are enabled.

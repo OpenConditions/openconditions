@@ -131,6 +131,14 @@ The old key for feature `A#B` could also mean component `B` of feature `A`. [Mig
 2. Check the primary log. If it reports `fusions outdated`, wait for `fusion refresh done`. This job runs in the background even after `GET /status` is healthy. If it fails or stops, fix the cause and restart the primary to resume. No message is expected when there are no features to refresh.
 3. Check a known public reading with [`GET /observations/latest?canonical=1`](api.md#find-facilities-and-readings). A [combined reading](storage.md#read-api) stays hidden until the refresh identifies an eligible public location source. It can remain absent if none qualifies.
 
+### Rebuilding traffic speeds after migration 0010
+
+Stop old ingest writers before applying [migration 0010](https://github.com/OpenConditions/openconditions/blob/main/packages/core/drizzle/0010_directional_sensor_segments.sql). A measurement site can now match several directed segments. The migration clears old matches and the speeds and profiles that depended on them. Site readings, history and free-flow baselines remain available.
+
+After the flow sources have polled, run the [scheduled road graph rebuild](routing.md#import-a-road-graph). Check the matched count in the primary ingest log. The speed job runs every five minutes. [Inspect a known segment](speed-coverage.md#inspect-a-segment) after the next refresh.
+
+The default weekly profile job runs before the graph rebuild. To restore profiles sooner, set [`SEGMENT_PROFILE_CRON`](configuration.md#roads-and-crowd-reports) to an upcoming UTC time after the rebuild, restart primary ingest and check the log for `segment profiles: upserted`. Restore the usual schedule and restart primary ingest.
+
 ## Changing the schema
 
 Keep shipped migrations unchanged. Edit the [schema code](https://github.com/OpenConditions/openconditions/tree/main/packages/core/src/db) for tables, columns, defaults, constraints, indexes and keys. Run `pnpm --filter @openconditions/core db:generate`. For objects Drizzle cannot express, such as triggers or partitioned tables, run `pnpm --filter @openconditions/core db:generate --custom --name <name>` and write SQL in the new migration.
