@@ -392,6 +392,27 @@ describe("irve", () => {
     ]);
   });
 
+  test("IRVE: a bay reserved for both disabled drivers and two-wheelers is read as neither", () => {
+    const bay = (accessibilite_pmr: string, station_deux_roues: string) => {
+      const { out } = inAnyOrder([
+        {
+          accessibilite_pmr,
+          station_deux_roues,
+          implantation_station: "Parking privé réservé à la clientèle",
+        },
+      ]);
+      const { parkingRestrictions, wheelchairAccessible } = evsesOf(out.features[0])[0]!.details;
+      return [parkingRestrictions, wheelchairAccessible];
+    };
+    // The contradiction takes the accessibility with it, and nothing else.
+    expect(bay("Réservé PMR", "true")).toEqual([["customers"], undefined]);
+    expect(bay("Réservé PMR", "false")).toEqual([["customers", "disabled"], true]);
+    expect(bay("Accessible mais non réservé PMR", "true")).toEqual([
+      ["customers", "motorcycles"],
+      true,
+    ]);
+  });
+
   test("IRVE: a point outside roaming never takes the key of a roaming one", () => {
     const status = `${STATUS_HEADER}\nFRAAAE1,en_service,libre,2026-10-05T10:00:00Z,,fonctionnel,,`;
     const { out, skipped } = inAnyOrder(
