@@ -110,6 +110,8 @@ printf 'Authorization: Bearer %s\n' "$OPENCONDITIONS_OPERATOR_TOKEN" |
   jq '.feeds[] | select(.travelTimeCoverage) | {id, travelTimeCoverage}'
 ```
 
+The counts are of the last speed refresh. If a later poll withdraws a time, moves the route or lowers a score below the limit, the route leaves the routing feed at once, so the feed can carry fewer routes than `routing`. A newer time that still qualifies changes the speed at the next refresh. If a refresh cannot derive the speeds, the feed carries none until the next one and the counts are missing.
+
 `routes` is the sum of `routing` and all counts in `withheld`. `publicRouting` counts the routes in the public feed. Each withheld route appears once, under the first reason that rules it out.
 
 | Reason                                                                                          | What it means                                                                                      |
@@ -118,7 +120,7 @@ printf 'Authorization: Bearer %s\n' "$OPENCONDITIONS_OPERATOR_TOKEN" |
 | `missing_length`, `missing_geometry`, `too_short`, `too_long`, `carriageway`, `length_mismatch` | The published definition does not qualify.                                                         |
 | `no_nearby_road`, `no_continuous_path`, `ambiguous`, `search_limit`, `geometry`, `direction`    | No single path on the graph fits. Without a graph for the area, most routes have `no_nearby_road`. |
 | `road_class`, `matched_length`                                                                  | The path uses other roads or differs in length.                                                    |
-| `no_travel_time`, `route_revision`, `method`, `stale`, `future`, `implausible_speed`            | There is no usable time at the moment.                                                             |
+| `no_travel_time`, `route_definition`, `method`, `stale`, `future`, `implausible_speed`          | There is no usable time at the moment.                                                             |
 | `availability`, `coverage`, `timeliness`                                                        | NDW's score is too low.                                                                            |
 | `measured_link`, `overlap`                                                                      | A measurement has priority, or two routes compete.                                                 |
 

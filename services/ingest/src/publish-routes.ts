@@ -47,7 +47,11 @@ import {
   speedScopeClause,
 } from "./pipeline/speed-coverage.js";
 import { travelTimeRoutingFromEnv } from "./pipeline/travel-time-match.js";
-import { readTravelTimeCoverage, type TravelTimeCoverage } from "./pipeline/travel-time-speed.js";
+import {
+  readTravelTimeCoverage,
+  SERVED_TRAVEL_TIMES,
+  type TravelTimeCoverage,
+} from "./pipeline/travel-time-speed.js";
 import { runner } from "./query-runner.js";
 
 type Sql = postgres.Sql;
@@ -248,12 +252,7 @@ export function routingSpeedCsv(
   return Buffer.byteLength(all.csv) > maxBytes ? render(measured, maxBytes) : all;
 }
 
-/**
- * The routing rows derived from travel times, in the columns of the measured
- * ones. A row counts only with the refresh that wrote the speeds now stored,
- * on the graph now active and until its reading expires, so a refresh that
- * failed or a graph being rebuilt never leaves old rows beside new speeds.
- */
+/** The routing rows derived from travel times, in the columns of the measured ones. */
 function travelTimeRowsSql(scope: Scope, includeSites: boolean): string {
   return `SELECT true, rs.way_id, rs.dir, tt.current_kph, tt.free_flow_kph, tt.los,
       tt.permission_licenses, tt.from_fraction, tt.to_fraction,
@@ -262,11 +261,7 @@ function travelTimeRowsSql(scope: Scope, includeSites: boolean): string {
         ST_AsGeoJSON(ST_LineSubstring(rs.geom,tt.from_fraction,tt.to_fraction))::jsonb->'coordinates'
       END
     FROM conditions.travel_time_speed tt
-    JOIN conditions.road_segment rs USING (segment_id)
-    JOIN conditions.road_graph_state g
-      ON g.singleton AND g.status='ready' AND g.generation=tt.graph_generation
-    WHERE tt.expires_at > now()
-      AND tt.updated_at = COALESCE((SELECT max(updated_at) FROM conditions.segment_speed), tt.updated_at)
+    JOIN conditions.road_segment rs USING (segment_id) ${SERVED_TRAVEL_TIMES}
       AND ${speedScopeClause(scope, "tt")}`;
 }
 

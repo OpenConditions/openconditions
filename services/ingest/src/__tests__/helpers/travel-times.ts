@@ -18,8 +18,9 @@ export interface RouteReading {
   /** The end of the measured minute. */
   at: string;
   revision?: string;
-  /** The revision the reading names, when it is not the route's. */
+  /** What the reading says it is of, when that is not the route as given. */
   readingRevision?: string;
+  readingLengthM?: number;
   start?: string;
   end?: string;
   measurement?: Rec;
@@ -109,7 +110,15 @@ export async function writeRoutes(
           ? { type: "unknown" }
           : { type: "quantity", value: r.seconds, unit: "s" },
       aggregation: "mean",
-      ...(r.seconds === null ? {} : { measurement: { ...GOOD, ...r.measurement } }),
+      ...(r.seconds === null
+        ? {}
+        : {
+            measurement: {
+              ...GOOD,
+              routeLength: { value: r.readingLengthM ?? r.lengthM, unit: "m" },
+              ...r.measurement,
+            },
+          }),
     };
     observations.push({
       id: observationId(source, draft as Parameters<typeof observationId>[1]),

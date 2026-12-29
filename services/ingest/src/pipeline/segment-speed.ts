@@ -6,7 +6,7 @@ import {
   speedState,
   speedTime,
 } from "./speed-coverage.js";
-import { deriveTravelTimeSpeeds } from "./travel-time-speed.js";
+import { deriveTravelTimeSpeeds, dropTravelTimeSpeeds } from "./travel-time-speed.js";
 
 type Sql = postgres.Sql;
 // fuseSegmentSpeed and propagateSegmentSpeed both need to run against either
@@ -555,10 +555,14 @@ export async function refreshSegmentSpeed(
         const { estimated } = await propagateSegmentSpeed(tx, clock);
         let travelTimes = 0;
         try {
-          travelTimes = await tx.savepoint(async (sp) => {
-            await limitStatements(sp);
-            return deriveTravelTimeSpeeds(sp, at, opts.travelTimes === true);
-          });
+          // A savepoint each: a derivation that fails leaves none, not the last ones.
+          await tx.savepoint(dropTravelTimeSpeeds);
+          if (opts.travelTimes) {
+            travelTimes = await tx.savepoint(async (sp) => {
+              await limitStatements(sp);
+              return deriveTravelTimeSpeeds(sp, at);
+            });
+          }
         } catch (err) {
           coreLog.warn("[ingest] travel-time speeds unavailable:", err);
         }

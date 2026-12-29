@@ -33,6 +33,7 @@ interface Route {
   graph_generation: string;
   route_version: string | null;
   length_m: number | null;
+  location_hash: string;
   rejection: string | null;
   geometry: SensorLocation["geometry"] | null;
   segments: SpineSegment[] | null;
@@ -109,6 +110,7 @@ export async function bindTravelTimeRoutes(
       WITH due AS (
         SELECT f.id, f.content_hash, f.geom, g.generation,
           f.record #>> '{provenance,recordVersion}' AS route_version,
+          md5((f.record->'location')::text) AS location_hash,
           (f.record #>> '{details,length,value}')::double precision AS length_m,
           f.record #>> '{details,startCarriageway}' AS start_carriageway,
           f.record #>> '{details,endCarriageway}' AS end_carriageway
@@ -132,7 +134,7 @@ export async function bindTravelTimeRoutes(
         FROM due
       )
       SELECT id AS feature_id, content_hash AS definition_hash, generation AS graph_generation,
-        route_version, length_m, rejection,
+        route_version, length_m, location_hash, rejection,
         CASE WHEN rejection IS NULL THEN ST_AsGeoJSON(geom,15)::jsonb END AS geometry, nearby.segments
       FROM sites ${nearbySegments(tx, MAX_OFFSET_M)}`;
     let bound = 0;
@@ -163,7 +165,7 @@ export async function bindTravelTimeRoutes(
         ON CONFLICT (feature_id) DO UPDATE SET
           definition_hash=EXCLUDED.definition_hash, graph_generation=EXCLUDED.graph_generation,
           rules_version=EXCLUDED.rules_version, route_version=EXCLUDED.route_version,
-          length_m=EXCLUDED.length_m, reason=EXCLUDED.reason, spans=EXCLUDED.spans,
+          length_m=EXCLUDED.length_m, location_hash=EXCLUDED.location_hash, reason=EXCLUDED.reason, spans=EXCLUDED.spans,
           bound_at=EXCLUDED.bound_at`;
       if (clock() >= deadline) {
         more = true;

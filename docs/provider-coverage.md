@@ -32,21 +32,22 @@ curl -fsS "$base/observations/latest?source=nl-ndw-traveltimes&property=traffic.
 
 Look for a duration in seconds under `result` and the start and end of the measured minute under `phenomenonTime`. The route itself is a [feature](api.md#find-facilities-and-readings) of kind `travel_time_route` with its line and NDW's stated length. The line's drawing order does not tell you the direction of travel.
 
-**A time is calculated, not measured from end to end.** NDW adds up the speeds of shorter stretches. Each can use vehicles seen up to 30 minutes ago, and NDW fills gaps from neighbouring stretches. Read `measurement` before you rely on a value.
+**A time is calculated, not measured from end to end.** NDW works out how long each shorter stretch along the route takes at its current speed and adds up those times. A stretch's speed can rest on vehicles seen up to 30 minutes ago, and NDW fills gaps from neighbouring stretches. Read `measurement` before you rely on a value.
 
 | Field             | Meaning                                                                                                                        |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `method`          | `reconstituted` for every time in this feed.                                                                                   |
+| `routeLength`     | Length of the route the time is for, in metres. Use it with the time if you calculate a mean speed.                            |
 | `availabilityPct` | Share of the route's length with data. NDW publishes no time below 60%.                                                        |
 | `coveragePct`     | How well vehicles covered the route, scaled to 100. **It is not a number of vehicles.**                                        |
 | `timelinessPct`   | How recent the data are. NDW describes 100 as up to 5 minutes old on average, 80 as 5 to 10 minutes and 0 as up to 30 minutes. |
 | `expected`        | The time NDW normally expects at this moment. It can include everyday congestion, so do not use it as the time in free flow.   |
 
-If NDW marks a time as faulty or has too little data, the next poll replaces the old time with a result of type `unknown`. The same happens to a time that names another revision of its route than the table on your server. Ingest then loads the table again, at most every 15 minutes. It normally does so once an hour. A route that disappears from the table is withdrawn.
+If NDW marks a time as faulty or has too little data, the next poll replaces the old time with a result of type `unknown`. The same happens to a time that names another revision of its route than the table on your server. Ingest then loads the table again, at most every 15 minutes. It normally does so once an hour. A route that disappears from the table is withdrawn. If a download breaks off, or says nothing usable about most routes, the poll fails and changes nothing.
 
 The same files hold times calculated from induction loops and from number plates. Ingest leaves both out. The loops already supply speeds to `nl-ndw-flow`, and many number plate routes have a length that contradicts their line.
 
-A poll downloads 2 MB and the hourly table 12 MB, which expands to 143 MB. Allow about 1.5 GB of heap while a poll is written. If it delays other feeds, [move it to a second process](ingest.md#a-second-ingest-process). Travel times have no effect on maps or routes unless you [opt in to routing on them](speed-coverage.md#try-travel-times-for-routing).
+A poll downloads 2 MB and the hourly table 12 MB, which expands to 143 MB. Allow about 1.5 GB of heap while a poll is written. Ingest writes one large feed at a time, so this poll waits for others such as `nl-ndw-flow`, and they wait for it. If that delays them too much, [move it to a second process](ingest.md#a-second-ingest-process). Travel times have no effect on maps or routes unless you [opt in to routing on them](speed-coverage.md#try-travel-times-for-routing).
 
 ## Caltrans message signs
 

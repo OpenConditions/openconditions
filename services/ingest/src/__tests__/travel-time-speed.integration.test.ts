@@ -27,8 +27,8 @@ useTestSql(
   { max: 2 },
 );
 
-// The export compares a row's expiry with the database's clock.
-const at = new Date(Math.floor(Date.now() / 60_000) * 60_000).toISOString();
+// The feed judges the reading in effect by the database's clock: leave room for later ones.
+const at = new Date(Math.floor(Date.now() / 60_000 - 5) * 60_000).toISOString();
 const minutes = (n: number) => new Date(Date.parse(at) + n * 60_000).toISOString();
 const now = () => at;
 const SRC = "nl-ndw-traveltimes";
@@ -244,7 +244,8 @@ describe("travel times as routing speeds", () => {
     ["method", { measurement: { method: "estimated" } }],
     ["no_travel_time", { seconds: null }],
     ["implausible_speed", { seconds: 5 }],
-    ["route_revision", { readingRevision: "2" }],
+    ["route_definition", { readingRevision: "2" }],
+    ["route_definition", { readingLengthM: 280 }],
     ["stale", { at: minutes(-15) }],
     ["future", { at: minutes(2) }],
   ] as const)("withholds a route for %s", async (reason, extra) => {
@@ -259,18 +260,80 @@ describe("travel times as routing speeds", () => {
     expect(await rows()).toEqual([]);
   });
 
-  it("stops routing on a time as soon as its quality drops", async () => {
-    await cycle([route("a", 5.004, 5.008)]);
-    expect(await rows()).toHaveLength(1);
-    const worse = route("a", 5.004, 5.008, { at: minutes(1), measurement: { timelinessPct: 60 } });
-    await writeRoutes(sql, SRC, [worse], at);
-    await refresh();
-    expect(await rows()).toEqual([]);
+  // A poll lands between two refreshes, and the speed derived before it is still stored.
+  const poll = (extra: Partial<RouteReading>, from = 5.004, to = 5.008) =>
+    writeRoutes(sql, SRC, [route("a", from, to, extra), route("b", 5.012, 5.018)], minutes(1));
+  const ways = async () => (await rows()).map((r) => r.split(",")[0]).sort();
+  const seed = async () => {
+    await cycle([route("a", 5.004, 5.008), route("b", 5.012, 5.018)]);
+    expect(await ways()).toEqual(["1", "2"]);
+  };
+
+  it.each([
+    ["has no time any more", { at: minutes(1), seconds: null }],
+    ["is worse", { at: minutes(1), measurement: { timelinessPct: 60 } }],
+    ["was corrected for the same minute", { measurement: { timelinessPct: 1 } }],
+    ["is implausible", { at: minutes(1), seconds: 5 }],
+    ["has a new revision", { at: minutes(1), revision: "2" }],
+    ["has a corrected length under one revision", { at: minutes(1), lengthM: 280 }],
+  ] as const)("stops routing on a route at the poll that says it %s", async (_what, extra) => {
+    await seed();
+    await poll(extra);
+    // The other route keeps its speed.
+    expect(await ways()).toEqual(["2"]);
   });
 
+  it("stops routing on a withdrawn route at once", async () => {
+    await seed();
+    await writeRoutes(sql, SRC, [route("b", 5.012, 5.018)], minutes(1));
+    expect(await ways()).toEqual(["2"]);
+  });
+
+  it("keeps a derived speed through newer readings that qualify", async () => {
+    await seed();
+    const before = await rows();
+    await poll({ at: minutes(1), seconds: 20 });
+    expect(await rows()).toEqual(before);
+    await refresh(() => minutes(1));
+    expect((await rows()).sort()).not.toEqual(before.sort());
+    expect(await ways()).toEqual(["1", "2"]);
+  });
+
+  it("serves nothing of a route's old place once it is matched to a new one", async () => {
+    await seed();
+    await poll({ at: minutes(1), revision: "2" }, 5.001, 5.003);
+    expect(await bindTravelTimeRoutes(sql, () => minutes(1))).toMatchObject({ matched: 1 });
+    expect(await ways()).toEqual(["2"]);
+    await refresh(() => minutes(1));
+    expect(await ways()).toEqual(["1", "2"]);
+    expect((await rows()).find((r) => r.startsWith("1,"))).toMatch(/,5\.001\d* 52;5\.003\d* 52$/);
+  });
+
+  it.each([
+    ["moved", 5.001, 5.005, {}],
+    ["corrected in length", 5.004, 5.008, { lengthM: 280 }],
+  ] as const)(
+    "does not put an older time on a route that was %s under the same revision",
+    async (_what, from, to, extra) => {
+      await seed();
+      // The reading is older than the one in effect, so only the route changes.
+      await poll({ at: minutes(-1), ...extra }, from, to);
+      expect(await ways()).toEqual(["2"]);
+      await bindTravelTimeRoutes(sql, () => minutes(1));
+      expect(await ways()).toEqual(["2"]);
+      await refresh(() => minutes(1));
+      expect(await ways()).toEqual(["2"]);
+      expect(await coverage()).toMatchObject({ routing: 1, withheld: { route_definition: 1 } });
+      // A time of the route as it is now is used.
+      await poll({ at: minutes(2), ...extra }, from, to);
+      await refresh(() => minutes(2));
+      expect(await ways()).toEqual(["1", "2"]);
+    },
+  );
+
   it("serves no row past the life of its reading", async () => {
-    await cycle([route("a", 5.004, 5.008, { at: minutes(-14) })]);
-    expect(await coverage()).toMatchObject({ routing: 1 });
+    await cycle([route("a", 5.004, 5.008)]);
+    expect(await rows()).toHaveLength(1);
     await sql`UPDATE conditions.travel_time_speed SET expires_at = now() - interval '1 second'`;
     expect(await rows()).toEqual([]);
   });
@@ -303,6 +366,22 @@ describe("travel times as routing speeds", () => {
     await seedTravelTimeSource(sql, SRC);
     await sql`UPDATE conditions.travel_time_speed SET permission_licenses = NULL`;
     expect(await rows({})).toEqual([]);
+  });
+
+  it("drops the old times of a cycle whose derivation fails, with no measured speed to date them", async () => {
+    await cycle([route("a", 5.004, 5.008)]);
+    expect(await rows()).toHaveLength(1);
+    await sql`ALTER TABLE conditions.travel_time_coverage ADD CONSTRAINT broken CHECK (false) NOT VALID`;
+    try {
+      expect(await refresh(() => minutes(1))).toMatchObject({ measured: 0, travelTimes: 0 });
+      // The reading still qualifies: only the refresh can have dropped its speed.
+      expect(await rows()).toEqual([]);
+      expect(await sql`SELECT FROM conditions.travel_time_speed`).toHaveLength(0);
+      expect(await coverage()).toBeUndefined();
+    } finally {
+      await sql`ALTER TABLE conditions.travel_time_coverage DROP CONSTRAINT broken`;
+    }
+    expect(await refresh(() => minutes(1))).toMatchObject({ travelTimes: 1 });
   });
 
   it("keeps the measured speeds of a cycle whose derivation fails, and drops the old times", async () => {

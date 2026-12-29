@@ -256,9 +256,14 @@ export const travelTimeBinding = conditionsSchema.table(
     definitionHash: text("definition_hash").notNull(),
     graphGeneration: text("graph_generation").notNull(),
     rulesVersion: integer("rules_version").notNull(),
-    /** The publisher's revision of the route, which a reading must name. */
+    /**
+     * What a reading has to be about to be one of this definition: the
+     * publisher's revision, its length and the hash of its location. A
+     * publisher can move a route or correct its length under one revision.
+     */
     routeVersion: text("route_version"),
     lengthM: doublePrecision("length_m"),
+    locationHash: text("location_hash").notNull(),
     reason: text("reason"),
     /** `{segment_id, from_fraction, to_fraction}` in travel order. No foreign key: a graph rebuild replaces every segment. */
     spans: jsonb("spans"),
@@ -285,6 +290,8 @@ export const travelTimeSpeed = conditionsSchema.table(
     toFraction: doublePrecision("to_fraction").notNull(),
     /** The travel-time series behind the speed. */
     seriesId: bigint("series_id", { mode: "bigint" }).notNull(),
+    /** The definition of the route it was derived for: a row of an earlier one is not served. */
+    definitionHash: text("definition_hash").notNull(),
     graphGeneration: text("graph_generation").notNull(),
     currentKph: doublePrecision("current_kph").notNull(),
     freeFlowKph: doublePrecision("free_flow_kph"),

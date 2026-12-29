@@ -7325,6 +7325,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "location_hash": {
+          "name": "location_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "reason": {
           "name": "reason",
           "type": "text",
@@ -7428,6 +7434,12 @@
         "series_id": {
           "name": "series_id",
           "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "definition_hash": {
+          "name": "definition_hash",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
