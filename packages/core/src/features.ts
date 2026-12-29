@@ -98,10 +98,8 @@ export async function listCanonicalFeatures(
   // A member the scope withholds lends the cluster neither its record nor,
   // through it, its components or credit.
   const live = liveClauses("m", at, { scope: q.scope }, p);
-  // Without a box, walking the clusters in id order and stopping at the page
-  // limit is cheapest. A box may hold few features of many clusters: there
-  // the box picks the features (spatial index) and each one's cluster is
-  // looked up by member, rather than testing every cluster until a page fills.
+  // A box may hold few features of many clusters. The spatial index finds
+  // the features and the member index finds their clusters.
   // The lookup is its own subplan: as a semi-join the planner walks the
   // clusters in id order and tests each one's members against the boxed
   // features, which on a national register takes tens of seconds.
@@ -111,8 +109,7 @@ export async function listCanonicalFeatures(
            SELECT h.canonical_feature_id FROM conditions.feature f
              JOIN conditions.feature_canonical h ON h.member_ids @> ARRAY[f.id]
             WHERE ${matching.join(" AND ")}))`
-      : `EXISTS (SELECT 1 FROM conditions.feature f
-                  WHERE f.id = ANY(c.member_ids) AND ${matching.join(" AND ")})`,
+      : canonicalMemberMatch(q, matching.join(" AND "), p),
   ];
   if (q.cursor !== undefined) clauses.push(`c.canonical_feature_id > ${p(q.cursor)}`);
   const rows = await db.execute<
@@ -145,6 +142,36 @@ export async function listCanonicalFeatures(
     })),
     next: rows.length > q.limit && last !== undefined ? last.canonical_feature_id : null,
   };
+}
+
+// Bound both the source probe and the page of ids the ordered fallback collects.
+const MAX_SOURCE_LOOKUP = 1000;
+
+function canonicalMemberMatch(q: FeatureQuery, matching: string, p: (v: unknown) => string) {
+  const ordered = `EXISTS (SELECT 1 FROM conditions.feature f
+                  WHERE f.id = ANY(c.member_ids) AND ${matching})`;
+  if (q.cursor !== undefined || !hasOnlySourceFilter(q) || q.limit > MAX_SOURCE_LOOKUP) {
+    return ordered;
+  }
+
+  // A small feed can be scattered across the whole canonical index. Check
+  // for a row past two pages (including lookahead) in (source_id, id).
+  // Count even expired and tombstoned rows so the probe can stop early.
+  // For a small feed the probe proves the inner LIMIT cannot drop a match.
+  // It bounds the planner's row estimate for the GIN join even on large feeds.
+  // ANY collapses multiple hits on one cluster before the outer page limit.
+  const cap = p(Math.min(2 * (q.limit + 1), MAX_SOURCE_LOOKUP));
+  return `c.canonical_feature_id = ANY(CASE
+    WHEN EXISTS (SELECT 1 FROM conditions.feature
+                  WHERE source_id = ANY(${p(q.sources)}::text[])
+                  ORDER BY source_id, id OFFSET ${cap})
+    THEN ARRAY(SELECT c.canonical_feature_id FROM conditions.feature_canonical c
+                WHERE ${ordered} ORDER BY c.canonical_feature_id LIMIT ${p(q.limit + 1)})
+    ELSE ARRAY(SELECT h.canonical_feature_id
+                 FROM (SELECT f.id FROM conditions.feature f WHERE ${matching}
+                        ORDER BY f.source_id, f.id LIMIT ${cap}) f
+                 JOIN conditions.feature_canonical h ON h.member_ids @> ARRAY[f.id])
+    END)`;
 }
 
 /**
