@@ -217,7 +217,7 @@ const FORMATS: FeedFormat<RoadFeed>[] = [
   {
     id: "caltrans-lcs",
     kind: "situations",
-    products: ["events"],
+    products: ["events", "conditions"],
     endpoints: { main: MAIN },
     parse: parseCaltransLcs,
     reparseUnchanged: true,

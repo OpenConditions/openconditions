@@ -53,6 +53,7 @@ describe("roads formats", () => {
     expect(situations.map((f) => f.id).sort()).toEqual(
       [
         "autobahn",
+        "caltrans-lcs",
         "cars",
         "cifs",
         "datex2",
