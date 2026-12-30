@@ -75,6 +75,28 @@ describe("normalizePem", () => {
     expect(out.trimEnd().endsWith("\n-----END PRIVATE KEY-----")).toBe(true);
   });
 
+  it("preserves the order and labels of adjacent complete blocks", () => {
+    const chain =
+      "-----BEGIN CERTIFICATE----- AAAA -----END CERTIFICATE-----" +
+      "-----BEGIN CERTIFICATE----- BBBB -----END CERTIFICATE-----" +
+      "-----BEGIN RSA PRIVATE KEY----- CCCC -----END RSA PRIVATE KEY-----";
+    expect(normalizePem(chain)).toBe(
+      "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n" +
+        "-----BEGIN CERTIFICATE-----\nBBBB\n-----END CERTIFICATE-----\n" +
+        "-----BEGIN RSA PRIVATE KEY-----\nCCCC\n-----END RSA PRIVATE KEY-----\n",
+    );
+  });
+
+  it("never joins mismatched boundaries or includes an unfinished block in a later one", () => {
+    const mismatch = "-----BEGIN CERTIFICATE----- AAAA -----END PRIVATE KEY-----";
+    expect(normalizePem(mismatch)).toBe(mismatch);
+    const incomplete = "-----BEGIN CERTIFICATE----- AAAA ".repeat(512);
+    expect(normalizePem(incomplete)).toBe(incomplete);
+    expect(
+      normalizePem(`${incomplete}-----BEGIN CERTIFICATE----- BBBB -----END CERTIFICATE-----`),
+    ).toBe("-----BEGIN CERTIFICATE-----\nBBBB\n-----END CERTIFICATE-----\n");
+  });
+
   it("returns input unchanged when no PEM block is present", () => {
     expect(normalizePem("not-a-pem")).toBe("not-a-pem");
   });

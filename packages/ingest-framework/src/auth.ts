@@ -77,11 +77,21 @@ type CredentialReader = ReturnType<typeof credentialReader>;
  * re-wrap at 64 columns. Returns the input unchanged when it holds no PEM block.
  */
 export function normalizePem(raw: string): string {
-  const re = /-----BEGIN ([A-Z0-9 ]+?)-----([\s\S]*?)-----END \1-----/g;
+  // Scan each boundary once. A second BEGIN replaces an unfinished block,
+  // so malformed input never makes us search the same body repeatedly.
+  let pending: { label: string; start: number } | undefined;
   const blocks: string[] = [];
-  for (let m = re.exec(raw); m !== null; m = re.exec(raw)) {
-    const label = m[1] ?? "";
-    const body = ((m[2] ?? "").match(/[A-Za-z0-9+/=]/g) ?? []).join("");
+  for (const marker of raw.matchAll(/-----(BEGIN|END) ([A-Z0-9 ]+)-----/g)) {
+    const label = marker[2];
+    if (!label) continue;
+    if (marker[1] === "BEGIN") {
+      pending = { label, start: marker.index + marker[0].length };
+      continue;
+    }
+    const block = pending;
+    pending = undefined;
+    if (block?.label !== label) continue;
+    const body = raw.slice(block.start, marker.index).replace(/[^A-Za-z0-9+/=]/g, "");
     const wrapped = body.match(/.{1,64}/g)?.join("\n") ?? "";
     blocks.push(`-----BEGIN ${label}-----\n${wrapped}\n-----END ${label}-----`);
   }
