@@ -639,7 +639,7 @@ describe("charging-sites-openconditions", () => {
       { components: fee("0"), restrictions: { ...limits, maxDuration: { value: 300, unit: "s" } } },
       {
         components: fee("30"),
-        restrictions: { ...limits, maxVehicleSocPct: 95, maxCongestionPct: 0 },
+        restrictions: { ...limits, maxVehicleSocPct: 95, maxCongestionPct: 95 },
       },
       { components: [{ type: "energy", price: { amount: "0.40", currency: "EUR" } }] },
     ];
@@ -651,11 +651,20 @@ describe("charging-sites-openconditions", () => {
       },
       {
         components: [{ type: "congestion_time", price: 30, stepSize: 60 }],
-        restrictions: { ...limits, maxVehicleSocPct: 95, maxCongestionPct: 0 },
+        restrictions: { ...limits, maxVehicleSocPct: 95, maxCongestionPct: 95 },
       },
       { components: [{ type: "energy", price: 0.4 }] },
     ]);
     expect(site.evses[0]?.connectors[0]?.tariffIds).toEqual([tariff.id]);
+  });
+
+  test("a bound of 0 is passed on, never read as unset", () => {
+    const answer = body();
+    const tariff = nth(offersOf(answer, SITE_ID), 0);
+    const energy = { type: "energy", price: { amount: "0.40", currency: "EUR" } };
+    const zero = { minVehicleSocPct: 0, maxCongestionPct: 0 };
+    tariff.elements = [{ components: [energy], restrictions: zero }, { components: [energy] }];
+    expect(mappedSite(answer).tariffs[0]?.elements[0]?.restrictions).toEqual(zero);
   });
 
   test("a tariff keeps its other prices beside a component the SDK has no type for", () => {
