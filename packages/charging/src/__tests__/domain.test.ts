@@ -87,6 +87,7 @@ test("chargingDomain registers its formats with their roles and what they produc
       dictionary: { required: false },
       status: { ...live, offers: true },
     },
+    "circuit-electrique": main,
     cynap: main,
     chargy: main,
     evroam: main,

@@ -12,6 +12,7 @@ import {
 import { parseAfdc } from "./formats/afdc.js";
 import { parseBnetza } from "./formats/bnetza.js";
 import { parseChargy } from "./formats/chargy.js";
+import { parseCircuitElectrique } from "./formats/circuit-electrique.js";
 import { parseCynap } from "./formats/cynap.js";
 import { parseDatex2, parseDatex2Status } from "./formats/datex2.js";
 import { parseDigitraffic, parseDigitrafficStatus } from "./formats/digitraffic.js";
@@ -157,6 +158,8 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
     },
     parseEipaStatus,
   ),
+  // One row per charge point, prices included and no live state.
+  sites("circuit-electrique", parseCircuitElectrique),
   sites("cynap", parseCynap),
   // One KML, sites and every connector's live state together.
   sites("chargy", parseChargy),
