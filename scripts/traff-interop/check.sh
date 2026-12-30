@@ -10,10 +10,11 @@ mkdir -p "$interop_tmp/jars" "$interop_tmp/classes" "$interop_tmp/feeds"
 git clone --quiet https://gitlab.com/traffxml/libtraff.git "$interop_tmp/libtraff"
 git -C "$interop_tmp/libtraff" checkout --quiet ae6e2ae72c6950949864306d64dabd8091bd0f15
 # Maven Central sometimes answers 429 to shared CI runners. curl waits longer
-# before each retry, or as long as the server asks.
+# before each retry, or as long as the server asks. A dropped or stalled
+# transfer is tried again too.
 download() {
   curl --fail --silent --show-error --location \
-    --retry 6 --retry-connrefused --retry-max-time 180 "$1" -o "$2"
+    --max-time 60 --retry 6 --retry-all-errors --retry-max-time 180 "$1" -o "$2"
 }
 download https://repo.maven.apache.org/maven2/org/simpleframework/simple-xml/2.7.1/simple-xml-2.7.1.jar \
   "$interop_tmp/jars/simple-xml.jar"
@@ -37,6 +38,7 @@ java_bin="${JAVA_HOME:+$JAVA_HOME/bin/}"
 
 # CoMaps traffic branch and its exact pugixml submodule. Keep the upstream
 # reader and timestamp parser unmodified, including their rejection paths.
+# The project's GitHub mirror serves them; the checksums hold for either host.
 comaps=86d1614f408456c5120a448dc26455dbeadbc8c7
 pugi=caade5a28aad86b92a4b5337a9dc70c4ba73c5eb
 native="$interop_tmp/comaps"
@@ -44,7 +46,7 @@ mkdir -p "$native"/{traffxml,traffic,pugi,base,geometry,indexer}
 while read -r hash path; do
   case "$path" in
     pugi/*) url="https://raw.githubusercontent.com/zeux/pugixml/$pugi/src/${path#pugi/}" ;;
-    *) url="https://codeberg.org/comaps/comaps/raw/commit/$comaps/libs/$path" ;;
+    *) url="https://raw.githubusercontent.com/comaps/comaps/$comaps/libs/$path" ;;
   esac
   download "$url" "$native/$path"
   (cd "$native" && printf '%s  %s\n' "$hash" "$path" | shasum -a 256 -c -)
