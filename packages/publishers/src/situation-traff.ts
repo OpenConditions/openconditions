@@ -542,10 +542,28 @@ function matchedTravelOrder(situation: Rec, matches?: ReadonlyMap<string, number
   );
 }
 
+/** TraFF consumers can route on any event. Apply this before folding reports too. */
+export function hasTraffRoutingEvidence(situation: Rec): boolean {
+  return (
+    (situation["provenance"] as Rec | undefined)?.["origin"] !== "crowd" ||
+    (situation["evidence"] as Rec | undefined)?.["routingEligible"] === true
+  );
+}
+
 function exportDirection(
   diagnostics: ProjectionDiagnostics,
   options?: TraffOptions,
 ): Directionality | undefined {
+  if (!hasTraffRoutingEvidence(diagnostics.situation)) {
+    diagnostics.emit(
+      "crowd_not_routing_eligible",
+      "situation",
+      "withheld",
+      "/evidence/routingEligible",
+      "This crowd report has no explicit routing approval.",
+    );
+    return undefined;
+  }
   const travelOrder = matchedTravelOrder(diagnostics.situation, options?.matchedDirections);
   const blocked = diagnostics.blocked("traff", {
     place: tablePlace,
@@ -689,10 +707,15 @@ const LAST_WIRE_TIME = Date.parse("9999-12-31T23:59:59Z");
  * source's open-ended `9999-12-31T23:59:59-05:00` falls in the year 10000 in
  * UTC, which has no four-digit year, so it is held at the last second that has.
  */
-const wireTime = (value: string) =>
-  new Date(Math.min(Math.max(Date.parse(value), FIRST_WIRE_TIME), LAST_WIRE_TIME))
+export const traffTime = (milliseconds: number) =>
+  new Date(Math.min(Math.max(milliseconds, FIRST_WIRE_TIME), LAST_WIRE_TIME))
     .toISOString()
     .replace(/\.\d{3}Z$/, "Z");
+
+const wireTime = (value: string) => traffTime(Date.parse(value));
+
+/** Checkpoint for readers that require expiry even when the source has no end. */
+export const TRAFF_CHECKPOINT_MS = 3600_000;
 
 function buildMessage(
   situation: Rec,
@@ -761,10 +784,19 @@ export function situationsToTraff(
   report?: ExportDiagnosticSink,
   options?: TraffOptions,
 ): string {
-  const message = situations.flatMap((situation) =>
-    situationTraffMessages(registry, situation, at, report, options).map((m) => m.xml),
+  const checkpoint = traffTime(at.getTime() + TRAFF_CHECKPOINT_MS);
+  const messages = situations.flatMap((situation) =>
+    situationTraffMessages(registry, situation, at, report, options).map(({ xml }) => {
+      xml["@_expiration_time"] ??= checkpoint;
+      return xml;
+    }),
   );
-  return buildXmlDocument({ feed: { message } });
+  return traffFeedDocument(messages);
+}
+
+/** A standalone feed uses the same message representation as subscription responses. */
+export function traffFeedDocument(messages: readonly Rec[]): string {
+  return buildXmlDocument({ feed: { message: messages } });
 }
 
 type TraffStatus =

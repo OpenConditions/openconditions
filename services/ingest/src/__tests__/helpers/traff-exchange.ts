@@ -11,9 +11,11 @@ export async function writeTraffExchange(
   registry: Registry,
   at: Date,
   record: Record<string, unknown>,
+  inventory: Record<string, unknown>[],
 ) {
   const first = {
     ...record,
+    validity: { status: "active", start: "2026-09-06T08:00:00Z" },
     provenance: { ...(record["provenance"] as object), attribution: { license: "CC0-1.0" } },
   };
   const east = {
@@ -29,7 +31,7 @@ export async function writeTraffExchange(
       },
     },
   };
-  let rows = [first, east];
+  let rows: Record<string, unknown>[] = [first, east];
   const sql = {
     begin: (_mode: string, run: (tx: unknown) => unknown) =>
       run({ unsafe: async () => rows.map((record) => ({ record })) }),
@@ -47,7 +49,13 @@ export async function writeTraffExchange(
     await writeFile(join(dir, `${name}.xml`), res.body);
     return res.body;
   }
+  async function download(name: string) {
+    const res = await app.inject("/traff/comaps.xml?bbox=51,6,52,7");
+    if (res.statusCode !== 200) throw new Error(`TraFF ${name} returned HTTP ${res.statusCode}`);
+    await writeFile(join(dir, `${name}.xml`), res.body);
+  }
   try {
+    await download("download");
     await send("capabilities", '<request operation="GET_CAPABILITIES"/>');
     const filter = await readFile(join(dir, "comaps-filter.xml"), "utf8");
     const xml = await send(
@@ -63,8 +71,12 @@ export async function writeTraffExchange(
     await send("change", await clientRequest("change"));
     rows = [east];
     await send("withdrawn", poll);
+    rows = [first, east];
+    await send("restored", poll);
     at = new Date(at.getTime() + 3600_000);
     await send("expired", poll);
+    rows = inventory.map((item) => ({ ...item, provenance: first.provenance }));
+    await download("comaps-inventory");
   } finally {
     await app.close();
   }

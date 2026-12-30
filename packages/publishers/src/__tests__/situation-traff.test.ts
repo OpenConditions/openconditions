@@ -886,3 +886,39 @@ it("does not widen a direction declared only in an effect's partial location", (
   });
   expect(parser.parse(situationsToTraff(registry, [record], AT)).feed.message).toBeUndefined();
 });
+
+it("requires explicit routing eligibility before projecting any part of a crowd report", () => {
+  const crowd = situation({ provenance: { origin: "crowd", attribution: { license: "CC0-1.0" } } });
+  for (const evidence of [undefined, {}, { routingEligible: false }, { routingEligible: "true" }]) {
+    const report = vi.fn();
+    const record = { ...crowd, evidence };
+    expect(types(record)).toEqual([]);
+    expect(situationsToTraff(registry, [record], AT, report)).not.toContain("<message ");
+    expect(report).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        code: "crowd_not_routing_eligible",
+        scope: "situation",
+        disposition: "withheld",
+        path: "/evidence/routingEligible",
+      }),
+    );
+  }
+  expect(types({ ...crowd, evidence: { routingEligible: true } })).toContain("RESTRICTION_CLOSED");
+  expect(types(situation({ evidence: { routingEligible: false } }))).toContain(
+    "RESTRICTION_CLOSED",
+  );
+});
+
+it("gives an open snapshot a checkpoint without changing a supplied expiry or end", () => {
+  const open = situation({ validity: { status: "active" } });
+  expect(situationsToTraff(registry, [open], AT)).toContain(
+    'expiration_time="2026-09-06T11:00:00Z"',
+  );
+  const short = {
+    ...open,
+    freshness: { fetchedAt: AT.toISOString(), expiresAt: "2026-09-06T10:02:00Z" },
+  };
+  expect(situationsToTraff(registry, [short], AT)).toContain(
+    'expiration_time="2026-09-06T10:02:00Z"',
+  );
+});

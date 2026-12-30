@@ -1,17 +1,29 @@
 import { randomUUID } from "node:crypto";
 import { createManagedScheduler } from "@openconditions/core/server";
-import { traffResponse } from "@openconditions/publishers";
-import type { FastifyInstance, FastifyReply } from "fastify";
-import type { ApiContext } from "./route-context.js";
+import { traffFeedDocument, traffResponse, traffTime } from "@openconditions/publishers";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { type ApiContext, parse } from "./route-context.js";
 import { CompleteFeedTooLargeError, MAX_COMPLETE_FEED_BYTES } from "./traff.js";
-import { MAX_HISTORY_BYTES, readTraffFeed, type TraffHistory } from "./traff-feed.js";
-import { parseTraffRequest, type TraffFilter } from "./traff-request.js";
+import { TraffBusyError, TraffClock } from "./traff-clock.js";
+import {
+  MAX_HISTORY_BYTES,
+  readTraffFeed,
+  type TraffHistory,
+  type TraffReader,
+} from "./traff-feed.js";
+import {
+  COMAPS_TRAFF_PATH,
+  parseTraffRequest,
+  TraffDownloadQuery,
+  type TraffFilter,
+} from "./traff-request.js";
 
 const TIMEOUT_SECONDS = 3600;
 const MAX_SESSIONS = 1024;
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_PENDING = 4;
 interface Session {
+  reader: TraffReader;
   filters: TraffFilter[];
   history: TraffHistory;
   expires: number;
@@ -23,29 +35,66 @@ export function registerTraffSubscriptions(
   app: FastifyInstance,
   ctx: Pick<ApiContext, "sql" | "now" | "deps">,
 ): void {
-  app.register(async (post) => {
+  app.register(async (protocol) => {
+    const clock = new TraffClock();
     const sessions = new Map<string, Session>();
     const pending = new Set<string>();
     let reserved = 0;
+    let downloads = 0;
+    const busy = () => pending.size + downloads >= MAX_PENDING;
     function prune() {
       const now = ctx.now().getTime();
+      clock.prune(traffTime(now));
       for (const [id, session] of sessions) {
         if (!pending.has(id) && session.expires <= now) sessions.delete(id);
       }
     }
     const scheduler = createManagedScheduler();
     scheduler.every("traff-subscription-expiry", 60_000, prune, { unref: true });
-    post.addHook("onClose", async () => {
+    protocol.addHook("onClose", async () => {
       scheduler.close();
       sessions.clear();
     });
-    post.removeAllContentTypeParsers();
-    post.addContentTypeParser(
+    protocol.removeAllContentTypeParsers();
+    protocol.addContentTypeParser(
       ["application/xml", "text/xml"],
       { parseAs: "buffer", bodyLimit: MAX_REQUEST_BYTES },
       (_req, body, done) => done(null, body),
     );
-    post.post("/traff.xml", { bodyLimit: MAX_REQUEST_BYTES }, async (req, reply) => {
+    // CoMaps uses one configured URL for downloads and subscription requests.
+    // Share admission and the initial projection, without opening a GET session.
+    protocol.get(COMAPS_TRAFF_PATH, async (req, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const query = parse(TraffDownloadQuery, req.query, reply);
+      if (!query) return reply;
+      if (busy()) return reply.status(503).send({ error: "TraFF service busy" });
+      downloads++;
+      try {
+        const filter = { boxes: query.bbox, minRoadClass: query.min_road_class };
+        const { messages, licenses } = await readTraffFeed(ctx, [filter], clock, "comaps");
+        if (reply.raw.destroyed) return reply.hijack();
+        const xml = traffFeedDocument(messages);
+        if (Buffer.byteLength(xml) > MAX_COMPLETE_FEED_BYTES)
+          throw new CompleteFeedTooLargeError("TraFF");
+        reply.type("application/xml; charset=utf-8").header("X-Data-License", licenses);
+        await writeFeed(reply, xml);
+      } catch (error) {
+        if (reply.sent || reply.raw.destroyed) return reply.hijack();
+        if (error instanceof CompleteFeedTooLargeError)
+          return reply.status(413).send({ error: error.message });
+        if (error instanceof TraffBusyError)
+          return reply.status(503).send({ error: error.message });
+        throw error;
+      } finally {
+        downloads--;
+      }
+    });
+
+    async function subscribe(
+      req: FastifyRequest,
+      reply: FastifyReply,
+      requestedReader: TraffReader,
+    ) {
       reply.header("Cache-Control", "no-store");
       if (!Buffer.isBuffer(req.body)) return reply.status(415).send({ error: "Expected XML" });
       reply.type("application/xml; charset=utf-8");
@@ -58,6 +107,7 @@ export function registerTraffSubscriptions(
       prune();
       const id = request.operation === "SUBSCRIBE" ? randomUUID() : request.id;
       const current = sessions.get(id);
+      const reader = current?.reader ?? requestedReader;
       // Two concurrent polls must never advance the same cursor out of order.
       if (pending.has(id)) return traffResponse("INTERNAL_ERROR");
       if (request.operation === "UNSUBSCRIBE") {
@@ -75,7 +125,7 @@ export function registerTraffSubscriptions(
         }
         filters = request.operation === "SUBSCRIPTION_CHANGE" ? request.filters : current.filters;
       }
-      if (pending.size >= MAX_PENDING) return traffResponse("INTERNAL_ERROR");
+      if (busy()) return traffResponse("INTERNAL_ERROR");
       if (!current) {
         const opening = [...pending].filter((key) => !sessions.has(key)).length;
         if (sessions.size + opening >= MAX_SESSIONS) return traffResponse("SUBSCRIPTION_REJECTED");
@@ -86,8 +136,9 @@ export function registerTraffSubscriptions(
         const { messages, next, bytes, licenses } = await readTraffFeed(
           ctx,
           filters,
-          current?.history ?? new Map(),
-          ctx.now(),
+          clock,
+          reader,
+          current?.history,
         );
         if (reply.raw.destroyed) return reply.hijack();
         let used = reserved;
@@ -109,6 +160,7 @@ export function registerTraffSubscriptions(
         reply.header("X-Data-License", licenses);
         if (await writeFeed(reply, xml)) {
           sessions.set(id, {
+            reader,
             filters,
             history: next,
             expires: ctx.now().getTime() + TIMEOUT_SECONDS * 1000,
@@ -119,13 +171,19 @@ export function registerTraffSubscriptions(
         if (reply.sent || reply.raw.destroyed) return reply.hijack();
         if (error instanceof CompleteFeedTooLargeError)
           return traffResponse("SUBSCRIPTION_REJECTED");
-        req.log.error("TraFF subscription read failed");
+        if (!(error instanceof TraffBusyError)) req.log.error("TraFF subscription read failed");
         return traffResponse("INTERNAL_ERROR");
       } finally {
         reserved -= extra;
         pending.delete(id);
       }
-    });
+    }
+    protocol.post("/traff.xml", { bodyLimit: MAX_REQUEST_BYTES }, (req, reply) =>
+      subscribe(req, reply, "traff"),
+    );
+    protocol.post(COMAPS_TRAFF_PATH, { bodyLimit: MAX_REQUEST_BYTES }, (req, reply) =>
+      subscribe(req, reply, "comaps"),
+    );
   });
 }
 

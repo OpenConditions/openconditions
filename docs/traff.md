@@ -15,7 +15,7 @@ curl -fsS -D traff.headers -o traff.xml "$base/traff.xml?bbox=24,60,25,61"
 
 Expect a `<feed>` document with zero or more `<message>` elements. There is no next page. Keep the header and [matching JSON credits](licensing.md#traffic-exports) with the file. TraFF has no attribution block in this export. A valid operator token still returns only public data.
 
-For a reader that polls for updates, use the [subscription protocol](#subscribe-to-changes). Only request [partial speed limits](#partial-speed-limits) on GET if your reader respects the length of an event.
+For a reader that polls for updates, use the [subscription protocol](#subscribe-to-changes). For a client that also downloads traffic with a map, use the [CoMaps URL](#download-traffic-for-comaps). Only request [partial speed limits](#partial-speed-limits) on `GET /traff.xml` if your reader respects the length of an event.
 
 ## Completeness, bounds and rights
 
@@ -26,11 +26,30 @@ Use the [situation filters](api.md#get-road-events) to narrow the feed by area, 
 
 One request reads a consistent snapshot. A database error fails the request. Keep the last successful file separate from failed downloads, and respect its expiry times. An empty successful feed means no messages qualified. Check [the original situations](api.md#get-road-events) with the same filters if you expected a report.
 
+A crowd report must pass the public licence checks and have `evidence.routingEligible: true`. OpenConditions checks this before combining reports. If a report loses eligibility, subscribers who received it get a cancellation on their next matching poll.
+
+## Download traffic for CoMaps
+
+The [CoMaps download proposal](https://codeberg.org/comaps/comaps/issues/1252) uses one URL for downloads and subscriptions. Give a client that follows this proposal `http://127.0.0.1:4100/traff/comaps.xml` for a server on the same device. Use HTTPS for a remote server.
+
+The download requires a **latitude-first** box in the order `south,west,north,east`. This example requests the same area around Helsinki as the first example. Swapping the numbers can silently select a different region.
+
+```bash
+base=http://127.0.0.1:4100
+curl -fsS -D traff.headers -o traff.xml "$base/traff/comaps.xml?bbox=60,24,61,25"
+```
+
+Expect a complete `<feed>` with the same messages as a new subscription to that box on this URL. Keep the credits with the file. The only other query parameter is the optional [road class filter](#subscribe-to-changes), for example `&min_road_class=PRIMARY`. A download opens no subscription. Retry HTTP 503 later and reduce the area on HTTP 413.
+
+On `/traff/comaps.xml`, downloads and subscriptions omit single points and messages with no event the [pinned reader](#independent-reader-checks) recognises. A construction site with a closure still qualifies. If the closure ends and only the construction notice remains, the subscriber gets a cancellation. Use `/traff.xml` for readers that understand more event types.
+
+Both download URLs give an open-ended message without a source expiry a one-hour checkpoint. Refresh the file to get later changes. A snapshot contains no cancellations.
+
 ## Subscribe to changes
 
-Give a [CoMaps HTTP client](https://codeberg.org/comaps/comaps/src/commit/86d1614f408456c5120a448dc26455dbeadbc8c7/libs/traffxml/traff_source.cpp) the URL `http://127.0.0.1:4100/traff.xml` for a server on the same device. Use HTTPS for a remote server and keep the subscription ID private. The client posts [TraFF 0.8 requests](https://gitlab.com/traffxml/traff/-/blob/3478924d974563e6318e1e9680413c233692d360/TraFF%20Subscription%20Management.pdf) to that URL without query parameters. Subscriptions always use public data and omit partial speed limits.
+Use `POST /traff.xml` for a general reader or `POST /traff/comaps.xml` for CoMaps. The URL you subscribe on determines which messages the service sends for that subscription. Keep the subscription ID private. The [CoMaps HTTP client](https://codeberg.org/comaps/comaps/src/commit/86d1614f408456c5120a448dc26455dbeadbc8c7/libs/traffxml/traff_source.cpp) posts [TraFF 0.8 requests](https://gitlab.com/traffxml/traff/-/blob/3478924d974563e6318e1e9680413c233692d360/TraFF%20Subscription%20Management.pdf) to that URL without query parameters. Subscriptions always use public data and omit partial speed limits.
 
-To try the same area around Helsinki, send a UTF-8 XML request. **POST uses latitude first** (`south west north east`, separated by spaces). The GET example above uses longitude first.
+To try the same area around Helsinki, send a UTF-8 XML request. **POST uses latitude first** (`south west north east`, separated by spaces). Only `GET /traff.xml` uses longitude first.
 
 ```bash
 base=http://127.0.0.1:4100
@@ -48,7 +67,9 @@ curl -fsS "$base/traff.xml" -H 'Content-Type: application/xml' \
   --data-binary "<request operation=\"POLL\" subscription_id=\"$id\"/>"
 ```
 
-Apply each message by its full ID. Replace an earlier version with the same ID. Remove just that ID on `cancellation="true"`. An empty `<feed/>` means nothing changed. An open-ended message without a source expiry gets a one-hour expiry that polls renew during the last half hour.
+Apply each message by its full ID. Replace an earlier version with the same ID. Remove just that ID on `cancellation="true"`. An empty `<feed/>` means nothing changed. Polls renew a one-hour checkpoint during its last half hour.
+
+For subscriptions and CoMaps downloads, compare `update_time` per message ID. The server advances it by one second when successive versions would otherwise tie. A cancellation and a later return of the same ID follow this rule too. Use `start_time` and `end_time` to decide when a restriction applies. A message can stay cached longer to prevent an older version from taking effect again.
 
 Send one request at a time. Use `SUBSCRIPTION_CHANGE` with the ID and a complete replacement `<filter_list>` to change areas. The reply includes newly matching messages and changes in the overlap. Drop messages outside your new area locally. Changing areas doesn't cancel a traffic event.
 
@@ -65,7 +86,7 @@ Check the XML status even on HTTP 200.
 - On `SUBSCRIPTION_REJECTED`, try a smaller area or retry later. The same 20,000 candidate and 32 MiB response limits apply. A rejected change leaves the previous filters in place.
 - On `INTERNAL_ERROR`, wait before retrying. Keep the last successful data until it expires.
 
-Each API process keeps filters and message history in memory. Route a client's requests to the same process. Restarts and failover discard subscriptions. A process accepts up to 1,024 sessions with a shared 64 MiB history budget and handles up to four feed requests at once.
+Each API process keeps filters and message history in memory. Route a client's requests to the same process. Restarts and failover discard subscriptions. A process accepts up to 1,024 sessions with a shared 64 MiB history budget. CoMaps downloads and subscriptions share four concurrent feed slots and up to 32 MiB for recent versions. The process can drop the shared entry once the clock passes its update time. Each subscription keeps the timestamps of cancelled messages until they expire.
 
 ## Direction and wire precision
 
@@ -141,4 +162,4 @@ To run the [interoperability checks](https://github.com/OpenConditions/opencondi
 bash scripts/traff-interop/check.sh
 ```
 
-The script downloads pinned reader sources and dependencies, verifies checksums and runs generated XML through both parsers. It checks the subscription response, an empty poll, a filter change, a cancellation and an expired ID. Both readers must preserve the direction and endpoint order of a westbound Finnish speed limit. The script checks duration attributes separately. Check map matching, updates and display in your own reader.
+The script downloads pinned reader sources and dependencies, verifies checksums and runs generated XML through both parsers. It checks a CoMaps download, the subscription response, an empty poll, a filter change, a cancellation, a returning message and an expired ID. The script compares the CoMaps download with the messages its reader accepts from the full set of event examples. Both readers must preserve the direction and endpoint order of a westbound Finnish speed limit. The script checks duration attributes separately. Check map matching, updates and display in your own reader.

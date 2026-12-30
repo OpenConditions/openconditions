@@ -382,3 +382,255 @@ it("distinguishes known minor roads from an unknown class", async () => {
   expect(expanded.match(/road_class="OTHER"/g)).toHaveLength(3);
   expect(expanded).not.toContain(":unknown");
 });
+
+function updated(xml: string) {
+  const value = xml.match(/ update_time="([^"]+)"/)?.[1];
+  if (!value) throw new Error("Missing update_time");
+  return Date.parse(value);
+}
+
+it("orders changes, withdrawals and returns per ID even in a single wire second", async () => {
+  const { read, send, advance } = fixture();
+  const a = closure("a", 6.4);
+  read.mockResolvedValue({ records: [a] });
+  const first = await send("SUBSCRIBE", undefined, local);
+  const id = subscription(first);
+  const poll = () => send("POLL", id);
+  advance(0.1);
+  read.mockResolvedValue({ records: [closure("a", 6.6)] });
+  const changed = await poll();
+  expect(updated(changed)).toBeGreaterThan(updated(first));
+  expect(await poll()).toContain("<feed/>");
+  read.mockResolvedValue({ records: [] });
+  const gone = await poll();
+  expect(gone).toContain('cancellation="true"');
+  expect(updated(gone)).toBeGreaterThan(updated(changed));
+  expect(await poll()).toContain("<feed/>");
+  read.mockResolvedValue({ records: [a] });
+  const back = await poll();
+  expect(updated(back)).toBeGreaterThan(updated(gone));
+  expect(back).not.toContain("cancellation");
+  expect(await poll()).toContain("<feed/>");
+  expect(await send("CHANGE", id, east)).toContain("<feed/>");
+  const moved = closure("a", 6.7);
+  read.mockResolvedValue({ records: [moved] });
+  const again = await send("CHANGE", id, local);
+  expect(updated(again)).toBeGreaterThan(updated(back));
+  read.mockResolvedValue({ records: [moved, closure("b", 6.3)] });
+  expect(updated(await poll())).toBe(updated(first));
+});
+
+it("keeps the subscription clock across eligibility loss without leaking withheld crowd credits", async () => {
+  const { app, read, send, advance } = fixture();
+  const crowd = (routingEligible: boolean, license = "CC0-1.0") => ({
+    ...closure("claim", 6.5),
+    provenance: { origin: "crowd", attribution: { license } },
+    evidence: { routingEligible },
+  });
+  read.mockResolvedValue({ records: [crowd(false)] });
+  for (const url of ["/traff.xml", "/traff.xml?dedupe=1", "/traff/comaps.xml?bbox=51,6,52,7"]) {
+    const res = await app.inject(url);
+    expect(res.statusCode).toBe(200);
+    expect(res.body).not.toContain(":claim");
+    expect(res.headers["x-data-license"]).toBe("none");
+  }
+  const first = await send("SUBSCRIBE", undefined, local);
+  expect(first).toContain("<feed/>");
+  const id = subscription(first);
+  const poll = () => send("POLL", id);
+  read.mockResolvedValue({ records: [crowd(true, "ODbL-1.0")] });
+  expect(await poll()).toContain("<feed/>");
+  read.mockResolvedValue({ records: [crowd(true)] });
+  expect(await poll()).toContain(":claim");
+  advance(300);
+  read.mockResolvedValue({ records: [crowd(false)] });
+  const gone = await poll();
+  expect(gone).toContain('cancellation="true"');
+  expect(await poll()).toContain("<feed/>");
+  advance(60);
+  read.mockResolvedValue({
+    records: [
+      {
+        ...crowd(true),
+        freshness: { fetchedAt: "2026-09-06T10:01:00Z", expiresAt: "2026-09-06T10:10:00Z" },
+      },
+    ],
+  });
+  const restored = await poll();
+  expect(updated(restored)).toBeGreaterThan(updated(gone));
+  expect(restored).toContain('receive_time="2026-09-06T10:00:00Z"');
+  expect(restored).toContain('expiration_time="2026-09-06T11:00:00Z"');
+  expect(restored).toContain('end_time="2026-09-06T10:10:00Z"');
+  expect(await poll()).toContain("<feed/>");
+});
+
+it("serves a latitude-first bare feed and subscriptions at one CoMaps URL", async () => {
+  const { app, read, post, send } = fixture();
+  read.mockResolvedValue({
+    records: [
+      closure("minor", 6.4, "secondary"),
+      closure("major", 6.5, "motorway"),
+      closure("unknown", 6.6),
+      closure("outside", 7.3),
+    ],
+  });
+  const path = "/traff/comaps.xml";
+  const download = await app.inject(`${path}?bbox=51,6,52,7&min_road_class=PRIMARY`);
+  expect(download.statusCode).toBe(200);
+  expect(download.headers["content-type"]).toContain("application/xml");
+  expect(download.headers["cache-control"]).toContain("no-store");
+  expect(download.headers["x-data-license"]).toBe("DL-DE-BY-2.0");
+  expect(download.body).toContain("<feed>");
+  expect(download.body).not.toMatch(/<response|:minor|:outside/);
+  expect(download.body).toContain(":unknown");
+  expect(download.body).toContain('road_class="MOTORWAY"');
+  expect(download.body).toContain('expiration_time="2026-09-06T11:00:00Z"');
+  expect(read.mock.lastCall?.[2]).toMatchObject({ spatialCandidates: { boxes: [[6, 51, 7, 52]] } });
+  const response = await post(
+    request("SUBSCRIBE", undefined, '<filter bbox="51 6 52 7" min_road_class="PRIMARY"/>'),
+    path,
+  );
+  const feed = (xml: string) => xml.match(/<feed>.*<\/feed>/s)?.[0].replace(/>\s+</g, "><");
+  expect(feed(response.body)).toEqual(feed(download.body));
+  expect(await send("POLL", subscription(response.body))).toContain("<feed/>");
+  await app.inject("/traff.xml?bbox=51,6,52,7");
+  expect(read.mock.lastCall?.[2]).toMatchObject({ bbox: [51, 6, 52, 7] });
+  await app.inject(`${path}?bbox=51,177,52,-177`);
+  expect(read.mock.lastCall?.[2]).toMatchObject({
+    spatialCandidates: {
+      boxes: [
+        [177, 51, 180, 52],
+        [-180, 51, -177, 52],
+      ],
+    },
+  });
+});
+
+it("never widens an invalid download or returns a partial file", async () => {
+  const { app, read } = fixture();
+  for (const query of [
+    "",
+    "bbox=",
+    "bbox=51,,52,7",
+    "bbox=52,6,51,7",
+    "bbox=51,6,91,7",
+    "bbox=51,6,52,181",
+    "bbox=51,6,52,NaN",
+    "bbox=51,6,52,7&bbox=51,6,52,7",
+    "bbox=51,6,52,7&min_road_class=minor",
+    "bbox=51,6,52,7&includePartialSpeedLimits=1",
+  ]) {
+    expect((await app.inject(`/traff/comaps.xml?${query}`)).statusCode, query).toBe(400);
+  }
+  expect(read).not.toHaveBeenCalled();
+  read.mockRejectedValueOnce(new snapshot.CompleteFeedTooLargeError("TraFF"));
+  const overflow = await app.inject("/traff/comaps.xml?bbox=51,6,52,7");
+  expect(overflow.statusCode).toBe(413);
+  expect(overflow.headers["cache-control"]).toBe("no-store");
+  expect(overflow.body).not.toContain("<feed");
+});
+
+it("retires the old receive time once a cancelled ID expires", async () => {
+  const { read, send, advance } = fixture();
+  const a = closure("a", 6.5);
+  read.mockResolvedValue({ records: [a] });
+  const id = subscription(await send("SUBSCRIBE", undefined, local));
+  read.mockResolvedValue({ records: [] });
+  advance(120);
+  const gone = await send("POLL", id);
+  expect(gone).toContain('cancellation="true"');
+  advance(3481);
+  read.mockResolvedValue({ records: [{ ...a, freshness: { fetchedAt: "2026-09-06T11:00:01Z" } }] });
+  const fresh = await send("POLL", id);
+  expect(fresh).toContain('receive_time="2026-09-06T11:00:01Z"');
+  expect(fresh).toContain('expiration_time="2026-09-06T12:00:01Z"');
+});
+
+it("limits in-flight downloads and subscriptions together and releases the slots", async () => {
+  const { app, read, send } = fixture();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  read.mockImplementation(async () => {
+    await gate;
+    return { records: [] };
+  });
+  const url = "/traff/comaps.xml?bbox=51,6,52,7";
+  const downloads = Promise.all(Array.from({ length: 4 }, () => app.inject(url)));
+  try {
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(4));
+    expect((await app.inject(url)).statusCode).toBe(503);
+    expect(await send("SUBSCRIBE", undefined, local)).toContain('status="INTERNAL_ERROR"');
+  } finally {
+    release();
+  }
+  for (const result of await downloads) expect(result.body).toContain("<feed/>");
+  subscription(await send("SUBSCRIBE", undefined, local));
+});
+
+it("orders a return after immediate resubscription or download into the same client cache", async () => {
+  const { app, read, send } = fixture();
+  const a = closure("a", 6.4);
+  read.mockResolvedValue({ records: [a] });
+  const first = await send("SUBSCRIBE", undefined, local);
+  const id = subscription(first);
+  read.mockResolvedValue({ records: [] });
+  const gone = await send("POLL", id);
+  await send("UNSUBSCRIBE", id);
+  read.mockResolvedValue({ records: [a] });
+  const download = await app.inject("/traff/comaps.xml?bbox=51,6,52,7");
+  expect(updated(download.body)).toBeGreaterThan(updated(gone));
+  const other = await send("SUBSCRIBE", undefined, local);
+  expect(updated(other)).toBe(updated(download.body));
+  expect(await send("POLL", subscription(other))).toContain("<feed/>");
+});
+
+it("does not give a slower, older snapshot a newer version than a concurrent withdrawal", async () => {
+  const { app, read, send } = fixture();
+  const a = closure("a", 6.4);
+  read.mockResolvedValueOnce({ records: [a] });
+  const id = subscription(await send("SUBSCRIBE", undefined, local));
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  read.mockImplementationOnce(async () => {
+    await gate;
+    return { records: [a] };
+  });
+  const older = app.inject("/traff/comaps.xml?bbox=51,6,52,7").then((res) => res.statusCode);
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  try {
+    expect(await send("POLL", id)).toContain('cancellation="true"');
+  } finally {
+    release();
+  }
+  expect(await older).toBe(503);
+  expect(await send("POLL", id)).toContain("<feed/>");
+});
+
+it("cancels a cached closure when only CoMaps-unreadable messages remain", async () => {
+  const { app, read, post, send } = fixture();
+  const url = "/traff/comaps.xml";
+  const a = closure("a", 6.4);
+  read.mockResolvedValue({ records: [a] });
+  const first = await post(request("SUBSCRIBE", undefined, local), url);
+  const id = subscription(first.body);
+  expect(first.body).toContain(":a");
+  const construction = { ...a, kind: "roadworks", type: "works", subtype: undefined, effects: [] };
+  const point = situationDraft("point", {
+    location: { geometry: { type: "Point", coordinates: [6.4, 51.2] } },
+  });
+  read.mockResolvedValue({ records: [construction, point] });
+  // ParseTraff rejects a nonempty file if it cannot decode any message.
+  const download = await app.inject(`${url}?bbox=51,6,52,7`);
+  expect(download.body).toContain("<feed/>");
+  const gone = (await post(request("POLL", id), url)).body;
+  expect(gone).toContain('cancellation="true"');
+  expect(updated(gone)).toBeGreaterThan(updated(first.body));
+  expect(await send("POLL", id)).toContain("<feed/>");
+  const standard = await send("SUBSCRIBE", undefined, local);
+  expect(standard).toContain("CONSTRUCTION_ROADWORKS");
+  expect(standard).toContain(":point");
+});

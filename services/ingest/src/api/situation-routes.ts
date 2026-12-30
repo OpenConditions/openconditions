@@ -1,6 +1,7 @@
 import { dedupeSituations, listSituations, type Scope } from "@openconditions/core";
 import { readRecord, readRevisions } from "@openconditions/core/server";
 import {
+  hasTraffRoutingEvidence,
   situationsToCifsJson,
   situationsToCifsXml,
   situationsToDatex,
@@ -170,7 +171,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
         ...(q.from ? { from: new Date(q.from), to: q.to ? new Date(q.to) : at } : {}),
         ...(q.simplify !== undefined ? { simplify: q.simplify } : {}),
       });
-      const shown = egress(read.records, "public");
+      const shown = egress(read.records, "public").filter(hasTraffRoutingEvidence);
       // The snapshot reader applies the same lossy simplification as pages.
       const records =
         q.dedupe === "1" && q.simplify === undefined ? dedupeSituations(shown) : shown;

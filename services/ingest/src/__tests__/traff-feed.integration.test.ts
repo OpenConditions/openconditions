@@ -1,4 +1,5 @@
-import { syncSources } from "@openconditions/storage";
+import { landClaim } from "@openconditions/model";
+import { syncSources, writeRecord } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
@@ -128,6 +129,10 @@ describe("complete public TraFF feeds", () => {
       expect(res.statusCode).toBe(200);
       expect(messageIds(res.body)).toEqual(["oc:situation:de-autobahn-events:open"]);
       expect(res.headers["x-data-license"]).toBe("DL-DE-BY-2.0");
+      const download = await app.inject({ url: "/traff/comaps.xml?bbox=51,6,52,7", headers });
+      expect(download.statusCode).toBe(200);
+      expect(messageIds(download.body)).toEqual(messageIds(res.body));
+      expect(download.headers["x-data-license"]).toBe(res.headers["x-data-license"]);
       const subscription = await app.inject({
         method: "POST",
         url: "/traff.xml",
@@ -171,4 +176,48 @@ it("tracks real movement, unchanged polls and source withdrawal through POST", a
   expect(messageIds(withdrawn)).toEqual(messageIds(xml));
   expect(withdrawn).toContain('cancellation="true"');
   expect(await poll()).toContain("<feed/>");
+});
+
+it("checks materialised crowd evidence even when CC0 permits redistribution", async () => {
+  const now = "2026-09-06T10:00:00Z";
+  const instanceId = "test.local";
+  const landed = landClaim(
+    registry,
+    {
+      keyId: "GlQczzclqGJy6D0X9dNq8pSYKRfkCqszpEp5g3ZGlwY",
+      claim: {
+        v: 1,
+        claimClass: "situation",
+        kind: "closure",
+        type: "closure",
+        subtype: "full",
+        geometry: {
+          type: "LineString",
+          coordinates: [
+            [6.805, 51.2],
+            [6.818, 51.2],
+          ],
+        },
+        fuzziness: "exact",
+        effects: situationDraft("claim")["effects"],
+        reportedAt: now,
+        nonce: "fit-nonce-0000000001",
+      },
+    },
+    { instanceId, now, attribution: { provider: instanceId, license: "CC0-1.0" } },
+  );
+  if (!landed.ok) throw new Error(JSON.stringify(landed.issues));
+  const result = await writeRecord(sql, { draft: landed.draft }, { registry, instanceId, now });
+  expect(result.status).not.toBe("rejected");
+  const url = "/traff.xml?dedupe=1";
+  await sql`UPDATE conditions.situation SET evidence_state='self_reported', routing_eligible=false`;
+  expect(messageIds((await app.inject(url)).body)).toEqual([]);
+  await sql`UPDATE conditions.situation SET evidence_state='externally_resolved', routing_eligible=true`;
+  const eligible = await app.inject(url);
+  expect(messageIds(eligible.body)).toEqual([landed.draft["id"]]);
+  expect(eligible.headers["x-data-license"]).toBe("CC0-1.0");
+  const reversed = await app.inject("/traff.xml?bbox=51,6,52,7");
+  expect(messageIds(reversed.body)).toEqual([]);
+  const download = await app.inject("/traff/comaps.xml?bbox=51,6,52,7");
+  expect(messageIds(download.body)).toEqual(messageIds(eligible.body));
 });

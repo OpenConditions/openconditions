@@ -101,7 +101,7 @@ JSON records preserve the most detail. Public projections omit records or fields
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
 | GeoJSON or GeoJSON-LD                            | Append `.geojson` or `.jsonld` to `/situations` or `/features`. Paged, no on-demand acquisition. Use a JSON-LD 1.1 processor. |
 | [DATEX II](datex-conformance.md)                 | `/datex2/situations.xml`. Follow the `Link` header with `rel="next"`.                                                         |
-| [TraFF](traff.md)                                | `GET /traff.xml` for a snapshot or [`POST /traff.xml`](traff.md#subscribe-to-changes) for changes.                            |
+| [TraFF](traff.md)                                | `GET /traff.xml` for snapshots or `POST /traff.xml` for changes. [CoMaps URL](traff.md#download-traffic-for-comaps).          |
 | [CIFS](cifs.md)                                  | `/cifs.xml` or `/cifs.json`. One point-in-time feed.                                                                          |
 | [Server-sent events](public-stream-reconnect.md) | `/stream`. Current situations followed by changes.                                                                            |
 

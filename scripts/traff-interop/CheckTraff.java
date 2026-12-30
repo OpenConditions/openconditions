@@ -46,6 +46,18 @@ public class CheckTraff {
         TraffMessage cancellation = withdrawn.feed.getMessages().get(0);
         if (!cancellation.isCancellation || !original.id.equals(cancellation.id) || cancellation.location != null)
             throw new AssertionError("cancellation");
+        TraffMessage restored = response(dir, "restored").feed.getMessages().get(0);
+        if (!original.id.equals(restored.id) || restored.isCancellation
+                || !original.updateTime.before(cancellation.updateTime)
+                || !cancellation.updateTime.before(restored.updateTime)
+                || !original.receiveTime.equals(restored.receiveTime))
+            throw new AssertionError("restore ordering");
+        try (FileInputStream input = new FileInputStream(Path.of(dir, "download.xml").toFile())) {
+            TraffFeed download = TraffFeed.read(input);
+            if (download.getMessages().size() != 1 || !download.getMessages().get(0).id.equals(original.id)
+                    || !download.getMessages().get(0).expirationTime.toInstant().equals(Instant.parse("2026-09-06T11:00:00Z")))
+                throw new AssertionError("download");
+        }
         if (response(dir, "expired").status != TraffResponse.Status.SUBSCRIPTION_UNKNOWN)
             throw new AssertionError("expired subscription");
     }

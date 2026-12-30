@@ -57,6 +57,12 @@ describe("the OpenAPI document", () => {
         responses: { 200: { content: { "application/xml": {} } }, 413: {}, 415: {} },
       },
     });
+    expect(app.hasRoute({ method: "POST", url: "/traff/comaps.xml" })).toBe(true);
+    expect(openApiDocument().paths["/traff/comaps.xml"]).toMatchObject({
+      post: { operationId: "comapsTraffSubscription", security: [{}] },
+    });
+    expect(operations().required("/traff/comaps.xml")).toEqual(["bbox"]);
+    expect(operations().names("/traff/comaps.xml")).toEqual(["bbox", "min_road_class"]);
     for (const route of API_ROUTES) {
       const url = route.path.replace("{path}", "*").replace(/\{(\w+)\}/g, ":$1");
       expect(app.hasRoute({ method: "GET", url }), route.path).toBe(true);
@@ -224,6 +230,7 @@ describe("the OpenAPI document", () => {
       "/situations.geojson",
       "/situations.jsonld",
       "/traff.xml",
+      "/traff/comaps.xml",
       "/cifs.xml",
       "/cifs.json",
       "/datex2/situations.xml",
