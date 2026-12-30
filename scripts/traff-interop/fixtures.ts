@@ -45,7 +45,6 @@ const record = {
 };
 const registry = productionRegistry();
 const at = new Date("2026-09-06T10:00:00Z");
-await writeTraffExchange(output, registry, at, record);
 // Synthetic v2 roadworks go through the Finnish parser, assembly and schema.
 // Only the unqualified speed applies across the complete work zone.
 const source = {
@@ -322,3 +321,8 @@ const effectRecords = effectCases.map(([name, effects]) => ({
   })),
 }));
 await writeFile(join(output, "effects.xml"), situationsToTraff(registry, effectRecords, at));
+await writeTraffExchange(output, registry, at, record, [
+  ...natureRecords,
+  ...effectRecords,
+  ...feeds.point,
+]);

@@ -14,6 +14,7 @@ import {
   StreamQuery,
   TraffQuery,
 } from "./query.js";
+import { COMAPS_TRAFF_PATH, TraffDownloadQuery } from "./traff-request.js";
 
 /** One public route as the OpenAPI document describes it. */
 export interface ApiRoute {
@@ -77,10 +78,21 @@ export const API_ROUTES: readonly ApiRoute[] = [
     path: "/traff.xml",
     operationId: "listSituationsTraff",
     summary:
-      "A complete public TraFF 0.8 feed from one database snapshot, not paged. No cursor or limit parameters. At most 20,000 candidate situations and 32 MiB of UTF-8 XML; narrow bbox, source or time filters on 413. The feed withholds vehicle-specific effects, unresolved directions and incomplete restrictions. Readers that honour event length can opt into partial speed limits. Missing direction uses TraFF's bidirectional default. Times have whole-second UTC precision.",
+      "A complete public TraFF 0.8 feed from one database snapshot, not paged. No cursor or limit parameters. At most 20,000 candidate situations and 32 MiB of UTF-8 XML; narrow bbox, source or time filters on 413. The feed withholds crowd reports without routing approval, vehicle-specific effects, unresolved directions and incomplete restrictions. Readers that honour event length can opt into partial speed limits. Missing direction uses TraFF's bidirectional default. Times have whole-second UTC precision.",
     query: TraffQuery,
     tooLarge:
       "More than 20,000 candidate situations or 32 MiB of XML; narrow bbox, source or time filters",
+    produces: ["application/xml"],
+    alwaysPublic: true,
+  },
+  {
+    path: COMAPS_TRAFF_PATH,
+    operationId: "downloadComapsTraff",
+    summary:
+      "Download a public TraFF 0.8 feed using a latitude-first bounding box. Downloads and subscriptions on this URL require a line and an event the pinned CoMaps reader recognises. Open-ended messages without a supplied expiry get a one-hour checkpoint.",
+    query: TraffDownloadQuery,
+    tooLarge: "The complete feed exceeds the resource limits. Request a smaller bbox.",
+    unavailable: "The server is busy or a newer version arrived during the download. Retry later.",
     produces: ["application/xml"],
     alwaysPublic: true,
   },
@@ -449,6 +461,15 @@ export function openApiDocument() {
         },
       },
       ...(route.path === "/traff.xml" ? { post: traffSubscription } : {}),
+      ...(route.path === COMAPS_TRAFF_PATH
+        ? {
+            post: {
+              ...traffSubscription,
+              operationId: "comapsTraffSubscription",
+              summary: "Subscribe to public TraFF messages supported by the CoMaps reader",
+            },
+          }
+        : {}),
     };
   }
   return {

@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <set>
 
 #ifdef NDEBUG
 #error "CoMaps compatibility checks require assertions"
@@ -19,6 +20,23 @@ TraffFeed read(std::string const & file, bool expected = true) {
   // External feeds have no offline map cache to decode.
   assert(ParseTraff(document, std::nullopt, feed) == expected);
   return feed;
+}
+
+// Compare serialized IDs, before parsing can silently drop an unsupported
+// message, with what the pinned reader accepts from the full generic feeds.
+void checkInventory(std::string const & dir) {
+  std::set<std::string> expected;
+  for (auto name : {"natures.xml", "effects.xml"})
+    for (auto const & message : read(dir + name))
+      expected.insert(message.m_id);
+  pugi::xml_document download;
+  assert(download.load_file((dir + "comaps-inventory.xml").c_str()));
+  TraffFeed parsed;
+  assert(ParseTraff(download, std::nullopt, parsed));
+  assert(parsed.size() == expected.size());
+  for (auto const & node : download.select_nodes("/feed/message"))
+    assert(expected.erase(node.node().attribute("id").value()) == 1);
+  assert(expected.empty());
 }
 
 void checkSubscription(std::string const & dir) {
@@ -44,6 +62,17 @@ void checkSubscription(std::string const & dir) {
   auto const & cancellation = withdrawn.m_feed->front();
   assert(cancellation.m_id == original.m_id && cancellation.m_cancellation);
   assert(!cancellation.m_location && cancellation.m_events.empty());
+  auto const restored = response("restored");
+  assert(restored.m_feed && restored.m_feed->size() == 1);
+  auto const & back = restored.m_feed->front();
+  assert(back.m_id == original.m_id && !back.m_cancellation);
+  // TrafficManager accepts a cached ID only with a strictly newer update.
+  assert(original.m_updateTime < cancellation.m_updateTime);
+  assert(cancellation.m_updateTime < back.m_updateTime);
+  auto const download = read(dir + "download.xml");
+  assert(download.size() == 1 && download.front().m_id == original.m_id);
+  assert(download.front().m_expirationTime.ToString() == "2026-09-06T11:00:00Z");
+  assert(download.front().m_events.at(0).m_type == EventType::RestrictionClosed);
   assert(response("expired").m_status == ResponseStatus::SubscriptionUnknown);
 }
 
@@ -55,6 +84,7 @@ int main(int argc, char ** argv) {
   }
   std::string const dir = std::string(argv[1]) + "/";
   checkSubscription(dir);
+  checkInventory(dir);
   auto const speed = read(dir + "finland.xml");
   // The reader skips the separate intermittent stop. The speed must
   // retain both work-zone endpoints and its original, longer interval.

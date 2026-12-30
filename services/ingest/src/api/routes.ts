@@ -26,7 +26,7 @@ export const recordRouterOptions = { maxParamLength: RECORD_ID_MAX_BYTES };
  * a restricted source's records and records whose licence is not public (a
  * canonical feature is built from its served members only), the operator
  * scope withholds nothing. The emitters (`/situations.geojson`,
- * `/situations.jsonld`, `/traff.xml`, `/datex2/situations.xml`, `/stream`,
+ * `/situations.jsonld`, `/traff.xml`, `/traff/comaps.xml`, `/datex2/situations.xml`, `/stream`,
  * `/features.geojson`, `/features.jsonld`) always read in the public scope.
  * A crowd reporter's key is stripped in every scope. With `onDemand`, a
  * `/features`, `/observations/latest` or `/offers` read with a bbox first

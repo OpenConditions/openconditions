@@ -662,7 +662,7 @@
     "/traff.xml": {
       "get": {
         "operationId": "listSituationsTraff",
-        "summary": "A complete public TraFF 0.8 feed from one database snapshot, not paged. No cursor or limit parameters. At most 20,000 candidate situations and 32 MiB of UTF-8 XML; narrow bbox, source or time filters on 413. The feed withholds vehicle-specific effects, unresolved directions and incomplete restrictions. Readers that honour event length can opt into partial speed limits. Missing direction uses TraFF's bidirectional default. Times have whole-second UTC precision.",
+        "summary": "A complete public TraFF 0.8 feed from one database snapshot, not paged. No cursor or limit parameters. At most 20,000 candidate situations and 32 MiB of UTF-8 XML; narrow bbox, source or time filters on 413. The feed withholds crowd reports without routing approval, vehicle-specific effects, unresolved directions and incomplete restrictions. Readers that honour event length can opt into partial speed limits. Missing direction uses TraFF's bidirectional default. Times have whole-second UTC precision.",
         "parameters": [
           {
             "name": "bbox",
@@ -869,6 +869,118 @@
       "post": {
         "operationId": "traffSubscription",
         "summary": "Subscribe to public TraFF 0.8 messages and poll for changes",
+        "description": "POST a UTF-8 XML request without query parameters. Use GET_CAPABILITIES, SUBSCRIBE, POLL, SUBSCRIPTION_CHANGE, HEARTBEAT or UNSUBSCRIBE. Supply the returned subscription_id after subscribing. Each filter bbox uses south west north east. The first feed is complete. Apply subsequent messages by ID, removing cancellations. Resubscribe on SUBSCRIPTION_UNKNOWN.",
+        "security": [{}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/xml": {
+              "schema": {
+                "type": "string"
+              },
+              "example": "<request operation=\"SUBSCRIBE\"><filter_list><filter bbox=\"60 24 61 25\"/></filter_list></request>"
+            },
+            "text/xml": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Check the XML response status, including INVALID, SUBSCRIPTION_REJECTED, SUBSCRIPTION_UNKNOWN, PUSH_REJECTED and INTERNAL_ERROR. An OK poll can contain an empty feed.",
+            "content": {
+              "application/xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid operator token"
+          },
+          "413": {
+            "description": "Request exceeds 64 KiB"
+          },
+          "415": {
+            "description": "Expected application/xml or text/xml"
+          },
+          "429": {
+            "description": "Rate limit reached"
+          }
+        }
+      }
+    },
+    "/traff/comaps.xml": {
+      "get": {
+        "operationId": "downloadComapsTraff",
+        "summary": "Download a public TraFF 0.8 feed using a latitude-first bounding box. Downloads and subscriptions on this URL require a line and an event the pinned CoMaps reader recognises. Open-ended messages without a supplied expiry get a one-hour checkpoint.",
+        "parameters": [
+          {
+            "name": "bbox",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "description": "Latitude first: south,west,north,east. West greater than east crosses the date line.",
+              "type": "string",
+              "maxLength": 256
+            },
+            "description": "Latitude first: south,west,north,east. West greater than east crosses the date line."
+          },
+          {
+            "name": "min_road_class",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Include this class and larger roads. Unknown classes pass.",
+              "type": "string",
+              "enum": ["MOTORWAY", "TRUNK", "PRIMARY", "SECONDARY", "TERTIARY", "OTHER"]
+            },
+            "description": "Include this class and larger roads. Unknown classes pass."
+          }
+        ],
+        "security": [{}],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/xml": {}
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "A bearer token other than the configured operator token (with none configured, a bearer token reads in public scope)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "413": {
+            "description": "The complete feed exceeds the resource limits. Request a smaller bbox.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server is busy or a newer version arrived during the download. Retry later.",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "comapsTraffSubscription",
+        "summary": "Subscribe to public TraFF messages supported by the CoMaps reader",
         "description": "POST a UTF-8 XML request without query parameters. Use GET_CAPABILITIES, SUBSCRIBE, POLL, SUBSCRIPTION_CHANGE, HEARTBEAT or UNSUBSCRIBE. Supply the returned subscription_id after subscribing. Each filter bbox uses south west north east. The first feed is complete. Apply subsequent messages by ID, removing cancellations. Resubscribe on SUBSCRIPTION_UNKNOWN.",
         "security": [{}],
         "requestBody": {

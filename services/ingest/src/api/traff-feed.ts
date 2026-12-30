@@ -1,21 +1,36 @@
 import { createHash } from "node:crypto";
-import { diffById, situationTraffMessages } from "@openconditions/publishers";
+import {
+  diffById,
+  hasTraffRoutingEvidence,
+  situationTraffMessages,
+  TRAFF_CHECKPOINT_MS,
+  traffTime,
+} from "@openconditions/publishers";
 import { type ApiContext, egress, licensesOf, type Rec } from "./route-context.js";
 import { CompleteFeedTooLargeError, readCompletePublicSnapshot } from "./traff.js";
+import type { TraffClock, TraffPublication } from "./traff-clock.js";
 import { matchesTraff, type TraffFilter } from "./traff-request.js";
 
-interface Sent {
+interface Lifetime {
+  received: string;
+  expires: string;
+  updated: string;
+}
+
+interface Sent extends Lifetime {
   parent: string;
   bounds: [number, number, number, number];
   roadClass?: string;
   signature: string;
-  received: string;
-  expires: string;
-  updated: string;
   refresh?: number;
 }
 
-export type TraffHistory = ReadonlyMap<string, Sent>;
+export type TraffReader = "traff" | "comaps";
+
+export interface TraffHistory {
+  active: ReadonlyMap<string, Sent>;
+  inactive: ReadonlyMap<string, Lifetime>;
+}
 
 // These timestamps are canonical UTC strings with whole-second precision.
 function latest(first: string, ...rest: (string | undefined)[]) {
@@ -24,48 +39,104 @@ function latest(first: string, ...rest: (string | undefined)[]) {
   return value;
 }
 
-function wireTime(milliseconds: number) {
-  return new Date(milliseconds).toISOString().replace(/\.\d{3}Z$/, "Z");
-}
-
-/** Memory accounting includes both IDs (variable length) and fixed metadata. */
 export const MAX_HISTORY_BYTES = 64 * 1024 * 1024;
-const CHECKPOINT_MS = 3600_000;
 
 type MessageXml = ReturnType<typeof situationTraffMessages>[number]["xml"];
 
-function updateTiming(xml: MessageXml, old: Sent | undefined, milliseconds: number, now: string) {
-  // CoMaps requires an expiry even for open-ended messages. Renew the
-  // checkpoint halfway through its lifetime, without churning every poll.
+// Of the restrictions we emit, the pinned CoMaps reader recognises only
+// these. The native interop check compares the selection against the reader
+// across the registry crosswalk and the effect fixtures.
+const COMAPS_RESTRICTIONS = new Set([
+  "RESTRICTION_CARRIAGEWAY_CLOSED",
+  "RESTRICTION_CLOSED",
+  "RESTRICTION_OPEN",
+  "RESTRICTION_RAMP_CLOSED",
+  "RESTRICTION_SPEED_LIMIT",
+]);
+
+function readableByComaps(xml: MessageXml): boolean {
+  return (
+    !!xml.location["from"] &&
+    !!xml.location["to"] &&
+    xml.events.event.some(
+      (event) =>
+        event["@_class"] === "CONGESTION" ||
+        event["@_class"] === "DELAY" ||
+        COMAPS_RESTRICTIONS.has(event["@_type"]),
+    )
+  );
+}
+
+function updateTiming(
+  xml: MessageXml,
+  previous: Sent | Lifetime | undefined,
+  publication: TraffPublication,
+) {
+  const { milliseconds } = publication;
+  // Compute identity before adding session-specific times. Two subscribers
+  // receiving the same source version must not advance one another's clocks.
+  const signature = createHash("sha256").update(JSON.stringify(xml)).digest("base64");
+  const old = previous && "signature" in previous ? previous : undefined;
   let refresh: number | undefined;
   if (!xml["@_expiration_time"]) {
     refresh =
-      old?.refresh && old.refresh > milliseconds + CHECKPOINT_MS / 2
+      old?.refresh && old.refresh > milliseconds + TRAFF_CHECKPOINT_MS / 2
         ? old.refresh
-        : milliseconds + CHECKPOINT_MS;
-    xml["@_expiration_time"] = wireTime(refresh);
+        : milliseconds + TRAFF_CHECKPOINT_MS;
+    xml["@_expiration_time"] = traffTime(refresh);
   }
-  const received = old?.received ?? xml["@_receive_time"];
+  const received = previous?.received ?? xml["@_receive_time"];
   xml["@_receive_time"] = received;
-  const signature = createHash("sha256").update(JSON.stringify(xml)).digest("base64");
-  // A projection (for example a phase ending) may change without a new
-  // upstream timestamp. Preserve the source timestamp on the first feed.
-  if (old && xml["@_update_time"] <= old.updated) {
-    xml["@_update_time"] = old.signature === signature || old.updated > now ? old.updated : now;
-  }
-  const expires = latest(xml["@_expiration_time"], xml["@_end_time"], old?.expires);
-  return { received, signature, expires, updated: xml["@_update_time"], refresh };
+  const updated =
+    old?.signature === signature && old.refresh === refresh
+      ? old.updated
+      : publication.issue(xml["@_id"], signature, previous?.updated);
+  xml["@_update_time"] = updated;
+  const deadline = xml["@_expiration_time"];
+  const expires = latest(
+    deadline,
+    xml["@_start_time"],
+    xml["@_end_time"],
+    updated,
+    previous?.expires,
+  );
+  // A replacement must stay cached as long as its predecessor. If that would
+  // extend a shorter open-ended restriction, bound its impact separately.
+  if (
+    !xml["@_end_time"] &&
+    deadline < expires &&
+    (!xml["@_start_time"] || xml["@_start_time"] <= deadline)
+  )
+    xml["@_end_time"] = deadline;
+  xml["@_expiration_time"] = expires;
+  return { received, signature, expires, updated, refresh };
 }
 
 export async function readTraffFeed(
   ctx: Pick<ApiContext, "sql" | "now" | "deps">,
   filters: TraffFilter[],
-  previous: TraffHistory,
-  at: Date,
+  clock: TraffClock,
+  reader: TraffReader,
+  previous?: TraffHistory,
 ) {
   // A client leaving an area isn't a withdrawal by the source. Keep the
   // intersection for diffing and send a full first version for newly added areas.
-  const before = new Map([...previous].filter(([, sent]) => matchesTraff(filters, sent)));
+  const at = ctx.now();
+  const publication = clock.begin(at);
+  const before = new Map<string, Sent>();
+  const inactive = new Map<string, Lifetime>();
+  // Keep only timestamps while a receiver can still have this ID cached.
+  // Never send another cancellation for a retired ID or query its old area.
+  for (const [id, lifetime] of previous?.inactive ?? []) {
+    if (lifetime.expires >= publication.now) inactive.set(id, lifetime);
+  }
+  for (const [id, sent] of previous?.active ?? []) {
+    if (matchesTraff(filters, sent)) before.set(id, sent);
+    else if (sent.expires >= publication.now) {
+      const { received, updated, expires } = sent;
+      inactive.set(id, { received, updated, expires });
+    }
+  }
   const boxes = filters.flatMap((f) => f.boxes ?? []);
   const read = await readCompletePublicSnapshot(ctx.sql, "TraFF", {
     at,
@@ -78,8 +149,7 @@ export async function readTraffFeed(
         }
       : {}),
   });
-  const records = egress(read.records, "public");
-  const now = wireTime(at.getTime());
+  const records = egress(read.records, "public").filter(hasTraffRoutingEvidence);
   let bytes = 256 + filters.length * 256;
   function* selected() {
     for (const record of records) {
@@ -91,6 +161,9 @@ export async function readTraffFeed(
         undefined,
         { matchedDirections: read.matchedDirections },
       )) {
+        // Filter before diffing. An unreadable replacement cannot clear a
+        // cached closure, so the subscriber needs a cancellation instead.
+        if (reader === "comaps" && !readableByComaps(xml)) continue;
         const id = xml["@_id"];
         const old = before.get(id);
         // The envelope can grow but never shrink for a message already delivered.
@@ -109,8 +182,9 @@ export async function readTraffFeed(
           parent,
           bounds,
           roadClass,
-          ...updateTiming(xml, old, at.getTime(), now),
+          ...updateTiming(xml, old ?? inactive.get(id), publication),
         };
+        inactive.delete(id);
         yield { id, state, xml };
       }
     }
@@ -120,19 +194,25 @@ export async function readTraffFeed(
     selected(),
     (m) => m.id,
     (m) => m.state,
-    (a, b) => a.signature === b.signature,
+    (a, b) => a.signature === b.signature && a.refresh === b.refresh,
   );
   const messages: Rec[] = changed.map((m) => m.xml);
   for (const id of removed) {
     const old = before.get(id);
     if (!old) throw new Error("Missing TraFF cancellation metadata");
+    // An empty signature is distinct from every projected message digest.
+    const updated = publication.issue(id, "", old.updated);
+    const expires = latest(updated, old.expires);
+    inactive.set(id, { received: old.received, updated, expires });
     messages.push({
       "@_id": id,
       "@_receive_time": old.received,
-      "@_update_time": latest(now, old.updated),
-      "@_expiration_time": latest(now, old.expires),
+      "@_update_time": updated,
+      "@_expiration_time": expires,
       "@_cancellation": "true",
     });
   }
-  return { messages, next, bytes, licenses: licensesOf(records) };
+  for (const id of inactive.keys()) bytes += 320 + id.length * 2;
+  if (bytes > MAX_HISTORY_BYTES) throw new CompleteFeedTooLargeError("TraFF");
+  return { messages, next: { active: next, inactive }, bytes, licenses: licensesOf(records) };
 }
