@@ -1,0 +1,181 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "ID_PC": "NC-98800-2022-5-S-PC1",
+        "PUISSANCE_MAX_kW": 20,
+        "PRISE_CONNECTEUR": "E,T2,Combo2",
+        "AMPLITUDE_OUVERTURE": "24/24",
+        "INFO_OUVERTURE": null
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "ID_PC": "NC-98800-2022-5-S-PC2",
+        "PUISSANCE_MAX_kW": 20,
+        "PRISE_CONNECTEUR": "E,T2,Combo2",
+        "AMPLITUDE_OUVERTURE": "24/24",
+        "INFO_OUVERTURE": null
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "ID_PC": "NC-98800-2022-5-S-PC3",
+        "PUISSANCE_MAX_kW": 20,
+        "PRISE_CONNECTEUR": "E,T2,Combo2",
+        "AMPLITUDE_OUVERTURE": "24/24",
+        "INFO_OUVERTURE": null
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "ID_PC": "NC-98800-2022-9-S-PC1",
+        "PUISSANCE_MAX_kW": 7.4,
+        "PRISE_CONNECTEUR": "T2",
+        "AMPLITUDE_OUVERTURE": "7/7jours,horaires",
+        "INFO_OUVERTURE": "horaire d'ouverture du parking de la clinique 6h/23h"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "ID_PC": "NC-98800-2022-9-S-PC2",
+        "PUISSANCE_MAX_kW": 7.4,
+        "PRISE_CONNECTEUR": "T2",
+        "AMPLITUDE_OUVERTURE": "7/7jours,horaires",
+        "INFO_OUVERTURE": "horaire d'ouverture du parking de la clinique 6h/23h"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "ID_PC": "NC-98800-2023-33-S-PC1",
+        "PUISSANCE_MAX_kW": 22,
+        "PRISE_CONNECTEUR": "E",
+        "AMPLITUDE_OUVERTURE": "24/24,7/7jours",
+        "INFO_OUVERTURE": null
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "ID_PC": "NC-98800-2023-33-S-PC2",
+        "PUISSANCE_MAX_kW": 22,
+        "PRISE_CONNECTEUR": "E",
+        "AMPLITUDE_OUVERTURE": "24/24,7/7jours",
+        "INFO_OUVERTURE": null
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "ID_PC": "NC-98800-2023-33-S-PC3",
+        "PUISSANCE_MAX_kW": 22,
+        "PRISE_CONNECTEUR": "Autre",
+        "AMPLITUDE_OUVERTURE": "24/24,7/7jours",
+        "INFO_OUVERTURE": null
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "ID_PC": "NC-98800-2023-33-S-PC4",
+        "PUISSANCE_MAX_kW": 22,
+        "PRISE_CONNECTEUR": "T2",
+        "AMPLITUDE_OUVERTURE": "24/24,7/7jours",
+        "INFO_OUVERTURE": null
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "ID_PC": "NC-98800-2024-43-S-PC1",
+        "PUISSANCE_MAX_kW": 20,
+        "PRISE_CONNECTEUR": "E,Combo2",
+        "AMPLITUDE_OUVERTURE": "7/7jours,horaires",
+        "INFO_OUVERTURE": "Borne accessible aux horaires d'ouverture du parking de la Galerie Port Plaisance (6h00-20h15, 7j/7j)"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "ID_PC": "NC-98800-2024-43-S-PC2",
+        "PUISSANCE_MAX_kW": 20,
+        "PRISE_CONNECTEUR": "E,Combo2",
+        "AMPLITUDE_OUVERTURE": "7/7jours,horaires",
+        "INFO_OUVERTURE": "Borne accessible aux horaires d'ouverture du parking de la Galerie Port Plaisance (6h00-20h15, 7j/7j)"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "ID_PC": "NC-98880-2025-47-S-PC1",
+        "PUISSANCE_MAX_kW": 30,
+        "PRISE_CONNECTEUR": "CHAdeMO",
+        "AMPLITUDE_OUVERTURE": "horaires",
+        "INFO_OUVERTURE": "8h15h"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "ID_PC": "NC-98880-2026-56-S-PC1",
+        "PUISSANCE_MAX_kW": 22,
+        "PRISE_CONNECTEUR": "T2,Combo2",
+        "AMPLITUDE_OUVERTURE": "24/24,7/7jours",
+        "INFO_OUVERTURE": null
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "ID_PC": "NC-98800-2026-57-S-PC1",
+        "PUISSANCE_MAX_kW": 7,
+        "PRISE_CONNECTEUR": "T2",
+        "AMPLITUDE_OUVERTURE": "horaires",
+        "INFO_OUVERTURE": "7h - 16h"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "ID_PC": "NC-98800-2026-58-S-PC1",
+        "PUISSANCE_MAX_kW": 7,
+        "PRISE_CONNECTEUR": "T2",
+        "AMPLITUDE_OUVERTURE": "horaires",
+        "INFO_OUVERTURE": "7h - 16h"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "ID_PC": "NC-98800-2026-59-S-PC1",
+        "PUISSANCE_MAX_kW": 7,
+        "PRISE_CONNECTEUR": "T2",
+        "AMPLITUDE_OUVERTURE": "horaires",
+        "INFO_OUVERTURE": "7h - 16h"
+      }
+    }
+  ]
+}

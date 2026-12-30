@@ -64,6 +64,7 @@ export const CHARGING_SOURCE_FORMATS = [
   "ich-tanke-strom",
   "myfah",
   "circuit-electrique",
+  "dimenc",
 ] as const;
 
 /**
