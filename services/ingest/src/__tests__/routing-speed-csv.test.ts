@@ -14,6 +14,7 @@ const row = (wayId: number, derived: boolean) => ({
   derived,
   speedSource: derived ? "nl-ndw-traveltimes" : "nl-ndw-flow",
   speedSites: [String(wayId)],
+  validUntil: derived ? new Date(1_767_226_500_000) : null,
   refreshedAt: new Date(1_767_225_600_000),
 });
 const ways = (csv: string) =>
@@ -30,6 +31,13 @@ describe("the routing speed feed", () => {
     expect(ways(csv)).toEqual([2, 4, 1, 3]);
     expect(served.map((r) => r.wayId)).toEqual([2, 4, 1, 3]);
     expect(csv.split("\n").map((line) => line.split(",")[8])).toEqual([
+      "valid_until_ms",
+      "",
+      "",
+      "1767226500000",
+      "1767226500000",
+    ]);
+    expect(csv.split("\n").map((line) => line.split(",")[9])).toEqual([
       "speed_sites",
       "nl-ndw-flow:1767225600000:1",
       "nl-ndw-flow:1767225600000:2",

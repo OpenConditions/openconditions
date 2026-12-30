@@ -1,6 +1,11 @@
 import type { SpineSegment } from "@openconditions/roads";
 import type postgres from "postgres";
-import { matchSite, type SensorLocation, type SensorMatch } from "./sensor-candidates.js";
+import {
+  type Candidate,
+  matchSite,
+  type SensorLocation,
+  type SensorMatch,
+} from "./sensor-candidates.js";
 import { nearbySegments } from "./sensor-match.js";
 
 /**
@@ -13,7 +18,7 @@ export function travelTimeRoutingFromEnv(env: NodeJS.ProcessEnv = process.env): 
 }
 
 /** Where a binding of any other version is matched anew: raise it when a rule below or the matcher changes. */
-export const TRAVEL_TIME_RULES_VERSION = 2;
+export const TRAVEL_TIME_RULES_VERSION = 3;
 
 /**
  * A mean over a long route spreads a local queue over every exit on it, and
@@ -40,11 +45,41 @@ interface Route {
   segments: SpineSegment[] | null;
 }
 
-type Span = Pick<SensorMatch, "segment_id" | "from_fraction" | "to_fraction">;
+type Span = Pick<SensorMatch, "segment_id" | "from_fraction" | "to_fraction"> & { shared?: true };
+
+function sameSpan(a: Span, b: Span | undefined) {
+  return (
+    a.segment_id === b?.segment_id &&
+    a.from_fraction === b.from_fraction &&
+    a.to_fraction === b.to_fraction
+  );
+}
+
+/**
+ * Near a junction a line can stop a few metres either side of the node.
+ * Require one complete candidate to occur verbatim inside every other
+ * candidate. Never splice a new path or shorten a disputed fraction.
+ */
+function sharedPath(paths: Candidate[], lengthM: number, roads: Map<string, SpineSegment>) {
+  const shortest = paths.reduce((a, b) => (a.pathLengthM <= b.pathLengthM ? a : b));
+  const tolerance = Math.min(10, 0.02 * lengthM);
+  for (const path of paths) {
+    if (
+      Math.abs(path.pathLengthM - lengthM) > lengthM * LENGTH_TOLERANCE ||
+      path.pathLengthM - shortest.pathLengthM > tolerance ||
+      !path.matches.every((m) => ROAD_CLASSES.has(roads.get(m.segment_id)?.highway ?? ""))
+    )
+      return undefined;
+    const start = path.matches.findIndex((m) => sameSpan(m, shortest.matches[0]));
+    if (start < 0 || !shortest.matches.every((m, i) => sameSpan(m, path.matches[start + i])))
+      return undefined;
+  }
+  return shortest;
+}
 
 /**
  * The directed path of a route on the graph, or why it has none. The path has
- * to be the only plausible one when the line may be read either way round,
+ * to be common to every plausible match when the line may be read either way round,
  * and still be the one when it is read as drawn: the publisher does not say
  * that lines follow the traffic.
  */
@@ -54,23 +89,28 @@ function matchRoute(
   segments: SpineSegment[],
 ): { spans: Span[]; reason: null } | { spans: null; reason: string } {
   const site: SensorLocation = { geometry, roads: [{ carriageway: "main" }] };
-  const either = matchSite(site, segments, MAX_OFFSET_M);
+  const byId = new Map(segments.map((s) => [s.segmentId, s]));
+  const resolveTie = (paths: Candidate[]) => sharedPath(paths, lengthM, byId);
+  const either = matchSite(site, segments, MAX_OFFSET_M, resolveTie);
   if (either.reason) return { spans: null, reason: either.reason };
   const spans = either.matches.map(({ segment_id, from_fraction, to_fraction }) => ({
     segment_id,
     from_fraction,
     to_fraction,
+    ...(either.sharedPath ? { shared: true as const } : {}),
   }));
   const drawn = matchSite(
     { ...site, direction: { basis: "geometry", value: "positive" } },
     segments,
     MAX_OFFSET_M,
+    resolveTie,
   );
   const same =
+    drawn.reason === null &&
     drawn.matches.length === spans.length &&
-    drawn.matches.every(({ segment_id }, i) => segment_id === spans[i]?.segment_id);
+    drawn.sharedPath === either.sharedPath &&
+    drawn.matches.every((match, i) => sameSpan(match, spans[i]));
   if (!same) return { spans: null, reason: "direction" };
-  const byId = new Map(segments.map((s) => [s.segmentId, s]));
   for (const span of spans) {
     const segment = byId.get(span.segment_id);
     if (segment === undefined || !ROAD_CLASSES.has(segment.highway))

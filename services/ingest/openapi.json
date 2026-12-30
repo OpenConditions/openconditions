@@ -3135,6 +3135,45 @@
         }
       }
     },
+    "/segments/speed-ways.csv": {
+      "get": {
+        "operationId": "getSegmentSpeedWays",
+        "summary": "OSM way IDs of matched speed links and opted-in travel-time routes, including those without a usable speed. The single column way_id holds up to 250,000 distinct IDs. Public requests exclude restricted inputs. Use only for indexing, never as evidence of a current speed. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
+        "parameters": [],
+        "security": [
+          {},
+          {
+            "operatorToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/csv": {}
+            }
+          },
+          "401": {
+            "description": "A bearer token other than the configured operator token (with none configured, a bearer token reads in public scope)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The inventory exceeds 250,000 way IDs. No partial list is served.",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
     "/segments/speed.csv": {
       "get": {
         "operationId": "getSegmentSpeedCsv",
@@ -3145,11 +3184,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "description": "Request an extra speed_sites column with the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence. The column is omitted if it would take the feed above 32 MiB.",
+              "description": "Request an extra speed_sites column with the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence. Responses carrying travel times also have valid_until_ms before speed_sites, the Unix millisecond expiry of each derived row, empty for direct measurements. The speed_sites column is omitted if it would take the feed above 32 MiB.",
               "type": "string",
               "const": "1"
             },
-            "description": "Request an extra speed_sites column with the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence. The column is omitted if it would take the feed above 32 MiB."
+            "description": "Request an extra speed_sites column with the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence. Responses carrying travel times also have valid_until_ms before speed_sites, the Unix millisecond expiry of each derived row, empty for direct measurements. The speed_sites column is omitted if it would take the feed above 32 MiB."
           }
         ],
         "security": [

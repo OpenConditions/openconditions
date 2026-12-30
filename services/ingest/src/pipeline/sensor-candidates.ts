@@ -30,7 +30,7 @@ export interface SensorMatch {
   bearing_deg: number;
 }
 
-interface Candidate {
+export interface Candidate {
   matches: SensorMatch[];
   distance: number;
   /** Length of the clipped road path in metres. Zero for a point. */
@@ -81,7 +81,8 @@ type Failure =
   | "ambiguous";
 
 type MatchResult =
-  { matches: SensorMatch[]; pathLengthM: number; reason: null } | { matches: []; reason: Failure };
+  | { matches: SensorMatch[]; pathLengthM: number; reason: null; sharedPath?: true }
+  | { matches: []; reason: Failure };
 
 function rejected(reason: Failure): MatchResult {
   return { matches: [], reason };
@@ -265,6 +266,8 @@ export function matchSite(
   site: SensorLocation,
   nearby: SpineSegment[],
   radius: number,
+  /** Only a route with independent length evidence can resolve a line tie. */
+  resolveTie?: (paths: Candidate[]) => Candidate | undefined,
 ): MatchResult {
   if (!nearby.length) return rejected("no_nearby_road");
   if (nearby.length > MAX_CANDIDATES) return rejected("search_limit");
@@ -302,6 +305,7 @@ export function matchSite(
     return rejected("geometry");
   const candidates: Candidate[] = [];
   let searched = false;
+  const reversed = new Set<Candidate>();
   // Digitisation order is evidence of travel only for an explicit geometry axis.
   for (const reverse of [false, true]) {
     if (reverse ? travel?.kind === "along" : travel?.kind === "against") continue;
@@ -315,7 +319,19 @@ export function matchSite(
     searched = true;
     const paths = lineCandidates(oriented, segments, radius);
     if (!paths) return rejected("search_limit");
+    if (reverse && resolveTie) for (const path of paths) reversed.add(path);
     candidates.push(...paths);
   }
-  return unique(candidates, searched ? "no_continuous_path" : "direction");
+  const result = unique(candidates, searched ? "no_continuous_path" : "direction");
+  if (result.reason !== "ambiguous" || !resolveTie) return result;
+  // unique sorted the complete search by offset. Every path within the
+  // margin has a veto, including paths found in the opposite direction.
+  const best = candidates[0];
+  if (!best) return result;
+  const tied = candidates.filter((path) => path.distance - best.distance <= MARGIN_M);
+  if (tied.some((path) => reversed.has(path))) return result;
+  const shared = resolveTie(tied);
+  return shared
+    ? { matches: shared.matches, pathLengthM: shared.pathLengthM, reason: null, sharedPath: true }
+    : result;
 }

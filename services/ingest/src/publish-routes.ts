@@ -46,6 +46,7 @@ import {
   type SpeedCoverage,
   speedScopeClause,
 } from "./pipeline/speed-coverage.js";
+import { MAX_SPEED_WAYS, speedWaysSql } from "./pipeline/speed-ways.js";
 import { travelTimeRoutingFromEnv } from "./pipeline/travel-time-match.js";
 import {
   readTravelTimeCoverage,
@@ -443,7 +444,7 @@ export function registerFeedStatusRoute(
  * The segment-spine endpoints: routing outputs over bound situation effects
  *   GET /valhalla/exclusions.json · /segments/conditions.json
  * and the speed surface and operator status
- *   GET /segments.geojson · /segments/speed.csv · /segments/profiles.json ·
+ *   GET /segments.geojson, /segments/speed.csv, /segments/speed-ways.csv, /segments/profiles.json,
  *       /feeds/status
  * Records themselves leave through the record API (`api/routes.ts`). Every
  * route here reads in the request's scope.
@@ -564,6 +565,24 @@ export function registerPublishRoutes(
     return reply.send(segmentsToGeoJSON(rows));
   });
 
+  app.get("/segments/speed-ways.csv", async (req, reply) => {
+    const rows = await db.execute<{ wayId: string; permissionLicenses: string[] | null }[]>(
+      speedWaysSql(scopeOf(req), travelTimeRoutingFromEnv()),
+    );
+    reply.header("Cache-Control", "private, no-store");
+    if (rows.length > MAX_SPEED_WAYS)
+      return reply.code(503).send({ error: "speed way inventory exceeds the router limit" });
+    reply.header("Content-Type", "text/csv");
+    reply.header(
+      "X-Data-License",
+      capturedPermissionHeader(
+        rows.map((row) => row.permissionLicenses),
+        rows.length > 0,
+      ),
+    );
+    return reply.send(["way_id", ...rows.map((row) => row.wayId)].join("\n"));
+  });
+
   // Neither a counter nor an estimate proves a measured road interval. Speeds
   // derived from travel times follow the measured ones, and only where the
   // operator opted in: a router spends its limits on the rows it reads first.
@@ -580,7 +599,7 @@ export function registerPublishRoutes(
               sp.from_fraction AS "fromFraction", sp.to_fraction AS "toFraction",
               ${
                 includeSites
-                  ? `sp.speed_sites::text[] AS "speedSites", sp.updated_at AS "refreshedAt",
+                  ? `sp.speed_sites::text[] AS "speedSites", sp.updated_at AS "refreshedAt", NULL::timestamptz AS "validUntil",
                  sp.native_field_sources #>> '{speed,0}' AS "speedSource",`
                   : ""
               }
@@ -598,7 +617,8 @@ export function registerPublishRoutes(
     if (served.length < rows.length)
       app.log.warn("speed feed too large for a router: travel times left out");
     reply.header("Content-Type", "text/csv");
-    reply.header("Cache-Control", "public, max-age=60");
+    // A cached response could outlive a travel time or its withdrawal.
+    reply.header("Cache-Control", travelTimes ? "private, no-store" : "public, max-age=60");
     reply.header(
       "X-Data-License",
       capturedPermissionHeader(

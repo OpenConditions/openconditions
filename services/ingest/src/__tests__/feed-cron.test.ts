@@ -1,6 +1,6 @@
 import { Cron } from "croner";
 import { describe, expect, it } from "vitest";
-import { feedCron } from "../scheduler.js";
+import { feedCron, SEGMENT_SPEED_CRON } from "../scheduler.js";
 
 /** The next `n` ticks of a pattern after `from`, as epoch ms. */
 function ticks(pattern: string, from: Date, n: number): number[] {
@@ -38,6 +38,15 @@ describe("feedCron", () => {
       Array.from({ length: 40 }, (_, i) => ticks(feedCron(`xx-feed-${i}`, 300), FROM, 1)[0]),
     );
     expect(firsts.size).toBeGreaterThan(30);
+  });
+
+  it("allows a minute for the travel-time poll to finish before fusion, across the hour", () => {
+    const pattern = feedCron("nl-ndw-traveltimes", 300, "traveltimes");
+    const polls = ticks(pattern, FROM, 13);
+    const refreshes = ticks(SEGMENT_SPEED_CRON, FROM, 13);
+    expect(gaps(polls)).toEqual(Array(12).fill(300));
+    expect(polls.map((poll, i) => (refreshes[i]! - poll) / 1000)).toEqual(Array(13).fill(62));
+    expect(feedCron("nl-ndw-traveltimes", 300, "flow")).toBe("58 0-59/5 * * * *");
   });
 
   it("leaves a sub-minute cadence on its own seconds step", () => {
