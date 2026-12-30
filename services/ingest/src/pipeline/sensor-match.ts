@@ -153,7 +153,7 @@ export async function matchSensors(
       WHERE NOT EXISTS (SELECT FROM sensor_matches m WHERE m.subject_key=old.subject_key
         AND m.segment_id=old.segment_id AND m.location_hash=old.location_hash
         AND m.from_fraction=old.from_fraction AND m.to_fraction=old.to_fraction)
-      RETURNING old.segment_id, old.subject_key
+      RETURNING old.segment_id, old.subject_key, old.from_fraction, old.to_fraction
     ), stale AS (
       SELECT DISTINCT r.segment_id, l.source_id FROM retired r
       LEFT JOIN conditions.observation_latest l ON l.subject_key=r.subject_key
@@ -163,7 +163,8 @@ export async function matchSensors(
       WHERE o.segment_id=s.segment_id AND o.source_tier='sensor'
         AND (s.source_id IS NULL OR s.source_id=o.source)
     ), profiles AS (
-      DELETE FROM conditions.segment_profile p USING stale s WHERE p.segment_id=s.segment_id
+      DELETE FROM conditions.segment_profile p USING retired r
+      WHERE (p.segment_id,p.from_fraction,p.to_fraction)=(r.segment_id,r.from_fraction,r.to_fraction)
     )
     DELETE FROM conditions.segment_speed v
     WHERE v.segment_id IN (SELECT segment_id FROM stale)

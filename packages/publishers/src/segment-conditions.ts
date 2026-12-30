@@ -50,11 +50,22 @@ export interface SegmentConditionsJson {
   at: string;
   resolver_version: string;
   conditions: SegmentConditionJson[];
+  /** Bound closures outside the live window, for evaluating a later crossing. */
+  scheduled_closures?: SegmentConditionJson[];
 }
 
 function iso(v: string | Date | null | undefined): string | null {
   if (v == null) return null;
   return v instanceof Date ? v.toISOString() : String(v);
+}
+
+/** Closure scopes off the carriageway: closing them leaves the road open to cars. */
+const OFF_CARRIAGEWAY = new Set(["sidewalk", "cycleway", "rest_area", "facility"]);
+
+/** Whether an effect closes the carriageway: a closure of it, or every lane closed. */
+export function closesRoad(effect: Effect): boolean {
+  if (effect.kind === "closure") return !OFF_CARRIAGEWAY.has(effect.scope);
+  return effect.kind === "lane_restriction" && effect.vehicleImpact === "all_lanes_closed";
 }
 
 /** The only reason a listed restriction-evidence effect may carry: it reported why it does not apply. */
@@ -64,26 +75,47 @@ const EVIDENCE_ONLY = "evidence_reported_unapplied";
  * Projects bound effects in effect at `at` to the routing-consumer JSON. An
  * effect is evaluated against its own validity, else its situation's
  * (`effectStateAt`), so a roadworks phase routes only during its phase, and
- * only under an `active` lifecycle: a planned, suspended or unknown status
+ * only under an `active` lifecycle in the live list: a planned, suspended or unknown status
  * keeps the effect out whatever its window says (`lifecycleInForce`). A
  * crowd effect routes only once evidence made its situation routing
  * eligible; a feed effect always may. Anything missing from the evidence
  * (binding currency, rights, freshness, spans) drops the effect: the feed
  * fails closed. A restriction-evidence effect is listed with its blockers as
- * reason codes.
+ * reason codes. The optional scheduled list is separate from the live list.
+ * It may include planned closures with a start still ahead of the wall clock.
  */
 export function segmentConditionsToJson(
   rows: SegmentConditionRow[],
   at: Date,
-  info: { resolverVersion: string; evaluatedAt?: Date },
+  info: { resolverVersion: string; evaluatedAt?: Date; scheduled?: boolean },
 ): SegmentConditionsJson {
   const conditions: SegmentConditionJson[] = [];
+  const scheduled: SegmentConditionJson[] = [];
   const evaluatedAt = info.evaluatedAt ?? at;
   for (const r of rows) {
     const validity = effectValidity(r.effect, r.validity);
-    if (!lifecycleInForce(validity)) continue;
     const { state, nextTransitionAt } = effectStateAt(r.effect, r.validity, at);
-    if (state !== "active") continue;
+    const futureStart =
+      validity.start !== undefined && Date.parse(validity.start) > evaluatedAt.getTime();
+    const upcoming =
+      info.scheduled &&
+      closesRoad(r.effect) &&
+      state === "scheduled" &&
+      nextTransitionAt !== null &&
+      (lifecycleInForce(validity) || (validity.status === "planned" && futureStart));
+    if (!upcoming && (state !== "active" || !lifecycleInForce(validity))) continue;
+    // Approval can constrain a future trip only before the announced start.
+    // Once that passes, the publisher has to confirm implementation.
+    const blockers = routingBlockers(r.effect).filter(
+      (reason) =>
+        !(
+          upcoming &&
+          futureStart &&
+          r.effect.actionStatus === "approved" &&
+          reason === "action_not_routable"
+        ),
+    );
+    if (upcoming && blockers.length) continue;
     if (r.origin === "crowd" && r.routing_eligible !== true) continue;
     const license = r.provenance_attribution?.license;
     const sourceCheckedAt = iso(r.source_checked_at);
@@ -133,7 +165,7 @@ export function segmentConditionsToJson(
         to_fraction: span.endFraction,
       })),
       binding_status: r.binding_status as RoadConditionRoutingEvidence["binding_status"],
-      reason_codes: routingBlockers(r.effect),
+      reason_codes: blockers,
       evaluated_at: evaluatedAt.toISOString(),
     };
     const reasons = routingEvidenceReasons(evidence, evaluatedAt);
@@ -145,7 +177,7 @@ export function segmentConditionsToJson(
               reason === EVIDENCE_ONLY || (evidence.reason_codes as string[]).includes(reason),
           );
     if (!listable) continue;
-    conditions.push({
+    (upcoming ? scheduled : conditions).push({
       id: `${r.record_id}#${r.effect_id}`,
       record_id: r.record_id,
       effect_id: r.effect_id,
@@ -154,7 +186,9 @@ export function segmentConditionsToJson(
       type: r.type,
       subtype: r.subtype,
       severity: r.severity,
-      effect: r.effect,
+      // The window can come from the parent situation or phase. Its
+      // periods and exceptions cannot be recovered from the outer bounds.
+      effect: info.scheduled && closesRoad(r.effect) ? { ...r.effect, validity } : r.effect,
       origin: r.origin,
       evidence_state: r.evidence_state,
       routing_eligible: r.origin === "crowd" ? r.routing_eligible === true : true,
@@ -180,5 +214,6 @@ export function segmentConditionsToJson(
     at: at.toISOString(),
     resolver_version: info.resolverVersion,
     conditions,
+    ...(info.scheduled ? { scheduled_closures: scheduled } : {}),
   };
 }

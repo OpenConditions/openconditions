@@ -27,7 +27,7 @@ describe("segment_profile schema", () => {
     );
   }, 30_000);
 
-  it("has a composite (segment_id, dow, tod_hour) PK", async () => {
+  it("has a separate hourly keys for stretches of the same directed way", async () => {
     const pk = await sql`
       SELECT kcu.column_name
       FROM information_schema.table_constraints tc
@@ -37,7 +37,13 @@ describe("segment_profile schema", () => {
         AND tc.table_name = 'segment_profile'
         AND tc.constraint_type = 'PRIMARY KEY'
       ORDER BY kcu.ordinal_position`;
-    expect(pk.map((r) => r.column_name)).toEqual(["segment_id", "dow", "tod_hour"]);
+    expect(pk.map((r) => r.column_name)).toEqual([
+      "segment_id",
+      "from_fraction",
+      "to_fraction",
+      "dow",
+      "tod_hour",
+    ]);
   }, 30_000);
 
   it("reads by segment through the primary key alone", async () => {
@@ -46,11 +52,19 @@ describe("segment_profile schema", () => {
     expect(idx).toHaveLength(1);
   }, 30_000);
 
+  it("rejects omitted or empty coverage", async () => {
+    await expect(sql`INSERT INTO conditions.segment_profile
+      (segment_id,dow,tod_hour,speed_kph,sample_count,computed_at)
+      VALUES ('91:f',1,7,20,20,now())`).rejects.toMatchObject({ code: "23502" });
+    await expect(sql`INSERT INTO conditions.segment_profile
+      (segment_id,from_fraction,to_fraction,dow,tod_hour,speed_kph,sample_count,computed_at)
+      VALUES ('91:f',0.4,0.4,1,7,20,20,now())`).rejects.toMatchObject({ code: "23514" });
+  });
   it("round-trips a segment_profile row", async () => {
     await sql`
       INSERT INTO conditions.segment_profile
-        (segment_id, dow, tod_hour, speed_kph, sample_count, computed_at)
-      VALUES ('999:f', 1, 8, 42.5, 12, now())`;
+        (segment_id, from_fraction, to_fraction, dow, tod_hour, speed_kph, sample_count, computed_at)
+      VALUES ('999:f', 0, 1, 1, 8, 42.5, 12, now())`;
 
     const rows = await sql<{ segment_id: string; dow: number; tod_hour: number }[]>`
       SELECT segment_id, dow, tod_hour FROM conditions.segment_profile WHERE segment_id = '999:f'`;

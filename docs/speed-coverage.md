@@ -22,7 +22,13 @@ An empty collection can mean there are no imported roads in the box. If roads ha
 
 Look at the feature geometry as well as the speed. A counter produces a point on the matched road. A measured link follows the part of the road it covers. Several features can share a `segment_id`. Use `from_fraction` and `to_fraction` to distinguish them. They run from 0 to 1 in the direction of travel along the graph line in longitude and latitude. Equal values identify a point.
 
-Where links overlap, the service splits the line at their endpoints and averages readings from the same source only where they overlap. A nearby counter keeps its own reading. Only measurements covering a whole directed way can supply a weekly profile or an estimate for a neighbouring way.
+Where links overlap, the service splits the line at their endpoints and averages readings from the same source only where they overlap. A nearby counter keeps its own reading. Only measurements covering a whole directed way can supply an estimate for a neighbouring way.
+
+### Read weekly profiles
+
+Use `GET /segments/profiles.json?coverage=1` for historical speeds on measured stretches. The plain URL returns whole directed ways. The coverage view requires a positive free-flow speed. It adds `from_fraction`, `to_fraction` and `geometry` to partial profiles. The geometry is a list of longitude and latitude pairs in travel order. Match that line to the routing graph before applying the profile. A way ID alone can cover several edges.
+
+Read `hourly` from Sunday at midnight in the region's local time. Each of the 168 entries gives the median speed in km/h for that hour of the week. A null means there were fewer than 20 samples. The service keeps samples and contributor permissions separate for each stretch. A restricted hour withholds that stretch from the public response. When a site moves, the next derivation drops the history before the move and any hour shared by both locations. Point counters and reconstructed journey times do not supply historical speeds.
 
 ### Read speeds for routing
 

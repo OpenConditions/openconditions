@@ -2,7 +2,7 @@ import { SPEED_BIN_WIDTH_KPH } from "@openconditions/storage";
 import type postgres from "postgres";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deriveSegmentProfiles } from "../pipeline/segment-profile.js";
-import { bindSite, seedSpeedHour, siteKey } from "./helpers/flow-series.js";
+import { bindSite, seedSpeedHour, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 
 let sql: postgres.Sql;
@@ -164,7 +164,7 @@ it("skips profile SQL when region coverage is not configured", async () => {
   expect(query).not.toHaveBeenCalled();
 });
 
-it("never bakes a point or a partial link into a whole-way weekly profile", async () => {
+it("keeps only nonempty stretches, and retires buckets that lose their samples", async () => {
   for (const [id, end] of [
     [15, 0.5],
     [16, 0.75],
@@ -176,6 +176,40 @@ it("never bakes a point or a partial link into a whole-way weekly profile", asyn
   }
   await deriveSegmentProfiles(sql, () => NOW, { windowDays: 3650, minSamples: 5 });
   expect(
-    await sql`SELECT segment_id FROM conditions.segment_profile WHERE segment_id IN ('15:f','16:f')`,
-  ).toEqual([]);
+    await sql`SELECT segment_id,from_fraction,to_fraction FROM conditions.segment_profile WHERE segment_id IN ('15:f','16:f')`,
+  ).toEqual([{ segment_id: "16:f", from_fraction: 0.5, to_fraction: 0.75 }]);
+  await deriveSegmentProfiles(sql, () => NOW, { windowDays: 3650, minSamples: 6 });
+  expect(await sql`SELECT * FROM conditions.segment_profile WHERE segment_id='16:f'`).toEqual([]);
+});
+
+it("does not move the old weekly speeds when a sensor changes location", async () => {
+  await seedChain({ wayId: 123, region: "nl", segmentId: "123:f" });
+  const site = "moved";
+  const old = utcHour6Base(5);
+  await seedSpeedSamples("123:f", site, [10, 10, 10, 10, 10], old);
+  const now = new Date().toISOString();
+  await writeSiteReadings(
+    sql,
+    "src",
+    [
+      {
+        site,
+        at: now,
+        geometry: {
+          type: "LineString",
+          coordinates: [
+            [5.01, 52],
+            [5.02, 52],
+          ],
+        },
+        speed: 80,
+      },
+    ],
+    now,
+  );
+  await sql`UPDATE conditions.sensor_segment ss SET from_fraction=0.1,to_fraction=0.2,
+    location_hash=md5((l.template->'location')::text) FROM conditions.observation_latest l
+    WHERE l.subject_key=ss.subject_key AND ss.segment_id='123:f'`;
+  await deriveSegmentProfiles(sql, () => now, { minSamples: 5 });
+  expect(await sql`SELECT * FROM conditions.segment_profile WHERE segment_id='123:f'`).toEqual([]);
 });

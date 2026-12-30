@@ -30,7 +30,7 @@ function regionTzCase(sql: Sql, regions: OsmRegion[]) {
 }
 
 /**
- * Derives per-(segment, weekday, hour) typical-speed profiles from the rolling
+ * Derives per-(directed stretch, weekday, hour) typical-speed profiles from the rolling
  * hourly `traffic.speed` rollup, mirroring `baseline-derive.ts`'s
  * percentile/upsert shape but grouped by segment (via `sensor_segment` ->
  * `road_segment` -> `osm_road`) and bucketed in the segment's
@@ -69,9 +69,9 @@ export async function deriveSegmentProfiles(
   const tzCase = regionTzCase(sql, regions);
   const median = histogramPercentileKph(sql, 0.5);
 
-  const rows = await sql<{ segment_id: string }[]>`
+  const result = await sql`
     WITH hours AS (
-      SELECT ss.segment_id, l.source_id, h.bins, h.counts, h.contributor_receipt_ids,
+      SELECT ss.segment_id, ss.from_fraction, ss.to_fraction, l.source_id, h.bins, h.counts, h.contributor_receipt_ids,
              conditions.flow_receipt_permissions(h.contributor_receipt_ids,h.lineage_complete,${CONTRIBUTOR_RECEIPT_VERSION}) AS permission_licenses,
              extract(dow  from h.hour_utc AT TIME ZONE tzmap.tz)::smallint AS local_dow,
              extract(hour from h.hour_utc AT TIME ZONE tzmap.tz)::smallint AS local_hour,
@@ -79,9 +79,11 @@ export async function deriveSegmentProfiles(
       FROM conditions.observation_rollup_hourly h
       JOIN conditions.observation_latest l ON l.series_id = h.series_id
         AND l.property = 'traffic.speed' AND l.component_key IS NULL
-      -- The weekly profile format represents an entire directed way only.
+        -- A move within an hour leaves an inseparable histogram. Drop the whole hour.
+        AND (l.location_changed_at IS NULL OR h.hour_utc >= l.location_changed_at)
+      -- A counter measures a point. Only links supply a travel speed.
       JOIN conditions.sensor_segment ss ON ss.subject_key = l.subject_key
-        AND ss.from_fraction=0 AND ss.to_fraction=1
+        AND ss.from_fraction < ss.to_fraction
         AND ss.location_hash = md5((l.template->'location')::text)
       JOIN conditions.road_segment rs ON rs.segment_id = ss.segment_id
       JOIN conditions.osm_road r ON r.way_id = rs.way_id
@@ -89,43 +91,49 @@ export async function deriveSegmentProfiles(
       WHERE h.hour_utc >= now() - make_interval(days => ${windowDays})
         AND tzmap.tz IS NOT NULL
     ), lineage AS (
-      SELECT segment_id, local_dow, local_hour,
+      SELECT segment_id, from_fraction, to_fraction, local_dow, local_hour,
         conditions.flow_permission_union(jsonb_agg(to_jsonb(permission_licenses))) AS permission_licenses,
         bool_and(lineage_complete AND permission_licenses IS NOT NULL) AS complete,
         ARRAY(SELECT DISTINCT id FROM jsonb_array_elements_text(jsonb_path_query_array(jsonb_agg(contributor_receipt_ids),'$[*][*]')) id ORDER BY id) AS receipt_ids
-      FROM hours GROUP BY segment_id,local_dow,local_hour
+      FROM hours GROUP BY segment_id,from_fraction,to_fraction,local_dow,local_hour
     ), win AS (
       SELECT hours.*,u.bin,u.cnt FROM hours CROSS JOIN LATERAL unnest(bins,counts) u(bin,cnt)
     ),
     binned AS (
-      SELECT segment_id, local_dow, local_hour, bin, sum(cnt)::bigint AS c,
+      SELECT segment_id, from_fraction, to_fraction, local_dow, local_hour, bin, sum(cnt)::bigint AS c,
              array_agg(DISTINCT source_id) AS srcs
-      FROM win GROUP BY 1, 2, 3, 4
+      FROM win GROUP BY 1, 2, 3, 4, 5, 6
     ),
     cum AS (
-      SELECT segment_id, local_dow, local_hour, bin, srcs,
-             sum(c) OVER (PARTITION BY segment_id, local_dow, local_hour ORDER BY bin
+      SELECT segment_id, from_fraction, to_fraction, local_dow, local_hour, bin, srcs,
+             sum(c) OVER (PARTITION BY segment_id, from_fraction, to_fraction, local_dow, local_hour ORDER BY bin
                           ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cum_c,
-             sum(c) OVER (PARTITION BY segment_id, local_dow, local_hour) AS total
+             sum(c) OVER (PARTITION BY segment_id, from_fraction, to_fraction, local_dow, local_hour) AS total
       FROM binned
     ), medians AS (
-    SELECT segment_id, local_dow, local_hour, ${median} AS speed_kph, max(total)::int AS sample_count,
+    SELECT segment_id, from_fraction, to_fraction, local_dow, local_hour, ${median} AS speed_kph, max(total)::int AS sample_count,
            (SELECT array_agg(DISTINCT s ORDER BY s)
               FROM jsonb_array_elements_text(
                      jsonb_path_query_array(jsonb_agg(srcs), '$[*][*]')) s) AS contributing
     FROM cum
-    GROUP BY segment_id, local_dow, local_hour
+    GROUP BY segment_id, from_fraction, to_fraction, local_dow, local_hour
     HAVING max(total) >= ${minSamples}
+    ), retired AS (
+      -- A bucket can fall below the threshold or lose its binding. Retire
+      -- it in the same snapshot as the upsert, even on a same-clock retry.
+      DELETE FROM conditions.segment_profile p WHERE NOT EXISTS (
+        SELECT FROM medians m WHERE (m.segment_id,m.from_fraction,m.to_fraction,m.local_dow,m.local_hour)
+          = (p.segment_id,p.from_fraction,p.to_fraction,p.dow,p.tod_hour)
+      )
     )
     INSERT INTO conditions.segment_profile
-      (segment_id, dow, tod_hour, speed_kph, sample_count, contributing, computed_at, contributor_receipt_ids,lineage_complete,permission_licenses)
-    SELECT m.segment_id,m.local_dow,m.local_hour,m.speed_kph,m.sample_count,m.contributing,${now()},l.receipt_ids,l.complete,l.permission_licenses
-    FROM medians m JOIN lineage l USING(segment_id,local_dow,local_hour)
-    ON CONFLICT (segment_id, dow, tod_hour) DO UPDATE SET
+      (segment_id, from_fraction, to_fraction, dow, tod_hour, speed_kph, sample_count, contributing, computed_at, contributor_receipt_ids,lineage_complete,permission_licenses)
+    SELECT m.segment_id,m.from_fraction,m.to_fraction,m.local_dow,m.local_hour,m.speed_kph,m.sample_count,m.contributing,${now()},l.receipt_ids,l.complete,l.permission_licenses
+    FROM medians m JOIN lineage l USING(segment_id,from_fraction,to_fraction,local_dow,local_hour)
+    ON CONFLICT (segment_id, from_fraction, to_fraction, dow, tod_hour) DO UPDATE SET
       speed_kph = EXCLUDED.speed_kph, sample_count = EXCLUDED.sample_count,
       contributing = EXCLUDED.contributing, computed_at = EXCLUDED.computed_at,
-      contributor_receipt_ids=EXCLUDED.contributor_receipt_ids,lineage_complete=EXCLUDED.lineage_complete,permission_licenses=EXCLUDED.permission_licenses
-    RETURNING segment_id`;
+      contributor_receipt_ids=EXCLUDED.contributor_receipt_ids,lineage_complete=EXCLUDED.lineage_complete,permission_licenses=EXCLUDED.permission_licenses`;
 
-  return { upserted: rows.length };
+  return { upserted: result.count };
 }

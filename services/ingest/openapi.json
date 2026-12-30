@@ -3337,8 +3337,20 @@
     "/segments/profiles.json": {
       "get": {
         "operationId": "getSegmentProfiles",
-        "summary": "The weekly speed profile of every directed segment that has one: `[{ way_id, dir, free_flow_kph, constrained_kph, hourly, lineage_version, native_sources, contributors, lineage_complete }]`. `hourly[dow * 24 + hour]` is the speed in km/h (null where no bucket exists), Sunday first, in the segment's region-local time. In the public scope a segment is left out whole when any of its buckets was built from a restricted source or from no recorded source. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
-        "parameters": [],
+        "summary": "The weekly speed profile of every directed segment that has one: `[{ way_id, dir, free_flow_kph, constrained_kph, hourly, lineage_version, native_sources, contributors, lineage_complete }]`. `hourly[dow * 24 + hour]` is the speed in km/h (null where no bucket exists), Sunday first, in the segment's region-local time. In the public scope a stretch is left out whole when any of its buckets was built from a restricted source or from no recorded source. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
+        "parameters": [
+          {
+            "name": "coverage",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Include measured stretches. Partial profiles carry from_fraction, to_fraction and geometry (longitude and latitude pairs in travel order). This view requires a positive free-flow speed.",
+              "type": "string",
+              "const": "1"
+            },
+            "description": "Include measured stretches. Partial profiles carry from_fraction, to_fraction and geometry (longitude and latitude pairs in travel order). This view requires a positive free-flow speed."
+          }
+        ],
         "security": [
           {},
           {
@@ -3351,6 +3363,9 @@
             "content": {
               "application/json": {}
             }
+          },
+          "400": {
+            "description": "Invalid request"
           },
           "401": {
             "description": "A bearer token other than the configured operator token (with none configured, a bearer token reads in public scope)",
@@ -3391,6 +3406,17 @@
               "description": "The ISO 8601 instant the effects are evaluated at; default now"
             },
             "description": "The ISO 8601 instant the effects are evaluated at; default now"
+          },
+          {
+            "name": "scheduled",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Also return scheduled_closures for future crossings. Evaluate each closure at the time the vehicle reaches it. Only conditions describes current effects.",
+              "type": "string",
+              "const": "1"
+            },
+            "description": "Also return scheduled_closures for future crossings. Evaluate each closure at the time the vehicle reaches it. Only conditions describes current effects."
           }
         ],
         "security": [

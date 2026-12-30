@@ -130,6 +130,7 @@ async function withApp<T>(
       testFeed({
         id: SOURCE,
         name: "Binding test",
+        licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
         cadenceSec: 60,
         freshnessWindowSec: 3600,
         license: "CC0-1.0",
@@ -212,6 +213,23 @@ describe("GET /segments/conditions.json", () => {
       .map((c) => c.segments.map((s) => [s.dir, s.start_fraction]));
   };
 
+  it("separates upcoming closures from the live snapshot", async () => {
+    await withApp(async (app) => {
+      const both = (await app.inject(`${AT_10}&scheduled=1`)).json();
+      expect(both.conditions.map((c: { id: string }) => c.id)).not.toContain(conditionId("future"));
+      expect(both.scheduled_closures).toMatchObject([
+        {
+          id: conditionId("future"),
+          effect: { validity: { start: "2026-09-06T12:00:00.000Z" } },
+          routing_evidence: {
+            license_url: "https://creativecommons.org/publicdomain/zero/1.0/",
+            reason_codes: [],
+          },
+        },
+      ]);
+      expect((await app.inject(AT_10)).json()).not.toHaveProperty("scheduled_closures");
+    });
+  });
   async function withClosure(fn: (app: ReturnType<typeof Fastify>) => Promise<void>) {
     const [stored] = await sql<
       { record: postgres.JSONValue }[]

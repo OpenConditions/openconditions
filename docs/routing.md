@@ -53,6 +53,8 @@ Apply the [settings](configuration.md) and restart ingest. **Startup registers t
 3. Match `effect` to the vehicle and journey. A lane restriction may leave other lanes open. Inspect the mandatory or advisory status of a speed limit. A [partial length](traff.md#partial-speed-limits) does not locate the restricted stretch, so it cannot set a routing speed cap.
 4. Map each directed `segments` span to your router's edges. Use the span geometry, way ID and direction. See [partial closures and whole-way fallback](graph-binding.md#consumer-limitation-whole-way-fallback).
 
+For a trip that might cross a closure later, request `GET /segments/conditions.json?scheduled=1`. The response keeps active effects in `conditions` and adds `scheduled_closures`, which can be empty. Check both lists at the estimated crossing time, including the start and excluding the end. Use `effect.validity` for recurring periods and exceptions. Never put the scheduled list in a live closure layer. A planned or approved closure needs a future start. Once that time arrives, check for confirmation from the publisher.
+
 ### Valhalla
 
 ```bash

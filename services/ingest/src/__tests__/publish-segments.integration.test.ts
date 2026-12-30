@@ -99,19 +99,19 @@ beforeAll(async () => {
   // proves `hourly` is assembled at the right dow*24+tod_hour indices and
   // `constrained_kph` is the median of the daytime buckets only.
   await sql`
-    INSERT INTO conditions.segment_profile (segment_id, dow, tod_hour, speed_kph, sample_count, computed_at, contributing)
+    INSERT INTO conditions.segment_profile (segment_id, from_fraction, to_fraction, dow, tod_hour, speed_kph, sample_count, computed_at, contributing)
     VALUES
-      (${PROFILE_SEGMENT_ID}, 1, 7, 20, 30, ${NOW}, ARRAY['test-source']),
-      (${PROFILE_SEGMENT_ID}, 1, 12, 30, 30, ${NOW}, ARRAY['test-source']),
-      (${PROFILE_SEGMENT_ID}, 1, 19, 40, 30, ${NOW}, ARRAY['test-source']),
-      (${PROFILE_SEGMENT_ID}, 1, 22, 90, 30, ${NOW}, ARRAY['test-source'])`;
+      (${PROFILE_SEGMENT_ID}, 0, 1, 1, 7, 20, 30, ${NOW}, ARRAY['test-source']),
+      (${PROFILE_SEGMENT_ID}, 0, 1, 1, 12, 30, 30, ${NOW}, ARRAY['test-source']),
+      (${PROFILE_SEGMENT_ID}, 0, 1, 1, 19, 40, 30, ${NOW}, ARRAY['test-source']),
+      (${PROFILE_SEGMENT_ID}, 0, 1, 1, 22, 90, 30, ${NOW}, ARRAY['test-source'])`;
 
   // A profiled segment with NO daytime buckets -- proves constrained_kph
   // falls back to free_flow_kph rather than being computed from nighttime
   // buckets or omitted.
   await sql`
-    INSERT INTO conditions.segment_profile (segment_id, dow, tod_hour, speed_kph, sample_count, computed_at, contributing)
-    VALUES (${NIGHT_ONLY_SEGMENT_ID}, 0, 2, 60, 30, ${NOW}, ARRAY['test-source'])`;
+    INSERT INTO conditions.segment_profile (segment_id, from_fraction, to_fraction, dow, tod_hour, speed_kph, sample_count, computed_at, contributing)
+    VALUES (${NIGHT_ONLY_SEGMENT_ID}, 0, 1, 0, 2, 60, 30, ${NOW}, ARRAY['test-source'])`;
   // This fixture explicitly models acquired CC0 measurements, separate from source policy.
   await sql`UPDATE conditions.segment_speed SET permission_licenses=ARRAY['CC0-1.0']`;
   await sql`INSERT INTO conditions.contributor_receipt(id,version,contributors,provenance)
@@ -276,6 +276,38 @@ describe("the speed surface's scope", () => {
 });
 
 describe("GET /segments/profiles.json", () => {
+  it("only sends partial profiles with explicit bounds and clipped geometry on request", async () => {
+    await sql`INSERT INTO conditions.segment_profile
+      (segment_id,from_fraction,to_fraction,dow,tod_hour,speed_kph,sample_count,computed_at,contributing,permission_licenses,contributor_receipt_ids,lineage_complete)
+      VALUES ('600:f',0.2,0.6,1,8,18,30,${NOW},ARRAY['test-source'],ARRAY['CC0-1.0'],ARRAY['test-profile-acquisition'],true)`;
+    try {
+      await withApp(undefined, async (app) => {
+        expect((await wayIds(app, {})).filter((id) => id === "600")).toHaveLength(1);
+        const response = await app.inject("/segments/profiles.json?coverage=1");
+        const rows = response.json().filter((r: { way_id: string }) => r.way_id === "600");
+        expect(rows).toHaveLength(2);
+        expect(rows[1]).toMatchObject({
+          from_fraction: 0.2,
+          to_fraction: 0.6,
+          geometry: [
+            [5.142, 52.14],
+            [5.146, 52.14],
+          ],
+          constrained_kph: 18,
+        });
+        expect(rows[1].hourly[32]).toBe(18);
+        expect(rows[0].hourly[32]).not.toBe(18);
+        await sql`UPDATE conditions.segment_profile SET lineage_complete=false WHERE segment_id='600:f' AND from_fraction=0.2`;
+        expect(
+          (await app.inject("/segments/profiles.json?coverage=1"))
+            .json()
+            .filter((r: { way_id: string }) => r.way_id === "600"),
+        ).toHaveLength(1);
+      });
+    } finally {
+      await sql`DELETE FROM conditions.segment_profile WHERE segment_id='600:f' AND from_fraction=0.2`;
+    }
+  });
   async function wayIds(app: FastifyInstance, headers: Record<string, string>) {
     const response = await app.inject({ method: "GET", url: "/segments/profiles.json", headers });
     expect(response.statusCode, response.body).toBe(200);
@@ -289,8 +321,8 @@ describe("GET /segments/profiles.json", () => {
       VALUES ('960:f', 960, 'f', ST_SetSRID(ST_GeomFromText('LINESTRING(5.3 52.3, 5.31 52.3)'), 4326),
         'primary', 1000, 5, 100, ${NOW})`;
     await sql`
-      INSERT INTO conditions.segment_profile (segment_id, dow, tod_hour, speed_kph, sample_count, computed_at, contributing, permission_licenses, contributor_receipt_ids, lineage_complete)
-      VALUES ('960:f', 1, 8, 25, 30, ${NOW}, ARRAY['test-source'], ARRAY['CC0-1.0'], ARRAY['test-profile-acquisition'], true)`;
+      INSERT INTO conditions.segment_profile (segment_id, from_fraction, to_fraction, dow, tod_hour, speed_kph, sample_count, computed_at, contributing, permission_licenses, contributor_receipt_ids, lineage_complete)
+      VALUES ('960:f', 0, 1, 1, 8, 25, 30, ${NOW}, ARRAY['test-source'], ARRAY['CC0-1.0'], ARRAY['test-profile-acquisition'], true)`;
     await withApp(TOKEN, async (app) => {
       expect(await wayIds(app, {})).toContain("960");
       expect(await wayIds(app, { authorization: `Bearer ${TOKEN}` })).toContain("960");
@@ -309,9 +341,9 @@ describe("GET /segments/profiles.json", () => {
         'primary', 1000, 5, 100, ${NOW})`;
     await sql`
       INSERT INTO conditions.segment_profile
-        (segment_id, dow, tod_hour, speed_kph, sample_count, computed_at, contributing, permission_licenses, contributor_receipt_ids, lineage_complete)
-      VALUES ('950:f', 1, 8, 25, 30, ${NOW}, ARRAY['test-source'], ARRAY['CC0-1.0'], ARRAY['test-profile-acquisition'], true),
-             ('950:f', 1, 9, 35, 30, ${NOW}, ARRAY['test-source'], ARRAY['CC0-1.0'], ARRAY['test-profile-acquisition'], true)`;
+        (segment_id, from_fraction, to_fraction, dow, tod_hour, speed_kph, sample_count, computed_at, contributing, permission_licenses, contributor_receipt_ids, lineage_complete)
+      VALUES ('950:f', 0, 1, 1, 8, 25, 30, ${NOW}, ARRAY['test-source'], ARRAY['CC0-1.0'], ARRAY['test-profile-acquisition'], true),
+             ('950:f', 0, 1, 1, 9, 35, 30, ${NOW}, ARRAY['test-source'], ARRAY['CC0-1.0'], ARRAY['test-profile-acquisition'], true)`;
     await withApp(TOKEN, async (app) => {
       expect(await wayIds(app, {})).toContain("950");
       expect(await wayIds(app, { authorization: `Bearer ${TOKEN}` })).toContain("950");

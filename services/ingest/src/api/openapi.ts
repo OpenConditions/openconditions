@@ -342,8 +342,16 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
     path: "/segments/profiles.json",
     operationId: "getSegmentProfiles",
     summary:
-      "The weekly speed profile of every directed segment that has one: `[{ way_id, dir, free_flow_kph, constrained_kph, hourly, lineage_version, native_sources, contributors, lineage_complete }]`. `hourly[dow * 24 + hour]` is the speed in km/h (null where no bucket exists), Sunday first, in the segment's region-local time. In the public scope a segment is left out whole when any of its buckets was built from a restricted source or from no recorded source." +
+      "The weekly speed profile of every directed segment that has one: `[{ way_id, dir, free_flow_kph, constrained_kph, hourly, lineage_version, native_sources, contributors, lineage_complete }]`. `hourly[dow * 24 + hour]` is the speed in km/h (null where no bucket exists), Sunday first, in the segment's region-local time. In the public scope a stretch is left out whole when any of its buckets was built from a restricted source or from no recorded source." +
       LICENSE_HEADER,
+    query: z.object({
+      coverage: z
+        .literal("1")
+        .optional()
+        .describe(
+          "Include measured stretches. Partial profiles carry from_fraction, to_fraction and geometry (longitude and latitude pairs in travel order). This view requires a positive free-flow speed.",
+        ),
+    }),
     produces: ["application/json"],
   },
   {
@@ -352,7 +360,16 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
     summary:
       "The bound effects in effect at `at`, optionally inside `bbox`, one row per effect keyed by directed OSM way spans, with each row's routing evidence (source, licence, attribution, rights, freshness and validity). Only `exact` and `likely` bindings are read." +
       LICENSE_HEADER,
-    query: z.object({ bbox: PublishBbox.optional(), at: PublishAt.optional() }),
+    query: z.object({
+      bbox: PublishBbox.optional(),
+      at: PublishAt.optional(),
+      scheduled: z
+        .literal("1")
+        .optional()
+        .describe(
+          "Also return scheduled_closures for future crossings. Evaluate each closure at the time the vehicle reaches it. Only conditions describes current effects.",
+        ),
+    }),
     produces: ["application/json"],
   },
 ];

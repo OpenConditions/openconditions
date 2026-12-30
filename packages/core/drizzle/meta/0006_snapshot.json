@@ -898,6 +898,12 @@
           "notNull": true,
           "default": "now()"
         },
+        "location_changed_at": {
+          "name": "location_changed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "effective_until": {
           "name": "effective_until",
           "type": "timestamp with time zone",
@@ -5832,6 +5838,18 @@
           "primaryKey": false,
           "notNull": true
         },
+        "from_fraction": {
+          "name": "from_fraction",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_fraction": {
+          "name": "to_fraction",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
         "dow": {
           "name": "dow",
           "type": "smallint",
@@ -5896,6 +5914,8 @@
           "name": "segment_profile_pkey",
           "columns": [
             "segment_id",
+            "from_fraction",
+            "to_fraction",
             "dow",
             "tod_hour"
           ]
@@ -5903,7 +5923,12 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "segment_profile_extent_check": {
+          "name": "segment_profile_extent_check",
+          "value": "0 <= \"conditions\".\"segment_profile\".\"from_fraction\" AND \"conditions\".\"segment_profile\".\"from_fraction\" < \"conditions\".\"segment_profile\".\"to_fraction\" AND \"conditions\".\"segment_profile\".\"to_fraction\" <= 1"
+        }
+      },
       "isRLSEnabled": false
     },
     "conditions.segment_speed": {

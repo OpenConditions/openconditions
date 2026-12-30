@@ -419,7 +419,7 @@ export const segmentObservation = conditionsSchema.table(
 );
 
 /**
- * Weekly per-(segment, weekday, hour) typical-speed profiles, derived from
+ * Weekly per-(directed stretch, weekday, hour) typical-speed profiles, derived from
  * the hourly `traffic.speed` rollups and bucketed in the segment's REGION-LOCAL
  * time (Valhalla convention: `dow` 0=Sun…6=Sat, `tod_hour` 0-23). Exported
  * to bake Valhalla's predicted-traffic tiles (see plan 12).
@@ -428,6 +428,8 @@ export const segmentProfile = conditionsSchema.table(
   "segment_profile",
   {
     segmentId: text("segment_id").notNull(),
+    fromFraction: doublePrecision("from_fraction").notNull(),
+    toFraction: doublePrecision("to_fraction").notNull(),
     dow: smallint("dow").notNull(),
     todHour: smallint("tod_hour").notNull(),
     speedKph: doublePrecision("speed_kph").notNull(),
@@ -439,7 +441,16 @@ export const segmentProfile = conditionsSchema.table(
     contributing: text("contributing").array().notNull().default(sql`'{}'::text[]`),
     computedAt: timestamp("computed_at", { withTimezone: true }).notNull(),
   },
-  (t) => [primaryKey({ name: "segment_profile_pkey", columns: [t.segmentId, t.dow, t.todHour] })],
+  (t) => [
+    primaryKey({
+      name: "segment_profile_pkey",
+      columns: [t.segmentId, t.fromFraction, t.toFraction, t.dow, t.todHour],
+    }),
+    check(
+      "segment_profile_extent_check",
+      sql`0 <= ${t.fromFraction} AND ${t.fromFraction} < ${t.toFraction} AND ${t.toFraction} <= 1`,
+    ),
+  ],
 );
 
 /**

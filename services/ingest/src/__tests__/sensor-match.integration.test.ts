@@ -393,11 +393,20 @@ describe("matchSensors", () => {
         to_fraction: 1,
       },
     ]);
+    // The disappearing link shares the road with another measured stretch.
+    await sql`INSERT INTO conditions.segment_profile
+      (segment_id,from_fraction,to_fraction,dow,tod_hour,speed_kph,sample_count,computed_at)
+      SELECT segment_id,from_fraction,to_fraction,1,7,25,30,${NOW}
+      FROM conditions.sensor_segment WHERE segment_id='700:b' AND subject_key=${siteKey(SRC, "link")}
+      UNION ALL SELECT '700:b',0.6,0.9,1,7,45,30,${NOW}::timestamptz`;
     await sql`DELETE FROM conditions.road_segment WHERE segment_id='701:b'`;
     await matchSensors(sql, () => NOW);
     expect(
       await sql`SELECT segment_id FROM conditions.sensor_segment WHERE subject_key=${siteKey(SRC, "link")}`,
     ).toEqual([]);
+    expect(
+      await sql`SELECT from_fraction FROM conditions.segment_profile WHERE segment_id='700:b'`,
+    ).toEqual([{ from_fraction: 0.6 }]);
   }, 30000);
   it("stops publishing a site's old direction as soon as its reading changes", async () => {
     await seedSegment("800:f", 800, "LINESTRING(12 52,12.01 52)");

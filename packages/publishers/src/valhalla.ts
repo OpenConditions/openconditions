@@ -1,7 +1,7 @@
 import { routingEvidenceReasons } from "@openconditions/core";
 import { isInEffectAt } from "@openconditions/model";
 import { densify, polylineLengthM } from "@openconditions/roads";
-import type { SegmentConditionJson } from "./segment-conditions.js";
+import { closesRoad, type SegmentConditionJson } from "./segment-conditions.js";
 
 /**
  * Valhalla route-request exclusion geometry, ready to merge into a Valhalla
@@ -132,15 +132,6 @@ export interface SegmentSpeedCap {
   start_fraction: number;
   end_fraction: number;
   limit_kph: number;
-}
-
-/** Closure scopes off the carriageway: closing them leaves the road open to cars. */
-const OFF_CARRIAGEWAY = new Set(["sidewalk", "cycleway", "rest_area", "facility"]);
-
-/** Whether an effect closes the carriageway: a closure of it, or every lane closed. */
-function closesRoad(effect: SegmentConditionJson["effect"]): boolean {
-  if (effect.kind === "closure") return !OFF_CARRIAGEWAY.has(effect.scope);
-  return effect.kind === "lane_restriction" && effect.vehicleImpact === "all_lanes_closed";
 }
 
 /**

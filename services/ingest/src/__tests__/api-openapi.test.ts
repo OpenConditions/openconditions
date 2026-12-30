@@ -116,7 +116,8 @@ describe("the OpenAPI document", () => {
     expect(names("/valhalla/exclusions.json")).toEqual(["bbox", "at"]);
     expect(required("/segments.geojson")).toEqual(["bbox"]);
     expect(required("/segments/conditions.json")).toEqual([]);
-    expect(names("/segments/conditions.json")).toEqual(["bbox", "at"]);
+    expect(names("/segments/conditions.json")).toEqual(["bbox", "at", "scheduled"]);
+    expect(names("/segments/profiles.json")).toEqual(["coverage"]);
     expect(names("/segments/speed.csv")).toEqual(["coverage"]);
     expect(responses("/segments/speed-ways.csv")["503"]).toBeDefined();
     expect(required("/segments/speed.csv")).toEqual([]);
