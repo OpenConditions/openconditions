@@ -88,6 +88,7 @@ test("chargingDomain registers its formats with their roles and what they produc
       status: { ...live, offers: true },
     },
     "circuit-electrique": main,
+    dimenc: { main: { required: true }, points: { required: true } },
     cynap: main,
     chargy: main,
     evroam: main,
