@@ -132,6 +132,17 @@ Wartung`, no EVSE ids), 1085129 (`Kostenlos`, a cable plug), 1142486 and
   documentation's abridged example, which numbered them differently; the
   points' charging modes are set to the matching ids (Mode 4 DC and Mode 3
   AC three-phase).
+- `eipa-live.json`: nine pools of the served EIPA files with their stations,
+  points, operators and dynamic records, downloaded at 15:57 UTC on 2026-12-30
+  from https://eipa.udt.gov.pl/reader/export-data/ with a reader key and put
+  into one file, a member per reader file. UDT allows reuse and asks to be
+  named as the source (`feeds/charging/pl.jsonc`). Records are whole, but for
+  repeated prices with the same date and amount at the Tesla points and the
+  dictionary's countries, which are left out. 82881 has a price per minute,
+  96964 (Tesla) a price history, 85063 a price of 163.00 zł, 85853 (Power Dot)
+  two prices on one point, 105163 is suspended, 109230 has a start fee, 104899
+  a minimum charge written as a price of 0, 88945 a point out of use, and
+  84976 days cut into parts.
 - `cynap.xml`: captured at 04:08 UTC on 2026-10-06 with
   `curl -sS -m 60 -A "Mozilla/5.0"` from
   https://fixcyprus.cy/gnosis/open/api/nap/datasets/electric_vehicle_chargers/

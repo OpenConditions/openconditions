@@ -1134,6 +1134,23 @@
           }
         }
       },
+      "PL_EIPA_CHARGING_API_KEY": {
+        "type": "string",
+        "title": "EIPA access key",
+        "description": "The key at the end of the download links that UDT emails after registration. It is part of each request's path.",
+        "x-openmapx-secret": true,
+        "x-openmapx-setup": {
+          "url": "https://eipa.udt.gov.pl/reader/register",
+          "urlLabel": "Register for EIPA data access",
+          "steps": [
+            "Open the registration page, enter your email address and accept the two privacy notices.",
+            "Click the confirmation link in the first email.",
+            "Copy the key from the second email: it is the part after the last slash of each download link."
+          ],
+          "cost": "Free",
+          "notes": "A key may download the static files 10 times an hour and the status 240 times. UDT deletes an account that downloads nothing for 30 days. You can register again with the same address."
+        }
+      },
       "SG_LTA_CHARGING_ACCOUNT_KEY": {
         "type": "string",
         "title": "LTA DataMall AccountKey",

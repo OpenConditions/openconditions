@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   emptyParseOutput,
   type FeedPayloads,
@@ -55,12 +56,14 @@ const CABLE_SUFFIX = /^(.*?)(?:_[FM])?_(NO)?CABLE$/;
 
 /**
  * The interfaces whose names are no OCPI standard's: the Type 3A socket
- * (`IEC-62196-T3A-F`) and China's GB/T parts 2 (AC) and 3 (DC).
+ * (`IEC-62196-T3A-F`), China's GB/T parts 2 (AC) and 3 (DC) and the Megawatt
+ * Charging System by its IEC number.
  */
 const RENAMED: Readonly<Record<string, string>> = {
   IEC_62196_T3A_F: "IEC_62196_T3A",
   CHINA_PART2: "GBT_AC",
   CHINA_PART3: "GBT_DC",
+  IEC_TS_63379: "MCS",
 };
 
 /**
@@ -89,11 +92,19 @@ function modeOf(name: string | undefined): { mode?: ChargingMode; powerType?: Po
   return { mode: `mode${m[1]}` as ChargingMode, powerType };
 }
 
+interface Price {
+  /** Undefined for a row of words alone. */
+  price?: number;
+  unit?: string;
+  literal?: string;
+  ts?: string;
+}
+
 interface Dynamic {
   availability?: number;
   occupancy?: number;
   ts?: string;
-  prices: { price: number; unit: string; literal?: string }[];
+  prices: Price[];
 }
 
 function dynamicOf(rows: Raw[]): Map<string, Dynamic> {
@@ -104,12 +115,17 @@ function dynamicOf(rows: Raw[]): Map<string, Dynamic> {
     const status = isRecord(row["status"]) ? row["status"] : {};
     const prices = (Array.isArray(row["prices"]) ? row["prices"] : [])
       .filter(isRecord)
-      .flatMap((p) => {
+      .map((p): Price => {
         const price = Number(text(p["price"])?.replace(",", "."));
-        const unit = text(p["unit"]);
-        if (!Number.isFinite(price) || price < 0 || unit === undefined) return [];
+        const unit = text(p["unit"])?.toLowerCase();
         const literal = text(p["literal"]);
-        return [{ price, unit, ...(literal === undefined ? {} : { literal }) }];
+        const ts = text(p["ts"]);
+        return {
+          ...(Number.isFinite(price) && price >= 0 ? { price } : {}),
+          ...(unit === undefined ? {} : { unit }),
+          ...(literal === undefined ? {} : { literal }),
+          ...(ts === undefined ? {} : { ts }),
+        };
       });
     const availability = Number(status["availability"]);
     const occupancy = Number(status["status"]);
@@ -141,36 +157,96 @@ const unlistedOccupancy = (d: Dynamic) =>
 
 const trimmed = (n: number) => String(Math.round(n * 1e6) / 1e6);
 
+/** The words of a one-off fee, which the register's units (`kWh`, `min`) cannot name. */
+const START_FEE = "Opłata startowa";
+const FREE = /bezpłatn|0,00/i;
+/** A price per kilowatt-hour no charger asks: a decimal separator left out (`163.00`). */
+const MAX_PER_KWH = 50;
+
+const priceText = (p: Price) => {
+  const amount =
+    p.price === undefined || p.price === 0
+      ? undefined
+      : `${p.price.toFixed(2).replace(".", ",")} zł${p.unit === undefined ? "" : `/${p.unit === "kwh" ? "kWh" : p.unit}`}`;
+  if (amount === undefined) return p.literal;
+  return p.literal === undefined ? amount : `${amount} (${p.literal})`;
+};
+
+const textOf = (prices: readonly Price[]) =>
+  [...new Set(prices.flatMap((p) => priceText(p) ?? []))].join("; ");
+
 /**
- * The prices a point asks of drivers without a contract, as an OCPI tariff so
- * it becomes an ad-hoc offer: kilowatt-hours are an energy price, and minutes
- * a time price, which the model holds per hour. Gas and unknown units are not
- * charging prices. Undefined when no price remains.
+ * The prices a point asks of drivers without a contract: an ad-hoc offer
+ * where its energy price is certain, else the operator's list as text.
+ *
+ * - Some operators append prices to a point's list and never remove one. A
+ *   list with more energy prices than the point has plugs, and than two, is such a history,
+ *   and those written last are the current ones.
+ * - Energy prices that still differ (one per plug, or by day and night) name
+ *   no plug or hours a program can read: there is no offer. Nor is there one
+ *   beside a price no charger asks.
+ * - A price of 0 is free charging only where the station's payment methods
+ *   or the operator's words say so. Rows such as "Minimalna kwota sesji: 2,00
+ *   zł" and "Punkt wyłączony z użytku" hold a 0 too.
+ * - A price per minute does not say when it starts (ORLEN's 0,40 zł begins
+ *   after 60 minutes or 12 hours), so it is part of the text, not a component.
  */
-function adHocTariff(d: Dynamic | undefined): OcpiTariff | undefined {
-  const energy = d?.prices.find((p) => p.unit.toLowerCase() === "kwh");
-  const minute = d?.prices.find((p) => p.unit.toLowerCase() === "min");
-  if (energy === undefined && minute === undefined) return undefined;
-  const perHour = minute === undefined ? undefined : Math.round(minute.price * 60 * 1e6) / 1e6;
-  const literals = [
-    ...new Set([energy?.literal, minute?.literal].filter((l): l is string => l !== undefined)),
-  ];
+function pricesOf(
+  d: Dynamic | undefined,
+  plugs: number,
+  freeCharging: boolean,
+): { tariff: OcpiTariff } | { text: string } | undefined {
+  if (d === undefined) return undefined;
+  const isEnergy = (p: Price) => p.unit === "kwh" && p.price !== undefined;
+  const written = d.prices.filter(isEnergy);
+  const last = written
+    .map((p) => p.ts ?? "")
+    .sort()
+    .at(-1);
+  const newest =
+    written.length > Math.max(plugs, 2) ? written.filter((p) => (p.ts ?? "") === last) : written;
+  const listed = newest.filter((p) => (p.price ?? 0) <= MAX_PER_KWH);
+  const doubtful = listed.length < newest.length;
+  const free = (p: Price) =>
+    p.price === 0 &&
+    (p.literal === undefined ? freeCharging : FREE.test(p.literal) && !/minimaln/i.test(p.literal));
+  const current = listed.filter((p) => p.price !== 0 || free(p));
+  const amounts = [...new Set(current.map((p) => p.price ?? 0))];
+  const rest = d.prices.filter((p) => !isEnergy(p) && (p.price !== 0 || p.literal !== undefined));
+  const said = listed.filter((p) => !current.includes(p));
+  const [price] = amounts;
+  if (price === undefined || amounts.length > 1 || doubtful) {
+    const words = textOf([...current, ...said, ...rest]);
+    return words === "" ? undefined : { text: words };
+  }
+  const start = rest.find((p) => p.unit === undefined && p.literal === START_FEE)?.price;
+  const others = rest.filter((p) => p.price !== start || p.literal !== START_FEE);
+  const notes = [
+    ...new Set(current.flatMap((p) => p.literal ?? [])),
+    ...(textOf([...said, ...others]) === "" ? [] : [textOf([...said, ...others])]),
+  ].join("; ");
+  const id = `adhoc-e${trimmed(price)}${start === undefined ? "" : `-f${trimmed(start)}`}`;
   return {
-    id: `adhoc${energy === undefined ? "" : `-e${trimmed(energy.price)}`}${perHour === undefined ? "" : `-t${trimmed(perHour)}`}`,
-    currency: "PLN",
-    type: "AD_HOC_PAYMENT",
-    tax_included: "N/A",
-    elements: [
-      {
-        price_components: [
-          ...(energy === undefined ? [] : [{ type: "ENERGY", price: energy.price }]),
-          ...(perHour === undefined ? [] : [{ type: "TIME", price: perHour }]),
-        ],
-      },
-    ],
-    ...(literals.length === 0
-      ? {}
-      : { tariff_alt_text: [{ language: "pl", text: literals.join("; ") }] }),
+    tariff: {
+      id:
+        notes === "" ? id : `${id}-${createHash("sha256").update(notes).digest("hex").slice(0, 8)}`,
+      currency: "PLN",
+      type: "AD_HOC_PAYMENT",
+      tax_included: "N/A",
+      elements: [
+        {
+          price_components: [
+            { type: "ENERGY", price },
+            ...(start === undefined ? [] : [{ type: "FLAT", price: start }]),
+          ],
+        },
+      ],
+      ...(notes === ""
+        ? {}
+        : {
+            tariff_alt_text: [{ language: notes.startsWith("See ") ? "en" : "pl", text: notes }],
+          }),
+    },
   };
 }
 
@@ -199,6 +275,8 @@ const AUTHENTICATION: Readonly<Record<string, (typeof AUTHENTICATION_METHODS)[nu
 };
 const NO_ACCESS = "1";
 const PREPAID = "8192";
+/** "Bezpłatne ładowanie" among the payment methods. */
+const FREE_CHARGING = "1";
 
 /**
  * The dictionary's `station_payment_method`: unspecified; free; a contract
@@ -231,6 +309,10 @@ function imagesOf(row: Raw, category: ImageCategory): ImageInput[] {
 const list = (value: unknown): string[] =>
   Array.isArray(value) ? value.flatMap((v) => text(v) ?? []) : [];
 
+/**
+ * The pool's operating hours. Some operators cut a day into parts that meet
+ * ("00:00" to "06:59", "07:00" to "21:59") or overlap: those are one period.
+ */
 function hoursOf(pool: Raw): string | undefined {
   const periods: WeeklyPeriod[] = (
     Array.isArray(pool["operating_hours"]) ? pool["operating_hours"] : []
@@ -242,7 +324,20 @@ function hoursOf(pool: Raw): string | undefined {
       const to = text(h["to_time"]);
       return from === undefined || to === undefined ? [] : [{ day, from, to }];
     });
-  return osmOpeningHours(periods);
+  const joined: WeeklyPeriod[] = [];
+  for (const p of periods.sort((a, b) => a.day - b.day || a.from.localeCompare(b.from))) {
+    const before = joined.at(-1);
+    if (before?.day === p.day && meets(before.to, p.from)) {
+      if (p.to > before.to) before.to = p.to;
+    } else joined.push({ ...p });
+  }
+  return osmOpeningHours(joined);
+}
+
+/** Whether a period from `from` starts before one to `to` is over, or the minute after. */
+function meets(to: string, from: string): boolean {
+  const minute = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
+  return minute(from) - minute(to) <= 1;
 }
 
 /**
@@ -250,7 +345,9 @@ function hoursOf(pool: Raw): string | undefined {
  * electric), a station's points (the charge points, each interface a
  * connector), the operator and dictionary tables, and `dynamic.json` with
  * each point's availability and ad-hoc prices. Prices are the point's, so
- * they become offers on the site that its connectors reference. A pool or a
+ * they become offers on the site that its connectors reference, or its text
+ * where they cannot be told apart (`pricesOf`). A suspended station's points
+ * are temporarily closed and have no live state. A pool or a
  * point without an id is malformed, a pool none of whose rows places it is
  * counted as such, and an interface the dictionary names outside the
  * connector standards is left unread and counted.
@@ -271,7 +368,10 @@ export function parseEipa(
     const id = text(o["id"]);
     if (id !== undefined) operators.set(id, o);
   }
-  const dictionary = rowsOf(payloads["dictionary"]);
+  // The one file without a `data` array: the document is the tables.
+  const dictionary = (payloads["dictionary"] ?? [])
+    .map((body): unknown => JSON.parse(body.toString("utf8")))
+    .filter(isRecord);
   const interfaces = dictionaryTable(dictionary, "connector_interface");
   const modes = dictionaryTable(dictionary, "charging_mode");
   const dynamic = dynamicOf(rowsOf(payloads["status"]));
@@ -321,9 +421,13 @@ export function parseEipa(
 
     const evses: EvseInput[] = [];
     const tariffs = new Map<string, OcpiTariff>();
+    const priceTexts = new Set<string>();
     for (const station of poolStations) {
       const stationPoint = placeFromText(station["latitude"], station["longitude"]);
       const stationImages = imagesOf(station, "equipment");
+      // UDT ordered the station out of operation; its points can still report themselves free.
+      const suspended = station["suspended"] === true;
+      const freeCharging = list(station["payment_methods"]).includes(FREE_CHARGING);
       for (const p of pointsOf.get(text(station["id"]) ?? "") ?? []) {
         const pointId = text(p["id"]);
         if (pointId === undefined) {
@@ -335,11 +439,16 @@ export function parseEipa(
         const evseId = emi3Of(code?.replace(/-/g, "*"));
         const key = evseId ?? pointId;
         const d = dynamic.get(pointId);
-        for (const price of d?.prices ?? []) {
-          if (!["kwh", "min"].includes(price.unit.toLowerCase())) unread();
+        for (const { unit } of d?.prices ?? []) {
+          if (unit !== undefined && !["kwh", "min"].includes(unit)) unread();
         }
-        const tariff = adHocTariff(d);
+        const plugs = (Array.isArray(p["connectors"]) ? p["connectors"] : [])
+          .filter(isRecord)
+          .reduce((n, c) => n + list(c["interfaces"]).length, 0);
+        const prices = pricesOf(d, plugs, freeCharging);
+        const tariff = prices !== undefined && "tariff" in prices ? prices.tariff : undefined;
         if (tariff !== undefined) tariffs.set(tariff.id, tariff);
+        if (prices !== undefined && "text" in prices) priceTexts.add(prices.text);
         // The point's charging modes, and its power type where every mode names the same.
         const solutions = (Array.isArray(p["charging_solutions"]) ? p["charging_solutions"] : [])
           .filter(isRecord)
@@ -383,9 +492,10 @@ export function parseEipa(
           ...(evseId === undefined ? {} : { evseId }),
           ...(stationPoint === undefined ? {} : { position: stationPoint }),
           ...(stationImages.length === 0 ? {} : { images: stationImages }),
+          ...(suspended ? { lifecycle: "temporarily_closed" as const } : {}),
           connectors,
         });
-        indexStatus(index, pointId, { stationId: poolId, evseKey: key, point });
+        if (!suspended) indexStatus(index, pointId, { stationId: poolId, evseKey: key, point });
       }
     }
 
@@ -461,6 +571,10 @@ export function parseEipa(
       ...(authentication.length === 0 ? {} : { authentication }),
       ...(payment.length === 0 ? {} : { payment }),
       ...(images.length === 0 ? {} : { images }),
+      ...(priceTexts.size === 0 ? {} : { tariffText: [...priceTexts].join("\n") }),
+      ...(poolStations.every((s) => s["suspended"] === true)
+        ? { lifecycle: "temporarily_closed" as const }
+        : {}),
       evses,
     };
     out.features.push(siteDraft(feed, input, ctx.fetchedAt));
@@ -498,6 +612,7 @@ function eipaStatusReadings(
     }
     const at = instantIn(ZONE, d.ts);
     if (!statusIsLive(at, ctx.fetchedAt)) continue;
+    if (d.availability === undefined && d.occupancy === undefined) continue;
     if (unlistedOccupancy(d)) recordSkipped(feed.id, "unknown_value");
     for (const subject of subjects) reader.read(subject, statusOf(d), at);
   }
