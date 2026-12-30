@@ -1,15 +1,7 @@
 import { Console } from "node:console";
 import { parseArgs } from "node:util";
 import { resolveInstanceId, strictCredential, verifyInstanceId } from "@openconditions/core/server";
-import {
-  type Catalog,
-  type CatalogFeed,
-  type Env,
-  feedCredentialNames,
-  missingCredentials,
-  redactUrl,
-  resolveSettingValue,
-} from "@openconditions/ingest-framework";
+import { type Catalog, type Env, missingCredentials } from "@openconditions/ingest-framework";
 import postgres from "postgres";
 import { readApprovals } from "../acquisition/approvals.js";
 import { type Approval, requiredReview } from "../acquisition/plan.js";
@@ -53,8 +45,6 @@ export interface FeedReview {
   entry: string;
   /** Credential variables this environment does not set. */
   missingEnv: string[];
-  /** Addresses this environment sets in place of the catalogue's defaults, by variable. */
-  settings: Record<string, string>;
   description: ReviewDescription;
   /** What changed since the last approval, when there was one that no longer covers it. */
   changes?: ReviewChange[];
@@ -80,16 +70,6 @@ function refusal(id: string, catalog: Catalog): string {
     return "found in a registry, and not approved by the catalogue";
   }
   return "matches no feed of the catalogue";
-}
-
-/** The instance settings `env` gives another value than the catalogue, such as the operator's own Overpass. */
-function ownSettings(feed: CatalogFeed, env: Env): Record<string, string> {
-  return Object.fromEntries(
-    feedCredentialNames(feed).flatMap(({ ref, env: name, setting, default: fallback }) => {
-      const value = setting ? resolveSettingValue(ref, env, fallback) : undefined;
-      return value === undefined || value === fallback ? [] : [[name, redactUrl(value)]];
-    }),
-  );
 }
 
 /** Reviews the feeds `names` name, ids or patterns, in the order given; each once. */
@@ -132,7 +112,6 @@ export function reviewFeeds(
       approved,
       entry: `${id}@${requiredReview(approval, fingerprint)}`,
       missingEnv: missingCredentials(feed, env),
-      settings: ownSettings(feed, env),
       description: shown,
       ...(approval && !approved ? { changes: reviewChanges(approval.reviewed, shown) } : {}),
     };
@@ -153,9 +132,10 @@ export function reviewLines(review: FeedReview): string[] {
   const terms = d["terms"] ?? {};
   const access = d["access"] ?? {};
   const permissions = Object.entries((terms["permissions"] ?? {}) as Record<string, string>);
-  const credentials = ((d["credentials"]?.["names"] ?? []) as { name: string }[]).map((c) =>
-    review.missingEnv.includes(c.name) ? `${c.name} (not set here)` : c.name,
-  );
+  const credentials = (d["credentials"]?.["names"] ?? []) as {
+    name: string;
+    addresses?: string[];
+  }[];
   const area = access["sendsReaderArea"] as { cellDegrees: number } | undefined;
   const line = (label: string, value: string | undefined) =>
     value === undefined || value === "" ? [] : [`  ${label.padEnd(12)} ${value}`];
@@ -193,9 +173,15 @@ export function reviewLines(review: FeedReview): string[] {
     ...((review.description["alsoRequests"] ?? []) as string[]).flatMap((url) =>
       line("also", `GET ${url}`),
     ),
-    ...line("credentials", credentials.join(", ")),
-    ...Object.entries(review.settings).flatMap(([name, value]) =>
-      line("set here", `${name}=${value}`),
+    ...line(
+      "credentials",
+      credentials
+        .filter((c) => !c.addresses)
+        .map((c) => (review.missingEnv.includes(c.name) ? `${c.name} (not set here)` : c.name))
+        .join(", "),
+    ),
+    ...credentials.flatMap(({ name, addresses }) =>
+      addresses?.length ? line("addresses", `${name}=${addresses.join(",")}`) : [],
     ),
     ...line("parent", d["parent"] ? text(d["parent"]) : undefined),
   ];
@@ -277,7 +263,7 @@ export async function runFeedReviewCommand(
   const { feeds, refused } = reviewFeeds(
     names,
     catalog,
-    reviewableFeeds(catalog, instanceId),
+    reviewableFeeds(catalog, instanceId, env),
     approvals,
     env,
   );

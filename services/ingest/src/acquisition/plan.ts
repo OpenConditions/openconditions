@@ -188,9 +188,9 @@ export function planAcquisition(
 ): AcquisitionPlan {
   const { role, catalog, workerFeeds } = selection;
   const decisions = decisionsOf(selection, approvals);
-  const permitted = catalog.feeds
-    .filter((feed) => decisions.get(feed.id)?.state === "approved")
-    .map(permitAcquisition);
+  const permitted = [...selection.reviewable.values()].flatMap(({ feed }) =>
+    decisions.get(feed.id)?.state === "approved" ? [permitAcquisition(feed)] : [],
+  );
   const bulk = permitted.filter((feed) => feed.accessMode !== "on_demand");
   const delegated = bulk.filter((feed) => workerFeeds.has(feed.id));
   const primary = role === "primary";

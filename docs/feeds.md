@@ -47,7 +47,7 @@ When a catalogue entry groups several publishers, `/sources` shows the parent. R
 
 ### When a feed needs another review
 
-The code covers the licence and rights, the terms address, notices, publisher's servers and resources, credentials and what a read sends. If a new release or [catalogue](configuration.md#catalogue-overrides) changes one of these, that feed stops at the next start and the others carry on. A new review date, polling interval or parser does not stop it. A publisher can also rewrite its terms at the same address. OpenConditions cannot detect that until the catalogue records it, so check the terms of feeds you depend on.
+The code covers the licence and rights, the terms address, notices, publisher's servers and resources, credentials and what a read sends. If a new release or [catalogue](configuration.md#catalogue-overrides) changes one of these, that feed stops at the next start and the others carry on. Run the review with the same address settings as ingest. For example, changing the Overpass servers requires a new review. A running feed keeps its approved addresses until restart. A new review date, polling interval or parser does not stop it. A publisher can also rewrite its terms at the same address. OpenConditions cannot detect that until the catalogue records it, so check the terms of feeds you depend on.
 
 Run the review again to see what changed. To avoid a pause during an update, run it from the new image or checkout against the existing database before you restart, then change the version and the setting together. A feed also needs a new review after you removed it from the selection or the catalogue disabled it. Going back to an older release or `.env` file does not bring an ended approval back.
 

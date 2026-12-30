@@ -1,4 +1,4 @@
-import type { Catalog } from "@openconditions/ingest-framework";
+import { type Catalog, resolveEndpointUrls } from "@openconditions/ingest-framework";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { logAcquisition } from "../acquisition/log.js";
 import { isPermitted } from "../acquisition/permit.js";
@@ -50,6 +50,28 @@ function start(env: NodeJS.ProcessEnv, stored: Approvals = NONE, from = catalog)
 const ids = (feeds: readonly { id: string }[]) => feeds.map((f) => f.id);
 
 describe("the configured selection", () => {
+  it("keeps the approved Overpass addresses until another review, including a changed settings file", () => {
+    const id = "osm-parking";
+    const env = { OVERPASS_URLS: "https://local.example.org/one,https://second.example.org" };
+    const candidate = reviewableFeeds(catalog, INSTANCE, env).get(id)!;
+    const value = `${id}@${requiredReview(undefined, candidate.fingerprint)}`;
+    const { plan, approvals } = start({ ...env, [FEEDS]: value });
+    expect(plan.decisions.get(id)?.description?.["destinations"]).toEqual([
+      "local.example.org",
+      "second.example.org",
+    ]);
+    const changed = { OVERPASS_URLS: "https://local.example.org/two" };
+    expect(resolveEndpointUrls(plan.onDemand[0]!, "main", changed)).toEqual([
+      "https://local.example.org/one/api/interpreter",
+      "https://second.example.org/api/interpreter",
+    ]);
+    for (const settings of [changed, {}, { OVERPASS_URL: "https://third.example.org" }]) {
+      const next = start({ ...settings, [FEEDS]: value }, approvals);
+      expect(next.plan.onDemand).toEqual([]);
+      expect(next.plan.decisions.get(id)?.state).toBe("review_required");
+    }
+  });
+
   it("is empty when unset, empty or blank", () => {
     for (const value of [undefined, "", "  ", " , ,"]) {
       const { plan } = start(value === undefined ? {} : { [FEEDS]: value });

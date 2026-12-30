@@ -1,4 +1,9 @@
-import type { Catalog, CatalogFeed } from "@openconditions/ingest-framework";
+import {
+  type Catalog,
+  type CatalogFeed,
+  type Env,
+  resolveSettingValue,
+} from "@openconditions/ingest-framework";
 import { type IngestRole, ingestRoleFromEnv } from "../ingest-role.js";
 import {
   descriptionDigest,
@@ -82,9 +87,23 @@ export interface ReviewableFeed {
 export function reviewableFeeds(
   catalog: Pick<Catalog, "feeds" | "sources">,
   instanceId: string,
+  env: Env = {},
 ): Map<string, ReviewableFeed> {
   return new Map(
-    catalog.feeds.map((feed) => {
+    catalog.feeds.map((source) => {
+      // Only address settings are fixed. Account credentials can rotate
+      // independently and their values never enter a review.
+      const feed = source.settingRefs
+        ? {
+            ...source,
+            resolvedSettings: Object.fromEntries(
+              source.settingRefs.map((ref) => [
+                ref,
+                resolveSettingValue(ref, env, source.sharedFields?.[ref]?.default) ?? "",
+              ]),
+            ),
+          }
+        : source;
       const description = reviewDescription(feed, catalog);
       const fingerprint = fingerprintOf(instanceId, feed.id, descriptionDigest(description));
       return [feed.id, { feed, description, fingerprint }];
@@ -129,7 +148,7 @@ export function readSelection(
       `OPENCONDITIONS_INGEST_ROLE=feeds polls the feeds ${WORKER_FEEDS} names; set it`,
     );
   }
-  const reviewable = reviewableFeeds(catalog, instanceId);
+  const reviewable = reviewableFeeds(catalog, instanceId, env);
   for (const id of workerFeeds) {
     if (!requested.has(id)) {
       throw new Error(

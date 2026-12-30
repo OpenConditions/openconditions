@@ -46,6 +46,8 @@ export interface CatalogFeed extends FeedDefinition {
    * group of settings (`isSettingsGroup`): base URLs, filled as such.
    */
   settingRefs?: readonly string[];
+  /** Base URLs fixed at review time. Rotating a settings file must not redirect a running feed. */
+  resolvedSettings?: Readonly<Record<string, string>>;
   parentSourceId?: string;
   policyIds?: string[];
   selectionState?: "approved" | "discovered";

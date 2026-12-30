@@ -299,6 +299,18 @@ describe("the operator's view", () => {
 });
 
 describe("feed-review", () => {
+  it("binds a preview to the configured addresses without storing URL credentials", async () => {
+    const env = {
+      OVERPASS_URLS: "https://alice:private@example.org/path?code=hidden,https://two.example.org",
+    };
+    const shown = await review(["osm-parking"], env);
+    expect(JSON.stringify(shown)).not.toMatch(/alice|private|hidden/);
+    const plan = await primary({ ...env, [FEEDS]: shown.value });
+    expect(ids(plan.onDemand)).toEqual(["osm-parking"]);
+    expect(JSON.stringify([...(await readApprovals(sql))])).not.toMatch(/alice|private|hidden/);
+    expect((await primary({ [FEEDS]: shown.value })).onDemand).toEqual([]);
+  });
+
   it("foretells the review a planned change needs, so one restart is enough", async () => {
     const env = { [FEEDS]: (await review([IRVE])).value };
     await primary(env);

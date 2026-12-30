@@ -95,14 +95,30 @@ function resourceOf(endpoint: FeedEndpoint, searched: boolean): Json {
   };
 }
 
-/** The hosts the feed's own definition names; a placeholder host stands as written. */
+/** A setting names the destinations in fallback order. Never expand an account credential. */
+function addresses(feed: CatalogFeed, ref: string): string[] {
+  return (feed.resolvedSettings?.[ref] ?? feed.sharedFields?.[ref]?.default ?? "")
+    .split(",")
+    .map((url) => url.trim())
+    .filter(Boolean);
+}
+
+/** Only public parts of base URL settings belong in logs, the API and saved reviews. */
+function shownAddress(value: string): string {
+  const url = URL.parse(value);
+  if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) return "(invalid address)";
+  return url.origin + url.pathname;
+}
+
+/** The hosts the feed contacts, including any override for a shared service. */
 function destinationsOf(feed: CatalogFeed): string[] {
   const urls = Object.values(feed.endpoints).flatMap((endpoint) => {
     if (endpoint.reference) return [endpoint.reference.kind];
     // A per-item address is the listing's, filled in at fetch time.
     const written = endpoint.urls ?? (endpoint.url ? [endpoint.url] : []);
-    const setting = endpoint.expand ? feed.sharedFields?.[endpoint.expand]?.default : undefined;
-    return setting ? setting.split(",") : written.filter((url) => url !== "{item}");
+    if (endpoint.expand && feed.settingRefs?.includes(endpoint.expand))
+      return addresses(feed, endpoint.expand).map(shownAddress);
+    return written.filter((url) => url !== "{item}");
   });
   const auth = feed.auth;
   if (auth && "tokenUrl" in auth) urls.push(auth.tokenUrl);
@@ -169,11 +185,10 @@ export function reviewDescription(
     credentials: {
       auth: auth && auth.kind !== "none" ? ({ ...auth } as Json) : undefined,
       names: feedCredentialNames(feed)
-        .map(({ env, optional, setting, default: fallback }) => ({
+        .map(({ ref, env, optional, setting }) => ({
           name: env,
           optional: optional || undefined,
-          // A setting's default is an address, a feed field's may be a public key.
-          default: setting ? fallback : undefined,
+          addresses: setting ? addresses(feed, ref) : undefined,
         }))
         .sort((a, b) => (a.name < b.name ? -1 : 1)),
     },
@@ -207,7 +222,7 @@ function canonicalJson(value: Json | undefined): string {
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /**
- * The digest of a feed's description, the same on every instance. A checked-in
+ * The digest of a feed's description, including the configured destinations. A checked-in
  * list of them is a review an unattended installation can present; see
  * {@link fingerprintOf}.
  */
@@ -254,25 +269,21 @@ export function shownDescription(description: ReviewDescription): ReviewDescript
     }
     if (Array.isArray(value)) return value.map((item) => show(item) as Json);
     if (value !== null && typeof value === "object") {
-      return Object.fromEntries(
-        Object.entries(value).flatMap(([key, item]) =>
-          item === undefined
-            ? []
-            : key === "headers" && item !== null && typeof item === "object"
-              ? [
-                  [
-                    key,
-                    Object.fromEntries(
-                      Object.entries(item).map(([name, text]) => [
-                        name,
-                        show(text as Json, SECRET_NAME.test(name)),
-                      ]),
-                    ),
-                  ],
-                ]
-              : [[key, show(item)]],
-        ),
-      );
+      const shown: ReviewDescription = Object.create(null);
+      for (const [key, item] of Object.entries(value)) {
+        if (item === undefined) continue;
+        if (key === "addresses" && Array.isArray(item)) {
+          shown[key] = item.map((address) => shownAddress(String(address)));
+        } else if (key === "headers" && item !== null && typeof item === "object") {
+          shown[key] = Object.fromEntries(
+            Object.entries(item).map(([name, text]) => [
+              name,
+              show(text as Json, SECRET_NAME.test(name)),
+            ]),
+          );
+        } else shown[key] = show(item);
+      }
+      return shown;
     }
     return value;
   };
