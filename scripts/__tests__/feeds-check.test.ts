@@ -1,12 +1,20 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { guardedFetch } from "@openconditions/ingest-framework";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkFeeds, runFeedsCheck } from "../feeds-check.js";
 import { testDirectory } from "./test-directory.js";
 
+vi.mock("@openconditions/ingest-framework", async (original) => ({
+  ...(await original<typeof import("@openconditions/ingest-framework")>()),
+  guardedFetch: vi.fn(),
+}));
+const guarded = vi.mocked(guardedFetch);
+
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 function feed(
@@ -92,6 +100,32 @@ const quiet = () => {
 };
 
 describe("feeds:check", () => {
+  it("allows a slow endpoint its own timeoutSec, as the service does", async () => {
+    vi.stubEnv("OPENCONDITIONS_FETCH_TIMEOUT_MS", "60000");
+    const limits: Record<string, number | undefined> = {};
+    guarded.mockImplementation(((_base, opts) => (input: string | URL | Request, init) => {
+      limits[new URL(String(input)).hostname] = opts?.timeoutMs;
+      return stubFetch(input, init);
+    }) as typeof guardedFetch);
+    const own = (operator: string, timeoutSec: number) =>
+      feed(operator, `https://${operator}.example.org/feed`).replace(
+        '"cadenceSec": 300 }',
+        `"cadenceSec": 300, "timeoutSec": ${timeoutSec} }`,
+      );
+    const { dir } = catalogue([
+      own("slow", 600),
+      own("brief", 30),
+      feed("usual", "https://usual.example.org/feed"),
+    ]);
+    const results = await checkFeeds({ feedsDir: dir });
+    expect(results.map((r) => r.level)).toEqual(["ok", "ok", "ok"]);
+    expect(limits).toEqual({
+      "slow.example.org": 600_000,
+      "brief.example.org": 60_000,
+      "usual.example.org": 60_000,
+    });
+  });
+
   it("keeps explicitly configured manual checks distinct from keyless monitoring", async () => {
     quiet();
     const { dir } = catalogue([

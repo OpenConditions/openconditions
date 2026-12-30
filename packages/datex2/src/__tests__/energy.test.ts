@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { drainSkipped } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
 import {
   datexPublications,
@@ -95,6 +96,25 @@ describe("parseDatexEnergyTable", () => {
         lines: [{ type: "perUnit", value: 0.35, description: "Cena na kWh" }],
       },
     ]);
+  });
+
+  test("a RateTable listing only accepted payment brands holds no price and is not malformed", () => {
+    drainSkipped("pt");
+    const doc = parseXmlDocument(fixture("pt-mobie-table.xml"));
+    const points = parseDatexEnergyTable(doc, { sourceId: "pt" }).flatMap((s) =>
+      s.stations.flatMap((st) => st.points),
+    );
+    expect(points).toHaveLength(13);
+    expect(points.every((p) => p.rates.length === 0)).toBe(true);
+    expect(drainSkipped("pt")).toEqual({});
+  });
+
+  test("operating hours of the type OpenAllHours are 24/7", () => {
+    const sites = parseDatexEnergyTable(parseXmlDocument(fixture("pt-mobie-table.xml")));
+    const hours = new Map(sites.map((s) => [s.id, s.openingHours]));
+    expect(hours.get("SGM-GMR-00022")).toEqual({ twentyFourSeven: true, periods: [] });
+    // A start date alone says nothing of the hours.
+    expect(hours.get("EZC-AMD-00051")).toBeUndefined();
   });
 
   test("an operating-hours 24/7 site and a weekly period decode", () => {
@@ -222,6 +242,7 @@ describe("parseDatexEnergyStatus", () => {
       stationId: "EGI-ST-257",
       connectorIndex: "1",
       at: "2025-11-21T13:00:10+02:00",
+      publishedAt: "2026-10-06T05:01:29+03:00",
       status: "removed",
     });
     expect(statuses[1]).toMatchObject({ refillPointId: "1", status: "outOfOrder" });

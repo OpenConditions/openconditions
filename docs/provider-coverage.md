@@ -121,6 +121,14 @@ Prices include taxes. Level 2 chargers have a price per hour or per session. The
 
 The list has no site IDs. Chargers with the same site name and postal code form one site. Sites within 15 metres of each other are merged, and their chargers keep the original site name as directions. If the operator renames a site, OpenConditions treats it as a new one. Keep the credit in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/ca.jsonc) with the [CC BY 4.0 licence](https://creativecommons.org/licenses/by/4.0/).
 
+## Portuguese charging
+
+`pt-mobie-charging` covers the public charge points that operators report to Portugal's [national access point](https://nap-portugal.imt-ip.pt/nap/multimodalsupplydetail/148). The public company Mobi.e publishes the files. Locations refresh daily, status every ten minutes. The status file does not say when a charge point last changed, so a status carries the time the file was made. If the publisher stops renewing the file for an hour, its statuses are no longer read. Some sites have only a code as their name, such as `LSB-00380`.
+
+**This feed has no prices.** The publisher lists fees per kWh, minute or charge but does not say what they cover. At some points they are the full price without a contract. At others they are only the operator's fee, and electricity, grid fees and tax come on top. The file also leaves out conditions, such as a time fee that starts only after 12 hours. Check the price on the charger or in the operator's app.
+
+Expect about 200 MB for each new location file and 40 MB for each status, about 5.5 GB a day. The server does not compress them and can take over a minute to start sending the locations. The access point marks both files as free to access, with no licence or contract. Keep the credit in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/pt.jsonc) and review the [terms](licensing.md) before you republish the data.
+
 ## GeoNet earthquakes
 
 `nz-geonet-quakes` combines the [GeoNet API](https://api.geonet.org.nz/) with overlapping earthquake catalogue queries. The recent list alone stops at 100 events. OpenConditions also scans the last 72 hours and rechecks retained IDs. A preferred origin or magnitude correction can be newer than the event header. Conflicting revisions, an incomplete request or a limit failure preserve the last accepted records. The poll allows five minutes and up to 512 event IDs.

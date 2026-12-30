@@ -1,0 +1,891 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<ns7:payload xmlns="http://datex2.eu/schema/3/common" xmlns:ns2="http://datex2.eu/schema/3/commonExtension" xmlns:ns3="http://datex2.eu/schema/3/locationReferencing" xmlns:ns4="http://datex2.eu/schema/3/locationExtension" xmlns:ns5="http://datex2.eu/schema/3/facilities" xmlns:ns6="http://datex2.eu/schema/3/energyInfrastructure" xmlns:ns7="http://datex2.eu/schema/3/d2Payload" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="ns6:EnergyInfrastructureTablePublication" lang="pt" modelBaseVersion="3">
+    <publicationTime>2026-12-30T03:00:05.702Z</publicationTime>
+    <publicationCreator>
+        <country>PT</country>
+        <nationalIdentifier>MOBIE</nationalIdentifier>
+    </publicationCreator>
+    <ns6:energyInfrastructureTable id="1" version="1">
+        <ns6:energyInfrastructureSite id="EZC-AMD-00051" version="1">
+            <ns5:name>
+                <values>
+                    <value lang="pt-pt">AMD-00051</value>
+                </values>
+            </ns5:name>
+            <ns5:externalIdentifier>AMD-00051</ns5:externalIdentifier>
+            <ns5:lastUpdated>2026-12-30T02:59:01.337Z</ns5:lastUpdated>
+            <ns5:operatingHours xsi:type="ns5:OperatingHoursSpecification" id="1" version="1">
+                <ns5:overallPeriod>
+                    <overallStartTime>2022-08-24T09:26:54.524Z</overallStartTime>
+                </ns5:overallPeriod>
+            </ns5:operatingHours>
+            <ns5:locationReference xsi:type="ns3:PointLocation">
+                <ns3:_locationReferenceExtension>
+                    <ns3:facilityLocation>
+                        <ns4:timeZone>+00:00</ns4:timeZone>
+                        <ns4:address>
+                            <ns4:postcode>2650-114</ns4:postcode>
+                            <ns4:city>
+<values>
+    <value lang="pt-pt">Amadora</value>
+</values>
+                            </ns4:city>
+                            <ns4:countryCode>PT</ns4:countryCode>
+                            <ns4:addressLine order="0">
+<ns4:type>street</ns4:type>
+<ns4:text>
+    <values>
+        <value lang="pt-pt">Estrada Santo Eloi, 25</value>
+    </values>
+</ns4:text>
+                            </ns4:addressLine>
+                        </ns4:address>
+                    </ns3:facilityLocation>
+                </ns3:_locationReferenceExtension>
+                <ns3:supplementaryPositionalDescription>
+                    <ns3:namedArea xsi:type="ns3:NutsNamedArea">
+                        <ns3:areaName>
+                            <values>
+<value lang="pt-pt">Amadora</value>
+                            </values>
+                        </ns3:areaName>
+                        <ns3:nutsCodeType>nuts1Code</ns3:nutsCodeType>
+                        <ns3:nutsCode>PT1</ns3:nutsCode>
+                    </ns3:namedArea>
+                </ns3:supplementaryPositionalDescription>
+                <ns3:pointByCoordinates>
+                    <ns3:pointCoordinates>
+                        <ns3:latitude>38.78791</ns3:latitude>
+                        <ns3:longitude>-9.226767</ns3:longitude>
+                    </ns3:pointCoordinates>
+                </ns3:pointByCoordinates>
+            </ns5:locationReference>
+            <ns5:operator xsi:type="ns5:OrganisationSpecification" id="EZC3" version="1">
+                <ns5:name>
+                    <values>
+                        <value lang="pt-pt">EZ - CHARG3, Lda </value>
+                    </values>
+                </ns5:name>
+                <ns5:linkToGeneralInformation>https://ez-charg3.com</ns5:linkToGeneralInformation>
+                <ns5:nationalOrganisationNumber>EZC3</ns5:nationalOrganisationNumber>
+                <ns5:organisationUnit>
+                    <ns5:contactInformation>
+                        <ns5:telephoneNumber>918590002</ns5:telephoneNumber>
+                    </ns5:contactInformation>
+                </ns5:organisationUnit>
+            </ns5:operator>
+            <ns6:energyInfrastructureStation id="EZC-AMD-00051" version="1">
+                <ns6:authenticationAndIdentificationMethods>rfid</ns6:authenticationAndIdentificationMethods>
+                <ns6:authenticationAndIdentificationMethods>apps</ns6:authenticationAndIdentificationMethods>
+                <ns6:refillPoint xsi:type="ns6:ElectricChargingPoint" id="AMD-00051-1" version="1">
+                    <ns5:externalIdentifier>PT*EZC*E*AMD*00051*1</ns5:externalIdentifier>
+                    <ns5:rates xsi:type="ns5:RateTable" id="1" version="1">
+                        <ns5:rateEligibility>
+                            <ns5:eligibility>
+<ns5:qualification>
+    <ns5:paymentMethod>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>MOB</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>LUZ</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+    </ns5:paymentMethod>
+</ns5:qualification>
+                            </ns5:eligibility>
+                        </ns5:rateEligibility>
+                    </ns5:rates>
+                    <ns6:usageType>electricVehicle</ns6:usageType>
+                    <ns6:connector>
+                        <ns6:connectorType>iec62196T2</ns6:connectorType>
+                        <ns6:chargingMode>mode3AC3p</ns6:chargingMode>
+                        <ns6:connectorFormat>socket</ns6:connectorFormat>
+                        <ns6:maxPowerAtSocket>11000.0</ns6:maxPowerAtSocket>
+                        <ns6:voltage>400.0</ns6:voltage>
+                        <ns6:maximumCurrent>16.0</ns6:maximumCurrent>
+                    </ns6:connector>
+                    <ns6:electricEnergyMix energyMixIndex="1">
+                        <ns6:isGreenEnergy>false</ns6:isGreenEnergy>
+                    </ns6:electricEnergyMix>
+                </ns6:refillPoint>
+                <ns6:serviceType/>
+            </ns6:energyInfrastructureStation>
+        </ns6:energyInfrastructureSite>
+        <ns6:energyInfrastructureSite id="SGM-GMR-00022" version="1">
+            <ns5:name>
+                <values>
+                    <value lang="pt-pt">GMR-00022</value>
+                </values>
+            </ns5:name>
+            <ns5:externalIdentifier>GMR-00022</ns5:externalIdentifier>
+            <ns5:lastUpdated>2026-12-30T02:58:11.778Z</ns5:lastUpdated>
+            <ns5:operatingHours xsi:type="ns5:OpenAllHours"/>
+            <ns5:locationReference xsi:type="ns3:PointLocation">
+                <ns3:_locationReferenceExtension>
+                    <ns3:facilityLocation>
+                        <ns4:timeZone>+00:00</ns4:timeZone>
+                        <ns4:address>
+                            <ns4:postcode>4810-107</ns4:postcode>
+                            <ns4:city>
+<values>
+    <value lang="pt-pt">Guimarães</value>
+</values>
+                            </ns4:city>
+                            <ns4:countryCode>PT</ns4:countryCode>
+                            <ns4:addressLine order="0">
+<ns4:type>street</ns4:type>
+<ns4:text>
+    <values>
+        <value lang="pt-pt">Intermarché Urgezes-Guimarães</value>
+    </values>
+</ns4:text>
+                            </ns4:addressLine>
+                        </ns4:address>
+                    </ns3:facilityLocation>
+                </ns3:_locationReferenceExtension>
+                <ns3:supplementaryPositionalDescription>
+                    <ns3:namedArea xsi:type="ns3:NutsNamedArea">
+                        <ns3:areaName>
+                            <values>
+<value lang="pt-pt">Guimarães</value>
+                            </values>
+                        </ns3:areaName>
+                        <ns3:nutsCodeType>nuts1Code</ns3:nutsCodeType>
+                        <ns3:nutsCode>PT1</ns3:nutsCode>
+                    </ns3:namedArea>
+                </ns3:supplementaryPositionalDescription>
+                <ns3:pointByCoordinates>
+                    <ns3:pointCoordinates>
+                        <ns3:latitude>41.423855</ns3:latitude>
+                        <ns3:longitude>-8.299072</ns3:longitude>
+                    </ns3:pointCoordinates>
+                </ns3:pointByCoordinates>
+            </ns5:locationReference>
+            <ns5:operator xsi:type="ns5:OrganisationSpecification" id="SGMR" version="1">
+                <ns5:name>
+                    <values>
+                        <value lang="pt-pt">Superguimarães - Supermercados,lda</value>
+                    </values>
+                </ns5:name>
+                <ns5:nationalOrganisationNumber>SGMR</ns5:nationalOrganisationNumber>
+                <ns5:organisationUnit>
+                    <ns5:contactInformation>
+                        <ns5:telephoneNumber>253598000</ns5:telephoneNumber>
+                    </ns5:contactInformation>
+                </ns5:organisationUnit>
+            </ns5:operator>
+            <ns5:applicableForVehicles/>
+            <ns6:energyInfrastructureStation id="SGM-GMR-00022" version="1">
+                <ns6:authenticationAndIdentificationMethods>rfid</ns6:authenticationAndIdentificationMethods>
+                <ns6:authenticationAndIdentificationMethods>apps</ns6:authenticationAndIdentificationMethods>
+                <ns6:refillPoint xsi:type="ns6:ElectricChargingPoint" id="GMR-00022-01" version="1">
+                    <ns5:externalIdentifier>PT*SGM*E*GMR*00022*01</ns5:externalIdentifier>
+                    <ns5:rates xsi:type="ns5:RateTable" id="1" version="1">
+                        <ns5:rateEligibility>
+                            <ns5:eligibility>
+<ns5:qualification>
+    <ns5:paymentMethod>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>MOB</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>LUZ</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+    </ns5:paymentMethod>
+</ns5:qualification>
+                            </ns5:eligibility>
+                        </ns5:rateEligibility>
+                    </ns5:rates>
+                    <ns6:usageType>electricVehicle</ns6:usageType>
+                    <ns6:connector>
+                        <ns6:connectorType>iec62196T2COMBO</ns6:connectorType>
+                        <ns6:chargingMode>mode4DC</ns6:chargingMode>
+                        <ns6:connectorFormat>cableMode3</ns6:connectorFormat>
+                        <ns6:maxPowerAtSocket>120000.0</ns6:maxPowerAtSocket>
+                        <ns6:voltage>1000.0</ns6:voltage>
+                        <ns6:maximumCurrent>200.0</ns6:maximumCurrent>
+                    </ns6:connector>
+                    <ns6:electricEnergyMix energyMixIndex="1">
+                        <ns6:isGreenEnergy>false</ns6:isGreenEnergy>
+                    </ns6:electricEnergyMix>
+                </ns6:refillPoint>
+                <ns6:refillPoint xsi:type="ns6:ElectricChargingPoint" id="GMR-00022-02" version="1">
+                    <ns5:externalIdentifier>PT*SGM*E*GMR*00022*02</ns5:externalIdentifier>
+                    <ns5:rates xsi:type="ns5:RateTable" id="1" version="1">
+                        <ns5:rateEligibility>
+                            <ns5:eligibility>
+<ns5:qualification>
+    <ns5:paymentMethod>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>MOB</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>LUZ</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+    </ns5:paymentMethod>
+</ns5:qualification>
+                            </ns5:eligibility>
+                        </ns5:rateEligibility>
+                    </ns5:rates>
+                    <ns6:usageType>electricVehicle</ns6:usageType>
+                    <ns6:connector>
+                        <ns6:connectorType>iec62196T2COMBO</ns6:connectorType>
+                        <ns6:chargingMode>mode4DC</ns6:chargingMode>
+                        <ns6:connectorFormat>cableMode3</ns6:connectorFormat>
+                        <ns6:maxPowerAtSocket>120000.0</ns6:maxPowerAtSocket>
+                        <ns6:voltage>1000.0</ns6:voltage>
+                        <ns6:maximumCurrent>200.0</ns6:maximumCurrent>
+                    </ns6:connector>
+                    <ns6:electricEnergyMix energyMixIndex="1">
+                        <ns6:isGreenEnergy>false</ns6:isGreenEnergy>
+                    </ns6:electricEnergyMix>
+                </ns6:refillPoint>
+                <ns6:refillPoint xsi:type="ns6:ElectricChargingPoint" id="GMR-00022-03" version="1">
+                    <ns5:externalIdentifier>PT*SGM*E*GMR*00022*03</ns5:externalIdentifier>
+                    <ns5:rates xsi:type="ns5:RateTable" id="1" version="1">
+                        <ns5:rateEligibility>
+                            <ns5:eligibility>
+<ns5:qualification>
+    <ns5:paymentMethod>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>MOB</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>LUZ</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+    </ns5:paymentMethod>
+</ns5:qualification>
+                            </ns5:eligibility>
+                        </ns5:rateEligibility>
+                    </ns5:rates>
+                    <ns6:usageType>electricVehicle</ns6:usageType>
+                    <ns6:connector>
+                        <ns6:connectorType>iec62196T2</ns6:connectorType>
+                        <ns6:chargingMode>mode3AC3p</ns6:chargingMode>
+                        <ns6:connectorFormat>socket</ns6:connectorFormat>
+                        <ns6:maxPowerAtSocket>22000.0</ns6:maxPowerAtSocket>
+                        <ns6:voltage>400.0</ns6:voltage>
+                        <ns6:maximumCurrent>32.0</ns6:maximumCurrent>
+                    </ns6:connector>
+                    <ns6:electricEnergyMix energyMixIndex="1">
+                        <ns6:isGreenEnergy>false</ns6:isGreenEnergy>
+                    </ns6:electricEnergyMix>
+                </ns6:refillPoint>
+                <ns6:serviceType/>
+            </ns6:energyInfrastructureStation>
+        </ns6:energyInfrastructureSite>
+        <ns6:energyInfrastructureSite id="SGM-GMR-00021" version="1">
+            <ns5:name>
+                <values>
+                    <value lang="pt-pt">GMR-00021</value>
+                </values>
+            </ns5:name>
+            <ns5:externalIdentifier>GMR-00021</ns5:externalIdentifier>
+            <ns5:lastUpdated>2026-12-30T02:58:55.757Z</ns5:lastUpdated>
+            <ns5:operatingHours xsi:type="ns5:OpenAllHours"/>
+            <ns5:locationReference xsi:type="ns3:PointLocation">
+                <ns3:_locationReferenceExtension>
+                    <ns3:facilityLocation>
+                        <ns4:timeZone>+00:00</ns4:timeZone>
+                        <ns4:address>
+                            <ns4:postcode>4810-107</ns4:postcode>
+                            <ns4:city>
+<values>
+    <value lang="pt-pt">Guimarães</value>
+</values>
+                            </ns4:city>
+                            <ns4:countryCode>PT</ns4:countryCode>
+                            <ns4:addressLine order="0">
+<ns4:type>street</ns4:type>
+<ns4:text>
+    <values>
+        <value lang="pt-pt">Intermarché Urgezes-Guimarães</value>
+    </values>
+</ns4:text>
+                            </ns4:addressLine>
+                        </ns4:address>
+                    </ns3:facilityLocation>
+                </ns3:_locationReferenceExtension>
+                <ns3:supplementaryPositionalDescription>
+                    <ns3:namedArea xsi:type="ns3:NutsNamedArea">
+                        <ns3:areaName>
+                            <values>
+<value lang="pt-pt">Guimarães</value>
+                            </values>
+                        </ns3:areaName>
+                        <ns3:nutsCodeType>nuts1Code</ns3:nutsCodeType>
+                        <ns3:nutsCode>PT1</ns3:nutsCode>
+                    </ns3:namedArea>
+                </ns3:supplementaryPositionalDescription>
+                <ns3:pointByCoordinates>
+                    <ns3:pointCoordinates>
+                        <ns3:latitude>41.423855</ns3:latitude>
+                        <ns3:longitude>-8.299072</ns3:longitude>
+                    </ns3:pointCoordinates>
+                </ns3:pointByCoordinates>
+            </ns5:locationReference>
+            <ns5:operator xsi:type="ns5:OrganisationSpecification" id="SGMR" version="1">
+                <ns5:name>
+                    <values>
+                        <value lang="pt-pt">Superguimarães - Supermercados,lda</value>
+                    </values>
+                </ns5:name>
+                <ns5:nationalOrganisationNumber>SGMR</ns5:nationalOrganisationNumber>
+                <ns5:organisationUnit>
+                    <ns5:contactInformation>
+                        <ns5:telephoneNumber>253598000</ns5:telephoneNumber>
+                    </ns5:contactInformation>
+                </ns5:organisationUnit>
+            </ns5:operator>
+            <ns6:energyInfrastructureStation id="SGM-GMR-00021" version="1">
+                <ns6:authenticationAndIdentificationMethods>rfid</ns6:authenticationAndIdentificationMethods>
+                <ns6:authenticationAndIdentificationMethods>apps</ns6:authenticationAndIdentificationMethods>
+                <ns6:refillPoint xsi:type="ns6:ElectricChargingPoint" id="GMR-00021-01" version="1">
+                    <ns5:externalIdentifier>PT*SGM*E*GMR*00021*01</ns5:externalIdentifier>
+                    <ns5:rates xsi:type="ns5:RateTable" id="1" version="1">
+                        <ns5:rateEligibility>
+                            <ns5:eligibility>
+<ns5:qualification>
+    <ns5:paymentMethod>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>MOB</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>LUZ</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+    </ns5:paymentMethod>
+</ns5:qualification>
+                            </ns5:eligibility>
+                        </ns5:rateEligibility>
+                    </ns5:rates>
+                    <ns6:usageType>electricVehicle</ns6:usageType>
+                    <ns6:connector>
+                        <ns6:connectorType>chademo</ns6:connectorType>
+                        <ns6:chargingMode>mode4DC</ns6:chargingMode>
+                        <ns6:connectorFormat>cableMode3</ns6:connectorFormat>
+                        <ns6:maxPowerAtSocket>50000.0</ns6:maxPowerAtSocket>
+                        <ns6:voltage>500.0</ns6:voltage>
+                        <ns6:maximumCurrent>125.0</ns6:maximumCurrent>
+                    </ns6:connector>
+                    <ns6:electricEnergyMix energyMixIndex="1">
+                        <ns6:isGreenEnergy>false</ns6:isGreenEnergy>
+                    </ns6:electricEnergyMix>
+                </ns6:refillPoint>
+                <ns6:refillPoint xsi:type="ns6:ElectricChargingPoint" id="GMR-00021-02" version="1">
+                    <ns5:externalIdentifier>PT*SGM*E*GMR*00021*02</ns5:externalIdentifier>
+                    <ns5:rates xsi:type="ns5:RateTable" id="1" version="1">
+                        <ns5:rateEligibility>
+                            <ns5:eligibility>
+<ns5:qualification>
+    <ns5:paymentMethod>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>MOB</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>LUZ</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+    </ns5:paymentMethod>
+</ns5:qualification>
+                            </ns5:eligibility>
+                        </ns5:rateEligibility>
+                    </ns5:rates>
+                    <ns6:usageType>electricVehicle</ns6:usageType>
+                    <ns6:connector>
+                        <ns6:connectorType>iec62196T2COMBO</ns6:connectorType>
+                        <ns6:chargingMode>mode4DC</ns6:chargingMode>
+                        <ns6:connectorFormat>cableMode3</ns6:connectorFormat>
+                        <ns6:maxPowerAtSocket>50000.0</ns6:maxPowerAtSocket>
+                        <ns6:voltage>500.0</ns6:voltage>
+                        <ns6:maximumCurrent>125.0</ns6:maximumCurrent>
+                    </ns6:connector>
+                    <ns6:electricEnergyMix energyMixIndex="1">
+                        <ns6:isGreenEnergy>false</ns6:isGreenEnergy>
+                    </ns6:electricEnergyMix>
+                </ns6:refillPoint>
+                <ns6:refillPoint xsi:type="ns6:ElectricChargingPoint" id="GMR-00021-03" version="1">
+                    <ns5:externalIdentifier>PT*SGM*E*GMR*00021*03</ns5:externalIdentifier>
+                    <ns5:rates xsi:type="ns5:RateTable" id="1" version="1">
+                        <ns5:rateEligibility>
+                            <ns5:eligibility>
+<ns5:qualification>
+    <ns5:paymentMethod>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>MOB</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>LUZ</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+    </ns5:paymentMethod>
+</ns5:qualification>
+                            </ns5:eligibility>
+                        </ns5:rateEligibility>
+                    </ns5:rates>
+                    <ns6:usageType>electricVehicle</ns6:usageType>
+                    <ns6:connector>
+                        <ns6:connectorType>iec62196T2</ns6:connectorType>
+                        <ns6:chargingMode>mode3AC3p</ns6:chargingMode>
+                        <ns6:connectorFormat>socket</ns6:connectorFormat>
+                        <ns6:maxPowerAtSocket>22000.0</ns6:maxPowerAtSocket>
+                        <ns6:voltage>400.0</ns6:voltage>
+                        <ns6:maximumCurrent>32.0</ns6:maximumCurrent>
+                    </ns6:connector>
+                    <ns6:electricEnergyMix energyMixIndex="1">
+                        <ns6:isGreenEnergy>false</ns6:isGreenEnergy>
+                    </ns6:electricEnergyMix>
+                </ns6:refillPoint>
+                <ns6:serviceType/>
+            </ns6:energyInfrastructureStation>
+        </ns6:energyInfrastructureSite>
+        <ns6:energyInfrastructureSite id="CNT-0207PL0001" version="1">
+            <ns5:name>
+                <values>
+                    <value lang="pt-pt">0207PL0001</value>
+                </values>
+            </ns5:name>
+            <ns5:externalIdentifier>0207PL0001</ns5:externalIdentifier>
+            <ns5:lastUpdated>2026-12-29T23:09:49.896Z</ns5:lastUpdated>
+            <ns5:operatingHours xsi:type="ns5:OpenAllHours"/>
+            <ns5:locationReference xsi:type="ns3:PointLocation">
+                <ns3:_locationReferenceExtension>
+                    <ns3:facilityLocation>
+                        <ns4:timeZone>+00:00</ns4:timeZone>
+                        <ns4:address>
+                            <ns4:postcode>7800-522</ns4:postcode>
+                            <ns4:city>
+<values>
+    <value lang="pt-pt">Beja</value>
+</values>
+                            </ns4:city>
+                            <ns4:countryCode>PT</ns4:countryCode>
+                            <ns4:addressLine order="0">
+<ns4:type>street</ns4:type>
+<ns4:text>
+    <values>
+        <value lang="pt-pt">Rua Zeca Afonso</value>
+    </values>
+</ns4:text>
+                            </ns4:addressLine>
+                        </ns4:address>
+                    </ns3:facilityLocation>
+                </ns3:_locationReferenceExtension>
+                <ns3:supplementaryPositionalDescription>
+                    <ns3:locationDescription>
+                        <values>
+                            <value lang="PT">Parque Exterior</value>
+                        </values>
+                    </ns3:locationDescription>
+                    <ns3:namedArea xsi:type="ns3:NutsNamedArea">
+                        <ns3:areaName>
+                            <values>
+<value lang="pt-pt">Beja</value>
+                            </values>
+                        </ns3:areaName>
+                        <ns3:nutsCodeType>nuts1Code</ns3:nutsCodeType>
+                        <ns3:nutsCode>PT1</ns3:nutsCode>
+                    </ns3:namedArea>
+                </ns3:supplementaryPositionalDescription>
+                <ns3:pointByCoordinates>
+                    <ns3:pointCoordinates>
+                        <ns3:latitude>38.005524</ns3:latitude>
+                        <ns3:longitude>-7.869171</ns3:longitude>
+                    </ns3:pointCoordinates>
+                </ns3:pointByCoordinates>
+            </ns5:locationReference>
+            <ns5:applicableForVehicles>
+                <vehicleType>car</vehicleType>
+                <vehicleType>van</vehicleType>
+                <grossWeightCharacteristic>
+                    <comparisonOperator>lessThanOrEqualTo</comparisonOperator>
+                    <grossVehicleWeight>3.5</grossVehicleWeight>
+                    <typeOfWeight>maximumPermitted</typeOfWeight>
+                </grossWeightCharacteristic>
+                <heightCharacteristic>
+                    <comparisonOperator>lessThanOrEqualTo</comparisonOperator>
+                    <vehicleHeight>2.1</vehicleHeight>
+                </heightCharacteristic>
+                <lengthCharacteristic>
+                    <comparisonOperator>lessThanOrEqualTo</comparisonOperator>
+                    <vehicleLength>5.0</vehicleLength>
+                </lengthCharacteristic>
+                <widthCharacteristic>
+                    <comparisonOperator>lessThanOrEqualTo</comparisonOperator>
+                    <vehicleWidth>2.1</vehicleWidth>
+                </widthCharacteristic>
+            </ns5:applicableForVehicles>
+            <ns5:associatedFacility xsi:type="ns6:AssociatedParking">
+                <ns5:type>carPark</ns5:type>
+                <ns5:description>
+                    <values>
+                        <value lang="pt-PT">Parque de estacionamento</value>
+                        <value lang="en-US">Car parking</value>
+                    </values>
+                </ns5:description>
+                <ns6:carParkingCapacity>2</ns6:carParkingCapacity>
+            </ns5:associatedFacility>
+            <ns5:supplementalFacility xsi:type="ns5:SupplementalServiceFacility" id="1" version="1">
+                <ns5:serviceFacilityType>cafe</ns5:serviceFacilityType>
+            </ns5:supplementalFacility>
+            <ns5:supplementalFacility xsi:type="ns5:SupplementalServiceFacility" id="1" version="1">
+                <ns5:serviceFacilityType>foodShopping</ns5:serviceFacilityType>
+            </ns5:supplementalFacility>
+            <ns5:supplementalFacility xsi:type="ns5:SupplementalEquipment" id="1" version="1">
+                <ns5:equipmentType>toilet</ns5:equipmentType>
+            </ns5:supplementalFacility>
+            <ns6:energyInfrastructureStation id="CNT-0207PL0001" version="1">
+                <ns6:authenticationAndIdentificationMethods>apps</ns6:authenticationAndIdentificationMethods>
+                <ns6:refillPoint xsi:type="ns6:ElectricChargingPoint" id="0207PL0001.01" version="1">
+                    <ns5:externalIdentifier>PT*CNT*E0207PL0001*1</ns5:externalIdentifier>
+                    <ns5:rates xsi:type="ns5:RateTable" id="1" version="1">
+                        <ns5:rateEligibility>
+                            <ns5:eligibility>
+<ns5:qualification>
+    <ns5:paymentMethod>
+        <ns5:brandsAcceptedCodeList>
+            <ns5:brandsAcceptedList>visa</ns5:brandsAcceptedList>
+        </ns5:brandsAcceptedCodeList>
+        <ns5:brandsAcceptedCodeList>
+            <ns5:brandsAcceptedList>masterCard</ns5:brandsAcceptedList>
+        </ns5:brandsAcceptedCodeList>
+        <ns5:brandsAcceptedCodeList>
+            <ns5:brandsAcceptedList>other</ns5:brandsAcceptedList>
+        </ns5:brandsAcceptedCodeList>
+        <ns5:brandsAcceptedCodeList>
+            <ns5:brandsAcceptedList>applePay</ns5:brandsAcceptedList>
+        </ns5:brandsAcceptedCodeList>
+    </ns5:paymentMethod>
+</ns5:qualification>
+                            </ns5:eligibility>
+                        </ns5:rateEligibility>
+                    </ns5:rates>
+                    <ns6:usageType>electricVehicle</ns6:usageType>
+                    <ns6:availableChargingPower>15.0</ns6:availableChargingPower>
+                    <ns6:connector>
+                        <ns6:connectorType>iec62196T2</ns6:connectorType>
+                        <ns6:chargingMode>mode3AC3p</ns6:chargingMode>
+                        <ns6:connectorFormat>socket</ns6:connectorFormat>
+                        <ns6:maxPowerAtSocket>22000.0</ns6:maxPowerAtSocket>
+                        <ns6:voltage>230.0</ns6:voltage>
+                        <ns6:maximumCurrent>32.0</ns6:maximumCurrent>
+                    </ns6:connector>
+                    <ns6:electricEnergyMix energyMixIndex="1">
+                        <ns6:isGreenEnergy>false</ns6:isGreenEnergy>
+                    </ns6:electricEnergyMix>
+                </ns6:refillPoint>
+                <ns6:refillPoint xsi:type="ns6:ElectricChargingPoint" id="0207PL0001.02" version="1">
+                    <ns5:externalIdentifier>PT*CNT*E0207PL0001*2</ns5:externalIdentifier>
+                    <ns5:rates xsi:type="ns5:RateTable" id="1" version="1">
+                        <ns5:rateEligibility>
+                            <ns5:eligibility>
+<ns5:qualification>
+    <ns5:paymentMethod>
+        <ns5:brandsAcceptedCodeList>
+            <ns5:brandsAcceptedList>visa</ns5:brandsAcceptedList>
+        </ns5:brandsAcceptedCodeList>
+        <ns5:brandsAcceptedCodeList>
+            <ns5:brandsAcceptedList>masterCard</ns5:brandsAcceptedList>
+        </ns5:brandsAcceptedCodeList>
+        <ns5:brandsAcceptedCodeList>
+            <ns5:brandsAcceptedList>other</ns5:brandsAcceptedList>
+        </ns5:brandsAcceptedCodeList>
+        <ns5:brandsAcceptedCodeList>
+            <ns5:brandsAcceptedList>applePay</ns5:brandsAcceptedList>
+        </ns5:brandsAcceptedCodeList>
+    </ns5:paymentMethod>
+</ns5:qualification>
+                            </ns5:eligibility>
+                        </ns5:rateEligibility>
+                    </ns5:rates>
+                    <ns6:usageType>electricVehicle</ns6:usageType>
+                    <ns6:availableChargingPower>15.0</ns6:availableChargingPower>
+                    <ns6:connector>
+                        <ns6:connectorType>iec62196T2</ns6:connectorType>
+                        <ns6:chargingMode>mode3AC3p</ns6:chargingMode>
+                        <ns6:connectorFormat>socket</ns6:connectorFormat>
+                        <ns6:maxPowerAtSocket>22000.0</ns6:maxPowerAtSocket>
+                        <ns6:voltage>230.0</ns6:voltage>
+                        <ns6:maximumCurrent>32.0</ns6:maximumCurrent>
+                    </ns6:connector>
+                    <ns6:electricEnergyMix energyMixIndex="1">
+                        <ns6:isGreenEnergy>false</ns6:isGreenEnergy>
+                    </ns6:electricEnergyMix>
+                </ns6:refillPoint>
+                <ns6:numberOfRefillPoints>2</ns6:numberOfRefillPoints>
+                <ns6:serviceType>
+                    <ns6:serviceType>unattended</ns6:serviceType>
+                </ns6:serviceType>
+            </ns6:energyInfrastructureStation>
+        </ns6:energyInfrastructureSite>
+        <ns6:energyInfrastructureSite id="FCT-FLG-00017" version="1">
+            <ns5:name>
+                <values>
+                    <value lang="pt-pt">Felgueiras - Friande</value>
+                </values>
+            </ns5:name>
+            <ns5:externalIdentifier>FLG-00017</ns5:externalIdentifier>
+            <ns5:lastUpdated>2026-12-29T11:02:44.598Z</ns5:lastUpdated>
+            <ns5:operatingHours xsi:type="ns5:OpenAllHours"/>
+            <ns5:locationReference xsi:type="ns3:PointLocation">
+                <ns3:_locationReferenceExtension>
+                    <ns3:facilityLocation>
+                        <ns4:timeZone>+00:00</ns4:timeZone>
+                        <ns4:address>
+                            <ns4:postcode>4610-315</ns4:postcode>
+                            <ns4:city>
+<values>
+    <value lang="pt-pt">Felgueiras</value>
+</values>
+                            </ns4:city>
+                            <ns4:countryCode>PT</ns4:countryCode>
+                            <ns4:addressLine order="0">
+<ns4:type>street</ns4:type>
+<ns4:text>
+    <values>
+        <value lang="pt-pt">Estrada Nacional 207, km 40, Lameiro</value>
+    </values>
+</ns4:text>
+                            </ns4:addressLine>
+                        </ns4:address>
+                    </ns3:facilityLocation>
+                </ns3:_locationReferenceExtension>
+                <ns3:supplementaryPositionalDescription>
+                    <ns3:namedArea xsi:type="ns3:NutsNamedArea">
+                        <ns3:areaName>
+                            <values>
+<value lang="pt-pt">Felgueiras</value>
+                            </values>
+                        </ns3:areaName>
+                        <ns3:nutsCodeType>nuts1Code</ns3:nutsCodeType>
+                        <ns3:nutsCode>PT1</ns3:nutsCode>
+                    </ns3:namedArea>
+                </ns3:supplementaryPositionalDescription>
+                <ns3:pointByCoordinates>
+                    <ns3:pointCoordinates>
+                        <ns3:latitude>41.37681</ns3:latitude>
+                        <ns3:longitude>-8.174338</ns3:longitude>
+                    </ns3:pointCoordinates>
+                </ns3:pointByCoordinates>
+            </ns5:locationReference>
+            <ns5:operator xsi:type="ns5:OrganisationSpecification" id="FCTO" version="1">
+                <ns5:name>
+                    <values>
+                        <value lang="pt-pt">Iberdrola | bp pulse</value>
+                    </values>
+                </ns5:name>
+                <ns5:nationalOrganisationNumber>FCTO</ns5:nationalOrganisationNumber>
+                <ns5:organisationUnit>
+                    <ns5:contactInformation>
+                        <ns5:telephoneNumber>800181043</ns5:telephoneNumber>
+                    </ns5:contactInformation>
+                </ns5:organisationUnit>
+            </ns5:operator>
+            <ns5:applicableForVehicles/>
+            <ns6:energyInfrastructureStation id="FCT-FLG-00017" version="1">
+                <ns6:authenticationAndIdentificationMethods>rfid</ns6:authenticationAndIdentificationMethods>
+                <ns6:authenticationAndIdentificationMethods>debitCard</ns6:authenticationAndIdentificationMethods>
+                <ns6:authenticationAndIdentificationMethods>creditCard</ns6:authenticationAndIdentificationMethods>
+                <ns6:authenticationAndIdentificationMethods>apps</ns6:authenticationAndIdentificationMethods>
+                <ns6:refillPoint xsi:type="ns6:ElectricChargingPoint" id="200" version="1">
+                    <ns5:externalIdentifier>PT*FCT*E*FLG*00017*01</ns5:externalIdentifier>
+                    <ns5:rates xsi:type="ns5:RateTable" id="1" version="1">
+                        <ns5:rateEligibility>
+                            <ns5:eligibility>
+<ns5:qualification>
+    <ns5:paymentMethod>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>MOB</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>LUZ</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+    </ns5:paymentMethod>
+</ns5:qualification>
+                            </ns5:eligibility>
+                        </ns5:rateEligibility>
+                    </ns5:rates>
+                    <ns6:usageType>electricVehicle</ns6:usageType>
+                    <ns6:connector>
+                        <ns6:connectorType>iec62196T2COMBO</ns6:connectorType>
+                        <ns6:chargingMode>mode4DC</ns6:chargingMode>
+                        <ns6:connectorFormat>cableMode3</ns6:connectorFormat>
+                        <ns6:maxPowerAtSocket>150000.0</ns6:maxPowerAtSocket>
+                        <ns6:voltage>1000.0</ns6:voltage>
+                        <ns6:maximumCurrent>500.0</ns6:maximumCurrent>
+                    </ns6:connector>
+                    <ns6:electricEnergyMix energyMixIndex="1">
+                        <ns6:isGreenEnergy>true</ns6:isGreenEnergy>
+                    </ns6:electricEnergyMix>
+                </ns6:refillPoint>
+                <ns6:refillPoint xsi:type="ns6:ElectricChargingPoint" id="201" version="1">
+                    <ns5:externalIdentifier>PT*FCT*E*FLG*00017*02</ns5:externalIdentifier>
+                    <ns5:rates xsi:type="ns5:RateTable" id="1" version="1">
+                        <ns5:rateEligibility>
+                            <ns5:eligibility>
+<ns5:qualification>
+    <ns5:paymentMethod>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>MOB</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>LUZ</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+    </ns5:paymentMethod>
+</ns5:qualification>
+                            </ns5:eligibility>
+                        </ns5:rateEligibility>
+                    </ns5:rates>
+                    <ns6:usageType>electricVehicle</ns6:usageType>
+                    <ns6:connector>
+                        <ns6:connectorType>chademo</ns6:connectorType>
+                        <ns6:chargingMode>mode4DC</ns6:chargingMode>
+                        <ns6:connectorFormat>cableMode3</ns6:connectorFormat>
+                        <ns6:maxPowerAtSocket>80000.0</ns6:maxPowerAtSocket>
+                        <ns6:voltage>500.0</ns6:voltage>
+                        <ns6:maximumCurrent>200.0</ns6:maximumCurrent>
+                    </ns6:connector>
+                    <ns6:electricEnergyMix energyMixIndex="1">
+                        <ns6:isGreenEnergy>true</ns6:isGreenEnergy>
+                    </ns6:electricEnergyMix>
+                </ns6:refillPoint>
+                <ns6:refillPoint xsi:type="ns6:ElectricChargingPoint" id="202" version="1">
+                    <ns5:externalIdentifier>PT*FCT*E*FLG*00017*03</ns5:externalIdentifier>
+                    <ns5:rates xsi:type="ns5:RateTable" id="1" version="1">
+                        <ns5:rateEligibility>
+                            <ns5:eligibility>
+<ns5:qualification>
+    <ns5:paymentMethod>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>MOB</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+        <ns5:brandsAcceptedText>
+            <ns5:brandsAccepted>LUZ</ns5:brandsAccepted>
+        </ns5:brandsAcceptedText>
+    </ns5:paymentMethod>
+</ns5:qualification>
+                            </ns5:eligibility>
+                        </ns5:rateEligibility>
+                    </ns5:rates>
+                    <ns6:usageType>electricVehicle</ns6:usageType>
+                    <ns6:connector>
+                        <ns6:connectorType>iec62196T2COMBO</ns6:connectorType>
+                        <ns6:chargingMode>mode4DC</ns6:chargingMode>
+                        <ns6:connectorFormat>cableMode3</ns6:connectorFormat>
+                        <ns6:maxPowerAtSocket>150000.0</ns6:maxPowerAtSocket>
+                        <ns6:voltage>1000.0</ns6:voltage>
+                        <ns6:maximumCurrent>500.0</ns6:maximumCurrent>
+                    </ns6:connector>
+                    <ns6:electricEnergyMix energyMixIndex="1">
+                        <ns6:isGreenEnergy>true</ns6:isGreenEnergy>
+                    </ns6:electricEnergyMix>
+                </ns6:refillPoint>
+                <ns6:serviceType/>
+            </ns6:energyInfrastructureStation>
+        </ns6:energyInfrastructureSite>
+        <ns6:energyInfrastructureSite id="HGP-FAR-HOTEL-OCCIDENTAL-FARO-C01" version="1">
+            <ns5:name>
+                <values>
+                    <value lang="pt-pt"/>
+                </values>
+            </ns5:name>
+            <ns5:externalIdentifier>FAR-HOTEL-OCCIDENTAL-FARO-C01</ns5:externalIdentifier>
+            <ns5:lastUpdated>2026-12-29T15:45:23.553Z</ns5:lastUpdated>
+            <ns5:operatingHours xsi:type="ns5:OpenAllHours"/>
+            <ns5:locationReference xsi:type="ns3:PointLocation">
+                <ns3:_locationReferenceExtension>
+                    <ns3:facilityLocation>
+                        <ns4:timeZone>+00:00</ns4:timeZone>
+                        <ns4:address>
+                            <ns4:postcode>8000-411</ns4:postcode>
+                            <ns4:city>
+<values>
+    <value lang="pt-pt">Faro</value>
+</values>
+                            </ns4:city>
+                            <ns4:countryCode>PT</ns4:countryCode>
+                            <ns4:addressLine order="0">
+<ns4:type>street</ns4:type>
+<ns4:text>
+    <values>
+        <value lang="pt-pt">Rua 1º de Maio</value>
+    </values>
+</ns4:text>
+                            </ns4:addressLine>
+                        </ns4:address>
+                    </ns3:facilityLocation>
+                </ns3:_locationReferenceExtension>
+                <ns3:supplementaryPositionalDescription>
+                    <ns3:namedArea xsi:type="ns3:NutsNamedArea">
+                        <ns3:areaName>
+                            <values>
+<value lang="pt-pt">Faro</value>
+                            </values>
+                        </ns3:areaName>
+                        <ns3:nutsCodeType>nuts1Code</ns3:nutsCodeType>
+                        <ns3:nutsCode>PT1</ns3:nutsCode>
+                    </ns3:namedArea>
+                </ns3:supplementaryPositionalDescription>
+                <ns3:pointByCoordinates>
+                    <ns3:pointCoordinates>
+                        <ns3:latitude>37.0167</ns3:latitude>
+                        <ns3:longitude>-7.934549</ns3:longitude>
+                    </ns3:pointCoordinates>
+                </ns3:pointByCoordinates>
+            </ns5:locationReference>
+            <ns5:operator xsi:type="ns5:OrganisationSpecification" id="HIGH" version="1">
+                <ns5:name>
+                    <values>
+                        <value lang="pt-pt">HighGreenPower</value>
+                    </values>
+                </ns5:name>
+                <ns5:nationalOrganisationNumber>HIGH</ns5:nationalOrganisationNumber>
+                <ns5:organisationUnit>
+                    <ns5:contactInformation>
+                        <ns5:telephoneNumber>304503212</ns5:telephoneNumber>
+                    </ns5:contactInformation>
+                </ns5:organisationUnit>
+            </ns5:operator>
+            <ns5:associatedFacility xsi:type="ns6:AssociatedParking">
+                <ns5:type>carPark</ns5:type>
+                <ns5:description>
+                    <values>
+                        <value lang="pt-PT">Parque de estacionamento</value>
+                        <value lang="en-US">Car parking</value>
+                    </values>
+                </ns5:description>
+                <ns6:carParkingCapacity>1</ns6:carParkingCapacity>
+            </ns5:associatedFacility>
+            <ns6:energyInfrastructureStation id="HGP-FAR-HOTEL-OCCIDENTAL-FARO-C01" version="1">
+                <ns6:authenticationAndIdentificationMethods>apps</ns6:authenticationAndIdentificationMethods>
+                <ns6:authenticationAndIdentificationMethods>website</ns6:authenticationAndIdentificationMethods>
+                <ns6:refillPoint xsi:type="ns6:ElectricChargingPoint" id="202" version="1">
+                    <ns5:externalIdentifier>PT*HGP*E202</ns5:externalIdentifier>
+                    <ns5:rates xsi:type="ns5:RateTable" id="1" version="1">
+                        <ns5:rateEligibility>
+                            <ns5:eligibility>
+<ns5:qualification>
+    <ns5:paymentMethod/>
+</ns5:qualification>
+                            </ns5:eligibility>
+                        </ns5:rateEligibility>
+                    </ns5:rates>
+                    <ns6:usageType>electricVehicle</ns6:usageType>
+                    <ns6:availableChargingPower>22.0</ns6:availableChargingPower>
+                    <ns6:connector>
+                        <ns6:connectorType>iec62196T2</ns6:connectorType>
+                        <ns6:chargingMode>mode3AC3p</ns6:chargingMode>
+                        <ns6:connectorFormat>socket</ns6:connectorFormat>
+                        <ns6:maxPowerAtSocket>22000.0</ns6:maxPowerAtSocket>
+                        <ns6:voltage>400.0</ns6:voltage>
+                        <ns6:maximumCurrent>32.0</ns6:maximumCurrent>
+                    </ns6:connector>
+                    <ns6:electricEnergyMix energyMixIndex="1">
+                        <ns6:isGreenEnergy>true</ns6:isGreenEnergy>
+                    </ns6:electricEnergyMix>
+                </ns6:refillPoint>
+                <ns6:numberOfRefillPoints>1</ns6:numberOfRefillPoints>
+                <ns6:serviceType>
+                    <ns6:serviceType>unattended</ns6:serviceType>
+                </ns6:serviceType>
+            </ns6:energyInfrastructureStation>
+        </ns6:energyInfrastructureSite>
+    </ns6:energyInfrastructureTable>
+</ns7:payload>

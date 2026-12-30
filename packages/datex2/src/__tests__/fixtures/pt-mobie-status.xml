@@ -1,0 +1,384 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<ns4:payload xmlns="http://datex2.eu/schema/3/common" xmlns:ns2="http://datex2.eu/schema/3/facilities" xmlns:ns3="http://datex2.eu/schema/3/energyInfrastructure" xmlns:ns4="http://datex2.eu/schema/3/d2Payload" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="ns3:EnergyInfrastructureStatusPublication" lang="pt" modelBaseVersion="3">
+    <publicationTime>2026-12-30T14:55:03.976Z</publicationTime>
+    <publicationCreator>
+        <country>PT</country>
+        <nationalIdentifier>MOBIE</nationalIdentifier>
+    </publicationCreator>
+    <ns3:energyInfrastructureSiteStatus>
+        <ns2:reference targetClass="fac:FacilityObject" id="EZC-AMD-00051"/>
+        <ns3:energyInfrastructureStationStatus>
+            <ns2:reference targetClass="fac:FacilityObject" id="EZC-AMD-00051"/>
+            <ns3:refillPointStatus xsi:type="ns3:ElectricChargingPointStatus">
+                <ns2:reference targetClass="fac:FacilityObject" id="AMD-00051-1"/>
+                <ns3:status>outOfOrder</ns3:status>
+                <ns3:electricEnergyMixOverride energyMixIndex="1">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>pricePerDeliveryUnit</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.11</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>2026-12-01T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+                <ns3:electricEnergyMixOverride energyMixIndex="2">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>pricePerChargingTime</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.02</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>2026-12-01T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+                <ns3:electricEnergyMixOverride energyMixIndex="3">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>flatRate</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.26</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>2026-12-01T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+            </ns3:refillPointStatus>
+        </ns3:energyInfrastructureStationStatus>
+    </ns3:energyInfrastructureSiteStatus>
+    <ns3:energyInfrastructureSiteStatus>
+        <ns2:reference targetClass="fac:FacilityObject" id="SGM-GMR-00022"/>
+        <ns3:energyInfrastructureStationStatus>
+            <ns2:reference targetClass="fac:FacilityObject" id="SGM-GMR-00022"/>
+            <ns3:refillPointStatus xsi:type="ns3:ElectricChargingPointStatus">
+                <ns2:reference targetClass="fac:FacilityObject" id="GMR-00022-01"/>
+                <ns3:status>charging</ns3:status>
+                <ns3:electricEnergyMixOverride energyMixIndex="1">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>pricePerDeliveryUnit</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.55</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>2025-11-14T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+            </ns3:refillPointStatus>
+            <ns3:refillPointStatus xsi:type="ns3:ElectricChargingPointStatus">
+                <ns2:reference targetClass="fac:FacilityObject" id="GMR-00022-02"/>
+                <ns3:status>available</ns3:status>
+                <ns3:electricEnergyMixOverride energyMixIndex="1">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>pricePerDeliveryUnit</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.55</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>2025-11-14T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+            </ns3:refillPointStatus>
+            <ns3:refillPointStatus xsi:type="ns3:ElectricChargingPointStatus">
+                <ns2:reference targetClass="fac:FacilityObject" id="GMR-00022-03"/>
+                <ns3:status>available</ns3:status>
+                <ns3:electricEnergyMixOverride energyMixIndex="1">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>pricePerDeliveryUnit</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.55</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>2025-11-14T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+            </ns3:refillPointStatus>
+        </ns3:energyInfrastructureStationStatus>
+    </ns3:energyInfrastructureSiteStatus>
+    <ns3:energyInfrastructureSiteStatus>
+        <ns2:reference targetClass="fac:FacilityObject" id="SGM-GMR-00021"/>
+        <ns3:energyInfrastructureStationStatus>
+            <ns2:reference targetClass="fac:FacilityObject" id="SGM-GMR-00021"/>
+            <ns3:refillPointStatus xsi:type="ns3:ElectricChargingPointStatus">
+                <ns2:reference targetClass="fac:FacilityObject" id="GMR-00021-01"/>
+                <ns3:status>available</ns3:status>
+                <ns3:electricEnergyMixOverride energyMixIndex="1">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>pricePerChargingTime</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.10</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>2024-01-22T14:32:52.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+                <ns3:electricEnergyMixOverride energyMixIndex="2">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>flatRate</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.25</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>2024-01-22T14:32:52.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+            </ns3:refillPointStatus>
+            <ns3:refillPointStatus xsi:type="ns3:ElectricChargingPointStatus">
+                <ns2:reference targetClass="fac:FacilityObject" id="GMR-00021-02"/>
+                <ns3:status>available</ns3:status>
+                <ns3:electricEnergyMixOverride energyMixIndex="1">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>pricePerChargingTime</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.10</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>2024-01-22T14:32:52.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+                <ns3:electricEnergyMixOverride energyMixIndex="2">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>flatRate</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.25</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>2024-01-22T14:32:52.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+            </ns3:refillPointStatus>
+            <ns3:refillPointStatus xsi:type="ns3:ElectricChargingPointStatus">
+                <ns2:reference targetClass="fac:FacilityObject" id="GMR-00021-03"/>
+                <ns3:status>available</ns3:status>
+                <ns3:electricEnergyMixOverride energyMixIndex="1">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>pricePerChargingTime</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.10</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>2024-01-22T14:32:52.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+                <ns3:electricEnergyMixOverride energyMixIndex="2">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>flatRate</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.25</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>2024-01-22T14:32:52.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+            </ns3:refillPointStatus>
+        </ns3:energyInfrastructureStationStatus>
+    </ns3:energyInfrastructureSiteStatus>
+    <ns3:energyInfrastructureSiteStatus>
+        <ns2:reference targetClass="fac:FacilityObject" id="CNT-0207PL0001"/>
+        <ns3:energyInfrastructureStationStatus>
+            <ns2:reference targetClass="fac:FacilityObject" id="CNT-0207PL0001"/>
+            <ns3:refillPointStatus xsi:type="ns3:ElectricChargingPointStatus">
+                <ns2:reference targetClass="fac:FacilityObject" id="0207PL0001.01"/>
+                <ns3:status>charging</ns3:status>
+                <ns3:electricEnergyMixOverride energyMixIndex="1">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>pricePerDeliveryUnit</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.37</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>1970-01-01T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+            </ns3:refillPointStatus>
+            <ns3:refillPointStatus xsi:type="ns3:ElectricChargingPointStatus">
+                <ns2:reference targetClass="fac:FacilityObject" id="0207PL0001.02"/>
+                <ns3:status>charging</ns3:status>
+                <ns3:electricEnergyMixOverride energyMixIndex="1">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>pricePerDeliveryUnit</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.37</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>1970-01-01T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+            </ns3:refillPointStatus>
+        </ns3:energyInfrastructureStationStatus>
+    </ns3:energyInfrastructureSiteStatus>
+    <ns3:energyInfrastructureSiteStatus>
+        <ns2:reference targetClass="fac:FacilityObject" id="FCT-FLG-00017"/>
+        <ns3:energyInfrastructureStationStatus>
+            <ns2:reference targetClass="fac:FacilityObject" id="FCT-FLG-00017"/>
+            <ns3:refillPointStatus xsi:type="ns3:ElectricChargingPointStatus">
+                <ns2:reference targetClass="fac:FacilityObject" id="200"/>
+                <ns3:status>available</ns3:status>
+                <ns3:electricEnergyMixOverride energyMixIndex="1">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>pricePerDeliveryUnit</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.28</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>1970-01-01T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+                <ns3:electricEnergyMixOverride energyMixIndex="2">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>pricePerChargingTime</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.05</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>1970-01-01T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+                <ns3:electricEnergyMixOverride energyMixIndex="3">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>flatRate</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.11</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>1970-01-01T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+            </ns3:refillPointStatus>
+            <ns3:refillPointStatus xsi:type="ns3:ElectricChargingPointStatus">
+                <ns2:reference targetClass="fac:FacilityObject" id="201"/>
+                <ns3:status>available</ns3:status>
+                <ns3:electricEnergyMixOverride energyMixIndex="1">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>pricePerDeliveryUnit</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.28</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>1970-01-01T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+                <ns3:electricEnergyMixOverride energyMixIndex="2">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>pricePerChargingTime</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.05</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>1970-01-01T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+                <ns3:electricEnergyMixOverride energyMixIndex="3">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>flatRate</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.11</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>1970-01-01T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+            </ns3:refillPointStatus>
+            <ns3:refillPointStatus xsi:type="ns3:ElectricChargingPointStatus">
+                <ns2:reference targetClass="fac:FacilityObject" id="202"/>
+                <ns3:status>available</ns3:status>
+                <ns3:electricEnergyMixOverride energyMixIndex="1">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>pricePerDeliveryUnit</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.28</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>1970-01-01T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+                <ns3:electricEnergyMixOverride energyMixIndex="2">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>pricePerChargingTime</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.05</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>1970-01-01T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+                <ns3:electricEnergyMixOverride energyMixIndex="3">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>flatRate</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.11</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>1970-01-01T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+            </ns3:refillPointStatus>
+        </ns3:energyInfrastructureStationStatus>
+    </ns3:energyInfrastructureSiteStatus>
+    <ns3:energyInfrastructureSiteStatus>
+        <ns2:reference targetClass="fac:FacilityObject" id="HGP-FAR-HOTEL-OCCIDENTAL-FARO-C01"/>
+        <ns3:energyInfrastructureStationStatus>
+            <ns2:reference targetClass="fac:FacilityObject" id="HGP-FAR-HOTEL-OCCIDENTAL-FARO-C01"/>
+            <ns3:refillPointStatus xsi:type="ns3:ElectricChargingPointStatus">
+                <ns2:reference targetClass="fac:FacilityObject" id="202"/>
+                <ns3:status>available</ns3:status>
+                <ns3:electricEnergyMixOverride energyMixIndex="1">
+                    <ns3:rates xsi:type="ns2:GeneralRateInformation">
+                        <ns2:energyPricingPolicy>
+                            <ns3:pricingPolicy>pricePerDeliveryUnit</ns3:pricingPolicy>
+                            <ns3:minimumDeliveryFee>0.28</ns3:minimumDeliveryFee>
+                        </ns2:energyPricingPolicy>
+                        <ns2:applicableCurrency>EUR</ns2:applicableCurrency>
+                        <ns2:overallPeriod>
+                            <overallStartTime>1970-01-01T00:00:00.000Z</overallStartTime>
+                        </ns2:overallPeriod>
+                    </ns3:rates>
+                </ns3:electricEnergyMixOverride>
+            </ns3:refillPointStatus>
+        </ns3:energyInfrastructureStationStatus>
+    </ns3:energyInfrastructureSiteStatus>
+</ns4:payload>

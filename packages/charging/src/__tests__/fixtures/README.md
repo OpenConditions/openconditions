@@ -21,7 +21,7 @@ written as LF (the CSV reader takes CRLF and LF alike).
 ### Shared with the decoders
 
 The OCPI, OCPDB, NDW, Lithuanian and Digitraffic captures, and the DGT,
-Slovenian and Lithuanian DATEX II ones, are read where the decoder packages
+Slovenian, Lithuanian and Portuguese DATEX II ones, are read where the decoder packages
 keep them (`packages/ocpi/src/__tests__/fixtures/`,
 `packages/datex2/src/__tests__/fixtures/`; the test helpers `ocpiFixture` and
 `datexFixture`); their sources, licences, capture dates and edits are in

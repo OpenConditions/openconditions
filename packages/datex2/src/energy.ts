@@ -156,7 +156,10 @@ export interface DatexEnergyStatus {
   stationId?: string;
   /** The connector a status wire addresses a refill point's status by, when it does. */
   connectorIndex?: string;
+  /** When the source last changed the status, where it says so. */
   at?: string;
+  /** When the publication carrying the status was made. */
+  publishedAt?: string;
   /** A refill point status enumeration value (`available`, `outOfOrder`). */
   status: string;
 }
@@ -260,6 +263,7 @@ function openingHoursOf(site: XmlObject): DatexEnergyOpeningHours | undefined {
     resolved.filter((p) => p.from === "00:00" && p.to >= "23:59").flatMap((p) => p.days),
   );
   const twentyFourSeven =
+    elementType(hours) === "OpenAllHours" ||
     localAttribute(hours, "id")?.trim() === "24/7" ||
     label?.replace(/\s+/g, "") === "24/7" ||
     WEEKDAYS.every((day) => wholeDays.has(day));
@@ -343,6 +347,14 @@ function ratesOf(point: XmlObject, options: DatexDecodeOptions): DatexEnergyRate
   for (const table of localChildren(point, "rates")) {
     if (elementType(table) !== "RateTable") continue;
     const collections = localChildren(table, "rateLineCollection");
+    // Portugal's tables list only the payment brands a point accepts: no price, so nothing is missing.
+    if (
+      collections.length === 0 &&
+      localKey(table, "applicableCurrency") === undefined &&
+      localKey(table, "energyPricingPolicy") === undefined
+    ) {
+      continue;
+    }
     const currency = isoCurrency(
       localChildText(table, "applicableCurrency") ??
         collections
@@ -695,8 +707,11 @@ export function parseDatexEnergyStatus(
   const publications = datexPublications(doc).filter((p) =>
     isEnergyPublication(p, "EnergyInfrastructureStatusPublication"),
   );
-  for (const site of publications.flatMap((p) =>
-    localChildren(p.body, "energyInfrastructureSiteStatus"),
+  for (const { site, publishedAt } of publications.flatMap((p) =>
+    localChildren(p.body, "energyInfrastructureSiteStatus").map((site) => ({
+      site,
+      publishedAt: present(p.publicationTime),
+    })),
   )) {
     const siteId = subjectId(site);
     const siteAt = localChildText(site, "lastUpdated");
@@ -718,6 +733,7 @@ export function parseDatexEnergyStatus(
           ...(stationId === undefined ? {} : { stationId }),
           ...(connectorIndex === undefined ? {} : { connectorIndex }),
           ...(at === undefined ? {} : { at }),
+          ...(publishedAt === undefined ? {} : { publishedAt }),
           status: statusValue(status),
         });
       }
