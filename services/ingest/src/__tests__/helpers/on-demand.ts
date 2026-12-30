@@ -9,6 +9,7 @@ import { buildRegistry, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import type { ReadThroughDeps } from "../../on-demand/read-through.js";
 import { permittedFeed } from "./catalog.js";
+import { withFuelDomain } from "./fuel-domain.js";
 import { fuelStations } from "./fuel-stations.js";
 
 /**
@@ -144,14 +145,7 @@ export function upstream() {
 
 export async function mockOnDemandDomain(importOriginal: <T>() => Promise<T>) {
   const original = await importOriginal<typeof import("../../domains.js")>();
-  const isTest = (feed: { domain: string }) => feed.domain === "fuel";
-  return {
-    ...original,
-    domainOf: (feed: Parameters<typeof original.domainOf>[0]) =>
-      isTest(feed) ? testDomain : original.domainOf(feed),
-    formatOf: (feed: Parameters<typeof original.formatOf>[0]) =>
-      isTest(feed) ? testDomain.formats[feed.format]! : original.formatOf(feed),
-  };
+  return withFuelDomain(original, () => testDomain);
 }
 
 export function readThroughDeps(

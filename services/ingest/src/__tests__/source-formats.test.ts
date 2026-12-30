@@ -83,6 +83,7 @@ describe("the source formats of this service", () => {
     const feed = repoFeed("nl-ndw-events");
     const draft = (sourceFormat: string) => ({ provenance: { sourceFormat } }) as never;
     expect(() => stampAttribution(draft("datex2"), feed)).not.toThrow();
+    expect(() => stampAttribution({ provenance: {} }, feed)).toThrow(/undeclared source format/);
     expect(() => stampAttribution(draft("typo"), { ...feed, format: "typo" })).toThrow(
       /undeclared source format/,
     );

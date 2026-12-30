@@ -49,6 +49,7 @@ describe("stampAttribution", () => {
       provenance: {
         origin: "feed",
         sourceId: "wzdx-kansas",
+        sourceFormat: "wzdx",
         attribution: { provider: "a payload claim", license: "a payload claim" },
       },
     };
@@ -56,6 +57,7 @@ describe("stampAttribution", () => {
       draft,
       testFeed({
         id: "wzdx-kansas",
+        format: "wzdx",
         attribution: "Kansas DOT",
         license: "CC0-1.0",
         parentSourceId: "us-wzdx-events",
@@ -88,12 +90,13 @@ describe("stampAttribution", () => {
   it("credits each reading with the year it was observed, one attribution per year", () => {
     const feed = testFeed({
       id: "eumetsat-slstr-fires",
+      format: "slstr-frp",
       attribution: "Contains modified Copernicus Sentinel data {year}, processed by EUMETSAT",
       license: "LicenseRef-Copernicus-Sentinel-Data",
     });
     const reading = (time: Record<string, string> | undefined) => ({
       id: "oc:observation:eumetsat-slstr-fires:1",
-      provenance: { origin: "feed", sourceId: feed.id },
+      provenance: { origin: "feed", sourceId: feed.id, sourceFormat: feed.format },
       ...(time ? { phenomenonTime: time } : {}),
     });
     const stamp = attributionStamp(feed, new Date("2027-01-01T00:20:00Z"));

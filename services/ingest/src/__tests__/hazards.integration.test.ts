@@ -343,11 +343,14 @@ describe("hazards alerts through the pipeline", () => {
 
   /** The disabled Datamart definition on a server that allows its directory walk. */
   function mirroredEccc(): CatalogFeed {
-    const mirrored = JSON.stringify(repoFeed("ca-eccc-alerts")).replaceAll(
-      "dd.weather.gc.ca",
-      "dd.example.org",
-    );
-    return { ...(JSON.parse(mirrored) as CatalogFeed), disabled: undefined };
+    const feed = repoFeed("ca-eccc-alerts");
+    const index = feed.endpoints["index"]!;
+    const urls = index.urls!.map((url) => url.replace("dd.weather.gc.ca", "dd.example.org"));
+    return {
+      ...feed,
+      disabled: undefined,
+      endpoints: { ...feed.endpoints, index: { ...index, urls } },
+    };
   }
 
   /** The captured Datamart day of 2026-10-08; `today` replaces its day listing. The other days do not exist (404). */
