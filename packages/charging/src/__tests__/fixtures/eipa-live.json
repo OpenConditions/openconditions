@@ -1,0 +1,2565 @@
+{
+  "pool": {
+    "data": [
+      {
+        "operator_id": 79,
+        "charging": true,
+        "refilling": false,
+        "h2refilling": false,
+        "features": ["energy"],
+        "legalized": true,
+        "filling": false,
+        "code": "PL-E99-P85020000",
+        "id": 82881,
+        "name": "Energa Oświetlenie SŁ8502 Gdynia",
+        "latitude": 54.52997208,
+        "longitude": 18.49671173,
+        "street": "Komandorska",
+        "house_number": "48",
+        "postal_code": "81-222",
+        "city": "Gdynia",
+        "operating_hours": [
+          {
+            "weekday": 1,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 2,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 3,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 4,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 5,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 6,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 7,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          }
+        ],
+        "closing_hours": [],
+        "images": [],
+        "ts": "2021-11-02T08:22:52+01:00"
+      },
+      {
+        "operator_id": 527,
+        "charging": true,
+        "refilling": false,
+        "h2refilling": false,
+        "features": ["energy"],
+        "legalized": true,
+        "filling": false,
+        "code": "PL-TSL-PTSL000VZ",
+        "id": 96964,
+        "name": "Poznań, Poland - Wyspiańskiego",
+        "latitude": 52.399819,
+        "longitude": 16.893213,
+        "street": "Wyspiańskiego",
+        "house_number": "26A",
+        "postal_code": "60-751",
+        "city": "Poznan",
+        "operating_hours": [],
+        "closing_hours": [],
+        "images": [],
+        "ts": "2026-11-06T04:00:55+01:00"
+      },
+      {
+        "operator_id": 467,
+        "charging": true,
+        "refilling": false,
+        "h2refilling": false,
+        "features": ["energy"],
+        "legalized": true,
+        "filling": false,
+        "code": "PL-8BA-P3F86BB8D",
+        "id": 105163,
+        "name": "Przytulna 48, 80-176 Gdańsk",
+        "latitude": 54.3482016,
+        "longitude": 18.533171,
+        "street": "Przytulna",
+        "house_number": "48",
+        "postal_code": "80-176",
+        "city": "Gdańsk",
+        "operating_hours": [
+          {
+            "weekday": 1,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 2,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 3,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 4,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 5,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 6,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 7,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          }
+        ],
+        "closing_hours": [],
+        "images": [],
+        "ts": "2026-07-16T01:09:22+02:00"
+      },
+      {
+        "operator_id": 1687,
+        "charging": true,
+        "refilling": false,
+        "h2refilling": false,
+        "features": ["energy"],
+        "legalized": true,
+        "filling": false,
+        "code": "PL-2HT-P91081931",
+        "id": 109230,
+        "name": "VoltPoint - Warszawska, Białystok",
+        "latitude": 53.128009,
+        "longitude": 23.181858,
+        "street": "Warszawska",
+        "house_number": "_",
+        "postal_code": "15-085",
+        "city": "Białystok",
+        "operating_hours": [
+          {
+            "weekday": 1,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 2,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 3,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 4,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 5,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 6,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 7,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          }
+        ],
+        "closing_hours": [],
+        "images": [],
+        "ts": "2026-09-24T15:57:57+02:00"
+      },
+      {
+        "operator_id": 4,
+        "charging": true,
+        "refilling": false,
+        "h2refilling": false,
+        "features": ["energy"],
+        "legalized": true,
+        "filling": false,
+        "code": "PL-GJC-P99949323",
+        "id": 104899,
+        "name": "HOTEL & RESTAURACJA KSIĘCIA JÓZEFA",
+        "latitude": 52.3620292,
+        "longitude": 16.9978898,
+        "street": "Ostrowska , 61-312 Poznań, Polska",
+        "house_number": "391/393",
+        "postal_code": "61-312",
+        "city": "Poznań",
+        "accessibility": "string",
+        "operator_phone": "048-533-708-555",
+        "operator_email": "serwis@evplus.com.pl",
+        "operating_hours": [
+          {
+            "weekday": 1,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 2,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 3,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 4,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 5,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 6,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 7,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          }
+        ],
+        "closing_hours": [],
+        "images": [],
+        "ts": "2026-07-01T14:36:09+02:00"
+      },
+      {
+        "operator_id": 96,
+        "charging": true,
+        "refilling": false,
+        "h2refilling": false,
+        "features": ["energy"],
+        "legalized": true,
+        "filling": false,
+        "code": "PL-NOX-P70DB53B2",
+        "id": 88945,
+        "name": "Katowicka 10, 44-240 Żory",
+        "latitude": 50.0454412,
+        "longitude": 18.7022285,
+        "street": "Katowicka",
+        "house_number": "10",
+        "postal_code": "44-240",
+        "city": "Żory",
+        "operating_hours": [
+          {
+            "weekday": 1,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 2,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 3,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 4,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 5,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 6,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 7,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          }
+        ],
+        "closing_hours": [],
+        "images": [],
+        "ts": "2023-10-10T11:17:26+02:00"
+      },
+      {
+        "operator_id": 304,
+        "charging": true,
+        "refilling": false,
+        "h2refilling": false,
+        "features": ["energy"],
+        "legalized": true,
+        "filling": false,
+        "code": "PL-DJG-PFB8F4F55",
+        "id": 84976,
+        "name": "Szklary Górne 29, 59-335 Lubin",
+        "latitude": 51.4402932,
+        "longitude": 16.0899071,
+        "street": "Szklary Górne",
+        "house_number": "29",
+        "postal_code": "59-335",
+        "city": "Lubin",
+        "operating_hours": [
+          {
+            "weekday": 1,
+            "from_time": "00:00",
+            "to_time": "06:59"
+          },
+          {
+            "weekday": 1,
+            "from_time": "07:00",
+            "to_time": "16:59"
+          },
+          {
+            "weekday": 1,
+            "from_time": "17:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 2,
+            "from_time": "00:00",
+            "to_time": "06:59"
+          },
+          {
+            "weekday": 2,
+            "from_time": "07:00",
+            "to_time": "16:59"
+          },
+          {
+            "weekday": 2,
+            "from_time": "17:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 3,
+            "from_time": "00:00",
+            "to_time": "06:59"
+          },
+          {
+            "weekday": 3,
+            "from_time": "07:00",
+            "to_time": "16:59"
+          },
+          {
+            "weekday": 3,
+            "from_time": "17:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 4,
+            "from_time": "00:00",
+            "to_time": "06:59"
+          },
+          {
+            "weekday": 4,
+            "from_time": "07:00",
+            "to_time": "16:59"
+          },
+          {
+            "weekday": 4,
+            "from_time": "17:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 5,
+            "from_time": "00:00",
+            "to_time": "06:59"
+          },
+          {
+            "weekday": 5,
+            "from_time": "07:00",
+            "to_time": "16:59"
+          },
+          {
+            "weekday": 5,
+            "from_time": "17:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 6,
+            "from_time": "00:00",
+            "to_time": "06:59"
+          },
+          {
+            "weekday": 6,
+            "from_time": "07:00",
+            "to_time": "16:59"
+          },
+          {
+            "weekday": 6,
+            "from_time": "17:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 7,
+            "from_time": "00:00",
+            "to_time": "06:59"
+          },
+          {
+            "weekday": 7,
+            "from_time": "07:00",
+            "to_time": "16:59"
+          },
+          {
+            "weekday": 7,
+            "from_time": "17:00",
+            "to_time": "23:59"
+          }
+        ],
+        "closing_hours": [],
+        "images": [],
+        "ts": "2022-07-28T09:13:16+02:00"
+      },
+      {
+        "operator_id": 233,
+        "charging": true,
+        "refilling": false,
+        "h2refilling": false,
+        "features": ["energy"],
+        "legalized": true,
+        "filling": false,
+        "code": "PL-WUA-PDOT00011",
+        "id": 85063,
+        "name": "CH Miejsce Piastowe",
+        "latitude": 49.644121,
+        "longitude": 21.786898,
+        "street": "Handlowa",
+        "house_number": "4",
+        "postal_code": "38-430",
+        "city": "Miejsce Piastowe",
+        "accessibility": "Parking przed centrum handlowym.",
+        "operator_website": "http://www.powerdot.pl",
+        "operating_hours": [
+          {
+            "weekday": 1,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 2,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 3,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 4,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 5,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 6,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 7,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          }
+        ],
+        "closing_hours": [],
+        "images": [],
+        "ts": "2022-09-13T09:59:32+02:00"
+      },
+      {
+        "operator_id": 233,
+        "charging": true,
+        "refilling": false,
+        "h2refilling": false,
+        "features": ["energy"],
+        "legalized": true,
+        "filling": false,
+        "code": "PL-WUA-PDOT00012",
+        "id": 85853,
+        "name": "Intermarche Wieluń",
+        "latitude": 51.22614,
+        "longitude": 18.586372,
+        "street": "Warszawska",
+        "house_number": "8",
+        "postal_code": "98-300",
+        "city": "Wieluń",
+        "accessibility": "Stacja zlokalizowana na parkingu przed sklepem.",
+        "operator_website": "http://www.powerdot.pl",
+        "operating_hours": [
+          {
+            "weekday": 1,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 2,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 3,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 4,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 5,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 6,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          },
+          {
+            "weekday": 7,
+            "from_time": "00:00",
+            "to_time": "23:59"
+          }
+        ],
+        "closing_hours": [],
+        "images": [],
+        "ts": "2022-09-20T16:03:03+02:00"
+      }
+    ],
+    "generated": "2026-12-30T16:55:05+01:00"
+  },
+  "station": {
+    "data": [
+      {
+        "authentication_methods": [2, 4, 8, 32],
+        "pool_id": 104899,
+        "payment_methods": [4, 16, 32],
+        "longitude": 16.9978898,
+        "latitude": 52.3620292,
+        "suspended": true,
+        "id": 207319,
+        "type": "E",
+        "images": [],
+        "ts": "2026-12-11T05:22:19+01:00",
+        "location": {
+          "province": "wielkopolskie",
+          "district": "Poznań",
+          "community": "Poznań",
+          "city": "Poznań"
+        }
+      },
+      {
+        "authentication_methods": [32],
+        "pool_id": 82881,
+        "payment_methods": [1, 4],
+        "longitude": 18.4967117,
+        "latitude": 54.5299721,
+        "suspended": false,
+        "id": 98199,
+        "type": "E",
+        "images": [],
+        "ts": "2025-11-07T09:57:28+01:00",
+        "location": {
+          "province": "pomorskie",
+          "district": "Gdynia",
+          "community": "Gdynia",
+          "city": "Gdynia"
+        }
+      },
+      {
+        "authentication_methods": [32],
+        "pool_id": 88945,
+        "payment_methods": [2, 4, 16, 32],
+        "longitude": 18.7022285,
+        "latitude": 50.0454412,
+        "suspended": true,
+        "id": 108370,
+        "type": "E",
+        "images": [],
+        "ts": "2023-12-14T11:06:31+01:00",
+        "location": {
+          "province": "śląskie",
+          "district": "Żory",
+          "community": "Żory",
+          "city": "Żory"
+        }
+      },
+      {
+        "authentication_methods": [32],
+        "pool_id": 84976,
+        "payment_methods": [2, 4, 16, 32],
+        "longitude": 16.0899071,
+        "latitude": 51.4402932,
+        "suspended": false,
+        "id": 102353,
+        "type": "E",
+        "images": [],
+        "ts": "2023-11-10T05:52:44+01:00",
+        "location": {
+          "province": "dolnośląskie",
+          "district": "lubiński",
+          "community": "Lubin",
+          "city": "Szklary Górne"
+        }
+      },
+      {
+        "authentication_methods": [32],
+        "pool_id": 105163,
+        "payment_methods": [2, 4, 16, 32],
+        "longitude": 18.533171,
+        "latitude": 54.3482016,
+        "suspended": true,
+        "id": 194926,
+        "type": "E",
+        "images": [],
+        "ts": "2026-08-14T05:21:59+02:00",
+        "location": {
+          "province": "pomorskie",
+          "district": "Gdańsk",
+          "community": "Gdańsk",
+          "city": "Gdańsk"
+        }
+      },
+      {
+        "authentication_methods": [32, 128],
+        "pool_id": 96964,
+        "payment_methods": [2],
+        "longitude": 16.893213,
+        "latitude": 52.399819,
+        "suspended": false,
+        "id": 120780,
+        "type": "E",
+        "images": [],
+        "ts": "2026-04-08T11:08:39+02:00",
+        "location": {
+          "province": "wielkopolskie",
+          "district": "Poznań",
+          "community": "Poznań",
+          "city": "Poznań"
+        }
+      },
+      {
+        "authentication_methods": [2, 4, 8, 32],
+        "pool_id": 109230,
+        "payment_methods": [2, 128],
+        "longitude": 23.181858,
+        "latitude": 53.128009,
+        "suspended": false,
+        "id": 240178,
+        "type": "E",
+        "images": [],
+        "ts": "2026-12-28T10:21:56+01:00",
+        "location": {
+          "province": "podlaskie",
+          "district": "Białystok",
+          "community": "Białystok",
+          "city": "Białystok"
+        }
+      },
+      {
+        "authentication_methods": [2, 4, 32, 64],
+        "pool_id": 85063,
+        "payment_methods": [2, 32, 128],
+        "longitude": 21.786898,
+        "latitude": 49.644121,
+        "suspended": false,
+        "id": 102488,
+        "type": "E",
+        "images": [],
+        "ts": "2023-11-10T05:52:47+01:00",
+        "location": {
+          "province": "podkarpackie",
+          "district": "krośnieński",
+          "community": "Miejsce Piastowe",
+          "city": "Miejsce Piastowe"
+        }
+      },
+      {
+        "authentication_methods": [2, 4, 32, 64],
+        "pool_id": 85853,
+        "payment_methods": [2, 32, 128],
+        "longitude": 18.586372,
+        "latitude": 51.22614,
+        "suspended": false,
+        "id": 104116,
+        "type": "E",
+        "images": [],
+        "ts": "2023-11-10T05:52:56+01:00",
+        "location": {
+          "province": "łódzkie",
+          "district": "wieluński",
+          "community": "Wieluń",
+          "city": "Wieluń"
+        }
+      }
+    ],
+    "generated": "2026-12-30T16:55:06+01:00"
+  },
+  "point": {
+    "data": [
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 207319,
+        "code": "PL-GJC-E53251322",
+        "id": 527687,
+        "charging_solutions": [
+          {
+            "mode": 7,
+            "power": 50
+          }
+        ],
+        "ts": "2026-08-06T12:28:54+02:00",
+        "connectors": [
+          {
+            "interfaces": [29],
+            "power": 50,
+            "cable_attached": true,
+            "ts": "2026-08-06T12:32:05+02:00"
+          },
+          {
+            "interfaces": [29],
+            "power": 50,
+            "cable_attached": true,
+            "ts": "2026-08-06T12:32:05+02:00"
+          }
+        ]
+      },
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 207319,
+        "code": "PL-GJC-E66011323",
+        "id": 527688,
+        "charging_solutions": [
+          {
+            "mode": 7,
+            "power": 50
+          }
+        ],
+        "ts": "2026-08-06T12:28:55+02:00",
+        "connectors": [
+          {
+            "interfaces": [29],
+            "power": 50,
+            "cable_attached": true,
+            "ts": "2026-08-06T12:32:06+02:00"
+          },
+          {
+            "interfaces": [29],
+            "power": 50,
+            "cable_attached": true,
+            "ts": "2026-08-06T12:32:06+02:00"
+          }
+        ]
+      },
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 98199,
+        "code": "PL-E99-E85020101",
+        "id": 261905,
+        "charging_solutions": [
+          {
+            "mode": 6,
+            "power": 22
+          }
+        ],
+        "ts": "2021-11-02T08:22:58+01:00",
+        "connectors": [
+          {
+            "interfaces": [10],
+            "power": 22,
+            "cable_attached": false,
+            "ts": "2021-11-02T08:22:58+01:00"
+          }
+        ]
+      },
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 108370,
+        "code": "PL-NOX-E6D840440",
+        "id": 294070,
+        "charging_solutions": [
+          {
+            "mode": 7,
+            "power": 30
+          }
+        ],
+        "ts": "2023-11-07T11:08:03+01:00",
+        "connectors": [
+          {
+            "interfaces": [11],
+            "power": 50,
+            "cable_attached": true,
+            "ts": "2023-11-07T11:08:03+01:00"
+          }
+        ]
+      },
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 108370,
+        "code": "PL-NOX-EBAB935A0",
+        "id": 294071,
+        "charging_solutions": [
+          {
+            "mode": 6,
+            "power": 22
+          }
+        ],
+        "ts": "2023-11-07T11:08:05+01:00",
+        "connectors": [
+          {
+            "interfaces": [10],
+            "power": 22,
+            "cable_attached": false,
+            "ts": "2023-12-14T11:05:11+01:00"
+          }
+        ]
+      },
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 108370,
+        "code": "PL-NOX-E19C01661",
+        "id": 294072,
+        "charging_solutions": [
+          {
+            "mode": 7,
+            "power": 30
+          }
+        ],
+        "ts": "2023-11-07T11:08:06+01:00",
+        "connectors": [
+          {
+            "interfaces": [29],
+            "power": 60,
+            "cable_attached": true,
+            "ts": "2023-11-07T11:08:06+01:00"
+          }
+        ]
+      },
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 102353,
+        "code": "PL-DJG-E78502B17",
+        "id": 273484,
+        "charging_solutions": [
+          {
+            "mode": 6,
+            "power": 22
+          }
+        ],
+        "ts": "2023-11-07T11:11:43+01:00",
+        "connectors": [
+          {
+            "interfaces": [10],
+            "power": 22,
+            "cable_attached": false,
+            "ts": "2023-11-07T11:11:43+01:00"
+          }
+        ]
+      },
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 194926,
+        "code": "PL-8BA-E1258C6BC",
+        "id": 493456,
+        "charging_solutions": [
+          {
+            "mode": 7,
+            "power": 60
+          }
+        ],
+        "ts": "2026-07-16T01:09:23+02:00",
+        "connectors": [
+          {
+            "interfaces": [29],
+            "power": 60,
+            "cable_attached": true,
+            "ts": "2026-07-16T01:09:23+02:00"
+          }
+        ]
+      },
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 120780,
+        "code": "PL-TSL-E00002NSQ",
+        "id": 317319,
+        "charging_solutions": [],
+        "ts": "2025-03-21T01:42:30+01:00",
+        "connectors": [
+          {
+            "interfaces": [29],
+            "power": 150,
+            "cable_attached": false,
+            "ts": "2025-03-20T10:33:15+01:00"
+          },
+          {
+            "interfaces": [17],
+            "power": 150,
+            "cable_attached": false,
+            "ts": "2025-03-20T10:33:15+01:00"
+          }
+        ]
+      },
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 120780,
+        "code": "PL-TSL-E00002NSO",
+        "id": 321468,
+        "charging_solutions": [],
+        "ts": "2025-07-19T00:20:48+02:00",
+        "connectors": [
+          {
+            "interfaces": [17],
+            "power": 150,
+            "cable_attached": false,
+            "ts": "2025-07-18T22:48:30+02:00"
+          },
+          {
+            "interfaces": [29],
+            "power": 150,
+            "cable_attached": false,
+            "ts": "2025-07-18T22:48:30+02:00"
+          }
+        ]
+      },
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 120780,
+        "code": "PL-TSL-E00002NSM",
+        "id": 321475,
+        "charging_solutions": [],
+        "ts": "2025-07-21T23:03:34+02:00",
+        "connectors": [
+          {
+            "interfaces": [17],
+            "power": 150,
+            "cable_attached": false,
+            "ts": "2025-07-20T23:18:02+02:00"
+          },
+          {
+            "interfaces": [29],
+            "power": 150,
+            "cable_attached": false,
+            "ts": "2025-07-20T23:18:02+02:00"
+          }
+        ]
+      },
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 120780,
+        "code": "PL-TSL-E00002NSS",
+        "id": 321573,
+        "charging_solutions": [],
+        "ts": "2025-07-24T06:33:59+02:00",
+        "connectors": [
+          {
+            "interfaces": [29],
+            "power": 150,
+            "cable_attached": false,
+            "ts": "2025-07-24T06:33:59+02:00"
+          },
+          {
+            "interfaces": [17],
+            "power": 150,
+            "cable_attached": false,
+            "ts": "2025-07-24T06:33:59+02:00"
+          }
+        ]
+      },
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 240178,
+        "code": "PL-2HT-E4928H3I7",
+        "id": 612584,
+        "charging_solutions": [
+          {
+            "mode": 7,
+            "power": 40
+          }
+        ],
+        "ts": "2026-06-12T10:29:57+02:00",
+        "connectors": [
+          {
+            "interfaces": [29],
+            "power": 40,
+            "cable_attached": true,
+            "ts": "2026-07-24T15:11:57+02:00"
+          }
+        ]
+      },
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 240178,
+        "code": "PL-2HT-E23RQCV9K",
+        "id": 612585,
+        "charging_solutions": [
+          {
+            "mode": 7,
+            "power": 40
+          }
+        ],
+        "ts": "2026-06-12T10:29:57+02:00",
+        "connectors": [
+          {
+            "interfaces": [29],
+            "power": 40,
+            "cable_attached": true,
+            "ts": "2026-07-24T15:11:57+02:00"
+          }
+        ]
+      },
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 102488,
+        "code": "PL-WUA-EPDOT0035",
+        "id": 274279,
+        "charging_solutions": [
+          {
+            "mode": 7,
+            "power": 60
+          }
+        ],
+        "ts": "2022-08-02T17:27:13+02:00",
+        "connectors": [
+          {
+            "interfaces": [11],
+            "power": 60,
+            "cable_attached": true,
+            "ts": "2022-08-02T17:27:56+02:00"
+          },
+          {
+            "interfaces": [29],
+            "power": 120,
+            "cable_attached": true,
+            "ts": "2022-09-13T10:01:52+02:00"
+          }
+        ]
+      },
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 102488,
+        "code": "PL-WUA-EPDOT0036",
+        "id": 274280,
+        "charging_solutions": [
+          {
+            "mode": 4,
+            "power": 22
+          }
+        ],
+        "ts": "2022-08-02T17:27:13+02:00",
+        "connectors": [
+          {
+            "interfaces": [10],
+            "power": 22,
+            "cable_attached": false,
+            "ts": "2022-08-02T17:28:08+02:00"
+          }
+        ]
+      },
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 104116,
+        "code": "PL-WUA-EPDOT0040",
+        "id": 285141,
+        "charging_solutions": [
+          {
+            "mode": 7,
+            "power": 60
+          },
+          {
+            "mode": 7,
+            "power": 120
+          }
+        ],
+        "ts": "2022-09-20T15:55:50+02:00",
+        "connectors": [
+          {
+            "interfaces": [11],
+            "power": 60,
+            "cable_attached": true,
+            "ts": "2022-09-20T15:59:16+02:00"
+          },
+          {
+            "interfaces": [29],
+            "power": 120,
+            "cable_attached": true,
+            "ts": "2022-09-20T15:59:16+02:00"
+          }
+        ]
+      },
+      {
+        "gas_connector_interfaces": [],
+        "hydrogen_refill_solutions": [],
+        "fuel_types": [],
+        "station_id": 104116,
+        "code": "PL-WUA-EPDOT0041",
+        "id": 285142,
+        "charging_solutions": [
+          {
+            "mode": 4,
+            "power": 22
+          }
+        ],
+        "ts": "2022-09-20T15:56:12+02:00",
+        "connectors": [
+          {
+            "interfaces": [10],
+            "power": 22,
+            "cable_attached": false,
+            "ts": "2022-09-20T16:00:55+02:00"
+          }
+        ]
+      }
+    ],
+    "generated": "2026-12-30T16:55:11+01:00"
+  },
+  "operator": {
+    "data": [
+      {
+        "id": 4,
+        "name": "EV PLUS Spółka z ograniczoną odpowiedzialnością",
+        "code": "PL-GJC",
+        "phone": "+48533708555",
+        "email": "biuro@evplus.com.pl",
+        "website": "http://evplus.com.pl",
+        "short_name": "EV PLUS Sp. z o.o.",
+        "type": 1,
+        "country": "pl"
+      },
+      {
+        "id": 79,
+        "name": "Energa Oświetlenie sp. z o.o.",
+        "code": "PL-E99",
+        "phone": "+48555555537",
+        "email": "emobility@energa.pl",
+        "website": "http://web.emobility.pl",
+        "short_name": "EOŚ",
+        "type": 1,
+        "country": "pl"
+      },
+      {
+        "id": 96,
+        "name": "NOXO ENERGY Sp. z o.o.",
+        "code": "PL-NOX",
+        "phone": "224794040",
+        "email": "zamow@noxo.energy",
+        "website": "http://www.noxo.energy",
+        "short_name": "NOXO.",
+        "type": 1,
+        "country": "pl"
+      },
+      {
+        "id": 233,
+        "name": "Power Dot Poland Sp. z o.o.",
+        "code": "PL-WUA",
+        "phone": "+48221042777",
+        "email": "support@powerdot.pl",
+        "short_name": "Power Dot Poland",
+        "type": 1,
+        "country": "pl"
+      },
+      {
+        "id": 304,
+        "name": "Przedsiębiorstwo Produkcyjno Handlowo Usługowe,,Rozdroże'' S.C",
+        "code": "PL-DJG",
+        "phone": "+48601563971",
+        "email": "biuro@rozdroze.com.pl",
+        "short_name": "PPHU,,Rozdroże''S.C",
+        "type": 1,
+        "country": "pl"
+      },
+      {
+        "id": 467,
+        "name": "CHARGE POLSKA SP Z O O",
+        "code": "PL-8BA",
+        "phone": "+48535968256",
+        "email": "help@chargeeuropa.com",
+        "type": 1,
+        "country": "pl"
+      },
+      {
+        "id": 527,
+        "name": "Tesla Poland sp. z o.o.",
+        "code": "PL-TSL",
+        "phone": "+48223072645",
+        "website": "http://www.tesla.com",
+        "short_name": "Tesla",
+        "type": 3,
+        "country": "pl"
+      },
+      {
+        "id": 1687,
+        "name": "VOLTPOINT SPÓŁKA Z OGRANICZONĄ ODPOWIEDZIALNOŚCIĄ",
+        "code": "PL-2HT",
+        "phone": "+48856544526",
+        "email": "voltpoint@voltpoint.pl",
+        "website": "http://www.voltpoint.pl",
+        "short_name": "BeON",
+        "type": 3,
+        "country": "pl"
+      }
+    ],
+    "generated": "2026-12-30T16:55:03+01:00"
+  },
+  "dynamic": {
+    "data": [
+      {
+        "point_id": 527687,
+        "code": "PL-GJC-E53251322",
+        "status": {
+          "availability": 1,
+          "status": 1,
+          "ts": "2026-10-27T19:45:55+01:00"
+        },
+        "prices": [
+          {
+            "literal": "Energia 1,79 zł/kWh",
+            "price": "1.79",
+            "unit": "kWh",
+            "ts": "2026-08-10T11:18:47+02:00"
+          },
+          {
+            "literal": "Minimalna kwota sesji: 2,00 zł",
+            "price": "0.00",
+            "unit": "kWh",
+            "ts": "2026-08-10T11:18:47+02:00"
+          },
+          {
+            "literal": "Bezczynność: 0,50 zł/min",
+            "price": "0.50",
+            "unit": "min",
+            "ts": "2026-08-10T11:18:47+02:00"
+          }
+        ]
+      },
+      {
+        "point_id": 527688,
+        "code": "PL-GJC-E66011323",
+        "status": {
+          "availability": 1,
+          "status": 1,
+          "ts": "2026-10-07T08:54:16+02:00"
+        },
+        "prices": [
+          {
+            "literal": "Energia 1,79 zł/kWh",
+            "price": "1.79",
+            "unit": "kWh",
+            "ts": "2026-08-10T11:18:47+02:00"
+          },
+          {
+            "literal": "Minimalna kwota sesji: 2,00 zł",
+            "price": "0.00",
+            "unit": "kWh",
+            "ts": "2026-08-10T11:18:47+02:00"
+          },
+          {
+            "literal": "Bezczynność: 0,50 zł/min",
+            "price": "0.50",
+            "unit": "min",
+            "ts": "2026-08-10T11:18:47+02:00"
+          }
+        ]
+      },
+      {
+        "point_id": 261905,
+        "code": "PL-E99-E85020101",
+        "status": {
+          "availability": 1,
+          "status": 1,
+          "ts": "2024-09-12T06:41:44+02:00"
+        },
+        "prices": [
+          {
+            "literal": "",
+            "price": "1.95",
+            "unit": "kWh",
+            "ts": "2024-09-12T13:19:53+02:00"
+          },
+          {
+            "literal": "",
+            "price": "0.40",
+            "unit": "min",
+            "ts": "2024-09-12T13:19:53+02:00"
+          }
+        ]
+      },
+      {
+        "point_id": 294070,
+        "code": "PL-NOX-E6D840440",
+        "status": {
+          "availability": 0,
+          "status": 1,
+          "ts": "2026-07-14T10:07:30+02:00"
+        },
+        "prices": [
+          {
+            "literal": "",
+            "price": "3.09",
+            "unit": "kWh",
+            "ts": "2026-12-11T14:43:07+01:00"
+          }
+        ]
+      },
+      {
+        "point_id": 294071,
+        "code": "PL-NOX-EBAB935A0",
+        "status": {
+          "availability": 0,
+          "status": 0,
+          "ts": "2026-07-14T10:11:48+02:00"
+        },
+        "prices": [
+          {
+            "literal": "Punkt wyłączony z użytku",
+            "price": "0.00",
+            "unit": "kWh",
+            "ts": "2024-12-06T15:57:50+01:00"
+          }
+        ]
+      },
+      {
+        "point_id": 294072,
+        "code": "PL-NOX-E19C01661",
+        "status": {
+          "availability": 0,
+          "status": 1,
+          "ts": "2026-07-14T10:04:22+02:00"
+        },
+        "prices": [
+          {
+            "literal": "",
+            "price": "3.19",
+            "unit": "kWh",
+            "ts": "2026-12-11T15:28:15+01:00"
+          }
+        ]
+      },
+      {
+        "point_id": 273484,
+        "code": "PL-DJG-E78502B17",
+        "status": {
+          "availability": 1,
+          "status": 1,
+          "ts": "2026-12-30T15:12:39+01:00"
+        },
+        "prices": [
+          {
+            "literal": "",
+            "price": "2.39",
+            "unit": "kWh",
+            "ts": "2023-10-26T16:03:44+02:00"
+          }
+        ]
+      },
+      {
+        "point_id": 493456,
+        "code": "PL-8BA-E1258C6BC",
+        "status": {
+          "availability": 1,
+          "status": 1,
+          "ts": "2026-12-30T16:27:02+01:00"
+        },
+        "prices": [
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2026-09-01T22:11:36+02:00"
+          }
+        ]
+      },
+      {
+        "point_id": 317319,
+        "code": "PL-TSL-E00002NSQ",
+        "status": {
+          "availability": 1,
+          "status": 1,
+          "ts": "2026-12-30T16:54:04+01:00"
+        },
+        "prices": [
+          {
+            "literal": "",
+            "price": "2.20",
+            "unit": "kWh",
+            "ts": "2025-01-10T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-03-26T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.20",
+            "unit": "kWh",
+            "ts": "2024-12-05T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2024-09-14T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.31",
+            "unit": "kWh",
+            "ts": "2024-09-07T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.41",
+            "unit": "kWh",
+            "ts": "2024-09-06T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.35",
+            "unit": "kWh",
+            "ts": "2024-04-12T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-05-23T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-06-27T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-08-04T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-09-08T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-09-16T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-10-09T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2025-11-15T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2025-12-12T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2026-02-12T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.50",
+            "unit": "kWh",
+            "ts": "2026-03-26T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.50",
+            "unit": "kWh",
+            "ts": "2026-04-29T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2026-05-21T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.20",
+            "unit": "kWh",
+            "ts": "2026-07-02T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.20",
+            "unit": "kWh",
+            "ts": "2026-09-11T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2026-09-24T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2026-11-06T00:00:00+01:00"
+          }
+        ]
+      },
+      {
+        "point_id": 321468,
+        "code": "PL-TSL-E00002NSO",
+        "status": {
+          "availability": 1,
+          "status": 1,
+          "ts": "2026-12-30T16:54:04+01:00"
+        },
+        "prices": [
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-08-04T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-09-08T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-09-16T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-10-09T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2025-11-15T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2025-12-12T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2026-02-12T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-06-27T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-05-23T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-03-26T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.20",
+            "unit": "kWh",
+            "ts": "2025-01-10T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.20",
+            "unit": "kWh",
+            "ts": "2024-12-05T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2024-09-14T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.31",
+            "unit": "kWh",
+            "ts": "2024-09-07T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.41",
+            "unit": "kWh",
+            "ts": "2024-09-06T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.35",
+            "unit": "kWh",
+            "ts": "2024-04-12T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.50",
+            "unit": "kWh",
+            "ts": "2026-03-26T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.50",
+            "unit": "kWh",
+            "ts": "2026-04-29T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2026-05-21T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.20",
+            "unit": "kWh",
+            "ts": "2026-07-02T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.20",
+            "unit": "kWh",
+            "ts": "2026-09-11T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2026-09-24T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2026-11-06T00:00:00+01:00"
+          }
+        ]
+      },
+      {
+        "point_id": 321475,
+        "code": "PL-TSL-E00002NSM",
+        "status": {
+          "availability": 1,
+          "status": 1,
+          "ts": "2026-12-30T16:54:04+01:00"
+        },
+        "prices": [
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-08-04T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-09-08T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-09-16T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-10-09T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2025-11-15T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2025-12-12T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2026-02-12T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-06-27T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-05-23T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-03-26T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.20",
+            "unit": "kWh",
+            "ts": "2025-01-10T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.20",
+            "unit": "kWh",
+            "ts": "2024-12-05T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2024-09-14T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.31",
+            "unit": "kWh",
+            "ts": "2024-09-07T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.41",
+            "unit": "kWh",
+            "ts": "2024-09-06T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.35",
+            "unit": "kWh",
+            "ts": "2024-04-12T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.50",
+            "unit": "kWh",
+            "ts": "2026-03-26T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.50",
+            "unit": "kWh",
+            "ts": "2026-04-29T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2026-05-21T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.20",
+            "unit": "kWh",
+            "ts": "2026-07-02T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.20",
+            "unit": "kWh",
+            "ts": "2026-09-11T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2026-09-24T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2026-11-06T00:00:00+01:00"
+          }
+        ]
+      },
+      {
+        "point_id": 321573,
+        "code": "PL-TSL-E00002NSS",
+        "status": {
+          "availability": 1,
+          "status": 1,
+          "ts": "2026-12-30T16:54:04+01:00"
+        },
+        "prices": [
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-08-04T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-09-08T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-09-16T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-10-09T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2025-11-15T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2025-12-12T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2026-02-12T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-06-27T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-05-23T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2025-03-26T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.20",
+            "unit": "kWh",
+            "ts": "2025-01-10T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.20",
+            "unit": "kWh",
+            "ts": "2024-12-05T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2024-09-14T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.31",
+            "unit": "kWh",
+            "ts": "2024-09-07T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.41",
+            "unit": "kWh",
+            "ts": "2024-09-06T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.35",
+            "unit": "kWh",
+            "ts": "2024-04-12T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.50",
+            "unit": "kWh",
+            "ts": "2026-03-26T00:00:00+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.50",
+            "unit": "kWh",
+            "ts": "2026-04-29T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2026-05-21T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.20",
+            "unit": "kWh",
+            "ts": "2026-07-02T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.20",
+            "unit": "kWh",
+            "ts": "2026-09-11T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.30",
+            "unit": "kWh",
+            "ts": "2026-09-24T00:00:00+02:00"
+          },
+          {
+            "literal": "",
+            "price": "2.40",
+            "unit": "kWh",
+            "ts": "2026-11-06T00:00:00+01:00"
+          }
+        ]
+      },
+      {
+        "point_id": 612584,
+        "code": "PL-2HT-E4928H3I7",
+        "status": {
+          "availability": 1,
+          "status": 1,
+          "ts": "2026-12-22T12:05:33+01:00"
+        },
+        "prices": [
+          {
+            "literal": "Opłata parkingowa",
+            "price": "0.20",
+            "unit": "min",
+            "ts": "2026-12-28T09:20:52+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.69",
+            "unit": "kWh",
+            "ts": "2026-12-28T09:20:52+01:00"
+          },
+          {
+            "literal": "Opłata startowa",
+            "price": "1.48",
+            "ts": "2026-12-28T09:20:52+01:00"
+          }
+        ]
+      },
+      {
+        "point_id": 612585,
+        "code": "PL-2HT-E23RQCV9K",
+        "status": {
+          "availability": 1,
+          "status": 1,
+          "ts": "2026-12-29T21:11:42+01:00"
+        },
+        "prices": [
+          {
+            "literal": "Opłata parkingowa",
+            "price": "0.20",
+            "unit": "min",
+            "ts": "2026-12-28T09:20:52+01:00"
+          },
+          {
+            "literal": "",
+            "price": "2.69",
+            "unit": "kWh",
+            "ts": "2026-12-28T09:20:52+01:00"
+          },
+          {
+            "literal": "Opłata startowa",
+            "price": "1.48",
+            "ts": "2026-12-28T09:20:52+01:00"
+          }
+        ]
+      },
+      {
+        "point_id": 274279,
+        "code": "PL-WUA-EPDOT0035",
+        "status": {
+          "availability": 1,
+          "status": 1,
+          "ts": "2022-09-13T13:26:48+02:00"
+        },
+        "prices": [
+          {
+            "literal": "0.50 zł/min (naliczany po 75 min)",
+            "price": "1.50",
+            "unit": "kWh",
+            "ts": "2022-08-02T17:28:34+02:00"
+          },
+          {
+            "literal": "0.50 zł/min (naliczany po 60 min)",
+            "price": "163.00",
+            "unit": "kWh",
+            "ts": "2022-09-14T15:02:07+02:00"
+          }
+        ]
+      },
+      {
+        "point_id": 274280,
+        "code": "PL-WUA-EPDOT0036",
+        "status": {
+          "availability": 1,
+          "status": 1,
+          "ts": "2022-09-14T15:00:29+02:00"
+        },
+        "prices": [
+          {
+            "literal": "0.50 zł/min (naliczany po 180 min),",
+            "price": "1.08",
+            "unit": "kWh",
+            "ts": "2022-08-02T17:28:44+02:00"
+          }
+        ]
+      },
+      {
+        "point_id": 285141,
+        "code": "PL-WUA-EPDOT0040",
+        "status": {
+          "availability": 1,
+          "status": 1,
+          "ts": "2023-07-26T10:42:41+02:00"
+        },
+        "prices": [
+          {
+            "literal": "0.50 zł/min (naliczany po 75 min)",
+            "price": "1.50",
+            "unit": "kWh",
+            "ts": "2022-09-20T16:00:02+02:00"
+          },
+          {
+            "literal": "0.50 zł/min (naliczany po 60 min)",
+            "price": "1.63",
+            "unit": "kWh",
+            "ts": "2022-09-20T16:00:02+02:00"
+          }
+        ]
+      },
+      {
+        "point_id": 285142,
+        "code": "PL-WUA-EPDOT0041",
+        "status": {
+          "availability": 1,
+          "status": 1,
+          "ts": "2023-07-26T10:42:41+02:00"
+        },
+        "prices": [
+          {
+            "literal": "0.50 zł/min (naliczany po 180 min),",
+            "price": "1.08",
+            "unit": "kWh",
+            "ts": "2022-09-20T16:01:06+02:00"
+          }
+        ]
+      }
+    ],
+    "generated": "2026-12-30T16:57:06+01:00"
+  },
+  "dictionary": {
+    "charging_mode": [
+      {
+        "id": 1,
+        "name": "Mode1-AC-1p"
+      },
+      {
+        "id": 2,
+        "name": "Mode1-AC-3p"
+      },
+      {
+        "id": 3,
+        "name": "Mode2-AC-1p"
+      },
+      {
+        "id": 4,
+        "name": "Mode2-AC-3p"
+      },
+      {
+        "id": 5,
+        "name": "Mode3-AC-1p"
+      },
+      {
+        "id": 6,
+        "name": "Mode3-AC-3p"
+      },
+      {
+        "id": 7,
+        "name": "Mode4-DC"
+      }
+    ],
+    "connector_interface": [
+      {
+        "id": 1,
+        "name": "DOMESTIC-A",
+        "description": "Standard/domowy, typ A"
+      },
+      {
+        "id": 2,
+        "name": "DOMESTIC-B",
+        "description": "Standard/domowy, typ B"
+      },
+      {
+        "id": 3,
+        "name": "DOMESTIC-C",
+        "description": "Standard/domowy, typ C"
+      },
+      {
+        "id": 4,
+        "name": "DOMESTIC-D",
+        "description": "Standard/domowy, typ D"
+      },
+      {
+        "id": 5,
+        "name": "DOMESTIC-E",
+        "description": "Standard/domowy, typ E"
+      },
+      {
+        "id": 6,
+        "name": "DOMESTIC-F",
+        "description": "Standard/domowy, typ F"
+      },
+      {
+        "id": 7,
+        "name": "DOMESTIC-E-F",
+        "description": "Standard/domowy, typ E-F"
+      },
+      {
+        "id": 8,
+        "name": "DOMESTIC-G",
+        "description": "Standard/domowy, typ G"
+      },
+      {
+        "id": 9,
+        "name": "DOMESTIC-H",
+        "description": "Standard/domowy, typ H"
+      },
+      {
+        "id": 10,
+        "name": "IEC-62196-T2-F-NOCABLE",
+        "description": "IEC 62196 Type 2"
+      },
+      {
+        "id": 11,
+        "name": "CHADEMO",
+        "description": "CHAdeMO"
+      },
+      {
+        "id": 12,
+        "name": "DOMESTIC-I",
+        "description": "Standard/domowy, typ I"
+      },
+      {
+        "id": 13,
+        "name": "DOMESTIC-J",
+        "description": "Standard/domowy, typ J"
+      },
+      {
+        "id": 14,
+        "name": "DOMESTIC-K",
+        "description": "Standard/domowy, typ K"
+      },
+      {
+        "id": 17,
+        "name": "IEC-62196-T2-F-CABLE",
+        "description": "IEC 62196 Type 2"
+      },
+      {
+        "id": 18,
+        "name": "IEC-62196-T3C-F-NOCABLE",
+        "description": "IEC 62196 Type 3"
+      },
+      {
+        "id": 19,
+        "name": "IEC-62196-T1-M-CABLE",
+        "description": "SAE J1772-2009/IEC 62196-2"
+      },
+      {
+        "id": 20,
+        "name": "IEC-62196-T1-F-NOCABLE",
+        "description": "SAE J1772-2009/IEC 62196-2"
+      },
+      {
+        "id": 21,
+        "name": "IEC-309-2-1PH",
+        "description": "IEC 60 309-2"
+      },
+      {
+        "id": 22,
+        "name": "IEC-309-2-3PH",
+        "description": "IEC 60 309-2"
+      },
+      {
+        "id": 23,
+        "name": "IEC-62196-T3A-F",
+        "description": "Typ 3A (= SCAME)"
+      },
+      {
+        "id": 24,
+        "name": "NEMA-5-20",
+        "description": "NEMA 5-20"
+      },
+      {
+        "id": 25,
+        "name": "TESLA-SPECIFIC",
+        "description": "Złącze Tesla"
+      },
+      {
+        "id": 26,
+        "name": "AVCON",
+        "description": "Złącze Avcon"
+      },
+      {
+        "id": 27,
+        "name": "LARGE-PADDLE",
+        "description": "Large Paddle Inductive"
+      },
+      {
+        "id": 28,
+        "name": "SMALL-PADDLE",
+        "description": "Small Paddle Inductive"
+      },
+      {
+        "id": 29,
+        "name": "IEC-62196-T2-COMBO",
+        "description": "Combo type 2 based"
+      },
+      {
+        "id": 30,
+        "name": "IEC-62196-T1-COMBO",
+        "description": "Combo type 1 based"
+      },
+      {
+        "id": 31,
+        "name": "CHINA-PART2",
+        "description": "China GB part 2"
+      },
+      {
+        "id": 32,
+        "name": "CHINA-PART3",
+        "description": "China GB part 3"
+      },
+      {
+        "id": 33,
+        "name": "BPLC-SPECIFIC",
+        "description": "Złącze Better Place"
+      },
+      {
+        "id": 34,
+        "name": "MARECHAL",
+        "description": "Złącze Marcheal"
+      },
+      {
+        "id": 35,
+        "name": "IEC-309-2-DC",
+        "description": "Wtyczka IEC 309-2 DC"
+      },
+      {
+        "id": 36,
+        "name": "IEC-TS-63379",
+        "description": "SAE J3271 (MCS)"
+      }
+    ],
+    "fuel_type": [
+      {
+        "id": 1,
+        "name": "zimne",
+        "description": "-"
+      },
+      {
+        "id": 2,
+        "name": "saturowane",
+        "description": "-"
+      }
+    ],
+    "gas_connector_interface": [
+      {
+        "id": 1,
+        "name": "NGV1",
+        "description": "ISO 14469-1"
+      },
+      {
+        "id": 2,
+        "name": "NGV2",
+        "description": "ISO 14469-2"
+      }
+    ],
+    "hydrogen_refill_solution": [
+      {
+        "id": 1,
+        "name": "350 bar - osobowe",
+        "description": "Tankowanie ciśnieniem 350 bar - samochody osobowe"
+      },
+      {
+        "id": 2,
+        "name": "700 bar - osobowe",
+        "description": "Tankowanie ciśnieniem 700 bar - samochody osobowe"
+      },
+      {
+        "id": 3,
+        "name": "350 bar - ciężarowe",
+        "description": "Tankowanie ciśnieniem 350 bar - samochody ciężarowe"
+      },
+      {
+        "id": 4,
+        "name": "700 bar - ciężarowe",
+        "description": "Tankowanie ciśnieniem 700 bar - samochody ciężarowe"
+      }
+    ],
+    "station_authentication_method": [
+      {
+        "id": 0,
+        "description": "Nieograniczony dostęp (brak autentykacji / identyfikacji użytkownika)"
+      },
+      {
+        "id": 1,
+        "description": "Brak dostępu"
+      },
+      {
+        "id": 2,
+        "description": "Karta RFID / NFC w telefonie - Mifare Classic"
+      },
+      {
+        "id": 4,
+        "description": "Karta RFID / NFC w telefonie - Mifare Desifare"
+      },
+      {
+        "id": 8,
+        "description": "RFID Calypso"
+      },
+      {
+        "id": 16,
+        "description": "PINPAD"
+      },
+      {
+        "id": 32,
+        "description": "Aplikacje – dedykowana aplikacja na smartfon lub przeglądarkowa"
+      },
+      {
+        "id": 64,
+        "description": "Telefon (aktywny RFID chip)"
+      },
+      {
+        "id": 128,
+        "description": "ISO/IEC 15118 – PLC"
+      },
+      {
+        "id": 256,
+        "description": "ISO/IEC 15118 – bezprzewodowo"
+      },
+      {
+        "id": 512,
+        "description": "Telefonicznie głosowo"
+      },
+      {
+        "id": 1024,
+        "description": "Telefoniczne SMS"
+      },
+      {
+        "id": 8192,
+        "description": "Karta przedpłacona"
+      }
+    ],
+    "station_payment_method": [
+      {
+        "id": 0,
+        "description": "Nieokreślone"
+      },
+      {
+        "id": 1,
+        "description": "Bezpłatne ładowanie"
+      },
+      {
+        "id": 2,
+        "description": "Płatne ładowanie, umowa z operatorem"
+      },
+      {
+        "id": 4,
+        "description": "Płatne ładowanie, karta płatnicza"
+      },
+      {
+        "id": 8,
+        "description": "Płatne ładowanie, gotówka"
+      },
+      {
+        "id": 16,
+        "description": "Płatne ładowanie, karta przedpłacona"
+      },
+      {
+        "id": 32,
+        "description": "Płatne ładowanie, karta flotowa"
+      },
+      {
+        "id": 64,
+        "description": "Płatne ładowanie, przelew"
+      },
+      {
+        "id": 128,
+        "description": "Płatne ładowanie, płatność internetowa"
+      }
+    ],
+    "weekday": [
+      {
+        "id": 1,
+        "name": "poniedziałek"
+      },
+      {
+        "id": 2,
+        "name": "wtorek"
+      },
+      {
+        "id": 3,
+        "name": "środa"
+      },
+      {
+        "id": 4,
+        "name": "czwartek"
+      },
+      {
+        "id": 5,
+        "name": "piątek"
+      },
+      {
+        "id": 6,
+        "name": "sobota"
+      },
+      {
+        "id": 7,
+        "name": "niedziela"
+      }
+    ],
+    "company_type": [
+      {
+        "id": 1,
+        "name": "operator stacji"
+      },
+      {
+        "id": 2,
+        "name": "dostawca usług"
+      },
+      {
+        "id": 3,
+        "name": "operator stacji i dostawca usług"
+      }
+    ]
+  }
+}

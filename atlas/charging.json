@@ -1518,49 +1518,77 @@
           "tier": "authoritative",
           "endpoints": {
             "pools": {
-              "url": "https://eipa.udt.gov.pl/reader/api/pool.json",
-              "cadenceSec": 86400
+              "url": "https://eipa.udt.gov.pl/reader/export-data/pool/${api_key}",
+              "cadenceSec": 21600
             },
             "stations": {
-              "url": "https://eipa.udt.gov.pl/reader/api/station.json",
-              "cadenceSec": 86400
+              "url": "https://eipa.udt.gov.pl/reader/export-data/station/${api_key}",
+              "cadenceSec": 21600
             },
             "points": {
-              "url": "https://eipa.udt.gov.pl/reader/api/point.json",
-              "cadenceSec": 86400
+              "url": "https://eipa.udt.gov.pl/reader/export-data/point/${api_key}",
+              "cadenceSec": 21600
             },
             "operators": {
-              "url": "https://eipa.udt.gov.pl/reader/api/operator.json",
-              "cadenceSec": 86400
+              "url": "https://eipa.udt.gov.pl/reader/export-data/operator/${api_key}",
+              "cadenceSec": 21600
             },
             "dictionary": {
-              "url": "https://eipa.udt.gov.pl/reader/api/dictionary.json",
-              "cadenceSec": 86400
+              "url": "https://eipa.udt.gov.pl/reader/export-data/dictionary/${api_key}",
+              "cadenceSec": 21600
             },
             "status": {
-              "url": "https://eipa.udt.gov.pl/reader/api/dynamic.json",
-              "cadenceSec": 600
+              "url": "https://eipa.udt.gov.pl/reader/export-data/dynamic/${api_key}",
+              "cadenceSec": 300
+            }
+          },
+          "credentials": {
+            "api_key": {
+              "title": "EIPA access key",
+              "description": "The key at the end of the download links that UDT emails after registration. It is part of each request's path.",
+              "setup": {
+                "url": "https://eipa.udt.gov.pl/reader/register",
+                "urlLabel": "Register for EIPA data access",
+                "steps": [
+                  "Open the registration page, enter your email address and accept the two privacy notices.",
+                  "Click the confirmation link in the first email.",
+                  "Copy the key from the second email: it is the part after the last slash of each download link."
+                ],
+                "cost": "Free",
+                "notes": "A key may download the static files 10 times an hour and the status 240 times. UDT deletes an account that downloads nothing for 30 days. You can register again with the same address."
+              }
             }
           },
           "freshnessWindowSec": 3600,
           "license": "NOASSERTION",
-          "attribution": "EIPA – Urząd Dozoru Technicznego",
+          "attribution": "Urząd Dozoru Technicznego (EIPA). Dane przetworzone przez OpenConditions, UDT nie odpowiada za ich treść.",
+          "attributionPolicy": {
+            "placement": "visible",
+            "surfaces": [
+              "map",
+              "content",
+              "image"
+            ],
+            "basis": "unresolved",
+            "reviewedAt": "2026-12-30",
+            "evidenceUrls": [
+              "https://eipa.udt.gov.pl/faq",
+              "https://bip.udt.gov.pl/home/ponowne-wykorzystywanie-informacji-sektora-publicznego"
+            ],
+            "reason": "The source, date, processing and responsibility notes are required, their placement is not stated"
+          },
           "terms": {
             "url": "https://eipa.udt.gov.pl/faq",
-            "reviewedAt": "2026-10-06",
-            "note": "No licence stated. UDT's FAQ: downloaded data may be presented on your own site or processed otherwise, free for commercial and non-commercial use; hourly download limits; registration required.",
+            "reviewedAt": "2026-12-30",
+            "note": "Licence review 2026-12-30: no named licence. UDT's FAQ: downloaded data may be shown on your own site or processed in another way, free of charge for commercial and non-commercial use. UDT's rules for reusing its public sector information (https://bip.udt.gov.pl/home/ponowne-wykorzystywanie-informacji-sektora-publicznego) ask to name UDT in full as the source, to give the date the data was made or obtained, to say that it was processed, and to state that UDT is not responsible for the result. An excerpt used within another text must be a quotation with a footnote naming the source.",
             "redistribution": true,
             "derivedRedistribution": true,
             "commercialUse": true,
-            "attributionRequired": null,
+            "attributionRequired": true,
             "retention": true
           },
           "privacyUrl": "https://eipa.udt.gov.pl/privacy",
-          "homepage": "https://eipa.udt.gov.pl",
-          "disabled": {
-            "reason": "download URLs and limits are issued on registration; set them in the local catalogue layer",
-            "since": "2026-10-06"
-          }
+          "homepage": "https://eipa.udt.gov.pl"
         }
       ]
     },
@@ -4218,49 +4246,77 @@
       "tier": "authoritative",
       "endpoints": {
         "pools": {
-          "url": "https://eipa.udt.gov.pl/reader/api/pool.json",
-          "cadenceSec": 86400
+          "url": "https://eipa.udt.gov.pl/reader/export-data/pool/${api_key}",
+          "cadenceSec": 21600
         },
         "stations": {
-          "url": "https://eipa.udt.gov.pl/reader/api/station.json",
-          "cadenceSec": 86400
+          "url": "https://eipa.udt.gov.pl/reader/export-data/station/${api_key}",
+          "cadenceSec": 21600
         },
         "points": {
-          "url": "https://eipa.udt.gov.pl/reader/api/point.json",
-          "cadenceSec": 86400
+          "url": "https://eipa.udt.gov.pl/reader/export-data/point/${api_key}",
+          "cadenceSec": 21600
         },
         "operators": {
-          "url": "https://eipa.udt.gov.pl/reader/api/operator.json",
-          "cadenceSec": 86400
+          "url": "https://eipa.udt.gov.pl/reader/export-data/operator/${api_key}",
+          "cadenceSec": 21600
         },
         "dictionary": {
-          "url": "https://eipa.udt.gov.pl/reader/api/dictionary.json",
-          "cadenceSec": 86400
+          "url": "https://eipa.udt.gov.pl/reader/export-data/dictionary/${api_key}",
+          "cadenceSec": 21600
         },
         "status": {
-          "url": "https://eipa.udt.gov.pl/reader/api/dynamic.json",
-          "cadenceSec": 600
+          "url": "https://eipa.udt.gov.pl/reader/export-data/dynamic/${api_key}",
+          "cadenceSec": 300
+        }
+      },
+      "credentials": {
+        "api_key": {
+          "title": "EIPA access key",
+          "description": "The key at the end of the download links that UDT emails after registration. It is part of each request's path.",
+          "setup": {
+            "url": "https://eipa.udt.gov.pl/reader/register",
+            "urlLabel": "Register for EIPA data access",
+            "steps": [
+              "Open the registration page, enter your email address and accept the two privacy notices.",
+              "Click the confirmation link in the first email.",
+              "Copy the key from the second email: it is the part after the last slash of each download link."
+            ],
+            "cost": "Free",
+            "notes": "A key may download the static files 10 times an hour and the status 240 times. UDT deletes an account that downloads nothing for 30 days. You can register again with the same address."
+          }
         }
       },
       "freshnessWindowSec": 3600,
       "license": "NOASSERTION",
-      "attribution": "EIPA – Urząd Dozoru Technicznego",
+      "attribution": "Urząd Dozoru Technicznego (EIPA). Dane przetworzone przez OpenConditions, UDT nie odpowiada za ich treść.",
+      "attributionPolicy": {
+        "placement": "visible",
+        "surfaces": [
+          "map",
+          "content",
+          "image"
+        ],
+        "basis": "unresolved",
+        "reviewedAt": "2026-12-30",
+        "evidenceUrls": [
+          "https://eipa.udt.gov.pl/faq",
+          "https://bip.udt.gov.pl/home/ponowne-wykorzystywanie-informacji-sektora-publicznego"
+        ],
+        "reason": "The source, date, processing and responsibility notes are required, their placement is not stated"
+      },
       "terms": {
         "url": "https://eipa.udt.gov.pl/faq",
-        "reviewedAt": "2026-10-06",
-        "note": "No licence stated. UDT's FAQ: downloaded data may be presented on your own site or processed otherwise, free for commercial and non-commercial use; hourly download limits; registration required.",
+        "reviewedAt": "2026-12-30",
+        "note": "Licence review 2026-12-30: no named licence. UDT's FAQ: downloaded data may be shown on your own site or processed in another way, free of charge for commercial and non-commercial use. UDT's rules for reusing its public sector information (https://bip.udt.gov.pl/home/ponowne-wykorzystywanie-informacji-sektora-publicznego) ask to name UDT in full as the source, to give the date the data was made or obtained, to say that it was processed, and to state that UDT is not responsible for the result. An excerpt used within another text must be a quotation with a footnote naming the source.",
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
-        "attributionRequired": null,
+        "attributionRequired": true,
         "retention": true
       },
       "privacyUrl": "https://eipa.udt.gov.pl/privacy",
       "homepage": "https://eipa.udt.gov.pl",
-      "disabled": {
-        "reason": "download URLs and limits are issued on registration; set them in the local catalogue layer",
-        "since": "2026-10-06"
-      },
       "id": "pl-eipa-charging",
       "domain": "charging",
       "region": "pl",
@@ -4271,14 +4327,14 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
-        "attributionRequired": null,
+        "attributionRequired": true,
         "changeNotice": null,
         "retention": true,
         "shareAlike": false
       },
       "evidence": {
         "url": "https://eipa.udt.gov.pl/faq",
-        "reviewedAt": "2026-10-06"
+        "reviewedAt": "2026-12-30"
       },
       "permissions": {
         "display": "unknown",
@@ -4293,7 +4349,7 @@
           "PL"
         ]
       },
-      "cadenceSec": 600,
+      "cadenceSec": 300,
       "country": "PL"
     },
     {

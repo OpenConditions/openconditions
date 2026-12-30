@@ -77,6 +77,7 @@ With [OpenMapX](openmapx.md), look up the host variable under **Admin → System
 | Open Charge Map | `ocm-charging` | `OCM_CHARGING_API_KEY` | CC-BY-4.0 | [Get Open Charge Map API key](https://openchargemap.org/site/loginprovider/beginlogin) |
 | Korea Environment Corporation EV chargers | `kr-keco-charging` | `KR_KECO_CHARGING_SERVICE_KEY` | LicenseRef-KOGL-Type-1 | [Apply for the KECO EV charger OpenAPI](https://www.data.go.kr/data/15076352/openapi.do) |
 | NOBIL charging stations (Enova) | `no-nobil-charging` | `NO_NOBIL_CHARGING_API_KEY` | CC-BY-4.0 | [Request a NOBIL API key](https://info.nobil.no/api) |
+| EIPA alternative-fuel infrastructure register (UDT) | `pl-eipa-charging` | `PL_EIPA_CHARGING_API_KEY` | NOASSERTION | [Register for EIPA data access](https://eipa.udt.gov.pl/reader/register) |
 | LTA DataMall EV charging points | `sg-lta-charging` | `SG_LTA_CHARGING_ACCOUNT_KEY` | LicenseRef-Singapore-ODL-1.0 | [Register for an LTA DataMall AccountKey](https://datamall.lta.gov.sg/content/datamall/en/request-for-api.html) |
 | NAP Slovenija charge points (Prometej IDACS) | `si-nap-charging` | `SI_NAP_CHARGING_USERNAME`, `SI_NAP_CHARGING_PASSWORD` | CC-BY-SA-4.0 | [Register with NAP Slovenija](https://www.nap.si/en/datasets_details?id=46963663-38dd-eb04-43a9-cca9bdc0e4ba) |
 | TDX EV charging stations | `tw-tdx-charging` | `TW_TDX_CLIENT_ID`, `TW_TDX_CLIENT_SECRET` | OGDL-Taiwan-1.0 | [Register for a TDX platform account](https://tdx.transportdata.tw/register) |

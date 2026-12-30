@@ -129,6 +129,16 @@ The list has no site IDs. Chargers with the same site name and postal code form 
 
 Expect about 200 MB for each new location file and 40 MB for each status, about 5.5 GB a day. The server does not compress them and can take over a minute to start sending the locations. The access point marks both files as free to access, with no licence or contract. Keep the credit in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/pt.jsonc) and review the [terms](licensing.md) before you republish the data.
 
+## Polish EIPA charging
+
+`pl-eipa-charging` reads the [EIPA register](https://eipa.udt.gov.pl/) of the Polish technical inspection office (UDT). Operators must report their public charging stations to it. [Register an email address](https://eipa.udt.gov.pl/reader/register) to get your own free key. UDT deletes an account that downloads nothing for 30 days. You can register again with the same address.
+
+Locations and prices refresh every six hours, status every five minutes. The status time is the one the operator reported. Older than 30 days, it gives no reading. That affects about a third of the charge points. A station that UDT has suspended, or that its operator has closed for a period, is marked as temporarily closed. It has no status, even if it still reports one. The mark can be up to six hours late.
+
+**A price per minute appears only as text.** The register does not say when such a fee starts. ORLEN's, for example, [starts after 60 minutes or 12 hours](https://orlencharge.pl/cennik/). Cost estimates leave it out, so a long stay can cost more. If a charge point has two energy prices, the register often does not say which plug or time each is for. The site then shows both as text, and that charge point has no price to calculate with. Other charge points at the site can still have one. The register does not say whether prices include VAT.
+
+UDT allows commercial and other reuse. Keep the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/pl.jsonc). UDT's [reuse rules](https://bip.udt.gov.pl/home/ponowne-wykorzystywanie-informacji-sektora-publicznego) ask for UDT's full name, a note that the data was processed, and a statement that UDT is not responsible for the result. The attribution contains all three. The rules also ask for the date the data was obtained: show each record's `freshness.fetchedAt`. If you use an excerpt in a text, quote it and name the source in a footnote.
+
 ## GeoNet earthquakes
 
 `nz-geonet-quakes` combines the [GeoNet API](https://api.geonet.org.nz/) with overlapping earthquake catalogue queries. The recent list alone stops at 100 events. OpenConditions also scans the last 72 hours and rechecks retained IDs. A preferred origin or magnitude correction can be newer than the event header. Conflicting revisions, an incomplete request or a limit failure preserve the last accepted records. The poll allows five minutes and up to 512 event IDs.
