@@ -48,8 +48,8 @@ const TYPE_2_AC_MAX_KW = 43.7;
 /**
  * The declared power is the charge point's. A domestic socket carries a
  * fraction of it at most, even where the form names no other plug. A Type 2
- * plug above its limit has the power of its whole post (44 kW for 2 x 22 kW),
- * which says nothing certain of the plug's own.
+ * plug cannot have a power above its limit: at least one of the 44 kW declared
+ * is that of a post with two 22 kW plugs.
  */
 function connectorsOf(point: Raw, unread: () => void): ConnectorInput[] {
   const maxPowerKw = parsePowerKw(point["PUISSANCE_MAX_kW"]);
@@ -138,7 +138,6 @@ export function parseDimenc(
   const unread = () => recordSkipped(feed.id, "unknown_value");
   const stations = rowsOf(payloads["main"], malformed);
   const table = rowsOf(payloads["points"], malformed);
-  if (stations.length > 0 && table.length === 0) throw new Error("no charge point in the register");
 
   const points = new Map<string, Map<string, Raw>>();
   for (const { properties } of table) {
@@ -155,6 +154,10 @@ export function parseDimenc(
 
   const stationIds = stations.flatMap((s) => text((s["properties"] as Raw)["ID_STATION"]) ?? []);
   rejoin(points, new Set(stationIds));
+  // An empty table, or ids of another form: published, it would take every site's plugs away.
+  if (stationIds.length > 0 && !stationIds.some((id) => points.has(id))) {
+    throw new Error("no charge point of a station in the register");
+  }
 
   const seen = new Set<string>();
   for (const feature of stations) {

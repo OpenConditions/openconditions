@@ -131,9 +131,9 @@ describe("New Caledonia's charging register", () => {
         (c) => (c.details as { maxPowerKw?: number }).maxPowerKw,
       );
     };
-    // Combo2, E, T2. Two 22 kW plugs of one post are declared as 44 kW each.
+    // Combo2, E, T2.
     expect(power(44)).toEqual([44, undefined, undefined]);
-    expect(power(43)).toEqual([43, undefined, 43]);
+    expect(power(43.7)).toEqual([43.7, undefined, 43.7]);
   });
 
   /** The register with the charge points of Parking Cook / Ferry under another station id. */
@@ -193,6 +193,11 @@ describe("New Caledonia's charging register", () => {
     expect(() => parseRegister({ main: error, points: error })).toThrow(/not a feature collection/);
     expect(() => parseRegister({ main, points: error })).toThrow(/not a feature collection/);
     expect(() => parseRegister({ main, points: empty })).toThrow(/no charge point/);
+    for (const id of [null, "PC1"]) {
+      const all = register();
+      for (const { properties } of all.points.features) properties["ID_PC"] = id;
+      expect(() => parse(all)).toThrow(/no charge point/);
+    }
   });
 
   test("the feed credits the DIMENC under a licence that allows republication", () => {
