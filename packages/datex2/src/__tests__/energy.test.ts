@@ -109,6 +109,14 @@ describe("parseDatexEnergyTable", () => {
     expect(drainSkipped("pt")).toEqual({});
   });
 
+  test("operating hours of the type OpenAllHours are 24/7", () => {
+    const sites = parseDatexEnergyTable(parseXmlDocument(fixture("pt-mobie-table.xml")));
+    const hours = new Map(sites.map((s) => [s.id, s.openingHours]));
+    expect(hours.get("SGM-GMR-00022")).toEqual({ twentyFourSeven: true, periods: [] });
+    // A start date alone says nothing of the hours.
+    expect(hours.get("EZC-AMD-00051")).toBeUndefined();
+  });
+
   test("an operating-hours 24/7 site and a weekly period decode", () => {
     const es = parseDatexEnergyTable(parseXmlDocument(fixture("es-dgt-energy.xml")));
     expect(es[0]!.openingHours).toEqual({ twentyFourSeven: true, periods: [] });
@@ -234,6 +242,7 @@ describe("parseDatexEnergyStatus", () => {
       stationId: "EGI-ST-257",
       connectorIndex: "1",
       at: "2025-11-21T13:00:10+02:00",
+      publishedAt: "2026-10-06T05:01:29+03:00",
       status: "removed",
     });
     expect(statuses[1]).toMatchObject({ refillPointId: "1", status: "outOfOrder" });

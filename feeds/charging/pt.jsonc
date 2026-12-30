@@ -13,11 +13,13 @@
       // once a day at about 03:00 UTC. The 38 MB status is renewed about every
       // five minutes. Both answer conditional requests.
       //
-      // The status carries one price per charge point that does not say what
-      // it is: at some points the whole ad hoc price, at others the operator's
-      // fee alone, to which electricity, grid fees and tax are added. It is
-      // therefore not read. The tariff file of data.mobie.pt tells the two
-      // apart, but Mobi.e reserves the rights to that site's contents.
+      // The status carries up to three fees per charge point (per kWh, per
+      // minute, per charge) that do not say what they cover: at some points
+      // the whole ad hoc price, at others the operator's fee alone, to which
+      // electricity, grid fees and tax are added. Conditions, such as a time
+      // fee that starts after twelve hours, are missing. The fees are
+      // therefore not read. The tariff file of data.mobie.pt has both, but
+      // Mobi.e reserves the rights to that site's contents.
       "endpoints": {
         "main": {
           "url": "https://ev-nap.mobie.pt/integration/nap/evChargingInfra",

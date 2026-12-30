@@ -123,9 +123,9 @@ The list has no site IDs. Chargers with the same site name and postal code form 
 
 ## Portuguese charging
 
-`pt-mobie-charging` covers the public charge points that operators report to Portugal's [national access point](https://nap-portugal.imt-ip.pt/nap/multimodalsupplydetail/148). The public company Mobi.e publishes the files. Locations refresh daily, status every ten minutes. The status file does not say when a charge point last changed. Some sites have only a code as their name, such as `LSB-00380`.
+`pt-mobie-charging` covers the public charge points that operators report to Portugal's [national access point](https://nap-portugal.imt-ip.pt/nap/multimodalsupplydetail/148). The public company Mobi.e publishes the files. Locations refresh daily, status every ten minutes. The status file does not say when a charge point last changed, so a status carries the time the file was made. If the publisher stops renewing the file for an hour, its statuses are no longer read. Some sites have only a code as their name, such as `LSB-00380`.
 
-**This feed has no prices.** The publisher gives one price per charge point but does not say what it covers. At some points it is the full price without a contract. At others it is only the operator's fee, and electricity, grid fees and tax come on top. Check the price on the charger or in the operator's app.
+**This feed has no prices.** The publisher lists fees per kWh, minute or charge but does not say what they cover. At some points they are the full price without a contract. At others they are only the operator's fee, and electricity, grid fees and tax come on top. The file also leaves out conditions, such as a time fee that starts only after 12 hours. Check the price on the charger or in the operator's app.
 
 Expect about 200 MB for each new location file and 40 MB for each status, about 5.5 GB a day. The server does not compress them and can take over a minute to start sending the locations. The access point marks both files as free to access, with no licence or contract. Keep the credit in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/pt.jsonc) and review the [terms](licensing.md) before you republish the data.
 

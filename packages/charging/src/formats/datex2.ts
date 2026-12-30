@@ -495,9 +495,14 @@ export function parseDatex2(
     const evses: EvseInput[] = [];
     const subjects: [keys: string[], subject: StatusSubject][] = [];
     let listed = 0;
+    const read = new Set<string>();
     for (const station of site.stations) {
       for (const refill of station.points) {
         listed++;
+        // A point its station lists twice over is one charge point.
+        const same = JSON.stringify([station.id, refill]);
+        if (read.has(same)) continue;
+        read.add(same);
         const status = statusOf(site.id, station.id, refill.id);
         const value =
           status === undefined ? undefined : own(DATEX2_REFILL_POINT_STATUSES, status.status);
@@ -593,6 +598,9 @@ export function parseDatex2(
       ...(parkingType === undefined ? {} : { parkingType }),
       ...(site.siteType === "siteType:roofedStation" ? { roofed: true } : {}),
       ...(energyMix === undefined ? {} : { energyMix }),
+      ...(evses.length > 0 && evses.every((e) => e.lifecycle === "planned")
+        ? { lifecycle: "planned" as const }
+        : {}),
       evses,
     };
     out.features.push(siteDraft(feed, input, ctx.fetchedAt));
@@ -616,7 +624,8 @@ const pointKey = (siteId: string | undefined, stationId: string | undefined, poi
 /**
  * The statuses of the status bodies by the key they name their refill point
  * by. A status value the refill point statuses do not know is counted as
- * `unknown_value`.
+ * `unknown_value`. Of two statuses for one point the newer counts; where
+ * neither is newer and they differ, its state is unknown.
  */
 function statusesOf(bodies: readonly Buffer[], feedId: string): Map<string, DatexEnergyStatus> {
   const statuses = new Map<string, DatexEnergyStatus>();
@@ -625,7 +634,15 @@ function statusesOf(bodies: readonly Buffer[], feedId: string): Map<string, Date
       if (!Object.hasOwn(DATEX2_REFILL_POINT_STATUSES, status.status)) {
         recordSkipped(feedId, "unknown_value");
       }
-      statuses.set(pointKey(status.siteId, status.stationId, status.refillPointId), status);
+      const key = pointKey(status.siteId, status.stationId, status.refillPointId);
+      const other = statuses.get(key);
+      if (other === undefined || other.status === status.status) statuses.set(key, status);
+      else {
+        const newer = (a: DatexEnergyStatus, b: DatexEnergyStatus) =>
+          Date.parse(instantIn("UTC", a.at) ?? "") > Date.parse(instantIn("UTC", b.at) ?? "");
+        if (newer(status, other)) statuses.set(key, status);
+        else if (!newer(other, status)) statuses.set(key, { ...status, status: "unknown" });
+      }
     }
   }
   return statuses;
@@ -637,7 +654,9 @@ function statusesOf(bodies: readonly Buffer[], feedId: string): Map<string, Date
  * bare point where that is unique in the table (the index holds the bare
  * key only then). A point that is removed or planned has no live state, nor
  * has a status last changed more than 30 days back; a status the index does
- * not place is rejected.
+ * not place is rejected. A status without a time of its own is as of its
+ * publication, and no reading once that is older than the feed's freshness
+ * window: the publisher has stopped renewing it.
  */
 function datexStatusReadings(
   feed: ChargingCatalogFeed,
@@ -661,9 +680,13 @@ function datexStatusReadings(
   for (const [subject, status] of chosen) {
     const value = own(DATEX2_REFILL_POINT_STATUSES, status.status);
     if (typeof value !== "string" || value === "planned" || value === "removed") continue;
-    const at = instantIn("UTC", status.at);
-    if (!statusIsLive(at, ctx.fetchedAt)) continue;
-    reader.read(subject, value as EvseStatus, at);
+    const changed = instantIn("UTC", status.at);
+    if (!statusIsLive(changed, ctx.fetchedAt)) continue;
+    const published = changed === undefined ? instantIn("UTC", status.publishedAt) : undefined;
+    const age = published === undefined ? 0 : Date.parse(ctx.fetchedAt) - Date.parse(published);
+    if (age > feed.freshnessWindowSec * 1000) continue;
+    // A publisher's clock ahead of ours does not date a reading after its fetch.
+    reader.read(subject, value as EvseStatus, changed ?? (age > 0 ? published : undefined));
   }
   return reader.output();
 }

@@ -93,6 +93,63 @@ describe("pt-mobie-charging", () => {
     expect(evses("HGP-FAR-HOTEL-OCCIDENTAL-FARO-C01")).toEqual(["charging"]);
   });
 
+  const statusXml = () => datexFixture("pt-mobie-status.xml").toString();
+  const tableXml = () => datexFixture("pt-mobie-table.xml").toString();
+  const parseText = (table: string, status: string, ctx = CTX) =>
+    format.parse(
+      catalogFeed(FEED),
+      { main: [Buffer.from(table)], status: [Buffer.from(status)] },
+      ctx,
+    );
+  const element = (xml: string, tag: string, id: string) => {
+    const start = xml.lastIndexOf(`<${tag}`, xml.indexOf(`id="${id}"`));
+    return xml.slice(start, xml.indexOf(`</${tag}>`, start) + tag.length + 3);
+  };
+
+  test("a site open all hours is open 24/7", () => {
+    expect(site(parse(), "FCT-FLG-00017")).toMatchObject({ openingHours: { osm: "24/7" } });
+  });
+
+  test("a point listed twice is one charge point, unknown while its statuses disagree", () => {
+    const point = element(tableXml(), "ns6:refillPoint", "GMR-00022-02");
+    const available = element(statusXml(), "ns3:refillPointStatus", "GMR-00022-02");
+    const broken = available.replace(">available<", ">outOfOrder<");
+    for (const pair of [available + broken, broken + available]) {
+      const out = parseText(
+        tableXml().replace(point, point + point),
+        statusXml().replace(available, pair),
+      );
+      const id = "SGM-GMR-00021";
+      const keys = components(site(out, id))
+        .filter((c) => c.kind === "evse")
+        .map((c) => c.key);
+      expect(keys).toHaveLength(6);
+      expect(readings(out, id)["PT*SGM*E*GMR*00022*02"]).toBe("unknown");
+    }
+  });
+
+  test("a site whose points are all planned is planned", () => {
+    const status = statusXml();
+    const of = element(
+      status,
+      "ns3:energyInfrastructureSiteStatus",
+      "HGP-FAR-HOTEL-OCCIDENTAL-FARO-C01",
+    );
+    const out = parseText(tableXml(), status.replace(of, of.replace(">available<", ">planned<")));
+    expect(site(out, "HGP-FAR-HOTEL-OCCIDENTAL-FARO-C01")).toMatchObject({ lifecycle: "planned" });
+    expect(site(out, "FCT-FLG-00017")).toMatchObject({ lifecycle: "operational" });
+  });
+
+  test("a status is as of its publication, and none once that is no longer renewed", () => {
+    const out = parse();
+    expect(out.observations[0]).toMatchObject({
+      phenomenonTime: { instant: "2026-12-30T14:55:03.976Z" },
+    });
+    const later = parseText(tableXml(), statusXml(), parseContext("2026-12-30T16:00:00Z"));
+    expect(later.features).toHaveLength(5);
+    expect(later.observations).toEqual([]);
+  });
+
   test("the status alone gives the readings of a full parse", () => {
     const out = parse();
     const only = format.parseStatus!(
