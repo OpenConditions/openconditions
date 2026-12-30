@@ -206,8 +206,12 @@ function* listEntries<T>(bytes: Buffer, open: number): Generator<OcpiListEntry<T
  * or an OCPDB `{items: [...]}` page. An envelope's failure status throws
  * before its first record; a body that is not JSON throws where it breaks,
  * which can be after some records, so a caller keeps none until the end.
+ * `lists` are the members that may hold the list, for an envelope of another kind.
  */
-export function* ocpiListEntries<T>(payload: Buffer): Generator<OcpiListEntry<T>, void> {
+export function* ocpiListEntries<T>(
+  payload: Buffer,
+  lists: readonly string[] = ["data", "items"],
+): Generator<OcpiListEntry<T>, void> {
   const open = skipSpace(payload, 0);
   if (payload[open] === OPEN_LIST) {
     expectEnd(payload, yield* listEntries<T>(payload, open));
@@ -218,7 +222,7 @@ export function* ocpiListEntries<T>(payload: Buffer): Generator<OcpiListEntry<T>
     throw new OcpiDecodeError("the body is neither a list nor an envelope");
   }
   const members = envelopeMembers(payload, open);
-  const list = ["data", "items"].find((name) => {
+  const list = lists.find((name) => {
     const span = members.get(name);
     return span !== undefined && payload[span[0]] === OPEN_LIST;
   });
@@ -234,7 +238,7 @@ export function* ocpiListEntries<T>(payload: Buffer): Generator<OcpiListEntry<T>
   }
   const span = list === undefined ? undefined : members.get(list);
   if (span === undefined) {
-    throw new OcpiDecodeError("the envelope carries no list in data or items");
+    throw new OcpiDecodeError(`the envelope carries no list in ${lists.join(" or ")}`);
   }
   yield* listEntries<T>(payload, span[0]);
 }

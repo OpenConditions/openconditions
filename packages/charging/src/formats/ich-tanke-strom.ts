@@ -11,16 +11,13 @@ import type { ChargingCatalogFeed } from "../feed-schema.js";
 import {
   liveStatesOf,
   locationsOf,
+  locationUid,
   mapOcpi,
   ocpiStatusReadings,
   type TariffSource,
   tariffsLeftOut,
   tariffsOf,
 } from "./ocpi.js";
-
-/** An EVSE's uid with its location: some parties give one uid at two locations. */
-const locationUid = (country = "", party = "", location = "", uid = "") =>
-  JSON.stringify([country, party, location, uid]);
 
 /** The EVSE a record of the status role names; undefined when it does not say where. */
 function statusKey(raw: RawRecord): string | undefined {

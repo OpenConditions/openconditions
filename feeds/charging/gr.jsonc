@@ -1,0 +1,40 @@
+{
+  "$schema": "../schema/charging.schema.json",
+  "feeds": [
+    {
+      "operator": "myfah",
+      "product": "charging",
+      "name": "Greek register of electromobility infrastructure (MYFAH)",
+      "tier": "authoritative",
+      "format": "myfah",
+      // What every operator must send the transport ministry, as two zipped
+      // files of 40 MB of JSON each: the locations, made anew once a day at
+      // about 02:40 UTC, and every charge point's state and prices, made anew
+      // every ten minutes. Both answer conditional requests. The ministry's
+      // terms and data.gov.gr name no polling limit.
+      "endpoints": {
+        "main": {
+          "url": "https://electrokinisi.yme.gov.gr/public/static_files/GR.IDRO.static.data.latest.json.zip",
+          "unzip": { "entries": "\\.json$", "maxEntries": 10 },
+          "cadenceSec": 21600,
+        },
+        "status": {
+          "url": "https://electrokinisi.yme.gov.gr/public/static_files/GR.IDRO.dynamic.data.latest.json.zip",
+          "unzip": { "entries": "\\.json$", "maxEntries": 10 },
+          "cadenceSec": 600,
+        },
+      },
+      "freshnessWindowSec": 3600,
+      "license": "CC-BY-4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "Υπουργείο Υποδομών και Μεταφορών, Μ.Υ.Φ.Α.Η., CC BY 4.0",
+      "homepage": "https://electrokinisi.yme.gov.gr/public/HelpMyfah/PublicData/",
+      "privacyUrl": "https://www.yme.gov.gr/oroi-xrisis",
+      "terms": {
+        "url": "https://data.gov.gr/dataset/dimosios-prosvasima-simeia-fortisis",
+        "reviewedAt": "2026-12-30",
+        "note": "Licence review 2026-12-30: CC BY 4.0, stated for each of the two files on data.gov.gr; the download page itself names no licence. \"Τα δεδομένα διατίθενται υπό την άδεια : Creative Commons Attribution 4.0 International\"",
+      },
+    },
+  ],
+}

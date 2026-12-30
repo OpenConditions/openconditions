@@ -46,6 +46,37 @@ export const SAMPLES: SkipSamples = {
     reason: "no_geometry",
     payloads: { main: json({ data: [{ id: "L1", evses: [] }], status_code: 1000 }) },
   },
+  // A location without coordinates.
+  "charging/myfah": {
+    reason: "no_geometry",
+    payloads: {
+      main: json({ Locations: [{ id: "L1", evses: [] }] }),
+      status: json({
+        Locations: [
+          {
+            id: "L1",
+            evses: [
+              {
+                uid: "E1",
+                status: "AVAILABLE",
+                connectors: [
+                  {
+                    id: "1",
+                    _openapiTariffs: [
+                      {
+                        currency: "EUR",
+                        elements: [{ price_components: [{ type: "ENERGY", price: "0.4" }] }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    },
+  },
   // A register row without coordinates.
   "charging/bnetza": {
     reason: "no_geometry",
