@@ -96,10 +96,13 @@ function operationalState(
   graph: OperationalFeedEvidence["graph"] | null,
   collectedAt: string,
 ): Pick<OperationalFeedEvidence, "status" | "action"> {
-  if (feed.selectionState === "discovered")
+  if (feed.selectionState === "discovered" || feed.acquisition === "review_required")
     return { status: "discovered", action: "approve_source" };
-  if (feed.hasCredentials === false)
-    return { status: "missing_configuration", action: "configure_credentials" };
+  // Another process polls a delegated feed: `hasCredentials` is not its view.
+  const configured = isRecord(feed.worker)
+    ? feed.worker.credentials !== "missing"
+    : feed.hasCredentials !== false;
+  if (!configured) return { status: "missing_configuration", action: "configure_credentials" };
   if (graph && graph.status !== "ready")
     return { status: `graph_${graph.status}`, action: "import_graph" };
   if (feed.lastOutcome === "failed" || (numberOrNull(feed.consecutiveFailures) ?? 0) > 0) {
@@ -156,7 +159,8 @@ function changedCount(feed: RawFeedStatus): number | null {
  * `/feeds/status` answer. Road feeds are judged with the segment graph;
  * `coverage`, given for the place domains, says where each feed's places
  * and readings are. A feed the catalogue keeps disabled is never polled and
- * is left out.
+ * is left out, and so is one the operator did not select, unless it was polled
+ * before and may have records stored.
  */
 export function operationalEvidenceOf(
   raw: RawOperationalStatus,
@@ -165,7 +169,12 @@ export function operationalEvidenceOf(
 ): OperationalEvidence {
   const collectedAt = stringOrNull(raw.collectedAt) ?? new Date().toISOString();
   const graph = graphOf(raw.graph);
-  const ofDomain = raw.feeds.filter((feed) => feed.domain === domain && feed.state !== "disabled");
+  const ofDomain = raw.feeds.filter(
+    (feed) =>
+      feed.domain === domain &&
+      feed.state !== "disabled" &&
+      (feed.acquisition !== "not_selected" || stringOrNull(feed.lastAttemptAt) !== null),
+  );
   const feeds = ofDomain.slice(0, MAX_OPERATIONAL_FEEDS).flatMap((feed) => {
     const sourceId = stringOrNull(feed.id);
     if (!sourceId) return [];

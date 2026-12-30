@@ -434,8 +434,8 @@ describe("service manifests on OpenMapX's config model", () => {
     expect(m.container.memory).toBe("6g");
     expect(properties(m)).toEqual(properties(ingest));
     expect(
-      defaults(m, ["OPENCONDITIONS_INGEST_FEEDS", "OPENCONDITIONS_INGEST_FEEDS_EXCLUDE"]),
-    ).toEqual({ OPENCONDITIONS_INGEST_FEEDS: "", OPENCONDITIONS_INGEST_FEEDS_EXCLUDE: "" });
+      defaults(m, ["OPENCONDITIONS_INGEST_FEEDS", "OPENCONDITIONS_INGEST_WORKER_FEEDS"]),
+    ).toEqual({ OPENCONDITIONS_INGEST_FEEDS: "", OPENCONDITIONS_INGEST_WORKER_FEEDS: "" });
   });
 
   test("ingest: every setting is a config field with the default it had as a passthrough", () => {
@@ -646,6 +646,7 @@ describe("OpenMapX's community manifest rules", () => {
       "OPENCONDITIONS_SECRETS_KEY",
       "OPENCONDITIONS_INSTANCE_ID",
       "OPENCONDITIONS_INGEST_FEEDS",
+      "OPENCONDITIONS_INGEST_WORKER_FEEDS",
     ],
     "contributions-api": [
       "OPENCONDITIONS_SECRETS_KEY",
@@ -749,6 +750,7 @@ describe("ingest and federation database connection budgets", () => {
       "services/ingest/src/db.ts": 4,
       "services/ingest/src/ops/bootstrap.ts": 1,
       "services/ingest/src/ops/feed-auth.ts": 1,
+      "services/ingest/src/ops/feed-review.ts": 1,
       "services/ingest/src/ops/raw.ts": 1,
       "services/ingest/src/ops/road-conditions-readiness.ts": 1,
     });

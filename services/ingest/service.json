@@ -293,15 +293,15 @@
       },
       "OPENCONDITIONS_INGEST_FEEDS": {
         "type": "string",
-        "title": "Feeds this process polls",
-        "description": "Comma-separated feed ids this process polls, \"*\" matching any run of characters (nl-ndw-*). Required on openconditions-ingest-heavy, where it names the slow feeds; set the same list as Feeds left to another process on openconditions-ingest. A name matching no feed fails boot. Empty: every feed.",
+        "title": "Approved feeds",
+        "description": "The feeds this instance may ask for data, on a schedule or on demand: comma-separated feed-id@review entries. Run node dist/feed-review.js with the feed ids in the ingest container to read their terms and requests and get this value; GET /feeds/status shows it to the operator. A feed id alone asks for a review and contacts nobody, and a review stops counting once the feed's terms or requests change. Set the same value on openconditions-ingest and openconditions-ingest-heavy. Empty: no feed.",
         "default": "",
         "x-openmapx-secret": false
       },
-      "OPENCONDITIONS_INGEST_FEEDS_EXCLUDE": {
+      "OPENCONDITIONS_INGEST_WORKER_FEEDS": {
         "type": "string",
-        "title": "Feeds left to another process",
-        "description": "Comma-separated feed ids (or \"*\" patterns) this process does not poll, as another ingest process does: on openconditions-ingest, the list Feeds this process polls names on openconditions-ingest-heavy. Empty: none.",
+        "title": "Feeds the second process polls",
+        "description": "Comma-separated ids of approved feeds that openconditions-ingest-heavy polls in place of openconditions-ingest. Set the same value on both; the heavy service refuses to start without it, or with approvals other than the ones openconditions-ingest stored. Stop both before changing it. Empty: openconditions-ingest polls every approved feed.",
         "default": "",
         "x-openmapx-secret": false
       },
@@ -399,7 +399,7 @@
       "OPENCONDITIONS_OSM_MAXSPEED_FALLBACK": {
         "type": "string",
         "title": "OSM maxspeed fallback",
-        "description": "\"false\" turns off the nightly fallback that fills a sensor without a speed baseline from OpenStreetMap maxspeed tags. Empty: on.",
+        "description": "\"true\" lets the nightly job ask Overpass for the OpenStreetMap maxspeed at approved sensors without a speed baseline, sending their locations. Any other value, and empty: off.",
         "default": "",
         "x-openmapx-secret": false
       },

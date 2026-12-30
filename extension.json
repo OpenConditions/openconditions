@@ -205,6 +205,24 @@
         {
           "component": "service:openconditions-ingest",
           "key": "OPENCONDITIONS_INGEST_FEEDS"
+        },
+        {
+          "component": "service:openconditions-ingest-heavy",
+          "key": "OPENCONDITIONS_INGEST_FEEDS"
+        }
+      ]
+    },
+    {
+      "key": "ingestWorkerFeeds",
+      "default": "",
+      "targets": [
+        {
+          "component": "service:openconditions-ingest",
+          "key": "OPENCONDITIONS_INGEST_WORKER_FEEDS"
+        },
+        {
+          "component": "service:openconditions-ingest-heavy",
+          "key": "OPENCONDITIONS_INGEST_WORKER_FEEDS"
         }
       ]
     }

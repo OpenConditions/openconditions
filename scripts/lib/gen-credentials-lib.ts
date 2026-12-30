@@ -160,10 +160,11 @@ export const REQUIRED_SERVICE_FIELDS: readonly string[] = [
   "OPENCONDITIONS_INSTANCE_ID",
 ];
 
-/** The heavy-feeds process's required fields: the ingest service's, and the feeds it polls. */
+/** The heavy-feeds process's required fields: the ingest service's, the selection and the feeds it polls of it. */
 export const FEEDS_PROCESS_REQUIRED_FIELDS: readonly string[] = [
   ...REQUIRED_SERVICE_FIELDS,
   "OPENCONDITIONS_INGEST_FEEDS",
+  "OPENCONDITIONS_INGEST_WORKER_FEEDS",
 ];
 
 /**
@@ -351,15 +352,15 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
       'Set to "true" to opt the instance into remote-pull (default off). The bundle is checked like the baked catalogue and every URL is egress-guarded; a snapshot is kept on the service\'s volume so the instance survives the remote being down.',
   },
   OPENCONDITIONS_INGEST_FEEDS: {
-    title: "Feeds this process polls",
+    title: "Approved feeds",
     description:
-      'Comma-separated feed ids this process polls, "*" matching any run of characters (nl-ndw-*). Required on openconditions-ingest-heavy, where it names the slow feeds; set the same list as Feeds left to another process on openconditions-ingest. A name matching no feed fails boot. Empty: every feed.',
+      "The feeds this instance may ask for data, on a schedule or on demand: comma-separated feed-id@review entries. Run node dist/feed-review.js with the feed ids in the ingest container to read their terms and requests and get this value; GET /feeds/status shows it to the operator. A feed id alone asks for a review and contacts nobody, and a review stops counting once the feed's terms or requests change. Set the same value on openconditions-ingest and openconditions-ingest-heavy. Empty: no feed.",
     default: "",
   },
-  OPENCONDITIONS_INGEST_FEEDS_EXCLUDE: {
-    title: "Feeds left to another process",
+  OPENCONDITIONS_INGEST_WORKER_FEEDS: {
+    title: "Feeds the second process polls",
     description:
-      'Comma-separated feed ids (or "*" patterns) this process does not poll, as another ingest process does: on openconditions-ingest, the list Feeds this process polls names on openconditions-ingest-heavy. Empty: none.',
+      "Comma-separated ids of approved feeds that openconditions-ingest-heavy polls in place of openconditions-ingest. Set the same value on both; the heavy service refuses to start without it, or with approvals other than the ones openconditions-ingest stored. Stop both before changing it. Empty: openconditions-ingest polls every approved feed.",
     default: "",
   },
   OPENCONDITIONS_INSTANCE_ID: {
@@ -438,7 +439,7 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
   OPENCONDITIONS_OSM_MAXSPEED_FALLBACK: {
     title: "OSM maxspeed fallback",
     description:
-      '"false" turns off the nightly fallback that fills a sensor without a speed baseline from OpenStreetMap maxspeed tags. Empty: on.',
+      '"true" lets the nightly job ask Overpass for the OpenStreetMap maxspeed at approved sensors without a speed baseline, sending their locations. Any other value, and empty: off.',
     default: "",
   },
   OPENCONDITIONS_RAW_ZSTD_LEVEL: {

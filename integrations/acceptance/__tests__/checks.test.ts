@@ -635,8 +635,26 @@ describe("runChecks", () => {
 
 describe("installSettings", () => {
   it("asks for the feeds its boxes need", () => {
-    expect(installSettings()).toEqual([
-      "ingestFeeds=fi-digitraffic-events,fi-digitraffic-cameras,fi-digitraffic-weather,fi-digitraffic-maintenance,fi-digitraffic-charging,fr-prixcarburants-fuel,ca-cbsa-waits,ch-bs-basel-parking,us-ca-caltrans-d04-signs,eu-meteoalarm-alerts,us-nws-alerts,usgs-quakes",
+    const [setting, ...rest] = installSettings("maps.example.org");
+    expect(rest).toEqual([]);
+    expect(setting).toMatch(/^ingestFeeds=/);
+    const entries = setting?.slice("ingestFeeds=".length).split(",") ?? [];
+    expect(entries.map((entry) => entry.split("@")[0])).toEqual([
+      "fi-digitraffic-events",
+      "fi-digitraffic-cameras",
+      "fi-digitraffic-weather",
+      "fi-digitraffic-maintenance",
+      "fi-digitraffic-charging",
+      "fr-prixcarburants-fuel",
+      "ca-cbsa-waits",
+      "ch-bs-basel-parking",
+      "us-ca-caltrans-d04-signs",
+      "eu-meteoalarm-alerts",
+      "us-nws-alerts",
+      "usgs-quakes",
     ]);
+    for (const entry of entries) expect(entry).toMatch(/@r1\.0\.[0-9a-f]{20}$/);
+    // An approval is one instance's own.
+    expect(installSettings("other.example.org")).not.toEqual([setting]);
   });
 });

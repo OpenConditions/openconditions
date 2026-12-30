@@ -5,7 +5,7 @@ import { httpInstance } from "./http.js";
 
 const PHASES: readonly Phase[] = ["install", "reinstall", "removed"];
 const USAGE = `Usage:
-  openmapx-acceptance.mjs --settings
+  openmapx-acceptance.mjs --settings --instance-id <the instanceId setting>
   openmapx-acceptance.mjs --api <base URL> --admin-cookie-file <file> --compose-file <file> --phase install|reinstall|removed
 `;
 
@@ -30,7 +30,9 @@ async function main(): Promise<void> {
     refuse((error as Error).message);
   }
   if (values.settings) {
-    for (const line of installSettings()) process.stdout.write(`${line}\n`);
+    const instanceId = values["instance-id"]?.trim();
+    if (!instanceId) refuse("--settings needs the --instance-id the extension is installed with.");
+    for (const line of installSettings(instanceId)) process.stdout.write(`${line}\n`);
     return;
   }
   const { api, phase } = values;
@@ -60,6 +62,7 @@ function parse() {
   return parseArgs({
     options: {
       settings: { type: "boolean" },
+      "instance-id": { type: "string" },
       api: { type: "string" },
       "admin-cookie-file": { type: "string" },
       "compose-file": { type: "string" },
