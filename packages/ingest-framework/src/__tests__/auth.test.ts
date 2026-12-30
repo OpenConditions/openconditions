@@ -179,10 +179,13 @@ describe("hasCredentials", () => {
 });
 
 describe("makeAuthorizedFetch", () => {
-  it("returns the base fetch unchanged for keyless feeds", () => {
-    const { fn } = recorder();
-    expect(makeAuthorizedFetch(authFeed(), fn)).toBe(fn);
-    expect(makeAuthorizedFetch(authFeed({ kind: "none" }), fn)).toBe(fn);
+  it("sends a keyless feed's request as it is", async () => {
+    const init = { headers: { Accept: "application/json" } };
+    for (const feed of [authFeed(), authFeed({ kind: "none" })]) {
+      const { fn } = recorder();
+      await makeAuthorizedFetch(feed, fn)("https://api.example.test/data", init);
+      expect(fn).toHaveBeenCalledExactlyOnceWith("https://api.example.test/data", init);
+    }
   });
 
   it("query-key appends the secret as a URL query parameter", async () => {

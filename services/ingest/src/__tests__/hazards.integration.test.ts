@@ -109,12 +109,12 @@ afterAll(async () => {
  * `requested` lists them. A feed reading an OAuth2 grant reads it from `grants`.
  */
 function harness(
-  id: string,
+  source: string | CatalogFeed,
   serve: (url: string, init?: RequestInit) => Response | Promise<Response>,
   grants?: OAuthGrants,
   raw?: RawArchive,
 ) {
-  const feed: CatalogFeed = { ...repoFeed(id) };
+  const feed: CatalogFeed = typeof source === "string" ? { ...repoFeed(source) } : source;
   const roles = createRoleState();
   const requested: string[] = [];
   const fetch = (async (url: string | URL | Request, init?: RequestInit) => {
@@ -341,12 +341,21 @@ describe("hazards alerts through the pipeline", () => {
     expect(await dwd.live()).toEqual(before);
   }, 60_000);
 
+  /** The disabled Datamart definition on a server that allows its directory walk. */
+  function mirroredEccc(): CatalogFeed {
+    const mirrored = JSON.stringify(repoFeed("ca-eccc-alerts")).replaceAll(
+      "dd.weather.gc.ca",
+      "dd.example.org",
+    );
+    return { ...(JSON.parse(mirrored) as CatalogFeed), disabled: undefined };
+  }
+
   /** The captured Datamart day of 2026-10-08; `today` replaces its day listing. The other days do not exist (404). */
   function ecccHarness(today: () => string) {
-    const root = "https://dd.weather.gc.ca/20261008/WXO-DD/alerts/cap/20261008/";
+    const root = "https://dd.example.org/20261008/WXO-DD/alerts/cap/20261008/";
     const listing = (name: string) =>
       new Response(fixture(`eccc-datamart/${name}`), { headers: { "content-type": "text/html" } });
-    return harness("ca-eccc-alerts", (url) => {
+    return harness(mirroredEccc(), (url) => {
       if (url === root) return new Response(today(), { headers: { "content-type": "text/html" } });
       if (url === `${root}CWTO/`) return listing("office.txt");
       if (url === `${root}CWTO/18/`) return listing("hour-18.txt");
@@ -361,7 +370,7 @@ describe("hazards alerts through the pipeline", () => {
     "oc:situation:ca-eccc-alerts:urn:oid:2.49.0.1.124.1129882422.2026#2",
   ];
 
-  it("ca-eccc-alerts: a Datamart walk whose every message expired publishes zero alerts", async () => {
+  it("a CAP feed walked through listings: a Datamart walk whose every message expired publishes zero alerts", async () => {
     const eccc = ecccHarness(() => fixtureText("eccc-datamart/day.txt"));
     const T = "2026-10-08T22:00:00.000Z";
     expect((await eccc.poll(T)).error).toBeUndefined();
@@ -370,9 +379,9 @@ describe("hazards alerts through the pipeline", () => {
     expect(await eccc.live()).toEqual(ECCC_CHAIN);
     // The days walked: the day before yesterday, yesterday and today.
     expect(eccc.requested.filter((u) => /\/cap\/\d{8}\/$/.test(u))).toEqual([
-      "https://dd.weather.gc.ca/20261006/WXO-DD/alerts/cap/20261006/",
-      "https://dd.weather.gc.ca/20261007/WXO-DD/alerts/cap/20261007/",
-      "https://dd.weather.gc.ca/20261008/WXO-DD/alerts/cap/20261008/",
+      "https://dd.example.org/20261006/WXO-DD/alerts/cap/20261006/",
+      "https://dd.example.org/20261007/WXO-DD/alerts/cap/20261007/",
+      "https://dd.example.org/20261008/WXO-DD/alerts/cap/20261008/",
     ]);
 
     // The chain's last hazard expires at 22:58:31.
@@ -383,7 +392,7 @@ describe("hazards alerts through the pipeline", () => {
     expect(await eccc.live()).toEqual([]);
   }, 60_000);
 
-  it("ca-eccc-alerts: a day listing answered by a page without links keeps the last publication", async () => {
+  it("a CAP feed walked through listings: a day listing answered by a page without links keeps the last publication", async () => {
     // Constructed: a maintenance page at HTTP 200 where the day's listing was.
     let today = fixtureText("eccc-datamart/day.txt");
     const eccc = ecccHarness(() => today);
@@ -699,11 +708,10 @@ describe("hazards fires, quakes and smoke through the pipeline", () => {
 });
 
 describe("hazards feeds in the catalogue", () => {
-  it("holds the eighteen enabled feeds", () => {
+  it("holds the seventeen enabled feeds", () => {
     expect(HAZARDS.map((f) => f.id).sort()).toEqual([
       "ar-smn-alerts",
       "au-nsw-rfs-alerts",
-      "ca-eccc-alerts",
       "de-dwd-alerts",
       "eu-effis-fires",
       "eu-meteoalarm-alerts",

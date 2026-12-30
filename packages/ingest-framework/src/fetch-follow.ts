@@ -4,6 +4,7 @@ import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
 import { fetchOne, followedInit, requestInit } from "./fetch-transport.js";
 import type { FetchResult } from "./fetch-types.js";
 import type { PayloadDigest } from "./payload.js";
+import { assertProviderMethod, listingInit } from "./provider-policy.js";
 
 /** The string at a dotted JSON path (numeric segments index arrays), or undefined. */
 function jsonPathString(buffer: Buffer, path: string): string | undefined {
@@ -61,7 +62,7 @@ export async function fetchEndpointFollow(
   if (pageUrls.length === 0) {
     return { status: "no-endpoint", reason: "missing-configuration", validatedAtNetwork: false };
   }
-  const pageInit = { ...requestInit(feed, role, env, cell, at), signal };
+  const pageInit = { ...listingInit(requestInit(feed, role, env, cell, at)), signal };
   const targetInit = { ...followedInit(feed, role, env, cell, at), signal };
   const buffers: Buffer[] = [];
   const targets: string[] = [];
@@ -69,6 +70,7 @@ export async function fetchEndpointFollow(
   for (const url of pageUrls) {
     const page = await fetchOne(url, authorizedFetch, pageInit, undefined, false, redact);
     const target = followTarget(follow, page.buffer, url);
+    assertProviderMethod(target);
     const followed = await fetchOne(target, baseFetch, targetInit, undefined, false, redact);
     buffers.push(followed.buffer);
     targets.push(target);

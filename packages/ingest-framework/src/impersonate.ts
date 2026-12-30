@@ -17,6 +17,7 @@ import {
   resolvePublicIps,
   withinDeadline,
 } from "./egress.js";
+import { assertProviderMethod } from "./provider-policy.js";
 
 /** What the guard needs of an impersonating client; `impit`'s `Impit` satisfies it. */
 export interface ImpersonationClient {
@@ -142,6 +143,7 @@ export function guardedImpersonatingFetch(options: ImpersonationOptions = {}): t
 
       for (let hop = 0; hop <= guard.maxRedirects; hop++) {
         assertPublicUrl(url, guard.allowedHosts);
+        assertProviderMethod(url, init);
         const parsed = new URL(url);
         if (parsed.protocol !== "https:") {
           throw new Error("Impersonated requests must use https");

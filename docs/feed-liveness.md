@@ -7,7 +7,7 @@ description: Probe a region file, interpret skipped feeds and warnings, and inve
 
 For an installed instance, start with [feed status](feeds.md#check-the-result). Use the repository checker to find out whether a publisher still answers and the parser can read its response.
 
-**This command contacts providers.** Check the terms and remaining quota first. Exclude [Canadian Datamart alerts](provider-coverage.md#canadian-alerts-and-weather) unless you have separate permission. For a parser change, try [a captured sample](feed-inspection.md) before requesting fresh data.
+**This command contacts providers.** Check the terms and remaining quota first. Disabled feeds, including [Canadian Datamart alerts](provider-coverage.md#canadian-alerts-and-weather), are skipped without a request. For a parser change, try [a captured sample](feed-inspection.md) before requesting fresh data.
 
 Run from the repository root with dependencies installed. Select a region file explicitly. Omitting all paths checks the whole catalogue.
 

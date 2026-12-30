@@ -278,7 +278,7 @@ describe("fetchEndpoint — catalog fan-out", () => {
     );
     const fetchFn = okFor(() => "{}");
     await fetchEndpoint(feed, "main", fetchFn, { resolvers: [resolver] });
-    expect(resolve).toHaveBeenCalledWith(feed, fetchFn);
+    expect(resolve).toHaveBeenCalledWith(feed, expect.any(Function));
   });
 
   it("prefers the catalog over the parent's own url", async () => {

@@ -10,6 +10,7 @@ import { createGunzip } from "node:zlib";
 import { Agent, fetch as undiciFetch } from "undici";
 import { envInt } from "./env-number.js";
 import { GUNZIP_CHUNK_BYTES } from "./held.js";
+import { assertProviderMethod } from "./provider-policy.js";
 import { redactUrl as redact } from "./redact.js";
 
 const PRIVATE_HOST_RANGES: RegExp[] = [
@@ -348,6 +349,7 @@ export function guardedFetch(
       signal.throwIfAborted();
       for (let hop = 0; hop <= opts.maxRedirects; hop++) {
         assertPublicUrl(currentUrl, opts.allowedHosts);
+        assertProviderMethod(currentUrl, currentInit);
         const destination = new URL(currentUrl);
         const rawHost = destination.hostname;
         // `URL.hostname` keeps the brackets on an IPv6 literal (e.g. "[::1]"),

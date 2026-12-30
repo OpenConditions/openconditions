@@ -62,7 +62,7 @@ test("the DWD and ECCC feeds are valid hazards feeds", () => {
   expect(dwdFeed().id).toBe("de-dwd-alerts");
   expect(ecccFeed().id).toBe("ca-eccc-alerts");
   // The walk's first endpoint is a URL, so the feed has a homepage.
-  expect(ecccFeed().homepage).toBe("https://dd.weather.gc.ca");
+  expect(ecccFeed().homepage).toBe("https://dd.example.org");
 });
 
 test("every catalogue feed passes the domain's lint", () => {

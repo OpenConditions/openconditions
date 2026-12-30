@@ -79,8 +79,8 @@ export const gdacsFeed = () => catalogFeed("gdacs-events");
 export function ecccFeed(): HazardsCatalogFeed {
   const feed = catalogFeed("ca-eccc-alerts");
   feed.endpoints["index"]!.urls = [
-    "https://dd.weather.gc.ca/{utcDate-1}/WXO-DD/alerts/cap/{utcDate-1}/",
-    "https://dd.weather.gc.ca/{utcDate}/WXO-DD/alerts/cap/{utcDate}/",
+    "https://dd.example.org/{utcDate-1}/WXO-DD/alerts/cap/{utcDate-1}/",
+    "https://dd.example.org/{utcDate}/WXO-DD/alerts/cap/{utcDate}/",
   ];
   return toCatalogFeed(
     { ...feed, homepage: undefined },

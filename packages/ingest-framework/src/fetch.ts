@@ -30,6 +30,7 @@ import {
   type ReceivedResponse,
 } from "./fetch-types.js";
 import { guardedImpersonatingFetch } from "./impersonate.js";
+import { assertProviderMethod, listingInit, listingRoles } from "./provider-policy.js";
 import { acquirePun, PUN_ROOT, punElapsedMs, punHostFetch } from "./pun.js";
 import { feedSecretValues, redactSecrets } from "./redact.js";
 import { unzipEntries } from "./zip.js";
@@ -180,12 +181,17 @@ async function fetchRole(
   const cell = opts.cell;
   const at = opts.at ?? Date.now();
   const endpoint = feedEndpoint(feed, role);
-  const buildInit = (): RequestInit => ({
-    ...requestInit(feed, role, env, cell, at),
-    signal: opts.signal,
-  });
+  const listing = listingRoles(feed).has(role);
+  const buildInit = (): RequestInit => {
+    const init = { ...requestInit(feed, role, env, cell, at), signal: opts.signal };
+    return listing ? listingInit(init) : init;
+  };
   const endpointUrls = () =>
     withChangesSince(resolveEndpointUrls(feed, role, env, cell, at), endpoint, opts.since);
+  // The whole role at once: a tolerant fan-out would ask for the rest of its URLs.
+  if (!endpoint.each && !endpoint.reference && !feed.catalog) {
+    for (const url of endpointUrls()) assertProviderMethod(url, listing);
+  }
 
   // Query masking misses credentials embedded in URL paths. Read current
   // secret values on each use so rotating file credentials are scrubbed too.

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { guardedFetch } from "@openconditions/ingest-framework";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -543,6 +543,44 @@ describe("feeds:check", () => {
     }
   });
 
+  it("asks nothing of the Canadian Datamart, whichever feed names it", async () => {
+    quiet();
+    const asked = vi.fn();
+    const root = join(import.meta.dirname, "../..");
+    const [alerts] = await checkFeeds({
+      feedsDir: join(root, "feeds"),
+      files: [join(root, "feeds/hazards/ca.jsonc")],
+      fetch: asked,
+      env: {},
+      keylessOnly: true,
+    });
+    expect(alerts).toMatchObject({
+      feedId: "ca-eccc-alerts",
+      level: "skipped",
+      skipReason: "disabled",
+      message: expect.stringContaining("usage-policy"),
+    });
+
+    const { dir, file } = catalogue([
+      feed("mirror", "https://dd.meteo.gc.ca/today/alerts/cap/"),
+      feed("good", "https://good.example.org/feed"),
+    ]);
+    const receipt = join(dir, "check.json");
+    expect(
+      await runFeedsCheck([file, "--keyless", "--result", receipt], {
+        feedsDir: dir,
+        fetch: asked,
+        env: {},
+      }),
+    ).toBe(1);
+    expect(JSON.parse(readFileSync(receipt, "utf8"))).toMatchObject({
+      complete: false,
+      failureStage: "catalogue",
+      results: [],
+    });
+    expect(asked).not.toHaveBeenCalled();
+  });
+
   it("walks a directory listing from where it was listed, and reports what the parse kept and left", async () => {
     quiet();
     const dir = testDirectory("feeds-check-");
@@ -714,10 +752,15 @@ it("checks enabled GeoNet using full bounded reconciliation rather than capped d
   });
   const xml = readFileSync(`${fixture}event.xml`);
   const calls: string[] = [];
+  // Its own catalogue: the clock is older than what other region files date.
+  const feedsDir = testDirectory("feeds-check-");
+  mkdirSync(join(feedsDir, "hazards"));
+  const file = join(feedsDir, "hazards", "nz.jsonc");
+  copyFileSync(`${process.cwd()}/feeds/hazards/nz.jsonc`, file);
   try {
     const results = await checkFeeds({
-      feedsDir: `${process.cwd()}/feeds`,
-      files: [`${process.cwd()}/feeds/hazards/nz.jsonc`],
+      feedsDir,
+      files: [file],
       fetch: (async (url) => {
         calls.push(String(url));
         return new Response(String(url).includes("service.geonet") ? xml : api);
