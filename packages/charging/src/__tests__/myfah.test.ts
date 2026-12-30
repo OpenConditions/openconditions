@@ -111,6 +111,22 @@ describe("myfah", () => {
     expect(states(out, AKRATA_DC)["157410"]).toEqual(["available", "2026-12-30T10:07:56Z"]);
   });
 
+  test.each([
+    ["within 30 days", "2026-12-01T13:22:00", 4],
+    ["past 30 days", "2026-11-30T13:21:00", 2],
+    ["once it reports again", "2026-12-30T13:20:00", 4],
+  ])("a second entry of a charge point that last reported %s", (_, last_updated, points) => {
+    const status = [
+      file("dynamic", (locations) => {
+        for (const evse of evsesAt(locations, "GR-WAV-S26182"))
+          if (evse.uid.startsWith("1574")) evse.last_updated = last_updated;
+      }),
+    ];
+    const out = parse({ status });
+    expect(evsesOf(siteOf(out, AKRATA_AC))).toHaveLength(points);
+    expect(evsesOf(siteOf(out, AKRATA_DC))).toHaveLength(2);
+  });
+
   test("an old state alone removes no charge point", () => {
     const status = [
       file("dynamic", (locations) => {
@@ -160,9 +176,9 @@ describe("myfah", () => {
       status: [
         file("dynamic", (locations) => {
           const [evse] = evsesAt(locations, "GR-NRG-S129964");
-          evse!.connectors[0]!._openapiTariffs![0]!.elements = [
-            { price_components: [{ type: "ENERGY", price: "0.4300", vat: "6" }] },
-          ];
+          const [element] = evse!.connectors[0]!._openapiTariffs![0]!.elements;
+          const components = element!["price_components"] as { type: string; price: string }[];
+          components.find((c) => c.type === "ENERGY")!.price = "0.4300";
         }),
       ],
     });
@@ -257,5 +273,20 @@ describe("myfah", () => {
       ),
     ).toThrow("lists no locations");
     expect(() => parse({ main: [Buffer.from('{"status":"error"}')] })).toThrow("Locations");
+  });
+
+  test("a status file without a state or a price is refused, not read as every one gone", () => {
+    const damaged = Buffer.from(JSON.stringify({ Locations: [{}] }));
+    expect(() => parse({ status: [damaged] })).toThrow("gives no states");
+    expect(() =>
+      format().parseStatus!(
+        catalogFeed(FEED),
+        { status: [damaged] },
+        parseContext(FETCHED),
+        new Map(),
+      ),
+    ).toThrow("gives no states");
+    // The locations file in its place has states, but no prices.
+    expect(() => parse({ status: [file("static")] })).toThrow("gives no prices");
   });
 });

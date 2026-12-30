@@ -157,7 +157,15 @@ function liveOf(feedId: string, bodies: readonly Buffer[]): Live {
     }
     if (connectors.size > 0) live.named.set(key, connectors);
   }
+  refuseWithout(live.states, "states");
+  // Published without a price, the file would withdraw every stored one.
+  refuseWithout(live.tariffs, "prices");
   return live;
+}
+
+/** Refuses a status file with none of what it always lists by the thousand. */
+function refuseWithout(read: ReadonlyMap<string, unknown>, what: string): void {
+  if (read.size === 0) throw new OcpiDecodeError(`the status file gives no ${what}`);
 }
 
 const keyOf = (loc: OcpiLocation, evse: OcpiEvse) =>
@@ -198,7 +206,8 @@ function tidied(location: OcpiLocation, named: Live["named"]): OcpiLocation {
  * Some gave a charge point a new location, or the location a new id, and the
  * old one still stands with its last state. Of the entries of one party's
  * eMI3 id only those go whose state is too old to be read and older than
- * another's: two that both report are two charge points under one id.
+ * another's. Where both reported lately, the file does not tell a move from
+ * two charge points under one id, and both stay.
  */
 function withoutLeftBehind(
   locations: readonly OcpiLocation[],
@@ -275,5 +284,6 @@ export function parseMyfahStatus(
 ): StatusOutput {
   const states = new Map<string, EvseState>();
   for (const { key, state } of liveEvses(feed.id, payloads["status"] ?? [])) states.set(key, state);
+  refuseWithout(states, "states");
   return ocpiStatusReadings(feed, states, index, ctx);
 }
