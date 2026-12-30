@@ -50,6 +50,8 @@ Choose `fanout: "tolerant"` only if the publisher's sources can fail independent
 
 Charging formats can lose a price file and still update sites and availability. A price can survive only while it belongs to its site. A successful empty price file withdraws the previous prices. A role with `maxPayloadAgeSec` can also lose prices on failure once it has no usable copy. EIPA's `status` supplies availability too, so a failed download can leave both readings unchanged.
 
+A charging `status` URL must return every current state, not a selection or recent changes. Each complete answer ends the availability of charge points that no longer have a state. If more than half would end at once, ingest waits for three complete answers in a row that span at least ten minutes. Use the `changes` role for updates where the format has one. KECO's `status` holds changes only and ends nothing.
+
 ### Pagination and downloads
 
 Choose the option that matches the publisher's response. Check the [endpoint schema](https://github.com/OpenConditions/openconditions/blob/main/packages/ingest-framework/src/catalog/schema.ts) for permitted combinations.

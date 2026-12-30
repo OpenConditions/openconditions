@@ -797,14 +797,18 @@ export async function publishFeatures(
  * Writes the readings of a poll that fetched live states alone and closes its
  * attempt, in one transaction under the source's lock. The poll holds no
  * feature and no offer, so none is touched or withdrawn; it is a successful
- * poll of the source all the same. The row count stays the source's live
+ * poll of the source all the same. When it lists every state its source
+ * publishes (`statesComplete`), a polled change-only series it does not state
+ * ends, as in {@link publishFeatures}. The row count stays the source's live
  * features.
  */
 export async function publishReadings(
   sql: Sql,
-  src: Pick<CatalogFeed, "id" | "freshnessWindowSec">,
+  src: Pick<CatalogFeed, "id" | "freshnessWindowSec" | "snapshot">,
   input: PublicationInput & {
     observations: readonly RecordDraft[];
+    /** Every state of the source is in the readings: a polled series they do not state has ended. */
+    statesComplete?: boolean;
     atomicCandidate?: boolean;
     observationRevisions?: import("@openconditions/ingest-framework").ObservationRevision[];
     /** SMHI requires all stored records and retained reading rights to agree before commit. */
@@ -823,6 +827,7 @@ export async function publishReadings(
       {
         ...writeContext(input),
         complete: false,
+        statesComplete: src.snapshot?.completeness !== "partial" && input.statesComplete === true,
         latestCache: cache,
         atomicCandidate: input.atomicCandidate === true,
         observationRevisions: input.observationRevisions,

@@ -74,7 +74,7 @@ function* statedTariffs(tariffs: Iterable<TariffSource>): Generator<TariffSource
   }
 }
 
-/** The index without the locations' own states, for polls that read the status role alone. */
+/** The index without the locations' own states, for polls that read the changes alone. */
 const withoutListedStates = (index: StatusIndex): StatusIndex =>
   new Map(
     [...index].map(([key, subjects]) => [
@@ -117,7 +117,6 @@ export function parseIchTankeStrom(
     },
     ctx,
   );
-  if (out.statusIndex !== undefined) out.statusIndex = withoutListedStates(out.statusIndex);
   // That no state is read here does not say that any has ended.
   if (!statusListed) {
     out.publication = { featuresComplete: true, offersComplete: true, statesComplete: false };
@@ -125,12 +124,18 @@ export function parseIchTankeStrom(
   return out;
 }
 
-/** The status-only reading of the `status` and `changes` roles. */
+/** The status-only reading of the `status` and `changes` roles: with the whole list, the full parse's. */
 export function parseIchTankeStromStatus(
   feed: ChargingCatalogFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,
 ): StatusOutput {
-  return ocpiStatusReadings(feed, liveStatesOf(feed.id, payloads, statusKey), index, ctx);
+  const statusListed = (payloads["status"] ?? []).length > 0;
+  return ocpiStatusReadings(
+    feed,
+    liveStatesOf(feed.id, payloads, statusKey),
+    statusListed ? index : withoutListedStates(index),
+    ctx,
+  );
 }

@@ -33,6 +33,8 @@ export interface SensorMatch {
 interface Candidate {
   matches: SensorMatch[];
   distance: number;
+  /** Length of the clipped road path in metres. Zero for a point. */
+  pathLengthM: number;
 }
 
 // A few metres between plausible carriageways are within normal positioning
@@ -78,7 +80,8 @@ type Failure =
   | "no_continuous_path"
   | "ambiguous";
 
-type MatchResult = { matches: SensorMatch[]; reason: null } | { matches: []; reason: Failure };
+type MatchResult =
+  { matches: SensorMatch[]; pathLengthM: number; reason: null } | { matches: []; reason: Failure };
 
 function rejected(reason: Failure): MatchResult {
   return { matches: [], reason };
@@ -89,7 +92,7 @@ function unique(candidates: Candidate[], empty: Failure): MatchResult {
   const [best, other] = candidates;
   if (!best) return rejected(empty);
   if (other && other.distance - best.distance <= MARGIN_M) return rejected("ambiguous");
-  return { matches: best.matches, reason: null };
+  return { matches: best.matches, pathLengthM: best.pathLengthM, reason: null };
 }
 
 // Projection.fraction is weighted in metres. PostGIS clips a 4326 geometry
@@ -128,6 +131,7 @@ function pointCandidates(
     if (!Number.isFinite(position)) continue;
     result.push({
       distance: offsetM,
+      pathLengthM: 0,
       matches: [
         {
           segment_id: segment.segmentId,
@@ -233,7 +237,8 @@ function lineCandidates(
           ) <= MAX_TURN_DEG
         ) {
           const matches = spans.map((s) => representative(s, line));
-          if (matches.every((m) => m !== undefined)) candidates.push({ distance, matches });
+          if (matches.every((m) => m !== undefined))
+            candidates.push({ distance, matches, pathLengthM: pathLength });
         }
       }
     }

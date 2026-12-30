@@ -49,8 +49,8 @@ import {
 import { travelTimeRoutingFromEnv } from "./pipeline/travel-time-match.js";
 import {
   readTravelTimeCoverage,
-  SERVED_TRAVEL_TIMES,
   type TravelTimeCoverage,
+  travelTimeRowsSql,
 } from "./pipeline/travel-time-speed.js";
 import { runner } from "./query-runner.js";
 
@@ -250,19 +250,6 @@ export function routingSpeedCsv(
   const measured = rows.filter((r) => !r.derived);
   const all = render([...measured, ...derived], Number.POSITIVE_INFINITY);
   return Buffer.byteLength(all.csv) > maxBytes ? render(measured, maxBytes) : all;
-}
-
-/** The routing rows derived from travel times, in the columns of the measured ones. */
-function travelTimeRowsSql(scope: Scope, includeSites: boolean): string {
-  return `SELECT true, rs.way_id, rs.dir, tt.current_kph, tt.free_flow_kph, tt.los,
-      tt.permission_licenses, tt.from_fraction, tt.to_fraction,
-      ${includeSites ? "ARRAY[tt.series_id]::text[], tt.updated_at, tt.contributing[1]," : ""}
-      CASE WHEN tt.from_fraction > 0 OR tt.to_fraction < 1 THEN
-        ST_AsGeoJSON(ST_LineSubstring(rs.geom,tt.from_fraction,tt.to_fraction))::jsonb->'coordinates'
-      END
-    FROM conditions.travel_time_speed tt
-    JOIN conditions.road_segment rs USING (segment_id) ${SERVED_TRAVEL_TIMES}
-      AND ${speedScopeClause(scope, "tt")}`;
 }
 
 const DEADLINE_FIELDS = ["fresh_until", "expires_at", "valid_to", "next_transition_at"] as const;

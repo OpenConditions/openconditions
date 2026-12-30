@@ -17,7 +17,8 @@
       // `date_from`, oldest first and at most 5,000: in the daytime about two
       // hours of them, with no sign that newer ones were left out. All of them
       // (16,200) take four requests, hourly, which starts the held changes
-      // over; it does not end the state of an EVSE whose status is gone.
+      // over and ends the state of an EVSE that neither they nor the
+      // locations give one any more.
       // Between them the changes role asks for those received since its last
       // answer, a few hundred; `changesSince` replaces its `date_from`. Which
       // EVSEs there are the location list says: one it calls REMOVED stays out

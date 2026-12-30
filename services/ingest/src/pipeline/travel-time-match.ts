@@ -13,13 +13,14 @@ export function travelTimeRoutingFromEnv(env: NodeJS.ProcessEnv = process.env): 
 }
 
 /** Where a binding of any other version is matched anew: raise it when a rule below or the matcher changes. */
-export const TRAVEL_TIME_RULES_VERSION = 1;
+export const TRAVEL_TIME_RULES_VERSION = 2;
 
 /**
  * A mean over a long route spreads a local queue over every exit on it, and
  * one over a few metres says more about the ends of the line than the road.
  */
-const LENGTH_M = { min: 100, max: 1000 };
+export const MAX_TRAVEL_TIME_METRES = 1000;
+const MIN_TRAVEL_TIME_METRES = 100;
 /** How far the drawn and the matched line may each differ from the length the publisher divides by. */
 const LENGTH_TOLERANCE = 0.1;
 /** The roads without signals or turns, whose delays a router would otherwise count twice. */
@@ -70,14 +71,14 @@ function matchRoute(
     drawn.matches.every(({ segment_id }, i) => segment_id === spans[i]?.segment_id);
   if (!same) return { spans: null, reason: "direction" };
   const byId = new Map(segments.map((s) => [s.segmentId, s]));
-  let matchedM = 0;
   for (const span of spans) {
     const segment = byId.get(span.segment_id);
     if (segment === undefined || !ROAD_CLASSES.has(segment.highway))
       return { spans: null, reason: "road_class" };
-    matchedM += segment.lengthM * (span.to_fraction - span.from_fraction);
   }
-  if (Math.abs(matchedM - lengthM) > lengthM * LENGTH_TOLERANCE)
+  // The fractions locate cuts on a line in degrees. On a bend they need
+  // not represent the same fraction of the distance driven.
+  if (Math.abs(either.pathLengthM - lengthM) > lengthM * LENGTH_TOLERANCE)
     return { spans: null, reason: "matched_length" };
   return { spans, reason: null };
 }
@@ -125,8 +126,8 @@ export async function bindTravelTimeRoutes(
         SELECT due.*, CASE
           WHEN length_m IS NULL THEN 'missing_length'
           WHEN geom IS NULL THEN 'missing_geometry'
-          WHEN length_m < ${LENGTH_M.min} THEN 'too_short'
-          WHEN length_m > ${LENGTH_M.max} THEN 'too_long'
+          WHEN length_m < ${MIN_TRAVEL_TIME_METRES} THEN 'too_short'
+          WHEN length_m > ${MAX_TRAVEL_TIME_METRES} THEN 'too_long'
           WHEN start_carriageway IS DISTINCT FROM 'main' OR end_carriageway IS DISTINCT FROM 'main'
             THEN 'carriageway'
           WHEN abs(ST_Length(geom::geography) - length_m) > length_m * ${LENGTH_TOLERANCE}::float8

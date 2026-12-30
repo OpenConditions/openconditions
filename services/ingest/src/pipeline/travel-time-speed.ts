@@ -1,7 +1,7 @@
-import { CONTRIBUTOR_RECEIPT_VERSION } from "@openconditions/core";
+import { CONTRIBUTOR_RECEIPT_VERSION, type Scope } from "@openconditions/core";
 import type postgres from "postgres";
 import { CLOCK_SKEW_SECONDS, READING_LIFETIME_MIN, speedScopeClause } from "./speed-coverage.js";
-import { TRAVEL_TIME_RULES_VERSION } from "./travel-time-match.js";
+import { MAX_TRAVEL_TIME_METRES, TRAVEL_TIME_RULES_VERSION } from "./travel-time-match.js";
 
 /**
  * What the publisher has to say about a time before a route is routed on it.
@@ -13,6 +13,8 @@ const MIN_COVERAGE_PCT = 50;
 const MIN_TIMELINESS_PCT = 90;
 /** The publisher caps its speeds at 120% of the limit; a mean above this is a wrong length or time. */
 const MAX_KPH = 160;
+/** At most 1% of the shortest route, checked on both the source and the graph. */
+const MAX_ENDPOINT_OVERLAP_M = 1;
 
 export interface TravelTimeCoverage {
   asOf: string;
@@ -61,7 +63,7 @@ function readingRejection(now: string): string {
  * A newer reading that does leaves the speed standing until the next refresh.
  * Each lookup is by key, for the few thousand rows a refresh derives at most.
  */
-export const SERVED_TRAVEL_TIMES = `
+const SERVED_TRAVEL_TIMES = `
     JOIN conditions.road_graph_state g
       ON g.singleton AND g.status='ready' AND g.generation=tt.graph_generation
     JOIN conditions.observation_latest l ON l.series_id=tt.series_id
@@ -73,6 +75,56 @@ export const SERVED_TRAVEL_TIMES = `
     WHERE tt.expires_at > now()
       AND tt.updated_at = COALESCE((SELECT max(updated_at) FROM conditions.segment_speed), tt.updated_at)
       AND ${readingRejection("now()")} IS NULL`;
+
+function travelTimeLos(speed: string, freeFlow: string): string {
+  return `CASE WHEN ${freeFlow} IS NULL OR ${freeFlow} <= 0 THEN 'unknown'
+          WHEN ${speed} / ${freeFlow} >= 0.85 THEN 'free_flow'
+          WHEN ${speed} / ${freeFlow} >= 0.5 THEN 'heavy'
+          WHEN ${speed} / ${freeFlow} >= 0.15 THEN 'queuing'
+          ELSE 'stationary' END`;
+}
+
+/**
+ * Join only spans which still qualify for this request. A withdrawal or a
+ * private reading must break the chain even between two speed refreshes.
+ * Keep the original rows in storage so each route is still checked separately.
+ *
+ * Fractions locate points along a line in degrees. Weight speeds by the actual
+ * metres between those points. Divide total distance by total time, keeping
+ * a uniform speed exact at congestion thresholds. Never round a gap away.
+ */
+export function travelTimeRowsSql(scope: Scope, includeSites: boolean): string {
+  const chain = `PARTITION BY segment_id, contributing, observed_at, updated_at, permission_licenses
+        ORDER BY from_fraction`;
+  return `(WITH eligible AS MATERIALIZED (
+      SELECT tt.*, rs.way_id, rs.dir, rs.length_m,
+        CASE WHEN tt.from_fraction > 0 OR tt.to_fraction < 1 THEN
+          ST_LineSubstring(rs.geom, tt.from_fraction, tt.to_fraction) END AS path
+      FROM conditions.travel_time_speed tt
+      JOIN conditions.road_segment rs USING (segment_id) ${SERVED_TRAVEL_TIMES}
+        AND ${speedScopeClause(scope, "tt")}
+    ), pieces AS (
+      SELECT *, ST_Length(path::geography) AS metres,
+        lag(to_fraction, 1, 0::float8) OVER (${chain}) AS prior_end
+      FROM eligible
+    ), speeds AS (
+      SELECT *,
+        count(*) OVER w > 1 AND max(to_fraction) OVER w = 1
+          AND bool_and(from_fraction = prior_end AND metres IS NOT NULL AND metres > 0) OVER w
+          AND length_m <= ${MAX_TRAVEL_TIME_METRES} AS complete,
+        CASE WHEN min(current_kph) OVER w = max(current_kph) OVER w THEN current_kph
+          ELSE sum(metres) OVER w / NULLIF(sum(metres / current_kph) OVER w, 0) END AS kph
+        ${includeSites ? ", array_agg(series_id::text) OVER w AS sites" : ""}
+      FROM pieces
+      WINDOW w AS (${chain} ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+    )
+    SELECT true, way_id, dir, CASE WHEN complete THEN kph ELSE current_kph END, free_flow_kph,
+      CASE WHEN complete THEN ${travelTimeLos("kph", "free_flow_kph")} ELSE los END,
+      permission_licenses, from_fraction, CASE WHEN complete THEN 1 ELSE to_fraction END,
+      ${includeSites ? "CASE WHEN complete THEN sites ELSE ARRAY[series_id::text] END, updated_at, contributing[1]," : ""}
+      CASE WHEN NOT complete THEN ST_AsGeoJSON(path)::jsonb->'coordinates' END
+    FROM speeds WHERE NOT complete OR from_fraction = 0)`;
+}
 
 /**
  * Removes what the last refresh derived. On its own, so that a derivation that
@@ -91,9 +143,12 @@ export async function dropTravelTimeSpeeds(sql: postgres.TransactionSql): Promis
  * A route supplies the mean speed over its whole length, on its matched spans
  * only. It gives way to any measured link on the same directed way, not just
  * where the two overlap: a router matches both to its own edges, and one edge
- * can end up with both. Two routes over the same stretch are both withheld,
- * as nothing says which is right. A counter is no reason to withhold a route:
- * it measures a point, and the routing feed carries none.
+ * can end up with both. A counter measures a point and never reaches the feed.
+ *
+ * Withhold both routes in a conflict. The one exception is a unique pair of
+ * adjoining endpoints from the same feed and minute. Slightly different
+ * coordinates can project just past each other. Keep the upstream endpoint
+ * and shorten the downstream span by the overlap. Never fill a gap.
  */
 export async function deriveTravelTimeSpeeds(
   sql: postgres.TransactionSql,
@@ -119,7 +174,7 @@ export async function deriveTravelTimeSpeeds(
         AND l.property='traffic.travel_time' AND l.subject_kind='feature' AND l.component_key IS NULL
       WHERE f.kind='travel_time_route' AND f.tombstoned_at IS NULL
     ), spans AS MATERIALIZED (
-      SELECT j.feature_id, s.*
+      SELECT j.feature_id, j.source_id, j.observed_at, j.contributor_receipt_id, s.*
       FROM judged j CROSS JOIN LATERAL jsonb_to_recordset(j.spans)
         AS s(segment_id text, from_fraction float8, to_fraction float8)
       WHERE j.reason IS NULL
@@ -129,10 +184,30 @@ export async function deriveTravelTimeSpeeds(
       WHERE NOT v.is_estimated AND v.from_fraction < v.to_fraction
     ), free AS MATERIALIZED (
       SELECT * FROM spans s WHERE NOT EXISTS (SELECT FROM measured m WHERE m.feature_id=s.feature_id)
+    ), intersections AS MATERIALIZED (
+      -- Count peers separately at each end. A route may meet a neighbour
+      -- at each end, but two candidates at the same end are ambiguous.
+      SELECT a.feature_id AS upstream, b.feature_id AS downstream, a.segment_id,
+        a.to_fraction AS boundary,
+        count(*) OVER (PARTITION BY a.segment_id, a.feature_id) = 1
+        AND count(*) OVER (PARTITION BY b.segment_id, b.feature_id) = 1
+        AND a.from_fraction < b.from_fraction AND a.to_fraction < b.to_fraction
+        AND a.source_id = b.source_id AND a.observed_at = b.observed_at
+        AND a.contributor_receipt_id = b.contributor_receipt_id
+        AND ST_DWithin(ST_EndPoint(f.geom)::geography, ST_StartPoint(g.geom)::geography,
+              ${MAX_ENDPOINT_OVERLAP_M})
+        AND ST_Length(ST_LineSubstring(rs.geom, b.from_fraction, a.to_fraction)::geography)
+              <= ${MAX_ENDPOINT_OVERLAP_M} AS trim
+      FROM free a JOIN free b USING (segment_id)
+      JOIN conditions.road_segment rs USING (segment_id)
+      JOIN conditions.feature f ON f.id=a.feature_id
+      JOIN conditions.feature g ON g.id=b.feature_id
+      WHERE (a.from_fraction, a.feature_id) < (b.from_fraction, b.feature_id)
+        AND b.from_fraction < a.to_fraction
     ), overlapping AS (
-      SELECT DISTINCT a.feature_id FROM free a JOIN free b USING (segment_id)
-      WHERE a.feature_id <> b.feature_id
-        AND a.from_fraction < b.to_fraction AND b.from_fraction < a.to_fraction
+      SELECT upstream AS feature_id FROM intersections WHERE trim IS NOT TRUE
+      UNION
+      SELECT downstream AS feature_id FROM intersections WHERE trim IS NOT TRUE
     ), decided AS MATERIALIZED (
       SELECT j.*, CASE
           WHEN j.reason IS NOT NULL THEN j.reason
@@ -148,17 +223,15 @@ export async function deriveTravelTimeSpeeds(
       INSERT INTO conditions.travel_time_speed
         (segment_id, from_fraction, to_fraction, series_id, definition_hash, graph_generation, current_kph,
          free_flow_kph, los, contributing, permission_licenses, observed_at, expires_at, updated_at)
-      SELECT s.segment_id, s.from_fraction, s.to_fraction, d.series_id, d.definition_hash, d.graph_generation, d.kph,
+      SELECT s.segment_id, COALESCE(i.boundary, s.from_fraction), s.to_fraction,
+        d.series_id, d.definition_hash, d.graph_generation, d.kph,
         rs.free_flow_kph,
-        CASE WHEN rs.free_flow_kph IS NULL OR rs.free_flow_kph <= 0 THEN 'unknown'
-          WHEN d.kph / rs.free_flow_kph >= 0.85 THEN 'free_flow'
-          WHEN d.kph / rs.free_flow_kph >= 0.5 THEN 'heavy'
-          WHEN d.kph / rs.free_flow_kph >= 0.15 THEN 'queuing'
-          ELSE 'stationary' END,
-        d.contributing, d.permission_licenses, LEAST(d.observed_at, ${at}::timestamptz),
+        ${sql.unsafe(travelTimeLos("d.kph", "rs.free_flow_kph"))},
+        d.contributing, d.permission_licenses, d.observed_at,
         LEAST(d.expires_at, d.observed_at + make_interval(mins => ${READING_LIFETIME_MIN})), ${at}
       FROM decided d JOIN spans s USING (feature_id)
       JOIN conditions.road_segment rs USING (segment_id)
+      LEFT JOIN intersections i ON i.trim AND i.segment_id=s.segment_id AND i.downstream=s.feature_id
       WHERE d.outcome IS NULL
     ), counted AS (
       INSERT INTO conditions.travel_time_coverage (source, as_of, counts)
