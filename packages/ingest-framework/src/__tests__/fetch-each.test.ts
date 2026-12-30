@@ -451,7 +451,7 @@ describe("fetchEndpoint each over lists and patterns", () => {
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "eccc-datamart");
 const listing = (file: string) => readFileSync(join(FIXTURES, file), "utf8");
-const DAY = "https://dd.weather.gc.ca/20261008/WXO-DD/alerts/cap/20261008/";
+const DAY = "https://dd.example.org/20261008/WXO-DD/alerts/cap/20261008/";
 const OFFICE = `${DAY}CWTO/`;
 const ECCC_LINKS = [
   'href="([A-Z]{4}/)"',
@@ -472,8 +472,8 @@ function walkFeed(links = ECCC_LINKS): CatalogFeed {
     endpoints: {
       index: {
         urls: [
-          "https://dd.weather.gc.ca/{utcDate-1}/WXO-DD/alerts/cap/{utcDate-1}/",
-          "https://dd.weather.gc.ca/{utcDate}/WXO-DD/alerts/cap/{utcDate}/",
+          "https://dd.example.org/{utcDate-1}/WXO-DD/alerts/cap/{utcDate-1}/",
+          "https://dd.example.org/{utcDate}/WXO-DD/alerts/cap/{utcDate}/",
         ],
         fanout: "tolerant",
         cadenceSec: 120,

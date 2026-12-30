@@ -507,7 +507,7 @@ describe("the cap format over its endpoints", () => {
     expect(polygons.coordinates.some((p) => p.length > 1)).toBe(true);
   });
 
-  const DAY = "https://dd.weather.gc.ca/20261008/WXO-DD/alerts/cap/20261008/";
+  const DAY = "https://dd.example.org/20261008/WXO-DD/alerts/cap/20261008/";
   const OFFICE = `${DAY}CWTO/`;
   const listing = (name: string) =>
     readFileSync(join(import.meta.dirname, "fixtures", "eccc-datamart", name), "utf8");

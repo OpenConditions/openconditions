@@ -53,6 +53,10 @@
       "attribution": "Data Source: Environment and Climate Change Canada",
       "homepage": "https://weather.gc.ca/",
       "privacyUrl": "https://www.canada.ca/en/transparency/privacy.html",
+      "disabled": {
+        "reason": "The MSC usage policy (https://eccc-msc.github.io/open-data/en/usage-policy/) forbids searching Datamart directory listings for new files and requires AMQPS notifications, which this definition does not use. A replacement needs its cancellations, timing, recovery and completeness checked first.",
+        "since": "2026-12-30",
+      },
     },
   ],
 }

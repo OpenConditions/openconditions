@@ -101,10 +101,8 @@ test("camerasDomain registers its formats, each producing cameras, views and ima
   }
 });
 
-test("every format is a source format the model knows, and the camera types are the model's", () => {
+test("the camera types are the model's", () => {
   const registry = buildRegistry([kernelModule, roadsModule, chargingModule]);
-  const formats = registry.vocabulary("source_format")?.values ?? [];
-  for (const id of Object.keys(camerasDomain.formats)) expect(formats).toContain(id);
   expect([...CAMERA_TYPES].sort()).toEqual(
     Object.keys(registry.kind("feature", "camera")?.types ?? {}).sort(),
   );

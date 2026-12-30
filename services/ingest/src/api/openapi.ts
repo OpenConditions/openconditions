@@ -292,7 +292,15 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
     path: "/feeds/status",
     operationId: "getFeedStatus",
     summary:
-      "The feeds of the catalogue with their operational status: `{ schemaVersion, instanceId, collectedAt, graph, feeds }`. `graph` is the road graph's `{ generation, status, regions }` (`status` one of `ready`, `partial`, `missing`, `unknown`). Each feed has its id, name, domain, credential flags (`hasCredentials`, `missingEnv`), `selectionState`, cadence, freshness window and rights, its durable poll status, and `binding` metrics where its events bind to the road graph; discovered catalogue children and disabled feeds (`state: disabled`, `disabledReason`) are listed too. For operators, `speedCoverage` reports distinct flow stations at the last speed refresh, including reasons for unusable speeds (`notFresh`) and match failures (`unmatched`), selected speeds and public and operator routing eligibility. Where the operator opted in to routing on travel times, `travelTimeCoverage` reports what became of each route of a travel-time feed: supplying a routing speed (`routing`, `publicRouting`) or `withheld` by reason.",
+      "The feeds of the catalogue with their operational status: `{ schemaVersion, instanceId, collectedAt, graph, selection?, feeds }`. `graph` is the road graph's `{ generation, status, regions }` (`status` one of `ready`, `partial`, `missing`, `unknown`). Each feed has its id, name, domain, credential flags (`hasCredentials`, `missingEnv`), `selectionState`, cadence, freshness window and rights, its durable poll status, and `binding` metrics where its events bind to the road graph; discovered catalogue children and disabled feeds (`state: disabled`, `disabledReason`) are listed too. `acquisition` says whether this instance may contact the feed's publisher: `approved`, `review_required` (selected, and its review is missing or outdated), `not_selected`, `disabled` or `unavailable`. `worker` marks a feed another ingest process polls, with the credential status that process recorded; `hasCredentials` and `missingEnv` are the primary's. For operators, `review` on a selected feed, and on each feed the `review` parameter names, holds what an approval covers, the `required` entry that gives it and the `changes` since the last one, and the top-level `selection` the selected feeds with the value to configure. Also for operators, `speedCoverage` reports distinct flow stations at the last speed refresh, including reasons for unusable speeds (`notFresh`) and match failures (`unmatched`), selected speeds and public and operator routing eligibility. Where the operator opted in to routing on travel times, `travelTimeCoverage` reports what became of each route of a travel-time feed: supplying a routing speed (`routing`, `publicRouting`) or `withheld` by reason.",
+    query: z.object({
+      review: z
+        .string()
+        .describe(
+          "Comma-separated ids of feeds not selected whose review an operator wants to read",
+        )
+        .optional(),
+    }),
     produces: ["application/json"],
   },
   {

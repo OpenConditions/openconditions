@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { seriesKeyOf } from "@openconditions/core";
 import { readLatestObservation, readRecord } from "@openconditions/core/server";
-import { buildRegistry, extendVocabulary } from "@openconditions/model";
+import { buildRegistry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import { createTestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
@@ -26,19 +26,7 @@ const FACILITIES_GOLDEN = path.join(
   "model-registry/src/__tests__/golden/facilities.json",
 );
 
-// The facilities fit check registers the formats OpenConditions does not parse.
-const registry = buildRegistry([
-  ...productionModules,
-  {
-    name: "facilities-fit",
-    entries: [
-      extendVocabulary({
-        vocabulary: "source_format",
-        values: ["autobahn-parking", "mimit"],
-      }),
-    ],
-  },
-]);
+const registry = buildRegistry(productionModules);
 const NOW = "2026-09-22T12:00:00.000Z";
 const ctx: WriteContext = { registry, instanceId: "test.local", now: NOW, complete: true };
 

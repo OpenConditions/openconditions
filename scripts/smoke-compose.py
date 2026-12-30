@@ -17,6 +17,8 @@ from pathlib import Path
 COMPOSE = Path(__file__).resolve().parent.parent / "deploy/compose"
 INSTANCE_ID = "smoke.example.org"
 MARKER = "smoke-marker"
+# Reviewed on a network without egress: its polls fail and reach nobody.
+REVIEWED_FEED = "fi-digitraffic-events"
 ADMIN = "OPENCONDITIONS_ADMIN_DATABASE_URL"
 
 
@@ -58,9 +60,9 @@ class Deployment:
         self.settings = {
             "OPENCONDITIONS_INSTANCE_ID": INSTANCE_ID,
             "OPENCONDITIONS_SECRETS_KEY": secrets.token_hex(32),
-            # Select the catalogue but leave all feeds to the disabled worker.
-            "OPENCONDITIONS_INGEST_FEEDS": "*",
-            "OPENCONDITIONS_HEAVY_FEEDS": "*",
+            # No feed is approved, so no publisher is asked.
+            "OPENCONDITIONS_INGEST_FEEDS": "",
+            "OPENCONDITIONS_INGEST_WORKER_FEEDS": "",
             "OPENCONDITIONS_INGEST_DATABASE_URL": (
                 f"postgres://openconditions_ingest:{secrets.token_hex(16)}@{host}:5432/openconditions"
             ),
@@ -121,11 +123,11 @@ services:
             sys.exit("unexpected services, network or published ports in smoke configuration")
         env = services["ingest"]["environment"]
         if (
-            env["OPENCONDITIONS_INGEST_FEEDS"] != "*"
-            or env["OPENCONDITIONS_INGEST_FEEDS_EXCLUDE"] != "*"
+            env["OPENCONDITIONS_INGEST_FEEDS"] != ""
+            or env["OPENCONDITIONS_INGEST_WORKER_FEEDS"] != ""
             or env["OPENCONDITIONS_FEEDS_REMOTE_ENABLED"] != "false"
         ):
-            sys.exit("the smoke fixture must disable polling and remote feeds")
+            sys.exit("the smoke fixture must select no feed and disable remote feeds")
         return services
 
     def up(self, *options):
@@ -210,6 +212,27 @@ def check_persistence(deployment, database, replace_external=None):
         sys.exit(f"the restart lost data: {kept}")
 
 
+def approves_a_feed(deployment, database):
+    """Review and approve one feed as an operator does after the first start."""
+
+    def approved():
+        statement = "SELECT count(*) FROM conditions.source_approval WHERE review IS NOT NULL"
+        command = ("psql", "-U", "postgres", "-d", "openconditions", "-Atqc", statement)
+        return docker("exec", database(), *command).stdout.strip()
+
+    if approved() != "0":
+        sys.exit("the first start approved a feed nobody reviewed")
+    review = deployment.compose(
+        *("exec", "-T", "ingest", "node", "dist/feed-review.js", "--json", REVIEWED_FEED)
+    )
+    deployment.settings["OPENCONDITIONS_INGEST_FEEDS"] = json.loads(review.stdout)["value"]
+    # Twice: an unchanged restart keeps the approval.
+    for _ in range(2):
+        deployment.up("--force-recreate", "--no-deps", "ingest")
+        if approved() != "1":
+            sys.exit("the reviewed feed was not approved")
+
+
 def bundled(directory, image):
     deployment = Deployment(directory, image, "postgis", secrets.token_hex(16))
     services = deployment.config()
@@ -222,13 +245,15 @@ def bundled(directory, image):
     try:
         for variable, expected in {
             "OPENCONDITIONS_INSTANCE_ID": "choose the permanent id of this instance",
-            "OPENCONDITIONS_INGEST_FEEDS": "name the feeds to poll",
             "OPENCONDITIONS_SECRETS_KEY": "OPENCONDITIONS_SECRETS_KEY",
         }.items():
             deployment.refuses(variable, expected)
         deployment.refuses_bad_login()
         deployment.recovers_from_a_blank_key()
         check_persistence(deployment, lambda: deployment.container("postgis"))
+        # The published pins can predate the review command.
+        if image:
+            approves_a_feed(deployment, lambda: deployment.container("postgis"))
     finally:
         deployment.down()
 

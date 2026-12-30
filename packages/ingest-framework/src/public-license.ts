@@ -35,7 +35,6 @@ export interface EgressRecord {
   extras?: Readonly<Record<string, unknown>>;
   contentHash?: string;
   provenance: {
-    sourceFormat?: string;
     attribution: { license: string };
     upstream?: readonly { license?: string; source?: { attribution: { license: string } } }[];
     mergedSources?: readonly { attribution: { license: string } }[];
@@ -81,8 +80,9 @@ export function withoutReporter<T extends EgressRecord>(record: T): T {
 export function publicRecords<T extends EgressRecord>(records: readonly T[]): T[] {
   return records.filter(isPublicRecord).map((record) => {
     let stripped = withoutReporter(record);
-    // PUN status and extraction metadata are internal diagnostics, never live availability.
-    if (stripped.provenance.sourceFormat === "pun" && stripped.extras?.["pun"] !== undefined) {
+    // PUN status and extraction metadata are internal diagnostics, never live
+    // availability, whatever format a peer says it read them from.
+    if (stripped.extras?.["pun"] !== undefined) {
       const { pun: _pun, ...extras } = stripped.extras;
       const { extras: _originalExtras, ...rest } = stripped;
       stripped = (Object.keys(extras).length === 0 ? rest : { ...rest, extras }) as T;

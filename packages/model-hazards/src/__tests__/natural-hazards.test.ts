@@ -1,6 +1,6 @@
 import { buildRegistry, kernelModule, observationId } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
-import { HAZARDS_SOURCE_FORMATS, hazardsModule } from "../module.js";
+import { hazardsModule } from "../module.js";
 
 const registry = buildRegistry([kernelModule, hazardsModule]);
 
@@ -229,26 +229,5 @@ describe("natural hazards", () => {
       },
     );
     expect(valid(volcano)).toBe(true);
-  });
-
-  it("contributes the hazards source formats", () => {
-    const formats = registry.vocabulary("source_format")!;
-    for (const id of HAZARDS_SOURCE_FORMATS) expect(formats.contributedBy[id]).toBe("hazards");
-    expect([...HAZARDS_SOURCE_FORMATS]).toEqual([
-      "jma-xml",
-      "nsw-rfs",
-      "cap",
-      "nws",
-      "meteoalarm",
-      "firms",
-      "slstr-frp",
-      "wfigs",
-      "effis",
-      "hms",
-      "usgs",
-      "geonet",
-      "eonet",
-      "gdacs",
-    ]);
   });
 });

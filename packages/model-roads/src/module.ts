@@ -70,73 +70,6 @@ import {
   ROADS_WINTER_PROPERTIES,
 } from "./winter.js";
 
-/**
- * Every wire format a roads source is read from: the event and flow parsers
- * and the reference tables they load (site tables, predefined locations,
- * station lists). The roads package checks its parsers and feed catalogue
- * against this list.
- */
-export const ROADS_SOURCE_FORMATS = [
-  "autobahn",
-  "bcn-trams",
-  "bcn-trams-csv",
-  "bonn",
-  "cars",
-  "cars-signs",
-  "caltrans-cms",
-  "caltrans-lcs",
-  "cifs",
-  "datex2-elaborated",
-  "datex2-locations",
-  "datex2-travel-times",
-  "datex2-travel-time-routes",
-  "datex2-measured",
-  "datex2-sites",
-  "digitraffic",
-  "digitraffic-traffic-measurement",
-  "fdt",
-  "fintraffic-stations",
-  "fintraffic-tms",
-  "flatjson",
-  "france-comptage-csv",
-  "gddkia",
-  "geojson-flow",
-  "hk-detector-csv",
-  "hk-td",
-  "ibi511",
-  "ibi511-conditions",
-  "informo",
-  "lta",
-  "lta-speedbands",
-  "miv",
-  "miv-config",
-  "nyc-dot",
-  "ohgo",
-  "ohgo-events",
-  "open511",
-  "sevas",
-  "trafikverket",
-  "trafikverket-flow",
-  "vic-disruptions",
-  "wa-webeoc",
-  "webtris",
-  "webtris-sites",
-  "wzdx",
-] as const;
-
-/**
- * The camera wire formats roads adds beyond the ones its event and flow
- * parsers already read (`digitraffic`, `ibi511`, `trafikverket`, `hk-td`).
- */
-export const CAMERA_SOURCE_FORMATS = [
-  "windy",
-  "tfl",
-  "nps",
-  "tripcheck",
-  "cars-cctv",
-  "quebec-cameras",
-] as const;
-
 type DatexVocabulary = typeof DATEX2_V3 | typeof DATEX2_V2;
 
 /** Whether a `Class` / `Class:value` key exists in one DATEX version. */
@@ -242,8 +175,6 @@ export const roadsModule: RegistryModule = {
       description:
         "Traffic information about the road network: incidents, works, closures, restrictions and conditions, even when weather-caused.",
     }),
-    extendVocabulary({ vocabulary: "source_format", values: ROADS_SOURCE_FORMATS }),
-    extendVocabulary({ vocabulary: "source_format", values: CAMERA_SOURCE_FORMATS }),
     extendVocabulary({
       vocabulary: "external_id_scheme",
       values: ["cifs:incident", "cifs:parent_event"],

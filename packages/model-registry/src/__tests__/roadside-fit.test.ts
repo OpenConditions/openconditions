@@ -1,11 +1,6 @@
 import { readFileSync } from "node:fs";
 import { parseCbp, parseCbsa } from "@openconditions/border";
-import {
-  buildRegistry,
-  extendVocabulary,
-  partOfTree,
-  type RegistryModule,
-} from "@openconditions/model";
+import { buildRegistry, partOfTree } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { productionModules } from "../index.js";
 import {
@@ -41,18 +36,9 @@ import {
  * - Washington State Ferries terminal sailing space (WSDOT Traveler
  *   Information API).
  * The border waits run through the border domain's own parsers; the other
- * formats have no parser yet, so a test-only module registers them.
+ * formats have no parser yet.
  */
-const fitFormats: RegistryModule = {
-  name: "roadside-fit",
-  entries: [
-    extendVocabulary({
-      vocabulary: "source_format",
-      values: ["nvdb", "ibi511-web", "arcgis", "wsf"],
-    }),
-  ],
-};
-const registry = buildRegistry([...productionModules, fitFormats]);
+const registry = buildRegistry(productionModules);
 const FETCHED = "2026-09-29T21:10:00Z";
 const sealAll = sealAllAt(registry, FETCHED);
 const feature = featuresAt(FETCHED);

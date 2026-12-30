@@ -5,15 +5,17 @@ import { catalogueSources } from "../sources.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 
 describe("catalogueSources", () => {
-  it("lists every scheduled feed once, with its domain, product and tier", () => {
+  it("lists every feed the catalogue states rights for once, active while it offers it", () => {
     const sources = catalogueSources(REPO_CATALOG);
-    expect(sources.length).toBe(
-      new Set([
-        ...REPO_CATALOG.feeds.map((feed) => feed.id),
-        ...REPO_CATALOG.feeds.flatMap((feed) => (feed.parentSourceId ? [feed.parentSourceId] : [])),
-      ]).size,
+    const { feeds, discovered, disabled } = REPO_CATALOG;
+    const parents = feeds.flatMap((feed) => feed.parentSourceId ?? []);
+    expect(sources.map((s) => s.id).sort()).toEqual(
+      [
+        ...new Set([...[...feeds, ...discovered, ...disabled].map((feed) => feed.id), ...parents]),
+      ].sort(),
     );
-    expect(new Set(sources.map((s) => s.id)).size).toBe(sources.length);
+    expect(sources.filter((s) => s.active).map((s) => s.id)).toHaveLength(feeds.length);
+    expect(sources.find((s) => s.id === "ca-eccc-alerts")).toMatchObject({ active: false });
     expect(sources.find((s) => s.id === "nl-ndw-events")).toMatchObject({
       domain: "roads",
       product: "events",
@@ -23,6 +25,60 @@ describe("catalogueSources", () => {
     });
     expect(sources.find((s) => s.id === "nl-ndw-flow")).toMatchObject({ product: "flow" });
     expect(sources.every((s) => s.tier !== undefined && s.rights !== undefined)).toBe(true);
+  });
+});
+
+describe("the rights of what the catalogue no longer offers", () => {
+  const PARENT = "us-wzdx-events";
+  const child = REPO_CATALOG.feeds.find((f) => f.parentSourceId === PARENT)!;
+  const parent = REPO_CATALOG.sources.find((f) => f.id === PARENT)!;
+  const inherited = REPO_CATALOG.discovered.filter((f) => f.license === parent.license);
+
+  it("are its current ones for a disabled feed", () => {
+    const feed = { ...repoFeed("nl-ndw-events"), restricted: true };
+    const sources = catalogueSources({
+      ...REPO_CATALOG,
+      feeds: REPO_CATALOG.feeds.filter((f) => f.id !== feed.id),
+      disabled: [{ ...feed, disabled: { reason: "withdrawn", since: "2026-12-30" } }],
+    });
+    expect(sources.find((s) => s.id === feed.id)).toMatchObject({
+      active: false,
+      restricted: true,
+    });
+  });
+
+  it("are those of a child whose approval ended, also when its whole registry is disabled", () => {
+    // The parent tightens its terms as it goes: a child without its own follows.
+    const terms = { ...parent.terms, redistribution: false };
+    const disabled = {
+      ...parent,
+      terms,
+      catalog: { ...parent.catalog!, approvedChildren: [child.id, "us-wzdx-removed-events"] },
+      disabled: { reason: "withdrawn", since: "2026-12-30" },
+    };
+    const sources = catalogueSources({
+      ...REPO_CATALOG,
+      feeds: REPO_CATALOG.feeds.filter((f) => f.id !== child.id),
+      sources: REPO_CATALOG.sources.filter((f) => f.id !== PARENT),
+      discovered: [],
+      disabled: [disabled],
+    });
+    const of = (id: string) => sources.find((s) => s.id === id);
+    expect(of(child.id)).toMatchObject({ active: false, parentSourceId: PARENT });
+    expect(inherited.length).toBeGreaterThan(0);
+    for (const { id } of inherited) expect(of(id), id).toMatchObject({ active: false });
+    expect(sources.filter((s) => s.parentSourceId === PARENT)).toHaveLength(
+      REPO_CATALOG.discovered.length + 1,
+    );
+  });
+
+  it("are not made up for a source no layer holds", () => {
+    const sources = catalogueSources({
+      ...REPO_CATALOG,
+      feeds: REPO_CATALOG.feeds.filter((f) => f.id !== "nl-ndw-events"),
+      sources: REPO_CATALOG.sources.filter((f) => f.id !== "nl-ndw-events"),
+    });
+    expect(sources.some((s) => s.id === "nl-ndw-events")).toBe(false);
   });
 });
 

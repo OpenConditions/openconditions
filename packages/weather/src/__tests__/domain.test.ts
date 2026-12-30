@@ -4,7 +4,6 @@ import {
   regionFileJsonSchema,
   regionFileSchema,
 } from "@openconditions/ingest-framework";
-import { WEATHER_SOURCE_FORMATS } from "@openconditions/model-weather";
 import { expect, test } from "vitest";
 import { WEATHER_PRODUCTS, weatherDomain } from "../domain.js";
 import { weatherFeedShape } from "../feed-schema.js";
@@ -34,12 +33,9 @@ test("weatherDomain registers the digitraffic-weather format over its sites, det
   for (const [code, f] of Object.entries(weatherDomain.formats)) expect(f.id).toBe(code);
 });
 
-test("every format is a source format the weather model contributes, producing the model's kinds and properties", () => {
+test("every format produces the model's kinds and properties", () => {
   const registry = weatherRegistry();
-  const formats = registry.vocabulary("source_format")?.values ?? [];
   for (const [id, format] of Object.entries(weatherDomain.formats)) {
-    expect(formats).toContain(id);
-    expect(WEATHER_SOURCE_FORMATS).toContain(id);
     expect(format.produces?.kinds).toEqual(
       id === "eccc-swob" ? ["weather_station"] : ["weather_station", "sensor_channel"],
     );

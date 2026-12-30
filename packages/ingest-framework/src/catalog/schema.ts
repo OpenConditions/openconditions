@@ -460,6 +460,13 @@ export const feedTermsSchema = z
   .object({
     url: z.string().url().optional(),
     reviewedAt: z.union([z.iso.date(), z.iso.datetime({ offset: true })]).optional(),
+    /**
+     * Changed by hand when what a feed may be used or contacted for changes
+     * and nothing else the catalogue states does: terms rewritten at the same
+     * URL, or another dataset behind the same address. Operators then review
+     * the feed again.
+     */
+    revision: z.string().min(1).optional(),
     note: z.string().min(1).optional(),
     notice: z.string().min(1).optional(),
     display: z.boolean().nullable().optional(),

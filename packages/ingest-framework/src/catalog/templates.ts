@@ -35,9 +35,13 @@ function templateNames(feed: CatalogFeed): Map<CredentialRef, FeedCredentialName
   );
 }
 
-function credentialValue(name: FeedCredentialName, env: Env): string | undefined {
+function credentialValue(
+  feed: CatalogFeed,
+  name: FeedCredentialName,
+  env: Env,
+): string | undefined {
   return name.setting
-    ? resolveSettingValue(name.ref, env, name.default)
+    ? (feed.resolvedSettings?.[name.ref] ?? resolveSettingValue(name.ref, env, name.default))
     : (resolveCredential(env, name.env) ?? name.default);
 }
 
@@ -153,7 +157,7 @@ function fill(
     }
     const name = names.get(ref);
     if (!name) throw new Error(`feed ${feed.id}: template names ${ref}, which is not a credential`);
-    const value = overrides.get(ref) ?? credentialValue(name, env);
+    const value = overrides.get(ref) ?? credentialValue(feed, name, env);
     if (value === undefined) {
       throw new Error(
         `feed ${feed.id}: template credential ${name.env} (or ${name.env}_FILE) is unset`,
@@ -243,7 +247,7 @@ export function resolveEndpointUrls(
   const ref = endpoint.expand;
   const name = names.get(ref);
   if (!name) throw new Error(`feed ${feed.id}: expand names ${ref}, which is not a credential`);
-  const items = (credentialValue(name, env) ?? "")
+  const items = (credentialValue(feed, name, env) ?? "")
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);

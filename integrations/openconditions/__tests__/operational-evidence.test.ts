@@ -4,7 +4,7 @@ import { assert, describe, expect, test } from "vitest";
 import { createCameraProvider } from "../src/backend/cameras/provider.js";
 import { createChargingSiteProvider } from "../src/backend/charging/provider.js";
 import { createOpenConditionsClient } from "../src/backend/client.js";
-import { createSiteEvidenceReader } from "../src/backend/evidence/read.js";
+import { createSiteEvidenceReader, operationalEvidenceOf } from "../src/backend/evidence/read.js";
 import { createFuelStationProvider } from "../src/backend/fuel/provider.js";
 import { setup } from "../src/backend/index.js";
 import { createParkingSiteProvider } from "../src/backend/parking/provider.js";
@@ -291,6 +291,43 @@ describe("site coverage evidence from OpenConditions", () => {
       action: "configure_credentials",
       coverage: [],
     });
+  });
+
+  test("tells a feed that waits for approval, and a worker's credentials from the primary's", () => {
+    const row = (id: string, over: object) => ({ id, domain: "charging", ...over });
+    const { feeds } = operationalEvidenceOf(
+      {
+        collectedAt: "2026-12-30T12:00:00.000Z",
+        feeds: [
+          row("awaits", { acquisition: "review_required", hasCredentials: false }),
+          row("unselected", { acquisition: "not_selected", hasCredentials: false }),
+          row("dropped", {
+            acquisition: "not_selected",
+            hasCredentials: true,
+            lastAttemptAt: "2026-12-29T12:00:00.000Z",
+          }),
+          row("worker-ready", {
+            acquisition: "approved",
+            hasCredentials: false,
+            worker: { credentials: "present" },
+            lastNetworkSuccessAt: "2026-12-30T11:59:00.000Z",
+          }),
+          row("worker-unkeyed", {
+            acquisition: "approved",
+            hasCredentials: true,
+            worker: { credentials: "missing" },
+          }),
+        ],
+      },
+      "charging",
+      { graphBound: false },
+    );
+    expect(feeds.map((feed) => [feed.sourceId, feed.status, feed.action])).toEqual([
+      ["awaits", "discovered", "approve_source"],
+      ["dropped", "unknown", null],
+      ["worker-ready", "healthy", null],
+      ["worker-unkeyed", "missing_configuration", "configure_credentials"],
+    ]);
   });
 
   test("judges a place feed without the segment graph roads bind to", async () => {

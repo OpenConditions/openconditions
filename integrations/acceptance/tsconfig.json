@@ -7,5 +7,5 @@
     "emitDeclarationOnly": true,
     "outDir": "build/types"
   },
-  "include": ["src", "__tests__", "build.d.mts"]
+  "include": ["src", "src/*.json", "__tests__", "build.d.mts"]
 }

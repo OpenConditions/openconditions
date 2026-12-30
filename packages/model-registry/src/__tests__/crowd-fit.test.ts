@@ -5,7 +5,6 @@ import {
   canonicalClusters,
   canonicalComponents,
   crowdRulesFor,
-  extendVocabulary,
   type FusableObservation,
   type FusionCandidate,
   fuse,
@@ -15,7 +14,6 @@ import {
   landClaim,
   observationConfirms,
   proposeLink,
-  type RegistryModule,
   sealRecord,
   situationsAgree,
 } from "@openconditions/model";
@@ -32,21 +30,9 @@ import { provenance as feed, ocpdbFeed, point } from "./fit-records.js";
  * one car park that two of its sources describe — a live feed relayed from
  * chargecloud (CC0) and the Bundesnetzagentur register (CC BY 4.0); the fuel
  * prices are MINETUR's (CC BY 4.0), captured 2026-09-22. The charging sites
- * run through the charging parser, whose module registers their format, as
- * the fuel module registers MINETUR's; the road closure's OpenConditions does
- * not parse yet, so it is registered by a test-only module.
+ * run through the charging parser.
  */
-const fitFormats: RegistryModule = {
-  name: "crowd-fit",
-  entries: [
-    extendVocabulary({
-      vocabulary: "source_format",
-      values: ["autobahn-closure"],
-    }),
-  ],
-};
-const registry = buildRegistry([...productionModules, fitFormats]);
-const productionRegistry = buildRegistry(productionModules);
+const registry = buildRegistry(productionModules);
 const INSTANCE = "oc.example.org";
 const KEY = "GlQczzclqGJy6D0X9dNq8pSYKRfkCqszpEp5g3ZGlwY";
 const OTHER_KEY = "8nR0Y3oQ2kX7cS1wV5bT9uZ4aE6dF0gH2jK4lM6nP8q";
@@ -165,7 +151,7 @@ describe("what drivers report", () => {
     // keeps that provenance. Deleting a reporter strips its key from the
     // latest readings only, so a crowd property that kept history would keep
     // the key in the history partitions.
-    const crowd = productionRegistry.properties().filter((p) => p.crowd !== undefined);
+    const crowd = registry.properties().filter((p) => p.crowd !== undefined);
     expect(crowd.length).toBeGreaterThan(0);
     for (const property of crowd) {
       expect(property.retention?.latestOnly, property.code).toBe(true);

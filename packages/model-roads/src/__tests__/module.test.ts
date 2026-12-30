@@ -6,7 +6,7 @@ import {
   sealRecord,
 } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
-import { ROADS_SOURCE_FORMATS, roadsCrosswalk, roadsModule } from "../module.js";
+import { roadsCrosswalk, roadsModule } from "../module.js";
 import { DELAY_FLOOR_SECONDS } from "../severity.js";
 
 const registry = buildRegistry([kernelModule, roadsModule]);
@@ -71,12 +71,9 @@ const severityOf = (kind: string, type: string, effects: Effect[]) =>
   registry.kind("situation", kind)!.deriveSeverity!({ type, effects });
 
 describe("roads module", () => {
-  it("registers the roads domain, fifteen situation kinds and every roads format", () => {
+  it("registers the roads domain and fifteen situation kinds", () => {
     expect(registry.domains().map((d) => d.code)).toEqual(["roads"]);
     expect(registry.kinds("situation")).toHaveLength(15);
-    expect(registry.vocabulary("source_format")!.values).toEqual(
-      expect.arrayContaining([...ROADS_SOURCE_FORMATS]),
-    );
   });
 
   it.each([

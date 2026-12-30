@@ -41,10 +41,6 @@ const environment: RegistryModule = {
         "eccc:aqhi_location",
       ],
     }),
-    extendVocabulary({
-      vocabulary: "source_format",
-      values: ["pegelonline", "sensor_community", "eccc_aqhi"],
-    }),
     defineVocabulary({
       code: "water_level_class",
       values: ["low", "normal", "high", "unknown"],
@@ -308,7 +304,7 @@ function sensorCommunity() {
   };
   const prov = provenance(
     "eu-sensor-community",
-    "sensor_community",
+    "sensor-community",
     String(loc.id),
     "Sensor.Community",
     "ODbL-1.0",
@@ -371,7 +367,7 @@ function ecccAqhi() {
   };
   const prov = provenance(
     "ca-eccc-aqhi",
-    "eccc_aqhi",
+    "eccc-aqhi",
     p.location_id,
     "Environment and Climate Change Canada",
     "OGL-Canada-2.0",

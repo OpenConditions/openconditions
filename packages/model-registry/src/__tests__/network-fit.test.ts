@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { buildRegistry, extendVocabulary, type RegistryModule } from "@openconditions/model";
+import { buildRegistry } from "@openconditions/model";
 import { type StructureInput, structureRestrictions } from "@openconditions/model-roads";
 import { XMLParser } from "fast-xml-parser";
 import { describe, expect, it } from "vitest";
@@ -44,28 +44,9 @@ import {
  * - Caltrans CWWP2 chain controls and District 12 travel times;
  * - the Norwegian road administration's DATEX II 3.1 sample travel-time
  *   publication (NLOD 2.0).
- * OpenConditions parses none of these formats yet, so a test-only module
- * registers them.
+ * OpenConditions parses none of these formats yet.
  */
-const fitFormats: RegistryModule = {
-  name: "network-fit",
-  entries: [
-    extendVocabulary({
-      vocabulary: "source_format",
-      values: [
-        "nbi",
-        "fra-crossing-inventory",
-        "nvdb",
-        "esri-shapefile",
-        "aprr-tariffs",
-        "wsdot-traveler",
-        "wsdot-web",
-        "cwwp2",
-      ],
-    }),
-  ],
-};
-const registry = buildRegistry([...productionModules, fitFormats]);
+const registry = buildRegistry(productionModules);
 const crosswalk = registry.crosswalk;
 const FETCHED = "2026-09-29T21:10:00Z";
 const sealAll = sealAllAt(registry, FETCHED);

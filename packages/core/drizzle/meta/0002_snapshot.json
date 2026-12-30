@@ -7508,6 +7508,67 @@
         }
       },
       "isRLSEnabled": false
+    },
+    "conditions.source_approval": {
+      "name": "source_approval",
+      "schema": "conditions",
+      "columns": {
+        "source_id": {
+          "name": "source_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "epoch": {
+          "name": "epoch",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "review": {
+          "name": "review",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reviewed": {
+          "name": "reviewed",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "delegated": {
+          "name": "delegated",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "source_approval_epoch_check": {
+          "name": "source_approval_epoch_check",
+          "value": "epoch >= 0"
+        },
+        "source_approval_delegated_check": {
+          "name": "source_approval_delegated_check",
+          "value": "review IS NOT NULL OR NOT delegated"
+        }
+      },
+      "isRLSEnabled": false
     }
   },
   "enums": {},

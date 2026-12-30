@@ -4,20 +4,15 @@ import {
   emptyParseOutput,
   type FeedDefinition,
   type IngestDomain,
-  toCatalogFeed,
 } from "@openconditions/ingest-framework";
-import {
-  buildRegistry,
-  extendVocabulary,
-  observationId,
-  type Registry,
-} from "@openconditions/model";
+import { buildRegistry, observationId, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import { ensureObservationPartitions, retentionClasses } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createRoleState } from "../pipeline/run.js";
+import { permittedFeed } from "./helpers/catalog.js";
 import { itemStation, liveItemIds, tickFor } from "./helpers/fuel-poll.js";
 import { clearPriceReceipts } from "./helpers/price-receipts.js";
 
@@ -85,13 +80,7 @@ vi.mock("../domains.js", async (importOriginal) => {
   return withFuelDomain(await importOriginal<typeof import("../domains.js")>(), () => testDomain);
 });
 
-const registry: Registry = buildRegistry([
-  ...productionModules,
-  {
-    name: "station-items",
-    entries: [extendVocabulary({ vocabulary: "source_format", values: [FORMAT] })],
-  },
-]);
+const registry: Registry = buildRegistry(productionModules);
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -133,7 +122,7 @@ function harness(
     attribution: "Test stations",
     privacyUrl: "https://example.test/privacy",
   };
-  const feed = toCatalogFeed(definition, {
+  const feed = permittedFeed(definition, {
     domain: "fuel",
     region: "de",
     file: "feeds/fuel/de.jsonc",

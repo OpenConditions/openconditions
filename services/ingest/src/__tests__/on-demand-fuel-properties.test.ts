@@ -1,7 +1,7 @@
 import type postgres from "postgres";
 import { expect, test, vi } from "vitest";
-import { loadIngestCatalog } from "../domains.js";
 import { readThrough } from "../on-demand/read-through.js";
+import { REPO_CATALOG } from "./helpers/catalog.js";
 import { fakeLookup, registry, START, upstream } from "./helpers/on-demand.js";
 
 test.each([
@@ -10,13 +10,12 @@ test.each([
 ])(
   "%s ignores unsupported %s queries even over its cell limit",
   async (source, unsupported, supported) => {
-    const catalog = await loadIngestCatalog({});
     const sql = vi.fn();
     const up = upstream();
     const read = (property: string) =>
       readThrough(
         sql as unknown as postgres.Sql,
-        catalog,
+        REPO_CATALOG,
         {
           bbox: [15, 47, 17, 49],
           class: "observation",

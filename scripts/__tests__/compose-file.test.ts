@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { POSTGIS_IMAGES } from "../../packages/test-database/src/profile.js";
@@ -8,6 +10,7 @@ import {
   COMPOSE_SERVICES,
   renderComposeFiles,
 } from "../lib/compose-file.mjs";
+import { testDirectory } from "./test-directory.js";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const manifests = () =>
@@ -21,6 +24,23 @@ const render = (values = manifests()) => renderComposeFiles(values, release);
 describe("the standalone Compose files", () => {
   it("matches the committed deployment byte for byte", () => {
     for (const [path, bytes] of Object.entries(render())) expect(read(path)).toBe(bytes);
+  });
+
+  it("starts neither ingest process with an image that lacks feed approval", () => {
+    const { services } = parse(read(COMPOSE_FILE));
+    for (const name of ["ingest", "ingest-heavy"]) {
+      const cwd = testDirectory("oc-compose-command-");
+      mkdirSync(join(cwd, "dist"));
+      writeFileSync(join(cwd, "dist/index.js"), 'console.log("started")');
+      const [program, ...args] = services[name].command;
+      const run = () => spawnSync(program, args, { cwd, encoding: "utf8" });
+      const refused = run();
+      expect(refused.status).toBe(1);
+      expect(refused.stdout).toBe("");
+      expect(refused.stderr).toMatch(/feed approval/);
+      writeFileSync(join(cwd, "dist/feed-review.js"), "");
+      expect(run()).toMatchObject({ status: 0, stdout: "started\n" });
+    }
   });
 
   it("follows a manifest's image, limits, ports, volumes, health check and environment", () => {

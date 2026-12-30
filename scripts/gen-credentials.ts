@@ -175,17 +175,24 @@ OPENCONDITIONS_FEEDS_REMOTE_URL=
 # being down.
 OPENCONDITIONS_FEEDS_REMOTE_ENABLED=
 
+# The feeds this instance may ask for data: comma-separated feed-id@review
+# entries. Empty asks no publisher for anything. To fill it, set the instance id
+# above and run
+#   pnpm --filter @openconditions/ingest feed-review fi-digitraffic-events
+# which shows the terms and requests of each feed and prints this line. See
+# docs/feeds.md.
+OPENCONDITIONS_INGEST_FEEDS=
+
 # A second ingest process for slow feeds (optional; see docs/ingest.md,
 # "A second ingest process"). "primary" (default) serves the API and runs the
-# maintenance; "feeds" only polls the feeds OPENCONDITIONS_INGEST_FEEDS names.
+# maintenance; "feeds" only polls the approved feeds the next list names.
 OPENCONDITIONS_INGEST_ROLE=
-# Comma-separated feed ids ("*" matches any run of characters) this process
-# polls. An empty primary selection includes ca-eccc-alerts. Its directory
-# polling needs separate permission. Use explicit IDs (required for "feeds").
-OPENCONDITIONS_INGEST_FEEDS=fi-digitraffic-events
-# Comma-separated feed ids this process leaves to another one: on the primary,
-# the list the feeds process polls (e.g. nl-ndw-flow,nl-ndw-charging).
-OPENCONDITIONS_INGEST_FEEDS_EXCLUDE=
+# Comma-separated ids of approved feeds the second process polls. Both
+# processes need this same list and the same OPENCONDITIONS_INGEST_FEEDS.
+OPENCONDITIONS_INGEST_WORKER_FEEDS=
+# "true" lets the nightly job ask Overpass for speed limits at approved
+# sensors without a speed baseline (optional; off by default).
+OPENCONDITIONS_OSM_MAXSPEED_FALLBACK=
 # Standalone rolling deployments only. A positive handover timeout (ms)
 # skips migrations. See "Rolling deployments" in docs/ingest.md.
 OPENCONDITIONS_INGEST_HANDOVER_MS=

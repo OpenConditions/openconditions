@@ -54,19 +54,10 @@ describe("buildRegistry", () => {
     });
 
   it("merges vocabulary extensions and records who contributed each value", () => {
-    const formats = registry.vocabulary("source_format")!;
-    expect(formats.values).toEqual([
-      "crowd",
-      "derived",
-      "datex2",
-      "geojson",
-      "json",
-      "csv",
-      "overpass",
-      "ocpi",
-    ]);
-    expect(formats.contributedBy["datex2"]).toBe("kernel");
-    expect(formats.contributedBy["ocpi"]).toBe("test");
+    const issues = registry.vocabulary("issue_code")!;
+    expect(issues.values.at(-1)).toBe("datex_unknown_record");
+    expect(issues.contributedBy["datex_unknown_record"]).toBe("test");
+    expect(issues.contributedBy[issues.values[0]!]).toBe("kernel");
   });
 
   it.each([
@@ -77,7 +68,7 @@ describe("buildRegistry", () => {
     ],
     [
       "a duplicate vocabulary value",
-      [extendVocabulary({ vocabulary: "source_format", values: ["crowd"] })],
+      [extendVocabulary({ vocabulary: "external_id_scheme", values: ["ocpi:evse"] })],
       /already contributed by kernel/,
     ],
     [

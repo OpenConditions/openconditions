@@ -250,6 +250,22 @@ describe("loadCatalog", () => {
     expect(cat.feeds.map((f) => f.id)).toContain("de-ndw-events");
   });
 
+  test("a reader that may not fetch takes the last good copy, and says when there is none", async () => {
+    const snapshotPath = path.join(dir, "remote-snapshot.json");
+    const layers = {
+      baked: fixture("baked"),
+      remote: { url: "https://atlas.example.test/b.json", snapshotPath, snapshotOnly: true },
+    };
+    const remoteFetch = vi.fn();
+    await expect(loadCatalog([testDomain], layers, { remoteFetch })).rejects.toThrow(
+      /no usable copy/,
+    );
+    await writeFile(snapshotPath, bundle([feed("ndw", "snapshot")]));
+    const cat = await loadCatalog([testDomain], layers, { remoteFetch });
+    expect(cat.feeds.find((f) => f.id === "de-ndw-events")?.name).toBe("snapshot");
+    expect(remoteFetch).not.toHaveBeenCalled();
+  });
+
   test("cancels a failed remote response without delaying snapshot fallback", async () => {
     const snapshotPath = path.join(dir, "remote-snapshot.json");
     const good = bundle([feed("snap")]);

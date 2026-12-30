@@ -15,6 +15,7 @@ import {
   ROAD_EVENTS,
   SITE_DOMAINS,
 } from "./boxes.js";
+import { reviewedEntry } from "./reviews.js";
 
 export type Phase = "install" | "reinstall" | "removed";
 
@@ -102,9 +103,25 @@ const fail = (detail: string): Outcome => ({ ok: false, detail });
 const outcomeOf = (problems: string[]): Outcome =>
   problems.length === 0 ? pass : fail(problems.join("; "));
 
-/** The `key=value` lines of the extension settings a run needs beyond the required ones. */
-export function installSettings(): string[] {
-  return [`ingestFeeds=${ACCEPTANCE_FEEDS.join(",")}`];
+/**
+ * The `key=value` lines of the extension settings a run needs beyond the
+ * required ones. An approval belongs to one instance, so they are made for the
+ * `instanceId` the extension is installed with.
+ */
+export function installSettings(explicitId?: string, hostSettings = ""): string[] {
+  // OpenMapX reads one line and keeps the first value of each key. Never
+  // echo the other pairs: they may hold credentials. Its restore rehearsal
+  // passes no settings and needs no publisher access.
+  const instanceId =
+    explicitId?.trim() ??
+    hostSettings
+      .split("\n", 1)[0]
+      ?.split(/[ \t]+/)
+      .find((pair) => pair.startsWith("instanceId="))
+      ?.slice("instanceId=".length)
+      .trim();
+  if (!instanceId) return [];
+  return [`ingestFeeds=${ACCEPTANCE_FEEDS.map((id) => reviewedEntry(instanceId, id)).join(",")}`];
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {

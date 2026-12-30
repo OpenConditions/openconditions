@@ -12,6 +12,7 @@ import {
   redactSecrets,
   redactUrl,
 } from "@openconditions/ingest-framework";
+import { assertPermitted } from "../acquisition/permit.js";
 import { formatOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { archivingTee, digestOnlyTee, type StreamTeeFactory } from "../raw/stream-tee.js";
@@ -65,6 +66,8 @@ export {
  *      situations in one transaction.
  *   6. Bind the situations that changed to the segment spine.
  *
+ * A feed this instance has not approved is refused before anything else.
+ *
  * A poll on which no data endpoint is due (the scheduler's role state says
  * each was fetched within its cadence) does nothing, opens no attempt and
  * returns `notDue`.
@@ -86,6 +89,8 @@ export {
  * closes it as an error on the way out, so no attempt stays `running`.
  */
 export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunResult> {
+  // Before the formats with an acquisition of their own as well.
+  assertPermitted(src);
   if (src.format === "geonet") {
     return runGeonet(src, {
       sql: deps.sql,

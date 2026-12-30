@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createFetchState, readCatalogDir, toCatalogFeed } from "@openconditions/ingest-framework";
+import { createFetchState, readCatalogDir } from "@openconditions/ingest-framework";
 import { contentHash } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import { syncSources } from "@openconditions/storage";
@@ -11,6 +11,7 @@ import { expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { createParseProcess } from "../pipeline/parse-process.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
+import { permittedFeed } from "./helpers/catalog.js";
 
 // External immutable capture plus an independently computed oracle. No provider requests,
 // timestamp edits or source-clock changes are made by this opt-in qualification.
@@ -36,7 +37,7 @@ test.runIf(Boolean(process.env["ECCC_CAPTURE_DIR"]))(
     const file = readCatalogDir(join(root, "feeds"), [weatherDomain], {
       otherDomains: "ignore",
     }).files.find((f) => f.domain === "weather" && f.region === "ca")!;
-    const feed = toCatalogFeed(file.feeds[0]!, {
+    const feed = permittedFeed(file.feeds[0]!, {
       domain: file.domain,
       region: file.region,
       file: file.path,

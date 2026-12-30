@@ -8,6 +8,7 @@ import {
 import { createTestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import { expect, test } from "vitest";
+import { permitAcquisition } from "../acquisition/permit.js";
 import { registerApiRoutes } from "../api/routes.js";
 import { createParseProcess } from "../pipeline/parse-process.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
@@ -23,7 +24,7 @@ const fixture = (n: string) =>
 const oracle = JSON.parse(fixture("oracle.json").toString());
 test("national FMI capture survives ordinary guarded acquisition, native child, PostGIS, paginated API and source expiry", async () => {
   const registry = productionRegistry();
-  const feed = structuredClone(repoFeed("fi-fmi-weather"));
+  const feed = permitAcquisition(structuredClone(repoFeed("fi-fmi-weather")));
   expect(feed.disabled).toBeUndefined();
   // Freeze the captured observation window: 304 applies only to the same URL,
   // never to a newly rendered rolling window. No source or HTTP clocks shift.

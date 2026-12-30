@@ -1,6 +1,6 @@
 ---
 title: Choose and check feeds
-description: Find local data, select the feeds to poll, provide credentials and check what the API can serve.
+description: Find local data, review and approve feeds, provide credentials and check what the API can serve.
 ---
 
 # Choose and check feeds
@@ -17,28 +17,43 @@ curl -fsS "$base/sources" | jq --arg id "$feed" '
   {name, coverage, accessMode, restricted, permissions, terms, attribution, notice}'
 ```
 
-An entry can appear here even if no process polls it. If `restricted` is true, the public API withholds its records. Review the [permissions and credits](licensing.md) for your use, including any required notice. Getting a key or paying for access does not grant redistribution rights.
+An entry can appear here even if your instance never contacts its publisher. If `restricted` is true, the public API withholds its records. Review the [permissions and credits](licensing.md) for your use, including any required notice. Getting a key or paying for access does not grant redistribution rights.
 
-## Select feeds to poll
+## Approve feeds
 
-When a catalogue entry groups several publishers, `/sources` shows the parent. Use an approved child's ID for scheduling and filtering. For example, check [the US catalogue](https://github.com/OpenConditions/openconditions/blob/main/feeds/roads/us.jsonc) for `approvedChildren` or run this against your instance.
+A new instance contacts no publisher. You choose each feed by ID after reading what it asks for and under which terms. The approval covers scheduled polls, [on-demand reads](#on-demand-feeds) and nightly requests for that feed. Choosing a feed records your decision. It does not replace a permission or account the provider requires.
+
+`feed-review` shows the publisher's servers and resources, the licence and terms, required notices, request limits, credential names and whether a reader's area is sent. It contacts no publisher and changes nothing. Run it next to the ingest service. In a source checkout, set the instance's `OPENCONDITIONS_INSTANCE_ID` and `DATABASE_URL` first.
 
 ```bash
-curl -fsS http://127.0.0.1:4100/feeds/status | jq '
-  .feeds[] | select(.parentSourceId == "us-wzdx-events" and .selectionState == "approved") | .id'
+pnpm --filter @openconditions/ingest feed-review fi-digitraffic-events fi-fintraffic-flow
 ```
 
-An unknown ID can prevent startup. For a standalone installation, set the following variable in the ingest process environment. With [Docker Compose](compose.md), edit the project's private `.env`. Under [OpenMapX](openmapx.md), set `ingestFeeds` in the extension settings for local ingest. In remote mode the other operator chooses the feeds.
+With [Docker Compose](compose.md), run it in the container.
+
+```bash
+docker compose exec ingest node dist/feed-review.js fi-digitraffic-events fi-fintraffic-flow
+```
+
+Read the output. If you accept it, copy the last line into the ingest environment and restart. With Compose, edit the project's private `.env`. Under [OpenMapX](openmapx.md), use the value for `ingestFeeds`. In remote mode the other operator chooses the feeds. The entries look like this, with codes that belong to your instance and the current terms.
 
 ```dotenv
-OPENCONDITIONS_INGEST_FEEDS=fi-digitraffic-events,fi-fintraffic-flow
+OPENCONDITIONS_INGEST_FEEDS=fi-digitraffic-events@r1.0.0123456789abcdef0123,fi-fintraffic-flow@r1.0.fedcba98765432100123
 ```
 
-Start with explicit IDs. Check access conditions before broadening the selection. Keep [Canadian Datamart alerts](provider-coverage.md#canadian-alerts-and-weather) out of automatic polling unless you have separate permission.
+The value replaces the whole selection, so name every feed you want. Without a name, the command reviews the feeds configured now. A quoted pattern such as `'fi-*'` lists the feeds it matches today and prints each one by name. The setting itself accepts exact IDs only, and a pattern there stops startup. An ID without a code asks for a review and contacts nobody.
 
-Separate IDs with commas. A `*` matches any run of characters, so `fi-*` can select additional sources after a catalogue update. The primary process takes all eligible bulk feeds if you leave this setting blank or unset. The standalone Compose example requires an explicit value.
+When a catalogue entry groups several publishers, `/sources` shows the parent. Review the IDs of its approved children. The command names them if you ask for the parent.
 
-`OPENCONDITIONS_INGEST_FEEDS_EXCLUDE` wins over the selection. If you use a [second process](ingest.md#a-second-ingest-process), assign each bulk feed to one process. In Compose, `OPENCONDITIONS_HEAVY_FEEDS` excludes its matches from primary ingest even when the `heavy` profile is off. Stop the old assignments before starting the new ones. Removing an ID from the polling list leaves existing data and [on-demand reads](#on-demand-feeds) in place.
+### When a feed needs another review
+
+The code covers the licence and rights, the terms address, notices, publisher's servers and resources, credentials and what a read sends. If a new release or [catalogue](configuration.md#catalogue-overrides) changes one of these, that feed stops at the next start and the others carry on. Run the review with the same address settings as ingest. For example, changing the Overpass servers requires a new review. A running feed keeps its approved addresses until restart. A new review date, polling interval or parser does not stop it. A publisher can also rewrite its terms at the same address. OpenConditions cannot detect that until the catalogue records it, so check the terms of feeds you depend on.
+
+Run the review again to see what changed. To avoid a pause during an update, run it from the new image or checkout against the existing database before you restart, then change the version and the setting together. A feed also needs a new review after you removed it from the selection or the catalogue disabled it. Going back to an older release or `.env` file does not bring an ended approval back.
+
+Without a database connection the command can only prepare the first approval of a feed. Its output says so. Use this before the first start. With a [remote catalogue](configuration.md#catalogue-overrides), start ingest once without feeds first, since the review reads the copy that start saved.
+
+Removing an ID leaves existing records in place until they expire. If you use a [second process](ingest.md#a-second-ingest-process), give both the same selection and stop both before changing it.
 
 ## Credentials
 
@@ -48,22 +63,32 @@ Give the value to the process that makes the request. For on-demand feeds this i
 
 EUMETSAT requires an [OAuth login](ingest.md#oauth2-logins) even if no variable is missing. For Japan's earthquake and warning feeds, [configure the shared request budget](jma-ingestion.md). For Italy's charging inventory, [coordinate requests across clients](pun-qualification.md).
 
-Restart the changed process with its new environment. With Compose, recreate the affected container after changing secret contents.
+A new key for the same account needs no new review. Restart the changed process with its new environment. With Compose, recreate the affected container after changing secret contents.
 
 ## Check the result
 
-Check each selected source. For the [one-feed trial](getting-started.md), expect only the event feed to poll. With the two Finnish sources selected, look for recent network checks on both.
+Check each approved source. For the [one-feed trial](getting-started.md), expect only the event feed to poll. With the two Finnish sources approved, look for recent network checks on both.
 
 ```bash
 base=http://127.0.0.1:4100
 curl -fsS "$base/feeds/status" | jq '
   .feeds[] | select(.id == "fi-digitraffic-events" or .id == "fi-fintraffic-flow") |
-  {id, parentSourceId, state, disabledReason, selectionState, missingEnv, cadenceSec,
+  {id, parentSourceId, acquisition, disabledReason, worker, missingEnv, cadenceSec,
    lastAttemptAt, lastNetworkSuccessAt, lastPublicationAt, freshnessDeadline,
    lastOutcome, lastRejected, lastSkipped, lastError}'
 curl -fsS "$base/situations?source=fi-digitraffic-events&limit=1" | jq '.records'
 curl -fsS "$base/observations/latest?source=fi-fintraffic-flow&property=traffic.speed&limit=1" |
   jq '.records'
+```
+
+`acquisition` is `approved` for a feed the instance may contact. `review_required` means the feed is selected and its code is missing, belongs to other terms or has ended. For a feed another process polls, `worker.credentials` tells you whether that process has its keys, while `missingEnv` describes the primary.
+
+With the operator token, each selected feed also has a `review` with its terms and requests, the `required` entry and what changed. Add `?review=<id>` to read it for a feed you have not selected. `selection.required` holds the value for all selected feeds. Read the changes before you copy it.
+
+```bash
+curl -fsS -H "Authorization: Bearer ${OPENCONDITIONS_OPERATOR_TOKEN:?Set the operator token}" \
+  "$base/feeds/status" | jq '
+  .selection, (.feeds[] | select(.acquisition == "review_required") | {id, review})'
 ```
 
 An incident list can be empty after a successful poll. A network check can confirm an unchanged publication, and a previous result can remain available during a failure. Compare `lastAttemptAt` with `cadenceSec`. For missing attempts, rejected records or errors, [diagnose the feed](troubleshooting.md#the-server-is-healthy-but-the-map-is-empty).
@@ -72,7 +97,7 @@ For other products, use [`/features`](api.md#find-facilities-and-readings) for s
 
 ## On-demand feeds
 
-Bulk polls contact the provider on a schedule. An `on_demand` feed can send a provider the grid cells covering a reader's area, along with configured credentials. The provider can infer the approximate area of interest and sees the address of the requesting server. Review this before offering access. Poll selection does not disable these requests. To exclude a feed entirely, [disable it in the catalogue](adding-feeds.md#disabled-feeds).
+Bulk polls contact the provider on a schedule. An `on_demand` feed can send a provider the grid cells covering a reader's area, along with configured credentials. The provider can infer the approximate area of interest and sees the address of the requesting server. Only [approved](#approve-feeds) on-demand feeds are contacted, whoever asks. The operator token widens which stored records a reader sees. It does not approve a feed. The review shows the size of the cell sent to the provider.
 
 JSON reads of `/features`, `/observations/latest` and `/offers` can refresh stale cells when you supply `bbox` and a matching kind, property or domain. A `source` filter narrows the selection. Public requests skip restricted sources, including the built-in OpenStreetMap feeds. A single feature lookup can also refresh an expired record or cluster member. GeoJSON, JSON-LD and past collection reads use stored data.
 

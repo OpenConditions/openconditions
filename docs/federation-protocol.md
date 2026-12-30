@@ -71,7 +71,7 @@ The build populates `capabilities` from its protocol implementation and registry
 | --------------------- | -------------------------------------------------------------------------------- |
 | `protocolVersion`     | Current protocol version, `"0.3"`                                                |
 | `protocolVersions`    | Optional list of supported versions                                              |
-| `schemaVersions`      | Registered schemas in the form `<key>@<major>.<minor>`, for example `kernel@1.0` |
+| `schemaVersions`      | Registered schemas in the form `<key>@<major>.<minor>`, for example `kernel@2.0` |
 | `wireFormats`         | `["application/json"]`                                                           |
 | `deliveryModes`       | `["pull", "webhook", "sse"]`                                                     |
 | `subscriptionFilters` | [Filter keys](#query-parameters) accepted on reads and subscriptions             |
@@ -504,7 +504,7 @@ Keep additions compatible with older peers where possible. Receivers ignore unkn
 
 Breaking changes require a new protocol version. Examples include making an optional field mandatory, removing a required field or changing its meaning. [Discuss the change](https://github.com/OpenConditions/openconditions/blob/main/CONTRIBUTING.md#interoperability-and-independent-projects) before implementation. Announce migration steps and any planned end of support before release. Give operators and independent implementers time to upgrade. Support both versions during the transition where practical.
 
-Version record schemas separately as `<key>@<major>.<minor>`. Use a new minor for compatible additions and a new major for incompatible changes. A `kernel` major mismatch prevents all exchange. If only one record kind differs in major version, skip that kind. If the sender uses a newer minor, drop unknown fields and validate the rest of the record. Otherwise validate the whole record. Never discard an unknown effect kind or `affects` selector to make a record pass.
+Version record schemas separately as `<key>@<major>.<minor>`. Use a new minor for compatible additions and a new major for incompatible changes. A `kernel` major mismatch prevents all exchange. The current kernel is 2.0, so a peer advertising `kernel@1.2` is refused before either side sends a record. If only one record kind differs in major version, skip that kind. If the sender uses a newer minor, drop unknown fields and validate the rest of the record. Otherwise validate the whole record. Never discard an unknown effect kind or `affects` selector to make a record pass.
 
 ## 11. Test vectors
 

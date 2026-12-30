@@ -2,14 +2,13 @@
  * Real published facility records as drafts, for the canonical view suites:
  * the facilities fit check's golden records, and the linking and crowd fit
  * fixtures (MobiData BW charge points and car parks, OpenStreetMap's for the
- * same streets) as a parser would hand them to the write seam. The registry
- * registers the formats among them OpenConditions does not parse.
+ * same streets) as a parser would hand them to the write seam.
  * Test-only: no runtime module imports this file.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { type ChargingCatalogFeed, chargingDomain } from "@openconditions/charging";
-import { buildRegistry, extendVocabulary, type Registry } from "@openconditions/model";
+import { buildRegistry, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import { historyModules } from "@openconditions/test-database/registry";
 import type postgres from "postgres";
@@ -20,18 +19,7 @@ type Rec = Record<string, unknown>;
 const MODEL_TESTS = path.resolve(import.meta.dirname, "../../../model-registry/src/__tests__");
 
 // The facilities' former histories: the scope suites read their series back.
-export const registry: Registry = buildRegistry([
-  ...historyModules(productionModules),
-  {
-    name: "facilities-fit",
-    entries: [
-      extendVocabulary({
-        vocabulary: "source_format",
-        values: ["autobahn-parking", "mimit", "osm"],
-      }),
-    ],
-  },
-]);
+export const registry: Registry = buildRegistry(historyModules(productionModules));
 
 const json = (file: string) => JSON.parse(readFileSync(path.join(MODEL_TESTS, file), "utf8"));
 

@@ -11,9 +11,8 @@ import {
   type StatusIndex,
   type StatusOutput,
   type StatusSubject,
-  toCatalogFeed,
 } from "@openconditions/ingest-framework";
-import { buildRegistry, extendVocabulary, type Registry } from "@openconditions/model";
+import { buildRegistry, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import {
   ensureObservationPartitions,
@@ -25,6 +24,7 @@ import type postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { ORPHAN_MAX_AGE_SEC, orphanMaxAges } from "../record-jobs.js";
+import { permittedFeed } from "./helpers/catalog.js";
 import { lastAttempt, tickFor } from "./helpers/fuel-poll.js";
 import { fuelStations } from "./helpers/fuel-stations.js";
 import { clearPriceReceipts } from "./helpers/price-receipts.js";
@@ -44,7 +44,7 @@ function stationsAt(
   payloads: Readonly<Record<string, readonly Buffer[]>>,
   fetchedAt: string,
 ) {
-  return fuelStations(feed, payloads, { format: FORMAT, fetchedAt, productsComplete: true });
+  return fuelStations(feed, payloads, { format: feed.format, fetchedAt, productsComplete: true });
 }
 
 const TWO_ROLE_FORMAT = "station-sites-status";
@@ -224,27 +224,7 @@ vi.mock("../domains.js", async (importOriginal) => {
   return withFuelDomain(await importOriginal<typeof import("../domains.js")>(), () => testDomain);
 });
 
-const registry: Registry = buildRegistry([
-  ...productionModules,
-  {
-    name: "station-list",
-    entries: [
-      extendVocabulary({
-        vocabulary: "source_format",
-        values: [
-          FORMAT,
-          TWO_ROLE_FORMAT,
-          OPTIONAL_STATUS_FORMAT,
-          CHANGES_FORMAT,
-          LIVE_FORMAT,
-          LIVE_LIST_FORMAT,
-          LIVE_LIST_CHANGES_FORMAT,
-          LIVE_CHANGES_FORMAT,
-        ],
-      }),
-    ],
-  },
-]);
+const registry: Registry = buildRegistry(productionModules);
 
 /** A feed of its own (id, source rows and URL), so no test depends on another's state. */
 function feedNamed(
@@ -266,7 +246,7 @@ function feedNamed(
     attribution: "Test stations",
     privacyUrl: "https://example.test/privacy",
   };
-  return toCatalogFeed(definition, {
+  return permittedFeed(definition, {
     domain: "fuel",
     region: "de",
     file: "feeds/fuel/de.jsonc",

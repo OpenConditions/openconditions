@@ -1,5 +1,6 @@
 import { ATTRIBUTION_YEAR, unknownAttributionPlaceholders } from "../attribution.js";
 import { assertPublicUrl } from "../egress.js";
+import { providerMethodIssues } from "../provider-policy.js";
 import { cellRadiusKm, usesCellPlaceholder } from "./cells.js";
 import {
   credentialEnvName,
@@ -388,7 +389,8 @@ function urlIssues(feed: FeedDefinition): string[] {
  * two feeds (one when every field has a default: a group of settings), no two
  * declared fields read from one env var (or its `_FILE`);
  * known licences, `NOASSERTION` with terms; no attribution placeholder but
- * `{year}`; public static URLs; the domain's
+ * `{year}`; public static URLs; no enabled feed asking its publisher in a way
+ * the publisher forbids (`providerMethodIssues`); the domain's
  * `$schema` and its own feed checks (`lintFeed`); no future `disabled.since`; the
  * feeds of one OAuth2 grant agreeing on how it is obtained; and catalogue parents with a usable
  * registry URL, one per resolver, whose children resolve. Disabled feeds are
@@ -455,6 +457,7 @@ export function lintCatalog(
         ...rightsIssues(feed),
         ...attributionIssues(feed),
         ...urlIssues(feed),
+        ...(feed.disabled ? [] : providerMethodIssues(feed, credentials.groups)),
         ...(domain.lintFeed?.(feed) ?? []),
       ];
       if (feed.disabled && feed.disabled.since > today) {
@@ -506,6 +509,14 @@ export function lintCatalog(
           registryUrl(resolved, resolver.id);
           // A child's own fields are read under its parent's names.
           for (const child of resolver.snapshot) {
+            if (!feed.disabled) {
+              for (const issue of providerMethodIssues(
+                { credentials: feed.credentials, ...child },
+                credentials.groups,
+              )) {
+                error(`catalogue child ${child.qualifier}: ${issue}`, id);
+              }
+            }
             declarations.push(...feedDeclarations(id, child, file.path, id));
           }
         }

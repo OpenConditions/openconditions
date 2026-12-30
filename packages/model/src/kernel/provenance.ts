@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { AttributionPublisher, creditLicensingOf, Licensing } from "./licensing.js";
 import { Iso8601, RecordRef, Sha256Hex, Text } from "./scalars.js";
-import type { Vocab } from "./vocab.js";
 
 export const GRANT_STATES = ["yes", "no", "unknown"] as const;
 export const EVIDENCE_STATES = [
@@ -65,6 +64,13 @@ export type FusionTier = (typeof FUSION_TIERS)[number];
 
 /** Source ids: dash-joined lower-case slugs (the feed catalogue's region-first ids). */
 export const SOURCE_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/**
+ * The wire format a record was read from, as the instance that read it names
+ * it: a label of the parser, and `crowd` or `derived` for a record no parser
+ * read. It is open, so an instance can hold a peer's record without the
+ * peer's parser, and it says nothing of a record's rights or meaning.
+ */
+export const SourceFormat = z.string().max(64).regex(SOURCE_ID_PATTERN);
 /** Instance ids may be hostnames: lower-case alphanumerics, dots and dashes. */
 export const INSTANCE_ID_PATTERN = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
 /** The sentinel source id of fused observation rows. */
@@ -268,7 +274,6 @@ export const InformationSource = z
  * caller has validated it already.
  */
 export function provenanceSchema<A extends z.ZodType = typeof Attribution>(
-  vocab: Vocab,
   stage: "draft" | "stored",
   attribution: A = Attribution as z.ZodType as A,
 ) {
@@ -277,7 +282,7 @@ export function provenanceSchema<A extends z.ZodType = typeof Attribution>(
       origin: z.enum(ORIGINS),
       /** feed id | "crowd" | instance id | "@fused" or "@fused-public" (fused observation rows only). */
       sourceId: sourceIdentity,
-      sourceFormat: vocab("source_format"),
+      sourceFormat: SourceFormat,
       accessMode: z.enum(ACCESS_MODES),
       /** Source-local id. */
       recordId: z.string().min(1),

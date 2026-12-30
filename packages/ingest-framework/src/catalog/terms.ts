@@ -8,6 +8,8 @@ import { licenseInfo } from "./licenses.js";
 export interface FeedTerms {
   url?: string;
   reviewedAt?: string;
+  /** Changed when the terms or the data behind an unchanged address change materially. */
+  revision?: string;
   note?: string;
   /** A notice the publisher requires to accompany any display of its data. */
   notice?: string;

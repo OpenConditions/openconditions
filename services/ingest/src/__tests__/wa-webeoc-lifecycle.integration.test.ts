@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import type { CatalogFeed, LookupFn } from "@openconditions/ingest-framework";
+import type { LookupFn } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { WA_WEBEOC_NOTICE } from "@openconditions/roads";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
@@ -65,7 +65,7 @@ it.each(["subset", "empty"])(
 
 it("allows deliberate complete-snapshot qualification to withdraw subset and empty predecessors", async () => {
   await seed();
-  const qualified: CatalogFeed = {
+  const qualified: typeof feed = {
     ...feed,
     snapshot: { completeness: "complete", recordsPath: "features" },
   };

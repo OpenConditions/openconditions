@@ -25,6 +25,7 @@
     "test:coverage": "pnpm build && vitest run --coverage",
     "build:domains": "turbo run build --filter=@openconditions/datex2... --filter=@openconditions/ocpi... --filter=@openconditions/roads... --filter=@openconditions/fuel... --filter=@openconditions/parking... --filter=@openconditions/charging... --filter=@openconditions/cameras... --filter=@openconditions/hazards... --filter=@openconditions/weather... --filter=@openconditions/vehicles... --filter=@openconditions/border... --output-logs=errors-only",
     "gen:credentials": "pnpm build:domains && tsx scripts/gen-credentials.ts --write",
+    "gen:acceptance-reviews": "pnpm build:domains && tsx scripts/gen-acceptance-reviews.ts --write",
     "gen:compose": "node scripts/gen-compose.mjs --write",
     "check:compose": "node scripts/gen-compose.mjs",
     "check-credentials": "pnpm build:domains && tsx scripts/gen-credentials.ts",

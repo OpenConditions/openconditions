@@ -11,11 +11,17 @@ import { productionRegistry } from "@openconditions/model-registry";
 import {
   reconcileFederation,
   refreshOutdatedFusions,
-  syncSources,
   writeBatchSizeFromEnv,
 } from "@openconditions/storage";
 import Fastify from "fastify";
 import { fetch as undiciFetch } from "undici";
+import {
+  commitAcquisition,
+  previewAcquisition,
+  verifyDelegation,
+} from "./acquisition/approvals.js";
+import { logAcquisition } from "./acquisition/log.js";
+import { claimableFeeds, readSelection } from "./acquisition/selection.js";
 import { recordRouterOptions, registerApiRoutes } from "./api/routes.js";
 import { operatorTokenFromEnv, registerScope } from "./api/scope.js";
 import { claimIngestWork } from "./claims.js";
@@ -31,7 +37,7 @@ import {
   rollingSession,
   verifyRollingSession,
 } from "./handover.js";
-import { ingestRoleFromEnv, planIngest } from "./ingest-role.js";
+import { ingestRoleFromEnv } from "./ingest-role.js";
 import { startMemTelemetry } from "./mem.js";
 import {
   createMetricsServer,
@@ -50,7 +56,6 @@ import { maintainPartitionsAtBoot, startRecordJobs } from "./record-jobs.js";
 import { startScheduler, validatePrimarySchedules } from "./scheduler.js";
 import { checkIngestSecrets, readIngestSecretsKey } from "./secrets-boot.js";
 import { type BackgroundJob, InFlight, onceShutdown } from "./shutdown.js";
-import { catalogueSources } from "./sources.js";
 import { createTrustProxy } from "./trust-proxy.js";
 
 const PORT = parseInt(process.env["PORT"] || "4100", 10);
@@ -92,16 +97,25 @@ async function boot() {
   );
   const model = productionRegistry();
   const catalog = await loadIngestCatalog();
-  const plan = planIngest(catalog);
-  const primary = plan.role === "primary";
-  const session = timeoutMs ? rollingSession(plan) : undefined;
+  // A selection that cannot be read fails here, before any database is touched.
+  const selection = readSelection(catalog, instanceId);
+  const work = { role, feeds: claimableFeeds(selection) };
+  const primary = role === "primary";
+  const session = timeoutMs ? rollingSession(work) : undefined;
   const { sql, apiSql, maintenanceSql, claimsSql } = openIngestDatabase(session);
-  const handover = session
-    ? await beginHandover(claimsSql, plan, catalog, timeoutMs, session)
+  // What a rolling replacement has to agree on before it may answer a read.
+  const foretold = session
+    ? primary
+      ? await previewAcquisition(claimsSql, selection)
+      : { plan: await verifyDelegation(claimsSql, selection), changes: 0 }
     : undefined;
+  const handover =
+    session && foretold
+      ? await beginHandover(claimsSql, work, foretold.plan, timeoutMs, session)
+      : undefined;
   if (!handover) {
     // A conflicting process must fail before it changes the running service's schema.
-    await claimIngestWork(claimsSql, plan);
+    await claimIngestWork(claimsSql, work);
     coreLog.info("[ingest] applying database migrations…");
     await runMigrations(DATABASE_URL);
     coreLog.info("[ingest] migrations applied");
@@ -117,14 +131,19 @@ async function boot() {
   } else {
     await sealInstanceId(sql, instanceId);
   }
-  async function syncCatalogue() {
-    // The catalogue is synced first: a source this release dropped, with its
-    // format, is marked inactive before the check reads the loaded formats.
-    if (primary) await syncSources(sql, catalogueSources(catalog));
-    await assertStoredCodesRegistered(sql, model);
+  if (standby && foretold && foretold.changes > 0) {
+    throw new Error("the feed approvals do not match this process; use a stop-first start");
   }
-  if (standby) await assertStoredCodesRegistered(sql, model);
-  else await syncCatalogue();
+  /** Settles what this process may ask for, against what the primary committed. */
+  const settle = () =>
+    primary
+      ? commitAcquisition(sql, selection, foretold?.plan.authority)
+      : verifyDelegation(sql, selection, foretold?.plan.authority);
+  // A standby reads through under the authority the running process has. It
+  // is checked again, and committed, before the standby takes over.
+  const plan = standby && foretold ? foretold.plan : await settle();
+  await assertStoredCodesRegistered(sql, model);
+  logAcquisition(plan, coreLog);
 
   // A feeds process serves its health only: the primary serves the API.
   const app = Fastify(
@@ -155,14 +174,15 @@ async function boot() {
   // The on-demand cell fetches and feed polls shutdown waits for.
   const inFlight = new InFlight();
   if (primary && apiSql) {
-    registerPublishRoutes(app, apiSql, statusStore, catalog);
+    registerPublishRoutes(app, apiSql, statusStore, catalog, plan);
     registerApiRoutes(app, apiSql, {
       registry: model,
       catalog,
       crowd,
       // undici's fetch, not the global: the egress guard pins its sockets.
       onDemand: {
-        catalog,
+        // Only the approved ones: the token of a read widens its scope, not this.
+        catalog: { feeds: plan.onDemand },
         fetch: undiciFetch as unknown as typeof fetch,
         deadlineMs: onDemandDeadlineMsFromEnv(),
         instanceId,
@@ -188,9 +208,7 @@ async function boot() {
     );
     if (abandoned > 0) coreLog.warn(`[ingest] closed ${abandoned} poll attempt(s) left running`);
     if (signal.aborted) return;
-    const stopScheduler = startScheduler(sql, maintenanceSql, statusStore, catalog, {
-      feeds: plan.feeds,
-      primary,
+    const stopScheduler = startScheduler(sql, maintenanceSql, statusStore, plan, {
       secretsKey,
       inFlight,
       ...(metrics ? { metrics } : {}),
@@ -258,7 +276,8 @@ async function boot() {
         coreLog.info("[ingest] standby, waiting for the previous process to stop");
         await handover.wait(signal);
         if (signal.aborted) return;
-        await syncCatalogue();
+        await settle();
+        await assertStoredCodesRegistered(sql, model);
         if (signal.aborted) return;
         await startWork();
         if (signal.aborted) return;

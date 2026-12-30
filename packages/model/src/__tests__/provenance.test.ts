@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { FUSION_TIERS, provenanceSchema, SOURCE_TIERS } from "../kernel/provenance.js";
-import { anyVocab } from "../kernel/vocab.js";
 
-const stored = provenanceSchema(anyVocab, "stored");
-const draft = provenanceSchema(anyVocab, "draft");
+const stored = provenanceSchema("stored");
+const draft = provenanceSchema("draft");
 
 const feed = {
   origin: "feed",
@@ -23,6 +22,19 @@ describe("Provenance", () => {
     expect(stored.safeParse(feedDraft).success).toBe(false);
     expect(draft.safeParse(feedDraft).success).toBe(true);
     expect(draft.safeParse(feed).success).toBe(false);
+  });
+
+  it("takes any well-formed source format, and nothing else in its place", () => {
+    const format = (sourceFormat: unknown) => stored.safeParse({ ...feed, sourceFormat }).success;
+    for (const label of ["datex2", "a-parser-no-one-here-has", "x", "9", "a".repeat(64)]) {
+      expect(format(label), label).toBe(true);
+    }
+    for (const label of [
+      ...["", "a".repeat(65), "Datex2", "datex_2", "datex 2", "-datex", "datex-", "a--b"],
+      ...["datex2\n", "dätex", "a.b", "a/b", 2, null, undefined],
+    ]) {
+      expect(format(label), String(label)).toBe(false);
+    }
   });
 
   it("ties the source id to the origin", () => {

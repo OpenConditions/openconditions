@@ -4,20 +4,13 @@
  * readings and tariffs) written per source the way a poll writes them, a
  * second source describing one of the fuel stations so the canonical view
  * holds a linked cluster, and crowd readings landed on a canonical subject.
- * The registry registers the formats among them OpenConditions does not
- * parse. Test-only: no runtime module imports this file.
+ * Test-only: no runtime module imports this file.
  */
 import { goldenFacilities } from "@openconditions/storage/test/facilities";
 
 export { goldenFacilities };
 
-import {
-  buildRegistry,
-  extendVocabulary,
-  landClaim,
-  observationId,
-  type Registry,
-} from "@openconditions/model";
+import { buildRegistry, landClaim, observationId, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import {
   ensureObservationPartitions,
@@ -35,18 +28,7 @@ export const INSTANCE = "test.local";
 export const NOW = "2026-09-22T12:00:00.000Z";
 
 /** Facilities keep their former histories here: the record API's series reads are tested on them. */
-export const facilitiesRegistry: Registry = buildRegistry([
-  ...historyModules(productionModules),
-  {
-    name: "facilities-fit",
-    entries: [
-      extendVocabulary({
-        vocabulary: "source_format",
-        values: ["autobahn-parking", "mimit"],
-      }),
-    ],
-  },
-]);
+export const facilitiesRegistry: Registry = buildRegistry(historyModules(productionModules));
 
 const TIERS: Record<string, string> = {
   "de-bw-mobidata-charging": "aggregator",

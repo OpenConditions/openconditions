@@ -17,7 +17,7 @@ For database URLs, keys and tokens, a nonempty variable takes precedence over th
 
 ### Configuration under OpenMapX
 
-Open **Admin → System → Services** and choose `openconditions-ingest` or `openconditions-ingest-heavy`. **Configuration** lists settings and their host variables. **Credentials** lists secret names. OpenMapX supplies the database login. Manage the permanent ID, primary feed selection (`ingestFeeds`), crowd credits and generated keys in the [extension settings](openmapx.md).
+Open **Admin → System → Services** and choose `openconditions-ingest` or `openconditions-ingest-heavy`. **Configuration** lists settings and their host variables. **Credentials** lists secret names. OpenMapX supplies the database login. Manage the permanent ID, approved feeds (`ingestFeeds`), feeds for the heavy process (`ingestWorkerFeeds`), crowd credits and generated keys in the [extension settings](openmapx.md).
 
 In the instance directory, run `chmod 600 infra/docker/.env` before editing the file. Enter each setting on its own line. Never interpolate a credential into another variable. For example, to increase the primary's rate limit, add `SERVICE_OPENCONDITIONS_INGEST_RATE_LIMIT_MAX=300` and run `openmapx services start openconditions-ingest`.
 
@@ -35,24 +35,25 @@ For a standalone server, size the [database pools](database-migrations.md#connec
 
 ## Polling and feed selection
 
-| Variable                              | Default and effect                                                                                                                                                                                                                                                                                                                   |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `OPENCONDITIONS_INGEST_ROLE`          | `primary` runs the API, polling and maintenance. `feeds` runs assigned polls and a health check.                                                                                                                                                                                                                                     |
-| `OPENCONDITIONS_INGEST_FEEDS`         | Empty selects **all** polled feeds on the primary, including [Canadian Datamart alerts](provider-coverage.md#canadian-alerts-and-weather), which require separate permission for this polling method. Supply comma-separated IDs or patterns such as `nl-ndw-*`. Required for a [second process](ingest.md#a-second-ingest-process). |
-| `OPENCONDITIONS_INGEST_FEEDS_EXCLUDE` | Empty. Exclusions apply after selection.                                                                                                                                                                                                                                                                                             |
-| `OPENCONDITIONS_INGEST_HANDOVER_MS`   | `0`. Positive values skip migrations and grants. Use only for [compatible rolling deployments](ingest.md#rolling-deployments).                                                                                                                                                                                                       |
+| Variable                               | Default and effect                                                                                                                                                                                         |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OPENCONDITIONS_INGEST_ROLE`           | `primary` runs the API, polling and maintenance. `feeds` polls the feeds given to a worker and serves a health check.                                                                                      |
+| `OPENCONDITIONS_INGEST_FEEDS`          | Empty. No publisher is contacted for feed data. Accepts comma-separated `feed-id@review` entries [from `feed-review`](feeds.md#approve-feeds). Patterns are refused. Set the same value on both processes. |
+| `OPENCONDITIONS_INGEST_WORKER_FEEDS`   | Empty. IDs of approved feeds the [second process](ingest.md#a-second-ingest-process) polls instead of the primary. Set the same value on both. On-demand feeds stay with the primary.                      |
+| `OPENCONDITIONS_OSM_MAXSPEED_FALLBACK` | Off. `true` lets the primary ask Overpass each night for speed limits near approved sensors without a speed baseline. This sends their locations.                                                          |
+| `OPENCONDITIONS_INGEST_HANDOVER_MS`    | `0`. Positive values skip migrations and grants. Use only for [compatible rolling deployments](ingest.md#rolling-deployments).                                                                             |
 
-An inclusion pattern matching no known ID stops startup. A pattern matching only disabled, discovered or on-demand sources logs a warning. A second process must have at least one polled feed after exclusions. An exclusion with no match only warns.
+An entry that is not a feed ID with a review code stops startup, and so do contradictory lists. An ID missing from the catalogue is logged as an error and shown to the operator under `selection.unavailable` in `/feeds/status`. The other feeds carry on.
 
-Selection controls scheduled polls. The API can still trigger [on-demand reads](feeds.md#on-demand-feeds), and background jobs can contact providers for speed baselines or road data. To restrict outgoing requests, review those settings and enforce network policy on the host.
+The selection does not cover a [remote catalogue](#catalogue-overrides) or the [road graph import](routing.md#import-a-road-graph). Each has its own setting and is off by default. To restrict outgoing requests further, enforce a network policy on the host.
 
 ### Catalogue overrides
 
-Ingest loads the catalogue at startup. For a given feed ID, a mounted definition takes precedence over a remote definition, which takes precedence over the bundled one. Review URLs, rights and credentials before adding either layer. Use the same catalogue on both processes.
+Ingest loads the catalogue at startup. For a given feed ID, a mounted definition takes precedence over a remote definition, which takes precedence over the bundled one. Review URLs, rights and credentials before adding either layer. Use the same catalogue on both processes. A definition that changes an approved feed's terms or requests needs [another review](feeds.md#when-a-feed-needs-another-review).
 
 - Set `OPENCONDITIONS_FEEDS_DIR` to a readable directory laid out like [feeds/](https://github.com/OpenConditions/openconditions/tree/main/feeds), with `<domain>/<region>.jsonc` files and optional `credentials.jsonc`. Verify the mount. A missing directory contributes no overrides. OpenMapX does not expose this setting.
-- To fetch a bundle on startup, set `OPENCONDITIONS_FEEDS_REMOTE_ENABLED=true` and `OPENCONDITIONS_FEEDS_REMOTE_URL` to a public HTTPS URL serving the [atlas format](https://github.com/OpenConditions/openconditions/tree/main/atlas). Keep secrets out of the URL and bundle. Ingest validates the merged catalogue and rejects remote definitions that could redirect shared credentials to a new host.
-- Persist `OPENCONDITIONS_STATE_DIR`. The remote layer caches its last accepted bundle in `feeds/remote-snapshot.json` under that directory (default `/data`). On failure it tries the saved copy, then skips the remote layer if necessary. Check the startup log and `/feeds/status` after a restart. A missing remote-only ID in the inclusion list prevents startup.
+- To fetch a bundle on startup, set `OPENCONDITIONS_FEEDS_REMOTE_ENABLED=true` and `OPENCONDITIONS_FEEDS_REMOTE_URL` to a public HTTPS URL serving the [atlas format](https://github.com/OpenConditions/openconditions/tree/main/atlas). Keep secrets out of the URL and bundle. Ingest validates the merged catalogue and rejects remote definitions that could redirect shared credentials to a new host. Neither layer can approve a feed or use a method its publisher forbids, such as [searching Canadian Datamart listings](provider-coverage.md#canadian-alerts-and-weather).
+- Persist `OPENCONDITIONS_STATE_DIR`. The remote layer caches its last accepted bundle in `feeds/remote-snapshot.json` under that directory (default `/data`). On failure it tries the saved copy, then skips the remote layer if necessary. Check the startup log and `/feeds/status` after a restart. A selected feed that only the remote layer defines stays off while that layer is missing.
 
 ### Credentials
 
@@ -119,7 +120,7 @@ Compose and OpenMapX allow `8g` for primary ingest and `6g` for the heavy proces
 
 ## Roads and crowd reports
 
-Configure [graph coverage and binding](routing.md#import-a-road-graph) with `SEGMENT_REGIONS`, `SEGMENT_HIGHWAY_CLASSES` and `BIND_*`. An empty region list imports no roads. Set `OPENLR_RESOLVER_URL` only with a working resolver. Set `OPENCONDITIONS_OSM_MAXSPEED_FALLBACK=false` to stop nightly Overpass lookups for sensors without a speed baseline.
+Configure [graph coverage and binding](routing.md#import-a-road-graph) with `SEGMENT_REGIONS`, `SEGMENT_HIGHWAY_CLASSES` and `BIND_*`. An empty region list imports no roads. Set `OPENLR_RESOLVER_URL` only with a working resolver. Nightly Overpass lookups for sensors without a speed baseline are [off by default](#polling-and-feed-selection).
 
 Set `TRAVEL_TIME_ROUTING=true` to [try published travel times for routing](speed-coverage.md#try-travel-times-for-routing). It is off by default, and any other value leaves it off.
 

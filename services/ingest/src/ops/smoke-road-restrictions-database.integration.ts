@@ -11,6 +11,7 @@ import {
 } from "@openconditions/test-database/profile";
 import postgres from "postgres";
 import { GenericContainer, Wait } from "testcontainers";
+import { permitAcquisition } from "../acquisition/permit.js";
 import { loadIngestCatalog } from "../domains.js";
 import { activateRoadGraph } from "../pipeline/graph-state.js";
 import { importOsmRoads } from "../pipeline/osm-import.js";
@@ -89,10 +90,12 @@ export async function runRestrictionSmokeWithDatabase(
   options: RunRestrictionSmokeOptions,
 ): Promise<RestrictionSmokeDatabaseReport> {
   if (!options.spineFile) throw new Error("smoke: --spine is required in disposable mode");
-  const feed = (await loadIngestCatalog()).feeds.find(
+  const configured = (await loadIngestCatalog()).feeds.find(
     (candidate) => candidate.id === options.sourceId,
   );
-  if (!feed) throw new Error(`smoke: restriction smoke source not configured`);
+  if (!configured) throw new Error(`smoke: restriction smoke source not configured`);
+  // Naming the source is the approval of this one-off run; it touches no instance's.
+  const feed = permitAcquisition(configured);
 
   const spine = JSON.parse(await readFile(options.spineFile, "utf8")) as {
     segments?: SpineSegment[];

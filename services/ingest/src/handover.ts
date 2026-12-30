@@ -1,10 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { appliedSchemaVersion, expectedSchemaVersion } from "@openconditions/core/server";
-import type { Catalog } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
+import type { AcquisitionPlan } from "./acquisition/plan.js";
 import { claimIngestWork, IngestClaimConflict } from "./claims.js";
-import type { IngestPlan } from "./ingest-role.js";
+import type { IngestRole } from "./ingest-role.js";
 
 const HANDOVER = "OPENCONDITIONS_INGEST_HANDOVER_MS";
 
@@ -18,9 +18,15 @@ export function handoverTimeoutMs(env = process.env): number {
   return ms;
 }
 
+/** What a process claims: its role, and the feeds it may come to poll. */
+export interface WorkAssignment {
+  role: IngestRole;
+  feeds: readonly { id: string }[];
+}
+
 /** Tag rolling pools by assignment and process. A killed client's SQL can
  * still be running after PostgreSQL releases its separate claims session. */
-export function rollingSession(plan: IngestPlan) {
+export function rollingSession(plan: WorkAssignment) {
   const group =
     plan.role === "primary"
       ? "primary"
@@ -65,8 +71,8 @@ async function previousSessionsEnded(sql: postgres.Sql, session: RollingSession)
  */
 export async function beginHandover(
   claims: postgres.Sql,
-  plan: IngestPlan,
-  catalog: Catalog,
+  work: WorkAssignment,
+  { catalog, authority }: Pick<AcquisitionPlan, "catalog" | "authority">,
   timeoutMs: number,
   session: RollingSession,
 ) {
@@ -81,7 +87,14 @@ export async function beginHandover(
   // PostgreSQL's bigint key space is separate from the two-key work claims.
   // Catalogue paths are local to the image or mount.
   const signature = JSON.stringify(
-    ["openconditions-ingest-v1", expected, plan.role, plan.feeds.map((f) => f.id).sort(), catalog],
+    [
+      "openconditions-ingest-v2",
+      expected,
+      work.role,
+      work.feeds.map((f) => f.id).sort(),
+      authority,
+      catalog,
+    ],
     (key, value) => (key === "file" ? undefined : value),
   );
   const key = (purpose: string) =>
@@ -108,13 +121,13 @@ export async function beginHandover(
       ownsMarker ||= (await take(owner)) === true;
       if (ownsMarker && !claimed) {
         try {
-          await claimIngestWork(claims, plan);
+          await claimIngestWork(claims, work);
           claimed = true;
         } catch (error) {
           if (!(error instanceof IngestClaimConflict)) throw error;
           if (!standby) {
             throw new Error(
-              "ingest work already claimed with a different catalogue, feed assignment or handover setting; use a stop-first deployment",
+              "ingest work already claimed with a different catalogue, feed selection, review, assignment or handover setting; use a stop-first deployment",
             );
           }
         }

@@ -13,7 +13,7 @@ const bump = (versions: string[], key: string, version: string) =>
 
 describe("schema versions", () => {
   it("lists the kernel and every kind, property, effect, selector and result schema", () => {
-    expect(local).toContain("kernel@1.2");
+    expect(local).toContain("kernel@2.0");
     expect(local).toContain("situation/incident@1.2");
     expect(local).toContain("observation/traffic.speed@1.0");
     expect(local).toContain("effect/closure@1.0");
@@ -33,7 +33,7 @@ describe("schema versions", () => {
     const shared = sharedSchemaMajors(local, peer);
     expect(shared).toContain("situation/incident@1");
     expect(shared).not.toContain("observation/traffic.speed@1");
-    expect(sharedSchemaMajors(local, bump(local, "kernel", "2.0"))).toEqual([]);
+    expect(sharedSchemaMajors(local, bump(local, "kernel", "3.0"))).toEqual([]);
   });
 });
 
@@ -58,7 +58,7 @@ describe("admitting a peer's record", () => {
       admitted: false,
       issues: [expect.objectContaining({ path: ["effects"] })],
     });
-    expect(admitRecord(registry, bump(local, "kernel", "2.0"), invalid)).toMatchObject({
+    expect(admitRecord(registry, bump(local, "kernel", "3.0"), invalid)).toMatchObject({
       admitted: false,
       skipped: "the peer runs another kernel major",
     });
@@ -68,7 +68,7 @@ describe("admitting a peer's record", () => {
     });
   });
   it("checks a phase's effect major even after a compatible newer minor", () => {
-    const peer = bump(bump(local, "kernel", "1.9"), "effect/closure", "2.0");
+    const peer = bump(bump(local, "kernel", "2.9"), "effect/closure", "2.0");
     expect(admitRecord(registry, peer, works(record.effects))).toEqual({
       admitted: false,
       skipped: "the peer does not run effect/closure@1",
@@ -146,7 +146,7 @@ describe("admitting a peer's record", () => {
       admitted: false,
       skipped: "the peer does not run situation/incident@1",
     });
-    expect(admitRecord(registry, bump(local, "kernel", "2.0"), record)).toEqual({
+    expect(admitRecord(registry, bump(local, "kernel", "3.0"), record)).toEqual({
       admitted: false,
       skipped: "the peer runs another kernel major",
     });

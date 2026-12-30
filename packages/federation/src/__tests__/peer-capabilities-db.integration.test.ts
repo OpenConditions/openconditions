@@ -109,7 +109,7 @@ describe("a peer's capabilities", () => {
     const otherKernel = buildActorDocument(
       CONFIG,
       [key],
-      versions.map((v) => (v.startsWith("kernel@") ? "kernel@2.0" : v)),
+      versions.map((v) => (v.startsWith("kernel@") ? "kernel@1.2" : v)),
     );
     expect(await peerVersionsFromActor(otherKernel, peer(), local)).toEqual({
       ok: false,

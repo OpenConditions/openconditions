@@ -1,6 +1,6 @@
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { resolveOsmMaxspeed } from "../pipeline/osm-maxspeed.js";
 import { seedSpeedHour } from "./helpers/flow-series.js";
 
@@ -43,7 +43,6 @@ afterAll(async () => {
 afterEach(async () => {
   await sql`DELETE FROM conditions.sensor_baseline`;
   await sql`TRUNCATE conditions.observation_latest CASCADE`;
-  delete process.env["OPENCONDITIONS_OSM_MAXSPEED_FALLBACK"];
 });
 
 describe("resolveOsmMaxspeed", () => {
@@ -56,7 +55,7 @@ describe("resolveOsmMaxspeed", () => {
       queries.push(String(init?.body));
       return new Response(overpass, { status: 200 });
     }) as unknown as typeof fetch;
-    const { updated } = await resolveOsmMaxspeed(sql, {
+    const { updated } = await resolveOsmMaxspeed(sql, ["src"], {
       fetch: recording,
       now: () => new Date().toISOString(),
       batchCap: 50,
@@ -87,7 +86,7 @@ describe("resolveOsmMaxspeed", () => {
       calls++;
       throw new Error("overpass down");
     }) as unknown as typeof fetch;
-    const { updated } = await resolveOsmMaxspeed(sql, {
+    const { updated } = await resolveOsmMaxspeed(sql, ["src"], {
       fetch: bad,
       now: () => new Date().toISOString(),
       batchCap: 50,
@@ -101,19 +100,26 @@ describe("resolveOsmMaxspeed", () => {
     expect(rows[0]!.method).toBe("derived");
   }, 30_000);
 
-  it("is a no-op when the env gate is disabled", async () => {
-    const key = await seedSample("1", "src");
-    process.env["OPENCONDITIONS_OSM_MAXSPEED_FALLBACK"] = "false";
-    const { updated } = await resolveOsmMaxspeed(sql, {
-      fetch: fetchFn,
-      now: () => new Date().toISOString(),
-      batchCap: 50,
-      overpassUrl: OVERPASS,
-    });
-    expect(updated).toBe(0);
-    const rows = await sql<{ n: number }[]>`
-      SELECT count(*)::int AS n FROM conditions.sensor_baseline WHERE subject_key = ${key}`;
-    expect(rows[0]!.n).toBe(0);
+  it("asks for nothing without a source, and for no source it was not given", async () => {
+    const own = await seedSample("9", "src");
+    // Seeded first and sorted first, an earlier source must not use up the batch either.
+    await seedSample("1", "former");
+    await seedSample("2", "former");
+    const asked = vi.fn(fetchFn);
+    const run = (sources: string[]) =>
+      resolveOsmMaxspeed(sql, sources, {
+        fetch: asked,
+        now: () => new Date().toISOString(),
+        batchCap: 1,
+        overpassUrl: OVERPASS,
+      });
+    expect(await run([])).toEqual({ updated: 0 });
+    expect(asked).not.toHaveBeenCalled();
+    expect(await run(["src"])).toEqual({ updated: 1 });
+    expect(asked).toHaveBeenCalledOnce();
+    const rows = await sql<{ subject_key: string }[]>`
+      SELECT subject_key FROM conditions.sensor_baseline`;
+    expect(rows.map((r) => r.subject_key)).toEqual([own]);
   }, 30_000);
 
   it("tolerates a per-sensor Overpass failure without aborting the batch", async () => {
@@ -125,7 +131,7 @@ describe("resolveOsmMaxspeed", () => {
       if (calls === 1) throw new Error("network down");
       return new Response(overpass, { status: 200 });
     }) as unknown as typeof fetch;
-    const { updated } = await resolveOsmMaxspeed(sql, {
+    const { updated } = await resolveOsmMaxspeed(sql, ["src"], {
       fetch: flaky,
       now: () => new Date().toISOString(),
       batchCap: 50,

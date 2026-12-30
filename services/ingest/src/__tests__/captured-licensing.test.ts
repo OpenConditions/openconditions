@@ -16,6 +16,7 @@ import { registry, situationDraft } from "./helpers/situations.js";
 
 const source = {
   id: "example",
+  format: "datex2",
   name: "Named dataset",
   license: "LicenseRef-TfL-Transport-Data-Service",
   attribution: "Required provider wording",
@@ -44,7 +45,11 @@ describe("acquisition captures licence definitions", () => {
   it("stamps immutable definitions and every upstream publisher while preserving policy identity", () => {
     const stamped = stampAttribution(
       {
-        provenance: { attribution: {}, upstream: [{ publisher: "Borough", license: "CC-BY-4.0" }] },
+        provenance: {
+          sourceFormat: source.format,
+          attribution: {},
+          upstream: [{ publisher: "Borough", license: "CC-BY-4.0" }],
+        },
       },
       source,
     );
@@ -86,7 +91,9 @@ describe("acquisition captures licence definitions", () => {
 describe("upstream licensing within a poll", () => {
   const credit = { publisher: "Grid", license: "LicenseRef-KOGL-Type-1" };
   const upstreamOf = (stamp: ReturnType<typeof attributionStamp>, recordId: string) => {
-    const draft = stamp({ provenance: { upstream: [{ ...credit, recordId }] } });
+    const draft = stamp({
+      provenance: { sourceFormat: source.format, upstream: [{ ...credit, recordId }] },
+    });
     return (draft.provenance as { upstream: [{ recordId: string; licensing: Licensing }] })
       .upstream[0];
   };
@@ -132,7 +139,9 @@ describe("upstream licensing within a poll", () => {
       ...credit,
       source: { sourceId: "old", attribution: { provider: "Old", license: credit.license } },
     };
-    const input = { provenance: { upstream: [captured, credit, historic, captured] } };
+    const input = {
+      provenance: { sourceFormat: source.format, upstream: [captured, credit, historic, captured] },
+    };
     const before = structuredClone(input);
     const derived = upstreamOf(stamp, "warm").licensing;
     const { upstream } = stamp(input).provenance as { upstream: { licensing?: Licensing }[] };
@@ -146,7 +155,11 @@ describe("upstream licensing within a poll", () => {
     expect(upstream[2]).toBe(historic);
     expect(Object.isFrozen(licensing)).toBe(false);
     expect(input).toStrictEqual(before);
-    expect(() => stamp({ provenance: { upstream: [{ ...credit, publisher: "" }] } })).toThrow();
+    expect(() =>
+      stamp({
+        provenance: { sourceFormat: source.format, upstream: [{ ...credit, publisher: "" }] },
+      }),
+    ).toThrow();
   });
 
   it("bounds reuse by distinct pairs even when all licences name one publisher", () => {
@@ -157,7 +170,7 @@ describe("upstream licensing within a poll", () => {
     }));
     const read = () =>
       (
-        stamp({ provenance: { upstream } }).provenance as {
+        stamp({ provenance: { sourceFormat: source.format, upstream } }).provenance as {
           upstream: { licensing: Licensing }[];
         }
       ).upstream;
@@ -223,7 +236,7 @@ it("captures every configured and disabled feed's reviewed metadata without losi
 it("captures the actual national issuer of a MeteoAlarm warning without changing its grant", () => {
   const stamped = stampAttribution(
     {
-      provenance: {},
+      provenance: { sourceFormat: "meteoalarm" },
       details: {
         cap: { senderName: [{ lang: "de", text: "Actual NMHS" }], web: "https://warning.test/" },
       },
@@ -244,16 +257,19 @@ it("stamps one poll's drafts with one attribution, unless a draft names its own 
   const stamp = attributionStamp({ ...source, format: "meteoalarm" });
   const attributionOf = (draft: Record<string, unknown>) =>
     (stamp(draft).provenance as { attribution: unknown }).attribution;
-  const first = attributionOf({ provenance: { recordId: "a" } });
-  const second = attributionOf({ provenance: { recordId: "b" } });
+  const first = attributionOf({ provenance: { sourceFormat: "meteoalarm", recordId: "a" } });
+  const second = attributionOf({ provenance: { sourceFormat: "meteoalarm", recordId: "b" } });
   const issued = attributionOf({
-    provenance: { recordId: "c" },
+    provenance: { sourceFormat: "meteoalarm", recordId: "c" },
     details: { cap: { senderName: "Actual NMHS" } },
   });
   expect(second).toBe(first);
   expect(first).toEqual(
     (
-      stampAttribution({ provenance: {} }, { ...source, format: "meteoalarm" }).provenance as {
+      stampAttribution(
+        { provenance: { sourceFormat: "meteoalarm" } },
+        { ...source, format: "meteoalarm" },
+      ).provenance as {
         attribution: unknown;
       }
     ).attribution,
@@ -264,7 +280,7 @@ it("stamps one poll's drafts with one attribution, unless a draft names its own 
 
 it("does not emit an invalid publisher or truncate the CAP originator when localized names exceed the bound", () => {
   const draft = {
-    provenance: {},
+    provenance: { sourceFormat: "meteoalarm" },
     details: {
       cap: {
         senderName: [
@@ -291,8 +307,11 @@ describe("National Highways acquisition terms", () => {
   it("publishes the custom reuse grant without asserting indefinite retention or catalogue admission", () => {
     const feed = repoFeed("gb-nationalhighways-events");
     const attr = Attribution.parse(
-      (stampAttribution({ provenance: {} }, feed).provenance as { attribution: unknown })
-        .attribution,
+      (
+        stampAttribution({ provenance: { sourceFormat: feed.format } }, feed).provenance as {
+          attribution: unknown;
+        }
+      ).attribution,
     );
     expect(attr.license).toBe("LicenseRef-National-Highways-Transport-Data-Feeds");
     expect(attr.licensing?.bindings[0]?.license).toEqual({
@@ -329,8 +348,11 @@ describe("National Highways acquisition terms", () => {
   it("captures the exact acknowledgement and unresolved placement, and keeps the terms reading for operators", () => {
     const feed = repoFeed("gb-nationalhighways-events");
     const attr = Attribution.parse(
-      (stampAttribution({ provenance: {} }, feed).provenance as { attribution: unknown })
-        .attribution,
+      (
+        stampAttribution({ provenance: { sourceFormat: feed.format } }, feed).provenance as {
+          attribution: unknown;
+        }
+      ).attribution,
     );
     expect(attr.provider).toBe("Powered by National Highways’ Transport Data Feeds");
     const binding = attr.licensing?.bindings[0];

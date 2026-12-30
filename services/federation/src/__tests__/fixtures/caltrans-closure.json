@@ -1,0 +1,101 @@
+{
+  "id": "oc:situation:us-ca-caltrans-d04-events:T1AA-0001-2026-07-31-05:10:00",
+  "class": "situation",
+  "kind": "closure",
+  "type": "closure",
+  "subtype": "ramp",
+  "temporality": "scheduled",
+  "planned": true,
+  "certainty": "unknown",
+  "severity": {
+    "label": "major",
+    "source": "derived"
+  },
+  "headline": [
+    {
+      "lang": "en",
+      "text": "US-101 North Off Ramp full closure"
+    }
+  ],
+  "description": [
+    {
+      "lang": "en",
+      "text": "Pavement Work. Standard. From Route 101 (North). To Example Avenue (North)"
+    }
+  ],
+  "validity": {
+    "status": "planned",
+    "start": "2026-07-31T12:10:00.000Z",
+    "end": "2026-07-31T15:00:00.000Z",
+    "startVerified": false,
+    "endVerified": false
+  },
+  "effects": [
+    {
+      "id": "T1AA-0001-2026-07-31-05:10:00/closure",
+      "kind": "closure",
+      "v": 1,
+      "direction": {
+        "value": "unknown",
+        "basis": "compass",
+        "compass": "N",
+        "text": "North"
+      },
+      "scope": "ramp",
+      "applicability": {
+        "kind": "all"
+      },
+      "compliance": "mandatory",
+      "normalization": "complete",
+      "actionStatus": "approved"
+    }
+  ],
+  "details": {
+    "kind": "closure",
+    "v": 1
+  },
+  "location": {
+    "geometry": {
+      "type": "MultiPoint",
+      "coordinates": [[-122.4, 37.6], [-122.399, 37.602]]
+    },
+    "extent": "point",
+    "geometryOrigin": "source",
+    "fuzziness": "exact",
+    "roads": [
+      {
+        "ref": "US-101",
+        "from": "Route 101",
+        "to": "Example Avenue",
+        "carriageway": "exit"
+      }
+    ],
+    "direction": {
+      "value": "unknown",
+      "basis": "compass",
+      "compass": "N",
+      "text": "North"
+    },
+    "admin": {
+      "country": "US"
+    }
+  },
+  "provenance": {
+    "origin": "feed",
+    "sourceId": "us-ca-caltrans-d04-events",
+    "sourceFormat": "caltrans-lcs",
+    "accessMode": "bulk",
+    "recordId": "T1AA-0001-2026-07-31-05:10:00",
+    "attribution": {
+      "provider": "Caltrans",
+      "license": "CC0-1.0"
+    },
+    "privacy": {
+      "class": "authoritative"
+    }
+  },
+  "freshness": {
+    "fetchedAt": "2026-07-31T12:05:00.000Z",
+    "expiresAt": "2026-07-31T12:15:00.000Z"
+  }
+}

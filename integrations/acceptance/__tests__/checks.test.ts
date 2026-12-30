@@ -634,9 +634,41 @@ describe("runChecks", () => {
 });
 
 describe("installSettings", () => {
+  it("uses the same instance as the host's install smoke test", () => {
+    const settings = "key=private\tinstanceId=smoke.example.org  instanceId=other.example.org";
+    expect(installSettings(undefined, settings)).toEqual(installSettings("smoke.example.org"));
+    expect(installSettings("explicit.example.org", settings)).toEqual(
+      installSettings("explicit.example.org"),
+    );
+  });
+
+  it("offers no approvals without an instance, including during a restore rehearsal", () => {
+    expect(installSettings()).toEqual([]);
+    expect(installSettings(undefined, "key=private\ninstanceId=ignored.example.org")).toEqual([]);
+    expect(installSettings(undefined, "instanceId= instanceId=ignored.example.org")).toEqual([]);
+  });
+
   it("asks for the feeds its boxes need", () => {
-    expect(installSettings()).toEqual([
-      "ingestFeeds=fi-digitraffic-events,fi-digitraffic-cameras,fi-digitraffic-weather,fi-digitraffic-maintenance,fi-digitraffic-charging,fr-prixcarburants-fuel,ca-cbsa-waits,ch-bs-basel-parking,us-ca-caltrans-d04-signs,eu-meteoalarm-alerts,us-nws-alerts,usgs-quakes",
+    const [setting, ...rest] = installSettings("maps.example.org");
+    expect(rest).toEqual([]);
+    expect(setting).toMatch(/^ingestFeeds=/);
+    const entries = setting?.slice("ingestFeeds=".length).split(",") ?? [];
+    expect(entries.map((entry) => entry.split("@")[0])).toEqual([
+      "fi-digitraffic-events",
+      "fi-digitraffic-cameras",
+      "fi-digitraffic-weather",
+      "fi-digitraffic-maintenance",
+      "fi-digitraffic-charging",
+      "fr-prixcarburants-fuel",
+      "ca-cbsa-waits",
+      "ch-bs-basel-parking",
+      "us-ca-caltrans-d04-signs",
+      "eu-meteoalarm-alerts",
+      "us-nws-alerts",
+      "usgs-quakes",
     ]);
+    for (const entry of entries) expect(entry).toMatch(/@r1\.0\.[0-9a-f]{20}$/);
+    // An approval is one instance's own.
+    expect(installSettings("other.example.org")).not.toEqual([setting]);
   });
 });

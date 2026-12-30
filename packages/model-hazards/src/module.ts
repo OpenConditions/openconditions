@@ -34,30 +34,6 @@ const cap = (vocabulary: string, table: Readonly<Record<string, string | null>>)
   vocabularyCrosswalk(vocabulary, [{ target: "cap", table }], []);
 
 /**
- * The wire formats hazards parses: CAP XML, NWS's GeoJSON-LD projection of
- * CAP, MeteoAlarm's CAP as JSON, the FIRMS fire-pixel CSV, the Sentinel-3
- * SLSTR fire radiative power CSV, NIFC's WFIGS incidents and perimeters,
- * EFFIS burnt areas, NOAA HMS smoke, the USGS earthquake GeoJSON, NASA EONET
- * events and GDACS's RSS.
- */
-export const HAZARDS_SOURCE_FORMATS = [
-  "jma-xml",
-  "nsw-rfs",
-  "cap",
-  "nws",
-  "meteoalarm",
-  "firms",
-  "slstr-frp",
-  "wfigs",
-  "effis",
-  "hms",
-  "usgs",
-  "geonet",
-  "eonet",
-  "gdacs",
-] as const;
-
-/**
  * The hazards registry module: warnings an authority issues as CAP alerts,
  * and hazard events from authorities and satellites (fire perimeters,
  * burnt areas, smoke, floods, earthquakes, storms, eruptions) with the fire
@@ -72,7 +48,6 @@ export const hazardsModule: RegistryModule = {
       description:
         "Warnings and hazard events from authorities and satellites, typically area-based: CAP alerts of every category, wildfires, smoke, floods, earthquakes, tropical cyclones, volcanoes.",
     }),
-    extendVocabulary({ vocabulary: "source_format", values: HAZARDS_SOURCE_FORMATS }),
     extendVocabulary({
       vocabulary: "external_id_scheme",
       values: [

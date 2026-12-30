@@ -12,6 +12,7 @@ import { guardedFetch, guardOptionsFromEnv } from "./egress.js";
 import { endpointFetch } from "./endpoint-budget.js";
 import { abortable } from "./fetch-transport.js";
 import type { AuthorizationCodeAuth, GrantRequest, OAuthGrants } from "./oauth-grant.js";
+import { assertProviderMethod } from "./provider-policy.js";
 
 /**
  * Per-feed authentication. Turns a feed's declared `auth` into a `fetch`
@@ -76,11 +77,21 @@ type CredentialReader = ReturnType<typeof credentialReader>;
  * re-wrap at 64 columns. Returns the input unchanged when it holds no PEM block.
  */
 export function normalizePem(raw: string): string {
-  const re = /-----BEGIN ([A-Z0-9 ]+?)-----([\s\S]*?)-----END \1-----/g;
+  // Scan each boundary once. A second BEGIN replaces an unfinished block,
+  // so malformed input never makes us search the same body repeatedly.
+  let pending: { label: string; start: number } | undefined;
   const blocks: string[] = [];
-  for (let m = re.exec(raw); m !== null; m = re.exec(raw)) {
-    const label = m[1] ?? "";
-    const body = ((m[2] ?? "").match(/[A-Za-z0-9+/=]/g) ?? []).join("");
+  for (const marker of raw.matchAll(/-----(BEGIN|END) ([A-Z0-9 ]+)-----/g)) {
+    const label = marker[2];
+    if (!label) continue;
+    if (marker[1] === "BEGIN") {
+      pending = { label, start: marker.index + marker[0].length };
+      continue;
+    }
+    const block = pending;
+    pending = undefined;
+    if (block?.label !== label) continue;
+    const body = raw.slice(block.start, marker.index).replace(/[^A-Za-z0-9+/=]/g, "");
     const wrapped = body.match(/.{1,64}/g)?.join("\n") ?? "";
     blocks.push(`-----BEGIN ${label}-----\n${wrapped}\n-----END ${label}-----`);
   }
@@ -231,8 +242,9 @@ function oauthGrantFetch(
 }
 
 /**
- * Wraps `baseFetch` so every request for `feed` carries its credential. Returns
- * `baseFetch` unchanged for keyless feeds. Reads each credential from its
+ * Wraps `baseFetch` so every request for `feed` carries its credential, a
+ * keyless feed's going out as it is, and refuses one its publisher forbids
+ * (see `assertProviderMethod`). Reads each credential from its
  * derived env var (or `_FILE` variant), else its field's `default` (e.g. a
  * public key); throws if a required static secret is missing (the scheduler
  * gates on {@link hasCredentials} first, so this only fires on misconfiguration).
@@ -240,7 +252,16 @@ function oauthGrantFetch(
  * role's endpoint so the pinned mTLS transport applies its limits and
  * tolerant requests can acquire OAuth client tokens independently.
  */
-export function makeAuthorizedFetch(
+export function makeAuthorizedFetch(...args: Parameters<typeof authorizedFetch>): typeof fetch {
+  const send = authorizedFetch(...args);
+  // Before the authorization: a request the publisher forbids asks for no token either.
+  return async (input, init) => {
+    assertProviderMethod(input instanceof Request ? input.url : String(input), init);
+    return send(input, init);
+  };
+}
+
+function authorizedFetch(
   feed: CatalogFeed,
   baseFetch: typeof fetch,
   env: Env = process.env,

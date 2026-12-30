@@ -22,6 +22,7 @@ import {
 import { heldBuffer, holdPayload } from "./held.js";
 import { getPath } from "./layouts/row.js";
 import type { PayloadDigest } from "./payload.js";
+import { assertProviderMethod, listingInit } from "./provider-policy.js";
 import { redactUrl } from "./redact.js";
 
 type EachSpec = NonNullable<FeedEndpoint["each"]>;
@@ -360,7 +361,7 @@ async function fetchWalk(
       kept,
       at,
       fetchFn,
-      init,
+      last ? init : listingInit(init),
       redact,
       tolerant,
       !last,
@@ -435,6 +436,7 @@ export async function fetchEndpointEach(
       if (buffer === undefined || url === undefined) {
         throw new Error(`each: missing ${each.role} payload or URL at index ${i}`);
       }
+      assertProviderMethod(url, true);
       sources.push({ buffer, url });
     }
     return fanoutResult(

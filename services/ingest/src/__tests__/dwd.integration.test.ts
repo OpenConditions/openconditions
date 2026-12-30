@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { readCatalogDir, toCatalogFeed, unzipEntries } from "@openconditions/ingest-framework";
+import { readCatalogDir, unzipEntries } from "@openconditions/ingest-framework";
 import { buildZip } from "@openconditions/ingest-framework/test/zip";
 import { buildRegistry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
@@ -15,6 +15,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
+import { permittedFeed } from "./helpers/catalog.js";
 
 const registry = buildRegistry(productionModules);
 const root = new URL("../../../../packages/weather/src/__tests__/fixtures/dwd/", import.meta.url);
@@ -24,7 +25,7 @@ const file = readCatalogDir(
   [weatherDomain],
   { otherDomains: "ignore" },
 ).files.find((f) => f.region === "de")!;
-const feed = toCatalogFeed(file.feeds[0]!, {
+const feed = permittedFeed(file.feeds[0]!, {
   domain: file.domain,
   region: file.region,
   file: file.path,
