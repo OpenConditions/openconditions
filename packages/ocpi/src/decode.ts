@@ -604,7 +604,7 @@ const RESTRICTIONS: ReadonlySet<string> = new Set([
 
 /**
  * An element's restrictions. One set to a value the decoder cannot read, or
- * one OCPI does not define, is named in `unreadable` rather than left out:
+ * one the decoder does not know, is named in `unreadable` rather than left out:
  * left out, it would apply the element beyond what was published. Nulls are
  * unset. Values are kept as written for the mapping to judge, except that a
  * kWh or duration bound of 0 is unset (NDW and OCPDB write 0 for an unset

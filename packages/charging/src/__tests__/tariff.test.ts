@@ -285,6 +285,13 @@ describe("tariffDraft", () => {
     ["a highest battery level above 100%", { max_vehicle_soc: 101 }],
     ["a negative congestion threshold", { min_congestion_threshold: -1 }],
     ["a highest congestion threshold that is no number", { max_congestion_threshold: "full" }],
+    ["a battery level as a fraction", { min_vehicle_soc: 0.8 }],
+    ["a congestion threshold that is no whole percentage", { min_congestion_threshold: 85.5 }],
+    ["a lowest battery level above the highest", { min_vehicle_soc: 90, max_vehicle_soc: 80 }],
+    [
+      "a lowest congestion threshold above the highest",
+      { min_congestion_threshold: 90, max_congestion_threshold: 0 },
+    ],
     ["restrictions that are no object", "weekends"],
   ])(
     "a restricted element with %s is never applied more widely: the tariff is no offer",
@@ -362,6 +369,22 @@ describe("tariffDraft", () => {
         },
       ],
     });
+  });
+
+  test.each([
+    ["max_vehicle_soc", "maxVehicleSocPct"],
+    ["max_congestion_threshold", "maxCongestionPct"],
+    ["min_vehicle_soc", "minVehicleSocPct"],
+    ["min_congestion_threshold", "minCongestionPct"],
+  ])("a %s of 0 is a bound like any other, never an unset one", (key, field) => {
+    const draft = offer({
+      id: "ZERO",
+      elements: [
+        { price_components: [{ type: "ENERGY", price: 0 }], restrictions: { [key]: 0 } },
+        { price_components: [{ type: "ENERGY", price: 0.5 }] },
+      ],
+    });
+    expect(draft).toMatchObject({ elements: [{ restrictions: { [field]: 0 } }, {}] });
   });
 
   test("a tariff without a priced element the model knows is no offer", () => {

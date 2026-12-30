@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
 import { chargingParser } from "./helpers/charging-parser.js";
 import { connectorsOf, siteFor } from "./helpers/components.js";
+import { sealFailures } from "./helpers/seal.js";
 import { byReadingId, fullAndStatus } from "./helpers/status-only.js";
 
 const FETCHED = "2026-12-28T10:32:48Z";
@@ -273,31 +274,46 @@ describe("irve tariffs", () => {
     expect(drainSkipped(FEED_ID)).toEqual({ malformed: 1 });
   });
 
-  test("a congestion fee is priced by the hour, with the conditions it applies under", () => {
-    const congestion = {
-      restrictions: { min_vehicle_soc: 80, min_congestion_threshold: 85 },
-      price_components: [{ type: "CONGESTION_TIME", price: 30, step_size: 60 }],
-    };
-    const out = withTariffs({ raw: { tax_included: "YES", elements: [congestion, priced(0.47)] } });
+  test("a congestion fee keeps its free minutes, its hourly price and its conditions, in order", () => {
+    const congestion = (price: number, restrictions: Record<string, unknown> = {}) => ({
+      restrictions: { min_vehicle_soc: 80, min_congestion_threshold: 85, ...restrictions },
+      price_components: [{ type: "CONGESTION_TIME", price, step_size: 60 }],
+    });
+    const out = withTariffs({
+      raw: {
+        tax_included: "YES",
+        elements: [
+          congestion(0, { min_duration: 0, max_duration: 300 }),
+          congestion(30),
+          priced(0.31, { start_time: "00:00", end_time: "08:00" }),
+          priced(0.47),
+        ],
+      },
+    });
+    expect(sealFailures(out.offers)).toEqual([]);
     expect(out.offers).toHaveLength(1);
     expect(out.offers[0]).toMatchObject({ priceIncludesVat: true });
+    const component = (type: string, amount: string, stepSize: number, unit: string) => [
+      { type, price: { amount, currency: "EUR" }, stepSize, unit },
+    ];
     expect(out.offers[0]?.["elements"]).toEqual([
       {
-        components: [
-          {
-            type: "congestion_time",
-            price: { amount: "30", currency: "EUR" },
-            stepSize: 60,
-            unit: "h",
-          },
-        ],
+        components: component("congestion_time", "0", 60, "h"),
+        restrictions: {
+          minVehicleSocPct: 80,
+          minCongestionPct: 85,
+          maxDuration: { value: 300, unit: "s" },
+        },
+      },
+      {
+        components: component("congestion_time", "30", 60, "h"),
         restrictions: { minVehicleSocPct: 80, minCongestionPct: 85 },
       },
-      expect.objectContaining({
-        components: [
-          expect.objectContaining({ type: "energy", price: { amount: "0.47", currency: "EUR" } }),
-        ],
-      }),
+      {
+        components: component("energy", "0.31", 1, "kW.h"),
+        restrictions: { startTime: "00:00", endTime: "08:00" },
+      },
+      { components: component("energy", "0.47", 1, "kW.h") },
     ]);
     expect(drainSkipped(FEED_ID)).toEqual({});
   });

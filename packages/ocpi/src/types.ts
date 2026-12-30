@@ -243,8 +243,8 @@ export interface OcpiRestrictions {
   /** 2.3.0 `BookingRestrictionType`: the element prices a booking, not a charging session. */
   booking?: string;
   /**
-   * Restrictions the publisher set that the decoder could not read, or that
-   * OCPI does not define (`restrictions` when the whole value is no object).
+   * Restrictions the publisher set that the decoder could not read or does
+   * not know (`restrictions` when the whole value is no object).
    * The element cannot be applied as published.
    */
   unreadable?: string[];

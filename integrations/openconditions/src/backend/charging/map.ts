@@ -202,10 +202,12 @@ const STATED_RESTRICTIONS: ReadonlySet<string> = new Set([
 
 /**
  * An `energy_tariff` offer as a tariff; undefined for another offer, one
- * without a priced row, or one the SDK cannot state in full. A tariff shown
- * without its congestion fee would seem complete, and a price shown without
- * one of its conditions would seem to apply to every session. A condition
- * counts by its presence, whether or not its value can be read.
+ * without a priced row, or one that prices something under a condition the SDK
+ * cannot state: shown without it, the price would seem to apply to every
+ * session. A condition counts by its presence, whether or not its value can
+ * be read. A component of a type the SDK does not have, such as Tesla's
+ * congestion fee, is left out alone, since the other prices hold without it
+ * and the tariff's text and link are where the operator explains it.
  */
 function tariffOf(offer: Rec): EnergyTariff | undefined {
   const id = str(offer["id"]);
@@ -221,8 +223,7 @@ function tariffOf(offer: Rec): EnergyTariff | undefined {
         component["type"],
       );
       const price = amountOf(component["price"]);
-      if (!type) return undefined;
-      if (price === undefined) continue;
+      if (!type || price === undefined) continue;
       const vatPct = number(component["vatPct"]);
       const stepSize = number(component["stepSize"]);
       components.push({

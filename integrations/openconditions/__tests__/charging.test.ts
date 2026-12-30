@@ -630,7 +630,7 @@ describe("charging-sites-openconditions", () => {
     expect(site.evses[0]?.connectors[0]?.tariffIds).toEqual([]);
   });
 
-  test("a tariff with a congestion fee, which the SDK has no type for, is left out", () => {
+  test("a tariff keeps its other prices and the operator's text beside a fee the SDK has no type for", () => {
     const answer = body();
     const tariff = nth(offersOf(answer, SITE_ID), 0);
     tariff.elements = [
@@ -640,7 +640,16 @@ describe("charging-sites-openconditions", () => {
       },
       { components: [{ type: "energy", price: { amount: "0.40", currency: "EUR" } }] },
     ];
-    expect(mappedSite(answer).tariffs.map((t) => t.id)).toEqual([OSM_TARIFF]);
+    tariff.altText = [{ lang: "en", text: "Congestion fees apply when the site is busy." }];
+    tariff.url = "https://operator.example/fees";
+    const site = mappedSite(answer);
+    expect(site.tariffs[0]).toMatchObject({
+      id: tariff.id,
+      elements: [{ components: [{ type: "energy", price: 0.4 }] }],
+      altText: "Congestion fees apply when the site is busy.",
+      url: "https://operator.example/fees",
+    });
+    expect(site.evses[0]?.connectors[0]?.tariffIds).toEqual([tariff.id]);
   });
 
   test("each EVSE carries its parking restrictions", () => {

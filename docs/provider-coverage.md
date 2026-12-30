@@ -97,7 +97,7 @@ Several aggregators can report the same point, each with its own delay. The newe
 
 Some operators mark a point as reserved for both disabled drivers and two-wheelers. That cannot be right, so OpenConditions leaves out both restrictions and the wheelchair access. A restriction to customers stays.
 
-A point can have several tariffs, and the file does not say which applies. Most points have none. Tesla's congestion fee is a separate `congestion_time` price per hour, with the battery level and site occupancy it applies at. Keep the credit in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/fr.jsonc) with the [Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence).
+A point can have several tariffs, and the file does not say which applies. Most points have none. Tesla's congestion fee is a separate `congestion_time` price per hour, with the battery level and site occupancy it applies from. OpenMapX does not show this fee yet, only Tesla's explanation and link beside the energy price. Keep the credit in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/fr.jsonc) with the [Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence).
 
 ## GeoNet earthquakes
 

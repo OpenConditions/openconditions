@@ -75,8 +75,9 @@ const UNREADABLE = Symbol("unreadable");
 /**
  * An element's restrictions as the model holds them; null when one of them
  * cannot be read (an unknown day or reservation type, a time or date off
- * OCPI's syntax, a negative bound, one the decoder could not read). Left out,
- * it would apply the element beyond what was published.
+ * OCPI's syntax, a negative bound, a percentage above 100 or with a fraction,
+ * one the decoder could not read). Left out, it would apply the element beyond
+ * what was published.
  */
 function restrictionsOf(r: OcpiRestrictions | undefined): Record<string, unknown> | null {
   if (r === undefined) return {};
@@ -88,8 +89,19 @@ function restrictionsOf(r: OcpiRestrictions | undefined): Record<string, unknown
   // OCPI bounds a maximum exclusively, so 0 would match nothing; NDW and
   // OCPDB write it for an unset one, and it is read as unset.
   const max = (n: number | undefined) => (n === 0 ? undefined : min(n));
-  const percent = (n: ReturnType<typeof min>) =>
-    typeof n === "number" && n > 100 ? UNREADABLE : n;
+  // Tesla documents whole percentages. A 0 is one of them, and a share written
+  // as a fraction (0.8) cannot be told from a percentage below 1.
+  const percent = (n: number | undefined) =>
+    n === undefined || (Number.isInteger(n) && n >= 0 && n <= 100) ? n : UNREADABLE;
+  // No session is within bounds that cross, so one of them is wrong.
+  const crossed = (low: number | undefined, high: number | undefined) =>
+    low !== undefined && high !== undefined && low > high;
+  if (
+    crossed(r.min_vehicle_soc, r.max_vehicle_soc) ||
+    crossed(r.min_congestion_threshold, r.max_congestion_threshold)
+  ) {
+    return null;
+  }
   const seconds = (n: number | undefined | typeof UNREADABLE) =>
     typeof n === "number" ? { value: n, unit: "s" } : n;
   const days = r.day_of_week?.map(
@@ -115,10 +127,10 @@ function restrictionsOf(r: OcpiRestrictions | undefined): Record<string, unknown
     // OCPI durations are seconds, whatever a publisher's own documentation says.
     minDuration: seconds(min(r.min_duration)),
     maxDuration: seconds(max(r.max_duration)),
-    minVehicleSocPct: percent(min(r.min_vehicle_soc)),
-    maxVehicleSocPct: percent(max(r.max_vehicle_soc)),
-    minCongestionPct: percent(min(r.min_congestion_threshold)),
-    maxCongestionPct: percent(max(r.max_congestion_threshold)),
+    minVehicleSocPct: percent(r.min_vehicle_soc),
+    maxVehicleSocPct: percent(r.max_vehicle_soc),
+    minCongestionPct: percent(r.min_congestion_threshold),
+    maxCongestionPct: percent(r.max_congestion_threshold),
     reservation:
       r.reservation === undefined ? undefined : (own(RESERVATIONS, r.reservation) ?? UNREADABLE),
     booking: r.booking === undefined ? undefined : (own(BOOKINGS, r.booking) ?? UNREADABLE),
