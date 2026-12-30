@@ -53,6 +53,7 @@ describe("the rights of what the catalogue no longer offers", () => {
     const disabled = {
       ...parent,
       terms,
+      catalog: { ...parent.catalog!, approvedChildren: [child.id, "us-wzdx-removed-events"] },
       disabled: { reason: "withdrawn", since: "2026-12-30" },
     };
     const sources = catalogueSources({

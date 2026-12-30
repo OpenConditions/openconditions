@@ -19,9 +19,14 @@ import { INGEST_DOMAINS } from "./domains.js";
  */
 export function catalogueSources(catalog: Catalog, at: Date = new Date()): SourceEntry[] {
   const offered = new Set(catalog.feeds.map((feed) => feed.id));
-  // The loader resolves an enabled catalogue only.
+  // A disabled registry grants no admissions. Resolve its current children
+  // for their rights even if an old approval is missing or no longer valid.
   const retired = materializeCatalogChildren(
-    catalog.disabled.filter((feed) => feed.catalog?.approvedChildren !== undefined),
+    catalog.disabled.flatMap((feed) =>
+      feed.catalog?.approvedChildren === undefined
+        ? []
+        : [{ ...feed, catalog: { ...feed.catalog, approvedChildren: [] } }],
+    ),
     INGEST_DOMAINS,
   );
   const sources = new Map(
@@ -29,7 +34,6 @@ export function catalogueSources(catalog: Catalog, at: Date = new Date()): Sourc
       ...catalog.feeds,
       ...catalog.discovered,
       ...catalog.disabled,
-      ...retired.scheduled,
       ...retired.discovered,
       ...catalog.sources,
     ]

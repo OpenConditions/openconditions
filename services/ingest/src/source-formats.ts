@@ -24,12 +24,7 @@ export function localSourceFormats(): ReadonlySet<string> {
 }
 
 /** Throws when a draft of `feed` carries a source format this service does not declare. */
-export function assertLocalFormat(
-  feed: Pick<CatalogFeed, "id" | "format">,
-  sourceFormat: unknown,
-): void {
-  // The feed was parsed as its own format, so a domain declares that one.
-  if (sourceFormat === feed.format) return;
+export function assertLocalFormat(feed: Pick<CatalogFeed, "id">, sourceFormat: unknown): void {
   if (typeof sourceFormat === "string" && localSourceFormats().has(sourceFormat)) return;
   throw new Error(`${feed.id}: its parser wrote the undeclared source format ${sourceFormat}`);
 }
