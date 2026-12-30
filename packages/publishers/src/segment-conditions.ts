@@ -29,6 +29,8 @@ export interface SegmentConditionJson {
   subtype: string | null;
   severity: string;
   effect: Effect;
+  /** Inherited window for a trip crossing a currently active closure later. */
+  planning_validity?: SegmentConditionRow["validity"];
   origin: string;
   evidence_state: string | null;
   routing_eligible: boolean;
@@ -186,9 +188,12 @@ export function segmentConditionsToJson(
       type: r.type,
       subtype: r.subtype,
       severity: r.severity,
-      // The window can come from the parent situation or phase. Its
-      // periods and exceptions cannot be recovered from the outer bounds.
-      effect: info.scheduled && closesRoad(r.effect) ? { ...r.effect, validity } : r.effect,
+      // Adding a trip window to the live effect would change its routing
+      // decision when the parent has no computable next transition.
+      effect: upcoming ? { ...r.effect, validity } : r.effect,
+      ...(info.scheduled && !upcoming && !r.effect.validity && closesRoad(r.effect)
+        ? { planning_validity: validity }
+        : {}),
       origin: r.origin,
       evidence_state: r.evidence_state,
       routing_eligible: r.origin === "crowd" ? r.routing_eligible === true : true,

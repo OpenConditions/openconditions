@@ -190,3 +190,17 @@ it("keeps an inherited schedule when a lane restriction closes every lane", () =
     }).scheduled_closures,
   ).toMatchObject([{ effect: { validity } }]);
 });
+
+it("keeps the active effect unchanged when the parent has no next transition", () => {
+  const validity = {
+    status: "active" as const,
+    periods: [
+      { startTime: "00:00", duration: "PT24H", repeatFrequency: "P1D", scheduleTimezone: "UTC" },
+    ],
+  };
+  const rows = [row({ validity })];
+  const both = segmentConditionsToJson(rows, at, { resolverVersion: "2.0.0", scheduled: true });
+  const plain = project(rows);
+  expect(plain.conditions).toHaveLength(1);
+  expect(both.conditions).toEqual([{ ...plain.conditions[0], planning_validity: validity }]);
+});

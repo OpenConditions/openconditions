@@ -121,3 +121,21 @@ it("publishes exact captured historical profile credits and fails closed for inc
     expect((await app.inject("/segments/profiles.json")).json()).toEqual([]);
   });
 });
+
+it("withholds every hour of one stretch if just one group loses its receipt", async () => {
+  await acquireProfile("CC-BY-4.0");
+  await sql`INSERT INTO conditions.segment_profile
+    (segment_id,from_fraction,to_fraction,dow,tod_hour,speed_kph,sample_count,computed_at,contributing,permission_licenses,contributor_receipt_ids,lineage_complete)
+    SELECT segment_id,0,1,dow,(tod_hour+1)%24,37,20,computed_at,contributing,permission_licenses,ARRAY['missing'],true FROM conditions.segment_profile`;
+  await withApp(async (app) => {
+    expect((await app.inject("/segments/profiles.json?coverage=1")).json()).toEqual([]);
+    const [row] = (
+      await app.inject({
+        url: "/segments/profiles.json?coverage=1",
+        headers: { authorization: `Bearer ${TOKEN}` },
+      })
+    ).json();
+    expect(row.hourly.filter((v: unknown) => v !== null).sort()).toEqual([37, 41]);
+    expect(row.lineage_complete).toBe(false);
+  });
+});

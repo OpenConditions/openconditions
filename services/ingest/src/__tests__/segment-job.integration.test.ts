@@ -106,7 +106,14 @@ describe("runSegmentRebuild", () => {
       now: () => NOW,
       overpassUrl: OVERPASS,
     });
-    expect(first).toMatchObject({ imported: 1, built: 1, encoded: 1, matched: 1, rebound: 1 });
+    expect(first).toMatchObject({
+      graphReady: true,
+      imported: 1,
+      built: 1,
+      encoded: 1,
+      matched: 1,
+      rebound: 1,
+    });
 
     const [graph] = await sql<
       { generation: string; regions: Array<{ id: string }>; highway_classes: string[] }[]
@@ -269,7 +276,7 @@ describe("runSegmentRebuild", () => {
       },
     });
 
-    expect(result).toMatchObject({ imported: 0, built: 0, rebound: 0 });
+    expect(result).toMatchObject({ graphReady: false, imported: 0, built: 0, rebound: 0 });
     expect(rebindCalled).toBe(false);
     const [after] = await sql<{ generation: string; status: string }[]>`
       SELECT generation, status FROM conditions.road_graph_state WHERE singleton`;
@@ -340,6 +347,7 @@ it("does not import or activate a graph without configured regions", async () =>
   delete process.env["SEGMENT_REGIONS"];
   const fetch = vi.fn();
   expect(await runSegmentRebuild(sql, { fetch, now: () => NOW, overpassUrl: OVERPASS })).toEqual({
+    graphReady: false,
     imported: 0,
     built: 0,
     encoded: 0,

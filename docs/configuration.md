@@ -123,6 +123,8 @@ Configure [graph coverage and binding](routing.md#import-a-road-graph) with `SEG
 
 Set `TRAVEL_TIME_ROUTING=true` to [try published travel times for routing](speed-coverage.md#try-travel-times-for-routing). It is off by default, and any other value leaves it off.
 
-The primary derives segment profiles on `SEGMENT_PROFILE_CRON` (`30 3 * * 1`) and rebuilds road segments on `SEGMENT_REBUILD_CRON` (`0 4 * * 1`). The image uses UTC. Set either to `off` to disable that job.
+The primary rebuilds road segments on `SEGMENT_REBUILD_CRON` (Monday at 04:00 UTC, `0 4 * * 1`). By default it derives weekly speed profiles after the rebuild activates the new graph. A failed activation skips that derivation. If you disable scheduled rebuilds, profiles run independently on Monday at 03:30 UTC.
+
+Set `SEGMENT_PROFILE_CRON` to a separate UTC cron expression to run profiles independently. Set either variable to `off` to disable that job.
 
 For [crowd reports](contributions.md), keep `OPENCONDITIONS_CROWD_LICENSE` and `OPENCONDITIONS_CROWD_SOURCE_URI` consistent across ingest and contributions. The defaults are `ODbL-1.0` and no credit URL.

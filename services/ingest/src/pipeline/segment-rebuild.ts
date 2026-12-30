@@ -43,6 +43,7 @@ export interface RunSegmentRebuildDeps {
 }
 
 export interface RunSegmentRebuildResult {
+  graphReady: boolean;
   imported: number;
   built: number;
   encoded: number;
@@ -72,13 +73,13 @@ export async function runSegmentRebuild(
     await beginRoadGraphRebuild(sql);
   } catch (err) {
     coreLog.error("[ingest] segment-rebuild: could not invalidate active graph:", err);
-    return { imported: 0, built: 0, encoded: 0, matched: 0, rebound: 0 };
+    return { graphReady: false, imported: 0, built: 0, encoded: 0, matched: 0, rebound: 0 };
   }
   if (regions.length === 0) {
     coreLog.warn(
       "[ingest] segment-rebuild: SEGMENT_REGIONS is empty; graph coverage is not configured",
     );
-    return { imported: 0, built: 0, encoded: 0, matched: 0, rebound: 0 };
+    return { graphReady: false, imported: 0, built: 0, encoded: 0, matched: 0, rebound: 0 };
   }
   const importStep =
     deps.steps?.importOsmRoads ??
@@ -149,5 +150,5 @@ export async function runSegmentRebuild(
     coreLog.error("[ingest] segment-rebuild: rebind failed:", err);
   }
 
-  return { imported, built, encoded, matched, rebound };
+  return { graphReady, imported, built, encoded, matched, rebound };
 }

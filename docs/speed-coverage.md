@@ -26,7 +26,7 @@ Where links overlap, the service splits the line at their endpoints and averages
 
 ### Read weekly profiles
 
-Use `GET /segments/profiles.json?coverage=1` for historical speeds on measured stretches. The plain URL returns whole directed ways. The coverage view requires a positive free-flow speed. It adds `from_fraction`, `to_fraction` and `geometry` to partial profiles. The geometry is a list of longitude and latitude pairs in travel order. Match that line to the routing graph before applying the profile. A way ID alone can cover several edges.
+By default the primary derives profiles after the [scheduled road rebuild](configuration.md). Use `GET /segments/profiles.json?coverage=1` for historical speeds on measured stretches. The plain URL returns whole directed ways. The coverage view requires a positive free-flow speed. It adds `from_fraction`, `to_fraction` and `geometry` to partial profiles. The geometry is a list of longitude and latitude pairs in travel order. Match that line to the routing graph before applying the profile. A way ID alone can cover several edges.
 
 Read `hourly` from Sunday at midnight in the region's local time. Each of the 168 entries gives the median speed in km/h for that hour of the week. A null means there were fewer than 20 samples. The service keeps samples and contributor permissions separate for each stretch. A restricted hour withholds that stretch from the public response. When a site moves, the next derivation drops the history before the move and any hour shared by both locations. Point counters and reconstructed journey times do not supply historical speeds.
 
