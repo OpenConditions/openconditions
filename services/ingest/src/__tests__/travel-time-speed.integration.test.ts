@@ -108,6 +108,132 @@ beforeEach(async () => {
   await activate("graph-1");
 });
 
+describe("the routing way inventory", () => {
+  const inventory = (headers: Record<string, string> = {}) =>
+    app.inject({ url: "/segments/speed-ways.csv", headers });
+  it("prepares a whole binding even without a usable time and never emits a speed", async () => {
+    await cycle([
+      route("empty", 5.006, 5.013, { seconds: null }),
+      route("poor", 5.012, 5.017, { measurement: { coveragePct: 0 } }),
+    ]);
+    expect(await rows()).toEqual([]);
+    const response = await inventory();
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toBe("way_id\n1\n2");
+    expect(response.headers["x-data-license"]).toBe("CC0-1.0, ODbL-1.0");
+    vi.stubEnv("TRAVEL_TIME_ROUTING", "false");
+    expect((await inventory(operator)).body).toBe("way_id");
+  });
+
+  it("rechecks scope, receipts and the graph instead of trusting an old match", async () => {
+    await cycle([route("private", 5.002, 5.008)]);
+    await seedTravelTimeSource(sql, SRC, { restricted: true });
+    expect((await inventory()).body).toBe("way_id");
+    const own = await inventory(operator);
+    expect(own.body).toBe("way_id\n1");
+    expect(own.headers["cache-control"]).toContain("no-store");
+    await activate("graph-2");
+    expect((await inventory(operator)).body).toBe("way_id");
+    await bindTravelTimeRoutes(sql, now);
+    await seedTravelTimeSource(sql, SRC);
+    expect((await inventory()).body).toBe("way_id\n1");
+    await sql`UPDATE conditions.observation_latest SET contributor_receipt_id=NULL`;
+    expect((await inventory()).body).toBe("way_id");
+  });
+
+  it("includes measured links independently of travel times and excludes point counters", async () => {
+    vi.stubEnv("TRAVEL_TIME_ROUTING", "false");
+    await writeSiteReadings(
+      sql,
+      "direct",
+      [
+        { site: "point", at, speed: 30, geometry: { type: "Point", coordinates: [5.005, 52] } },
+        {
+          site: "link",
+          at,
+          speed: 30,
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [5.012, 52],
+              [5.018, 52],
+            ],
+          },
+        },
+      ],
+      at,
+    );
+    await matchSensors(sql, now);
+    expect((await inventory()).body).toBe("way_id\n2");
+    await sql`UPDATE conditions.sensor_segment SET location_hash='outdated'`;
+    expect((await inventory(operator)).body).toBe("way_id");
+  });
+});
+
+describe("overlapping and tied routes", () => {
+  it("retains a shorter measurement at its own extent and rejects all its longer peers", async () => {
+    await cycle([
+      route("long", 5, 5.01),
+      route("other", 5.002, 5.011),
+      route("short", 5.003, 5.007, { seconds: 27.5 }),
+    ]);
+    expect(await coverage()).toMatchObject({ routing: 1, withheld: { overlap: 2 } });
+    expect((await rows())[0]!.split(",").slice(5).join(",")).toMatch(/5\.003 52;5\.007 52$/);
+  });
+  it.each([
+    [400, 1],
+    [401, 0],
+  ])("checks the 20 percent cutoff at %i m against a 500 m route", async (lengthM, expected) => {
+    await cycle([
+      route("long", 5, 5.0073, { lengthM: 500 }),
+      route("short", 5.0005, 5.0063, { lengthM }),
+    ]);
+    expect(await rows()).toHaveLength(expected);
+  });
+  it("requires a material length advantage over every peer", async () => {
+    await cycle([
+      route("long", 5, 5.01),
+      route("short", 5.003, 5.007),
+      route("similar", 5.003, 5.0075),
+    ]);
+    expect(await rows()).toEqual([]);
+  });
+  it("never ranks length across observation times or missing receipts", async () => {
+    await cycle([route("long", 5, 5.01), route("short", 5.003, 5.007, { at: minutes(-1) })]);
+    expect(await rows()).toEqual([]);
+    await writeRoutes(sql, SRC, [route("long", 5, 5.01), route("short", 5.003, 5.007)], at);
+    await sql`UPDATE conditions.observation_latest SET contributor_receipt_id=NULL`;
+    await refresh();
+    expect(await rows()).toEqual([]);
+  });
+  it("recovers only the directed path shared by all plausible endpoint choices", async () => {
+    await cycle([route("near", 5.00996, 5.016)]);
+    expect(await reasonOf("near")).toBeNull();
+    expect(await rows()).toHaveLength(1);
+    expect((await rows())[0]).toMatch(/^2,f,.*5\.01 52;5\.016 52$/);
+  });
+  it("a shared subpath can never displace a unique path", async () => {
+    await cycle([route("near", 5.00996, 5.014), route("unique", 5.01, 5.019)]);
+    expect(await reasonOf("near")).toBeNull();
+    expect(await coverage()).toMatchObject({ routing: 1, withheld: { overlap: 1 } });
+    expect((await rows())[0]).toMatch(/5\.01 52;5\.019 52$/);
+  });
+  it("does not rank two recovered matches against one another", async () => {
+    await cycle([route("near", 5.00996, 5.014), route("further", 5.00996, 5.019)]);
+    expect(await coverage()).toMatchObject({ routing: 0, withheld: { overlap: 2 } });
+    expect(await rows()).toEqual([]);
+  });
+  it("rejects a tie when even the tiny extra piece is on an ineligible road", async () => {
+    await sql`UPDATE conditions.road_segment SET highway='primary' WHERE way_id=1`;
+    await cycle([route("near", 5.00996, 5.016)]);
+    expect(await reasonOf("near")).toBe("ambiguous");
+  });
+  it("keeps a short line ambiguous when the disputed path exceeds two percent", async () => {
+    await cycle([route("near", 5.00994, 5.0116)]);
+    expect(await reasonOf("near")).toBe("ambiguous");
+  });
+});
+
 describe("adjacent travel times on a directed way", () => {
   // A quarter at 18 km/h and three quarters at 90 km/h take as long as
   // the whole way at 45 km/h. The first span alone is not the answer.
@@ -123,11 +249,23 @@ describe("adjacent travel times on a directed way", () => {
       expect(Number(fields[2])).toBeCloseTo(45, 5);
       expect(fields.slice(3)).toEqual(["100", "queuing", "0", "1", ""]);
       const detailed = await csv(headers, "?coverage=1");
-      expect(detailed.body.split("\n")[1]).toBe(`${plain[0]},${SRC}:${Date.parse(at)}:1;2`);
+      expect(detailed.body.split("\n")[1]).toBe(
+        `${plain[0]},${Date.parse(minutes(15))},${SRC}:${Date.parse(at)}:1;2`,
+      );
+      expect(detailed.headers["cache-control"]).toContain("no-store");
       expect(detailed.headers["x-data-license"]).toBe("CC0-1.0, ODbL-1.0");
     }
     expect(await coverage()).toMatchObject({ routing: 2, publicRouting: 2 });
     expect(await sql`SELECT FROM conditions.travel_time_speed`).toHaveLength(2);
+  });
+
+  it("publishes the first expiry of an adjoining chain even if the second part expires first", async () => {
+    await cycle([west, east]);
+    await sql`UPDATE conditions.travel_time_speed SET expires_at=${minutes(9)} WHERE from_fraction>0`;
+    const served = (await csv({}, "?coverage=1")).body.split("\n");
+    expect(served).toHaveLength(2);
+    expect(served[1]?.split(",")[8]).toBe(String(Date.parse(minutes(9))));
+    expect((await csv({})).body.split("\n")[0]).toBe(HEADER);
   });
 
   it("uses metres for both matching and timing a bend in the reverse direction", async () => {
@@ -534,7 +672,7 @@ describe("travel times as routing speeds", () => {
   it("names the travel-time feed apart from the stations that measure speed", async () => {
     await cycle([route("a", 5.004, 5.008)]);
     const [header, row] = (await csv(operator, "?coverage=1")).body.split("\n");
-    expect(header).toBe(`${HEADER},speed_sites`);
+    expect(header).toBe(`${HEADER},valid_until_ms,speed_sites`);
     expect(row).toMatch(new RegExp(`,${SRC}:${Date.parse(at)}:1$`));
     const status = async (headers: Record<string, string>) =>
       (await app.inject({ url: "/feeds/status", headers }))

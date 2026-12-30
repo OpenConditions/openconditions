@@ -38,6 +38,10 @@ If your router supports partial coverage, use the measured distance to weight th
 
 The routing feed omits point readings and estimated speeds. It carries speeds from travel times only if you [opt in](#try-travel-times-for-routing).
 
+If your router builds a lookup from OSM ways to routing edges, include `/segments/speed-ways.csv` alongside the ways in the speed, incident and profile feeds. Look for a single column headed `way_id`. It includes matched links with no usable speed at the moment, so a link can start reporting between index builds. Use the same access token as for speeds and rebuild the lookup when the graph or access scope changes. Only apply a speed from a current speed response.
+
+A header alone means there are no eligible bindings for this scope on a ready graph. Above 250,000 IDs the service returns HTTP 503. In that case build the lookup from the other feeds.
+
 ### Why a site can have a speed but no segment
 
 The graph rebuild looks for a road within 35 metres of the sensor. If the site names a road number, the graph must carry a matching reference. A main carriageway and a slip road can share that number, so the matcher also checks the carriageway type when the publisher supplies it.
@@ -87,7 +91,11 @@ Compare the same refresh and scope with the router's own counts. A short link ma
 
 Set `TRAVEL_TIME_ROUTING=true` on primary ingest, select a travel time feed such as `nl-ndw-traveltimes` and restart. You need a [road graph](routing.md#import-a-road-graph) with motorways and trunk roads. New routes are matched to it every five minutes, for up to a minute at a time, so a national feed can take several rounds. The speed refresh after that uses them. Any other value of the setting leaves the feature off.
 
-Speeds from travel times follow the measured ones in `/segments/speed.csv`, in the same columns. A router needs no change. With `?coverage=1` the last column names their feed, so you can remove those rows from a saved response to get the matching baseline.
+The Dutch travel time poll starts 62 seconds before each scheduled speed refresh. A poll that finishes late can miss that refresh. Check the feed's last successful poll and the `asOf` time of the speed counts if readings lag.
+
+Speeds from travel times follow measured speeds in `/segments/speed.csv`. The plain CSV keeps the same eight columns. With `?coverage=1`, a response containing travel times adds `valid_until_ms` before `speed_sites`. Stop using each derived speed by that Unix millisecond timestamp. A combined row expires with its first expiring part. The field is empty for measured links. Read the header on each response.
+
+To compare the same refresh with and without the Dutch travel times, remove the rows that name their feed.
 
 ```bash
 curl -fsS "$base/segments/speed.csv?coverage=1" | tee with.csv |
@@ -98,15 +106,22 @@ A travel time becomes a routing speed only if
 
 - the route is 100 to 1,000 m long and its line, its matched path and the stated length agree within 10%
 - it starts and ends on a main carriageway and follows motorway or trunk road throughout
-- exactly one continuous path fits the line in either direction, and that path runs the way the line is drawn
+- the path follows the line as drawn and there is no plausible match in the reverse direction
 - at least 90% of the route has data, the coverage score is 50 or more and the timeliness score is 90 or more
 - the time is less than 15 minutes old and gives a speed of at most 160 km/h.
+
+At a junction, two paths can differ by a few metres at either end. If several paths are within 5 m of the best offset, the shortest must appear in every candidate with exactly the same directed segments and endpoints. All candidates must meet the road and length checks. Their lengths can differ by at most 10 m and at most 2% of the stated length. Only the shared path can carry the speed, and it drops out if it overlaps another eligible route.
 
 Measured speeds always win. A travel time gives way if any measured link or declared traffic level lies on the same directed way, even beside the route. Travel times never affect the map, weekly profiles, historical averages or neighbouring roads.
 
 For a directed way up to 1,000 m long, the router can use one speed even when a measurement ends partway along it. The readings must come from one feed for the same minute and cover the way from end to end. OpenConditions divides the distance by the sum of the travel times on the parts. With `?coverage=1`, the row lists the number of each contributing route. If a reading disappears or leaves a gap, the remaining parts keep their own speeds and shapes.
 
-When two routes overlap, the feed leaves both out. A small overlap is allowed where exactly two neighbouring routes from the same feed and minute meet. Their endpoints must be within 1 m of each other and the overlap on the road must be at most 1 m. In that case the feed trims the second route to start where the first ends. The feed never extends a route to fill a gap.
+For overlapping routes with unique matches, the readings must come from the same feed, measurement period and contributor receipt. Otherwise both drop out.
+
+- Where exactly two neighbours meet, their endpoints and the overlap on the road must be within 1 m. The second route then starts where the first ends.
+- For overlaps longer than 5 m, a route must be at least 20% shorter than every competing route. It keeps its own measured extent. For example, a 400 m route can take precedence over a 500 m route. Two 500 m routes both drop out.
+
+The feed leaves out unresolved conflicts and never extends a route to fill a gap.
 
 With the [operator token](configuration.md#http-access), check what became of each route.
 

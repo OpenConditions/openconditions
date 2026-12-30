@@ -302,6 +302,15 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
     produces: ["application/geo+json"],
   },
   {
+    path: "/segments/speed-ways.csv",
+    operationId: "getSegmentSpeedWays",
+    unavailable: "The inventory exceeds 250,000 way IDs. No partial list is served.",
+    summary:
+      "OSM way IDs of matched speed links and opted-in travel-time routes, including those without a usable speed. The single column way_id holds up to 250,000 distinct IDs. Public requests exclude restricted inputs. Use only for indexing, never as evidence of a current speed." +
+      LICENSE_HEADER,
+    produces: ["text/csv"],
+  },
+  {
     path: "/segments/speed.csv",
     operationId: "getSegmentSpeedCsv",
     summary:
@@ -312,7 +321,7 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
         .literal("1")
         .optional()
         .describe(
-          "Request an extra speed_sites column with the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence. The column is omitted if it would take the feed above 32 MiB.",
+          "Request an extra speed_sites column with the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence. Responses carrying travel times also have valid_until_ms before speed_sites, the Unix millisecond expiry of each derived row, empty for direct measurements. The speed_sites column is omitted if it would take the feed above 32 MiB.",
         ),
     }),
     produces: ["text/csv"],

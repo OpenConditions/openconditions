@@ -149,7 +149,8 @@ export async function runFeedOnce(
 }
 
 /** How often the segment speeds are refreshed from the latest readings. */
-const SEGMENT_SPEED_CRON = "*/5 * * * *";
+const SPEED_REFRESH_MINUTES = 5;
+export const SEGMENT_SPEED_CRON = `*/${SPEED_REFRESH_MINUTES} * * * *`;
 /** When new and changed travel-time routes are matched: between two speed refreshes, for the later one. */
 const TRAVEL_TIME_CRON = "2-59/5 * * * *";
 /** How often the source-poll history is pruned. */
@@ -173,13 +174,18 @@ const SEGMENT_PROFILE_CRON = "30 3 * * 1";
  * timed out together, and the parses queued behind one another on the one
  * ingest thread.
  */
-export function feedCron(feedId: string, cadenceSec: number): string {
+export function feedCron(feedId: string, cadenceSec: number, product?: string): string {
   const tickSec = pollTickSec(cadenceSec);
   if (tickSec < 60) return `*/${tickSec} * * * * *`;
   const offset = stableHash(feedId);
   const second = offset % 60;
   const mins = Math.round(tickSec / 60);
-  const minute = Math.floor(offset / 60) % mins;
+  // Reserve at least a minute for the heavy ingest worker to finish before
+  // primary fuses speeds. Keep the stable seconds spread and poll frequency.
+  const minute =
+    product === "traveltimes" && mins === SPEED_REFRESH_MINUTES
+      ? mins - 2
+      : Math.floor(offset / 60) % mins;
   return mins >= 60 ? `${second} ${minute} * * * *` : `${second} ${minute}-59/${mins} * * * *`;
 }
 
@@ -411,7 +417,7 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
     return undefined;
   }
 
-  const cronExpr = feedCron(feed.id, feed.cadenceSec);
+  const cronExpr = feedCron(feed.id, feed.cadenceSec, feed.product);
   const deps: RunDeps = { ...ctx.deps, env, roles: createRoleState() };
   const cacheConfig = createHash("sha256").update(JSON.stringify(feed)).digest("hex");
   const cachePath =

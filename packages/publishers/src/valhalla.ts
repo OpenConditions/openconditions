@@ -219,6 +219,8 @@ export interface SegmentSpeedCsvRow {
   speedSites?: string[] | null;
   speedSource?: string | null;
   refreshedAt?: Date;
+  /** Earliest expiry of the travel times behind this row. Empty for direct links. */
+  validUntil?: Date | null;
   shape: [number, number][] | null;
   wayId: string | number;
   dir: string;
@@ -234,7 +236,8 @@ export function flowToSegmentSpeedCsv(
 ): string {
   const header = "way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_fraction,shape";
   const coverage = coverageByteLimit !== undefined;
-  const lines = [coverage ? `${header},speed_sites` : header];
+  const deadlines = coverage && rows.some((row) => row.validUntil != null);
+  const lines = [coverage ? `${header}${deadlines ? ",valid_until_ms" : ""},speed_sites` : header];
   const stations = new Map<string, number>();
   const ordinal = (id: string) => {
     const number = stations.get(id) ?? stations.size + 1;
@@ -249,6 +252,7 @@ export function flowToSegmentSpeedCsv(
     const shape = whole ? "" : row.shape?.map(([lon, lat]) => `${lon} ${lat}`).join(";");
     const fields = [row.wayId, row.dir, row.currentKph, row.freeFlowKph, row.los, from, to, shape];
     if (coverage) {
+      if (deadlines) fields.push(row.validUntil?.getTime() ?? "");
       const { speedSource, speedSites, refreshedAt } = row;
       fields.push(
         speedSource &&
