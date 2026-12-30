@@ -343,6 +343,41 @@
         }
       ]
     },
+    "charging/ca": {
+      "$schema": "../schema/charging.schema.json",
+      "feeds": [
+        {
+          "operator": "circuitelectrique",
+          "product": "charging",
+          "name": "Circuit électrique charging stations",
+          "format": "circuit-electrique",
+          "tier": "authoritative",
+          "endpoints": {
+            "main": {
+              "url": "https://data.lecircuitelectrique.com/stations/export_sites_fr.csv",
+              "cadenceSec": 21600
+            }
+          },
+          "freshnessWindowSec": 172800,
+          "license": "CC-BY-4.0",
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "attribution": "Circuit électrique, « Liste des bornes de recharge », Données Québec (CC BY 4.0), modified",
+          "terms": {
+            "url": "https://www.donneesquebec.ca/licence/#cc-by",
+            "reviewedAt": "2026-12-30",
+            "note": "CC BY 4.0, set by Circuit électrique for its dataset on Données Québec, whose only resource is this file. The general terms of lecircuitelectrique.com allow personal use only and forbid automated access: they cover the website, its map and the live states behind it, which this feed does not read."
+          },
+          "privacyUrl": "https://www.lecircuitelectrique.com/conditions-confidentialite",
+          "homepage": "https://www.donneesquebec.ca/recherche/dataset/liste-des-bornes-de-recharge",
+          "coverage": {
+            "countries": [
+              "CA-QC",
+              "CA-ON"
+            ]
+          }
+        }
+      ]
+    },
     "charging/ch": {
       "$schema": "../schema/charging.schema.json",
       "feeds": [
@@ -2339,6 +2374,65 @@
       },
       "cadenceSec": 604800,
       "country": "BE"
+    },
+    {
+      "operator": "circuitelectrique",
+      "product": "charging",
+      "name": "Circuit électrique charging stations",
+      "format": "circuit-electrique",
+      "tier": "authoritative",
+      "endpoints": {
+        "main": {
+          "url": "https://data.lecircuitelectrique.com/stations/export_sites_fr.csv",
+          "cadenceSec": 21600
+        }
+      },
+      "freshnessWindowSec": 172800,
+      "license": "CC-BY-4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "Circuit électrique, « Liste des bornes de recharge », Données Québec (CC BY 4.0), modified",
+      "terms": {
+        "url": "https://www.donneesquebec.ca/licence/#cc-by",
+        "reviewedAt": "2026-12-30",
+        "note": "CC BY 4.0, set by Circuit électrique for its dataset on Données Québec, whose only resource is this file. The general terms of lecircuitelectrique.com allow personal use only and forbid automated access: they cover the website, its map and the live states behind it, which this feed does not read."
+      },
+      "privacyUrl": "https://www.lecircuitelectrique.com/conditions-confidentialite",
+      "homepage": "https://www.donneesquebec.ca/recherche/dataset/liste-des-bornes-de-recharge",
+      "coverage": {
+        "countries": [
+          "CA-QC",
+          "CA-ON"
+        ]
+      },
+      "id": "ca-circuitelectrique-charging",
+      "domain": "charging",
+      "region": "ca",
+      "file": "feeds/charging/ca.jsonc",
+      "maintainers": [],
+      "rights": {
+        "display": true,
+        "redistribution": true,
+        "derivedRedistribution": true,
+        "commercialUse": true,
+        "attributionRequired": true,
+        "changeNotice": true,
+        "retention": true,
+        "shareAlike": false
+      },
+      "evidence": {
+        "url": "https://www.donneesquebec.ca/licence/#cc-by",
+        "reviewedAt": "2026-12-30"
+      },
+      "permissions": {
+        "display": "yes",
+        "redistribute": "yes",
+        "derive": "yes",
+        "retain": "yes",
+        "commercial": "yes"
+      },
+      "restricted": false,
+      "cadenceSec": 21600,
+      "country": "CA"
     },
     {
       "operator": "bfe",

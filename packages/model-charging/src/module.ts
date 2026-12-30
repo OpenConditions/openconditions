@@ -63,6 +63,7 @@ export const CHARGING_SOURCE_FORMATS = [
   "tii-dxp",
   "ich-tanke-strom",
   "myfah",
+  "circuit-electrique",
 ] as const;
 
 /**

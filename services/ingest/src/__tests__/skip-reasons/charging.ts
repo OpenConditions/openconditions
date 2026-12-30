@@ -46,6 +46,16 @@ export const SAMPLES: SkipSamples = {
     reason: "no_geometry",
     payloads: { main: json({ data: [{ id: "L1", evses: [] }], status_code: 1000 }) },
   },
+  // A charge point without coordinates.
+  "charging/circuit-electrique": {
+    reason: "no_geometry",
+    payloads: {
+      main: [
+        '"Nom de la borne de recharge","Nom du parc","Rue","Ville","Province","Code Postal","Niveau de recharge","Latitude","Longitude","Coût","Mode de tarification","Type d’emplacement","Puissance (kW)"',
+        '"CEA-1","Parc","1 rue A","Québec","QC","G1A 1A1","Niveau 2",,,1,"par heure","",7.2',
+      ].join("\n"),
+    },
+  },
   // A location without coordinates.
   "charging/myfah": {
     reason: "no_geometry",
