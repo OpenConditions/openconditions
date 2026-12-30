@@ -16,6 +16,7 @@ import { parseCircuitElectrique } from "./formats/circuit-electrique.js";
 import { parseCynap } from "./formats/cynap.js";
 import { parseDatex2, parseDatex2Status } from "./formats/datex2.js";
 import { parseDigitraffic, parseDigitrafficStatus } from "./formats/digitraffic.js";
+import { parseDimenc } from "./formats/dimenc.js";
 import { parseEipa, parseEipaStatus } from "./formats/eipa.js";
 import { parseEvroam } from "./formats/evroam.js";
 import { parseGeofa } from "./formats/geofa.js";
@@ -160,6 +161,8 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
   ),
   // One row per charge point, prices included and no live state.
   sites("circuit-electrique", parseCircuitElectrique),
+  // New Caledonia's register: the stations, and the charge points declared for them.
+  sites("dimenc", parseDimenc, { main: { required: true }, points: { required: true } }),
   sites("cynap", parseCynap),
   // One KML, sites and every connector's live state together.
   sites("chargy", parseChargy),

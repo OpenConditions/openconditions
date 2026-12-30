@@ -1,0 +1,46 @@
+{
+  "$schema": "../schema/charging.schema.json",
+  "feeds": [
+    {
+      "operator": "dimenc",
+      "product": "charging",
+      "name": "New Caledonia public charging register (DIMENC)",
+      "tier": "authoritative",
+      "format": "dimenc",
+      // The declarations operators must file for every charge point open to
+      // the public: 66 stations and 135 charge points in December 2026. The
+      // copy on data.gouv.nc has the stations only, without plugs or power.
+      "endpoints": {
+        "main": {
+          "url": "https://services1.arcgis.com/TZcrgU6CIbqWt9Qv/arcgis/rest/services/Bornes_de_recharge_pour_v%C3%A9hicules_%C3%A9lectriques/FeatureServer/0/query?where=1%3D1&outFields=ID_STATION,NOM_STATION,NOM_COMMERCIAL,NOM_OPERATEUR,NOM_AMENAGEUR,ADRESSE_STATION,CODE_POSTAL,COMMUNE,CODE_COMMUNE,NB_POINTS_CHARGE&orderByFields=objectid&outSR=4326&f=geojson&resultRecordCount=1000",
+          "pagination": {
+            "skipParam": "resultOffset",
+            "pageSize": 1000,
+            "recordsPath": "features",
+          },
+          "cadenceSec": 86400,
+        },
+        "points": {
+          "url": "https://services1.arcgis.com/TZcrgU6CIbqWt9Qv/arcgis/rest/services/Bornes_de_recharge_pour_v%C3%A9hicules_%C3%A9lectriques/FeatureServer/1/query?where=1%3D1&outFields=ID_PC,PUISSANCE_MAX_kW,PRISE_CONNECTEUR,AMPLITUDE_OUVERTURE,INFO_OUVERTURE&orderByFields=objectid&f=geojson&resultRecordCount=1000",
+          "pagination": {
+            "skipParam": "resultOffset",
+            "pageSize": 1000,
+            "recordsPath": "features",
+          },
+          "cadenceSec": 86400,
+        },
+      },
+      "freshnessWindowSec": 172800,
+      "license": "etalab-2.0",
+      "licenseUrl": "https://www.etalab.gouv.fr/licence-ouverte-open-licence",
+      "attribution": "Gouvernement de la Nouvelle-Calédonie, DIMENC, « Bornes de recharge pour véhicules électriques », Licence Ouverte 2.0",
+      "homepage": "https://data.gouv.nc/explore/dataset/bornes-de-recharge-pour-vehicules-electriques/",
+      "privacyUrl": "https://gouv.nc/politique-de-donnees",
+      "terms": {
+        "url": "https://data.gouv.nc/api/explore/v2.1/catalog/datasets/bornes-de-recharge-pour-vehicules-electriques",
+        "reviewedAt": "2026-12-30",
+        "note": "Licence Ouverte 2.0 (\"license\": \"Licence Ouverte v2.0\") on data.gouv.nc, for the stations. The DIMENC's layer, which holds the charge points too, carries the same licence (https://www.arcgis.com/sharing/rest/content/items/a2ce48256f70457ea58a248d2cb68c36?f=json, \"Licence Ouverte\"). Délibération n° 143 of 23 April 2021, article 18, requires this data to be published for free reuse.",
+      },
+    },
+  ],
+}

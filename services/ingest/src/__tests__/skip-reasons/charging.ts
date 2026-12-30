@@ -56,6 +56,14 @@ export const SAMPLES: SkipSamples = {
       ].join("\n"),
     },
   },
+  // A station without coordinates.
+  "charging/dimenc": {
+    reason: "no_geometry",
+    payloads: {
+      main: json({ features: [{ geometry: null, properties: { ID_STATION: "NC-1-S" } }] }),
+      points: json({ features: [{ geometry: null, properties: { ID_PC: "NC-1-S-PC1" } }] }),
+    },
+  },
   // A location without coordinates.
   "charging/myfah": {
     reason: "no_geometry",

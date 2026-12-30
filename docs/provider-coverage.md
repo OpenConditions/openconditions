@@ -139,6 +139,14 @@ Locations and prices refresh every six hours, status every five minutes. The sta
 
 UDT allows commercial and other reuse. Keep the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/pl.jsonc). UDT's [reuse rules](https://bip.udt.gov.pl/home/ponowne-wykorzystywanie-informacji-sektora-publicznego) ask for UDT's full name, a note that the data was processed, and a statement that UDT is not responsible for the result. The attribution contains all three. The rules also ask for the date the data was obtained: show each record's `freshness.fetchedAt`. If you use an excerpt in a text, quote it and name the source in a footnote.
 
+## New Caledonian charging register
+
+`nc-dimenc-charging` reads the [register of public charge points](https://data.gouv.nc/explore/dataset/bornes-de-recharge-pour-vehicules-electriques/) that operators must declare to New Caledonia's energy authority, DIMENC. It lists stations and the ID, plugs, power and opening hours of each charge point. The copy on data.gouv.nc lists only the stations, so OpenConditions reads the DIMENC's map layer behind it.
+
+The register does not say whether a charger is available. An operator can declare a station before it opens, and nothing marks a closed one, so every site has an unknown lifecycle until the DIMENC removes it. OpenConditions does not publish the declared prices. They are undated text, and some only announce a planned price.
+
+A few entries are inconsistent. If a charge point's ID does not match its station's, the station keeps the number of charge points it declares, without plugs or power. Domestic sockets carry no power, because the declared one belongs to the whole charge point. Stations of one operator within 15 metres of each other form one site. Keep the credit in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/nc.jsonc) with the [Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence).
+
 ## GeoNet earthquakes
 
 `nz-geonet-quakes` combines the [GeoNet API](https://api.geonet.org.nz/) with overlapping earthquake catalogue queries. The recent list alone stops at 100 events. OpenConditions also scans the last 72 hours and rechecks retained IDs. A preferred origin or magnitude correction can be newer than the event header. Conflicting revisions, an incomplete request or a limit failure preserve the last accepted records. The poll allows five minutes and up to 512 event IDs.

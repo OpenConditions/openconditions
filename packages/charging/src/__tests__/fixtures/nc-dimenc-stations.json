@@ -1,0 +1,182 @@
+{
+  "type": "FeatureCollection",
+  "crs": {
+    "type": "name",
+    "properties": {
+      "name": "EPSG:4326"
+    }
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [166.443841811722, -22.2829161468197]
+      },
+      "properties": {
+        "ID_STATION": "NC-98800-2022-5-S",
+        "NOM_STATION": "Orphelina",
+        "NOM_COMMERCIAL": "SLK",
+        "NOM_OPERATEUR": "SLK",
+        "NOM_AMENAGEUR": "SLK",
+        "ADRESSE_STATION": "4 Rue Jules Michelet Orphelina",
+        "CODE_POSTAL": "98800",
+        "COMMUNE": "NOUMEA",
+        "CODE_COMMUNE": "98818",
+        "NB_POINTS_CHARGE": 3
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [166.408424405338, -22.2690061173642]
+      },
+      "properties": {
+        "ID_STATION": "NC-98800-2022-9-S",
+        "NOM_STATION": "IRVE Clinique Kuindo Magnin",
+        "NOM_COMMERCIAL": "Socometra Engie",
+        "NOM_OPERATEUR": "Socometra Engie",
+        "NOM_AMENAGEUR": "Socometra Engie",
+        "ADRESSE_STATION": "Parking Clinique Kuindo MagninRue Contre-Amiral Joseph du Bouzet, Nouméa 98800, Nouvelle-Calédonie",
+        "CODE_POSTAL": "98800",
+        "COMMUNE": "NOUMEA",
+        "CODE_COMMUNE": "98818",
+        "NB_POINTS_CHARGE": 2
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [166.437082817598, -22.2681448593954]
+      },
+      "properties": {
+        "ID_STATION": "NC-98800-2023-33-S",
+        "NOM_STATION": "PARKING COOK / FERRY",
+        "NOM_COMMERCIAL": "PORT AUTONOME DE LA NOUVELLE CALEDONIE",
+        "NOM_OPERATEUR": "PORT AUTONOME DE LA NOUVELLE CALEDONIE",
+        "NOM_AMENAGEUR": "PORT AUTONOME DE LA NOUVELLE CALEDONIE",
+        "ADRESSE_STATION": "4 RUE JULES FERRY",
+        "CODE_POSTAL": "98800",
+        "COMMUNE": "NOUMEA",
+        "CODE_COMMUNE": "98818",
+        "NB_POINTS_CHARGE": 4
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [166.439498036995, -22.290974372196]
+      },
+      "properties": {
+        "ID_STATION": "NC-98800-2024-43-S",
+        "NOM_STATION": "Galerie Port Plaisance",
+        "NOM_COMMERCIAL": "SLK Mobility",
+        "NOM_OPERATEUR": "SLK Mobility",
+        "NOM_AMENAGEUR": "SLK Mobility",
+        "ADRESSE_STATION": "10 rue Jules Garnier – Baie des Citrons, 98800 Nouméa",
+        "CODE_POSTAL": "98800",
+        "COMMUNE": "NOUMEA",
+        "CODE_COMMUNE": "98818",
+        "NB_POINTS_CHARGE": 2
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [165.826436430174, -21.7051237517099]
+      },
+      "properties": {
+        "ID_STATION": "NC-98880-2025-47-S",
+        "NOM_STATION": "SIVM SIEGE",
+        "NOM_COMMERCIAL": "SIVM SUD",
+        "NOM_OPERATEUR": "SIVM",
+        "NOM_AMENAGEUR": "SUNZIL",
+        "ADRESSE_STATION": "RUE SOANE VIANE",
+        "CODE_POSTAL": "98880",
+        "COMMUNE": "LA FOA",
+        "CODE_COMMUNE": "98813",
+        "NB_POINTS_CHARGE": 1
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [165.827008871395, -21.7110191058632]
+      },
+      "properties": {
+        "ID_STATION": "NC-98880-2026-56-S",
+        "NOM_STATION": "Recharge LaFoa",
+        "NOM_COMMERCIAL": "Recharge LaFoa",
+        "NOM_OPERATEUR": "Recharge NC",
+        "NOM_AMENAGEUR": "MIP SOLAIRE",
+        "ADRESSE_STATION": "Rue des frères Goisavost",
+        "CODE_POSTAL": "98880",
+        "COMMUNE": "LA FOA",
+        "CODE_COMMUNE": "98813",
+        "NB_POINTS_CHARGE": 1
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [166.413161436412, -22.2378961638357]
+      },
+      "properties": {
+        "ID_STATION": "NC-98800-2026-57-S",
+        "NOM_STATION": "Cegelec Nexans 1",
+        "NOM_COMMERCIAL": "Cegelec Nexans 1",
+        "NOM_OPERATEUR": "Cegelec",
+        "NOM_AMENAGEUR": "Cegelec",
+        "ADRESSE_STATION": "250 route de la baie des dames",
+        "CODE_POSTAL": "98800",
+        "COMMUNE": "NOUMEA",
+        "CODE_COMMUNE": "98818",
+        "NB_POINTS_CHARGE": 1
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [166.413147691594, -22.2379026334976]
+      },
+      "properties": {
+        "ID_STATION": "NC-98800-2026-58-S",
+        "NOM_STATION": "Cegelec Nexans 2",
+        "NOM_COMMERCIAL": "Cegelec Nexans 2",
+        "NOM_OPERATEUR": "CEGELEC",
+        "NOM_AMENAGEUR": "CEGELEC",
+        "ADRESSE_STATION": "250 route de la baie des dames",
+        "CODE_POSTAL": "98800",
+        "COMMUNE": "NOUMEA",
+        "CODE_COMMUNE": "98818",
+        "NB_POINTS_CHARGE": 1
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [166.413145679936, -22.2378967370668]
+      },
+      "properties": {
+        "ID_STATION": "NC-98800-2026-59-S",
+        "NOM_STATION": "CEGELEC Terra 1",
+        "NOM_COMMERCIAL": "CEGELEC Terra 1",
+        "NOM_OPERATEUR": "CEGELEC",
+        "NOM_AMENAGEUR": "CEGELEC",
+        "ADRESSE_STATION": "250 route de la baie des dames",
+        "CODE_POSTAL": "98800",
+        "COMMUNE": "NOUMEA",
+        "CODE_COMMUNE": "98818",
+        "NB_POINTS_CHARGE": 1
+      }
+    }
+  ]
+}
