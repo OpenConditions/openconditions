@@ -8,4 +8,4 @@ An empty `OPENCONDITIONS_INGEST_FEEDS` now selects no feed. It used to select ev
 - A fresh database stores feed approvals in `conditions.source_approval`.
 - The kernel schema is 2.0. `provenance.sourceFormat` accepts any well-formed label, so an instance can hold records whose parser it lacks. Federation refuses peers on kernel 1. Upgrade both sides. The protocol stays at 0.3.
 
-The OpenMapX acceptance program needs `--instance-id` with `--settings`.
+OpenMapX’s install check uses the workflow’s `instanceId`. When running the acceptance program by hand, pass `--settings --instance-id <id>` to get the approvals for that instance.

@@ -634,6 +634,20 @@ describe("runChecks", () => {
 });
 
 describe("installSettings", () => {
+  it("uses the same instance as the host's install smoke test", () => {
+    const settings = "key=private\tinstanceId=smoke.example.org  instanceId=other.example.org";
+    expect(installSettings(undefined, settings)).toEqual(installSettings("smoke.example.org"));
+    expect(installSettings("explicit.example.org", settings)).toEqual(
+      installSettings("explicit.example.org"),
+    );
+  });
+
+  it("offers no approvals without an instance, including during a restore rehearsal", () => {
+    expect(installSettings()).toEqual([]);
+    expect(installSettings(undefined, "key=private\ninstanceId=ignored.example.org")).toEqual([]);
+    expect(installSettings(undefined, "instanceId= instanceId=ignored.example.org")).toEqual([]);
+  });
+
   it("asks for the feeds its boxes need", () => {
     const [setting, ...rest] = installSettings("maps.example.org");
     expect(rest).toEqual([]);

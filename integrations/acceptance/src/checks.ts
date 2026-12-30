@@ -108,7 +108,19 @@ const outcomeOf = (problems: string[]): Outcome =>
  * required ones. An approval belongs to one instance, so they are made for the
  * `instanceId` the extension is installed with.
  */
-export function installSettings(instanceId: string): string[] {
+export function installSettings(explicitId?: string, hostSettings = ""): string[] {
+  // OpenMapX reads one line and keeps the first value of each key. Never
+  // echo the other pairs: they may hold credentials. Its restore rehearsal
+  // passes no settings and needs no publisher access.
+  const instanceId =
+    explicitId?.trim() ??
+    hostSettings
+      .split("\n", 1)[0]
+      ?.split(/[ \t]+/)
+      .find((pair) => pair.startsWith("instanceId="))
+      ?.slice("instanceId=".length)
+      .trim();
+  if (!instanceId) return [];
   return [`ingestFeeds=${ACCEPTANCE_FEEDS.map((id) => reviewedEntry(instanceId, id)).join(",")}`];
 }
 
