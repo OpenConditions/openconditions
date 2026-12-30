@@ -15,6 +15,7 @@ import {
 import type { Registry } from "@openconditions/model";
 import { writeSnapshotIn } from "@openconditions/storage";
 import type postgres from "postgres";
+import { assertPermitted } from "../acquisition/permit.js";
 import { domainOf, formatOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { logRejections, stampAttribution } from "../pipeline/publish.js";
@@ -123,7 +124,8 @@ function claimMs(feed: CatalogFeed, env?: Env): number {
 }
 
 /**
- * Brings one cell of an on-demand source up to date. Concurrent calls for the
+ * Brings one cell of an on-demand source up to date. A source this instance
+ * has not approved is refused before its ledger or quota is read. Concurrent calls for the
  * same cell share one fetch: in this process by the promise in flight, across
  * processes by the cell's claim in the ledger (`claimCell`), one statement
  * that only a cell neither fresh, backing off nor claimed by a running
@@ -143,12 +145,13 @@ function claimMs(feed: CatalogFeed, env?: Env): number {
  * (under the same claim), clears the claim and records the failure on the
  * source's status; it is logged, never thrown.
  */
-export function fetchCell(
+export async function fetchCell(
   sql: postgres.Sql,
   feed: CatalogFeed,
   cell: Cell,
   deps: FetchCellDeps,
 ): Promise<CellOutcome> {
+  assertPermitted(feed);
   const key = `${feed.id}|${cell.id}`;
   const running = inFlight.get(key);
   if (running) return running;

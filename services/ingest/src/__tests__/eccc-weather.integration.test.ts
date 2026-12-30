@@ -2,12 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { deserialize, serialize } from "node:v8";
 import { readOutbox } from "@openconditions/federation";
-import {
-  type EgressRecord,
-  publicRecords,
-  readCatalogDir,
-  toCatalogFeed,
-} from "@openconditions/ingest-framework";
+import { type EgressRecord, publicRecords, readCatalogDir } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
   type ArchivableRecord,
@@ -25,13 +20,14 @@ import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { FeedMetrics } from "../feed-metrics.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
+import { permittedFeed } from "./helpers/catalog.js";
 import { startOutboxDatabase } from "./helpers/outbox-database.integration.js";
 
 const root = join(import.meta.dirname, "../../../..");
 const file = readCatalogDir(join(root, "feeds"), [weatherDomain], {
   otherDomains: "ignore",
 }).files.find((f) => f.domain === "weather" && f.region === "ca")!;
-const feed = toCatalogFeed(file.feeds[0]!, {
+const feed = permittedFeed(file.feeds[0]!, {
   domain: file.domain,
   region: file.region,
   file: file.path,

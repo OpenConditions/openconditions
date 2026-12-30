@@ -4,11 +4,11 @@ import {
   type FeedDefinition,
   type IngestDomain,
   type LookupFn,
-  toCatalogFeed,
 } from "@openconditions/ingest-framework";
 import { buildRegistry, extendVocabulary, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import type { ReadThroughDeps } from "../../on-demand/read-through.js";
+import { permittedFeed } from "./catalog.js";
 import { fuelStations } from "./fuel-stations.js";
 
 /**
@@ -79,7 +79,7 @@ export function onDemandFeed(operator: string, over: Partial<FeedDefinition> = {
     privacyUrl: "https://example.test/privacy",
     ...over,
   };
-  return toCatalogFeed(definition, {
+  return permittedFeed(definition, {
     domain: "fuel",
     region: "de",
     file: "feeds/fuel/de.jsonc",

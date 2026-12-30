@@ -1,8 +1,13 @@
 import { coreLog } from "@openconditions/core/server";
 import { type CatalogFeed, resolveEndpointUrls } from "@openconditions/ingest-framework";
 import { sourceRecordId } from "@openconditions/model";
-import { parseFintrafficSensorConstants, parseFintrafficStations } from "@openconditions/roads";
+import {
+  FINTRAFFIC_SENSOR_CONSTANTS_URL,
+  parseFintrafficSensorConstants,
+  parseFintrafficStations,
+} from "@openconditions/roads";
 import type postgres from "postgres";
+import { assertPermitted } from "../acquisition/permit.js";
 
 type Sql = postgres.Sql;
 
@@ -12,8 +17,6 @@ export interface FintrafficNativeDeps {
   /** Hard cap on per-station constants requests per run (rate-limit courtesy). */
   batchCap: number;
 }
-
-const CONSTANTS_BASE = "https://tie.digitraffic.fi/api/tms/v1/stations";
 
 /**
  * The subject key of a Fintraffic per-direction site (`<station>-<dir>`):
@@ -101,6 +104,7 @@ export async function updateFintrafficNativeBaselines(
   feed: CatalogFeed,
   deps: FintrafficNativeDeps,
 ): Promise<{ updated: number }> {
+  assertPermitted(feed);
   // The station list is the feed's `sites` endpoint; its headers (Digitraffic's
   // user header) go on every request to the same API.
   const sites = feed.endpoints["sites"];
@@ -136,9 +140,12 @@ export async function updateFintrafficNativeBaselines(
   let updated = 0;
   for (const stationId of orderedStationIds.slice(0, deps.batchCap)) {
     try {
-      const res = await deps.fetch(`${CONSTANTS_BASE}/${stationId}/sensor-constants`, {
-        headers,
-      });
+      const res = await deps.fetch(
+        FINTRAFFIC_SENSOR_CONSTANTS_URL.replace("{station}", stationId),
+        {
+          headers,
+        },
+      );
       if (!res.ok) {
         void res.body?.cancel().catch(() => {});
         continue;

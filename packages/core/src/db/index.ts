@@ -53,4 +53,4 @@ export {
   type WaitForSchemaVersionOptions,
   waitForSchemaVersion,
 } from "./schema-version.js";
-export { oauthGrant, source } from "./source-schema.js";
+export { oauthGrant, source, sourceApproval } from "./source-schema.js";

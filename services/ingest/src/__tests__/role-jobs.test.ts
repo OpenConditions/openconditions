@@ -11,7 +11,7 @@ import { bindTravelTimeRoutes } from "../pipeline/travel-time-match.js";
 import { evictRawPayloads } from "../raw/evict.js";
 import { startRecordJobs } from "../record-jobs.js";
 import { startScheduler } from "../scheduler.js";
-import { REPO_CATALOG } from "./helpers/catalog.js";
+import { testPlan } from "./helpers/catalog.js";
 
 vi.mock("@openconditions/storage", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@openconditions/storage")>()),
@@ -92,11 +92,15 @@ describe("the record jobs", () => {
 
 describe("the scheduler", () => {
   const start = (primary: boolean) => () =>
-    startScheduler(sql, maintenanceSql, new FeedStatusStore(), REPO_CATALOG, {
-      feeds: [],
-      primary,
-      secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
-    });
+    startScheduler(
+      sql,
+      maintenanceSql,
+      new FeedStatusStore(),
+      testPlan([], { role: primary ? "primary" : "feeds" }),
+      {
+        secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
+      },
+    );
 
   it("runs the segment refresh, poll-history pruning and boot rebind on the primary", async () => {
     await anHourOf(start(true));

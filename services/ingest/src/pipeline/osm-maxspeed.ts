@@ -14,17 +14,13 @@ export interface OsmMaxspeedDeps {
   overpassUrl: readonly string[] | string;
 }
 
-/** True unless explicitly disabled; empty/unset = on (the default). */
-function osmFallbackEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env["OPENCONDITIONS_OSM_MAXSPEED_FALLBACK"] !== "false";
-}
-
 interface OverpassElement {
   tags?: { maxspeed?: unknown };
 }
 
 /**
- * Day-one free-flow proxy: for a bounded batch of measurement sites with speed
+ * Day-one free-flow proxy, for an operator who asked for it: for a bounded batch
+ * of the measurement sites of `sources` with speed
  * history in the last 7 days that have NO baseline of any method, query
  * Overpass for the nearest highway way's maxspeed at the site and upsert it as
  * a per-site overall osm_maxspeed baseline. Bounded (batchCap), egress-guarded (caller's
@@ -33,9 +29,10 @@ interface OverpassElement {
  */
 export async function resolveOsmMaxspeed(
   sql: Sql,
+  sources: readonly string[],
   deps: OsmMaxspeedDeps,
 ): Promise<{ updated: number }> {
-  if (!osmFallbackEnabled()) return { updated: 0 };
+  if (sources.length === 0) return { updated: 0 };
 
   let targets: { subject_key: string; source: string; lon: number; lat: number }[];
   try {
@@ -49,7 +46,8 @@ export async function resolveOsmMaxspeed(
       FROM conditions.observation_rollup_hourly h
       JOIN conditions.observation_latest l ON l.series_id = h.series_id
       LEFT JOIN conditions.sensor_baseline b ON b.subject_key = l.subject_key
-      WHERE l.property = 'traffic.speed' AND l.component_key IS NULL AND l.geom IS NOT NULL
+      WHERE l.source_id = ANY(${[...sources]}::text[])
+        AND l.property = 'traffic.speed' AND l.component_key IS NULL AND l.geom IS NOT NULL
         AND h.hour_utc >= now() - make_interval(days => 7) AND b.subject_key IS NULL
       ORDER BY l.subject_key, h.hour_utc DESC
       LIMIT ${deps.batchCap}`;

@@ -3,7 +3,6 @@ import {
   createFetchState,
   type FeedDefinition,
   type LookupFn,
-  toCatalogFeed,
 } from "@openconditions/ingest-framework";
 import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
@@ -14,6 +13,7 @@ import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { FeedMetrics } from "../feed-metrics.js";
 import { createRoleState, type RunResult, runSource } from "../pipeline/run.js";
+import { permittedFeed } from "./helpers/catalog.js";
 import {
   registry,
   seedBulkSituations,
@@ -199,7 +199,7 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
       freshnessWindowSec: 300,
     };
     return {
-      ...toCatalogFeed(def, {
+      ...permittedFeed(def, {
         domain: "roads",
         region: "de",
         file: "feeds/roads/de.jsonc",

@@ -27,6 +27,9 @@ import {
 import { RESOLVER_VERSION } from "@openconditions/roads";
 import type { FastifyInstance } from "fastify";
 import type postgres from "postgres";
+import { claimedFeeds } from "./acquisition/approvals.js";
+import type { AcquisitionPlan, FeedState } from "./acquisition/plan.js";
+import type { ReviewChange, ReviewDescription } from "./acquisition/review.js";
 import { parseBbox } from "./api/query.js";
 import { scopeOf } from "./api/scope.js";
 import type { FeedRunStatus, FeedStatusStore } from "./feed-status.js";
@@ -293,7 +296,39 @@ type FeedStatusRow = {
   speedCoverage?: SpeedCoverage;
   /** What became of a travel-time feed's routes in routing; absent unless the operator opted in. */
   travelTimeCoverage?: TravelTimeCoverage;
+  /** How the feed stands with this instance's selection; its publisher is only contacted while `approved`. */
+  acquisition?: FeedState;
+  /**
+   * The feeds process polls it. `hasCredentials` and `missingEnv` are what
+   * the primary sees; `credentials` what the worker last recorded, `unknown`
+   * until it recorded anything.
+   */
+  worker?: { credentials: "present" | "missing" | "unknown"; running?: boolean };
+  /** Operator scope: what is reviewed, the entry that approves it, and what changed since the last approval. */
+  review?: { required?: string; description?: ReviewDescription; changes?: ReviewChange[] };
 } & FeedRunStatus;
+
+/** Operator scope: the instance's selection as configured, and the value that approves what can be. */
+interface SelectionStatus {
+  requested: string[];
+  /** Each selected feed with the review it needs now, ready to configure once read. */
+  required: string;
+  workerFeeds: string[];
+  /** Selected ids that no review can approve, with why. */
+  unavailable: { id: string; state: FeedState }[];
+}
+
+function selectionStatus(plan: AcquisitionPlan): SelectionStatus {
+  const requested = [...plan.decisions.values()].filter((d) => d.requested);
+  return {
+    requested: requested.map((d) => d.id),
+    required: requested.flatMap((d) => d.required ?? []).join(","),
+    workerFeeds: requested.filter((d) => d.delegated).map((d) => d.id),
+    unavailable: requested
+      .filter((d) => d.required === undefined)
+      .map(({ id, state }) => ({ id, state })),
+  };
+}
 
 function legacyStatus(status: SourceOperationalStatus): FeedRunStatus {
   return {
@@ -323,6 +358,11 @@ export function registerFeedStatusRoute(
   graphStatus?: FeedGraphStatusReader,
   coverage?: () => Promise<Map<string, SpeedCoverage>>,
   travelTimes?: () => Promise<Map<string, TravelTimeCoverage>>,
+  acquisition?: {
+    plan: AcquisitionPlan;
+    /** Which of the given feeds a running process holds. */
+    claimed: (ids: readonly string[]) => Promise<ReadonlySet<string>>;
+  },
 ): void {
   // The service validated it at boot, before any route was registered.
   const instanceId = resolveInstanceId();
@@ -366,6 +406,46 @@ export function registerFeedStatusRoute(
         app.log.error({ err }, "travel-time coverage unavailable for /feeds/status");
       }
     }
+    const operator = scopeOf(req) === "operator";
+    let running: ReadonlySet<string> | undefined;
+    if (acquisition && operator && acquisition.plan.delegated.length > 0) {
+      try {
+        running = await acquisition.claimed(acquisition.plan.delegated.map((feed) => feed.id));
+      } catch (err) {
+        app.log.error({ err }, "feed claims unavailable for /feeds/status");
+      }
+    }
+    const standing = (id: string): Partial<FeedStatusRow> => {
+      const decision = acquisition?.plan.decisions.get(id);
+      if (!decision) return {};
+      const outcome = durable.get(id)?.lastOutcome;
+      const { required, description, changes } = decision;
+      return {
+        acquisition: decision.state,
+        ...(decision.delegated
+          ? {
+              worker: {
+                credentials:
+                  outcome === undefined
+                    ? "unknown"
+                    : outcome === "missing_configuration"
+                      ? "missing"
+                      : "present",
+                ...(running && decision.state === "approved" ? { running: running.has(id) } : {}),
+              },
+            }
+          : {}),
+        ...(operator && description
+          ? {
+              review: {
+                ...(required ? { required } : {}),
+                description,
+                ...(changes ? { changes } : {}),
+              },
+            }
+          : {}),
+      };
+    };
     const metadata = (feed: CatalogFeed) => ({
       id: feed.id,
       name: feed.name,
@@ -398,6 +478,7 @@ export function registerFeedStatusRoute(
         ...(binding ? { binding } : {}),
         ...(speedCoverage ? { speedCoverage } : {}),
         ...(travelTimeCoverage ? { travelTimeCoverage } : {}),
+        ...standing(feed.id),
       });
     }
     for (const feed of catalog.discovered) {
@@ -407,6 +488,7 @@ export function registerFeedStatusRoute(
         missingEnv: [],
         selectionState: "discovered",
         parentSourceId: feed.parentSourceId,
+        ...standing(feed.id),
       });
     }
     for (const feed of catalog.disabled) {
@@ -414,9 +496,17 @@ export function registerFeedStatusRoute(
         ...configured(feed),
         state: "disabled",
         ...(feed.disabled !== undefined ? { disabledReason: feed.disabled.reason } : {}),
+        ...standing(feed.id),
       });
     }
-    return { schemaVersion: "2.0", instanceId, collectedAt, graph, feeds };
+    return {
+      schemaVersion: "2.0",
+      instanceId,
+      collectedAt,
+      graph,
+      ...(acquisition && operator ? { selection: selectionStatus(acquisition.plan) } : {}),
+      feeds,
+    };
   });
 }
 
@@ -455,6 +545,7 @@ export function registerPublishRoutes(
   sql: Sql,
   statusStore: FeedStatusStore,
   catalog: Catalog,
+  plan?: AcquisitionPlan,
 ): void {
   const db = runner(sql);
 
@@ -820,5 +911,6 @@ export function registerPublishRoutes(
     () => readFeedGraphStatus(sql),
     () => readSpeedCoverage(sql),
     () => readTravelTimeCoverage(sql),
+    plan ? { plan, claimed: (ids) => claimedFeeds(sql, ids) } : undefined,
   );
 }

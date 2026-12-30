@@ -42,7 +42,12 @@ export interface CatalogLayers {
   /** An operator's directory; absent or missing is no layer. */
   mount?: string;
   /** A bundle of region files fetched at startup, with the last good one kept at `snapshotPath`. */
-  remote?: { url: string; snapshotPath: string };
+  remote?: {
+    url: string;
+    snapshotPath: string;
+    /** Read the last good copy only, for a reader that must not fetch another; throws without one. */
+    snapshotOnly?: boolean;
+  };
 }
 
 export interface Catalog {
@@ -376,6 +381,13 @@ async function remoteLayer(
   ctx: RemoteContext,
   remoteFetch: FetchFn | undefined,
 ): Promise<Layer | undefined> {
+  if (remote.snapshotOnly) {
+    const snapshot = await readSnapshot(remote.snapshotPath, ctx);
+    if (snapshot) return snapshot;
+    throw new Error(
+      `the remote catalogue has no usable copy at ${remote.snapshotPath}: the service downloads it when it starts`,
+    );
+  }
   const fetchFn =
     remoteFetch ??
     guardedFetch(undefined, {

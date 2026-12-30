@@ -9,6 +9,7 @@ import { createTestDatabase, type TestDatabase } from "@openconditions/test-data
 import { weatherDomain } from "@openconditions/weather";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { permitAcquisition } from "../acquisition/permit.js";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { createParseProcess } from "../pipeline/parse-process.js";
@@ -18,7 +19,7 @@ import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { registry } from "./helpers/situations.js";
 
 const dir = join(import.meta.dirname, "../../../../packages/weather/src/__tests__/fixtures/smhi");
-const feed = structuredClone(repoFeed("se-smhi-weather"));
+const feed = permitAcquisition(structuredClone(repoFeed("se-smhi-weather")));
 const roles = createRoleState();
 const parser = createParseProcess({ minBytes: 0 });
 let db: TestDatabase;

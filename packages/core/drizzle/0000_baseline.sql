@@ -983,6 +983,17 @@ CREATE TABLE "conditions"."source" (
 	CONSTRAINT "source_tier_check" CHECK ("tier" IN ('authoritative', 'operator', 'aggregator', 'community'))
 );
 --> statement-breakpoint
+CREATE TABLE "conditions"."source_approval" (
+	"source_id" text PRIMARY KEY NOT NULL,
+	"epoch" integer DEFAULT 0 NOT NULL,
+	"review" text,
+	"reviewed" jsonb NOT NULL,
+	"delegated" boolean DEFAULT false NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "source_approval_epoch_check" CHECK (epoch >= 0),
+	CONSTRAINT "source_approval_delegated_check" CHECK (review IS NOT NULL OR NOT delegated)
+);
+--> statement-breakpoint
 CREATE TABLE "conditions"."travel_time_binding" (
 	"feature_id" text PRIMARY KEY NOT NULL,
 	"definition_hash" text NOT NULL,

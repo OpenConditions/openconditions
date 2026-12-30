@@ -9,6 +9,7 @@ import {
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import { afterAll, beforeAll, expect, test } from "vitest";
+import { permitAcquisition } from "../acquisition/permit.js";
 import { registerApiRoutes } from "../api/routes.js";
 import { formatOf } from "../domains.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
@@ -26,7 +27,7 @@ function restrictedMetadata(xml: Buffer) {
   );
 }
 const registry = productionRegistry();
-const feed = structuredClone(repoFeed("fi-fmi-weather"));
+const feed = permitAcquisition(structuredClone(repoFeed("fi-fmi-weather")));
 feed.endpoints.sites = { url: "https://opendata.fmi.fi/fixture/stations", cadenceSec: 86400 };
 feed.endpoints.status = { url: "https://opendata.fmi.fi/fixture/observations", cadenceSec: 600 };
 let db: TestDatabase;

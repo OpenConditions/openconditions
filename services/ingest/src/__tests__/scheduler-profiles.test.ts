@@ -5,7 +5,7 @@ import { FeedStatusStore } from "../feed-status.js";
 import { deriveSegmentProfiles } from "../pipeline/segment-profile.js";
 import { runSegmentRebuild } from "../pipeline/segment-rebuild.js";
 import { startScheduler } from "../scheduler.js";
-import { REPO_CATALOG } from "./helpers/catalog.js";
+import { testPlan } from "./helpers/catalog.js";
 
 vi.mock("../pipeline/rebind.js", () => ({ rebindOnBoot: async () => ({ rebound: 0 }) }));
 vi.mock("../pipeline/segment-rebuild.js", () => ({ runSegmentRebuild: vi.fn() }));
@@ -36,9 +36,7 @@ it.each([
       graphReady,
     });
     vi.mocked(deriveSegmentProfiles).mockResolvedValue({ upserted: 0 });
-    const stop = startScheduler({} as never, {} as never, new FeedStatusStore(), REPO_CATALOG, {
-      feeds: [],
-      primary: true,
+    const stop = startScheduler({} as never, {} as never, new FeedStatusStore(), testPlan([]), {
       secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
     });
     try {

@@ -8,13 +8,44 @@ import {
   permissionsOf,
   toCatalogFeed,
 } from "@openconditions/ingest-framework";
+import { type PermittedFeed, permitAcquisition } from "../../acquisition/permit.js";
+import type { AcquisitionPlan } from "../../acquisition/plan.js";
 import { loadIngestCatalog } from "../../domains.js";
 
-/** The repo catalogue, with no operator mount and no remote layer. */
-export const REPO_CATALOG = await loadIngestCatalog({});
+const loaded = await loadIngestCatalog({});
+
+/**
+ * The repo catalogue, with no operator mount and no remote layer, every feed
+ * in it approved: the suites that test approval read their own.
+ */
+export const REPO_CATALOG = {
+  ...loaded,
+  feeds: loaded.feeds.map(permitAcquisition),
+  discovered: loaded.discovered.map(permitAcquisition),
+  disabled: loaded.disabled.map(permitAcquisition),
+};
+
+/** A definition of the test's own resolved as the loader does it, approved. */
+export const permittedFeed = (...args: Parameters<typeof toCatalogFeed>): PermittedFeed =>
+  permitAcquisition(toCatalogFeed(...args));
+
+/** What a scheduler is given to poll `bulk` as the primary, or as a feeds process. */
+export function testPlan(
+  bulk: readonly CatalogFeed[],
+  over: Partial<AcquisitionPlan> = {},
+): Pick<AcquisitionPlan, "role" | "catalog" | "bulk" | "baseline" | "maxspeedSources"> {
+  return {
+    role: "primary",
+    catalog: REPO_CATALOG,
+    bulk: bulk.map(permitAcquisition),
+    baseline: [],
+    maxspeedSources: [],
+    ...over,
+  };
+}
 
 /** A feed of the repo catalogue by id; throws when there is none. */
-export function repoFeed(id: string): CatalogFeed {
+export function repoFeed(id: string): PermittedFeed {
   const feed = [...REPO_CATALOG.feeds, ...REPO_CATALOG.discovered, ...REPO_CATALOG.disabled].find(
     (f) => f.id === id,
   );
@@ -42,7 +73,7 @@ const DEFINITION: FeedDefinition = {
  * a minimal definition. A derived field given in `over` (`id`, `rights`, …)
  * wins over the derived value, so a test can name the source its records carry.
  */
-export function testFeed(over: Partial<CatalogFeed> & Record<string, unknown> = {}): CatalogFeed {
+export function testFeed(over: Partial<CatalogFeed> & Record<string, unknown> = {}): PermittedFeed {
   const derived = toCatalogFeed({ ...DEFINITION, ...over } as FeedDefinition, {
     domain: "roads",
     region: "lu",
@@ -53,5 +84,5 @@ export function testFeed(over: Partial<CatalogFeed> & Record<string, unknown> = 
   // Rights given without their permissions keep the two consistent.
   if (over.rights && !over.permissions)
     feed.permissions = permissionsOf(feed.rights, feed.evidence);
-  return feed;
+  return permitAcquisition(feed);
 }

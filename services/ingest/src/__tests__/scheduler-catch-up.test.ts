@@ -1,4 +1,5 @@
 import { SecretsKey } from "@openconditions/core/server";
+import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FeedStatusStore } from "../feed-status.js";
@@ -16,7 +17,7 @@ import {
   startScheduler,
 } from "../scheduler.js";
 import { InFlight } from "../shutdown.js";
-import { REPO_CATALOG, repoFeed, testFeed } from "./helpers/catalog.js";
+import { repoFeed, testFeed, testPlan } from "./helpers/catalog.js";
 
 vi.mock("../pipeline/rebind.js", () => ({ rebindOnBoot: vi.fn(async () => ({ rebound: 0 })) }));
 vi.mock("../pipeline/segment-speed.js", () => ({ refreshSegmentSpeed: vi.fn(async () => {}) }));
@@ -315,14 +316,23 @@ describe("planCatchUps per-host spacing", () => {
   });
 });
 
-function startFeedScheduler(
-  options: Pick<SchedulerOptions, "feeds" | "readStatus" | "runSource" | "inFlight">,
-) {
-  return startScheduler(sql, maintenanceSql, new FeedStatusStore(), REPO_CATALOG, {
-    ...options,
-    primary: false,
-    secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
-  });
+function startFeedScheduler({
+  feeds,
+  ...options
+}: { feeds: readonly CatalogFeed[] } & Pick<
+  SchedulerOptions,
+  "readStatus" | "runSource" | "inFlight"
+>) {
+  return startScheduler(
+    sql,
+    maintenanceSql,
+    new FeedStatusStore(),
+    testPlan(feeds, { role: "feeds" }),
+    {
+      ...options,
+      secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
+    },
+  );
 }
 
 describe("startScheduler startup catch-up", () => {
@@ -676,9 +686,7 @@ describe("startScheduler startup catch-up", () => {
     const readStatus = vi.fn(async () => new Map<string, SourceOperationalStatus>());
     const runSource = vi.fn(async () => ({ count: 1, durationMs: 10 }));
 
-    const stopEmpty = startScheduler(sql, maintenanceSql, new FeedStatusStore(), REPO_CATALOG, {
-      feeds: [],
-      primary: true,
+    const stopEmpty = startScheduler(sql, maintenanceSql, new FeedStatusStore(), testPlan([]), {
       secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       readStatus,
       runSource,
@@ -691,13 +699,17 @@ describe("startScheduler startup catch-up", () => {
       stopEmpty();
     }
 
-    const stopPrimary = startScheduler(sql, maintenanceSql, new FeedStatusStore(), REPO_CATALOG, {
-      feeds: [granica],
-      primary: true,
-      secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
-      readStatus,
-      runSource,
-    });
+    const stopPrimary = startScheduler(
+      sql,
+      maintenanceSql,
+      new FeedStatusStore(),
+      testPlan([granica]),
+      {
+        secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
+        readStatus,
+        runSource,
+      },
+    );
     try {
       await vi.advanceTimersByTimeAsync(60_000);
       expect(readStatus).toHaveBeenCalledTimes(1);

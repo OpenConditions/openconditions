@@ -19,7 +19,7 @@ const bundledFeeds = fileURLToPath(new URL("./dist/feeds", import.meta.url));
 
 export default defineConfig({
   // The parse child process runs from a file of its own, next to the entry, as
-  // does the operator's OAuth2 login (`node dist/feed-auth.js` in the image).
+  // do the operator's commands (`node dist/feed-review.js` in the image).
   entry: {
     index: "src/index.ts",
     "jma-native-child": "src/pipeline/jma-native-child.ts",
@@ -27,6 +27,7 @@ export default defineConfig({
     raw: "src/ops/raw.ts",
     bootstrap: "src/ops/bootstrap.ts",
     "feed-auth": "src/ops/feed-auth.ts",
+    "feed-review": "src/ops/feed-review.ts",
   },
   format: ["esm"],
   sourcemap: true,

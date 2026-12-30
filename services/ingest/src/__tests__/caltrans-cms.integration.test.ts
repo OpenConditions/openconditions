@@ -1,11 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import {
-  type CatalogFeed,
-  type LookupFn,
-  readCatalogDir,
-  toCatalogFeed,
-} from "@openconditions/ingest-framework";
+import { type CatalogFeed, type LookupFn, readCatalogDir } from "@openconditions/ingest-framework";
 import { buildRegistry, contentHash } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import { roadsDomain } from "@openconditions/roads";
@@ -20,6 +15,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { runSource } from "../pipeline/run.js";
+import { permittedFeed } from "./helpers/catalog.js";
 
 const registry = buildRegistry(productionModules);
 const captured = JSON.parse(
@@ -35,7 +31,7 @@ let db: TestDatabase;
 let app: FastifyInstance;
 let now = "2026-11-07T08:00:00Z";
 const feed = (d: number, qualified = false) => ({
-  ...toCatalogFeed(
+  ...permittedFeed(
     {
       operator: "caltrans",
       subdivision: "ca",
@@ -201,7 +197,7 @@ it("publishes every actual district generation through the catalogue, registry a
     file.feeds
       .filter((f) => f.format === "caltrans-cms")
       .map((def) =>
-        toCatalogFeed(def, {
+        permittedFeed(def, {
           domain: file.domain,
           region: file.region,
           file: file.path,

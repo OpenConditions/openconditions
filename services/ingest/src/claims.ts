@@ -1,5 +1,5 @@
 import type postgres from "postgres";
-import type { IngestPlan } from "./ingest-role.js";
+import type { IngestRole } from "./ingest-role.js";
 
 export class IngestClaimConflict extends Error {}
 
@@ -14,7 +14,7 @@ export class IngestClaimConflict extends Error {}
  */
 export async function claimIngestWork(
   sql: postgres.Sql,
-  plan: Pick<IngestPlan, "role" | "feeds">,
+  plan: { role: IngestRole; feeds: readonly { id: string }[] },
 ): Promise<void> {
   if (plan.role === "primary") {
     const [row] = await sql<{ claimed: boolean }[]>`
@@ -32,7 +32,7 @@ export async function claimIngestWork(
   if (held.length > 0) {
     throw new IngestClaimConflict(
       `another ingest process polls ${held.map((r) => r.id).join(", ")}: give each feed to one ` +
-        "process (OPENCONDITIONS_INGEST_FEEDS on one, OPENCONDITIONS_INGEST_FEEDS_EXCLUDE on the other)",
+        "process, with the same OPENCONDITIONS_INGEST_WORKER_FEEDS on both, and stop the old one first",
     );
   }
 }

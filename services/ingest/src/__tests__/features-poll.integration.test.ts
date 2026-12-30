@@ -11,7 +11,6 @@ import {
   type StatusIndex,
   type StatusOutput,
   type StatusSubject,
-  toCatalogFeed,
 } from "@openconditions/ingest-framework";
 import { buildRegistry, extendVocabulary, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
@@ -25,6 +24,7 @@ import type postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { ORPHAN_MAX_AGE_SEC, orphanMaxAges } from "../record-jobs.js";
+import { permittedFeed } from "./helpers/catalog.js";
 import { lastAttempt, tickFor } from "./helpers/fuel-poll.js";
 import { fuelStations } from "./helpers/fuel-stations.js";
 import { clearPriceReceipts } from "./helpers/price-receipts.js";
@@ -266,7 +266,7 @@ function feedNamed(
     attribution: "Test stations",
     privacyUrl: "https://example.test/privacy",
   };
-  return toCatalogFeed(definition, {
+  return permittedFeed(definition, {
     domain: "fuel",
     region: "de",
     file: "feeds/fuel/de.jsonc",

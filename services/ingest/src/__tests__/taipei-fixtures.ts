@@ -8,12 +8,15 @@ import {
 } from "@openconditions/storage";
 import type { TestDatabase } from "@openconditions/test-database";
 import type { FastifyInstance } from "fastify";
+import { permitAcquisition } from "../acquisition/permit.js";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { repoFeed } from "./helpers/catalog.js";
 
 export function taipeiFeed() {
-  const base = structuredClone(repoFeed("tw-tpe-pma-parking")) as ParkingCatalogFeed;
+  const base = permitAcquisition(
+    structuredClone(repoFeed("tw-tpe-pma-parking")),
+  ) as ParkingCatalogFeed;
   delete base.disabled;
   return base;
 }

@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { coreLog, type SecretsKey } from "@openconditions/core/server";
 import {
-  type Catalog,
   type CatalogFeed,
   createFetchState,
   type Env,
@@ -14,6 +13,8 @@ import {
 import { Cron } from "croner";
 import type postgres from "postgres";
 import { fetch as undiciFetch } from "undici";
+import { assertPermitted, type PermittedFeed } from "./acquisition/permit.js";
+import type { AcquisitionPlan } from "./acquisition/plan.js";
 import { feedErrorMessage } from "./feed-error.js";
 import type { FeedMetrics } from "./feed-metrics.js";
 import type { FeedStatusStore } from "./feed-status.js";
@@ -400,7 +401,8 @@ export interface FeedJobContext {
  * env vars to set, and it activates on the next start once they are. An
  * on-demand feed is never polled: a read fetches the cells it needs.
  */
-export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | undefined {
+export function scheduleFeed(feed: PermittedFeed, ctx: FeedJobContext): Cron | undefined {
+  assertPermitted(feed);
   const { sql, statusStore } = ctx;
   if (feed.accessMode === "on_demand") return undefined;
   const env = ctx.env ?? process.env;
@@ -480,15 +482,6 @@ export function scheduleFeed(feed: CatalogFeed, ctx: FeedJobContext): Cron | und
 }
 
 export interface SchedulerOptions {
-  /** The feeds this process polls. */
-  feeds: readonly CatalogFeed[];
-  /**
-   * Whether this process runs the work one process of a deployment runs: the
-   * binding queue's drain, the segment-speed refresh, poll-history pruning,
-   * the nightly and weekly jobs and the boot rebind. A feeds process's polls
-   * leave their binding work queued for the primary's next drain.
-   */
-  primary: boolean;
   /** The key the OAuth2 grants' tokens are sealed with in the database. */
   secretsKey: SecretsKey;
   /** Tracks the feed polls and the binding queue's drain, so shutdown waits for them. */
@@ -504,8 +497,12 @@ export interface SchedulerOptions {
 }
 
 /**
- * Starts one job per feed this process polls and, on the primary, the
- * segment, history and nightly and weekly jobs. Any scheduled feed whose last
+ * Starts one job per feed `plan` has this process poll and, on the primary,
+ * the work one process of a deployment runs: the binding queue's drain, the
+ * segment-speed refresh, poll-history pruning, the nightly and weekly jobs and
+ * the boot rebind. A feeds process's polls leave their binding work queued for
+ * the primary's next drain. The jobs contact no publisher the plan does not
+ * name; the catalogue in it is only read for shared settings. Any scheduled feed whose last
  * durable network success and last recorded attempt are absent or at least one
  * cadence old runs one startup catch-up after a delay of its per-feed seconds
  * offset (0-59 s) plus per-host spacing so no host's catch-up start rate
@@ -518,9 +515,10 @@ export function startScheduler(
   sql: Sql,
   maintenanceSql: Sql,
   statusStore: FeedStatusStore,
-  catalog: Catalog,
+  plan: Pick<AcquisitionPlan, "role" | "catalog" | "bulk" | "baseline" | "maxspeedSources">,
   opts: SchedulerOptions,
 ): () => void {
+  const primary = plan.role === "primary";
   const { inFlight } = opts;
   const jobs: Cron[] = [];
   const scheduled: { feed: CatalogFeed; job: Cron }[] = [];
@@ -536,7 +534,7 @@ export function startScheduler(
   const parseProcess = createParseProcess();
   // One holder of the OAuth2 grants, so the feeds of one account share its access token.
   const grants = createOAuthGrants(sql, opts.secretsKey);
-  const bindingDrain = opts.primary
+  const bindingDrain = primary
     ? createBindingDrain(
         () => defaultDrainBindingQueue(sql, { now: () => new Date().toISOString() }),
         inFlight,
@@ -546,7 +544,7 @@ export function startScheduler(
   // Independent writers and retries need a drain even when the primary polls no feeds.
   if (bindingDrain) jobs.push(new Cron("* * * * *", { catch: true }, bindingDrain.request));
 
-  for (const feed of opts.feeds) {
+  for (const feed of plan.bulk) {
     const job = scheduleFeed(feed, {
       sql,
       statusStore,
@@ -609,13 +607,13 @@ export function startScheduler(
       .catch((err: unknown) => coreLog.warn("[scheduler] startup catch-up check failed", err));
   }
 
-  if (!opts.primary) return stop;
+  if (!primary) return stop;
 
   // Same egress-guarded dispatcher the per-feed jobs use, reused for the
   // low-frequency Fintraffic native-baseline refresh below.
   const guarded = guardedFetch(undiciFetch as unknown as typeof fetch, guardOptionsFromEnv());
   // Use the same interpreters as the on-demand OpenStreetMap feeds.
-  const overpassUrl = overpassInterpreterUrls(catalog.credentials);
+  const overpassUrl = overpassInterpreterUrls(plan.catalog.credentials);
 
   // Fuses the latest site readings onto the segment spine. Expired and
   // orphaned records are swept by the record jobs.
@@ -654,7 +652,7 @@ export function startScheduler(
   jobs.push(pollHistoryJob);
 
   const baselineJob = schedulerJob(BASELINE_CRON, "baseline derivation", async () => {
-    for (const feed of catalog.feeds) {
+    for (const feed of plan.baseline) {
       if (feed.format !== "fintraffic-tms" || !hasCredentials(feed)) continue;
       const { updated } = await updateFintrafficNativeBaselines(maintenanceSql, feed, {
         fetch: guarded,
@@ -667,8 +665,9 @@ export function startScheduler(
     coreLog.info(`[scheduler] baselines: upserted ${upserted}`);
 
     // Fills sensors that still lack any baseline (native/derived always win —
-    // this only runs after both, so it never clobbers a better method).
-    const osm = await resolveOsmMaxspeed(maintenanceSql, {
+    // this only runs after both, so it never clobbers a better method). Off
+    // unless the operator turned it on: the plan then names the sources.
+    const osm = await resolveOsmMaxspeed(maintenanceSql, plan.maxspeedSources, {
       fetch: guarded,
       now: () => new Date().toISOString(),
       batchCap: 200,

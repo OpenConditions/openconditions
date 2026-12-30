@@ -151,6 +151,8 @@ export interface FeedFormat<F extends CatalogFeed = CatalogFeed> {
   /** Retained responses must be parsed and their publisher clock validated even after HTTP 304. */
   sourceClock?: true;
   endpoints: Readonly<Record<string, EndpointRole>>;
+  /** What the service asks the publisher for besides the feed's endpoints, which an operator reviews with them. */
+  alsoRequests?: readonly string[];
   /** One poll's payloads as record drafts; throws when a payload cannot be read. */
   parse(feed: F, payloads: FeedPayloads, ctx: ParseContext): ParseOutput;
   /**

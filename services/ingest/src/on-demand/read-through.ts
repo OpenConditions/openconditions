@@ -8,6 +8,7 @@ import {
 } from "@openconditions/ingest-framework";
 import type { KindClass, Registry } from "@openconditions/model";
 import type postgres from "postgres";
+import { isPermitted } from "../acquisition/permit.js";
 import { formatOf } from "../domains.js";
 import type { InFlight } from "../shutdown.js";
 import { type CellOutcome, type FetchCellDeps, fetchCell } from "./fetch-cell.js";
@@ -126,7 +127,8 @@ type Plan =
 
 /**
  * Brings the on-demand sources a bbox read touches up to date before it is
- * answered from storage. A source takes part when it is enabled, visible in
+ * answered from storage. A source takes part when the operator approved it, it
+ * is visible in
  * the read's scope (a public read leaves a restricted source out, even one
  * it names: the reader withholds its records, so fetching them would spend
  * its quota for nothing and coverage would name it), among the read's
@@ -162,6 +164,7 @@ export async function readThrough(
   const env = deps.env ?? process.env;
   const sources = catalog.feeds.flatMap((feed) => {
     if (feed.accessMode !== "on_demand" || feed.onDemand === undefined || feed.disabled) return [];
+    if (!isPermitted(feed)) return [];
     if (q.scope !== "operator" && feed.restricted) return [];
     if (q.sources !== undefined && !q.sources.includes(feed.id)) return [];
     const bbox = feed.coverage.bbox;

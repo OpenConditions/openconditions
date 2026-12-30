@@ -17,6 +17,7 @@ import { parseCarsSigns } from "./cars-signs.js";
 import { autobahnIndexResolver, wzdxRegistryResolver } from "./catalog/index.js";
 import { type RoadFeed, roadsFeedShape } from "./feed-schema.js";
 import { feedToSourceDescriptor } from "./feeds.js";
+import { FINTRAFFIC_SENSOR_CONSTANTS_URL } from "./fintraffic-constants.js";
 import type { FlowContext, FlowOutput, FlowSites } from "./flow-output.js";
 import type { FlowFormatCode } from "./flow-parsers.js";
 import { measuredDataReader, parseEvents, parseFlows, type SituationFormatCode } from "./parse.js";
@@ -250,7 +251,10 @@ const FORMATS: FeedFormat<RoadFeed>[] = [
     measuredDataStream,
   ),
   measurements("datex2-elaborated", { required: false, decoders: ["datex2-locations"] }),
-  measurements("fintraffic-tms", { required: true, decoders: ["fintraffic-stations"] }),
+  {
+    ...measurements("fintraffic-tms", { required: true, decoders: ["fintraffic-stations"] }),
+    alsoRequests: [FINTRAFFIC_SENSOR_CONSTANTS_URL],
+  },
   measurements("webtris", { required: true, decoders: ["webtris-sites"] }),
   measurements("nyc-dot"),
   measurements("ohgo"),

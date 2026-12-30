@@ -4,7 +4,6 @@ import {
   emptyParseOutput,
   type FeedDefinition,
   type IngestDomain,
-  toCatalogFeed,
 } from "@openconditions/ingest-framework";
 import { buildRegistry, extendVocabulary, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
@@ -13,6 +12,7 @@ import { createTestDatabase, type TestDatabase } from "@openconditions/test-data
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createRoleState } from "../pipeline/run.js";
+import { permittedFeed } from "./helpers/catalog.js";
 import { itemStation, lastAttempt, liveItemIds, tickFor } from "./helpers/fuel-poll.js";
 
 const FORMAT = "station-details";
@@ -114,7 +114,7 @@ function harness(
     attribution: "Test stations",
     privacyUrl: "https://example.test/privacy",
   };
-  const feed = toCatalogFeed(definition, {
+  const feed = permittedFeed(definition, {
     domain: "fuel",
     region: "de",
     file: "feeds/fuel/de.jsonc",

@@ -47,9 +47,13 @@ function bakedFeedsDir(): string {
  * The catalogue the service runs: the baked feeds, an operator's mount
  * (`OPENCONDITIONS_FEEDS_DIR`) and, when `OPENCONDITIONS_FEEDS_REMOTE_ENABLED`
  * is `true`, the remote bundle at `OPENCONDITIONS_FEEDS_REMOTE_URL`, whose last
- * good copy is kept in the state dir so it outlives a restart.
+ * good copy is kept in the state dir so it outlives a restart. With
+ * `snapshotOnly` that copy is read and nothing is downloaded.
  */
-export function loadIngestCatalog(env: NodeJS.ProcessEnv = process.env): Promise<Catalog> {
+export function loadIngestCatalog(
+  env: NodeJS.ProcessEnv = process.env,
+  opts: { snapshotOnly?: boolean } = {},
+): Promise<Catalog> {
   const remoteUrl = env["OPENCONDITIONS_FEEDS_REMOTE_URL"];
   const remoteEnabled = env["OPENCONDITIONS_FEEDS_REMOTE_ENABLED"] === "true";
   if (remoteEnabled && !remoteUrl) {
@@ -66,6 +70,7 @@ export function loadIngestCatalog(env: NodeJS.ProcessEnv = process.env): Promise
             "feeds",
             "remote-snapshot.json",
           ),
+          ...(opts.snapshotOnly ? { snapshotOnly: true } : {}),
         }
       : undefined;
   const mount = env["OPENCONDITIONS_FEEDS_DIR"];

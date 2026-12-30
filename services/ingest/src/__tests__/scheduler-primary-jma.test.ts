@@ -5,7 +5,7 @@ import { FeedStatusStore } from "../feed-status.js";
 import { drainBindingQueue } from "../pipeline/bind-records.js";
 import { startScheduler } from "../scheduler.js";
 import { InFlight } from "../shutdown.js";
-import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
+import { repoFeed, testPlan } from "./helpers/catalog.js";
 
 vi.mock("../pipeline/rebind.js", () => ({ rebindOnBoot: async () => ({ rebound: 0 }) }));
 vi.mock("../pipeline/bind-records.js", () => ({ drainBindingQueue: vi.fn() }));
@@ -30,9 +30,7 @@ test("a primary with no polls drains periodically, coalesces requests and stops 
     }),
   );
   const inFlight = new InFlight();
-  const stop = startScheduler(sql, sql, new FeedStatusStore(), REPO_CATALOG, {
-    feeds: [],
-    primary: true,
+  const stop = startScheduler(sql, sql, new FeedStatusStore(), testPlan([]), {
     secretsKey,
     inFlight,
   });
@@ -62,16 +60,22 @@ test("a primary with no polls drains periodically, coalesces requests and stops 
 
 test("scheduled JMA polls run without a raw archive, while ordinary polls keep theirs", async () => {
   const archives = new Map<string, boolean>();
-  const stop = startScheduler(sql, sql, new FeedStatusStore(), REPO_CATALOG, {
-    feeds: ["jp-jma-quakes", "jp-jma-alerts", "pl-granica-waits"].map(repoFeed),
-    primary: false,
-    secretsKey,
-    readStatus: async () => new Map(),
-    runSource: async (feed, deps) => {
-      archives.set(feed.id, !!deps.raw);
-      return { count: 0, durationMs: 1 };
+  const stop = startScheduler(
+    sql,
+    sql,
+    new FeedStatusStore(),
+    testPlan(["jp-jma-quakes", "jp-jma-alerts", "pl-granica-waits"].map(repoFeed), {
+      role: "feeds",
+    }),
+    {
+      secretsKey,
+      readStatus: async () => new Map(),
+      runSource: async (feed, deps) => {
+        archives.set(feed.id, !!deps.raw);
+        return { count: 0, durationMs: 1 };
+      },
     },
-  });
+  );
   try {
     await vi.advanceTimersByTimeAsync(120_000);
     expect(Object.fromEntries(archives)).toEqual({

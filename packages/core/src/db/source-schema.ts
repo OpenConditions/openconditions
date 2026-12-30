@@ -122,3 +122,30 @@ export const oauthGrant = conditionsSchema.table(
     check("oauth_grant_access_token_check", sealedSecretCheck("access_token")),
   ],
 );
+
+/**
+ * The primary ingest process's record of what the operator approved for each
+ * source it was once allowed to contact, apart from the catalogue's own
+ * `active` flag. `review` is the accepted fingerprint of the source's terms
+ * and resources, null once the approval ended. Ending one advances `epoch`,
+ * which is part of every reviewed value, so going back to an earlier
+ * catalogue or configuration cannot revive it. `reviewed` keeps the last
+ * accepted description, to show what changed since. `delegated` says another
+ * ingest process polls the source, which that process checks before it starts.
+ * It holds no credential, and a source never approved has no row.
+ */
+export const sourceApproval = conditionsSchema.table(
+  "source_approval",
+  {
+    sourceId: text("source_id").primaryKey(),
+    epoch: integer("epoch").notNull().default(0),
+    review: text("review"),
+    reviewed: jsonb("reviewed").notNull(),
+    delegated: boolean("delegated").notNull().default(false),
+    updatedAt: tstz("updated_at").notNull().defaultNow(),
+  },
+  () => [
+    check("source_approval_epoch_check", sql`epoch >= 0`),
+    check("source_approval_delegated_check", sql`review IS NOT NULL OR NOT delegated`),
+  ],
+);
