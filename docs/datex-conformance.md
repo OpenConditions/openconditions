@@ -38,6 +38,8 @@ The publication language follows exported headlines and road names, with `mul` f
 
 ## Interpret restrictions
 
+For a ramp closure, look for `doNotUseEntry` or `doNotUseExit` on a `ReroutingManagement` record. The exporter omits the closure when it cannot distinguish an entry from an exit, including a connector between two highways.
+
 ### Timing and delays
 
 An effect uses its own validity, then its phase's, then the situation's. If the start is absent, `overallStartTime` uses the record version time. That can be the source update or retrieval time. Suspended timing is preserved. Unknown, ended or cancelled overall status withholds the situation. Individual effects that have ended or have unknown timing are omitted.
