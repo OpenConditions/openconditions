@@ -32,7 +32,9 @@ curl -fsS "$base/segments/speed.csv" | sed -n '1,5p'
 
 Check for the header `way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_fraction,shape`. A row with bounds 0 and 1 covers the whole way in the given direction and has an empty `shape`. For a partial link, `shape` contains longitude and latitude pairs in travel order, separated by semicolons. For example, `5.1225 52.12;5.1275 52.12` gives the endpoints of a straight link.
 
-Match the line to your routing graph and verify the way ID and direction. Apply the speed only to edges entirely inside the line. Leave an edge unchanged if the match is uncertain or the measurement ends partway along it.
+Match the line to your routing graph and verify the way ID and direction. Skip uncertain matches. The fractions in the feed refer to the OSM way. Use the matched line to find where the measurement starts and ends on each routing edge.
+
+If your router supports partial coverage, use the measured distance to weight the speed and keep the router's usual speed for the remaining distance. Keep the same fallback in gaps between measurements. If your router only accepts whole edges, skip any edge the line doesn't cover completely.
 
 The routing feed omits point readings and estimated speeds. It carries speeds from travel times only if you [opt in](#try-travel-times-for-routing).
 
