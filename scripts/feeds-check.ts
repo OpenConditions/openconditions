@@ -16,6 +16,7 @@ import {
   feedSecretValues,
   fetchEndpoint,
   guardedFetch,
+  guardOptionsFromEnv,
   loadCatalog,
   makeAuthorizedFetch,
   missingCredentials,
@@ -138,7 +139,7 @@ function dataRoles(feed: CatalogFeed): string[] {
 
 async function checkFeed(
   feed: CatalogFeed,
-  baseFetch: FetchFn,
+  fetchFor: (timeoutSec?: number) => FetchFn,
   env: Env,
   keylessOnly = false,
 ): Promise<FeedCheck> {
@@ -201,7 +202,7 @@ async function checkFeed(
     );
   const secrets = feedSecretValues(feed, env);
   const redact = (s: string) => redactSecrets(redactUrl(s), secrets);
-  const fetchFn = makeAuthorizedFetch(feed, baseFetch, env);
+  const fetchFn = makeAuthorizedFetch(feed, fetchFor(), env);
   const warnings: string[] = [];
   if (feed.format === "geonet") {
     try {
@@ -276,7 +277,7 @@ async function checkFeed(
     const eachSource = eachRole === undefined ? undefined : payloads[eachRole];
     const eachSourceUrls = eachRole === undefined ? undefined : payloadUrls[eachRole];
     try {
-      const fetched = await fetchEndpoint(feed, role, baseFetch, {
+      const fetched = await fetchEndpoint(feed, role, fetchFor(feed.endpoints[role]?.timeoutSec), {
         state: createFetchState(),
         resolvers: domainOf(feed).resolvers,
         env,
@@ -384,11 +385,18 @@ export async function checkFeeds(opts: FeedsCheckOptions): Promise<FeedCheck[]> 
   const feeds = [...catalog.feeds, ...catalog.disabled].filter(
     (feed) => !wanted || wanted.has(path.resolve(feed.file)),
   );
-  const baseFetch = opts.fetch ?? guardedFetch();
+  const guard = guardOptionsFromEnv();
+  // As the service polls it: an endpoint's `timeoutSec` lengthens the limit, never shortens it.
+  const fetchFor = (timeoutSec = 0): FetchFn =>
+    opts.fetch ??
+    guardedFetch(undefined, {
+      ...guard,
+      timeoutMs: Math.max(guard.timeoutMs, timeoutSec * 1000),
+    });
   const results: FeedCheck[] = [];
   opts.onProgress?.({ kind: "plan", feeds });
   for (const feed of feeds) {
-    const result = await checkFeed(feed, baseFetch, env, opts.keylessOnly);
+    const result = await checkFeed(feed, fetchFor, env, opts.keylessOnly);
     results.push(result);
     opts.onProgress?.({ kind: "result", result });
   }
