@@ -32,8 +32,9 @@ overrides:
   sjcl: "1.0.9"
   # @tufjs/models 5.0.1 asks for minimatch ^10.2.6; no 10.x release fixes the
   # pattern-expansion denial of service (GHSA-g3hv-75wg-m249), 11.0.1 does.
+  # 11.0.25 is the first 11.x without the compile-time one (GHSA-p9q2-3w37-w9wr).
   # Minimatch 11 keeps the `minimatch` export the role path matching calls.
-  "@tufjs/models>minimatch": "^11.0.3"
+  "@tufjs/models>minimatch": "^11.0.25"
   # Vitest's optional peer. The ingest's Prometheus client depends on it, so
   # pnpm would give some workspaces a second Vitest instance, whose types and
   # `ProvidedContext` augmentations do not reach the first.
