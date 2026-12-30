@@ -84,6 +84,7 @@ export const ROADS_SOURCE_FORMATS = [
   "cars",
   "cars-signs",
   "caltrans-cms",
+  "caltrans-lcs",
   "cifs",
   "datex2-elaborated",
   "datex2-locations",

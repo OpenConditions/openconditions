@@ -609,7 +609,16 @@ it.each(["traff", "datex"] as const)(
         subtype: "full",
         effect: effect({ scope: "carriageway" }),
       },
-      { kind: "closure", type: "closure", subtype: "ramp", effect: effect({ scope: "ramp" }) },
+      {
+        kind: "closure",
+        type: "closure",
+        subtype: "ramp",
+        location: {
+          geometry: { type: "Point", coordinates: [7, 52] },
+          roads: [{ carriageway: "entry" }],
+        },
+        effect: effect({ scope: "ramp" }),
+      },
       {
         kind: "pass_status",
         type: "pass",

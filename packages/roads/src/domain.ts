@@ -12,6 +12,7 @@ import {
   type StreamingParse,
 } from "@openconditions/ingest-framework";
 import { parseCaltransCms } from "./caltrans-cms.js";
+import { parseCaltransLcs } from "./caltrans-lcs.js";
 import { parseCarsSigns } from "./cars-signs.js";
 import { autobahnIndexResolver, wzdxRegistryResolver } from "./catalog/index.js";
 import { type RoadFeed, roadsFeedShape } from "./feed-schema.js";
@@ -212,6 +213,16 @@ const FORMATS: FeedFormat<RoadFeed>[] = [
     produces: { kinds: ["vms", "sign_face"], properties: ["vms.display"] },
     endpoints: { main: MAIN },
     parse: parseCaltransCms,
+  },
+  {
+    id: "caltrans-lcs",
+    kind: "situations",
+    products: ["events", "conditions"],
+    endpoints: { main: MAIN },
+    parse: parseCaltransLcs,
+    reparseUnchanged: true,
+    transactionalRoles: true,
+    atomicCandidate: true,
   },
   situations("datex2"),
   situations("open511"),

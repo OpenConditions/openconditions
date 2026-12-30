@@ -95,6 +95,8 @@ export interface ParseOutput {
   };
   /** Explicit false preserves absent features and display series until provider qualification. */
   featuresComplete?: boolean;
+  /** Generation of a dated situation snapshot. Older answers may not reverse a withdrawal. */
+  situationsPublishedAt?: string;
   situations: RecordDraft[];
   /** False withholds absence-based withdrawal; omitted preserves the format's established complete publication. Independent of received-row accounting. */
   situationsComplete?: boolean;

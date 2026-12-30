@@ -100,6 +100,8 @@ const GEOMETRYLESS_SAMPLE: Record<string, string> = {
  * Formats outside this legacy parser harness, with their direct format coverage.
  */
 const EXEMPT: Record<string, string> = {
+  "caltrans-lcs":
+    "Native district parser. The worker skip gate and caltrans-lcs.test.ts exercise missing endpoints.",
   sevas:
     "Native FeedFormat.parse bypasses situationParserOf; ingest skip-reasons/roads-events.ts exercises its counted GML no_geometry reporting, and sevas-lifecycle.integration.test.ts proves known-ID last-good protection.",
 };

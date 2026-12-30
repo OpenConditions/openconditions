@@ -1270,3 +1270,83 @@ describe("bindEvent — a location standing for a slip road", () => {
     expect(r.reason).toBe("no_slip_road");
   });
 });
+
+describe("signed highway ramps", () => {
+  const point = (side: "entry" | "exit", heading = 90, ref = "A 46") =>
+    toBindInput({
+      id: "interchange",
+      geometry: { type: "Point", coordinates: [6.92, 51.3] },
+      type: "closure",
+      roads: [{ ref }],
+      travel: { kind: "heading", bearingDeg: heading },
+      slipRoadOnly: true,
+      slipRoad: side,
+    });
+  const entry = seg(
+    "125:f",
+    [
+      [6.919, 51.299],
+      [6.92, 51.3],
+    ],
+    { highway: "motorway_link", ref: null },
+  );
+  const shared = { segments: [...junction.segments, entry] };
+  it("uses the signed parent highway and the ramp's merge or diverge even at the same point", () => {
+    for (const [side, id] of [
+      ["entry", "125:f"],
+      ["exit", "120:f"],
+    ] as const) {
+      const result = bindEvent(point(side), shared);
+      expect(result.status).toBe("likely");
+      expect(result.segments).toMatchObject([{ segmentId: id }]);
+      const span = result.segments[0]!;
+      expect(span.endFraction).toBeGreaterThan(span.startFraction);
+    }
+  });
+  it("checks the highway at the proper end of an endpoint pair, even on a curved link", () => {
+    const pair = (side: "entry" | "exit", heading = 90) => ({
+      ...point(side, heading),
+      geometry: {
+        type: "MultiPoint" as const,
+        coordinates: [
+          [6.92, 51.3],
+          [6.925, 51.2994],
+        ],
+      },
+    });
+    expect(bindEvent(pair("exit"), shared).segments).toMatchObject([{ segmentId: "120:f" }]);
+    expect(bindEvent(pair("entry"), shared).segments).toEqual([]);
+    const loop = seg(
+      "130:f",
+      [
+        [6.92, 51.3],
+        [6.923, 51.299],
+        [6.919, 51.299],
+      ],
+      { highway: "motorway_link", ref: null },
+    );
+    const curved = {
+      segments: [...junction.segments.filter((s) => s.segmentId !== "120:f"), loop],
+    };
+    const onLoop = (heading: number) => ({
+      ...pair("exit", heading),
+      geometry: { type: "MultiPoint" as const, coordinates: [loop.coords[0]!, loop.coords[2]!] },
+    });
+    expect(bindEvent(onLoop(90), curved).segments).toMatchObject([{ segmentId: "130:f" }]);
+    expect(bindEvent(onLoop(270), curved).segments).toEqual([]);
+  });
+  it("does not pick an opposite carriageway, unrelated link, wrong side or one of two exits", () => {
+    expect(bindEvent(point("entry"), junction).segments).toEqual([]);
+    expect(bindEvent(point("exit", 270), shared).segments).toEqual([]);
+    expect(bindEvent(point("entry", 90, "A 60"), shared).segments).toEqual([]);
+    const fork = seg(
+      "126:f",
+      [
+        [6.92, 51.3],
+        [6.922, 51.301],
+      ],
+      { highway: "motorway_link", ref: null },
+    );
+    expect(bindEvent(point("exit"), { segments: [fork, ...shared.segments] }).segments).toEqual([]);
+  });
+});

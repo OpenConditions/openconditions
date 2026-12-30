@@ -1184,3 +1184,25 @@ describe("DATEX II round-trip through the ingest parser", () => {
     ]);
   });
 });
+
+it.each([
+  ["entry", "doNotUseEntry"],
+  ["exit", "doNotUseExit"],
+  ["connector", null],
+  ["ramp", null],
+])("preserves ramp closure scope on a road marked %s", (carriageway, instruction) => {
+  const draft = closure({
+    subtype: "ramp",
+    effects: [effect("r/closure", "closure", { scope: "ramp" })],
+    location: {
+      geometry: { type: "Point", coordinates: [-122.4, 37.6] },
+      roads: [{ ref: "US-101", carriageway }],
+    },
+  });
+  const result = datexRecordsOf(draft, AT);
+  if (!instruction) expect(result).toEqual([]);
+  else
+    expect(result).toMatchObject([
+      { "@_xsi:type": "sit:ReroutingManagement", "sit:reroutingManagementType": instruction },
+    ]);
+});

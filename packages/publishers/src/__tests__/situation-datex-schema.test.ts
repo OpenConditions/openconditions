@@ -46,6 +46,18 @@ const everyNature = Object.entries(DATEX2_RECORDS)
 
 /** Every effect record, location shape and optional field the emitter writes. */
 const variants = [
+  ...["entry", "exit"].map((carriageway) =>
+    situation(`ramp-${carriageway}`, {
+      kind: "closure",
+      type: "closure",
+      subtype: "ramp",
+      effects: [effect("r/closure", "closure", { scope: "ramp" })],
+      location: {
+        geometry: { type: "Point", coordinates: [-122.4, 37.6] },
+        roads: [{ ref: "US-101", carriageway }],
+      },
+    }),
+  ),
   situation("lanes-and-speed", {
     certainty: "likely",
     severity: { label: "critical", source: "derived" },

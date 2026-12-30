@@ -185,12 +185,13 @@ export function datexRecordsOf(
     return recordId;
   };
   const classification = situation as unknown as SituationClass;
-  const natureCode = natureRecordCode(classification);
+  const natureCode = natureRecordCode(classification, root);
   // A classification must not recreate a filtered restriction at the root place.
   const natureRepresented = effects.some(
     ({ effect }) =>
       natureCode !== undefined &&
-      (definesManagementNature(situation, effect) || effectCode(effect) === natureCode),
+      (definesManagementNature(situation, effect) ||
+        effectCode(effect, placeOf(effect)) === natureCode),
   );
   let folded: ProjectionEffect | undefined;
   let natureId = id;
@@ -217,7 +218,7 @@ export function datexRecordsOf(
       );
       continue;
     }
-    const code = effectCode(effect);
+    const code = effectCode(effect, placeOf(effect));
     if (code === undefined) {
       diagnostics.emit(
         "unsupported_effect",

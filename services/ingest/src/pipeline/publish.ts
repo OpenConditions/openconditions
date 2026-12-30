@@ -336,6 +336,8 @@ export async function publishSituations(
     smnWindow?: SmnWindow;
     smnDecision?: ParseOutput["smn"];
     situationsComplete?: boolean;
+    sourcePublishedAt?: string;
+    atomicCandidate?: boolean;
     nswRfsOrdering?: ParseOutput["nswRfsOrdering"];
     unlocatable?: readonly string[];
     /** Local ids of the records behind `unlocatable`; a stored effect's id begins with its record's. */
@@ -351,6 +353,20 @@ export async function publishSituations(
       : "changed";
   return sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${src.id}))`;
+    // A delayed generation can still be within its freshness window. Check
+    // under the same lock as withdrawals, including after a terminal-only poll.
+    const published = input.sourcePublishedAt;
+    let repeated = false;
+    if (published !== undefined) {
+      const [previous] = await tx<
+        { source_published_at: Date | null }[]
+      >`SELECT source_published_at FROM conditions.source_status WHERE source = ${src.id}`;
+      if (previous?.source_published_at) {
+        const last = new Date(previous.source_published_at).getTime();
+        if (Date.parse(published) < last) throw new Error("older situation snapshot");
+        repeated = Date.parse(published) === last;
+      }
+    }
     if (input.nswRfsOrdering) await checkNswRfsOrdering(tx, src.id, input.nswRfsOrdering);
     const unlocatable = input.unlocatable ?? [];
     const records = input.unlocatableRecords ?? [];
@@ -374,6 +390,7 @@ export async function publishSituations(
     if (input.smnWindow) await checkSmnWindow(tx, src.id, input.smnWindow, input.now);
     const context = {
       ...writeContext(input),
+      atomicCandidate: input.atomicCandidate === true,
       complete: input.smnWindow
         ? false
         : { feature: true, situation: input.situationsComplete ?? true, offer: true },
@@ -407,6 +424,8 @@ export async function publishSituations(
        WHERE source_id = ${src.id} AND tombstoned_at IS NULL`;
     const live = liveRow?.live ?? 0;
     const counts = summary.counts.situation;
+    if (repeated && (counts.created || counts.restored || counts.updated || counts.withdrawn))
+      throw new Error("conflicting situation snapshots at the same publication time");
     await upsertSourceStatus(tx, src.id, {
       freshnessWindowSec: src.freshnessWindowSec,
       outcome,
@@ -430,6 +449,9 @@ export async function publishSituations(
         rejected: input.rejected + summary.rejected.length,
       },
     });
+    if (published !== undefined) {
+      await tx`UPDATE conditions.source_status SET source_published_at = ${published}::timestamptz WHERE source = ${src.id}`;
+    }
     return { summary, outcome };
   }) as Promise<{ summary: WriteSummary; outcome: PublicationOutcome }>;
 }

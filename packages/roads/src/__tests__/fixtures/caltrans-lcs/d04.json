@@ -1,0 +1,64 @@
+{
+  "data": [
+    {
+      "lcs": {
+        "index": "T1AA-0001-2026-07-31-05:10:00",
+        "recordTimestamp": {
+          "recordDate": "2026-07-31",
+          "recordTime": "05:00:00",
+          "recordEpoch": "1785499200"
+        },
+        "location": {
+          "travelFlowDirection": "North",
+          "begin": {
+            "beginDistrict": "4",
+            "beginDirection": "North",
+            "beginRoute": "US-101",
+            "beginLocationName": "Route 101",
+            "beginLongitude": "-122.4",
+            "beginLatitude": "37.6"
+          },
+          "end": {
+            "endDistrict": "4",
+            "endDirection": "North",
+            "endRoute": "US-101",
+            "endLocationName": "Example Avenue",
+            "endLongitude": "-122.399",
+            "endLatitude": "37.602"
+          }
+        },
+        "closure": {
+          "closureID": "T1AA",
+          "logNumber": "1",
+          "closureTimestamp": {
+            "closureStartDate": "2026-07-31",
+            "closureStartTime": "05:10:00",
+            "closureStartEpoch": "1785499800",
+            "closureEndDate": "2026-07-31",
+            "closureEndTime": "08:00:00",
+            "closureEndEpoch": "1785510000",
+            "isClosureEndIndefinite": "false"
+          },
+          "facility": "Off Ramp",
+          "typeOfClosure": "Full",
+          "typeOfWork": "Pavement Work",
+          "durationOfClosure": "Standard",
+          "lanesClosed": "All",
+          "totalExistingLanes": "1",
+          "code1097": {
+            "isCode1097": "false",
+            "code1097Timestamp": {
+              "code1097Epoch": ""
+            }
+          },
+          "code1098": {
+            "isCode1098": "false"
+          },
+          "code1022": {
+            "isCode1022": "false"
+          }
+        }
+      }
+    }
+  ]
+}

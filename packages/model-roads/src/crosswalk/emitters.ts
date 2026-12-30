@@ -299,7 +299,7 @@ export const DATEX2_RECORDS: Readonly<Record<string, string | null>> = {
   "closure.closure": "RoadOrCarriagewayOrLaneManagement:roadClosed",
   "closure.closure.carriageway": "RoadOrCarriagewayOrLaneManagement:carriagewayClosures",
   "closure.closure.lane": "RoadOrCarriagewayOrLaneManagement:laneClosures",
-  "closure.closure.ramp": "ReroutingManagement:doNotUseExit",
+  "closure.closure.ramp": null, // Requires the location to distinguish entry from exit.
   "closure.closure.intermittent": "GeneralNetworkManagement:trafficHeld",
   "closure.closure.bridge": "GeneralNetworkManagement:bridgeSwingInOperation",
   "restriction.dimension": null,

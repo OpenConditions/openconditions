@@ -69,6 +69,8 @@ DATEX II `aligned` and `opposite` refer to normal traffic flow. With a known ref
 
 A ramp report can extend along the motorway's acceleration lane. After finding a path, the resolver keeps only spans on `*_link` ways. If the path has none, it tries a closer match on links alone. For a named entry or exit, it can also look up to 150 metres along an unbranched carriageway for a unique joining or departing link. It then uses only the 30 metres nearest the junction, with status at most `likely`. An uncertain ramp match must never close the adjoining motorway.
 
+For a point or endpoint pair that names an entry or exit, highway number and compass direction, check where the link meets the highway. An exit must leave that highway in the reported direction and an entry must join it. The resolver checks the highway heading at the junction because the ramp itself can curve away. A point must identify a single link. A pair of endpoints must trace a connected ramp.
+
 ### One-way direction
 
 The importer recognises explicit `oneway=yes`, `true`, `1` and `-1`. `osm_road.geom` keeps OSM node order. A reverse one-way road has `oneway_reversed` and only a `:b` segment, oriented for travel. Ordinary one-way roads have `:f` and bidirectional roads have both. The importer doesn't infer motorway, roundabout or mode-specific rules.

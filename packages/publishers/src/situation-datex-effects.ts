@@ -53,10 +53,22 @@ const CLOSURE_BY_SCOPE: Readonly<Record<string, string>> = {
   carriageway: "carriagewayClosures",
 };
 
+/** DATEX distinguishes an entry from an exit. A connector or an unspecified
+ * ramp supports neither instruction and must never fall back to roadClosed. */
+function rampCode(location: DatexRec): string | undefined {
+  const roads = (location["roads"] as DatexRec[] | undefined) ?? [];
+  const sides = new Set(roads.map((r) => r["carriageway"]).filter((side) => side !== undefined));
+  if (sides.size !== 1) return undefined;
+  if (sides.has("entry")) return "ReroutingManagement:doNotUseEntry";
+  if (sides.has("exit")) return "ReroutingManagement:doNotUseExit";
+  return undefined;
+}
+
 /** The `Class:discriminator` code DATEX has for an effect, if any. */
-export function effectCode(effect: Effect): string | undefined {
+export function effectCode(effect: Effect, place: DatexRec): string | undefined {
   switch (effect.kind) {
     case "closure":
+      if (effect.scope === "ramp") return rampCode(place);
       if (!ROAD_CLOSURE_SCOPES.has(effect.scope)) return undefined;
       return `RoadOrCarriagewayOrLaneManagement:${CLOSURE_BY_SCOPE[effect.scope] ?? "roadClosed"}`;
     case "lane_restriction":
@@ -301,7 +313,8 @@ export function trafficDirectionOf(effect: Effect): string | undefined {
 }
 
 /** The DATEX record a classification has of its own: subtype's, else type's. */
-export function natureRecordCode(c: SituationClass): string | undefined {
+export function natureRecordCode(c: SituationClass, place: DatexRec): string | undefined {
+  if (c.kind === "closure" && c.subtype === "ramp") return rampCode(place);
   const type = `${c.kind}.${c.type}`;
   const code = c.subtype ? DATEX2_RECORDS[`${type}.${c.subtype}`] : undefined;
   return (code ?? DATEX2_RECORDS[type]) || undefined;

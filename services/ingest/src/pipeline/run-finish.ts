@@ -291,6 +291,8 @@ async function finishEventPoll(
       situations,
       ...(poll.smnWindow ? { smnWindow: poll.smnWindow, smnDecision: parse.smn } : {}),
       situationsComplete: parse.situationsComplete ?? true,
+      sourcePublishedAt: parse.situationsPublishedAt,
+      atomicCandidate: poll.atomicCandidate,
       nswRfsOrdering: parse.nswRfsOrdering,
       ...(unlocatableSituations
         ? {
