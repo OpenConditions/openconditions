@@ -73,6 +73,7 @@ With [OpenMapX](openmapx.md), look up the host variable under **Admin → System
 | Transport for NSW Park&Ride | `au-nsw-tfnsw-parking` | `AU_NSW_TFNSW_API_KEY` | CC-BY-4.0 | [Get API key](https://opendata.transport.nsw.gov.au/) |
 | DB BahnPark station parking | `de-db-bahnpark-parking` | `DE_DB_BAHNPARK_PARKING_CLIENT_ID`, `DE_DB_BAHNPARK_PARKING_API_KEY` | DL-DE-BY-2.0 | [Open DB API Marketplace](https://developers.deutschebahn.com/db-api-marketplace/apis/product/parking-information-db-bahnpark) |
 | North East Travel Data car parks | `gb-eng-netraveldata-parking` | `GB_ENG_NETRAVELDATA_PARKING_USERNAME`, `GB_ENG_NETRAVELDATA_PARKING_PASSWORD` | OGL-UK-3.0 | [Register for NE Travel Data](https://www.netraveldata.co.uk/?page_id=9) |
+| PLUG Charging charge points (Great Britain) | `gb-plug-charging` | `GB_PLUG_CHARGING_API_KEY` | OGL-UK-3.0 | [Register for a PLUG Charging API key](https://plugcharging.co.uk/open-data) |
 | Open Charge Map | `ocm-charging` | `OCM_CHARGING_API_KEY` | CC-BY-4.0 | [Get Open Charge Map API key](https://openchargemap.org/site/loginprovider/beginlogin) |
 | Korea Environment Corporation EV chargers | `kr-keco-charging` | `KR_KECO_CHARGING_SERVICE_KEY` | LicenseRef-KOGL-Type-1 | [Apply for the KECO EV charger OpenAPI](https://www.data.go.kr/data/15076352/openapi.do) |
 | NOBIL charging stations (Enova) | `no-nobil-charging` | `NO_NOBIL_CHARGING_API_KEY` | CC-BY-4.0 | [Request a NOBIL API key](https://info.nobil.no/api) |

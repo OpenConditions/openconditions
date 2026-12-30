@@ -1,0 +1,63 @@
+{
+  "$schema": "../schema/charging.schema.json",
+  "feeds": [
+    {
+      "operator": "plug",
+      "product": "charging",
+      "name": "PLUG Charging charge points (Great Britain)",
+      "tier": "authoritative",
+      "format": "ocpi",
+      "credentials": {
+        "api_key": {
+          "title": "PLUG Charging open data API key",
+          "description": "The key PLUG Charging emails after registration, sent in the Authorization header with the Token scheme. The access terms make it confidential and for the use of the registered person or organisation only, so each instance needs its operator's own.",
+          "setup": {
+            "url": "https://plugcharging.co.uk/open-data",
+            "urlLabel": "Register for a PLUG Charging API key",
+            "steps": [
+              "Open plugcharging.co.uk/open-data and read the API access terms.",
+              "Fill in 'Get an API key', with a notification address you read: PLUG announces changes of the terms there.",
+              "Copy the key from the email. Registering again with the same address replaces a lost key.",
+            ],
+            "cost": "Free",
+            "notes": "The data is under the Open Government Licence v3.0. A key may make 120 requests a minute. The terms forbid getting around that limit with several keys for one service.",
+          },
+        },
+      },
+      "auth": {
+        "kind": "header-key",
+        "header": "Authorization",
+        "valuePrefix": "Token ",
+        "credential": "api_key",
+      },
+      // One operator's OCPI 2.2.1 (175 locations in December 2026), 500 to a
+      // page, each EVSE's status inline and at most 30 seconds old. Tariffs
+      // are before VAT. A few have an idle fee that only their text names.
+      "endpoints": {
+        "main": {
+          "url": "https://plugcharging.co.uk/ocpi/2.2.1/locations",
+          "pagination": { "mode": "link" },
+          "cadenceSec": 60,
+        },
+        "tariffs": {
+          "url": "https://plugcharging.co.uk/ocpi/2.2.1/tariffs",
+          "pagination": { "mode": "link" },
+          "cadenceSec": 3600,
+        },
+      },
+      "freshnessWindowSec": 3600,
+      // The access terms allow 120 a minute per key.
+      "requestLimits": { "perMinute": 60 },
+      "license": "OGL-UK-3.0",
+      "licenseUrl": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+      "attribution": "Contains PLUG Charging data licensed under the Open Government Licence v3.0",
+      "homepage": "https://plugcharging.co.uk/open-data",
+      "privacyUrl": "https://plugcharging.co.uk/privacy-policy",
+      "terms": {
+        "url": "https://plugcharging.co.uk/open-data",
+        "reviewedAt": "2026-12-30",
+        "note": "Licence review 2026-12-30: Open Government Licence v3.0, terms version 2026-10-07. \"You may copy, publish, distribute, adapt and otherwise use it for any purpose, including commercial purposes, provided you acknowledge the source in accordance with the licence.\" The API access terms \"govern access to the API only. They do not restrict how you use the data.\" Keys are confidential, for the registered person or organisation, and limited to 120 requests a minute.",
+      },
+    },
+  ],
+}
