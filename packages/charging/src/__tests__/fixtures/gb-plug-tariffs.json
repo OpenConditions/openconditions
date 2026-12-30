@@ -1,0 +1,94 @@
+{
+  "data": [
+    {
+      "country_code": "GB",
+      "party_id": "PLG",
+      "id": "132",
+      "currency": "GBP",
+      "tariff_alt_text": [
+        {
+          "language": "en",
+          "text": "£0.65 per kWh, minimum charge £0.30. Prices include VAT at 20%."
+        }
+      ],
+      "elements": [
+        {
+          "price_components": [
+            {
+              "type": "ENERGY",
+              "price": 0.5417,
+              "vat": 20,
+              "step_size": 1
+            }
+          ]
+        }
+      ],
+      "min_price": {
+        "excl_vat": 0.25,
+        "incl_vat": 0.3
+      },
+      "last_updated": "2026-10-05T12:45:21Z"
+    },
+    {
+      "country_code": "GB",
+      "party_id": "PLG",
+      "id": "306",
+      "currency": "GBP",
+      "tariff_alt_text": [
+        {
+          "language": "en",
+          "text": "£0.80 per kWh, £0.25 per minute idle fee from 31 minutes without charging, minimum charge £0.30. Prices include VAT at 20%."
+        }
+      ],
+      "elements": [
+        {
+          "price_components": [
+            {
+              "type": "ENERGY",
+              "price": 0.6667,
+              "vat": 20,
+              "step_size": 1
+            }
+          ]
+        }
+      ],
+      "min_price": {
+        "excl_vat": 0.25,
+        "incl_vat": 0.3
+      },
+      "last_updated": "2026-10-05T12:45:21Z"
+    },
+    {
+      "country_code": "GB",
+      "party_id": "PLG",
+      "id": "358",
+      "currency": "GBP",
+      "tariff_alt_text": [
+        {
+          "language": "en",
+          "text": "£0.42 per kWh, minimum charge £0.30. Prices include VAT at 20%."
+        }
+      ],
+      "elements": [
+        {
+          "price_components": [
+            {
+              "type": "ENERGY",
+              "price": 0.35,
+              "vat": 20,
+              "step_size": 1
+            }
+          ]
+        }
+      ],
+      "min_price": {
+        "excl_vat": 0.25,
+        "incl_vat": 0.3
+      },
+      "last_updated": "2026-12-16T10:55:36Z"
+    }
+  ],
+  "status_code": 1000,
+  "status_message": "Success",
+  "timestamp": "2026-12-30T14:21:36Z"
+}

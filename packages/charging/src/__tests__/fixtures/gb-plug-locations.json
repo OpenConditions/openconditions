@@ -1,0 +1,250 @@
+{
+  "data": [
+    {
+      "country_code": "GB",
+      "party_id": "PLG",
+      "id": "58",
+      "publish": true,
+      "name": "Elmwood Business and Community Centre",
+      "address": "ELMWOOD YOUTH AND COMMUNITY CENTRE",
+      "city": "Stockton-on-Tees",
+      "postal_code": "TS18 5EP",
+      "country": "GBR",
+      "coordinates": {
+        "latitude": "54.555290",
+        "longitude": "-1.343160"
+      },
+      "evses": [
+        {
+          "uid": "196",
+          "evse_id": "GB*PLG*EW044093001A",
+          "status": "OUTOFORDER",
+          "connectors": [
+            {
+              "id": "203",
+              "standard": "IEC_62196_T2",
+              "format": "SOCKET",
+              "power_type": "AC_3_PHASE",
+              "max_voltage": 230,
+              "max_amperage": 32,
+              "max_electric_power": 22000,
+              "tariff_ids": ["132"],
+              "last_updated": "2026-11-16T16:25:51Z"
+            }
+          ],
+          "physical_reference": "W044093001A",
+          "last_updated": "2026-11-16T16:25:51Z"
+        },
+        {
+          "uid": "200",
+          "evse_id": "GB*PLG*EW044093001B",
+          "status": "OUTOFORDER",
+          "connectors": [
+            {
+              "id": "206",
+              "standard": "IEC_62196_T2",
+              "format": "SOCKET",
+              "power_type": "AC_3_PHASE",
+              "max_voltage": 230,
+              "max_amperage": 32,
+              "max_electric_power": 22000,
+              "tariff_ids": ["132"],
+              "last_updated": "2026-11-16T16:25:51Z"
+            }
+          ],
+          "physical_reference": "W044093001B",
+          "last_updated": "2026-11-16T16:25:51Z"
+        }
+      ],
+      "operator": {
+        "name": "PLUG Charging",
+        "website": "https://plugcharging.co.uk"
+      },
+      "time_zone": "Europe/London",
+      "opening_times": {
+        "twentyfourseven": true
+      },
+      "last_updated": "2026-11-16T16:25:51Z"
+    },
+    {
+      "country_code": "GB",
+      "party_id": "PLG",
+      "id": "102",
+      "publish": true,
+      "name": "Gulf Garage",
+      "address": "1229 Govan Rd",
+      "city": "Glasgow",
+      "postal_code": "G51 4PL",
+      "country": "GBR",
+      "coordinates": {
+        "latitude": "55.864349",
+        "longitude": "-4.333442"
+      },
+      "evses": [
+        {
+          "uid": "319",
+          "evse_id": "GB*PLG*EW044058001A",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "319",
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_voltage": 400,
+              "max_amperage": 150,
+              "max_electric_power": 60000,
+              "tariff_ids": ["306"],
+              "last_updated": "2026-12-29T21:07:54Z"
+            }
+          ],
+          "physical_reference": "W044058001A",
+          "last_updated": "2026-12-29T21:07:54Z"
+        },
+        {
+          "uid": "334",
+          "evse_id": "GB*PLG*EW044058001B",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "327",
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_voltage": 400,
+              "max_amperage": 150,
+              "max_electric_power": 60000,
+              "tariff_ids": ["306"],
+              "last_updated": "2026-12-29T21:07:54Z"
+            }
+          ],
+          "physical_reference": "W044058001B",
+          "last_updated": "2026-12-29T21:07:54Z"
+        }
+      ],
+      "operator": {
+        "name": "PLUG Charging",
+        "website": "https://plugcharging.co.uk"
+      },
+      "facilities": ["FUEL_STATION"],
+      "time_zone": "Europe/London",
+      "opening_times": {
+        "twentyfourseven": true
+      },
+      "last_updated": "2026-12-29T21:07:54Z"
+    },
+    {
+      "country_code": "GB",
+      "party_id": "PLG",
+      "id": "133",
+      "publish": true,
+      "name": "Telford College",
+      "address": "Wellington",
+      "city": "Telford",
+      "postal_code": "TF1 2NP",
+      "country": "GBR",
+      "coordinates": {
+        "latitude": "52.697329",
+        "longitude": "-2.498607"
+      },
+      "evses": [
+        {
+          "uid": "463",
+          "evse_id": "GB*PLG*EW044061001B",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "477",
+              "standard": "IEC_62196_T2",
+              "format": "SOCKET",
+              "power_type": "AC_3_PHASE",
+              "max_voltage": 230,
+              "max_amperage": 32,
+              "max_electric_power": 22000,
+              "tariff_ids": ["358"],
+              "last_updated": "2026-12-29T13:18:41Z"
+            }
+          ],
+          "physical_reference": "W044061001B",
+          "last_updated": "2026-12-29T13:18:41Z"
+        },
+        {
+          "uid": "504",
+          "evse_id": "GB*PLG*EW044061001A",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "521",
+              "standard": "IEC_62196_T2",
+              "format": "SOCKET",
+              "power_type": "AC_1_PHASE",
+              "max_voltage": 230,
+              "max_amperage": 0,
+              "tariff_ids": ["358"],
+              "last_updated": "2026-12-29T13:18:43Z"
+            }
+          ],
+          "physical_reference": "W044061001A",
+          "last_updated": "2026-12-29T13:18:43Z"
+        }
+      ],
+      "operator": {
+        "name": "PLUG Charging",
+        "website": "https://plugcharging.co.uk"
+      },
+      "time_zone": "Europe/London",
+      "opening_times": {
+        "twentyfourseven": true
+      },
+      "last_updated": "2026-12-29T13:18:43Z"
+    },
+    {
+      "country_code": "GB",
+      "party_id": "PLG",
+      "id": "331",
+      "publish": true,
+      "name": "Hubject Test",
+      "address": "Mold Road",
+      "city": "Wrexham",
+      "postal_code": "LL11 2AW",
+      "country": "GBR",
+      "coordinates": {
+        "latitude": "53.052623",
+        "longitude": "-3.006165"
+      },
+      "evses": [
+        {
+          "uid": "1147",
+          "evse_id": "GB*PLG*E1172",
+          "status": "REMOVED",
+          "connectors": [
+            {
+              "id": "1191",
+              "standard": "IEC_62196_T2",
+              "format": "SOCKET",
+              "power_type": "AC_1_PHASE",
+              "max_voltage": 230,
+              "max_amperage": 32,
+              "max_electric_power": 22000,
+              "last_updated": "2026-12-24T10:49:51Z"
+            }
+          ],
+          "physical_reference": "1172",
+          "last_updated": "2026-12-24T10:49:51Z"
+        }
+      ],
+      "operator": {
+        "name": "PLUG Charging",
+        "website": "https://plugcharging.co.uk"
+      },
+      "time_zone": "Europe/London",
+      "opening_times": {
+        "twentyfourseven": true
+      },
+      "last_updated": "2026-12-24T10:49:51Z"
+    }
+  ],
+  "status_code": 1000,
+  "status_message": "Success",
+  "timestamp": "2026-12-30T14:21:35Z"
+}

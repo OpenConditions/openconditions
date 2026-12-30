@@ -107,6 +107,12 @@ Most prices are per kWh before 6% VAT. If a tariff gives no VAT rate, OpenCondit
 
 The register can still list a charge point at its old location after a move. If the old entry has not reported for 30 days and another entry with the same EVSE ID is newer, OpenConditions keeps only the newer one. Until then, a moved charge point can appear at both places. Regions and floor names are often wrong or cut short, so sites have no region and only numbered floors. Keep the credit in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/gr.jsonc) with the [CC BY 4.0 licence](https://creativecommons.org/licenses/by/4.0/), which [data.gov.gr](https://data.gov.gr/dataset/dimosios-prosvasima-simeia-fortisis) states for both files.
 
+## British PLUG charging
+
+`gb-plug-charging` covers the public charge points of one operator, [PLUG Charging](https://plugcharging.co.uk/open-data), across Great Britain. Many are in Cardiff. It does not include other British networks. Register for your own free key. PLUG's access terms make it confidential, for your use only, and allow 120 requests a minute. PLUG emails material changes to these terms to the address you register, at least 30 days ahead. Using the API after that accepts them.
+
+Locations and status refresh every minute, tariffs every hour. The status time marks the last change. Older than 30 days, it gives no reading, so a charger that has been out of order for longer appears without a status. Prices exclude VAT and state the rate. A few tariffs add an idle fee that only their text mentions. OpenMapX shows the text, but its cost estimates cannot include the fee. The [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) allows republication and commercial use with the credit in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/gb.jsonc).
+
 ## GeoNet earthquakes
 
 `nz-geonet-quakes` combines the [GeoNet API](https://api.geonet.org.nz/) with overlapping earthquake catalogue queries. The recent list alone stops at 100 events. OpenConditions also scans the last 72 hours and rechecks retained IDs. A preferred origin or magnitude correction can be newer than the event header. Conflicting revisions, an incomplete request or a limit failure preserve the last accepted records. The poll allows five minutes and up to 512 event IDs.

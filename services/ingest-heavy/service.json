@@ -1054,6 +1054,23 @@
           "notes": "Enter the password for the same netraveldata.co.uk account as the UTMC username."
         }
       },
+      "GB_PLUG_CHARGING_API_KEY": {
+        "type": "string",
+        "title": "PLUG Charging open data API key",
+        "description": "The key PLUG Charging emails after registration, sent in the Authorization header with the Token scheme. The access terms make it confidential and for the use of the registered person or organisation only, so each instance needs its operator's own.",
+        "x-openmapx-secret": true,
+        "x-openmapx-setup": {
+          "url": "https://plugcharging.co.uk/open-data",
+          "urlLabel": "Register for a PLUG Charging API key",
+          "steps": [
+            "Open plugcharging.co.uk/open-data and read the API access terms.",
+            "Fill in 'Get an API key', with a notification address you read: PLUG announces changes of the terms there.",
+            "Copy the key from the email. Registering again with the same address replaces a lost key."
+          ],
+          "cost": "Free",
+          "notes": "The data is under the Open Government Licence v3.0. A key may make 120 requests a minute. The terms forbid getting around that limit with several keys for one service."
+        }
+      },
       "OCM_CHARGING_API_KEY": {
         "type": "string",
         "title": "Open Charge Map API key",
