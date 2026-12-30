@@ -428,13 +428,13 @@ export function guardedFetch(
           }
           // A cross-origin hop must not replay credentials the outer caller
           // (e.g. makeAuthorizedFetch) injected for the ORIGINAL host onto a
-          // DIFFERENT host. A key travels in any header a publisher names
+          // DIFFERENT host, nor in the clear. A key travels in any header a publisher names
           // (`X-Api-Key`, `AccountKey`), so only content-neutral ones go on.
-          if (new URL(next).host !== new URL(currentUrl).host) {
+          if (leavesHost(new URL(currentUrl), new URL(next))) {
             // A body may be a credential itself (an OAuth client secret).
             if (currentInit.body !== undefined && currentInit.body !== null) {
               throw new Error(
-                `redirect ${res.status} would send the request body to another host: ${redact(next)}`,
+                `redirect ${res.status} would send the request body to another host or unencrypted: ${redact(next)}`,
               );
             }
             const kept = [...new Headers(currentInit.headers)].filter(([k]) =>
@@ -455,6 +455,13 @@ export function guardedFetch(
     }
   }) as typeof fetch;
 }
+
+/**
+ * Whether a redirect leads where the request's credentials must not follow:
+ * to another host, or from HTTPS to the same host unencrypted.
+ */
+const leavesHost = (from: URL, to: URL): boolean =>
+  to.host !== from.host || (from.protocol === "https:" && to.protocol !== "https:");
 
 /**
  * Parses a comma-separated hostname list into a lowercased Set, or undefined

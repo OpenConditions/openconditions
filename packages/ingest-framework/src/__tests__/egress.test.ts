@@ -327,6 +327,12 @@ describe("guardedFetch", () => {
       headers: { Authorization: "Bearer SEKRET" },
       expected: { authorization: "Bearer SEKRET" },
     },
+    {
+      name: "strips a key on the way from HTTPS to HTTP on the same host",
+      start: "https://93.184.216.34/",
+      headers: { Authorization: "Token SEKRET", "X-Api-Key": "SEKRET", Accept: "text/csv" },
+      expected: { accept: "text/csv" },
+    },
   ])("$name", async ({ start, headers, expected }) => {
     const target = "http://93.184.216.34/next";
     const seen: { url: string; headers: Record<string, string> }[] = [];
@@ -359,6 +365,13 @@ describe("guardedFetch", () => {
       guardedFetch(redirecting("http://93.184.216.34/token"), OPTS)("http://198.51.100.7/", token),
     ).rejects.toThrow(/body/);
     expect(seen).toEqual(["http://198.51.100.7/"]);
+    seen.length = 0;
+    await expect(
+      guardedFetch(redirecting("http://93.184.216.34/token"), OPTS)(
+        "https://93.184.216.34/",
+        token,
+      ),
+    ).rejects.toThrow(/unencrypted/);
     seen.length = 0;
     const res = await guardedFetch(redirecting("http://93.184.216.34/next"), OPTS)(PUBLIC, token);
     expect(await res.text()).toBe("ok");

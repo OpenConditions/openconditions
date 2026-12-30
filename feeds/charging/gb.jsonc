@@ -31,13 +31,16 @@
         "credential": "api_key",
       },
       // One operator's OCPI 2.2.1 (175 locations in December 2026), 500 to a
-      // page, each EVSE's status inline and at most 30 seconds old. Tariffs
-      // are before VAT. A few have an idle fee that only their text names.
+      // page, each EVSE's status inline, changed there within 30 seconds.
+      // Tariffs are before VAT. A few have an idle fee that only their text
+      // names. While the locations fail, the hourly tariffs would publish the
+      // held statuses as current: past ten minutes the poll fails instead.
       "endpoints": {
         "main": {
           "url": "https://plugcharging.co.uk/ocpi/2.2.1/locations",
           "pagination": { "mode": "link" },
           "cadenceSec": 60,
+          "maxPayloadAgeSec": 600,
         },
         "tariffs": {
           "url": "https://plugcharging.co.uk/ocpi/2.2.1/tariffs",

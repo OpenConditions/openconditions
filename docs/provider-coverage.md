@@ -109,9 +109,9 @@ The register can still list a charge point at its old location after a move. If 
 
 ## British PLUG charging
 
-`gb-plug-charging` covers the public charge points of one operator, [PLUG Charging](https://plugcharging.co.uk/open-data), across Great Britain. Many are in Cardiff. It does not include other British networks. Register for your own free key. PLUG's access terms make it confidential, for your use only, and allow 120 requests a minute. PLUG emails changes to these terms to the address you register, at least 30 days ahead.
+`gb-plug-charging` covers the public charge points of one operator, [PLUG Charging](https://plugcharging.co.uk/open-data), across Great Britain. Many are in Cardiff. It does not include other British networks. Register for your own free key. PLUG's access terms make it confidential, for your use only, and allow 120 requests a minute. PLUG emails material changes to these terms to the address you register, at least 30 days ahead. Using the API after that accepts them.
 
-Locations and status refresh every minute, tariffs every hour. Prices exclude VAT and state the rate. A few tariffs add an idle fee that only their text mentions. OpenMapX shows the text, but its cost estimates cannot include the fee. The [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) allows republication and commercial use with the credit in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/gb.jsonc).
+Locations and status refresh every minute, tariffs every hour. The status time marks the last change. Older than 30 days, it gives no reading, so a charger that has been out of order for longer appears without a status. Prices exclude VAT and state the rate. A few tariffs add an idle fee that only their text mentions. OpenMapX shows the text, but its cost estimates cannot include the fee. The [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) allows republication and commercial use with the credit in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/gb.jsonc).
 
 ## GeoNet earthquakes
 
