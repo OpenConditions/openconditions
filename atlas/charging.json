@@ -358,6 +358,11 @@
               "cadenceSec": 21600
             }
           },
+          "snapshot": {
+            "completeness": "complete",
+            "minimumRecords": 4000,
+            "csv": true
+          },
           "freshnessWindowSec": 172800,
           "license": "CC-BY-4.0",
           "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
@@ -365,7 +370,7 @@
           "terms": {
             "url": "https://www.donneesquebec.ca/licence/#cc-by",
             "reviewedAt": "2026-12-30",
-            "note": "CC BY 4.0, set by Circuit électrique for its dataset on Données Québec, whose only resource is this file. The general terms of lecircuitelectrique.com allow personal use only and forbid automated access: they cover the website, its map and the live states behind it, which this feed does not read."
+            "note": "CC BY 4.0, set by Circuit électrique for its dataset on Données Québec, whose only resource is this file. The general terms of lecircuitelectrique.com allow personal use only and forbid automated access: this feed reads only the published file, not the website, its map or the live states behind it."
           },
           "privacyUrl": "https://www.lecircuitelectrique.com/conditions-confidentialite",
           "homepage": "https://www.donneesquebec.ca/recherche/dataset/liste-des-bornes-de-recharge",
@@ -2387,6 +2392,11 @@
           "cadenceSec": 21600
         }
       },
+      "snapshot": {
+        "completeness": "complete",
+        "minimumRecords": 4000,
+        "csv": true
+      },
       "freshnessWindowSec": 172800,
       "license": "CC-BY-4.0",
       "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
@@ -2394,7 +2404,7 @@
       "terms": {
         "url": "https://www.donneesquebec.ca/licence/#cc-by",
         "reviewedAt": "2026-12-30",
-        "note": "CC BY 4.0, set by Circuit électrique for its dataset on Données Québec, whose only resource is this file. The general terms of lecircuitelectrique.com allow personal use only and forbid automated access: they cover the website, its map and the live states behind it, which this feed does not read."
+        "note": "CC BY 4.0, set by Circuit électrique for its dataset on Données Québec, whose only resource is this file. The general terms of lecircuitelectrique.com allow personal use only and forbid automated access: this feed reads only the published file, not the website, its map or the live states behind it."
       },
       "privacyUrl": "https://www.lecircuitelectrique.com/conditions-confidentialite",
       "homepage": "https://www.donneesquebec.ca/recherche/dataset/liste-des-bornes-de-recharge",

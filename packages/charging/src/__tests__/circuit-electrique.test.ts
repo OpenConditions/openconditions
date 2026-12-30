@@ -74,6 +74,20 @@ describe("Circuit électrique's station list", () => {
     expect(site(out, "Municipalité de Dixville - Piscine municipale, J0B1P0")).toBeUndefined();
   });
 
+  test("a merged charge point keeps its own entry's name, which may be a level of the car park", () => {
+    const garage = site(
+      parse(),
+      "Ville de Sherbrooke - Stationnement Wellington Sud - SS2, J1H5E9",
+    );
+    const directions = (key: string) =>
+      evsesOf(garage).find((e) => e.key === key)?.details["directions"];
+    expect(evsesOf(garage)).toHaveLength(12);
+    expect(directions("CEA-13203")).toBeUndefined();
+    expect(directions("CEA-13234")).toEqual([
+      { lang: "fr", text: "Ville de Sherbrooke - Stationnement Wellington Sud - SS3" },
+    ]);
+  });
+
   test("an hourly or session price is an offer with taxes, a tiered one only a text", () => {
     const out = parse();
     const offers = (name: string) =>

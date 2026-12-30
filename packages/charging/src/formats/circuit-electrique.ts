@@ -12,7 +12,7 @@ import { compareIds, lookup } from "../records.js";
 import { type EvseInput, evseKey, parsePowerKw, siteDraft } from "../site.js";
 import { tariffDraft } from "../tariff.js";
 import { type DelimitedRow, readDelimited } from "./delimited.js";
-import { placeFromText, text, unplacedReason } from "./raw.js";
+import { placeFromText, type Raw, text, unplacedReason } from "./raw.js";
 
 const POINT = "Nom de la borne de recharge";
 const SITE = "Nom du parc";
@@ -52,8 +52,9 @@ const PRICES_URL = "https://www.lecircuitelectrique.com/tarifs";
 const CURRENTS: Readonly<Record<string, "ac" | "dc">> = { "Niveau 2": "ac", BRCC: "dc" };
 
 /**
- * What a price is for. A tiered one is only the lowest tier's: the file gives
- * neither its unit nor the other tiers, so it stays a text.
+ * What a price is for. A tiered one is a starting price: the file gives
+ * neither its unit (13.8 per hour, 0.38 per kWh) nor the tier it applies to,
+ * so it stays a text.
  */
 const PRICINGS: Readonly<Record<string, "TIME" | "FLAT" | "text">> = {
   "par heure": "TIME",
@@ -90,7 +91,7 @@ interface Point {
   row: DelimitedRow;
 }
 
-/** The price a row states: a tariff, or the lowest tier's price; undefined for none it can use. */
+/** The price a row states: a tariff, or a tiered starting price; undefined for none it can use. */
 function priceOf(
   row: DelimitedRow,
   unread: () => void,
@@ -117,12 +118,27 @@ function priceOf(
   };
 }
 
-/** The lowest tier prices of a site's fast chargers, in the list's words. */
+/** The starting prices of a site's fast chargers, in the list's words. */
 function tierText(prices: ReadonlySet<number>): string | undefined {
   if (prices.size === 0) return undefined;
   const amounts = [...prices].sort((a, b) => a - b);
   const written = amounts.map((price) => `${price.toFixed(2).replace(".", ",")} $`);
   return `Recharge rapide, par palier (à partir de) : ${written.join(" ; ")}`;
+}
+
+/**
+ * A charge point of a merged site keeps the name of its own list entry as its
+ * directions: one car park's levels (`Stationnement P3`, `P4`) are entries of
+ * their own. Elsewhere it would only repeat the site's name.
+ */
+function withoutRepeatedNames(out: ParseOutput): ParseOutput {
+  for (const site of out.features) {
+    const name = JSON.stringify(site["name"]);
+    for (const { details } of (site["components"] ?? []) as { details: Raw }[]) {
+      if (JSON.stringify(details["directions"]) === name) delete details["directions"];
+    }
+  }
+  return out;
 }
 
 /** The value every point states alike; undefined when one leaves it out or states another. */
@@ -175,6 +191,7 @@ export function parseCircuitElectrique(
     const points = [...held.values()].sort((a, b) => compareIds(a.key, b.key));
     const [lead] = points;
     if (lead === undefined) continue;
+    const name = text(lead.row[SITE]);
     const tariffs = new Map<string, OcpiTariff>();
     const tiers = new Set<number>();
     const evses = points.map(({ key, at, row }): EvseInput => {
@@ -190,6 +207,7 @@ export function parseCircuitElectrique(
         uid: key,
         physicalReference: key,
         ...(moved ? { position: at } : {}),
+        ...(name === undefined ? {} : { directions: [{ lang: "fr", text: name }] }),
         connectors: [
           {
             id: "1",
@@ -210,7 +228,7 @@ export function parseCircuitElectrique(
           stationId,
           point: lead.at,
           lang: "fr",
-          name: text(row[SITE]),
+          name,
           operator: OPERATOR,
           address: {
             ...streetOf(text(row[STREET])),
@@ -233,5 +251,5 @@ export function parseCircuitElectrique(
       if (offer !== undefined) out.offers.push(offer);
     }
   }
-  return colocateSites(out);
+  return withoutRepeatedNames(colocateSites(out));
 }
