@@ -24,6 +24,7 @@ import {
 import { nodeKey, SegmentGraph } from "./graph.js";
 import { identityScore, roadIdentity } from "./identity.js";
 import { preferRival } from "./point-direction.js";
+import { refScore } from "./refs.js";
 import { scoreCandidate } from "./score.js";
 import { SegmentGrid } from "./segment-grid.js";
 import {
@@ -963,13 +964,86 @@ function slipRoadAtJunction(
   if (new Set(ramps.map((s) => s.wayId)).size !== 1) return null;
   const ramp = ramps[0];
   if (!ramp) return null;
-  const head = Math.min(1, SLIP_ROAD_HEAD_M / Math.max(polylineLengthM(ramp.coords), 1));
   const confidence = Math.min(r.confidence, JUNCTION_MAX_CONFIDENCE);
   return {
     ...r,
     status: r.status === "exact" ? "likely" : r.status,
     confidence,
-    segments: [slipRoad === "exit" ? span(ramp, 0, head) : span(ramp, 1 - head, 1)],
+    segments: [rampHead(ramp, slipRoad)],
+  };
+}
+
+function rampHead(ramp: SpineSegment, side: "exit" | "entry"): SegmentSpan {
+  const head = Math.min(1, SLIP_ROAD_HEAD_M / Math.max(polylineLengthM(ramp.coords), 1));
+  return side === "exit" ? span(ramp, 0, head) : span(ramp, 1 - head, 1);
+}
+
+/** The compass direction describes the numbered highway, not the curving link.
+ * An exit leaves this highway and an entry joins it. */
+function meetsHighway(
+  segmentId: string,
+  side: "exit" | "entry",
+  refs: string[],
+  heading: number,
+  graph: SegmentGraph,
+): boolean {
+  const highways = side === "exit" ? graph.predecessors(segmentId) : graph.successors(segmentId);
+  return highways.some((road) => {
+    if (isSlipRoad(road) || refScore(refs, road.ref) !== 1) return false;
+    const coords = road.coords;
+    const i = side === "exit" ? coords.length - 2 : 0;
+    const a = coords[i],
+      b = coords[i + 1];
+    return (
+      a !== undefined &&
+      b !== undefined &&
+      nodeKey(a) !== nodeKey(b) &&
+      bearingDelta(bearingDeg(a, b), heading) <= HEADING_TOLERANCE_DEG
+    );
+  });
+}
+
+/** Several ramps may be equally close to a point. Only a unique directed
+ * link that meets the stated highway can carry this closure. */
+function bindRampPoint(
+  point: LngLat,
+  input: BindInput,
+  side: "exit" | "entry",
+  heading: number,
+  grid: SegmentGrid,
+  graph: SegmentGraph,
+  maxOffsetM: number,
+): BindResult {
+  const candidates = candidatesFor(point, null, input, grid, maxOffsetM).filter(
+    ({ segment }) =>
+      isSlipRoad(segment) && meetsHighway(segment.segmentId, side, input.refs, heading, graph),
+  );
+  const samples = [{ point, candidates }];
+  const [match] = candidates;
+  if (!match || candidates.length !== 1)
+    return failure("unresolved", "no_slip_road", candidates.length, samples);
+  const meanOffsetM = match.offsetM;
+  const confidence = Math.min(
+    JUNCTION_MAX_CONFIDENCE,
+    confidenceOf(
+      {
+        coverage: 1,
+        meanOffsetM,
+        identity: match.identity,
+        directionMode: "single",
+        ambiguity: 0,
+      },
+      maxOffsetM,
+    ),
+  );
+  return {
+    status: statusOf(confidence, 0),
+    confidence,
+    directionMode: "single",
+    candidateCount: 1,
+    alternativeConfidence: null,
+    segments: [rampHead(match.segment, side)],
+    debug: { samples, pathScore: match.score, coverage: 1, meanOffsetM, ambiguity: 0 },
   };
 }
 
@@ -998,6 +1072,20 @@ export function bindEvent(
   // With a stated number or street name, paths run only over segments it does not contradict.
   const onRef = (s: SpineSegment): boolean => identityScore(input, s) !== 0;
 
+  const signedRamp =
+    input.slipRoadOnly && input.slipRoad && input.refs.length && input.travel?.kind === "heading"
+      ? { side: input.slipRoad, heading: input.travel.bearingDeg }
+      : undefined;
+  if (shape.kind === "point" && signedRamp)
+    return bindRampPoint(
+      shape.point,
+      input,
+      signedRamp.side,
+      signedRamp.heading,
+      grid,
+      graph,
+      maxOffsetM,
+    );
   let result: BindResult;
   if (shape.kind === "point") result = bindPoint(shape.point, input, grid, maxOffsetM);
   else if (shape.kind === "endpoints")
@@ -1007,6 +1095,22 @@ export function bindEvent(
     if (!firstCoord) return failure("unresolved", "no_candidates");
     if (shape.coords.length === 1) result = bindPoint(firstCoord, input, grid, maxOffsetM);
     else result = bindLine(shape.coords, input, spine, grid, graph, onRef, maxOffsetM, spacingM);
+  }
+  if (shape.kind === "endpoints" && signedRamp) {
+    const { side, heading } = signedRamp;
+    // The pair is ordered by travel on the ramp. Even a ramp that doubles
+    // back can serve the stated direction. Check its highway end, and never
+    // join separate stretches of link road across a through carriageway.
+    const ramp = onSlipRoads(result, input, spine, graph, opts);
+    if (!ramp.segments.length) return ramp;
+    const end = side === "exit" ? ramp.segments[0] : ramp.segments.at(-1);
+    const contiguous = ramp.segments.every((span, i) => {
+      const prev = ramp.segments[i - 1];
+      return !prev || graph.successors(prev.segmentId).some((s) => s.segmentId === span.segmentId);
+    });
+    if (end && contiguous && meetsHighway(end.segmentId, side, input.refs, heading, graph))
+      return ramp;
+    return failure("unresolved", "no_slip_road", ramp.candidateCount, ramp.debug.samples);
   }
   const placed = oriented(result, input.travel, shape, spine);
   return input.slipRoadOnly ? onSlipRoads(placed, input, spine, graph, opts) : placed;
