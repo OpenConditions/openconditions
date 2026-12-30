@@ -104,7 +104,8 @@ int main(int argc, char ** argv) {
   assert(read(dir + "withheld.xml").empty());
   // One-point messages are valid in libtraff, unsupported by this reader.
   assert(read(dir + "point.xml", false).empty());
-  assert(read(dir + "open-ended.xml", false).empty());
+  auto const open = read(dir + "open-ended.xml");
+  assert(open.size() == 1 && open.front().m_expirationTime.ToString() == "2026-09-06T11:00:00Z");
   assert(read(dir + "construction.xml", false).empty());
   std::cout << "CoMaps read both speeds, preserved westbound order, optional length and LOW_RES, skipped the isolated point.\n";
 }

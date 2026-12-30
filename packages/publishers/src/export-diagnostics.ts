@@ -11,6 +11,7 @@ type Rec = Record<string, unknown>;
 export interface ExportDiagnostic {
   situationId: string;
   code:
+    | "crowd_not_routing_eligible"
     | "coarse_location"
     | "vehicle_specific_effect"
     | "restriction_evidence"
