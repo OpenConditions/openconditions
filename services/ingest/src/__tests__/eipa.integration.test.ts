@@ -41,6 +41,7 @@ afterEach(async () => {
 
 function harness() {
   const down = new Set<string>();
+  const empty = new Set<string>();
   const roles = createRoleState();
   const fetchState = createFetchState();
   const poll = async (minutes: number) => {
@@ -56,6 +57,7 @@ function harness() {
         asked.push(String(file));
         if (key !== KEY) return new Response(null, { status: 404 });
         if (down.has(String(file))) return new Response(null, { status: 429 });
+        if (empty.has(String(file))) return new Response(JSON.stringify({ data: [] }));
         return new Response(JSON.stringify(live[file as (typeof FILES)[number]]));
       },
       lookup: async () => [{ address: "93.184.216.34", family: 4 }],
@@ -64,7 +66,7 @@ function harness() {
     });
     return { asked: asked.sort(), result };
   };
-  return { down, poll };
+  return { down, empty, poll };
 }
 
 const count = async (table: "feature" | "offer") =>
@@ -97,4 +99,24 @@ it("keeps the stored sites and hides the key when a download limit is reached", 
   expect(JSON.stringify(result)).not.toContain(KEY);
   expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain(KEY);
   expect([await count("feature"), await count("offer")]).toEqual(stored);
+});
+
+it("keeps the readings while the status file is served empty", async () => {
+  const { empty, poll } = harness();
+  /** The readings no poll has ended, as an empty complete answer would. */
+  const current = async () =>
+    (
+      await db.sql<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM conditions.observation_latest
+         WHERE reading->>'validUntil' IS NULL`
+    )[0]!.n;
+  await poll(0);
+  const before = await current();
+  expect(before).toBeGreaterThan(0);
+  empty.add("dynamic");
+  for (const minutes of [5, 10, 15, 20]) {
+    const { result } = await poll(minutes);
+    expect(result.error).toContain("EIPA: no records in status");
+  }
+  expect(await current()).toBe(before);
 });

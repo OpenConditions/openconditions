@@ -1,5 +1,6 @@
 import { __resetSkips, drainSkipped, type FeedPayloads } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
+import { parseEipaStatus } from "../formats/eipa.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
 import { chargingParser } from "./helpers/charging-parser.js";
 import {
@@ -475,6 +476,31 @@ describe("eipa, as served on 2026-12-30", () => {
     ]);
   });
 
+  test("a price above 0 called free of charge, as at pool 85906, is no offer", () => {
+    const out = priced([row("2.11", "kWh", "Bezpłatnie")]);
+    expect(prices(out, "84976")).toEqual([]);
+    expect(priceText(out, "84976")).toEqual([{ lang: "pl", text: "2,11 zł/kWh (Bezpłatnie)" }]);
+    // Free minutes contradict no price.
+    const minutes = priced([row("2.45", "kWh"), row("0.50", "min", "15 min zadarmo")]);
+    expect(prices(minutes, "84976")).toEqual([[["energy 2.45"], "0,50 zł/min (15 min zadarmo)"]]);
+  });
+
+  test("the status file alone, without a status, is an error", () => {
+    const file = (doc: unknown) => ({ status: [buffer(doc)] });
+    const read = (doc: unknown) =>
+      parseEipaStatus(
+        catalogFeed("pl-eipa-charging"),
+        file(doc),
+        parseContext(NOW),
+        live().statusIndex!,
+      );
+    const { dynamic } = JSON.parse(fixture("eipa-live.json").toString("utf8")) as Live;
+    expect(read(dynamic).observations.length).toBeGreaterThan(0);
+    expect(() => read({ data: [] })).toThrow("EIPA: no records in status");
+    const stateless = dynamic.data.map(({ status: _status, ...rest }) => rest);
+    expect(() => read({ data: stateless })).toThrow("EIPA: no records in status");
+  });
+
   test("free charging is no payment method beside a price; free parking keeps its 0", () => {
     const payment = (out: ReturnType<typeof live>) =>
       (site(out, "84976") as { access: { payment?: string[] } }).access.payment;
@@ -482,6 +508,8 @@ describe("eipa, as served on 2026-12-30", () => {
     expect(payment(paid)).toEqual(["credit_card", "debit_card"]);
     expect(prices(paid, "84976")).toEqual([[["energy 1"], "0,00 zł/min (Cena za Parking)"]]);
     expect(payment(priced([row("0.00", "kWh")], [1]))).toEqual(["free"]);
+    const wordless = priced([row("3.39", "kWh"), row("0.00", "min")]);
+    expect(prices(wordless, "84976")).toEqual([[["energy 3.39"], "0,00 zł/min"]]);
   });
 
   test("of a point's modes, a direct current plug has the direct current one", () => {
@@ -528,10 +556,15 @@ describe("eipa, as served on 2026-12-30", () => {
   });
 
   test("a point without a status has no reading", () => {
+    const read = (out: ReturnType<typeof live>) =>
+      out.observations.map((o) => (o["subject"] as { featureId: string }).featureId);
     const out = live((docs) => {
-      for (const d of docs.dynamic.data) delete d["status"];
+      const station = docs.station.data.find((s) => s["pool_id"] === 84976)!;
+      const point = docs.point.data.find((p) => p["station_id"] === station["id"])!;
+      delete docs.dynamic.data.find((d) => d["point_id"] === point["id"])!["status"];
     });
     expect(out.features).toHaveLength(9);
-    expect(out.observations).toEqual([]);
+    expect(read(live())).toContain(site(out, "84976")!["id"]);
+    expect(read(out)).not.toContain(site(out, "84976")!["id"]);
   });
 });

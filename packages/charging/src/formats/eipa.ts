@@ -150,6 +150,18 @@ function dynamicOf(rows: Raw[]): Map<string, Dynamic> {
 }
 
 /**
+ * The points of `dynamic.json`, on a full and a status-only poll alike. A file
+ * served without a single status would end every stored reading, so it is an
+ * error and they stay.
+ */
+function dynamicFile(payloads: FeedPayloads): Map<string, Dynamic> {
+  const dynamic = dynamicOf(rowsOf(payloads["status"]));
+  const states = [...dynamic.values()].some((d) => d.availability !== undefined);
+  if (payloads["status"] !== undefined && !states) throw new Error("EIPA: no records in status");
+  return dynamic;
+}
+
+/**
  * A point "niedostępne" (not available operationally) is inoperative, which
  * says nothing of it being broken; an available point is free or occupied.
  */
@@ -231,13 +243,19 @@ function pricesOf(
   const newest =
     written.length > Math.max(plugs, 2) ? written.filter((p) => (p.ts ?? "") === last) : written;
   const listed = newest.filter((p) => (p.price ?? 0) <= MAX_PER_KWH);
-  const doubtful = listed.length < newest.length || d.prices.some(contradicted);
+  // "Bezpłatnie" alone beside a price above 0: whether charging is free is unknown.
+  const freeAtAPrice = d.prices.some(
+    (p) => isEnergy(p) && p.price !== 0 && /^bezpłatn\p{L}*$/iu.test(p.literal ?? ""),
+  );
+  const doubtful = listed.length < newest.length || freeAtAPrice || d.prices.some(contradicted);
   const free = (p: Price) =>
     p.price === 0 &&
     (p.literal === undefined ? freeCharging : FREE.test(p.literal) && !/minimaln/i.test(p.literal));
   const current = listed.filter((p) => p.price !== 0 || free(p));
   const amounts = [...new Set(current.map((p) => p.price ?? 0))];
-  const rest = d.prices.filter((p) => !isEnergy(p) && (p.price !== 0 || p.literal !== undefined));
+  const rest = d.prices.filter(
+    (p) => !isEnergy(p) && (p.price !== 0 || p.unit === "min" || p.literal !== undefined),
+  );
   const said = listed.filter((p) => !current.includes(p));
   const [price] = amounts;
   if (price === undefined || amounts.length > 1 || doubtful) {
@@ -400,11 +418,11 @@ export function parseEipa(
     .filter(isRecord);
   const interfaces = dictionaryTable(dictionary, "connector_interface");
   const modes = dictionaryTable(dictionary, "charging_mode");
-  const dynamic = dynamicOf(rowsOf(payloads["status"]));
+  const dynamic = dynamicFile(payloads);
   const unread = () => recordSkipped(feed.id, "unknown_value");
   // Only the pools make sites: a file served without its records would take
   // every plug, price or status from them, so it is an error and the stored data stays.
-  const empty = Object.entries({ pools, stations, points, status: [...dynamic] })
+  const empty = Object.entries({ pools, stations, points })
     .filter(([role, rows]) => payloads[role] !== undefined && rows.length === 0)
     .map(([role]) => role);
   if (payloads["dictionary"] !== undefined && interfaces.size === 0) empty.push("dictionary");
@@ -675,5 +693,5 @@ export function parseEipaStatus(
   ctx: ParseContext,
   index: StatusIndex,
 ): StatusOutput {
-  return eipaStatusReadings(feed, dynamicOf(rowsOf(payloads["status"])), index, ctx);
+  return eipaStatusReadings(feed, dynamicFile(payloads), index, ctx);
 }
