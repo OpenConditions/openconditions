@@ -81,8 +81,8 @@ describe("eipa", () => {
           country: "PL",
         },
       },
-      // Payment 8 is "Płatne ładowanie, gotówka", cash.
-      access: { authentication: ["rfid"], payment: ["free", "cash"] },
+      // Payment 8 is "Płatne ładowanie, gotówka", cash. Beside a price, 1 ("Bezpłatne") is not kept.
+      access: { authentication: ["rfid"], payment: ["cash"] },
       details: { directions: [{ lang: "pl", text: "Wejście od ul. Rycerskiej" }] },
     });
 
@@ -279,11 +279,11 @@ describe("eipa", () => {
     expect(point.images).toEqual([
       { url: "https://eipa.example/station.jpg", category: "equipment" },
     ]);
-    // Mode 4 DC and Mode 3 AC three-phase: modes for each plug, no one power type.
+    // Of the point's Mode 4 DC and Mode 3 AC three-phase, a Type 2 plug has the latter.
     expect(connectorsOf(pool, point.key)[0]?.details).toMatchObject({
-      chargingModes: ["mode4", "mode3"],
+      chargingModes: ["mode3"],
+      powerType: "AC_3_PHASE",
     });
-    expect(connectorsOf(pool, point.key)[0]?.details).not.toHaveProperty("powerType");
     // "Brak dostępu": not the public's; unknown method and price unit codes are counted.
     const closed = parse(
       payloads((docs) => {
@@ -441,6 +441,90 @@ describe("eipa, as served on 2026-12-30", () => {
     expect(site(gap, "84976")).toMatchObject({
       openingHours: { osm: "Mo 08:00-11:59,13:00-18:00" },
     });
+  });
+
+  test("a pool in one of its closures is temporarily closed, without weekly hours too", () => {
+    const during = (from: string, to: string) =>
+      live((docs) => {
+        const pool = docs.pool.data.find((p) => p["id"] === 84976)!;
+        pool["closing_hours"] = [{ from_time: from, to_time: to }];
+        pool["operating_hours"] = [];
+      });
+    const now = during("2026-12-07T00:00:00+01:00", "2027-01-01T00:00:00+01:00");
+    const id = site(now, "84976")!["id"];
+    const read = (out: ReturnType<typeof live>) =>
+      out.observations.filter((o) => (o["subject"] as { featureId: string }).featureId === id);
+    expect(site(now, "84976")).toMatchObject({ lifecycle: "temporarily_closed" });
+    expect(read(now)).toEqual([]);
+    const over = during("2026-12-07T00:00:00+01:00", "2026-12-08T00:00:00+01:00");
+    expect(site(over, "84976")).toMatchObject({ lifecycle: "operational" });
+    expect(read(over)).toHaveLength(1);
+  });
+
+  test("a price its own words contradict leaves no offer, and its amount is not repeated", () => {
+    const out = priced([
+      row("1.91", "kWh", "0.50 zł/min (naliczany po 180 min)"),
+      row("2.52", "min", "0.50 zł/min (naliczany po 75 min)"),
+    ]);
+    expect(prices(out, "84976")).toEqual([]);
+    expect(priceText(out, "84976")).toEqual([
+      {
+        lang: "pl",
+        text: "1,91 zł/kWh (0.50 zł/min (naliczany po 180 min)); 0.50 zł/min (naliczany po 75 min)",
+      },
+    ]);
+  });
+
+  test("free charging is no payment method beside a price; free parking keeps its 0", () => {
+    const payment = (out: ReturnType<typeof live>) =>
+      (site(out, "84976") as { access: { payment?: string[] } }).access.payment;
+    const paid = priced([row("0.00", "min", "Cena za Parking"), row("1.00", "kWh")], [1, 4]);
+    expect(payment(paid)).toEqual(["credit_card", "debit_card"]);
+    expect(prices(paid, "84976")).toEqual([[["energy 1"], "0,00 zł/min (Cena za Parking)"]]);
+    expect(payment(priced([row("0.00", "kWh")], [1]))).toEqual(["free"]);
+  });
+
+  test("of a point's modes, a direct current plug has the direct current one", () => {
+    const out = live((docs) => {
+      const station = docs.station.data.find((s) => s["pool_id"] === 84976)!;
+      const point = docs.point.data.find((p) => p["station_id"] === station["id"])!;
+      point["charging_solutions"] = [
+        { mode: 6, power: 22 },
+        { mode: 7, power: 50 },
+      ];
+      point["connectors"] = [
+        { interfaces: [10], power: 22, cable_attached: false },
+        { interfaces: [29], power: 50, cable_attached: true },
+      ];
+    });
+    const details = components(site(out, "84976"))
+      .filter((c) => c.kind === "connector")
+      .map((c) => [c.details["standard"], c.details["powerType"], c.details["chargingModes"]]);
+    expect(details).toEqual([
+      ["IEC_62196_T2", "AC_3_PHASE", ["mode3"]],
+      ["IEC_62196_T2_COMBO", "DC", ["mode4"]],
+    ]);
+  });
+
+  test.each(["pool", "station", "point", "dynamic", "dictionary"] as const)(
+    "%s served without its records is an error, not a register without them",
+    (file) => {
+      expect(() =>
+        live((docs) => {
+          docs[file] = { data: [] };
+        }),
+      ).toThrow(/EIPA: no records in/);
+    },
+  );
+
+  test("points that no longer match their stations are an error; a pool without a point is no site", () => {
+    const without = (keep: number) =>
+      live((docs) => {
+        const kept = new Set(docs.station.data.slice(0, keep).map((s) => s["id"]));
+        docs.point.data = docs.point.data.filter((p) => kept.has(p["station_id"]));
+      });
+    expect(() => without(2)).toThrow("EIPA: only 2 of 9 stations have a point");
+    expect(without(8).features).toHaveLength(8);
   });
 
   test("a point without a status has no reading", () => {

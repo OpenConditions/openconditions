@@ -116,7 +116,7 @@ export const SAMPLES: SkipSamples = {
     payloads: {
       pools: json({ data: [{ id: 1, name: "Pool" }] }),
       stations: json({ data: [{ id: 10, pool_id: 1, type: "E" }] }),
-      points: json({ data: [] }),
+      points: json({ data: [{ id: 100, station_id: 10 }] }),
     },
   },
   // A charging point without a location.

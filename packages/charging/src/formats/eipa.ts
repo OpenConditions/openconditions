@@ -83,6 +83,15 @@ function plugOf(name: string | undefined): { standard: string; format?: "socket"
   };
 }
 
+/** Plugs that carry direct current only: no alternating current mode of the point is theirs. */
+const DC_PLUGS: ReadonlySet<string> = new Set([
+  "CHADEMO",
+  "GBT_DC",
+  "IEC_62196_T1_COMBO",
+  "IEC_62196_T2_COMBO",
+  "MCS",
+]);
+
 /** A charging mode name (`Mode3-AC-3p`, `Mode4-DC`) as its IEC 61851-1 mode and power type. */
 function modeOf(name: string | undefined): { mode?: ChargingMode; powerType?: PowerType } {
   const m = name?.match(/^Mode([1-4])-(AC-([13])p|DC)$/i);
@@ -163,9 +172,25 @@ const FREE = /bezpłatn|0,00/i;
 /** A price per kilowatt-hour no charger asks: a decimal separator left out (`163.00`). */
 const MAX_PER_KWH = 50;
 
+/** An amount per kilowatt-hour or minute the operator's words name (`0.50 zł/min`, `1,27 PLN/kWh`). */
+const NAMED_AMOUNT = {
+  kwh: /(\d+(?:[.,]\d+)?)\s*(?:zł|PLN)\s*\/\s*kWh/gi,
+  min: /(\d+(?:[.,]\d+)?)\s*(?:zł|PLN)\s*\/\s*min/gi,
+};
+
+/** Whether a price's words name only other amounts for its unit: which one holds is unknown. */
+function contradicted(p: Price): boolean {
+  if (p.unit !== "kwh" && p.unit !== "min") return false;
+  const named = [...(p.literal ?? "").matchAll(NAMED_AMOUNT[p.unit])].map((m) =>
+    Number(m[1]?.replace(",", ".")),
+  );
+  return named.length > 0 && !named.includes(p.price ?? Number.NaN);
+}
+
 const priceText = (p: Price) => {
+  // A 0 per kilowatt-hour stands beside words on something else; per minute it is a free time.
   const amount =
-    p.price === undefined || p.price === 0
+    p.price === undefined || (p.price === 0 && p.unit !== "min") || contradicted(p)
       ? undefined
       : `${p.price.toFixed(2).replace(".", ",")} zł${p.unit === undefined ? "" : `/${p.unit === "kwh" ? "kWh" : p.unit}`}`;
   if (amount === undefined) return p.literal;
@@ -184,7 +209,7 @@ const textOf = (prices: readonly Price[]) =>
  *   and those written last are the current ones.
  * - Energy prices that still differ (one per plug, or by day and night) name
  *   no plug or hours a program can read: there is no offer. Nor is there one
- *   beside a price no charger asks.
+ *   beside a price no charger asks, or one its own words contradict.
  * - A price of 0 is free charging only where the station's payment methods
  *   or the operator's words say so. Rows such as "Minimalna kwota sesji: 2,00
  *   zł" and "Punkt wyłączony z użytku" hold a 0 too.
@@ -206,7 +231,7 @@ function pricesOf(
   const newest =
     written.length > Math.max(plugs, 2) ? written.filter((p) => (p.ts ?? "") === last) : written;
   const listed = newest.filter((p) => (p.price ?? 0) <= MAX_PER_KWH);
-  const doubtful = listed.length < newest.length;
+  const doubtful = listed.length < newest.length || d.prices.some(contradicted);
   const free = (p: Price) =>
     p.price === 0 &&
     (p.literal === undefined ? freeCharging : FREE.test(p.literal) && !/minimaln/i.test(p.literal));
@@ -346,8 +371,9 @@ function meets(to: string, from: string): boolean {
  * connector), the operator and dictionary tables, and `dynamic.json` with
  * each point's availability and ad-hoc prices. Prices are the point's, so
  * they become offers on the site that its connectors reference, or its text
- * where they cannot be told apart (`pricesOf`). A suspended station's points
- * are temporarily closed and have no live state. A pool or a
+ * where they cannot be told apart (`pricesOf`). The points of a suspended
+ * station or a pool in one of its closures are temporarily closed and have no
+ * live state. A pool without a charge point is no site. A pool or a
  * point without an id is malformed, a pool none of whose rows places it is
  * counted as such, and an interface the dictionary names outside the
  * connector standards is left unread and counted.
@@ -376,6 +402,13 @@ export function parseEipa(
   const modes = dictionaryTable(dictionary, "charging_mode");
   const dynamic = dynamicOf(rowsOf(payloads["status"]));
   const unread = () => recordSkipped(feed.id, "unknown_value");
+  // Only the pools make sites: a file served without its records would take
+  // every plug, price or status from them, so it is an error and the stored data stays.
+  const empty = Object.entries({ pools, stations, points, status: [...dynamic] })
+    .filter(([role, rows]) => payloads[role] !== undefined && rows.length === 0)
+    .map(([role]) => role);
+  if (payloads["dictionary"] !== undefined && interfaces.size === 0) empty.push("dictionary");
+  if (empty.length > 0) throw new Error(`EIPA: no records in ${empty.join(", ")}`);
 
   const stationsOf = new Map<string, Raw[]>();
   for (const station of stations) {
@@ -387,6 +420,10 @@ export function parseEipa(
     const station = text(point["station_id"]);
     if (station !== undefined) pointsOf.set(station, [...(pointsOf.get(station) ?? []), point]);
   }
+  const equipped = stations.filter((s) => pointsOf.has(text(s["id"]) ?? "")).length;
+  if (equipped * 2 < stations.length) {
+    throw new Error(`EIPA: only ${equipped} of ${stations.length} stations have a point`);
+  }
 
   const index: StatusIndexDraft = new Map();
   const seen = new Set<string>();
@@ -396,8 +433,9 @@ export function parseEipa(
       recordSkipped(feed.id, "malformed");
       continue;
     }
-    const poolStations = stationsOf.get(poolId);
-    if (poolStations === undefined || seen.has(poolId)) continue;
+    // A station without a point offers no charging.
+    const poolStations = stationsOf.get(poolId)?.filter((s) => pointsOf.has(text(s["id"]) ?? ""));
+    if (poolStations === undefined || poolStations.length === 0 || seen.has(poolId)) continue;
     seen.add(poolId);
     let point = placeFromText(pool["latitude"], pool["longitude"]);
     for (const station of poolStations) {
@@ -419,14 +457,26 @@ export function parseEipa(
     const operatorName = operatorField("name");
     const operatorCode = text(operator?.["code"]);
 
+    const closures = (Array.isArray(pool["closing_hours"]) ? pool["closing_hours"] : [])
+      .filter(isRecord)
+      .flatMap((c) => {
+        const start = instantIn(ZONE, c["from_time"]);
+        const end = instantIn(ZONE, c["to_time"]);
+        return start === undefined || end === undefined ? [] : [{ start, end, open: false }];
+      });
+    const now = Date.parse(ctx.fetchedAt);
+    const closed = closures.some((c) => Date.parse(c.start) <= now && now < Date.parse(c.end));
+    // Closed by its operator, or ordered out of operation by UDT: its points
+    // can still report themselves free.
+    const outOfUse = (station: Raw) => closed || station["suspended"] === true;
+
     const evses: EvseInput[] = [];
     const tariffs = new Map<string, OcpiTariff>();
     const priceTexts = new Set<string>();
+    let paid = false;
     for (const station of poolStations) {
       const stationPoint = placeFromText(station["latitude"], station["longitude"]);
       const stationImages = imagesOf(station, "equipment");
-      // UDT ordered the station out of operation; its points can still report themselves free.
-      const suspended = station["suspended"] === true;
       const freeCharging = list(station["payment_methods"]).includes(FREE_CHARGING);
       for (const p of pointsOf.get(text(station["id"]) ?? "") ?? []) {
         const pointId = text(p["id"]);
@@ -439,8 +489,9 @@ export function parseEipa(
         const evseId = emi3Of(code?.replace(/-/g, "*"));
         const key = evseId ?? pointId;
         const d = dynamic.get(pointId);
-        for (const { unit } of d?.prices ?? []) {
+        for (const { unit, price } of d?.prices ?? []) {
           if (unit !== undefined && !["kwh", "min"].includes(unit)) unread();
+          if (unit === "kwh" && price !== undefined && price > 0) paid = true;
         }
         const plugs = (Array.isArray(p["connectors"]) ? p["connectors"] : [])
           .filter(isRecord)
@@ -449,7 +500,7 @@ export function parseEipa(
         const tariff = prices !== undefined && "tariff" in prices ? prices.tariff : undefined;
         if (tariff !== undefined) tariffs.set(tariff.id, tariff);
         if (prices !== undefined && "text" in prices) priceTexts.add(prices.text);
-        // The point's charging modes, and its power type where every mode names the same.
+        // The point's charging modes: which plug has which is told by the plug.
         const solutions = (Array.isArray(p["charging_solutions"]) ? p["charging_solutions"] : [])
           .filter(isRecord)
           .map((s) => {
@@ -459,11 +510,12 @@ export function parseEipa(
             if (id !== undefined && mode.mode === undefined) unread();
             return mode;
           });
-        const chargingModes = [
-          ...new Set(solutions.flatMap((s) => (s.mode === undefined ? [] : [s.mode]))),
-        ];
-        const powerTypes = [...new Set(solutions.flatMap((s) => s.powerType ?? []))];
-        const powerType = powerTypes.length === 1 ? powerTypes[0] : undefined;
+        const modesOf = (standard: string) => {
+          const dc = solutions.filter((s) => s.powerType === "DC");
+          const ac = solutions.filter((s) => s.powerType !== "DC");
+          if (DC_PLUGS.has(standard)) return dc;
+          return ac.length > 0 ? ac : dc;
+        };
         const connectors: ConnectorInput[] = (Array.isArray(p["connectors"]) ? p["connectors"] : [])
           .filter(isRecord)
           .flatMap((entry, k) => {
@@ -476,6 +528,10 @@ export function parseEipa(
               if (name !== undefined && plug.standard === "UNKNOWN") unread();
               const format =
                 plug.format ?? (attached === undefined ? undefined : attached ? "cable" : "socket");
+              const own = modesOf(plug.standard);
+              const chargingModes = [...new Set(own.flatMap((s) => s.mode ?? []))];
+              const powerTypes = [...new Set(own.flatMap((s) => s.powerType ?? []))];
+              const powerType = powerTypes.length === 1 ? powerTypes[0] : undefined;
               return {
                 id: `${k + 1}.${interfaceId}`,
                 standard: plug.standard,
@@ -492,10 +548,11 @@ export function parseEipa(
           ...(evseId === undefined ? {} : { evseId }),
           ...(stationPoint === undefined ? {} : { position: stationPoint }),
           ...(stationImages.length === 0 ? {} : { images: stationImages }),
-          ...(suspended ? { lifecycle: "temporarily_closed" as const } : {}),
+          ...(outOfUse(station) ? { lifecycle: "temporarily_closed" as const } : {}),
           connectors,
         });
-        if (!suspended) indexStatus(index, pointId, { stationId: poolId, evseKey: key, point });
+        if (!outOfUse(station))
+          indexStatus(index, pointId, { stationId: poolId, evseKey: key, point });
       }
     }
 
@@ -509,6 +566,7 @@ export function parseEipa(
         }),
       ),
     ];
+    // "Bezpłatne" stands beside prices at many paid stations: a price says more.
     const payment = [
       ...new Set([
         ...poolStations.flatMap((s) =>
@@ -520,15 +578,8 @@ export function parseEipa(
         ),
         ...(methods.includes(PREPAID) ? (["prepaid_card"] as const) : []),
       ]),
-    ];
+    ].filter((means) => means !== "free" || !paid);
     const osm = hoursOf(pool);
-    const closures = (Array.isArray(pool["closing_hours"]) ? pool["closing_hours"] : [])
-      .filter(isRecord)
-      .flatMap((c) => {
-        const start = instantIn(ZONE, c["from_time"]);
-        const end = instantIn(ZONE, c["to_time"]);
-        return start === undefined || end === undefined ? [] : [{ start, end, open: false }];
-      });
     const accessibility = text(pool["accessibility"]);
     const province = poolStations
       .map((s) => (isRecord(s["location"]) ? text(s["location"]["province"]) : undefined))
@@ -572,9 +623,7 @@ export function parseEipa(
       ...(payment.length === 0 ? {} : { payment }),
       ...(images.length === 0 ? {} : { images }),
       ...(priceTexts.size === 0 ? {} : { tariffText: [...priceTexts].join("\n") }),
-      ...(poolStations.every((s) => s["suspended"] === true)
-        ? { lifecycle: "temporarily_closed" as const }
-        : {}),
+      ...(poolStations.every(outOfUse) ? { lifecycle: "temporarily_closed" as const } : {}),
       evses,
     };
     out.features.push(siteDraft(feed, input, ctx.fetchedAt));

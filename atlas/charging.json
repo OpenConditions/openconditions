@@ -1575,12 +1575,12 @@
               "https://eipa.udt.gov.pl/faq",
               "https://bip.udt.gov.pl/home/ponowne-wykorzystywanie-informacji-sektora-publicznego"
             ],
-            "reason": "The source, processing and responsibility notes are required, their placement is not stated"
+            "reason": "The source, date, processing and responsibility notes are required, their placement is not stated"
           },
           "terms": {
             "url": "https://eipa.udt.gov.pl/faq",
             "reviewedAt": "2026-12-30",
-            "note": "Licence review 2026-12-30: no named licence. UDT's FAQ: downloaded data may be shown on your own site or processed in another way, free of charge for commercial and non-commercial use. UDT's rules for reusing its public sector information (https://bip.udt.gov.pl/home/ponowne-wykorzystywanie-informacji-sektora-publicznego) ask to name it in full as the source, to say that the data was processed, and to state that UDT is not responsible for the result.",
+            "note": "Licence review 2026-12-30: no named licence. UDT's FAQ: downloaded data may be shown on your own site or processed in another way, free of charge for commercial and non-commercial use. UDT's rules for reusing its public sector information (https://bip.udt.gov.pl/home/ponowne-wykorzystywanie-informacji-sektora-publicznego) ask to name UDT in full as the source, to give the date the data was made or obtained, to say that it was processed, and to state that UDT is not responsible for the result. An excerpt used within another text must be a quotation with a footnote naming the source.",
             "redistribution": true,
             "derivedRedistribution": true,
             "commercialUse": true,
@@ -4303,12 +4303,12 @@
           "https://eipa.udt.gov.pl/faq",
           "https://bip.udt.gov.pl/home/ponowne-wykorzystywanie-informacji-sektora-publicznego"
         ],
-        "reason": "The source, processing and responsibility notes are required, their placement is not stated"
+        "reason": "The source, date, processing and responsibility notes are required, their placement is not stated"
       },
       "terms": {
         "url": "https://eipa.udt.gov.pl/faq",
         "reviewedAt": "2026-12-30",
-        "note": "Licence review 2026-12-30: no named licence. UDT's FAQ: downloaded data may be shown on your own site or processed in another way, free of charge for commercial and non-commercial use. UDT's rules for reusing its public sector information (https://bip.udt.gov.pl/home/ponowne-wykorzystywanie-informacji-sektora-publicznego) ask to name it in full as the source, to say that the data was processed, and to state that UDT is not responsible for the result.",
+        "note": "Licence review 2026-12-30: no named licence. UDT's FAQ: downloaded data may be shown on your own site or processed in another way, free of charge for commercial and non-commercial use. UDT's rules for reusing its public sector information (https://bip.udt.gov.pl/home/ponowne-wykorzystywanie-informacji-sektora-publicznego) ask to name UDT in full as the source, to give the date the data was made or obtained, to say that it was processed, and to state that UDT is not responsible for the result. An excerpt used within another text must be a quotation with a footnote naming the source.",
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
