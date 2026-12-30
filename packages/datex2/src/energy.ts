@@ -343,6 +343,14 @@ function ratesOf(point: XmlObject, options: DatexDecodeOptions): DatexEnergyRate
   for (const table of localChildren(point, "rates")) {
     if (elementType(table) !== "RateTable") continue;
     const collections = localChildren(table, "rateLineCollection");
+    // Portugal's tables list only the payment brands a point accepts: no price, so nothing is missing.
+    if (
+      collections.length === 0 &&
+      localKey(table, "applicableCurrency") === undefined &&
+      localKey(table, "energyPricingPolicy") === undefined
+    ) {
+      continue;
+    }
     const currency = isoCurrency(
       localChildText(table, "applicableCurrency") ??
         collections

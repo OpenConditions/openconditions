@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { drainSkipped } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
 import {
   datexPublications,
@@ -95,6 +96,17 @@ describe("parseDatexEnergyTable", () => {
         lines: [{ type: "perUnit", value: 0.35, description: "Cena na kWh" }],
       },
     ]);
+  });
+
+  test("a RateTable listing only accepted payment brands holds no price and is not malformed", () => {
+    drainSkipped("pt");
+    const doc = parseXmlDocument(fixture("pt-mobie-table.xml"));
+    const points = parseDatexEnergyTable(doc, { sourceId: "pt" }).flatMap((s) =>
+      s.stations.flatMap((st) => st.points),
+    );
+    expect(points).toHaveLength(13);
+    expect(points.every((p) => p.rates.length === 0)).toBe(true);
+    expect(drainSkipped("pt")).toEqual({});
   });
 
   test("an operating-hours 24/7 site and a weekly period decode", () => {

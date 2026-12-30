@@ -1,0 +1,57 @@
+{
+  "$schema": "../schema/charging.schema.json",
+  "feeds": [
+    {
+      "operator": "mobie",
+      "product": "charging",
+      "name": "Portugal national access point charge points (Mobi.e)",
+      "tier": "authoritative",
+      "format": "datex2",
+      // DATEX II v3 table and status publications of every public charge point
+      // reported to the national access point. The server compresses neither
+      // and takes about a minute to begin sending the 196 MB table, made anew
+      // once a day at about 03:00 UTC. The 38 MB status is renewed about every
+      // five minutes. Both answer conditional requests.
+      //
+      // The status carries one price per charge point that does not say what
+      // it is: at some points the whole ad hoc price, at others the operator's
+      // fee alone, to which electricity, grid fees and tax are added. It is
+      // therefore not read. The tariff file of data.mobie.pt tells the two
+      // apart, but Mobi.e reserves the rights to that site's contents.
+      "endpoints": {
+        "main": {
+          "url": "https://ev-nap.mobie.pt/integration/nap/evChargingInfra",
+          "cadenceSec": 86400,
+          "timeoutSec": 600,
+        },
+        "status": {
+          "url": "https://ev-nap.mobie.pt/integration/nap/evActualStatus",
+          "cadenceSec": 600,
+          "timeoutSec": 180,
+        },
+      },
+      "freshnessWindowSec": 3600,
+      "license": "NOASSERTION",
+      "attribution": "Mobi.e, S.A. / IMT, I.P. (Ponto de Acesso Nacional)",
+      "homepage": "https://nap-portugal.imt-ip.pt/nap/multimodalsupplydetail/148",
+      "privacyUrl": "https://www.mobie.pt/politica-de-privacidade",
+      "terms": {
+        "url": "https://nap-portugal.imt-ip.pt/nap/multimodalsupplydetail/148",
+        "reviewedAt": "2026-12-30",
+        "note": "Licence review 2026-12-30: the national access point lists the table (record 148) and the status (record 149) as \"Sem licença - Sem contrato\" with the description \"Livre acesso\". Neither names a licence or a required credit. The legal notice of mobie.pt reserves the rights to that website's contents, except where a content states its own conditions.",
+      },
+      "attributionPolicy": {
+        "placement": "visible",
+        "surfaces": ["map", "content", "image"],
+        "basis": "unresolved",
+        "reviewedAt": "2026-12-30",
+        "evidenceUrls": [
+          "https://nap-portugal.imt-ip.pt/nap/multimodalsupplydetail/148",
+          "https://nap-portugal.imt-ip.pt/nap/multimodalsupplydetail/149",
+          "https://www.mobie.pt/aviso-legal",
+        ],
+        "reason": "Free access is stated, but no licence or credit rule",
+      },
+    },
+  ],
+}
