@@ -203,7 +203,7 @@ importers:
         version: file:.sdk/openmapx-integration-sdk.tgz(@types/node@26.6.12)
       '@openmapx/web-sdk':
         specifier: file:.sdk/openmapx-web-sdk.tgz
-        version: file:.sdk/openmapx-web-sdk.tgz(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react@19.3.1))(@mui/material@9.6.0(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.108.9(@types/react@19.3.4)(react@19.3.1))(maplibre-gl@6.23.0(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: file:.sdk/openmapx-web-sdk.tgz(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react@19.3.1))(@mui/material@9.6.0(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.108.9(@types/react@19.3.4)(react@19.3.1))(maplibre-gl@6.23.1(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -268,7 +268,7 @@ importers:
         version: file:.sdk/openmapx-integration-sdk.tgz(@types/node@26.6.12)
       '@openmapx/web-sdk':
         specifier: file:../.sdk/openmapx-web-sdk.tgz
-        version: file:.sdk/openmapx-web-sdk.tgz(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react@19.3.1))(@mui/material@9.6.0(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.108.9(@types/react@19.3.4)(react@19.3.1))(maplibre-gl@6.23.0(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: file:.sdk/openmapx-web-sdk.tgz(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react@19.3.1))(@mui/material@9.6.0(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.108.9(@types/react@19.3.4)(react@19.3.1))(maplibre-gl@6.23.1(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-query':
         specifier: ^5.108.9
         version: 5.108.9(@types/react@19.3.4)(react@19.3.1)
@@ -297,8 +297,8 @@ importers:
         specifier: ^31.3.0
         version: 31.3.0
       maplibre-gl:
-        specifier: ^6.23.0
-        version: 6.23.0(@types/react@19.3.4)(react@19.3.1)
+        specifier: ^6.23.1
+        version: 6.23.1(@types/react@19.3.4)(react@19.3.1)
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -733,33 +733,33 @@ packages:
         optional: true
 
   '@openmapx/extension-cli@file:.sdk/portable.tgz':
-    resolution: {integrity: sha512-hfCHumX0qX85v6qlIb+f0OZIsMRNttZIG2WAFJ+2wEifbywRHtDKa44f09kXkZjCF6CNqedi4FBJT8rxZkCYIQ==, tarball: file:.sdk/portable.tgz}
+    resolution: {integrity: sha512-PcDbp5qEwsRtVA/bx5GNGHdtfZgAzqb7INY9+jB9CgzYExJeZv8KRia0K73KrZ7orxBtVPQxiOOb9UWCshUiog==, tarball: file:.sdk/portable.tgz}
     version: 0.1.0
     engines: {node: '>=24'}
     hasBin: true
 
   '@openmapx/extension-contracts@file:.sdk/openmapx-extension-contracts.tgz':
-    resolution: {integrity: sha512-dnUIlP5iSEjvNqpbqZ2XDvHhFcAVQ9B2zvFT9gOQfSSfdITcWKPrXkQX2SEy4hiIf0d0pEmtVs4oecJITlYznQ==, tarball: file:.sdk/openmapx-extension-contracts.tgz}
+    resolution: {integrity: sha512-29BTvxa1eIH4wzr6oGAK/GB30qlWkYTUPaNX3759odkpqzvdCVGc26tNxJA1PZG+XXyhlSSmB0jxgbAMa83OiA==, tarball: file:.sdk/openmapx-extension-contracts.tgz}
     version: 0.1.0
     engines: {node: '>=24'}
 
   '@openmapx/integration-sdk@file:.sdk/openmapx-integration-sdk.tgz':
-    resolution: {integrity: sha512-F3/Teb88dXZPzeTv4Kk8BraT1Bx+BAY0n969SRaTmpQmcaL3REQm39VYF+jSvHa1vuMBKmvZDlhLrNJLsdnaZw==, tarball: file:.sdk/openmapx-integration-sdk.tgz}
+    resolution: {integrity: sha512-vTWAZEby6ZdAJEYKSM30plKSYGN91giyng3qF7locs8E+lvY525EXGnsaM/qArcRDt55jr3QgSuH7TrIq8RFXw==, tarball: file:.sdk/openmapx-integration-sdk.tgz}
     version: 1.0.0
     engines: {node: '>=24'}
     peerDependencies:
       '@types/node': '>=24'
 
   '@openmapx/web-sdk@file:.sdk/openmapx-web-sdk.tgz':
-    resolution: {integrity: sha512-+GOjtUFZlJ+bATk+Z1T1Zz98i7VibaGlT3Lf7sYIa2m1nEmDv9dCmCx/hAbIi1jQNik0W2Gq+VDG+Rd/G5gZAg==, tarball: file:.sdk/openmapx-web-sdk.tgz}
+    resolution: {integrity: sha512-xvfT6SHJJPOM+d0oTyoAdz8aUDXKnGFQEfz9a2/dN7vtMl2LtZ7TSoE5U3ps9p0nOZgLZIQGkVVr9feCO7uqiQ==, tarball: file:.sdk/openmapx-web-sdk.tgz}
     version: 1.0.0
     engines: {node: '>=24'}
     peerDependencies:
       '@emotion/react': ^11.14.0
       '@emotion/styled': ^11.14.1
-      '@mui/material': ^9.5.0
-      '@tanstack/react-query': ^5.105.0
-      maplibre-gl: ^6.16.0
+      '@mui/material': ^9.6.0
+      '@tanstack/react-query': ^5.108.7
+      maplibre-gl: ^6.23.1
       react: 19.3.1
       react-dom: 19.3.1
 
@@ -1291,8 +1291,8 @@ packages:
   magic-string@1.5.1:
     resolution: {integrity: sha512-moag5MKy0yEu7j9XCuhob2sKCCnflNEAS3hIDi1Pra8zmU+V+A2rLXYzIvibdYWyAXW6ZPhYBMcgGsweR+uEWA==}
 
-  maplibre-gl@6.23.0:
-    resolution: {integrity: sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==}
+  maplibre-gl@6.23.1:
+    resolution: {integrity: sha512-9vAWeyIugeEHxp64//YDmnQmM7jEBzpxrw6iZVqwYrDo8BSz1/9H5Dy3OzlaizwDVaZEXP5pf3BvNHZOlkMm9Q==}
     engines: {node: '>=16.14.0', npm: '>=8.1.0'}
 
   min-indent@1.0.1:
@@ -2032,14 +2032,14 @@ snapshots:
       '@types/node': 26.6.12
       zod: 4.6.7
 
-  '@openmapx/web-sdk@file:.sdk/openmapx-web-sdk.tgz(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react@19.3.1))(@mui/material@9.6.0(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.108.9(@types/react@19.3.4)(react@19.3.1))(maplibre-gl@6.23.0(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@openmapx/web-sdk@file:.sdk/openmapx-web-sdk.tgz(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react@19.3.1))(@mui/material@9.6.0(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.108.9(@types/react@19.3.4)(react@19.3.1))(maplibre-gl@6.23.1(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.4)(react@19.3.1)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react@19.3.1)
       '@mui/material': 9.6.0(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react@19.3.1))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@openmapx/extension-contracts': file:.sdk/openmapx-extension-contracts.tgz
       '@tanstack/react-query': 5.108.9(@types/react@19.3.4)(react@19.3.1)
-      maplibre-gl: 6.23.0(@types/react@19.3.4)(react@19.3.1)
+      maplibre-gl: 6.23.1(@types/react@19.3.4)(react@19.3.1)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
@@ -2474,7 +2474,7 @@ snapshots:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  maplibre-gl@6.23.0(@types/react@19.3.4)(react@19.3.1):
+  maplibre-gl@6.23.1(@types/react@19.3.4)(react@19.3.1):
     dependencies:
       '@mapbox/point-geometry': 1.1.0
       '@mapbox/tiny-sdf': 2.3.0

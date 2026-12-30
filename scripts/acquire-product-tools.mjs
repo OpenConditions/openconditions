@@ -169,8 +169,8 @@ export function acquireProductTools(output, cachedRepository) {
     run(manager, ["install", "--frozen-lockfile", "--ignore-scripts"], source);
     const cliPacked = join(packed, "cli");
     mkdirSync(cliPacked);
-    run(manager, ["run", "build"], pkg);
-    run(manager, ["pack", "--ignore-scripts", "--pack-destination", cliPacked], pkg);
+    // prepack builds the CLI and stages the files it publishes.
+    run(manager, ["pack", "--pack-destination", cliPacked], pkg);
     run(
       process.execPath,
       [

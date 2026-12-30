@@ -25,7 +25,7 @@
     "@types/react-dom": "^19.3.0",
     "fake-indexeddb": "6.2.9",
     "jsdom": "^31.3.0",
-    "maplibre-gl": "^6.23.0",
+    "maplibre-gl": "^6.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "typescript": "^6.0.3",

@@ -1112,6 +1112,10 @@ test("copies exact live metadata and required notices when a legacy hazard is ac
   live.updateDescribed(updated);
   expect(alert.contributors).toEqual(receipt);
   const obtained = live.contributors?.(METEOALARM);
-  if (obtained?.[0]) obtained[0].name = "Caller changed its copy";
+  assert.isDefined(obtained?.[0]);
+  const [receiptCopy] = obtained;
+  expect(() => {
+    receiptCopy.name = "Caller changed its copy";
+  }).toThrow(TypeError);
   expect(live.contributors?.(METEOALARM)?.[0]?.name).toBe("Changed catalogue");
 });
