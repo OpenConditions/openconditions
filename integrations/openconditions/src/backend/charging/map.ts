@@ -55,7 +55,17 @@ const AUDIENCES: ReadonlySet<string> = new Set<NonNullable<ChargingSite["audienc
 ]);
 const COMPONENT_TYPES: ReadonlySet<string> = new Set<
   EnergyTariff["elements"][number]["components"][number]["type"]
->(["energy", "time", "flat", "parking_time", "session", "idle", "reservation", "distance"]);
+>([
+  "energy",
+  "time",
+  "flat",
+  "parking_time",
+  "congestion_time",
+  "session",
+  "idle",
+  "reservation",
+  "distance",
+]);
 const WEEK_DAYS: ReadonlySet<string> = new Set(["MO", "TU", "WE", "TH", "FR", "SA", "SU"]);
 const CLOSED_LIFECYCLES = new Set(["temporarily_closed", "decommissioned"]);
 
@@ -145,6 +155,14 @@ function hoursExceptionsOf(raw: unknown, now: Date): OpeningHoursException[] {
     .map(({ from: _from, ...exception }) => exception);
 }
 
+/** The battery levels and shares of the site in use, in percent, a price applies between. */
+const PERCENT_RESTRICTIONS = [
+  "minVehicleSocPct",
+  "maxVehicleSocPct",
+  "minCongestionPct",
+  "maxCongestionPct",
+] as const;
+
 function restrictionsOf(raw: unknown): EnergyTariffRestrictions | undefined {
   const r = rec(raw);
   const out: EnergyTariffRestrictions = {};
@@ -170,6 +188,7 @@ function restrictionsOf(raw: unknown): EnergyTariffRestrictions | undefined {
     "maxCurrentA",
     "minPowerKw",
     "maxPowerKw",
+    ...PERCENT_RESTRICTIONS,
   ] as const) {
     const value = number(r[key]);
     if (value !== undefined) out[key] = value;
@@ -198,16 +217,15 @@ const STATED_RESTRICTIONS: ReadonlySet<string> = new Set([
   "maxDuration",
   "reservation",
   "booking",
+  ...PERCENT_RESTRICTIONS,
 ]);
 
 /**
  * An `energy_tariff` offer as a tariff; undefined for another offer, one
  * without a priced row, or one that prices something under a condition the SDK
- * cannot state: shown without it, the price would seem to apply to every
- * session. A condition counts by its presence, whether or not its value can
- * be read. A component of a type the SDK does not have, such as Tesla's
- * congestion fee, is left out alone, since the other prices hold without it
- * and the tariff's text and link are where the operator explains it.
+ * cannot state, or a percentage that cannot be read: shown without it, the
+ * price would seem to apply to every session. A component of a type the SDK
+ * does not have is left out alone, since the other prices hold without it.
  */
 function tariffOf(offer: Rec): EnergyTariff | undefined {
   const id = str(offer["id"]);
@@ -235,7 +253,12 @@ function tariffOf(offer: Rec): EnergyTariff | undefined {
     }
     if (components.length === 0) continue;
     const conditions = rec(element["restrictions"]);
-    if (Object.keys(conditions).some((key) => !STATED_RESTRICTIONS.has(key))) return undefined;
+    if (
+      Object.keys(conditions).some((key) => !STATED_RESTRICTIONS.has(key)) ||
+      PERCENT_RESTRICTIONS.some((key) => key in conditions && number(conditions[key]) === undefined)
+    ) {
+      return undefined;
+    }
     const restrictions = restrictionsOf(conditions);
     elements.push({ components, ...(restrictions ? { restrictions } : {}) });
   }

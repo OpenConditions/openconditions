@@ -609,47 +609,66 @@ describe("charging-sites-openconditions", () => {
   });
 
   test.each([
-    ["minVehicleSocPct", 80],
-    ["maxVehicleSocPct", 95],
-    ["minCongestionPct", 85],
-    ["maxCongestionPct", 90],
-    // A value that cannot be read is still a condition.
     ["minVehicleSocPct", "80"],
     ["minCongestionPct", null],
     ["aConditionAddedLater", true],
-  ])("a tariff that prices energy under %s (%j) is left out", (condition, value) => {
-    const answer = body();
-    const tariff = nth(offersOf(answer, SITE_ID), 0);
-    const energy = { type: "energy", price: { amount: "0.40", currency: "EUR" } };
-    tariff.elements = [
-      { components: [energy], restrictions: { [condition]: value } },
-      { components: [energy] },
-    ];
-    const site = mappedSite(answer);
-    expect(site.tariffs.map((t) => t.id)).toEqual([OSM_TARIFF]);
-    expect(site.evses[0]?.connectors[0]?.tariffIds).toEqual([]);
-  });
+  ])(
+    "a tariff that prices energy under %s (%j), which cannot be stated, is left out",
+    (condition, value) => {
+      const answer = body();
+      const tariff = nth(offersOf(answer, SITE_ID), 0);
+      const energy = { type: "energy", price: { amount: "0.40", currency: "EUR" } };
+      tariff.elements = [
+        { components: [energy], restrictions: { [condition]: value } },
+        { components: [energy] },
+      ];
+      const site = mappedSite(answer);
+      expect(site.tariffs.map((t) => t.id)).toEqual([OSM_TARIFF]);
+      expect(site.evses[0]?.connectors[0]?.tariffIds).toEqual([]);
+    },
+  );
 
-  test("a tariff keeps its other prices and the operator's text beside a fee the SDK has no type for", () => {
+  test("a congestion fee keeps its free minutes, its hourly price and its limits, in order", () => {
     const answer = body();
     const tariff = nth(offersOf(answer, SITE_ID), 0);
+    const fee = (amount: string) => [
+      { type: "congestion_time", price: { amount, currency: "EUR" }, stepSize: 60, unit: "h" },
+    ];
+    const limits = { minVehicleSocPct: 80, minCongestionPct: 85 };
     tariff.elements = [
+      { components: fee("0"), restrictions: { ...limits, maxDuration: { value: 300, unit: "s" } } },
       {
-        components: [{ type: "congestion_time", price: { amount: "30", currency: "EUR" } }],
-        restrictions: { minVehicleSocPct: 80, minCongestionPct: 85 },
+        components: fee("30"),
+        restrictions: { ...limits, maxVehicleSocPct: 95, maxCongestionPct: 0 },
       },
       { components: [{ type: "energy", price: { amount: "0.40", currency: "EUR" } }] },
     ];
-    tariff.altText = [{ lang: "en", text: "Congestion fees apply when the site is busy." }];
-    tariff.url = "https://operator.example/fees";
     const site = mappedSite(answer);
-    expect(site.tariffs[0]).toMatchObject({
+    expect(site.tariffs[0]?.elements).toEqual([
+      {
+        components: [{ type: "congestion_time", price: 0, stepSize: 60 }],
+        restrictions: { ...limits, maxDurationSec: 300 },
+      },
+      {
+        components: [{ type: "congestion_time", price: 30, stepSize: 60 }],
+        restrictions: { ...limits, maxVehicleSocPct: 95, maxCongestionPct: 0 },
+      },
+      { components: [{ type: "energy", price: 0.4 }] },
+    ]);
+    expect(site.evses[0]?.connectors[0]?.tariffIds).toEqual([tariff.id]);
+  });
+
+  test("a tariff keeps its other prices beside a component the SDK has no type for", () => {
+    const answer = body();
+    const tariff = nth(offersOf(answer, SITE_ID), 0);
+    tariff.elements = [
+      { components: [{ type: "a_type_added_later", price: { amount: "30", currency: "EUR" } }] },
+      { components: [{ type: "energy", price: { amount: "0.40", currency: "EUR" } }] },
+    ];
+    expect(mappedSite(answer).tariffs[0]).toMatchObject({
       id: tariff.id,
       elements: [{ components: [{ type: "energy", price: 0.4 }] }],
-      altText: "Congestion fees apply when the site is busy.",
-      url: "https://operator.example/fees",
     });
-    expect(site.evses[0]?.connectors[0]?.tariffIds).toEqual([tariff.id]);
   });
 
   test("each EVSE carries its parking restrictions", () => {
