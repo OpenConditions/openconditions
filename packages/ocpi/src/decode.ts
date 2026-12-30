@@ -593,6 +593,10 @@ const RESTRICTIONS: ReadonlySet<string> = new Set([
   "max_power",
   "min_duration",
   "max_duration",
+  "min_vehicle_soc",
+  "max_vehicle_soc",
+  "min_congestion_threshold",
+  "max_congestion_threshold",
   "day_of_week",
   "reservation",
   "booking",
@@ -600,7 +604,7 @@ const RESTRICTIONS: ReadonlySet<string> = new Set([
 
 /**
  * An element's restrictions. One set to a value the decoder cannot read, or
- * one OCPI does not define, is named in `unreadable` rather than left out:
+ * one the decoder does not know, is named in `unreadable` rather than left out:
  * left out, it would apply the element beyond what was published. Nulls are
  * unset. Values are kept as written for the mapping to judge, except that a
  * kWh or duration bound of 0 is unset (NDW and OCPDB write 0 for an unset
@@ -632,6 +636,10 @@ function restrictions(raw: unknown): OcpiRestrictions | undefined {
     max_power: amount("max_power"),
     min_duration: nonZero("min_duration"),
     max_duration: nonZero("max_duration"),
+    min_vehicle_soc: amount("min_vehicle_soc"),
+    max_vehicle_soc: amount("max_vehicle_soc"),
+    min_congestion_threshold: amount("min_congestion_threshold"),
+    max_congestion_threshold: amount("max_congestion_threshold"),
     day_of_week: textList(raw.day_of_week)?.map((d) => d.toUpperCase()),
     reservation: read("reservation", text(raw.reservation)),
     booking: read("booking", text(raw.booking)?.toUpperCase()),

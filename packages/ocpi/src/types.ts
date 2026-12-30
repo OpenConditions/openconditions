@@ -231,14 +231,20 @@ export interface OcpiRestrictions {
   /** Seconds. */
   min_duration?: number;
   max_duration?: number;
+  /** Percent of the battery. Not OCPI's own: Tesla's congestion fees set it. */
+  min_vehicle_soc?: number;
+  max_vehicle_soc?: number;
+  /** Percent of the site in use. Not OCPI's own: Tesla's congestion fees set it. */
+  min_congestion_threshold?: number;
+  max_congestion_threshold?: number;
   /** `MONDAY` to `SUNDAY`. */
   day_of_week?: string[];
   reservation?: string;
   /** 2.3.0 `BookingRestrictionType`: the element prices a booking, not a charging session. */
   booking?: string;
   /**
-   * Restrictions the publisher set that the decoder could not read, or that
-   * OCPI does not define (`restrictions` when the whole value is no object).
+   * Restrictions the publisher set that the decoder could not read or does
+   * not know (`restrictions` when the whole value is no object).
    * The element cannot be applied as published.
    */
   unreadable?: string[];

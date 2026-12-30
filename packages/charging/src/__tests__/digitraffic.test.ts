@@ -64,6 +64,20 @@ describe("digitraffic", () => {
     );
   });
 
+  test("Digitraffic: Tesla's congestion fee, whose conditions this feed leaves out, claims none", () => {
+    const tesla = parse().offers.find((o) => String(o["id"]).includes("FI*TSL*"));
+    const elements = tesla?.["elements"] as Record<string, unknown>[];
+    expect(elements).toMatchObject([
+      {
+        components: [{ type: "congestion_time", price: { amount: "0" }, unit: "h" }],
+        restrictions: { maxDuration: { value: 300, unit: "s" } },
+      },
+      { components: [{ type: "congestion_time", price: { amount: "30" }, unit: "h" }] },
+      { components: [{ type: "energy", price: { amount: "0.31" } }] },
+    ]);
+    expect(elements[1]).not.toHaveProperty("restrictions");
+  });
+
   test("Digitraffic: the statuses alone, through the full parse's index, give the full parse's readings", () => {
     const { full, status } = fullAndStatus(
       "digitraffic",

@@ -281,6 +281,17 @@ describe("tariffDraft", () => {
     ["a negative maximum", { max_current: -16 }],
     ["a bound that is no number", { max_power: "fast" }],
     ["a property OCPI does not define", { min_soc: 80 }],
+    ["a battery level above 100%", { min_vehicle_soc: 101 }],
+    ["a highest battery level above 100%", { max_vehicle_soc: 101 }],
+    ["a negative congestion threshold", { min_congestion_threshold: -1 }],
+    ["a highest congestion threshold that is no number", { max_congestion_threshold: "full" }],
+    ["a battery level as a fraction", { min_vehicle_soc: 0.8 }],
+    ["a congestion threshold that is no whole percentage", { min_congestion_threshold: 85.5 }],
+    ["a lowest battery level above the highest", { min_vehicle_soc: 90, max_vehicle_soc: 80 }],
+    [
+      "a lowest congestion threshold above the highest",
+      { min_congestion_threshold: 90, max_congestion_threshold: 0 },
+    ],
     ["restrictions that are no object", "weekends"],
   ])(
     "a restricted element with %s is never applied more widely: the tariff is no offer",
@@ -311,7 +322,7 @@ describe("tariffDraft", () => {
       currency: "EUR",
       elements: [
         {
-          price_components: [{ type: "CONGESTION_TIME", price: 30 }],
+          price_components: [{ type: "CARBON", price: 30 }],
           restrictions: { min_soc: 80 },
         },
         {
@@ -328,6 +339,52 @@ describe("tariffDraft", () => {
         { components: [{ price: { amount: "0.59" } }] },
       ],
     });
+  });
+
+  test("a congestion fee keeps the battery levels and site use it applies between", () => {
+    const draft = offer({
+      id: "BOUNDS",
+      elements: [
+        {
+          price_components: [{ type: "CONGESTION_TIME", price: 30 }],
+          restrictions: {
+            min_vehicle_soc: 80,
+            max_vehicle_soc: 95,
+            min_congestion_threshold: 50,
+            max_congestion_threshold: 90,
+          },
+        },
+      ],
+    });
+    expect(draft).toMatchObject({
+      elements: [
+        {
+          components: [{ type: "congestion_time", unit: "h" }],
+          restrictions: {
+            minVehicleSocPct: 80,
+            maxVehicleSocPct: 95,
+            minCongestionPct: 50,
+            maxCongestionPct: 90,
+          },
+        },
+      ],
+    });
+  });
+
+  test.each([
+    ["max_vehicle_soc", "maxVehicleSocPct"],
+    ["max_congestion_threshold", "maxCongestionPct"],
+    ["min_vehicle_soc", "minVehicleSocPct"],
+    ["min_congestion_threshold", "minCongestionPct"],
+  ])("a %s of 0 is a bound like any other, never an unset one", (key, field) => {
+    const draft = offer({
+      id: "ZERO",
+      elements: [
+        { price_components: [{ type: "ENERGY", price: 0 }], restrictions: { [key]: 0 } },
+        { price_components: [{ type: "ENERGY", price: 0.5 }] },
+      ],
+    });
+    expect(draft).toMatchObject({ elements: [{ restrictions: { [field]: 0 } }, {}] });
   });
 
   test("a tariff without a priced element the model knows is no offer", () => {
