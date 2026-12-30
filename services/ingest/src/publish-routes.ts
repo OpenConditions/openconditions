@@ -415,6 +415,9 @@ export function registerFeedStatusRoute(
         app.log.error({ err }, "feed claims unavailable for /feeds/status");
       }
     }
+    // A review is long and this answer is polled: the selected feeds' and the ones asked for.
+    const named = (req.query as { review?: unknown }).review;
+    const asked = new Set(typeof named === "string" ? named.split(",").map((s) => s.trim()) : []);
     const standing = (id: string): Partial<FeedStatusRow> => {
       const decision = acquisition?.plan.decisions.get(id);
       if (!decision) return {};
@@ -435,7 +438,7 @@ export function registerFeedStatusRoute(
               },
             }
           : {}),
-        ...(operator && description
+        ...(operator && description && (decision.requested || asked.has(id))
           ? {
               review: {
                 ...(required ? { required } : {}),

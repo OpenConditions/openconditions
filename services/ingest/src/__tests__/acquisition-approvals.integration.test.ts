@@ -243,7 +243,7 @@ describe("the operator's view", () => {
     registerScope(app, TOKEN);
     registerPublishRoutes(app, sql, new FeedStatusStore(), from, plan);
     const read = async (headers = {}) =>
-      (await app.inject({ url: "/feeds/status", headers })).json() as {
+      (await app.inject({ url: "/feeds/status?review=fi-digitraffic-events", headers })).json() as {
         selection?: { required: string; requested: string[]; unavailable: object[] };
         feeds: ({ id: string } & Record<string, unknown>)[];
       };
@@ -273,6 +273,12 @@ describe("the operator's view", () => {
       required: expect.stringMatching(/^fr-irve-charging@r1\.1\./),
       changes: [{ field: "terms.revision", now: "2027" }],
     });
+    // Of the feeds not selected, only the one asked for.
+    expect(of(operator, "fi-digitraffic-events")["review"]).toMatchObject({
+      required: expect.stringMatching(/^fi-digitraffic-events@r1\.0\./),
+      description: { destinations: ["tie.digitraffic.fi"] },
+    });
+    expect(of(operator, "osm-charging")["review"]).toBeUndefined();
     // The worker's missing credential is not taken for the primary's.
     expect(of(operator, FLOW)).toMatchObject({
       acquisition: "approved",
