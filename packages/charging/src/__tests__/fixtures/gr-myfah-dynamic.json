@@ -1,0 +1,673 @@
+{
+  "Locations": [
+    {
+      "country_code": "GR",
+      "party_id": "WAV",
+      "id": "GR-WAV-S26182",
+      "name": "Chargespot - Galaxias Akrata",
+      "evses": [
+        {
+          "uid": "63728",
+          "evse_id": "GR*WAV*E1021950",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "63869",
+              "_openapiTariffs": [
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.44",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "last_updated": "2026-12-27T09:04:06"
+        },
+        {
+          "uid": "63729",
+          "evse_id": "GR*WAV*E1021951",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "63870",
+              "_openapiTariffs": [
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.44",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "last_updated": "2026-12-28T07:12:04"
+        },
+        {
+          "uid": "157411",
+          "evse_id": "GR*WAV*E7491",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "158189",
+              "_openapiTariffs": [
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.57",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "last_updated": "2026-11-04T04:23:56"
+        },
+        {
+          "uid": "157410",
+          "evse_id": "GR*WAV*E7490",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "158188",
+              "_openapiTariffs": [
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.57",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "last_updated": "2026-11-04T04:23:56"
+        }
+      ],
+      "last_updated": "2026-12-28T07:12:04"
+    },
+    {
+      "country_code": "GR",
+      "party_id": "PPC",
+      "id": "GR-PPC-Scs42231-L",
+      "name": "Kotsovolos Menidi",
+      "evses": [
+        {
+          "uid": "GR-PPC-EDEIBLUE-NOO-51-1",
+          "evse_id": "GR*PPC*EDEIBLUE*NOO*51*1",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "145935",
+              "_openapiTariffs": [
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.5377",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.6038",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "last_updated": "2026-12-30T12:47:15"
+        }
+      ],
+      "last_updated": "2026-12-30T12:47:15"
+    },
+    {
+      "country_code": "GR",
+      "party_id": "PPC",
+      "id": "GR-PPC-Scs42359-L",
+      "name": "Karenta Heraklion",
+      "evses": [
+        {
+          "uid": "GR-PPC-EDEIBLUE-JNYY-65-1",
+          "evse_id": "GR*PPC*EDEIBLUE*JNYY*65*1",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "146211",
+              "_openapiTariffs": [
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.5377",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.6038",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "last_updated": "2026-07-02T11:15:03"
+        },
+        {
+          "uid": "GR-PPC-EDEIBLUE-JNYY-65-2",
+          "evse_id": "GR*PPC*EDEIBLUE*JNYY*65*2",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "146212",
+              "_openapiTariffs": [
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.6038",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.5377",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "last_updated": "2026-07-02T11:15:03"
+        }
+      ],
+      "last_updated": "2026-07-02T11:15:03"
+    },
+    {
+      "country_code": "GR",
+      "party_id": "JLT",
+      "id": "GR-JLT-S350",
+      "name": "Cafe Halfman",
+      "evses": [
+        {
+          "uid": "1115",
+          "evse_id": "GR*JLT*Ee2fe800a-1",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "686",
+              "_openapiTariffs": [
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "PARKING_TIME",
+                          "price": "0",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    },
+                    {
+                      "price_components": [
+                        {
+                          "type": "TIME",
+                          "price": "0.57",
+                          "vat": "6",
+                          "step_size": 60
+                        },
+                        {
+                          "type": "PARKING_TIME",
+                          "price": "6.79",
+                          "vat": "6",
+                          "step_size": 60
+                        },
+                        {
+                          "type": "ENERGY",
+                          "price": "0.16",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "last_updated": "2026-12-30T11:12:03"
+        }
+      ],
+      "last_updated": "2026-12-30T11:12:03"
+    },
+    {
+      "country_code": "GR",
+      "party_id": "PPC",
+      "id": "GR-PPC-Scs42946-L",
+      "name": "VW PapakaliatisGo, Heraklion",
+      "evses": [
+        {
+          "uid": "GR-PPC-EDEIBLUE-JNYY-65-1",
+          "evse_id": "GR*PPC*EDEIBLUE*JNYY*65*1",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "147961",
+              "_openapiTariffs": [
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.6038",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.5377",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "last_updated": "2026-12-30T13:05:37"
+        },
+        {
+          "uid": "GR-PPC-EDEIBLUE-JNYY-65-2",
+          "evse_id": "GR*PPC*EDEIBLUE*JNYY*65*2",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "147962",
+              "_openapiTariffs": [
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.6038",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.5377",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "last_updated": "2026-12-30T13:05:37"
+        }
+      ],
+      "last_updated": "2026-12-30T13:05:37"
+    },
+    {
+      "country_code": "GR",
+      "party_id": "EVZ",
+      "id": "GR-EVZ-S0000207",
+      "name": "CABINO COFFEE",
+      "evses": [
+        {
+          "uid": "1864096",
+          "evse_id": "GR*EVZ*E0009030",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "357586",
+              "_openapiTariffs": [
+                {
+                  "currency": "EUR",
+                  "type": "DEFAULT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.45",
+                          "step_size": 1000
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.471698",
+                          "vat": "6",
+                          "step_size": 1000
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "last_updated": "2026-12-08T06:00:08.83"
+        },
+        {
+          "uid": "1864095",
+          "evse_id": "GR*EVZ*E0007101",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "357585"
+            }
+          ],
+          "last_updated": "2026-12-08T06:00:08.83"
+        }
+      ],
+      "last_updated": "2026-12-08T06:00:08.83"
+    },
+    {
+      "country_code": "GR",
+      "party_id": "NRG",
+      "id": "GR-NRG-S129964",
+      "name": "AVIN 4211_MAKRAION",
+      "evses": [
+        {
+          "uid": "0ffe518c-91b4-4e1b-baff-5d158395eaec",
+          "evse_id": "GR*NRG*E41113*1",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "0ffe518c-91b4-4e1b-baff-5d158395eaec",
+              "_openapiTariffs": [
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "FLAT",
+                          "price": "0",
+                          "vat": "24"
+                        },
+                        {
+                          "type": "ENERGY",
+                          "price": "0.4200",
+                          "vat": "6",
+                          "step_size": 1000
+                        },
+                        {
+                          "type": "PARKING_TIME",
+                          "price": "0",
+                          "vat": "24",
+                          "step_size": 60
+                        },
+                        {
+                          "type": "TIME",
+                          "price": "0",
+                          "vat": "24",
+                          "step_size": 60
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "last_updated": "2026-12-17T17:57:52.343"
+        }
+      ],
+      "last_updated": "2026-12-17T17:57:52.343"
+    },
+    {
+      "country_code": "GR",
+      "party_id": "WAV",
+      "id": "GR-WAV-S65236",
+      "name": "Chargespot - Galaxias Akrata DC",
+      "evses": [
+        {
+          "uid": "157410",
+          "evse_id": "GR*WAV*E7490",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "158188",
+              "_openapiTariffs": [
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.57",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "last_updated": "2026-12-30T10:07:56"
+        },
+        {
+          "uid": "157411",
+          "evse_id": "GR*WAV*E7491",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "158189",
+              "_openapiTariffs": [
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.57",
+                          "vat": "6",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "last_updated": "2026-12-30T12:47:32"
+        }
+      ],
+      "last_updated": "2026-12-30T12:47:32"
+    },
+    {
+      "country_code": "GR",
+      "party_id": "EMU",
+      "id": "GR-EMU-S1182558513048266615332524-L",
+      "name": "ELS Compact Charger",
+      "evses": [
+        {
+          "uid": "a0b0f021-a84f-4d77-9561-06338a8507e0",
+          "evse_id": "GR*EMU*E01222",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "642b9ce7-d8ac-4e9f-a17a-33ecfa9ebeeb",
+              "_openapiTariffs": [
+                {
+                  "currency": "EUR",
+                  "type": "AD_HOC_PAYMENT",
+                  "elements": [
+                    {
+                      "price_components": [
+                        {
+                          "type": "ENERGY",
+                          "price": "0.4717",
+                          "vat": "6.0",
+                          "step_size": 1
+                        },
+                        {
+                          "type": "FLAT",
+                          "price": "0.0",
+                          "vat": "6.0",
+                          "step_size": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "last_updated": "2026-12-28T11:18:38.867"
+        }
+      ],
+      "last_updated": "2026-12-28T11:20:35.9"
+    }
+  ],
+  "status": "ok",
+  "statusDesc": "success"
+}

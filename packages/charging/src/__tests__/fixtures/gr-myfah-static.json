@@ -1,0 +1,821 @@
+{
+  "Locations": [
+    {
+      "country_code": "GR",
+      "party_id": "WAV",
+      "id": "GR-WAV-S26182",
+      "publish": true,
+      "name": "Chargespot - Galaxias Akrata",
+      "address": "Τήνου 7",
+      "city": "Akrata",
+      "postal_code": "250 06",
+      "state": "Decentralized Admini",
+      "country": "GRC",
+      "coordinates": {
+        "latitude": "38.162977",
+        "longitude": "22.339702"
+      },
+      "evses": [
+        {
+          "uid": "63728",
+          "evse_id": "GR*WAV*E1021950",
+          "status": "AVAILABLE",
+          "coordinates": {
+            "latitude": "38.162977",
+            "longitude": "22.339702"
+          },
+          "capabilities": ["REMOTE_START_STOP_CAPABLE", "RESERVABLE", "RFID_READER"],
+          "connectors": [
+            {
+              "id": "63869",
+              "standard": "IEC_62196_T2",
+              "format": "SOCKET",
+              "power_type": "AC_3_PHASE",
+              "max_voltage": 220,
+              "max_amperage": 33,
+              "max_electric_power": 22000,
+              "last_updated": "2026-12-16T23:14:16"
+            }
+          ],
+          "physical_reference": "1021950",
+          "floor_level": "Char",
+          "images": [
+            {
+              "url": "https://s3.eu-central-1.amazonaws.com/cdn.eu-prtg.charge/wattvolt/media/704/Galaxias_Logo.png",
+              "thumbnail": "https://s3.eu-central-1.amazonaws.com/cdn.eu-prtg.charge/wattvolt/media/704/c/Galaxias_Logo-thumb.png",
+              "category": "CHARGER",
+              "type": "png",
+              "height": 0
+            }
+          ],
+          "supports_roaming": true,
+          "manufacturer": "MC CHARGERS",
+          "model_name": "OR22CS",
+          "last_updated": "2026-12-27T09:04:06"
+        },
+        {
+          "uid": "63729",
+          "evse_id": "GR*WAV*E1021951",
+          "status": "AVAILABLE",
+          "coordinates": {
+            "latitude": "38.162977",
+            "longitude": "22.339702"
+          },
+          "capabilities": ["REMOTE_START_STOP_CAPABLE", "RESERVABLE", "RFID_READER"],
+          "connectors": [
+            {
+              "id": "63870",
+              "standard": "IEC_62196_T2",
+              "format": "SOCKET",
+              "power_type": "AC_3_PHASE",
+              "max_voltage": 220,
+              "max_amperage": 33,
+              "max_electric_power": 22000,
+              "last_updated": "2026-12-16T23:14:12"
+            }
+          ],
+          "physical_reference": "1021951",
+          "floor_level": "Char",
+          "images": [
+            {
+              "url": "https://s3.eu-central-1.amazonaws.com/cdn.eu-prtg.charge/wattvolt/media/704/Galaxias_Logo.png",
+              "thumbnail": "https://s3.eu-central-1.amazonaws.com/cdn.eu-prtg.charge/wattvolt/media/704/c/Galaxias_Logo-thumb.png",
+              "category": "CHARGER",
+              "type": "png",
+              "height": 0
+            }
+          ],
+          "supports_roaming": true,
+          "manufacturer": "MC CHARGERS",
+          "model_name": "OR-022CS",
+          "last_updated": "2026-12-28T07:12:04"
+        },
+        {
+          "uid": "157411",
+          "evse_id": "GR*WAV*E7491",
+          "status": "AVAILABLE",
+          "coordinates": {
+            "latitude": "38.163084",
+            "longitude": "22.339748"
+          },
+          "capabilities": ["REMOTE_START_STOP_CAPABLE", "RESERVABLE", "RFID_READER"],
+          "connectors": [
+            {
+              "id": "158189",
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_voltage": 380,
+              "max_amperage": 315,
+              "max_electric_power": 120000,
+              "last_updated": "2026-07-13T07:57:16"
+            }
+          ],
+          "physical_reference": "7491",
+          "floor_level": "Char",
+          "images": [
+            {
+              "url": "https://s3.eu-central-1.amazonaws.com/cdn.eu-prtg.charge/wattvolt/media/704/Galaxias_Logo.png",
+              "thumbnail": "https://s3.eu-central-1.amazonaws.com/cdn.eu-prtg.charge/wattvolt/media/704/c/Galaxias_Logo-thumb.png",
+              "category": "CHARGER",
+              "type": "png",
+              "height": 0
+            }
+          ],
+          "supports_roaming": true,
+          "manufacturer": "Schneider Electric",
+          "model_name": "EVD2S120TBB",
+          "last_updated": "2026-11-04T04:23:56"
+        },
+        {
+          "uid": "157410",
+          "evse_id": "GR*WAV*E7490",
+          "status": "AVAILABLE",
+          "coordinates": {
+            "latitude": "38.163084",
+            "longitude": "22.339748"
+          },
+          "capabilities": ["REMOTE_START_STOP_CAPABLE", "RESERVABLE", "RFID_READER"],
+          "connectors": [
+            {
+              "id": "158188",
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_voltage": 380,
+              "max_amperage": 315,
+              "max_electric_power": 120000,
+              "last_updated": "2026-07-13T07:57:15"
+            }
+          ],
+          "physical_reference": "7490",
+          "floor_level": "Char",
+          "images": [
+            {
+              "url": "https://s3.eu-central-1.amazonaws.com/cdn.eu-prtg.charge/wattvolt/media/704/Galaxias_Logo.png",
+              "thumbnail": "https://s3.eu-central-1.amazonaws.com/cdn.eu-prtg.charge/wattvolt/media/704/c/Galaxias_Logo-thumb.png",
+              "category": "CHARGER",
+              "type": "png",
+              "height": 0
+            }
+          ],
+          "supports_roaming": true,
+          "manufacturer": "Schneider Electric",
+          "model_name": "EVD2S120TBB",
+          "last_updated": "2026-11-04T04:23:56"
+        }
+      ],
+      "operator": {
+        "name": "Protergia"
+      },
+      "suboperator": {
+        "name": "Chargespot"
+      },
+      "owner": {
+        "name": "GALAXIAS"
+      },
+      "images": [
+        {
+          "url": "https://s3.eu-central-1.amazonaws.com/cdn.eu-prtg.charge/wattvolt/media/704/Galaxias_Logo.png",
+          "thumbnail": "https://s3.eu-central-1.amazonaws.com/cdn.eu-prtg.charge/wattvolt/media/704/c/Galaxias_Logo-thumb.png",
+          "category": "LOCATION",
+          "type": "png",
+          "height": 0
+        }
+      ],
+      "opening_times": {
+        "twentyfourseven": true
+      },
+      "energy_mix": {
+        "is_green_energy": false
+      },
+      "time_zone": "Europe/Athens",
+      "last_updated": "2026-12-28T07:12:04"
+    },
+    {
+      "country_code": "GR",
+      "party_id": "PPC",
+      "id": "GR-PPC-Scs42231-L",
+      "publish": true,
+      "name": "Kotsovolos Menidi",
+      "address": "Liosion  71 ",
+      "city": "Acharnes",
+      "postal_code": "13671",
+      "state": "Good state",
+      "country": "GRC",
+      "coordinates": {
+        "latitude": "38.078997",
+        "longitude": "23.728587"
+      },
+      "parking_type": "ON_STREET",
+      "evses": [
+        {
+          "uid": "GR-PPC-EDEIBLUE-NOO-51-1",
+          "evse_id": "GR*PPC*EDEIBLUE*NOO*51*1",
+          "status": "AVAILABLE",
+          "coordinates": {
+            "latitude": "38.078997",
+            "longitude": "23.728587"
+          },
+          "capabilities": ["REMOTE_START_STOP_CAPABLE", "RESERVABLE"],
+          "connectors": [
+            {
+              "id": "145935",
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "SOCKET",
+              "power_type": "DC",
+              "max_voltage": 920,
+              "max_amperage": 60,
+              "max_electric_power": 22000,
+              "last_updated": "2026-12-30T02:33:07"
+            }
+          ],
+          "floor_level": "0",
+          "supports_roaming": true,
+          "manufacturer": "ABB",
+          "last_updated": "2026-12-30T02:33:07"
+        }
+      ],
+      "operator": {
+        "name": "DEI Blue"
+      },
+      "owner": {
+        "name": "prot-kotsovolos---6300036725"
+      },
+      "opening_times": {
+        "twentyfourseven": true
+      },
+      "time_zone": "Europe/Athens",
+      "last_updated": "2026-12-30T02:33:07"
+    },
+    {
+      "country_code": "GR",
+      "party_id": "PPC",
+      "id": "GR-PPC-Scs42359-L",
+      "publish": true,
+      "name": "Karenta Heraklion",
+      "address": "5o Chlm Irakleiou Moiron ",
+      "city": "Irakleio",
+      "postal_code": "71500",
+      "state": "Good state",
+      "country": "GRC",
+      "coordinates": {
+        "latitude": "35.301351",
+        "longitude": "25.091266"
+      },
+      "parking_type": "ON_STREET",
+      "evses": [
+        {
+          "uid": "GR-PPC-EDEIBLUE-JNYY-65-1",
+          "evse_id": "GR*PPC*EDEIBLUE*JNYY*65*1",
+          "status": "AVAILABLE",
+          "coordinates": {
+            "latitude": "35.301351",
+            "longitude": "25.091266"
+          },
+          "capabilities": ["REMOTE_START_STOP_CAPABLE", "RESERVABLE"],
+          "connectors": [
+            {
+              "id": "146211",
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "SOCKET",
+              "power_type": "DC",
+              "max_voltage": 500,
+              "max_amperage": 120,
+              "max_electric_power": 60000,
+              "last_updated": "2026-07-02T10:15:28"
+            }
+          ],
+          "floor_level": "0",
+          "supports_roaming": true,
+          "manufacturer": "Wall Box Chargers",
+          "last_updated": "2026-07-02T11:15:03"
+        },
+        {
+          "uid": "GR-PPC-EDEIBLUE-JNYY-65-2",
+          "evse_id": "GR*PPC*EDEIBLUE*JNYY*65*2",
+          "status": "AVAILABLE",
+          "coordinates": {
+            "latitude": "35.301351",
+            "longitude": "25.091266"
+          },
+          "capabilities": ["REMOTE_START_STOP_CAPABLE", "RESERVABLE"],
+          "connectors": [
+            {
+              "id": "146212",
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "SOCKET",
+              "power_type": "DC",
+              "max_voltage": 500,
+              "max_amperage": 120,
+              "max_electric_power": 60000,
+              "last_updated": "2026-07-02T10:15:28"
+            }
+          ],
+          "floor_level": "0",
+          "supports_roaming": true,
+          "manufacturer": "Wall Box Chargers",
+          "last_updated": "2026-07-02T11:15:03"
+        }
+      ],
+      "operator": {
+        "name": "DEI Blue"
+      },
+      "owner": {
+        "name": "prot-karenta-vw---6300031103"
+      },
+      "opening_times": {
+        "twentyfourseven": true
+      },
+      "time_zone": "Europe/Athens",
+      "last_updated": "2026-07-02T11:15:03"
+    },
+    {
+      "country_code": "GR",
+      "party_id": "JLT",
+      "id": "GR-JLT-S350",
+      "publish": true,
+      "name": "Cafe Halfman",
+      "address": "Leoforos Kifisias 22",
+      "city": "Marousi, Athens",
+      "postal_code": "151 25",
+      "country": "GRC",
+      "coordinates": {
+        "latitude": "38.035987",
+        "longitude": "23.799507"
+      },
+      "evses": [
+        {
+          "uid": "1115",
+          "evse_id": "GR*JLT*Ee2fe800a-1",
+          "status": "AVAILABLE",
+          "coordinates": {
+            "latitude": "38.035987",
+            "longitude": "23.799507"
+          },
+          "capabilities": ["REMOTE_START_STOP_CAPABLE", "RFID_READER"],
+          "connectors": [
+            {
+              "id": "686",
+              "standard": "IEC_62196_T2",
+              "format": "SOCKET",
+              "power_type": "AC_3_PHASE",
+              "max_voltage": 230,
+              "max_amperage": 32,
+              "max_electric_power": 22000,
+              "last_updated": "2026-12-18T08:09:20"
+            }
+          ],
+          "physical_reference": "e2fe800a-1",
+          "floor_level": "Defa",
+          "supports_roaming": true,
+          "manufacturer": "PHOENIX CONTACT",
+          "model_name": "EVCC 1018702",
+          "last_updated": "2026-12-29T11:59:54"
+        }
+      ],
+      "facilities": ["CAFE", "PARKING_LOT", "WIFI"],
+      "operator": {
+        "name": "Joltie Greece"
+      },
+      "suboperator": {
+        "name": "Joltie Greece"
+      },
+      "owner": {
+        "name": "Joltie Greece"
+      },
+      "opening_times": {
+        "twentyfourseven": true
+      },
+      "energy_mix": {
+        "is_green_energy": false
+      },
+      "time_zone": "Europe/Athens",
+      "last_updated": "2026-12-29T11:59:54"
+    },
+    {
+      "country_code": "GR",
+      "party_id": "PPC",
+      "id": "GR-PPC-Scs42946-L",
+      "publish": true,
+      "name": "VW PapakaliatisGo, Heraklion",
+      "address": "5o Chlm Irakleiou Moiron ",
+      "city": "Irakleio",
+      "postal_code": "71500",
+      "state": "Good state",
+      "country": "GRC",
+      "coordinates": {
+        "latitude": "35.301351",
+        "longitude": "25.091266"
+      },
+      "parking_type": "ON_STREET",
+      "evses": [
+        {
+          "uid": "GR-PPC-EDEIBLUE-JNYY-65-1",
+          "evse_id": "GR*PPC*EDEIBLUE*JNYY*65*1",
+          "status": "AVAILABLE",
+          "coordinates": {
+            "latitude": "35.301351",
+            "longitude": "25.091266"
+          },
+          "capabilities": ["REMOTE_START_STOP_CAPABLE", "RESERVABLE"],
+          "connectors": [
+            {
+              "id": "147961",
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "SOCKET",
+              "power_type": "DC",
+              "max_voltage": 500,
+              "max_amperage": 120,
+              "max_electric_power": 60000,
+              "last_updated": "2026-12-30T02:09:05"
+            }
+          ],
+          "floor_level": "0",
+          "supports_roaming": true,
+          "manufacturer": "Wall Box Chargers",
+          "last_updated": "2026-12-30T02:10:16"
+        },
+        {
+          "uid": "GR-PPC-EDEIBLUE-JNYY-65-2",
+          "evse_id": "GR*PPC*EDEIBLUE*JNYY*65*2",
+          "status": "AVAILABLE",
+          "coordinates": {
+            "latitude": "35.301351",
+            "longitude": "25.091266"
+          },
+          "capabilities": ["REMOTE_START_STOP_CAPABLE", "RESERVABLE"],
+          "connectors": [
+            {
+              "id": "147962",
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "SOCKET",
+              "power_type": "DC",
+              "max_voltage": 500,
+              "max_amperage": 120,
+              "max_electric_power": 60000,
+              "last_updated": "2026-12-30T02:09:05"
+            }
+          ],
+          "floor_level": "0",
+          "supports_roaming": true,
+          "manufacturer": "Wall Box Chargers",
+          "last_updated": "2026-12-30T02:10:16"
+        }
+      ],
+      "operator": {
+        "name": "DEI Blue"
+      },
+      "owner": {
+        "name": "prot-papakaliatis-mon-ae---6300101431"
+      },
+      "opening_times": {
+        "twentyfourseven": true
+      },
+      "time_zone": "Europe/Athens",
+      "last_updated": "2026-12-30T02:10:16"
+    },
+    {
+      "country_code": "GR",
+      "party_id": "EVZ",
+      "id": "GR-EVZ-S0000207",
+      "publish": true,
+      "name": "CABINO COFFEE",
+      "address": "Farsalon, Larissa 41500, Greece",
+      "city": "Larissa",
+      "postal_code": "415 00    ",
+      "state": "undefined",
+      "country": "GRC",
+      "coordinates": {
+        "latitude": "39.5780711",
+        "longitude": "22.4541536"
+      },
+      "parking_type": "PARKING_LOT",
+      "evses": [
+        {
+          "uid": "1864096",
+          "evse_id": "GR*EVZ*E0009030",
+          "status": "AVAILABLE",
+          "capabilities": ["REMOTE_START_STOP_CAPABLE", "RESERVABLE", "RFID_READER"],
+          "connectors": [
+            {
+              "id": "357586",
+              "standard": "IEC_62196_T2",
+              "format": "SOCKET",
+              "power_type": "AC_3_PHASE",
+              "max_voltage": 400,
+              "max_amperage": 32,
+              "max_electric_power": 22000,
+              "last_updated": "2026-12-07T20:00:07.96"
+            }
+          ],
+          "physical_reference": "9030",
+          "floor_level": "0",
+          "supports_roaming": true,
+          "manufacturer": "Unknown",
+          "model_name": "Unknown",
+          "last_updated": "2026-12-08T06:00:08.83"
+        },
+        {
+          "uid": "1864095",
+          "evse_id": "GR*EVZ*E0007101",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "id": "357585",
+              "standard": "IEC_62196_T2",
+              "format": "SOCKET",
+              "power_type": "AC_3_PHASE",
+              "max_voltage": 400,
+              "max_amperage": 32,
+              "max_electric_power": 22000,
+              "last_updated": "2026-08-03T16:17:14.297"
+            }
+          ],
+          "physical_reference": "1864095",
+          "supports_roaming": true,
+          "manufacturer": "Unknown",
+          "model_name": "Unknown",
+          "last_updated": "2026-12-08T06:00:08.83"
+        }
+      ],
+      "operator": {
+        "name": "EVZIIIN"
+      },
+      "owner": {
+        "name": "CABINO COFFEE STATION"
+      },
+      "opening_times": {
+        "twentyfourseven": true
+      },
+      "time_zone": "Europe/Athens",
+      "last_updated": "2026-12-08T06:00:08.83"
+    },
+    {
+      "country_code": "GR",
+      "party_id": "NRG",
+      "id": "GR-NRG-S129964",
+      "publish": true,
+      "name": "AVIN 4211_MAKRAION",
+      "address": "22ο χλμ ΘΕΣΣΑΛΟΝΙΚΗΣ-ΠΟΛΥΓΥΡΟΥ",
+      "city": "Θεσσαλονίκη",
+      "postal_code": "57006",
+      "country": "GRC",
+      "coordinates": {
+        "latitude": "40.4800179",
+        "longitude": "23.15517722"
+      },
+      "parking_type": "ON_STREET",
+      "evses": [
+        {
+          "uid": "0ffe518c-91b4-4e1b-baff-5d158395eaec",
+          "evse_id": "GR*NRG*E41113*1",
+          "status": "AVAILABLE",
+          "coordinates": {
+            "latitude": "0",
+            "longitude": "0"
+          },
+          "parking_restrictions": ["PLUGGED"],
+          "connectors": [
+            {
+              "id": "0ffe518c-91b4-4e1b-baff-5d158395eaec",
+              "standard": "IEC_62196_T2",
+              "format": "CABLE",
+              "power_type": "AC_3_PHASE",
+              "max_voltage": 230,
+              "max_amperage": 32,
+              "max_electric_power": 22000,
+              "terms_and_conditions": "https://www.incharge.gr/el/oroi-kai-proipotheseis",
+              "last_updated": "2026-10-22T13:15:46.763"
+            }
+          ],
+          "physical_reference": "Σταθμός #41",
+          "floor_level": "0",
+          "directions": [
+            {
+              "language": "el",
+              "text": "-"
+            },
+            {
+              "language": "en",
+              "text": "-"
+            }
+          ],
+          "supports_roaming": true,
+          "last_updated": "2026-12-17T17:57:52.343"
+        }
+      ],
+      "directions": [
+        {
+          "language": "el",
+          "text": "-"
+        },
+        {
+          "language": "en",
+          "text": "-"
+        }
+      ],
+      "operator": {
+        "name": "ERMIS A.E.M.E.E.",
+        "website": "https://www.incharge.gr",
+        "logo": {
+          "url": "https://mediacdn-incharge.evpulse.eu/app-media/5539e991-3f6f-4f1b-9b28-af241cf65d14/e270e3c3-c80b-4bbd-b1cf-c74e5af1001d.png",
+          "category": "NETWORK",
+          "type": "png",
+          "height": 0
+        }
+      },
+      "owner": {
+        "name": "AVIN RBA",
+        "logo": {
+          "url": "https://mediacdn-incharge.evpulse.eu/app-media/5539e991-3f6f-4f1b-9b28-af241cf65d14/a59e312f-86c1-4c08-b77d-e76c326a7e39.svg",
+          "category": "OWNER",
+          "type": "svg",
+          "height": 0
+        }
+      },
+      "opening_times": {
+        "twentyfourseven": true
+      },
+      "energy_mix": {
+        "is_green_energy": true
+      },
+      "time_zone": "Europe/Sofia",
+      "last_updated": "2026-12-17T17:57:52.343"
+    },
+    {
+      "country_code": "GR",
+      "party_id": "WAV",
+      "id": "GR-WAV-S65236",
+      "publish": true,
+      "name": "Chargespot - Galaxias Akrata DC",
+      "address": "Amorgou 15",
+      "city": "Krathi",
+      "postal_code": "250 06",
+      "state": "Decentralized Admini",
+      "country": "GRC",
+      "coordinates": {
+        "latitude": "38.163183",
+        "longitude": "22.339324"
+      },
+      "evses": [
+        {
+          "uid": "157410",
+          "evse_id": "GR*WAV*E7490",
+          "status": "AVAILABLE",
+          "coordinates": {
+            "latitude": "38.163183",
+            "longitude": "22.339324"
+          },
+          "capabilities": ["REMOTE_START_STOP_CAPABLE", "RESERVABLE", "RFID_READER"],
+          "connectors": [
+            {
+              "id": "158188",
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_voltage": 380,
+              "max_amperage": 315,
+              "max_electric_power": 120000,
+              "last_updated": "2026-12-15T12:40:13"
+            }
+          ],
+          "physical_reference": "7490",
+          "floor_level": "Char",
+          "images": [
+            {
+              "url": "https://s3.eu-central-1.amazonaws.com/cdn.eu-prtg.charge/wattvolt/media/704/Galaxias_Logo.png",
+              "thumbnail": "https://s3.eu-central-1.amazonaws.com/cdn.eu-prtg.charge/wattvolt/media/704/c/Galaxias_Logo-thumb.png",
+              "category": "CHARGER",
+              "type": "png",
+              "height": 0
+            }
+          ],
+          "supports_roaming": true,
+          "manufacturer": "Schneider Electric",
+          "model_name": "EVD2S120TBB",
+          "last_updated": "2026-12-29T10:05:53"
+        },
+        {
+          "uid": "157411",
+          "evse_id": "GR*WAV*E7491",
+          "status": "AVAILABLE",
+          "coordinates": {
+            "latitude": "38.163183",
+            "longitude": "22.339324"
+          },
+          "capabilities": ["REMOTE_START_STOP_CAPABLE", "RESERVABLE", "RFID_READER"],
+          "connectors": [
+            {
+              "id": "158189",
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_voltage": 380,
+              "max_amperage": 315,
+              "max_electric_power": 120000,
+              "last_updated": "2026-12-12T16:01:55"
+            }
+          ],
+          "physical_reference": "7491",
+          "floor_level": "Char",
+          "images": [
+            {
+              "url": "https://s3.eu-central-1.amazonaws.com/cdn.eu-prtg.charge/wattvolt/media/704/Galaxias_Logo.png",
+              "thumbnail": "https://s3.eu-central-1.amazonaws.com/cdn.eu-prtg.charge/wattvolt/media/704/c/Galaxias_Logo-thumb.png",
+              "category": "CHARGER",
+              "type": "png",
+              "height": 0
+            }
+          ],
+          "supports_roaming": true,
+          "manufacturer": "Schneider Electric",
+          "model_name": "EVD2S120TBB",
+          "last_updated": "2026-12-29T09:35:23"
+        }
+      ],
+      "operator": {
+        "name": "Protergia"
+      },
+      "suboperator": {
+        "name": "Chargespot"
+      },
+      "owner": {
+        "name": "GALAXIAS"
+      },
+      "images": [
+        {
+          "url": "https://s3.eu-central-1.amazonaws.com/cdn.eu-prtg.charge/wattvolt/media/704/Galaxias_Logo.png",
+          "thumbnail": "https://s3.eu-central-1.amazonaws.com/cdn.eu-prtg.charge/wattvolt/media/704/c/Galaxias_Logo-thumb.png",
+          "category": "LOCATION",
+          "type": "png",
+          "height": 0
+        }
+      ],
+      "opening_times": {
+        "twentyfourseven": true
+      },
+      "energy_mix": {
+        "is_green_energy": false
+      },
+      "time_zone": "Europe/Athens",
+      "last_updated": "2026-12-29T10:05:53"
+    },
+    {
+      "country_code": "GR",
+      "party_id": "EMU",
+      "id": "GR-EMU-S1182558513048266615332524-L",
+      "publish": false,
+      "name": "ELS Compact Charger",
+      "address": "Leoforos Vouliagmenis 262",
+      "city": "Agios Dimitrios",
+      "postal_code": "173 43",
+      "country": "GRC",
+      "coordinates": {
+        "latitude": "37.9435064",
+        "longitude": "23.7394915"
+      },
+      "evses": [
+        {
+          "uid": "a0b0f021-a84f-4d77-9561-06338a8507e0",
+          "evse_id": "GR*EMU*E01222",
+          "status": "AVAILABLE",
+          "capabilities": [
+            "REMOTE_START_STOP_CAPABLE",
+            "RFID_READER",
+            "START_SESSION_CONNECTOR_REQUIRED"
+          ],
+          "connectors": [
+            {
+              "id": "642b9ce7-d8ac-4e9f-a17a-33ecfa9ebeeb",
+              "standard": "IEC_62196_T2",
+              "format": "SOCKET",
+              "power_type": "AC_3_PHASE",
+              "max_voltage": 230,
+              "max_amperage": 32,
+              "max_electric_power": 22000,
+              "last_updated": "2026-12-28T11:16:41.003"
+            }
+          ],
+          "last_updated": "2026-12-28T11:18:38.867"
+        }
+      ],
+      "operator": {
+        "name": "EV Loader",
+        "website": "https://evloader.com"
+      },
+      "images": [
+        {
+          "url": "https://evloader.com/photos/ev-charging.jpg",
+          "category": "LOCATION",
+          "type": "jpeg",
+          "height": 0
+        }
+      ],
+      "time_zone": "Europe/Athens",
+      "last_updated": "2026-12-28T11:20:35.9"
+    }
+  ],
+  "status": "ok",
+  "statusDesc": "success"
+}

@@ -107,6 +107,7 @@ test("chargingDomain registers its formats with their roles and what they produc
       changes: { ...changes, accumulatesSince: "status" },
       tariffs: { required: false, offers: true },
     },
+    myfah: { main: { required: true }, status: { ...live, required: true } },
     tdx: {
       sites: { required: true },
       tariffs: { required: false, offers: true },
@@ -131,6 +132,7 @@ test("chargingDomain registers its formats with their roles and what they produc
     "digitraffic",
     "tii-dxp",
     "ich-tanke-strom",
+    "myfah",
     "irve",
     "eipa",
     "keco",

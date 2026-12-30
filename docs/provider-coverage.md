@@ -99,6 +99,14 @@ Some operators mark a point as reserved for both disabled drivers and two-wheele
 
 A point can have several tariffs, and the file does not say which applies. Most points have none. Tesla's congestion fee is a separate `congestion_time` price per hour, with the battery level and site occupancy it applies from. OpenMapX shows it with the energy price. Its cost estimates leave the fee out and say where it could apply. Keep the credit in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/fr.jsonc) with the [Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence).
 
+## Greek MYFAH charging
+
+`gr-myfah-charging` reads the [public files](https://electrokinisi.yme.gov.gr/public/HelpMyfah/PublicData/) of the Greek transport ministry's register of charging infrastructure (MYFAH). Operators must report their public charge points to it. The publisher renews the locations daily and the status every ten minutes. Prices come with the status file, but update only when OpenConditions reads the locations again, usually once a day. A status older than 30 days gives no reading.
+
+Most prices are per kWh before 6% VAT. If a tariff gives no VAT rate, OpenConditions does not say whether its prices include VAT. The public files leave out the conditions operators set on their tariffs. DEI Blue's fast chargers often list two energy prices, and the file does not say which one applies. If one tariff has two prices for the same thing, such as free parking and then a parking fee, OpenConditions leaves it out. Some operators, including Blink and Lidl, publish no prices.
+
+The register can still list a charge point at its old location after a move. If the old entry has not reported for 30 days and another entry with the same EVSE ID is newer, OpenConditions keeps only the newer one. Regions and floor names are often wrong or cut short, so sites have no region and only numbered floors. Keep the credit in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/gr.jsonc) with the [CC BY 4.0 licence](https://creativecommons.org/licenses/by/4.0/), which [data.gov.gr](https://data.gov.gr/dataset/dimosios-prosvasima-simeia-fortisis) states for both files.
+
 ## GeoNet earthquakes
 
 `nz-geonet-quakes` combines the [GeoNet API](https://api.geonet.org.nz/) with overlapping earthquake catalogue queries. The recent list alone stops at 100 events. OpenConditions also scans the last 72 hours and rechecks retained IDs. A preferred origin or magnitude correction can be newer than the event header. Conflicting revisions, an incomplete request or a limit failure preserve the last accepted records. The poll allows five minutes and up to 512 event IDs.

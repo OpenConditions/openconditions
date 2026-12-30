@@ -125,8 +125,8 @@ export interface OcpiInput {
   tariffsLeftOut?: boolean;
 }
 
-/** Publishers that write local time without a zone, and the zone they mean. */
-const PUBLISHER_ZONES: Readonly<Record<string, string>> = { lt: "Europe/Vilnius" };
+/** Publishers that write times without a zone, and the zone they mean. */
+const PUBLISHER_ZONES: Readonly<Record<string, string>> = { gr: "UTC", lt: "Europe/Vilnius" };
 
 const STANDARDS = new Map<string, string>(CONNECTOR_STANDARDS.map((s) => [s.toUpperCase(), s]));
 const POWER_TYPES: ReadonlySet<string> = new Set(CONNECTOR_POWER_TYPES);
@@ -279,6 +279,10 @@ export const partyPrefix = (
   loc.country_code !== undefined && loc.party_id !== undefined
     ? `${loc.country_code}*${loc.party_id}*`
     : undefined;
+
+/** An EVSE's uid with its location, where some parties give one uid at two locations. */
+export const locationUid = (country = "", party = "", location = "", uid = "") =>
+  JSON.stringify([country, party, location, uid]);
 
 /**
  * A location's id within the feed: party-qualified (`NL*CKE*238`) where the

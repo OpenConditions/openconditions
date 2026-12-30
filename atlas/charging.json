@@ -905,6 +905,47 @@
         }
       ]
     },
+    "charging/gr": {
+      "$schema": "../schema/charging.schema.json",
+      "feeds": [
+        {
+          "operator": "myfah",
+          "product": "charging",
+          "name": "Greek register of electromobility infrastructure (MYFAH)",
+          "format": "myfah",
+          "tier": "authoritative",
+          "endpoints": {
+            "main": {
+              "url": "https://electrokinisi.yme.gov.gr/public/static_files/GR.IDRO.static.data.latest.json.zip",
+              "unzip": {
+                "entries": "\\.json$",
+                "maxEntries": 10
+              },
+              "cadenceSec": 21600
+            },
+            "status": {
+              "url": "https://electrokinisi.yme.gov.gr/public/static_files/GR.IDRO.dynamic.data.latest.json.zip",
+              "unzip": {
+                "entries": "\\.json$",
+                "maxEntries": 10
+              },
+              "cadenceSec": 600
+            }
+          },
+          "freshnessWindowSec": 3600,
+          "license": "CC-BY-4.0",
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "attribution": "Υπουργείο Υποδομών και Μεταφορών, Μ.Υ.Φ.Α.Η., CC BY 4.0",
+          "terms": {
+            "url": "https://data.gov.gr/dataset/dimosios-prosvasima-simeia-fortisis",
+            "reviewedAt": "2026-12-30",
+            "note": "Licence review 2026-12-30: CC BY 4.0, stated for each of the two files on data.gov.gr; the download page itself names no licence. \"Τα δεδομένα διατίθενται υπό την άδεια : Creative Commons Attribution 4.0 International\""
+          },
+          "privacyUrl": "https://www.yme.gov.gr/oroi-xrisis",
+          "homepage": "https://electrokinisi.yme.gov.gr/public/HelpMyfah/PublicData/"
+        }
+      ]
+    },
     "charging/hk": {
       "$schema": "../schema/charging.schema.json",
       "feeds": [
@@ -3077,6 +3118,76 @@
       },
       "restricted": true,
       "cadenceSec": 21600
+    },
+    {
+      "operator": "myfah",
+      "product": "charging",
+      "name": "Greek register of electromobility infrastructure (MYFAH)",
+      "format": "myfah",
+      "tier": "authoritative",
+      "endpoints": {
+        "main": {
+          "url": "https://electrokinisi.yme.gov.gr/public/static_files/GR.IDRO.static.data.latest.json.zip",
+          "unzip": {
+            "entries": "\\.json$",
+            "maxEntries": 10
+          },
+          "cadenceSec": 21600
+        },
+        "status": {
+          "url": "https://electrokinisi.yme.gov.gr/public/static_files/GR.IDRO.dynamic.data.latest.json.zip",
+          "unzip": {
+            "entries": "\\.json$",
+            "maxEntries": 10
+          },
+          "cadenceSec": 600
+        }
+      },
+      "freshnessWindowSec": 3600,
+      "license": "CC-BY-4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "Υπουργείο Υποδομών και Μεταφορών, Μ.Υ.Φ.Α.Η., CC BY 4.0",
+      "terms": {
+        "url": "https://data.gov.gr/dataset/dimosios-prosvasima-simeia-fortisis",
+        "reviewedAt": "2026-12-30",
+        "note": "Licence review 2026-12-30: CC BY 4.0, stated for each of the two files on data.gov.gr; the download page itself names no licence. \"Τα δεδομένα διατίθενται υπό την άδεια : Creative Commons Attribution 4.0 International\""
+      },
+      "privacyUrl": "https://www.yme.gov.gr/oroi-xrisis",
+      "homepage": "https://electrokinisi.yme.gov.gr/public/HelpMyfah/PublicData/",
+      "id": "gr-myfah-charging",
+      "domain": "charging",
+      "region": "gr",
+      "file": "feeds/charging/gr.jsonc",
+      "maintainers": [],
+      "rights": {
+        "display": true,
+        "redistribution": true,
+        "derivedRedistribution": true,
+        "commercialUse": true,
+        "attributionRequired": true,
+        "changeNotice": true,
+        "retention": true,
+        "shareAlike": false
+      },
+      "evidence": {
+        "url": "https://data.gov.gr/dataset/dimosios-prosvasima-simeia-fortisis",
+        "reviewedAt": "2026-12-30"
+      },
+      "permissions": {
+        "display": "yes",
+        "redistribute": "yes",
+        "derive": "yes",
+        "retain": "yes",
+        "commercial": "yes"
+      },
+      "restricted": false,
+      "coverage": {
+        "countries": [
+          "GR"
+        ]
+      },
+      "cadenceSec": 600,
+      "country": "GR"
     },
     {
       "operator": "epd",

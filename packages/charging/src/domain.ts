@@ -23,6 +23,7 @@ import { parseIrve, parseIrveStatus } from "./formats/irve.js";
 import { parseKeco, parseKecoStatus } from "./formats/keco.js";
 import { CHARGING_LAYOUT_FORMATS, parseLayout } from "./formats/layout.js";
 import { parseLta } from "./formats/lta.js";
+import { parseMyfah, parseMyfahStatus } from "./formats/myfah.js";
 import { parseNobil } from "./formats/nobil.js";
 import { parseOcm } from "./formats/ocm.js";
 import { parseOcpi, parseOcpiStatus } from "./formats/ocpi.js";
@@ -115,6 +116,14 @@ const FORMATS: FeedFormat<ChargingCatalogFeed>[] = [
       tariffs: prices,
     },
     parseIchTankeStromStatus,
+  ),
+  // Greece's register: the locations, and a file of every EVSE's state and
+  // prices, which also tells the locations left behind from those in use.
+  sites(
+    "myfah",
+    parseMyfah,
+    { main: { required: true }, status: { ...liveStatus, required: true } },
+    parseMyfahStatus,
   ),
   sites("overpass", parseOverpassCharging),
   sites("bnetza", parseBnetza),
