@@ -21,7 +21,7 @@ For the first three together, use [feature expansions](api.md#find-facilities-an
 
 ### IDs
 
-Treat `oc:<class>:<namespace>:<localId>` as opaque. The namespace usually identifies a source. Locally originated records can use the instance ID. A local ID can contain colons. Use `parseRecordId` to split it. Keep the publisher's native ID in provenance. `sourceRecordId` escapes percent signs and line breaks and uses a digest when an ID would exceed the 512-byte limit for revisioned records.
+Treat `oc:<class>:<namespace>:<localId>` as opaque. The namespace usually identifies a source. Locally originated records can use the instance ID. A local ID can contain colons. Use `parseRecordId` to split it. Keep the publisher's native ID in provenance. `provenance.sourceFormat` names the format the record was read from, such as `datex2`. It is a label of 1 to 64 lower-case letters, digits and single hyphens. An instance can store and exchange a record whose format it has no parser for, and the label grants no rights. `sourceRecordId` escapes percent signs and line breaks and uses a digest when an ID would exceed the 512-byte limit for revisioned records.
 
 An observation ID derives from its namespace, subject, property, qualifiers and phenomenon start time, plus issue time for a forecast. Equivalent instants with different offsets give the same ID. A series survives changes to the current reading's ID.
 
@@ -85,7 +85,7 @@ Parsers return drafts. Validate them with `registry.validateDraft`. The writer d
 
 ### Versioning
 
-Registry entries use major and minor versions. The wire field `v` carries the major for details, effects and structured results. Add an optional field in a minor change. Removing, renaming or changing a field's type needs a new major. Check [peer compatibility](federation-protocol.md) and stored data before switching. Services check stored codes against the running registry at startup.
+Registry entries use major and minor versions. The wire field `v` carries the major for details, effects and structured results. Add an optional field in a minor change. Removing, renaming or changing a field's type needs a new major. So does accepting more values in a field older readers check against a closed set, since they reject the new ones. A newer minor only lets them drop unknown fields. An incompatible change to a kernel field raises the kernel major and leaves the majors of kinds alone. Check [peer compatibility](federation-protocol.md) and stored data before switching. Services check stored kinds and properties against the running registry at startup.
 
 ### Published artifacts
 

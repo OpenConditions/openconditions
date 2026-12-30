@@ -11,7 +11,7 @@ The feed provides charge point IDs, coordinates, addresses, operators and one re
 
 ## Operating budget and coordination
 
-Before [selecting the feed](feeds.md#select-feeds-to-poll), check what else uses the same public IP. [Cruscotto Italia's limits](https://cruscotto-italia.dati.gov.it/api.html#condizioni) cover all clients behind that address. Allow for two municipal requests per second and eight concurrent data connections. Exceeding 3,000 requests in ten minutes triggers a 24-hour block. Repeated blocks can last up to four weeks. Verify the current terms when planning a deployment.
+Before [approving the feed](feeds.md#approve-feeds), check what else uses the same public IP. [Cruscotto Italia's limits](https://cruscotto-italia.dati.gov.it/api.html#condizioni) cover all clients behind that address. Allow for two municipal requests per second and eight concurrent data connections. Exceeding 3,000 requests in ten minutes triggers a 24-hour block. Repeated blocks can last up to four weeks. Verify the current terms when planning a deployment.
 
 OpenConditions serializes requests, including retries, at most once per second. It respects `Retry-After` across restarts. Clients can coordinate only if they use the same persistent writable directory. Account separately for unrelated traffic.
 

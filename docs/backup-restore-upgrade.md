@@ -207,7 +207,11 @@ The [nightly build](archive.md#nightly-build) checks only erasures still in forc
 
 Restore the last good remote catalogue and check it against current restrictions. If a lease was copied, inspect `cruscotto-italia-client/lease/owner.json` in the state directory (or `lease/owner.json` under `PUN_COORDINATION_DIR` if set). Confirm that every process sharing the directory has stopped and no acquisition owns the lease. Check for a failed budget write and respect the latest provider cooldown. Repair any storage failure first. Only then remove the stale `lease` directory. Keep `budget.json`. If ownership or the cooldown is uncertain, leave those feeds stopped.
 
-For [JMA](jma-ingestion.md#if-updates-stop), restoring `conditions.jma_budget` can undo charges for bytes used or reserved since the snapshot. Before polling, account for every request from that public IP on the current UTC day, including reservations for failed transfers. Keep the same database and `OPENCONDITIONS_JMA_EGRESS_ID` across workers. If the restored totals might be low, **defer both `jp-jma-quakes` and `jp-jma-alerts` until the next UTC day**. Omit both IDs from `OPENCONDITIONS_INGEST_FEEDS` on every worker and from `OPENCONDITIONS_HEAVY_FEEDS` in Compose. Avoid wildcards and empty lists. Leave a worker stopped if it has no other feeds.
+For [JMA](jma-ingestion.md#if-updates-stop), restoring `conditions.jma_budget` can undo charges for bytes used or reserved since the snapshot. Before polling, account for every request from that public IP on the current UTC day, including reservations for failed transfers. Keep the same database and `OPENCONDITIONS_JMA_EGRESS_ID` across workers. If the restored totals might be low, **defer both `jp-jma-quakes` and `jp-jma-alerts` until the next UTC day**. Remove both from `OPENCONDITIONS_INGEST_FEEDS` and `OPENCONDITIONS_INGEST_WORKER_FEEDS` on every process. They need a [new review](feeds.md#when-a-feed-needs-another-review) when you add them back. Leave a worker stopped if it has no other feeds.
+
+#### Check the approved feeds
+
+The dump holds the approvals, and your configuration the matching codes. If both come from before you withdrew an approval, ingest cannot know that you did. Compare the selection with your own notes and remove any feed you stopped since the snapshot. Run [`feed-review`](feeds.md#approve-feeds) for the rest before the first start and read the terms again. If only one of the two is older, ingest asks for a new review of the feeds that differ.
 
 #### Reconcile missing raw files
 
@@ -279,7 +283,7 @@ After a format change, restore unless the release notes explicitly allow the old
 Practise on a separate database server with private copies of the volumes. Apply the shutdown and isolation steps to the rehearsal environment only. The copy has the real identity and secrets of your instance. Block public access.
 
 - **Leave federation off.** An enabled service would sign as your instance and contact its peers.
-- Use a [mounted feed](configuration.md#catalogue-overrides) with a distinct ID and a credential-free test endpoint you control. Set `OPENCONDITIONS_INGEST_FEEDS` to that ID, clear `OPENCONDITIONS_INGEST_FEEDS_EXCLUDE` and set `OPENCONDITIONS_FEEDS_REMOTE_ENABLED=false`. Leave other ingest processes off. Allow outbound traffic only to the fixture and test database so the copy cannot spend a live refresh token or use a provider's request quota.
+- Use a [mounted feed](configuration.md#catalogue-overrides) with a distinct ID and a credential-free test endpoint you control. Run `feed-review` for that ID with the same mount and the copied database, set `OPENCONDITIONS_INGEST_FEEDS` to just the entry it prints, clear `OPENCONDITIONS_INGEST_WORKER_FEEDS` and set `OPENCONDITIONS_FEEDS_REMOTE_ENABLED=false`. Leave other ingest processes off. Allow outbound traffic only to the fixture and test database so the copy cannot spend a live refresh token or use a provider's request quota.
 
 Follow the restore through private verification. Skip live provider logins and the step that enables federation.
 

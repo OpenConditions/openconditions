@@ -2,9 +2,9 @@
 
 This service polls feeds, publishes records to PostgreSQL and serves the [read API](../../docs/api.md). [Run one feed locally](../../docs/getting-started.md) or [configure a persistent instance](../../docs/configuration.md).
 
-## Credentials
+## Feeds and credentials
 
-[Choose feeds and set credentials](../../docs/feeds.md#credentials). See [Overpass settings](../../docs/configuration.md#credentials) for OpenStreetMap requests.
+Ingest contacts no publisher until you [review and approve a feed](../../docs/feeds.md#approve-feeds) with `feed-review`. Then [set its credentials](../../docs/feeds.md#credentials). See [Overpass settings](../../docs/configuration.md#credentials) for OpenStreetMap requests.
 
 ## OAuth2 logins
 

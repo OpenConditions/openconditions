@@ -5,7 +5,7 @@ description: Read road segment limits in North Rhine-Westphalia and distinguish 
 
 # Interpret SEVAS truck restrictions
 
-[Select](feeds.md#select-feeds-to-poll) `de-nw-sevas-conditions` to read the SEVAS road segment layer for North Rhine-Westphalia. It needs no credentials or routing service. Query `/situations?source=de-nw-sevas-conditions&limit=1` to see a segment. Each `segment_id` has its own situation, even when several share a restriction ID.
+[Approve](feeds.md#approve-feeds) `de-nw-sevas-conditions` to read the SEVAS road segment layer for North Rhine-Westphalia. It needs no credentials or routing service. Query `/situations?source=de-nw-sevas-conditions&limit=1` to see a segment. Each `segment_id` has its own situation, even when several share a restriction ID.
 
 ## Meaning and limits
 

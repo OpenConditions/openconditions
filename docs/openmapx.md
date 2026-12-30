@@ -1,6 +1,6 @@
 ---
 title: Use OpenConditions with OpenMapX
-description: Choose local services or a remote API, limit polling, install the extension and verify the source used on the map.
+description: Choose local services or a remote API, install the extension and verify the source used on the map.
 ---
 
 # Use OpenConditions with OpenMapX
@@ -16,7 +16,7 @@ Run the commands as the instance owner in the OpenMapX instance directory with i
 
 ## Run local services
 
-Choose a [permanent instance ID](identity.md). Keep `remoteEndpoint` empty. **An empty feed list selects all eligible bulk feeds**, including sources outside your OpenMapX region. Set explicit IDs to avoid contacting [Canadian Datamart alerts](provider-coverage.md#canadian-alerts-and-weather) without separate permission. The example selects one [Finnish road feed](feeds.md).
+Choose a [permanent instance ID](identity.md). Keep `remoteEndpoint` empty. Ingest starts without a feed and contacts no publisher until you [approve one](feeds.md#approve-feeds). The published 0.12.0 services predate this. They poll every eligible feed when the list is empty and take plain IDs, so with them add `--set ingestFeeds=fi-digitraffic-events` to the installation.
 
 ```bash
 openmapx ext preview openconditions
@@ -27,11 +27,18 @@ Read the requested grants, database roles, shared secrets and **Optional service
 ```bash
 openmapx ext install openconditions \
   --confirmation "${FINGERPRINT:?Set the reviewed fingerprint}" \
-  --set instanceId=maps.example.org \
-  --set ingestFeeds=fi-digitraffic-events
+  --set instanceId=maps.example.org
 ```
 
 In **Admin → System → Services**, check that `openconditions-ingest` and `openconditions-contributions-api` are healthy. Heavy ingest and federation start only if you enable them. OpenMapX supplies database roles, the [secrets key](identity.md) and service tokens. Local reads use operator access. [Check permissions](licensing.md) before showing or routing with the data.
+
+Review the feeds you want in the ingest container. Find its name with `docker ps` and set `INGEST` to it. The example reviews one Finnish road feed.
+
+```bash
+docker exec "${INGEST:?Set the ingest container name}" node dist/feed-review.js fi-digitraffic-events
+```
+
+If you accept the terms and requests, copy the value after `OPENCONDITIONS_INGEST_FEEDS=` into `ingestFeeds` under **Admin → Extensions → Installed → OpenConditions → Settings**. The heavy service gets the same value. The entries belong to your instance ID, so you cannot copy them from another installation. Keep the value when you update the extension. A feed with changed terms or requests waits for another review.
 
 For a keyed source, find the [credential](feed-credentials.md) under the service's **Credentials**. Set the displayed variable in the host's private `infra/docker/.env` (mode `0600`) and run `openmapx services update openconditions-ingest`. [Check the service settings](configuration.md#configuration-under-openmapx) for overrides.
 

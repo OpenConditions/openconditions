@@ -5,7 +5,7 @@ description: Start a disposable PostGIS database, import Finnish road events and
 
 # Run one feed locally
 
-This trial runs ingest on your computer and PostgreSQL in Docker. It polls [Fintraffic / Digitraffic](https://www.digitraffic.fi/en/terms-of-service/) for Finnish road events. The publisher sees requests from your network. You need no account or API key. The result is a local HTTP API. For a map, see [OpenMapX](openmapx.md).
+This trial runs ingest on your computer and PostgreSQL in Docker. You approve one feed and it polls [Fintraffic / Digitraffic](https://www.digitraffic.fi/en/terms-of-service/) for Finnish road events. The publisher sees requests from your network. You need no account or API key. The result is a local HTTP API. For a map, see [OpenMapX](openmapx.md).
 
 **Use a fresh shell and a disposable database.** The cleanup step deletes the database. For persistent data, first choose an [instance ID and recovery key](identity.md) and review [standalone deployment](compose.md). The Compose example needs a newer image than 0.12.0.
 
@@ -50,21 +50,33 @@ Wait for `openconditions is prepared`. Pending migrations are expected here. If 
 
 ## Start ingest
 
-The first start saves the instance ID and seals a check value with the key. Run this block once. Repeating the key generation would overwrite the key.
+Set up a name and key for this trial. Run this block once. Repeating the key generation would overwrite the key.
 
 ```bash
 unset POSTGRES_PASSWORD ingest_password
 openssl rand -hex 32 > "$trial/key"
 export OPENCONDITIONS_SECRETS_KEY_FILE="$trial/key"
 export OPENCONDITIONS_INSTANCE_ID=trial.localhost
-export OPENCONDITIONS_INGEST_FEEDS=fi-digitraffic-events
 export OPENCONDITIONS_ARCHIVE_DIR="$trial/archive"
 export OPENCONDITIONS_RAW_DIR="$trial/raw"
 export OPENCONDITIONS_STATE_DIR="$trial/state"
+```
+
+An instance contacts no publisher until you approve a feed. Review the Finnish one. This command only reads the catalogue.
+
+```bash
+node services/ingest/dist/feed-review.js fi-digitraffic-events
+```
+
+It shows the address, licence, credit and permitted uses. The last line sets `OPENCONDITIONS_INGEST_FEEDS` to an entry made for this instance. If you accept the terms, take that value and start ingest. The first start saves the instance ID and seals a check value with the key.
+
+```bash
+export OPENCONDITIONS_INGEST_FEEDS=$(node services/ingest/dist/feed-review.js --json \
+  fi-digitraffic-events 2>/dev/null | jq -r .value)
 HOST=127.0.0.1 node services/ingest/dist/index.js
 ```
 
-Wait for `listening on 127.0.0.1:4100`. The feed selection limits scheduled polling. [On-demand requests and background jobs](feeds.md) have separate rules.
+Wait for `polling 1 feed(s): fi-digitraffic-events` and `listening on 127.0.0.1:4100`. For a permanent instance, [store the reviewed value](feeds.md#approve-feeds) in its configuration. Producing it on every start would approve changed terms unread.
 
 ## Check the first import
 
@@ -75,10 +87,10 @@ base=http://127.0.0.1:4100
 curl -fsS "$base/status"
 curl -fsS "$base/feeds/status" | jq '
   .feeds[] | select(.id == "fi-digitraffic-events") |
-  {lastOutcome, lastNetworkSuccessAt, activeEvents, lastRejected}'
+  {acquisition, lastOutcome, lastNetworkSuccessAt, activeEvents, lastRejected}'
 ```
 
-`status: ok` means the HTTP service is listening. Give the first poll time to finish. If `lastNetworkSuccessAt` is null, repeat the second request after a minute. If it stays null, [check the poll result](troubleshooting.md).
+`status: ok` means the HTTP service is listening. `acquisition` should be `approved`. Give the first poll time to finish. If `lastNetworkSuccessAt` is null, repeat the second request after a minute. If it stays null, [check the poll result](troubleshooting.md).
 
 ```bash
 curl -fsS "$base/situations?source=fi-digitraffic-events&limit=2" |

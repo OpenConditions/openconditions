@@ -77,6 +77,12 @@ Set `cadenceSec` per [endpoint role](feed-endpoints.md). `freshnessWindowSec` is
 
 Keep only necessary source fields in `extrasAllow`. Leave `extrasFederate` off unless the rights and data justify sharing them. Set `rawRetention` to `none` to exclude raw bodies, or choose `situation`, `observation` or `reference` within the permitted retention policy. Check [raw storage](ingest.md#raw-payloads) separately from the rights to show a record.
 
+### Terms and reviews
+
+Operators [approve each feed](feeds.md#approve-feeds) on the terms and requests you write here. A changed licence, right, notice, terms address, request URL, credential, on-demand cell or request limit makes them review it again. Cadence, timeouts, wording, the review date and `terms.note` do not. If a publisher changes its terms at the same address, or serves another dataset there, set `terms.revision` to a new value such as the date of the change. List any request the service makes outside the endpoints under `alsoRequests` in the format definition.
+
+Check how the publisher allows automated access as well as the licence. Validation refuses methods a publisher is known to forbid, such as searching [Canadian Datamart listings](provider-coverage.md#canadian-alerts-and-weather). For a feed the [OpenMapX acceptance program](https://github.com/OpenConditions/openconditions/tree/main/integrations/acceptance) uses, read the change and run `pnpm gen:acceptance-reviews`.
+
 ## Credentials
 
 Declare field names, never secret values. For example, the following fragment declares a key for one feed.
@@ -110,11 +116,11 @@ To suspend a feed in the catalogue, keep its complete definition and add a reaso
 "disabled": { "reason": "Publisher withdrew the open endpoint", "since": "2026-09-30" },
 ```
 
-A disabled feed still needs a supported format and must pass validation. For a private override, copy the full feed into a higher-priority [catalogue layer](configuration.md#catalogue-overrides) under the same ID. Restart all processes with matching catalogues and check `state` and `disabledReason` in `/feeds/status`. Review existing copies and downstream obligations separately if the publisher withdrew permission.
+A disabled feed still needs a supported format and must pass validation. For a private override, copy the full feed into a higher-priority [catalogue layer](configuration.md#catalogue-overrides) under the same ID. Restart all processes with matching catalogues and check `state` and `disabledReason` in `/feeds/status`. Disabling a feed stops its requests and keeps stored records under the rights the catalogue states now. Enabling it later needs a new review. Review existing copies and downstream obligations separately if the publisher withdrew permission.
 
 ## When a parser is missing
 
-Start from the [registered domains](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/domains.ts) and the [feed format interface](https://github.com/OpenConditions/openconditions/blob/main/packages/ingest-framework/src/catalog/domain.ts). Implement the parser in the owning package and register its products, format and required roles. Keep network requests in the acquisition layer. Return record drafts, preserve source identities and distinguish an unreadable response from an empty publication.
+Start from the [registered domains](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/domains.ts) and the [feed format interface](https://github.com/OpenConditions/openconditions/blob/main/packages/ingest-framework/src/catalog/domain.ts). Implement the parser in the owning package and register its products, format and required roles in the ingest domain. A new format that uses existing kinds, properties and effects changes no published schema. Keep network requests in the acquisition layer. Return record drafts, preserve source identities and distinguish an unreadable response from an empty publication.
 
 Add small fixtures you have permission to keep. Record provenance, licence and any reductions alongside them. Exercise malformed and repeated input, time zones, stale data and withdrawals. Where the source can change published records, test the worker and API against disposable PostGIS as well as the parser.
 
