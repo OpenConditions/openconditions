@@ -12,7 +12,7 @@ import {
   type StatusOutput,
   type StatusSubject,
 } from "@openconditions/ingest-framework";
-import { buildRegistry, extendVocabulary, type Registry } from "@openconditions/model";
+import { buildRegistry, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import {
   ensureObservationPartitions,
@@ -44,7 +44,7 @@ function stationsAt(
   payloads: Readonly<Record<string, readonly Buffer[]>>,
   fetchedAt: string,
 ) {
-  return fuelStations(feed, payloads, { format: FORMAT, fetchedAt, productsComplete: true });
+  return fuelStations(feed, payloads, { format: feed.format, fetchedAt, productsComplete: true });
 }
 
 const TWO_ROLE_FORMAT = "station-sites-status";
@@ -224,27 +224,7 @@ vi.mock("../domains.js", async (importOriginal) => {
   return withFuelDomain(await importOriginal<typeof import("../domains.js")>(), () => testDomain);
 });
 
-const registry: Registry = buildRegistry([
-  ...productionModules,
-  {
-    name: "station-list",
-    entries: [
-      extendVocabulary({
-        vocabulary: "source_format",
-        values: [
-          FORMAT,
-          TWO_ROLE_FORMAT,
-          OPTIONAL_STATUS_FORMAT,
-          CHANGES_FORMAT,
-          LIVE_FORMAT,
-          LIVE_LIST_FORMAT,
-          LIVE_LIST_CHANGES_FORMAT,
-          LIVE_CHANGES_FORMAT,
-        ],
-      }),
-    ],
-  },
-]);
+const registry: Registry = buildRegistry(productionModules);
 
 /** A feed of its own (id, source rows and URL), so no test depends on another's state. */
 function feedNamed(

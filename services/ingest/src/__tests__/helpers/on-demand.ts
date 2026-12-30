@@ -5,7 +5,7 @@ import {
   type IngestDomain,
   type LookupFn,
 } from "@openconditions/ingest-framework";
-import { buildRegistry, extendVocabulary, type Registry } from "@openconditions/model";
+import { buildRegistry, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import type { ReadThroughDeps } from "../../on-demand/read-through.js";
 import { permittedFeed } from "./catalog.js";
@@ -44,13 +44,7 @@ export const testDomain: IngestDomain = defineIngestDomain({
   resolvers: [],
 });
 
-export const registry: Registry = buildRegistry([
-  ...productionModules,
-  {
-    name: FORMAT,
-    entries: [extendVocabulary({ vocabulary: "source_format", values: [FORMAT] })],
-  },
-]);
+export const registry: Registry = buildRegistry(productionModules);
 
 /** The coverage of every test source. */
 const COVERAGE: [number, number, number, number] = [8, 49, 9, 50];

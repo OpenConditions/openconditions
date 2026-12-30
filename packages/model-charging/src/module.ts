@@ -40,34 +40,6 @@ const chargingKinds = withFeatureCrosswalks(
 );
 
 /**
- * The publisher formats the charging parsers read; the shared standards and
- * layouts are the kernel's. Digitraffic and LTA publish charging data in the
- * same formats as their road data, which roads already registers.
- */
-export const CHARGING_SOURCE_FORMATS = [
-  "ocpi",
-  "oicp",
-  "bnetza",
-  "irve",
-  "afdc",
-  "nobil",
-  "eipa",
-  "cynap",
-  "chargy",
-  "evroam",
-  "geofa",
-  "keco",
-  "tdx",
-  "ocm",
-  "pun",
-  "tii-dxp",
-  "ich-tanke-strom",
-  "myfah",
-  "circuit-electrique",
-  "dimenc",
-] as const;
-
-/**
  * The charging registry module: the `charging` domain, charging sites with
  * their charge points and connectors, the status properties, the energy
  * tariff offer and the source formats of the charging publishers.
@@ -80,7 +52,6 @@ export const chargingModule: RegistryModule = {
       code: "charging",
       description: "Where an electric vehicle can charge, and whether a point is free.",
     }),
-    extendVocabulary({ vocabulary: "source_format", values: CHARGING_SOURCE_FORMATS }),
     // France's national register names a site's owner by its SIREN company
     // number and its commune by the INSEE code.
     // The Alternative Fuels Data Center's station id.

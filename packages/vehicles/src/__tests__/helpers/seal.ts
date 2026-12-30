@@ -9,7 +9,7 @@ let registry: Registry | undefined;
  * `digitraffic` source format the maintenance tracking shares: what a vehicle
  * record is sealed against.
  */
-export function vehiclesRegistry(): Registry {
+function vehiclesRegistry(): Registry {
   registry ??= buildRegistry([kernelModule, roadsModule, vehiclesModule]);
   return registry;
 }

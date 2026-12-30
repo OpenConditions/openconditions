@@ -17,12 +17,12 @@ describe("jsonSchemaArtifacts", () => {
     expect(index.map((e) => e.file)).toEqual(
       [...files.keys()].filter((f) => f !== "index.json").sort(),
     );
-    expect(files.has("kernel@1.json")).toBe(true);
+    expect(files.has("kernel@2.json")).toBe(true);
     expect(files.has("situation/incident@1.json")).toBe(true);
     expect(files.has("observation/traffic.speed@1.json")).toBe(true);
     expect(files.has("effect/closure@1.json")).toBe(true);
     expect(files.has("result/border_wait@1.json")).toBe(true);
-    const kernel = files.get("kernel@1.json") as { $defs: Record<string, unknown> };
+    const kernel = files.get("kernel@2.json") as { $defs: Record<string, unknown> };
     expect(Object.keys(kernel.$defs)).toEqual(
       expect.arrayContaining(["LocationRef", "Effect", "Provenance"]),
     );
@@ -36,7 +36,7 @@ describe("jsonSchemaArtifacts", () => {
     const text = JSON.stringify(incident);
     expect(text).toContain('"additionalProperties":false');
     expect(text).toContain('"enum":["accident","breakdown"]');
-    expect(text).toContain('"datex2"');
+    expect(text).toContain('"enum":["bulk","on_demand"]');
   });
 
   it("is deterministic", () => {
@@ -83,9 +83,7 @@ describe("CHECK constraint SQL", () => {
 describe("registryMarkdown", () => {
   it("lists vocabularies, kinds, properties and effects", () => {
     const md = registryMarkdown(registry);
-    expect(md).toContain(
-      "| `source_format` | yes | `crowd`, `derived`, `datex2`, `geojson`, `json`, `csv`, `overpass`, `ocpi` |",
-    );
+    expect(md).toContain("`datex_unknown_record` |");
     expect(md).toContain(
       "| `incident` | roads | 1.2 | `accident` (multi_vehicle, overturned); `breakdown` |",
     );

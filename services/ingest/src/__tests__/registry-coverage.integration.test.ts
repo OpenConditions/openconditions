@@ -1,5 +1,5 @@
 import { assertStoredCodesRegistered, storedRegistryCodes } from "@openconditions/core/server";
-import { PRIVACY_CLASSES, RegistryCoverageError } from "@openconditions/model";
+import { PRIVACY_CLASSES, type RegistryCoverageError } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import postgres from "postgres";
@@ -51,50 +51,24 @@ describe("kernel-closed CHECK constraints", () => {
 });
 
 describe("boot coverage check", () => {
-  it("passes when every loaded source's format is registered", async () => {
-    await insertSource("nl-ndw-events", "datex2");
-    await insertSource("be-miv-flow", "miv");
+  it("passes on an empty database", async () => {
     expect(await storedRegistryCodes(sql)).toEqual({
-      sourceFormats: ["datex2", "miv"],
       kinds: [],
       properties: [],
     });
     await expect(assertStoredCodesRegistered(sql, productionRegistry())).resolves.toBeUndefined();
   }, 30_000);
 
-  it("fails when the database holds a format the registry does not register", async () => {
+  it("asks nothing about the parsers behind a source, loaded, retired or a peer's", async () => {
     await insertSource("xx-old", "retired-format");
-    const error = await assertStoredCodesRegistered(sql, productionRegistry()).catch((e) => e);
-    expect(error).toBeInstanceOf(RegistryCoverageError);
-    expect((error as RegistryCoverageError).gaps).toEqual(['source_format "retired-format"']);
-  }, 30_000);
-
-  it("ignores the format of a source no longer loaded", async () => {
-    await insertSource("nl-ndw-events", "datex2");
-    await insertSource("xx-retired", "retired-format");
-    await sql`UPDATE conditions.source SET active = false WHERE id = 'xx-retired'`;
-    expect((await storedRegistryCodes(sql)).sourceFormats).toEqual(["datex2"]);
     await expect(assertStoredCodesRegistered(sql, productionRegistry())).resolves.toBeUndefined();
   }, 30_000);
 
-  it("lets a service that reads no feed boot before ingest has synced a retired format", async () => {
-    await insertSource("xx-old", "retired-format");
-    await expect(
-      assertStoredCodesRegistered(sql, productionRegistry(), { sourceFormats: false }),
-    ).resolves.toBeUndefined();
-    await insertRecord("situation", "oc:situation:nl-ndw-events:s3", "volcano");
-    const error = await assertStoredCodesRegistered(sql, productionRegistry(), {
-      sourceFormats: false,
-    }).catch((e) => e);
-    expect((error as RegistryCoverageError).gaps).toEqual(['situation kind "volcano"']);
-  }, 30_000);
-
-  it("reads the kinds of the class tables and the formats of the loaded sources", async () => {
+  it("reads the kinds of the class tables", async () => {
     await insertRecord("situation", "oc:situation:nl-ndw-events:s1", "incident");
     await insertRecord("feature", "oc:feature:nl-ndw-flow:f1", "measurement_site");
     await insertSource("nl-ndw-events", "datex2");
     expect(await storedRegistryCodes(sql)).toEqual({
-      sourceFormats: ["datex2"],
       kinds: [
         { class: "feature", code: "measurement_site" },
         { class: "situation", code: "incident" },
@@ -122,7 +96,6 @@ describe("boot coverage check", () => {
 
   it("matches the ordered full scans while batching distinct codes and skipping duplicate runs", async () => {
     expect(await storedRegistryCodes(sql)).toEqual({
-      sourceFormats: [],
       kinds: [],
       properties: [],
     });
@@ -188,7 +161,6 @@ describe("boot coverage check", () => {
       statements = 0;
       resultRows = 0;
       expect(await storedRegistryCodes(connection)).toEqual({
-        sourceFormats: ["shared", unusual],
         kinds: [...kinds],
         properties: properties.map((row) => row.property),
       });

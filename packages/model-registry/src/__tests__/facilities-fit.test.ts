@@ -2,12 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chargingDomain } from "@openconditions/charging";
 import { type FuelFeed, fuelDomain } from "@openconditions/fuel";
-import {
-  buildRegistry,
-  extendVocabulary,
-  type RegistryModule,
-  sealRecord,
-} from "@openconditions/model";
+import { buildRegistry, sealRecord } from "@openconditions/model";
 import { type ParkingFeed, parkingDomain } from "@openconditions/parking";
 import { describe, expect, it } from "vitest";
 import { productionModules } from "../index.js";
@@ -32,24 +27,13 @@ import {
  * MINETUR (Spain, prices per grade), MIMIT (Italy, self and attended prices)
  * and E-Control (Austria, an on-demand source queried by radius).
  * The charge-point database, ParkAPI, NDW, MINETUR and E-Control run through
- * the charging, parking and fuel domains' own parsers, whose formats their
- * modules register; the formats
- * OpenConditions does not parse are registered by a test-only module.
+ * the charging, parking and fuel domains' own parsers.
  *
  * The Austrian records are kept without their contact block: that feed
  * publishes what look like the operators' private mail addresses, and a
  * business contact is the only contact the model carries.
  */
-const fitFormats: RegistryModule = {
-  name: "facilities-fit",
-  entries: [
-    extendVocabulary({
-      vocabulary: "source_format",
-      values: ["autobahn-parking", "mimit"],
-    }),
-  ],
-};
-const registry = buildRegistry([...productionModules, fitFormats]);
+const registry = buildRegistry(productionModules);
 const FETCHED = "2026-09-22T11:10:00Z";
 const sealAll = sealAllAt(registry, FETCHED);
 const observation = observationsAt(FETCHED);

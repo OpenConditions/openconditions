@@ -6,7 +6,6 @@ import {
   publicAttributionOf,
   UpstreamPublisher,
 } from "../kernel/provenance.js";
-import { anyVocab } from "../kernel/vocab.js";
 
 const captured = {
   publisher: "Actual historical author",
@@ -98,7 +97,7 @@ it("rejects root and nested source metadata whose extra licence URL would exceed
 });
 
 it("uses identical bounded source identities for root provenance and captured upstream sources", () => {
-  const schema = provenanceSchema(anyVocab, "draft");
+  const schema = provenanceSchema("draft");
   for (const [length, accepted] of [
     [1, true],
     [1000, true],

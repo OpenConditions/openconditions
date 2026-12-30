@@ -152,19 +152,6 @@ describe("parking crosswalk coverage", () => {
   });
 });
 
-describe("source formats", () => {
-  it("the kernel holds the shared source formats and parking adds its own", () => {
-    const formats = registry.vocabulary("source_format")?.values ?? [];
-    for (const id of ["datex2", "geojson", "json", "csv", "overpass", "parkapi-v3", "hdb"]) {
-      expect(formats).toContain(id);
-    }
-    const kernelOnly = buildRegistry([kernelModule]).vocabulary("source_format")?.values ?? [];
-    expect([...kernelOnly].sort()).toEqual(
-      ["crowd", "derived", "datex2", "geojson", "json", "csv", "overpass"].sort(),
-    );
-  });
-});
-
 describe("parking site linking", () => {
   const rules = registry.kind("feature", "parking_site")!.linking!;
   const site = (id: string, lon: number, id1: string, authority: string): LinkableFeature =>

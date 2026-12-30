@@ -91,7 +91,7 @@ async function boot() {
       coreLog.info("[contributions-api] waiting for the ingest service to seal the instance id"),
   });
   const registry = productionRegistry();
-  await assertStoredCodesRegistered(sql, registry, { sourceFormats: false });
+  await assertStoredCodesRegistered(sql, registry);
   const app = await build({ sql, registry });
 
   // Feed-arrives-later cross-match cron: re-runs the cross-validation over

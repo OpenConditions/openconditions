@@ -22,16 +22,6 @@ describe("production registry", () => {
     expect(registry.vocabulary("source_tier")).toBeDefined();
   });
 
-  it("holds the shared source formats in the kernel and the parking ones in parking", () => {
-    const formats = productionRegistry().vocabulary("source_format")!;
-    for (const id of ["datex2", "geojson", "json", "csv", "overpass"]) {
-      expect(formats.contributedBy[id], id).toBe("kernel");
-    }
-    for (const id of ["parkapi-v3", "hdb", "tfnsw"]) {
-      expect(formats.contributedBy[id], id).toBe("parking");
-    }
-  });
-
   it("registers every domain OpenConditions models", () => {
     const registry = productionRegistry();
     const domains = [
@@ -49,7 +39,8 @@ describe("production registry", () => {
     expect(productionModules.map((m) => m.name)).toEqual(["kernel", ...domains]);
     expect(registry.domains().map((d) => d.code)).toEqual(domains);
     expect(registry.kind("situation", "roadworks")?.domain).toBe("roads");
-    expect(registry.vocabulary("source_format")!.values).toContain("datex2");
+    // Which parsers an instance runs is no part of the model it advertises.
+    expect(registry.vocabulary("source_format")).toBeUndefined();
   });
 
   it("gives each infrastructure property the domain of what it measures", () => {

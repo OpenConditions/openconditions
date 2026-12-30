@@ -393,9 +393,8 @@ export function situationArbitraries(): SituationArbitraries {
   const extents = enumAt(locationEnums["extent"]).filter((e) => e !== "none");
   const origins = enumAt(locationEnums["geometryOrigin"]).filter((e) => e !== "none");
   const fuzziness = enumAt(locationEnums["fuzziness"]);
-  const sourceFormats = enumAt(
-    (defs["Provenance"]!["properties"] as Record<string, Schema>)["sourceFormat"],
-  );
+  // An open label no exporter reads: known ones, and one of a peer's own.
+  const sourceFormats = ["datex2", "wzdx", "cifs", "open511", "cap", "a-peers-own"];
 
   const location = (own: boolean): fc.Arbitrary<Rec> =>
     fc

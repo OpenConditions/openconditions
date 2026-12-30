@@ -8,7 +8,6 @@ import {
 import { expect, test } from "vitest";
 import { VEHICLES_PRODUCTS, vehiclesDomain } from "../domain.js";
 import { vehiclesFeedShape } from "../feed-schema.js";
-import { vehiclesRegistry } from "./helpers/seal.js";
 import { FEEDS_DIR, vehiclesCatalogue } from "./helpers/vehicles-feed.js";
 
 const NOW = new Date("2026-11-08T00:00:00Z");
@@ -28,11 +27,6 @@ test("vehiclesDomain registers the Digitraffic maintenance tracking, which may a
     restatesTransient: true,
     endpoints: { main: { required: true } },
   });
-});
-
-test("every format is a source format the model knows", () => {
-  const formats = vehiclesRegistry().vocabulary("source_format")?.values ?? [];
-  for (const id of Object.keys(vehiclesDomain.formats)) expect(formats).toContain(id);
 });
 
 test("the feed shape is the base shape alone, and strict", () => {

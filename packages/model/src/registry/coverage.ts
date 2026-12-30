@@ -1,9 +1,12 @@
 import type { Registry } from "./build.js";
 import type { KindClass } from "./define.js";
 
-/** Registry-governed codes a database holds, gathered at boot. */
+/**
+ * Registry-governed codes a database holds, gathered at boot. A record's
+ * source format is not one: which parsers this instance runs decides nothing
+ * about a retired source's or a peer's records.
+ */
 export interface HeldCodes {
-  sourceFormats?: readonly string[];
   kinds?: readonly { class: KindClass; code: string }[];
   properties?: readonly string[];
 }
@@ -24,9 +27,7 @@ export class RegistryCoverageError extends Error {
  * running registry agree.
  */
 export function uncoveredCodes(registry: Registry, held: HeldCodes): string[] {
-  const formats = new Set(registry.vocabulary("source_format")?.values ?? []);
   return [
-    ...(held.sourceFormats ?? []).filter((f) => !formats.has(f)).map((f) => `source_format "${f}"`),
     ...(held.kinds ?? [])
       .filter((k) => registry.kind(k.class, k.code) === undefined)
       .map((k) => `${k.class} kind "${k.code}"`),

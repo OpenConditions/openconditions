@@ -117,18 +117,6 @@ describe("charging crosswalk coverage", () => {
   });
 });
 
-describe("charging source formats", () => {
-  it("charging contributes its source formats once, beside the kernel's", () => {
-    const formats = registry.vocabulary("source_format")?.values ?? [];
-    for (const id of ["ocpi", "oicp", "bnetza", "ocm", "datex2", "overpass"]) {
-      expect(formats).toContain(id);
-    }
-    expect(new Set(formats).size).toBe(formats.length);
-    const kernelOnly = buildRegistry([kernelModule]).vocabulary("source_format")?.values ?? [];
-    expect(kernelOnly).not.toContain("ocpi");
-  });
-});
-
 describe("charging site linking", () => {
   const rules = registry.kind("feature", "charging_site")!.linking!;
   const site = (id: string, lon: number, id1: string, authority: string): LinkableFeature =>

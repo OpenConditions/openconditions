@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { type CamerasCatalogFeed, camerasDomain } from "@openconditions/cameras";
-import { buildRegistry, extendVocabulary, type RegistryModule } from "@openconditions/model";
+import { buildRegistry } from "@openconditions/model";
 import { type WeatherCatalogFeed, weatherDomain } from "@openconditions/weather";
 import { XMLParser } from "fast-xml-parser";
 import { describe, expect, it } from "vitest";
@@ -15,21 +15,10 @@ import { type Draft, observationsAt, point, provenance, sealAllAt } from "./fit-
  * variable signs, traffic measurement station as DATEX II 3.7), NDW (CC0:
  * route-information panels as DATEX II 3), WSDOT (WZDx 4.2 device feed),
  * Ontario 511 (cameras) and Iowa DOT (snowplow AVL). The weather camera and
- * the Ontario cameras run through the cameras domain's own parsers, whose
- * formats the roads module registers, and the road-weather station through
- * the weather domain's; only the formats OpenConditions does not parse yet
- * are registered here, by a test-only module.
+ * the Ontario cameras run through the cameras domain's own parsers, and the
+ * road-weather station through the weather domain's.
  */
-const fitFormats: RegistryModule = {
-  name: "infrastructure-fit",
-  entries: [
-    extendVocabulary({
-      vocabulary: "source_format",
-      values: ["digitraffic-variable-signs", "arcgis-avl"],
-    }),
-  ],
-};
-const registry = buildRegistry([...productionModules, fitFormats]);
+const registry = buildRegistry(productionModules);
 const FETCHED = "2026-09-19T16:05:00Z";
 const sealAll = sealAllAt(registry, FETCHED);
 const observation = observationsAt(FETCHED);

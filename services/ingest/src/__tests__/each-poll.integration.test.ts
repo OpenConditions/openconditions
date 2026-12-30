@@ -5,7 +5,7 @@ import {
   type FeedDefinition,
   type IngestDomain,
 } from "@openconditions/ingest-framework";
-import { buildRegistry, extendVocabulary, type Registry } from "@openconditions/model";
+import { buildRegistry, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import { ensureObservationPartitions, retentionClasses } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
@@ -51,13 +51,7 @@ vi.mock("../domains.js", async (importOriginal) => {
   return withFuelDomain(await importOriginal<typeof import("../domains.js")>(), () => testDomain);
 });
 
-const registry: Registry = buildRegistry([
-  ...productionModules,
-  {
-    name: "station-details",
-    entries: [extendVocabulary({ vocabulary: "source_format", values: [FORMAT] })],
-  },
-]);
+const registry: Registry = buildRegistry(productionModules);
 
 let db: TestDatabase;
 let sql: postgres.Sql;

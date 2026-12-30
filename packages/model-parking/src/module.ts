@@ -1,7 +1,6 @@
 import {
   buildCrosswalk,
   defineDomain,
-  extendVocabulary,
   type RegistryModule,
   vocabularyCrosswalk,
   withFeatureCrosswalks,
@@ -53,21 +52,6 @@ const parkingProperties = withPropertyCrosswalks(
   [{ target: "datex2_v3", table: DATEX2_PARKING_MEASURES_OUT }],
 );
 
-/** The publisher formats the parking parsers read; the shared standards and layouts are the kernel's. */
-export const PARKING_SOURCE_FORMATS = [
-  "parkapi-v3",
-  "datex2-light",
-  "db-bahnpark",
-  "rdw",
-  "sbb",
-  "opendatahub",
-  "hdb",
-  "taipei",
-  "utmc",
-  "tfnsw",
-  "vegvesen-parkreg",
-] as const;
-
 /**
  * The parking registry module: the `parking` domain, parking sites with
  * their areas and spaces, the occupancy properties, the parking-rate offer
@@ -84,7 +68,6 @@ export const parkingModule: RegistryModule = {
       code: "parking",
       description: "Where vehicles can be parked, and how full it is.",
     }),
-    extendVocabulary({ vocabulary: "source_format", values: PARKING_SOURCE_FORMATS }),
     parkingStatusVocabulary,
     parkingSecurityVocabulary,
     ...parkingKinds,

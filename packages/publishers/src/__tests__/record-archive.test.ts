@@ -243,7 +243,6 @@ it.each([false, true])(
   "archive output hashes its final PUN projection (extras shared: %s)",
   (share) => {
     const original = record({ extras: { pun: { status: "AVAILABLE" } } });
-    original.provenance.sourceFormat = "pun";
     original.contentHash = contentHash(original);
     const [shown] = publishedRecords("situation", [original], NOW, { federateExtras: () => share });
     expect(shown).toBeDefined();

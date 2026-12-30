@@ -5,7 +5,6 @@ import {
   defineDomain,
   defineKind,
   defineProperty,
-  extendVocabulary,
   type RegistryModule,
 } from "../registry/define.js";
 
@@ -15,7 +14,6 @@ export const crowdTestModule: RegistryModule = {
   entries: [
     defineDomain({ code: "roads", description: "test roads" }),
     defineDomain({ code: "charging", description: "test charging" }),
-    extendVocabulary({ vocabulary: "source_format", values: ["ocpi"] }),
     defineKind({
       class: "situation",
       code: "incident",

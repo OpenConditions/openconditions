@@ -146,7 +146,7 @@ async function boot() {
     onWait: () =>
       coreLog.info("[federation-api] waiting for the ingest service to seal the instance id"),
   });
-  await assertStoredCodesRegistered(sql, productionRegistry(), { sourceFormats: false });
+  await assertStoredCodesRegistered(sql, productionRegistry());
 
   // The journal must belong to the database's current history before anything
   // reads or seeds it: after a restore, a timeline change or the operator's

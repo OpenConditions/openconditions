@@ -597,7 +597,7 @@ export function buildRegistry(modules: readonly RegistryModule[]): Registry {
   // they pass through as given, already in the form their own schemas give.
   const validatedParts = {
     location: z.any(),
-    provenance: provenanceSchema(kernel.vocab, "draft", z.any()),
+    provenance: provenanceSchema("draft", z.any()),
   };
   const observationReadings = new Map(
     [...properties.values()].map((p) => {

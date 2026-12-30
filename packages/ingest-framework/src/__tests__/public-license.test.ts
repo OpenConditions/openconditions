@@ -128,7 +128,8 @@ test("nested captured upstream source permissions cannot be hidden by a public f
 });
 test("PUN public inventory excludes raw status diagnostics while operator records retain them", () => {
   const record = {
-    provenance: { attribution: { license: "CC-BY-4.0" }, sourceFormat: "pun" },
+    // Whatever the instance that read them calls the format.
+    provenance: { attribution: { license: "CC-BY-4.0" }, sourceFormat: "relayed" },
     extras: {
       pun: { status: "AVAILABLE", publicationStatus: "WAITING_VALIDATION_DATA" },
       other: "kept",

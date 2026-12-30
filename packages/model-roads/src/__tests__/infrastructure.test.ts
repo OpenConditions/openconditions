@@ -1,6 +1,5 @@
 import { type LinkableFeature, proposeLink } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
-import { CAMERA_SOURCE_FORMATS } from "../module.js";
 import { draftsFor, expectValid, registry } from "./network-drafts.js";
 
 const { feature, observation } = draftsFor({
@@ -90,30 +89,6 @@ describe("roads infrastructure", () => {
     for (const code of ["vms.display", "camera.image"]) {
       expect(registry.property(code)?.retention).toEqual({ changeOnly: true, latestOnly: true });
     }
-  });
-
-  it("roads contributes the camera formats once", () => {
-    const formats = registry.vocabulary("source_format")?.values ?? [];
-    for (const id of [
-      "windy",
-      "tfl",
-      "nps",
-      "tripcheck",
-      "digitraffic",
-      "ibi511",
-      "trafikverket",
-      "hk-td",
-    ]) {
-      expect(formats.filter((f) => f === id)).toHaveLength(1);
-    }
-    expect([...CAMERA_SOURCE_FORMATS]).toEqual([
-      "windy",
-      "tfl",
-      "nps",
-      "tripcheck",
-      "cars-cctv",
-      "quebec-cameras",
-    ]);
   });
 
   it("two cameras of one feed never link; an OSM webcam at the pole does", () => {

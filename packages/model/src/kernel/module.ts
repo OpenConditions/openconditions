@@ -52,7 +52,7 @@ import { ENDED_REASONS, VALIDITY_STATUSES } from "./validity.js";
 import { DIMENSIONS, VEHICLE_CLASSES, VEHICLE_FUELS, VEHICLE_USAGES } from "./vehicle.js";
 
 /** The kernel version, negotiated at federation like a kind: a major bump touches every class. */
-export const KERNEL_VERSION = "1.2" as const;
+export const KERNEL_VERSION = "2.0" as const;
 
 const closed = (code: string, values: readonly string[], description: string): VocabularyEntry =>
   defineVocabulary({ code, values, extensible: false, description });
@@ -186,11 +186,6 @@ export const kernelModule: RegistryModule = {
       "admin_geocode_scheme",
       ["iso3166-2", "nuts", "fips", "same", "ugc", "ars"],
       "Administrative area code schemes; the fuel domain adds padd.",
-    ),
-    open(
-      "source_format",
-      ["crowd", "derived", "datex2", "geojson", "json", "csv", "overpass"],
-      "Wire formats records are parsed from. The kernel holds the standards and layouts several domains read; domain packages add their publishers' own.",
     ),
     open(
       "amenity",

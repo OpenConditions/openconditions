@@ -4,8 +4,6 @@ import {
   regionFileJsonSchema,
   regionFileSchema,
 } from "@openconditions/ingest-framework";
-import { buildRegistry, kernelModule } from "@openconditions/model";
-import { HAZARDS_SOURCE_FORMATS, hazardsModule } from "@openconditions/model-hazards";
 import { expect, test } from "vitest";
 import { HAZARDS_PRODUCTS, hazardsDomain } from "../domain.js";
 import { hazardsFeedShape } from "../feed-schema.js";
@@ -25,15 +23,6 @@ test("hazardsDomain registers the cap format over its alerts, index and areas ro
     areas: { required: false },
   });
   for (const [code, format] of Object.entries(hazardsDomain.formats)) expect(format.id).toBe(code);
-});
-
-test("every format is a source format the hazards model contributes", () => {
-  const registry = buildRegistry([kernelModule, hazardsModule]);
-  const formats = registry.vocabulary("source_format")?.values ?? [];
-  for (const id of Object.keys(hazardsDomain.formats)) {
-    expect(formats).toContain(id);
-    expect(HAZARDS_SOURCE_FORMATS).toContain(id);
-  }
 });
 
 test("the feed shape adds the explicit RFS snapshot qualification control", () => {

@@ -206,8 +206,8 @@
   {
     "class": "kernel",
     "code": "kernel",
-    "version": "1.2",
-    "file": "kernel@1.json"
+    "version": "2.0",
+    "file": "kernel@2.json"
   },
   {
     "class": "observation",

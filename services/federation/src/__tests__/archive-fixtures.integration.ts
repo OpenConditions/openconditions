@@ -55,7 +55,7 @@ export type ArchiveFixture = Awaited<ReturnType<typeof createArchiveFixture>>;
 /** A publishes its archive and D pulls it. Each suite controls the records and the negotiation. */
 export async function createArchiveFixture(
   resources: AsyncDisposableStack,
-  suite: "archive" | "reconcile",
+  suite: "archive" | "reconcile" | "foreign-format",
   filter: RecordFilter,
   protocolVersion?: string,
 ) {

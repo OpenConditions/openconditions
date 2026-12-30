@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { type HazardsCatalogFeed, hazardsDomain } from "@openconditions/hazards";
-import { buildRegistry, extendVocabulary, type RegistryModule } from "@openconditions/model";
+import { buildRegistry } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { productionModules } from "../index.js";
 import { type Draft, sealAllAt } from "./fit-records.js";
@@ -22,14 +22,9 @@ import { type Draft, sealAllAt } from "./fit-records.js";
  * - USGS earthquakes of magnitude 4.5 and above of the past week (public
  *   domain).
  * Every source but the Environment Agency is read by the hazards domain's
- * own parser; the Environment Agency's format is registered by a test-only
- * module and mapped below.
+ * own parser; the Environment Agency's is mapped below.
  */
-const fitFormats: RegistryModule = {
-  name: "hazards-fit",
-  entries: [extendVocabulary({ vocabulary: "source_format", values: ["ea-flood-monitoring"] })],
-};
-const registry = buildRegistry([...productionModules, fitFormats]);
+const registry = buildRegistry(productionModules);
 const FETCHED = "2026-10-01T00:30:00Z";
 const sealAll = sealAllAt(registry, FETCHED);
 

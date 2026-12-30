@@ -18,14 +18,6 @@ import {
   fuelGradeVocabulary,
 } from "./kinds.js";
 
-/** The wire formats the fuel parsers read. */
-export const FUEL_SOURCE_FORMATS = [
-  "tankerkoenig",
-  "econtrol",
-  "prix-carburants",
-  "minetur",
-] as const;
-
 const fuelKinds = withFeatureCrosswalks(
   FUEL_KINDS,
   [{ target: "osm", table: { "amenity=fuel": "fuel_station" } }],
@@ -46,7 +38,6 @@ export const fuelModule: RegistryModule = {
     }),
     /** US regional averages are published per Petroleum Administration for Defense District. */
     extendVocabulary({ vocabulary: "admin_geocode_scheme", values: ["padd"] }),
-    extendVocabulary({ vocabulary: "source_format", values: FUEL_SOURCE_FORMATS }),
     extendVocabulary({ vocabulary: "amenity", values: FUEL_STATION_AMENITIES }),
     fuelGradeVocabulary,
     ...fuelKinds,

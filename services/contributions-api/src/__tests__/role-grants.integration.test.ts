@@ -174,7 +174,7 @@ beforeAll(async () => {
   // The service's boot, as main.ts runs it.
   contributions = postgres(contributionsRoleUrl(db), { max: 5, onnotice: () => {} });
   await waitForSchemaVersion(contributions, { timeoutMs: 5_000 });
-  await assertStoredCodesRegistered(contributions, registry, { sourceFormats: false });
+  await assertStoredCodesRegistered(contributions, registry);
   app = await build({
     sql: contributions,
     registry,
