@@ -357,7 +357,7 @@ export interface SituationHints {
   /** Who or what supplied the record's information to its publisher (DATEX `source`). */
   informationSource?: InformationSource;
   /** What a closure the record declares closes, when it is narrower than the road. */
-  closureScope?: "carriageway";
+  closureScope?: "carriageway" | "bridge" | "tunnel" | "rest_area" | "facility";
   /**
    * The end the source planned and the record has overrun (DATEX
    * `overrunning`): an estimate, no longer a bound.

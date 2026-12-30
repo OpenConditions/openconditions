@@ -4,6 +4,37 @@ const point = { type: "Point", coordinates: [8.68, 50.11] };
 
 /** Samples of the roads event formats and the sign format. */
 export const SAMPLES: SkipSamples = {
+  "roads/caltrans-lcs": {
+    feed: { caltransDistrict: 4 },
+    reason: "no_geometry",
+    payloads: {
+      main: JSON.stringify({
+        data: [
+          {
+            lcs: {
+              index: "missing",
+              recordTimestamp: { recordEpoch: "1785499200" },
+              location: { begin: { beginDistrict: "4" }, end: { endDistrict: "4" } },
+              closure: {
+                code1097: { isCode1097: "false" },
+                code1098: { isCode1098: "false" },
+                code1022: { isCode1022: "false" },
+                closureTimestamp: {
+                  closureStartEpoch: "1785499800",
+                  closureEndEpoch: "1785510000",
+                  isClosureEndIndefinite: "false",
+                },
+                facility: "Mainline",
+                durationOfClosure: "Standard",
+                typeOfClosure: "Full",
+                lanesClosed: "All",
+              },
+            },
+          },
+        ],
+      }),
+    },
+  },
   "roads/sevas": {
     reason: "no_geometry",
     payloads: {

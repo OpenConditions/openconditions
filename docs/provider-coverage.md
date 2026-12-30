@@ -49,6 +49,14 @@ The same files hold times calculated from induction loops and from number plates
 
 A poll downloads 2 MB and the hourly table 12 MB, which expands to 143 MB. Allow about 1.5 GB of heap while a poll is written. Ingest writes one large feed at a time, so this poll waits for others such as `nl-ndw-flow`, and they wait for it. If that delays them too much, [move it to a second process](ingest.md#a-second-ingest-process). Travel times have no effect on maps or routes unless you [opt in to routing on them](speed-coverage.md#try-travel-times-for-routing).
 
+## Caltrans lane closures
+
+Choose `us-ca-caltrans-d01-events` through `us-ca-caltrans-d12-events` for California's [Lane Closure System](https://cwwp2.dot.ca.gov/lane-closure.html). Each district publishes current work and approved closures for the next seven days. The feeds poll independently every five minutes. They need no key. Credit Caltrans and check the [Conditions of Use](https://dot.ca.gov/conditions-of-use) before adding any third-party material. The feeds use agency closure data and keep no raw files.
+
+Check `validity.status` in [the road events API](api.md#get-road-events). A scheduled start alone leaves a closure planned. Caltrans must report that work has begun before it can affect live routing. A cancellation, completion or expired window removes the closure. A newer district file can also withdraw a missing record. An empty file has no publication time, so it cannot withdraw or refresh earlier records. Even an indefinite closure expires 15 minutes after the last file timestamp that confirmed it.
+
+A pair of coordinates marks the endpoints. Coincident endpoints give one point. Check [the ramp binding](graph-binding.md#slip-roads) for an entry or exit. A connector stays off routes because the two route fields can name the same highway even when the connector leads to another one. A full closure of a rest area, HOV facility or nearby surface street does not close the through lanes. Intermittent work and lane descriptions that do not establish which traffic is affected remain visible without imposing a continuous closure.
+
 ## Caltrans message signs
 
 Use `us-ca-caltrans-d01-signs` through `us-ca-caltrans-d12-signs` for California's [changeable message signs](https://cwwp2.dot.ca.gov/changeable-message-signs.html). District 2 polls every five minutes, the others every minute. A failure in one district leaves the others running.

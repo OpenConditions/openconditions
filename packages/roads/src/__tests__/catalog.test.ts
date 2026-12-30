@@ -67,10 +67,10 @@ const AUTOBAHN_FLOW = [
 ];
 
 describe("the roads catalogue", () => {
-  test("the catalogue holds the 126 roads feeds under their new ids", () => {
+  test("the catalogue holds the 138 roads feeds under their new ids", () => {
     const { files, credentials } = repoCatalog();
     const ids = files.flatMap((f) => f.feeds.map((d) => deriveFeedId({ region: f.region, ...d })));
-    expect(ids).toHaveLength(126);
+    expect(ids).toHaveLength(138);
     expect(ids).toEqual(
       expect.arrayContaining([
         "nl-ndw-events",
@@ -203,6 +203,18 @@ describe("the roads catalogue", () => {
         "si-nap-events",
         "th-longdo-events",
         "us-wzdx-events",
+        "us-ca-caltrans-d01-events",
+        "us-ca-caltrans-d02-events",
+        "us-ca-caltrans-d03-events",
+        "us-ca-caltrans-d04-events",
+        "us-ca-caltrans-d05-events",
+        "us-ca-caltrans-d06-events",
+        "us-ca-caltrans-d07-events",
+        "us-ca-caltrans-d08-events",
+        "us-ca-caltrans-d09-events",
+        "us-ca-caltrans-d10-events",
+        "us-ca-caltrans-d11-events",
+        "us-ca-caltrans-d12-events",
         "us-ca-caltrans-d01-signs",
         "us-ca-caltrans-d02-signs",
         "us-ca-caltrans-d03-signs",
@@ -1114,12 +1126,36 @@ describe("source tiers", () => {
   });
 });
 
-test("all twelve Caltrans districts are enabled independent partial sources", () => {
+test("all twelve Caltrans sign districts are enabled independent partial sources", () => {
   for (let d = 1; d <= 12; d++) {
     const source = feed(`us-ca-caltrans-d${String(d).padStart(2, "0")}-signs`);
     expect(source.disabled).toBeUndefined();
     expect(source).not.toMatchObject({ caltransSnapshotQualified: true });
     expect(source.endpoints["main"]?.cadenceSec).toBe(d === 2 ? 300 : 60);
     expect(source.freshnessWindowSec).toBe(900);
+  }
+});
+
+test("every Caltrans LCS file is a separate public district feed", () => {
+  for (let d = 1; d <= 12; d++) {
+    const district = String(d).padStart(2, "0");
+    const source = feed(`us-ca-caltrans-d${district}-events`);
+    expect(source.disabled).toBeUndefined();
+    expect(source).toMatchObject({
+      format: "caltrans-lcs",
+      caltransDistrict: d,
+      attribution: "Caltrans",
+      license: "LicenseRef-Caltrans-Conditions-of-Use",
+      endpoints: {
+        main: {
+          url: `https://cwwp2.dot.ca.gov/data/d${d}/lcs/lcsStatusD${district}.json`,
+          cadenceSec: 300,
+        },
+      },
+      snapshot: { completeness: "complete", recordsPath: "data" },
+      freshnessWindowSec: 900,
+      rawRetention: "none",
+    });
+    expect(isPublicLicense(source.license)).toBe(true);
   }
 });

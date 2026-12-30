@@ -7,13 +7,14 @@ import { SITUATION_FORMAT_CODES, situationParserOf } from "../parse.js";
 
 describe("road source formats", () => {
   it("declares a format for every parser", () => {
-    // Signs, travel times and SEVAS each have dedicated parsers.
+    // Signs, lane closures, travel times and SEVAS each have dedicated parsers.
     expect(Object.keys(roadsDomain.formats).sort()).toEqual(
       [
         ...SITUATION_FORMAT_CODES,
         ...FLOW_FORMAT_CODES,
         "cars-signs",
         "caltrans-cms",
+        "caltrans-lcs",
         "datex2-travel-times",
         "sevas",
       ].sort(),
