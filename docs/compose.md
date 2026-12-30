@@ -5,7 +5,7 @@ description: Configure a standalone instance with bundled or external PostGIS, s
 
 # Deploy with Docker Compose
 
-**Check the ingest image before you start.** The 0.12.0 image lacks `dist/bootstrap.js` and `dist/feed-review.js`, which these files require. It also treats an empty feed list as every feed, so never start it with these files. If the [Compose files](https://github.com/OpenConditions/openconditions/tree/main/deploy/compose) still pin 0.12.0, [run one feed from source](getting-started.md). For Compose, use both files from a [release](https://github.com/OpenConditions/openconditions/releases) that includes the command and [check its images](#checking-the-deployment).
+**Check the ingest image before you start.** The 0.12.0 image lacks `dist/bootstrap.js` and `dist/feed-review.js`, which these files require. It treats an empty feed list as every feed. Both Compose ingest services refuse to start without the review command, even when you supply the database. If the [Compose files](https://github.com/OpenConditions/openconditions/tree/main/deploy/compose) still pin 0.12.0, [run one feed from source](getting-started.md). For Compose, use both files from a [release](https://github.com/OpenConditions/openconditions/releases) that includes the command and [check its images](#checking-the-deployment).
 
 Use Linux amd64 with Docker Compose 2.24 or later. A standalone instance needs ingest and PostgreSQL with PostGIS. The example runs both and sets an `8g` memory limit for ingest. Leave room for PostgreSQL and the host. For a database you already manage, follow [the external setup](#a-database-of-your-own). For a map, see [OpenMapX](openmapx.md).
 

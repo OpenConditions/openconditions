@@ -5,6 +5,15 @@ name: openconditions
 services:
   ingest:
     image: ghcr.io/openconditions/ingest:0.12.0@sha256:dd166ab30fd5871d65cd1c780a3d75173fd8b85398028d3af38e3954421e8f58
+    command:
+      - sh
+      - -ec
+      - |
+        if ! test -r dist/feed-review.js; then
+          echo 'This deployment requires an ingest image with feed approval' >&2
+          exit 1
+        fi
+        exec node dist/index.js
     restart: unless-stopped
     mem_limit: ${OPENCONDITIONS_INGEST_MEMORY:-8g}
     env_file:
@@ -40,6 +49,15 @@ services:
   ingest-heavy:
     image: ghcr.io/openconditions/ingest:0.12.0@sha256:dd166ab30fd5871d65cd1c780a3d75173fd8b85398028d3af38e3954421e8f58
     profiles: [heavy]
+    command:
+      - sh
+      - -ec
+      - |
+        if ! test -r dist/feed-review.js; then
+          echo 'This deployment requires an ingest image with feed approval' >&2
+          exit 1
+        fi
+        exec node dist/index.js
     restart: unless-stopped
     mem_limit: ${OPENCONDITIONS_INGEST_HEAVY_MEMORY:-6g}
     env_file:

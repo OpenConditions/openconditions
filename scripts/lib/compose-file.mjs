@@ -15,6 +15,19 @@ const SELECTION = {
   OPENCONDITIONS_INGEST_WORKER_FEEDS: "${OPENCONDITIONS_INGEST_WORKER_FEEDS:-}",
 };
 
+// An image without feed approval can interpret an empty list as permission
+// to poll every feed. Check both roles even with an external database, where
+// no bootstrap command runs. Keep tini's signal forwarding to Node.
+const INGEST_COMMAND = `    command:
+      - sh
+      - -ec
+      - |
+        if ! test -r dist/feed-review.js; then
+          echo 'This deployment requires an ingest image with feed approval' >&2
+          exit 1
+        fi
+        exec node dist/index.js`;
+
 /**
  * What the manifests do not say: how a standalone operator names each setting.
  * `environment` comes after the manifest's own; `secrets` maps the variable a
@@ -23,6 +36,7 @@ const SELECTION = {
 const STANDALONE = {
   ingest: {
     environment: SELECTION,
+    command: INGEST_COMMAND,
     secrets: {
       DATABASE_URL: "OPENCONDITIONS_INGEST_DATABASE_URL",
       OPENCONDITIONS_SECRETS_KEY: "OPENCONDITIONS_SECRETS_KEY",
@@ -32,6 +46,7 @@ const STANDALONE = {
   "ingest-heavy": {
     profile: "heavy",
     environment: SELECTION,
+    command: INGEST_COMMAND,
     secrets: {
       DATABASE_URL: "OPENCONDITIONS_INGEST_DATABASE_URL",
       OPENCONDITIONS_SECRETS_KEY: "OPENCONDITIONS_SECRETS_KEY",
@@ -74,7 +89,14 @@ const memoryVariable = (service) =>
 
 function renderService(service, manifest) {
   const { container, volumes = [] } = manifest;
-  const { profile, environment, secrets, publish, envFile = service } = STANDALONE[service];
+  const {
+    profile,
+    command,
+    environment,
+    secrets,
+    publish,
+    envFile = service,
+  } = STANDALONE[service];
   const { path, port, interval, timeout, retries, startPeriod } = container.healthcheck;
   if (
     !container.tag ||
@@ -136,6 +158,7 @@ function renderService(service, manifest) {
     `  ${service}:`,
     `    image: ${image(manifest)}`,
     ...(profile ? [`    profiles: [${profile}]`] : []),
+    ...(command ? [command] : []),
     `    restart: ${container.restart}`,
     `    mem_limit: \${${memoryVariable(service)}:-${container.memory}}`,
     "    env_file:",
