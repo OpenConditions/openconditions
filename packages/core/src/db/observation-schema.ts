@@ -63,6 +63,8 @@ export const observationLatest = conditionsSchema.table(
     effectiveFrom: tstz("effective_from").notNull(),
     sinceAt: tstz("since_at").notNull(),
     updatedAt: tstz("updated_at").notNull().defaultNow(),
+    /** First speed reading after the site moved. Earlier hours belong to the old road. */
+    locationChangedAt: tstz("location_changed_at"),
     effectiveUntil: tstz("effective_until"),
     losConfirmedAt: tstz("los_confirmed_at"),
     expiresAt: tstz("expires_at"),

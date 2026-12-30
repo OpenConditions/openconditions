@@ -142,6 +142,7 @@ const COLUMN_ORDER: Record<string, string[]> = {
     "effective_from",
     "since_at",
     "updated_at",
+    "location_changed_at",
     "effective_until",
     "expires_at",
     "value_num",

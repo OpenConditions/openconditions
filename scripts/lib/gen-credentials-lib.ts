@@ -393,7 +393,7 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
   SEGMENT_PROFILE_CRON: {
     title: "Segment profile schedule",
     description:
-      'Cron of the weekly segment speed-profile derivation (UTC); "off" disables it. Empty: 30 3 * * 1.',
+      'Leave empty to derive speed profiles after the scheduled road rebuild, or at 03:30 UTC on Monday if rebuilds are off. Set a separate UTC cron schedule or "off" to disable profiles.',
     default: "",
   },
   SEGMENT_REBUILD_CRON: {

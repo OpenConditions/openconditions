@@ -141,3 +141,66 @@ describe("segmentConditionsToJson", () => {
     ]);
   });
 });
+
+it("offers only announced future closures with current evidence to a planner", () => {
+  const validity = { status: "planned", start: "2026-09-06T12:00:00Z" } as const;
+  const effect = { ...closure, actionStatus: "approved" } as Effect;
+  const upcoming = row({ validity, effect });
+  const result = segmentConditionsToJson(
+    [
+      upcoming,
+      { ...upcoming, origin: "crowd", routing_eligible: false },
+      { ...upcoming, fresh_until: at.toISOString() },
+      { ...upcoming, binding_revision: 1 },
+      row({ validity: { ...validity, status: "suspended" } }),
+      row({ validity, effect: { ...closure, actionStatus: "requested" } as Effect }),
+      row({ validity: { ...validity, start: "2026-09-06T09:00:00Z" } }),
+    ],
+    at,
+    { resolverVersion: "2.0.0", scheduled: true },
+  );
+  expect(result.conditions).toEqual([]);
+  expect(result.scheduled_closures).toMatchObject([
+    { effect: { validity, actionStatus: "approved" }, routing_evidence: { reason_codes: [] } },
+  ]);
+});
+
+it("keeps an inherited schedule when a lane restriction closes every lane", () => {
+  const validity = {
+    status: "active" as const,
+    start: "2026-09-06T12:00:00Z",
+    periods: [
+      {
+        startTime: "14:00",
+        duration: "PT1H",
+        repeatFrequency: "P1D",
+        scheduleTimezone: "Europe/Paris",
+      },
+    ],
+  };
+  const effect = {
+    ...closure,
+    kind: "lane_restriction",
+    vehicleImpact: "all_lanes_closed",
+  } as Effect;
+  expect(
+    segmentConditionsToJson([row({ validity, effect })], at, {
+      resolverVersion: "2.0.0",
+      scheduled: true,
+    }).scheduled_closures,
+  ).toMatchObject([{ effect: { validity } }]);
+});
+
+it("keeps the active effect unchanged when the parent has no next transition", () => {
+  const validity = {
+    status: "active" as const,
+    periods: [
+      { startTime: "00:00", duration: "PT24H", repeatFrequency: "P1D", scheduleTimezone: "UTC" },
+    ],
+  };
+  const rows = [row({ validity })];
+  const both = segmentConditionsToJson(rows, at, { resolverVersion: "2.0.0", scheduled: true });
+  const plain = project(rows);
+  expect(plain.conditions).toHaveLength(1);
+  expect(both.conditions).toEqual([{ ...plain.conditions[0], planning_validity: validity }]);
+});

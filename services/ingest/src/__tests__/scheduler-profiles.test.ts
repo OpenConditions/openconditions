@@ -1,0 +1,54 @@
+import { SecretsKey } from "@openconditions/core/server";
+import { TEST_SECRETS_KEY } from "@openconditions/test-database";
+import { afterEach, expect, it, vi } from "vitest";
+import { FeedStatusStore } from "../feed-status.js";
+import { deriveSegmentProfiles } from "../pipeline/segment-profile.js";
+import { runSegmentRebuild } from "../pipeline/segment-rebuild.js";
+import { startScheduler } from "../scheduler.js";
+import { REPO_CATALOG } from "./helpers/catalog.js";
+
+vi.mock("../pipeline/rebind.js", () => ({ rebindOnBoot: async () => ({ rebound: 0 }) }));
+vi.mock("../pipeline/segment-rebuild.js", () => ({ runSegmentRebuild: vi.fn() }));
+vi.mock("../pipeline/segment-profile.js", () => ({ deriveSegmentProfiles: vi.fn() }));
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.resetAllMocks();
+});
+
+it.each([
+  { schedule: "", graphReady: true, profiles: 1 },
+  { schedule: "", graphReady: false, profiles: 0 },
+  { schedule: "off", graphReady: true, profiles: 0 },
+  { schedule: "12 2 * * *", graphReady: true, profiles: 0 },
+])(
+  "derives once after graph activation unless independently scheduled (%j)",
+  async ({ schedule, graphReady, profiles }) => {
+    vi.useFakeTimers({ now: new Date("2026-10-15T00:00:55Z") });
+    vi.stubEnv("SEGMENT_REBUILD_CRON", "* * * * *");
+    vi.stubEnv("SEGMENT_PROFILE_CRON", schedule);
+    vi.mocked(runSegmentRebuild).mockResolvedValue({
+      imported: 1,
+      built: 1,
+      encoded: 1,
+      matched: 0,
+      rebound: 0,
+      graphReady,
+    });
+    vi.mocked(deriveSegmentProfiles).mockResolvedValue({ upserted: 0 });
+    const stop = startScheduler({} as never, {} as never, new FeedStatusStore(), REPO_CATALOG, {
+      feeds: [],
+      primary: true,
+      secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(runSegmentRebuild).toHaveBeenCalledOnce();
+      expect(deriveSegmentProfiles).toHaveBeenCalledTimes(profiles);
+      if (profiles)
+        expect(runSegmentRebuild).toHaveBeenCalledBefore(vi.mocked(deriveSegmentProfiles));
+    } finally {
+      stop();
+    }
+  },
+);

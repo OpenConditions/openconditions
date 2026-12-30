@@ -164,7 +164,7 @@ const BASELINE_CRON = "0 3 * * *";
 const ARCHIVE_CRON = "30 3 * * *";
 /** When the weekly segment-spine rebuild (import->build->openlr->match) runs (UTC). */
 const SEGMENT_CRON = "0 4 * * 1";
-/** When the weekly segment speed-profile derivation runs (UTC) — after the nightly baseline, before the segment rebuild. */
+/** Independent weekly fallback when scheduled graph rebuilds are disabled. */
 const SEGMENT_PROFILE_CRON = "30 3 * * 1";
 
 /**
@@ -349,21 +349,24 @@ function pickCronExpression(env: NodeJS.ProcessEnv, key: string, fallback: strin
 }
 
 function primarySchedules() {
+  const segmentCron = pickCronExpression(process.env, "SEGMENT_REBUILD_CRON", SEGMENT_CRON);
+  // A fixed delay can race a slow road import. Follow the actual activation
+  // unless the operator chose a separate schedule or disabled either job.
+  const afterRebuild = Boolean(segmentCron && !process.env["SEGMENT_PROFILE_CRON"]);
   return {
+    segmentCron,
+    afterRebuild,
     archiveCron: pickCronExpression(process.env, "ARCHIVE_CRON", ARCHIVE_CRON),
-    segmentProfileCron: pickCronExpression(
-      process.env,
-      "SEGMENT_PROFILE_CRON",
-      SEGMENT_PROFILE_CRON,
-    ),
-    segmentCron: pickCronExpression(process.env, "SEGMENT_REBUILD_CRON", SEGMENT_CRON),
+    segmentProfileCron: afterRebuild
+      ? null
+      : pickCronExpression(process.env, "SEGMENT_PROFILE_CRON", SEGMENT_PROFILE_CRON),
   };
 }
 
 /** A standby must reject a bad schedule before the platform stops the primary. */
 export function validatePrimarySchedules(): void {
   for (const expression of Object.values(primarySchedules())) {
-    if (expression) new Cron(expression).stop();
+    if (typeof expression === "string") new Cron(expression).stop();
   }
 }
 
@@ -676,7 +679,7 @@ export function startScheduler(
   coreLog.info(`[scheduler] registered nightly baseline derivation (${BASELINE_CRON})`);
   jobs.push(baselineJob);
 
-  const { archiveCron, segmentProfileCron, segmentCron } = primarySchedules();
+  const { archiveCron, segmentProfileCron, segmentCron, afterRebuild } = primarySchedules();
   if (archiveCron) {
     const archiveJob = schedulerJob(archiveCron, "archive build", async () => {
       // buildDailyArchive is itself best-effort (swallows an unwritable dir);
@@ -689,21 +692,24 @@ export function startScheduler(
     coreLog.info("[scheduler] nightly static-archive build disabled (ARCHIVE_CRON=off)");
   }
 
+  const deriveProfiles = async () => {
+    const { upserted } = await deriveSegmentProfiles(maintenanceSql, () =>
+      new Date().toISOString(),
+    );
+    coreLog.info(`[scheduler] segment profiles: upserted ${upserted}`);
+  };
   if (segmentProfileCron) {
     const segmentProfileJob = schedulerJob(
       segmentProfileCron,
       "segment profile derivation",
-      async () => {
-        const { upserted } = await deriveSegmentProfiles(maintenanceSql, () =>
-          new Date().toISOString(),
-        );
-        coreLog.info(`[scheduler] segment profiles: upserted ${upserted}`);
-      },
+      deriveProfiles,
     );
     coreLog.info(
       `[scheduler] registered weekly segment profile derivation (${segmentProfileCron})`,
     );
     jobs.push(segmentProfileJob);
+  } else if (afterRebuild) {
+    coreLog.info("[scheduler] deriving segment profiles after graph activation");
   } else {
     coreLog.info(
       "[scheduler] weekly segment profile derivation disabled (SEGMENT_PROFILE_CRON=off)",
@@ -721,6 +727,7 @@ export function startScheduler(
         `[scheduler] segment rebuild: imported ${counts.imported}, built ${counts.built}, ` +
           `encoded ${counts.encoded}, matched ${counts.matched}, rebound ${counts.rebound}`,
       );
+      if (afterRebuild && counts.graphReady) await deriveProfiles();
     });
     coreLog.info(`[scheduler] registered weekly segment rebuild (${segmentCron})`);
     jobs.push(segmentJob);

@@ -338,7 +338,7 @@
       "SEGMENT_PROFILE_CRON": {
         "type": "string",
         "title": "Segment profile schedule",
-        "description": "Cron of the weekly segment speed-profile derivation (UTC); \"off\" disables it. Empty: 30 3 * * 1.",
+        "description": "Leave empty to derive speed profiles after the scheduled road rebuild, or at 03:30 UTC on Monday if rebuilds are off. Set a separate UTC cron schedule or \"off\" to disable profiles.",
         "default": "",
         "x-openmapx-secret": false
       },

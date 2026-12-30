@@ -347,7 +347,14 @@ export async function writeSeries(
       "observation_latest",
       SERIES_COLUMNS,
       rows,
-      upsertClause(SERIES_KEY, SERIES_COLUMNS),
+      // A moved speed site keeps its series ID and history. Fence the
+      // previous location out of new road profiles without deleting history.
+      // Reading-only updates never write the template or this boundary.
+      `${upsertClause(SERIES_KEY, SERIES_COLUMNS)},
+        location_changed_at = CASE WHEN excluded.property='traffic.speed'
+          AND (observation_latest.template->'location') IS DISTINCT FROM (excluded.template->'location')
+          THEN GREATEST(observation_latest.location_changed_at,excluded.effective_from)
+          ELSE observation_latest.location_changed_at END`,
       returning,
     );
   // A series whose template did not change: only its reading moves.

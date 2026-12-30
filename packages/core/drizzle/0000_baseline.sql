@@ -112,6 +112,7 @@ CREATE TABLE "conditions"."observation_latest" (
 	"effective_from" timestamp with time zone NOT NULL,
 	"since_at" timestamp with time zone NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"location_changed_at" timestamp with time zone,
 	"effective_until" timestamp with time zone,
 	"expires_at" timestamp with time zone,
 	"value_num" double precision,
@@ -756,6 +757,8 @@ CREATE TABLE "conditions"."segment_observation" (
 --> statement-breakpoint
 CREATE TABLE "conditions"."segment_profile" (
 	"segment_id" text NOT NULL,
+	"from_fraction" double precision NOT NULL,
+	"to_fraction" double precision NOT NULL,
 	"dow" smallint NOT NULL,
 	"tod_hour" smallint NOT NULL,
 	"speed_kph" double precision NOT NULL,
@@ -765,7 +768,8 @@ CREATE TABLE "conditions"."segment_profile" (
 	"permission_licenses" text[],
 	"contributing" text[] DEFAULT '{}'::text[] NOT NULL,
 	"computed_at" timestamp with time zone NOT NULL,
-	CONSTRAINT "segment_profile_pkey" PRIMARY KEY("segment_id","dow","tod_hour")
+	CONSTRAINT "segment_profile_pkey" PRIMARY KEY("segment_id","from_fraction","to_fraction","dow","tod_hour"),
+	CONSTRAINT "segment_profile_extent_check" CHECK (0 <= "conditions"."segment_profile"."from_fraction" AND "conditions"."segment_profile"."from_fraction" < "conditions"."segment_profile"."to_fraction" AND "conditions"."segment_profile"."to_fraction" <= 1)
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."segment_speed" (

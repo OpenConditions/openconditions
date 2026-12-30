@@ -170,36 +170,16 @@ async function storedRestrictedOf(
   return new Set(found.map((r) => r.id));
 }
 
-/**
- * The SQL condition, over `segment_profile` aliased `sp`, under which `scope`
- * may read a segment's weekly profile: the operator any, the public none with
- * a bucket that names a restricted source or no source at all (provenance
- * unknown, so withheld). One pass over the buckets, not one per row.
- */
-function profileScopeClause(scope: Scope): string {
-  if (scope === "operator") return "true";
-  return `sp.segment_id NOT IN (
-    SELECT withheld.segment_id FROM conditions.segment_profile withheld
-     WHERE cardinality(withheld.contributing) = 0
-        OR NOT withheld.lineage_complete
-        OR conditions.flow_receipt_permissions(withheld.contributor_receipt_ids,withheld.lineage_complete,${CONTRIBUTOR_RECEIPT_VERSION}) IS NULL
-        OR NOT conditions.flow_public_licenses(withheld.permission_licenses)
-        OR EXISTS (SELECT 1 FROM conditions.source scope_source
-          WHERE scope_source.id = ANY(withheld.contributing) AND scope_source.restricted))`;
-}
-
-/** One `road_segment JOIN segment_profile` row: a single weekly-profile bucket
- * for a directed segment, from the weekly-profile derive job. `wayId` is a
- * bigint column -- postgres-js returns it as a `string`, not a `number` (same
- * convention as `SegmentSpeedCsvRow.wayId`). */
-type SegmentProfileBucketRow = {
+/** Weekly buckets on the same stretch with identical rights and contributors. */
+type SegmentProfileGroup = {
+  fromFraction: number;
+  toFraction: number;
+  geometry: [number, number][] | null;
   segmentId: string;
   wayId: string | number;
   dir: string;
   freeFlowKph: number | null;
-  dow: number;
-  todHour: number;
-  speedKph: number;
+  hours: Record<string, number>;
   nativeSources: string[];
   contributors: Contributor[];
   lineageComplete: boolean;
@@ -632,7 +612,7 @@ export function registerPublishRoutes(
   // Weekly speed-profile export for the OpenMapX predicted-traffic baker,
   // which expands each segment into Valhalla's 2016 five-minute weekly buckets
   // and bakes them via `valhalla_add_predicted_traffic`. One entry per directed
-  // segment that has at least one `segment_profile` bucket.
+  // stretch that has at least one `segment_profile` bucket.
   //
   // `hourly[dow * 24 + tod_hour] = speed_kph` (null where no bucket exists)
   // is **Sunday-first (dow 0=Sun...6=Sat), in the segment's REGION-LOCAL
@@ -641,28 +621,61 @@ export function registerPublishRoutes(
   // re-deriving a different week start on that side would silently shift
   // every region's rush hour.
   //
-  // In the public scope a segment is omitted whole when any of its buckets was
+  // In the public scope a stretch is omitted whole when any of its buckets was
   // built from a restricted source, or from no recorded source: `constrained_kph`
   // blends the daytime buckets, so a partial profile would still carry that
   // source's history.
   app.get("/segments/profiles.json", async (req, reply) => {
-    const rows = await db.execute<SegmentProfileBucketRow[]>(
-      `SELECT rs.segment_id AS "segmentId", rs.way_id AS "wayId", rs.dir,
-              rs.free_flow_kph AS "freeFlowKph",
-              sp.dow, sp.tod_hour AS "todHour", sp.speed_kph AS "speedKph",
-              sp.contributing AS "nativeSources",sp.permission_licenses AS "permissionLicenses",
-              sp.lineage_complete AND conditions.flow_receipt_permissions(sp.contributor_receipt_ids,sp.lineage_complete,${CONTRIBUTOR_RECEIPT_VERSION}) IS NOT NULL AS "lineageComplete",
-              (SELECT conditions.flow_credit_union(jsonb_agg(r.contributors)) FROM unnest(sp.contributor_receipt_ids) ids
+    const { coverage } = req.query as { coverage?: string };
+    if (coverage !== undefined && coverage !== "1")
+      return reply.code(400).send({ error: "coverage must be 1" });
+    // The same acquisition often supplies an entire week. Group identical
+    // evidence first so each receipt set is checked once per stretch, while a
+    // single withheld bucket still disqualifies the whole public profile.
+    const rows = await db.execute<SegmentProfileGroup[]>(
+      `WITH buckets AS (
+         SELECT segment_id, from_fraction, to_fraction, contributing, permission_licenses,
+                contributor_receipt_ids, lineage_complete,
+                jsonb_object_agg(dow * 24 + tod_hour, speed_kph) AS hours
+         FROM conditions.segment_profile
+         ${coverage === "1" ? "" : "WHERE from_fraction=0 AND to_fraction=1"}
+         GROUP BY segment_id, from_fraction, to_fraction, contributing, permission_licenses,
+                  contributor_receipt_ids, lineage_complete
+       ), checked AS MATERIALIZED (
+         SELECT b.*, conditions.flow_receipt_permissions(contributor_receipt_ids,
+            lineage_complete,${CONTRIBUTOR_RECEIPT_VERSION}) IS NOT NULL AS verified
+         FROM buckets b
+       ), profiles AS (
+         SELECT c.*, row_number() OVER stretch AS part,
+                ${
+                  scopeOf(req) === "operator"
+                    ? "true"
+                    : `bool_and(verified AND cardinality(contributing)>0
+                  AND conditions.flow_public_licenses(permission_licenses)
+                  AND NOT EXISTS (SELECT FROM conditions.source s
+                    WHERE s.restricted AND s.id=ANY(c.contributing))) OVER stretch`
+                } AS allowed
+         FROM checked c
+         WINDOW stretch AS (PARTITION BY segment_id, from_fraction, to_fraction)
+       )
+       SELECT rs.segment_id AS "segmentId", rs.way_id AS "wayId", rs.dir, rs.free_flow_kph AS "freeFlowKph",
+              p.from_fraction AS "fromFraction", p.to_fraction AS "toFraction",
+              CASE WHEN (p.from_fraction>0 OR p.to_fraction<1) AND p.part=1
+                THEN ST_AsGeoJSON(ST_LineSubstring(rs.geom,p.from_fraction,p.to_fraction), 12)::jsonb->'coordinates'
+              END AS geometry,
+              p.hours, p.contributing AS "nativeSources", p.permission_licenses AS "permissionLicenses",
+              p.verified AS "lineageComplete",
+              (SELECT conditions.flow_credit_union(jsonb_agg(r.contributors)) FROM unnest(p.contributor_receipt_ids) ids
                 JOIN conditions.contributor_receipt r ON r.id=ids AND r.version=${CONTRIBUTOR_RECEIPT_VERSION}) AS contributors
-       FROM conditions.segment_profile sp
-       JOIN conditions.road_segment rs USING (segment_id)
-       WHERE ${profileScopeClause(scopeOf(req))}
-       ORDER BY rs.segment_id`,
+       FROM profiles p JOIN conditions.road_segment rs USING (segment_id)
+       WHERE p.allowed ${coverage === "1" ? "AND rs.free_flow_kph > 0 AND rs.free_flow_kph < 'Infinity'::float8" : ""}
+       ORDER BY p.segment_id, p.from_fraction, p.to_fraction, p.part`,
     );
 
-    const bySegment = new Map<
+    const byStretch = new Map<
       string,
       {
+        extent?: { from_fraction: number; to_fraction: number; geometry: [number, number][] };
         wayId: string | number;
         dir: string;
         freeFlowKph: number | null;
@@ -673,9 +686,21 @@ export function registerPublishRoutes(
       }
     >();
     for (const row of rows) {
-      let entry = bySegment.get(row.segmentId);
+      const key = `${row.segmentId}:${row.fromFraction}:${row.toFraction}`;
+      let entry = byStretch.get(key);
       if (!entry) {
+        const partial = row.fromFraction !== 0 || row.toFraction !== 1;
+        if (partial && !row.geometry) continue;
         entry = {
+          ...(row.geometry
+            ? {
+                extent: {
+                  from_fraction: row.fromFraction,
+                  to_fraction: row.toFraction,
+                  geometry: row.geometry,
+                },
+              }
+            : {}),
           wayId: row.wayId,
           dir: row.dir,
           freeFlowKph: row.freeFlowKph,
@@ -684,17 +709,26 @@ export function registerPublishRoutes(
           contributors: new Map(),
           lineageComplete: true,
         };
-        bySegment.set(row.segmentId, entry);
+        byStretch.set(key, entry);
       }
-      entry.hourly[row.dow * 24 + row.todHour] = row.speedKph;
+      for (const [hour, speed] of Object.entries(row.hours)) entry.hourly[Number(hour)] = speed;
       for (const source of row.nativeSources) entry.nativeSources.add(source);
       for (const credit of row.contributors) entry.contributors.set(JSON.stringify(credit), credit);
       entry.lineageComplete &&= row.lineageComplete;
     }
 
     const [osm] = await sql`SELECT conditions.flow_osm_credit() AS credits`;
-    const segments = [...bySegment.values()].map(
-      ({ wayId, dir, freeFlowKph, hourly, nativeSources, contributors, lineageComplete }) => {
+    const segments = [...byStretch.values()].map(
+      ({
+        wayId,
+        dir,
+        extent,
+        freeFlowKph,
+        hourly,
+        nativeSources,
+        contributors,
+        lineageComplete,
+      }) => {
         // Median of the daytime (07:00-19:00 local, inclusive) buckets only;
         // Valhalla treats an absent/0 constrained speed as "don't set" and
         // warns on predicted-without-freeflow/constrained, so this always
@@ -706,8 +740,9 @@ export function registerPublishRoutes(
         const constrainedKph = daytime.length > 0 ? median(daytime) : freeFlowKph;
         for (const credit of osm?.credits ?? []) contributors.set(JSON.stringify(credit), credit);
         return {
-          way_id: wayId,
+          way_id: String(wayId),
           dir,
+          ...extent,
           free_flow_kph: freeFlowKph,
           constrained_kph: constrainedKph,
           hourly,
@@ -746,6 +781,8 @@ export function registerPublishRoutes(
     if (Number.isNaN(at.getTime())) {
       return reply.status(400).send({ error: "at must be an ISO 8601 timestamp" });
     }
+    if (q.scheduled !== undefined && q.scheduled !== "1")
+      return reply.code(400).send({ error: "scheduled must be 1" });
     const rows = await readSegmentConditionRows(db, {
       at,
       ...(bbox ? { bbox } : {}),
@@ -759,12 +796,17 @@ export function registerPublishRoutes(
       await storedRestrictedOf(sql, rows, scope),
     );
     const projected = segmentConditionsToJson(served, at, {
+      scheduled: q.scheduled === "1",
       resolverVersion: RESOLVER_VERSION,
       evaluatedAt: new Date(),
     });
     reply.header("Content-Type", "application/json");
     reply.header("Cache-Control", "public, max-age=60");
-    const licenses = new Set(projected.conditions.map((c) => c.routing_evidence.source_license));
+    const licenses = new Set(
+      [...projected.conditions, ...(projected.scheduled_closures ?? [])].map(
+        (c) => c.routing_evidence.source_license,
+      ),
+    );
     reply.header("X-Data-License", licenses.size > 0 ? [...licenses].sort().join(", ") : "unknown");
     return reply.send(projected);
   });
