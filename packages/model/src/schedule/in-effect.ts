@@ -101,6 +101,7 @@ interface Recurrence {
   tz: string;
   startTime: string;
   duration: number;
+  singleDay?: string;
   startsOn: (day: string) => boolean;
 }
 
@@ -118,6 +119,17 @@ function recurrence(s: Schedule): Recurrence | undefined {
   const frequency = s.repeatFrequency ?? "P1D";
   const interval = frequency === "P1D" ? DAY_MS : isoDurationToMs(frequency);
   if (interval === null || interval === 0 || interval % DAY_MS !== 0) return undefined;
+  // DATEX encodes a one-off period with equal first and last start
+  // dates. Its duration can be much longer than a recurrence scan.
+  if (s.startDate && s.startDate === s.endDate) {
+    return {
+      tz,
+      startTime,
+      duration,
+      singleDay: s.startDate,
+      startsOn: (day) => calendarMatches(s, day),
+    };
+  }
   const weekly = /^P\d+W$/.test(frequency) && !!s.byDay?.length;
   const period = weekly && interval === 7 * DAY_MS ? DAY_MS : interval;
   const count = s.repeatCount;
@@ -173,8 +185,9 @@ function stateAt(rule: Recurrence, at: Date): "in" | "out" | "unevaluable" {
     return "unevaluable";
   }
   let unevaluable = false;
-  for (let delta = 0; delta >= -lookbackDays(duration); delta--) {
-    const day = addDaysLocal(today, delta);
+  const lookback = rule.singleDay ? 0 : lookbackDays(duration);
+  for (let delta = 0; delta >= -lookback; delta--) {
+    const day = rule.singleDay ?? addDaysLocal(today, delta);
     if (!startsOn(day)) continue;
     const start = zonedWallClockToInstant(tz, `${day}T${startTime}`);
     if (!start) {
@@ -266,14 +279,19 @@ export function nextScheduleTransition(
     } catch {
       return null;
     }
-    scans.push({ ...rule, localDate, nextDay: -lookbackDays(rule.duration) });
+    const nextDay = rule.singleDay
+      ? (Date.parse(rule.singleDay) - Date.parse(localDate)) / DAY_MS
+      : -lookbackDays(rule.duration);
+    scans.push({ ...rule, localDate, nextDay });
   }
 
   const candidates = new Set<number>();
   function collectThrough(lastDay: number) {
     for (const scan of scans) {
       const { tz, localDate, startTime, duration, startsOn } = scan;
-      for (let delta = scan.nextDay; delta <= lastDay; delta++) {
+      if (scan.nextDay > lastDay) continue;
+      const through = scan.singleDay ? scan.nextDay : lastDay;
+      for (let delta = scan.nextDay; delta <= through; delta++) {
         const day = addDaysLocal(localDate, delta);
         if (!startsOn(day)) continue;
         const start = zonedWallClockToInstant(tz, `${day}T${startTime}`);
@@ -281,7 +299,7 @@ export function nextScheduleTransition(
         candidates.add(start.getTime());
         candidates.add(start.getTime() + duration);
       }
-      scan.nextDay = lastDay + 1;
+      scan.nextDay = scan.singleDay ? Infinity : lastDay + 1;
     }
   }
 

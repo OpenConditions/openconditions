@@ -42,6 +42,19 @@ describe("a one-off window longer than a day", () => {
     expect(isInEffectAt(ev, new Date("2026-10-08T03:00:00Z"))).toBe(false);
   });
 
+  it("keeps a single start beyond the recurring lookback and finds its exact end", () => {
+    const works = { ...ONE_OFF, duration: "P900D" };
+    const at = new Date("2028-05-10T12:00Z");
+    const end = Date.parse("2026-10-05T18:00Z") + 900 * 86_400_000;
+    expect(scheduleStateAt(works, at)).toBe("in");
+    expect(scheduleStateAt(works, new Date(end - 1))).toBe("in");
+    expect(scheduleStateAt(works, new Date(end))).toBe("out");
+    expect(nextScheduleTransition([works], at, end - 1)).toBeNull();
+    expect(nextScheduleTransition([works], at)).toBe(new Date(end).toISOString());
+    expect(scheduleStateAt({ ...works, exceptDate: [works.startDate] }, at)).toBe("out");
+    expect(nextScheduleTransition([{ ...works, byDay: ["WE"] }], at)).toBeNull();
+  });
+
   it("ends at its exact end", () => {
     expect(nextScheduleTransition([ONE_OFF], new Date("2026-10-07T12:00:00Z"))).toBe(
       "2026-10-08T03:00:00.000Z",
