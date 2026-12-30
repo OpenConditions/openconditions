@@ -42,9 +42,14 @@ function rowsOf(bodies: readonly Buffer[] | undefined, malformed: () => void): R
 /** `NC-98800-2022-5-S-PC1`: the station's id, then the number of the charge point. */
 const POINT_ID = /^(.+-S)-PC\d+$/;
 
+/** Three phases of 63 A at 400 V, the most a Type 2 plug gives in AC. */
+const TYPE_2_AC_MAX_KW = 43.7;
+
 /**
  * The declared power is the charge point's. A domestic socket carries a
- * fraction of it at most, even where the form names no other plug.
+ * fraction of it at most, even where the form names no other plug. A Type 2
+ * plug above its limit has the power of its whole post (44 kW for 2 x 22 kW),
+ * which says nothing certain of the plug's own.
  */
 function connectorsOf(point: Raw, unread: () => void): ConnectorInput[] {
   const maxPowerKw = parsePowerKw(point["PUISSANCE_MAX_kW"]);
@@ -53,8 +58,40 @@ function connectorsOf(point: Raw, unread: () => void): ConnectorInput[] {
     return plug === undefined ? [] : [plug];
   });
   return (plugs.length === 0 ? [{ id: "1", standard: "UNKNOWN" }] : plugs).map((plug) =>
-    maxPowerKw === undefined || plug.standard === "DOMESTIC_E" ? plug : { ...plug, maxPowerKw },
+    maxPowerKw === undefined ||
+    plug.standard === "DOMESTIC_E" ||
+    (plug.standard === "IEC_62196_T2" && maxPowerKw > TYPE_2_AC_MAX_KW)
+      ? plug
+      : { ...plug, maxPowerKw },
   );
+}
+
+/** A station's id without its postal code, which the register corrects: `2025-46-S`. */
+const declarationOf = (stationId: string) => stationId.replace(/^NC-\d{5}-/, "");
+
+/**
+ * Gives a station without charge points those declared under its year and
+ * number with another postal code, where one station and one set match.
+ */
+function rejoin(points: Map<string, Map<string, Raw>>, stationIds: ReadonlySet<string>): void {
+  const byDeclaration = (ids: readonly string[]) => {
+    const groups = new Map<string, string[]>();
+    for (const id of ids) {
+      const key = declarationOf(id);
+      groups.set(key, [...(groups.get(key) ?? []), id]);
+    }
+    return groups;
+  };
+  const strays = byDeclaration([...points.keys()].filter((id) => !stationIds.has(id)));
+  const lacking = byDeclaration([...stationIds].filter((id) => !points.has(id)));
+  for (const [declaration, [stationId, ...others]] of lacking) {
+    const [stray, ...more] = strays.get(declaration) ?? [];
+    const held = stray === undefined ? undefined : points.get(stray);
+    if (stationId === undefined || stray === undefined || held === undefined) continue;
+    if (others.length > 0 || more.length > 0) continue;
+    points.set(stationId, held);
+    points.delete(stray);
+  }
 }
 
 /**
@@ -83,11 +120,13 @@ function openingOf(points: readonly Raw[]) {
 /**
  * New Caledonia's register of charging points open to the public, which their
  * operators declare to the DIMENC: a layer of stations, and a table of the
- * charge points, whose ids start with their station's. A station whose charge
- * points the table lacks keeps the number it declares; a charge point of no
- * station is malformed. An operator may declare a station before it opens and
+ * charge points, whose ids start with their station's, save for a postal code
+ * corrected on the station alone. A station whose charge points the table
+ * lacks keeps the number it declares; a charge point of no station is
+ * malformed. An operator may declare a station before it opens and
  * the register names no closure, so the lifecycle is unknown. The declared
- * prices are left unread: they are undated, and some are only intended.
+ * prices are left unread: they are undated, and some are only intended. So is
+ * the free or paid box, which some of those prices contradict.
  */
 export function parseDimenc(
   feed: ChargingCatalogFeed,
@@ -113,6 +152,9 @@ export function parseDimenc(
     }
     points.set(stationId, held.set(key, point));
   }
+
+  const stationIds = stations.flatMap((s) => text((s["properties"] as Raw)["ID_STATION"]) ?? []);
+  rejoin(points, new Set(stationIds));
 
   const seen = new Set<string>();
   for (const feature of stations) {

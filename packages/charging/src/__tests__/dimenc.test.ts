@@ -119,13 +119,53 @@ describe("New Caledonia's charging register", () => {
     expect(sorted(parse(all))).toEqual(sorted(parse()));
   });
 
-  test("a station whose charge points carry another id keeps the number it declares", () => {
+  test("a Type 2 plug does not take a power above what it can give", () => {
+    const power = (kw: number) => {
+      const all = register();
+      for (const { properties } of all.points.features) {
+        if (String(properties["ID_PC"]).startsWith("NC-98800-2022-5-S")) {
+          properties["PUISSANCE_MAX_kW"] = kw;
+        }
+      }
+      return connectorsOf(site(parse(all), "NC-98800-2022-5-S"), "NC-98800-2022-5-S-PC1").map(
+        (c) => (c.details as { maxPowerKw?: number }).maxPowerKw,
+      );
+    };
+    // Combo2, E, T2. Two 22 kW plugs of one post are declared as 44 kW each.
+    expect(power(44)).toEqual([44, undefined, undefined]);
+    expect(power(43)).toEqual([43, undefined, 43]);
+  });
+
+  /** The register with the charge points of Parking Cook / Ferry under another station id. */
+  const renumbered = (...stationIds: string[]) => {
     const all = register();
+    let n = 0;
     for (const { properties } of all.points.features) {
-      // As NC-98835-2025-46-S, whose charge point kept the former postal code.
       const id = String(properties["ID_PC"]);
-      properties["ID_PC"] = id.replace("NC-98800-2023-33-S", "NC-98835-2023-33-S");
+      if (!id.startsWith("NC-98800-2023-33-S")) continue;
+      const to = stationIds[n++ % stationIds.length] ?? "";
+      properties["ID_PC"] = id.replace("NC-98800-2023-33-S", to);
     }
+    return all;
+  };
+
+  test("charge points that kept a station's former postal code stay with it", () => {
+    // As NC-98835-2025-46-S, whose charge point is NC-98800-2025-46-S-PC1.
+    const ferry = site(parse(renumbered("NC-98835-2023-33-S")), "NC-98800-2023-33-S");
+    expect(keys(ferry)).toEqual([1, 2, 3, 4].map((n) => `NC-98835-2023-33-S-PC${n}`));
+    expect(drainSkipped(FEED)).toEqual({});
+  });
+
+  test("charge points two postal codes claim for one number stay unmatched", () => {
+    const all = renumbered("NC-98835-2023-33-S", "NC-98809-2023-33-S");
+    const [group, ...rest] = evsesOf(site(parse(all), "NC-98800-2023-33-S"));
+    expect(rest).toEqual([]);
+    expect(group?.details).toMatchObject({ quantity: 4 });
+    expect(drainSkipped(FEED)).toEqual({ malformed: 4 });
+  });
+
+  test("a station whose charge points carry another number keeps the count it declares", () => {
+    const all = renumbered("NC-98800-2023-99-S");
     const [group, ...rest] = evsesOf(site(parse(all), "NC-98800-2023-33-S"));
     expect(rest).toEqual([]);
     expect(group?.details).toMatchObject({ quantity: 4 });
