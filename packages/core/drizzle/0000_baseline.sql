@@ -114,6 +114,7 @@ CREATE TABLE "conditions"."observation_latest" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"location_changed_at" timestamp with time zone,
 	"effective_until" timestamp with time zone,
+	"los_confirmed_at" timestamp with time zone,
 	"expires_at" timestamp with time zone,
 	"value_num" double precision,
 	"confidence_score" double precision,
@@ -139,6 +140,7 @@ CREATE TABLE "conditions"."observation_latest" (
 	"currency" text,
 	"fused_from" text[],
 	"fused_sources" text[],
+	"fused_location_source" text,
 	"evidence_state" text,
 	"geom" geometry(Geometry, 4326),
 	"reading" jsonb NOT NULL,
@@ -510,7 +512,9 @@ CREATE TABLE "conditions"."federation_outbox" (
 	"txid" "xid8" DEFAULT pg_current_xact_id() NOT NULL,
 	CONSTRAINT "federation_outbox_operation_check" CHECK ("conditions"."federation_outbox"."operation" IN ('create','update','delete','liveness')),
 	CONSTRAINT "federation_outbox_record_class_check" CHECK ("record_class" IN ('feature', 'situation', 'observation', 'offer')),
-	CONSTRAINT "federation_outbox_delete_shape_check" CHECK (("conditions"."federation_outbox"."operation" = 'delete') = ("conditions"."federation_outbox"."snapshot" IS NULL AND "conditions"."federation_outbox"."tombstone_reason" IS NOT NULL))
+	CONSTRAINT "federation_outbox_delete_shape_check" CHECK (("conditions"."federation_outbox"."operation" = 'delete' AND "conditions"."federation_outbox"."snapshot" IS NULL AND "conditions"."federation_outbox"."tombstone_reason" IS NOT NULL)
+        OR ("conditions"."federation_outbox"."operation" <> 'delete' AND "conditions"."federation_outbox"."snapshot" IS NOT NULL
+            AND jsonb_typeof("conditions"."federation_outbox"."snapshot") = 'object' AND "conditions"."federation_outbox"."tombstone_reason" IS NULL))
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."federation_peer_capabilities" (
@@ -582,12 +586,12 @@ CREATE TABLE "conditions"."federation_subscription" (
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."federation_tombstone" (
-	"canonical_id" text NOT NULL,
+	"record_id_hash" text NOT NULL,
 	"peer_instance_id" text DEFAULT '' NOT NULL,
 	"reason" text NOT NULL,
 	"tombstoned_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"expires_at" timestamp with time zone NOT NULL,
-	CONSTRAINT "federation_tombstone_pkey" PRIMARY KEY("canonical_id","peer_instance_id"),
+	CONSTRAINT "federation_tombstone_pkey" PRIMARY KEY("record_id_hash","peer_instance_id"),
 	CONSTRAINT "federation_tombstone_reason_check" CHECK ("reason" IN ('expired', 'withdrawn', 'superseded', 'cancelled', 'rights_revoked', 'rejected'))
 );
 --> statement-breakpoint
@@ -820,12 +824,6 @@ CREATE TABLE "conditions"."sensor_match_failure" (
 	"reason" text NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "conditions"."speed_coverage" (
-	"source" text PRIMARY KEY NOT NULL,
-	"as_of" timestamp with time zone NOT NULL,
-	"counts" jsonb NOT NULL
-);
---> statement-breakpoint
 CREATE TABLE "conditions"."sensor_segment" (
 	"subject_key" text NOT NULL,
 	"segment_id" text NOT NULL,
@@ -904,12 +902,19 @@ CREATE TABLE "conditions"."source_status" (
 	"last_updated" integer,
 	"last_deleted" integer,
 	"last_rejected" integer,
+	"last_skipped" jsonb,
 	"last_duration_ms" integer,
 	"consecutive_failures" integer DEFAULT 0 NOT NULL,
 	"last_error" text,
 	"last_error_at" timestamp with time zone,
 	"raw_hot_evicted_at" timestamp with time zone,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."speed_coverage" (
+	"source" text PRIMARY KEY NOT NULL,
+	"as_of" timestamp with time zone NOT NULL,
+	"counts" jsonb NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."spent_token" (
@@ -924,6 +929,46 @@ CREATE TABLE "conditions"."token_quota" (
 	"epoch" text NOT NULL,
 	"issued" integer DEFAULT 0 NOT NULL,
 	CONSTRAINT "token_quota_pkey" PRIMARY KEY("key_id","epoch")
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."travel_time_binding" (
+	"feature_id" text PRIMARY KEY NOT NULL,
+	"definition_hash" text NOT NULL,
+	"graph_generation" text NOT NULL,
+	"rules_version" integer NOT NULL,
+	"route_version" text,
+	"length_m" double precision,
+	"location_hash" text NOT NULL,
+	"reason" text,
+	"spans" jsonb,
+	"bound_at" timestamp with time zone NOT NULL,
+	CONSTRAINT "travel_time_binding_result_check" CHECK (("conditions"."travel_time_binding"."reason" IS NULL) = ("conditions"."travel_time_binding"."spans" IS NOT NULL))
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."travel_time_coverage" (
+	"source" text PRIMARY KEY NOT NULL,
+	"as_of" timestamp with time zone NOT NULL,
+	"counts" jsonb NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."travel_time_speed" (
+	"segment_id" text NOT NULL,
+	"from_fraction" double precision NOT NULL,
+	"to_fraction" double precision NOT NULL,
+	"series_id" bigint NOT NULL,
+	"definition_hash" text NOT NULL,
+	"graph_generation" text NOT NULL,
+	"current_kph" double precision NOT NULL,
+	"free_flow_kph" double precision,
+	"los" text NOT NULL,
+	"contributing" text[] NOT NULL,
+	"permission_licenses" text[],
+	"observed_at" timestamp with time zone NOT NULL,
+	"expires_at" timestamp with time zone NOT NULL,
+	"updated_at" timestamp with time zone NOT NULL,
+	CONSTRAINT "travel_time_speed_pkey" PRIMARY KEY("segment_id","from_fraction","to_fraction"),
+	CONSTRAINT "travel_time_speed_extent_check" CHECK (0 <= "conditions"."travel_time_speed"."from_fraction" AND "conditions"."travel_time_speed"."from_fraction" < "conditions"."travel_time_speed"."to_fraction" AND "conditions"."travel_time_speed"."to_fraction" <= 1),
+	CONSTRAINT "travel_time_speed_los_check" CHECK ("los" IN ('free_flow', 'heavy', 'queuing', 'stationary', 'blocked', 'unknown'))
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."oauth_grant" (
@@ -994,47 +1039,6 @@ CREATE TABLE "conditions"."source_approval" (
 	CONSTRAINT "source_approval_delegated_check" CHECK (review IS NOT NULL OR NOT delegated)
 );
 --> statement-breakpoint
-CREATE TABLE "conditions"."travel_time_binding" (
-	"feature_id" text PRIMARY KEY NOT NULL,
-	"definition_hash" text NOT NULL,
-	"graph_generation" text NOT NULL,
-	"rules_version" integer NOT NULL,
-	"route_version" text,
-	"length_m" double precision,
-	"location_hash" text NOT NULL,
-	"reason" text,
-	"spans" jsonb,
-	"bound_at" timestamp with time zone NOT NULL,
-	CONSTRAINT "travel_time_binding_result_check" CHECK (("conditions"."travel_time_binding"."reason" IS NULL) = ("conditions"."travel_time_binding"."spans" IS NOT NULL))
-);
---> statement-breakpoint
-CREATE TABLE "conditions"."travel_time_coverage" (
-	"source" text PRIMARY KEY NOT NULL,
-	"as_of" timestamp with time zone NOT NULL,
-	"counts" jsonb NOT NULL
-);
---> statement-breakpoint
-CREATE TABLE "conditions"."travel_time_speed" (
-	"segment_id" text NOT NULL,
-	"from_fraction" double precision NOT NULL,
-	"to_fraction" double precision NOT NULL,
-	"series_id" bigint NOT NULL,
-	"definition_hash" text NOT NULL,
-	"graph_generation" text NOT NULL,
-	"current_kph" double precision NOT NULL,
-	"free_flow_kph" double precision,
-	"los" text NOT NULL,
-	"contributing" text[] NOT NULL,
-	"permission_licenses" text[],
-	"observed_at" timestamp with time zone NOT NULL,
-	"expires_at" timestamp with time zone NOT NULL,
-	"updated_at" timestamp with time zone NOT NULL,
-	CONSTRAINT "travel_time_speed_pkey" PRIMARY KEY("segment_id","from_fraction","to_fraction"),
-	CONSTRAINT "travel_time_speed_extent_check" CHECK (0 <= "conditions"."travel_time_speed"."from_fraction" AND "conditions"."travel_time_speed"."from_fraction" < "conditions"."travel_time_speed"."to_fraction" AND "conditions"."travel_time_speed"."to_fraction" <= 1),
-	CONSTRAINT "travel_time_speed_los_check" CHECK ("los" IN ('free_flow', 'heavy', 'queuing', 'stationary', 'blocked', 'unknown'))
-);
---> statement-breakpoint
-ALTER TABLE "conditions"."travel_time_binding" ADD CONSTRAINT "travel_time_binding_feature_id_fkey" FOREIGN KEY ("feature_id") REFERENCES "conditions"."feature"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."report_evidence" ADD CONSTRAINT "report_evidence_actor_key_id_fkey" FOREIGN KEY ("actor_key_id") REFERENCES "conditions"."reporter"("key_id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."report_refusal" ADD CONSTRAINT "report_refusal_actor_key_id_fkey" FOREIGN KEY ("actor_key_id") REFERENCES "conditions"."reporter"("key_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."sub_claim" ADD CONSTRAINT "sub_claim_key_id_fkey" FOREIGN KEY ("key_id") REFERENCES "conditions"."reporter"("key_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -1046,6 +1050,7 @@ ALTER TABLE "conditions"."offer_revision" ADD CONSTRAINT "offer_revision_offer_i
 ALTER TABLE "conditions"."situation_effect" ADD CONSTRAINT "situation_effect_situation_id_fkey" FOREIGN KEY ("situation_id") REFERENCES "conditions"."situation"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."situation_revision" ADD CONSTRAINT "situation_revision_situation_id_fkey" FOREIGN KEY ("situation_id") REFERENCES "conditions"."situation"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."token_quota" ADD CONSTRAINT "token_quota_key_id_fkey" FOREIGN KEY ("key_id") REFERENCES "conditions"."reporter"("key_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "conditions"."travel_time_binding" ADD CONSTRAINT "travel_time_binding_feature_id_fkey" FOREIGN KEY ("feature_id") REFERENCES "conditions"."feature"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "binding_queue_next_attempt_at_idx" ON "conditions"."binding_queue" USING btree ("next_attempt_at");--> statement-breakpoint
 CREATE INDEX "record_binding_status_idx" ON "conditions"."record_binding" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "record_segment_segment_id_idx" ON "conditions"."record_segment" USING btree ("segment_id");--> statement-breakpoint
@@ -1102,6 +1107,7 @@ CREATE INDEX "situation_valid_to_idx" ON "conditions"."situation" USING btree ("
 CREATE INDEX "situation_expires_at_idx" ON "conditions"."situation" USING btree ("expires_at");--> statement-breakpoint
 CREATE INDEX "situation_group_id_idx" ON "conditions"."situation" USING btree ("group_id");--> statement-breakpoint
 CREATE INDEX "situation_evidence_state_crowd_idx" ON "conditions"."situation" USING btree ("evidence_state") WHERE "conditions"."situation"."origin" = 'crowd';--> statement-breakpoint
+CREATE INDEX "situation_review_queue_idx" ON "conditions"."situation" USING btree ("flagged_at","id") WHERE "conditions"."situation"."flagged_at" IS NOT NULL AND "conditions"."situation"."tombstoned_at" IS NULL;--> statement-breakpoint
 CREATE INDEX "situation_tombstoned_at_idx" ON "conditions"."situation" USING btree ("tombstoned_at") WHERE "conditions"."situation"."tombstoned_at" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "situation_id_rights_revoked_idx" ON "conditions"."situation" USING btree ("id") WHERE "conditions"."situation"."tombstone_reason" = 'rights_revoked';--> statement-breakpoint
 CREATE INDEX "situation_id_bytes_idx" ON "conditions"."situation" USING btree ("id" COLLATE "C");--> statement-breakpoint

@@ -129,23 +129,12 @@ RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
          ELSE '{}'::jsonb END
 $$;
 --> statement-breakpoint
--- Journals this instance's own records into the federation outbox, in the
--- writing transaction. Only records a peer may hold are journalled: a record
--- that reached this instance from a peer carries an origin chain and is that
--- peer's to federate, an on-demand answer, a fused row or a crowd
--- observation never leaves the instance, and neither do a restricted
--- source's records. Journalling is gated on a subscription that wants the
--- class (no `classes` in its filter, or `classes` naming it); observations
--- only for a subscription naming the property, since flow series change by
--- the tens of thousands every minute. A tombstone journals a `delete` with
--- its reason and the revision the record ended at, also when no
--- subscription wants the class any more but the record has entries a peer
--- may have pulled; an erasure (`rights_revoked`) also removes the record's
--- earlier entries, so nothing of it can be served again.
+-- Ingest may keep running after the federation service stops pruning leases.
 CREATE FUNCTION "conditions".federation_wants(cls text) RETURNS boolean AS $$
   SELECT EXISTS (
     SELECT 1 FROM "conditions"."federation_subscription" s
-    WHERE NOT (s.filter ? 'classes') OR s.filter -> 'classes' ? cls)
+    WHERE s.expires_at > statement_timestamp()
+      AND (NOT (s.filter ? 'classes') OR s.filter -> 'classes' ? cls))
 $$ LANGUAGE sql STABLE;
 --> statement-breakpoint
 CREATE FUNCTION "conditions".federation_is_own(rec jsonb, access_mode text) RETURNS boolean AS $$
@@ -303,10 +292,6 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 --> statement-breakpoint
--- Fused rows, full and public, and crowd observations stay on the instance
--- that computed or landed them: a crowd observation's subject is this
--- instance's canonical feature, a cluster of the feature links no peer
--- holds, so the reading would name nothing there.
 CREATE FUNCTION "conditions".federation_observation_capture() RETURNS trigger AS $$
 DECLARE
   rec jsonb;
@@ -316,7 +301,8 @@ BEGIN
   IF NEW.source_id IN ('@fused', '@fused-public', 'crowd')
      OR NOT EXISTS (
        SELECT 1 FROM "conditions"."federation_subscription" s
-       WHERE s.filter -> 'properties' ? NEW.property
+       WHERE s.expires_at > statement_timestamp()
+         AND s.filter -> 'properties' ? NEW.property
          AND (NOT (s.filter ? 'classes') OR s.filter -> 'classes' ? 'observation')) THEN
     RETURN NULL;
   END IF;
@@ -566,7 +552,7 @@ CREATE TRIGGER reporter_strip_key BEFORE DELETE ON "conditions"."reporter"
 INSERT INTO "conditions"."federation_journal" (epoch, started_at, seen_xid, timeline_id)
 VALUES (gen_random_uuid(), now(), pg_snapshot_xmax(pg_current_snapshot()), NULL);
 --> statement-breakpoint
--- Grants the roles of OpenMapX's traffic tile and the contributions service
+-- Grants the roles of OpenMapX's traffic tile, contributions and federation
 -- exactly what they use, each only if it exists. The ingest service calls it
 -- after every migrate, so a role created later gets its grants at the next
 -- start. It runs with its caller's rights: only the owner of these objects
@@ -620,6 +606,40 @@ BEGIN
       "conditions"."situation", "conditions"."binding_queue" TO openconditions_contributions;
     GRANT SELECT, INSERT, UPDATE, DELETE ON "conditions"."block_list",
       "conditions"."observation_latest" TO openconditions_contributions;
+  END IF;
+  IF EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'openconditions_federation') THEN
+    GRANT USAGE ON SCHEMA conditions TO openconditions_federation;
+    -- The schema wait sees the version only once all these grants commit.
+    GRANT SELECT ON conditions.__drizzle_migrations, conditions.instance_identity,
+      conditions.secrets_key_check, conditions.archive_file, conditions.source,
+      conditions.source_status, conditions.source_poll_attempt, conditions.observation_rollup_progress
+      TO openconditions_federation;
+    -- Starting a new epoch carries pending deletions across an outbox truncate.
+    GRANT SELECT, INSERT, DELETE, TRUNCATE ON conditions.federation_outbox TO openconditions_federation;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON conditions.federation_journal,
+      conditions.federation_subscription, conditions.federation_blocklist TO openconditions_federation;
+    GRANT SELECT, INSERT, UPDATE ON conditions.federation_instance_key,
+      conditions.federation_peer_capabilities, conditions.federation_peer_cursor,
+      conditions.federation_peer_health, conditions.federation_source_receipt,
+      conditions.federation_tombstone TO openconditions_federation;
+    GRANT SELECT, INSERT, DELETE ON conditions.federation_peer_key TO openconditions_federation;
+    GRANT SELECT, DELETE ON conditions.federation_lapsed_copy TO openconditions_federation;
+    -- Admission and reconciliation write peer records, repair revision history
+    -- and refresh the canonical view, including re-keying crowd observations.
+    GRANT SELECT, INSERT, UPDATE ON conditions.situation, conditions.feature, conditions.offer,
+      conditions.binding_queue TO openconditions_federation;
+    GRANT SELECT, INSERT, DELETE ON conditions.situation_revision, conditions.feature_revision,
+      conditions.offer_revision, conditions.record_relation, conditions.situation_effect,
+      conditions.feature_canonical TO openconditions_federation;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON conditions.feature_component, conditions.feature_link,
+      conditions.observation, conditions.observation_latest TO openconditions_federation;
+    GRANT SELECT, INSERT ON conditions.contributor_receipt TO openconditions_federation;
+    GRANT SELECT, INSERT, UPDATE (record_id), DELETE ON conditions.report_evidence TO openconditions_federation;
+    GRANT SELECT (subject_id, subject_class), UPDATE (subject_id), DELETE ON conditions.sub_claim
+      TO openconditions_federation;
+    GRANT SELECT (key_id, reputation_alpha, reputation_beta, corroborated_count),
+      UPDATE (reputation_alpha, reputation_beta, corroborated_count) ON conditions.reporter
+      TO openconditions_federation;
   END IF;
 END;
 $$;

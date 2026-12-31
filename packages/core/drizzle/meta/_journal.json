@@ -5,71 +5,15 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1795534164874,
+      "when": 1798738764082,
       "tag": "0000_baseline",
       "breakpoints": true
     },
     {
       "idx": 1,
       "version": "7",
-      "when": 1795534168051,
+      "when": 1798738764554,
       "tag": "0001_database_objects",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1797045075642,
-      "tag": "0002_federation_grants",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1797066564793,
-      "tag": "0003_flow_confirmation",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1797799842452,
-      "tag": "0004_record_erasure",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "7",
-      "when": 1797800657378,
-      "tag": "0005_live_federation_leases",
-      "breakpoints": true
-    },
-    {
-      "idx": 6,
-      "version": "7",
-      "when": 1797802821102,
-      "tag": "0006_reporter_public_keys",
-      "breakpoints": true
-    },
-    {
-      "idx": 7,
-      "version": "7",
-      "when": 1797802837869,
-      "tag": "0007_situation_review_queue",
-      "breakpoints": true
-    },
-    {
-      "idx": 8,
-      "version": "7",
-      "when": 1798393348511,
-      "tag": "0008_outbox_and_poll_metadata",
-      "breakpoints": true
-    },
-    {
-      "idx": 9,
-      "version": "7",
-      "when": 1798393361117,
-      "tag": "0009_feature_keys_and_fusion_refresh",
       "breakpoints": true
     }
   ]

@@ -1,6 +1,4 @@
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { readMigrationFiles } from "drizzle-orm/migrator";
 import { describe, expect, it } from "vitest";
 
 const folder = new URL("../../drizzle/", import.meta.url);
@@ -194,45 +192,11 @@ describe("migration quote scanner", () => {
 });
 
 describe("migration files", () => {
-  const migrations = readMigrationFiles({ migrationsFolder: fileURLToPath(folder) });
-
-  it("lists the baseline and incremental migrations in order", () => {
+  it("starts from one generated baseline and its database objects", () => {
     const journal = JSON.parse(readFileSync(new URL("meta/_journal.json", folder), "utf8")) as {
       entries: { tag: string }[];
     };
-    expect(journal.entries.map((e) => e.tag)).toEqual([
-      "0000_baseline",
-      "0001_database_objects",
-      "0002_federation_grants",
-      "0003_flow_confirmation",
-      "0004_record_erasure",
-      "0005_live_federation_leases",
-      "0006_reporter_public_keys",
-      "0007_situation_review_queue",
-      "0008_outbox_and_poll_metadata",
-      "0009_feature_keys_and_fusion_refresh",
-    ]);
-  });
-
-  it("pins the initial schema and database objects", () => {
-    expect(migrations.slice(0, 2)).toMatchObject([
-      {
-        folderMillis: 1795534164874,
-        hash: "2816f56a763dcbefdf7eceb95bb232ab28055b0241a82735e0028322a39898b3",
-      },
-      {
-        folderMillis: 1795534168051,
-        hash: "e44ce87d0ed8bca58161ba25b697a48029bb5364e9732fc992ad3053ee7533ab",
-      },
-    ]);
-  });
-
-  it("replaces the grant function on upgrade from 0.9.0", () => {
-    const upgrade = migrations.filter((m) => m.folderMillis > 1795534168051);
-    const sql = upgrade[0]?.sql.join("--> statement-breakpoint") ?? "";
-    expect(sql).toContain('CREATE OR REPLACE FUNCTION "conditions".grant_consumer_roles()');
-    expect(sql).toContain("GRANT USAGE ON SCHEMA conditions TO openconditions_federation");
-    expect(refusals(sql)).toEqual([]);
+    expect(journal.entries.map((e) => e.tag)).toEqual(["0000_baseline", "0001_database_objects"]);
   });
 
   it("the baseline custom migration holds only allowed statement kinds", () => {

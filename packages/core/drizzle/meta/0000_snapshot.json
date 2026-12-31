@@ -1,5 +1,5 @@
 {
-  "id": "85c04e68-b70a-47cc-b014-5c7f9ae1e1af",
+  "id": "9b282bb0-50ae-404d-a2a1-0de510c9d83a",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -910,6 +910,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "los_confirmed_at": {
+          "name": "los_confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "expires_at": {
           "name": "expires_at",
           "type": "timestamp with time zone",
@@ -1059,6 +1065,12 @@
         "fused_sources": {
           "name": "fused_sources",
           "type": "text[]",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fused_location_source": {
+          "name": "fused_location_source",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -3376,6 +3388,28 @@
           "method": "btree",
           "with": {}
         },
+        "situation_review_queue_idx": {
+          "name": "situation_review_queue_idx",
+          "columns": [
+            {
+              "expression": "flagged_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"conditions\".\"situation\".\"flagged_at\" IS NOT NULL AND \"conditions\".\"situation\".\"tombstoned_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "situation_tombstoned_at_idx": {
           "name": "situation_tombstoned_at_idx",
           "columns": [
@@ -4278,7 +4312,7 @@
         },
         "federation_outbox_delete_shape_check": {
           "name": "federation_outbox_delete_shape_check",
-          "value": "(\"conditions\".\"federation_outbox\".\"operation\" = 'delete') = (\"conditions\".\"federation_outbox\".\"snapshot\" IS NULL AND \"conditions\".\"federation_outbox\".\"tombstone_reason\" IS NOT NULL)"
+          "value": "(\"conditions\".\"federation_outbox\".\"operation\" = 'delete' AND \"conditions\".\"federation_outbox\".\"snapshot\" IS NULL AND \"conditions\".\"federation_outbox\".\"tombstone_reason\" IS NOT NULL)\n        OR (\"conditions\".\"federation_outbox\".\"operation\" <> 'delete' AND \"conditions\".\"federation_outbox\".\"snapshot\" IS NOT NULL\n            AND jsonb_typeof(\"conditions\".\"federation_outbox\".\"snapshot\") = 'object' AND \"conditions\".\"federation_outbox\".\"tombstone_reason\" IS NULL)"
         }
       },
       "isRLSEnabled": false
@@ -4726,8 +4760,8 @@
       "name": "federation_tombstone",
       "schema": "conditions",
       "columns": {
-        "canonical_id": {
-          "name": "canonical_id",
+        "record_id_hash": {
+          "name": "record_id_hash",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -4781,7 +4815,7 @@
         "federation_tombstone_pkey": {
           "name": "federation_tombstone_pkey",
           "columns": [
-            "canonical_id",
+            "record_id_hash",
             "peer_instance_id"
           ]
         }
@@ -6199,6 +6233,37 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "conditions.sensor_match_failure": {
+      "name": "sensor_match_failure",
+      "schema": "conditions",
+      "columns": {
+        "subject_key": {
+          "name": "subject_key",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "location_hash": {
+          "name": "location_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "conditions.sensor_segment": {
       "name": "sensor_segment",
       "schema": "conditions",
@@ -6720,6 +6785,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "last_skipped": {
+          "name": "last_skipped",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "last_duration_ms": {
           "name": "last_duration_ms",
           "type": "integer",
@@ -6757,6 +6828,37 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "conditions.speed_coverage": {
+      "name": "speed_coverage",
+      "schema": "conditions",
+      "columns": {
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "as_of": {
+          "name": "as_of",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "counts": {
+          "name": "counts",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
         }
       },
       "indexes": {},
@@ -6873,6 +6975,245 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "conditions.travel_time_binding": {
+      "name": "travel_time_binding",
+      "schema": "conditions",
+      "columns": {
+        "feature_id": {
+          "name": "feature_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "definition_hash": {
+          "name": "definition_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "graph_generation": {
+          "name": "graph_generation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rules_version": {
+          "name": "rules_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "route_version": {
+          "name": "route_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "length_m": {
+          "name": "length_m",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "location_hash": {
+          "name": "location_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "spans": {
+          "name": "spans",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "bound_at": {
+          "name": "bound_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "travel_time_binding_feature_id_fkey": {
+          "name": "travel_time_binding_feature_id_fkey",
+          "tableFrom": "travel_time_binding",
+          "tableTo": "feature",
+          "schemaTo": "conditions",
+          "columnsFrom": [
+            "feature_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "travel_time_binding_result_check": {
+          "name": "travel_time_binding_result_check",
+          "value": "(\"conditions\".\"travel_time_binding\".\"reason\" IS NULL) = (\"conditions\".\"travel_time_binding\".\"spans\" IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.travel_time_coverage": {
+      "name": "travel_time_coverage",
+      "schema": "conditions",
+      "columns": {
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "as_of": {
+          "name": "as_of",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "counts": {
+          "name": "counts",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "conditions.travel_time_speed": {
+      "name": "travel_time_speed",
+      "schema": "conditions",
+      "columns": {
+        "segment_id": {
+          "name": "segment_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_fraction": {
+          "name": "from_fraction",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_fraction": {
+          "name": "to_fraction",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "series_id": {
+          "name": "series_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "definition_hash": {
+          "name": "definition_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "graph_generation": {
+          "name": "graph_generation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "current_kph": {
+          "name": "current_kph",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "free_flow_kph": {
+          "name": "free_flow_kph",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "los": {
+          "name": "los",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "contributing": {
+          "name": "contributing",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "permission_licenses": {
+          "name": "permission_licenses",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "observed_at": {
+          "name": "observed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "travel_time_speed_pkey": {
+          "name": "travel_time_speed_pkey",
+          "columns": [
+            "segment_id",
+            "from_fraction",
+            "to_fraction"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "travel_time_speed_extent_check": {
+          "name": "travel_time_speed_extent_check",
+          "value": "0 <= \"conditions\".\"travel_time_speed\".\"from_fraction\" AND \"conditions\".\"travel_time_speed\".\"from_fraction\" < \"conditions\".\"travel_time_speed\".\"to_fraction\" AND \"conditions\".\"travel_time_speed\".\"to_fraction\" <= 1"
+        },
+        "travel_time_speed_los_check": {
+          "name": "travel_time_speed_los_check",
+          "value": "\"los\" IN ('free_flow', 'heavy', 'queuing', 'stationary', 'blocked', 'unknown')"
+        }
+      },
       "isRLSEnabled": false
     },
     "conditions.oauth_grant": {
@@ -7204,307 +7545,6 @@
         "source_tier_check": {
           "name": "source_tier_check",
           "value": "\"tier\" IN ('authoritative', 'operator', 'aggregator', 'community')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "conditions.sensor_match_failure": {
-      "name": "sensor_match_failure",
-      "schema": "conditions",
-      "columns": {
-        "subject_key": {
-          "name": "subject_key",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "location_hash": {
-          "name": "location_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reason": {
-          "name": "reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "conditions.speed_coverage": {
-      "name": "speed_coverage",
-      "schema": "conditions",
-      "columns": {
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "as_of": {
-          "name": "as_of",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "counts": {
-          "name": "counts",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "conditions.travel_time_binding": {
-      "name": "travel_time_binding",
-      "schema": "conditions",
-      "columns": {
-        "feature_id": {
-          "name": "feature_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "definition_hash": {
-          "name": "definition_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "graph_generation": {
-          "name": "graph_generation",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "rules_version": {
-          "name": "rules_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "route_version": {
-          "name": "route_version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "length_m": {
-          "name": "length_m",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "location_hash": {
-          "name": "location_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reason": {
-          "name": "reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "spans": {
-          "name": "spans",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "bound_at": {
-          "name": "bound_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "travel_time_binding_feature_id_fkey": {
-          "name": "travel_time_binding_feature_id_fkey",
-          "tableFrom": "travel_time_binding",
-          "tableTo": "feature",
-          "schemaTo": "conditions",
-          "columnsFrom": [
-            "feature_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "travel_time_binding_result_check": {
-          "name": "travel_time_binding_result_check",
-          "value": "(\"conditions\".\"travel_time_binding\".\"reason\" IS NULL) = (\"conditions\".\"travel_time_binding\".\"spans\" IS NOT NULL)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "conditions.travel_time_coverage": {
-      "name": "travel_time_coverage",
-      "schema": "conditions",
-      "columns": {
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "as_of": {
-          "name": "as_of",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "counts": {
-          "name": "counts",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "conditions.travel_time_speed": {
-      "name": "travel_time_speed",
-      "schema": "conditions",
-      "columns": {
-        "segment_id": {
-          "name": "segment_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "from_fraction": {
-          "name": "from_fraction",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "to_fraction": {
-          "name": "to_fraction",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "series_id": {
-          "name": "series_id",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "definition_hash": {
-          "name": "definition_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "graph_generation": {
-          "name": "graph_generation",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "current_kph": {
-          "name": "current_kph",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "free_flow_kph": {
-          "name": "free_flow_kph",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "los": {
-          "name": "los",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "contributing": {
-          "name": "contributing",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "permission_licenses": {
-          "name": "permission_licenses",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "observed_at": {
-          "name": "observed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "travel_time_speed_pkey": {
-          "name": "travel_time_speed_pkey",
-          "columns": [
-            "segment_id",
-            "from_fraction",
-            "to_fraction"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "travel_time_speed_extent_check": {
-          "name": "travel_time_speed_extent_check",
-          "value": "0 <= \"conditions\".\"travel_time_speed\".\"from_fraction\" AND \"conditions\".\"travel_time_speed\".\"from_fraction\" < \"conditions\".\"travel_time_speed\".\"to_fraction\" AND \"conditions\".\"travel_time_speed\".\"to_fraction\" <= 1"
-        },
-        "travel_time_speed_los_check": {
-          "name": "travel_time_speed_los_check",
-          "value": "\"los\" IN ('free_flow', 'heavy', 'queuing', 'stationary', 'blocked', 'unknown')"
         }
       },
       "isRLSEnabled": false
