@@ -108,9 +108,9 @@ const SLOTS: SlotDescriptor[] = [
   situations("cifs", "work-zones", { reparseUnchanged: true, transactionalRoles: true }),
   measurements(
     "datex2-measured",
-    "datex2-flow",
+    "datex2-measured",
     { required: false, decoders: ["datex2-sites", "france-comptage-csv"] },
-    { modes: ["full", "stream"], lane: "stream" },
+    { target: "native", modes: ["stream"], lane: "stream" },
   ),
   measurements("datex2-elaborated", "datex2", { required: false, decoders: ["datex2-locations"] }),
   measurements(
@@ -134,7 +134,7 @@ const SLOTS: SlotDescriptor[] = [
   measurements("digitraffic-traffic-measurement", "sensors"),
   measurements(
     "datex2-travel-times",
-    "datex2-flow",
+    "datex2-travel-times",
     { required: true, decoders: ["datex2-travel-time-routes"] },
     {
       products: ["traveltimes"],

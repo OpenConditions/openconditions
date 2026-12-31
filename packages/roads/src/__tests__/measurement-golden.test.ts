@@ -4,13 +4,13 @@ import type { FlowOutput, FlowSites } from "../flow-output.js";
 import { parseHkDetectors } from "../hk.js";
 import { parseMivConfig } from "../miv.js";
 import { parsePredefinedLocations } from "../predefined-locations.js";
-import { parseDatexSiteTable } from "../siteTable.js";
 import { parseBcnTramsStations } from "../stations-bcn.js";
 import { parseFintrafficStations } from "../stations-fintraffic.js";
 import { parseWebtrisSites } from "../stations-webtris.js";
 import { CTX, fixture, flowFeed, flows, NOW, text } from "./flow-fixtures.js";
 import { json, sealGolden } from "./helpers/golden.js";
 import { measuredDataReader } from "./helpers/readers.js";
+import { parseDatexSiteTable } from "./oracle/site-table.js";
 
 /**
  * Golden fixtures for every flow format: the source fixture goes through

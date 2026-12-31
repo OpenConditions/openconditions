@@ -29,9 +29,9 @@ import {
 } from "@openconditions/model-roads";
 import { beforeAll, describe, expect, it } from "vitest";
 import { parseDatexSituations } from "../datex.js";
-import { parseDatexMeasuredData } from "../measuredData.js";
-import { parseDatexSiteTable } from "../siteTable.js";
 import type { SourceDescriptor } from "../types.js";
+import { parseDatexMeasuredData } from "./oracle/measured-data.js";
+import { parseDatexSiteTable } from "./oracle/site-table.js";
 
 /**
  * Every DATEX II situation, measured-data and site-table fixture checked

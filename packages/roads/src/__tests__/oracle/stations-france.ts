@@ -1,5 +1,5 @@
 import { reprojectorFor } from "@openconditions/ingest-framework/importer";
-import type { FlowSite, FlowSites } from "./flow-output.js";
+import type { FlowSite, FlowSites } from "../../flow-output.js";
 
 /**
  * Build the `code_pme` → LineString sites from the French national road counting-

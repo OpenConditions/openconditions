@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { FlowSites } from "../flow-output.js";
-import { parseDatexSiteTable } from "../siteTable.js";
 import {
   CTX,
   fixture,
@@ -13,6 +12,7 @@ import {
   value,
 } from "./flow-fixtures.js";
 import { measuredDataReader } from "./helpers/readers.js";
+import { parseDatexSiteTable } from "./oracle/site-table.js";
 
 const DT = "fi-digitraffic-flow";
 const dtFeed = flowFeed(DT, "digitraffic-traffic-measurement");

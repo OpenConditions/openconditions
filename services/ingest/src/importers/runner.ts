@@ -41,7 +41,11 @@ interface RunRequest
  * provider's payload.
  */
 export interface ImporterRunner {
-  /** The artifact a family's next invocation runs; throws when none is installed. */
+  /**
+   * The artifact a family's next invocation runs; throws when none is
+   * installed, or when it is native and this host turns out unable to contain
+   * it. Asked before a publisher is.
+   */
   artifact(family: string): Promise<InstalledArtifact>;
   /** Runs one invocation with `artifact`; rejects with nothing of it kept. */
   run(artifact: InstalledArtifact, request: RunRequest): Promise<ChildAnswer>;
@@ -232,8 +236,24 @@ export function createImporterRunner(opts: {
     large: new LanePool(layout.large, idleMs),
     stream: new LanePool(layout.stream, idleMs),
   };
+  const log = (family: string) => (line: string) => coreLog.warn(`[importer] ${family}: ${line}`);
+  /** The native artifacts that ran contained here, by digest. */
+  const contained = new Set<string>();
+  /** Starts a native artifact once, to learn whether this kernel contains it. */
+  const activate = async (artifact: InstalledArtifact) => {
+    if (artifact.target !== "native" || contained.has(artifact.digest)) return;
+    await verifyArtifact(artifact);
+    const heapMb = layout.small.heapMb;
+    const child = await ImporterChild.start(artifact, { heapMb, log: log(artifact.family) });
+    await child.kill();
+    contained.add(artifact.digest);
+  };
   return {
-    artifact: (family) => opts.artifacts.current(family),
+    artifact: async (family) => {
+      const artifact = await opts.artifacts.current(family);
+      await activate(artifact);
+      return artifact;
+    },
     run: (artifact, { invoke, bodies, classes, signal, interactive, ...job }) => {
       const lane = laneOf(job.lane, job.bytes, layout);
       return lanes[lane].run(artifact, interactive === true, signal, (child) => {

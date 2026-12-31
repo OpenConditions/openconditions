@@ -1,7 +1,7 @@
 import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { realpath } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import type { Readable, Writable } from "node:stream";
 import {
   CHUNK_FRAME,
@@ -73,8 +73,11 @@ type Process = ChildProcessByStdio<Writable, Readable, Readable>;
 
 /**
  * Starts an artifact's process. It may read its own file and nothing else: no
- * network, no other file, no process, worker or addon. Its environment holds
- * the time zone alone, so a reader dates nothing by where the host stands.
+ * network, no other file, no process, worker or addon. Node holds its reader
+ * to that, whose environment has the time zone alone, so that it dates nothing
+ * by where the host stands. A native reader gives all of it up itself before
+ * it reads anything, {@link assertContained} checks that it did, and the
+ * memory it is told is the whole of its address space.
  */
 function start(artifact: InstalledArtifact, path: string, heapMb: number): Process {
   switch (artifact.target) {
@@ -85,7 +88,26 @@ function start(artifact: InstalledArtifact, path: string, heapMb: number): Proce
         { env: { TZ: "UTC" }, cwd: "/", stdio: ["pipe", "pipe", "pipe"] },
       );
     case "native":
-      throw new Error(`${artifact.family}: this host cannot contain a native reader`);
+      return spawn(path, [String(heapMb * 1024 * 1024)], {
+        env: {},
+        cwd: "/",
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+  }
+}
+
+/**
+ * Throws unless a native child says it is contained and the kernel, asked
+ * about that very process, says the same: it can gain no privilege, and a
+ * system call filter it cannot lift is in force.
+ */
+async function assertContained(ready: Ready, pid: number | undefined): Promise<void> {
+  if (ready.containment === undefined) throw new Error("does not say what contains it");
+  const status = await readFile(`/proc/${pid}/status`, "utf8");
+  const field = (name: string) => new RegExp(`^${name}:\\s*(\\d+)$`, "m").exec(status)?.[1];
+  // 2 is a filter; 1 would be the strict mode, which no reader could run under.
+  if (field("NoNewPrivs") !== "1" || field("Seccomp") !== "2") {
+    throw new Error("runs without the containment it names");
   }
 }
 
@@ -106,6 +128,8 @@ export class ImporterChild {
   /** V8 said so before it gave up. */
   #outOfMemory = false;
   #diagnosticBytes = 0;
+  /** The last line of standard error: why a process that ended early did. */
+  #lastWords = "";
 
   private constructor(
     artifact: InstalledArtifact,
@@ -146,10 +170,13 @@ export class ImporterChild {
       if (ready.artifact !== artifact.digest) {
         throw new Error("runs other bytes than the ones verified");
       }
+      if (artifact.target === "native") await assertContained(ready, child.pid);
       child.served = ready.slots;
     } catch (err) {
       await child.kill();
-      throw child.#named(err);
+      const reason = child.#named(err);
+      if (child.#lastWords !== "") reason.message += `: ${child.#lastWords}`;
+      throw reason;
     }
     return child;
   }
@@ -386,7 +413,9 @@ export class ImporterChild {
     if (this.#outOfMemory || this.#diagnosticBytes > DIAGNOSTIC_BYTES) return;
     this.#diagnosticBytes += text.length;
     for (const line of text.slice(0, DIAGNOSTIC_BYTES).split("\n")) {
-      if (line.trim() !== "") this.#log(scrubFeedMessage(line));
+      if (line.trim() === "") continue;
+      this.#lastWords = scrubFeedMessage(line);
+      this.#log(this.#lastWords);
     }
     if (this.#diagnosticBytes > DIAGNOSTIC_BYTES) this.#log("further output dropped");
   }

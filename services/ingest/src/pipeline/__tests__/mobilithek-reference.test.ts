@@ -7,7 +7,7 @@ import { clearReferenceCaches, loadReference } from "../reference.js";
 
 const SITES = readFileSync(
   new URL(
-    "../../../../../packages/roads/src/__tests__/fixtures/ndw-flow/measurement_site_table.xml",
+    "../../../../../packages/roads/src/__tests__/fixtures/autobahn-bab/verortung.xml",
     import.meta.url,
   ),
 );
@@ -105,10 +105,10 @@ describe("loadReference — a Mobilithek reference endpoint", () => {
     const feed = testFeed({
       id: "de-by-autobahn-flow",
       product: "flow",
-      format: "datex2-measured",
+      format: "datex2-elaborated",
       endpoints: {
         main: { url: "https://example.test/measured.xml", cadenceSec: 60 },
-        sites: { reference: REFERENCE, decoder: "datex2-sites", cadenceSec: 21600 },
+        sites: { reference: REFERENCE, decoder: "datex2-locations", cadenceSec: 21600 },
       },
     });
 

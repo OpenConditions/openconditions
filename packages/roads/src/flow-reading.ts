@@ -261,17 +261,6 @@ export function datexVehicleClass(raw: string | undefined): string | undefined {
   return raw === undefined ? undefined : DATEX_VEHICLE_CLASSES[raw.trim().toLowerCase()];
 }
 
-/** DATEX measured value types as the properties they report. */
-const DATEX_VALUE_TYPES: Record<string, string> = {
-  trafficspeed: SPEED,
-  trafficflow: VOLUME,
-  trafficconcentration: OCCUPANCY,
-};
-
-export function datexValueProperty(raw: string | undefined): string | undefined {
-  return raw === undefined ? undefined : DATEX_VALUE_TYPES[raw.trim().toLowerCase()];
-}
-
 /**
  * The site speed of several speed streams: the mean weighted by the vehicles
  * behind each when every stream counts them, else the best-supported stream

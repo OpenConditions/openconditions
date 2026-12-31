@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { isBuiltin } from "node:module";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,8 @@ import {
   capabilitiesOf,
   decodersOf,
   type ImporterArtifact,
+  NATIVE_PLATFORMS,
+  type NativePlatform,
   PROTOCOL_VERSION,
   type ServedSlot,
 } from "@openconditions/importer-contract";
@@ -16,7 +18,9 @@ import { build, type Metafile } from "esbuild";
 import {
   ARTIFACT_INDEX,
   type ArtifactSource,
+  HOST_PLATFORM,
   type InstalledArtifact,
+  nativeUnavailable,
 } from "../src/importers/artifacts.js";
 import { ImporterChild } from "../src/importers/child-process.js";
 import { type FamilyDescriptor, families } from "../src/importers/registry.js";
@@ -25,10 +29,16 @@ import { type FamilyDescriptor, families } from "../src/importers/registry.js";
  * Builds the reader packages: one self-contained ESM file per family, holding
  * the family's readers, their vendored data and the child runtime, and an index
  * of what each serves. The bytes depend on the sources and the lockfile alone.
+ * The executables of native families are taken from `importers/dist`, where
+ * `importers/build.sh` puts them.
  */
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const RUNTIME = join(ROOT, "services/ingest/src/importers/child");
+/** The native readers by platform, as `importers/build.sh` leaves them. */
+const NATIVE = join(ROOT, "importers/dist");
+/** The licences of what is linked into them, which travel along. */
+const NATIVE_NOTICES = "native-notices.txt";
 
 /** The builtins a reader package may name; what each may do is the permission model's to say. */
 const BUILTINS = new Set([
@@ -147,12 +157,6 @@ export async function writeArtifact(opts: {
   const { code, data } = await bundle(family, opts.entry);
   const digest = sha256(code);
   const file = opts.name(digest);
-  const path = join(directory, file);
-  // Written aside and renamed, so two builds of one file never leave half of it.
-  await mkdir(directory, { recursive: true });
-  const partial = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}`;
-  await writeFile(partial, code);
-  await rename(partial, path);
   return {
     family,
     target: "node",
@@ -162,8 +166,92 @@ export async function writeArtifact(opts: {
     capabilities: capabilitiesOf(slots, stateful),
     slots,
     data,
-    path,
+    path: await place(directory, file, code),
   };
+}
+
+/** Writes a file aside and renames it, so two builds of one never leave half of it. */
+async function place(directory: string, file: string, bytes: Buffer, mode = 0o644) {
+  const path = join(directory, file);
+  await mkdir(directory, { recursive: true });
+  const partial = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}`;
+  await writeFile(partial, bytes, { mode });
+  await rename(partial, path);
+  return path;
+}
+
+/** How an ELF file names the CPU of each platform. */
+const ELF_MACHINE: Readonly<Record<NativePlatform, number>> = {
+  "linux-arm64-static": 0xb7,
+  "linux-x64-static": 0x3e,
+};
+const ELF_INTERPRETER = 3;
+
+/** Throws unless the bytes are an executable for `platform` that loads no other. */
+export function checkExecutable(bytes: Buffer, platform: NativePlatform): void {
+  // 64-bit, little-endian: the only kind either platform has.
+  if (bytes.length < 64 || bytes.readUInt32BE(0) !== 0x7f454c46 || bytes.readUInt16BE(4) !== 0x0201)
+    throw new Error("is no 64-bit executable");
+  if (bytes.readUInt16LE(18) !== ELF_MACHINE[platform]) throw new Error("is for another CPU");
+  const headers = Number(bytes.readBigUInt64LE(32));
+  const [size, count] = [bytes.readUInt16LE(54), bytes.readUInt16LE(56)];
+  for (let i = 0; i < count; i++) {
+    if (bytes.readUInt32LE(headers + i * size) === ELF_INTERPRETER) {
+      throw new Error("is not static: it names a loader");
+    }
+  }
+}
+
+/** The executables built of a native family, each placed under a name that says for what. */
+async function nativeArtifacts(
+  { family, slots }: FamilyDescriptor,
+  directory: string,
+): Promise<InstalledArtifact[]> {
+  const name = family.replace("/", "-");
+  const served = declared(slots);
+  const found: InstalledArtifact[] = [];
+  for (const platform of NATIVE_PLATFORMS) {
+    const source = join(NATIVE, platform, name);
+    if (!existsSync(source)) continue;
+    const bytes = await readFile(source);
+    try {
+      checkExecutable(bytes, platform);
+    } catch (err) {
+      throw new Error(`${family}: ${relative(ROOT, source)} ${(err as Error).message}`);
+    }
+    const file = `${name}.${platform}`;
+    const artifact: InstalledArtifact = {
+      family,
+      target: "native",
+      platform,
+      file,
+      digest: sha256(bytes),
+      bytes: bytes.length,
+      capabilities: capabilitiesOf(served),
+      slots: served,
+      data: [],
+      path: await place(directory, file, bytes, 0o755),
+    };
+    // One for another platform is as good as its build: nothing here runs it.
+    if (platform === HOST_PLATFORM) await checkServed(artifact);
+    found.push(artifact);
+  }
+  return found;
+}
+
+/** Starts an artifact as a host would: it must run and serve what its index entry says. */
+async function checkServed(artifact: InstalledArtifact): Promise<void> {
+  const { family, slots } = artifact;
+  const child = await ImporterChild.start(artifact, {
+    heapMb: 128,
+    log: (line) => process.stderr.write(`${family}: ${line}\n`),
+  });
+  await child.kill();
+  if (JSON.stringify(child.served) !== JSON.stringify(slots)) {
+    throw new Error(
+      `${family}: serves ${JSON.stringify(child.served)}, its descriptors declare ${JSON.stringify(slots)}`,
+    );
+  }
 }
 
 /**
@@ -185,42 +273,47 @@ async function buildFamily(
   if (!existsSync(importer)) {
     throw new Error(`${family}: the ${domain} domain has no ${relative(ROOT, importer)}`);
   }
-  const served = declared(slots);
   const artifact = await writeArtifact({
     family,
     entry: entryOf(importer),
     directory,
     name,
-    slots: served,
+    slots: declared(slots),
     stateful: [...slots.values()].some(({ state }) => state !== undefined),
   });
-  const child = await ImporterChild.start(artifact, {
-    heapMb: 128,
-    log: (line) => process.stderr.write(`${family}: ${line}\n`),
-  });
-  await child.kill();
-  if (JSON.stringify(child.served) !== JSON.stringify(served)) {
-    throw new Error(
-      `${family}: serves ${JSON.stringify(child.served)}, its descriptors declare ${JSON.stringify(served)}`,
-    );
-  }
+  await checkServed(artifact);
   return artifact;
 }
 
-/** Builds every family into `directory`, a few at a time, and writes the index last. */
+/**
+ * Builds every family into `directory`, a few at a time, and writes the index
+ * last. A native family nobody built is left out, and the host that asks for it
+ * is told; `OPENCONDITIONS_NATIVE_IMPORTERS=required`, which image builds set,
+ * makes that a failure instead.
+ */
 export async function buildImporters(directory: string): Promise<ArtifactIndex> {
   await rm(directory, { recursive: true, force: true });
   const queue = families();
+  const required = process.env["OPENCONDITIONS_NATIVE_IMPORTERS"] === "required";
   const artifacts: ImporterArtifact[] = [];
   const work = async () => {
     for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
       const name = `${next.family.replace("/", "-")}.mjs`;
-      const { path: _, ...artifact } = await buildFamily(next, directory, () => name);
-      artifacts.push(artifact);
+      const built = next.native
+        ? await nativeArtifacts(next, directory)
+        : [await buildFamily(next, directory, () => name)];
+      if (built.length === 0) {
+        if (required) throw new Error(`${next.family}: importers/build.sh has not built it`);
+        process.stderr.write(`${next.family}: left out, importers/build.sh has not built it\n`);
+      }
+      artifacts.push(...built.map(({ path: _, ...artifact }) => artifact));
     }
   };
   await Promise.all([work(), work(), work(), work()]);
-  artifacts.sort((a, b) => a.family.localeCompare(b.family));
+  artifacts.sort((a, b) => a.file.localeCompare(b.file));
+  if (artifacts.some(({ target }) => target === "native")) {
+    await copyFile(join(ROOT, "importers/NOTICES.txt"), join(directory, NATIVE_NOTICES));
+  }
   const index: ArtifactIndex = { protocol: PROTOCOL_VERSION, artifacts };
   await writeFile(join(directory, ARTIFACT_INDEX), `${JSON.stringify(index, null, 2)}\n`);
   return index;
@@ -256,14 +349,20 @@ export function sourceArtifacts(
       if (descriptor === undefined) {
         return Promise.reject(new Error(`no importer is installed for ${family}`));
       }
-      const artifact = buildFamily(
-        descriptor,
-        directory,
-        (digest) => `${family.replace("/", "-")}.${digest.slice(0, 16)}.mjs`,
-      ).then(async (built) => {
-        await prune(directory, built);
-        return built;
-      });
+      const artifact = descriptor.native
+        ? nativeArtifacts(descriptor, join(directory, "native")).then((built) => {
+            const own = built.find((a) => a.target === "native" && a.platform === HOST_PLATFORM);
+            if (own === undefined) throw nativeUnavailable(family);
+            return own;
+          })
+        : buildFamily(
+            descriptor,
+            directory,
+            (digest) => `${family.replace("/", "-")}.${digest.slice(0, 16)}.mjs`,
+          ).then(async (built) => {
+            await prune(directory, built);
+            return built;
+          });
       built.set(family, artifact);
       return artifact;
     },

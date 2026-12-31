@@ -5,20 +5,22 @@ import type { FlowContext, FlowOutput, FlowSites } from "../../flow-output.js";
 import agencies from "../../importers/agencies.js";
 import caltransLcs from "../../importers/caltrans-lcs.js";
 import datex2 from "../../importers/datex2.js";
-import datex2Flow from "../../importers/datex2-flow.js";
+import datex2TravelTimes from "../../importers/datex2-travel-times.js";
 import layouts from "../../importers/layouts.js";
 import sensors from "../../importers/sensors.js";
 import sevas from "../../importers/sevas.js";
 import us511 from "../../importers/us-511.js";
 import workZones from "../../importers/work-zones.js";
+import measuredOracle from "../oracle/importer.js";
 
 /** The domain's readers by format, for tests. */
 export const roadsReaders = readersOf<RoadReaderFeed>([
   agencies,
   caltransLcs,
   datex2,
-  datex2Flow,
+  datex2TravelTimes,
   layouts,
+  measuredOracle,
   sensors,
   sevas,
   us511,

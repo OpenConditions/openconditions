@@ -3,11 +3,11 @@ import type { FlowSites } from "../flow-output.js";
 import { parseHkDetectors } from "../hk.js";
 import { parseMivConfig } from "../miv.js";
 import { parsePredefinedLocations } from "../predefined-locations.js";
-import { parseDatexSiteTable } from "../siteTable.js";
 import { parseBcnTramsStations } from "../stations-bcn.js";
 import { parseFintrafficStations } from "../stations-fintraffic.js";
 import { parseWebtrisSites } from "../stations-webtris.js";
 import { fixture, flowFeed, flows, readings, site, siteIds, text, value } from "./flow-fixtures.js";
+import { parseDatexSiteTable } from "./oracle/site-table.js";
 
 /**
  * What the flow parsers keep beyond the legacy site speed: lanes and vehicle

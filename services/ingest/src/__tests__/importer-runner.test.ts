@@ -6,13 +6,14 @@ import { fileURLToPath } from "node:url";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { gzipSync } from "node:zlib";
-import type { ServedSlot } from "@openconditions/importer-contract";
+import { NATIVE_PLATFORMS, type ServedSlot } from "@openconditions/importer-contract";
 import { build } from "esbuild";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { entryOf, writeArtifact } from "../../tools/build-importers.js";
 import {
   ARTIFACT_INDEX,
   type ArtifactSource,
+  HOST_PLATFORM,
   type InstalledArtifact,
   installedArtifacts,
 } from "../importers/artifacts.js";
@@ -461,16 +462,17 @@ describe("the lanes", { timeout: 60_000 }, () => {
 });
 
 describe("compiled tables", { timeout: 60_000 }, () => {
-  const sites = fixture("roads/src/__tests__/fixtures/ndw-flow/measurement_site_table.xml");
-  const speeds = fixture("roads/src/__tests__/fixtures/ndw-flow/trafficspeed.xml");
-  const feed = () => repoFeed("nl-ndw-flow");
+  const routes = fixture("roads/src/__tests__/fixtures/ndw-travel-times/routes.xml");
+  const times = fixture("roads/src/__tests__/fixtures/ndw-travel-times/readings.xml");
+  const facts = { fetchedAt: "2026-12-29T19:28:37.000Z", cadenceSec: 300 };
+  const feed = () => repoFeed("nl-ndw-traveltimes");
   const compile = async (runner: ImporterRunner) => {
     const { reference } = await decode(runner, {
       feed: feed(),
       mode: "reference",
       facts,
-      table: { role: "sites", decoder: "datex2-sites" },
-      document: { body: sites, gzip: false, url: "https://example.org/sites.xml" },
+      table: { role: "sites", decoder: "datex2-travel-time-routes" },
+      document: { body: routes, gzip: false, url: "https://example.org/routes.xml" },
     });
     return reference!;
   };
@@ -492,8 +494,10 @@ describe("compiled tables", { timeout: 60_000 }, () => {
         feed: feed(),
         mode: "stream",
         facts,
-        document: { body: speeds, gzip: false, url: "https://example.org/speeds.xml" },
-        reference: { sites: { decoder: "datex2-sites", table: { ...table, data: watched } } },
+        document: { body: times, gzip: false, url: "https://example.org/times.xml" },
+        reference: {
+          sites: { decoder: "datex2-travel-time-routes", table: { ...table, data: watched } },
+        },
       });
     const first = await poll();
     expect(first.output.observations.length).toBeGreaterThan(0);
@@ -510,15 +514,18 @@ describe("compiled tables", { timeout: 60_000 }, () => {
     const runner = testImporters();
     runners.push(runner);
     const table = await compile(runner);
-    expect(readCompiled<Map<string, unknown>>(table).size).toBeGreaterThan(0);
+    expect(readCompiled<{ routes: Map<string, unknown> }>(table).routes.size).toBeGreaterThan(0);
     await expect(
       decode(runner, {
         feed: feed(),
         mode: "stream",
         facts,
-        document: { body: speeds, gzip: false, url: "x" },
+        document: { body: times, gzip: false, url: "x" },
         reference: {
-          sites: { decoder: "datex2-sites", table: { ...table, importer: "0".repeat(64) } },
+          sites: {
+            decoder: "datex2-travel-time-routes",
+            table: { ...table, importer: "0".repeat(64) },
+          },
         },
       }),
     ).rejects.toThrow(/replaced during the poll/);
@@ -701,9 +708,23 @@ describe("installed artifacts", { timeout: 60_000 }, () => {
     await expect(installedArtifacts(join(into, "nowhere")).current("a/b")).rejects.toThrow();
   });
 
-  it("run only where this host can contain them", async () => {
-    const runner = runnerOf({ "fuel/registers": { ...probe, target: "native" } });
-    await expect(order(runner, { do: "nothing" })).rejects.toThrow(/cannot contain a native/);
+  it("run only on the platform they were built for", async () => {
+    const elsewhere = NATIVE_PLATFORMS.filter((platform) => platform !== HOST_PLATFORM);
+    const built = elsewhere.map(
+      (platform): InstalledArtifact => ({ ...probe, target: "native", platform }),
+    );
+    install(into, ...built);
+    const runner = runnerOf(installedArtifacts(into));
+    // Asked before anything is fetched, and answered without starting anything.
+    await expect(runner.artifact("fuel/registers")).rejects.toThrow(
+      HOST_PLATFORM === undefined
+        ? /fuel\/registers is native and unavailable here: a \S+ host cannot contain it/
+        : /fuel\/registers is native and none is installed for/,
+    );
+    await expect(order(runner, { do: "nothing" })).rejects.toThrow(/is native/);
+    expect(runner.children().small).toEqual([]);
+    install(into, probe, ...built);
+    await expect(installedArtifacts(into).current("fuel/registers")).rejects.toThrow(/twice/);
   });
 });
 

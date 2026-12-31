@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createSiteTableParser, equipmentOf, parseDatexSiteTable } from "../siteTable.js";
 import { fixture, text } from "./flow-fixtures.js";
+import { createSiteTableParser, equipmentOf, parseDatexSiteTable } from "./oracle/site-table.js";
 
 const TABLE = "ndw-flow/measurement_site_table.xml";
 

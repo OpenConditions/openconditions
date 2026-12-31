@@ -1,9 +1,8 @@
 /**
  * Streaming parser for a DATEX II PredefinedLocationsPublication — the static
  * geometry registry the Autobahn GmbH BAB ElaboratedData feeds join against by
- * `predefinedLocationReference` id. Distinct from the NDW MeasurementSiteTable
- * parser in siteTable.ts: the record element is `predefinedLocation` (id attr),
- * and coordinates live in `pointCoordinates` (latitude/longitude children),
+ * `predefinedLocationReference` id. Unlike in a MeasurementSiteTable, the record
+ * element is `predefinedLocation` (id attr), and coordinates live in `pointCoordinates` (latitude/longitude children),
  * either directly (Point) or inside `linearByCoordinates` start/intermediate/end
  * points (LineString). Coordinates are WGS84 lat/lon (VRZ doc §4.3.1.2), emitted
  * as GeoJSON [lon, lat]. A location that stands for one lane (the NRW
