@@ -274,6 +274,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
             ...(deps.grants ? { grants: deps.grants } : {}),
             at: polledAt,
             ...(since !== undefined ? { since } : {}),
+            changes: slot.roles[role]?.accumulatesSince !== undefined,
             ...(eachSource ? { eachSource } : {}),
             ...(eachSourceUrls ? { eachSourceUrls } : {}),
             ...(kept ? { kept } : {}),

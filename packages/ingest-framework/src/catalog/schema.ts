@@ -269,6 +269,10 @@ export const endpointSchema = z
              * item itself, and an empty list is absent or `""`.
              */
             xmlLists: z.literal(true).optional(),
+            /** Where each record states its own id, by which a repeated one is told; else the whole record. */
+            idPath: z.string().min(1).optional(),
+            /** Where a page states how many records the whole list holds, which must have arrived. */
+            totalPath: z.string().min(1).optional(),
           })
           .strict()
           .refine((p) => p.firstPage === undefined || p.mode === "page", {
@@ -278,9 +282,10 @@ export const endpointSchema = z
         /**
          * Each page names the next: the `Link` header's `rel="next"` target
          * (OCPI 2.2.1/2.3.0 transport, RFC 8288), or the URL at `nextPath` in
-         * the body. A page naming none is the last. The total the publisher
-         * reports (`X-Total-Count`, or the number at `totalPath`) must have
-         * arrived by then.
+         * the body, with every query parameter but `offset`, `limit` and
+         * `page` as the feed asks for it. A page naming none is the last. The
+         * total the publisher reports (`X-Total-Count`, or the number at
+         * `totalPath`) must have arrived by then, each record once.
          */
         z
           .object({
@@ -289,6 +294,8 @@ export const endpointSchema = z
             maxPages: z.number().int().positive().optional(),
             nextPath: z.string().min(1).optional(),
             totalPath: z.string().min(1).optional(),
+            /** As for counted pages: where each record states its own id. */
+            idPath: z.string().min(1).optional(),
           })
           .strict(),
         /**

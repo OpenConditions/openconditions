@@ -1,5 +1,6 @@
 import type { FeedEndpoint, FetchFn } from "./catalog/types.js";
 import type { PayloadDigest } from "./digest.js";
+import { continuationIssue, PageCoverage } from "./fetch-coverage.js";
 import { askedSince, fetchOne } from "./fetch-transport.js";
 import type { FetchResult, FetchState } from "./fetch-types.js";
 import { epochOf, utcInstant } from "./instants.js";
@@ -39,27 +40,27 @@ function parsePage(buffer: Buffer): unknown {
 }
 
 /**
- * Count the records at a dotted path. Even a terminal page needs an array.
- * For JSON converted from XML, a lone object counts as one record and a
- * missing collection after the first page counts as an empty list.
+ * The records at a dotted path. Even a terminal page needs an array. For JSON
+ * converted from XML, a lone object is one record and a missing collection
+ * after the first page an empty list.
  */
-function countRecords(
+function recordsAt(
   doc: unknown,
   path: string,
   lists: { xml: boolean; firstPage: boolean },
-): number {
+): unknown[] {
   const emptyAllowed = lists.xml && !lists.firstPage;
   let node: unknown = doc;
   for (const key of path.split(".")) {
     if (node == null || typeof node !== "object") {
-      if (emptyAllowed && (node === undefined || node === "")) return 0;
+      if (emptyAllowed && (node === undefined || node === "")) return [];
       throw new Error(`pagination: missing collection ${path}`);
     }
     node = (node as Record<string, unknown>)[key];
   }
-  if (Array.isArray(node)) return node.length;
-  if (lists.xml && node !== null && typeof node === "object") return 1;
-  if (emptyAllowed && (node === undefined || node === "")) return 0;
+  if (Array.isArray(node)) return node;
+  if (lists.xml && node !== null && typeof node === "object") return [node];
+  if (emptyAllowed && (node === undefined || node === "")) return [];
   throw new Error(`pagination: expected array at ${path}`);
 }
 
@@ -81,6 +82,8 @@ function withOffset(baseUrl: string, param: string, offset: number): string {
  * `runSource` concatenates the results). A failed page fetch
  * throws — all-or-nothing, like the static multi-URL path — so a partial set
  * never reaches the atomic swap and prunes rows for the pages that didn't load.
+ * So do pages that contradict each other or the total they report
+ * ({@link PageCoverage}).
  */
 async function fetchPaginated(
   baseUrls: string[],
@@ -89,6 +92,7 @@ async function fetchPaginated(
   init: RequestInit | undefined,
   fetchFn: FetchFn,
   redact: (s: string) => string,
+  changes: boolean,
 ): Promise<{ buffers: Buffer[]; urls: string[]; payloads: PayloadDigest[] }> {
   if (
     pg.arcgis &&
@@ -109,6 +113,7 @@ async function fetchPaginated(
     let previousId = -Infinity;
     let bytes = 0;
     const deadline = Date.now() + 60_000;
+    const coverage = new PageCoverage(feedId, { changes, idPath: pg.idPath });
     for (let page = 0; page < maxPages; page++) {
       const value =
         pg.mode === "page" ? (pg.firstPage ?? 1) + page : pg.arcgis ? offset : page * pg.pageSize;
@@ -129,10 +134,11 @@ async function fetchPaginated(
       const doc = parsePage(buffer) as Record<string, unknown> & {
         properties?: { exceededTransferLimit?: unknown };
       };
-      const count = countRecords(doc, recordsPath, {
+      const records = recordsAt(doc, recordsPath, {
         xml: pg.xmlLists === true,
         firstPage: page === 0,
       });
+      const count = records.length;
       // ArcGIS can return a short page while still reporting truncation. Such
       // a page cannot prove completeness; offset advancement would skip rows.
       if (!pg.xmlLists && !pg.arcgis) {
@@ -165,6 +171,7 @@ async function fetchPaginated(
         }
         offset += count;
       }
+      coverage.page(records, pg.totalPath === undefined ? undefined : totalAt(doc, pg.totalPath));
       if (count > 0 || pg.arcgis) {
         out.push(buffer);
         urls.push(url);
@@ -178,21 +185,19 @@ async function fetchPaginated(
     if (!reachedEnd) {
       throw new Error(`pagination: ${feedId} reached maxPages=${maxPages} without a terminal page`);
     }
+    coverage.finish();
   }
   return { buffers: out, urls, payloads };
 }
 
-/** The total a linked page reports: the number at `totalPath`, else its `X-Total-Count`. */
-function reportedTotal(
-  doc: unknown,
-  headers: Headers,
-  totalPath: string | undefined,
-): number | undefined {
-  const value = totalPath === undefined ? headers.get("x-total-count") : getPath(doc, totalPath);
-  if (value === null || value === undefined) {
-    if (totalPath !== undefined) throw new Error(`pagination: no total at ${totalPath}`);
-    return undefined;
-  }
+/** The total a page states at `path` of its body. */
+function totalAt(doc: unknown, path: string): number {
+  const value = getPath(doc, path);
+  if (value === null || value === undefined) throw new Error(`pagination: no total at ${path}`);
+  return totalOf(value);
+}
+
+function totalOf(value: unknown): number {
   const total =
     typeof value === "number" ? value : /^\s*\d+\s*$/.test(String(value)) ? Number(value) : NaN;
   if (!Number.isSafeInteger(total) || total < 0) {
@@ -207,12 +212,13 @@ function reportedTotal(
  * prescribes, or the URL at `nextPath` in its body. A server may cap the page
  * size or return fewer records than asked on any page, so neither the page
  * size nor a short page says anything; a page that names no next page is the
- * last. Then the records received must reach the total the last page reports
- * (`X-Total-Count`, or the number at `totalPath`): fewer is a truncated set
- * and fails the fetch rather than prune rows. A total that grew while paging
- * is met by the records on the later pages. A next page on another origin, one
- * already fetched, or a next page still named after `maxPages` fails the
- * fetch too, all-or-nothing like the offset paging.
+ * last. Then the records received must prove the whole list against the totals
+ * the pages reported (`X-Total-Count`, or the number at `totalPath`): see
+ * {@link PageCoverage}. A total that grew while paging is met by the records on
+ * the later pages; one that fell is not. A link is followed only where it
+ * continues the list the feed asked for ({@link continuationIssue}); any other,
+ * one already fetched, or a next page still named after `maxPages` fails the
+ * fetch, all-or-nothing like the offset paging.
  */
 async function fetchLinked(
   baseUrls: string[],
@@ -221,6 +227,7 @@ async function fetchLinked(
   init: RequestInit | undefined,
   fetchFn: FetchFn,
   redact: (s: string) => string,
+  changes: boolean,
 ): Promise<{ buffers: Buffer[]; urls: string[]; payloads: PayloadDigest[] }> {
   const recordsPath = pg.recordsPath ?? "data";
   const maxPages = pg.maxPages ?? DEFAULT_MAX_PAGES;
@@ -229,11 +236,10 @@ async function fetchLinked(
   const payloads: PayloadDigest[] = [];
   const shown = (url: string) => redact(redactUrl(url));
   for (const baseUrl of baseUrls) {
-    const origin = new URL(baseUrl).origin;
+    const base = new URL(baseUrl);
+    const coverage = new PageCoverage(feedId, { changes, idPath: pg.idPath });
     const fetched = new Set<string>();
     let url: string | undefined = baseUrl;
-    let received = 0;
-    let total: number | undefined;
     for (let page = 0; url !== undefined; page++) {
       if (page === maxPages) {
         throw new Error(
@@ -244,20 +250,28 @@ async function fetchLinked(
       const { buffer, payload, headers } = await fetchOne(
         url,
         fetchFn,
-        init,
+        // The link was checked, not where a redirect of it would lead.
+        page === 0 ? init : { ...init, redirect: "error" },
         undefined,
         false,
         redact,
       );
       const doc = parsePage(buffer);
-      const count = countRecords(doc, recordsPath, { xml: false, firstPage: true });
-      if (count > 0) {
+      const records = recordsAt(doc, recordsPath, { xml: false, firstPage: true });
+      if (records.length > 0) {
         out.push(buffer);
         urls.push(url);
         payloads.push(payload);
       }
-      received += count;
-      total = reportedTotal(doc, headers, pg.totalPath);
+      const counted = headers.get("x-total-count");
+      coverage.page(
+        records,
+        pg.totalPath !== undefined
+          ? totalAt(doc, pg.totalPath)
+          : counted === null
+            ? undefined
+            : totalOf(counted),
+      );
       const target =
         pg.nextPath === undefined ? nextLinkTarget(headers.get("link")) : getPath(doc, pg.nextPath);
       if (target === undefined || target === null || target === "") {
@@ -274,19 +288,16 @@ async function fetchLinked(
         throw new Error(`pagination: next page link is not a URL after ${shown(url)}`);
       }
       // The feed's credentials travel with every page: only to its own origin.
-      if (next.origin !== origin) {
-        throw new Error(`pagination: next page link leads to another origin after ${shown(url)}`);
+      const issue = continuationIssue(base, new URL(url), next, records.length);
+      if (issue !== undefined) {
+        throw new Error(`pagination: next page link ${issue} after ${shown(url)}`);
       }
       if (fetched.has(next.toString())) {
         throw new Error(`pagination: next page link repeats ${shown(next.toString())}`);
       }
       url = next.toString();
     }
-    if (total !== undefined && received < total) {
-      throw new Error(
-        `pagination: ${feedId} received ${received} of the ${total} records reported`,
-      );
-    }
+    coverage.finish();
   }
   return { buffers: out, urls, payloads };
 }
@@ -346,8 +357,8 @@ async function fetchSince(
       }
       const { buffer, payload } = await fetchOne(url, fetchFn, init, undefined, false, redact);
       const doc = parsePage(buffer);
-      const count = countRecords(doc, recordsPath, { xml: false, firstPage: true });
-      const records = getPath(doc, recordsPath) as unknown[];
+      const records = recordsAt(doc, recordsPath, { xml: false, firstPage: true });
+      const count = records.length;
       const asked = utcInstant(new Date(since));
       if (before !== undefined && !records.some((r) => before?.has(JSON.stringify(r)))) {
         throw new Error(
@@ -401,6 +412,8 @@ export async function fetchEndpointPagination(
   at: number,
   fetchFn: FetchFn,
   redact: (s: string) => string,
+  /** The role lists changes, whose pages may overlap, not a snapshot. */
+  changes: boolean,
 ): Promise<FetchResult> {
   if (baseUrls.length === 0) {
     return { status: "no-endpoint", reason: "missing-configuration", validatedAtNetwork: false };
@@ -441,10 +454,10 @@ export async function fetchEndpointPagination(
   try {
     pages =
       pagination.mode === "link"
-        ? await fetchLinked(baseUrls, feedId, pagination, init, cycleFetch, redact)
+        ? await fetchLinked(baseUrls, feedId, pagination, init, cycleFetch, redact, changes)
         : pagination.mode === "since"
           ? await fetchSince(baseUrls, feedId, pagination, init, cycleFetch, redact)
-          : await fetchPaginated(baseUrls, feedId, pagination, init, cycleFetch, redact);
+          : await fetchPaginated(baseUrls, feedId, pagination, init, cycleFetch, redact, changes);
     if (cycle) cycle.failures = 0;
   } catch (error) {
     if (cycle) cycle.failures = Math.min(cycle.failures + 1, 6);

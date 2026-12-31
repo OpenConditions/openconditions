@@ -11,11 +11,12 @@ test("a large paged role survives a dropped or cancelled refresh", async () => {
   const roles = createRoleState();
   const fetchState = createFetchState();
   const attemptAt = "2026-10-06T03:00:00Z";
+  const { pathname, search } = new URL(src.endpoints["status"]!.url!);
   const pages = Array.from({ length: 16 }, (_, page) =>
     JSON.stringify({
       items: [{ uid: String(page), name: "Å".repeat(256 * 1024) }],
       total_count: 16,
-      next_path: page === 15 ? null : `/evses?page=${page + 1}`,
+      next_path: page === 15 ? null : `${pathname}${search}&page=${page + 1}`,
     }),
   );
   const poll = (fetch: typeof globalThis.fetch, signal?: AbortSignal) =>

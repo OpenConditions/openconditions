@@ -322,6 +322,7 @@ async function fetchRole(
       at,
       fetchFn,
       redact,
+      opts.changes === true || endpoint.changesSince !== undefined,
     );
   }
 

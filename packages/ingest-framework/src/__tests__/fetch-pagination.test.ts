@@ -11,7 +11,9 @@ function pagedApi(rowsByPage: number[], first = 1) {
     const page = Number(new URL(url).searchParams.get("pageNo"));
     const rows = rowsByPage[page - first] ?? 0;
     return new Response(
-      JSON.stringify({ items: { item: Array.from({ length: rows }, (_, i) => i) } }),
+      JSON.stringify({
+        items: { item: Array.from({ length: rows }, (_, i) => page * 100 + i) },
+      }),
       {
         status: 200,
       },
@@ -90,7 +92,7 @@ describe("fetchEndpoint page-number pagination", () => {
     const calls: string[] = [];
     const fn = (async (input: string | URL | Request) => {
       calls.push(String(input));
-      return new Response(JSON.stringify({ items: { item: calls.length < 2 ? [1, 2, 3] : [1] } }));
+      return new Response(JSON.stringify({ items: { item: calls.length < 2 ? [1, 2, 3] : [4] } }));
     }) as unknown as typeof fetch;
     await fetchEndpoint(feed({}), "main", fn, { state: createFetchState() });
     expect(calls.map((u) => new URL(u).searchParams.get("pageNo"))).toEqual(["0", "3"]);
@@ -214,10 +216,20 @@ describe("fetchEndpoint link pagination (OCPI)", () => {
     ).rejects.toThrow(/received 250 of the 251 records reported/);
   });
 
-  it("accepts a complete final page after an earlier higher total", async () => {
+  it("refuses a total that fell while paging: a record left, and may have moved another past the reader", async () => {
     const { fn } = ocpiServer(250, 100, { totalCount: (offset) => (offset < 200 ? 251 : 250) });
-    const res = await fetchEndpoint(linkFeed(), "main", fn, { state: createFetchState() });
-    expect(res.status === "fetched" && recordsIn(res.buffers)).toHaveLength(250);
+    await expect(
+      fetchEndpoint(linkFeed(), "main", fn, { state: createFetchState() }),
+    ).rejects.toThrow(/received 250 of the 251 records reported/);
+  });
+
+  it("refuses a total only some pages report", async () => {
+    const { fn } = ocpiServer(250, 100, {
+      totalCount: (offset) => (offset < 200 ? 250 : undefined),
+    });
+    await expect(
+      fetchEndpoint(linkFeed(), "main", fn, { state: createFetchState() }),
+    ).rejects.toThrow(/total on some pages only/);
   });
 
   it("publishes without a check when the server reports no total", async () => {
@@ -234,8 +246,8 @@ describe("fetchEndpoint link pagination (OCPI)", () => {
     await expect(
       fetchEndpoint(linkFeed(), "main", fn, { state: createFetchState() }),
     ).rejects.toThrow(/repeats/);
-    // limit=1000, then offset=100, offset=0, and offset=100 again is refused.
-    expect(calls).toHaveLength(3);
+    // limit=1000, then offset=100; offset=0 is the first page again.
+    expect(calls).toHaveLength(2);
   });
 
   it("stops at maxPages while a next link remains", async () => {
@@ -294,6 +306,232 @@ describe("fetchEndpoint link pagination (OCPI)", () => {
     const res = await fetchEndpoint(feed, "main", fn, { state: createFetchState() });
     expect(res.status === "fetched" && res.buffers).toHaveLength(3);
     expect(calls.map((u) => new URL(u).searchParams.get("offset"))).toEqual([null, "2", "4"]);
+  });
+});
+
+describe("what a page sequence proves (OCPDB)", () => {
+  const EXCLUDE = "exclude_source_uid=opendata_swiss";
+  const base = `https://ocpdb.test/ocpi/2.2/locations?${EXCLUDE}&limit=2`;
+  const pagedFeed = (over: object = {}, url = base) =>
+    catalogFeed({
+      endpoints: {
+        main: {
+          url,
+          cadenceSec: 300,
+          pagination: {
+            mode: "link",
+            recordsPath: "items",
+            nextPath: "next_path",
+            totalPath: "total_count",
+            idPath: "id",
+          },
+          ...over,
+        },
+      },
+    });
+
+  /** Pages of ids, each with the total it reports and the query of the page after it. */
+  function server(pages: { ids: string[]; total: number; next?: string }[]) {
+    const calls: string[] = [];
+    const fn = (async (input: string | URL | Request) => {
+      calls.push(String(input));
+      const page = pages[calls.length - 1]!;
+      return Response.json({
+        items: page.ids.map((id) => ({ id, page: calls.length })),
+        total_count: page.total,
+        next_path: page.next === undefined ? null : `/ocpi/2.2/locations?${page.next}`,
+      });
+    }) as unknown as typeof fetch;
+    return { fn, calls };
+  }
+  const fetched = (feed: ReturnType<typeof pagedFeed>, fn: typeof fetch) =>
+    fetchEndpoint(feed, "main", fn, { state: createFetchState() });
+  const NEXT = `${EXCLUDE}&limit=2&offset=2`;
+
+  it("takes a sequence that keeps its filter, counts up to its total and repeats nothing", async () => {
+    const { fn, calls } = server([
+      { ids: ["a", "b"], total: 3, next: NEXT },
+      { ids: ["c"], total: 3 },
+    ]);
+    expect((await fetched(pagedFeed(), fn)).status).toBe("fetched");
+    expect(calls).toHaveLength(2);
+  });
+
+  it.each([
+    ["drops the exclusion", "limit=2&offset=2"],
+    ["changes the exclusion", "exclude_source_uid=other&limit=2&offset=2"],
+    ["widens the exclusion's values", `${EXCLUDE}&exclude_source_uid=other&limit=2&offset=2`],
+    ["adds a filter", `${NEXT}&country=DE`],
+    ["names its place twice", `${NEXT}&offset=4`],
+  ])("sends no request for a next page that %s", async (_what, next) => {
+    const { fn, calls } = server([
+      { ids: ["a", "b"], total: 3, next },
+      { ids: ["c"], total: 3 },
+    ]);
+    await expect(fetched(pagedFeed(), fn)).rejects.toThrow(/next page link/);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("sends no request for a next page of another resource", async () => {
+    const calls: string[] = [];
+    const fn = (async (input: string | URL | Request) => {
+      calls.push(String(input));
+      return Response.json({
+        items: [{ id: "a" }],
+        total_count: 2,
+        next_path: `/ocpi/2.2/evses?${NEXT}`,
+      });
+    }) as unknown as typeof fetch;
+    await expect(fetched(pagedFeed(), fn)).rejects.toThrow(/another resource/);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("follows no redirect of a next page, which could lose the filter unseen", async () => {
+    const { fn } = server([
+      { ids: ["a", "b"], total: 3, next: NEXT },
+      { ids: ["c"], total: 3 },
+    ]);
+    const redirects: unknown[] = [];
+    await fetched(pagedFeed(), ((input, init) => {
+      redirects.push(init?.redirect);
+      return fn(input, init);
+    }) as typeof fetch);
+    expect(redirects).toEqual([undefined, "error"]);
+  });
+
+  it("takes the same filter in another spelling", async () => {
+    const url = `${base}&statuses=A,B&since=2026-12-30T00:00:00Z`;
+    const { fn } = server([
+      {
+        ids: ["a", "b"],
+        total: 3,
+        next: `offset=2&statuses=B&statuses=A&since=2026-12-30T00%3A00%3A00%2B00%3A00&limit=2&${EXCLUDE}`,
+      },
+      { ids: ["c"], total: 3 },
+    ]);
+    expect((await fetched(pagedFeed({}, url), fn)).status).toBe("fetched");
+  });
+
+  it.each([
+    [
+      "repeats a page",
+      [
+        ["a", "b"],
+        ["a", "b"],
+      ],
+      4,
+      `${EXCLUDE}&limit=2&offset=0`,
+      /repeats/,
+    ],
+    ["skips records", [["a", "b"], ["e"]], 3, `${EXCLUDE}&limit=2&offset=4`, /skips records/],
+  ] as const)("sends no request for a next page that %s", async (_what, ids, total, next, why) => {
+    const { fn, calls } = server([
+      { ids: [...ids[0]], total, next },
+      { ids: [...ids[1]], total },
+    ]);
+    await expect(fetched(pagedFeed(), fn)).rejects.toThrow(why);
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each([
+    ["a repeated record that hides a missing one", ["a"], 3, 3, /repeats a record/],
+    ["a total that fell", ["c"], 42, 3, /3 of the 42 records/],
+    ["a page that never came", ["c"], 42, 42, /3 of the 42 records/],
+    ["more records than the total", ["c", "d"], 3, 3, /4 records where 3 were reported/],
+  ])("does not replace a snapshot over %s", async (_what, last, first, final, why) => {
+    const { fn } = server([
+      { ids: ["a", "b"], total: first, next: NEXT },
+      { ids: last, total: final },
+    ]);
+    await expect(fetched(pagedFeed(), fn)).rejects.toThrow(why);
+  });
+
+  it("refuses a repeated record where the publisher reports no total", async () => {
+    const { fn } = ocpiServer(3, 2, {
+      totalCount: () => undefined,
+      next: (offset) =>
+        offset === 0 ? "https://ocpi.test/ocpi/2.2.1/locations?offset=1&limit=2" : undefined,
+    });
+    await expect(
+      fetchEndpoint(linkFeed(), "main", fn, { state: createFetchState() }),
+    ).rejects.toThrow(/repeats a record/);
+  });
+
+  const changes = pagedFeed({ changesSince: { param: "last_updated_since" } });
+  const since = "last_updated_since=2026-12-30T00%3A00%3A00Z";
+  const askChanges = (fn: typeof fetch) =>
+    fetchEndpoint(changes, "main", fn, {
+      state: createFetchState(),
+      since: Date.parse("2026-12-30T00:00:00Z"),
+    });
+
+  it("takes changes whose pages overlap, which a snapshot may not", async () => {
+    const { fn } = server([
+      { ids: ["a", "b"], total: 3, next: `${NEXT}&${since}` },
+      { ids: ["b", "c"], total: 3 },
+    ]);
+    const res = await askChanges(fn);
+    expect(res.status === "fetched" && res.buffers).toHaveLength(2);
+  });
+
+  it("does not close a gap over changes whose overlap hides a missing one", async () => {
+    const { fn } = server([
+      { ids: ["a", "b"], total: 3, next: `${NEXT}&${since}` },
+      { ids: ["a"], total: 3 },
+    ]);
+    await expect(askChanges(fn)).rejects.toThrow(/2 of the 3 records/);
+  });
+
+  it("does not follow changes that lose the time they were asked from", async () => {
+    const { fn, calls } = server([
+      { ids: ["a", "b"], total: 3, next: NEXT },
+      { ids: ["c"], total: 3 },
+    ]);
+    await expect(askChanges(fn)).rejects.toThrow(/last_updated_since/);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("takes a publisher's own repetition inside one page as its records", async () => {
+    const { fn } = server([{ ids: ["a", "a"], total: 2 }]);
+    expect((await fetched(pagedFeed(), fn)).status).toBe("fetched");
+  });
+});
+
+describe("what counted pages prove", () => {
+  const answers = (pages: unknown[][], extra: object = {}) => {
+    let at = 0;
+    return (async () =>
+      Response.json({ items: { item: pages[at++] ?? [] }, ...extra })) as unknown as typeof fetch;
+  };
+  const run = (pagination: object, fn: typeof fetch) =>
+    fetchEndpoint(feed(pagination), "main", fn, { state: createFetchState() });
+
+  it("refuses a record an earlier page gave: the list moved while it was read", async () => {
+    await expect(run({}, answers([[1, 2, 3], [3]]))).rejects.toThrow(/repeats a record/);
+    await expect(
+      run({ idPath: "id" }, answers([[{ id: 1 }, { id: 2 }, { id: 3 }], [{ id: 3, at: 2 }]])),
+    ).rejects.toThrow(/repeats a record/);
+  });
+
+  it("holds a short page to the total the publisher reports", async () => {
+    const total = { totalPath: "totalCount" };
+    await expect(run(total, answers([[1, 2]], { totalCount: 5 }))).rejects.toThrow(
+      /2 of the 5 records/,
+    );
+    expect(
+      (
+        await run(
+          total,
+          answers(
+            [
+              [1, 2, 3],
+              [4, 5],
+            ],
+            { totalCount: 5 },
+          ),
+        )
+      ).status,
+    ).toBe("fetched");
   });
 });
 

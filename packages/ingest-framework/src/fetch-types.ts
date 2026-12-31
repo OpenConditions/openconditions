@@ -184,6 +184,8 @@ export interface FetchOptions {
    * Without it, the role asks for every record, as its snapshot would.
    */
   since?: number;
+  /** The role's answers hold changes over a snapshot, so its pages may repeat a record. */
+  changes?: boolean;
 }
 
 /** A tolerant set of requests as a result: "partial" when any of them failed. */

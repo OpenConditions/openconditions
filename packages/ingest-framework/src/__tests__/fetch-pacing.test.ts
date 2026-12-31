@@ -69,7 +69,7 @@ describe("fetchEndpoint pacing by requestLimits.perMinute", () => {
   it("paces the pages of a paginated endpoint", async () => {
     const { fn, starts } = clockedApi((url) => {
       const offset = Number(new URL(url).searchParams.get("offset"));
-      return { items: offset < 8 ? [1, 2] : [1] };
+      return { items: offset < 8 ? [offset, offset + 1] : [offset] };
     });
     const feed = catalogFeed({
       requestLimits: { perMinute: 2 },

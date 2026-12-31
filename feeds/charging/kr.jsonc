@@ -39,6 +39,7 @@
             "mode": "page",
             "recordsPath": "items.item",
             "xmlLists": true,
+            "totalPath": "totalCount",
           },
           "cadenceSec": 86400,
         },

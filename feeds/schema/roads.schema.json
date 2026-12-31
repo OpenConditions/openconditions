@@ -266,6 +266,14 @@
                         "xmlLists": {
                           "type": "boolean",
                           "const": true
+                        },
+                        "idPath": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "totalPath": {
+                          "type": "string",
+                          "minLength": 1
                         }
                       },
                       "required": [
@@ -294,6 +302,10 @@
                           "minLength": 1
                         },
                         "totalPath": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "idPath": {
                           "type": "string",
                           "minLength": 1
                         }
