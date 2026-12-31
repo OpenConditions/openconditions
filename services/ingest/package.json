@@ -16,6 +16,7 @@
     "feed-auth": "tsx src/ops/feed-auth.ts",
     "feed-deny": "tsx src/ops/feed-deny.ts",
     "feed-review": "tsx src/ops/feed-review.ts",
+    "ocpi-modules": "tsx src/ops/ocpi-modules.ts",
     "bootstrap": "tsx src/ops/bootstrap.ts"
   },
   "dependencies": {

@@ -5,11 +5,14 @@ import {
   type FeedDefinition,
   type SlotDescriptor,
 } from "@openconditions/ingest-framework/importer";
+import { CHARGING_AUXILIARY } from "./auxiliary.js";
 import {
   CHARGING_LAYOUT_FORMATS,
   type ChargingFeedExtension,
   chargingFeedShape,
 } from "./feed-schema.js";
+
+export * from "./auxiliary.js";
 
 /** Where a GeoFA facility names its charge points. */
 const GEOFA_EVSE_FIELDS = [
@@ -196,5 +199,6 @@ export const chargingDomain: DomainDescriptor = defineDomain({
   products: CHARGING_PRODUCTS,
   feedShape: chargingFeedShape,
   slots: SLOTS,
+  auxiliary: CHARGING_AUXILIARY,
   lintFeed,
 });
