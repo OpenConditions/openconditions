@@ -311,10 +311,10 @@ describe("schema conventions", () => {
       const admitted = [...check.definition.matchAll(/'([^']*)'::text/g)].map((m) => m[1]);
       expect(admitted.sort(), check.name).toEqual([...expected.values].sort());
     }
-    const [coverage] = await sql<{ definition: string }[]>`
+    const [checkpoint] = await sql<{ definition: string }[]>`
       SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
-       WHERE conname = 'geonet_coverage_order_check'`;
-    expect(coverage?.definition).toBe("CHECK ((covered_from < covered_until))");
+       WHERE conname = 'importer_checkpoint_positive_check'`;
+    expect(checkpoint?.definition).toBe("CHECK (((version > 0) AND (revision > 0)))");
   }, 30_000);
 
   it("lays the observation columns out without alignment padding", async () => {

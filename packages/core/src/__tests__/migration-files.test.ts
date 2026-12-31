@@ -223,7 +223,7 @@ describe("migration files", () => {
     ],
     [
       "a CHECK drizzle-kit can generate",
-      'ALTER TABLE "conditions"."geonet_coverage" ADD CONSTRAINT "geonet_coverage_order_check" CHECK ("covered_from" < "covered_until");',
+      'ALTER TABLE "conditions"."importer_checkpoint" ADD CONSTRAINT "importer_checkpoint_positive_check" CHECK ("revision" > 0);',
     ],
     [
       "a lowercase table",

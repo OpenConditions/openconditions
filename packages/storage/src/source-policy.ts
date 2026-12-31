@@ -51,6 +51,8 @@ export async function sourcesWithMaterial(sql: Sql, ids: readonly string[]): Pro
         OR EXISTS (SELECT 1 FROM conditions.situation r WHERE r.source_id = s.id)
         OR EXISTS (SELECT 1 FROM conditions.offer r WHERE r.source_id = s.id)
         OR EXISTS (SELECT 1 FROM conditions.observation_latest r WHERE r.source_id = s.id)
+        OR EXISTS (SELECT 1 FROM conditions.jma_download r WHERE r.source_id = s.id)
+        OR EXISTS (SELECT 1 FROM conditions.smn_cap_message r WHERE r.source_id = s.id)
         OR EXISTS (SELECT 1 FROM conditions.raw_payload r
                     WHERE r.source_id = s.id AND r.evicted_at IS NULL)`;
   return new Set(rows.map((r) => r.id));
@@ -111,8 +113,9 @@ export async function applySourcePolicies(
 export const RAW_FORBIDDEN = `(s.effective_policy #>> '{permissions,retain}' = 'no' OR s.raw_retention = 'none')`;
 
 /**
- * Asks every role that ever ran to remove what its volume holds of the sources
- * whose raw files may be kept no longer, and withdraws the request of one that
+ * Deletes what the database itself holds of the documents of the sources whose
+ * raw files may be kept no longer: JMA's downloads and SMN's messages. It asks
+ * every role that ever ran to remove what its volume holds, and withdraws the request of one that
  * may keep them again. A volume confirmed clean stays so: the archive indexes
  * nothing of such a source, and no poll from before the request was left. Which
  * files go is each role's own finding (`purgeForbiddenRaw`): it also removes
@@ -131,4 +134,10 @@ export async function requestRawPurges(tx: postgres.TransactionSql): Promise<voi
                     WHERE h.source_id = s.id AND h.evicted_at IS NULL)
      ORDER BY s.id, r.role
     ON CONFLICT DO NOTHING`;
+  await tx`
+    DELETE FROM conditions.jma_download d USING conditions.source s
+     WHERE s.id = d.source_id AND ${tx.unsafe(RAW_FORBIDDEN)}`;
+  await tx`
+    DELETE FROM conditions.smn_cap_message m USING conditions.source s
+     WHERE s.id = m.source_id AND ${tx.unsafe(RAW_FORBIDDEN)}`;
 }
